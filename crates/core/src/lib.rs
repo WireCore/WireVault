@@ -2,5 +2,6 @@
 
 pub mod crypto;
 pub mod error;
+pub mod ssh;
 
 pub use error::CoreError;

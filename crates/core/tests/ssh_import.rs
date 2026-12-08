@@ -1,0 +1,143 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use wirevault_core::ssh::{MAX_IMPORT_BYTES, SshError, SshKeyKind, import};
+
+const PASS: &str = "wirevault-test";
+
+fn dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh")
+}
+
+fn read(name: &str) -> Vec<u8> {
+    fs::read(dir().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn expected() -> Vec<Value> {
+    serde_json::from_slice(&read("expected.json")).unwrap()
+}
+
+fn fingerprint_of(file: &str) -> String {
+    let all = expected();
+    let e = all.iter().find(|e| e["file"] == file).unwrap();
+    e["fingerprintSha256"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn every_fixture_matches_expected() {
+    let all = expected();
+    assert!(all.len() > 100, "expected.json looks truncated");
+    for e in &all {
+        let file = e["file"].as_str().unwrap();
+        let pass = e["encrypted"].as_bool().unwrap().then_some(PASS);
+        let k = import(&read(file), pass).unwrap_or_else(|err| panic!("{file}: {err:?}"));
+        let v = serde_json::to_value(&k).unwrap();
+        assert_eq!(v["kind"], e["kind"], "{file} kind");
+        assert_eq!(v["algorithm"], e["algorithm"], "{file} algorithm");
+        assert_eq!(v["bits"], e["bits"], "{file} bits");
+        assert_eq!(v["sourceFormat"], e["format"], "{file} format");
+        assert_eq!(
+            v["fingerprintSha256"], e["fingerprintSha256"],
+            "{file} sha256"
+        );
+        assert_eq!(v["fingerprintMd5"], e["fingerprintMd5"], "{file} md5");
+        if k.kind == SshKeyKind::Private {
+            let p = k.private_openssh.as_ref().expect(file);
+            assert!(
+                p.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"),
+                "{file}"
+            );
+            let again = import(p.as_bytes(), None).unwrap();
+            assert_eq!(
+                again.fingerprint_sha256, k.fingerprint_sha256,
+                "{file} re-import"
+            );
+        } else {
+            assert!(k.private_openssh.is_none(), "{file}");
+        }
+    }
+}
+
+#[test]
+fn encrypted_without_passphrase_is_passphrase_required() {
+    for f in ["openssh_ed25519_enc", "pkcs8_rsa_enc.pem"] {
+        assert!(
+            matches!(import(&read(f), None), Err(SshError::PassphraseRequired)),
+            "{f}"
+        );
+    }
+}
+
+#[test]
+fn encrypted_with_wrong_passphrase_is_wrong_passphrase() {
+    let d = read("openssh_ed25519_enc");
+    assert!(matches!(
+        import(&d, Some("nope")),
+        Err(SshError::WrongPassphrase)
+    ));
+}
+
+#[test]
+fn pkcs8_encrypted_wrong_passphrase_is_wrong_passphrase() {
+    let d = read("pkcs8_rsa_enc.pem");
+    assert!(matches!(
+        import(&d, Some("nope")),
+        Err(SshError::WrongPassphrase)
+    ));
+}
+
+#[test]
+fn crlf_bom_and_surrounding_whitespace_are_accepted() {
+    let mut d = b"\xEF\xBB\xBF\r\n  ".to_vec();
+    d.extend(
+        String::from_utf8(read("openssh_ed25519"))
+            .unwrap()
+            .replace('\n', "\r\n")
+            .bytes(),
+    );
+    d.extend(b"\r\n\r\n");
+    let k = import(&d, None).unwrap();
+    assert_eq!(k.fingerprint_sha256, fingerprint_of("openssh_ed25519"));
+}
+
+#[test]
+fn oversized_input_is_rejected_quickly() {
+    let d = vec![b'A'; MAX_IMPORT_BYTES + 1];
+    let t = Instant::now();
+    assert!(matches!(import(&d, None), Err(SshError::TooLarge)));
+    assert!(t.elapsed() < Duration::from_millis(50));
+}
+
+#[test]
+fn random_bytes_are_unknown_format() {
+    assert!(matches!(
+        import(&[0x13u8; 4096], None),
+        Err(SshError::UnknownFormat)
+    ));
+}
+
+#[test]
+fn security_keys_are_marked() {
+    let k = import(&read("ed25519_sk1"), None).unwrap();
+    assert!(k.security_key);
+    assert_eq!(k.algorithm, "sk-ssh-ed25519@openssh.com");
+    assert!(!import(&read("openssh_ed25519"), None).unwrap().security_key);
+}
+
+#[test]
+fn error_codes_are_stable() {
+    assert_eq!(SshError::TooLarge.code(), "SSH_TOO_LARGE");
+    assert_eq!(SshError::UnknownFormat.code(), "SSH_UNKNOWN_FORMAT");
+    assert_eq!(
+        SshError::PassphraseRequired.code(),
+        "SSH_PASSPHRASE_REQUIRED"
+    );
+    assert_eq!(SshError::WrongPassphrase.code(), "SSH_WRONG_PASSPHRASE");
+    assert_eq!(
+        SshError::Unsupported(String::new()).code(),
+        "SSH_UNSUPPORTED"
+    );
+    assert_eq!(SshError::Malformed(String::new()).code(), "SSH_MALFORMED");
+}
