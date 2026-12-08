@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+target
+.output
+.wxt
+packages/core-wasm/pkg
+playwright-report
+test-results
+BAUPLAN.md

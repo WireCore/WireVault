@@ -1,0 +1,20 @@
+services:
+    wirevault_dev:
+        build:
+            context: .
+            dockerfile: ./.docker/dev/Dockerfile
+        container_name: wirevault_dev
+        command: sleep infinity
+        mem_limit: 6g
+        environment:
+            CARGO_BUILD_JOBS: 4
+        ports:
+            - 8080:8080
+        volumes:
+            - .:/workspace
+            - cargo_registry:/usr/local/cargo/registry
+            - cargo_target:/workspace/target
+
+volumes:
+    cargo_registry:
+    cargo_target:
