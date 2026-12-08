@@ -38,7 +38,7 @@ rm -f ./*_enc.pub
 # --- PKCS#1 / PKCS#8 / SEC1 derived from the OpenSSH keys ---
 cp openssh_rsa3072 pkcs1_rsa.pem
 ssh-keygen -q -p -m PEM -N "" -P "" -f pkcs1_rsa.pem >/dev/null
-for k in rsa:rsa3072 ec256:ecdsa256; do
+for k in rsa:rsa3072 ec256:ecdsa256 ec384:ecdsa384 ec521:ecdsa521; do
 	n=${k%%:*}; src=openssh_${k##*:}
 	cp "$src" "tmp_$n.pem"
 	ssh-keygen -q -p -m PEM -N "" -P "" -f "tmp_$n.pem" >/dev/null
@@ -48,6 +48,11 @@ for k in rsa:rsa3072 ec256:ecdsa256; do
 done
 openssl genpkey -algorithm ed25519 -out pkcs8_ed25519.pem
 openssl pkcs8 -topk8 -v2 aes-256-cbc -passout "pass:$PASS" -in pkcs8_ed25519.pem -out pkcs8_ed25519_enc.pem
+# Negative fixtures (not in expected.json): unsupported curve, unsupported key type, unsupported PBES1.
+openssl ecparam -genkey -name secp256k1 -noout | openssl pkcs8 -topk8 -nocrypt -out pkcs8_secp256k1.pem
+openssl ecparam -genkey -name secp256k1 -noout -out sec1_secp256k1.pem
+openssl genpkey -algorithm ed448 | openssl pkcs8 -topk8 -v2 aes-256-cbc -passout "pass:$PASS" -out pkcs8_ed448_enc.pem
+openssl pkcs8 -topk8 -v1 PBE-SHA1-3DES -passout "pass:$PASS" -in pkcs8_ed25519.pem -out pkcs8_ed25519_pbes1.pem
 # SEC1: the first one keeps the "EC PARAMETERS" block that openssl emits by default.
 openssl ecparam -genkey -name prime256v1 -out sec1_ec256.pem
 openssl ecparam -genkey -name secp384r1 -noout -out sec1_ec384.pem
@@ -117,6 +122,10 @@ variants pkcs8_rsa.pem pkcs8 private .ref/rsa.pub false
 variants pkcs8_rsa_enc.pem pkcs8 private .ref/rsa.pub true
 variants pkcs8_ec256.pem pkcs8 private .ref/ec256.pub false
 variants pkcs8_ec256_enc.pem pkcs8 private .ref/ec256.pub true
+variants pkcs8_ec384.pem pkcs8 private .ref/ec384.pub false
+variants pkcs8_ec384_enc.pem pkcs8 private .ref/ec384.pub true
+variants pkcs8_ec521.pem pkcs8 private .ref/ec521.pub false
+variants pkcs8_ec521_enc.pem pkcs8 private .ref/ec521.pub true
 variants pkcs8_ed25519.pem pkcs8 private .ref/pkcs8_ed25519.pub false
 variants pkcs8_ed25519_enc.pem pkcs8 private .ref/pkcs8_ed25519.pub true
 variants sec1_ec256.pem sec1 private .ref/sec1_ec256.pub false

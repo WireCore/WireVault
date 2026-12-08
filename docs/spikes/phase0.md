@@ -10,8 +10,8 @@ Importer: `wirevault_core::ssh::import`. Crates: `ssh-key` 0.7, `pkcs8` 0.11, `r
 | OpenSSH private, unencrypted | ok | ok | ok | ok |
 | OpenSSH private, encrypted (bcrypt/aes256-ctr) | ok | ok | ok | n/a |
 | PKCS#1 PEM | n/a | ok | n/a | n/a |
-| PKCS#8 PEM, unencrypted | ok | ok | ok (P-256) | n/a |
-| PKCS#8 PEM, PBES2 (aes-256-cbc) | ok | ok | ok (P-256) | n/a |
+| PKCS#8 PEM, unencrypted | ok | ok | ok (P-256/384/521) | n/a |
+| PKCS#8 PEM, PBES2 (aes-256-cbc) | ok | ok | ok (P-256/384/521) | n/a |
 | SEC1 PEM (`EC PRIVATE KEY`, with and without `EC PARAMETERS`) | n/a | n/a | ok | n/a |
 | OpenSSH public line | ok | ok | ok | ok |
 | RFC 4716 public | ok | ok | ok (P-256) | n/a |
@@ -24,4 +24,4 @@ Importer: `wirevault_core::ssh::import`. Crates: `ssh-key` 0.7, `pkcs8` 0.11, `r
 Notes:
 - For certificates the fingerprint is that of the certified key, as `ssh-keygen -l` prints it.
 - Inputs above 64 KiB are rejected before parsing; non-UTF-8 input is `SSH_UNKNOWN_FORMAT`.
-- Encrypted PKCS#8: every decrypt failure is reported as `SSH_WRONG_PASSPHRASE`, including an unsupported PBES2 scheme.
+- Encrypted PKCS#8: only a failed decrypt or a garbage plaintext is `SSH_WRONG_PASSPHRASE`; unsupported encryption schemes or key types (Ed448, secp256k1, ...) are `SSH_UNSUPPORTED`.

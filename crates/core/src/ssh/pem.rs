@@ -53,18 +53,43 @@ pub fn private(
 
 fn pkcs8_encrypted(der: &[u8], passphrase: Option<&str>) -> Result<KeypairData, SshError> {
     let pass = passphrase.ok_or(SshError::PassphraseRequired)?;
-    let info = EncryptedPrivateKeyInfoRef::try_from(der).map_err(malformed)?;
-    let plain = info.decrypt(pass).map_err(|_| SshError::WrongPassphrase)?;
-    // A wrong passphrase can pass the CBC padding check (about 1 in 256), then the plaintext is garbage.
-    pkcs8(plain.as_bytes()).map_err(|_| SshError::WrongPassphrase)
+    // Schemes pkcs5 cannot even parse (e.g. PKCS#12 PBE) end up here.
+    let info = EncryptedPrivateKeyInfoRef::try_from(der)
+        .map_err(|e| SshError::Unsupported(format!("PKCS#8 encryption scheme: {e:?}")))?;
+    use pkcs8::{Error as E, pkcs5::Error as P5};
+    let plain = info.decrypt(pass).map_err(|e| match e {
+        // Wrong key: bad CBC padding, or a plaintext that is no PrivateKeyInfo.
+        E::EncryptedPrivateKey(P5::DecryptFailed) | E::Asn1(_) | E::KeyMalformed(_) => {
+            SshError::WrongPassphrase
+        }
+        // Unknown PBES1/PBES2 scheme or bad parameters: not the user's passphrase.
+        other => SshError::Unsupported(format!("PKCS#8 encryption: {other:?}")),
+    })?;
+    // Padding can pass by chance (about 1 in 256), then the plaintext is garbage. A valid one
+    // that we cannot convert keeps its own Unsupported/Malformed error.
+    let info =
+        PrivateKeyInfoRef::try_from(plain.as_bytes()).map_err(|_| SshError::WrongPassphrase)?;
+    pkcs8_info(&info)
 }
 
 fn pkcs8(der: &[u8]) -> Result<KeypairData, SshError> {
-    let info = PrivateKeyInfoRef::try_from(der).map_err(malformed)?;
+    pkcs8_info(&PrivateKeyInfoRef::try_from(der).map_err(malformed)?)
+}
+
+fn pkcs8_info(info: &PrivateKeyInfoRef<'_>) -> Result<KeypairData, SshError> {
     let key = info.private_key.as_bytes();
     match info.algorithm.oid.to_string().as_str() {
         OID_RSA => rsa_private(key),
-        OID_EC => ec_private(key, None),
+        OID_EC => {
+            let curve = info
+                .algorithm
+                .parameters
+                .as_ref()
+                .and_then(|p| p.decode_as::<der::asn1::ObjectIdentifier>().ok())
+                .map(|o| o.to_string())
+                .ok_or_else(|| SshError::Unsupported("EC key without named curve".into()))?;
+            ec_private(key, Some(&curve))
+        }
         OID_ED25519 => match key {
             // CurvePrivateKey: OCTET STRING wrapping the 32 byte seed.
             [0x04, 0x20, seed @ ..] if seed.len() == 32 => {
@@ -87,10 +112,10 @@ fn ec_private(sec1_der: &[u8], curve: Option<&str>) -> Result<KeypairData, SshEr
     use der::Decode;
     use elliptic_curve::sec1::ToSec1Point;
     let ec = EcPrivateKey::from_der(sec1_der).map_err(malformed)?;
-    let named = match &ec.parameters {
-        Some(sec1::EcParameters::NamedCurve(oid)) => Some(oid.to_string()),
-        None => curve.map(str::to_string),
-    };
+    let mut named: Vec<String> = curve.map(str::to_string).into_iter().collect();
+    if let Some(sec1::EcParameters::NamedCurve(oid)) = &ec.parameters {
+        named.push(oid.to_string());
+    }
     let sk = ec.private_key;
     let by_len = match sk.len() {
         32 => OID_P256,
@@ -102,7 +127,7 @@ fn ec_private(sec1_der: &[u8], curve: Option<&str>) -> Result<KeypairData, SshEr
             )));
         }
     };
-    if named.as_deref().is_some_and(|n| n != by_len) {
+    if named.iter().any(|n| n != by_len) {
         return Err(SshError::Unsupported(format!("EC curve {named:?}")));
     }
     let pair = match by_len {

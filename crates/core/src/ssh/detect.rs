@@ -1,5 +1,7 @@
 //! Input normalisation and format detection.
 
+use zeroize::Zeroizing;
+
 use super::{SourceFormat, SshError};
 
 pub enum Detected {
@@ -13,10 +15,19 @@ pub enum Detected {
 }
 
 /// Strips BOM and surrounding whitespace, converts CRLF to LF.
-pub fn normalize(data: &[u8]) -> Result<String, SshError> {
+pub fn normalize(data: &[u8]) -> Result<Zeroizing<String>, SshError> {
     let text = std::str::from_utf8(data).map_err(|_| SshError::UnknownFormat)?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    Ok(text.trim().replace("\r\n", "\n"))
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).trim();
+    // Pre-sized so it never reallocates (a realloc would leave an unzeroized copy behind).
+    let mut out = Zeroizing::new(String::with_capacity(text.len()));
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' && chars.peek() == Some(&'\n') {
+            continue;
+        }
+        out.push(c);
+    }
+    Ok(out)
 }
 
 pub fn detect(text: &str) -> Result<Detected, SshError> {
