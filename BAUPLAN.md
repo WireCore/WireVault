@@ -1,0 +1,825 @@
+# WireVault: Bauplan für einen eigenen Passwort- und Secret-Manager
+
+Status: Entwurf v0.8, 2026-12-09. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
+
+Aufwandsangaben (S/M/L) sind Schätzungen. Aussagen über Bibliotheken, die vor der Umsetzung geprüft werden müssen, sind mit **Spike** markiert. Grundlage sind die Projekte WireTerm-Server, WireTerm (Tauri), CustomerAccountCenter/Frontend, WireLock/browser-extension und WireCloud sowie eine Recherche vom 2026-12-08 (Quellen in Abschnitt 17).
+
+---
+
+## 1. Zweck und Abgrenzung
+
+WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowledge-Verschlüsselung, vergleichbar mit 1Password und Bitwarden. Er läuft standalone per Docker Compose oder eingebunden in WireCloud.
+
+**Ziele**
+- Zugangsdaten, SSH-Keys, API-Keys, TOTP und Notizen für Personen und Teams sicher speichern und teilen.
+- Alle Zielgruppen gut abdecken (F1): Privatnutzer und Familien (einfache Bedienung, Autofill), Teams und Firmen (Teilen, Rechte, Recovery, Audit), IT und Entwickler (SSH, CLI, Automation).
+- Zero-Knowledge: Der Server sieht nie Klartext, auch keine Metadaten wie Titel oder URLs.
+- SSH ist ein Kernthema, nicht nur ein Eintragstyp: Upload in allen gängigen Formaten, Erzeugen, SSH-Agent, Anbindung an WireTerm.
+- Prüfung auf geleakte Passwörter (HIBP) und Vault-Health.
+- API-first: Alles, was die Oberflächen können, geht über eine dokumentierte API (OpenAPI). Dazu eine CLI und Anbindungen für Automation und KI-Agenten.
+- Einfacher Betrieb: Ein Image auf Docker Hub plus MariaDB, eine `docker-compose.yml`.
+- Gleiche Konventionen wie WireTerm, damit Wissen und Code wiederverwendbar sind.
+
+**Nicht-Ziele (vorerst, Vorschlag)**
+- Keine Mobile-Apps im ersten Release (F2). Die Browser-Extension ist eingeplant (Phase 3).
+- Passkeys kommen mit der Browser-Extension (Phase 3), nicht in Desktop oder Web.
+- Kein SAML und kein SCIM. Föderation kommt über WireCloud.
+- Kein Klartext-Zugriff des Servers, auch nicht für Admin-Funktionen. Server-seitige Suche, Server-seitiger HIBP-Abgleich gespeicherter Passwörter usw. sind damit ausgeschlossen.
+
+---
+
+## 2. Entscheidungen
+
+| # | Thema | Entscheidung | Status |
+|---|---|---|---|
+| D1 | Backend | Node + Fastify, Struktur wie WireTerm-Server | gesetzt |
+| D2 | Datenbank | Prisma mit MariaDB als primärer Datenbank | gesetzt |
+| D3 | Web-Frontend | Vue 3, Struktur wie CustomerAccountCenter/Frontend | gesetzt |
+| D4 | Desktop | Tauri 2, Struktur wie WireTerm-Client | gesetzt |
+| D5 | Veröffentlichung | Open Source auf GitHub, Images auf Docker Hub, Installation per `docker-compose.yml` | gesetzt |
+| D6 | WireCloud | Einbindung wie WireTerm (`AUTH_MODE=wirecloud`) | gesetzt |
+| D7 | Leak-Check | Prüfung gegen Have I Been Pwned (Pwned Passwords) | gesetzt |
+| D8 | SSH-Keys | Erzeugen und Hochladen in allen gängigen Formaten | gesetzt |
+| D9 | Automation | CLI, API, MCP prüfen | gesetzt (MCP-Umfang: F4) |
+| D10 | Repo-Struktur | Monorepo mit npm-Workspaces und Cargo-Workspace (Abschnitt 4) | gesetzt |
+| D11 | Krypto-Kern | Ein Rust-Kern, nativ für Desktop und CLI, als WASM fürs Web (Abschnitt 6) | gesetzt (F3) |
+| D12 | Kryptoschema | Das WireTerm-Schema (Argon2id, X25519, XChaCha20-Poly1305, HKDF, Recovery-Codes, Key-Versionen) übernehmen und erweitern | gesetzt |
+| D13 | Auslieferung | Ein Docker-Image `wirecore/wirevault`: Fastify liefert API und Web-App aus | gesetzt |
+| D14 | Lizenz | AGPL-3.0-only wie WireTerm-Server, für alle Teile des Monorepos | gesetzt (F7) |
+| D15 | UI-Bibliothek | WireLayer (`@wirecore/wirelayer-vue`, `-recipes`, `-blocks-vue`). WireComponents und wirestyle sind veraltet. | gesetzt |
+| D16 | Versionierung | Eine Versionsnummer für alle Teile. Ein Tag `X.Y.Z` erzeugt Image, Desktop-Builds und CLI-Binaries. | gesetzt |
+| D17 | MCP | Lokal in der CLI, gibt Referenzen statt Werten zurück. Klartext nur per Opt-in mit Freigabe in der Desktop-App. Kein MCP auf dem Server. | gesetzt (F4) |
+| D18 | Zielgruppe | Alle Bereiche gleichwertig: Privat, Teams/Firmen, IT/Entwickler | gesetzt (F1) |
+| D19 | Browser-Extension | Eigener Client mit Autofill (Chrome/Edge/Firefox, später Safari), Struktur wie WireLock/browser-extension (WXT + Vue) | gesetzt (F2) |
+| D20 | Mobile-Apps | Nicht im Umfang bis auf Weiteres, Phase „Später“ | gesetzt (F2) |
+| D21 | Account-Recovery | Org-Admins können Konten von Mitgliedern wiederherstellen; pro Organisation abschaltbar | gesetzt (F6) |
+| D22 | Passwörter | Zwei Passwörter: Login (better-auth bzw. WireCloud) und Master-Passwort, wie WireTerm | gesetzt (F5) |
+| D23 | Reihenfolge | Browser-Extension (Phase 3) vor Desktop (Phase 4) | gesetzt (F10) |
+| D24 | Code-Signing | Vorerst ohne Kosten (unsigniert wie WireTerm), Signierung ist für später eingeplant (11.2) | gesetzt (F8) |
+| D26 | Eintragsmodell | Einträge bestehen aus typisierten Feldern; Eintragstypen sind Vorlagen. Eigene Felder an jedem Eintrag, eigene Typen für User und Organisationen (8.1) | gesetzt |
+| D27 | Vorlagen-Änderungen | Weich verbunden: neue Vorlagenfelder erscheinen bei allen Einträgen des Typs, entfernte Felder bleiben als eigene Felder erhalten | gesetzt (R2) |
+| D28 | Team-Zugriff | Team-Schlüssel; neue Mitglieder bekommen ihn automatisch von einem geöffneten berechtigten Client. Optional betreibt eine Org einen Provisioner für sofortige Freigabe rund um die Uhr. Gleicher Ablauf standalone und mit WireCloud (6.4) | gesetzt (R1) |
+| D29 | Offline | Offline bearbeiten mit Zusammenführen auf Feldebene, ab der Desktop-App (Phase 4) | gesetzt (R3) |
+| D30 | Schlüsselschema-Erweiterungen | Notfallzugriff, Vier-Augen-Freigabe, Entsperren per FIDO2/Biometrie und Travel Mode kommen; das Schema sieht sie von Anfang an vor (6.5) | gesetzt (R4) |
+| D31 | Vaults und Collections | Ein Eintrag liegt in genau einem Vault (Rechte hängen am Vault). Zusätzlich Collections zum Gruppieren über Vaults hinweg, ohne eigene Rechte (8.2) | gesetzt (R5) |
+| D32 | Passkeys | Speichern und Nutzen von Passkeys kommt direkt mit der Browser-Extension (Phase 3) | gesetzt (R6) |
+| D33 | Freigaben | Send, Reverse Send und Einzelfreigabe von Einträgen kommen (6.7) | gesetzt (R7) |
+| D34 | Mobile-Tauglichkeit | Der Rust-Kern bleibt mobil-tauglich: keine Desktop-Abhängigkeiten im Kern, CI baut ihn auch für Android | gesetzt (R8) |
+| D35 | Schlüssel pro Mitgliedschaft | Jede Org-Mitgliedschaft hat ein eigenes Keypair unter dem User Key. Org-Recovery gibt nur die Daten dieser Org frei (6.2) | gesetzt (P1) |
+| D36 | Admins und Org-Vaults | Owner und Admins können alle Org-Vaults lesen, pro Org abschaltbar. Ist es aus, kann der letzte Verwalter eines Vaults nicht austreten | gesetzt (P2) |
+| D37 | Provisioner früh | Schlanker Provisioner schon in Phase 2, volle CLI in Phase 5 | gesetzt (P3) |
+| D38 | Vertrauen in Org-Schlüssel | Risiko hingenommen und sichtbar gemacht: Org-Fingerprint beim Beitritt, Audit-Log, Mail bei Recovery; später Key Transparency | gesetzt (P4) |
+| D25 | Name | „WireVault“ ist fest. Repo `github.com/WireCore/WireVault`, Images `wirecore/wirevault` und `ghcr.io/wirecore/wirevault` | gesetzt (F9) |
+
+---
+
+## 3. Architektur
+
+```
+                         ┌────────────────────────────────────────┐
+                         │  Docker-Image wirecore/wirevault       │
+  Browser ── HTTPS ───►  │  Fastify: /api/*  (JSON, OpenAPI)      │
+  (Web-App, WASM-Kern)   │           /*      (Vue-Build, statisch)│ ──► MariaDB
+                         │           /wc/v1/* (WireCloud-Events)  │ ──► Volume: Anhänge
+  Desktop (Tauri) ─────► │  Server speichert nur Ciphertext       │
+  Browser-Extension ───► │                                        │
+  CLI (Rust) ──────────► └────────────────────────────────────────┘
+      │                                   ▲
+      │ lokaler Socket                    │ JWT (EdDSA, JWKS)
+      ▼                                   │
+  WireTerm, Skripte, MCP-Clients      WireCloud (optional)
+```
+
+- **Server:** Speichert verschlüsselte Blobs, Schlüssel-Grants, Rechte, Audit-Log. Er prüft Rechte, entschlüsselt aber nie. Dadurch ist er klein und leicht zu prüfen, und ein Datenbank-Dump verrät nichts außer der Struktur (Anzahl Einträge, Größen, Zeitstempel).
+- **Clients:** Alle Krypto-Operationen laufen im Client. Web, Desktop und CLI nutzen denselben Rust-Kern (D11).
+- **Desktop-Integration:** Die entsperrte Desktop-App bietet einen lokalen Socket (Unix-Socket bzw. Named Pipe). CLI, WireTerm und der MCP-Server können darüber Werte anfordern, ohne selbst das Master-Passwort zu kennen. Jede Anfrage braucht eine Freigabe in der Desktop-App, das Muster ist die 1Password-Desktop-Integration. Das beantwortet zwei häufige Wünsche: „CLI an die entsperrte GUI hängen“ und „CLI zu langsam“.
+- **Extension und Desktop:** Ist die Desktop-App installiert, entsperrt sie die Browser-Extension mit (Native Messaging). Bei Bitwarden ist das ein Wunsch mit 326 Votes. Ohne Desktop-App funktioniert die Extension eigenständig.
+
+---
+
+## 4. Repo-Struktur (D10)
+
+Du hast mir die Wahl überlassen. Ich empfehle **ein Monorepo** `github.com/WireCore/WireVault`, anders als bei WireTerm.
+
+```
+WireVault/
+├── apps/
+│   ├── server/        Fastify + Prisma (Layout wie WireTerm-Server: config/, routes/, services/, lib/, utils/, templates/)
+│   ├── web/           Vue 3 + Vite + WireLayer (Layout wie CAC-Frontend)
+│   ├── desktop/       Tauri 2; nutzt die Vue-Oberfläche aus apps/web bzw. packages/ui
+│   └── extension/     Browser-Extension (WXT + Vue, Layout wie WireLock/browser-extension), nutzt core-wasm und packages/ui
+├── crates/
+│   ├── core/          Rust: Kryptoschema, Item-Modelle, SSH-Key-Parser, Import-Parser, Sync-Logik
+│   ├── core-wasm/     wasm-bindgen-Hülle um core für die Web-App
+│   └── cli/           Rust-Binary `wirevault` (CLI, Agent-Modus, MCP-Server)
+├── packages/
+│   ├── api-types/     Aus dem OpenAPI-Schema generierte TS-Typen und Client
+│   └── ui/            Gemeinsame Vue-Komponenten und Seiten (Web und Desktop)
+├── docker/            prod- und dev-Dockerfiles, docker-compose.yml, docker-compose.prod.yml
+├── docs/              CLIENT.md (Protokoll), Kryptografie, Self-Hosting
+└── .github/workflows/ ci.yml, release.yml, api-docs.yml
+```
+
+**Warum Monorepo:**
+- Web, Desktop und CLI teilen den Krypto-Kern. Ändert sich das Schema, müssen alle Teile im selben Commit mitziehen. Mit getrennten Repos braucht man dafür Paket-Releases und Versionsabgleich.
+- Web, Desktop und Browser-Extension teilen die Vue-Oberfläche. Bei WireTerm gibt es keine Web-App, deshalb stellt sich die Frage dort nicht.
+- Die API-Typen werden aus dem Server erzeugt und von den Clients direkt importiert.
+- Eine gemeinsame Version (D16) beantwortet die Frage „Welcher Client passt zu welchem Server?“. WireTerm hat dort heute schon eine Lücke (Client 0.1.6, Server 1.2.0).
+
+**Was es kostet:**
+- Die CI braucht Pfadfilter, damit eine Server-Änderung nicht drei Desktop-Builds auslöst.
+- Ein Release erzeugt immer alle Artefakte, auch wenn sich nur der Server geändert hat.
+- Der Desktop-Build läuft unter Windows (wie WireTerm unter `C:\Projekte\…`), Server und Web unter WSL in Docker. Das Repo wird dann zweimal ausgecheckt. Das ist bei WireTerm durch die getrennten Repos heute schon so ähnlich.
+
+**Verworfen:** Getrennte Repos wie bei WireTerm. Das lohnt sich erst, wenn die Teile wirklich unabhängig sind. Hier hängen sie über den Krypto-Kern und das Protokoll eng zusammen.
+
+**Das Hosting-Deployment** (k3s-Manifeste für die WireCore-Instanz) bleibt wie bei WireTerm ein eigenes GitLab-Repo (`gitlab.com/wirecore/wirevault/backend`), das das Docker-Hub-Image zieht.
+
+---
+
+## 5. Tech-Stack
+
+**Server (`apps/server`)**, übernommen aus WireTerm-Server:
+- Node 26, TypeScript, ESM; fastify 5 mit @fastify/cookie, cors, helmet, rate-limit, swagger, static (neu für die Web-App)
+- Prisma 7 mit `@prisma/adapter-mariadb`, `prisma.config.ts`, `DATABASE_URL` / `DATABASE_URL_FILE`
+- better-auth mit den Plugins `organization`, `multiSession`, `openAPI` und `@better-auth/api-key` (lokaler Modus)
+- jose für die WireCloud-JWTs; das Modul `lib/wirecloud/` aus WireTerm-Server übernehmen
+- Validierung mit Fastify-JSON-Schema und `additionalProperties: false`, zentraler Error-Handler, Fehlercodes in `utils/ErrorCodes`
+- Scalar für die API-Doku, nodemailer, OpenTelemetry, nunjucks-Templates (de/en)
+- vitest mit gemockter Datenbank, ESLint mit eslint-plugin-security, Prettier
+
+**Web (`apps/web`, `packages/ui`)**, übernommen aus dem CAC-Frontend:
+- Vue 3.5, Vite 8, Tailwind 4, WireLayer, lucide-vue-next
+- pinia, vue-router, vue-i18n (de und en, Englisch als Quelle wie bei WireTerm)
+- better-auth/vue mit SSO-Client für den WireCloud-Login
+- `@tanstack/vue-query` für die API; kein GraphQL (API ist REST mit OpenAPI)
+- `core-wasm` für alle Krypto-Operationen, läuft in einem Web Worker, damit Argon2id die UI nicht blockiert
+
+**Desktop (`apps/desktop`)**, übernommen aus dem WireTerm-Client:
+- Tauri 2, gleiche Vue-Oberfläche, Rust-Backend mit `crates/core`
+- `keyring` für den Geräteschlüssel, `zeroize`, tauri-plugin-updater (GitHub Releases, minisign)
+- WireCloud-Login per PKCE wie `cloud/wirecloud.rs` in WireTerm
+
+**Browser-Extension (`apps/extension`)**
+- **Vorlage:** `../WireLock/browser-extension`. Daraus übernommen:
+  - WXT 0.20 mit `@wxt-dev/module-vue` und Tailwind 4 (`wxt.config.ts`), Manifest V3, ein Codebestand für Chrome, Edge und Firefox (`build`, `build:firefox`, `zip`, `zip:firefox`)
+  - Layout `entrypoints/` (popup, background, neu: content-Scripts), `components/`, `composables/`, `utils/`, `types/`, vitest
+  - Sitzung über `storage.session` (nur im Arbeitsspeicher, weg beim Beenden des Browsers) plus `alarms` für das Auto-Lock (`utils/session.ts`)
+- **Nicht übernommen:**
+  - `utils/crypto.ts` (PBKDF2 mit 100.000 Runden und AES-GCM). WireVault nutzt stattdessen `core-wasm` mit Argon2id und dem Schema aus Abschnitt 6.
+  - `@heroicons/vue`. WireVault nutzt WireLayer und lucide wie Web und Desktop, damit `packages/ui` in allen drei Clients funktioniert.
+- Popup und Seitenleiste mit Vue und `packages/ui`, Krypto über `core-wasm` (MV3 braucht dafür `wasm-unsafe-eval` in der CSP).
+- Content-Script erkennt Login-, Registrierungs-, Karten- und Adressformulare und füllt aus. Mehrseitige Logins (Benutzername und Passwort auf getrennten Seiten) von Anfang an berücksichtigen; bei Proton ist das ein Wunsch mit 1.890 Votes.
+- Speichern-Dialog nach dem Login, Passwort-Generator im Feld, TOTP nach dem Ausfüllen in die Zwischenablage.
+- Passkeys (D32): Ein Script im Seitenkontext ersetzt `navigator.credentials.create/get`, die Extension erzeugt bzw. signiert mit dem Schlüssel aus dem Vault. Rückfall auf den Browser bzw. Sicherheitsschlüssel, wenn der Nutzer das möchte. **Spike** in Phase 0: Verhalten in Chrome, Edge und Firefox, Zusammenspiel mit dem eingebauten Passkey-Dialog des Browsers.
+- Matching per eTLD+1 (Public Suffix List), optional exakter Host, Regex oder „nie ausfüllen“ pro URL.
+- Veröffentlichung im Chrome Web Store, bei Firefox Add-ons und Edge Add-ons. Die Stores prüfen jede Version, das verlängert Releases um Tage. Self-Hoster tragen ihre Server-URL ein.
+
+**CLI (`crates/cli`)**
+- Rust-Binary, nutzt `crates/core`. Releases für Linux, macOS und Windows über GitHub Releases. Später auch Homebrew, winget, apt.
+- Begründung für Rust statt Node: ein Binary ohne Runtime, schneller Start. Bitwardens `bw` ist in Node gebaut und wird oft als langsam kritisiert.
+
+---
+
+## 6. Kryptografie (D11, D12)
+
+### 6.1 Ein Kern für alle Clients
+
+Bitwarden hat seine Clients in den letzten Jahren auf ein Rust-SDK umgestellt, das als WASM in die Web-Clients geht. Ich schlage dasselbe vor:
+
+- `crates/core` enthält Schema, Ableitungen, Ver- und Entschlüsselung, SSH-Parser und Import-Parser.
+- Der Kern bleibt plattformneutral (D34): keine Abhängigkeiten auf Tauri, Dateisystem-Pfade oder OS-Schlüsselspeicher. Solche Dinge liegen in Desktop, CLI und `core-wasm`. Die CI baut den Kern zur Kontrolle auch für `aarch64-linux-android`.
+- Desktop und CLI binden den Kern nativ ein, die Web-App als WASM.
+- Vorteil: Eine Implementierung, ein Satz Testvektoren, keine Abweichungen zwischen Web und Desktop. WebCrypto kann weder Argon2 noch XChaCha20, man bräuchte im Browser ohnehin WASM- oder JS-Bibliotheken.
+- Nachteil: Die Web-App braucht Rust im Build (wasm-pack) und lädt ein WASM-Bundle. Die Größe ist zu messen (**Spike**).
+- Teile des Codes lassen sich aus `WireTerm/src-tauri/src/cloud/crypto.rs` übernehmen (gleiche Crates: argon2, chacha20poly1305, x25519-dalek, hkdf).
+- Verworfene Alternative: TypeScript-Kern mit `@noble/*` und `hash-wasm` fürs Web, Rust für Desktop und CLI. Das wären zwei Implementierungen, die über Testvektoren gleich gehalten werden müssten. Bleibt nur als Notfallplan, falls der Spike in Phase 0 scheitert.
+
+### 6.2 Schlüsselhierarchie
+
+Wie in WireTerm, erweitert um Vaults und Items:
+
+```
+Master-Passwort ──Argon2id(salt, params pro User)──► Master Key (KEK)
+                                                         │ entschlüsselt
+                                                         ▼
+                                            User Key (X25519-Keypair, privat gewrappt)
+                                                │                       │
+                                                │ direkt                │ X25519 + HKDF, eins pro Org
+                                                │ (privates Vault)      ▼
+                                                │                  Membership Key (X25519-Keypair pro Org-Mitgliedschaft;
+                                                │                       │          zusätzlich an den Org Key gewrappt, wenn Recovery aktiv)
+                                                │                       │
+                                                │                  Team Key (X25519-Keypair pro Team,
+                                                │                       │        privat gewrappt pro Membership Key)
+                                                ▼                       ▼
+                                            Vault Key (symmetrisch, pro Vault, versioniert;
+                                                       Org-Vaults zusätzlich an den Org Key, wenn D36 aktiv)
+                                                         │ XChaCha20-Poly1305
+                                                         ▼
+                                            Item Key (pro Item) ──► Item-Daten (alle Felder, inkl. Titel und URL)
+```
+
+- **Zwei Passwörter wie bei WireTerm:** Login-Passwort (better-auth bzw. WireCloud) und Master-Passwort sind getrennt. Das Master-Passwort verlässt nie das Gerät. Im WireCloud-Modus ist das ohnehin nötig, weil der Login bei WireCloud liegt. Proton-Nutzer wünschen sich genau das (2.787 Votes). Nachteil: Man muss sich zwei Passwörter merken. Entschieden (D22).
+- **Schlüssel pro Mitgliedschaft (D35):** Ein Konto kann Mitglied mehrerer Organisationen sein (WireCloud erlaubt das). Jede Mitgliedschaft hat deshalb ein eigenes Keypair, dessen privater Teil mit dem User Key gewrappt ist. Alles, was zu einer Org gehört (Team Keys, Einzelfreigaben innerhalb der Org, Org-Key für Admins), wird an den Membership Key gewrappt, nicht an den User Key. Private Vaults hängen direkt am User Key. Eine Recovery oder Kompromittierung in Org A berührt so weder Org B noch private Daten. Einzelfreigaben zwischen Personen ohne gemeinsame Org gehen an den User Key.
+- **Mehrere Wege zum User Key:** Master-Passwort, Recovery-Codes und später FIDO2 wrappen jeweils denselben privaten User Key. Alle liegen in einer Tabelle `UserKeyWrap` mit dem Typ des Weges. Ein neuer Entsperrweg ist damit nur ein neuer Typ, keine Schemaänderung (6.5).
+- **Argon2id:** Startwerte m=64 MiB, t=3, p=1 (über dem OWASP-Minimum, auf Bitwarden-Niveau). Die Parameter werden pro User gespeichert, damit sie erhöht werden können.
+- **AEAD:** XChaCha20-Poly1305 mit zufälliger 192-bit-Nonce. Ein Eintrag wird als ein Blob verschlüsselt (alle Felder zusammen). AAD des Blobs = Item-ID, Item-Key-Version und Schema-Version. Die Bindung an das Vault steckt in der AAD des gewrappten Item Keys (Vault-ID, Vault-Key-Version). So kann der Server weder Blobs zwischen Einträgen noch Item Keys zwischen Vaults vertauschen, und Verschieben bleibt ohne Neuverschlüsselung der Daten möglich. Algorithmus und Version stehen als Text im Ciphertext-Header (wie WireTerm), damit später gewechselt werden kann.
+- **Item Keys:** Ein Item lässt sich in ein anderes Vault verschieben, ohne die Daten neu zu verschlüsseln. Nur der Item Key wird neu gewrappt. Bitwarden macht das seit 2024 genauso.
+- **Rotation:** Vault Keys und Item Keys sind versioniert (`keyId`). Verliert jemand den Zugriff (Team verlassen, Einzelfreigabe zurückgenommen, Vier-Augen-Freigabe abgelaufen), führt der nächste berechtigte Client eine vollständige Rotation durch:
+  - neuer Vault Key (bzw. bei Einzelfreigaben nur der betroffene Eintrag),
+  - für jeden Eintrag ein neuer Item Key, Daten und Versionsverlauf werden neu verschlüsselt,
+  - Anhänge haben je einen eigenen Schlüssel, der mit dem Item Key gewrappt ist. Sie werden neu verschlüsselt; bei großen Vaults läuft das im Hintergrund mit Fortschrittsanzeige.
+  - Bis die Rotation fertig ist, steht das Vault als „Rotation läuft“ in der Oberfläche.
+  - WireTerm hat dafür schon `stale-keys` und `rewrap`. Bei Bitwarden lassen sich Org-Keys nicht rotieren, das ist dort eine bekannte Schwäche.
+  - Was die Rotation leistet: Ausgeschiedene können spätere Änderungen nicht mehr lesen. Was sie nicht leistet: Werte, die jemand schon gesehen oder zwischengespeichert hat, bleiben ihm bekannt. Deshalb schlägt die Oberfläche nach dem Austritt vor, die Passwörter in betroffenen Vaults zu ändern (Liste „Rotation empfohlen“).
+- **User Key rotieren:** möglich, z. B. nach einem Verdacht auf Kompromittierung oder nach einer Org-Recovery (dann wird es automatisch angeboten). Der Client erzeugt ein neues Keypair und wrappt alle Grants, die er lesen kann, neu.
+- **Recovery-Codes:** Etwa 8 Codes, jeder wrappt den privaten User Key (wie WireTerm).
+- **Account-Recovery durch Org-Admins (D21):**
+  - Jede Organisation hat ein eigenes X25519-Keypair (Org Key). Der private Org Key ist an die Membership Keys aller Owner und Admins gewrappt.
+  - Ist Recovery in der Organisation aktiv, wrappt der Client eines Mitglieds seinen privaten **Membership Key** zusätzlich mit dem öffentlichen Org Key. Das passiert beim Beitritt oder beim Einschalten der Richtlinie; das Mitglied sieht einen Hinweis und den Org-Fingerprint (D38).
+  - Wiederherstellung: Das Mitglied legt ein neues Master-Passwort und damit einen neuen User Key an. Der Client eines Admins entschlüsselt den Membership Key und wrappt ihn für den neuen User Key. Der Admin bekommt dabei nur Zugriff auf die Daten dieser Org, die er als Admin ohnehin sehen kann (D36), nie auf private Vaults oder andere Orgs.
+  - Private Vaults und andere Orgs kommen nur über die eigenen Recovery-Codes bzw. die Recovery der jeweiligen Org zurück. Das steht beim Einrichten des Kontos deutlich da.
+  - Jede Wiederherstellung landet im Audit-Log, das Mitglied bekommt eine Mail. Danach wird die Rotation des Membership Keys angeboten.
+  - Schaltet die Organisation Recovery ab, werden alle Recovery-Wraps gelöscht. Verlässt ein Mitglied die Organisation, wird sein Membership Key samt Grants gelöscht.
+- **Admins und Org-Vaults (D36):** Ist die Org-Richtlinie „Admins sehen alle Org-Vaults“ aktiv (Standard), wird jeder Vault Key eines Org-Vaults zusätzlich an den Org Key gewrappt. Kein Org-Vault geht verloren, wenn Mitglieder austreten. Ist sie aus, werden diese Wraps gelöscht, und der Server verhindert, dass der letzte Verwalter eines Vaults die Org verlässt oder entfernt wird, bevor er die Verwaltung übergeben hat.
+- **Später:** hybride Post-Quantum-Grants (X25519 + ML-KEM) und Signaturen (Ed25519) für Grants. Ein Secret Key nach 1Password-Vorbild ist zurückgestellt; er schützt besser gegen Server-Dumps, erschwert aber die Bedienung.
+
+### 6.3 Was der Server sieht
+
+Nur IDs, Rechte, Zeitstempel, Größen, Revisionsnummern und die gewrappten Schlüssel. Auch der Eintragstyp ist verschlüsselt. Mit eigenen Typen (D26) würde er sonst etwas über den Inhalt verraten, und Limits pro Typ braucht niemand. Suche, Sortierung nach Titel und Vault-Health laufen im Client auf den entschlüsselten Daten.
+
+### 6.4 Team-Zugriff ohne manuelle Bestätigung (D28)
+
+Ziel: Wird jemand in WireCloud oder lokal einem Team hinzugefügt, bekommt er die Vaults des Teams ohne weiteren Klick.
+
+- **Team Keys:** Jedes Team hat ein X25519-Keypair. Vault Keys werden mit dem öffentlichen Team Key gewrappt, nicht für jedes Mitglied einzeln. Jeder, der ein Vault verwaltet, kann es einem Team freigeben, ohne den privaten Team Key zu kennen. Ein neues Mitglied braucht nur einmal den privaten Team Key und bekommt damit alle Vaults des Teams auf einmal.
+- **Automatische Bestätigung im Hintergrund:**
+  - Der Server legt beim Hinzufügen (WireCloud-Event `team.member_added` bzw. lokale Aktion) einen offenen Auftrag „Team Key an Mitglied X“ an.
+  - Jeder geöffnete Client, der den privaten Team Key hat und laut Org-Richtlinie bestätigen darf, holt offene Aufträge per Sync oder Push und wrappt den Team Key für den öffentlichen Schlüssel des neuen Mitglieds. Es gibt keinen Dialog. Der Vorgang steht im Audit-Log.
+  - Wer bestätigen darf, legt die Org fest. Standard: Org-Admins und Team-Verwalter. Alternativ: alle Teammitglieder, dann geht es meist schneller.
+  - Die Browser-Extension läuft im Hintergrund dauerhaft, deshalb ist meistens ein Client erreichbar. Typische Verzögerung: Sekunden bis Minuten.
+- **Provisioner (optional, pro Org, ab Phase 2, D37):**
+  - Für sofortige Freigabe rund um die Uhr betreibt die Org einen Provisioner. Das ist die CLI im Modus `wirevault provision`, als Container `wirecore/wirevault-cli`.
+  - Er ist ein Service-Konto mit eigenem Keypair, bekommt den privaten Team Key der gewünschten Teams und arbeitet offene Aufträge sofort ab.
+  - Er läuft dort, wo die Org ihm vertraut, also auf ihrer eigenen Infrastruktur, auch wenn WireVault bei WireCloud gehostet ist. Wer den Provisioner betreibt, kann technisch auf die Team-Vaults zugreifen. Das steht in der Oberfläche beim Einrichten.
+- **Entfernen aus dem Team:** Der Server sperrt sofort, die Team- und Vault-Keys werden als veraltet markiert und vom nächsten berechtigten Client (oder vom Provisioner) rotiert (wie 10.1).
+- **Vertrauensgrenze:** Die automatische Bestätigung vertraut der Mitgliederliste und den öffentlichen Schlüsseln, die der Server liefert. Ein manipulierter Server könnte sich so selbst Zugriff verschaffen. Bitwarden hat bei der manuellen Bestätigung dasselbe Problem, solange niemand Fingerprints vergleicht. Dasselbe gilt für den Org Key, an den Mitglieder ihren Membership Key für die Recovery wrappen. Entschieden (D38): Das Risiko wird hingenommen und sichtbar gemacht. Fingerprints von Org und Mitgliedern stehen in der Oberfläche (beim Beitritt optional zu vergleichen), dazu Audit-Log, Mail an Admins bei neuen Bestätigungen und Mail an das Mitglied bei jeder Recovery. Durch die Schlüssel pro Mitgliedschaft (D35) beschränkt sich der mögliche Schaden auf die Daten der jeweiligen Org. Später: Key Transparency (signiertes, prüfbares Schlüsselverzeichnis).
+- **Standalone und WireCloud** nutzen denselben Ablauf. Nur die Quelle der Teamzuordnung ist verschieden (better-auth-Teams bzw. WireCloud-Events).
+- **Wer erzeugt die Schlüssel?** Der Server kann keine Schlüsselpaare erzeugen. Legt WireCloud per Event eine Organisation oder ein Team an, erzeugt der erste Admin-Client (oder der Provisioner), der sie ohne Schlüssel sieht, Org- bzw. Team-Keypair. Bis dahin sind alle Mitglieder „wartend“.
+- **Abarbeiten offener Aufträge:** bei jedem Entsperren und bei jedem Sync eines berechtigten Clients. Eine gesperrte Extension hat keine Schlüssel im Speicher und kann nichts bestätigen. Unter Manifest V3 gibt es keine dauerhafte Push-Verbindung, die Extension fragt per `alarms` regelmäßig nach. Die Oberfläche zeigt wartenden Mitgliedern ehrlich „Zugriff wird freigegeben, sobald ein Admin online ist“.
+- **„Alle Mitglieder“:** Jede Organisation hat ein festes Team „Alle Mitglieder“. Darüber werden org-weite Vaults und die verschlüsselten Org-Vorlagen (8.1) verteilt.
+
+### 6.5 Vorbereitete Erweiterungen (D30)
+
+Diese Funktionen kommen später. Das Schema berücksichtigt sie von Anfang an, damit keine gespeicherten Daten umgebaut werden müssen:
+
+| Funktion | Umsetzung im Schlüsselschema | Grenze |
+|---|---|---|
+| Entsperren per FIDO2 (WebAuthn PRF / hmac-secret) | weiterer `UserKeyWrap` vom Typ `fido2_prf`, Schlüssel aus dem PRF-Ergebnis | Nur Authenticatoren mit PRF; Master-Passwort bleibt als Rückfallweg |
+| Entsperren per Biometrie (Windows Hello, Touch ID) | rein lokal: Geräteschlüssel im OS-Schlüsselspeicher wrappt den User Key, Freigabe per Biometrie. Nichts auf dem Server | Nur Desktop (und später Mobile) |
+| Notfallzugriff | Vertrauensperson bekommt einen `VaultGrant` (Lesen) oder einen `UserKeyWrap` (Übernahme) im Zustand „versiegelt“. Der Server liefert ihn erst aus, wenn die Wartezeit ohne Widerspruch abgelaufen ist | Die Wartezeit setzt der Server durch, nicht die Kryptografie. Ein manipulierter Server könnte früher freigeben (bei Bitwarden ebenso) |
+| Vier-Augen-Freigabe | Vaults oder Einträge mit „Freigabe nötig“ werden nicht an Antragsteller verteilt. Nach Freigabe wrappt der Client des Freigebenden den Item Key für den Antragsteller als `TemporaryGrant` mit Ablauf. Danach löscht der Server den Grant, der Eintrag wird zur Passwort-Rotation markiert | Wer den Wert einmal gesehen hat, kennt ihn. Deshalb Rotation nach Nutzung, und Clients speichern solche Einträge nicht offline |
+| Travel Mode | Kennzeichen `travelSafe` pro Vault, Einstellung „Travel Mode“ pro User. Ist sie aktiv, liefert der Server andere Vaults nicht aus, und Clients löschen ihre lokalen Kopien beim nächsten Sync | Nur bei Geräten wirksam, die vor der Reise synchronisiert haben |
+
+### 6.6 Sync und Offline-Bearbeitung (D29)
+
+- **IDs vom Client:** Einträge, Ordner und Vaults bekommen ihre ID (UUIDv7) im Client. Offline angelegte Einträge brauchen dann keine Umbenennung beim Abgleich.
+- **Revisionen:** Jede Änderung erhöht die Revision. Der Client schickt die Revision mit, auf der seine Änderung beruht (`If-Match`). Ist sie veraltet, antwortet der Server mit `409` und dem aktuellen Stand.
+- **Zusammenführen auf Feldebene:** Felder haben feste IDs (8.1). Der Client vergleicht drei Stände (gemeinsamer Ausgangsstand, eigene Änderung, Server-Stand) und führt Feld für Feld zusammen. Wurde dasselbe Feld auf beiden Seiten geändert, gewinnt der neuere Stand, der andere landet in der Feldhistorie und der Nutzer sieht einen Hinweis. Es geht nichts verloren.
+- **Löschungen** sind Tombstones mit Revision, damit offline gelöschte und anderswo geänderte Einträge sauber aufgelöst werden.
+- **Offline-Warteschlange:** Die Desktop-App speichert Änderungen verschlüsselt lokal und schickt sie beim nächsten Online-Sein. Web und Extension bearbeiten vorerst nur online, Lesen aus dem lokalen Cache geht in der Extension.
+- Der Server-Teil (Revisionen, `409`, Tombstones, Client-IDs) ist ab Phase 1 drin, die Offline-Bearbeitung selbst kommt mit Phase 4.
+
+### 6.7 Freigaben (D33)
+
+| Funktion | Umsetzung | Grenze |
+|---|---|---|
+| Einzelfreigabe | Der Item Key wird für den öffentlichen Schlüssel einer Person oder eines Teams gewrappt (`ItemGrant`, Rolle lesen oder schreiben). Der Eintrag bleibt in seinem Vault und taucht beim Empfänger unter „Mit mir geteilt“ auf. „Zurücknehmen“ löscht den Grant und markiert den Item Key zur Rotation | Wie bei Vaults: Wer den Wert gesehen hat, kennt ihn |
+| Send | Der Client erzeugt einen zufälligen Schlüssel, verschlüsselt Text oder Datei und legt den Ciphertext auf dem Server ab. Der Schlüssel steht nur im URL-Fragment (`#…`), das der Browser nie an den Server schickt. Optionales Passwort: zusätzlicher Schlüssel per Argon2id. Ablauf und maximale Abrufe setzt der Server durch, danach löscht er den Ciphertext | Wer den Link hat, kann ihn öffnen. Abrufzahl gilt nur, solange der Server ehrlich ist |
+| Reverse Send | Der Anfragende erzeugt ein Schlüsselpaar für die Anfrage. Der private Schlüssel wird mit dem Ziel-Vault-Key gewrappt und auf dem Server abgelegt, der öffentliche steht im URL-Fragment. Der Externe öffnet eine Seite ohne Login, sein Browser verschlüsselt die Eingabe mit dem öffentlichen Schlüssel (`core-wasm`). Der Client des Anfragenden entschlüsselt und legt daraus einen Eintrag im Ziel-Vault an | Die Seite für Externe wird vom Server ausgeliefert; ein manipulierter Server könnte dort anderen Code ausliefern (wie bei jeder Web-App, 14) |
+
+Die Endpunkte für Send und Reverse Send sind ohne Login erreichbar. Sie bekommen eigene, strenge Rate-Limits und eine Größenbegrenzung, die der Admin einstellen kann.
+
+---
+
+## 7. Datenmodell (Entwurf)
+
+better-auth bringt `user`, `session`, `account`, `organization`, `member`, `team`, `apikey` mit. Dazu kommen:
+
+| Modell | Inhalt |
+|---|---|
+| `UserKeys` | Public Key, gewrappter Private Key, KDF-Salt, KDF-Parameter, Algorithmus, `keyId` |
+| `UserKeyWrap` | gewrappter privater User Key mit Typ (`password`, `recovery_code`, `fido2_prf`, `emergency`), Label, Parameter, Zustand (`active`, `sealed`) |
+| `MembershipKeys` | pro Org-Mitgliedschaft: öffentlicher Schlüssel, privater Teil gewrappt mit dem User Key, optional zusätzlich mit dem Org Key (Recovery), `keyId` |
+| `OrgKeys` | öffentlicher Org Key, Fingerprint, Richtlinien (Recovery aktiv, Admins sehen alle Org-Vaults, wer Team-Zugriff bestätigen darf); privater Org Key gewrappt pro Membership Key der Owner/Admins |
+| `TeamKeys` | öffentlicher Team Key, `keyId`; privater Team Key gewrappt pro Membership Key (`TeamKeyGrant`) |
+| `KeyRequest` | offener Auftrag „Schlüssel an Mitglied X“ für die automatische Bestätigung (6.4) |
+| `Vault` | gehört einem User (privat) oder einer Organisation; verschlüsselter Name, `travelSafe`, „Freigabe nötig“ |
+| `VaultGrant` | Vault Key gewrappt für einen User, ein Team, den Org Key oder ein Service-Konto; Rolle (`read`, `write`, `manage`), `keyId`, Zustand (`active`, `sealed` für Notfallzugriff) |
+| `TemporaryGrant` | Item Key für einen Antragsteller nach Vier-Augen-Freigabe, mit Ablauf |
+| `Item` | ID vom Client (UUIDv7), `vaultId`, gewrappter Item Key, verschlüsselte Daten (inkl. Typ), Revision, Tombstone `deletedAt` |
+| `ItemTemplate` | eigene Typen: gehört einem User oder einer Org, Version, verschlüsselte Definition (Org-Vorlagen mit dem Team Key „Alle Mitglieder“) |
+| `ItemHistory` | frühere Versionen (verschlüsselt), Feldhistorie für alle Felder |
+| `Attachment` | verschlüsselte Datei im Volume `/data/attachments`, eigener Schlüssel (mit dem Item Key gewrappt), Metadaten verschlüsselt |
+| `Folder`, `Tag` | pro User, Namen verschlüsselt |
+| `Collection` | Gruppe über Vaults hinweg, gehört einem User oder einer Org; Name verschlüsselt (Org-Collections mit dem Team Key „Alle Mitglieder“) |
+| `ItemUserMeta` | pro User und Eintrag, verschlüsselt mit dem User Key: Ordner, Tags, Favorit, persönliche Collections, zuletzt genutzt. Andere Vault-Mitglieder sehen davon nichts, und die Revision des Eintrags ändert sich nicht |
+| `ItemOrgMeta` | pro Org und Eintrag, verschlüsselt mit dem Team Key „Alle Mitglieder“: Zuordnung zu Org-Collections. Ändern darf, wer Schreibrecht am Eintrag hat |
+| `ItemGrant` | Item Key gewrappt für eine Person oder ein Team (Einzelfreigabe), Rolle |
+| `Send` | ephemere Freigabe: verschlüsselter Inhalt, Ablauf, Max-Abrufe, Abrufzähler, optional Argon2id-Parameter fürs Passwort |
+| `SendRequest` | Reverse Send: Ziel-Vault, gewrappter privater Anfrage-Schlüssel, Ablauf, eingereichte Ciphertexts |
+| `ServiceAccount`, `ServiceAccountGrant` | Maschinenkonten mit eigenem Keypair, Grants auf einzelne Vaults |
+| `AuditEvent` | wer, was, wann, IP, Client; keine Inhalte |
+| `Device` | registrierte Geräte, letzte Nutzung, abmelden |
+| `ExternalRef` | Zuordnung zu WireCloud-IDs (wie WireTerm) |
+| `WcEvent` | verarbeitete WireCloud-Events für Idempotenz |
+
+**Teams:** Der Server kann einen Grant speichern, aber nicht ausstellen. Neue Mitglieder bekommen den Team Key deshalb automatisch von einem berechtigten Client oder vom Provisioner (6.4). Bis dahin sind sie „wartend“, wie bei WireTerm mit `key-requests`.
+
+**Anhänge:** Vorschlag: Speicherung im Docker-Volume, S3 später optional. In MariaDB würden Backups und Abfragen unnötig groß.
+
+**PostgreSQL:** nicht vorgesehen. Prisma legt den Datenbanktyp pro Schema fest. WireAuth plant dafür zwei Schemata, das wäre hier nur Mehraufwand.
+
+---
+
+## 8. Funktionen
+
+Priorität: **M** = MVP (Phase 1–2), **N** = nächste Ausbaustufe, **S** = später. Die Phasen stehen in Abschnitt 12.
+
+### 8.1 Eintragsmodell und Eintragstypen (D26, D27)
+
+Aufbau wie bei 1Password: Ein Eintrag ist eine Liste von Feldern in Abschnitten. Ein Eintragstyp ist eine Vorlage, also eine vordefinierte Feldliste.
+
+- **Feldtypen:** Text, verdeckt (Passwort/Secret), URL, E-Mail, Telefon, Zahl, Datum, Monat/Jahr (Karten), TOTP, SSH-Key, Datei, Verweis auf einen anderen Eintrag, Adresse, Auswahl aus einer Liste, Ja/Nein, mehrzeilig (Markdown), Passkey (Credential-ID, privater Schlüssel, Relying Party, User Handle, Zähler).
+- **Felder haben feste IDs.** Das braucht man für das Zusammenführen beim Sync (6.6), für die Feldhistorie und für die Verbindung zur Vorlage.
+- **Funktionen hängen am Feldtyp, nicht am Eintragstyp:** Jedes verdeckte Feld wird auf Leaks geprüft, jedes URL-Feld nimmt am Autofill teil, jedes TOTP-Feld erzeugt Codes, jedes SSH-Key-Feld wird im Agent angeboten. Ein Feld kann zusätzlich eine Rolle haben (`username`, `password`), damit das Autofill weiß, was wohin gehört. Dadurch funktionieren eigene Typen ohne Sonderlogik.
+- **Eigene Felder:** An jeden Eintrag lassen sich weitere Felder und Abschnitte anhängen, unabhängig von der Vorlage.
+- **Mitgelieferte Typen** sind Vorlagen im Client-Code: Login, Notiz, Karte, Identität, SSH-Key, API-Credential, später Server/Host, Datenbank, WLAN, Lizenz, Zertifikat, kubeconfig.
+- **Eigene Typen:** User legen private Vorlagen an, Org-Admins Vorlagen für die ganze Organisation (verschlüsselt, verteilt über das Team „Alle Mitglieder“). Eine Vorlage hat Name, Icon, Abschnitte und Felder mit Typ, Label, Pflichtfeld, Standardwert.
+- **Änderungen an Vorlagen (weich verbunden):** Ein Eintrag merkt sich Vorlage und Version. Beim Anzeigen gleicht der Client mit der aktuellen Vorlage ab: neue Vorlagenfelder erscheinen leer, entfernte Vorlagenfelder bleiben als eigene Felder am Eintrag. Daten werden dafür nie umgeschrieben, es geht nichts verloren.
+- **Typ wechseln:** Ein Eintrag kann einer anderen Vorlage zugeordnet werden. Passende Felder werden übernommen, der Rest bleibt als eigene Felder.
+
+| Funktion | Prio |
+|---|---|
+| Login (Benutzer, Passwort, URLs, TOTP, Notiz, eigene Felder) | M |
+| Sichere Notiz (Markdown) | M |
+| Karte, Identität | M |
+| SSH-Key (siehe 8.4) | M |
+| API-Credential / Token, Env-Variablen-Satz (`KEY=VALUE`-Liste) | M |
+| Server/Host (Hostname, Port, Benutzer, Jump-Host, Referenz auf SSH-Key), passt zu WireTerm-Profilen | N |
+| Datenbank, WLAN, Softwarelizenz, Zertifikat (X.509 / mTLS), kubeconfig | N |
+| Eigene Felder an jedem Eintrag | M |
+| Eigene Typen (Vorlagen) für User und Organisationen | M (Phase 2) |
+| Dokument (Datei als eigener Eintrag) | N |
+| Passkeys (über die Browser-Extension) | N (Phase 3) |
+
+### 8.2 Organisation und Bedienung
+| Funktion | Prio |
+|---|---|
+| Ordner (verschachtelt), Tags, Favoriten | M |
+| Collections: Einträge über Vaults hinweg gruppieren, z. B. „Kunde Müller“ mit Einträgen aus „Netzwerk“ und „Server“. Ohne eigene Rechte; jeder sieht nur die Einträge, auf die er über das Vault ohnehin Zugriff hat. Persönliche und Org-Collections | M (Phase 2) |
+| Schnellsuche (Client-seitig), Sortierung nach Name, Änderung, Erstellung, letzter Nutzung | M |
+| Passwort- und Passphrasen-Generator | M |
+| TOTP-Codes anzeigen (inkl. Upload eines QR-Codes) | M |
+| Papierkorb, Versionsverlauf für alle Felder | M |
+| Mehrfachauswahl, Massenbearbeitung, Verschieben per Drag & Drop | N |
+| Duplikate finden und zusammenführen | N |
+| Tastaturbedienung und Shortcuts | N |
+| Ungespeicherte Änderungen nicht verlieren (Entwurf lokal halten) | N |
+| Anhänge im Browser anzeigen ohne Download (Bilder, PDF, Text) | N |
+
+### 8.3 Sicherheit und Vault-Health
+| Funktion | Prio |
+|---|---|
+| Leak-Check jedes Passworts beim Speichern und als Bericht (siehe 8.5) | M |
+| Schwache Passwörter (`@zxcvbn-ts`), wiederverwendete Passwörter | M |
+| Auto-Lock nach Inaktivität, Lock bei System-Lock (Desktop) | M |
+| 2FA für den Login (TOTP, Passkey über better-auth bzw. WireCloud) | M |
+| Geräte- und Session-Übersicht, Abmelden einzelner Geräte | M |
+| Audit-Log pro Organisation | M |
+| Fehlende 2FA bei Diensten, die sie anbieten (Datensatz von 2fa.directory) | N |
+| Ablaufdaten und Rotationserinnerungen pro Eintrag | N |
+| Unsichere URLs (http), alte Passwörter | N |
+| Security-Mails (neues Gerät, Export, fehlgeschlagene Entsperrversuche) | N |
+| Audit-Log als Webhook / Syslog an ein SIEM | N |
+| Entsperren per Biometrie (Desktop, 6.5) | N (Phase 4) |
+| Entsperren per FIDO2-Key (WebAuthn PRF / hmac-secret, 6.5) | S (Schema ab Phase 1) |
+| Vier-Augen- bzw. Break-Glass-Freigabe, zeitlich begrenzt (6.5) | S (Schema ab Phase 1) |
+| IP-Beschränkung pro Organisation | S |
+| Travel Mode (6.5) | S (Schema ab Phase 1) |
+
+### 8.4 SSH (gesetzt D8)
+| Funktion | Prio |
+|---|---|
+| Erzeugen: Ed25519 (Standard), RSA 3072/4096, ECDSA P-256/384/521 | M |
+| Upload und Import in allen gängigen Formaten (Tabelle unten) | M |
+| Passphrase beim Import abfragen; gespeichert wird entschlüsselt im Vault, Export optional mit neuer Passphrase | M |
+| Fingerprint (SHA-256, MD5 für Altsysteme), Public Key kopieren, `authorized_keys`-Zeile | M |
+| Export: OpenSSH, PKCS#8, PKCS#1, PuTTY PPK v3 | M |
+| SSH-Agent in der Desktop-App: Freigabe pro Key (immer, pro Session, pro Host), Dialog zeigt Anfrage-Prozess und Host, kein Limit auf 6 Keys, nur freigegebene Keys werden angeboten | N |
+| Host-Zuordnung: welcher Key für welchen Host (statt alle Keys durchprobieren) | N |
+| Headless-Agent über die CLI (Server, WSL, CI) | N |
+| WireTerm nutzt Keys aus WireVault direkt (siehe 10) | N |
+| SSH-Zertifikate: Zertifikate speichern und im Agent ausliefern | N |
+| SSH-CA: CA-Key liegt im Vault, Client signiert kurzlebige User-Zertifikate. Kein anderer Passwort-Manager kann das. | S |
+| FIDO-Keys (`ed25519-sk`, `ecdsa-sk`): speichern und exportieren ja, Signieren nur mit dem Hardware-Token | M (Speichern) |
+
+Formate beim Upload:
+
+| Format | Erkennung | Hinweis |
+|---|---|---|
+| OpenSSH (`BEGIN OPENSSH PRIVATE KEY`), unverschlüsselt und mit bcrypt-KDF | Standard seit OpenSSH 7.8 | Crate `ssh-key` |
+| PEM PKCS#1 (`BEGIN RSA PRIVATE KEY`), auch Legacy-verschlüsselt (`DEK-Info`) | ältere `ssh-keygen`, OpenSSL | Legacy-Verschlüsselung: **Spike** |
+| PKCS#8 (`BEGIN PRIVATE KEY` / `ENCRYPTED PRIVATE KEY`, PBES2) | OpenSSL, Java, Cloud-Anbieter | Crate `pkcs8` |
+| SEC1 (`BEGIN EC PRIVATE KEY`) | OpenSSL | Crate `sec1` |
+| DSA (`BEGIN DSA PRIVATE KEY`) | Altbestand | Nur speichern und exportieren, mit Warnung |
+| PuTTY PPK v2 und v3 (auch verschlüsselt) | Windows-Nutzer | Kein gängiges Rust-Crate, eigener Parser (~200 Zeilen): **Spike** |
+| Public Keys: OpenSSH-Einzeiler, RFC 4716 (`BEGIN SSH2 PUBLIC KEY`), SPKI-PEM | | Für Einträge ohne Private Key (z. B. Server-Host-Keys) |
+| Zertifikate (`*-cert.pub`) | | Am passenden Key ablegen |
+
+Zum Vergleich: 1Password importiert nur Ed25519 und RSA, kein ECDSA, kein PPK. Bitwarden importiert OpenSSH und PKCS#8, kein PuTTY. Vollständige Formatunterstützung ist damit schon ein Unterscheidungsmerkmal.
+
+Wichtig: Wegen Zero-Knowledge passiert das Parsen im Client (Rust-Kern), nicht im Fastify-Backend. Node-Bibliotheken wie `ssh2` oder `sshpk` helfen deshalb nicht.
+
+### 8.5 Leak-Check (gesetzt D7)
+- **Pwned Passwords Range API** (`api.pwnedpasswords.com/range/{5 Zeichen SHA-1}`): kostenlos, kein API-Key, kein Rate-Limit. Mit dem Header `Add-Padding: true`, damit die Antwortgröße nichts verrät. Das Passwort und sein voller Hash verlassen nie den Client (k-Anonymity).
+- **Wer fragt an:** Vorschlag: Der Client fragt über einen Proxy-Endpunkt im eigenen Server (`GET /api/breach/range/:prefix`) an, mit Cache. Vorteile: Clients brauchen keinen Zugriff ins Internet, der Server sieht trotzdem nur das 5-Zeichen-Präfix, und Self-Hoster können den Endpunkt auf eine lokale Kopie umstellen.
+- **Offline-Modus für Self-Hoster:** Der vollständige Datensatz (mehrere zehn GB) lässt sich mit dem HIBP-Downloader laden. Eine Umgebungsvariable `HIBP_MODE=online|offline|off` schaltet um. Im Offline-Modus liest der Endpunkt aus einem Verzeichnis mit Präfix-Dateien.
+- **E-Mail-Prüfung** (`breachedaccount`): braucht einen kostenpflichtigen API-Key (ab ca. 4,39 $/Monat für 10 Anfragen pro Minute). Vorschlag: optional, Admin hinterlegt den Key, Phase N.
+
+### 8.6 Teilen und Teams
+| Funktion | Prio |
+|---|---|
+| Organisationen, Teams, Rollen (Owner, Admin, Mitglied) | M |
+| Admins sehen alle Org-Vaults, pro Org abschaltbar (D36) | M (Phase 2) |
+| Team-Vaults ohne manuelle Bestätigung: automatisch über geöffnete Clients (6.4) | M (Phase 2) |
+| Provisioner für sofortige Freigabe rund um die Uhr (6.4) | M (Phase 2, schlanke Version) |
+| Vaults mit Rechten pro User und Team (lesen, schreiben, verwalten) | M |
+| Einzelnen Eintrag mit einer Person oder einem Team teilen, ohne eigenes Vault (6.7) | N (Phase 6) |
+| Eintrag aus einem Team-Vault zurück ins private Vault verschieben | N |
+| Send: Text oder Datei per Link, mit Ablauf, Abrufzahl und optionalem Passwort (6.7) | N (Phase 6) |
+| Reverse Send: Link, über den Externe ein Secret verschlüsselt einreichen (6.7) | N (Phase 6) |
+| Notfallzugriff (6.5) | N (Phase 6) |
+| Account-Recovery durch Org-Admin, pro Organisation abschaltbar (D21) | M |
+
+### 8.7 Import und Export
+| Funktion | Prio |
+|---|---|
+| Import: Bitwarden JSON und CSV, generisches CSV, Chrome/Firefox/Edge CSV | M |
+| Import: 1Password 1PUX, KeePass KDBX 4 | N |
+| Import: Proton Pass, Passbolt, LastPass, Dashlane | S |
+| Export: verschlüsseltes JSON (eigenes Format, mit Export-Passwort), CSV mit Warnung | M |
+| Teil-Export (einzelne Vaults oder Ordner) | N |
+
+### 8.8 Plattformen
+| Plattform | Prio |
+|---|---|
+| Web-App | M |
+| Desktop Windows, macOS, Linux (Tauri) | N |
+| CLI | N |
+| Browser-Extension (siehe 8.9) | N (Phase 3) |
+| Mobile (Tauri 2 Mobile oder nativ über UniFFI; der Kern ist dafür vorbereitet, D34) | S |
+| Offline lesen: Desktop und Extension halten eine verschlüsselte Kopie | N |
+| Offline bearbeiten mit Zusammenführen auf Feldebene (6.6), Desktop | N (Phase 4) |
+
+### 8.9 Autofill (D19)
+| Funktion | Prio |
+|---|---|
+| Ausfüllen von Logins im Browser, Vorschläge passend zur Seite | N |
+| Neue und geänderte Logins speichern | N |
+| Generator im Passwortfeld, Registrierungsformulare | N |
+| Mehrseitige Logins, Login-Felder ohne passende URL | N |
+| TOTP nach dem Ausfüllen kopieren oder ausfüllen | N |
+| Karten und Adressen ausfüllen | N |
+| Gemeinsames Entsperren mit der Desktop-App | N |
+| Passkeys speichern und nutzen (WebAuthn-Aufrufe der Seite abfangen, Chrome, Edge, Firefox) | N (Phase 3) |
+| Auto-Type in Desktop-Programmen (KeePass-Stil); bei Bitwarden der meistgewünschte offene Punkt (892 Votes) | S |
+| Autofill auf dem Handy | S (mit Mobile) |
+
+---
+
+## 9. API, CLI und MCP (gesetzt D9)
+
+### 9.1 API
+- REST unter `/api/v1`, alle Routen mit JSON-Schema. Daraus entsteht das OpenAPI-Dokument, das per GitHub Pages veröffentlicht wird (wie `api-docs.yml` bei WireTerm).
+- Die Web-App und die Clients nutzen dieselbe API. Es gibt keine internen Routen.
+- **Wichtig:** Wegen Zero-Knowledge liefert die API nur Ciphertext. Wer sie direkt aufruft, muss selbst entschlüsseln. Für Skripte ist deshalb die CLI der eigentliche Weg, oder ein SDK auf Basis des Kerns (später: `core-wasm` als npm-Paket, Python über PyO3).
+- **Service-Konten** für Automation: eigenes Keypair, Zugriff nur auf freigegebene Vaults (nicht die ganze Organisation), Token mit Ablauf. Das Token enthält das Geheimnis zum Entschlüsseln des Service-Konto-Schlüssels (Muster wie Bitwarden Secrets Manager). Begrenzte API-Keys sind bei Bitwarden ein häufiger Wunsch.
+
+### 9.2 CLI (`wirevault`)
+```
+wirevault login | unlock | lock | status
+wirevault item list|get|create|edit|delete    # Ausgabe als Tabelle oder --json
+wirevault read "wv://Vault/Eintrag/Feld"      # einen Wert lesen
+wirevault run --env-file .env.tpl -- npm start # Referenzen in Env-Variablen auflösen, Kindprozess starten
+wirevault inject -i config.tpl -o config.yml  # Referenzen in Dateien ersetzen
+wirevault ssh-agent                           # Headless-Agent
+wirevault generate [--words 5]
+wirevault breach check                         # Leak-Check des ganzen Vaults
+wirevault mcp                                  # MCP-Server über stdio
+```
+- **Drei Betriebsarten:** (a) an die entsperrte Desktop-App angehängt (lokaler Socket, Freigabe in der App), (b) eigenständig mit Login und Master-Passwort, (c) Service-Konto per Token für CI und Server.
+- **Referenzen** `wv://<vault>/<item>/<feld>` funktionieren wie die `op://`-Referenzen von 1Password. WireTerm nutzt heute `op://` über den Go-Sidecar; die gleiche Logik lässt sich auf `wv://` übertragen.
+
+### 9.3 MCP (D17)
+Bei einem Passwort-Manager ist MCP nur mit Einschränkungen sinnvoll. Die beiden großen Anbieter gehen gegensätzlich vor:
+- **Bitwarden** hat einen offiziellen MCP-Server, der Klartext-Passwörter an das Sprachmodell gibt. Das README warnt selbst davor, ihn über das Netzwerk zu betreiben.
+- **1Password** gibt bewusst keine Werte über MCP heraus („access without exposure“). Begründung: Prompt Injection, und ein Secret im Modellkontext lässt sich nicht zurückholen. Stattdessen werden Secrets in Prozesse injiziert oder direkt ins Formular gefüllt.
+
+**Vorschlag** nach dem 1Password-Muster:
+- Der MCP-Server läuft lokal in der CLI (`wirevault mcp`), nicht auf dem Server. Der Server kann ohnehin nichts entschlüsseln.
+- Tools geben Metadaten und Referenzen zurück: `search_items`, `get_item_metadata`, `list_vaults` liefern Titel, Typ, URL und `wv://`-Referenzen, aber keine Passwörter.
+- Tools, die Werte einsetzen, ohne sie zurückzugeben: `run_with_secrets` (Befehl mit injizierten Env-Variablen ausführen, Ausgabe wird auf bekannte Werte gefiltert), `inject_file`.
+- Tools, die nur schreiben: `create_item`, `generate_password` (das neue Passwort wird gespeichert und nur als Referenz zurückgegeben), `check_breach`.
+- `reveal_secret` gibt es nur, wenn der User es in den Einstellungen freischaltet, und jede Nutzung braucht eine Freigabe in der Desktop-App.
+- Jede MCP-Nutzung landet im Audit-Log mit Client-Name.
+
+Entschieden (F4): MCP kommt mit diesem Muster in den Umfang.
+
+---
+
+## 10. Einbindung in WireCloud und WireTerm
+
+### 10.1 WireCloud (gesetzt D6)
+Wie bei WireTerm-Server, das Modul `lib/wirecloud/` wird übernommen. Grundlage ist `WireCloud/backend/docs/VERTRAG.md` (v0.13).
+- `AUTH_MODE=local|wirecloud`. Im WireCloud-Modus gibt es keinen lokalen Login. Requests tragen ein EdDSA-JWT (Tool-Token, 10 Minuten), das offline gegen JWKS geprüft wird.
+- Just-in-time-Sync von User, Organisation, Mitgliedern und Teams über `ExternalRef`. Keine Verknüpfung über E-Mail; Verknüpfung nur explizit über `POST /api/wirecloud/link`.
+- `GET /.well-known/wirecloud-tool.json` mit Rollen-Schlüsseln, Capabilities und Admin-API. `POST /wc/v1/events` für membership-, team-, org- und account-Events. Diese Events entziehen Zugriff, sie löschen keine Daten.
+- **Besonderheit Zero-Knowledge:** Wenn WireCloud eine Mitgliedschaft entzieht, sperrt der Server sofort den Zugriff. Die betroffenen Vault Keys werden als „veraltet“ markiert und beim nächsten Login eines berechtigten Mitglieds rotiert. Die vollständige Rotation (6.2) schützt alle künftigen Änderungen. Was die Person schon gesehen hat, bleibt ihr bekannt; deshalb erscheint die Liste „Rotation empfohlen“. Das ist bei jedem Passwort-Manager so und gehört in die Doku.
+- **Teams aus WireCloud:** Fügt ein Admin in WireCloud jemanden einem Team hinzu, legt WireVault per Event einen offenen Auftrag an, und das Mitglied bekommt die Team-Vaults automatisch (6.4).
+- **Limits** (`plan`, `limits` im Token) setzt WireVault selbst durch, z. B. Anzahl Vaults, Mitglieder, Anhänge (`409 limit_exceeded`).
+
+**Änderungen in WireCloud selbst** (eigene Tickets im WireCloud-Repo):
+- neue Clients in `backend/src/lib/clientAuth.ts`: `wirevault-desktop` und `wirevault-cli` (PKCE mit Rückleitung auf `127.0.0.1`, wie WireTerm)
+- **`wirevault-extension`:** Die Browser-Extension kann keine Rückleitung auf `127.0.0.1` nutzen. Sie meldet sich über `browser.identity.launchWebAuthFlow` an, mit Rückleitung auf `https://<extension-id>.chromiumapp.org/` (Chrome, Edge) bzw. die Firefox-Identity-Adresse. Der WireCloud-Vertrag (VERTRAG.md) muss dafür um diesen Client-Typ erweitert werden. Das muss vor Phase 3 in WireCloud umgesetzt sein, sonst funktioniert die Extension nur im lokalen Modus.
+- ToolInstance und Katalogeintrag für WireVault, OIDC-Client für die Web-App
+- Rollen-Schlüssel festlegen (Vorschlag: `owner`, `admin`, `member`)
+
+### 10.2 WireTerm
+WireTerm hat schon Secret-Quellen für 1Password (Go-Sidecar mit SDK) und Bitwarden (HTTP in Rust). WireVault kommt als dritte Quelle dazu:
+- **Desktop-Integration:** WireTerm fragt über den lokalen Socket der WireVault-Desktop-App Passwörter und SSH-Keys an, mit Freigabe in WireVault. Kein Sidecar nötig.
+- **Ohne Desktop-App:** WireTerm bindet `crates/core` als Git-Abhängigkeit ein und spricht direkt mit dem WireVault-Server. Mehr Aufwand, erst wenn nötig.
+- **Server-Einträge:** Der Eintragstyp „Server/Host“ (8.1) kann ein WireTerm-Profil referenzieren, oder WireTerm importiert Hosts aus WireVault.
+- WireTerm hat schon `mcp.rs`; ob die MCP-Konzepte zusammenpassen sollen, klären wir in Phase 4.
+
+---
+
+## 11. Build, Release und Betrieb
+
+### 11.1 Docker
+- **Ein Image** `wirecore/wirevault` (und `ghcr.io/wirecore/wirevault`) für amd64 und arm64. Multi-Stage-Build wie bei WireTerm: Rust/wasm-pack baut `core-wasm`, Vite baut die Web-App, Node baut den Server. Der Builder läuft auf `$BUILDPLATFORM` (Prisma/QEMU-Problem aus WireTerm).
+- Läuft als User `node`, Prisma-CLI ist im Image für `migrate deploy`, `/health` für Healthchecks.
+- **Tags:** `X.Y.Z`, `X.Y`, `X` (kein „v“), wie bei WireTerm.
+
+`docker-compose.yml` für Self-Hoster (Entwurf):
+```yaml
+services:
+  wirevault:
+    image: wirecore/wirevault:1
+    restart: unless-stopped
+    command: sh -c "npx prisma migrate deploy && node dist/server.js"
+    environment:
+      DATABASE_URL_FILE: /run/secrets/db_url
+      PUBLIC_URL: https://vault.example.com
+      AUTH_MODE: local
+      HIBP_MODE: online
+    secrets: [db_url]
+    volumes: [wirevault-data:/data]
+    ports: ["127.0.0.1:8080:80"]   # hinter Reverse Proxy mit TLS
+    depends_on: { mariadb: { condition: service_healthy } }
+  mariadb:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment: { MARIADB_DATABASE: wirevault, MARIADB_USER: wirevault, MARIADB_PASSWORD_FILE: /run/secrets/db_pw, MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_pw }
+    secrets: [db_pw, db_root_pw]
+    volumes: [mariadb-data:/var/lib/mysql]
+    healthcheck: { test: ["CMD", "healthcheck.sh", "--connect"], interval: 10s }
+```
+- TLS ist Pflicht: Die Web-Krypto braucht einen sicheren Kontext. Die Doku zeigt Beispiele für Caddy und Traefik.
+- Backup: MariaDB-Dump plus Volume. Die Daten sind verschlüsselt, aber ohne Backup gehen sie verloren. Die Doku erklärt beides.
+
+### 11.2 CI und Release (GitHub Actions)
+- `ci.yml` mit Pfadfiltern:
+  - Server und Web: lint, format, typecheck, vitest, `npm audit`
+  - Kern: `cargo fmt`, `cargo clippy`, `cargo test`, `cargo audit`, Testvektoren für WASM und nativ, Kontroll-Build für Android
+  - Image-Build ohne Push
+  - Desktop-Matrix für Windows, Ubuntu und macOS
+- `release.yml` bei Tag `X.Y.Z`:
+  - Image nach Docker Hub und ghcr (Secrets `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, Environment `release`)
+  - Desktop-Builds über tauri-action: NSIS, deb, rpm, AppImage, DMG, `latest.json` für den Updater
+  - CLI-Binaries und das Image `wirecore/wirevault-cli` (für den Provisioner und CI)
+  - Extension-Pakete (zip) für die Stores; Upload in die Stores zunächst manuell, später per Action
+  - Alles in einem GitHub-Release mit Download-Tabelle (`scripts/release-notes.mjs` aus WireTerm)
+- `api-docs.yml`: OpenAPI und Scalar auf GitHub Pages.
+- Dependabot, Issue- und PR-Templates, `SECURITY.md` mit Meldeweg. Für einen Passwort-Manager ist das besonders wichtig.
+- Code-Signing (D24): Vorerst wird nicht signiert, wie bei WireTerm. Nutzer sehen dann SmartScreen- und Gatekeeper-Warnungen; die Doku erklärt das. Später:
+  - Windows: Die SignPath Foundation signiert Open-Source-Projekte kostenlos (Bedingungen vorher prüfen). Alternativ Azure Trusted Signing (geringe Monatsgebühr).
+  - macOS: Signieren und Notarisieren geht nur mit dem Apple Developer Program (99 $/Jahr), eine kostenlose Variante gibt es nicht.
+  - Die Release-Pipeline wird so gebaut, dass die Signierung später nur über Secrets eingeschaltet wird.
+  - Browser-Extensions signieren die Stores selbst, dafür fallen nur die einmaligen 5 $ für den Chrome Web Store an. Firefox und Edge sind kostenlos.
+
+### 11.3 Entwicklung lokal
+Wie bei WireTerm: `docker compose up` startet MariaDB, phpMyAdmin, maildev und den Node-Server mit Hot Reload. npm, Prisma und Tests laufen im Container. Für den Rust-Kern braucht man lokal eine Rust-Toolchain mit wasm-pack, oder einen eigenen Dev-Container.
+
+---
+
+## 12. Phasenplan
+
+### Phase 0: Spike (S)
+- Monorepo-Gerüst mit npm- und Cargo-Workspace, CI-Grundgerüst, Docker-Build mit allen drei Stufen
+- `crates/core`: Kryptoschema mit Testvektoren, nativ und als WASM im Browser (Worker), Größe des Bundles messen
+- SSH-Parser für alle Formate aus 8.4 gegen Beispieldateien von `ssh-keygen`, OpenSSL und PuTTYgen
+- Leak-Check-Proxy gegen die Range-API
+- Passkeys in der Extension: WebAuthn abfangen in Chrome, Edge, Firefox
+- Abschluss: Entscheidung, ob WASM-Kern trägt (sonst Fallback auf TS-Kern, Frage F3)
+
+### Phase 1: MVP Web und Server (L)
+- Lokaler Login, Master-Passwort, Recovery-Codes, privates Vault
+- Eintragsmodell mit Feldtypen und eigenen Feldern; mitgelieferte Typen Login, Notiz, Karte, Identität, SSH-Key, API-Credential; TOTP; Generator
+- Schlüsselschema mit `UserKeyWrap`, Team Keys und den Feldern für 6.5; Sync mit Client-IDs, Revisionen und Tombstones (6.6)
+- Ordner, Tags, Suche, Papierkorb, Versionsverlauf
+- Leak-Check und Vault-Health (geleakt, schwach, wiederverwendet)
+- Import Bitwarden und CSV, verschlüsselter Export
+- Docker-Hub-Release, `docker-compose.yml`, Self-Hosting-Doku
+
+### Phase 2: Teams und WireCloud (L)
+- Organisationen, Teams, Team-Vaults, Rechte, Key-Rotation
+- Schlüssel pro Mitgliedschaft, Org Key, Richtlinie „Admins sehen alle Org-Vaults“
+- Automatische Bestätigung neuer Teammitglieder über geöffnete Clients (6.4)
+- Schlanker Provisioner (`wirevault provision` aus `crates/cli`, Image `wirecore/wirevault-cli`) (D37)
+- Eigene Typen für User und Organisationen, Collections
+- Audit-Log, Geräte-Übersicht
+- `AUTH_MODE=wirecloud` mit Events, Limits und den Änderungen in WireCloud
+- Account-Recovery durch Org-Admins (D21)
+
+### Phase 3: Browser-Extension mit Passkeys (L, durch Passkeys eher L+)
+
+Voraussetzung: Client `wirevault-extension` in WireCloud (10.1).
+
+- Extension für Chrome, Edge und Firefox mit Login, Entsperren und Suche
+- Autofill für Logins inkl. mehrseitiger Formulare, Speichern-Dialog, Generator im Feld, TOTP
+- Passkeys speichern und nutzen (D32)
+- Store-Veröffentlichung und Release-Prozess
+
+### Phase 4: Desktop (L)
+- Tauri-App mit gemeinsamer Oberfläche, WireCloud-Login per PKCE, Auto-Update
+- Offline-Lesen und Offline-Bearbeitung mit Zusammenführen (6.6), Auto-Lock, Biometrie
+- SSH-Agent mit Freigabe pro Key und Host-Zuordnung
+- Lokaler Socket für die Desktop-Integration, gemeinsames Entsperren mit der Extension
+
+Entschieden (D23): Extension vor Desktop, weil Autofill der tägliche Nutzen für alle Zielgruppen ist. Desktop und SSH-Agent nutzen vor allem IT und Entwickler. Beide Phasen lassen sich auch parallel bauen, wenn zwei Personen daran arbeiten.
+
+### Phase 5: CLI, Automation und WireTerm (M)
+- CLI mit allen drei Betriebsarten, `read`, `run`, `inject`, Headless-Agent
+- Service-Konten mit begrenztem Zugriff
+- MCP nach 9.3
+- WireTerm-Anbindung über die Desktop-Integration
+
+### Phase 6: Ausbau (M bis L)
+- Send, Reverse Send, Einzelfreigaben (6.7)
+- Weitere mitgelieferte Typen, Import 1PUX und KDBX
+- Notfallzugriff
+- SSH-Zertifikate im Agent, Ablauferinnerungen, 2FA-Hinweise, Security-Mails, SIEM-Webhook
+- Duplikate, Massenbearbeitung
+- Karten und Adressen im Autofill
+
+### Später
+SSH-CA, FIDO2-Entsperren, Vier-Augen-Freigabe, Mobile-Apps, Auto-Type, Safari-Extension, Travel Mode, Post-Quantum-Grants, externes Sicherheits-Audit vor 1.0.
+
+---
+
+## 13. Teststrategie
+- **Kern:** Testvektoren für jede Krypto-Operation, die nativ und im WASM-Build identisch laufen müssen. Property-Tests für Ver- und Entschlüsselung. Beispieldateien für jedes SSH- und Import-Format.
+- **Server:** vitest mit gemockter Datenbank wie WireTerm. Rechte-Tests für jede Route: Darf ein User ohne Grant das Vault lesen?
+- **Zero-Knowledge-Test:** Ein Integrationstest legt Einträge an und prüft, dass in der Datenbank kein Klartext steht (Suche nach Testwerten im Dump).
+- **Web:** vitest mit @vue/test-utils; End-to-End mit Playwright für die Kernabläufe (Registrieren, Entsperren, Eintrag anlegen, teilen).
+- **Desktop:** wie WireTerm, `cargo test --lib` und Klicktests über den WebView2-Debug-Port.
+
+---
+
+## 14. Risiken
+| Risiko | Folge | Gegenmaßnahme |
+|---|---|---|
+| Fehler im Kryptoschema | Totalschaden für das Produkt | Bekannte Bausteine (libsodium-Konstrukte), WireTerm-Schema als Basis, Testvektoren, externes Audit vor 1.0 |
+| Verlust von Master-Passwort und Recovery-Codes | Daten unwiederbringlich weg | Recovery-Codes beim Onboarding erzwingen, optional Account-Recovery (F6) |
+| XSS in der Web-App | Angreifer liest entschlüsselte Daten im Browser | Strikte CSP, keine `v-html`, Abhängigkeiten minimal halten, Subresource Integrity |
+| Server liefert manipulierten Web-Code aus | Zero-Knowledge im Web gebrochen | Grundsätzliches Problem jeder Web-App eines Passwort-Managers; Desktop und CLI sind davon nicht betroffen. In der Doku offen benennen. |
+| WASM-Bundle zu groß oder zu langsam | Schlechte Web-Erfahrung | Spike in Phase 0, Fallback TS-Kern |
+| Umfang zu groß, weil alle Zielgruppen abgedeckt werden sollen | Kein Release oder alles halb fertig | Strenge MVP-Grenze (Phase 1), Phasen nacheinander abschließen, alles mit N/S wartet |
+| Autofill-Fehler (falsche Seite, Phishing-Domain, unsichtbare Felder) | Passwort landet beim Angreifer | Nur eTLD+1-Matching, kein Autofill in iframes fremder Herkunft, kein Ausfüllen ohne Klick als Standard |
+| Automatische Team-Bestätigung vertraut den öffentlichen Schlüsseln vom Server | Manipulierter Server verschafft sich Zugriff auf Team-Vaults | Fingerprints sichtbar, Audit-Log, Mail an Admins, später Key Transparency (6.4) |
+| Vorlagen-Änderungen bei vielen Einträgen | Unübersichtliche Einträge mit vielen verwaisten Feldern | Entfernte Vorlagenfelder werden als „früher Teil der Vorlage“ markiert und lassen sich gesammelt aufräumen |
+| Missbrauch der Account-Recovery durch Admins | Admin liest Org-Daten des Mitglieds | Pro Org abschaltbar, nur Daten dieser Org betroffen (D35), Hinweis an Mitglieder, Audit-Log und Mail bei jeder Nutzung |
+| Rotation großer Vaults | Lange Laufzeit, Abbruch mitten in der Rotation | Rotation ist wiederaufnehmbar (jeder Eintrag einzeln mit neuer Key-Version), Fortschritt im Vault gespeichert |
+| Abhängigkeit von HIBP | Leak-Check fällt aus | Offline-Modus, Ausfall wird angezeigt statt „kein Leak“ |
+
+---
+
+## 15. Fragen
+
+### Geklärt am 2026-12-08
+| # | Frage | Antwort |
+|---|---|---|
+| F1 | Hauptzielgruppe | Alle Bereiche gut abdecken (D18) |
+| F2 | Weitere Clients | Browser-Extension ja, Mobile vorerst nein (D19, D20) |
+| F4 | MCP-Umfang | Nur Referenzen und Injection, Klartext nur per Opt-in mit Freigabe (D17) |
+| F6 | Account-Recovery durch Org-Admin | Ja, pro Organisation abschaltbar (D21) |
+| F3 | Krypto-Kern | Rust-Kern, nativ für Desktop und CLI, als WASM für Web und Extension (D11) |
+| F5 | Ein oder zwei Passwörter | Zwei, wie WireTerm (D22) |
+| F10 | Extension oder Desktop zuerst | Extension zuerst (D23) |
+| F7 | Lizenz | AGPL-3.0-only (D14) |
+| F8 | Code-Signing | Vorerst ohne Kosten, später eingeplant (D24) |
+| F9 | Name | „WireVault“ fest. Am 2026-12-08 geprüft: `wirecore/wirevault` auf Docker Hub und `WireCore/WireVault` auf GitHub sind frei (D25) |
+
+### Feature-Runde 1, geklärt am 2026-12-09
+| # | Frage | Antwort |
+|---|---|---|
+| – | Eigene Felder und Typen | Wunsch: wie 1Password, Einträge aus typisierten Feldern, eigene Typen (D26) |
+| – | Teams aus WireCloud und standalone | Wunsch: Teamzuordnung gibt sofort die Team-Vaults frei, in beiden Modi (D28) |
+| R1 | Wie kommen neue Teammitglieder an die Schlüssel? | Automatisch über geöffnete Clients, optional Provisioner (D28) |
+| R2 | Vorlagen-Änderungen | Weich verbunden (D27) |
+| R3 | Offline bearbeiten | Ja, schon mit der Desktop-App (D29) |
+| R4 | Vorbereitete Funktionen | Notfallzugriff, Vier-Augen-Freigabe, FIDO2/Biometrie, Travel Mode, alle (D30) |
+
+### Feature-Runde 2, geklärt am 2026-12-09
+| # | Frage | Antwort |
+|---|---|---|
+| R5 | Eintrag in mehreren Vaults? | Nein, ein Eintrag liegt in einem Vault. Zum Gruppieren gibt es Collections (D31) |
+| R6 | Wann Passkeys? | Direkt mit der Extension (D32) |
+| R7 | Freigaben | Send, Reverse Send und Einzelfreigabe (D33) |
+| R8 | Kern mobil-tauglich? | Ja (D34) |
+
+### Fragen aus der Prüfung des Plans, geklärt am 2026-12-09
+Eine unabhängige Prüfung aus Sicht eines Entwicklers hat neun Punkte gefunden. Fünf habe ich selbst gelöst (Rotation mit neuen Item Keys, AAD-Format, `ItemUserMeta`/`ItemOrgMeta`, Rotation des User Keys, Erzeugung der Schlüssel und Abarbeiten offener Aufträge), den Extension-Login in WireCloud als Aufgabe in 10.1 eingetragen. Diese vier waren deine Entscheidung:
+
+| # | Frage | Antwort |
+|---|---|---|
+| P1 | Ein Konto in mehreren Orgs und Org-Recovery | Schlüssel pro Mitgliedschaft (D35) |
+| P2 | Dürfen Admins alle Org-Vaults lesen? | Ja, pro Org abschaltbar (D36) |
+| P3 | Provisioner erst in Phase 5? | Nein, schlanke Version schon in Phase 2 (D37) |
+| P4 | Vertrauen in den Org Key vom Server | Hinnehmen und sichtbar machen (D38) |
+
+### Offen
+
+Keine.
+
+---
+
+## 16. Recherche-Zusammenfassung
+
+### 16.1 Was der Markt bietet
+- **Basis bei allen:** Logins, Karten, Identitäten, Notizen, eigene Felder, TOTP, Generator, Passwortverlauf, Vault-Health, Import/Export.
+- **SSH-Agent:** 1Password, Bitwarden (seit 2025), Proton Pass, KeePassXC. Nicht bei Passbolt, Dashlane, NordPass.
+- **Dev-Secrets:** 1Password (`op run`, `op inject`, `op://`), Bitwarden Secrets Manager (separates Produkt), Psono.
+- **Einzigartig:** 1Password Travel Mode und Secret Key, Bitwarden Send und Notfallzugriff, Passbolt verschlüsselte Metadaten (erst seit v5).
+- **Self-Hosting:** Bitwarden (schwer, MSSQL), Vaultwarden (inoffiziell, kein SCIM), Passbolt, Psono, KeePassXC (Datei). 1Password hat keine Self-Hosting-Option mehr.
+
+### 16.2 Häufige, unerfüllte Wünsche (Auswahl)
+Signal: V = Forum-Votes, R = GitHub-Reactions. Vollständige Liste mit Links liegt in der Recherche.
+
+| Wunsch | Produkt | Signal | In diesem Plan |
+|---|---|---|---|
+| Auto-Type in Desktop-Apps | Bitwarden | 892 V (Platz 1) | Später |
+| Offline bearbeiten | Proton, Bitwarden | 3.045 V / 274 V | Später |
+| Eigenes Vault-Passwort getrennt vom Login | Proton | 2.787 V | Phase 1 (D22) |
+| Verschachtelte Ordner | Proton | 2.028 V | Phase 1 |
+| Vault mit FIDO2 entsperren | KeePassXC, Bitwarden, Proton | 210 R / 245 V / 1.935 V | Später |
+| Duplikate finden und zusammenführen | Bitwarden, Proton, KeePassXC | 467 V / 1.873 V | Phase 6 |
+| Weitere Eintragstypen (Server, DB, WLAN …) | Bitwarden, Passbolt | 679 V | Phase 1 und 6 |
+| Sortieren nach Änderung, Nutzung | Bitwarden | 678 V | Phase 1 |
+| Tags | Bitwarden, Proton | 491 V / 914 V | Phase 1 |
+| Eigene Vorlagen | KeePassXC, Bitwarden | 95+86 R / 211 V | Phase 2 |
+| Session- und Geräte-Übersicht | Bitwarden | 235 V | Phase 2 |
+| Gemeinsames Entsperren Desktop und Extension | Bitwarden | 326 V | Phase 4 |
+| Mehrseitige Logins | Proton | 1.890 V | Phase 3 |
+| Einzelnen Eintrag teilen, Unshare | Bitwarden | 261 V / 282 V | Phase 6 (6.7) |
+| PKCS#11 / Smartcard | KeePassXC | 140 R | nicht vorgesehen |
+| CLI an entsperrte GUI hängen | KeePassXC, Bitwarden | 32 R / 31 R | Phase 4 und 5 |
+| SSH-Zertifikate und SSH-CA | 1Password, KeePassXC, Bitwarden | wiederkehrend, ungelöst | Phase 6 und Später |
+| SSH-Agent mit Freigabe pro Key, ohne 6-Key-Limit | 1Password, Bitwarden | mehrere Threads | Phase 4 |
+| Headless-Agent für Server und WSL | Bitwarden, KeePassXC | mehrere Threads | Phase 5 |
+| Begrenzte API-Keys | Bitwarden | mehrere Threads | Phase 5 |
+| Reverse Send | Bitwarden | 69 V | Phase 6 |
+| Ablauf- und Rotationserinnerungen | Bitwarden | schnell wachsend | Phase 6 |
+| Vier-Augen- / Break-Glass-Freigabe | Bitwarden | wiederkehrend, sonst nur in PAM-Produkten | Später |
+| Audit-Log an SIEM | Passbolt, Bitwarden | Backlog | Phase 6 |
+
+**Mögliche Alleinstellung für WireVault:** Bei Privatnutzern und Teams muss WireVault vor allem gleichziehen (Autofill, Teilen, Recovery). Abheben kann es sich bei IT und Entwicklern, auch durch die Nähe zu WireTerm: vollständige SSH-Unterstützung (alle Formate, Agent mit Freigaben, Zertifikate, CA), Infra-Eintragstypen mit WireTerm-Anbindung, Scoped Service-Konten mit `run`/`inject`, sicheres MCP und einfacher Betrieb mit einem Image.
+
+---
+
+## 17. Verweise
+- Vorlagen: `../WireTerm/WireTerm-Server` (README „Encryption“, `CLIENT.md`, `CLAUDE.md`), `C:\Projekte\Wirecore\WireTerm\WireTerm` (`src-tauri/src/cloud/`, `op.rs`, `sidecar/`), `../CustomerAccountCenter/Frontend`, `../WireLock/browser-extension`, `../WireLayer`
+- WireCloud-Vertrag: `../WireCloud/backend/docs/VERTRAG.md` (v0.13), `clientAuth.ts`
+- Bitwarden Security Whitepaper: https://bitwarden.com/help/bitwarden-security-white-paper/
+- 1Password Security Design: https://agilebits.github.io/security-design/
+- Proton Pass Sicherheitsmodell: https://proton.me/blog/proton-pass-security-model
+- OPAQUE (RFC 9807): https://www.rfc-editor.org/rfc/rfc9807.html
+- OWASP Password Storage: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
+- HIBP API: https://haveibeenpwned.com/API/v3
+- 1Password SSH: https://www.1password.dev/ssh/manage-keys/
+- Bitwarden SSH: https://bitwarden.com/help/about-ssh/, https://bitwarden.com/help/ssh-agent/
+- Bitwarden MCP-Server: https://github.com/bitwarden/mcp-server
+- 1Password zu MCP: https://1password.com/blog/where-mcp-fits-and-where-it-doesnt
+- Feature-Wünsche: https://community.bitwarden.com/c/feature-requests/, https://github.com/keepassxreboot/keepassxc/issues/3560, https://github.com/keepassxreboot/keepassxc/issues/8228, https://protonmail.uservoice.com/forums/953584, https://1password.community/discussion/144545
