@@ -1,0 +1,17 @@
+import dotenv from 'dotenv';
+dotenv.config({ quiet: true });
+
+// Environment variables. Secrets go through `secret()` in `lib/env.ts`.
+
+export const SERVER_HOST = process.env.SERVER_HOST || '0.0.0.0';
+export const SERVER_PORT = Number(process.env.SERVER_PORT) || 80;
+// `fatal`, `error`, `warn`, `info` (default; logs every request), `debug`,
+// `trace` or `silent`.
+export const LOG_LEVEL = process.env.LOG_LEVEL || 'info';
+// Who sits in front of the server and may set `X-Forwarded-For`: empty for
+// nobody, `true` for everyone, a number for that many hops, otherwise a
+// comma-separated list of addresses or networks. This decides which address
+// the rate limit sees.
+export const TRUST_PROXY = process.env.TRUST_PROXY;
+// Requests per minute and address before the server answers with 429.
+export const RATE_LIMIT_MAX = process.env.RATE_LIMIT_MAX;

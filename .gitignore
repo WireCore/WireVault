@@ -1,0 +1,16 @@
+.idea/
+node_modules/
+build/
+dist/
+tmp/
+temp/
+.env
+coverage/
+.claude
+docker-compose.override.yml
+target/
+packages/core-wasm/pkg/
+.output/
+.wxt/
+test-results/
+playwright-report/
