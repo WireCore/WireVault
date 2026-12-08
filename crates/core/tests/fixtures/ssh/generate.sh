@@ -17,7 +17,7 @@ for f in ed25519_sk1 ed25519_sk1.pub ecdsa_sk1 ecdsa_sk1.pub; do
 done
 
 # Drop everything generated earlier (keep script, sk fixtures).
-find . -type f ! -name generate.sh ! -name 'ed25519_sk1*' ! -name 'ecdsa_sk1*' -delete
+find . -type f ! -name generate.sh ! -name ed25519_sk1 ! -name ed25519_sk1.pub ! -name ecdsa_sk1 ! -name ecdsa_sk1.pub -delete
 
 # --- OpenSSH private keys (unencrypted + encrypted) and public keys ---
 gen() { # name type [bits]
