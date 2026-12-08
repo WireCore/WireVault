@@ -4,6 +4,7 @@ services:
             context: .
             dockerfile: ./.docker/dev/Dockerfile
         container_name: wirevault_dev
+        user: node
         command: sleep infinity
         mem_limit: 6g
         environment:
