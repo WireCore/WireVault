@@ -1,0 +1,195 @@
+//! PKCS#1, PKCS#8 (incl. PBES2), SEC1 private keys and RFC 4716 / SPKI public keys,
+//! converted into `ssh-key` types.
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use pkcs8::{EncryptedPrivateKeyInfoRef, PrivateKeyInfoRef, spki::SubjectPublicKeyInfoRef};
+use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
+use sec1::EcPrivateKey;
+use ssh_key::{
+    PrivateKey, PublicKey,
+    private::{EcdsaKeypair, EcdsaPrivateKey, Ed25519Keypair, KeypairData, RsaKeypair},
+    public::{EcdsaPublicKey, Ed25519PublicKey, KeyData, RsaPublicKey},
+};
+use zeroize::Zeroizing;
+
+use super::{SourceFormat, SshError, malformed};
+
+const OID_RSA: &str = "1.2.840.113549.1.1.1";
+const OID_EC: &str = "1.2.840.10045.2.1";
+const OID_ED25519: &str = "1.3.101.112";
+const OID_P256: &str = "1.2.840.10045.3.1.7";
+const OID_P384: &str = "1.3.132.0.34";
+const OID_P521: &str = "1.3.132.0.35";
+
+/// Decodes the first PEM block with the given label, ignoring other blocks (e.g. `EC PARAMETERS`).
+fn block(text: &str, label: &str) -> Result<(String, Zeroizing<Vec<u8>>), SshError> {
+    let begin = format!("-----BEGIN {label}-----");
+    let end = format!("-----END {label}-----");
+    let from = text.find(&begin).ok_or(SshError::UnknownFormat)?;
+    let to = text[from..]
+        .find(&end)
+        .ok_or_else(|| malformed("missing PEM end line"))?;
+    let (l, der) = pem_rfc7468::decode_vec(&text.as_bytes()[from..from + to + end.len()])
+        .map_err(malformed)?;
+    Ok((l.to_string(), Zeroizing::new(der)))
+}
+
+pub fn private(
+    text: &str,
+    format: SourceFormat,
+    passphrase: Option<&str>,
+) -> Result<PrivateKey, SshError> {
+    let data = match format {
+        SourceFormat::Pkcs1 => rsa_private(&block(text, "RSA PRIVATE KEY")?.1)?,
+        SourceFormat::Sec1 => ec_private(&block(text, "EC PRIVATE KEY")?.1, None)?,
+        _ if text.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") => {
+            pkcs8_encrypted(&block(text, "ENCRYPTED PRIVATE KEY")?.1, passphrase)?
+        }
+        _ => pkcs8(&block(text, "PRIVATE KEY")?.1)?,
+    };
+    PrivateKey::new(data, "").map_err(malformed)
+}
+
+fn pkcs8_encrypted(der: &[u8], passphrase: Option<&str>) -> Result<KeypairData, SshError> {
+    let pass = passphrase.ok_or(SshError::PassphraseRequired)?;
+    let info = EncryptedPrivateKeyInfoRef::try_from(der).map_err(malformed)?;
+    let plain = info.decrypt(pass).map_err(|_| SshError::WrongPassphrase)?;
+    // A wrong passphrase can pass the CBC padding check (about 1 in 256), then the plaintext is garbage.
+    pkcs8(plain.as_bytes()).map_err(|_| SshError::WrongPassphrase)
+}
+
+fn pkcs8(der: &[u8]) -> Result<KeypairData, SshError> {
+    let info = PrivateKeyInfoRef::try_from(der).map_err(malformed)?;
+    let key = info.private_key.as_bytes();
+    match info.algorithm.oid.to_string().as_str() {
+        OID_RSA => rsa_private(key),
+        OID_EC => ec_private(key, None),
+        OID_ED25519 => match key {
+            // CurvePrivateKey: OCTET STRING wrapping the 32 byte seed.
+            [0x04, 0x20, seed @ ..] if seed.len() == 32 => {
+                let seed: [u8; 32] = seed.try_into().map_err(malformed)?;
+                Ok(Ed25519Keypair::from_seed(&seed).into())
+            }
+            _ => Err(SshError::Malformed("bad ed25519 private key".into())),
+        },
+        other => Err(SshError::Unsupported(format!("PKCS#8 algorithm {other}"))),
+    }
+}
+
+fn rsa_private(pkcs1: &[u8]) -> Result<KeypairData, SshError> {
+    let key = rsa::PrivateKey::from_pkcs1_der(pkcs1).map_err(malformed)?;
+    Ok(RsaKeypair::try_from(&key).map_err(malformed)?.into())
+}
+
+/// `curve` is only a hint; SEC1 normally carries the curve OID, otherwise the key length decides.
+fn ec_private(sec1_der: &[u8], curve: Option<&str>) -> Result<KeypairData, SshError> {
+    use der::Decode;
+    use elliptic_curve::sec1::ToSec1Point;
+    let ec = EcPrivateKey::from_der(sec1_der).map_err(malformed)?;
+    let named = match &ec.parameters {
+        Some(sec1::EcParameters::NamedCurve(oid)) => Some(oid.to_string()),
+        None => curve.map(str::to_string),
+    };
+    let sk = ec.private_key;
+    let by_len = match sk.len() {
+        32 => OID_P256,
+        48 => OID_P384,
+        66 => OID_P521,
+        n => {
+            return Err(SshError::Unsupported(format!(
+                "EC private key of {n} bytes"
+            )));
+        }
+    };
+    if named.as_deref().is_some_and(|n| n != by_len) {
+        return Err(SshError::Unsupported(format!("EC curve {named:?}")));
+    }
+    let pair = match by_len {
+        OID_P256 => {
+            let k = p256::SecretKey::from_slice(sk).map_err(malformed)?;
+            let public = k.public_key().to_sec1_point(false);
+            EcdsaKeypair::NistP256 {
+                public,
+                private: EcdsaPrivateKey::from(k),
+            }
+        }
+        OID_P384 => {
+            let k = p384::SecretKey::from_slice(sk).map_err(malformed)?;
+            let public = k.public_key().to_sec1_point(false);
+            EcdsaKeypair::NistP384 {
+                public,
+                private: EcdsaPrivateKey::from(k),
+            }
+        }
+        _ => {
+            let k = p521::SecretKey::from_slice(sk).map_err(malformed)?;
+            let public = k.public_key().to_sec1_point(false);
+            EcdsaKeypair::NistP521 {
+                public,
+                private: EcdsaPrivateKey::from(k),
+            }
+        }
+    };
+    Ok(pair.into())
+}
+
+pub fn rfc4716(text: &str) -> Result<PublicKey, SshError> {
+    let mut comment = String::new();
+    let mut body = String::new();
+    let mut continued = false;
+    for line in text.lines().skip(1) {
+        if line.starts_with("---- END") {
+            break;
+        }
+        if continued || line.contains(':') {
+            // Header, possibly continued with a trailing backslash.
+            if !continued && let Some(c) = line.strip_prefix("Comment:") {
+                comment = c.trim().trim_matches('"').to_string();
+            }
+            continued = line.ends_with('\\');
+        } else {
+            body.push_str(line.trim());
+        }
+    }
+    let blob = STANDARD.decode(body).map_err(malformed)?;
+    let mut key = PublicKey::from_bytes(&blob).map_err(malformed)?;
+    key.set_comment(comment);
+    Ok(key)
+}
+
+pub fn spki(text: &str) -> Result<PublicKey, SshError> {
+    let (_, der) = block(text, "PUBLIC KEY")?;
+    let info = SubjectPublicKeyInfoRef::try_from(der.as_slice()).map_err(malformed)?;
+    let key = info.subject_public_key.raw_bytes();
+    let data: KeyData = match info.algorithm.oid.to_string().as_str() {
+        OID_RSA => {
+            let k = rsa::PublicKey::from_pkcs1_der(key).map_err(malformed)?;
+            RsaPublicKey::try_from(k).map_err(malformed)?.into()
+        }
+        OID_ED25519 => Ed25519PublicKey::try_from(key).map_err(malformed)?.into(),
+        OID_EC => {
+            let oid = info
+                .algorithm
+                .parameters
+                .as_ref()
+                .and_then(|p| p.decode_as::<der::asn1::ObjectIdentifier>().ok())
+                .map(|o| o.to_string());
+            let point = match oid.as_deref() {
+                Some(OID_P256) => EcdsaPublicKey::NistP256(
+                    sec1::point::EncodedPoint::from_bytes(key).map_err(malformed)?,
+                ),
+                Some(OID_P384) => EcdsaPublicKey::NistP384(
+                    sec1::point::EncodedPoint::from_bytes(key).map_err(malformed)?,
+                ),
+                Some(OID_P521) => EcdsaPublicKey::NistP521(
+                    sec1::point::EncodedPoint::from_bytes(key).map_err(malformed)?,
+                ),
+                other => return Err(SshError::Unsupported(format!("EC curve {other:?}"))),
+            };
+            point.into()
+        }
+        other => return Err(SshError::Unsupported(format!("SPKI algorithm {other}"))),
+    };
+    Ok(PublicKey::new(data, ""))
+}
