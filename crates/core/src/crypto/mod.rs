@@ -1,0 +1,35 @@
+//! Crypto primitives. The formats here are permanent once data is stored.
+
+pub mod aad;
+mod aead;
+mod kdf;
+#[doc(hidden)]
+pub mod testing;
+mod wrap;
+
+use zeroize::Zeroizing;
+
+use crate::CoreError;
+
+pub use aead::{open, seal};
+pub use kdf::{KdfParams, derive_key};
+pub use wrap::{KeyPair, generate_key_pair, public_key_of, unwrap_key, wrap_key};
+
+pub type Secret32 = Zeroizing<[u8; 32]>;
+
+pub(crate) const KEY_LEN: usize = 32;
+pub(crate) const NONCE_LEN: usize = 24;
+
+pub(crate) fn random_array<const N: usize>() -> Result<[u8; N], CoreError> {
+    let mut out = [0u8; N];
+    getrandom::fill(&mut out).map_err(|_| CoreError::Random)?;
+    Ok(out)
+}
+
+pub fn random_key() -> Result<Secret32, CoreError> {
+    Ok(Zeroizing::new(random_array()?))
+}
+
+pub fn random_salt() -> Result<[u8; 16], CoreError> {
+    random_array()
+}
