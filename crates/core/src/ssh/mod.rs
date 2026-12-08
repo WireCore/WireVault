@@ -61,7 +61,7 @@ impl SshError {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshKey {
     pub kind: SshKeyKind,
@@ -181,4 +181,25 @@ fn certificate(text: &str) -> Result<SshKey, SshError> {
         None,
         SourceFormat::OpenSshCertificate,
     ))
+}
+
+// Manual impl: the derived one would print the unencrypted private key.
+impl core::fmt::Debug for SshKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SshKey")
+            .field("kind", &self.kind)
+            .field("algorithm", &self.algorithm)
+            .field("bits", &self.bits)
+            .field("comment", &self.comment)
+            .field("public_openssh", &self.public_openssh)
+            .field("fingerprint_sha256", &self.fingerprint_sha256)
+            .field("fingerprint_md5", &self.fingerprint_md5)
+            .field(
+                "private_openssh",
+                &self.private_openssh.as_ref().map(|_| "<redacted>"),
+            )
+            .field("security_key", &self.security_key)
+            .field("source_format", &self.source_format)
+            .finish()
+    }
 }

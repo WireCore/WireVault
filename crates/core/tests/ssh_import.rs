@@ -141,3 +141,34 @@ fn error_codes_are_stable() {
     );
     assert_eq!(SshError::Malformed(String::new()).code(), "SSH_MALFORMED");
 }
+
+#[test]
+fn unsupported_curves_are_not_mistaken_for_p256() {
+    // PKCS#8 (curve only in the algorithm parameters) and SEC1 (curve in the inner key).
+    for f in ["pkcs8_secp256k1.pem", "sec1_secp256k1.pem"] {
+        assert!(
+            matches!(import(&read(f), None), Err(SshError::Unsupported(_))),
+            "{f}"
+        );
+    }
+}
+
+#[test]
+fn encrypted_pkcs8_with_right_passphrase_but_unsupported_content_is_unsupported() {
+    // Ed448 key (unsupported type) and a PBES1 scheme; neither may look like a wrong passphrase.
+    for f in ["pkcs8_ed448_enc.pem", "pkcs8_ed25519_pbes1.pem"] {
+        let r = import(&read(f), Some(PASS));
+        assert!(matches!(r, Err(SshError::Unsupported(_))), "{f}: {r:?}");
+    }
+}
+
+#[test]
+fn debug_output_does_not_leak_the_private_key() {
+    let k = import(&read("openssh_ed25519"), None).unwrap();
+    assert!(k.private_openssh.is_some());
+    let d = format!("{k:?}");
+    assert!(
+        !d.contains("PRIVATE KEY") && !d.contains("b3BlbnNzaC1rZXk"),
+        "{d}"
+    );
+}
