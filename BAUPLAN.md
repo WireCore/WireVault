@@ -620,7 +620,15 @@ services:
   - Browser-Extensions signieren die Stores selbst, dafür fallen nur die einmaligen 5 $ für den Chrome Web Store an. Firefox und Edge sind kostenlos.
 
 ### 11.3 Entwicklung lokal
-Wie bei WireTerm: `docker compose up` startet MariaDB, phpMyAdmin, maildev und den Node-Server mit Hot Reload. npm, Prisma und Tests laufen im Container. Für den Rust-Kern braucht man lokal eine Rust-Toolchain mit wasm-pack, oder einen eigenen Dev-Container.
+- Wie bei WireTerm läuft alles in Docker, mit Node 26: `docker compose up` startet den Dev-Container (Node 26, Rust, wasm-bindgen, PuTTY-Tools) und ab Phase 1 MariaDB, phpMyAdmin und maildev. npm, Prisma, Cargo und Tests laufen im Container, auf dem Host braucht es nur Docker. Browser-Tests laufen in einem eigenen Node-26-Container mit Playwright.
+- Wenig RAM im WSL (etwa 11 GiB): Container haben Speicherlimits, Cargo baut höchstens 4 Jobs parallel, schwere Schritte laufen nacheinander.
+
+### 11.4 Desktop-Client unter Windows
+- Das Repo liegt im WSL (`/home/wiifree/Projects/WireCore/WireVault`), weil Docker-Mounts unter `/mnt/c` sehr langsam sind.
+- Für den Tauri-Client gibt es einen zweiten Checkout unter Windows (`C:\Projekte\Wirecore\WireVault`), wie bei WireTerm. Remote ist bis zum GitHub-Repo das WSL-Repo (`\\wsl.localhost\Ubuntu\home\wiifree\Projects\WireCore\WireVault`, in Windows-Git als `safe.directory` eintragen), danach GitHub.
+- Unter Windows laufen nur `apps/desktop` und die Rust-Builds für Tauri (Node 26 und Rust 1.96 auch dort). Server und Web laufen weiter in Docker im WSL; die Desktop-App spricht mit dem Server über `localhost`.
+- Zum Durchklicken und für Screenshots wird der vorhandene Ablauf aus WireTerm genutzt (Tauri-Dev-Build unter Windows, WebView2-Debug-Port, playwright-core aus dem WSL).
+- Wird ab Phase 4 gebraucht.
 
 ---
 
