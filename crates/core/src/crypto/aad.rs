@@ -31,6 +31,34 @@ pub fn item_key(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
     )
 }
 
+pub fn vault_key(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
+    encode(
+        "wirevault/vault-key/v1",
+        &[vault_id.as_bytes(), &vault_key_version.to_be_bytes()],
+    )
+}
+
+pub fn vault_name(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
+    encode(
+        "wirevault/vault-name/v1",
+        &[vault_id.as_bytes(), &vault_key_version.to_be_bytes()],
+    )
+}
+
+pub fn folder(user_id: &str, folder_id: &str) -> Vec<u8> {
+    encode(
+        "wirevault/folder/v1",
+        &[user_id.as_bytes(), folder_id.as_bytes()],
+    )
+}
+
+pub fn item_meta(user_id: &str, item_id: &str) -> Vec<u8> {
+    encode(
+        "wirevault/item-meta/v1",
+        &[user_id.as_bytes(), item_id.as_bytes()],
+    )
+}
+
 pub fn user_key(user_id: &str, key_id: u32, kind: WrapKind) -> Vec<u8> {
     encode(
         "wirevault/user-key/v1",
