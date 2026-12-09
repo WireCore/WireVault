@@ -1,5 +1,43 @@
 services:
+    # Deliberately without `ports`: the database is only reachable from the
+    # Compose network (phpMyAdmin, wirevault_dev).
+    wirevault_db:
+        image: mariadb:11.4
+        container_name: wirevault_db
+        mem_limit: 1g
+        environment:
+            MYSQL_ROOT_PASSWORD: password
+            MYSQL_DATABASE: wirevault
+            MYSQL_USER: wirevault
+            MYSQL_PASSWORD: wirevault
+        volumes:
+            - ./db-data:/var/lib/mysql
+            - ./.docker/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+    wirevault_phpmyadmin:
+        depends_on:
+            - wirevault_db
+        image: phpmyadmin/phpmyadmin
+        container_name: wirevault_phpmyadmin
+        ports:
+            - '8081:80'
+        environment:
+            PMA_HOST: wirevault_db
+            MYSQL_ROOT_PASSWORD: password
+            UPLOAD_LIMIT: 300M
+
+    # Catches every SMTP mail instead of sending it.
+    wirevault_maildev:
+        image: maildev/maildev
+        container_name: wirevault_maildev
+        ports:
+            - '8082:1080' # Web UI
+            - '1025:1025' # SMTP
+
     wirevault_dev:
+        depends_on:
+            - wirevault_db
+            - wirevault_maildev
         build:
             context: .
             dockerfile: ./.docker/dev/Dockerfile
@@ -9,6 +47,7 @@ services:
         mem_limit: 6g
         environment:
             CARGO_BUILD_JOBS: 4
+            DATABASE_URL: mysql://wirevault:wirevault@wirevault_db:3306/wirevault
         ports:
             - 8080:8080
         volumes:
@@ -24,10 +63,33 @@ services:
             context: .
             dockerfile: ./.docker/e2e/Dockerfile
         profiles: [e2e]
+        depends_on:
+            wirevault_e2e_db:
+                condition: service_healthy
         user: node
         mem_limit: 4g
+        environment:
+            DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@wirevault_e2e_db:3306/wirevault_e2e
         volumes:
             - .:/workspace
+
+    # Database for the browser tests: throwaway (tmpfs), own credentials.
+    wirevault_e2e_db:
+        image: mariadb:11.4
+        container_name: wirevault_e2e_db
+        profiles: [e2e]
+        mem_limit: 512m
+        environment:
+            MYSQL_ROOT_PASSWORD: e2e
+            MYSQL_DATABASE: wirevault_e2e
+            MYSQL_USER: wirevault_e2e
+            MYSQL_PASSWORD: wirevault_e2e
+        healthcheck:
+            test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+            interval: 2s
+            retries: 30
+        tmpfs:
+            - /var/lib/mysql
 
 volumes:
     cargo_registry:

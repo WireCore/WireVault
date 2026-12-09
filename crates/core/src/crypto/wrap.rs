@@ -37,7 +37,7 @@ fn derive_wrap_key(
     let shared = StaticSecret::from(*private).diffie_hellman(&PublicKey::from(*peer_public));
     // A low-order peer key gives an all-zero secret that anyone could compute.
     if !shared.was_contributory() {
-        return Err(CoreError::Decrypt);
+        return Err(CoreError::InvalidPublicKey);
     }
     let mut info = Vec::with_capacity(INFO.len() + 2 * KEY_LEN);
     info.extend_from_slice(INFO);
@@ -95,7 +95,13 @@ pub fn unwrap_key(
     let nonce = decode_nonce(nonce)?;
     let ct = B64.decode(ct).map_err(|_| CoreError::InvalidEnvelope)?;
 
-    let wk = derive_wrap_key(private, &epk, &epk, &public_key_of(private))?;
+    // A wrap is 32 key bytes plus the 16-byte tag.
+    if ct.len() != KEY_LEN + 16 {
+        return Err(CoreError::InvalidEnvelope);
+    }
+    // A low-order epk is a forged envelope, not a bad recipient key.
+    let wk = derive_wrap_key(private, &epk, &epk, &public_key_of(private))
+        .map_err(|_| CoreError::Decrypt)?;
     let opened = Zeroizing::new(open_raw(&wk, &nonce, &ct, aad)?);
     let bytes: [u8; KEY_LEN] = opened
         .as_slice()

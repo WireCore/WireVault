@@ -27,6 +27,7 @@ pkcs8 = { version = "0.11", features = ["encryption"] }
 rsa = "0.10"
 sec1 = { version = "0.8", features = ["der"] }
 serde = { version = "1.0.230", features = ["derive"] }
+serde_bytes = "0.11"
 sha1 = "0.11"
 sha2 = { version = "0.11.3", features = ["zeroize"] }
 ssh-key = { version = "0.7.0", features = ["encryption", "ed25519", "p256", "p384", "p521", "rsa", "dsa", "alloc", "std"] }

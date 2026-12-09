@@ -1,4 +1,5 @@
 use serde_json::Value;
+use wirevault_core::account::{SecretWrap, WrapKind, unlock};
 use wirevault_core::crypto::{KdfParams, aad, derive_key, open, testing, unwrap_key};
 
 fn vectors() -> Value {
@@ -78,5 +79,64 @@ fn aad_vectors() {
             c["vault_key_version"].as_u64().unwrap() as u32,
         );
         assert_eq!(hex::encode(got), c["hex"].as_str().unwrap());
+    }
+}
+
+#[test]
+fn account_vectors() {
+    assert!(
+        vectors()["account"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "recovery_code"),
+        "recovery_code vector missing"
+    );
+    for c in vectors()["account"].as_array().unwrap() {
+        let (user_id, key_id) = (
+            c["user_id"].as_str().unwrap(),
+            c["key_id"].as_u64().unwrap() as u32,
+        );
+        let kind = match c["kind"].as_str().unwrap() {
+            "password" => WrapKind::Password,
+            "recovery_code" => WrapKind::RecoveryCode,
+            other => panic!("unknown kind {other}"),
+        };
+        let params = KdfParams {
+            m: c["m"].as_u64().unwrap() as u32,
+            t: c["t"].as_u64().unwrap() as u32,
+            p: c["p"].as_u64().unwrap() as u32,
+        };
+        let private: [u8; 32] = arr(c, "private_key_hex");
+        let built = testing::account_wrap_with(
+            user_id,
+            key_id,
+            kind,
+            c["password"].as_str().unwrap(),
+            &private,
+            arr(c, "salt_hex"),
+            params,
+            &arr(c, "nonce_hex"),
+        );
+        assert_eq!(built.envelope, c["envelope"].as_str().unwrap());
+        let wrap = SecretWrap {
+            kdf_salt: arr(c, "salt_hex"),
+            kdf_params: params,
+            envelope: built.envelope,
+        };
+        let k = unlock(
+            user_id,
+            key_id,
+            kind,
+            c["password"].as_str().unwrap(),
+            &wrap,
+            &arr(c, "public_key_hex"),
+        )
+        .unwrap();
+        assert_eq!(*k, private);
+        assert_eq!(
+            hex::encode(aad::user_key(user_id, key_id, kind)),
+            c["user_key_aad_hex"].as_str().unwrap()
+        );
     }
 }

@@ -8,6 +8,8 @@ pub enum CoreError {
     InvalidEnvelope,
     Decrypt,
     KeyLength,
+    InvalidPublicKey,
+    KeyMismatch,
 }
 
 impl CoreError {
@@ -20,6 +22,8 @@ impl CoreError {
             Self::InvalidEnvelope => "INVALID_ENVELOPE",
             Self::Decrypt => "DECRYPT_FAILED",
             Self::KeyLength => "KEY_LENGTH",
+            Self::InvalidPublicKey => "INVALID_PUBLIC_KEY",
+            Self::KeyMismatch => "KEY_MISMATCH",
         }
     }
 }

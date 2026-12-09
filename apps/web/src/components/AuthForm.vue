@@ -1,0 +1,99 @@
+<script setup lang="ts">
+	import { ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { useRouter } from 'vue-router';
+	import {
+		Alert,
+		Button,
+		Field,
+		Input,
+		PasswordInput,
+	} from '@wirecore/wirelayer-vue';
+	import { authClient } from '../lib/authClient';
+	import { errorCode } from '../lib/errors';
+	import { useSessionStore } from '../stores/session';
+
+	// `setup` and `register` create an account (register with an invite
+	// token), `login` signs in. All three use the login password.
+	const props = defineProps<{
+		kind: 'setup' | 'register' | 'login';
+		inviteToken?: string;
+	}>();
+
+	const i18n = useI18n();
+	const t = i18n.t.bind(i18n);
+	const router = useRouter();
+	const session = useSessionStore();
+
+	const email = ref('');
+	const password = ref('');
+	const error = ref('');
+	const verifyMail = ref(false);
+	const busy = ref(false);
+
+	async function submit() {
+		error.value = '';
+		busy.value = true;
+		try {
+			const result =
+				props.kind === 'login'
+					? await authClient.signIn.email({
+							email: email.value,
+							password: password.value,
+						})
+					: await authClient.signUp.email({
+							email: email.value,
+							password: password.value,
+							name: email.value,
+							inviteToken: props.inviteToken,
+						} as Parameters<typeof authClient.signUp.email>[0]);
+			if (result.error) {
+				const code = errorCode(result.error);
+				error.value =
+					code && i18n.te(`errors.${code}`)
+						? t(`errors.${code}`)
+						: t('errors.generic');
+				return;
+			}
+			await session.load();
+			if (session.user) await router.push({ name: 'home' });
+			else verifyMail.value = true;
+		} catch {
+			error.value = t('errors.generic');
+		} finally {
+			busy.value = false;
+		}
+	}
+</script>
+
+<template>
+	<form class="flex flex-col gap-4" @submit.prevent="submit">
+		<Alert v-if="kind !== 'login'" status="info">{{
+			t('auth.loginPasswordNote')
+		}}</Alert>
+		<Field :label="t('auth.email')">
+			<Input
+				v-model="email"
+				type="email"
+				autocomplete="username"
+				required
+			/>
+		</Field>
+		<Field :label="t('auth.loginPassword')">
+			<PasswordInput
+				v-model="password"
+				:autocomplete="
+					kind === 'login' ? 'current-password' : 'new-password'
+				"
+				required
+			/>
+		</Field>
+		<Alert v-if="error" status="danger">{{ error }}</Alert>
+		<Alert v-if="verifyMail" status="success">{{
+			t('auth.verifyMail')
+		}}</Alert>
+		<Button type="submit" block :loading="busy">{{
+			t(`auth.${kind}Submit`)
+		}}</Button>
+	</form>
+</template>

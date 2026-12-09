@@ -14,3 +14,6 @@ packages/core-wasm/pkg/
 .wxt/
 test-results/
 playwright-report/
+db-data/
+apps/server/src/generated/
+WIRELAYER-LUECKEN.md

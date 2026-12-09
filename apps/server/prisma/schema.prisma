@@ -1,0 +1,131 @@
+// WireVault backend. The server stores only ciphertext and public keys.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  // The generated files import each other with `.js` instead of `.ts`: tsc
+  // writes the extension unchanged to dist/, and there is only .js there.
+  // tsx and vitest resolve `.js` to the .ts file during development.
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+/// Instance-wide settings as key/value pairs.
+model InstanceSetting {
+  key       String   @id @db.VarChar(64)
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+}
+
+// The four models below are the tables better-auth reads and writes
+// (`src/lib/auth.ts`); the field names are its own.
+model User {
+  id            String    @id
+  name          String    @db.Text
+  email         String    @db.VarChar(255)
+  emailVerified Boolean   @default(false)
+  image         String?   @db.Text
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  /// `admin` for the first account of the instance, `user` for everyone else.
+  instanceRole  String    @default("user") @db.VarChar(16)
+  /// Language of this account's mails: `en` or `de`.
+  locale        String    @default("en") @db.VarChar(8)
+  sessions      Session[]
+  accounts      Account[]
+  keys          UserKeys?
+
+  @@unique([email])
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @db.VarChar(255)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?  @db.Text
+  userAgent String?  @db.Text
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String    @db.Text
+  providerId            String    @db.Text
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?   @db.Text
+  refreshToken          String?   @db.Text
+  idToken               String?   @db.Text
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?   @db.Text
+  /// The login password, hashed by better-auth. Not the master password: that
+  /// one never reaches the server.
+  password              String?   @db.Text
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String   @db.Text
+  value      String   @db.Text
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier(length: 191)])
+}
+
+/// An invitation to register. Only the SHA-256 of the token is stored.
+model InstanceInvite {
+  id          String    @id @default(uuid())
+  tokenHash   String    @unique @db.Char(64)
+  email       String?   @db.VarChar(255)
+  createdById String
+  expiresAt   DateTime
+  usedAt      DateTime?
+  usedById    String?
+  createdAt   DateTime  @default(now())
+}
+
+/// A user's key pair: the public half in the clear, the private half only
+/// inside the wraps below.
+model UserKeys {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyId     Int      @default(1)
+  algorithm String   @default("x25519") @db.VarChar(32)
+  publicKey Bytes    @db.Binary(32)
+  createdAt DateTime @default(now())
+}
+
+/// The private key sealed under one secret. `type` is `password` or
+/// `recovery_code`; `fido2_prf` and `emergency` follow later, so it stays a
+/// string.
+model UserKeyWrap {
+  id        String    @id @default(uuid())
+  userId    String
+  keyId     Int
+  type      String    @db.VarChar(32)
+  label     String?   @db.VarChar(16)
+  kdfSalt   Bytes     @db.Binary(16)
+  kdfParams Json
+  envelope  String    @db.Text
+  state     String    @default("active") @db.VarChar(16)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, type])
+}

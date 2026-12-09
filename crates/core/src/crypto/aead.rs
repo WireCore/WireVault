@@ -8,6 +8,7 @@ use super::{KEY_LEN, NONCE_LEN, random_array};
 use crate::CoreError;
 
 const PREFIX: &str = "wv1.xc20p";
+const TAG_LEN: usize = 16;
 
 pub(crate) fn seal_raw(
     key: &[u8; KEY_LEN],
@@ -32,6 +33,9 @@ pub(crate) fn open_raw(
     ciphertext: &[u8],
     aad: &[u8],
 ) -> Result<Vec<u8>, CoreError> {
+    if ciphertext.len() < TAG_LEN {
+        return Err(CoreError::InvalidEnvelope);
+    }
     XChaCha20Poly1305::new(key.into())
         .decrypt(
             &XNonce::from(*nonce),

@@ -1,0 +1,57 @@
+import { FastifyInstance } from 'fastify';
+import { auth } from 'lib/auth';
+import { inRegistration, precheck } from 'services/InstanceService';
+
+/// Everything about accounts is answered by better-auth itself (sign-in,
+/// sign-out, session, password reset). This route passes it through, and
+/// wraps the sign-up in the registration transaction.
+export default (fastify: FastifyInstance) => {
+	fastify.route({
+		method: ['GET', 'POST'],
+		url: '/api/auth/*',
+		async handler(request, reply) {
+			const url = new URL(request.url, `http://${request.headers.host}`);
+
+			const headers = new Headers();
+			Object.entries(request.headers).forEach(([key, value]) => {
+				if (value) headers.append(key, value.toString());
+			});
+			// better-auth reads the address for its rate limit from this
+			// header. It is set from what Fastify considers the client's
+			// address according to `TRUST_PROXY`: a value sent along by the
+			// client would otherwise defeat the limit.
+			headers.set('x-forwarded-for', request.ip);
+
+			const req = new Request(url.toString(), {
+				method: request.method,
+				headers,
+				body: request.body ? JSON.stringify(request.body) : undefined,
+			});
+
+			const handle = () => auth.handler(req);
+			let response: Response;
+			if (
+				request.method === 'POST' &&
+				url.pathname === '/api/auth/sign-up/email'
+			) {
+				const inviteToken = (
+					request.body as { inviteToken?: unknown } | null
+				)?.inviteToken;
+				// Without the lock: attempts that cannot succeed never queue.
+				await precheck(inviteToken);
+				response = await inRegistration(inviteToken, handle);
+			} else {
+				response = await handle();
+			}
+
+			reply.status(response.status);
+			response.headers.forEach((value, key) => {
+				// Several cookies would be joined into one header here.
+				if (key !== 'set-cookie') reply.header(key, value);
+			});
+			const cookies = response.headers.getSetCookie();
+			if (cookies.length > 0) reply.header('set-cookie', cookies);
+			return reply.send(response.body ? await response.text() : null);
+		},
+	});
+};

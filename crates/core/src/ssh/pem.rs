@@ -25,6 +25,11 @@ pub(super) const OID_P256: &str = "1.2.840.10045.3.1.7";
 pub(super) const OID_P384: &str = "1.3.132.0.34";
 pub(super) const OID_P521: &str = "1.3.132.0.35";
 
+const MAX_PBKDF2_ITERATIONS: u32 = 10_000_000;
+const MAX_SCRYPT_N: u64 = 1 << 20;
+const MAX_SCRYPT_R: u16 = 16;
+const MAX_SCRYPT_P: u16 = 16;
+
 /// Decodes the first PEM block with the given label, ignoring other blocks (e.g. `EC PARAMETERS`).
 fn block(text: &str, label: &str) -> Result<(String, Zeroizing<Vec<u8>>), SshError> {
     let begin = format!("-----BEGIN {label}-----");
@@ -99,7 +104,24 @@ fn pkcs8_encrypted(der: &[u8], passphrase: Option<&str>) -> Result<KeypairData, 
     // Schemes pkcs5 cannot even parse (e.g. PKCS#12 PBE) end up here.
     let info = EncryptedPrivateKeyInfoRef::try_from(der)
         .map_err(|e| SshError::Unsupported(format!("PKCS#8 encryption scheme: {e:?}")))?;
+    use pkcs8::pkcs5::{EncryptionScheme, pbes2::Kdf};
     use pkcs8::{Error as E, pkcs5::Error as P5};
+    // The cost parameters come from the file, so cap them before deriving (hang/OOM).
+    let too_large = match &info.encryption_algorithm {
+        EncryptionScheme::Pbes2(p) => match &p.kdf {
+            Kdf::Pbkdf2(k) => k.iteration_count > MAX_PBKDF2_ITERATIONS,
+            Kdf::Scrypt(k) => {
+                k.cost_parameter > MAX_SCRYPT_N
+                    || k.block_size > MAX_SCRYPT_R
+                    || k.parallelization > MAX_SCRYPT_P
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    if too_large {
+        return Err(SshError::Unsupported("kdf parameters too large".into()));
+    }
     let plain = info.decrypt(pass).map_err(|e| match e {
         // Wrong key: bad CBC padding, or a plaintext that is no PrivateKeyInfo.
         E::EncryptedPrivateKey(P5::DecryptFailed) | E::Asn1(_) | E::KeyMalformed(_) => {

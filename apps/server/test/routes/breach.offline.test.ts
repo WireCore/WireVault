@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 
 const S1 = '0018A45C4D1DEF81644B54AB7F969B88D65';
 const S2 = '00D4F6E8FA6EECAD2A3AA415EEC418D38EC';
@@ -23,6 +23,9 @@ const fetchMock = vi.fn();
 vi.stubGlobal('fetch', fetchMock);
 
 import { call } from '../helpers/app';
+import { loginAs } from '../helpers/auth';
+
+beforeEach(() => loginAs());
 
 test('offline: reads <HIBP_DATA_DIR>/<PREFIX>.txt', async () => {
 	expect(dir).toBeTruthy();
