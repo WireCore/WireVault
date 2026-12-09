@@ -41,10 +41,9 @@ export async function range(prefix: string): Promise<string> {
 // we ignore. Source: Program.cs / README of that repository.
 async function offline(key: string): Promise<string> {
 	try {
+		const file = join(HIBP_DATA_DIR, `${key}.txt`);
 		// eslint-disable-next-line security/detect-non-literal-fs-filename -- key is a validated 5-hex prefix
-		return validate(
-			await readFile(join(HIBP_DATA_DIR, `${key}.txt`), 'utf8')
-		);
+		return validate(await readFile(file, 'utf8'));
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
 			throw new HttpError(404, ErrorCodes.BREACH_NOT_FOUND);

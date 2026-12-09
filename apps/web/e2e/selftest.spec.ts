@@ -26,7 +26,9 @@ test('the CSP violation detector sees a blocked inline script', async ({
 		el.textContent = 'window.__x = 1';
 		document.head.append(el);
 	});
-	await expect.poll(() => cspViolations(page)).toContainEqual(expect.stringContaining('script-src'));
+	await expect
+		.poll(() => cspViolations(page))
+		.toContainEqual(expect.stringContaining('script-src'));
 });
 
 test('the core runs in a worker under the production CSP', async ({ page }) => {
