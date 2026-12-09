@@ -56,9 +56,10 @@ export default defineConfig(
 		},
 	},
 	{
-		files: ['scripts/**/*.ts'],
+		files: ['scripts/**/*.{ts,mjs}'],
 		rules: {
 			'no-console': 0,
+			'no-undef': 0,
 			'security/detect-non-literal-fs-filename': 0,
 		},
 	}
