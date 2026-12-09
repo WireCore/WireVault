@@ -22,6 +22,7 @@ md-5 = "0.11"
 p256 = "0.14"
 p384 = "0.14"
 p521 = "0.14"
+pbkdf2 = "0.13"
 pem-rfc7468 = { version = "1", features = ["alloc"] }
 pkcs8 = { version = "0.11", features = ["encryption"] }
 rand_core = "0.10"

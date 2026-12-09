@@ -120,6 +120,13 @@ pub(crate) struct Probe {
     password_protected: Option<Scalar>,
 }
 
+impl Probe {
+    pub(crate) fn password_protected(&self) -> bool {
+        matches!(self.encrypted, Some(Scalar::Bool(true)))
+            && matches!(self.password_protected, Some(Scalar::Bool(true)))
+    }
+}
+
 /// Rejects hostile JSON (more than `MAX_ITEMS` items or folders) before it is parsed.
 pub(crate) fn probe(text: &str) -> Result<Probe, CoreError> {
     serde_json::from_str(text).map_err(|e| {
@@ -140,8 +147,7 @@ pub fn detect(file: &[u8]) -> Result<Detected, CoreError> {
         }
         if p.items.is_some() || matches!(p.data, Some(Scalar::Str(_))) {
             return Ok(Detected::BitwardenJson {
-                password_protected: matches!(p.encrypted, Some(Scalar::Bool(true)))
-                    && matches!(p.password_protected, Some(Scalar::Bool(true))),
+                password_protected: p.password_protected(),
             });
         }
         return Err(CoreError::ImportFormat(None));
