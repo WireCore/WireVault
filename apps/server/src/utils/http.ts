@@ -23,3 +23,26 @@ export function sendError(reply: FastifyReply, error: unknown) {
 	reply.log.error(error);
 	return reply.status(500).send({ code: 'INTERNAL' });
 }
+
+/// Decodes standard base64 to exactly `bytes` bytes, or throws 400 V-IP.
+export function fromBase64(
+	value: string,
+	field: string,
+	bytes: number
+): Uint8Array<ArrayBuffer> {
+	const decoded = Buffer.from(value, 'base64');
+	// Buffer.from discards what is not base64; a value that does not round-trip
+	// was not base64.
+	if (decoded.toString('base64') !== value || decoded.length !== bytes) {
+		throw new HttpError(
+			400,
+			ErrorCodes.INVALID_PAYLOAD,
+			`${field} must be ${bytes} bytes of base64`
+		);
+	}
+	// Prisma wants a Uint8Array on its own ArrayBuffer, not a pooled Buffer.
+	return new Uint8Array(decoded);
+}
+
+export const toBase64 = (bytes: Uint8Array) =>
+	Buffer.from(bytes).toString('base64');

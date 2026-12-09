@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 dotenv.config({ quiet: true });
+import { secret } from './lib/env';
 
 // Environment variables. Secrets go through `secret()` in `lib/env.ts`.
 
@@ -26,7 +27,46 @@ if (!(HIBP_MODES as readonly string[]).includes(hibpMode)) {
 	);
 }
 export const HIBP_MODE = hibpMode as (typeof HIBP_MODES)[number];
+// Upper bound for the online cache: the sum of the cached body lengths.
+export const HIBP_CACHE_MAX_BYTES =
+	Number(process.env.HIBP_CACHE_MAX_BYTES) || 50 * 1024 * 1024;
 export const HIBP_DATA_DIR = process.env.HIBP_DATA_DIR || '/data/hibp';
 // Directory of the built web app (`apps/web/dist`). Empty: the server serves
 // no web app.
 export const WEB_ROOT = process.env.WEB_ROOT || '';
+// MariaDB connection, e.g. `mysql://user:password@host:3306/database`. Read
+// through `secret()` (`DATABASE_URL_FILE` works too).
+export const DATABASE_URL = secret('DATABASE_URL');
+// `true` makes the connection TLS-only and checks the certificate;
+// `DATABASE_SSL_CA` is the path to the CA file to trust.
+export const DATABASE_SSL = process.env.DATABASE_SSL === 'true';
+export const DATABASE_SSL_CA = process.env.DATABASE_SSL_CA;
+export const DATABASE_CONNECTION_LIMIT =
+	Number(process.env.DATABASE_CONNECTION_LIMIT) || 5;
+// Public address of the instance, e.g. `https://vault.example.com`: the base
+// of invite links and of the sign-in cookie. Checked at start (lib/config.ts).
+export const PUBLIC_URL = process.env.PUBLIC_URL;
+// Signs the sessions; at least 32 characters (checked at start).
+export const BETTER_AUTH_SECRET = secret('BETTER_AUTH_SECRET');
+// Who may register after the first account: `invite` needs an invitation,
+// `open` lets anyone in.
+const REGISTRATION_MODES = ['invite', 'open'] as const;
+const registration = process.env.REGISTRATION || 'invite';
+// A typo must not silently fall back to `open` or `invite`.
+if (!(REGISTRATION_MODES as readonly string[]).includes(registration)) {
+	throw new Error(
+		`REGISTRATION must be one of ${REGISTRATION_MODES.join(', ')}, got "${registration}"`
+	);
+}
+export const REGISTRATION = registration as (typeof REGISTRATION_MODES)[number];
+// How long an invitation stays valid.
+export const INVITE_TTL_HOURS = Number(process.env.INVITE_TTL_HOURS) || 168;
+// Mail is optional: without `SMTP_HOST` nothing is sent, and invitations come
+// back as a link in the API response.
+export const SMTP_HOST = process.env.SMTP_HOST;
+export const SMTP_PORT = Number(process.env.SMTP_PORT) || 587;
+export const SMTP_SECURE = process.env.SMTP_SECURE === 'true';
+export const SMTP_USER = process.env.SMTP_USER;
+export const SMTP_PASSWORD = secret('SMTP_PASSWORD');
+// Sender address; required when `SMTP_HOST` is set (checked at start).
+export const SMTP_FROM = process.env.SMTP_FROM;

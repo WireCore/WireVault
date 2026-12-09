@@ -5,14 +5,22 @@ import {
 	aadItemKey,
 	breachCount,
 	breachQuery,
-	deriveKey,
-	generateKeyPair,
+	unsafeDeriveKey,
+	unsafeGenerateKeyPair,
+	hasKey,
 	importSshKey,
 	initSync,
-	open,
+	lockAll,
+	newRecoveryCodes,
+	releaseKey,
+	rewrapPassword,
+	setupAccount,
+	unlockAccount,
+	unsafeOpen,
 	seal,
-	unwrapKey,
+	unsafeUnwrapKey,
 	wrapKey,
+	type WrapJs,
 } from '../pkg/core.js';
 
 const core = new URL('../../../crates/core/', import.meta.url);
@@ -38,6 +46,18 @@ const vectors = JSON.parse(
 		recipient_private_hex: string;
 		aad_hex: string;
 		key_hex: string;
+	}[];
+	account: {
+		envelope: string;
+		key_id: number;
+		kind: 'password' | 'recovery_code';
+		m: number;
+		t: number;
+		p: number;
+		password: string;
+		public_key_hex: string;
+		salt_hex: string;
+		user_id: string;
 	}[];
 	aad: {
 		item_blob: {
@@ -71,22 +91,22 @@ beforeAll(() => {
 test('derives the vector keys', () => {
 	for (const v of vectors.kdf)
 		expect(
-			hex(deriveKey(v.password, unhex(v.salt_hex), v.m, v.t, v.p))
+			hex(unsafeDeriveKey(v.password, unhex(v.salt_hex), v.m, v.t, v.p))
 		).toBe(v.key_hex);
 });
 
 test('opens envelopes made by native rust', () => {
 	for (const v of vectors.aead)
-		expect(hex(open(unhex(v.key_hex), v.envelope, unhex(v.aad_hex)))).toBe(
-			v.plaintext_hex
-		);
+		expect(
+			hex(unsafeOpen(unhex(v.key_hex), v.envelope, unhex(v.aad_hex)))
+		).toBe(v.plaintext_hex);
 });
 
 test('unwraps keys made by native rust', () => {
 	for (const v of vectors.wrap)
 		expect(
 			hex(
-				unwrapKey(
+				unsafeUnwrapKey(
 					v.envelope,
 					unhex(v.recipient_private_hex),
 					unhex(v.aad_hex)
@@ -105,28 +125,28 @@ test('aad encodings match', () => {
 });
 
 test('seal/open and wrap/unwrap roundtrip in wasm', () => {
-	const key = deriveKey(
+	const key = unsafeDeriveKey(
 		'pw',
 		unhex('0102030405060708090a0b0c0d0e0f10'),
-		1024,
-		1,
+		19456,
+		2,
 		1
 	);
 	const aad = new Uint8Array([1, 2, 3]);
 	const msg = new TextEncoder().encode('hello');
-	expect(open(key, seal(key, msg, aad), aad)).toEqual(msg);
+	expect(unsafeOpen(key, seal(key, msg, aad), aad)).toEqual(msg);
 
-	const pair = generateKeyPair();
+	const pair = unsafeGenerateKeyPair();
 	expect(pair.privateKey).toHaveLength(32);
 	expect(pair.publicKey).toHaveLength(32);
 	const wrapped = wrapKey(key, pair.publicKey, aad);
-	expect(unwrapKey(wrapped, pair.privateKey, aad)).toEqual(key);
+	expect(unsafeUnwrapKey(wrapped, pair.privateKey, aad)).toEqual(key);
 });
 
 test('wrong aad throws DECRYPT_FAILED', () => {
 	const v = vectors.aead[1];
 	const k = unhex(v.key_hex);
-	expect(() => open(k, v.envelope, new Uint8Array([9]))).toThrow(
+	expect(() => unsafeOpen(k, v.envelope, new Uint8Array([9]))).toThrow(
 		'DECRYPT_FAILED'
 	);
 });
@@ -158,4 +178,136 @@ test('breach query and count', () => {
 	const q = breachQuery('password');
 	expect(q.prefix).toBe('5BAA6');
 	expect(breachCount(`${q.suffix}:3\n`, q.suffix)).toBe(3);
+});
+
+const PW = 'correct horse battery';
+
+test('setupAccount returns a handle, never the private key', () => {
+	const s = setupAccount('u1', 1, PW);
+	expect(typeof s.keyHandle).toBe('number');
+	expect(Object.keys(s)).not.toContain('privateKey');
+	expect(s.recovery).toHaveLength(8);
+	expect(s.publicKey).toHaveLength(32);
+	expect(s.password.kdfSalt).toBeInstanceOf(Uint8Array);
+	for (const r of s.recovery) {
+		expect(r.wrap.kdfSalt).toBeInstanceOf(Uint8Array);
+		expect(r.code.startsWith(r.label)).toBe(true);
+	}
+});
+
+test('unlockAccount with password and with a recovery code', () => {
+	const s = setupAccount('u1', 1, PW);
+	const h1 = unlockAccount('u1', 1, 'password', PW, s.password, s.publicKey);
+	const r = s.recovery[3];
+	const h2 = unlockAccount(
+		'u1',
+		1,
+		'recovery_code',
+		r.code,
+		r.wrap,
+		s.publicKey
+	);
+	expect(hasKey(h1)).toBe(true);
+	expect(hasKey(h2)).toBe(true);
+	expect(new Set([s.keyHandle, h1, h2]).size).toBe(3);
+});
+
+test('unlockAccount with a wrong password throws DECRYPT_FAILED', () => {
+	const s = setupAccount('u1', 1, PW);
+	expect(() =>
+		unlockAccount('u1', 1, 'password', 'nope', s.password, s.publicKey)
+	).toThrow('DECRYPT_FAILED');
+});
+
+test('unlockAccount with a tampered public key throws KEY_MISMATCH', () => {
+	const s = setupAccount('u1', 1, PW);
+	const flipped = s.publicKey.slice();
+	flipped[0] ^= 1;
+	expect(() =>
+		unlockAccount('u1', 1, 'password', PW, s.password, flipped)
+	).toThrow('KEY_MISMATCH');
+});
+
+test('unlockAccount with weak server params throws KDF_PARAMS', () => {
+	const s = setupAccount('u1', 1, PW);
+	const weak: WrapJs = {
+		...s.password,
+		kdfParams: { m: 1024, t: 1, p: 1 },
+	};
+	expect(() =>
+		unlockAccount('u1', 1, 'password', PW, weak, s.publicKey)
+	).toThrow('KDF_PARAMS');
+});
+
+test('rewrapPassword produces a wrap that unlocks with the new password', () => {
+	const s = setupAccount('u1', 1, PW);
+	const wrap = rewrapPassword(s.keyHandle, 'u1', 1, 'new password');
+	expect(wrap.kdfSalt).toBeInstanceOf(Uint8Array);
+	expect(
+		hasKey(
+			unlockAccount(
+				'u1',
+				1,
+				'password',
+				'new password',
+				wrap,
+				s.publicKey
+			)
+		)
+	).toBe(true);
+	expect(() =>
+		unlockAccount('u1', 1, 'password', PW, wrap, s.publicKey)
+	).toThrow('DECRYPT_FAILED');
+});
+
+test('newRecoveryCodes returns eight codes that unlock the same key', () => {
+	const s = setupAccount('u1', 1, PW);
+	const codes = newRecoveryCodes(s.keyHandle, 'u1', 1);
+	expect(codes).toHaveLength(8);
+	expect(codes[0].wrap.kdfSalt).toBeInstanceOf(Uint8Array);
+	expect(codes[0].code).not.toBe(s.recovery[0].code);
+	const h = unlockAccount(
+		'u1',
+		1,
+		'recovery_code',
+		codes[0].code,
+		codes[0].wrap,
+		s.publicKey
+	);
+	expect(hasKey(h)).toBe(true);
+});
+
+test('releaseKey and lockAll invalidate handles', () => {
+	const s = setupAccount('u1', 1, PW);
+	const h = unlockAccount('u1', 1, 'password', PW, s.password, s.publicKey);
+	releaseKey(h);
+	expect(hasKey(h)).toBe(false);
+	expect(() => rewrapPassword(h, 'u1', 1, 'x')).toThrow('UNKNOWN_KEY_HANDLE');
+	expect(() => newRecoveryCodes(h, 'u1', 1)).toThrow('UNKNOWN_KEY_HANDLE');
+	expect(hasKey(s.keyHandle)).toBe(true);
+	lockAll();
+	expect(hasKey(s.keyHandle)).toBe(false);
+	expect(() => rewrapPassword(s.keyHandle, 'u1', 1, 'x')).toThrow(
+		'UNKNOWN_KEY_HANDLE'
+	);
+});
+
+test('a wrap produced by native rust unlocks in wasm', () => {
+	for (const v of vectors.account) {
+		const wrap: WrapJs = {
+			kdfSalt: unhex(v.salt_hex),
+			kdfParams: { m: v.m, t: v.t, p: v.p },
+			envelope: v.envelope,
+		};
+		const h = unlockAccount(
+			v.user_id,
+			v.key_id,
+			v.kind,
+			v.password,
+			wrap,
+			unhex(v.public_key_hex)
+		);
+		expect(hasKey(h)).toBe(true);
+	}
+	expect(vectors.account.map((v) => v.kind)).toContain('recovery_code');
 });

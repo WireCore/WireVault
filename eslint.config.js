@@ -12,7 +12,9 @@ export default defineConfig(
 		'**/.output/**',
 		'**/.wxt/**',
 		'target/**',
+		'db-data/**',
 		'packages/core-wasm/pkg/**',
+		'apps/server/src/generated/**',
 	]),
 	js.configs.recommended,
 	// Rules that know the types — they catch an un-awaited promise in a route,
@@ -65,6 +67,30 @@ export default defineConfig(
 			'@typescript-eslint/no-unsafe-member-access': 0,
 			'@typescript-eslint/no-unsafe-assignment': 0,
 			'@typescript-eslint/no-unsafe-return': 0,
+		},
+	},
+	{
+		// Secret bytes must stay inside WASM; apps only get opaque handles.
+		files: ['apps/**/*.{ts,vue}'],
+		rules: {
+			'no-restricted-imports': [
+				'error',
+				{
+					paths: [
+						{
+							name: '@wirevault/core-wasm',
+							importNames: [
+								'unsafeDeriveKey',
+								'unsafeGenerateKeyPair',
+								'unsafeUnwrapKey',
+								'unsafeOpen',
+							],
+							message:
+								'unsafe* functions hand secret bytes to JS; use key handles.',
+						},
+					],
+				},
+			],
 		},
 	},
 	{

@@ -14,3 +14,28 @@ pub fn wrap_with(
     super::wrap::wrap_with(key, recipient_public, ephemeral_private, nonce, aad)
         .expect("fixed vector inputs are valid")
 }
+
+/// Deterministic account wrap: fixed salt, params and nonce.
+#[allow(clippy::too_many_arguments)]
+pub fn account_wrap_with(
+    user_id: &str,
+    key_id: u32,
+    kind: crate::account::WrapKind,
+    secret: &str,
+    private_key: &[u8; 32],
+    salt: [u8; 16],
+    params: super::KdfParams,
+    nonce: &[u8; 24],
+) -> crate::account::SecretWrap {
+    crate::account::build_wrap(
+        user_id,
+        key_id,
+        kind,
+        secret,
+        private_key,
+        salt,
+        params,
+        nonce,
+    )
+    .expect("fixed vector inputs are valid")
+}

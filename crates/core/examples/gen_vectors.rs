@@ -2,6 +2,7 @@
 //! deliberately introduced: the vectors pin the formats for every platform.
 
 use serde_json::{Value, json};
+use wirevault_core::account::WrapKind;
 use wirevault_core::crypto::{KdfParams, aad, derive_key, public_key_of, testing};
 
 fn seq<const N: usize>(start: u8) -> [u8; N] {
@@ -31,11 +32,7 @@ fn aead_case(plaintext: Vec<u8>, aad: &[u8]) -> Value {
 }
 
 fn main() {
-    let small = KdfParams {
-        m: 1024,
-        t: 1,
-        p: 1,
-    };
+    let small = KdfParams::MIN;
     let kdf = [
         kdf_case("correct horse battery staple", seq(0x01), small),
         kdf_case("Mu\u{0308}ller🔑", seq(0x21), small),
@@ -81,7 +78,36 @@ fn main() {
         }],
     });
 
-    let doc = json!({ "kdf": kdf, "aead": aead, "wrap": wrap, "aad": aad });
+    let account_case = |kind: WrapKind, kind_name: &str, secret: &str, start: u8| {
+        let private = seq::<32>(start);
+        let salt = seq::<16>(start + 0x40);
+        let nonce = seq::<24>(start + 0x50);
+        let acc_wrap =
+            testing::account_wrap_with("u1", 1, kind, secret, &private, salt, small, &nonce);
+        json!({
+            "user_id": "u1", "key_id": 1, "kind": kind_name, "password": secret,
+            "private_key_hex": hex::encode(private),
+            "public_key_hex": hex::encode(public_key_of(&private)),
+            "salt_hex": hex::encode(salt),
+            "m": small.m, "t": small.t, "p": small.p,
+            "nonce_hex": hex::encode(nonce),
+            "envelope": acc_wrap.envelope,
+            "user_key_aad_hex": hex::encode(aad::user_key("u1", 1, kind)),
+        })
+    };
+    // The recovery input is deliberately messy (lower case, spaces, "o" for "0"); it pins the
+    // normalized KDF input "7KQ2-9XFD-M3HT-0VWB-C4ZR-GN8J".
+    let account = [
+        account_case(WrapKind::Password, "password", "correct horse", 0x20),
+        account_case(
+            WrapKind::RecoveryCode,
+            "recovery_code",
+            "7kq2 9xfd m3ht ovwb c4zr gn8j",
+            0x28,
+        ),
+    ];
+
+    let doc = json!({ "kdf": kdf, "aead": aead, "wrap": wrap, "aad": aad, "account": account });
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/crypto-v1.json");
     std::fs::write(path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
 }

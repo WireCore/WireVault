@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::CoreError;
 
+pub(crate) use aead::seal_with_nonce;
 pub use aead::{open, seal};
 pub use kdf::{KdfParams, derive_key};
 pub use wrap::{KeyPair, generate_key_pair, public_key_of, unwrap_key, wrap_key};

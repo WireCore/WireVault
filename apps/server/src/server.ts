@@ -1,8 +1,13 @@
 import app from './index';
-import router from './config/routes';
 import { SERVER_HOST, SERVER_PORT } from 'globals';
+import { assertConfig } from 'lib/config';
 
 const start = async () => {
+	assertConfig();
+	// Loaded only now: the routes pull in better-auth, which must not see a
+	// missing secret before `assertConfig` has named it.
+	const { default: router } = await import('./config/routes');
+
 	// Load every plugin before the routes exist: the rate limit only attaches
 	// to routes created after it.
 	await app.after();

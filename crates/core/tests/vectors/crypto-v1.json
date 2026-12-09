@@ -16,6 +16,38 @@
       }
     ]
   },
+  "account": [
+    {
+      "envelope": "wv1.xc20p.cHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaH.eXE7DK_oNEVt_KpQ7A-HXYmT_RJbKRGkfpgFKun6W6ZM9To4UZOHgam-RNE4xBBk",
+      "key_id": 1,
+      "kind": "password",
+      "m": 19456,
+      "nonce_hex": "707172737475767778797a7b7c7d7e7f8081828384858687",
+      "p": 1,
+      "password": "correct horse",
+      "private_key_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key_hex": "358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254",
+      "salt_hex": "606162636465666768696a6b6c6d6e6f",
+      "t": 2,
+      "user_id": "u1",
+      "user_key_aad_hex": "776972657661756c742f757365722d6b65792f76310000000002753100000004000000010000000870617373776f7264"
+    },
+    {
+      "envelope": "wv1.xc20p.eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6P.b6TBEnIRtyT-QUXntHtbtEjXAADPWyM2zU4tH72dBB2MDWYQHQCDFx2Pju02Lu5O",
+      "key_id": 1,
+      "kind": "recovery_code",
+      "m": 19456,
+      "nonce_hex": "78797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+      "p": 1,
+      "password": "7kq2 9xfd m3ht ovwb c4zr gn8j",
+      "private_key_hex": "28292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647",
+      "public_key_hex": "492f1cb85847ffc7bb427865f64c5e8041ec0499b37a1da945a15b4102af027e",
+      "salt_hex": "68696a6b6c6d6e6f7071727374757677",
+      "t": 2,
+      "user_id": "u1",
+      "user_key_aad_hex": "776972657661756c742f757365722d6b65792f76310000000002753100000004000000010000000d7265636f766572795f636f6465"
+    }
+  ],
   "aead": [
     {
       "aad_hex": "",
@@ -48,20 +80,20 @@
   ],
   "kdf": [
     {
-      "key_hex": "c4761aa67118802555059aed26a4670658e2b618125f87a11bd3cfb3d0422b5f",
-      "m": 1024,
+      "key_hex": "bbb1e441cf0d144c88d5f19af607ebec32149ef8bf50cfec691757726b1b90c0",
+      "m": 19456,
       "p": 1,
       "password": "correct horse battery staple",
       "salt_hex": "0102030405060708090a0b0c0d0e0f10",
-      "t": 1
+      "t": 2
     },
     {
-      "key_hex": "7b2527e0cf8aa4246ba3ae2a4d5b7bfbd56fe07f1cf42ee07e97c53338f675f4",
-      "m": 1024,
+      "key_hex": "2535831c81d0695ecfeb772b7dde4d19eb2d4fe244da39d9da0d54167f9a778b",
+      "m": 19456,
       "p": 1,
       "password": "Müller🔑",
       "salt_hex": "2122232425262728292a2b2c2d2e2f30",
-      "t": 1
+      "t": 2
     },
     {
       "key_hex": "56553a5aa61f9d13fb23aa3c41ccfe48e09b28cce4e927e74cc5d67d6412155c",

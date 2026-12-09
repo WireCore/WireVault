@@ -1,15 +1,20 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { HIBP_DATA_DIR, HIBP_MODE } from 'globals';
+import { HIBP_CACHE_MAX_BYTES, HIBP_DATA_DIR, HIBP_MODE } from 'globals';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 
 const TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_ENTRIES = 10_000;
 
 // shortcut: in-memory per process, move to a shared cache when running more than one replica
 // A Map keeps insertion order, so the first key is the oldest entry.
 const cache = new Map<string, { body: string; expires: number }>();
+let cachedBytes = 0;
+
+function drop(key: string) {
+	cachedBytes -= cache.get(key)?.body.length ?? 0;
+	cache.delete(key);
+}
 
 // With Add-Padding the body is never empty; a 200 that is empty or not
 // `<35 hex>:<count>` lines (captive portal, truncated file) must not reach
@@ -55,7 +60,7 @@ async function offline(key: string): Promise<string> {
 async function online(key: string): Promise<string> {
 	const hit = cache.get(key);
 	if (hit && hit.expires > Date.now()) return hit.body;
-	cache.delete(key);
+	drop(key);
 
 	// Any failure is an error, never an empty list: the client would read
 	// that as "not leaked".
@@ -78,9 +83,13 @@ async function online(key: string): Promise<string> {
 		);
 	}
 
-	if (cache.size >= MAX_ENTRIES) {
-		cache.delete(cache.keys().next().value as string);
-	}
+	// A concurrent miss for the same prefix may have set it already.
+	drop(key);
 	cache.set(key, { body, expires: Date.now() + TTL_MS });
+	cachedBytes += body.length;
+	// Oldest first; the entry just added stays even if it alone exceeds the cap.
+	while (cachedBytes > HIBP_CACHE_MAX_BYTES && cache.size > 1) {
+		drop(cache.keys().next().value as string);
+	}
 	return body;
 }

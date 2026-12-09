@@ -8,3 +8,5 @@ packages/core-wasm/pkg
 playwright-report
 test-results
 BAUPLAN.md
+db-data/
+apps/server/src/generated/

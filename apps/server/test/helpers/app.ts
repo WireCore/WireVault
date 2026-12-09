@@ -23,6 +23,8 @@ type Options = {
 	payload?: unknown;
 	headers?: Record<string, string>;
 	query?: Record<string, string>;
+	// The address the request comes from; better-auth limits sign-ups per address.
+	remoteAddress?: string;
 };
 
 export async function call(
@@ -37,5 +39,6 @@ export async function call(
 		payload: options.payload as never,
 		headers: options.headers,
 		query: options.query,
+		remoteAddress: options.remoteAddress,
 	});
 }

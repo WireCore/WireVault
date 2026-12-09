@@ -15,6 +15,19 @@ jobs:
     node:
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
+        services:
+            mariadb:
+                image: mariadb:11.4
+                env:
+                    MYSQL_ROOT_PASSWORD: root
+                    MYSQL_DATABASE: wirevault_test
+                    MYSQL_USER: wirevault
+                    MYSQL_PASSWORD: wirevault
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd="healthcheck.sh --connect --innodb_initialized"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
         steps:
             - uses: actions/checkout@v7
             - uses: actions/setup-node@v7
@@ -27,6 +40,9 @@ jobs:
             # Only the server: the web typecheck needs the wasm package and runs in the wasm job.
             - run: npm run typecheck -w @wirevault/server
             - run: npm test -w @wirevault/server
+            - run: npm run test:int -w @wirevault/server
+              env:
+                  TEST_DATABASE_URL: mysql://wirevault:wirevault@127.0.0.1:3306/wirevault_test
             - run: npm audit --omit=dev
 
     rust:
@@ -83,6 +99,19 @@ jobs:
         if: ${{ !github.event.repository.private }}
         needs: wasm
         runs-on: ubuntu-latest
+        services:
+            mariadb:
+                image: mariadb:11.4
+                env:
+                    MYSQL_ROOT_PASSWORD: root
+                    MYSQL_DATABASE: wirevault_e2e
+                    MYSQL_USER: wirevault_e2e
+                    MYSQL_PASSWORD: wirevault_e2e
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd="healthcheck.sh --connect --innodb_initialized"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
         steps:
             - uses: actions/checkout@v7
             - uses: actions/download-artifact@v7
@@ -98,6 +127,8 @@ jobs:
             - run: npm run build -w @wirevault/web
             - run: npm run build -w @wirevault/server
             - run: npx -w @wirevault/web playwright test
+              env:
+                  DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@127.0.0.1:3306/wirevault_e2e
             # Chromium only. Firefox and Edge are tested by hand, see docs/spikes/passkeys.md.
             - run: npm run build -w @wirevault/extension
             - run: npx -w @wirevault/extension playwright test
