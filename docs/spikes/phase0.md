@@ -86,6 +86,7 @@ What Phase 1 must do before building on Phase 0:
 - KDF parameter upper and lower bounds in `derive_key` before the client accepts parameters from a server (the lower bound stops a malicious server from forcing weak re-wraps).
 - Negative envelope-parsing tests (padding, wrong part counts, wrong nonce/epk length, unknown alg, short ciphertext) and a low-order recipient test before the first stored envelope.
 - KDF cost caps for uploaded OpenSSH (bcrypt rounds) and PKCS#8 (PBKDF2 iterations, scrypt N) keys, consistent with the PPK cap (R10). Done: bcrypt rounds <= 1024, PBKDF2 iterations <= 10,000,000, scrypt N <= 2^20, r <= 16, p <= 16, all `SSH_UNSUPPORTED` before any derivation.
+- 1b gate, before any vault data exists: proof of possession of the private key for wrap changes (e.g. an ECDH-based MAC against a server X25519 key). Today `PUT /keys/me/password` and `/recovery` need only a fresh session and hard-delete the old wraps, so the login password alone can destroy the account key (R8, `docs/CLIENT.md`, Known limitations).
 - Leak-check proxy behind authentication; HIBP cache bounded by bytes; per-account rate limit for vault health.
 - Remove the spike page (with its bundled test private key) from the production web bundle.
 - Opaque key handles in core-wasm instead of raw key bytes in JS.
