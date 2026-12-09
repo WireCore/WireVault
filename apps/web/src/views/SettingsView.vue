@@ -10,10 +10,9 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
-	import TotpStep from '../components/auth/TotpStep.vue';
+	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
 	import { errorCode } from '../lib/errors';
-	import { reauthenticate } from '../lib/reauth';
 	import { useSessionStore } from '../stores/session';
 	import {
 		autoLockMinutes,
@@ -28,16 +27,13 @@
 
 	const password = ref('');
 	const confirm = ref('');
-	const loginPassword = ref('');
 	const minutes = ref(String(autoLockMinutes()));
 	const error = ref('');
 	const info = ref('');
 	const busy = ref(false);
 	// Set when the server wants a fresh session (403 A-RA): the action waits
-	// for the login password and runs once more.
+	// for the new sign-in and runs once more.
 	const pending = ref<(() => Promise<void>) | null>(null);
-	// The login needs the second step (TOTP or backup code) before the retry.
-	const secondStep = ref(false);
 
 	async function run(action: () => Promise<void>, retry = false) {
 		error.value = '';
@@ -85,39 +81,7 @@
 			await router.push({ name: 'recovery-codes' });
 		});
 
-	async function confirmLogin() {
-		const action = pending.value;
-		if (!action) return;
-		busy.value = true;
-		const result = await reauthenticate(
-			session.user!.email,
-			loginPassword.value
-		).catch(() => 'error' as const);
-		busy.value = false;
-		if (result !== true && result !== 'two-factor') {
-			error.value =
-				result === false
-					? t('errors.INVALID_EMAIL_OR_PASSWORD')
-					: result === 'rate-limited'
-						? t('twoFactor.rateLimited')
-						: t('errors.generic');
-			return;
-		}
-		loginPassword.value = '';
-		if (result === 'two-factor') {
-			secondStep.value = true;
-			return;
-		}
-		await run(action, true);
-	}
-
-	function abandonReauth() {
-		secondStep.value = false;
-		pending.value = null;
-	}
-
-	async function secondStepDone() {
-		secondStep.value = false;
+	async function reauthDone() {
 		if (pending.value) await run(pending.value, true);
 	}
 
@@ -147,29 +111,11 @@
 		<Alert v-if="info" status="success">{{ info }}</Alert>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 
-		<TotpStep
-			v-if="pending && secondStep"
-			@done="secondStepDone"
-			@cancel="abandonReauth"
+		<ReauthPrompt
+			v-if="pending"
+			@done="reauthDone"
+			@cancel="pending = null"
 		/>
-		<form
-			v-else-if="pending"
-			data-testid="reauth-form"
-			class="flex flex-col gap-4"
-			@submit.prevent="confirmLogin"
-		>
-			<Alert status="info">{{ t('vault.freshSession') }}</Alert>
-			<Field :label="t('auth.loginPassword')">
-				<PasswordInput
-					v-model="loginPassword"
-					autocomplete="current-password"
-					required
-				/>
-			</Field>
-			<Button type="submit" :loading="busy">{{
-				t('settings.reauth')
-			}}</Button>
-		</form>
 
 		<form
 			data-testid="master-form"

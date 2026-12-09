@@ -10,31 +10,27 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
-	import TotpStep from '../components/auth/TotpStep.vue';
+	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import { errorCode } from '../lib/errors';
-	import { reauthenticate } from '../lib/reauth';
-	import { useSessionStore } from '../stores/session';
 	import { useVaultStore } from '../stores/vault';
 
 	const { t } = useI18n();
 	const router = useRouter();
-	const session = useSessionStore();
 	const vault = useVaultStore();
 
 	const code = ref('');
 	const password = ref('');
 	const confirm = ref('');
-	const loginPassword = ref('');
+	// Changing the wraps needs a fresh session (403 A-RA): sign in again, then
+	// the recovery runs once more.
 	const needLogin = ref(false);
-	const secondStep = ref(false);
 	const error = ref('');
 	const done = ref(false);
 	const unmarked = ref(false);
 	const serverWarning = ref(false);
 	const busy = ref(false);
 
-	async function secondStepDone() {
-		secondStep.value = false;
+	async function reauthDone() {
 		needLogin.value = false;
 		await submit();
 	}
@@ -48,23 +44,6 @@
 		}
 		busy.value = true;
 		try {
-			// Changing the wraps needs a fresh session (403 A-RA): ask for the
-			// login password once, sign in again and retry.
-			if (needLogin.value) {
-				const result = await reauthenticate(
-					session.user!.email,
-					loginPassword.value
-				);
-				if (!result) {
-					error.value = t('errors.INVALID_EMAIL_OR_PASSWORD');
-					return;
-				}
-				if (result === 'two-factor') {
-					secondStep.value = true;
-					return;
-				}
-				needLogin.value = false;
-			}
 			unmarked.value = !(await vault.recover(code.value, password.value))
 				.marked;
 			done.value = true;
@@ -100,10 +79,10 @@
 				t('vault.recoveredContinue')
 			}}</Button>
 		</div>
-		<TotpStep
-			v-else-if="secondStep"
-			@done="secondStepDone"
-			@cancel="secondStep = needLogin = false"
+		<ReauthPrompt
+			v-else-if="needLogin"
+			@done="reauthDone"
+			@cancel="needLogin = false"
 		/>
 		<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
 			<Field :label="t('vault.recoveryCode')">
@@ -123,16 +102,6 @@
 					required
 				/>
 			</Field>
-			<template v-if="needLogin">
-				<Alert status="info">{{ t('vault.freshSession') }}</Alert>
-				<Field :label="t('auth.loginPassword')">
-					<PasswordInput
-						v-model="loginPassword"
-						autocomplete="current-password"
-						required
-					/>
-				</Field>
-			</template>
 			<Alert v-if="serverWarning" status="danger">{{
 				t('vault.serverMismatch')
 			}}</Alert>

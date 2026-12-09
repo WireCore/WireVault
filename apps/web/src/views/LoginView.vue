@@ -9,8 +9,11 @@
 	import { useSessionStore } from '../stores/session';
 
 	const { t } = useI18n();
-	// The mailed verification link lands here with `?verified=1`.
-	const verified = useRoute().query.verified === '1';
+	// The mailed verification link lands here with `?verified=1`, a cancelled
+	// fresh-session step with `?signedOut=1`.
+	const query = useRoute().query;
+	const verified = query.verified === '1';
+	const signedOut = query.signedOut === '1';
 	const router = useRouter();
 	const session = useSessionStore();
 	// Without WebAuthn in the browser there is no passkey button.
@@ -40,6 +43,9 @@
 	>
 		<Alert v-if="verified" status="success" class="mb-4">{{
 			t('auth.verified')
+		}}</Alert>
+		<Alert v-if="signedOut" status="info" class="mb-4">{{
+			t('auth.signedOut')
 		}}</Alert>
 		<AuthForm kind="login" />
 		<template v-if="webauthn">

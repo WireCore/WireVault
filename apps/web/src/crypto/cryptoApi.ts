@@ -186,10 +186,6 @@ export function createCryptoApi(call: Call) {
 			run<SshKey>('generateSshKey', kind, comment),
 		importSshKey: (data: Uint8Array, passphrase?: string) =>
 			run<SshKey>('importSshKey', data, passphrase),
-		sealExport: (password: string, payload: ExportPayloadJs) =>
-			run<string>('sealExport', password, payload),
-		exportCsv: (payload: ExportPayloadJs) =>
-			run<string>('exportCsv', payload),
 		exportSshKey: (
 			privateOpenssh: string,
 			format: SshExportFormat,
@@ -207,8 +203,9 @@ export function createCryptoApi(call: Call) {
 }
 
 /// Import parsing: detection, decryption of protected files (Argon2id can take
-/// up to 1 GiB) and conversion. It runs in a worker of its own that dies after
-/// use: wasm memory never shrinks, and this worker holds no key handles.
+/// up to 1 GiB) and conversion; also the export files, which hold every item
+/// in plaintext. It runs in a worker of its own that dies after use: wasm
+/// memory never shrinks, and this worker holds no key handles.
 export function createImportApi(call: Call) {
 	const run = <T>(type: string, ...args: unknown[]) =>
 		call<T>({ type, args });
@@ -221,6 +218,10 @@ export function createImportApi(call: Call) {
 		) => run<ImportResultJs>('importFile', file, options),
 		previewCsv: (file: Uint8Array, delimiter: string, rows: number) =>
 			run<string[][]>('previewCsv', file, delimiter, rows),
+		sealExport: (password: string, payload: ExportPayloadJs) =>
+			run<string>('sealExport', password, payload),
+		exportCsv: (payload: ExportPayloadJs) =>
+			run<string>('exportCsv', payload),
 	};
 }
 export type ImportApi = ReturnType<typeof createImportApi>;

@@ -10,8 +10,10 @@
 		QrCode,
 	} from '@wirecore/wirelayer-vue';
 	import { authClient } from '../../lib/authClient';
+	import { errorCode } from '../../lib/errors';
 	import { useSessionStore } from '../../stores/session';
 	import BackupCodes from './BackupCodes.vue';
+	import ReauthPrompt from './ReauthPrompt.vue';
 
 	const { t } = useI18n();
 	const session = useSessionStore();
@@ -29,6 +31,9 @@
 	watch(showCodes, (shown) => emit('codes', shown));
 	const error = ref('');
 	const busy = ref(false);
+	// New backup codes and turning off need a fresh session (403 A-RA): the
+	// step waits for the new sign-in and runs again with the same password.
+	const reauth = ref(false);
 
 	const enabled = computed(() => !!session.user?.twoFactorEnabled);
 	// The secret in blocks of four, for typing it in by hand.
@@ -52,12 +57,29 @@
 	function fail(result: {
 		error: { status?: number; code?: string } | null;
 	}) {
+		const code = errorCode(result.error);
+		if (code === 'A-RA') {
+			reauth.value = true;
+			return;
+		}
 		error.value =
 			result.error?.status === 429
 				? t('twoFactor.rateLimited')
-				: result.error?.code === 'INVALID_PASSWORD'
+				: code === 'INVALID_PASSWORD'
 					? t('twoFactor.wrongPassword')
-					: t('errors.generic');
+					: code === 'A-2FL'
+						? t('passkey.last')
+						: t('errors.generic');
+	}
+
+	function reauthDone() {
+		reauth.value = false;
+		return submitPassword();
+	}
+
+	function reauthCancelled() {
+		reauth.value = false;
+		cancel();
 	}
 
 	async function guarded(action: () => Promise<void>) {
@@ -133,8 +155,13 @@
 			<p>{{ enabled ? t('twoFactor.on') : t('twoFactor.off') }}</p>
 			<Alert v-if="error" status="danger">{{ error }}</Alert>
 
+			<ReauthPrompt
+				v-if="reauth"
+				@done="reauthDone"
+				@cancel="reauthCancelled"
+			/>
 			<form
-				v-if="uri"
+				v-else-if="uri"
 				class="flex flex-col gap-4"
 				@submit.prevent="confirmCode"
 			>

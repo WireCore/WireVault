@@ -1,13 +1,17 @@
 import init, {
 	detectImport,
+	exportCsv,
 	importFile,
+	sealExport,
 	type CsvMappingJs,
+	type ExportPayloadJs,
 } from '@wirevault/core-wasm';
 import wasmUrl from '@wirevault/core-wasm/core_bg.wasm?url';
 import { csvPreview } from './csvPreview';
 
 // A disposable worker: the page terminates it after one step, so the wasm
-// memory (file, parsed items, Argon2id) goes away. It never holds key handles.
+// memory (file, parsed items, Argon2id, export plaintext) goes away. It never
+// holds key handles.
 const handlers = {
 	detectImport: (file: Uint8Array) => detectImport(file),
 	importFile: (
@@ -15,6 +19,9 @@ const handlers = {
 		options: { password?: string; mapping?: CsvMappingJs }
 	) => importFile(file, options),
 	previewCsv: csvPreview,
+	sealExport: (password: string, payload: ExportPayloadJs) =>
+		sealExport(password, payload),
+	exportCsv: (payload: ExportPayloadJs) => exportCsv(payload),
 } as Record<string, (...args: never[]) => unknown>;
 
 const ready = init(wasmUrl);

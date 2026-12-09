@@ -18,6 +18,7 @@
 		"missingInvite": "This page needs an invitation link.",
 		"verifyMail": "We sent you an email. Confirm your address, then sign in.",
 		"verified": "Your email address is confirmed. Please sign in.",
+		"signedOut": "The confirmation was cancelled and you are signed out. Please sign in again.",
 		"toLogin": "Already have an account? Sign in"
 	},
 	"home": {
@@ -185,7 +186,8 @@
 		"FOLDER_NAME_TOO_LONG": "The folder name is too long (at most 200 characters).",
 		"F-CY": "A folder cannot be moved into itself or one of its subfolders.",
 		"IT-TR": "Only items in the trash can be deleted permanently.",
-		"S-CF": "This was just changed elsewhere. Please reload and try again."
+		"S-CF": "This was just changed elsewhere. Please reload and try again.",
+		"A-PK": "This account signs in with a passkey."
 	},
 	"settings": {
 		"title": "Settings",
@@ -463,7 +465,8 @@
 		"last": "This is your last second factor and this server requires one. Set up another one first.",
 		"failed": "The passkey could not be added.",
 		"signIn": "Sign in with a passkey",
-		"signInFailed": "Signing in with a passkey did not work."
+		"signInFailed": "Signing in with a passkey did not work.",
+		"confirm": "Confirm with a passkey"
 	},
 	"twoFactorSetup": {
 		"title": "Set up two-factor sign-in",
@@ -540,7 +543,7 @@
 			"IMPORT_ENCODING": "The file has an unsupported text encoding. Save it as UTF-8 and try again.",
 			"IMPORT_UNSUPPORTED": "This kind of file cannot be imported, for example a Bitwarden export that is bound to an account. Export it again with a password.",
 			"IMPORT_TOO_LARGE": "The file is too large (at most 64 MiB and 50,000 items).",
-			"KDF_PARAMS": "The file asks for key settings that are too demanding and is refused.",
+			"KDF_PARAMS": "The file uses unsupported key derivation settings and is refused.",
 			"KDF_FAILED": "The key could not be derived from the password.",
 			"DECRYPT_FAILED": "Wrong password, or the file is damaged.",
 			"EXPORT_INVALID": "The export file is damaged.",

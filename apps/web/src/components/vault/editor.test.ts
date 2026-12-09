@@ -603,6 +603,8 @@ test('QR import takes only otpauth://totp/… or a Base32 secret', async () => {
 		'https://evil.example/login',
 		'otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP',
 		'hello-world 1',
+		'Visit our shop',
+		'JBSWY3DPEHPK3PX',
 	]) {
 		qrOf(bad);
 		await scan(w);
@@ -614,9 +616,13 @@ test('QR import takes only otpauth://totp/… or a Base32 secret', async () => {
 	qrOf('JBSWY3DPEHPK3PXP');
 	await scan(w);
 	expect(value()).toBe('JBSWY3DPEHPK3PXP');
+	qrOf('jbsw y3dp ehpk 3pxp==');
+	await scan(w);
+	expect(value()).toBe('jbsw y3dp ehpk 3pxp==');
+	// The core reads only the lower-case prefix.
 	qrOf('OTPAUTH://TOTP/x?secret=JBSWY3DPEHPK3PXP');
 	await scan(w);
-	expect(value()).toBe('OTPAUTH://TOTP/x?secret=JBSWY3DPEHPK3PXP');
+	expect(value()).toBe('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP');
 	vi.unstubAllGlobals();
 });
 

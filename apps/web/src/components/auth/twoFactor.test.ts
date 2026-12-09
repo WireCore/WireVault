@@ -297,7 +297,7 @@ test('the second step has a way back to the password form', async () => {
 	expect(wrapper.find('input[type=password]').exists()).toBe(true);
 });
 
-test('cancelling the second step in settings abandons the reauth state', async () => {
+test('cancelling the second step in settings abandons the reauth state and signs out (the session is gone)', async () => {
 	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
 	useVaultStore().changeMasterPassword = vi
 		.fn()
@@ -306,7 +306,7 @@ test('cancelling the second step in settings abandons the reauth state', async (
 		data: { twoFactorRedirect: true },
 		error: null,
 	});
-	const { wrapper } = await mountView(SettingsView);
+	const { wrapper, router } = await mountView(SettingsView);
 	const form = wrapper.find('form[data-testid=master-form]');
 	const [a, b] = form.findAll('input[type=password]');
 	await a.setValue('new master password 1!');
@@ -318,8 +318,9 @@ test('cancelling the second step in settings abandons the reauth state', async (
 	await reauth.trigger('submit');
 	await flushPromises();
 	await button(wrapper, en.twoFactor.back).trigger('click');
-	expect(wrapper.find('form[data-testid=totp-form]').exists()).toBe(false);
-	expect(wrapper.find('form[data-testid=reauth-form]').exists()).toBe(false);
+	await flushPromises();
+	expect(authClient.signOut).toHaveBeenCalled();
+	expect(router.currentRoute.value.name).toBe('login');
 });
 
 test('a wrong login password is named as such', async () => {

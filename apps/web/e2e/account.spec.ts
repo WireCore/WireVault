@@ -138,8 +138,9 @@ test('recover with a recovery code sets a new master password; the code is marke
 		if (await reauth.isVisible({ timeout: 3_000 }).catch(() => false)) {
 			await reauth.fill(LOGIN_PASSWORD);
 			await pace(); // the re-sign-in counts, too
+			// The recovery runs again by itself after the confirmation.
 			await page
-				.getByRole('button', { name: 'Recover', exact: true })
+				.getByRole('button', { name: 'Confirm', exact: true })
 				.click();
 		}
 	};
@@ -243,6 +244,12 @@ test('passkey: add, sign in without a password, delete', async ({
 	await shot(page, 'passkeys');
 
 	await page.getByRole('button', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	// With a passkey and without TOTP the password alone is refused (A-PK).
+	await submitCredentials(page, ADMIN, 'Sign in');
+	await expect(
+		page.getByText('This account signs in with a passkey.')
+	).toBeVisible();
 	await expect(page).toHaveURL(/\/login$/);
 	await pace();
 	await page.getByRole('button', { name: 'Sign in with a passkey' }).click();

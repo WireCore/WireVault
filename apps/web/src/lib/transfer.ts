@@ -197,7 +197,9 @@ export async function exportEncrypted(password: string, signal: AbortSignal) {
 		{ history: true, trashed: true },
 		signal
 	);
-	const file = await cryptoApi.sealExport(password, payload);
+	const file = await inImportWorker(signal, (w) =>
+		w.sealExport(password, payload)
+	);
 	if (signal.aborted) throw new Error('LOCKED');
 	download(`wirevault-export-${today()}.wvx.json`, file, 'application/json');
 }
@@ -208,7 +210,7 @@ export async function exportCsvFile(signal: AbortSignal) {
 		{ history: false, trashed: false },
 		signal
 	);
-	const csv = await cryptoApi.exportCsv(payload);
+	const csv = await inImportWorker(signal, (w) => w.exportCsv(payload));
 	if (signal.aborted) throw new Error('LOCKED');
 	download(`wirevault-export-${today()}.csv`, csv, 'text/csv');
 }

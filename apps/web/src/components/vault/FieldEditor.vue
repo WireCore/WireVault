@@ -101,7 +101,15 @@
 
 	const upload = ref<InstanceType<typeof FileUpload>>();
 	const qrError = ref('');
-	const TOTP_QR = /^(otpauth:\/\/totp\/|[A-Z2-7 ]+=*$)/i;
+	// otpauth://totp/… (the core wants the prefix in lower case) or a Base32
+	// secret of at least 16 characters, not just any text of letters.
+	const TOTP_URI = /^otpauth:\/\/totp\//i;
+	const totpFromQr = (text: string) =>
+		TOTP_URI.test(text)
+			? text.replace(TOTP_URI, 'otpauth://totp/')
+			: /^[A-Z2-7]{16,}=*$/i.test(text.replace(/ /g, ''))
+				? text
+				: null;
 	const MAX_QR_BYTES = 10 * 1024 * 1024;
 	async function chooseQr(files: File[]) {
 		const file = files[0];
@@ -111,9 +119,10 @@
 		qrError.value = '';
 		try {
 			const found = (await readQr(file))?.trim();
+			const secret = found ? totpFromQr(found) : null;
 			if (!found) qrError.value = t('editor.totpQrNone');
 			// Only a TOTP secret goes into the field, never arbitrary QR text.
-			else if (TOTP_QR.test(found)) setValue(found);
+			else if (secret) setValue(secret);
 			else qrError.value = t('editor.totpQrUnsupported');
 		} catch {
 			qrError.value = t('editor.totpQrNone');
