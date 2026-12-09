@@ -2,7 +2,9 @@ import { FastifyInstance } from 'fastify';
 import { requireUnlockedUser } from 'services/AuthService';
 import {
 	create,
+	exportHistory,
 	history,
+	importItems,
 	purge,
 	restore,
 	trash,
@@ -26,6 +28,15 @@ type Fields = {
 	vaultKeyVersion: number;
 	schemaVersion: number;
 	data: string;
+};
+
+const IMPORT_BODY_LIMIT = 8 * 1024 * 1024;
+
+type ImportEntry = Fields & {
+	id: string;
+	trashed?: boolean;
+	meta?: string;
+	history?: { data: string; schemaVersion: number; itemKeyVersion: number }[];
 };
 
 const fields = {
@@ -61,6 +72,102 @@ export default (fastify: FastifyInstance) => {
 		}
 	);
 
+	fastify.post<{ Params: { id: string }; Body: { items: ImportEntry[] } }>(
+		'/api/v1/vaults/:id/items/import',
+		{
+			bodyLimit: IMPORT_BODY_LIMIT,
+			schema: {
+				params: idParams,
+				body: {
+					type: 'object',
+					required: ['items'],
+					additionalProperties: false,
+					properties: {
+						items: {
+							type: 'array',
+							maxItems: 100,
+							items: {
+								type: 'object',
+								required: ['id', ...Object.keys(fields)],
+								additionalProperties: false,
+								properties: {
+									id,
+									...fields,
+									trashed: { type: 'boolean' },
+									meta: sealed(4096),
+									history: {
+										type: 'array',
+										maxItems: 100,
+										items: {
+											type: 'object',
+											required: [
+												'data',
+												'schemaVersion',
+												'itemKeyVersion',
+											],
+											additionalProperties: false,
+											properties: {
+												data: fields.data,
+												schemaVersion: version,
+												itemKeyVersion: version,
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await importItems(userId, request.params.id, request.body.items);
+			return reply
+				.status(201)
+				.send({ imported: request.body.items.length });
+		}
+	);
+
+	fastify.get<{
+		Params: { id: string };
+		Querystring: { after?: string; limit: number };
+	}>(
+		'/api/v1/vaults/:id/history',
+		{
+			schema: {
+				params: idParams,
+				querystring: {
+					type: 'object',
+					additionalProperties: false,
+					properties: {
+						// History ids are v4 UUIDs, unlike the v7 ids of items.
+						after: {
+							type: 'string',
+							pattern:
+								'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+						},
+						limit: {
+							type: 'integer',
+							minimum: 1,
+							maximum: 500,
+							default: 500,
+						},
+					},
+				},
+			},
+		},
+		async (request) => {
+			const userId = await requireUnlockedUser(request);
+			return exportHistory(
+				userId,
+				request.params.id,
+				request.query.after,
+				request.query.limit
+			);
+		}
+	);
+
 	fastify.put<{ Params: { id: string }; Body: Partial<Fields> }>(
 		'/api/v1/items/:id',
 		{
@@ -71,6 +178,11 @@ export default (fastify: FastifyInstance) => {
 					type: 'object',
 					required: ['data', 'schemaVersion'],
 					additionalProperties: false,
+					// draft-07 spelling of dependentRequired, which this Ajv does not know
+					dependencies: {
+						itemKey: ['itemKeyVersion'],
+						itemKeyVersion: ['itemKey'],
+					},
 					properties: fields,
 				},
 			},

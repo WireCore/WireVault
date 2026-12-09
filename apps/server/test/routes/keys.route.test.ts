@@ -249,12 +249,18 @@ function fakeProofStore() {
 		async ({
 			where,
 		}: {
-			where: { id?: string; expiresAt?: { lt: Date } };
+			where: {
+				id?: string;
+				sessionId?: string;
+				expiresAt?: { lt: Date };
+			};
 		}) => {
 			let count = 0;
 			for (const [id, c] of challenges) {
 				if (
-					where.id === id ||
+					(where.id === id &&
+						(where.sessionId === undefined ||
+							where.sessionId === c.sessionId)) ||
 					(where.expiresAt && c.expiresAt < where.expiresAt.lt)
 				) {
 					challenges.delete(id);
@@ -356,6 +362,17 @@ test('wrong tag, expired challenge, challenge of another session, reused challen
 	expect((await prove(c.id, tag)).json().code).toBe('K-PF');
 
 	expect((await prove('nope', tag)).json().code).toBe('K-PF');
+});
+
+test('a challenge id from another session is not consumed', async () => {
+	fakeProofStore();
+	const c = await challenge();
+	loginAs('user-1', { sessionId: 'session-2' });
+	const tag = userTag(c.serverPublicKey, c.nonce);
+	expect((await prove(c.id, tag)).json().code).toBe('K-PF');
+	expect(challenges.has(c.id)).toBe(true);
+	loginAs('user-1');
+	expect((await prove(c.id, tag)).statusCode).toBe(204);
 });
 
 test('proof belongs to the session: a second session of the same user has none', async () => {

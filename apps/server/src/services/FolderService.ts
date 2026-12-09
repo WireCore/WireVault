@@ -8,23 +8,30 @@ import { Prisma } from '../generated/prisma/client';
 
 const notFound = () => new HttpError(404, ErrorCodes.FOLDER_NOT_FOUND);
 
-const own = (userId: string, id: string) =>
-	prisma.folder.findFirst({ where: { id, userId, deletedAt: null } });
+type Db = Pick<typeof prisma, 'folder'>;
+
+const own = (userId: string, id: string, db: Db = prisma) =>
+	db.folder.findFirst({ where: { id, userId, deletedAt: null } });
 
 /// A parent must be one of the user's own live folders.
-async function requireParent(userId: string, parentId: string) {
-	if (!(await own(userId, parentId))) throw notFound();
+async function requireParent(db: Db, userId: string, parentId: string) {
+	if (!(await own(userId, parentId, db))) throw notFound();
 }
 
 /// Walks up from the new parent; meeting `id` on the way would close a loop.
-async function assertNoCycle(userId: string, id: string, parentId: string) {
+async function assertNoCycle(
+	db: Db,
+	userId: string,
+	id: string,
+	parentId: string
+) {
 	const seen = new Set<string>();
 	let next: string | null = parentId;
 	while (next && !seen.has(next)) {
 		if (next === id) throw new HttpError(400, ErrorCodes.FOLDER_CYCLE);
 		seen.add(next);
 		const folder: { parentId: string | null } | null =
-			await prisma.folder.findFirst({ where: { id: next, userId } });
+			await db.folder.findFirst({ where: { id: next, userId } });
 		next = folder?.parentId ?? null;
 	}
 }
@@ -33,7 +40,7 @@ export async function create(
 	userId: string,
 	input: { id: string; name: string; parentId?: string | null }
 ) {
-	if (input.parentId) await requireParent(userId, input.parentId);
+	if (input.parentId) await requireParent(prisma, userId, input.parentId);
 	if (await prisma.folder.findUnique({ where: { id: input.id } })) {
 		throw new HttpError(409, ErrorCodes.FOLDER_EXISTS);
 	}
@@ -66,22 +73,29 @@ export async function update(
 	revision: number,
 	input: { name?: string; parentId?: string | null }
 ) {
-	const folder = await own(userId, id);
-	if (!folder) throw notFound();
-	assertRevision(folder.revision, revision, dto(folder));
-	if (input.parentId) {
-		await requireParent(userId, input.parentId);
-		await assertNoCycle(userId, id, input.parentId);
-	}
-	const { count } = await prisma.folder.updateMany({
-		where: { id, userId, revision },
-		data: { ...input, revision: { increment: 1 } },
+	return prisma.$transaction(async (tx) => {
+		// Two moves (A under B, B under A) must not both pass the cycle check
+		// on stale reads: the user row serializes a user's moves.
+		if (input.parentId) {
+			await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
+		}
+		const folder = await own(userId, id, tx);
+		if (!folder) throw notFound();
+		assertRevision(folder.revision, revision, dto(folder));
+		if (input.parentId) {
+			await requireParent(tx, userId, input.parentId);
+			await assertNoCycle(tx, userId, id, input.parentId);
+		}
+		const { count } = await tx.folder.updateMany({
+			where: { id, userId, revision },
+			data: { ...input, revision: { increment: 1 } },
+		});
+		if (count === 0) {
+			const current = await own(userId, id, tx);
+			throw current ? conflict(dto(current)) : notFound();
+		}
+		return { revision: revision + 1 };
 	});
-	if (count === 0) {
-		const current = await own(userId, id);
-		throw current ? conflict(dto(current)) : notFound();
-	}
-	return { revision: revision + 1 };
 }
 
 /// Marks the folder and all its subfolders deleted.
