@@ -11,8 +11,6 @@
 		"dev:firefox": "wxt -b firefox --mv3",
 		"build": "wxt build",
 		"build:firefox": "wxt build -b firefox --mv3",
-		"zip": "wxt zip",
-		"zip:firefox": "wxt zip -b firefox --mv3",
 		"compile": "vue-tsc --noEmit",
 		"test": "vitest run --maxWorkers=2",
 		"postinstall": "wxt prepare"

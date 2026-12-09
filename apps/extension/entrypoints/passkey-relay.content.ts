@@ -1,7 +1,7 @@
 // SPIKE (phase 0): throwaway passkey experiment, rebuilt in phase 3
 // Isolated world: forwards page messages to the background and back.
 export default defineContentScript({
-	matches: ['<all_urls>'],
+	matches: ['http://localhost/*', 'https://webauthn.io/*'],
 	runAt: 'document_start',
 	main() {
 		window.addEventListener('message', (ev: MessageEvent) => {

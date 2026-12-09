@@ -3,7 +3,7 @@ import { fromB64url, toB64url } from '@@/utils/webauthn';
 
 // Main world: replaces navigator.credentials.create/get for publicKey requests.
 export default defineContentScript({
-	matches: ['<all_urls>'],
+	matches: ['http://localhost/*', 'https://webauthn.io/*'],
 	world: 'MAIN',
 	runAt: 'document_start',
 	main() {
