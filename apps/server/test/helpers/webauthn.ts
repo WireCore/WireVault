@@ -98,11 +98,11 @@ export function softwareAuthenticator(origin: string, rpId: string) {
 			};
 		},
 		/// The `response` for `verify-authentication`.
-		authenticate(challenge: string) {
+		authenticate(challenge: string, userVerified = true) {
 			counter += 1;
 			const authData = Buffer.concat([
 				sha256(rpId),
-				Buffer.from([flags(false)]),
+				Buffer.from([userVerified ? flags(false) : 0x01]),
 				counterBytes(),
 			]);
 			const clientDataJSON = clientData('webauthn.get', challenge);
