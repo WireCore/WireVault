@@ -1,0 +1,21 @@
+// WireVault backend. The server stores only ciphertext and public keys.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  // The generated files import each other with `.js` instead of `.ts`: tsc
+  // writes the extension unchanged to dist/, and there is only .js there.
+  // tsx and vitest resolve `.js` to the .ts file during development.
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+/// Instance-wide settings as key/value pairs.
+model InstanceSetting {
+  key       String   @id @db.VarChar(64)
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+}

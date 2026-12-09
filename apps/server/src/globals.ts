@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 dotenv.config({ quiet: true });
+import { secret } from './lib/env';
 
 // Environment variables. Secrets go through `secret()` in `lib/env.ts`.
 
@@ -30,3 +31,12 @@ export const HIBP_DATA_DIR = process.env.HIBP_DATA_DIR || '/data/hibp';
 // Directory of the built web app (`apps/web/dist`). Empty: the server serves
 // no web app.
 export const WEB_ROOT = process.env.WEB_ROOT || '';
+// MariaDB connection, e.g. `mysql://user:password@host:3306/database`. Read
+// through `secret()` (`DATABASE_URL_FILE` works too).
+export const DATABASE_URL = secret('DATABASE_URL');
+// `true` makes the connection TLS-only and checks the certificate;
+// `DATABASE_SSL_CA` is the path to the CA file to trust.
+export const DATABASE_SSL = process.env.DATABASE_SSL === 'true';
+export const DATABASE_SSL_CA = process.env.DATABASE_SSL_CA;
+export const DATABASE_CONNECTION_LIMIT =
+	Number(process.env.DATABASE_CONNECTION_LIMIT) || 5;

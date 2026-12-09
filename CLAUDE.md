@@ -22,6 +22,20 @@ docker compose exec wirevault_dev sh -c 'cd /workspace && npm test'
 wasm-bindgen is pinned to 0.2.130; `crates/core-wasm` must use `=0.2.130`
 (the dev image installs the matching `wasm-bindgen-cli`).
 
+## Database
+
+`docker compose up -d` also starts MariaDB (`wirevault_db`), phpMyAdmin
+(8081) and maildev (8082). Migrations run in the container, never on the host:
+
+```bash
+docker compose exec wirevault_dev sh -c 'cd /workspace/apps/server && npx prisma migrate dev --name <change>'
+```
+
+The generated client (`apps/server/src/generated/`) is not committed;
+`npm install` creates it (`postinstall`). `.docker/db/init.sql` creates the
+`wirevault_test` database for integration tests and the shadow-database grant
+for `prisma migrate dev`; it runs only when `db-data/` is empty.
+
 ## Rules
 
 - Changes to the core need test vectors.

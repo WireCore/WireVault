@@ -16,3 +16,4 @@ packages/core-wasm/pkg
 **/target
 **/test-results
 **/playwright-report
+db-data/
