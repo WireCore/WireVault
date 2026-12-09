@@ -275,3 +275,113 @@ fn dsa_imports_with_algorithm_ssh_dss() {
     assert_eq!(k.algorithm, "ssh-dss");
     assert_eq!(k.bits, Some(1024));
 }
+
+// --- KDF cost caps for OpenSSH and PKCS#8 (parameters come from the file) ---
+
+fn b64(d: &[u8]) -> String {
+    use base64::Engine;
+    let flat = base64::engine::general_purpose::STANDARD.encode(d);
+    let lines: Vec<&str> = flat
+        .as_bytes()
+        .chunks(64)
+        .map(|c| std::str::from_utf8(c).unwrap())
+        .collect();
+    lines.join("\n")
+}
+
+fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    match content.len() {
+        n if n < 128 => out.push(n as u8),
+        n if n < 256 => out.extend([0x81, n as u8]),
+        n => out.extend([0x82, (n >> 8) as u8, n as u8]),
+    }
+    out.extend(content);
+    out
+}
+
+fn int(v: u64) -> Vec<u8> {
+    let mut b: Vec<u8> = v
+        .to_be_bytes()
+        .into_iter()
+        .skip_while(|x| *x == 0)
+        .collect();
+    if b.first().is_none_or(|x| x & 0x80 != 0) {
+        b.insert(0, 0);
+    }
+    tlv(0x02, &b)
+}
+
+fn oid(bytes: &[u8]) -> Vec<u8> {
+    tlv(0x06, bytes)
+}
+
+/// Builds an ENCRYPTED PRIVATE KEY PEM with PBES2 whose KDF parameters are given as DER.
+fn pbes2_pem(kdf_oid: &[u8], kdf_params: &[u8]) -> String {
+    const AES256_CBC: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2a];
+    let kdf = tlv(0x30, &[oid(kdf_oid), tlv(0x30, kdf_params)].concat());
+    let enc = tlv(0x30, &[oid(AES256_CBC), tlv(0x04, &[7; 16])].concat());
+    const PBES2: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0d];
+    let alg = tlv(
+        0x30,
+        &[oid(PBES2), tlv(0x30, &[kdf, enc].concat())].concat(),
+    );
+    let der = tlv(0x30, &[alg, tlv(0x04, &[0; 48])].concat());
+    format!(
+        "-----BEGIN ENCRYPTED PRIVATE KEY-----\n{}\n-----END ENCRYPTED PRIVATE KEY-----\n",
+        b64(&der)
+    )
+}
+
+fn pbkdf2_pem(iterations: u64) -> String {
+    const PBKDF2: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0c];
+    const HMAC_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x09];
+    let prf = tlv(0x30, &[oid(HMAC_SHA256), tlv(0x05, &[])].concat());
+    let params = [tlv(0x04, &[1; 8]), int(iterations), prf].concat();
+    pbes2_pem(PBKDF2, &params)
+}
+
+fn scrypt_pem(n: u64, r: u64, p: u64) -> String {
+    const SCRYPT: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x04, 0x0b];
+    pbes2_pem(
+        SCRYPT,
+        &[tlv(0x04, &[1; 8]), int(n), int(r), int(p)].concat(),
+    )
+}
+
+fn assert_kdf_capped_fast(label: &str, pem: &str) {
+    let start = Instant::now();
+    let r = import(pem.as_bytes(), Some(PASS));
+    assert!(
+        matches!(&r, Err(SshError::Unsupported(m)) if m == "kdf parameters too large"),
+        "{label}: {r:?}"
+    );
+    assert!(start.elapsed() < Duration::from_millis(500), "{label}");
+}
+
+#[test]
+fn pkcs8_kdf_parameters_above_the_caps_are_rejected_fast() {
+    assert_kdf_capped_fast("pbkdf2 iterations", &pbkdf2_pem(10_000_001));
+    assert_kdf_capped_fast("scrypt N", &scrypt_pem(2_097_152, 8, 1));
+    assert_kdf_capped_fast("scrypt r", &scrypt_pem(16_384, 17, 1));
+    assert_kdf_capped_fast("scrypt p", &scrypt_pem(16_384, 8, 17));
+}
+
+#[test]
+fn openssh_bcrypt_rounds_above_the_cap_are_rejected_fast() {
+    use base64::Engine;
+    let t = text("openssh_ed25519_enc");
+    let body: String = t.lines().filter(|l| !l.starts_with("-----")).collect();
+    let mut raw = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .unwrap();
+    // magic(15) + cipher(4+10) + kdf(4+6) + kdfoptions length(4) + salt length(4) + salt(16)
+    let at = 15 + 14 + 10 + 4 + 4 + 16;
+    assert_eq!(&raw[at..at + 4], &4u32.to_be_bytes(), "fixture layout");
+    raw[at..at + 4].copy_from_slice(&1025u32.to_be_bytes());
+    let pem = format!(
+        "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
+        b64(&raw)
+    );
+    assert_kdf_capped_fast("bcrypt rounds", &pem);
+}
