@@ -80,7 +80,8 @@ export async function createChallenge(userId: string, sessionId: string) {
 	return { id, serverPublicKey: serverPublic, nonce };
 }
 
-/// Checks the tag; the challenge is single use, whatever the outcome.
+/// Checks the tag; the challenge is single use, whatever the outcome, but only its own
+/// session consumes it: a foreign verify leaves it in place.
 export async function verifyProof(
 	sessionId: string,
 	id: string,
@@ -89,10 +90,11 @@ export async function verifyProof(
 	const tag = fromBase64(tagBase64, 'tag', 32);
 	const challenge = await prisma.keyChallenge.findUnique({ where: { id } });
 	if (!challenge) throw failed();
-	const { count } = await prisma.keyChallenge.deleteMany({ where: { id } });
+	const { count } = await prisma.keyChallenge.deleteMany({
+		where: { id, sessionId },
+	});
 	if (
 		count !== 1 ||
-		challenge.sessionId !== sessionId ||
 		challenge.expiresAt.getTime() < Date.now() ||
 		!timingSafeEqual(sha256(tag), challenge.tagHash)
 	) {
