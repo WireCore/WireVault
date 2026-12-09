@@ -1,0 +1,321 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import type { OrgDto } from '../lib/vaultApi';
+
+const PUBLIC_KEY = new Uint8Array(32).fill(7);
+const MEMBER_PK = new Uint8Array(32).fill(3);
+const ORG_PK = new Uint8Array(32).fill(4);
+const OTHER_PK = new Uint8Array(32).fill(5);
+const crypto = vi.hoisted(() => ({
+	newKeyPair: vi.fn(),
+	wrapMembershipKey: vi.fn(),
+	unwrapMembershipKey: vi.fn(),
+	wrapOrgKey: vi.fn(),
+	unwrapOrgKey: vi.fn(),
+	publicKeyOf: vi.fn(),
+	wrapVaultKey: vi.fn(),
+	releaseKey: vi.fn(),
+}));
+const orgApi = vi.hoisted(() => ({
+	putOrgKeys: vi.fn(),
+	putMembershipKey: vi.fn(),
+	listKeyRequests: vi.fn(),
+	fulfilKeyRequest: vi.fn(),
+}));
+const api = vi.hoisted(() => ({ sync: vi.fn() }));
+const items = vi.hoisted(() => ({ vaultKey: vi.fn(), load: vi.fn() }));
+const auth = vi.hoisted(() => ({ create: vi.fn() }));
+vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('../lib/orgApi', () => orgApi);
+vi.mock('../lib/vaultApi', async (original) => ({
+	...(await original<object>()),
+	...api,
+}));
+vi.mock('../lib/authClient', () => ({
+	authClient: { organization: { create: auth.create } },
+}));
+vi.mock('./vault', () => ({
+	useVaultStore: () => ({
+		unlockedKeys: () => ({ handle: 1, publicKey: PUBLIC_KEY }),
+		withProof: <T>(action: () => Promise<T>) => action(),
+	}),
+}));
+vi.mock('./items', () => ({ useItemsStore: () => items }));
+
+import { useOrgsStore } from './orgs';
+import { useSessionStore } from './session';
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const apiError = (code: string, status: number) =>
+	Object.assign(new Error(code), { code, status, body: null });
+const orgKey = (grant: boolean) => ({
+	keyId: 1,
+	publicKey: b64(ORG_PK),
+	stale: false,
+	grant: grant ? { envelope: 'wv1.org-grant' } : null,
+});
+const memberKey = {
+	keyId: 1,
+	publicKey: b64(MEMBER_PK),
+	privateWrap: 'wv1.member-wrap',
+};
+const orgDto = (over: Partial<OrgDto> = {}): OrgDto => ({
+	id: 'o1',
+	name: 'Acme',
+	slug: 'acme-x',
+	role: 'owner',
+	policy: { adminsSeeAllVaults: true },
+	orgKey: orgKey(true),
+	membership: { memberId: 'm1', key: memberKey },
+	pendingKeyRequests: 0,
+	...over,
+});
+const orgKeyRequest = (id: string) => ({
+	id,
+	orgId: 'o1',
+	kind: 'org_key' as const,
+	keyId: 1,
+	member: {
+		memberId: 'm2',
+		userId: 'u2',
+		name: 'Bo',
+		key: { keyId: 1, publicKey: b64(OTHER_PK) },
+	},
+	org: { keyId: 1, publicKey: b64(ORG_PK) },
+});
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	setActivePinia(createPinia());
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	let next = 40;
+	crypto.newKeyPair.mockImplementation(async () => {
+		next++;
+		return { handle: next, publicKey: new Uint8Array(32).fill(next) };
+	});
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.unwrapOrgKey.mockResolvedValue(30);
+	crypto.publicKeyOf.mockImplementation(async (handle: number) =>
+		handle === 20 ? MEMBER_PK : handle === 30 ? ORG_PK : PUBLIC_KEY
+	);
+	crypto.wrapMembershipKey.mockResolvedValue('wv1.member-new');
+	crypto.wrapOrgKey.mockResolvedValue('wv1.org-new');
+	crypto.wrapVaultKey.mockResolvedValue('wv1.vault-org');
+	crypto.releaseKey.mockResolvedValue(undefined);
+	orgApi.listKeyRequests.mockResolvedValue([]);
+});
+
+test('openChain opens the membership and org key and checks them against the sync', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([orgDto()]);
+	expect(crypto.unwrapMembershipKey).toHaveBeenCalledWith(
+		1,
+		'wv1.member-wrap',
+		'u1',
+		'o1',
+		1
+	);
+	expect(crypto.unwrapOrgKey).toHaveBeenCalledWith(
+		20,
+		'wv1.org-grant',
+		'o1',
+		1,
+		'm1'
+	);
+	expect(orgs.membershipHandle('o1')).toBe(20);
+	expect(orgs.orgKeyHandle('o1')).toBe(30);
+	expect(orgs.orgs[0].status).toBe('ready');
+
+	// A server that names another public key than the private one has.
+	setActivePinia(createPinia());
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	const other = useOrgsStore();
+	crypto.publicKeyOf.mockResolvedValue(OTHER_PK);
+	await other.openChain([orgDto()]);
+	expect(other.membershipHandle('o1')).toBeUndefined();
+	expect(crypto.releaseKey).toHaveBeenCalledWith(20);
+});
+
+test('afterSync creates a membership key for an org without one, wrapped to the verified public key', async () => {
+	const orgs = useOrgsStore();
+	const waiting = { memberId: 'm1', key: null };
+	await orgs.openChain([
+		orgDto({ role: 'member', orgKey: orgKey(false), membership: waiting }),
+	]);
+	expect(orgs.orgs[0].status).toBe('needs-membership-key');
+	api.sync.mockResolvedValue({
+		orgs: [orgDto({ role: 'member', orgKey: orgKey(false) })],
+	});
+	await orgs.afterSync();
+	// Wrapped to the key of `unlockedKeys()`, not to anything from the sync.
+	expect(crypto.wrapMembershipKey).toHaveBeenCalledWith(
+		41,
+		PUBLIC_KEY,
+		'u1',
+		'o1',
+		1
+	);
+	expect(orgApi.putMembershipKey).toHaveBeenCalledWith('o1', {
+		keyId: 1,
+		publicKey: b64(new Uint8Array(32).fill(41)),
+		privateWrap: 'wv1.member-new',
+	});
+	expect(orgApi.putOrgKeys).not.toHaveBeenCalled();
+	expect(crypto.releaseKey).toHaveBeenCalledWith(41);
+	// Re-synchronised: the stored key is opened like any other.
+	expect(api.sync).toHaveBeenCalledOnce();
+	expect(orgs.orgs[0].status).toBe('ready');
+	expect(orgs.membershipHandle('o1')).toBe(20);
+});
+
+test('afterSync creates org keys once for an owner of a keyless org; 409 O-KE triggers a resync instead of a second key', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([orgDto({ orgKey: null })]);
+	expect(orgs.orgs[0].status).toBe('needs-org-keys');
+	orgApi.putOrgKeys.mockRejectedValueOnce(apiError('O-KE', 409));
+	api.sync.mockResolvedValue({ orgs: [orgDto({ orgKey: orgKey(false) })] });
+	await orgs.afterSync();
+	// Wrapped to the own, opened membership key.
+	expect(crypto.wrapOrgKey).toHaveBeenCalledWith(
+		41,
+		MEMBER_PK,
+		'o1',
+		1,
+		'm1'
+	);
+	expect(orgApi.putOrgKeys).toHaveBeenCalledWith('o1', {
+		keyId: 1,
+		publicKey: b64(new Uint8Array(32).fill(41)),
+		grant: { envelope: 'wv1.org-new' },
+	});
+	expect(crypto.releaseKey).toHaveBeenCalledWith(41);
+	expect(api.sync).toHaveBeenCalledOnce();
+	expect(orgs.orgs[0].status).toBe('waiting-org-key');
+	expect(orgs.lastError).toBeNull();
+	await orgs.afterSync();
+	expect(orgApi.putOrgKeys).toHaveBeenCalledOnce();
+});
+
+test('an owner without a membership key sends it along with the org keys', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([
+		orgDto({ orgKey: null, membership: { memberId: 'm1', key: null } }),
+	]);
+	api.sync.mockResolvedValue({ orgs: [orgDto()] });
+	await orgs.afterSync();
+	expect(orgApi.putMembershipKey).not.toHaveBeenCalled();
+	expect(crypto.wrapMembershipKey).toHaveBeenCalledWith(
+		41,
+		PUBLIC_KEY,
+		'u1',
+		'o1',
+		1
+	);
+	expect(crypto.wrapOrgKey).toHaveBeenCalledWith(
+		42,
+		new Uint8Array(32).fill(41),
+		'o1',
+		1,
+		'm1'
+	);
+	expect(orgApi.putOrgKeys).toHaveBeenCalledWith('o1', {
+		keyId: 1,
+		publicKey: b64(new Uint8Array(32).fill(42)),
+		membership: {
+			publicKey: b64(new Uint8Array(32).fill(41)),
+			privateWrap: 'wv1.member-new',
+		},
+		grant: { envelope: 'wv1.org-new' },
+	});
+	expect(orgs.orgs[0].status).toBe('ready');
+});
+
+test('createOrg creates the organisation with a slug, then its keys, then loads', async () => {
+	const orgs = useOrgsStore();
+	auth.create.mockResolvedValue({
+		data: { id: 'o7', members: [{ id: 'm7' }] },
+		error: null,
+	});
+	expect(await orgs.createOrg('Acme Corp!')).toBe('o7');
+	const { name, slug } = auth.create.mock.calls[0][0] as {
+		name: string;
+		slug: string;
+	};
+	expect(name).toBe('Acme Corp!');
+	expect(slug).toMatch(/^acme-corp-[0-9a-z]{6}$/);
+	expect(crypto.wrapOrgKey).toHaveBeenCalledWith(
+		42,
+		new Uint8Array(32).fill(41),
+		'o7',
+		1,
+		'm7'
+	);
+	expect(orgApi.putOrgKeys).toHaveBeenCalledWith(
+		'o7',
+		expect.objectContaining({
+			membership: {
+				publicKey: b64(new Uint8Array(32).fill(41)),
+				privateWrap: 'wv1.member-new',
+			},
+		})
+	);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(41);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(42);
+	expect(items.load).toHaveBeenCalledOnce();
+});
+
+test('processKeyRequests fulfils org_key with wrapOrgKey to the member public key and vault_org with wrapVaultKey to the org public key', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([orgDto()]);
+	items.vaultKey.mockReturnValue({ handle: 60, version: 2 });
+	orgApi.listKeyRequests.mockResolvedValue([
+		orgKeyRequest('r1'),
+		{
+			id: 'r2',
+			orgId: 'o1',
+			kind: 'vault_org',
+			keyId: 1,
+			vault: { id: 'v9', keyVersion: 2 },
+			org: { keyId: 1, publicKey: b64(ORG_PK) },
+		},
+	]);
+	await orgs.processKeyRequests();
+	expect(crypto.wrapOrgKey).toHaveBeenCalledWith(30, OTHER_PK, 'o1', 1, 'm2');
+	expect(items.vaultKey).toHaveBeenCalledWith('v9');
+	expect(crypto.wrapVaultKey).toHaveBeenCalledWith(60, ORG_PK, 'v9', 2);
+	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
+		['r1', 'wv1.org-new'],
+		['r2', 'wv1.vault-org'],
+	]);
+	expect(orgs.lastError).toBeNull();
+});
+
+test('processKeyRequests handles at most 50 requests per pass', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([orgDto()]);
+	orgApi.listKeyRequests.mockResolvedValue(
+		Array.from({ length: 60 }, (_, i) => orgKeyRequest(`r${i}`))
+	);
+	await orgs.processKeyRequests();
+	expect(orgApi.fulfilKeyRequest).toHaveBeenCalledTimes(50);
+});
+
+test('processKeyRequests skips KR-GONE and stops on other errors with lastError set', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([orgDto()]);
+	orgApi.listKeyRequests.mockResolvedValue(
+		['r1', 'r2', 'r3', 'r4'].map(orgKeyRequest)
+	);
+	orgApi.fulfilKeyRequest
+		.mockRejectedValueOnce(apiError('KR-GONE', 409))
+		.mockRejectedValueOnce(apiError('KR-NF', 404))
+		.mockRejectedValueOnce(apiError('INTERNAL', 500))
+		.mockResolvedValue(undefined);
+	await orgs.processKeyRequests();
+	expect(orgApi.fulfilKeyRequest).toHaveBeenCalledTimes(3);
+	expect(orgs.lastError).toMatchObject({ code: 'INTERNAL' });
+	// The next pass starts clean.
+	orgApi.listKeyRequests.mockResolvedValue([]);
+	await orgs.processKeyRequests();
+	expect(orgs.lastError).toBeNull();
+});

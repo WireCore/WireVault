@@ -7,6 +7,7 @@ import type {
 	ImportDetectedJs,
 	ImportResultJs,
 	ItemJs,
+	NewKeyPair,
 	PassphraseOptionsJs,
 	PasswordOptionsJs,
 	RecoveryCodeJs,
@@ -91,6 +92,70 @@ export function createCryptoApi(call: Call) {
 			vaultId: string,
 			version: number
 		) => run<number>('unwrapVaultKey', account, envelope, vaultId, version),
+		// A fresh X25519 pair: the private half stays in the worker.
+		newKeyPair: () => run<NewKeyPair>('newKeyPair'),
+		wrapMembershipKey: (
+			membership: number,
+			userPublicKey: Uint8Array,
+			userId: string,
+			orgId: string,
+			keyId: number
+		) =>
+			run<string>(
+				'wrapMembershipKey',
+				membership,
+				userPublicKey,
+				userId,
+				orgId,
+				keyId
+			),
+		unwrapMembershipKey: (
+			account: number,
+			envelope: string,
+			userId: string,
+			orgId: string,
+			keyId: number
+		) =>
+			run<number>(
+				'unwrapMembershipKey',
+				account,
+				envelope,
+				userId,
+				orgId,
+				keyId
+			),
+		wrapOrgKey: (
+			orgKey: number,
+			memberPublicKey: Uint8Array,
+			orgId: string,
+			keyId: number,
+			memberId: string
+		) =>
+			run<string>(
+				'wrapOrgKey',
+				orgKey,
+				memberPublicKey,
+				orgId,
+				keyId,
+				memberId
+			),
+		unwrapOrgKey: (
+			membership: number,
+			envelope: string,
+			orgId: string,
+			keyId: number,
+			memberId: string
+		) =>
+			run<number>(
+				'unwrapOrgKey',
+				membership,
+				envelope,
+				orgId,
+				keyId,
+				memberId
+			),
+		fingerprint: (publicKey: Uint8Array) =>
+			run<string>('fingerprint', publicKey),
 		sealItemKey: (
 			vaultKey: number,
 			itemKey: number,

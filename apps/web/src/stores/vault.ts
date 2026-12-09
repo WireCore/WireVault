@@ -7,6 +7,7 @@ import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
 import { useHealthStore } from './health';
 import { useItemsStore } from './items';
+import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
 
 export type VaultStatus = 'no-keys' | 'locked' | 'unlocked';
@@ -105,6 +106,7 @@ export const useVaultStore = defineStore('vault', () => {
 		keysExisted.value = false;
 		status.value = 'unlocked';
 		startAutoLock();
+		useOrgsStore().start();
 	}
 
 	// Email and name count as guessable input.
@@ -291,6 +293,7 @@ export const useVaultStore = defineStore('vault', () => {
 		publicKey = undefined;
 		// Data first, then the handles, then the status the UI reacts to.
 		useItemsStore().clear();
+		useOrgsStore().clear();
 		useHealthStore().clear();
 		try {
 			await cryptoApi.lockAll();

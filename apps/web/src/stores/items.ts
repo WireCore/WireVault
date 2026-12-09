@@ -6,7 +6,10 @@ import { i18n } from '../i18n';
 import { ApiError, errorCode } from '../lib/errors';
 import { uuidv7 } from '../lib/uuid';
 import * as api from '../lib/vaultApi';
-import type { ItemDto, MetaDto } from '../lib/vaultApi';
+import * as orgApi from '../lib/orgApi';
+import { fromB64 } from '../lib/vaultApi';
+import type { ItemDto, MetaDto, VaultDto, VaultRole } from '../lib/vaultApi';
+import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
 import { useVaultStore } from './vault';
 
@@ -31,6 +34,8 @@ export type VaultInfo = {
 	role: string;
 	revision: number;
 	keyVersion: number;
+	// null: a private vault.
+	orgId: string | null;
 };
 /// An item that does not open: trash and purge need only its revision.
 export type UnreadableItem = { revision: number; deletedAt: string | null };
@@ -112,9 +117,18 @@ export const useItemsStore = defineStore('items', () => {
 		dataKey = undefined;
 	}
 
-	async function createPrivateVault(publicKey: Uint8Array) {
+	// `recipient` is the verified user key or, with `org`, the own membership
+	// key; `org.key` (D36) the org key of the sync.
+	async function newVault(
+		name: string,
+		recipient: Uint8Array,
+		org?: { id: string; key?: Uint8Array }
+	) {
 		const id = uuidv7();
 		const key = await crypto.newSymmetricKey();
+		const wrap = async (to: Uint8Array) => ({
+			envelope: await crypto.wrapVaultKey(key, to, id, FIRST_VERSION),
+		});
 		try {
 			return await proven(async () =>
 				api.createVault({
@@ -123,23 +137,72 @@ export const useItemsStore = defineStore('items', () => {
 						key,
 						id,
 						FIRST_VERSION,
-						i18n.global.t('vault.defaultName')
+						name
 					),
 					keyVersion: FIRST_VERSION,
-					// Only ever to the verified key, never one from the server.
-					grant: {
-						envelope: await crypto.wrapVaultKey(
-							key,
-							publicKey,
-							id,
-							FIRST_VERSION
-						),
-					},
+					grant: await wrap(recipient),
+					...(org && { orgId: org.id }),
+					...(org?.key && { orgGrant: await wrap(org.key) }),
 				})
 			);
 		} finally {
 			release(key);
 		}
+	}
+
+	// Only ever to the verified key, never one from the server.
+	const createPrivateVault = (publicKey: Uint8Array) =>
+		newVault(i18n.global.t('vault.defaultName'), publicKey);
+
+	/// A new vault, private or of `orgId`, then a reload. With D36 on, the org
+	/// key gets a grant too.
+	async function createVault(name: string, orgId?: string) {
+		if (!orgId) await newVault(name, vault().unlockedKeys().publicKey);
+		else {
+			const org = useOrgsStore().orgs.find((o) => o.id === orgId);
+			const own = org?.membership.key;
+			const orgKey = org?.policy.adminsSeeAllVaults
+				? org.orgKey?.publicKey
+				: null;
+			// The membership key's public half was checked when it was opened.
+			if (
+				!own ||
+				orgKey === undefined ||
+				useOrgsStore().membershipHandle(orgId) === undefined
+			)
+				throw new Error('ORG_NOT_READY');
+			await newVault(name, fromB64(own.publicKey), {
+				id: orgId,
+				key: orgKey ? fromB64(orgKey) : undefined,
+			});
+		}
+		await load();
+	}
+
+	/// Gives the member of the vault's org access: the vault key is wrapped to
+	/// the membership key from the org's member list.
+	async function grant(vaultId: string, memberId: string, role: VaultRole) {
+		const key = vaultKeys.get(vaultId);
+		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId;
+		if (!key || !orgId) throw new Error('VAULT_NOT_FOUND');
+		const member = (await proven(() => orgApi.listMembers(orgId))).find(
+			(m) => m.memberId === memberId
+		);
+		if (!member?.key) throw new Error('M-NK');
+		const envelope = await crypto.wrapVaultKey(
+			key.handle,
+			fromB64(member.key.publicKey),
+			vaultId,
+			key.version
+		);
+		return proven(() =>
+			api.createGrant(vaultId, {
+				memberId,
+				role,
+				keyVersion: key.version,
+				envelope,
+			})
+		);
 	}
 
 	// Tabs of one browser queue here, so only one of them creates the vault.
@@ -161,7 +224,18 @@ export const useItemsStore = defineStore('items', () => {
 				if (!data.vaults.length)
 					data.vaults.push(await createPrivateVault(publicKey));
 			});
+		const orgs = useOrgsStore();
+		await orgs.openChain(data.orgs);
 		const key = await crypto.deriveUserDataKey(handle);
+		// The key each grant is wrapped to; none while the chain waits.
+		const opener = (v: VaultDto) =>
+			v.via === 'user'
+				? handle
+				: v.via === 'member'
+					? orgs.membershipHandle(v.orgId ?? '')
+					: orgs.orgKeyHandle(v.orgId ?? '');
+		// Vaults whose chain waits: neither shown nor unreadable.
+		const hidden = new Set<string>();
 
 		const next = {
 			vaults: [] as VaultInfo[],
@@ -176,9 +250,14 @@ export const useItemsStore = defineStore('items', () => {
 
 		await Promise.all(
 			data.vaults.map(async (v) => {
+				const via = opener(v);
+				if (via === undefined) {
+					hidden.add(v.id);
+					return;
+				}
 				try {
 					const vk = await crypto.unwrapVaultKey(
-						handle,
+						via,
 						v.grant.envelope,
 						v.id,
 						v.grant.keyVersion
@@ -196,6 +275,7 @@ export const useItemsStore = defineStore('items', () => {
 						role: v.role,
 						revision: v.revision,
 						keyVersion: v.keyVersion,
+						orgId: v.orgId,
 					});
 				} catch {
 					// Its items end up in `unreadable` below.
@@ -206,7 +286,7 @@ export const useItemsStore = defineStore('items', () => {
 
 		await Promise.all(
 			data.items
-				.filter((i) => !i.purgedAt)
+				.filter((i) => !i.purgedAt && !hidden.has(i.vaultId))
 				.map(async (i) => {
 					const vk = next.vaultKeys.get(i.vaultId);
 					let ik: number | undefined;
@@ -309,6 +389,8 @@ export const useItemsStore = defineStore('items', () => {
 		unreadable.value = next.unreadable;
 		folders.value = next.folders;
 		metas.value = next.metas;
+		// Key creation and key requests need the vault keys just opened.
+		void orgs.afterSync();
 	}
 
 	function toDecrypted(
@@ -655,6 +737,9 @@ export const useItemsStore = defineStore('items', () => {
 		folders.value = folders.value.filter((f) => !gone.has(f.id));
 	}
 
+	/// For the orgs store only: the open key of a vault.
+	const vaultKey = (id: string) => vaultKeys.get(id);
+
 	/// For `lib/transfer` only: the key handles of the loaded vaults and items.
 	/// `alive` turns false when the vault is locked.
 	function transferContext() {
@@ -690,5 +775,8 @@ export const useItemsStore = defineStore('items', () => {
 		deleteFolder,
 		clear,
 		transferContext,
+		vaultKey,
+		createVault,
+		grant,
 	};
 });

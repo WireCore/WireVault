@@ -28,3 +28,30 @@ test('lockAll does not start the worker when it was never started', async () => 
 	await cryptoApi.lockAll();
 	expect(worker).not.toHaveBeenCalled();
 });
+
+test('the organisation key calls reach the worker as handles and envelopes only', async () => {
+	const calls: object[] = [];
+	const api = createCryptoApi(<T>(request: object) => {
+		calls.push(request);
+		return Promise.resolve({
+			handle: 4,
+			publicKey: new Uint8Array(32),
+		} as T);
+	});
+	const pair = await api.newKeyPair();
+	expect(Object.keys(pair).sort()).toEqual(['handle', 'publicKey']);
+	const pk = new Uint8Array(32).fill(7);
+	await api.wrapMembershipKey(4, pk, 'u1', 'o1', 1);
+	await api.unwrapMembershipKey(1, 'wv1.x', 'u1', 'o1', 1);
+	await api.wrapOrgKey(5, pk, 'o1', 1, 'm1');
+	await api.unwrapOrgKey(4, 'wv1.y', 'o1', 1, 'm1');
+	await api.fingerprint(pk);
+	expect(calls).toEqual([
+		{ type: 'newKeyPair', args: [] },
+		{ type: 'wrapMembershipKey', args: [4, pk, 'u1', 'o1', 1] },
+		{ type: 'unwrapMembershipKey', args: [1, 'wv1.x', 'u1', 'o1', 1] },
+		{ type: 'wrapOrgKey', args: [5, pk, 'o1', 1, 'm1'] },
+		{ type: 'unwrapOrgKey', args: [4, 'wv1.y', 'o1', 1, 'm1'] },
+		{ type: 'fingerprint', args: [pk] },
+	]);
+});

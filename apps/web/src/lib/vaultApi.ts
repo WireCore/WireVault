@@ -9,7 +9,45 @@ export type VaultDto = {
 	grant: { envelope: string; keyVersion: number };
 	travelSafe: boolean;
 	approvalRequired: boolean;
+	// null: a private vault.
+	orgId: string | null;
+	// Which key `grant` is wrapped to: the user key, the caller's membership
+	// key of `orgId` or the org key of `orgId`.
+	via: 'user' | 'member' | 'org';
+	keyStale: boolean;
 };
+export type OrgRole = 'owner' | 'admin' | 'member';
+export type OrgDto = {
+	id: string;
+	name: string;
+	slug: string;
+	role: OrgRole;
+	policy: { adminsSeeAllVaults: boolean };
+	orgKey: null | {
+		keyId: number;
+		publicKey: string;
+		stale: boolean;
+		// Only for owners and admins holding the org key.
+		grant: null | { envelope: string };
+	};
+	membership: {
+		memberId: string;
+		key: null | { keyId: number; publicKey: string; privateWrap: string };
+	};
+	pendingKeyRequests: number;
+};
+export type VaultRole = 'read' | 'write' | 'manage';
+export type GrantDto =
+	| {
+			id: string;
+			granteeType: 'member';
+			memberId: string;
+			name: string;
+			email: string;
+			role: VaultRole;
+			keyVersion: number;
+	  }
+	| { id: string; granteeType: 'org'; role: 'manage'; keyVersion: number };
 export type ItemDto = {
 	id: string;
 	vaultId: string;
@@ -36,6 +74,7 @@ export type SyncDto = {
 	items: ItemDto[];
 	folders: FolderDto[];
 	metas: MetaDto[];
+	orgs: OrgDto[];
 };
 export type HistoryDto = {
 	revision: number;
@@ -73,9 +112,9 @@ const remove = (path: string, ifMatch: number) =>
 	apiFetch<void>(path, { method: 'DELETE', ifMatch });
 
 // Standard base64 on the wire, bytes in the app.
-const fromB64 = (text: string) =>
+export const fromB64 = (text: string) =>
 	Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+export const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 export async function proofChallenge() {
 	const reply = await apiFetch<{
@@ -100,7 +139,41 @@ export const createVault = (body: {
 	name: string;
 	keyVersion: number;
 	grant: { envelope: string };
+	// An organisation vault: `grant` is wrapped to the own membership key,
+	// `orgGrant` (with D36 on) to the org key.
+	orgId?: string;
+	orgGrant?: { envelope: string };
 }) => apiFetch<VaultDto>('/api/v1/vaults', { method: 'POST', body });
+
+const grants = (vaultId: string) => `/api/v1/vaults/${enc(vaultId)}/grants`;
+
+export const listGrants = (vaultId: string) =>
+	apiFetch<GrantDto[]>(grants(vaultId));
+
+/// `envelope` is the vault key wrapped to the member's membership key.
+export const createGrant = (
+	vaultId: string,
+	body: {
+		memberId: string;
+		role: VaultRole;
+		keyVersion: number;
+		envelope: string;
+	}
+) => apiFetch<GrantDto>(grants(vaultId), { method: 'POST', body });
+
+// Both answer 204 without a body: re-read the list afterwards.
+export const updateGrant = (
+	vaultId: string,
+	grantId: string,
+	role: VaultRole
+) =>
+	apiFetch<void>(`${grants(vaultId)}/${enc(grantId)}`, {
+		method: 'PATCH',
+		body: { role },
+	});
+
+export const revokeGrant = (vaultId: string, grantId: string) =>
+	apiFetch<void>(`${grants(vaultId)}/${enc(grantId)}`, { method: 'DELETE' });
 
 export const renameVault = (id: string, revision: number, name: string) =>
 	apiFetch<Revision>(`/api/v1/vaults/${enc(id)}`, {
