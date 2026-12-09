@@ -154,7 +154,7 @@ pub fn new_item(item_type: &str) -> Result<Item, CoreError> {
                         r#type: tf.r#type.into(),
                         role: tf.role.map(Into::into),
                         label: None,
-                        value: empty_value(tf.r#type),
+                        value: Some(empty_value(tf.r#type)),
                         options: None,
                         extra: Map::new(),
                     })

@@ -122,7 +122,9 @@ fn merge_fields(
         let b = bi.get(id);
         match (mi.get(id), ti.get(id)) {
             (Some((ms, m)), Some((ts, t))) => {
-                let (f, c) = pick(b.map_or(m, |x| &x.1), m, t);
+                // A field added on both sides has no base: compare as absent.
+                let (f, c) = pick(&b.map(|x| &x.1), &Some(m), &Some(t));
+                let f = f.unwrap_or(m).clone();
                 if c {
                     conflicts.push(id.clone());
                 }
