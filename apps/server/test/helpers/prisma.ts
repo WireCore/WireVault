@@ -16,6 +16,9 @@ const model = () => ({
 
 const prismaMock = {
 	instanceSetting: model(),
+	user: model(),
+	instanceInvite: model(),
+	$queryRaw: vi.fn(),
 
 	// Both forms the code uses: with a callback (interactive) and with a list
 	// of promises.

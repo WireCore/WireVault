@@ -1,0 +1,75 @@
+import { beforeEach, expect, test } from 'vitest';
+import prismaMock from '../helpers/prisma';
+import { call } from '../helpers/app';
+import { auth, loginAs, logout } from '../helpers/auth';
+import {
+	requireAdmin,
+	requireFreshUser,
+	requireUser,
+} from '../../src/services/AuthService';
+
+const request = { headers: {} } as never;
+
+beforeEach(() => {
+	logout();
+	prismaMock.$queryRaw.mockResolvedValue([{ key: 'registration-lock' }]);
+});
+
+test('requireUser: no session is A-NA, a session gives the user id', async () => {
+	await expect(requireUser(request)).rejects.toMatchObject({
+		status: 401,
+		code: 'A-NA',
+	});
+	loginAs('u1');
+	expect(await requireUser(request)).toBe('u1');
+});
+
+test('requireFreshUser: 10 minutes pass, 11 do not (A-RA)', async () => {
+	loginAs('u1', { sessionAgeMs: 9 * 60_000 });
+	expect(await requireFreshUser(request)).toBe('u1');
+	loginAs('u1', { sessionAgeMs: 11 * 60_000 });
+	await expect(requireFreshUser(request)).rejects.toMatchObject({
+		status: 403,
+		code: 'A-RA',
+	});
+});
+
+test('requireAdmin: only instanceRole admin (A-NATR)', async () => {
+	loginAs('u1', { role: 'user' });
+	await expect(requireAdmin(request)).rejects.toMatchObject({
+		status: 403,
+		code: 'A-NATR',
+	});
+	loginAs('a1', { role: 'admin' });
+	expect(await requireAdmin(request)).toBe('a1');
+});
+
+test('/api/auth/* passes through to better-auth', async () => {
+	loginAs();
+	const response = await call('GET', '/api/auth/get-session');
+	expect(response.statusCode).toBe(200);
+	expect(auth.handler).toHaveBeenCalledTimes(1);
+	expect(prismaMock.$transaction).not.toHaveBeenCalled();
+});
+
+test('sign-up runs in the registration transaction, under the lock', async () => {
+	loginAs();
+	const response = await call('POST', '/api/auth/sign-up/email', {
+		payload: { email: 'a@x', password: 'password1', inviteToken: 'tok' },
+	});
+	expect(response.statusCode).toBe(200);
+	expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+	expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+});
+
+test('a refused sign-up keeps its status and body', async () => {
+	loginAs();
+	auth.handler.mockResolvedValue(
+		Response.json({ code: 'I-RQ' }, { status: 403 })
+	);
+	const response = await call('POST', '/api/auth/sign-up/email', {
+		payload: { email: 'a@x', password: 'password1' },
+	});
+	expect(response.statusCode).toBe(403);
+	expect(response.json()).toEqual({ code: 'I-RQ' });
+});
