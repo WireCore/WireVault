@@ -7,20 +7,23 @@ use pkcs8::{EncryptedPrivateKeyInfoRef, PrivateKeyInfoRef, spki::SubjectPublicKe
 use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
 use sec1::EcPrivateKey;
 use ssh_key::{
-    PrivateKey, PublicKey,
-    private::{EcdsaKeypair, EcdsaPrivateKey, Ed25519Keypair, KeypairData, RsaKeypair},
-    public::{EcdsaPublicKey, Ed25519PublicKey, KeyData, RsaPublicKey},
+    Mpint, PrivateKey, PublicKey,
+    private::{
+        DsaKeypair, DsaPrivateKey, EcdsaKeypair, EcdsaPrivateKey, Ed25519Keypair, KeypairData,
+        RsaKeypair,
+    },
+    public::{DsaPublicKey, EcdsaPublicKey, Ed25519PublicKey, KeyData, RsaPublicKey},
 };
 use zeroize::Zeroizing;
 
-use super::{SourceFormat, SshError, malformed};
+use super::{SourceFormat, SshError, legacy_pem, malformed};
 
 const OID_RSA: &str = "1.2.840.113549.1.1.1";
 const OID_EC: &str = "1.2.840.10045.2.1";
 const OID_ED25519: &str = "1.3.101.112";
-const OID_P256: &str = "1.2.840.10045.3.1.7";
-const OID_P384: &str = "1.3.132.0.34";
-const OID_P521: &str = "1.3.132.0.35";
+pub(super) const OID_P256: &str = "1.2.840.10045.3.1.7";
+pub(super) const OID_P384: &str = "1.3.132.0.34";
+pub(super) const OID_P521: &str = "1.3.132.0.35";
 
 /// Decodes the first PEM block with the given label, ignoring other blocks (e.g. `EC PARAMETERS`).
 fn block(text: &str, label: &str) -> Result<(String, Zeroizing<Vec<u8>>), SshError> {
@@ -41,14 +44,54 @@ pub fn private(
     passphrase: Option<&str>,
 ) -> Result<PrivateKey, SshError> {
     let data = match format {
-        SourceFormat::Pkcs1 => rsa_private(&block(text, "RSA PRIVATE KEY")?.1)?,
-        SourceFormat::Sec1 => ec_private(&block(text, "EC PRIVATE KEY")?.1, None)?,
+        SourceFormat::Pkcs1 => legacy(text, "RSA PRIVATE KEY", passphrase, rsa_private)?,
+        SourceFormat::Sec1 => legacy(text, "EC PRIVATE KEY", passphrase, |d| ec_private(d, None))?,
+        SourceFormat::PemDsa => legacy(text, "DSA PRIVATE KEY", passphrase, dsa_private)?,
         _ if text.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") => {
             pkcs8_encrypted(&block(text, "ENCRYPTED PRIVATE KEY")?.1, passphrase)?
         }
         _ => pkcs8(&block(text, "PRIVATE KEY")?.1)?,
     };
     PrivateKey::new(data, "").map_err(malformed)
+}
+
+/// Reads a traditional PEM block, decrypting it first if it has `DEK-Info` headers.
+fn legacy(
+    text: &str,
+    label: &str,
+    passphrase: Option<&str>,
+    parse: impl FnOnce(&[u8]) -> Result<KeypairData, SshError>,
+) -> Result<KeypairData, SshError> {
+    if !text.contains("DEK-Info:") {
+        return parse(&block(text, label)?.1);
+    }
+    // Padding can pass by chance (about 1 in 256); the garbage then fails to parse.
+    match parse(&legacy_pem::decrypt(text, label, passphrase)?) {
+        Err(SshError::Malformed(_)) => Err(SshError::WrongPassphrase),
+        other => other,
+    }
+}
+
+fn dsa_private(der: &[u8]) -> Result<KeypairData, SshError> {
+    use der::{Decode, Reader, SliceReader, asn1::UintRef};
+    let mut r = SliceReader::new(der).map_err(malformed)?;
+    let ints = r
+        .sequence(|r| {
+            let _version = UintRef::decode(r)?;
+            let mut v = Vec::new();
+            for _ in 0..5 {
+                v.push(
+                    Mpint::from_bytes(UintRef::decode(r)?.as_bytes())
+                        .map_err(|_| der::Tag::Integer.value_error())?,
+                );
+            }
+            Ok::<_, der::Error>(v)
+        })
+        .map_err(malformed)?;
+    let [p, q, g, y, x]: [Mpint; 5] = ints.try_into().map_err(|_| malformed("DSA key"))?;
+    let public = DsaPublicKey::new(p, q, g, y).map_err(malformed)?;
+    let private = DsaPrivateKey::new(x).map_err(malformed)?;
+    Ok(DsaKeypair::new(public, private).map_err(malformed)?.into())
 }
 
 fn pkcs8_encrypted(der: &[u8], passphrase: Option<&str>) -> Result<KeypairData, SshError> {
@@ -110,7 +153,6 @@ fn rsa_private(pkcs1: &[u8]) -> Result<KeypairData, SshError> {
 /// `curve` is only a hint; SEC1 normally carries the curve OID, otherwise the key length decides.
 fn ec_private(sec1_der: &[u8], curve: Option<&str>) -> Result<KeypairData, SshError> {
     use der::Decode;
-    use elliptic_curve::sec1::ToSec1Point;
     let ec = EcPrivateKey::from_der(sec1_der).map_err(malformed)?;
     let mut named: Vec<String> = curve.map(str::to_string).into_iter().collect();
     if let Some(sec1::EcParameters::NamedCurve(oid)) = &ec.parameters {
@@ -130,7 +172,13 @@ fn ec_private(sec1_der: &[u8], curve: Option<&str>) -> Result<KeypairData, SshEr
     if named.iter().any(|n| n != by_len) {
         return Err(SshError::Unsupported(format!("EC curve {named:?}")));
     }
-    let pair = match by_len {
+    ec_keypair(by_len, sk)
+}
+
+/// Builds the key pair for the curve with the given OID from the raw private scalar.
+pub(super) fn ec_keypair(curve_oid: &str, sk: &[u8]) -> Result<KeypairData, SshError> {
+    use elliptic_curve::sec1::ToSec1Point;
+    let pair = match curve_oid {
         OID_P256 => {
             let k = p256::SecretKey::from_slice(sk).map_err(malformed)?;
             let public = k.public_key().to_sec1_point(false);

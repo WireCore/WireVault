@@ -7,11 +7,11 @@ use super::{SourceFormat, SshError};
 pub enum Detected {
     OpenSshPrivate,
     Pem(SourceFormat),
+    Ppk,
     OpenSshPublic,
     Rfc4716,
     Spki,
     Certificate,
-    Unsupported(&'static str),
 }
 
 /// Strips BOM and surrounding whitespace, converts CRLF to LF.
@@ -32,24 +32,18 @@ pub fn normalize(data: &[u8]) -> Result<Zeroizing<String>, SshError> {
 
 pub fn detect(text: &str) -> Result<Detected, SshError> {
     let has = |label: &str| text.contains(&format!("-----BEGIN {label}-----"));
-    let legacy_encrypted = text.contains("DEK-Info:") || text.contains("Proc-Type:");
     if has("OPENSSH PRIVATE KEY") {
         return Ok(Detected::OpenSshPrivate);
     }
-    if has("RSA PRIVATE KEY") || has("EC PRIVATE KEY") {
-        if legacy_encrypted {
-            return Ok(Detected::Unsupported(
-                "legacy encrypted PEM (DEK-Info), follows in Task 4",
-            ));
-        }
-        return Ok(Detected::Pem(if has("RSA PRIVATE KEY") {
-            SourceFormat::Pkcs1
-        } else {
-            SourceFormat::Sec1
-        }));
+    // Legacy encrypted PEM (Proc-Type/DEK-Info headers) is handled inside `pem::private`.
+    if has("RSA PRIVATE KEY") {
+        return Ok(Detected::Pem(SourceFormat::Pkcs1));
+    }
+    if has("EC PRIVATE KEY") {
+        return Ok(Detected::Pem(SourceFormat::Sec1));
     }
     if has("DSA PRIVATE KEY") {
-        return Ok(Detected::Unsupported("DSA PEM, follows in Task 4"));
+        return Ok(Detected::Pem(SourceFormat::PemDsa));
     }
     if has("PRIVATE KEY") || has("ENCRYPTED PRIVATE KEY") {
         return Ok(Detected::Pem(SourceFormat::Pkcs8));
@@ -61,7 +55,7 @@ pub fn detect(text: &str) -> Result<Detected, SshError> {
         return Ok(Detected::Rfc4716);
     }
     if text.starts_with("PuTTY-User-Key-File-") {
-        return Ok(Detected::Unsupported("PuTTY PPK, follows in Task 4"));
+        return Ok(Detected::Ppk);
     }
     let first = text.split_whitespace().next().unwrap_or("");
     if first.ends_with("-cert-v01@openssh.com") {

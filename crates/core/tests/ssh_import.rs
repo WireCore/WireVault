@@ -172,3 +172,106 @@ fn debug_output_does_not_leak_the_private_key() {
         "{d}"
     );
 }
+
+fn text(name: &str) -> String {
+    String::from_utf8(read(name)).unwrap()
+}
+
+#[test]
+fn ppk_v3_wrong_passphrase_is_wrong_passphrase() {
+    assert!(matches!(
+        import(&read("ppk3_ed25519_enc.ppk"), Some("nope")),
+        Err(SshError::WrongPassphrase)
+    ));
+}
+
+#[test]
+fn ppk_v2_without_passphrase_is_passphrase_required() {
+    assert!(matches!(
+        import(&read("ppk2_rsa3072_enc.ppk"), None),
+        Err(SshError::PassphraseRequired)
+    ));
+}
+
+#[test]
+fn ppk_v2_wrong_passphrase_is_wrong_passphrase() {
+    assert!(matches!(
+        import(&read("ppk2_ecdsa256_enc.ppk"), Some("nope")),
+        Err(SshError::WrongPassphrase)
+    ));
+}
+
+#[test]
+fn ppk_with_broken_mac_is_malformed() {
+    for f in ["ppk2_ed25519.ppk", "ppk3_ed25519.ppk"] {
+        // Flip one character in the (unencrypted) private lines.
+        let t = text(f);
+        let at = t.find("Private-Lines:").unwrap();
+        let line = t[at..].lines().nth(1).unwrap();
+        let tampered = t.replacen(
+            line,
+            &line.replacen(&line[..1], if line.starts_with('A') { "B" } else { "A" }, 1),
+            1,
+        );
+        assert_ne!(t, tampered);
+        assert!(
+            matches!(
+                import(tampered.as_bytes(), None),
+                Err(SshError::Malformed(_))
+            ),
+            "{f}"
+        );
+    }
+}
+
+#[test]
+fn ppk_v3_argon2_parameters_above_the_cap_are_rejected_fast() {
+    let t = text("ppk3_ed25519_enc.ppk");
+    for (key, value) in [
+        ("Argon2-Memory", "4194304"),
+        ("Argon2-Passes", "65"),
+        ("Argon2-Parallelism", "17"),
+    ] {
+        let line = t.lines().find(|l| l.starts_with(key)).unwrap();
+        let edited = t.replace(line, &format!("{key}: {value}"));
+        let start = Instant::now();
+        let r = import(edited.as_bytes(), Some(PASS));
+        assert!(matches!(r, Err(SshError::Unsupported(_))), "{key}: {r:?}");
+        assert!(start.elapsed() < Duration::from_millis(500), "{key}");
+    }
+}
+
+#[test]
+fn legacy_pem_wrong_passphrase_is_wrong_passphrase() {
+    for f in [
+        "legacy_rsa_aes256.pem",
+        "legacy_rsa_des3.pem",
+        "legacy_ec256_aes128.pem",
+        "dsa_enc.pem",
+    ] {
+        assert!(
+            matches!(
+                import(&read(f), Some("nope")),
+                Err(SshError::WrongPassphrase)
+            ),
+            "{f}"
+        );
+        assert!(
+            matches!(import(&read(f), None), Err(SshError::PassphraseRequired)),
+            "{f}"
+        );
+    }
+}
+
+#[test]
+fn legacy_pem_with_unsupported_cipher_is_unsupported() {
+    let r = import(&read("legacy_rsa_camellia.pem"), Some(PASS));
+    assert!(matches!(r, Err(SshError::Unsupported(_))), "{r:?}");
+}
+
+#[test]
+fn dsa_imports_with_algorithm_ssh_dss() {
+    let k = import(&read("dsa.pem"), None).unwrap();
+    assert_eq!(k.algorithm, "ssh-dss");
+    assert_eq!(k.bits, Some(1024));
+}

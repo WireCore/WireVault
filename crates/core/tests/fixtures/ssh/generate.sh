@@ -33,6 +33,7 @@ gen openssh_rsa3072 rsa 3072
 gen openssh_ecdsa256 ecdsa 256
 gen openssh_ecdsa384 ecdsa 384
 gen openssh_ecdsa521 ecdsa 521
+gen openssh_dsa dsa
 rm -f ./*_enc.pub
 
 # --- PKCS#1 / PKCS#8 / SEC1 derived from the OpenSSH keys ---
@@ -58,6 +59,30 @@ openssl ecparam -genkey -name prime256v1 -out sec1_ec256.pem
 openssl ecparam -genkey -name secp384r1 -noout -out sec1_ec384.pem
 openssl ecparam -genkey -name secp521r1 -noout -out sec1_ec521.pem
 
+# --- Legacy encrypted PEM (DEK-Info), DSA PEM ---
+openssl rsa -traditional -aes128 -passout "pass:$PASS" -in pkcs1_rsa.pem -out legacy_rsa_aes128.pem
+openssl rsa -traditional -aes192 -passout "pass:$PASS" -in pkcs1_rsa.pem -out legacy_rsa_aes192.pem
+openssl rsa -traditional -aes256 -passout "pass:$PASS" -in pkcs1_rsa.pem -out legacy_rsa_aes256.pem
+openssl rsa -traditional -des3 -passout "pass:$PASS" -in pkcs1_rsa.pem -out legacy_rsa_des3.pem
+openssl ec -aes128 -passout "pass:$PASS" -in sec1_ec256.pem -out legacy_ec256_aes128.pem 2>/dev/null
+# OpenSSL 3 writes PKCS#8 for dsaparam -genkey; `openssl dsa` converts to the traditional "DSA PRIVATE KEY" form.
+openssl dsaparam -genkey -out tmp_dsa.pem 1024
+openssl dsa -in tmp_dsa.pem -out dsa.pem 2>/dev/null
+openssl dsa -aes256 -passout "pass:$PASS" -in tmp_dsa.pem -out dsa_enc.pem 2>/dev/null
+rm tmp_dsa.pem
+# Negative fixture (not in expected.json): a cipher we do not support.
+openssl rsa -traditional -camellia128 -passout "pass:$PASS" -in pkcs1_rsa.pem -out legacy_rsa_camellia.pem
+
+# --- PuTTY PPK v2/v3 from the OpenSSH keys; encrypted ones use the same passphrase ---
+printf '%s' "$PASS" > .pass
+for v in 2 3; do
+	for k in ed25519 rsa3072 ecdsa256 dsa; do
+		puttygen "openssh_$k" -o "ppk${v}_$k.ppk" --ppk-param "version=$v" -C "wirevault-$k"
+		puttygen "openssh_$k" -o "ppk${v}_${k}_enc.ppk" --ppk-param "version=$v" -C "wirevault-$k" --new-passphrase .pass
+	done
+done
+rm .pass
+
 # --- Public keys: RFC 4716 and SPKI ---
 ssh-keygen -e -m RFC4716 -f openssh_ed25519.pub > rfc4716_ed25519.pub
 ssh-keygen -e -m RFC4716 -f openssh_rsa3072.pub > rfc4716_rsa.pub
@@ -81,6 +106,13 @@ cp openssh_ecdsa384.pub .ref/ec384.pub
 cp openssh_ecdsa521.pub .ref/ec521.pub
 # ssh-keygen 9.2 cannot read ed25519 PKCS#8, so build the SSH wire blob (type + 32 byte key) by hand.
 { printf "ssh-ed25519 "; { printf '\000\000\000\013ssh-ed25519\000\000\000\040'; openssl pkey -in pkcs8_ed25519.pem -pubout -outform DER | tail -c 32; } | base64 -w0; echo; } > .ref/pkcs8_ed25519.pub
+ssh-keygen -y -f dsa.pem > .ref/dsa.pub
+for v in 2 3; do
+	for k in ed25519 rsa3072 ecdsa256 dsa; do
+		puttygen -O public-openssh "ppk${v}_$k.ppk" > ".ref/ppk${v}_$k.pub"
+		puttygen -O public-openssh "ppk${v}_${k}_enc.ppk" > ".ref/ppk${v}_${k}_enc.pub"
+	done
+done
 ssh-keygen -y -f sec1_ec256.pem > .ref/sec1_ec256.pub
 ssh-keygen -y -f sec1_ec384.pem > .ref/sec1_ec384.pub
 ssh-keygen -y -f sec1_ec521.pem > .ref/sec1_ec521.pub
@@ -131,6 +163,23 @@ variants pkcs8_ed25519_enc.pem pkcs8 private .ref/pkcs8_ed25519.pub true
 variants sec1_ec256.pem sec1 private .ref/sec1_ec256.pub false
 variants sec1_ec384.pem sec1 private .ref/sec1_ec384.pub false
 variants sec1_ec521.pem sec1 private .ref/sec1_ec521.pub false
+variants legacy_rsa_aes128.pem pkcs1 private .ref/rsa.pub true
+variants legacy_rsa_aes192.pem pkcs1 private .ref/rsa.pub true
+variants legacy_rsa_aes256.pem pkcs1 private .ref/rsa.pub true
+variants legacy_rsa_des3.pem pkcs1 private .ref/rsa.pub true
+variants legacy_ec256_aes128.pem sec1 private .ref/sec1_ec256.pub true
+variants dsa.pem pemDsa private .ref/dsa.pub false
+variants dsa_enc.pem pemDsa private .ref/dsa.pub true
+variants openssh_dsa openSsh private openssh_dsa.pub false
+variants openssh_dsa_enc openSsh private openssh_dsa.pub true
+variants openssh_dsa.pub openSshPublic public openssh_dsa.pub false
+for v in 2 3; do
+	fmt=puttyV$v
+	for k in ed25519 rsa3072 ecdsa256 dsa; do
+		variants "ppk${v}_$k.ppk" $fmt private ".ref/ppk${v}_$k.pub" false
+		variants "ppk${v}_${k}_enc.ppk" $fmt private ".ref/ppk${v}_${k}_enc.pub" true
+	done
+done
 variants rfc4716_ed25519.pub rfc4716Public public .ref/ed25519.pub false
 variants rfc4716_rsa.pub rfc4716Public public .ref/rsa.pub false
 variants rfc4716_ec256.pub rfc4716Public public .ref/ec256.pub false

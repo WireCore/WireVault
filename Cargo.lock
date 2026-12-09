@@ -1181,10 +1181,13 @@ dependencies = [
 name = "wirevault-core"
 version = "0.0.0"
 dependencies = [
+ "aes",
  "argon2",
  "base64",
+ "cbc",
  "chacha20poly1305",
  "der",
+ "des",
  "elliptic-curve",
  "getrandom",
  "hex",
@@ -1200,6 +1203,7 @@ dependencies = [
  "sec1",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "ssh-key",
  "unicode-normalization",
