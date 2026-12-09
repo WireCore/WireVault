@@ -139,6 +139,9 @@
 			<RouterLink :to="{ name: 'health' }">{{
 				t('health.nav')
 			}}</RouterLink>
+			<RouterLink :to="{ name: 'transfer' }">{{
+				t('transfer.nav')
+			}}</RouterLink>
 			<RouterLink :to="{ name: 'settings' }">{{
 				t('home.settings')
 			}}</RouterLink>

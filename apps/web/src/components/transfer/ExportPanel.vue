@@ -1,0 +1,150 @@
+<script setup lang="ts">
+	import { ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Checkbox,
+		Dialog,
+		DialogContent,
+		Field,
+		PasswordInput,
+	} from '@wirecore/wirelayer-vue';
+	import { score } from '../../lib/passwordStrength';
+	import {
+		exportCsvFile,
+		exportEncrypted,
+		useTransferJob,
+	} from '../../lib/transfer';
+	import { useSessionStore } from '../../stores/session';
+	import { useTransferError } from './transferError';
+
+	// Same rule as for the master password.
+	const MIN_LENGTH = 12;
+	const MIN_SCORE = 3;
+
+	const { t } = useI18n();
+	const errorText = useTransferError();
+	const session = useSessionStore();
+
+	const password = ref('');
+	const repeat = ref('');
+	const error = ref('');
+	const busy = ref(false);
+	const csvOpen = ref(false);
+	const acknowledged = ref<boolean | 'indeterminate'>(false);
+
+	// Lock or leaving the page: forget everything typed.
+	const job = useTransferJob(() => {
+		password.value = '';
+		repeat.value = '';
+		error.value = '';
+		busy.value = false;
+		csvOpen.value = false;
+		acknowledged.value = false;
+	});
+
+	async function run(work: (signal: AbortSignal) => Promise<void>) {
+		const signal = job.signal();
+		error.value = '';
+		busy.value = true;
+		try {
+			await work(signal);
+		} catch (e) {
+			if (!signal.aborted && (e as Error).message !== 'LOCKED')
+				error.value = errorText(e);
+		} finally {
+			if (!signal.aborted) busy.value = false;
+		}
+	}
+
+	async function encrypted() {
+		error.value = '';
+		if (password.value !== repeat.value) {
+			error.value = t('transfer.mismatch');
+			return;
+		}
+		const { email, name } = session.user!;
+		if (
+			password.value.length < MIN_LENGTH ||
+			(await score(password.value, [email, ...(name ? [name] : [])])) <
+				MIN_SCORE
+		) {
+			error.value = t('transfer.weak');
+			return;
+		}
+		await run(async (signal) => {
+			await exportEncrypted(password.value, signal);
+			password.value = '';
+			repeat.value = '';
+		});
+	}
+
+	async function csv() {
+		csvOpen.value = false;
+		acknowledged.value = false;
+		await run(exportCsvFile);
+	}
+</script>
+
+<template>
+	<section class="flex flex-col gap-4" data-testid="export-panel">
+		<h2 class="text-lg font-semibold">{{ t('transfer.exportTitle') }}</h2>
+		<p>{{ t('transfer.exportHint') }}</p>
+		<form class="flex flex-col gap-3" @submit.prevent="encrypted">
+			<Field :label="t('transfer.exportPassword')">
+				<PasswordInput
+					v-model="password"
+					data-testid="export-password"
+					autocomplete="new-password"
+				/>
+			</Field>
+			<Field :label="t('transfer.exportPasswordRepeat')">
+				<PasswordInput
+					v-model="repeat"
+					data-testid="export-password2"
+					autocomplete="new-password"
+				/>
+			</Field>
+			<div class="flex flex-wrap gap-2">
+				<Button
+					type="submit"
+					:loading="busy"
+					data-testid="export-encrypted"
+					>{{ t('transfer.exportEncrypted') }}</Button
+				>
+				<Button
+					variant="secondary"
+					:disabled="busy"
+					data-testid="export-csv"
+					@click="csvOpen = true"
+					>{{ t('transfer.exportCsv') }}</Button
+				>
+			</div>
+		</form>
+		<Alert v-if="error" status="danger" data-testid="export-error">{{
+			error
+		}}</Alert>
+
+		<Dialog v-model:open="csvOpen">
+			<DialogContent :title="t('transfer.csvTitle')">
+				<div class="flex flex-col gap-3">
+					<Alert status="warn" data-testid="csv-warning">{{
+						t('transfer.csvWarning')
+					}}</Alert>
+					<Field :label="t('transfer.csvAcknowledge')">
+						<Checkbox v-model:checked="acknowledged" />
+					</Field>
+				</div>
+				<template #footer>
+					<Button
+						:disabled="acknowledged !== true"
+						data-testid="csv-confirm"
+						@click="csv"
+						>{{ t('transfer.csvConfirm') }}</Button
+					>
+				</template>
+			</DialogContent>
+		</Dialog>
+	</section>
+</template>

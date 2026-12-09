@@ -189,6 +189,7 @@
 				:key="field.id"
 				:field="field"
 				:label="fieldLabel(field)"
+				:title="entry.item.title"
 				:leak="health.notices.get(entry.id)?.get(field.id)"
 				@copied="emit('copied')"
 			/>

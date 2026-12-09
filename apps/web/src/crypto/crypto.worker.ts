@@ -2,6 +2,8 @@ import init, {
 	breachCount,
 	breachQuery,
 	deriveUserDataKey,
+	exportCsv,
+	exportSshKey,
 	generatePassphrase,
 	generatePassword,
 	generateSshKey,
@@ -22,6 +24,7 @@ import init, {
 	rewrapPassword,
 	sealItem,
 	sealItemKey,
+	sealExport,
 	sealUserData,
 	sealVaultName,
 	setupAccount,
@@ -92,6 +95,10 @@ const handlers = {
 	generatePassphrase,
 	generateSshKey,
 	importSshKey,
+	// Sealing needs no key handle; import parsing runs in import.worker.ts.
+	sealExport,
+	exportCsv,
+	exportSshKey,
 } as Record<string, (...args: never[]) => unknown>;
 
 const ready = init(wasmUrl);

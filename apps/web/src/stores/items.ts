@@ -620,6 +620,19 @@ export const useItemsStore = defineStore('items', () => {
 		folders.value = folders.value.filter((f) => !gone.has(f.id));
 	}
 
+	/// For `lib/transfer` only: the key handles of the loaded vaults and items.
+	/// `alive` turns false when the vault is locked.
+	function transferContext() {
+		const mine = epoch;
+		return {
+			vaultKeys,
+			itemKeys,
+			dataKey,
+			userId: userId(),
+			alive: () => mine === epoch,
+		};
+	}
+
 	return {
 		vaults,
 		items,
@@ -641,5 +654,6 @@ export const useItemsStore = defineStore('items', () => {
 		moveFolder,
 		deleteFolder,
 		clear,
+		transferContext,
 	};
 });
