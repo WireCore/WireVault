@@ -77,7 +77,7 @@ jobs:
                   registry: ghcr.io
                   username: ${{ github.actor }}
                   password: ${{ secrets.GITHUB_TOKEN }}
-            # No "latest". Release candidates get only their full tag.
+            # No "latest", no floating "0" while 0.x. Release candidates get only their full tag. Labels stay in the Dockerfile (smoke-image.sh checks them).
             - id: meta
               uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
               with:
@@ -88,7 +88,7 @@ jobs:
                   tags: |
                       type=semver,pattern={{version}}
                       type=semver,pattern={{major}}.{{minor}},enable=${{ needs.verify.outputs.prerelease == 'false' }}
-                      type=semver,pattern={{major}},enable=${{ needs.verify.outputs.prerelease == 'false' }}
+                      type=semver,pattern={{major}},enable=${{ needs.verify.outputs.prerelease == 'false' && !startsWith(needs.verify.outputs.version, '0.') }}
             - id: build
               uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
               with:
@@ -97,7 +97,6 @@ jobs:
                   platforms: linux/amd64,linux/arm64
                   push: true
                   tags: ${{ steps.meta.outputs.tags }}
-                  labels: ${{ steps.meta.outputs.labels }}
                   provenance: mode=max
                   sbom: true
                   build-args: |
