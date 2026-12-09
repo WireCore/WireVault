@@ -78,3 +78,15 @@ The server sends `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; work
 Proposed decision on D11 (does the WASM core carry): **yes.** Reasons: the whole core (Argon2id, AEAD, wrapping, SSH import) runs in both browsers under a strict CSP; Argon2id takes 1.4 to 1.5 times the native time (about 230 ms), well below what a login tolerates; 464 KiB gzip is acceptable for an app that is loaded once and cached. The size has known levers (`opt-level = "z"`, LTO, `wasm-opt`) if it ever matters. The fallback plan from BAUPLAN 6.1 is not needed for now. Caveats: one measurement per browser, no mobile or low-end device numbers.
 
 Passkeys in Phase 3: feasible with limits. Chromium is proven; Firefox and Edge need the manual test, and the Phase-3 must-fixes in `passkeys.md` (origin from `sender`, error types, relay error handling) come first.
+
+## Phase-1-Gates
+
+What Phase 1 must do before building on Phase 0:
+
+- KDF parameter upper and lower bounds in `derive_key` before the client accepts parameters from a server (the lower bound stops a malicious server from forcing weak re-wraps).
+- Negative envelope-parsing tests (padding, wrong part counts, wrong nonce/epk length, unknown alg, short ciphertext) and a low-order recipient test before the first stored envelope.
+- KDF cost caps for uploaded OpenSSH (bcrypt rounds) and PKCS#8 (PBKDF2 iterations, scrypt N) keys, consistent with the PPK cap (R10).
+- Leak-check proxy behind authentication; HIBP cache bounded by bytes; per-account rate limit for vault health.
+- Remove the spike page (with its bundled test private key) from the production web bundle.
+- Opaque key handles in core-wasm instead of raw key bytes in JS.
+- Passkey Phase-3 must-fixes are in `passkeys.md`.
