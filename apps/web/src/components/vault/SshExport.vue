@@ -95,7 +95,8 @@
 			cancelLabel: t('organize.cancel'),
 			status: 'danger',
 		});
-		if (!sure) return;
+		// Lock always wins: no export after the vault locked meanwhile.
+		if (!sure || vault.status !== 'unlocked') return;
 		busy.value = true;
 		try {
 			const text = await cryptoApi.exportSshKey(
@@ -104,6 +105,7 @@
 				passphrase.value || undefined,
 				comment.value
 			);
+			if (vault.status !== 'unlocked') return;
 			download(
 				fileName(props.title, EXTENSIONS[format.value]),
 				text,

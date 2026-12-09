@@ -553,6 +553,12 @@
 			"exportPrivate": "Privaten Schlüssel exportieren",
 			"confirmTitle": "Privaten Schlüssel exportieren?",
 			"confirmBody": "Die Datei enthält deinen privaten Schlüssel. Ohne Passphrase kann jeder, der die Datei bekommt, den Schlüssel benutzen. Bewahre sie sicher auf."
+		},
+		"leave": {
+			"title": "Ein Import läuft noch",
+			"body": "{saved} Stapel sind schon gespeichert. Gehst du jetzt weg, entfällt der Rest, und würdest du dieselbe Datei noch einmal importieren, kämen die gespeicherten Einträge ein zweites Mal hinzu.",
+			"confirm": "Trotzdem verlassen",
+			"stay": "Bleiben"
 		}
 	}
 }

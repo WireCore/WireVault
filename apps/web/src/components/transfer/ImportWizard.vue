@@ -1,5 +1,6 @@
 <script setup lang="ts">
-	import { computed, ref, shallowRef } from 'vue';
+	import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+	import { onBeforeRouteLeave } from 'vue-router';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -8,6 +9,7 @@
 		FileUpload,
 		PasswordInput,
 		Progress,
+		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import type {
 		CsvMappingJs,
@@ -24,6 +26,8 @@
 		type ImportProgress,
 	} from '../../lib/transfer';
 	import { useItemsStore } from '../../stores/items';
+	import { useSessionStore } from '../../stores/session';
+	import { useVaultStore } from '../../stores/vault';
 	import CsvMapping from './CsvMapping.vue';
 	import { useTransferError } from './transferError';
 
@@ -35,6 +39,8 @@
 	const { t } = i18n;
 	const errorText = useTransferError();
 	const items = useItemsStore();
+	const vault = useVaultStore();
+	const session = useSessionStore();
 
 	const step = ref<Step>('file');
 	const error = ref('');
@@ -88,9 +94,9 @@
 	// continues. A lock resets everything, so nothing is shown then.
 	async function parse(
 		work: (signal: AbortSignal) => Promise<void>,
-		back: Step
+		back: Step,
+		signal: AbortSignal
 	) {
-		const signal = job.signal();
 		error.value = '';
 		busy.value = true;
 		try {
@@ -105,31 +111,39 @@
 	}
 
 	async function open(files: File[]) {
+		// Taken before the first await: a lock in between must still abort this run.
+		const signal = job.signal();
 		const chosen = files[0];
 		if (!chosen) return;
 		upload.value?.clear();
 		reset();
-		file = new Uint8Array(await chosen.arrayBuffer());
-		await parse(async (signal) => {
-			const bytes = file!;
-			const detected: ImportDetectedJs = await inImportWorker(
-				signal,
-				(w) => w.detectImport(bytes)
-			);
-			if (
-				detected.kind === 'wireVault' ||
-				(detected.kind === 'bitwardenJson' &&
-					detected.passwordProtected)
-			)
-				step.value = 'password';
-			else if (detected.kind === 'genericCsv') {
-				headers.value = detected.headers;
-				rows.value = await inImportWorker(signal, (w) =>
-					w.previewCsv(bytes, detected.delimiter, PREVIEW_ROWS)
+		const read = new Uint8Array(await chosen.arrayBuffer());
+		if (signal.aborted) return;
+		file = read;
+		await parse(
+			async (signal) => {
+				const bytes = file!;
+				const detected: ImportDetectedJs = await inImportWorker(
+					signal,
+					(w) => w.detectImport(bytes)
 				);
-				step.value = 'mapping';
-			} else await convert({}, signal);
-		}, 'file');
+				if (
+					detected.kind === 'wireVault' ||
+					(detected.kind === 'bitwardenJson' &&
+						detected.passwordProtected)
+				)
+					step.value = 'password';
+				else if (detected.kind === 'genericCsv') {
+					headers.value = detected.headers;
+					rows.value = await inImportWorker(signal, (w) =>
+						w.previewCsv(bytes, detected.delimiter, PREVIEW_ROWS)
+					);
+					step.value = 'mapping';
+				} else await convert({}, signal);
+			},
+			'file',
+			signal
+		);
 	}
 
 	async function convert(
@@ -148,10 +162,46 @@
 	const submitPassword = () =>
 		parse(
 			(signal) => convert({ password: password.value }, signal),
-			'password'
+			'password',
+			job.signal()
 		);
 	const submitMapping = (mapping: CsvMappingJs) =>
-		parse((signal) => convert({ mapping }, signal), 'mapping');
+		parse(
+			(signal) => convert({ mapping }, signal),
+			'mapping',
+			job.signal()
+		);
+
+	// Leaving while the import runs would drop the rest and leave the saved
+	// batches behind. A lock or a forced redirect still wins without asking.
+	const FORCED = ['login', 'unlock', 'two-factor-setup', 'offline'];
+	onBeforeRouteLeave(async (to) => {
+		if (
+			step.value !== 'running' ||
+			vault.status !== 'unlocked' ||
+			!session.user ||
+			FORCED.includes(String(to.name))
+		)
+			return true;
+		const saved = progress.value.phase === 'send' ? progress.value.done : 0;
+		const leave = await confirm({
+			title: t('transfer.leave.title'),
+			description: t('transfer.leave.body', { saved }),
+			confirmLabel: t('transfer.leave.confirm'),
+			cancelLabel: t('transfer.leave.stay'),
+			status: 'danger',
+		});
+		return leave;
+	});
+	const warnUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+	watch(step, (now) => {
+		if (now === 'running')
+			window.addEventListener('beforeunload', warnUnload);
+		else window.removeEventListener('beforeunload', warnUnload);
+	});
+	onBeforeUnmount(() =>
+		window.removeEventListener('beforeunload', warnUnload)
+	);
 
 	async function start() {
 		const signal = job.signal();
