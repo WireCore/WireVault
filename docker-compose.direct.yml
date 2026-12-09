@@ -5,6 +5,8 @@ services:
         ports:
             - '127.0.0.1:${WIREVAULT_PORT:-8080}:80'
         # Empty: trust no proxy. Set it only when your own proxy on this host
-        # sets X-Forwarded-For (e.g. TRUST_PROXY=127.0.0.1, see globals.ts).
+        # sets X-Forwarded-For. The proxy reaches the published port through the
+        # Docker bridge gateway (e.g. 172.18.0.1), not 127.0.0.1: use `1` (one
+        # hop) or the bridge subnet (e.g. 172.16.0.0/12), see globals.ts.
         environment:
             TRUST_PROXY: ${TRUST_PROXY:-}
