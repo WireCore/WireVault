@@ -43,11 +43,22 @@ RUN npm run build -w @wirevault/web -w @wirevault/server
 # ---------- Production Stage ----------
 FROM docker.io/library/node:26-alpine
 
+ARG VERSION=0.0.0-dev
+ARG REVISION=unknown
+LABEL org.opencontainers.image.title="WireVault" \
+      org.opencontainers.image.description="Self-hosted, end-to-end encrypted password manager" \
+      org.opencontainers.image.version=$VERSION \
+      org.opencontainers.image.revision=$REVISION \
+      org.opencontainers.image.source="https://github.com/WireCore/WireVault" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.url="https://github.com/WireCore/WireVault"
+
 # Prisma's engines need openssl.
 RUN apk add --no-cache openssl
 
 WORKDIR /app
 ENV NODE_ENV=production \
+    WIREVAULT_VERSION=$VERSION \
     WEB_ROOT=/app/web
 
 # Only the production dependencies of the server, without install scripts: the
@@ -65,6 +76,7 @@ RUN npx prisma version >/dev/null
 
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY --from=builder /app/apps/web/dist ./web
+COPY .docker/prod/docker-entrypoint.sh .docker/prod/healthcheck.mjs ./
 
 # Runs as `node`, not root. Port 80 (the default) is below 1024, so node gets
 # the one capability it takes to bind it — nothing else.
@@ -75,4 +87,7 @@ USER node
 
 EXPOSE 80
 
-CMD ["node", "apps/server/dist/server.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["node", "/app/healthcheck.mjs"]
+
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
