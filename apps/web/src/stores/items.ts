@@ -496,13 +496,14 @@ export const useItemsStore = defineStore('items', () => {
 		return save({ ...now, item: old.item }, now.item);
 	}
 
-	async function putMeta(id: string, patch: Partial<Meta>) {
+	async function putMetaNow(id: string, patch: Partial<Meta>) {
 		if (dataKey === undefined) throw new Error('NOT_LOADED');
 		const mine = epoch;
 		const key = dataKey;
 		const uid = userId();
 		const put = async (base: Meta, revision: number) => {
-			const next = { ...base, ...clean(patch) };
+			// A plain copy: the stored base is reactive and cannot go to the worker.
+			const next = clean({ ...base, ...patch });
 			if (
 				next.tags.length > MAX_TAGS ||
 				next.tags.some((t) => t.length > MAX_TAG_CHARS)
@@ -550,6 +551,15 @@ export const useItemsStore = defineStore('items', () => {
 				row?.revision ?? 0
 			);
 		}
+	}
+
+	// One change at a time: two quick changes (folder, then favorite) would
+	// otherwise start from the same base and the later answer would win.
+	let metaQueue: Promise<unknown> = Promise.resolve();
+	function putMeta(id: string, patch: Partial<Meta>) {
+		const run = metaQueue.then(() => putMetaNow(id, patch));
+		metaQueue = run.catch(() => {});
+		return run;
 	}
 
 	function sealFolder(id: string, name: string) {

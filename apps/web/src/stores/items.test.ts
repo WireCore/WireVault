@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { isReactive } from 'vue';
 import en from '../locales/en.json';
 
 const PUBLIC_KEY = new Uint8Array(32).fill(7);
@@ -332,6 +333,31 @@ const gate = <T>() => {
 	const promise = new Promise<T>((r) => (resolve = r));
 	return { promise, resolve };
 };
+
+test('two quick meta changes of one item run one after the other', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	const first = gate<{ revision: number }>();
+	api.putMeta
+		.mockReturnValueOnce(first.promise)
+		.mockResolvedValueOnce({ revision: 2 });
+	const folder = items.setMeta('a', { folderId: 'f' });
+	const favorite = items.setMeta('a', { favorite: true });
+	await vi.waitFor(() => expect(api.putMeta).toHaveBeenCalledTimes(1));
+	first.resolve({ revision: 1 });
+	await Promise.all([folder, favorite]);
+	expect(api.putMeta).toHaveBeenCalledTimes(2);
+	expect(api.putMeta).toHaveBeenLastCalledWith('a', 'wv1.xc20p.m.m', 1);
+	expect(items.metas.get('a')).toMatchObject({
+		folderId: 'f',
+		favorite: true,
+	});
+	// What goes to the worker is plain data, not the reactive stored meta.
+	const sealed = crypto.sealUserData.mock.lastCall?.[4] as { tags: string[] };
+	expect(isReactive(sealed)).toBe(false);
+	expect(isReactive(sealed.tags)).toBe(false);
+});
 
 test('a lock while a write is in flight keeps the store empty and frees new handles', async () => {
 	const items = useItemsStore();

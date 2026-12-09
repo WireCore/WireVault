@@ -1,6 +1,6 @@
 # WireVault: Bauplan für einen eigenen Passwort- und Secret-Manager
 
-Status: v0.9, 2026-12-09. Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
+Status: v0.10, 2026-12-09 (Abschnitt 7 und Phase 1 an den Stand von 1b angeglichen: Tags als Strings in `ItemUserMeta`, `user_data_key` abgeleitet, Team-Tabellen und `TemporaryGrant` erst später). Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
 
 Aufwandsangaben (S/M/L) sind Schätzungen. Aussagen über Bibliotheken, die vor der Umsetzung geprüft werden müssen, sind mit **Spike** markiert. Grundlage sind die Projekte WireTerm-Server, WireTerm (Tauri), CustomerAccountCenter/Frontend, WireLock/browser-extension und WireCloud sowie eine Recherche vom 2026-12-08 (Quellen in Abschnitt 17).
 
@@ -315,18 +315,18 @@ better-auth bringt `user`, `session`, `account`, `organization`, `member`, `team
 | `UserKeyWrap` | gewrappter privater User Key mit Typ (`password`, `recovery_code`, `fido2_prf`, `emergency`), Label, Parameter, Zustand (`active`, `sealed`) |
 | `MembershipKeys` | pro Org-Mitgliedschaft: öffentlicher Schlüssel, privater Teil gewrappt mit dem User Key, optional zusätzlich mit dem Org Key (Recovery), `keyId` |
 | `OrgKeys` | öffentlicher Org Key, Fingerprint, Richtlinien (Recovery aktiv, Admins sehen alle Org-Vaults, wer Team-Zugriff bestätigen darf); privater Org Key gewrappt pro Membership Key der Owner/Admins |
-| `TeamKeys` | öffentlicher Team Key, `keyId`; privater Team Key gewrappt pro Membership Key (`TeamKeyGrant`) |
+| `TeamKeys` | öffentlicher Team Key, `keyId`; privater Team Key gewrappt pro Membership Key (`TeamKeyGrant`). **Ab Phase 2**, 1b legt die Tabelle nicht an |
 | `KeyRequest` | offener Auftrag „Schlüssel an Mitglied X“ für die automatische Bestätigung (6.4) |
 | `Vault` | gehört einem User (privat) oder einer Organisation; verschlüsselter Name, `travelSafe`, „Freigabe nötig“ |
 | `VaultGrant` | Vault Key gewrappt für einen User, ein Team, den Org Key oder ein Service-Konto; Rolle (`read`, `write`, `manage`), `keyId`, Zustand (`active`, `sealed` für Notfallzugriff) |
-| `TemporaryGrant` | Item Key für einen Antragsteller nach Vier-Augen-Freigabe, mit Ablauf |
+| `TemporaryGrant` | Item Key für einen Antragsteller nach Vier-Augen-Freigabe, mit Ablauf. **Erst später**, 1b legt die Tabelle nicht an |
 | `Item` | ID vom Client (UUIDv7), `vaultId`, gewrappter Item Key, verschlüsselte Daten (inkl. Typ), Revision, Tombstone `deletedAt` |
 | `ItemTemplate` | eigene Typen: gehört einem User oder einer Org, Version, verschlüsselte Definition (Org-Vorlagen mit dem Team Key „Alle Mitglieder“) |
 | `ItemHistory` | frühere Versionen (verschlüsselt), Feldhistorie für alle Felder |
 | `Attachment` | verschlüsselte Datei im Volume `/data/attachments`, eigener Schlüssel (mit dem Item Key gewrappt), Metadaten verschlüsselt |
-| `Folder`, `Tag` | pro User, Namen verschlüsselt |
+| `Folder` | pro User, verschachtelt, Name verschlüsselt mit dem `user_data_key`. **Es gibt keine `Tag`-Tabelle:** Tags sind Strings in `ItemUserMeta` (Umbenennen schreibt die Metas der betroffenen Einträge neu) |
 | `Collection` | Gruppe über Vaults hinweg, gehört einem User oder einer Org; Name verschlüsselt (Org-Collections mit dem Team Key „Alle Mitglieder“) |
-| `ItemUserMeta` | pro User und Eintrag, verschlüsselt mit dem User Key: Ordner, Tags, Favorit, persönliche Collections, zuletzt genutzt. Andere Vault-Mitglieder sehen davon nichts, und die Revision des Eintrags ändert sich nicht |
+| `ItemUserMeta` | pro User und Eintrag, verschlüsselt mit dem `user_data_key`: Ordner, Tags, Favorit, persönliche Collections, zuletzt genutzt. Andere Vault-Mitglieder sehen davon nichts, und die Revision des Eintrags ändert sich nicht |
 | `ItemOrgMeta` | pro Org und Eintrag, verschlüsselt mit dem Team Key „Alle Mitglieder“: Zuordnung zu Org-Collections. Ändern darf, wer Schreibrecht am Eintrag hat |
 | `ItemGrant` | Item Key gewrappt für eine Person oder ein Team (Einzelfreigabe), Rolle |
 | `Send` | ephemere Freigabe: verschlüsselter Inhalt, Ablauf, Max-Abrufe, Abrufzähler, optional Argon2id-Parameter fürs Passwort |
@@ -336,6 +336,10 @@ better-auth bringt `user`, `session`, `account`, `organization`, `member`, `team
 | `Device` | registrierte Geräte, letzte Nutzung, abmelden |
 | `ExternalRef` | Zuordnung zu WireCloud-IDs (wie WireTerm) |
 | `WcEvent` | verarbeitete WireCloud-Events für Idempotenz |
+
+**`user_data_key`:** Der Schlüssel für Ordnernamen und `ItemUserMeta` wird per HKDF-SHA256 aus dem privaten Schlüssel **abgeleitet** (`info = "wirevault/user-data/v1"`) und nie gespeichert. Konten aus 1a brauchen deshalb keine Migration, und es muss nichts zusätzlich gewrappt werden.
+
+**Stand 1b:** `Vault`, `VaultGrant` (mit `granteeType` und `state` für später), `Item`, `ItemHistory`, `Folder` und `ItemUserMeta` sind umgesetzt. Die Team-Tabellen (`MembershipKeys`, `OrgKeys`, `TeamKeys`, `KeyRequest`) und `TemporaryGrant` kommen mit Phase 2 bzw. später als neue Migration, ohne dass gespeicherte Daten umgebaut werden (Ziel von 6.5).
 
 **Teams:** Der Server kann einen Grant speichern, aber nicht ausstellen. Neue Mitglieder bekommen den Team Key deshalb automatisch von einem berechtigten Client oder vom Provisioner (6.4). Bis dahin sind sie „wartend“, wie bei WireTerm mit `key-requests`.
 
@@ -650,7 +654,7 @@ Aufgeteilt in vier Teilpläne unter `docs/superpowers/plans/`: **1a** Fundament 
 
 - Lokaler Login, Master-Passwort, Recovery-Codes, privates Vault
 - Eintragsmodell mit Feldtypen und eigenen Feldern; mitgelieferte Typen Login, Notiz, Karte, Identität, SSH-Key, API-Credential; TOTP; Generator
-- Schlüsselschema mit `UserKeyWrap`, Team Keys und den Feldern für 6.5; Sync mit Client-IDs, Revisionen und Tombstones (6.6)
+- Schlüsselschema mit `UserKeyWrap` und den Feldern für 6.5 (`VaultGrant.granteeType` und `state`); Team Keys und `TemporaryGrant` folgen erst in Phase 2 bzw. später; Sync mit Client-IDs, Revisionen und Tombstones (6.6)
 - Ordner, Tags, Suche, Papierkorb, Versionsverlauf
 - Leak-Check und Vault-Health (geleakt, schwach, wiederverwendet)
 - Import Bitwarden und CSV, verschlüsselter Export
