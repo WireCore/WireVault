@@ -17,5 +17,13 @@ export const TRUST_PROXY = process.env.TRUST_PROXY;
 export const RATE_LIMIT_MAX = process.env.RATE_LIMIT_MAX;
 // Leak check: `online` asks api.pwnedpasswords.com (with cache), `offline`
 // reads the range files from `HIBP_DATA_DIR`, `off` switches the check off.
-export const HIBP_MODE = process.env.HIBP_MODE || 'online';
+const HIBP_MODES = ['online', 'offline', 'off'] as const;
+const hibpMode = process.env.HIBP_MODE || 'online';
+// A typo must not silently fall back to `online`: the prefix would leave.
+if (!(HIBP_MODES as readonly string[]).includes(hibpMode)) {
+	throw new Error(
+		`HIBP_MODE must be one of ${HIBP_MODES.join(', ')}, got "${hibpMode}"`
+	);
+}
+export const HIBP_MODE = hibpMode as (typeof HIBP_MODES)[number];
 export const HIBP_DATA_DIR = process.env.HIBP_DATA_DIR || '/data/hibp';
