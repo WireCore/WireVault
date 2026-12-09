@@ -1,25 +1,12 @@
 import prisma from 'database';
 import { ErrorCodes } from 'utils/ErrorCodes';
+import { folderDto as dto, metaDto } from 'utils/dto';
 import { HttpError } from 'utils/http';
 import { assertRevision, conflict } from 'utils/revision';
 import { requireAccess } from './VaultService';
 import { Prisma } from '../generated/prisma/client';
 
 const notFound = () => new HttpError(404, ErrorCodes.FOLDER_NOT_FOUND);
-
-const dto = (f: {
-	id: string;
-	parentId: string | null;
-	name: string;
-	revision: number;
-	deletedAt: Date | null;
-}) => ({
-	id: f.id,
-	parentId: f.parentId,
-	name: f.name,
-	revision: f.revision,
-	deletedAt: f.deletedAt,
-});
 
 const own = (userId: string, id: string) =>
 	prisma.folder.findFirst({ where: { id, userId, deletedAt: null } });
@@ -129,6 +116,13 @@ export async function remove(userId: string, id: string, revision: number) {
 	});
 }
 
+async function metaConflict(userId: string, itemId: string) {
+	const row = await prisma.itemUserMeta.findUnique({
+		where: { userId_itemId: { userId, itemId } },
+	});
+	return conflict(row && metaDto(row));
+}
+
 /// Sets the user's own metadata of an item. `expected` is 0 while there is no
 /// row yet.
 export async function putMeta(
@@ -152,7 +146,7 @@ export async function putMeta(
 	const row = await prisma.itemUserMeta.findUnique({
 		where: { userId_itemId: { userId, itemId } },
 	});
-	assertRevision(row?.revision ?? 0, expected, row);
+	assertRevision(row?.revision ?? 0, expected, row && metaDto(row));
 	if (!row) {
 		try {
 			await prisma.itemUserMeta.create({
@@ -164,11 +158,7 @@ export async function putMeta(
 				error instanceof Prisma.PrismaClientKnownRequestError &&
 				error.code === 'P2002'
 			) {
-				throw conflict(
-					await prisma.itemUserMeta.findUnique({
-						where: { userId_itemId: { userId, itemId } },
-					})
-				);
+				throw await metaConflict(userId, itemId);
 			}
 			throw error;
 		}
@@ -179,11 +169,7 @@ export async function putMeta(
 		data: { data, revision: { increment: 1 } },
 	});
 	if (count === 0) {
-		throw conflict(
-			await prisma.itemUserMeta.findUnique({
-				where: { userId_itemId: { userId, itemId } },
-			})
-		);
+		throw await metaConflict(userId, itemId);
 	}
 	return { revision: expected + 1 };
 }

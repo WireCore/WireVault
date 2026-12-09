@@ -20,7 +20,7 @@ export function sendError(reply: FastifyReply, error: unknown) {
 	if (error instanceof HttpError) {
 		return reply
 			.status(error.status)
-			.send({ code: error.code, detail: error.detail, ...error.body });
+			.send({ ...error.body, code: error.code, detail: error.detail });
 	}
 	reply.log.error(error);
 	return reply.status(500).send({ code: 'INTERNAL' });

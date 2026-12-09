@@ -1,5 +1,6 @@
 import prisma from 'database';
 import { ErrorCodes } from 'utils/ErrorCodes';
+import { itemDto } from 'utils/dto';
 import { HttpError } from 'utils/http';
 import { assertRevision, conflict } from 'utils/revision';
 import { requireAccess, type Role } from './VaultService';
@@ -46,7 +47,7 @@ async function change(
 	) => Promise<void>
 ) {
 	const item = await load(userId, id, need);
-	assertRevision(item.revision, expected, item);
+	assertRevision(item.revision, expected, itemDto(item));
 	await prisma.$transaction(async (tx) => {
 		const { count } = await tx.item.updateMany({
 			where: { id, revision: expected },
@@ -54,7 +55,9 @@ async function change(
 		});
 		if (count === 0) {
 			const current = await tx.item.findUnique({ where: { id } });
-			throw current && !current.purgedAt ? conflict(current) : notFound();
+			throw current && !current.purgedAt
+				? conflict(itemDto(current))
+				: notFound();
 		}
 		await inTx?.(tx, item);
 	});
@@ -137,6 +140,8 @@ export async function purge(userId: string, id: string, revision: number) {
 		{ data: null, itemKey: null, purgedAt: new Date() },
 		async (tx) => {
 			await tx.itemHistory.deleteMany({ where: { itemId: id } });
+			// Per-user metadata of a purged item is dead weight.
+			await tx.itemUserMeta.deleteMany({ where: { itemId: id } });
 		}
 	);
 }
