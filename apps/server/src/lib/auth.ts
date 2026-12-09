@@ -24,14 +24,11 @@ const scopedClient = new Proxy(prisma, {
 	},
 });
 
-/// better-auth appends `callbackURL=/` when nobody sends one and redirects
-/// there after the verification. Without it `verify-email` answers with
-/// `{"status":true}`.
-function withoutRootCallback(url: string): string {
+/// Where the link in the verification mail lands: the sign-in page, which
+/// says the address is confirmed, instead of a bare `{"status":true}`.
+function toLoginPage(url: string): string {
 	const link = new URL(url);
-	if (link.searchParams.get('callbackURL') === '/') {
-		link.searchParams.delete('callbackURL');
-	}
+	link.searchParams.set('callbackURL', `${PUBLIC_URL}/login?verified=1`);
 	return link.toString();
 }
 
@@ -113,6 +110,10 @@ export const auth = betterAuth({
 	},
 	emailAndPassword: {
 		enabled: true,
+		// Without SMTP nobody can confirm an address, so only then is it not required.
+		requireEmailVerification: Boolean(SMTP_HOST),
+		// A reset is usually a response to a compromise.
+		revokeSessionsOnPasswordReset: true,
 		// Resets the *login password*, not the master password: whoever loses
 		// that one needs a recovery code. Always set, since better-auth refuses to
 		// create a token without it; without SMTP only the admin gets a link.
@@ -124,7 +125,7 @@ export const auth = betterAuth({
 			await sendVerificationMail(
 				user.email,
 				toLocale((user as { locale?: unknown }).locale) ?? 'en',
-				withoutRootCallback(url),
+				toLoginPage(url),
 				Boolean(request?.url.includes('/sign-up/'))
 			);
 		},
