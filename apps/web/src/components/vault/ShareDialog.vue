@@ -7,6 +7,7 @@
 		Dialog,
 		DialogContent,
 		NativeSelect,
+		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import { listMembers, type MemberDto } from '../../lib/orgApi';
 	import {
@@ -52,6 +53,11 @@
 	type MemberGrant = Extract<GrantDto, { granteeType: 'member' }>;
 	const memberGrants = computed(() =>
 		grants.value.filter((g): g is MemberGrant => g.granteeType === 'member')
+	);
+	const ownMemberId = computed(
+		() =>
+			members.value.find((m) => m.userId === useSessionStore().user?.id)
+				?.memberId
 	);
 	// Everyone who has no access yet, except yourself.
 	const candidates = computed(() => {
@@ -99,12 +105,24 @@
 
 	const add = (memberId: string) =>
 		run(() => items.grant(props.vaultId, memberId, role.value));
-	const change = (g: MemberGrant, next: string) =>
+	// Lowering or removing your own grant may lock you out of the vault.
+	const sure = async (g: MemberGrant, body: string) =>
+		g.memberId !== ownMemberId.value ||
+		(await confirm({
+			title: t('vault.share.selfTitle'),
+			description: t(body),
+			confirmLabel: t('organize.deleteConfirm'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		}));
+	const change = async (g: MemberGrant, next: string) =>
 		next !== g.role &&
+		(await sure(g, 'vault.share.selfLower')) &&
 		run(() =>
 			proven(() => updateGrant(props.vaultId, g.id, next as VaultRole))
 		);
-	const remove = (g: MemberGrant) =>
+	const remove = async (g: MemberGrant) =>
+		(await sure(g, 'vault.share.selfRemove')) &&
 		run(() => proven(() => revokeGrant(props.vaultId, g.id)));
 </script>
 
