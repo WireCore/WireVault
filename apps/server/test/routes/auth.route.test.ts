@@ -13,6 +13,8 @@ const request = { headers: {} } as never;
 beforeEach(() => {
 	logout();
 	prismaMock.$queryRaw.mockResolvedValue([{ key: 'registration-lock' }]);
+	// No account yet: the lock-free pre-check lets the sign-up through.
+	prismaMock.user.count.mockResolvedValue(0);
 });
 
 test('requireUser: no session is A-NA, a session gives the user id', async () => {
@@ -72,4 +74,64 @@ test('a refused sign-up keeps its status and body', async () => {
 	});
 	expect(response.statusCode).toBe(403);
 	expect(response.json()).toEqual({ code: 'I-RQ' });
+});
+
+test('the pre-check refuses an uninvited sign-up without a transaction', async () => {
+	loginAs();
+	prismaMock.user.count.mockResolvedValue(1);
+	const response = await call('POST', '/api/auth/sign-up/email', {
+		payload: { email: 'a@x', password: 'password1' },
+	});
+	expect(response.statusCode).toBe(403);
+	expect(response.json().code).toBe('I-RQ');
+	expect(prismaMock.$transaction).not.toHaveBeenCalled();
+	expect(auth.handler).not.toHaveBeenCalled();
+});
+
+test('the pre-check refuses unknown, used and expired invites with I-IV', async () => {
+	loginAs();
+	prismaMock.user.count.mockResolvedValue(1);
+	const payload = { email: 'a@x', password: 'password1', inviteToken: 't' };
+	const past = new Date(Date.now() - 1000);
+	for (const found of [
+		null,
+		{ usedAt: new Date(), expiresAt: new Date(Date.now() + 1e6) },
+		{ usedAt: null, expiresAt: past },
+	]) {
+		prismaMock.instanceInvite.findUnique.mockResolvedValue(found);
+		const response = await call('POST', '/api/auth/sign-up/email', {
+			payload,
+		});
+		expect([response.statusCode, response.json().code]).toEqual([
+			403,
+			'I-IV',
+		]);
+	}
+	expect(prismaMock.$transaction).not.toHaveBeenCalled();
+});
+
+test('a plausible invite passes the pre-check into the transaction', async () => {
+	loginAs();
+	prismaMock.user.count.mockResolvedValue(1);
+	prismaMock.instanceInvite.findUnique.mockResolvedValue({
+		usedAt: null,
+		expiresAt: new Date(Date.now() + 1e6),
+	});
+	const response = await call('POST', '/api/auth/sign-up/email', {
+		payload: { email: 'a@x', password: 'password1', inviteToken: 't' },
+	});
+	expect(response.statusCode).toBe(200);
+	expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+});
+
+test('no lock in time gives 503 R-BUSY, not 500', async () => {
+	loginAs();
+	prismaMock.$queryRaw.mockRejectedValue(
+		new Error('Lock wait timeout exceeded; try restarting transaction')
+	);
+	const response = await call('POST', '/api/auth/sign-up/email', {
+		payload: { email: 'a@x', password: 'password1' },
+	});
+	expect(response.statusCode).toBe(503);
+	expect(response.json().code).toBe('R-BUSY');
 });

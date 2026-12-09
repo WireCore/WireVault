@@ -2,8 +2,7 @@ import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import prisma from 'database';
-import app from 'index';
-import { sendTemplatedMail } from 'lib/mails';
+import { sendTemplatedMail, sendVerificationMail } from 'lib/mails';
 import { toLocale } from 'lib/locale';
 import { attachUser } from 'services/InviteService';
 import { decideRole, registrationScope } from 'services/InstanceService';
@@ -139,20 +138,12 @@ export const auth = betterAuth({
 	emailVerification: {
 		sendOnSignUp: Boolean(SMTP_HOST),
 		sendVerificationEmail: async ({ user, url }, request) => {
-			try {
-				await sendTemplatedMail(
-					'email-verification',
-					user.email,
-					toLocale((user as { locale?: unknown }).locale) ?? 'en',
-					{ verifylink: withoutRootCallback(url) }
-				);
-			} catch (error) {
-				// On sign-up the mail goes out on the side: if it fails, the
-				// account is still created, and the explicit request for a new
-				// mail reports the error.
-				if (request && !request.url.includes('/sign-up/')) throw error;
-				app.log.error(error, 'Verification mail not sent');
-			}
+			await sendVerificationMail(
+				user.email,
+				toLocale((user as { locale?: unknown }).locale) ?? 'en',
+				withoutRootCallback(url),
+				Boolean(request?.url.includes('/sign-up/'))
+			);
 		},
 	},
 });

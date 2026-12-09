@@ -15,6 +15,11 @@ function transport() {
 		port: SMTP_PORT,
 		secure: SMTP_SECURE,
 		auth: SMTP_USER ? { user: SMTP_USER, pass: SMTP_PASSWORD } : undefined,
+		// nodemailer's defaults are minutes; a dead SMTP host must not hang a
+		// request that long.
+		connectionTimeout: 10_000,
+		greetingTimeout: 10_000,
+		socketTimeout: 10_000,
 	});
 }
 

@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
+import { lockRegistration } from '../../src/services/InstanceService';
 import { create } from '../../src/services/InviteService';
 import { call } from '../helpers/app';
 
@@ -104,4 +105,61 @@ test('a sign-up that fails after the invite check does not burn the invite', asy
 		where: { id: invite.id },
 	});
 	expect(stored.usedAt).toBeNull();
+});
+
+// Holds the registration lock until `release` is called.
+async function holdLock() {
+	let release!: () => void;
+	const released = new Promise<void>((resolve) => (release = resolve));
+	let locked!: () => void;
+	const hasLock = new Promise<void>((resolve) => (locked = resolve));
+	const holder = prisma.$transaction(
+		async (tx) => {
+			await lockRegistration(tx);
+			locked();
+			await released;
+		},
+		{ timeout: 60_000 }
+	);
+	await hasLock;
+	return async () => {
+		release();
+		await holder;
+	};
+}
+
+test('an uninvited attempt never touches the lock', async () => {
+	await signUp('admin@example.com');
+	const release = await holdLock();
+	try {
+		const started = Date.now();
+		const response = await signUp('x@example.com');
+		expect([response.statusCode, response.json().code]).toEqual([
+			403,
+			'I-RQ',
+		]);
+		expect(Date.now() - started).toBeLessThan(1000);
+	} finally {
+		await release();
+	}
+});
+
+test('a valid invite that cannot get the lock in time gets 503 R-BUSY', async () => {
+	await signUp('admin@example.com');
+	const admin = await prisma.user.findFirstOrThrow();
+	const invite = await create(admin.id);
+	const release = await holdLock();
+	try {
+		const response = await signUp('x@example.com', tokenOf(invite.link));
+		expect([response.statusCode, response.json().code]).toEqual([
+			503,
+			'R-BUSY',
+		]);
+	} finally {
+		await release();
+	}
+	// Nothing was burnt: after the lock is free the invite works.
+	expect(
+		(await signUp('x@example.com', tokenOf(invite.link))).statusCode
+	).toBe(200);
 });
