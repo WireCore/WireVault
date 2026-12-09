@@ -88,7 +88,7 @@
 </script>
 
 <template>
-	<TotpStep v-if="secondStep" @done="finish" />
+	<TotpStep v-if="secondStep" @done="finish" @cancel="secondStep = false" />
 	<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
 		<Alert v-if="kind !== 'login'" status="info">{{
 			t('auth.loginPasswordNote')

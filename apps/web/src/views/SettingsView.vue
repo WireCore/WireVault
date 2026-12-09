@@ -105,6 +105,11 @@
 		await run(action, true);
 	}
 
+	function abandonReauth() {
+		secondStep.value = false;
+		pending.value = null;
+	}
+
 	async function secondStepDone() {
 		secondStep.value = false;
 		if (pending.value) await run(pending.value, true);
@@ -136,7 +141,11 @@
 		<Alert v-if="info" status="success">{{ info }}</Alert>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 
-		<TotpStep v-if="pending && secondStep" @done="secondStepDone" />
+		<TotpStep
+			v-if="pending && secondStep"
+			@done="secondStepDone"
+			@cancel="abandonReauth"
+		/>
 		<form
 			v-else-if="pending"
 			data-testid="reauth-form"

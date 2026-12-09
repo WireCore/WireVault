@@ -27,6 +27,16 @@ test.setTimeout(90_000);
 
 let recoveryCodes: string[] = [];
 
+// A code from just before a period boundary can expire in flight, and the
+// verify calls (5 per minute and account) share the limiter's window with the
+// sign-ins: pace first, then wait for a fresh period if it is nearly over.
+async function freshTotp(secret: string) {
+	await pace();
+	const left = 30_000 - (Date.now() % 30_000);
+	if (left < 3_000) await new Promise((r) => setTimeout(r, left + 100));
+	return totp(secret);
+}
+
 // RFC 6238 (SHA1, 6 digits, 30 s) from a base32 secret.
 function totp(secret: string) {
 	const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -199,7 +209,9 @@ test('two-factor sign-in: set up with QR and secret, sign in with the code, turn
 		/\s/g,
 		''
 	);
-	await section.getByLabel('Code from your app').fill(totp(secret));
+	await section
+		.getByLabel('Code from your app')
+		.fill(await freshTotp(secret));
 	await section
 		.getByRole('button', { name: 'Turn on two-factor sign-in' })
 		.click();
@@ -215,7 +227,7 @@ test('two-factor sign-in: set up with QR and secret, sign in with the code, turn
 	await submitCredentials(page, ADMIN, 'Sign in');
 	await expect(page.getByTestId('totp-form')).toBeVisible();
 	await shot(page, 'two-factor-step');
-	await page.getByLabel('Code from your app').fill(totp(secret));
+	await page.getByLabel('Code from your app').fill(await freshTotp(secret));
 	await page.getByRole('button', { name: 'Verify' }).click();
 	await expect(page).toHaveURL(/\/unlock$/);
 	await unlock(page, NEW_MASTER_PASSWORD);
