@@ -2,6 +2,7 @@
 //! Errors are thrown as JS `Error`s whose message is the stable error code.
 
 mod handles;
+mod transfer;
 mod vault;
 
 use serde::Serialize;
