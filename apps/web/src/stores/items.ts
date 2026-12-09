@@ -160,18 +160,14 @@ export const useItemsStore = defineStore('items', () => {
 		if (!orgId) await newVault(name, vault().unlockedKeys().publicKey);
 		else {
 			const org = useOrgsStore().orgs.find((o) => o.id === orgId);
-			const own = org?.membership.key;
+			const own = useOrgsStore().membershipHandle(orgId);
 			const orgKey = org?.policy.adminsSeeAllVaults
 				? org.orgKey?.publicKey
 				: null;
-			// The membership key's public half was checked when it was opened.
-			if (
-				!own ||
-				orgKey === undefined ||
-				useOrgsStore().membershipHandle(orgId) === undefined
-			)
+			if (!org || own === undefined || orgKey === undefined)
 				throw new Error('ORG_NOT_READY');
-			await newVault(name, fromB64(own.publicKey), {
+			// The own grant goes to the opened membership key, not the sync's.
+			await newVault(name, await crypto.publicKeyOf(own), {
 				id: orgId,
 				key: orgKey ? fromB64(orgKey) : undefined,
 			});
@@ -217,11 +213,14 @@ export const useItemsStore = defineStore('items', () => {
 		const { handle, publicKey } = vault().unlockedKeys();
 		const uid = userId();
 		let data = await proven(() => api.sync());
-		if (!data.vaults.length)
+		// Every user has a private vault. One the sync names counts even if it
+		// does not open: a second one must never be made for it.
+		const noPrivate = () => !data.vaults.some((v) => v.via === 'user');
+		if (noPrivate())
 			await withDefaultVaultLock(async () => {
 				// Another tab may have created it while this one waited.
 				data = await proven(() => api.sync());
-				if (!data.vaults.length)
+				if (noPrivate())
 					data.vaults.push(await createPrivateVault(publicKey));
 			});
 		const orgs = useOrgsStore();

@@ -696,3 +696,27 @@ test('createVault for an org wraps to the own membership key and the org key; gr
 		'VAULT_NOT_FOUND'
 	);
 });
+
+test('load creates the private vault when the sync has only org vaults, but never next to an unreadable one', async () => {
+	const items = useItemsStore();
+	const orgVault = { ...vaultDto, id: 'v2', orgId: 'o1', via: 'member' };
+	api.sync.mockResolvedValue(syncOf({ vaults: [orgVault] }));
+	crypto.sealVaultName.mockResolvedValue('wv1.xc20p.n.n');
+	crypto.wrapVaultKey.mockResolvedValue('wv1.x25519-xc20p.e.n.c');
+	api.createVault.mockResolvedValue(vaultDto);
+	await items.load();
+	expect(api.createVault).toHaveBeenCalledOnce();
+	expect(crypto.wrapVaultKey).toHaveBeenCalledWith(
+		expect.any(Number),
+		PUBLIC_KEY,
+		expect.any(String),
+		1
+	);
+
+	// The private vault is there but does not open: no second one.
+	api.createVault.mockClear();
+	api.sync.mockResolvedValue(syncOf({ vaults: [vaultDto, orgVault] }));
+	crypto.unwrapVaultKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	await items.load();
+	expect(api.createVault).not.toHaveBeenCalled();
+});

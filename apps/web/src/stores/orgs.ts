@@ -32,16 +32,25 @@ function statusOf(org: OrgDto): OrgStatus {
 	return org.orgKey.grant ? 'ready' : 'waiting-org-key';
 }
 
-// `envelope` tells whether the next sync still names the same key.
-type Opened = { envelope: string; handle: number };
+// `envelope`, `keyId` and the verified `publicKey` (base64) tell whether the
+// next sync still names the same key.
+type Opened = {
+	envelope: string;
+	keyId: number;
+	publicKey: string;
+	handle: number;
+};
 
 export const useOrgsStore = defineStore('orgs', () => {
 	const list = ref<OrgDto[]>([]);
 	const orgs = computed<OrgInfo[]>(() =>
 		list.value.map((o) => ({ ...o, status: statusOf(o) }))
 	);
+	// Kept apart, so that a timer pass does not wipe a key creation failure.
+	const keyError = ref<unknown>(null);
+	const requestError = ref<unknown>(null);
 	// The last failure of key creation or of a key request pass.
-	const lastError = ref<unknown>(null);
+	const lastError = computed(() => requestError.value ?? keyError.value);
 	// Internal: handles in the worker by org id, freed by `lockAll`.
 	let members = new Map<string, Opened>();
 	let orgKeys = new Map<string, Opened>();
@@ -77,13 +86,19 @@ export const useOrgsStore = defineStore('orgs', () => {
 		const fresh: number[] = [];
 		const reuse = async (
 			old: Opened | undefined,
-			envelope: string,
+			named: Omit<Opened, 'handle'>,
 			open: () => Promise<number>
 		) => {
-			if (old?.envelope === envelope) return old;
+			if (
+				old?.envelope === named.envelope &&
+				old.keyId === named.keyId &&
+				old.publicKey === named.publicKey
+			)
+				return old;
+			// `open` checks the private key against `named.publicKey`.
 			const handle = await open();
 			fresh.push(handle);
-			return { envelope, handle };
+			return { ...named, handle };
 		};
 		for (const org of next) {
 			const key = org.membership.key;
@@ -92,7 +107,11 @@ export const useOrgsStore = defineStore('orgs', () => {
 			try {
 				const member = await reuse(
 					members.get(org.id),
-					key.privateWrap,
+					{
+						envelope: key.privateWrap,
+						keyId: key.keyId,
+						publicKey: key.publicKey,
+					},
 					() =>
 						openKey(
 							() =>
@@ -111,18 +130,25 @@ export const useOrgsStore = defineStore('orgs', () => {
 				if (!orgKey || !grant) continue;
 				nextOrgKeys.set(
 					org.id,
-					await reuse(orgKeys.get(org.id), grant.envelope, () =>
-						openKey(
-							() =>
-								crypto.unwrapOrgKey(
-									member.handle,
-									grant.envelope,
-									org.id,
-									orgKey.keyId,
-									org.membership.memberId
-								),
-							orgKey.publicKey
-						)
+					await reuse(
+						orgKeys.get(org.id),
+						{
+							envelope: grant.envelope,
+							keyId: orgKey.keyId,
+							publicKey: orgKey.publicKey,
+						},
+						() =>
+							openKey(
+								() =>
+									crypto.unwrapOrgKey(
+										member.handle,
+										grant.envelope,
+										org.id,
+										orgKey.keyId,
+										org.membership.memberId
+									),
+								orgKey.publicKey
+							)
 					)
 				);
 			} catch {
@@ -225,18 +251,20 @@ export const useOrgsStore = defineStore('orgs', () => {
 		const mine = epoch;
 		let changed = false;
 		let failure: unknown = null;
+		keyError.value = null;
 		for (const org of list.value) {
 			const withOrgKeys = org.role !== 'member' && !org.orgKey;
 			const key = org.membership.key;
+			const own = members.get(org.id);
 			if (key && !withOrgKeys) continue;
 			// The org key goes only to the own membership key as opened.
-			if (key && !members.has(org.id)) continue;
+			if (key && !own) continue;
 			try {
 				await createKeys(
 					org.id,
 					org.membership.memberId,
 					withOrgKeys,
-					key ? fromB64(key.publicKey) : undefined
+					own && (await crypto.publicKeyOf(own.handle))
 				);
 				changed = true;
 			} catch (error) {
@@ -250,17 +278,24 @@ export const useOrgsStore = defineStore('orgs', () => {
 			await resync().catch((error: unknown) => {
 				failure ??= error;
 			});
+		if (mine === epoch) keyError.value = failure;
 		await processKeyRequests();
-		if (failure !== null && mine === epoch) lastError.value ??= failure;
 	}
 
 	// Vault keys go to the org key the sync names, org keys to the membership
-	// key the request names.
+	// key the request names. Anything else the server asks for is skipped.
 	async function wrapFor(request: KeyRequestDto) {
 		const { member, vault: target } = request;
 		if (request.kind === 'org_key') {
 			const key = orgKeys.get(request.orgId);
-			if (!key || !member) return;
+			// Only the org key this client opened and verified, in its version.
+			if (
+				!key ||
+				!member ||
+				key.keyId !== request.keyId ||
+				key.publicKey !== request.org.publicKey
+			)
+				return;
 			return crypto.wrapOrgKey(
 				key.handle,
 				fromB64(member.key.publicKey),
@@ -269,9 +304,20 @@ export const useOrgsStore = defineStore('orgs', () => {
 				member.memberId
 			);
 		}
+		if (request.kind !== 'vault_org' || !target) return;
 		const orgKey = list.value.find((o) => o.id === request.orgId)?.orgKey;
-		const vaultKey = target && useItemsStore().vaultKey(target.id);
-		if (!orgKey || !vaultKey || vaultKey.version !== target.keyVersion)
+		const items = useItemsStore();
+		const vaultKey = items.vaultKey(target.id);
+		// Never a private vault or one of another org: only an org vault of
+		// this org that the user manages.
+		const known = items.vaults.find((v) => v.id === target.id);
+		if (
+			!orgKey ||
+			!vaultKey ||
+			known?.orgId !== request.orgId ||
+			known.role !== 'manage' ||
+			vaultKey.version !== target.keyVersion
+		)
 			return;
 		return crypto.wrapVaultKey(
 			vaultKey.handle,
@@ -286,7 +332,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 	/// another; one that went away meanwhile is skipped.
 	async function processKeyRequests() {
 		const mine = epoch;
-		lastError.value = null;
+		requestError.value = null;
 		try {
 			const requests = await proven(() => orgApi.listKeyRequests());
 			for (const request of requests.slice(0, MAX_REQUESTS)) {
@@ -302,7 +348,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 				}
 			}
 		} catch (error) {
-			if (mine === epoch) lastError.value = error;
+			if (mine === epoch) requestError.value = error;
 		}
 	}
 
@@ -330,9 +376,19 @@ export const useOrgsStore = defineStore('orgs', () => {
 			const e = error as { code?: string; status?: number } | null;
 			throw new ApiError(e?.code, e?.status ?? 500, error);
 		}
-		// If this fails, `afterSync` of the next load creates the keys.
-		// The plugin answers with the creator as the only member.
-		await createKeys(data.id, data.members[0]!.id, true);
+		try {
+			// The plugin answers with the creator as the only member.
+			await createKeys(data.id, data.members[0]!.id, true);
+		} catch (error) {
+			// Another client of this user was first: its keys stand. Otherwise
+			// `afterSync` of a later load creates them; the org shows already.
+			if (!CLAIMED.includes(errorCode(error) ?? '')) {
+				await useItemsStore()
+					.load()
+					.catch(() => {});
+				throw error;
+			}
+		}
 		await useItemsStore().load();
 		return data.id;
 	}
@@ -351,7 +407,8 @@ export const useOrgsStore = defineStore('orgs', () => {
 		list.value = [];
 		members = new Map();
 		orgKeys = new Map();
-		lastError.value = null;
+		keyError.value = null;
+		requestError.value = null;
 	}
 
 	return {
