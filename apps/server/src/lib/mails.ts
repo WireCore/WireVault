@@ -1,0 +1,41 @@
+import nunjucks from 'nunjucks';
+import { sendMail } from 'lib/mailer';
+import type { Locale } from 'lib/locale';
+
+/// The mails the server sends. Each has a template per language under
+/// `templates/mail/<kind>/<locale>.njk` and a subject per language here.
+export type MailKind = 'email-verification' | 'password-reset' | 'invitation';
+
+const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
+	'email-verification': {
+		en: 'Confirm your email address',
+		de: 'E-Mail-Adresse bestätigen',
+	},
+	'password-reset': {
+		en: 'Reset your login password',
+		de: 'Login-Passwort zurücksetzen',
+	},
+	invitation: {
+		en: 'You are invited to WireVault',
+		de: 'Einladung zu WireVault',
+	},
+};
+
+// Next to this file in src/ and in dist/ (the build copies the templates).
+// `autoescape` is on: links and names are data, not markup.
+const templates = nunjucks.configure(
+	new URL('../templates', import.meta.url).pathname,
+	{ autoescape: true }
+);
+
+export async function sendTemplatedMail(
+	kind: MailKind,
+	to: string,
+	locale: Locale,
+	data: Record<string, unknown>
+) {
+	const html = templates.render(`mail/${kind}/${locale}.njk`, data);
+	// `kind` and `locale` are closed unions, not input.
+	// eslint-disable-next-line security/detect-object-injection
+	await sendMail(to, SUBJECTS[kind][locale], html);
+}

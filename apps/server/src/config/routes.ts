@@ -1,5 +1,7 @@
 import { FastifyInstance } from 'fastify';
+import authRoutes from 'routes/auth.route';
 import breachRoutes from 'routes/breach.route';
+import instanceRoutes from 'routes/instance.route';
 
 // `hide` is read by @fastify/swagger, which is not installed (yet); the route
 // already carries the flag for when the API documentation arrives.
@@ -16,5 +18,7 @@ export default (fastify: FastifyInstance) => {
 		status: 'ok',
 	}));
 
+	authRoutes(fastify);
 	breachRoutes(fastify);
+	instanceRoutes(fastify);
 };

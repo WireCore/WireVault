@@ -4,7 +4,11 @@ set -eu
 
 image="${1:?usage: smoke-image.sh <image>}"
 base=http://localhost:18080
-cid=$(docker run -d --rm -e HIBP_MODE=off -p 18080:80 "$image")
+cid=$(docker run -d --rm -e HIBP_MODE=off \
+	-e PUBLIC_URL=http://localhost:18080 \
+	-e BETTER_AUTH_SECRET=smoke-test-secret-0123456789abcdef0123 \
+	-e DATABASE_URL=mysql://wirevault:wirevault@localhost:3306/wirevault \
+	-p 18080:80 "$image")
 trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 
 fail() {

@@ -19,3 +19,82 @@ model InstanceSetting {
   value     String   @db.Text
   updatedAt DateTime @updatedAt
 }
+
+// The four models below are the tables better-auth reads and writes
+// (`src/lib/auth.ts`); the field names are its own.
+model User {
+  id            String    @id
+  name          String    @db.Text
+  email         String    @db.VarChar(255)
+  emailVerified Boolean   @default(false)
+  image         String?   @db.Text
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  /// `admin` for the first account of the instance, `user` for everyone else.
+  instanceRole  String    @default("user") @db.VarChar(16)
+  /// Language of this account's mails: `en` or `de`.
+  locale        String    @default("en") @db.VarChar(8)
+  sessions      Session[]
+  accounts      Account[]
+
+  @@unique([email])
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @db.VarChar(255)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?  @db.Text
+  userAgent String?  @db.Text
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String    @db.Text
+  providerId            String    @db.Text
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?   @db.Text
+  refreshToken          String?   @db.Text
+  idToken               String?   @db.Text
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?   @db.Text
+  /// The login password, hashed by better-auth. Not the master password: that
+  /// one never reaches the server.
+  password              String?   @db.Text
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String   @db.Text
+  value      String   @db.Text
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier(length: 191)])
+}
+
+/// An invitation to register. Only the SHA-256 of the token is stored.
+model InstanceInvite {
+  id          String    @id @default(uuid())
+  tokenHash   String    @unique @db.Char(64)
+  email       String?   @db.VarChar(255)
+  createdById String
+  expiresAt   DateTime
+  usedAt      DateTime?
+  usedById    String?
+  createdAt   DateTime  @default(now())
+}
