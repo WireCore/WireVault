@@ -234,9 +234,7 @@ test('totp field shows a 6-digit code', async () => {
 	await begin(page);
 	await newItem(page, 'login', 'Totp-Login');
 	await page.getByTestId('value-totp').fill('JBSWY3DPEHPK3PXP');
-	await expect(
-		page.getByTestId('item-editor').locator('p.font-mono')
-	).toHaveText(/^\d{6}$/);
+	await expect(page.getByTestId('totp-preview')).toHaveText(/^\d{6}$/);
 	await save(page);
 	await expect(
 		page.getByTestId('field-totp').locator('span.font-mono')

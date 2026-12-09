@@ -79,6 +79,7 @@
 					? key.sourceFormat
 					: '';
 			needsPassphrase.value = false;
+			fromFile.value = false;
 			pasted.value = '';
 			passphrase.value = '';
 		} catch (e) {
@@ -156,9 +157,12 @@
 			<span v-if="converted" data-testid="ssh-converted">{{
 				t('editor.sshConverted', { format: converted })
 			}}</span>
-			<Button variant="secondary" @click="clear">{{
-				t('editor.sshReplace')
-			}}</Button>
+			<Button
+				variant="secondary"
+				data-testid="ssh-replace"
+				@click="clear"
+				>{{ t('editor.sshReplace') }}</Button
+			>
 		</div>
 
 		<template v-else>

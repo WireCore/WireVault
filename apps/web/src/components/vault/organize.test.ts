@@ -299,7 +299,9 @@ test('trash: restore brings the item back; purge removes it; empty trash asks fi
 	const items = useItemsStore();
 	const restore = vi.spyOn(items, 'restore').mockResolvedValue(undefined);
 	const purge = vi.spyOn(items, 'purge').mockResolvedValue(undefined);
-	const empty = vi.spyOn(items, 'emptyTrash').mockResolvedValue(undefined);
+	const empty = vi
+		.spyOn(items, 'emptyTrash')
+		.mockResolvedValue({ total: 1, failed: 0 });
 	put(item('note', 'Live'));
 	const gone = put(item('note', 'Gone'));
 	items.items.get(gone)!.deletedAt = '2026-02-01T00:00:00Z';
@@ -402,7 +404,7 @@ test('history diff marks changed, added and removed fields', async () => {
 	expect(kind('url')).toBe('added');
 	expect(kind('password')).toBe('changed');
 	expect(kind('notes')).toBe('removed');
-	expect(kind('username')).toBeUndefined();
+	expect(kind('username')).toBe('same');
 	// Concealed values stay hidden until revealed.
 	expect(body().textContent).not.toContain('OLD-SECRET');
 	expect(body().textContent).not.toContain('NEW-SECRET');
@@ -426,4 +428,35 @@ test('locking drops the decrypted history from the screen', async () => {
 	expect(q('[data-testid=history-version]')).toBeNull();
 	expect(body().textContent).not.toContain('OLD-SECRET');
 	expect(body().textContent).not.toContain('https://bank.example');
+});
+
+test('history version view shows all fields; a label-only change shows as changed', async () => {
+	const items = useItemsStore();
+	const old = item('login', 'Bank', [
+		{ id: 'username', type: 'text', value: 'alice', label: 'User' },
+		{ id: 'password', type: 'concealed', value: 'OLD-SECRET' },
+	]);
+	vi.spyOn(items, 'history').mockResolvedValue([
+		{ revision: 1, createdAt: '2026-01-01T10:00:00Z', item: old },
+	]);
+	const id = put(
+		item('login', 'Bank', [
+			{ id: 'username', type: 'text', value: 'alice', label: 'Login' },
+			{ id: 'password', type: 'concealed', value: 'OLD-SECRET' },
+		])
+	);
+	await mountVault(`/items/${id}`);
+	await click('[data-testid=history]');
+	qa('[data-testid=history-version]')[0].click();
+	await flushPromises();
+	const row = (f: string) => q(`[data-testid=diff-${f}]`) as HTMLElement;
+	expect(row('username').dataset.kind).toBe('changed');
+	expect(row('username').textContent).toContain(en.organize.partLabel);
+	expect(row('password').dataset.kind).toBe('same');
+	// Unchanged fields are listed with their value; concealed ones stay hidden.
+	expect(row('title').textContent).toContain('Bank');
+	expect(row('password').textContent).not.toContain('OLD-SECRET');
+	await click('[data-testid=diff-password] [data-testid=diff-reveal]');
+	expect(row('password').textContent).toContain('OLD-SECRET');
+	expect(body().textContent).not.toContain(en.organize.historyNoDiff);
 });

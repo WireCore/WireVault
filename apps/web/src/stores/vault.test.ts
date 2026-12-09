@@ -505,3 +505,13 @@ test('auto-lock activity listeners run in the capture phase', async () => {
 	expect(crypto.lockAll).not.toHaveBeenCalled();
 	child.remove();
 });
+
+test('publicKeyOf failing on unlock releases the new handle', async () => {
+	const vault = store();
+	keys.getMyKeys.mockResolvedValue(passwordWrap());
+	crypto.unlockAccount.mockResolvedValue(3);
+	crypto.publicKeyOf.mockRejectedValue(new Error('boom'));
+	await expect(vault.unlock('x')).rejects.toThrow('boom');
+	expect(crypto.releaseKey).toHaveBeenCalledWith(3);
+	expect(vault.status).toBe('locked');
+});

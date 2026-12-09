@@ -75,6 +75,13 @@
 	const diffs = computed(() =>
 		version.value ? diffItems(version.value.item, props.entry.item) : []
 	);
+	const identical = computed(() =>
+		diffs.value.every((d) => d.kind === 'same')
+	);
+	const parts = (d: { parts: string[] }) =>
+		d.parts
+			.map((p) => t(`organize.part${p[0].toUpperCase()}${p.slice(1)}`))
+			.join(', ');
 
 	const label = (diff: {
 		id: string;
@@ -149,7 +156,7 @@
 				</ul>
 				<template v-if="version">
 					<p class="text-sm">{{ t('organize.historyHint') }}</p>
-					<p v-if="!diffs.length">
+					<p v-if="identical">
 						{{ t('organize.historyNoDiff') }}
 					</p>
 					<div
@@ -167,6 +174,13 @@
 								)
 							}}</Badge>
 						</span>
+						<p v-if="diff.kind === 'changed'" class="text-sm">
+							{{
+								t('organize.diffChangedParts', {
+									parts: parts(diff),
+								})
+							}}
+						</p>
 						<p v-if="diff.version" class="break-all">
 							<span class="text-sm"
 								>{{ t('organize.diffVersion') }}:</span

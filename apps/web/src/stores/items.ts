@@ -32,6 +32,8 @@ export type VaultInfo = {
 	revision: number;
 	keyVersion: number;
 };
+/// An item that does not open: trash and purge need only its revision.
+export type UnreadableItem = { revision: number; deletedAt: string | null };
 export type Folder = {
 	id: string;
 	parentId: string | null;
@@ -78,7 +80,7 @@ type KeyRef = { handle: number; version: number };
 export const useItemsStore = defineStore('items', () => {
 	const vaults = ref<VaultInfo[]>([]);
 	const items = ref(new Map<string, DecryptedItem>());
-	const unreadable = ref(new Set<string>());
+	const unreadable = ref(new Map<string, UnreadableItem>());
 	const folders = ref<Folder[]>([]);
 	const metas = ref(new Map<string, Meta>());
 	// Internal: key handles (they live in the worker) and stored revisions.
@@ -101,7 +103,7 @@ export const useItemsStore = defineStore('items', () => {
 		// The handles are freed by `lockAll`; here they are only forgotten.
 		vaults.value = [];
 		items.value = new Map();
-		unreadable.value = new Set();
+		unreadable.value = new Map();
 		folders.value = [];
 		metas.value = new Map();
 		vaultKeys = new Map();
@@ -140,19 +142,31 @@ export const useItemsStore = defineStore('items', () => {
 		}
 	}
 
+	// Tabs of one browser queue here, so only one of them creates the vault.
+	// Without Web Locks (old browsers) the server's checks are all there is.
+	const withDefaultVaultLock = (action: () => Promise<void>) =>
+		typeof navigator !== 'undefined' && navigator.locks
+			? navigator.locks.request('wirevault-default-vault', action)
+			: action();
+
 	async function load() {
 		const mine = epoch;
 		const { handle, publicKey } = vault().unlockedKeys();
 		const uid = userId();
-		const data = await proven(() => api.sync());
+		let data = await proven(() => api.sync());
 		if (!data.vaults.length)
-			data.vaults.push(await createPrivateVault(publicKey));
+			await withDefaultVaultLock(async () => {
+				// Another tab may have created it while this one waited.
+				data = await proven(() => api.sync());
+				if (!data.vaults.length)
+					data.vaults.push(await createPrivateVault(publicKey));
+			});
 		const key = await crypto.deriveUserDataKey(handle);
 
 		const next = {
 			vaults: [] as VaultInfo[],
 			items: new Map<string, DecryptedItem>(),
-			unreadable: new Set<string>(),
+			unreadable: new Map<string, UnreadableItem>(),
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
 			vaultKeys: new Map<string, KeyRef>(),
@@ -219,7 +233,10 @@ export const useItemsStore = defineStore('items', () => {
 						next.items.set(i.id, toDecrypted(i, item));
 					} catch {
 						if (ik !== undefined) release(ik);
-						next.unreadable.add(i.id);
+						next.unreadable.set(i.id, {
+							revision: i.revision,
+							deletedAt: i.deletedAt,
+						});
 					}
 				})
 		);
@@ -434,10 +451,14 @@ export const useItemsStore = defineStore('items', () => {
 		deletedAt: string | null
 	) {
 		const mine = epoch;
-		const item = current(id);
-		const { revision } = await proven(() => call(id, item.revision));
-		if (mine === epoch)
-			items.value.set(id, { ...item, revision, deletedAt });
+		const broken = unreadable.value.get(id);
+		const item = broken ? undefined : current(id);
+		const { revision } = await proven(() =>
+			call(id, (broken ?? item!).revision)
+		);
+		if (mine !== epoch) return;
+		if (broken) unreadable.value.set(id, { revision, deletedAt });
+		else items.value.set(id, { ...item!, revision, deletedAt });
 	}
 
 	const trash = (id: string) =>
@@ -445,7 +466,9 @@ export const useItemsStore = defineStore('items', () => {
 	const restore = (id: string) => move(id, api.restoreItem, null);
 
 	async function purge(id: string) {
-		await proven(() => api.purgeItem(id, current(id).revision));
+		const revision = (unreadable.value.get(id) ?? current(id)).revision;
+		await proven(() => api.purgeItem(id, revision));
+		unreadable.value.delete(id);
 		const key = itemKeys.get(id);
 		if (key) release(key.handle);
 		itemKeys.delete(id);
@@ -454,9 +477,21 @@ export const useItemsStore = defineStore('items', () => {
 		metaRevisions.delete(id);
 	}
 
+	/// Purges every trashed item, readable or not. One failure does not stop
+	/// the rest; the caller gets how many of how many were not deleted.
 	async function emptyTrash() {
-		for (const item of [...items.value.values()])
-			if (item.deletedAt) await purge(item.id);
+		const ids = [
+			...[...items.value.values()].filter((i) => i.deletedAt),
+		].map((i) => i.id);
+		for (const [id, u] of unreadable.value) if (u.deletedAt) ids.push(id);
+		let failed = 0;
+		for (const id of ids)
+			try {
+				await purge(id);
+			} catch {
+				failed++;
+			}
+		return { total: ids.length, failed };
 	}
 
 	/// Older versions, newest first; versions that do not open are left out.

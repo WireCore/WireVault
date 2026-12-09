@@ -1,13 +1,17 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
+	import { Button } from '@wirecore/wirelayer-vue';
 	import type { DecryptedItem } from '../../stores/items';
 	import { subtitle } from './model';
 
 	defineProps<{
 		entries: DecryptedItem[];
 		unreadable: string[];
+		// The unreadable items are in the trash: they can only be deleted.
+		trashed?: boolean;
 		selected?: string;
 	}>();
+	defineEmits<{ trash: [id: string]; purge: [id: string] }>();
 	const { t } = useI18n();
 </script>
 
@@ -29,9 +33,25 @@
 			v-for="id in unreadable"
 			:key="id"
 			data-testid="unreadable-row"
-			class="rounded p-2 text-sm"
+			class="flex items-center justify-between gap-2 rounded p-2 text-sm"
 		>
 			{{ t('vault.unreadable') }}
+			<Button
+				v-if="trashed"
+				variant="secondary"
+				size="sm"
+				data-testid="unreadable-purge"
+				@click="$emit('purge', id)"
+				>{{ t('organize.purge') }}</Button
+			>
+			<Button
+				v-else
+				variant="secondary"
+				size="sm"
+				data-testid="unreadable-trash"
+				@click="$emit('trash', id)"
+				>{{ t('organize.moveToTrash') }}</Button
+			>
 		</li>
 	</ul>
 </template>
