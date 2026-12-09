@@ -2,7 +2,6 @@ import init, {
 	breachCount,
 	breachQuery,
 	deriveUserDataKey,
-	exportCsv,
 	exportSshKey,
 	generatePassphrase,
 	generatePassword,
@@ -24,7 +23,6 @@ import init, {
 	rewrapPassword,
 	sealItem,
 	sealItemKey,
-	sealExport,
 	sealUserData,
 	sealVaultName,
 	setupAccount,
@@ -95,9 +93,7 @@ const handlers = {
 	generatePassphrase,
 	generateSshKey,
 	importSshKey,
-	// Sealing needs no key handle; import parsing runs in import.worker.ts.
-	sealExport,
-	exportCsv,
+	// Import parsing and the export files run in import.worker.ts.
 	exportSshKey,
 } as Record<string, (...args: never[]) => unknown>;
 

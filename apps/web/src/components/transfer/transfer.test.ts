@@ -30,15 +30,16 @@ const crypto = vi.hoisted(() => ({
 	sealUserData: vi.fn(),
 	openUserData: vi.fn(),
 	releaseKey: vi.fn(),
-	sealExport:
-		vi.fn<(pw: string, payload: ExportPayloadJs) => Promise<string>>(),
-	exportCsv: vi.fn<(payload: ExportPayloadJs) => Promise<string>>(),
 	exportSshKey: vi.fn(),
 }));
+// The export files are made in the disposable worker, too.
 const importApi = vi.hoisted(() => ({
 	detectImport: vi.fn(),
 	importFile: vi.fn(),
 	previewCsv: vi.fn(),
+	sealExport:
+		vi.fn<(pw: string, payload: ExportPayloadJs) => Promise<string>>(),
+	exportCsv: vi.fn<(payload: ExportPayloadJs) => Promise<string>>(),
 }));
 const terminate = vi.hoisted(() => vi.fn());
 const api = vi.hoisted(() => ({
@@ -142,8 +143,8 @@ beforeEach(async () => {
 			: { folderId: 'f1', tags: ['t'], favorite: true, lastUsedAt: null }
 	);
 	crypto.releaseKey.mockResolvedValue(undefined);
-	crypto.sealExport.mockResolvedValue('SEALED');
-	crypto.exportCsv.mockResolvedValue('csv,data');
+	importApi.sealExport.mockResolvedValue('SEALED');
+	importApi.exportCsv.mockResolvedValue('csv,data');
 	api.createFolder.mockResolvedValue({ revision: 1 });
 	api.importItems.mockResolvedValue({ imported: 0 });
 	api.vaultHistory.mockResolvedValue({ entries: [], next: null });
@@ -254,14 +255,16 @@ test('encrypted export asks the password twice, checks strength and downloads a 
 	await type('[data-testid=export-password2]', STRONG + 'x');
 	await click('[data-testid=export-encrypted]');
 	expect(text('[data-testid=export-error]')).toContain(en.transfer.mismatch);
-	expect(crypto.sealExport).not.toHaveBeenCalled();
+	expect(importApi.sealExport).not.toHaveBeenCalled();
 
 	await type('[data-testid=export-password2]', STRONG);
 	await click('[data-testid=export-encrypted]');
 	// The strength check loads zxcvbn on first use.
 	await vi.waitFor(() => expect(downloads).toHaveLength(1));
-	expect(crypto.sealExport).toHaveBeenCalledTimes(1);
-	expect(crypto.sealExport.mock.calls[0][0]).toBe(STRONG);
+	expect(importApi.sealExport).toHaveBeenCalledTimes(1);
+	expect(importApi.sealExport.mock.calls[0][0]).toBe(STRONG);
+	// The plaintext lived only in the disposable worker, which is gone.
+	expect(terminate).toHaveBeenCalledOnce();
 	expect(downloads).toHaveLength(1);
 	expect(downloads[0].name).toMatch(
 		/^wirevault-export-\d{4}-\d{2}-\d{2}\.wvx\.json$/
@@ -310,7 +313,7 @@ test('export includes trashed items and decrypted history fetched page by page',
 		undefined,
 		'h2',
 	]);
-	const payload = crypto.sealExport.mock.calls[0][1];
+	const payload = importApi.sealExport.mock.calls[0][1];
 	expect(payload.folders).toEqual([
 		{ id: 'f1', parentId: null, name: 'Work' },
 	]);
@@ -349,12 +352,14 @@ test('csv export needs the checkbox in the warning dialog', async () => {
 			confirmButton().getAttribute('aria-disabled') === 'true'
 	).toBe(true);
 	await click('[data-testid=csv-confirm]');
-	expect(crypto.exportCsv).not.toHaveBeenCalled();
+	expect(importApi.exportCsv).not.toHaveBeenCalled();
 	await click('[role=dialog] input[type=checkbox]');
 	await click('[data-testid=csv-confirm]');
-	expect(crypto.exportCsv).toHaveBeenCalledTimes(1);
+	expect(importApi.exportCsv).toHaveBeenCalledTimes(1);
+	await flushPromises();
+	expect(terminate).toHaveBeenCalledOnce();
 	// No trash, no history in a CSV.
-	const payload = crypto.exportCsv.mock.calls[0][0];
+	const payload = importApi.exportCsv.mock.calls[0][0];
 	expect(payload.items.map((i: { item: ItemJs }) => i.item.title)).toEqual([
 		'Alpha',
 	]);
@@ -739,7 +744,18 @@ test('lock during the strength check: the encrypted export does not run', async 
 	q('[data-testid=export-encrypted]')!.click();
 	useVaultStore().status = 'locked';
 	await new Promise((resolve) => setTimeout(resolve, 1500));
-	expect(crypto.sealExport).not.toHaveBeenCalled();
+	expect(importApi.sealExport).not.toHaveBeenCalled();
+	expect(downloads).toHaveLength(0);
+});
+
+test('lock while the export file is sealed: the worker is terminated, nothing is downloaded', async () => {
+	importApi.sealExport.mockReturnValue(new Promise<string>(() => {}));
+	await startEncryptedExport(STRONG, STRONG);
+	await vi.waitFor(() => expect(importApi.sealExport).toHaveBeenCalled());
+	expect(terminate).not.toHaveBeenCalled();
+	useVaultStore().status = 'locked';
+	await flushPromises();
+	expect(terminate).toHaveBeenCalled();
 	expect(downloads).toHaveLength(0);
 });
 

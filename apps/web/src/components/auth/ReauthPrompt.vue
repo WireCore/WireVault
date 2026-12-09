@@ -1,26 +1,37 @@
 <script setup lang="ts">
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { useRouter } from 'vue-router';
 	import {
 		Alert,
 		Button,
 		Field,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
-	import { reauthenticate } from '../../lib/reauth';
+	import {
+		reauthenticate,
+		reauthenticateWithPasskey,
+	} from '../../lib/reauth';
 	import { useSessionStore } from '../../stores/session';
 	import TotpStep from './TotpStep.vue';
 
 	// The fresh-session step (403 A-RA): the login password, then the second
-	// step if the account has one. Emits `done` once the session is fresh.
+	// step if the account has one, or a passkey instead. Emits `done` once the
+	// session is fresh.
 	const emit = defineEmits<{ done: []; cancel: [] }>();
 
 	const { t } = useI18n();
+	const router = useRouter();
 	const session = useSessionStore();
+	// Without WebAuthn in the browser there is no passkey button.
+	const webauthn = !!window.PublicKeyCredential;
 	const password = ref('');
 	const error = ref('');
 	const busy = ref(false);
 	const secondStep = ref(false);
+	// The password step already ended the old session (TOTP step or A-PK):
+	// leaving now means signing in anew.
+	const signedOut = ref(false);
 
 	async function submit() {
 		error.value = '';
@@ -30,6 +41,11 @@
 			password.value
 		).catch(() => 'error' as const);
 		busy.value = false;
+		if (result === 'passkey') {
+			signedOut.value = true;
+			if (!(await withPasskey())) error.value = t('errors.A-PK');
+			return;
+		}
 		if (result !== true && result !== 'two-factor') {
 			error.value =
 				result === false
@@ -40,13 +56,38 @@
 			return;
 		}
 		password.value = '';
-		if (result === 'two-factor') secondStep.value = true;
-		else emit('done');
+		if (result === 'two-factor') {
+			signedOut.value = true;
+			secondStep.value = true;
+		} else emit('done');
+	}
+
+	async function withPasskey() {
+		error.value = '';
+		busy.value = true;
+		const ok = await reauthenticateWithPasskey(session.user!.id).catch(
+			() => false
+		);
+		busy.value = false;
+		if (!ok) {
+			error.value = t('passkey.signInFailed');
+			return false;
+		}
+		password.value = '';
+		emit('done');
+		return true;
+	}
+
+	async function cancel() {
+		if (!signedOut.value) return emit('cancel');
+		// Signing out must not fail for a session that is already gone.
+		await session.signOut().catch(() => {});
+		await router.push({ name: 'login', query: { signedOut: '1' } });
 	}
 </script>
 
 <template>
-	<TotpStep v-if="secondStep" @done="emit('done')" @cancel="emit('cancel')" />
+	<TotpStep v-if="secondStep" @done="emit('done')" @cancel="cancel" />
 	<form
 		v-else
 		data-testid="reauth-form"
@@ -62,11 +103,19 @@
 			/>
 		</Field>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
-		<div class="flex gap-2">
+		<div class="flex flex-wrap gap-2">
 			<Button type="submit" :loading="busy">{{
 				t('settings.reauth')
 			}}</Button>
-			<Button type="button" variant="secondary" @click="emit('cancel')">{{
+			<Button
+				v-if="webauthn"
+				type="button"
+				variant="secondary"
+				:disabled="busy"
+				@click="withPasskey"
+				>{{ t('passkey.confirm') }}</Button
+			>
+			<Button type="button" variant="secondary" @click="cancel">{{
 				t('twoFactor.cancel')
 			}}</Button>
 		</div>
