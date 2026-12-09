@@ -1,0 +1,212 @@
+use serde_json::{Value, json};
+use wirevault_core::CoreError;
+use wirevault_core::item::{Field, Item, Section, merge, new_item, parse, templates, to_json};
+
+fn item(fields: Vec<Field>) -> Item {
+    Item {
+        r#type: "login".into(),
+        template_version: 1,
+        title: "t".into(),
+        sections: vec![Section {
+            id: "main".into(),
+            label: None,
+            fields,
+        }],
+    }
+}
+
+fn text(id: &str, v: &str) -> Field {
+    Field {
+        id: id.into(),
+        r#type: "text".into(),
+        role: None,
+        label: None,
+        value: json!(v),
+        options: None,
+        extra: Default::default(),
+    }
+}
+
+fn doc(fields: Value) -> Vec<u8> {
+    json!({"type":"login","templateVersion":1,"title":"x",
+        "sections":[{"id":"main","label":null,"fields":fields}]})
+    .to_string()
+    .into_bytes()
+}
+
+fn ids(i: &Item) -> Vec<&str> {
+    i.sections[0].fields.iter().map(|f| f.id.as_str()).collect()
+}
+
+fn val<'a>(i: &'a Item, id: &str) -> &'a Value {
+    &i.sections[0]
+        .fields
+        .iter()
+        .find(|f| f.id == id)
+        .unwrap()
+        .value
+}
+
+#[test]
+fn every_template_creates_a_valid_item() {
+    assert_eq!(templates().len(), 6);
+    for t in templates() {
+        let i = new_item(t.r#type).unwrap();
+        assert_eq!(i.template_version, t.version);
+        let bytes = to_json(&i).unwrap();
+        assert_eq!(parse(&bytes).unwrap(), i, "{}", t.r#type);
+    }
+    assert_eq!(new_item("nope"), Err(CoreError::ItemInvalid));
+}
+
+#[test]
+fn login_template_has_documented_field_ids_and_roles() {
+    let i = new_item("login").unwrap();
+    let got: Vec<_> = i.sections[0]
+        .fields
+        .iter()
+        .map(|f| (f.id.as_str(), f.r#type.as_str(), f.role.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("username", "text", Some("username")),
+            ("password", "concealed", Some("password")),
+            ("url", "url", None),
+            ("totp", "totp", None),
+            ("notes", "multiline", None),
+        ]
+    );
+    let api = new_item("apiCredential").unwrap();
+    assert_eq!(api.sections[1].id, "env");
+    assert!(api.sections[1].fields.is_empty());
+}
+
+#[test]
+fn unknown_field_type_and_unknown_keys_survive_parse_and_to_json() {
+    let input = doc(json!([{"id":"p","type":"passkey","role":null,"label":null,
+        "value":{"cred":[1,2,3]},"x":1}]));
+    let out = to_json(&parse(&input).unwrap()).unwrap();
+    let a: Value = serde_json::from_slice(&input).unwrap();
+    let b: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn duplicate_field_ids_are_invalid() {
+    let input = doc(json!([
+        {"id":"a","type":"text","role":null,"label":null,"value":""},
+        {"id":"a","type":"text","role":null,"label":null,"value":""}
+    ]));
+    assert_eq!(parse(&input), Err(CoreError::ItemInvalid));
+}
+
+#[test]
+fn wrong_value_shape_is_invalid() {
+    for (t, v) in [
+        ("boolean", json!("yes")),
+        ("date", json!("2026-13-01")),
+        ("monthYear", json!("2026-1")),
+        ("text", json!(5)),
+        ("address", json!({"street":"s"})),
+        ("sshKey", json!("k")),
+    ] {
+        let input = doc(json!([{"id":"a","type":t,"role":null,"label":null,"value":v}]));
+        assert_eq!(parse(&input), Err(CoreError::ItemInvalid), "{t}");
+    }
+    let ok = doc(json!([{"id":"a","type":"date","role":null,"label":null,"value":"2024-02-29"}]));
+    assert!(parse(&ok).is_ok());
+}
+
+#[test]
+fn limits() {
+    let many: Vec<Value> = (0..501)
+        .map(|n| json!({"id":format!("f{n}"),"type":"text","role":null,"label":null,"value":""}))
+        .collect();
+    assert_eq!(parse(&doc(json!(many))), Err(CoreError::ItemInvalid));
+
+    let long = |n: usize| {
+        doc(json!([{"id":"a","type":"text","role":null,"label":null,"value":"a".repeat(n)}]))
+    };
+    assert!(parse(&long(65536)).is_ok());
+    assert_eq!(parse(&long(65537)), Err(CoreError::ItemInvalid));
+
+    assert_eq!(parse(&long(200 * 1024)), Err(CoreError::ItemTooLarge));
+    let big = item(
+        (0..4)
+            .map(|n| text(&format!("f{n}"), &"a".repeat(60000)))
+            .collect(),
+    );
+    assert_eq!(to_json(&big), Err(CoreError::ItemTooLarge));
+}
+
+#[test]
+fn merge_takes_one_sided_changes_from_both() {
+    let base = item(vec![text("a", "1"), text("b", "1")]);
+    let mut mine = base.clone();
+    mine.sections[0].fields[0].value = json!("mine");
+    let mut theirs = base.clone();
+    theirs.sections[0].fields[1].value = json!("theirs");
+    theirs.title = "new title".into();
+    let r = merge(&base, &mine, &theirs);
+    assert_eq!(val(&r.item, "a"), "mine");
+    assert_eq!(val(&r.item, "b"), "theirs");
+    assert_eq!(r.item.title, "new title");
+    assert!(r.conflicts.is_empty());
+}
+
+#[test]
+fn merge_same_field_changed_on_both_sides_prefers_mine_and_reports_conflict() {
+    let base = item(vec![text("a", "1")]);
+    let mut mine = base.clone();
+    mine.sections[0].fields[0].value = json!("mine");
+    let mut theirs = base.clone();
+    theirs.sections[0].fields[0].value = json!("theirs");
+    let r = merge(&base, &mine, &theirs);
+    assert_eq!(val(&r.item, "a"), "mine");
+    assert_eq!(r.conflicts, ["a"]);
+}
+
+#[test]
+fn merge_delete_vs_change_keeps_the_change() {
+    let base = item(vec![text("a", "1"), text("b", "1")]);
+    let mut mine = base.clone();
+    mine.sections[0].fields.remove(0); // mine deletes a
+    mine.sections[0].fields[0].value = json!("m"); // and changes b
+    let mut theirs = base.clone();
+    theirs.sections[0].fields[0].value = json!("t"); // theirs changes a
+    theirs.sections[0].fields.remove(1); // and deletes b
+    let r = merge(&base, &mine, &theirs);
+    assert_eq!(ids(&r.item), ["a", "b"]);
+    assert_eq!(val(&r.item, "a"), "t");
+    assert_eq!(val(&r.item, "b"), "m");
+    // delete vs unchanged: the deletion wins
+    let mut theirs2 = base.clone();
+    theirs2.sections[0].fields.remove(1);
+    let r = merge(&base, &base, &theirs2);
+    assert_eq!(ids(&r.item), ["a"]);
+}
+
+#[test]
+fn merge_keeps_theirs_order_then_appends_new_fields_of_mine() {
+    let base = item(vec![text("a", "1"), text("b", "1")]);
+    let mut mine = base.clone();
+    mine.sections[0].fields.push(text("m1", "x"));
+    let mut theirs = base.clone();
+    theirs.sections[0].fields.reverse();
+    theirs.sections[0].fields.push(text("t1", "y"));
+    let r = merge(&base, &mine, &theirs);
+    assert_eq!(ids(&r.item), ["b", "a", "t1", "m1"]);
+}
+
+#[test]
+fn merge_keeps_unknown_field_types() {
+    let input =
+        doc(json!([{"id":"p","type":"passkey","role":null,"label":null,"value":{"k":1},"x":1}]));
+    let base = parse(&input).unwrap();
+    let mut mine = base.clone();
+    mine.title = "renamed".into();
+    let r = merge(&base, &mine, &base);
+    assert_eq!(r.item.title, "renamed");
+    assert_eq!(r.item.sections[0].fields, base.sections[0].fields);
+}
