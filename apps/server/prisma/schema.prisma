@@ -37,6 +37,7 @@ model User {
   sessions      Session[]
   accounts      Account[]
   keys          UserKeys?
+  keyWraps      UserKeyWrap[]
 
   @@unique([email])
 }
@@ -51,6 +52,7 @@ model Session {
   userAgent String?  @db.Text
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyProof  SessionKeyProof?
 
   @@unique([token])
   @@index([userId])
@@ -117,6 +119,7 @@ model UserKeys {
 model UserKeyWrap {
   id        String    @id @default(uuid())
   userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   keyId     Int
   type      String    @db.VarChar(32)
   label     String?   @db.VarChar(16)
@@ -128,4 +131,23 @@ model UserKeyWrap {
   createdAt DateTime  @default(now())
 
   @@index([userId, type])
+}
+
+/// A pending proof-of-possession challenge. Only the SHA-256 of the expected
+/// tag is stored; the server drops the ephemeral private key at once.
+model KeyChallenge {
+  id        String   @id @default(uuid())
+  sessionId String
+  tagHash   Bytes    @db.Binary(32)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([sessionId])
+}
+
+/// The session has shown that it can open the user's private key.
+model SessionKeyProof {
+  sessionId  String   @id
+  session    Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  verifiedAt DateTime
 }

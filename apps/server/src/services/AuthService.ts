@@ -1,4 +1,5 @@
 import { FastifyRequest } from 'fastify';
+import prisma from 'database';
 import { auth } from 'lib/auth';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
@@ -6,7 +7,7 @@ import { HttpError } from 'utils/http';
 /// How old the session may be for changes to key wraps.
 const FRESH_MS = 10 * 60 * 1000;
 
-async function session(request: FastifyRequest) {
+export async function session(request: FastifyRequest) {
 	const found = await auth.api.getSession({
 		headers: new Headers(request.headers as Record<string, string>),
 	});
@@ -30,6 +31,19 @@ export async function requireFreshUser(
 	if (Date.now() - new Date(current.createdAt).getTime() > FRESH_MS) {
 		throw new HttpError(403, ErrorCodes.AUTH_REAUTH_REQUIRED);
 	}
+	return user.id;
+}
+
+/// Like `requireUser`, but this session must have passed the possession proof
+/// (see KeyProofService).
+export async function requireUnlockedUser(
+	request: FastifyRequest
+): Promise<string> {
+	const { user, session: current } = await session(request);
+	const proof = await prisma.sessionKeyProof.findUnique({
+		where: { sessionId: current.id },
+	});
+	if (!proof) throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
 	return user.id;
 }
 

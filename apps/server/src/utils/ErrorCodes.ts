@@ -16,6 +16,8 @@ export enum ErrorCodes {
 	// Account keys
 	KEY_NOT_FOUND = 'K-NF',
 	KEY_EXISTS = 'K-EX',
+	KEY_PROOF_REQUIRED = 'K-PR',
+	KEY_PROOF_FAILED = 'K-PF',
 	// Registration
 	REGISTRATION_BUSY = 'R-BUSY',
 	INVITE_REQUIRED = 'I-RQ',
