@@ -13,12 +13,15 @@
 		Button,
 		Input,
 		NativeSelect,
+		confirm,
 	} from '@wirecore/wirelayer-vue';
+	import FolderDialog from '../components/vault/FolderDialog.vue';
 	import ItemEditor from '../components/vault/ItemEditor.vue';
 	import ItemDetail from '../components/vault/ItemDetail.vue';
 	import ItemList from '../components/vault/ItemList.vue';
 	import Sidebar from '../components/vault/Sidebar.vue';
 	import { visible, type Filter, type Sort } from '../components/vault/model';
+	import { useErrorText } from '../components/vault/errorText';
 	import { useItemsStore, type DecryptedItem } from '../stores/items';
 	import { useSessionStore } from '../stores/session';
 	import { useVaultStore } from '../stores/vault';
@@ -33,7 +36,14 @@
 	const filter = ref<Filter>({ kind: 'all' });
 	const query = ref('');
 	const sort = ref<Sort>('name');
+	const errorText = useErrorText();
 	const error = ref(false);
+	// A failed folder or trash action.
+	const actionError = ref('');
+	const folderDialog = ref<{
+		mode: 'new' | 'rename' | 'move';
+		open: boolean;
+	}>({ mode: 'new', open: false });
 	const navOpen = ref(false);
 	// The item in the editor: a new draft or the selected item.
 	const editing = ref<DecryptedItem | null>(null);
@@ -112,7 +122,10 @@
 	watch(
 		() => vault.status,
 		(status) => {
-			if (status !== 'unlocked') editing.value = null;
+			if (status !== 'unlocked') {
+				editing.value = null;
+				folderDialog.value.open = false;
+			}
 		}
 	);
 	// Leaving the page or choosing another item ends the edit.
@@ -135,8 +148,57 @@
 		await router.push({ name: 'item', params: { id: entry.id } });
 	}
 
+	const folder = computed(() =>
+		filter.value.kind === 'folder'
+			? items.folders.find(
+					(f) => f.id === (filter.value as { value: string }).value
+				)
+			: undefined
+	);
+
+	async function folderAction(action: 'new' | 'rename' | 'move' | 'delete') {
+		actionError.value = '';
+		if (action !== 'delete') {
+			folderDialog.value = { mode: action, open: true };
+			return;
+		}
+		if (!folder.value) return;
+		const sure = await confirm({
+			title: t('organize.deleteFolderTitle'),
+			description: t('organize.deleteFolderBody'),
+			confirmLabel: t('organize.deleteConfirm'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		});
+		if (!sure) return;
+		try {
+			await items.deleteFolder(folder.value.id);
+			filter.value = { kind: 'all' };
+		} catch (e) {
+			actionError.value = errorText(e);
+		}
+	}
+
+	async function emptyTrash() {
+		actionError.value = '';
+		const sure = await confirm({
+			title: t('organize.emptyTrashTitle'),
+			description: t('organize.emptyTrashBody'),
+			confirmLabel: t('organize.emptyTrash'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		});
+		if (!sure) return;
+		try {
+			await items.emptyTrash();
+		} catch (e) {
+			actionError.value = errorText(e);
+		}
+	}
+
 	function choose(next: Filter) {
 		filter.value = next;
+		actionError.value = '';
 		navOpen.value = false;
 	}
 
@@ -183,10 +245,14 @@
 				:tags="tags"
 				:admin="session.user?.instanceRole === 'admin'"
 				@select="choose"
+				@folder="folderAction"
 			/>
 		</template>
 
 		<Alert v-if="error" status="danger">{{ t('vault.loadFailed') }}</Alert>
+		<Alert v-if="actionError" status="danger" data-testid="action-error">{{
+			actionError
+		}}</Alert>
 		<div class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 			<section class="flex flex-col gap-3">
 				<div class="flex gap-2">
@@ -212,6 +278,13 @@
 						:aria-label="t('vault.sortBy')"
 					/>
 				</div>
+				<Button
+					v-if="filter.kind === 'trash' && entries.length"
+					variant="secondary"
+					data-testid="empty-trash"
+					@click="emptyTrash"
+					>{{ t('organize.emptyTrash') }}</Button
+				>
 				<p v-if="!entries.length && !unreadable.length">
 					{{ t('vault.empty') }}
 				</p>
@@ -238,5 +311,11 @@
 			/>
 			<p v-else>{{ t('vault.pickItem') }}</p>
 		</div>
+		<FolderDialog
+			v-model:open="folderDialog.open"
+			:mode="folderDialog.mode"
+			:folder="folder"
+			:folders="items.folders"
+		/>
 	</AppShell>
 </template>

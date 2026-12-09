@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
 	purgeItem: vi.fn(),
 	putMeta: vi.fn(),
 	createFolder: vi.fn(),
+	itemHistory: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/vaultApi', () => api);
@@ -278,6 +279,29 @@ test('trash and restore use the stored revision; purge forgets the item', async 
 	await items.emptyTrash();
 	expect(api.purgeItem).toHaveBeenCalledWith('a', 2);
 	expect(items.items.size).toBe(0);
+});
+
+test('history returns nothing decrypted when the vault locks while it loads', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	const list = gate<object[]>();
+	api.itemHistory.mockReturnValue(list.promise);
+	const loading = items.history('a');
+	await vi.waitFor(() => expect(api.itemHistory).toHaveBeenCalled());
+	crypto.openItem.mockClear();
+	items.clear();
+	list.resolve([
+		{
+			revision: 1,
+			itemKeyVersion: 1,
+			schemaVersion: 1,
+			data: 'x',
+			createdAt: '2026-01-01T00:00:00Z',
+		},
+	]);
+	await expect(loading).rejects.toThrow('LOCKED');
+	expect(crypto.openItem).not.toHaveBeenCalled();
 });
 
 test('metadata and folder names are capped before anything is sent', async () => {
