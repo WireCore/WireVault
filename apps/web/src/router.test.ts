@@ -171,3 +171,17 @@ test('a failing passkey list counts as unknown: no redirect to the setup', async
 	};
 	expect(await go('/settings')).toBe('/unlock');
 });
+
+test('the org invitation page is open to signed-out visitors and sends keyless users to the key setup and back', async () => {
+	instance('invite');
+	expect(await go('/invite/org/inv1')).toBe('/invite/org/inv1');
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c' } },
+	});
+	getMyKeys.mockResolvedValue(null);
+	setActivePinia(createPinia());
+	const router = createAppRouter(createMemoryHistory());
+	await router.push('/invite/org/inv1');
+	expect(router.currentRoute.value.path).toBe('/master-password');
+	expect(router.currentRoute.value.query.to).toBe('/invite/org/inv1');
+});

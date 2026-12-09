@@ -19,6 +19,10 @@
 	const props = defineProps<{
 		kind: 'setup' | 'register' | 'login';
 		inviteToken?: string;
+		// An open organisation invitation: sign-up carries it, and after
+		// signing in or up the user lands on its page. `email` locks the field.
+		orgInvitationId?: string;
+		email?: string;
 	}>();
 
 	const i18n = useI18n();
@@ -26,7 +30,7 @@
 	const router = useRouter();
 	const session = useSessionStore();
 
-	const email = ref('');
+	const email = ref(props.email ?? '');
 	const password = ref('');
 	const error = ref('');
 	const verifyMail = ref(false);
@@ -48,6 +52,7 @@
 							password: password.value,
 							name: email.value,
 							inviteToken: props.inviteToken,
+							orgInvitationId: props.orgInvitationId,
 						} as Parameters<typeof authClient.signUp.email>[0]);
 			if (result.error) {
 				const code = errorCode(result.error);
@@ -77,7 +82,17 @@
 		busy.value = true;
 		try {
 			await session.load();
-			if (session.user) await router.push({ name: 'home' });
+			if (session.user)
+				await router.push(
+					props.orgInvitationId
+						? {
+								name: 'org-invite',
+								params: { invitationId: props.orgInvitationId },
+								// Same page: the guards must still check the keys.
+								force: true,
+							}
+						: { name: 'home' }
+				);
 			else verifyMail.value = true;
 		} catch {
 			error.value = t('errors.generic');
@@ -98,6 +113,7 @@
 				v-model="email"
 				type="email"
 				autocomplete="username"
+				:disabled="!!props.email"
 				required
 			/>
 		</Field>

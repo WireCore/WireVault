@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { useRouter } from 'vue-router';
+	import { useRoute, useRouter } from 'vue-router';
 	import {
 		Alert,
 		Button,
@@ -12,6 +12,7 @@
 	import { useVaultStore } from '../stores/vault';
 
 	const { t } = useI18n();
+	const route = useRoute();
 	const router = useRouter();
 	const vault = useVaultStore();
 
@@ -31,6 +32,7 @@
 			await vault.setup(password.value);
 			await router.push({
 				name: vault.recoveryCodes.length ? 'recovery-codes' : 'unlock',
+				query: route.query,
 			});
 		} catch (e) {
 			error.value =

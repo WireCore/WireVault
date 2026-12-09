@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { useRouter } from 'vue-router';
+	import { useRoute, useRouter } from 'vue-router';
 	import {
 		Alert,
 		Button,
@@ -9,9 +9,11 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import { returnTo } from '../lib/returnTo';
 	import { useVaultStore } from '../stores/vault';
 
 	const { t } = useI18n();
+	const route = useRoute();
 	const router = useRouter();
 	const vault = useVaultStore();
 
@@ -28,7 +30,7 @@
 		busy.value = true;
 		try {
 			await vault.unlock(password.value);
-			await router.push({ name: 'home' });
+			await router.push(returnTo(route.query) ?? { name: 'home' });
 		} catch (e) {
 			const code = (e as Error).message;
 			if (code === 'KEY_MISMATCH' || code === 'KDF_PARAMS')
