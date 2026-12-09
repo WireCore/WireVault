@@ -1,5 +1,5 @@
 import { createApp } from 'vue';
-import { createPinia } from 'pinia';
+import { createPinia, setActivePinia } from 'pinia';
 import { registerLocale } from '@wirecore/wirelayer-vue';
 import { de } from '@wirecore/wirelayer-vue/locales/de';
 import App from './App.vue';
@@ -14,6 +14,8 @@ import './style.css';
 registerLocale('de', de);
 
 const pinia = createPinia();
+// The router watches the vault store while it is created, before the app is.
+setActivePinia(pinia);
 const router = createAppRouter();
 
 // Any 401: forget the session and the keys, then sign in again.

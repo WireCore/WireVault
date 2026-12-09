@@ -266,6 +266,7 @@
 					<NativeSelect
 						v-model="newType"
 						data-testid="new-item"
+						:disabled="!items.vaults.length"
 						:items="typeItems"
 						:placeholder="t('editor.newItem')"
 						:aria-label="t('editor.newItemType')"
