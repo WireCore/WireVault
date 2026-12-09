@@ -36,6 +36,7 @@ model User {
   locale        String    @default("en") @db.VarChar(8)
   sessions      Session[]
   accounts      Account[]
+  keys          UserKeys?
 
   @@unique([email])
 }
@@ -97,4 +98,34 @@ model InstanceInvite {
   usedAt      DateTime?
   usedById    String?
   createdAt   DateTime  @default(now())
+}
+
+/// A user's key pair: the public half in the clear, the private half only
+/// inside the wraps below.
+model UserKeys {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyId     Int      @default(1)
+  algorithm String   @default("x25519") @db.VarChar(32)
+  publicKey Bytes    @db.Binary(32)
+  createdAt DateTime @default(now())
+}
+
+/// The private key sealed under one secret. `type` is `password` or
+/// `recovery_code`; `fido2_prf` and `emergency` follow later, so it stays a
+/// string.
+model UserKeyWrap {
+  id        String    @id @default(uuid())
+  userId    String
+  keyId     Int
+  type      String    @db.VarChar(32)
+  label     String?   @db.VarChar(16)
+  kdfSalt   Bytes     @db.Binary(16)
+  kdfParams Json
+  envelope  String    @db.Text
+  state     String    @default("active") @db.VarChar(16)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, type])
 }

@@ -34,9 +34,15 @@ test('non-admin gets 403 A-NATR on every admin route', async () => {
 
 test('GET users lists the accounts without secrets', async () => {
 	loginAs('admin-1', { role: 'admin' });
-	prismaMock.user.findMany.mockResolvedValue([{ id: 'u-1' }]);
+	prismaMock.user.findMany.mockResolvedValue([
+		{ id: 'u-1', keys: { userId: 'u-1' } },
+		{ id: 'u-2', keys: null },
+	]);
 	const response = await call('GET', '/api/v1/admin/users');
-	expect(response.json()).toEqual([{ id: 'u-1' }]);
+	expect(response.json()).toEqual([
+		{ id: 'u-1', hasKeys: true },
+		{ id: 'u-2', hasKeys: false },
+	]);
 	const { select } = prismaMock.user.findMany.mock.calls[0][0];
 	expect(select).toEqual({
 		id: true,
@@ -45,6 +51,7 @@ test('GET users lists the accounts without secrets', async () => {
 		instanceRole: true,
 		emailVerified: true,
 		createdAt: true,
+		keys: { select: { userId: true } },
 	});
 });
 
