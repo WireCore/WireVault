@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
+import { Prisma } from '../../src/generated/prisma/client';
 import prismaMock from '../helpers/prisma';
 import {
 	create,
@@ -89,5 +90,24 @@ test('item meta: first put needs revision 0, later ones the current revision', a
 	prismaMock.vaultGrant.findFirst.mockResolvedValue(null);
 	await expect(putMeta('u', 'i1', 1, 'd')).rejects.toMatchObject({
 		code: 'IT-NF',
+	});
+});
+
+test('folder create with an existing id, or a P2002 race → 409 F-EX', async () => {
+	prismaMock.folder.findUnique.mockResolvedValue(folder('a'));
+	await expect(create('u', { id: 'a', name: 'n' })).rejects.toMatchObject({
+		status: 409,
+		code: 'F-EX',
+	});
+	prismaMock.folder.findUnique.mockResolvedValue(null);
+	prismaMock.folder.create.mockRejectedValue(
+		new Prisma.PrismaClientKnownRequestError('dup', {
+			code: 'P2002',
+			clientVersion: 'x',
+		})
+	);
+	await expect(create('u', { id: 'a', name: 'n' })).rejects.toMatchObject({
+		status: 409,
+		code: 'F-EX',
 	});
 });

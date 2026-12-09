@@ -48,22 +48,29 @@ export async function create(
 ) {
 	if (input.parentId) await requireParent(userId, input.parentId);
 	if (await prisma.folder.findUnique({ where: { id: input.id } })) {
-		throw new HttpError(
-			409,
-			ErrorCodes.INVALID_PAYLOAD,
-			'folder id exists'
-		);
+		throw new HttpError(409, ErrorCodes.FOLDER_EXISTS);
 	}
-	return dto(
-		await prisma.folder.create({
-			data: {
-				id: input.id,
-				userId,
-				name: input.name,
-				parentId: input.parentId ?? null,
-			},
-		})
-	);
+	try {
+		return dto(
+			await prisma.folder.create({
+				data: {
+					id: input.id,
+					userId,
+					name: input.name,
+					parentId: input.parentId ?? null,
+				},
+			})
+		);
+	} catch (error) {
+		// A parallel create of the same id won the race.
+		if (
+			error instanceof Prisma.PrismaClientKnownRequestError &&
+			error.code === 'P2002'
+		) {
+			throw new HttpError(409, ErrorCodes.FOLDER_EXISTS);
+		}
+		throw error;
+	}
 }
 
 export async function update(

@@ -26,10 +26,12 @@ export enum ErrorCodes {
 	// Vaults, items, folders
 	VAULT_NOT_FOUND = 'VA-NF',
 	VAULT_NOT_EMPTY = 'VA-NE',
+	VAULT_EXISTS = 'VA-EX',
 	ITEM_NOT_FOUND = 'IT-NF',
 	ITEM_EXISTS = 'IT-EX',
 	ITEM_NOT_TRASHED = 'IT-TR',
 	FOLDER_NOT_FOUND = 'F-NF',
+	FOLDER_EXISTS = 'F-EX',
 	FOLDER_CYCLE = 'F-CY',
 	// Revisions
 	PRECONDITION_REQUIRED = 'S-PR',
