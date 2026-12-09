@@ -73,7 +73,9 @@ fn check_items(payload: &ExportPayload) -> Result<(), CoreError> {
         .iter()
         .flat_map(|e| std::iter::once(&e.item).chain(e.history.iter().map(|h| &h.item)));
     for it in all {
-        item::to_json(it).map_err(|_| CoreError::ExportInvalid)?;
+        // The copy holds secrets: wipe it right away.
+        let json = item::to_json(it).map_err(|_| CoreError::ExportInvalid)?;
+        drop(Zeroizing::new(json));
     }
     Ok(())
 }
@@ -131,6 +133,9 @@ pub(crate) fn seal_file(
 
 /// Wrong password gives `Decrypt`; a broken file or invalid items give `ExportInvalid`.
 pub fn open_export(password: &str, file: &[u8]) -> Result<ExportPayload, CoreError> {
+    if file.len() > crate::import::MAX_FILE_BYTES {
+        return Err(CoreError::ImportTooLarge);
+    }
     let f: ExportFile = serde_json::from_slice(file).map_err(|_| CoreError::ExportInvalid)?;
     if f.format != FORMAT || f.version != VERSION || f.kdf.alg != "argon2id" {
         return Err(CoreError::ExportInvalid);
@@ -171,7 +176,7 @@ fn csv_cell(out: &mut String, v: &str) {
     }
 }
 
-fn folder_path(folders: &[ExportFolder], id: Option<&str>) -> String {
+pub(crate) fn folder_path(folders: &[ExportFolder], id: Option<&str>) -> String {
     let mut names = Vec::new();
     let mut cur = id;
     // The depth bound stops cycles in a hand-made file.
@@ -208,6 +213,7 @@ pub fn to_bitwarden_csv(payload: &ExportPayload) -> String {
             String::new(),
         );
         let mut extra = Vec::new();
+        let mut blocks = Vec::new();
         for f in e.item.sections.iter().flat_map(|s| &s.fields) {
             let text = f.value.as_ref().map(value_text).unwrap_or_default();
             let slot = match (f.id.as_str(), f.role.as_deref()) {
@@ -221,10 +227,25 @@ pub fn to_bitwarden_csv(payload: &ExportPayload) -> String {
             match slot {
                 Some(s) => *s = text,
                 None if !text.is_empty() => {
-                    extra.push(format!("{}: {}", f.label.as_deref().unwrap_or(&f.id), text))
+                    let label = f.label.as_deref().unwrap_or(&f.id);
+                    // A newline or ": " would break the `fields` column: use a notes block.
+                    if text.contains(['\r', '\n'])
+                        || text.contains(": ")
+                        || label.contains(['\r', '\n'])
+                    {
+                        blocks.push(format!("{label}:\n{text}"));
+                    } else {
+                        extra.push(format!("{label}: {text}"));
+                    }
                 }
                 None => {}
             }
+        }
+        for b in blocks {
+            if !notes.is_empty() {
+                notes.push_str("\n\n");
+            }
+            notes.push_str(&b);
         }
         let cells = [
             folder_path(&payload.folders, e.folder_id.as_deref()),

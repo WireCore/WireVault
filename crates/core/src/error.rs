@@ -16,6 +16,11 @@ pub enum CoreError {
     GeneratorOptions,
     SshGenerate,
     ExportInvalid,
+    /// Not recognized or broken; carries the 1-based CSV row or JSON item when known.
+    ImportFormat(Option<usize>),
+    ImportEncoding,
+    ImportUnsupported,
+    ImportTooLarge,
 }
 
 impl CoreError {
@@ -36,6 +41,10 @@ impl CoreError {
             Self::GeneratorOptions => "GENERATOR_OPTIONS",
             Self::SshGenerate => "SSH_GENERATE",
             Self::ExportInvalid => "EXPORT_INVALID",
+            Self::ImportFormat(_) => "IMPORT_FORMAT",
+            Self::ImportEncoding => "IMPORT_ENCODING",
+            Self::ImportUnsupported => "IMPORT_UNSUPPORTED",
+            Self::ImportTooLarge => "IMPORT_TOO_LARGE",
         }
     }
 }

@@ -1,0 +1,527 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use wirevault_core::CoreError;
+use wirevault_core::crypto::KdfParams;
+use wirevault_core::export::{
+    ExportFolder, ExportHistory, ExportItem, ExportPayload, seal_export, to_bitwarden_csv,
+};
+use wirevault_core::import::{
+    CsvMapping, Detected, ImportOptions, ImportResult, ImportedItem, detect, import,
+};
+use wirevault_core::item::{self, Item, new_item};
+
+fn fixture(name: &str) -> Vec<u8> {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/import")
+        .join(name);
+    fs::read(&p).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn run(name: &str) -> ImportResult {
+    import(&fixture(name), ImportOptions::default()).unwrap()
+}
+
+fn field<'a>(i: &'a Item, id: &str) -> &'a Value {
+    i.sections
+        .iter()
+        .flat_map(|s| &s.fields)
+        .find(|f| f.id == id)
+        .unwrap_or_else(|| panic!("no field {id}"))
+        .value
+        .as_ref()
+        .unwrap()
+}
+
+fn by_title<'a>(r: &'a ImportResult, t: &str) -> &'a ImportedItem {
+    r.items.iter().find(|i| i.item.title == t).unwrap()
+}
+
+fn labelled<'a>(i: &'a Item, label: &str) -> Option<&'a item::Field> {
+    i.sections
+        .iter()
+        .flat_map(|s| &s.fields)
+        .find(|f| f.label.as_deref() == Some(label))
+}
+
+#[test]
+fn detects_every_supported_format_and_rejects_random_bytes() {
+    assert_eq!(
+        detect(&fixture("bitwarden.json")).unwrap(),
+        Detected::BitwardenJson {
+            password_protected: false
+        }
+    );
+    assert_eq!(
+        detect(&fixture("bitwarden_protected.json")).unwrap(),
+        Detected::BitwardenJson {
+            password_protected: true
+        }
+    );
+    assert_eq!(
+        detect(&fixture("bitwarden.csv")).unwrap(),
+        Detected::BitwardenCsv
+    );
+    assert_eq!(detect(&fixture("chrome.csv")).unwrap(), Detected::ChromeCsv);
+    assert_eq!(
+        detect(&fixture("edge_semicolon_bom.csv")).unwrap(),
+        Detected::ChromeCsv
+    );
+    assert_eq!(
+        detect(&fixture("firefox.csv")).unwrap(),
+        Detected::FirefoxCsv
+    );
+    assert_eq!(
+        detect(&fixture("generic.csv")).unwrap(),
+        Detected::GenericCsv {
+            headers: [
+                "Konto",
+                "Benutzer",
+                "Kennwort",
+                "Adresse",
+                "Ordner",
+                "Kommentar"
+            ]
+            .map(String::from)
+            .to_vec(),
+            delimiter: ','
+        }
+    );
+    let file = seal_export("pw", &payload(vec![]), KdfParams::MIN).unwrap();
+    assert_eq!(detect(file.as_bytes()).unwrap(), Detected::WireVault);
+
+    assert_eq!(
+        detect(&[0x80, 0x81, 0xfe, 0x00, 0x13]),
+        Err(CoreError::ImportEncoding)
+    );
+    assert_eq!(detect(b""), Err(CoreError::ImportFormat(None)));
+    assert_eq!(detect(b"{\"foo\": 1}"), Err(CoreError::ImportFormat(None)));
+    assert_eq!(
+        detect(b"just one column"),
+        Err(CoreError::ImportFormat(None))
+    );
+}
+
+#[test]
+fn bitwarden_json_maps_all_types_fields_folders_favorites() {
+    let r = run("bitwarden.json");
+    assert_eq!(r.folders, ["Work", "Work/Servers"]);
+    assert_eq!(r.items.len(), 7); // the completely empty login is skipped
+
+    let mail = by_title(&r, "Mail");
+    assert_eq!(mail.item.r#type, "login");
+    assert!(mail.favorite && !mail.trashed && mail.history.is_empty());
+    assert_eq!(mail.folder.as_deref(), Some("Work"));
+    assert_eq!(mail.created_at.as_deref(), Some("2025-01-01T10:00:00.000Z"));
+    assert_eq!(field(&mail.item, "username"), "me@example.com");
+    assert_eq!(field(&mail.item, "password"), "pw-1");
+    assert_eq!(field(&mail.item, "totp"), "JBSWY3DPEHPK3PXP");
+    assert_eq!(field(&mail.item, "url"), "https://mail.example.com");
+    assert_eq!(field(&mail.item, "notes"), "my notes");
+    let alt = labelled(&mail.item, "URL 2").unwrap();
+    assert_eq!(
+        (alt.r#type.as_str(), alt.value.as_ref().unwrap()),
+        ("url", &json!("https://alt.example.com"))
+    );
+    let pin = labelled(&mail.item, "Pin").unwrap();
+    assert_eq!(pin.r#type, "concealed");
+    assert_eq!(labelled(&mail.item, "Region").unwrap().r#type, "text");
+    let agreed = labelled(&mail.item, "Agreed").unwrap();
+    assert_eq!(
+        (agreed.r#type.as_str(), agreed.value.as_ref().unwrap()),
+        ("boolean", &json!(true))
+    );
+
+    let memo = by_title(&r, "Memo");
+    assert_eq!(memo.item.r#type, "note");
+    assert_eq!(field(&memo.item, "notes"), "secret memo");
+    assert_eq!(memo.folder, None);
+
+    let visa = by_title(&r, "Visa");
+    assert_eq!(visa.item.r#type, "card");
+    assert_eq!(visa.folder.as_deref(), Some("Work/Servers"));
+    assert_eq!(field(&visa.item, "cardholder"), "A Tester");
+    assert_eq!(field(&visa.item, "number"), "4111111111111111");
+    assert_eq!(field(&visa.item, "expiry"), "2030-03");
+    assert_eq!(field(&visa.item, "cvv"), "123");
+
+    let me = by_title(&r, "Me");
+    assert_eq!(me.item.r#type, "identity");
+    assert_eq!(field(&me.item, "firstName"), "Ada");
+    assert_eq!(field(&me.item, "email"), "ada@example.com");
+    assert_eq!(field(&me.item, "company"), "ACME");
+    assert_eq!(
+        field(&me.item, "address"),
+        &json!({"street":"1 Main St\nApt 2","city":"London","postalCode":"N1","region":"LDN","country":"UK"})
+    );
+
+    let ssh = by_title(&r, "Deploy key");
+    assert!(ssh.favorite);
+    let key = field(&ssh.item, "key");
+    assert_eq!(key["keyType"], "ssh-ed25519");
+    assert_eq!(
+        key["fingerprint"],
+        "SHA256:xmxrzpJvmVTpgM5VBPf4hrA8rEVGSSSbO2VLQpAZ/OU"
+    );
+    assert!(
+        key["privateKey"]
+            .as_str()
+            .unwrap()
+            .contains("OPENSSH PRIVATE KEY")
+    );
+
+    let bad = by_title(&r, "Broken key");
+    assert_eq!(bad.item.r#type, "sshKey");
+    assert!(r.warnings.iter().any(|w| w.code == "SSH_KEY_INVALID"));
+}
+
+#[test]
+fn bitwarden_linked_fields_and_passkeys_become_warnings() {
+    let r = run("bitwarden.json");
+    let mail = by_title(&r, "Mail");
+    assert!(labelled(&mail.item, "Linked").is_none());
+    let codes: Vec<_> = r.warnings.iter().map(|w| w.code.as_str()).collect();
+    for c in ["LINKED_FIELD", "PASSKEY_NOT_IMPORTED", "SKIPPED_EMPTY"] {
+        assert!(codes.contains(&c), "{c} missing in {codes:?}");
+    }
+    let bad_exp = r.warnings.iter().find(|w| w.code == "FIELD_INVALID");
+    assert!(bad_exp.is_some(), "invalid card expiry must warn");
+    assert_eq!(field(&by_title(&r, "BadExp").item, "expiry"), "");
+}
+
+#[test]
+fn bitwarden_password_history_becomes_a_concealed_section() {
+    let r = run("bitwarden.json");
+    let mail = by_title(&r, "Mail");
+    let s = mail
+        .item
+        .sections
+        .iter()
+        .find(|s| s.id == "passwordHistory")
+        .unwrap();
+    assert_eq!(s.fields.len(), 1);
+    assert_eq!(s.fields[0].r#type, "concealed");
+    assert_eq!(s.fields[0].value, Some(json!("old-pw")));
+    assert_eq!(
+        s.fields[0].label.as_deref(),
+        Some("2025-01-01T00:00:00.000Z")
+    );
+}
+
+#[test]
+fn bitwarden_password_protected_and_account_exports_are_unsupported() {
+    for f in ["bitwarden_protected.json", "bitwarden_account.json"] {
+        assert_eq!(
+            import(&fixture(f), ImportOptions::default()).err(),
+            Some(CoreError::ImportUnsupported)
+        );
+    }
+}
+
+#[test]
+fn bitwarden_csv_and_browser_csvs_import_logins() {
+    let r = run("bitwarden.csv");
+    assert_eq!(r.items.len(), 3);
+    let mail = by_title(&r, "Mail");
+    assert_eq!(mail.item.r#type, "login");
+    assert!(mail.favorite);
+    assert_eq!(mail.folder.as_deref(), Some("Work"));
+    assert_eq!(field(&mail.item, "notes"), "line one\nline two");
+    assert_eq!(field(&mail.item, "url"), "https://mail.example.com");
+    assert_eq!(
+        labelled(&mail.item, "URL 2").unwrap().value,
+        Some(json!("https://alt.example.com"))
+    );
+    assert_eq!(
+        labelled(&mail.item, "Pin").unwrap().value,
+        Some(json!("1234"))
+    );
+    // split at the LAST ": "
+    assert_eq!(
+        labelled(&mail.item, "Note: a").unwrap().value,
+        Some(json!("b"))
+    );
+    assert_eq!(by_title(&r, "Memo").item.r#type, "note");
+    assert_eq!(by_title(&r, "").item.r#type, "login");
+
+    let r = run("chrome.csv");
+    assert_eq!(r.items.len(), 2);
+    let ex = by_title(&r, "Example");
+    assert_eq!(field(&ex.item, "url"), "https://example.com/login");
+    assert_eq!(field(&ex.item, "username"), "alice");
+    assert_eq!(field(&ex.item, "notes"), "say \"hi\"");
+    assert_eq!(by_title(&r, "").item.title, "");
+
+    let r = run("edge_semicolon_bom.csv");
+    assert_eq!(field(&by_title(&r, "Edge Site").item, "username"), "carol");
+
+    let r = run("firefox.csv");
+    assert_eq!(r.items.len(), 1);
+    let ff = &r.items[0].item;
+    assert_eq!(ff.title, "");
+    assert_eq!(field(ff, "url"), "https://ff.example.com");
+    assert_eq!(field(ff, "password"), "pw-d");
+}
+
+#[test]
+fn generic_csv_uses_the_mapping() {
+    let m = CsvMapping {
+        title: Some(0),
+        username: Some(1),
+        password: Some(2),
+        url: Some(3),
+        folder: Some(4),
+        notes: Some(5),
+        totp: None,
+    };
+    let r = import(
+        &fixture("generic.csv"),
+        ImportOptions {
+            mapping: Some(m.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let i = &r.items[0];
+    assert_eq!(i.item.title, "Bank");
+    assert_eq!(field(&i.item, "username"), "erika");
+    assert_eq!(field(&i.item, "url"), "https://bank.example.com");
+    assert_eq!(field(&i.item, "notes"), "hello");
+    assert_eq!(i.folder.as_deref(), Some("Finance"));
+    assert_eq!(r.folders, ["Finance"]);
+
+    assert_eq!(
+        import(&fixture("generic.csv"), ImportOptions::default()).err(),
+        Some(CoreError::ImportFormat(None))
+    );
+    let oob = CsvMapping {
+        title: Some(99),
+        ..m
+    };
+    assert!(matches!(
+        import(
+            &fixture("generic.csv"),
+            ImportOptions {
+                mapping: Some(oob),
+                ..Default::default()
+            }
+        ),
+        Err(CoreError::ImportFormat(_))
+    ));
+}
+
+#[test]
+fn csv_handles_bom_semicolons_quoted_newlines_and_escaped_quotes() {
+    // BOM + semicolons: edge_semicolon_bom.csv; quotes and newlines:
+    let csv = "name,url,username,password,note\r\n\"A, \"\"B\"\"\",u,x,p,\"l1\r\nl2\"\r\n\r\nC,u2,x2,p2,\r\n";
+    let r = import(csv.as_bytes(), ImportOptions::default()).unwrap();
+    assert_eq!(r.items.len(), 2);
+    assert_eq!(r.items[0].item.title, "A, \"B\"");
+    assert_eq!(field(&r.items[0].item, "notes"), "l1\r\nl2");
+    assert_eq!(r.items[1].item.title, "C");
+}
+
+#[test]
+fn csv_unterminated_quote_is_import_format_with_row() {
+    assert_eq!(
+        import(&fixture("broken_quote.csv"), ImportOptions::default()).err(),
+        Some(CoreError::ImportFormat(Some(3)))
+    );
+}
+
+#[test]
+fn utf16_is_import_encoding() {
+    assert_eq!(
+        import(&fixture("utf16le.csv"), ImportOptions::default()).err(),
+        Some(CoreError::ImportEncoding)
+    );
+    let mut be = vec![0xfe, 0xff];
+    be.extend("name".encode_utf16().flat_map(u16::to_be_bytes));
+    assert_eq!(detect(&be), Err(CoreError::ImportEncoding));
+    // NUL pattern without BOM
+    assert_eq!(
+        detect(b"n\0a\0m\0e\0,\0u\0"),
+        Err(CoreError::ImportEncoding)
+    );
+}
+
+#[test]
+fn sixty_thousand_rows_is_import_too_large_quickly() {
+    let mut s = String::from("name,url,username,password,note\n");
+    for i in 0..60_000 {
+        s.push_str(&format!("n{i},https://e.example,u,p,\n"));
+    }
+    let t = Instant::now();
+    assert_eq!(
+        import(s.as_bytes(), ImportOptions::default()).err(),
+        Some(CoreError::ImportTooLarge)
+    );
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    // 50000 rows are still fine
+    let ok: String = s.lines().take(50_001).collect::<Vec<_>>().join("\n");
+    assert_eq!(
+        import(ok.as_bytes(), ImportOptions::default())
+            .unwrap()
+            .items
+            .len(),
+        50_000
+    );
+}
+
+#[test]
+fn files_over_64_mib_are_too_large() {
+    let big = vec![b'a'; 64 * 1024 * 1024 + 1];
+    assert_eq!(detect(&big), Err(CoreError::ImportTooLarge));
+    assert_eq!(
+        import(&big, ImportOptions::default()).err(),
+        Some(CoreError::ImportTooLarge)
+    );
+    assert_eq!(
+        wirevault_core::export::open_export("pw", &big).err(),
+        Some(CoreError::ImportTooLarge)
+    );
+}
+
+fn payload(items: Vec<ExportItem>) -> ExportPayload {
+    ExportPayload {
+        exported_at: "2026-12-09T10:00:00Z".into(),
+        folders: vec![
+            ExportFolder {
+                id: "f1".into(),
+                parent_id: None,
+                name: "Work".into(),
+            },
+            ExportFolder {
+                id: "f2".into(),
+                parent_id: Some("f1".into()),
+                name: "Sub".into(),
+            },
+        ],
+        items,
+    }
+}
+
+fn exp(item: Item) -> ExportItem {
+    ExportItem {
+        item,
+        folder_id: None,
+        tags: vec![],
+        favorite: false,
+        trashed: false,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-02T00:00:00Z".into(),
+        history: vec![],
+    }
+}
+
+fn login(title: &str, pw: &str) -> Item {
+    let mut i = new_item("login").unwrap();
+    i.title = title.into();
+    i.sections[0].fields[1].value = Some(json!(pw));
+    i
+}
+
+#[test]
+fn wirevault_export_restores_history_trash_tags_favorites() {
+    let mut a = exp(login("Mail", "new"));
+    a.folder_id = Some("f2".into());
+    a.tags = vec!["work".into()];
+    a.favorite = true;
+    a.history = vec![ExportHistory {
+        item: login("Mail", "old"),
+        created_at: "2025-01-01T00:00:00Z".into(),
+    }];
+    let mut b = exp(login("Gone", "x"));
+    b.trashed = true;
+    let file = seal_export("pw", &payload(vec![a, b]), KdfParams::MIN).unwrap();
+
+    let opts = |p: Option<&str>| ImportOptions {
+        password: p.map(Into::into),
+        ..Default::default()
+    };
+    assert_eq!(
+        import(file.as_bytes(), opts(Some("bad"))).err(),
+        Some(CoreError::Decrypt)
+    );
+    assert_eq!(
+        import(file.as_bytes(), opts(None)).err(),
+        Some(CoreError::Decrypt)
+    );
+    let r = import(file.as_bytes(), opts(Some("pw"))).unwrap();
+    assert_eq!(r.folders, ["Work", "Work/Sub"]);
+    let mail = by_title(&r, "Mail");
+    assert_eq!(mail.folder.as_deref(), Some("Work/Sub"));
+    assert_eq!(mail.tags, ["work"]);
+    assert!(mail.favorite && !mail.trashed);
+    assert_eq!(mail.created_at.as_deref(), Some("2026-01-01T00:00:00Z"));
+    assert_eq!(mail.history.len(), 1);
+    assert_eq!(field(&mail.history[0], "password"), "old");
+    assert!(by_title(&r, "Gone").trashed);
+}
+
+#[test]
+fn every_imported_item_passes_item_parse() {
+    for f in [
+        "bitwarden.json",
+        "bitwarden.csv",
+        "chrome.csv",
+        "edge_semicolon_bom.csv",
+        "firefox.csv",
+    ] {
+        for i in run(f).items {
+            let json = item::to_json(&i.item).unwrap();
+            assert_eq!(item::parse(&json).unwrap(), i.item, "{f}");
+        }
+    }
+}
+
+#[test]
+fn oversized_values_are_truncated_with_a_warning() {
+    let csv = format!(
+        "name,url,username,password,note\nT,u,x,p,{}\n",
+        "a".repeat(70_000)
+    );
+    let r = import(csv.as_bytes(), ImportOptions::default()).unwrap();
+    assert_eq!(
+        field(&r.items[0].item, "notes")
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        65_536
+    );
+    assert!(r.warnings.iter().any(|w| w.code == "FIELD_TRUNCATED"));
+}
+
+#[test]
+fn bitwarden_csv_export_roundtrips_multiline_and_colon_values_via_notes() {
+    let mut i = login("Mail", "pw");
+    i.sections[0].fields.push(item::Field {
+        id: "x1".into(),
+        r#type: "multiline".into(),
+        role: None,
+        label: Some("Recovery".into()),
+        value: Some(json!("a\nb")),
+        options: None,
+        extra: Default::default(),
+    });
+    i.sections[0].fields.push(item::Field {
+        id: "x2".into(),
+        r#type: "text".into(),
+        role: None,
+        label: Some("Q".into()),
+        value: Some(json!("who: me")),
+        options: None,
+        extra: Default::default(),
+    });
+    let csv = to_bitwarden_csv(&payload(vec![exp(i)]));
+    let r = import(csv.as_bytes(), ImportOptions::default()).unwrap();
+    let notes = field(&r.items[0].item, "notes")
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(notes.contains("Recovery:\na\nb"), "{notes:?}");
+    assert!(notes.contains("Q:\nwho: me"), "{notes:?}");
+}
