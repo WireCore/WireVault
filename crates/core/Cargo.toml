@@ -15,7 +15,7 @@ chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 der = "0.8"
 des = "0.9"
 elliptic-curve = "0.14"
-getrandom = "0.4.4"
+getrandom = { version = "0.4.4", features = ["sys_rng"] }
 hkdf = "0.13.0"
 hmac = { version = "0.13", features = ["zeroize"] }
 md-5 = "0.11"
@@ -24,6 +24,7 @@ p384 = "0.14"
 p521 = "0.14"
 pem-rfc7468 = { version = "1", features = ["alloc"] }
 pkcs8 = { version = "0.11", features = ["encryption"] }
+rand_core = "0.10"
 rsa = "0.10"
 sec1 = { version = "0.8", features = ["der"] }
 serde = { version = "1.0.230", features = ["derive"] }

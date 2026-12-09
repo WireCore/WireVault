@@ -1257,6 +1257,7 @@ dependencies = [
  "p521",
  "pem-rfc7468",
  "pkcs8",
+ "rand_core",
  "rsa",
  "sec1",
  "serde",
