@@ -1,16 +1,8 @@
 import type { WrapJs } from '@wirevault/core-wasm';
+import { ApiError } from './errors';
+import { apiFetch } from './http';
 
 const BASE = '/api/v1/keys/me';
-
-/// A refused call: `code` is the server's error code (`K-EX`, `A-RA` …).
-export class ApiError extends Error {
-	constructor(
-		readonly code: string | undefined,
-		readonly status: number
-	) {
-		super(code ?? `HTTP ${status}`);
-	}
-}
 
 export type StoredWrap = WrapJs & {
 	id: string;
@@ -38,30 +30,17 @@ const toWire = (w: WrapJs): WireWrap => ({
 	envelope: w.envelope,
 });
 
-async function call(method: string, path: string, body?: unknown) {
-	const response = await fetch(BASE + path, {
-		method,
-		headers:
-			body === undefined ? {} : { 'content-type': 'application/json' },
-		body: body === undefined ? undefined : JSON.stringify(body),
-	});
-	if (!response.ok) {
-		const reply = (await response.json().catch(() => null)) as {
-			code?: string;
-		} | null;
-		throw new ApiError(reply?.code, response.status);
-	}
-	return response;
-}
+const call = (method: string, path: string, body?: unknown) =>
+	apiFetch<void>(BASE + path, { method, body });
 
 /// `null` while the account has no keys yet (404 K-NF).
 export async function getMyKeys(): Promise<StoredKeys | null> {
 	try {
-		const data = (await (await call('GET', '')).json()) as {
+		const data = await apiFetch<{
 			keyId: number;
 			publicKey: string;
 			wraps: (WireWrap & StoredWrap)[];
-		};
+		}>(BASE);
 		return {
 			keyId: data.keyId,
 			publicKey: fromB64(data.publicKey),

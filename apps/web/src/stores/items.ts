@@ -1,0 +1,628 @@
+import type { ItemJs } from '@wirevault/core-wasm';
+import { defineStore } from 'pinia';
+import { ref } from 'vue';
+import { cryptoApi as crypto } from '../crypto/cryptoApi';
+import { i18n } from '../i18n';
+import { ApiError, errorCode } from '../lib/errors';
+import { uuidv7 } from '../lib/uuid';
+import * as api from '../lib/vaultApi';
+import type { ItemDto, MetaDto } from '../lib/vaultApi';
+import { useSessionStore } from './session';
+import { useVaultStore } from './vault';
+
+export type Meta = {
+	folderId: string | null;
+	tags: string[];
+	favorite: boolean;
+	lastUsedAt: string | null;
+};
+export type DecryptedItem = {
+	id: string;
+	vaultId: string;
+	// 0 for a draft that was never saved.
+	revision: number;
+	item: ItemJs;
+	deletedAt: string | null;
+	updatedAt: string;
+};
+export type VaultInfo = {
+	id: string;
+	name: string;
+	role: string;
+	revision: number;
+	keyVersion: number;
+};
+export type Folder = {
+	id: string;
+	parentId: string | null;
+	name: string;
+	revision: number;
+};
+
+/// Thrown by `save` when the item changed elsewhere and the fields collide.
+export class ItemConflictError extends Error {
+	constructor(
+		readonly theirs: DecryptedItem,
+		readonly merged: ItemJs,
+		readonly conflicts: string[]
+	) {
+		super('S-CF');
+	}
+}
+
+const SCHEMA_VERSION = 1;
+const FIRST_VERSION = 1;
+const MAX_TAGS = 50;
+const MAX_TAG_CHARS = 64;
+const MAX_FOLDER_NAME = 200;
+// The server's limit for a sealed `ItemUserMeta`.
+const MAX_SEALED_META = 4096;
+const NO_META: Meta = {
+	folderId: null,
+	tags: [],
+	favorite: false,
+	lastUsedAt: null,
+};
+
+// A JSON round trip drops `undefined` (wasm would read it as null) and turns
+// reactive proxies into plain objects the worker can receive.
+const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+const parseMeta = (value: unknown): Meta => {
+	const m = (value ?? {}) as Partial<Meta>;
+	return {
+		folderId: typeof m.folderId === 'string' ? m.folderId : null,
+		tags: Array.isArray(m.tags)
+			? m.tags.filter((t) => typeof t === 'string')
+			: [],
+		favorite: m.favorite === true,
+		lastUsedAt: typeof m.lastUsedAt === 'string' ? m.lastUsedAt : null,
+	};
+};
+
+type KeyRef = { handle: number; version: number };
+
+export const useItemsStore = defineStore('items', () => {
+	const vaults = ref<VaultInfo[]>([]);
+	const items = ref(new Map<string, DecryptedItem>());
+	const unreadable = ref(new Set<string>());
+	const folders = ref<Folder[]>([]);
+	const metas = ref(new Map<string, Meta>());
+	// Internal: key handles (they live in the worker) and stored revisions.
+	let vaultKeys = new Map<string, KeyRef>();
+	let itemKeys = new Map<string, KeyRef>();
+	let metaRevisions = new Map<string, number>();
+	let dataKey: number | undefined;
+	// Raised by `clear`: a load that was running meanwhile must not fill the
+	// store again after the vault was locked.
+	let epoch = 0;
+
+	const vault = () => useVaultStore();
+	const userId = () => useSessionStore().user!.id;
+	const proven = <T>(action: () => Promise<T>) => vault().withProof(action);
+	const release = (handle: number) =>
+		void crypto.releaseKey(handle).catch(() => {});
+
+	function clear() {
+		epoch++;
+		// The handles are freed by `lockAll`; here they are only forgotten.
+		vaults.value = [];
+		items.value = new Map();
+		unreadable.value = new Set();
+		folders.value = [];
+		metas.value = new Map();
+		vaultKeys = new Map();
+		itemKeys = new Map();
+		metaRevisions = new Map();
+		dataKey = undefined;
+	}
+
+	async function createPrivateVault(publicKey: Uint8Array) {
+		const id = uuidv7();
+		const key = await crypto.newSymmetricKey();
+		try {
+			return await proven(async () =>
+				api.createVault({
+					id,
+					name: await crypto.sealVaultName(
+						key,
+						id,
+						FIRST_VERSION,
+						i18n.global.t('vault.defaultName')
+					),
+					keyVersion: FIRST_VERSION,
+					// Only ever to the verified key, never one from the server.
+					grant: {
+						envelope: await crypto.wrapVaultKey(
+							key,
+							publicKey,
+							id,
+							FIRST_VERSION
+						),
+					},
+				})
+			);
+		} finally {
+			release(key);
+		}
+	}
+
+	async function load() {
+		const mine = epoch;
+		const { handle, publicKey } = vault().unlockedKeys();
+		const uid = userId();
+		const data = await proven(() => api.sync());
+		if (!data.vaults.length)
+			data.vaults.push(await createPrivateVault(publicKey));
+		const key = await crypto.deriveUserDataKey(handle);
+
+		const next = {
+			vaults: [] as VaultInfo[],
+			items: new Map<string, DecryptedItem>(),
+			unreadable: new Set<string>(),
+			folders: [] as Folder[],
+			metas: new Map<string, Meta>(),
+			vaultKeys: new Map<string, KeyRef>(),
+			itemKeys: new Map<string, KeyRef>(),
+			metaRevisions: new Map<string, number>(),
+		};
+
+		await Promise.all(
+			data.vaults.map(async (v) => {
+				try {
+					const vk = await crypto.unwrapVaultKey(
+						handle,
+						v.grant.envelope,
+						v.id,
+						v.grant.keyVersion
+					);
+					next.vaultKeys.set(v.id, {
+						handle: vk,
+						version: v.keyVersion,
+					});
+					next.vaults.push({
+						id: v.id,
+						name: await crypto.openVaultName(
+							vk,
+							v.id,
+							v.keyVersion,
+							v.name
+						),
+						role: v.role,
+						revision: v.revision,
+						keyVersion: v.keyVersion,
+					});
+				} catch {
+					// Its items end up in `unreadable` below.
+					next.vaultKeys.delete(v.id);
+				}
+			})
+		);
+
+		await Promise.all(
+			data.items
+				.filter((i) => !i.purgedAt)
+				.map(async (i) => {
+					const vk = next.vaultKeys.get(i.vaultId);
+					let ik: number | undefined;
+					try {
+						if (!vk || i.itemKey === null || i.data === null)
+							throw new Error('UNREADABLE');
+						ik = await crypto.openItemKey(
+							vk.handle,
+							i.itemKey,
+							i.vaultId,
+							i.vaultKeyVersion
+						);
+						const item = await crypto.openItem(
+							ik,
+							i.data,
+							i.id,
+							i.itemKeyVersion,
+							i.schemaVersion
+						);
+						next.itemKeys.set(i.id, {
+							handle: ik,
+							version: i.itemKeyVersion,
+						});
+						next.items.set(i.id, toDecrypted(i, item));
+					} catch {
+						if (ik !== undefined) release(ik);
+						next.unreadable.add(i.id);
+					}
+				})
+		);
+
+		await Promise.all(
+			data.folders
+				.filter((f) => !f.deletedAt)
+				.map(async (f) => {
+					try {
+						next.folders.push({
+							id: f.id,
+							parentId: f.parentId,
+							name: (await crypto.openUserData(
+								key,
+								'folder',
+								uid,
+								f.id,
+								f.name
+							)) as string,
+							revision: f.revision,
+						});
+					} catch {
+						// A folder that does not open is left out.
+					}
+				})
+		);
+
+		await Promise.all(
+			data.metas.map(async (m: MetaDto) => {
+				next.metaRevisions.set(m.itemId, m.revision);
+				try {
+					next.metas.set(
+						m.itemId,
+						parseMeta(
+							await crypto.openUserData(
+								key,
+								'item-meta',
+								uid,
+								m.itemId,
+								m.data
+							)
+						)
+					);
+				} catch {
+					// Unreadable metadata counts as none.
+				}
+			})
+		);
+
+		if (mine !== epoch) {
+			// Locked while loading: free what this run opened and keep nothing.
+			for (const k of [
+				...next.vaultKeys.values(),
+				...next.itemKeys.values(),
+			])
+				release(k.handle);
+			release(key);
+			return;
+		}
+		// A reload replaces the handles of the last load.
+		for (const k of [...vaultKeys.values(), ...itemKeys.values()])
+			release(k.handle);
+		if (dataKey !== undefined) release(dataKey);
+		dataKey = key;
+		vaultKeys = next.vaultKeys;
+		itemKeys = next.itemKeys;
+		metaRevisions = next.metaRevisions;
+		vaults.value = next.vaults;
+		items.value = next.items;
+		unreadable.value = next.unreadable;
+		folders.value = next.folders;
+		metas.value = next.metas;
+	}
+
+	function toDecrypted(
+		i: Pick<
+			ItemDto,
+			'id' | 'vaultId' | 'revision' | 'deletedAt' | 'updatedAt'
+		>,
+		item: ItemJs
+	): DecryptedItem {
+		return {
+			id: i.id,
+			vaultId: i.vaultId,
+			revision: i.revision,
+			item,
+			deletedAt: i.deletedAt,
+			updatedAt: i.updatedAt,
+		};
+	}
+
+	const current = (id: string) => {
+		const found = items.value.get(id);
+		if (!found) throw new Error('ITEM_NOT_FOUND');
+		return found;
+	};
+
+	/// A new, unsaved item (revision 0) from the template of `type`.
+	async function create(type: string, vaultId?: string) {
+		const target = vaultId ?? vaults.value[0]?.id;
+		if (!target) throw new Error('VAULT_NOT_FOUND');
+		return {
+			id: uuidv7(),
+			vaultId: target,
+			revision: 0,
+			item: await crypto.newItem(type),
+			deletedAt: null,
+			updatedAt: new Date().toISOString(),
+		} satisfies DecryptedItem;
+	}
+
+	async function insert(draft: DecryptedItem, item: ItemJs) {
+		const vk = vaultKeys.get(draft.vaultId);
+		if (!vk) throw new Error('VAULT_NOT_FOUND');
+		const ik = await crypto.newSymmetricKey();
+		try {
+			const body = {
+				id: draft.id,
+				itemKey: await crypto.sealItemKey(
+					vk.handle,
+					ik,
+					draft.vaultId,
+					vk.version
+				),
+				itemKeyVersion: FIRST_VERSION,
+				vaultKeyVersion: vk.version,
+				schemaVersion: SCHEMA_VERSION,
+				data: await crypto.sealItem(ik, draft.id, FIRST_VERSION, item),
+			};
+			await proven(() => api.createItem(draft.vaultId, body));
+		} catch (error) {
+			release(ik);
+			throw error;
+		}
+		itemKeys.set(draft.id, { handle: ik, version: FIRST_VERSION });
+		return store({ ...draft, item, revision: 1 });
+	}
+
+	function store(saved: DecryptedItem) {
+		const result = { ...saved, updatedAt: new Date().toISOString() };
+		items.value.set(result.id, result);
+		return result;
+	}
+
+	/// Saves a draft or an edit. `base` is the item as the edit started from:
+	/// if the server has a newer one, the two are merged field by field. Fields
+	/// changed on both sides raise `ItemConflictError`.
+	async function save(draft: DecryptedItem, base: ItemJs) {
+		const item = clean(draft.item);
+		if (draft.revision === 0) return insert(draft, item);
+		const key = itemKeys.get(draft.id);
+		if (!key) throw new Error('ITEM_UNREADABLE');
+		const put = async (mine: ItemJs, revision: number) => {
+			const data = await crypto.sealItem(
+				key.handle,
+				draft.id,
+				key.version,
+				mine
+			);
+			const result = await proven(() =>
+				api.updateItem(draft.id, revision, {
+					data,
+					schemaVersion: SCHEMA_VERSION,
+				})
+			);
+			return store({ ...draft, item: mine, revision: result.revision });
+		};
+		try {
+			return await put(item, draft.revision);
+		} catch (error) {
+			const theirsDto = (error as ApiError).body as {
+				current?: ItemDto;
+			} | null;
+			const server = theirsDto?.current;
+			if (errorCode(error) !== 'S-CF' || !server?.data) throw error;
+			const theirs = toDecrypted(
+				server,
+				await crypto.openItem(
+					key.handle,
+					server.data,
+					draft.id,
+					server.itemKeyVersion,
+					server.schemaVersion
+				)
+			);
+			const merged = await crypto.mergeItems(
+				clean(base),
+				item,
+				theirs.item
+			);
+			if (merged.conflicts.length)
+				throw new ItemConflictError(
+					theirs,
+					merged.item,
+					merged.conflicts
+				);
+			return put(merged.item, server.revision);
+		}
+	}
+
+	async function move(
+		id: string,
+		call: (id: string, revision: number) => Promise<{ revision: number }>,
+		deletedAt: string | null
+	) {
+		const item = current(id);
+		const { revision } = await proven(() => call(id, item.revision));
+		items.value.set(id, { ...item, revision, deletedAt });
+	}
+
+	const trash = (id: string) =>
+		move(id, api.trashItem, new Date().toISOString());
+	const restore = (id: string) => move(id, api.restoreItem, null);
+
+	async function purge(id: string) {
+		await proven(() => api.purgeItem(id, current(id).revision));
+		const key = itemKeys.get(id);
+		if (key) release(key.handle);
+		itemKeys.delete(id);
+		items.value.delete(id);
+		metas.value.delete(id);
+		metaRevisions.delete(id);
+	}
+
+	async function emptyTrash() {
+		for (const item of [...items.value.values()])
+			if (item.deletedAt) await purge(item.id);
+	}
+
+	/// Older versions, newest first; versions that do not open are left out.
+	async function history(id: string) {
+		const key = itemKeys.get(id);
+		if (!key) throw new Error('ITEM_UNREADABLE');
+		const list = await proven(() => api.itemHistory(id));
+		const opened = await Promise.all(
+			list.map(async (h) => {
+				try {
+					return {
+						revision: h.revision,
+						createdAt: h.createdAt,
+						item: await crypto.openItem(
+							key.handle,
+							h.data,
+							id,
+							h.itemKeyVersion,
+							h.schemaVersion
+						),
+					};
+				} catch {
+					return null;
+				}
+			})
+		);
+		return opened.filter((h) => h !== null);
+	}
+
+	async function restoreVersion(id: string, revision: number) {
+		const now = current(id);
+		const old = (await history(id)).find((h) => h.revision === revision);
+		if (!old) throw new Error('VERSION_NOT_FOUND');
+		return save({ ...now, item: old.item }, now.item);
+	}
+
+	async function putMeta(id: string, patch: Partial<Meta>) {
+		if (dataKey === undefined) throw new Error('NOT_LOADED');
+		const key = dataKey;
+		const uid = userId();
+		const put = async (base: Meta, revision: number) => {
+			const next = { ...base, ...clean(patch) };
+			if (
+				next.tags.length > MAX_TAGS ||
+				next.tags.some((t) => t.length > MAX_TAG_CHARS)
+			)
+				throw new Error('META_TOO_LARGE');
+			const data = await crypto.sealUserData(
+				key,
+				'item-meta',
+				uid,
+				id,
+				next
+			);
+			if (data.length > MAX_SEALED_META)
+				throw new Error('META_TOO_LARGE');
+			const result = await proven(() =>
+				api.putMeta(id, data, revision || undefined)
+			);
+			metas.value.set(id, next);
+			metaRevisions.set(id, result.revision);
+		};
+		const base = metas.value.get(id) ?? NO_META;
+		const revision = metaRevisions.get(id) ?? 0;
+		try {
+			await put(base, revision);
+		} catch (error) {
+			if (errorCode(error) !== 'S-CF') throw error;
+			// Changed elsewhere: apply the patch on top of the stored state.
+			const stored = (error as ApiError).body as {
+				current: MetaDto | null;
+			} | null;
+			const row = stored?.current;
+			await put(
+				row
+					? parseMeta(
+							await crypto.openUserData(
+								key,
+								'item-meta',
+								uid,
+								id,
+								row.data
+							)
+						)
+					: NO_META,
+				row?.revision ?? 0
+			);
+		}
+	}
+
+	function sealFolder(id: string, name: string) {
+		if (name.length > MAX_FOLDER_NAME)
+			throw new Error('FOLDER_NAME_TOO_LONG');
+		if (dataKey === undefined) throw new Error('NOT_LOADED');
+		return crypto.sealUserData(dataKey, 'folder', userId(), id, name);
+	}
+
+	async function createFolder(name: string, parentId: string | null = null) {
+		const id = uuidv7();
+		const sealed = await sealFolder(id, name);
+		await proven(() => api.createFolder({ id, parentId, name: sealed }));
+		const folder = { id, parentId, name, revision: 1 };
+		folders.value.push(folder);
+		return folder;
+	}
+
+	async function updateFolder(
+		id: string,
+		parentId: string | null,
+		name: string
+	) {
+		const folder = folders.value.find((f) => f.id === id);
+		if (!folder) throw new Error('FOLDER_NOT_FOUND');
+		const sealed = await sealFolder(id, name);
+		const { revision } = await proven(() =>
+			api.updateFolder(id, folder.revision, { parentId, name: sealed })
+		);
+		Object.assign(folder, { parentId, name, revision });
+	}
+
+	const renameFolder = (id: string, name: string) =>
+		updateFolder(
+			id,
+			folders.value.find((f) => f.id === id)?.parentId ?? null,
+			name
+		);
+	const moveFolder = (id: string, parentId: string | null) =>
+		updateFolder(
+			id,
+			parentId,
+			folders.value.find((f) => f.id === id)?.name ?? ''
+		);
+
+	async function deleteFolder(id: string) {
+		const folder = folders.value.find((f) => f.id === id);
+		if (!folder) throw new Error('FOLDER_NOT_FOUND');
+		await proven(() => api.deleteFolder(id, folder.revision));
+		// The server removes the subfolders with it.
+		const gone = new Set([id]);
+		for (let size = 0; size !== gone.size;) {
+			size = gone.size;
+			for (const f of folders.value)
+				if (f.parentId && gone.has(f.parentId)) gone.add(f.id);
+		}
+		folders.value = folders.value.filter((f) => !gone.has(f.id));
+	}
+
+	return {
+		vaults,
+		items,
+		unreadable,
+		folders,
+		metas,
+		load,
+		create,
+		save,
+		trash,
+		restore,
+		purge,
+		emptyTrash,
+		history,
+		restoreVersion,
+		setMeta: putMeta,
+		createFolder,
+		renameFolder,
+		moveFolder,
+		deleteFolder,
+		clear,
+	};
+});

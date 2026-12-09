@@ -1,0 +1,281 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+
+const PUBLIC_KEY = new Uint8Array(32).fill(7);
+const crypto = vi.hoisted(() => ({
+	deriveUserDataKey: vi.fn(),
+	newSymmetricKey: vi.fn(),
+	sealVaultName: vi.fn(),
+	wrapVaultKey: vi.fn(),
+	unwrapVaultKey: vi.fn(),
+	openVaultName: vi.fn(),
+	openItemKey: vi.fn(),
+	openItem: vi.fn(),
+	sealItemKey: vi.fn(),
+	sealItem: vi.fn(),
+	mergeItems: vi.fn(),
+	newItem: vi.fn(),
+	sealUserData: vi.fn(),
+	openUserData: vi.fn(),
+	releaseKey: vi.fn(),
+}));
+const api = vi.hoisted(() => ({
+	sync: vi.fn(),
+	createVault: vi.fn(),
+	createItem: vi.fn(),
+	updateItem: vi.fn(),
+	trashItem: vi.fn(),
+	restoreItem: vi.fn(),
+	purgeItem: vi.fn(),
+	putMeta: vi.fn(),
+	createFolder: vi.fn(),
+}));
+vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('../lib/vaultApi', () => api);
+vi.mock('../lib/authClient', () => ({ authClient: {} }));
+vi.mock('./vault', () => ({
+	useVaultStore: () => ({
+		unlockedKeys: () => ({ handle: 1, publicKey: PUBLIC_KEY }),
+		withProof: <T>(action: () => Promise<T>) => action(),
+	}),
+}));
+
+import { useItemsStore } from './items';
+import { useSessionStore } from './session';
+
+const apiError = (code: string, status: number, body: unknown = null) =>
+	Object.assign(new Error(code), { code, status, body });
+const itemDto = (id: string, extra: object = {}) => ({
+	id,
+	vaultId: 'v1',
+	itemKey: `ik-${id}`,
+	itemKeyVersion: 1,
+	vaultKeyVersion: 1,
+	schemaVersion: 1,
+	data: `data-${id}`,
+	revision: 1,
+	deletedAt: null,
+	purgedAt: null,
+	updatedAt: '2026-01-01T00:00:00Z',
+	...extra,
+});
+const vaultDto = {
+	id: 'v1',
+	name: 'sealed-name',
+	keyVersion: 1,
+	revision: 1,
+	role: 'manage',
+	grant: { envelope: 'grant', keyVersion: 1 },
+	travelSafe: false,
+	approvalRequired: false,
+};
+const syncOf = (over: object = {}) => ({
+	vaults: [vaultDto],
+	items: [],
+	folders: [],
+	metas: [],
+	...over,
+});
+const loginItem = (title: string) => ({
+	type: 'login',
+	templateVersion: 1,
+	title,
+	sections: [],
+});
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	setActivePinia(createPinia());
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	let handle = 100;
+	crypto.deriveUserDataKey.mockResolvedValue(50);
+	crypto.newSymmetricKey.mockImplementation(async () => ++handle);
+	crypto.unwrapVaultKey.mockResolvedValue(60);
+	crypto.openVaultName.mockResolvedValue('Private');
+	crypto.openItemKey.mockImplementation(async () => ++handle);
+	crypto.openItem.mockImplementation(async (_k, data: string) =>
+		loginItem(data)
+	);
+	crypto.sealItem.mockResolvedValue('wv1.xc20p.a.b');
+	crypto.sealItemKey.mockResolvedValue('wv1.xc20p.k.k');
+	crypto.sealUserData.mockResolvedValue('wv1.xc20p.m.m');
+	crypto.releaseKey.mockResolvedValue(undefined);
+	api.sync.mockResolvedValue(syncOf());
+});
+
+test('load creates the private vault when sync has none, wrapped to the verified public key', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ vaults: [] }));
+	crypto.sealVaultName.mockResolvedValue('wv1.xc20p.n.n');
+	crypto.wrapVaultKey.mockResolvedValue('wv1.x25519-xc20p.e.n.c');
+	api.createVault.mockResolvedValue(vaultDto);
+	await items.load();
+	const body = api.createVault.mock.calls[0][0] as { id: string };
+	expect(body).toMatchObject({
+		keyVersion: 1,
+		name: 'wv1.xc20p.n.n',
+		grant: { envelope: 'wv1.x25519-xc20p.e.n.c' },
+	});
+	expect(body.id).toMatch(/^[0-9a-f-]{8}-.*-7[0-9a-f]{3}-[89ab]/);
+	expect(crypto.sealVaultName).toHaveBeenCalledWith(
+		101,
+		body.id,
+		1,
+		'Private'
+	);
+	expect(crypto.wrapVaultKey).toHaveBeenCalledWith(
+		101,
+		PUBLIC_KEY,
+		body.id,
+		1
+	);
+	expect(items.vaults.map((v) => v.name)).toEqual(['Private']);
+});
+
+test('an item whose key fails to open lands in unreadable, others load', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(
+		syncOf({ items: [itemDto('a'), itemDto('b'), itemDto('c')] })
+	);
+	crypto.openItemKey.mockImplementation(async (_vk, envelope: string) => {
+		if (envelope === 'ik-b') throw new Error('DECRYPT_FAILED');
+		return 200;
+	});
+	await items.load();
+	expect([...items.items.keys()].sort()).toEqual(['a', 'c']);
+	expect([...items.unreadable]).toEqual(['b']);
+});
+
+test('load of an unreadable vault marks its items unreadable; purged tombstones are skipped', async () => {
+	const items = useItemsStore();
+	crypto.unwrapVaultKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	api.sync.mockResolvedValue(
+		syncOf({
+			items: [
+				itemDto('a'),
+				itemDto('gone', { data: null, itemKey: null, purgedAt: 'x' }),
+			],
+		})
+	);
+	await items.load();
+	expect([...items.unreadable]).toEqual(['a']);
+	expect(items.items.size).toBe(0);
+});
+
+test('clear drops everything and a load running meanwhile stays empty', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	const loading = items.load();
+	items.clear();
+	await loading;
+	expect(items.items.size).toBe(0);
+	expect(items.vaults).toEqual([]);
+});
+
+test('save sends no undefined field value, creates a draft with item key version 1', async () => {
+	const items = useItemsStore();
+	await items.load();
+	crypto.newItem.mockResolvedValue(loginItem(''));
+	api.createItem.mockResolvedValue({ revision: 1 });
+	const draft = await items.create('login');
+	expect(draft).toMatchObject({ revision: 0, vaultId: 'v1' });
+	const item = {
+		...loginItem('x'),
+		sections: [
+			{
+				id: 's',
+				label: null,
+				fields: [
+					{
+						id: 'f',
+						type: 'text',
+						role: null,
+						label: null,
+						value: undefined,
+					},
+				],
+			},
+		],
+	};
+	const saved = await items.save({ ...draft, item }, item);
+	const sealed = crypto.sealItem.mock.calls[0][3] as {
+		sections: { fields: object[] }[];
+	};
+	expect('value' in sealed.sections[0].fields[0]).toBe(false);
+	expect(api.createItem.mock.calls[0][1]).toMatchObject({
+		itemKeyVersion: 1,
+		vaultKeyVersion: 1,
+		schemaVersion: 1,
+	});
+	expect(saved.revision).toBe(1);
+	expect(items.items.get(draft.id)?.revision).toBe(1);
+});
+
+test('save merges a newer server version when nothing collides, else throws the conflict', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	const mine = items.items.get('a')!;
+	const server = itemDto('a', { revision: 4, data: 'theirs' });
+	api.updateItem
+		.mockRejectedValueOnce(apiError('S-CF', 409, { current: server }))
+		.mockResolvedValueOnce({ revision: 5 });
+	crypto.mergeItems.mockResolvedValue({
+		item: loginItem('merged'),
+		conflicts: [],
+	});
+	const saved = await items.save(mine, mine.item);
+	expect(api.updateItem).toHaveBeenLastCalledWith('a', 4, {
+		data: 'wv1.xc20p.a.b',
+		schemaVersion: 1,
+	});
+	expect(saved).toMatchObject({ revision: 5, item: { title: 'merged' } });
+
+	api.updateItem.mockRejectedValueOnce(
+		apiError('S-CF', 409, { current: server })
+	);
+	crypto.mergeItems.mockResolvedValue({
+		item: loginItem('m'),
+		conflicts: ['title'],
+	});
+	await expect(items.save(saved, saved.item)).rejects.toMatchObject({
+		conflicts: ['title'],
+	});
+});
+
+test('trash and restore use the stored revision; purge forgets the item', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	api.trashItem.mockResolvedValue({ revision: 2 });
+	await items.trash('a');
+	expect(api.trashItem).toHaveBeenCalledWith('a', 1);
+	expect(items.items.get('a')).toMatchObject({ revision: 2 });
+	expect(items.items.get('a')?.deletedAt).not.toBeNull();
+	api.purgeItem.mockResolvedValue(undefined);
+	await items.emptyTrash();
+	expect(api.purgeItem).toHaveBeenCalledWith('a', 2);
+	expect(items.items.size).toBe(0);
+});
+
+test('metadata and folder names are capped before anything is sent', async () => {
+	const items = useItemsStore();
+	await items.load();
+	await expect(
+		items.setMeta('a', { tags: Array(51).fill('t') })
+	).rejects.toThrow('META_TOO_LARGE');
+	await expect(
+		items.setMeta('a', { tags: ['x'.repeat(65)] })
+	).rejects.toThrow('META_TOO_LARGE');
+	await expect(items.createFolder('x'.repeat(201))).rejects.toThrow(
+		'FOLDER_NAME_TOO_LONG'
+	);
+	expect(api.putMeta).not.toHaveBeenCalled();
+	expect(api.createFolder).not.toHaveBeenCalled();
+
+	api.putMeta.mockResolvedValue({ revision: 1 });
+	await items.setMeta('a', { favorite: true });
+	// No stored metadata yet: no If-Match revision.
+	expect(api.putMeta).toHaveBeenCalledWith('a', 'wv1.xc20p.m.m', undefined);
+	expect(items.metas.get('a')).toMatchObject({ favorite: true, tags: [] });
+});

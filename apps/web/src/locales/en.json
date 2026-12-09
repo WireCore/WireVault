@@ -60,7 +60,10 @@
 		"recovered": "Your vault is unlocked and the master password is changed. The recovery code you used is spent: create new recovery codes soon.",
 		"recoveredContinue": "Continue",
 		"keysExisted": "This account already has keys. If you didn't save recovery codes, create new ones in Settings after unlocking.",
-		"recoveredUnmarked": "The recovery code could not be marked as used on the server. Your vault is unlocked; this code may still work, so do not rely on it and create new recovery codes soon."
+		"recoveredUnmarked": "The recovery code could not be marked as used on the server. Your vault is unlocked; this code may still work, so do not rely on it and create new recovery codes soon.",
+		"defaultName": "Private",
+		"backToUnlock": "Back to unlock",
+		"recoveryNotSaved": "The new recovery codes could not be saved. Your old codes still work."
 	},
 	"errors": {
 		"generic": "Something went wrong. Please try again.",
@@ -73,7 +76,9 @@
 		"EMAIL_NOT_VERIFIED": "Please confirm your email address first.",
 		"PASSWORD_TOO_SHORT": "The login password is too short.",
 		"PASSWORD_TOO_LONG": "The login password is too long.",
-		"INVALID_TOKEN": "This reset link is invalid or has expired."
+		"INVALID_TOKEN": "This reset link is invalid or has expired.",
+		"META_TOO_LARGE": "Too many or too long tags (at most 50 tags of 64 characters).",
+		"FOLDER_NAME_TOO_LONG": "The folder name is too long (at most 200 characters)."
 	},
 	"settings": {
 		"title": "Settings",
@@ -127,5 +132,10 @@
 		"toLogin": "Go to sign in",
 		"invalid": "This reset link is invalid or has expired.",
 		"confirm": "Repeat login password"
+	},
+	"offline": {
+		"title": "Server not reachable",
+		"subtitle": "The server did not answer. Check your connection.",
+		"retry": "Try again"
 	}
 }

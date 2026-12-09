@@ -60,7 +60,10 @@
 		"recovered": "Dein Tresor ist entsperrt und das Master-Passwort geändert. Der benutzte Recovery-Code ist verbraucht: Erzeuge bald neue Recovery-Codes.",
 		"recoveredContinue": "Weiter",
 		"keysExisted": "Dieses Konto hat bereits Schlüssel. Falls du keine Recovery-Codes gespeichert hast, erzeuge nach dem Entsperren in den Einstellungen neue.",
-		"recoveredUnmarked": "Der Recovery-Code konnte auf dem Server nicht als benutzt markiert werden. Dein Tresor ist entsperrt; dieser Code funktioniert eventuell noch, verlass dich also nicht darauf und erzeuge bald neue Recovery-Codes."
+		"recoveredUnmarked": "Der Recovery-Code konnte auf dem Server nicht als benutzt markiert werden. Dein Tresor ist entsperrt; dieser Code funktioniert eventuell noch, verlass dich also nicht darauf und erzeuge bald neue Recovery-Codes.",
+		"defaultName": "Privat",
+		"backToUnlock": "Zurück zum Entsperren",
+		"recoveryNotSaved": "Die neuen Wiederherstellungscodes konnten nicht gespeichert werden. Deine alten Codes gelten weiter."
 	},
 	"errors": {
 		"generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
@@ -73,7 +76,9 @@
 		"EMAIL_NOT_VERIFIED": "Bitte bestätige zuerst deine E-Mail-Adresse.",
 		"PASSWORD_TOO_SHORT": "Das Login-Passwort ist zu kurz.",
 		"PASSWORD_TOO_LONG": "Das Login-Passwort ist zu lang.",
-		"INVALID_TOKEN": "Dieser Reset-Link ist ungültig oder abgelaufen."
+		"INVALID_TOKEN": "Dieser Reset-Link ist ungültig oder abgelaufen.",
+		"META_TOO_LARGE": "Zu viele oder zu lange Tags (höchstens 50 Tags mit je 64 Zeichen).",
+		"FOLDER_NAME_TOO_LONG": "Der Ordnername ist zu lang (höchstens 200 Zeichen)."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -127,5 +132,10 @@
 		"toLogin": "Zur Anmeldung",
 		"invalid": "Dieser Reset-Link ist ungültig oder abgelaufen.",
 		"confirm": "Login-Passwort wiederholen"
+	},
+	"offline": {
+		"title": "Server nicht erreichbar",
+		"subtitle": "Der Server hat nicht geantwortet. Prüfe deine Verbindung.",
+		"retry": "Erneut versuchen"
 	}
 }
