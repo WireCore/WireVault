@@ -126,6 +126,7 @@ beforeEach(() => {
 			id: 'v1',
 			name: 'Private',
 			role: 'manage',
+			orgId: null,
 			revision: 1,
 			keyVersion: 1,
 		},

@@ -20,6 +20,13 @@ const crypto = vi.hoisted(() => ({
 	sealUserData: vi.fn(),
 	openUserData: vi.fn(),
 	releaseKey: vi.fn(),
+	unwrapMembershipKey: vi.fn(),
+	unwrapOrgKey: vi.fn(),
+	publicKeyOf: vi.fn(),
+}));
+const orgApi = vi.hoisted(() => ({
+	listKeyRequests: vi.fn(),
+	listMembers: vi.fn(),
 }));
 const api = vi.hoisted(() => ({
 	sync: vi.fn(),
@@ -32,9 +39,14 @@ const api = vi.hoisted(() => ({
 	putMeta: vi.fn(),
 	createFolder: vi.fn(),
 	itemHistory: vi.fn(),
+	createGrant: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
-vi.mock('../lib/vaultApi', () => api);
+vi.mock('../lib/vaultApi', async (original) => ({
+	...(await original<object>()),
+	...api,
+}));
+vi.mock('../lib/orgApi', () => orgApi);
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
 vi.mock('./vault', () => ({
 	useVaultStore: () => ({
@@ -71,12 +83,16 @@ const vaultDto = {
 	grant: { envelope: 'grant', keyVersion: 1 },
 	travelSafe: false,
 	approvalRequired: false,
+	orgId: null,
+	via: 'user',
+	keyStale: false,
 };
 const syncOf = (over: object = {}) => ({
 	vaults: [vaultDto],
 	items: [],
 	folders: [],
 	metas: [],
+	orgs: [],
 	...over,
 });
 const loginItem = (title: string) => ({
@@ -104,6 +120,7 @@ beforeEach(() => {
 	crypto.sealUserData.mockResolvedValue('wv1.xc20p.m.m');
 	crypto.releaseKey.mockResolvedValue(undefined);
 	api.sync.mockResolvedValue(syncOf());
+	orgApi.listKeyRequests.mockResolvedValue([]);
 });
 
 test('load creates the private vault when sync has none, wrapped to the verified public key', async () => {
@@ -526,4 +543,156 @@ test('two tabs unlocking first time create one private vault', async () => {
 	} finally {
 		vi.unstubAllGlobals();
 	}
+});
+
+test('load opens org vaults via member and via org; vaults with a missing chain are hidden, not unreadable', async () => {
+	const items = useItemsStore();
+	const b64 = (n: number) =>
+		btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
+	// o1: admin holding the org key; o2: admin still waiting for it.
+	const org = (id: string, granted: boolean) => ({
+		id,
+		name: id,
+		slug: id,
+		role: 'admin',
+		policy: { adminsSeeAllVaults: true },
+		orgKey: {
+			keyId: 1,
+			publicKey: b64(4),
+			stale: false,
+			grant: granted ? { envelope: `og-${id}` } : null,
+		},
+		membership: {
+			memberId: `m-${id}`,
+			key: { keyId: 1, publicKey: b64(3), privateWrap: `mw-${id}` },
+		},
+		pendingKeyRequests: 0,
+	});
+	crypto.unwrapMembershipKey.mockImplementation(async (_a, wrap: string) =>
+		wrap === 'mw-o1' ? 20 : 21
+	);
+	crypto.unwrapOrgKey.mockResolvedValue(30);
+	crypto.publicKeyOf.mockImplementation(async (h: number) =>
+		new Uint8Array(32).fill(h === 30 ? 4 : 3)
+	);
+	crypto.unwrapVaultKey.mockImplementation(
+		async (h: number, envelope: string) =>
+			envelope === 'bad'
+				? Promise.reject(new Error('DECRYPT_FAILED'))
+				: h + 100
+	);
+	const orgVault = (
+		id: string,
+		orgId: string,
+		via: string,
+		envelope = 'grant'
+	) => ({
+		...vaultDto,
+		id,
+		orgId,
+		via,
+		grant: { envelope, keyVersion: 1 },
+	});
+	api.sync.mockResolvedValue(
+		syncOf({
+			orgs: [org('o1', true), org('o2', false)],
+			vaults: [
+				vaultDto,
+				orgVault('v2', 'o1', 'member'),
+				orgVault('v3', 'o1', 'org'),
+				orgVault('v4', 'o2', 'org'),
+				orgVault('v5', 'o1', 'member', 'bad'),
+			],
+			items: ['v1', 'v2', 'v3', 'v4', 'v5'].map((v) =>
+				itemDto(`i-${v}`, { vaultId: v })
+			),
+		})
+	);
+	await items.load();
+	expect(
+		crypto.unwrapVaultKey.mock.calls.map((c: unknown[]) => [c[0], c[2]])
+	).toEqual(
+		expect.arrayContaining([
+			[1, 'v1'],
+			[20, 'v2'],
+			[30, 'v3'],
+			[20, 'v5'],
+		])
+	);
+	expect(crypto.unwrapVaultKey).toHaveBeenCalledTimes(4);
+	expect(items.vaults.map((v) => [v.id, v.orgId]).sort()).toEqual([
+		['v1', null],
+		['v2', 'o1'],
+		['v3', 'o1'],
+	]);
+	expect([...items.items.keys()].sort()).toEqual(['i-v1', 'i-v2', 'i-v3']);
+	// v5's chain is there but its key does not open: that one is unreadable.
+	expect([...items.unreadable.keys()]).toEqual(['i-v5']);
+});
+
+test('createVault for an org wraps to the own membership key and the org key; grant wraps to the member list key', async () => {
+	const items = useItemsStore();
+	const key = (n: number) => new Uint8Array(32).fill(n);
+	const b64 = (n: number) => btoa(String.fromCharCode(...key(n)));
+	const acme = {
+		id: 'o1',
+		name: 'Acme',
+		slug: 'acme',
+		role: 'member',
+		policy: { adminsSeeAllVaults: true },
+		orgKey: { keyId: 1, publicKey: b64(4), stale: false, grant: null },
+		membership: {
+			memberId: 'm1',
+			key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
+		},
+		pendingKeyRequests: 0,
+	};
+	const orgVault = {
+		...vaultDto,
+		id: 'v2',
+		orgId: 'o1',
+		via: 'member',
+	};
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.publicKeyOf.mockResolvedValue(key(3));
+	crypto.sealVaultName.mockResolvedValue('wv1.xc20p.n.n');
+	crypto.wrapVaultKey.mockImplementation(
+		async (_k, to: Uint8Array) => `wrap-${to[0]}`
+	);
+	api.sync.mockResolvedValue(syncOf({ orgs: [acme] }));
+	await items.load();
+	api.createVault.mockResolvedValue(orgVault);
+	api.sync.mockResolvedValue(
+		syncOf({ orgs: [acme], vaults: [vaultDto, orgVault] })
+	);
+	await items.createVault('Team', 'o1');
+	expect(crypto.sealVaultName).toHaveBeenCalledWith(
+		expect.any(Number),
+		expect.any(String),
+		1,
+		'Team'
+	);
+	expect(api.createVault).toHaveBeenCalledWith(
+		expect.objectContaining({
+			orgId: 'o1',
+			grant: { envelope: 'wrap-3' },
+			orgGrant: { envelope: 'wrap-4' },
+		})
+	);
+	expect(items.vaults.map((v) => v.id).sort()).toEqual(['v1', 'v2']);
+
+	orgApi.listMembers.mockResolvedValue([
+		{ memberId: 'm2', key: { keyId: 1, publicKey: b64(9) } },
+	]);
+	await items.grant('v2', 'm2', 'write');
+	expect(orgApi.listMembers).toHaveBeenCalledWith('o1');
+	expect(api.createGrant).toHaveBeenCalledWith('v2', {
+		memberId: 'm2',
+		role: 'write',
+		keyVersion: 1,
+		envelope: 'wrap-9',
+	});
+	await expect(items.grant('v1', 'm2', 'read')).rejects.toThrow(
+		'VAULT_NOT_FOUND'
+	);
 });

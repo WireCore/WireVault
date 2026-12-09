@@ -154,11 +154,15 @@ beforeEach(async () => {
 				grant: { envelope: 'g', keyVersion: 1 },
 				travelSafe: false,
 				approvalRequired: false,
+				orgId: null,
+				via: 'user',
+				keyStale: false,
 			},
 		],
 		items: [dto()],
 		folders: [],
 		metas: [],
+		orgs: [],
 	});
 	items = useItemsStore();
 	await items.load();

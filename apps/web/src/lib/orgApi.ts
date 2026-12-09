@@ -1,0 +1,101 @@
+import { apiFetch } from './http';
+import type { OrgRole } from './vaultApi';
+
+/// Organisations, members and invitations themselves go through better-auth
+/// (`authClient.organization`); these are the key, policy and read routes.
+
+export type MemberDto = {
+	memberId: string;
+	userId: string;
+	name: string;
+	email: string;
+	role: OrgRole;
+	joinedAt: string;
+	// The membership key's public half (base64); null while the member waits.
+	key: null | { keyId: number; publicKey: string };
+	orgKeyGranted: boolean;
+};
+export type InvitationDto = {
+	id: string;
+	email: string;
+	role: OrgRole;
+	status: string;
+	expiresAt: string;
+	link: string;
+};
+export type AuditEventDto = {
+	id: string;
+	action: string;
+	actorUserId: string | null;
+	targetType: string;
+	targetId: string;
+	data: unknown;
+	ip: string | null;
+	userAgent: string | null;
+	createdAt: string;
+};
+export type KeyRequestDto = {
+	id: string;
+	orgId: string;
+	kind: 'org_key' | 'vault_org';
+	keyId: number;
+	member?: {
+		memberId: string;
+		userId: string;
+		name: string;
+		key: { keyId: number; publicKey: string };
+	};
+	vault?: { id: string; keyVersion: number };
+	org: { keyId: number; publicKey: string };
+};
+export type MembershipKeyBody = {
+	keyId: number;
+	publicKey: string;
+	privateWrap: string;
+};
+
+const org = (orgId: string) => `/api/v1/orgs/${encodeURIComponent(orgId)}`;
+
+/// The org key once, with the caller's membership key unless they have one.
+export const putOrgKeys = (
+	orgId: string,
+	body: {
+		keyId: number;
+		publicKey: string;
+		membership?: Omit<MembershipKeyBody, 'keyId'>;
+		grant: { envelope: string };
+	}
+) => apiFetch<void>(`${org(orgId)}/keys`, { method: 'PUT', body });
+
+export const putMembershipKey = (orgId: string, body: MembershipKeyBody) =>
+	apiFetch<void>(`${org(orgId)}/membership-key`, { method: 'PUT', body });
+
+export const listMembers = (orgId: string) =>
+	apiFetch<MemberDto[]>(`${org(orgId)}/members`);
+
+export const listInvitations = (orgId: string) =>
+	apiFetch<InvitationDto[]>(`${org(orgId)}/invitations`);
+
+/// Needs a fresh session (403 A-RA otherwise).
+export const setPolicy = (orgId: string, adminsSeeAllVaults: boolean) =>
+	apiFetch<void>(`${org(orgId)}/policy`, {
+		method: 'PATCH',
+		body: { adminsSeeAllVaults },
+	});
+
+/// Newest first; `before` is the id of the last event of the previous page.
+export const listAudit = (orgId: string, before?: string, limit = 50) =>
+	apiFetch<AuditEventDto[]>(
+		`${org(orgId)}/audit?limit=${limit}` +
+			(before ? `&before=${encodeURIComponent(before)}` : '')
+	);
+
+/// What this user can fulfil, across all organisations, oldest first.
+export const listKeyRequests = () =>
+	apiFetch<KeyRequestDto[]>('/api/v1/key-requests');
+
+export const fulfilKeyRequest = (id: string, envelope: string) =>
+	apiFetch<void>(`/api/v1/key-requests/${encodeURIComponent(id)}`, {
+		method: 'POST',
+		body: { envelope },
+	});

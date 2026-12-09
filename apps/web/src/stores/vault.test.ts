@@ -11,7 +11,10 @@ const crypto = vi.hoisted(() => ({
 	lockAll: vi.fn(),
 	publicKeyOf: vi.fn(),
 	proveKeyPossession: vi.fn(),
+	unwrapMembershipKey: vi.fn(),
+	unwrapOrgKey: vi.fn(),
 }));
+const orgApi = vi.hoisted(() => ({ listKeyRequests: vi.fn() }));
 const vaultApi = vi.hoisted(() => ({
 	proofChallenge: vi.fn(),
 	sendProof: vi.fn(),
@@ -25,7 +28,11 @@ const keys = vi.hoisted(() => ({
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/keysApi', () => keys);
-vi.mock('../lib/vaultApi', () => vaultApi);
+vi.mock('../lib/vaultApi', async (original) => ({
+	...(await original<object>()),
+	...vaultApi,
+}));
+vi.mock('../lib/orgApi', () => orgApi);
 vi.mock('../lib/authClient', () => ({
 	authClient: {
 		getSession: () =>
@@ -37,6 +44,7 @@ vi.mock('../lib/authClient', () => ({
 import { createAppRouter } from '../router';
 import { useSessionStore } from './session';
 import { useItemsStore } from './items';
+import { useOrgsStore } from './orgs';
 import { useVaultStore } from './vault';
 
 const STRONG = 'correct horse battery staple 42!';
@@ -514,4 +522,74 @@ test('publicKeyOf failing on unlock releases the new handle', async () => {
 	await expect(vault.unlock('x')).rejects.toThrow('boom');
 	expect(crypto.releaseKey).toHaveBeenCalledWith(3);
 	expect(vault.status).toBe('locked');
+});
+
+test('the 5 minute timer runs only while unlocked and stops on lock', async () => {
+	vi.useFakeTimers();
+	const vault = store();
+	orgApi.listKeyRequests.mockResolvedValue([]);
+	await vi.advanceTimersByTimeAsync(5 * 60_000);
+	expect(orgApi.listKeyRequests).not.toHaveBeenCalled();
+	keys.getMyKeys.mockResolvedValue(passwordWrap());
+	crypto.unlockAccount.mockResolvedValue(3);
+	await vault.unlock('x');
+	await vi.advanceTimersByTimeAsync(5 * 60_000);
+	expect(orgApi.listKeyRequests).toHaveBeenCalledOnce();
+	await vault.lock();
+	await vi.advanceTimersByTimeAsync(10 * 60_000);
+	expect(orgApi.listKeyRequests).toHaveBeenCalledOnce();
+});
+
+test('lock releases membership, org and vault handles', async () => {
+	const vault = store();
+	keys.getMyKeys.mockResolvedValue(passwordWrap());
+	crypto.unlockAccount.mockResolvedValue(3);
+	await vault.unlock('x');
+	const b64 = (n: number) =>
+		btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.unwrapOrgKey.mockResolvedValue(30);
+	crypto.publicKeyOf.mockImplementation(async (h: number) =>
+		new Uint8Array(32).fill(h === 30 ? 4 : 3)
+	);
+	const orgs = useOrgsStore();
+	await orgs.openChain([
+		{
+			id: 'o1',
+			name: 'Acme',
+			slug: 'acme',
+			role: 'owner',
+			policy: { adminsSeeAllVaults: true },
+			orgKey: {
+				keyId: 1,
+				publicKey: b64(4),
+				stale: false,
+				grant: { envelope: 'og' },
+			},
+			membership: {
+				memberId: 'm1',
+				key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
+			},
+			pendingKeyRequests: 0,
+		},
+	]);
+	expect([orgs.membershipHandle('o1'), orgs.orgKeyHandle('o1')]).toEqual([
+		20, 30,
+	]);
+	const items = useItemsStore();
+	const seen: unknown[] = [];
+	crypto.lockAll.mockImplementation(async () => {
+		seen.push(
+			orgs.membershipHandle('o1'),
+			orgs.orgKeyHandle('o1'),
+			orgs.orgs.length,
+			items.transferContext().vaultKeys.size
+		);
+	});
+	await vault.lock();
+	// Forgotten first, then all handles (vault keys too) freed in the worker.
+	expect(seen).toEqual([undefined, undefined, 0, 0]);
+	expect(crypto.lockAll).toHaveBeenCalledOnce();
+	// Each handle is released by `lockAll` only, not one by one.
+	expect(crypto.releaseKey).not.toHaveBeenCalledWith(20);
 });

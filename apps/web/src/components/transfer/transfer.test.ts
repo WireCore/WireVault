@@ -159,6 +159,9 @@ beforeEach(async () => {
 				grant: { envelope: 'g', keyVersion: 1 },
 				travelSafe: false,
 				approvalRequired: false,
+				orgId: null,
+				via: 'user',
+				keyStale: false,
 			},
 		],
 		items: [dto('a'), dto('b', { deletedAt: '2026-02-01T00:00:00Z' })],
@@ -172,6 +175,7 @@ beforeEach(async () => {
 			},
 		],
 		metas: [{ itemId: 'a', data: 'm', revision: 1 }],
+		orgs: [],
 	});
 	items = useItemsStore();
 	await items.load();
