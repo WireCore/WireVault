@@ -6,30 +6,46 @@ WebAssembly), a Vue web app and a browser extension.
 
 The design is in [BAUPLAN.md](BAUPLAN.md).
 
-## Phase 0 status
+## Phase 1a status
 
-Phase 0 is a spike. Do not operate the image publicly: the leak-check proxy has no authentication yet.
+Phase 1a covers accounts: setup of the first admin, sign-in, invitations, master password, recovery codes, unlock and the admin area. There are no vault entries yet. Do not operate the image publicly until Phase 1d.
+
+The protocol for clients (formats, KDF bounds, flows, endpoints) is in [docs/CLIENT.md](docs/CLIENT.md).
 
 ## Development
 
 Everything runs in the dev container; the host only needs Docker.
 
 ```bash
+# starts the server's database (wirevault_db), phpMyAdmin on :8081 and maildev on :8082
 docker compose up -d
 docker compose exec wirevault_dev sh -c 'cd /workspace && npm install'
 # the core-wasm tests import packages/core-wasm/pkg, so build it first
 docker compose exec wirevault_dev sh -c 'cd /workspace && ./scripts/build-wasm.sh'
-docker compose exec wirevault_dev sh -c 'cd /workspace && npm test && npm run lint && npm run format:check'
+docker compose exec wirevault_dev sh -c 'cd /workspace/apps/server && npx prisma migrate deploy'
+docker compose exec wirevault_dev sh -c 'cd /workspace && npm test && npm run test:int -w @wirevault/server && npm run lint && npm run format:check'
 docker compose exec wirevault_dev sh -c 'cd /workspace && cargo test -p wirevault-core'
 ```
 
-Browser tests (build the web app, server and extension in the dev container first):
+The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev container already sets `DATABASE_URL`); `npm run dev -w @wirevault/server` reads them from `apps/server/.env`.
+
+Browser tests (build the web app, server and extension in the dev container first). The web tests run against their own throwaway database, `wirevault_e2e_db`, which Compose starts with the `e2e` profile:
 
 ```bash
 docker compose exec wirevault_dev sh -c 'cd /workspace && npm run build -w @wirevault/web && npm run build -w @wirevault/server && npm run build -w @wirevault/extension'
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test'
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/extension playwright test'
 ```
+
+## Production image
+
+The image contains the Prisma CLI: apply the migrations before starting the server (in Compose or as an init step), from `/app/apps/server`:
+
+```bash
+docker run --rm -e DATABASE_URL=... -w /app/apps/server <image> npx prisma migrate deploy
+```
+
+`scripts/smoke-image.sh <image>` does this against a throwaway MariaDB and checks the running server.
 
 ## Server environment
 

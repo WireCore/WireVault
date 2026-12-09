@@ -63,8 +63,13 @@ services:
             context: .
             dockerfile: ./.docker/e2e/Dockerfile
         profiles: [e2e]
+        depends_on:
+            wirevault_e2e_db:
+                condition: service_healthy
         user: node
         mem_limit: 4g
+        environment:
+            DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@wirevault_e2e_db:3306/wirevault_e2e
         volumes:
             - .:/workspace
 
@@ -79,6 +84,10 @@ services:
             MYSQL_DATABASE: wirevault_e2e
             MYSQL_USER: wirevault_e2e
             MYSQL_PASSWORD: wirevault_e2e
+        healthcheck:
+            test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+            interval: 2s
+            retries: 30
         tmpfs:
             - /var/lib/mysql
 

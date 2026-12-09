@@ -43,14 +43,25 @@ RUN npm run build -w @wirevault/web -w @wirevault/server
 # ---------- Production Stage ----------
 FROM docker.io/library/node:26-alpine
 
+# Prisma's engines need openssl.
+RUN apk add --no-cache openssl
+
 WORKDIR /app
 ENV NODE_ENV=production \
     WEB_ROOT=/app/web
 
-# Only the production dependencies of the server, without install scripts.
+# Only the production dependencies of the server, without install scripts: the
+# Prisma client is already compiled into dist/. Prisma itself is among them so
+# that `prisma migrate deploy` runs from this image (before the server starts,
+# or in an init container, from /app/apps/server); `prisma.config.ts` and the
+# migrations belong to that.
 COPY package.json package-lock.json ./
-COPY apps/server/package.json ./apps/server/
+COPY apps/server/package.json apps/server/prisma.config.ts ./apps/server/
+COPY apps/server/prisma/ ./apps/server/prisma
 RUN npm ci --omit=dev --ignore-scripts -w @wirevault/server && npm cache clean --force
+# Fetch Prisma's schema engine now, while still root: the container runs as
+# `node` and could not write it into node_modules on the first migration.
+RUN npx prisma version >/dev/null
 
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY --from=builder /app/apps/web/dist ./web
