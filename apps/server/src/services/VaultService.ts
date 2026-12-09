@@ -6,7 +6,11 @@ import { conflict } from 'utils/revision';
 import { Prisma } from '../generated/prisma/client';
 
 export type Role = 'read' | 'write' | 'manage';
-const RANK: Record<Role, number> = { read: 1, write: 2, manage: 3 };
+const RANK = new Map<string, number>([
+	['read', 1],
+	['write', 2],
+	['manage', 3],
+]);
 
 const notFound = () => new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
 
@@ -29,7 +33,7 @@ export async function requireAccess(
 	});
 	if (!grant) throw notFound();
 	// Deny unless the rank is known and high enough (unknown roles fail closed).
-	if (!(RANK[grant.role as Role] >= RANK[need])) {
+	if ((RANK.get(grant.role) ?? 0) < (RANK.get(need) ?? Infinity)) {
 		throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
 	}
 	return grant;

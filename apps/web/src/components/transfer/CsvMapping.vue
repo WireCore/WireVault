@@ -26,8 +26,12 @@
 	];
 
 	function submit() {
-		const mapping: CsvMappingJs = {};
-		for (const f of FIELDS) if (chosen[f]) mapping[f] = Number(chosen[f]);
+		// `chosen` only has the keys of FIELDS (the selects below).
+		const mapping: CsvMappingJs = Object.fromEntries(
+			Object.entries(chosen)
+				.filter(([, column]) => column)
+				.map(([f, column]) => [f, Number(column)])
+		);
 		emit('submit', mapping);
 	}
 </script>

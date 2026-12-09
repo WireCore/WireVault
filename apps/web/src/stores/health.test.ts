@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import type { ItemJs } from '@wirevault/core-wasm';
 
@@ -161,6 +161,25 @@ test('lock during the leak check stops further range requests', async () => {
 	});
 	await health.run();
 	expect(http.apiFetch).toHaveBeenCalledTimes(1);
+});
+
+test('lock during the rate-limit backoff ends the wait at once', async () => {
+	vi.useFakeTimers();
+	onTestFinished(() => void vi.useRealTimers());
+	add('a', login('A', 'strongAAAA'));
+	http.apiFetch.mockRejectedValue(new ApiError('RL', 429));
+	const health = useHealthStore();
+	let finished = false;
+	const running = health.run().then(() => (finished = true));
+	await vi.advanceTimersByTimeAsync(1000); // inside the 2 s backoff
+	expect(http.apiFetch).toHaveBeenCalledOnce();
+	health.clear();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(finished).toBe(true);
+	expect(vi.getTimerCount()).toBe(0);
+	await running;
+	expect(http.apiFetch).toHaveBeenCalledOnce();
+	expect(health.results).toBeNull();
 });
 
 test('a network error on one prefix leaves it unchecked and keeps the report', async () => {

@@ -171,7 +171,7 @@ test('admin resets the 2FA of the account; its sessions end', async () => {
 	// Reload the list: the guest turned TOTP on after the admin loaded it.
 	await page.getByRole('button', { name: 'Back' }).click();
 	await page.getByRole('link', { name: 'Administration' }).click();
-	const guestRow = page.getByRole('row', { name: new RegExp(GUEST) });
+	const guestRow = page.getByRole('row', { name: GUEST });
 	await expect(guestRow.getByTestId('two-factor')).toHaveText('Yes');
 	await guestRow.getByRole('button', { name: 'Reset 2FA' }).click();
 	await page
@@ -182,7 +182,7 @@ test('admin resets the 2FA of the account; its sessions end', async () => {
 	await shot(page, 'admin-2fa');
 	// The admin's own row has no reset button.
 	await expect(
-		page.getByRole('row', { name: new RegExp(ADMIN) }).getByRole('button', {
+		page.getByRole('row', { name: ADMIN }).getByRole('button', {
 			name: 'Reset 2FA',
 		})
 	).toHaveCount(0);

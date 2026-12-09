@@ -133,6 +133,30 @@ async function guardPasskeyRegistration(ctx: {
 	}
 }
 
+/// A sign-in ends the session this browser had before, named by the session
+/// cookie of the request (never by the body), if it belongs to the same
+/// account and is not the new one: a re-login does not leave it valid until it
+/// expires. With TOTP this happens at the password step, where the plugin
+/// drops the cookie anyway; the verify step then has no old cookie to name.
+async function revokePreviousSession(ctx: {
+	context: AuthContext;
+	getSignedCookie: (
+		name: string,
+		secret: string
+	) => Promise<string | false | null>;
+}): Promise<void> {
+	const fresh = ctx.context.newSession;
+	if (!fresh) return;
+	const token = await ctx.getSignedCookie(
+		ctx.context.authCookies.sessionToken.name,
+		ctx.context.secret
+	);
+	if (!token || token === fresh.session.token) return;
+	const old = await ctx.context.internalAdapter.findSession(token);
+	if (old?.session.userId !== fresh.user.id) return;
+	await ctx.context.internalAdapter.deleteSession(token);
+}
+
 export const auth = betterAuth({
 	// Given explicitly rather than left to better-auth's own reading of the
 	// environment, so that the secret can also come from a file (`_FILE`).
@@ -172,7 +196,10 @@ export const auth = betterAuth({
 				await guardPasskeyRegistration(ctx);
 				return;
 			}
-			if (ctx.path === '/two-factor/generate-backup-codes') {
+			if (
+				ctx.path === '/two-factor/enable' ||
+				ctx.path === '/two-factor/generate-backup-codes'
+			) {
 				await requireFreshSession(ctx);
 				return;
 			}
@@ -207,10 +234,18 @@ export const auth = betterAuth({
 				});
 			}
 		}),
-		// A passkey counts as second factor, but the twoFactor plugin only
-		// stops a password sign-in when TOTP is on: an account with a passkey
+		// Runs before the plugins' after hooks. A sign-in ends the previous
+		// session. A passkey counts as second factor, but the twoFactor plugin
+		// only stops a password sign-in when TOTP is on: an account with a passkey
 		// and without TOTP signs in with the passkey only (A-PK).
 		after: createAuthMiddleware(async (ctx) => {
+			if (
+				ctx.path === '/sign-in/email' ||
+				ctx.path === '/passkey/verify-authentication' ||
+				ctx.path.startsWith('/two-factor/verify-')
+			) {
+				await revokePreviousSession(ctx);
+			}
 			if (ctx.path !== '/sign-in/email') return;
 			const data = ctx.context.newSession;
 			if (

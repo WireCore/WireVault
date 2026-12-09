@@ -46,6 +46,11 @@ jobs:
                   node scripts/version.mjs check --tag "$TAG"
                   echo "version=$TAG" >> "$GITHUB_OUTPUT"
                   case "$TAG" in *-rc.*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+            # Before any image push: a tag without its CHANGELOG section fails here.
+            - name: Check the release notes
+              env:
+                  TAG: ${{ github.ref_name }}
+              run: node scripts/release-notes.mjs "$TAG" >/dev/null
 
     checks:
         needs: verify

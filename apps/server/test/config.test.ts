@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -130,6 +130,10 @@ describe('startupLine', () => {
 		expect(line).not.toMatch(/topsecret/);
 	});
 	test('falls back to the package.json version', () => {
-		expect(startupLine({})).toMatch(/^WireVault 0\.1\.0 starting/);
+		vi.stubEnv('WIREVAULT_VERSION', '');
+		const { version } = JSON.parse(
+			readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+		) as { version: string };
+		expect(startupLine({})).toContain(`WireVault ${version} starting:`);
 	});
 });

@@ -20,7 +20,7 @@ export function csvPreview(
 		row = [];
 	};
 	for (let i = 0; i < text.length && out.length <= rows; i++) {
-		const c = text[i];
+		const c = text.charAt(i);
 		if (quoted) {
 			if (c !== '"') cell += c;
 			else if (text[i + 1] === '"') cell += text[i++];

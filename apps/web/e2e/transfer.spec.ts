@@ -1,12 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import {
-	expect,
-	type BrowserContext,
-	type Download,
-	type Page,
-} from '@playwright/test';
+import { text as streamText } from 'node:stream/consumers';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { assertE2eDatabase, dumpAllRows } from './database';
 import {
 	ADMIN,
@@ -91,13 +86,12 @@ async function downloaded(page: Page, trigger: () => Promise<void>) {
 		page.waitForEvent('download'),
 		trigger(),
 	]);
-	return { file, text: readFileSync(await path(file), 'utf8') };
+	return { file, text: await streamText(await file.createReadStream()) };
 }
-const path = async (file: Download) => await file.path();
 
 async function importFile(page: Page, name: string, password?: string) {
 	await page.locator('input[type=file]').setInputFiles(`${FIXTURES}/${name}`);
-	if (password !== undefined) {
+	if (typeof password === 'string') {
 		await page.getByTestId('import-password').fill(password);
 		await page.getByTestId('import-password-submit').click();
 	}
@@ -161,7 +155,7 @@ test('encrypted export holds items, trash, history, folder, tag and favorite', a
 	expect(file.suggestedFilename()).toMatch(
 		/^wirevault-export-.*\.wvx\.json$/
 	);
-	exportFile = await path(file);
+	exportFile = await file.path();
 	// Encrypted: no marker in the file.
 	for (const marker of [TITLE, USER_1, PASSWORD, FOLDER, TRASHED, TAG])
 		expect(text).not.toContain(marker);
@@ -265,9 +259,9 @@ test('import a Bitwarden JSON, the protected one with a wrong and the right pass
 	await shot(guest, 'import-mapping');
 
 	await guest.getByRole('link', { name: 'Back to the vault' }).click();
-	for (const title of ['Mail', 'Example'])
+	for (const title of [/^Mail\b/, /^Example\b/])
 		await expect(
-			list(guest).getByRole('link', { name: new RegExp(`^${title}\\b`) })
+			list(guest).getByRole('link', { name: title })
 		).toBeVisible();
 	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
 });
@@ -299,7 +293,7 @@ test('SSH key: export as PPK v3 with a passphrase and upload it again', async ()
 	expect(text).toContain('Encryption: aes256-cbc');
 
 	await newItem(guest, 'sshKey', 'Ssh-Reimport-Marker');
-	await guest.locator('input[type=file]').setInputFiles(await path(file));
+	await guest.locator('input[type=file]').setInputFiles(await file.path());
 	await guest.getByTestId('ssh-passphrase').fill(PPK_PASSPHRASE);
 	await guest.getByTestId('ssh-import').click();
 	await expect(guest.getByText(`Fingerprint: ${fingerprint}`)).toBeVisible();

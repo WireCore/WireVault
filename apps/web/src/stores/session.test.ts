@@ -33,3 +33,15 @@ test('sign-out still signs out when locking fails (no WASM)', async () => {
 	expect(signOut).toHaveBeenCalledOnce();
 	expect(session.user).toBeNull();
 });
+
+test('sign-out clears the local state even when the server sign-out fails, passkeysUnknown included', async () => {
+	signOut.mockRejectedValue(new Error('offline'));
+	const session = useSessionStore();
+	session.user = { id: 'u', email: 'a@b.c' };
+	session.passkeys = [{ id: 'p' }];
+	session.passkeysUnknown = true;
+	await session.signOut().catch(() => {});
+	expect(session.user).toBeNull();
+	expect(session.passkeys).toEqual([]);
+	expect(session.passkeysUnknown).toBe(false);
+});

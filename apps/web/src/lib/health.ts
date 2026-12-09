@@ -50,33 +50,43 @@ export function findReused(entries: Entry[]) {
 export const fetchRange = (prefix: string) =>
 	apiFetch<string>(`/api/v1/breach/range/${prefix}`, { raw: true });
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Ends early when `signal` aborts.
+const sleep = (ms: number, signal?: AbortSignal) =>
+	new Promise<void>((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			signal?.removeEventListener('abort', done);
+			resolve();
+		};
+		const timer = setTimeout(done, ms);
+		signal?.addEventListener('abort', done);
+	});
 
 // One request per prefix; 429 RL is retried after 2 s, 4 s and 8 s.
 async function rangeWithBackoff(
 	fetch: (prefix: string) => Promise<string>,
 	prefix: string,
-	isCurrent: () => boolean
+	isCurrent: () => boolean,
+	signal?: AbortSignal
 ) {
-	for (let attempt = 0; ; attempt++) {
+	for (const wait of BACKOFF_MS) {
 		try {
 			return await fetch(prefix);
 		} catch (error) {
-			if (errorCode(error) !== 'RL' || attempt === BACKOFF_MS.length)
-				throw error;
 			// A lock must not wait out the backoff nor send another request.
-			if (!isCurrent()) throw error;
-			await sleep(BACKOFF_MS[attempt]);
+			if (errorCode(error) !== 'RL' || !isCurrent()) throw error;
+			await sleep(wait, signal);
 			if (!isCurrent()) throw error;
 		}
 	}
+	return await fetch(prefix);
 }
 
 /// Breach count per value. Values sharing a prefix share one request, at most
 /// `concurrency` run at once. A prefix that stays rate-limited or fails
 /// upstream or on the network gives 'unchecked'; only `B-OFF` is thrown. Once
 /// `isCurrent` turns false (the vault was locked) it stops at once and returns
-/// what it has.
+/// what it has; `signal` (aborted on lock) also ends a running backoff wait.
 export async function leakCheck(
 	values: string[],
 	opts: {
@@ -84,6 +94,7 @@ export async function leakCheck(
 		fetchRange?: (prefix: string) => Promise<string>;
 		onProgress?: (done: number, total: number) => void;
 		isCurrent?: () => boolean;
+		signal?: AbortSignal;
 	} = {}
 ) {
 	const fetch = opts.fetchRange ?? fetchRange;
@@ -110,7 +121,12 @@ export async function leakCheck(
 		) {
 			const [prefix, group] = next;
 			try {
-				const body = await rangeWithBackoff(fetch, prefix, isCurrent);
+				const body = await rangeWithBackoff(
+					fetch,
+					prefix,
+					isCurrent,
+					opts.signal
+				);
 				for (const { value, suffix } of group)
 					result.set(
 						value,

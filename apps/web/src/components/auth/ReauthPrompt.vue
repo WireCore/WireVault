@@ -69,6 +69,11 @@
 			() => false
 		);
 		busy.value = false;
+		if (ok === 'foreign') {
+			signedOut.value = true;
+			await cancel();
+			return false;
+		}
 		if (!ok) {
 			error.value = t('passkey.signInFailed');
 			return false;

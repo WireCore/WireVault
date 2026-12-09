@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
+import { create as createInvite } from '../../src/services/InviteService';
 import { call } from '../helpers/app';
 import { cookies, totp } from '../helpers/authFlow';
 import { softwareAuthenticator } from '../helpers/webauthn';
@@ -482,4 +483,51 @@ test('reset-2fa script finds the account whatever the case of the email', async 
 	await run('npx', ['tsx', 'src/scripts/reset-2fa.ts', 'V@Example.COM']);
 	expect(await prisma.twoFactor.count()).toBe(0);
 	expect(await prisma.session.count()).toBe(0);
+});
+
+test('a passkey sign-in ends the previous session of the same account, not one of another account', async () => {
+	const cookie = await signUp();
+	const { authenticator } = await addPasskey(cookie);
+	const tokenOf = (jar: string) =>
+		/session_token=([^.;]+)/.exec(decodeURIComponent(jar))?.[1];
+	const signInWith = async (jar: string) => {
+		const challenge = await send(
+			'GET',
+			'/api/auth/passkey/generate-authenticate-options',
+			undefined,
+			jar
+		);
+		const response = await post(
+			'passkey/verify-authentication',
+			{
+				response: authenticator.authenticate(
+					challenge.json<{ challenge: string }>().challenge
+				),
+			},
+			cookies(challenge, jar)
+		);
+		expect(response.statusCode).toBe(200);
+		return cookies(response, jar);
+	};
+
+	const jar = await signInWith(cookie);
+	const sessions = await prisma.session.findMany();
+	expect(sessions.map((s) => s.token)).toEqual([tokenOf(jar)]);
+	expect(tokenOf(jar)).not.toBe(tokenOf(cookie));
+
+	// The cookie of another account stays valid.
+	const admin = await prisma.user.findFirstOrThrow();
+	const { link } = await createInvite(admin.id);
+	const b = await post('sign-up/email', {
+		name: 'b',
+		email: 'b@example.com',
+		password: credentials.password,
+		inviteToken: new URL(link).searchParams.get('invite'),
+	});
+	expect(b.statusCode).toBe(200);
+	const other = cookies(b);
+	await signInWith(other);
+	expect(
+		await prisma.session.count({ where: { token: tokenOf(other) } })
+	).toBe(1);
 });

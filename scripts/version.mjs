@@ -15,7 +15,7 @@ export const VERSION_FILES = [
 ];
 
 // Same pattern as the release tag trigger (no "v").
-const TAG_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$/;
+const TAG_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+|)$/;
 // First version line: top-level in package.json (tab-indented), under [package] in Cargo.toml.
 const JSON_VERSION = /^(\t"version": ")([^"]*)(")/m;
 const TOML_VERSION = /^(version = ")([^"]*)(")/m;

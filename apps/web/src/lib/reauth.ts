@@ -28,14 +28,13 @@ export async function reauthenticate(email: string, password: string) {
 		: true;
 }
 
-/// Signs in again with a passkey: a fresh session without the password. A
-/// passkey of another account than `userId` is refused, its session ended.
+/// Signs in again with a passkey: a fresh session without the password.
+/// `'foreign'`: the passkey of another account than `userId`; the browser now
+/// holds that account's session, the caller must sign out.
 export async function reauthenticateWithPasskey(userId: string) {
 	const { data, error } = await authClient.signIn.passkey();
 	if (error || !data) return false;
-	if ((data as { user?: { id?: string } }).user?.id !== userId) {
-		await authClient.signOut();
-		return false;
-	}
-	return true;
+	return (data as { user?: { id?: string } }).user?.id === userId
+		? true
+		: ('foreign' as const);
 }
