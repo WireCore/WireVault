@@ -1,6 +1,7 @@
 //! SSH key import: detects the format, decrypts if needed and normalises to OpenSSH.
 
 mod detect;
+mod export;
 mod fingerprint;
 mod generate;
 mod legacy_pem;
@@ -13,6 +14,7 @@ use ssh_key::{Algorithm, LineEnding, PrivateKey, PublicKey, public::KeyData};
 use zeroize::Zeroizing;
 
 use detect::Detected;
+pub use export::{SshExportFormat, export};
 pub use generate::{SshGenerateKind, generate};
 
 /// Inputs larger than this are rejected before any parsing.
