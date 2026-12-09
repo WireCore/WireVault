@@ -59,7 +59,8 @@ RUN apk add --no-cache openssl
 WORKDIR /app
 ENV NODE_ENV=production \
     WIREVAULT_VERSION=$VERSION \
-    WEB_ROOT=/app/web
+    WEB_ROOT=/app/web \
+    CHECKPOINT_DISABLE=1
 
 # Only the production dependencies of the server, without install scripts: the
 # Prisma client is already compiled into dist/. Prisma itself is among them so

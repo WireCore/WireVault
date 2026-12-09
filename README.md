@@ -19,13 +19,18 @@ The protocol for clients (formats, KDF bounds, flows, endpoints) is in [docs/CLI
 
 ## Quick start
 
+This is an overview; the exact steps (download the files, create the secrets, set `.env`) are in [docs/self-hosting.md](docs/self-hosting.md).
+
 ```bash
-mkdir wirevault && cd wirevault   # then add the deployment files, see docs/self-hosting.md
-# create ./secrets/ and edit .env (PUBLIC_URL, WIREVAULT_DOMAIN)
+mkdir wirevault && cd wirevault
+# 1. download docker-compose.prod.yml, docker-compose.direct.yml, .env.example (as .env) and deploy/caddy/Caddyfile
+# 2. create ./secrets/ (db_password, db_root_password, database_url, auth_secret)
+# 3. edit .env: PUBLIC_URL and WIREVAULT_DOMAIN
 docker compose up -d --wait
 docker compose logs wirevault
-# open PUBLIC_URL and create the first account (the admin)
 ```
+
+Open `PUBLIC_URL` and create the first account (the admin).
 
 Full guide with secrets, backup, updates and reverse proxies: [docs/self-hosting.md](docs/self-hosting.md). Releasing: [docs/releasing.md](docs/releasing.md). Security reports: [SECURITY.md](SECURITY.md).
 
@@ -64,13 +69,13 @@ docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx 
 
 ## Production image
 
-The image contains the Prisma CLI: apply the migrations before starting the server (in Compose or as an init step), from `/app/apps/server`:
+The image contains the Prisma CLI and its entrypoint migrates the database before it starts the server (`MIGRATE_ON_START=false` skips that). To migrate by hand, the entrypoint runs any other command from `/app`:
 
 ```bash
-docker run --rm -e DATABASE_URL=... -w /app/apps/server <image> npx prisma migrate deploy
+docker run --rm -e DATABASE_URL=... <image> sh -c 'cd apps/server && npx prisma migrate deploy'
 ```
 
-`scripts/smoke-image.sh <image>` does this against a throwaway MariaDB and checks the running server.
+`scripts/smoke-image.sh <image>` starts the image against a throwaway MariaDB (the entrypoint migrates) and checks the running server.
 
 ## Server environment
 
