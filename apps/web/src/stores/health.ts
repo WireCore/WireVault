@@ -1,0 +1,164 @@
+import type { ItemJs } from '@wirevault/core-wasm';
+import { defineStore } from 'pinia';
+import { ref } from 'vue';
+import { errorCode } from '../lib/errors';
+import { checkedFields, findReused, leakCheck } from '../lib/health';
+import { score } from '../lib/passwordStrength';
+import { useItemsStore } from './items';
+import { useSessionStore } from './session';
+
+export type HealthResults = {
+	leaked: { itemId: string; fieldId: string; count: number }[];
+	weak: string[];
+	// Groups of item ids that share a password.
+	reused: string[][];
+	// Values the leak check could not reach (rate limit, upstream error).
+	unchecked: number;
+};
+
+const MIN_LENGTH = 8;
+const MIN_SCORE = 3;
+
+export const useHealthStore = defineStore('health', () => {
+	const results = ref<HealthResults | null>(null);
+	const progress = ref({ done: 0, total: 0 });
+	const disabled = ref(false);
+	const running = ref(false);
+	// Leak hits after saving an item: item id → field id → count.
+	const notices = ref(new Map<string, Map<string, number>>());
+	// Raised by `clear`: a run that was going on meanwhile is discarded.
+	let epoch = 0;
+
+	function clear() {
+		epoch++;
+		results.value = null;
+		progress.value = { done: 0, total: 0 };
+		disabled.value = false;
+		running.value = false;
+		notices.value = new Map();
+	}
+
+	async function run() {
+		if (running.value) return;
+		const mine = epoch;
+		running.value = true;
+		disabled.value = false;
+		results.value = null;
+		progress.value = { done: 0, total: 0 };
+		try {
+			const email = useSessionStore().user?.email;
+			const entries = [...useItemsStore().items.values()]
+				.filter((e) => !e.deletedAt)
+				.map((e) => ({ id: e.id, item: e.item }));
+			const weak: string[] = [];
+			for (const e of entries) {
+				const inputs = [
+					e.item.title,
+					...e.item.sections.flatMap((s) =>
+						s.fields
+							.filter(
+								(f) =>
+									(f.role === 'username' ||
+										f.id === 'username') &&
+									typeof f.value === 'string' &&
+									f.value
+							)
+							.map((f) => f.value as string)
+					),
+					...(email ? [email] : []),
+				];
+				for (const f of checkedFields(e))
+					if (
+						f.role === 'password' &&
+						(f.value.length < MIN_LENGTH ||
+							(await score(f.value, inputs)) < MIN_SCORE)
+					) {
+						weak.push(e.id);
+						break;
+					}
+			}
+			const reused = [...findReused(entries).values()];
+			const fields = entries.flatMap((e) =>
+				checkedFields(e).map((f) => ({ ...f, itemId: e.id }))
+			);
+			const next: HealthResults = {
+				leaked: [],
+				weak,
+				reused,
+				unchecked: 0,
+			};
+			let off = false;
+			let counts = new Map<string, number | 'unchecked'>();
+			try {
+				counts = await leakCheck(
+					fields.map((f) => f.value),
+					{
+						onProgress: (done, total) => {
+							if (mine === epoch)
+								progress.value = { done, total };
+						},
+					}
+				);
+			} catch (error) {
+				if (errorCode(error) !== 'B-OFF') throw error;
+				off = true;
+			}
+			if (mine !== epoch) return;
+			for (const f of fields) {
+				const count = counts.get(f.value);
+				if (count === 'unchecked') next.unchecked++;
+				else if (count)
+					next.leaked.push({
+						itemId: f.itemId,
+						fieldId: f.fieldId,
+						count,
+					});
+			}
+			disabled.value = off;
+			results.value = next;
+		} finally {
+			if (mine === epoch) running.value = false;
+		}
+	}
+
+	/// After saving: leak-checks the fields whose value differs from `base` and
+	/// remembers the hits for the item view. Never throws.
+	async function checkSaved(id: string, saved: ItemJs, base: ItemJs) {
+		const mine = epoch;
+		try {
+			const before = new Map(
+				checkedFields({ id, item: base }).map((f) => [
+					f.fieldId,
+					f.value,
+				])
+			);
+			const changed = checkedFields({ id, item: saved }).filter(
+				(f) => before.get(f.fieldId) !== f.value
+			);
+			if (!changed.length) return;
+			const counts = await leakCheck(changed.map((f) => f.value));
+			if (mine !== epoch) return;
+			const hits = new Map<string, number>();
+			for (const f of changed) {
+				const count = counts.get(f.value);
+				if (typeof count === 'number' && count > 0)
+					hits.set(f.fieldId, count);
+			}
+			if (hits.size) notices.value.set(id, hits);
+			else notices.value.delete(id);
+		} catch {
+			// A failed check must never get in the way of saving.
+		}
+	}
+
+	return {
+		results,
+		progress,
+		disabled,
+		running,
+		notices,
+		run,
+		checkSaved,
+		clear,
+	};
+});

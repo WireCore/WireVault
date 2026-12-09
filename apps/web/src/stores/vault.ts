@@ -5,6 +5,7 @@ import { errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
 import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
+import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useSessionStore } from './session';
 
@@ -283,6 +284,7 @@ export const useVaultStore = defineStore('vault', () => {
 		publicKey = undefined;
 		// Data first, then the handles, then the status the UI reacts to.
 		useItemsStore().clear();
+		useHealthStore().clear();
 		try {
 			await cryptoApi.lockAll();
 		} finally {

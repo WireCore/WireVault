@@ -26,7 +26,10 @@ const crypto = vi.hoisted(() => ({
 	sealUserData: vi.fn(),
 	openUserData: vi.fn(),
 	releaseKey: vi.fn(),
+	breachQuery: vi.fn(),
+	breachCount: vi.fn(),
 }));
+const http = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 const api = vi.hoisted(() => ({
 	sync: vi.fn(),
 	createItem: vi.fn(),
@@ -36,6 +39,7 @@ const ui = vi.hoisted(() => ({ toast: vi.fn(), confirm: vi.fn() }));
 const jsqr = vi.hoisted(() => vi.fn());
 vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../../lib/vaultApi', () => api);
+vi.mock('../../lib/http', () => http);
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('../../stores/vault', () => ({
 	useVaultStore: () => ({
@@ -54,6 +58,7 @@ import { FileUpload } from '@wirecore/wirelayer-vue';
 import ItemEditor from './ItemEditor.vue';
 import { useItemsStore, type DecryptedItem } from '../../stores/items';
 import { useSessionStore } from '../../stores/session';
+import { useHealthStore } from '../../stores/health';
 
 const field = (id: string, type: string, value: unknown = '', extra = {}) => ({
 	id,
@@ -532,4 +537,32 @@ test('an unknown-type field keeps its custom label read-only', async () => {
 	expect(has(w, 'label-f1')).toBe(false);
 	expect(has(w, 'remove-f1')).toBe(false);
 	expect(w.get('[data-testid="field-f1"]').text()).toContain('My passkey');
+});
+
+test('editor shows the leak notice after saving a leaked password and still saves', async () => {
+	crypto.breachQuery.mockResolvedValue({ prefix: 'ABCDE', suffix: 'F0123' });
+	crypto.breachCount.mockResolvedValue(7);
+	http.apiFetch.mockResolvedValue('F0123:7');
+	const w = await newEditor();
+	await id(w, 'title').setValue('Example');
+	await id(w, 'value-password').setValue('hunter2hunter2');
+	await click(w, 'save');
+	await flushPromises();
+	expect(api.createItem).toHaveBeenCalled();
+	expect(w.emitted('saved')).toHaveLength(1);
+	const saved = w.emitted('saved')![0][0] as DecryptedItem;
+	// Only the prefix leaves the client.
+	expect(http.apiFetch).toHaveBeenCalledWith('/api/v1/breach/range/ABCDE', {
+		raw: true,
+	});
+	expect(useHealthStore().notices.get(saved.id)?.get('password')).toBe(7);
+});
+
+test('a failing leak check never blocks the save', async () => {
+	crypto.breachQuery.mockRejectedValue(new Error('boom'));
+	const w = await newEditor();
+	await id(w, 'value-password').setValue('hunter2hunter2');
+	await click(w, 'save');
+	expect(w.emitted('saved')).toHaveLength(1);
+	expect(has(w, 'form-error')).toBe(false);
 });

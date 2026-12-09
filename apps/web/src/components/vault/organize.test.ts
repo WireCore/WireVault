@@ -87,6 +87,7 @@ async function mountVault(url = '/', locale = 'en') {
 			{ path: '/', name: 'home', component: VaultView },
 			{ path: '/items/:id', name: 'item', component: VaultView },
 			{ path: '/settings', name: 'settings', component: stub },
+			{ path: '/health', name: 'health', component: stub },
 			{ path: '/admin', name: 'admin', component: stub },
 			{ path: '/login', name: 'login', component: stub },
 			{ path: '/unlock', name: 'unlock', component: stub },

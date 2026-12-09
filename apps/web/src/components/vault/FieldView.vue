@@ -1,11 +1,20 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Button, CopyButton, Markdown } from '@wirecore/wirelayer-vue';
+	import {
+		Alert,
+		Button,
+		CopyButton,
+		Markdown,
+	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs } from '@wirevault/core-wasm';
 	import TotpCode from './TotpCode.vue';
 
-	const props = defineProps<{ field: FieldJs; label: string }>();
+	const props = defineProps<{
+		field: FieldJs;
+		label: string;
+		leak?: number;
+	}>();
 	// Fired when the user copies a value.
 	const emit = defineEmits<{ copied: [] }>();
 	const { t } = useI18n();
@@ -69,6 +78,9 @@
 <template>
 	<div :data-testid="`field-${field.id}`" class="flex flex-col gap-1">
 		<span class="text-sm font-medium">{{ label }}</span>
+		<Alert v-if="leak" status="warn" data-testid="leak-notice">{{
+			t('health.leakNotice', { count: leak }, leak)
+		}}</Alert>
 		<p v-if="!known">{{ t('vault.unsupportedField') }}</p>
 
 		<template v-else-if="field.type === 'sshKey'">
