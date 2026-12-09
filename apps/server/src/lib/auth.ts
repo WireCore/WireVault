@@ -6,6 +6,7 @@ import {
 	getSessionFromCtx,
 } from 'better-auth/api';
 import { twoFactor } from 'better-auth/plugins';
+import { passkey } from '@better-auth/passkey';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import prisma from 'database';
 import { sendVerificationMail } from 'lib/mails';
@@ -17,6 +18,7 @@ import { BETTER_AUTH_SECRET, PUBLIC_URL, SMTP_HOST } from 'globals';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { takeVerifyAttempt } from 'lib/verifyLimit';
+import { isRequired } from 'services/TwoFactorPolicyService';
 
 /// The client better-auth talks to. During a sign-up it is the transaction of
 /// `inRegistration` (which holds the registration lock), otherwise the plain
@@ -61,6 +63,44 @@ async function verifyingUserId(ctx: {
 	return found?.value ?? null;
 }
 
+/// Under `require-2fa` the last second factor of an account cannot be removed
+/// (A-2FL): deleting the last passkey while TOTP is off, or switching TOTP off
+/// without a passkey. An unknown session or passkey is left to the endpoint.
+async function keepLastFactor(ctx: {
+	path: string;
+	body?: unknown;
+	context: AuthContext;
+}): Promise<void> {
+	if (!(await isRequired())) return;
+	const session = await getSessionFromCtx(ctx as never);
+	if (!session) return;
+	const userId = session.user.id;
+	const deleting = ctx.path === '/passkey/delete-passkey';
+	const id = (ctx.body as { id?: unknown } | undefined)?.id;
+	const passkeys = await prisma.passkey.count({
+		where: {
+			userId,
+			...(deleting && typeof id === 'string' ? { id: { not: id } } : {}),
+		},
+	});
+	const totpLeft = deleting
+		? Boolean(
+				(
+					await prisma.user.findUnique({
+						where: { id: userId },
+						select: { twoFactorEnabled: true },
+					})
+				)?.twoFactorEnabled
+			)
+		: false;
+	if (passkeys === 0 && !totpLeft) {
+		throw new APIError('FORBIDDEN', {
+			code: ErrorCodes.TWO_FACTOR_LAST,
+			message: ErrorCodes.TWO_FACTOR_LAST,
+		});
+	}
+}
+
 export const auth = betterAuth({
 	// Given explicitly rather than left to better-auth's own reading of the
 	// environment, so that the secret can also come from a file (`_FILE`).
@@ -81,6 +121,13 @@ export const auth = betterAuth({
 	hooks: {
 		// 5 verify attempts per minute and account, whatever the address.
 		before: createAuthMiddleware(async (ctx) => {
+			if (
+				ctx.path === '/passkey/delete-passkey' ||
+				ctx.path === '/two-factor/disable'
+			) {
+				await keepLastFactor(ctx);
+				return;
+			}
 			if (
 				ctx.path !== '/two-factor/verify-totp' &&
 				ctx.path !== '/two-factor/verify-backup-code'
@@ -182,7 +229,15 @@ export const auth = betterAuth({
 		// create a token without it; without SMTP only the admin gets a link.
 		sendResetPassword: (data) => onResetPassword(data),
 	},
-	plugins: [twoFactor({ issuer: 'WireVault' })],
+	plugins: [
+		twoFactor({ issuer: 'WireVault' }),
+		passkey({
+			rpID: new URL(PUBLIC_URL ?? '').hostname,
+			rpName: 'WireVault',
+			origin: PUBLIC_URL,
+			authenticatorSelection: { userVerification: 'required' },
+		}),
+	],
 	emailVerification: {
 		sendOnSignUp: Boolean(SMTP_HOST),
 		sendVerificationEmail: async ({ user, url }, request) => {
