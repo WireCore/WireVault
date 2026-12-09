@@ -1,5 +1,11 @@
 import { betterAuth } from 'better-auth';
-import { APIError } from 'better-auth/api';
+import type { AuthContext } from '@better-auth/core';
+import {
+	APIError,
+	createAuthMiddleware,
+	getSessionFromCtx,
+} from 'better-auth/api';
+import { twoFactor } from 'better-auth/plugins';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import prisma from 'database';
 import { sendVerificationMail } from 'lib/mails';
@@ -10,6 +16,7 @@ import { decideRole, registrationScope } from 'services/InstanceService';
 import { BETTER_AUTH_SECRET, PUBLIC_URL, SMTP_HOST } from 'globals';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
+import { takeVerifyAttempt } from 'lib/verifyLimit';
 
 /// The client better-auth talks to. During a sign-up it is the transaction of
 /// `inRegistration` (which holds the registration lock), otherwise the plain
@@ -32,6 +39,28 @@ function toLoginPage(url: string): string {
 	return link.toString();
 }
 
+/// The account a verify request is for: the session's user, or the one the
+/// sign-in challenge cookie belongs to. Unknown: the endpoint refuses it itself.
+async function verifyingUserId(ctx: {
+	context: AuthContext;
+	getSignedCookie: (
+		name: string,
+		secret: string
+	) => Promise<string | false | null>;
+}): Promise<string | null> {
+	const session = await getSessionFromCtx(ctx as never);
+	if (session) return session.user.id;
+	const cookie = ctx.context.createAuthCookie('two_factor');
+	const identifier = await ctx.getSignedCookie(
+		cookie.name,
+		ctx.context.secret
+	);
+	if (!identifier) return null;
+	const found =
+		await ctx.context.internalAdapter.findVerificationValue(identifier);
+	return found?.value ?? null;
+}
+
 export const auth = betterAuth({
 	// Given explicitly rather than left to better-auth's own reading of the
 	// environment, so that the secret can also come from a file (`_FILE`).
@@ -40,7 +69,32 @@ export const auth = betterAuth({
 	// Three attempts per ten seconds for sign-in and sign-up, three per minute
 	// for mails. Enabled regardless of `NODE_ENV`. `routes/auth.route.ts` sets
 	// the address from `request.ip`; the counter lives in memory.
-	rateLimit: { enabled: true },
+	rateLimit: {
+		enabled: true,
+		// Per address and path; replaces the plugin's own 3 per 10 s. The
+		// per-account limit is the `before` hook below.
+		customRules: {
+			'/two-factor/verify-totp': { window: 60, max: 5 },
+			'/two-factor/verify-backup-code': { window: 60, max: 5 },
+		},
+	},
+	hooks: {
+		// 5 verify attempts per minute and account, whatever the address.
+		before: createAuthMiddleware(async (ctx) => {
+			if (
+				ctx.path !== '/two-factor/verify-totp' &&
+				ctx.path !== '/two-factor/verify-backup-code'
+			) {
+				return;
+			}
+			const userId = await verifyingUserId(ctx);
+			if (userId && !takeVerifyAttempt(userId)) {
+				throw new APIError('TOO_MANY_REQUESTS', {
+					message: 'Too many requests. Please try again later.',
+				});
+			}
+		}),
+	},
 	database: prismaAdapter(scopedClient, { provider: 'mysql' }),
 	user: {
 		additionalFields: {
@@ -119,6 +173,7 @@ export const auth = betterAuth({
 		// create a token without it; without SMTP only the admin gets a link.
 		sendResetPassword: (data) => onResetPassword(data),
 	},
+	plugins: [twoFactor({ issuer: 'WireVault' })],
 	emailVerification: {
 		sendOnSignUp: Boolean(SMTP_HOST),
 		sendVerificationEmail: async ({ user, url }, request) => {

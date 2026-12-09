@@ -41,8 +41,24 @@ model User {
   vaults        Vault[]
   folders       Folder[]
   itemMetas     ItemUserMeta[]
+  /// Set by better-auth's `twoFactor` plugin once the authenticator is confirmed.
+  twoFactorEnabled Boolean     @default(false)
+  twoFactor     TwoFactor?
 
   @@unique([email])
+}
+
+/// TOTP secret and backup codes of `twoFactor` (both encrypted with
+/// `BETTER_AUTH_SECRET` by better-auth).
+model TwoFactor {
+  id                      String    @id
+  secret                  String    @db.Text
+  backupCodes             String    @db.Text
+  userId                  String    @unique
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verified                Boolean   @default(true)
+  failedVerificationCount Int       @default(0)
+  lockedUntil             DateTime?
 }
 
 model Session {
