@@ -27,10 +27,13 @@
 	const needLogin = ref(false);
 	const error = ref('');
 	const done = ref(false);
+	const unmarked = ref(false);
+	const serverWarning = ref(false);
 	const busy = ref(false);
 
 	async function submit() {
 		error.value = '';
+		serverWarning.value = false;
 		if (password.value !== confirm.value) {
 			error.value = t('vault.mismatch');
 			return;
@@ -51,10 +54,14 @@
 				}
 				needLogin.value = false;
 			}
-			await vault.recover(code.value, password.value);
+			unmarked.value = !(await vault.recover(code.value, password.value))
+				.marked;
 			done.value = true;
 		} catch (e) {
+			const message = (e as Error).message;
 			if (errorCode(e) === 'A-RA') needLogin.value = true;
+			else if (message === 'KEY_MISMATCH' || message === 'KDF_PARAMS')
+				serverWarning.value = true;
 			else
 				error.value =
 					(e as Error).message === 'DECRYPT_FAILED'
@@ -75,6 +82,9 @@
 	>
 		<div v-if="done" class="flex flex-col gap-4">
 			<Alert status="success">{{ t('vault.recovered') }}</Alert>
+			<Alert v-if="unmarked" status="warn">{{
+				t('vault.recoveredUnmarked')
+			}}</Alert>
 			<Button block @click="router.push({ name: 'home' })">{{
 				t('vault.recoveredContinue')
 			}}</Button>
@@ -107,6 +117,9 @@
 					/>
 				</Field>
 			</template>
+			<Alert v-if="serverWarning" status="danger">{{
+				t('vault.serverMismatch')
+			}}</Alert>
 			<Alert v-if="error" status="danger">{{ error }}</Alert>
 			<Button type="submit" block :loading="busy">{{
 				t('vault.recoverSubmit')

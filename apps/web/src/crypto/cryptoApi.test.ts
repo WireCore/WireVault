@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { createCryptoApi } from './cryptoApi';
+import { expect, test, vi } from 'vitest';
+import { createCryptoApi, cryptoApi } from './cryptoApi';
 
 test('cryptoApi never returns a private key field', async () => {
 	// The worker answers with what the WASM export gives: a handle, no key.
@@ -20,4 +20,11 @@ test('cryptoApi never returns a private key field', async () => {
 	expect(calls).toEqual([
 		{ type: 'setupAccount', args: ['u1', 1, 'master'] },
 	]);
+});
+
+test('lockAll does not start the worker when it was never started', async () => {
+	const worker = vi.fn();
+	vi.stubGlobal('Worker', worker);
+	await cryptoApi.lockAll();
+	expect(worker).not.toHaveBeenCalled();
 });

@@ -6,6 +6,7 @@ const crypto = vi.hoisted(() => ({
 	setupAccount: vi.fn(),
 	unlockAccount: vi.fn(),
 	rewrapPassword: vi.fn(),
+	newRecoveryCodes: vi.fn(),
 	releaseKey: vi.fn(),
 	lockAll: vi.fn(),
 }));
@@ -13,6 +14,7 @@ const keys = vi.hoisted(() => ({
 	getMyKeys: vi.fn(),
 	createMyKeys: vi.fn(),
 	replacePasswordWrap: vi.fn(),
+	replaceRecoveryWraps: vi.fn(),
 	markRecoveryUsed: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
@@ -234,4 +236,114 @@ test('fresh page load starts locked even if keys exist', async () => {
 	keys.getMyKeys.mockResolvedValue(null);
 	await vault.init();
 	expect(vault.status).toBe('no-keys');
+});
+
+test('change master password rewraps and PUTs the new wrap, keeps the session unlocked', async () => {
+	const vault = store();
+	await vault.setup(STRONG);
+	vault.acknowledgeCodes();
+	keys.getMyKeys.mockResolvedValue(stored([]));
+	crypto.rewrapPassword.mockResolvedValue(wrap(4));
+	await expect(vault.changeMasterPassword('short')).rejects.toThrow(
+		'WEAK_PASSWORD'
+	);
+	await vault.changeMasterPassword('another horse battery staple 77!');
+	expect(crypto.rewrapPassword).toHaveBeenCalledWith(
+		5,
+		'u1',
+		1,
+		'another horse battery staple 77!'
+	);
+	expect(keys.replacePasswordWrap).toHaveBeenCalledWith(wrap(4));
+	expect(vault.status).toBe('unlocked');
+	// A refused PUT (A-RA) keeps the vault unlocked too.
+	keys.replacePasswordWrap.mockRejectedValue(apiError('A-RA', 403));
+	await expect(
+		vault.changeMasterPassword('another horse battery staple 77!')
+	).rejects.toMatchObject({ code: 'A-RA' });
+	expect(vault.status).toBe('unlocked');
+});
+
+test('regenerate recovery codes replaces all wraps and shows the new codes once', async () => {
+	const vault = store();
+	await vault.setup(STRONG);
+	vault.acknowledgeCodes();
+	keys.getMyKeys.mockResolvedValue(stored([]));
+	crypto.newRecoveryCodes.mockResolvedValue(codes);
+	await vault.regenerateRecoveryCodes();
+	expect(crypto.newRecoveryCodes).toHaveBeenCalledWith(5, 'u1', 1);
+	expect(keys.replaceRecoveryWraps).toHaveBeenCalledWith(
+		codes.map((c) => ({ ...c.wrap, label: c.label }))
+	);
+	expect(vault.recoveryCodes).toEqual(codes.map((c) => c.code));
+	// Nothing shown if the server refused.
+	vault.acknowledgeCodes();
+	keys.replaceRecoveryWraps.mockRejectedValue(apiError('A-RA', 403));
+	await expect(vault.regenerateRecoveryCodes()).rejects.toMatchObject({
+		code: 'A-RA',
+	});
+	expect(vault.recoveryCodes).toEqual([]);
+});
+
+test('setup on 409 K-EX remembers that keys exist, until unlock', async () => {
+	const vault = store();
+	keys.createMyKeys.mockRejectedValue(apiError('K-EX', 409));
+	await vault.setup(STRONG);
+	expect(vault.keysExisted).toBe(true);
+	keys.getMyKeys.mockResolvedValue(
+		stored([
+			{
+				id: 'w1',
+				type: 'password',
+				label: null,
+				usedAt: null,
+				...wrap(1),
+			},
+		])
+	);
+	crypto.unlockAccount.mockResolvedValue(3);
+	await vault.unlock('x');
+	expect(vault.keysExisted).toBe(false);
+});
+
+test('recover stays unlocked when only marking the code as used fails', async () => {
+	const vault = store();
+	keys.getMyKeys.mockResolvedValue(
+		stored([
+			{
+				id: 'r1',
+				type: 'recovery_code',
+				label: 'AAAA',
+				usedAt: null,
+				...wrap(1),
+			},
+		])
+	);
+	crypto.unlockAccount.mockResolvedValue(8);
+	crypto.rewrapPassword.mockResolvedValue(wrap(4));
+	keys.markRecoveryUsed.mockRejectedValue(new Error('boom'));
+	const result = await vault.recover('AAAA-1', STRONG);
+	expect(result).toEqual({ marked: false });
+	expect(crypto.releaseKey).not.toHaveBeenCalled();
+	expect(vault.status).toBe('unlocked');
+});
+
+test('recover normalizes the code like the core before picking the label', async () => {
+	const vault = store();
+	const rw = (id: string, label: string, n: number) => ({
+		id,
+		type: 'recovery_code',
+		label,
+		usedAt: null,
+		...wrap(n),
+	});
+	keys.getMyKeys.mockResolvedValue(
+		stored([rw('r2', 'BBBB', 2), rw('r1', '0A11', 1)])
+	);
+	crypto.unlockAccount.mockResolvedValue(8);
+	crypto.rewrapPassword.mockResolvedValue(wrap(4));
+	// " o-al" -> "0A1" + next char: O->0, L->1, dashes and spaces dropped.
+	await vault.recover(' o-a l1-xxxx', STRONG);
+	expect(crypto.unlockAccount).toHaveBeenCalledOnce();
+	expect(keys.markRecoveryUsed).toHaveBeenCalledWith('r1');
 });

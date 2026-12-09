@@ -33,10 +33,14 @@ export const useSessionStore = defineStore('session', () => {
 
 	async function signOut() {
 		const vault = useVaultStore();
-		await vault.lock();
-		vault.reset();
-		await authClient.signOut();
-		user.value = null;
+		// Signing out must not depend on the WASM worker.
+		try {
+			await vault.lock();
+		} finally {
+			vault.reset();
+			await authClient.signOut();
+			user.value = null;
+		}
 	}
 
 	return { user, instance, loaded, load, signOut };

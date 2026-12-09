@@ -22,6 +22,14 @@
 	>
 		<p>{{ t('home.locked') }}</p>
 		<template #footer>
+			<RouterLink :to="{ name: 'settings' }">{{
+				t('home.settings')
+			}}</RouterLink>
+			<RouterLink
+				v-if="session.user?.instanceRole === 'admin'"
+				:to="{ name: 'admin' }"
+				>{{ t('home.admin') }}</RouterLink
+			>
 			<Button variant="secondary" @click="signOut">{{
 				t('home.signOut')
 			}}</Button>

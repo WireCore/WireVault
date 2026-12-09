@@ -57,6 +57,9 @@
 					required
 				/>
 			</Field>
+			<Alert v-if="vault.keysExisted" status="info">{{
+				t('vault.keysExisted')
+			}}</Alert>
 			<Alert v-if="serverWarning" status="danger">{{
 				t('vault.serverMismatch')
 			}}</Alert>

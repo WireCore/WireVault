@@ -11,6 +11,7 @@ vi.mock('./lib/keysApi', () => ({ getMyKeys: () => getMyKeys() }));
 vi.mock('./crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
 
 import { createAppRouter } from './router';
+import { useVaultStore } from './stores/vault';
 
 function instance(registration: string) {
 	vi.stubGlobal(
@@ -69,4 +70,27 @@ test('router keeps a signed-in user with keys on /unlock until unlocked, and wit
 	getMyKeys.mockResolvedValue(null);
 	expect(await go('/')).toBe('/master-password');
 	expect(await go('/unlock')).toBe('/master-password');
+});
+
+test('admin route is hidden and guarded for non-admins', async () => {
+	instance('invite');
+	const open = async (role: string) => {
+		getSession.mockResolvedValue({
+			data: { user: { id: 'u', email: 'a@b.c', instanceRole: role } },
+		});
+		setActivePinia(createPinia());
+		const vault = useVaultStore();
+		vault.checked = true;
+		vault.status = 'unlocked';
+		const router = createAppRouter(createMemoryHistory());
+		await router.push('/admin');
+		return router.currentRoute.value.path;
+	};
+	expect(await open('user')).toBe('/');
+	expect(await open('admin')).toBe('/admin');
+});
+
+test('reset-password is reachable without a session', async () => {
+	instance('invite');
+	expect(await go('/reset-password/TOK')).toBe('/reset-password/TOK');
 });
