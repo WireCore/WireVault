@@ -21,9 +21,7 @@
 		"toLogin": "Already have an account? Sign in"
 	},
 	"home": {
-		"title": "Welcome",
 		"signedInAs": "Signed in as {email}",
-		"locked": "The vault is locked.",
 		"signOut": "Sign out",
 		"settings": "Settings",
 		"admin": "Administration"
@@ -61,9 +59,43 @@
 		"recoveredContinue": "Continue",
 		"keysExisted": "This account already has keys. If you didn't save recovery codes, create new ones in Settings after unlocking.",
 		"recoveredUnmarked": "The recovery code could not be marked as used on the server. Your vault is unlocked; this code may still work, so do not rely on it and create new recovery codes soon.",
+		"unreadableName": "Unreadable vault name",
 		"defaultName": "Private",
 		"backToUnlock": "Back to unlock",
-		"recoveryNotSaved": "The new recovery codes could not be saved. Your old codes still work."
+		"recoveryNotSaved": "The new recovery codes could not be saved. Your old codes still work.",
+		"show": "Show",
+		"hide": "Hide",
+		"unsupportedField": "This field is not supported by this version.",
+		"unreadable": "This item cannot be read.",
+		"totpRemaining": "{seconds} s remaining",
+		"totpInvalid": "The one-time password secret is not valid.",
+		"search": "Search",
+		"sortBy": "Sort by",
+		"sortName": "Name",
+		"sortModified": "Modified",
+		"sortCreated": "Created",
+		"sortLastUsed": "Last used",
+		"filterAll": "All items",
+		"filterFavorites": "Favorites",
+		"filterTrash": "Trash",
+		"sectionTypes": "Types",
+		"sectionFolders": "Folders",
+		"sectionTags": "Tags",
+		"navLabel": "Vault",
+		"listLabel": "Items",
+		"empty": "No items here.",
+		"pickItem": "Select an item to see its details.",
+		"loadFailed": "The vault could not be loaded.",
+		"copy": "Copy {label}",
+		"lock": "Lock",
+		"yes": "Yes",
+		"no": "No",
+		"untitled": "(untitled)",
+		"sshType": "Key type",
+		"sshFingerprint": "Fingerprint",
+		"sshPublic": "Public key",
+		"sshPrivate": "Private key",
+		"modified": "Modified {date}"
 	},
 	"errors": {
 		"generic": "Something went wrong. Please try again.",
@@ -137,5 +169,67 @@
 		"title": "Server not reachable",
 		"subtitle": "The server did not answer. Check your connection.",
 		"retry": "Try again"
+	},
+	"templates": {
+		"login": {
+			"name": "Login",
+			"fields": {
+				"username": "Username",
+				"password": "Password",
+				"url": "Website",
+				"totp": "One-time password",
+				"notes": "Notes"
+			}
+		},
+		"note": {
+			"name": "Note",
+			"fields": {
+				"notes": "Notes"
+			}
+		},
+		"card": {
+			"name": "Card",
+			"fields": {
+				"cardholder": "Cardholder",
+				"number": "Card number",
+				"expiry": "Expiry",
+				"cvv": "Security code",
+				"pin": "PIN",
+				"notes": "Notes"
+			}
+		},
+		"identity": {
+			"name": "Identity",
+			"fields": {
+				"firstName": "First name",
+				"lastName": "Last name",
+				"email": "Email",
+				"phone": "Phone",
+				"address": "Address",
+				"birthDate": "Date of birth",
+				"company": "Company",
+				"notes": "Notes"
+			}
+		},
+		"sshKey": {
+			"name": "SSH key",
+			"fields": {
+				"key": "Key",
+				"notes": "Notes"
+			}
+		},
+		"apiCredential": {
+			"name": "API credential",
+			"fields": {
+				"token": "Token",
+				"username": "Username",
+				"url": "URL",
+				"expires": "Expires",
+				"notes": "Notes"
+			}
+		},
+		"sections": {
+			"env": "Environment variables"
+		}
 	}
 }

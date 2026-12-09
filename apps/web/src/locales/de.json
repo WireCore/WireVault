@@ -21,9 +21,7 @@
 		"toLogin": "Schon ein Konto? Anmelden"
 	},
 	"home": {
-		"title": "Willkommen",
 		"signedInAs": "Angemeldet als {email}",
-		"locked": "Der Tresor ist gesperrt.",
 		"signOut": "Abmelden",
 		"settings": "Einstellungen",
 		"admin": "Verwaltung"
@@ -61,9 +59,43 @@
 		"recoveredContinue": "Weiter",
 		"keysExisted": "Dieses Konto hat bereits Schlüssel. Falls du keine Recovery-Codes gespeichert hast, erzeuge nach dem Entsperren in den Einstellungen neue.",
 		"recoveredUnmarked": "Der Recovery-Code konnte auf dem Server nicht als benutzt markiert werden. Dein Tresor ist entsperrt; dieser Code funktioniert eventuell noch, verlass dich also nicht darauf und erzeuge bald neue Recovery-Codes.",
+		"unreadableName": "Name nicht lesbar",
 		"defaultName": "Privat",
 		"backToUnlock": "Zurück zum Entsperren",
-		"recoveryNotSaved": "Die neuen Wiederherstellungscodes konnten nicht gespeichert werden. Deine alten Codes gelten weiter."
+		"recoveryNotSaved": "Die neuen Wiederherstellungscodes konnten nicht gespeichert werden. Deine alten Codes gelten weiter.",
+		"show": "Anzeigen",
+		"hide": "Verbergen",
+		"unsupportedField": "Dieses Feld wird von dieser Version nicht unterstützt.",
+		"unreadable": "Dieser Eintrag kann nicht gelesen werden.",
+		"totpRemaining": "noch {seconds} s",
+		"totpInvalid": "Das Geheimnis des Einmalpassworts ist ungültig.",
+		"search": "Suchen",
+		"sortBy": "Sortieren nach",
+		"sortName": "Name",
+		"sortModified": "Geändert",
+		"sortCreated": "Erstellt",
+		"sortLastUsed": "Zuletzt genutzt",
+		"filterAll": "Alle Einträge",
+		"filterFavorites": "Favoriten",
+		"filterTrash": "Papierkorb",
+		"sectionTypes": "Typen",
+		"sectionFolders": "Ordner",
+		"sectionTags": "Tags",
+		"navLabel": "Tresor",
+		"listLabel": "Einträge",
+		"empty": "Hier sind keine Einträge.",
+		"pickItem": "Wähle einen Eintrag, um die Details zu sehen.",
+		"loadFailed": "Der Tresor konnte nicht geladen werden.",
+		"copy": "{label} kopieren",
+		"lock": "Sperren",
+		"yes": "Ja",
+		"no": "Nein",
+		"untitled": "(ohne Titel)",
+		"sshType": "Schlüsseltyp",
+		"sshFingerprint": "Fingerabdruck",
+		"sshPublic": "Öffentlicher Schlüssel",
+		"sshPrivate": "Privater Schlüssel",
+		"modified": "Geändert {date}"
 	},
 	"errors": {
 		"generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
@@ -137,5 +169,67 @@
 		"title": "Server nicht erreichbar",
 		"subtitle": "Der Server hat nicht geantwortet. Prüfe deine Verbindung.",
 		"retry": "Erneut versuchen"
+	},
+	"templates": {
+		"login": {
+			"name": "Zugangsdaten",
+			"fields": {
+				"username": "Benutzername",
+				"password": "Passwort",
+				"url": "Webseite",
+				"totp": "Einmalpasswort",
+				"notes": "Notizen"
+			}
+		},
+		"note": {
+			"name": "Notiz",
+			"fields": {
+				"notes": "Notizen"
+			}
+		},
+		"card": {
+			"name": "Karte",
+			"fields": {
+				"cardholder": "Karteninhaber",
+				"number": "Kartennummer",
+				"expiry": "Ablaufdatum",
+				"cvv": "Sicherheitscode",
+				"pin": "PIN",
+				"notes": "Notizen"
+			}
+		},
+		"identity": {
+			"name": "Identität",
+			"fields": {
+				"firstName": "Vorname",
+				"lastName": "Nachname",
+				"email": "E-Mail",
+				"phone": "Telefon",
+				"address": "Adresse",
+				"birthDate": "Geburtsdatum",
+				"company": "Firma",
+				"notes": "Notizen"
+			}
+		},
+		"sshKey": {
+			"name": "SSH-Schlüssel",
+			"fields": {
+				"key": "Schlüssel",
+				"notes": "Notizen"
+			}
+		},
+		"apiCredential": {
+			"name": "API-Zugang",
+			"fields": {
+				"token": "Token",
+				"username": "Benutzername",
+				"url": "URL",
+				"expires": "Läuft ab",
+				"notes": "Notizen"
+			}
+		},
+		"sections": {
+			"env": "Umgebungsvariablen"
+		}
 	}
 }

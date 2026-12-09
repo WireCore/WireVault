@@ -9,6 +9,8 @@ import { ApiError } from './lib/errors';
 import { useSessionStore } from './stores/session';
 import { useVaultStore } from './stores/vault';
 
+const vaultView = () => import('./views/VaultView.vue');
+
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
 	const router = createRouter({
 		history,
@@ -72,11 +74,8 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				meta: { admin: true },
 				component: () => import('./views/AdminView.vue'),
 			},
-			{
-				path: '/',
-				name: 'home',
-				component: () => import('./views/HomeView.vue'),
-			},
+			{ path: '/', name: 'home', component: vaultView },
+			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },
 		],
 	});

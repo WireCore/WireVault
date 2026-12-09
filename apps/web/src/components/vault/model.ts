@@ -1,0 +1,129 @@
+import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
+import type { DecryptedItem, Folder, Meta } from '../../stores/items';
+
+export type Filter =
+	| { kind: 'all' | 'favorites' | 'trash' }
+	| { kind: 'type' | 'folder' | 'tag'; value: string };
+export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
+
+export const NO_META: Meta = {
+	folderId: null,
+	tags: [],
+	favorite: false,
+	lastUsedAt: null,
+};
+
+/// Lowercase, no diacritics: "Café" and "cafe" meet.
+export const fold = (text: string) =>
+	text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+const fieldsOf = (item: ItemJs) => item.sections.flatMap((s) => s.fields);
+const str = (field?: FieldJs) =>
+	typeof field?.value === 'string' ? field.value : '';
+const byId = (item: ItemJs, id: string) =>
+	fieldsOf(item).find((f) => f.id === id);
+
+/// The creation time, which a UUIDv7 carries in its first 48 bits.
+export const createdAt = (id: string) =>
+	parseInt(id.replaceAll('-', '').slice(0, 12), 16) || 0;
+
+/// The line under the title, per type.
+export function subtitle(item: ItemJs): string {
+	switch (item.type) {
+		case 'login': {
+			const user = str(
+				fieldsOf(item).find((f) => f.role === 'username') ??
+					byId(item, 'username')
+			);
+			if (user) return user;
+			try {
+				return new URL(str(byId(item, 'url'))).host;
+			} catch {
+				return '';
+			}
+		}
+		case 'card': {
+			const number = str(byId(item, 'number')).replace(/\s/g, '');
+			return number ? `•••• ${number.slice(-4)}` : '';
+		}
+		case 'identity':
+			return [str(byId(item, 'firstName')), str(byId(item, 'lastName'))]
+				.filter(Boolean)
+				.join(' ');
+		case 'sshKey': {
+			const key = byId(item, 'key')?.value as
+				{ fingerprint?: string } | undefined;
+			const print = key?.fingerprint ?? '';
+			return print.length > 24 ? `${print.slice(0, 24)}…` : print;
+		}
+		case 'apiCredential':
+			return str(byId(item, 'url'));
+		case 'note':
+			return str(byId(item, 'notes')).split('\n')[0];
+		default:
+			return '';
+	}
+}
+
+/// What the search looks at: never a `concealed` value.
+function haystack(entry: DecryptedItem, meta: Meta, folders: Folder[]) {
+	const folder = folders.find((f) => f.id === meta.folderId)?.name ?? '';
+	return fold(
+		[
+			entry.item.title,
+			...fieldsOf(entry.item)
+				.filter((f) => ['text', 'url', 'email'].includes(f.type))
+				.map((f) => str(f)),
+			...meta.tags,
+			folder,
+		].join('\n')
+	);
+}
+
+/// The folder and all its subfolders.
+function withSubfolders(id: string, folders: Folder[]) {
+	const ids = new Set([id]);
+	for (let size = 0; size !== ids.size;) {
+		size = ids.size;
+		for (const f of folders)
+			if (f.parentId && ids.has(f.parentId)) ids.add(f.id);
+	}
+	return ids;
+}
+
+export function visible(
+	all: Iterable<DecryptedItem>,
+	metas: Map<string, Meta>,
+	folders: Folder[],
+	filter: Filter,
+	query: string,
+	sort: Sort
+) {
+	const meta = (e: DecryptedItem) => metas.get(e.id) ?? NO_META;
+	const subtree =
+		filter.kind === 'folder' ? withSubfolders(filter.value, folders) : null;
+	const needle = fold(query.trim());
+	const list = [...all].filter((e) => {
+		if (filter.kind === 'trash') return e.deletedAt !== null;
+		if (e.deletedAt) return false;
+		const m = meta(e);
+		if (filter.kind === 'favorites' && !m.favorite) return false;
+		if (filter.kind === 'type' && e.item.type !== filter.value)
+			return false;
+		if (filter.kind === 'tag' && !m.tags.includes(filter.value))
+			return false;
+		if (subtree && !(m.folderId && subtree.has(m.folderId))) return false;
+		return !needle || haystack(e, m, folders).includes(needle);
+	});
+	const time = (e: DecryptedItem) =>
+		Date.parse(
+			sort === 'lastUsed' ? (meta(e).lastUsedAt ?? '') : e.updatedAt
+		) || 0;
+	return list.sort((a, b) =>
+		sort === 'name'
+			? a.item.title.localeCompare(b.item.title)
+			: sort === 'created'
+				? createdAt(b.id) - createdAt(a.id)
+				: time(b) - time(a)
+	);
+}
