@@ -130,7 +130,9 @@ proxy terminates HTTPS. See [section 4](#4-https-and-reverse-proxies) for
 
 ## 4. HTTPS and reverse proxies
 
-**Caddy** is mode A above (tested by `scripts/smoke-compose.sh`).
+**Caddy** is mode A above. `scripts/smoke-compose.sh` tests the setup with
+`CADDY_TLS=internal` and checks that the Caddyfile parses in the default ACME
+setting; issuing a real Let's Encrypt certificate is not tested.
 
 **Your own proxy** (mode B). WireVault speaks plain HTTP on
 `127.0.0.1:${WIREVAULT_PORT:-8080}`. The proxy must forward `Host` and set
@@ -203,7 +205,7 @@ noted):
 | `WIREVAULT_VERSION`                   | `0.1`                          | Image tag of `wirecore/wirevault`.                                                                                          |
 | `WIREVAULT_IMAGE`                     | `wirecore/wirevault:<version>` | Full image name; overrides the version. Set it in `.env`, not as a shell variable.                                          |
 | `WIREVAULT_DOMAIN`                    | empty                          | Mode A: the domain Caddy serves; must match `PUBLIC_URL`.                                                                   |
-| `CADDY_TLS`                           | empty                          | Empty: Let's Encrypt. `internal`: Caddy's own CA.                                                                           |
+| `CADDY_TLS`                           | `acme`                         | `acme`: Let's Encrypt. `internal`: Caddy's own CA.                                                                          |
 | `CADDY_BIND`                          | `0.0.0.0`                      | Mode A: address Caddy binds.                                                                                                |
 | `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT` | `80`, `443`                    | Mode A: host ports of Caddy.                                                                                                |
 | `WIREVAULT_PORT`                      | `8080`                         | Mode B: port on `127.0.0.1`.                                                                                                |
@@ -361,8 +363,9 @@ Set the mode in `.env` (`HIBP_MODE=offline`) and run `docker compose up -d`.
   proxy.
 - No telemetry: the only outgoing connections are the optional leak-check
   request (`online` mode, hash prefix only) and your SMTP server. The Prisma
-  CLI that migrates at start has its update checkpoint disabled in the image
-  (`CHECKPOINT_DISABLE=1`).
+  CLI that migrates at start has its update checkpoint and npm its update
+  notifier disabled in the image (`CHECKPOINT_DISABLE=1`,
+  `NPM_CONFIG_UPDATE_NOTIFIER=false`).
 - Emergency 2FA reset: `reset-2fa.js`, see section 3.
 - Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
 
@@ -382,6 +385,8 @@ missing`, `DATABASE_URL_FILE ... cannot be read`). A failed migration
   and `PUBLIC_URL` match. Mode B: the proxy must target `127.0.0.1:8080` (or
   `WIREVAULT_PORT`), and `COMPOSE_FILE` must include
   `docker-compose.direct.yml`.
+- **Caddy fails with `unrecognized global option: encode`**: `WIREVAULT_DOMAIN`
+  is empty, so Caddy reads the site block as global options. Set it in `.env`.
 - **Passkeys or sign-in do not work**: `PUBLIC_URL` must be exactly the
   address in the browser's address bar, with `https://`.
 - **No mail**: without `SMTP_HOST` nothing is sent (invitations come back as

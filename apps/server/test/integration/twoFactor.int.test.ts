@@ -307,6 +307,21 @@ test('a password sign-in ends the session its cookie names, only for the same ac
 	);
 });
 
+test('a failed password sign-in does not end the session its cookie names', async () => {
+	const first = cookies(
+		await post('sign-up/email', { name: 'a', ...credentials })
+	);
+	const wrong = await post(
+		'sign-in/email',
+		{ ...credentials, password: 'not the password' },
+		first
+	);
+	expect(wrong.statusCode).not.toBe(200);
+	expect(
+		await prisma.session.count({ where: { token: tokenOf(first) } })
+	).toBe(1);
+});
+
 test('a password + totp sign-in ends the previous session of the account', async () => {
 	const { totpURI, cookie: before } = await setup();
 	// The same browser: the old session cookie goes along.

@@ -60,7 +60,8 @@ WORKDIR /app
 ENV NODE_ENV=production \
     WIREVAULT_VERSION=$VERSION \
     WEB_ROOT=/app/web \
-    CHECKPOINT_DISABLE=1
+    CHECKPOINT_DISABLE=1 \
+    NPM_CONFIG_UPDATE_NOTIFIER=false
 
 # Only the production dependencies of the server, without install scripts: the
 # Prisma client is already compiled into dist/. Prisma itself is among them so
