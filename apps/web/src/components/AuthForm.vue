@@ -11,6 +11,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import { authClient } from '../lib/authClient';
 	import { errorCode } from '../lib/errors';
+	import TotpStep from './auth/TotpStep.vue';
 	import { useSessionStore } from '../stores/session';
 
 	// `setup` and `register` create an account (register with an invite
@@ -30,6 +31,7 @@
 	const error = ref('');
 	const verifyMail = ref(false);
 	const busy = ref(false);
+	const secondStep = ref(false);
 
 	async function submit() {
 		error.value = '';
@@ -55,6 +57,25 @@
 						: t('errors.generic');
 				return;
 			}
+			// Signing in with 2FA has no session until the second step is done.
+			if (
+				(result.data as { twoFactorRedirect?: boolean } | null)
+					?.twoFactorRedirect
+			) {
+				secondStep.value = true;
+				return;
+			}
+			await finish();
+		} catch {
+			error.value = t('errors.generic');
+		} finally {
+			busy.value = false;
+		}
+	}
+
+	async function finish() {
+		busy.value = true;
+		try {
 			await session.load();
 			if (session.user) await router.push({ name: 'home' });
 			else verifyMail.value = true;
@@ -67,7 +88,8 @@
 </script>
 
 <template>
-	<form class="flex flex-col gap-4" @submit.prevent="submit">
+	<TotpStep v-if="secondStep" @done="finish" />
+	<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
 		<Alert v-if="kind !== 'login'" status="info">{{
 			t('auth.loginPasswordNote')
 		}}</Alert>

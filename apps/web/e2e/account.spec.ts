@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { expect } from '@playwright/test';
 import { assertE2eDatabase } from './database';
@@ -25,6 +26,25 @@ test.describe.configure({ mode: 'serial' });
 test.setTimeout(90_000);
 
 let recoveryCodes: string[] = [];
+
+// RFC 6238 (SHA1, 6 digits, 30 s) from a base32 secret.
+function totp(secret: string) {
+	const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+	let bits = '';
+	for (const c of secret)
+		bits += alphabet.indexOf(c).toString(2).padStart(5, '0');
+	const key = Buffer.from(
+		(bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2))
+	);
+	const counter = Buffer.alloc(8);
+	counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+	const h = createHmac('sha1', key).update(counter).digest();
+	const o = h[h.length - 1] & 15;
+	return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(
+		6,
+		'0'
+	);
+}
 
 test.beforeAll(() => {
 	assertE2eDatabase();
@@ -160,6 +180,54 @@ test('recover with a recovery code sets a new master password; the code is marke
 			'This recovery code does not fit, or it was already used.'
 		)
 	).toBeVisible();
+});
+
+test('two-factor sign-in: set up with QR and secret, sign in with the code, turn off', async ({
+	page,
+	csp,
+}) => {
+	await signIn(page, ADMIN);
+	await unlock(page, NEW_MASTER_PASSWORD);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	const section = page.getByTestId('two-factor');
+	await section.getByRole('button', { name: 'Turn on', exact: true }).click();
+	await section.getByLabel('Login password').fill(LOGIN_PASSWORD);
+	await section.getByRole('button', { name: 'Confirm' }).click();
+	await expect(section.locator('svg[role=img]')).toBeVisible();
+	await shot(page, 'two-factor-setup');
+	const secret = ((await section.locator('code').innerText()) ?? '').replace(
+		/\s/g,
+		''
+	);
+	await section.getByLabel('Code from your app').fill(totp(secret));
+	await section
+		.getByRole('button', { name: 'Turn on two-factor sign-in' })
+		.click();
+	await expect(section.locator('ul.font-mono li')).toHaveCount(10);
+	await section.getByText('I have stored the backup codes safely').click();
+	await section.getByRole('button', { name: 'Done' }).click();
+	await expect(section.getByText('Two-factor sign-in is on.')).toBeVisible();
+
+	// Sign in again: password first, then the second step.
+	await page.getByRole('button', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	await page.goto('/login');
+	await submitCredentials(page, ADMIN, 'Sign in');
+	await expect(page.getByTestId('totp-form')).toBeVisible();
+	await shot(page, 'two-factor-step');
+	await page.getByLabel('Code from your app').fill(totp(secret));
+	await page.getByRole('button', { name: 'Verify' }).click();
+	await expect(page).toHaveURL(/\/unlock$/);
+	await unlock(page, NEW_MASTER_PASSWORD);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	await section.getByRole('button', { name: 'Turn off' }).click();
+	await section.getByLabel('Login password').fill(LOGIN_PASSWORD);
+	await section.getByRole('button', { name: 'Confirm' }).click();
+	await expect(section.getByText('Two-factor sign-in is off.')).toBeVisible();
+	// The verify call shares the sign-in limiter's window: leave it empty.
+	await pace();
+	await pace();
+	expect(csp).toEqual([]);
 });
 
 test('no CSP violation during the whole flow', async ({ page, csp }) => {

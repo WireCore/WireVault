@@ -10,6 +10,7 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import TotpStep from '../components/auth/TotpStep.vue';
 	import { errorCode } from '../lib/errors';
 	import { reauthenticate } from '../lib/reauth';
 	import { useSessionStore } from '../stores/session';
@@ -25,11 +26,18 @@
 	const confirm = ref('');
 	const loginPassword = ref('');
 	const needLogin = ref(false);
+	const secondStep = ref(false);
 	const error = ref('');
 	const done = ref(false);
 	const unmarked = ref(false);
 	const serverWarning = ref(false);
 	const busy = ref(false);
+
+	async function secondStepDone() {
+		secondStep.value = false;
+		needLogin.value = false;
+		await submit();
+	}
 
 	async function submit() {
 		error.value = '';
@@ -43,13 +51,16 @@
 			// Changing the wraps needs a fresh session (403 A-RA): ask for the
 			// login password once, sign in again and retry.
 			if (needLogin.value) {
-				if (
-					!(await reauthenticate(
-						session.user!.email,
-						loginPassword.value
-					))
-				) {
+				const result = await reauthenticate(
+					session.user!.email,
+					loginPassword.value
+				);
+				if (!result) {
 					error.value = t('errors.INVALID_EMAIL_OR_PASSWORD');
+					return;
+				}
+				if (result === 'two-factor') {
+					secondStep.value = true;
 					return;
 				}
 				needLogin.value = false;
@@ -89,6 +100,7 @@
 				t('vault.recoveredContinue')
 			}}</Button>
 		</div>
+		<TotpStep v-else-if="secondStep" @done="secondStepDone" />
 		<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
 			<Field :label="t('vault.recoveryCode')">
 				<Input v-model="code" autocomplete="off" required />
