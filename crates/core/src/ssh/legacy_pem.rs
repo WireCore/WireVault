@@ -14,14 +14,19 @@ use super::{SshError, malformed, unhex};
 /// OpenSSL `EVP_BytesToKey` with MD5, one iteration.
 fn bytes_to_key(pass: &[u8], salt: &[u8], len: usize) -> Zeroizing<Vec<u8>> {
     let mut key = Zeroizing::new(Vec::with_capacity(len + 16));
-    let mut prev = Zeroizing::new(Vec::new());
+    // Fixed size: replacing a Vec would free the previous digest unzeroized.
+    let mut prev = Zeroizing::new([0u8; 16]);
+    let mut first = true;
     while key.len() < len {
         let mut h = Md5::new();
-        h.update(prev.as_slice());
+        if !first {
+            h.update(prev.as_slice());
+        }
+        first = false;
         h.update(pass);
         h.update(salt);
-        *prev = h.finalize().to_vec();
-        key.extend_from_slice(&prev);
+        prev.copy_from_slice(&h.finalize());
+        key.extend_from_slice(prev.as_slice());
     }
     key.truncate(len);
     key

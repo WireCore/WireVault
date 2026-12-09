@@ -131,7 +131,9 @@ fn derive(p: &Ppk<'_>, passphrase: &str) -> Result<Keys, SshError> {
             Zeroizing::new(h.finalize().to_vec())
         };
         let pass = passphrase.as_bytes();
-        let mut aes = Zeroizing::new(sha(&[&[0; 4], pass]).to_vec());
+        // Pre-sized: growing would leave an unzeroized copy of the first 20 key bytes.
+        let mut aes = Zeroizing::new(Vec::with_capacity(32));
+        aes.extend_from_slice(&sha(&[&[0; 4], pass]));
         aes.extend_from_slice(&sha(&[&[0, 0, 0, 1], pass])[..12]);
         return Ok(Keys {
             aes,
@@ -173,7 +175,11 @@ fn put(out: &mut Vec<u8>, s: &[u8]) {
 }
 
 fn verify_mac(p: &Ppk<'_>, key: &[u8]) -> bool {
-    let mut data = Zeroizing::new(Vec::new());
+    // Pre-sized (5 length prefixes): growing would leave unzeroized copies of the private blob.
+    let len = p.algorithm.len() + p.encryption.len() + p.comment.len();
+    let mut data = Zeroizing::new(Vec::with_capacity(
+        len + p.public.len() + p.private.len() + 20,
+    ));
     for s in [p.algorithm, p.encryption, p.comment] {
         put(&mut data, s.as_bytes());
     }
@@ -209,7 +215,8 @@ fn padded(m: &Mpint, len: usize) -> Result<Zeroizing<Vec<u8>>, SshError> {
     let pad = len
         .checked_sub(b.len())
         .ok_or_else(|| malformed("PPK scalar too long"))?;
-    let mut out = Zeroizing::new(vec![0; pad]);
+    let mut out = Zeroizing::new(Vec::with_capacity(len));
+    out.resize(pad, 0);
     out.extend_from_slice(b);
     Ok(out)
 }
