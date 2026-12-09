@@ -27,6 +27,7 @@ const crypto = vi.hoisted(() => ({
 const orgApi = vi.hoisted(() => ({
 	listKeyRequests: vi.fn(),
 	listMembers: vi.fn(),
+	fulfilKeyRequest: vi.fn(),
 }));
 const api = vi.hoisted(() => ({
 	sync: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('./vault', () => ({
 }));
 
 import { useItemsStore } from './items';
+import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
 
 const apiError = (code: string, status: number, body: unknown = null) =>
@@ -719,4 +721,82 @@ test('load creates the private vault when the sync has only org vaults, but neve
 	crypto.unwrapVaultKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
 	await items.load();
 	expect(api.createVault).not.toHaveBeenCalled();
+});
+
+test('vault_org requests are fulfilled only for keys opened through that org, whatever the sync labels say', async () => {
+	const items = useItemsStore();
+	const b64 = (n: number) =>
+		btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
+	const org = (id: string, role: string, pk: number) => ({
+		id,
+		name: id,
+		slug: id,
+		role,
+		policy: { adminsSeeAllVaults: true },
+		orgKey: { keyId: 1, publicKey: b64(4), stale: false, grant: null },
+		membership: {
+			memberId: `m-${id}`,
+			key: { keyId: 1, publicKey: b64(pk), privateWrap: `mw-${id}` },
+		},
+		pendingKeyRequests: 0,
+	});
+	crypto.unwrapMembershipKey.mockImplementation(async (_a, wrap: string) =>
+		wrap === 'mw-o1' ? 20 : 21
+	);
+	crypto.publicKeyOf.mockImplementation(async (h: number) =>
+		new Uint8Array(32).fill(h === 20 ? 3 : 6)
+	);
+	crypto.unwrapVaultKey.mockImplementation(async (h: number) => h + 100);
+	crypto.wrapVaultKey.mockResolvedValue('wv1.vault-org');
+	const vault = (id: string, via: string, orgId: string | null) => ({
+		...vaultDto,
+		id,
+		via,
+		orgId,
+		role: 'manage',
+	});
+	api.sync.mockResolvedValue(
+		syncOf({
+			orgs: [org('o1', 'member', 3), org('o2', 'member', 6)],
+			vaults: [
+				// (a) the private vault, falsely labelled as o1's
+				vault('v1', 'user', 'o1'),
+				// (b) opened through o2's membership key
+				vault('v2', 'member', 'o2'),
+				// (c) a real vault of o1
+				vault('v3', 'member', 'o1'),
+			],
+		})
+	);
+	await items.load();
+	// The private vault stays private in the store.
+	expect(items.vaults.find((v) => v.id === 'v1')?.orgId).toBeNull();
+	// Let the key request pass that `load` started finish first.
+	await new Promise((resolve) => setTimeout(resolve));
+	const request = (id: string, vaultId: string) => ({
+		id,
+		orgId: 'o1',
+		kind: 'vault_org',
+		keyId: 1,
+		vault: { id: vaultId, keyVersion: 1 },
+		org: { keyId: 1, publicKey: b64(4) },
+	});
+	orgApi.listKeyRequests.mockResolvedValue([
+		request('r1', 'v1'),
+		request('r2', 'v2'),
+		request('r3', 'v3'),
+	]);
+	const orgs = useOrgsStore();
+	await orgs.processKeyRequests();
+	expect(crypto.wrapVaultKey).toHaveBeenCalledOnce();
+	expect(crypto.wrapVaultKey).toHaveBeenCalledWith(
+		120,
+		new Uint8Array(32).fill(4),
+		'v3',
+		1
+	);
+	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
+		['r3', 'wv1.vault-org'],
+	]);
+	expect(orgs.lastError).toBeNull();
 });

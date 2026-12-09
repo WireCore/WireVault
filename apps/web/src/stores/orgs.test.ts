@@ -272,7 +272,7 @@ test('createOrg creates the organisation with a slug, then its keys, then loads'
 test('processKeyRequests fulfils org_key with wrapOrgKey to the member public key and vault_org with wrapVaultKey to the org public key', async () => {
 	const orgs = useOrgsStore();
 	await orgs.openChain([orgDto()]);
-	items.vaultKey.mockReturnValue({ handle: 60, version: 2 });
+	items.vaultKey.mockReturnValue({ handle: 60, version: 2, orgId: 'o1' });
 	items.vaults = [{ id: 'v9', orgId: 'o1', role: 'manage' }];
 	orgApi.listKeyRequests.mockResolvedValue([
 		orgKeyRequest('r1'),
@@ -338,9 +338,15 @@ const vaultOrgRequest = (id: string, vaultId: string, orgId = 'o1') => ({
 test('processKeyRequests never wraps a private vault or a vault of another org, and goes on', async () => {
 	const orgs = useOrgsStore();
 	await orgs.openChain([orgDto(), orgDto({ id: 'o2', slug: 'b' })]);
-	items.vaultKey.mockReturnValue({ handle: 60, version: 1 });
+	// How each key opened: the user key, o2's chain, o1's chain.
+	items.vaultKey.mockImplementation((id: string) => ({
+		handle: 60,
+		version: 1,
+		orgId: id === 'private' ? null : id === 'of-o2' ? 'o2' : 'o1',
+	}));
 	items.vaults = [
-		{ id: 'private', orgId: null, role: 'manage' },
+		// Labelled as o1's by the server, but its key opened with the user key.
+		{ id: 'private', orgId: 'o1', role: 'manage' },
 		{ id: 'of-o2', orgId: 'o2', role: 'manage' },
 		{ id: 'read-only', orgId: 'o1', role: 'read' },
 		{ id: 'ok', orgId: 'o1', role: 'manage' },

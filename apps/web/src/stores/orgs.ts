@@ -308,14 +308,14 @@ export const useOrgsStore = defineStore('orgs', () => {
 		const orgKey = list.value.find((o) => o.id === request.orgId)?.orgKey;
 		const items = useItemsStore();
 		const vaultKey = items.vaultKey(target.id);
-		// Never a private vault or one of another org: only an org vault of
-		// this org that the user manages.
+		// Never a private vault or one of another org: only a vault key opened
+		// through this org's membership or org key, of a vault the user manages.
 		const known = items.vaults.find((v) => v.id === target.id);
 		if (
 			!orgKey ||
 			!vaultKey ||
-			known?.orgId !== request.orgId ||
-			known.role !== 'manage' ||
+			vaultKey.orgId !== request.orgId ||
+			known?.role !== 'manage' ||
 			vaultKey.version !== target.keyVersion
 		)
 			return;

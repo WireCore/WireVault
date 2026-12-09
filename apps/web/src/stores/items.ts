@@ -81,6 +81,9 @@ const parseMeta = (value: unknown): Meta => {
 };
 
 type KeyRef = { handle: number; version: number };
+// `orgId`: the org whose membership or org key opened the vault key; null for
+// the user key. Taken from how it opened, never from the server's labels.
+type VaultKeyRef = KeyRef & { orgId: string | null };
 
 export const useItemsStore = defineStore('items', () => {
 	const vaults = ref<VaultInfo[]>([]);
@@ -89,7 +92,7 @@ export const useItemsStore = defineStore('items', () => {
 	const folders = ref<Folder[]>([]);
 	const metas = ref(new Map<string, Meta>());
 	// Internal: key handles (they live in the worker) and stored revisions.
-	let vaultKeys = new Map<string, KeyRef>();
+	let vaultKeys = new Map<string, VaultKeyRef>();
 	let itemKeys = new Map<string, KeyRef>();
 	let metaRevisions = new Map<string, number>();
 	let dataKey: number | undefined;
@@ -226,13 +229,20 @@ export const useItemsStore = defineStore('items', () => {
 		const orgs = useOrgsStore();
 		await orgs.openChain(data.orgs);
 		const key = await crypto.deriveUserDataKey(handle);
-		// The key each grant is wrapped to; none while the chain waits.
+		// The key each grant is wrapped to and the org it belongs to (null: the
+		// user key, whatever `orgId` the server sends along); no handle while
+		// the chain waits.
 		const opener = (v: VaultDto) =>
 			v.via === 'user'
-				? handle
-				: v.via === 'member'
-					? orgs.membershipHandle(v.orgId ?? '')
-					: orgs.orgKeyHandle(v.orgId ?? '');
+				? { handle, orgId: null }
+				: {
+						handle: !v.orgId
+							? undefined
+							: v.via === 'member'
+								? orgs.membershipHandle(v.orgId)
+								: orgs.orgKeyHandle(v.orgId),
+						orgId: v.orgId,
+					};
 		// Vaults whose chain waits: neither shown nor unreadable.
 		const hidden = new Set<string>();
 
@@ -242,7 +252,7 @@ export const useItemsStore = defineStore('items', () => {
 			unreadable: new Map<string, UnreadableItem>(),
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
-			vaultKeys: new Map<string, KeyRef>(),
+			vaultKeys: new Map<string, VaultKeyRef>(),
 			itemKeys: new Map<string, KeyRef>(),
 			metaRevisions: new Map<string, number>(),
 		};
@@ -250,13 +260,13 @@ export const useItemsStore = defineStore('items', () => {
 		await Promise.all(
 			data.vaults.map(async (v) => {
 				const via = opener(v);
-				if (via === undefined) {
+				if (via.handle === undefined) {
 					hidden.add(v.id);
 					return;
 				}
 				try {
 					const vk = await crypto.unwrapVaultKey(
-						via,
+						via.handle,
 						v.grant.envelope,
 						v.id,
 						v.grant.keyVersion
@@ -264,6 +274,7 @@ export const useItemsStore = defineStore('items', () => {
 					next.vaultKeys.set(v.id, {
 						handle: vk,
 						version: v.keyVersion,
+						orgId: via.orgId,
 					});
 					next.vaults.push({
 						id: v.id,
@@ -274,7 +285,7 @@ export const useItemsStore = defineStore('items', () => {
 						role: v.role,
 						revision: v.revision,
 						keyVersion: v.keyVersion,
-						orgId: v.orgId,
+						orgId: via.orgId,
 					});
 				} catch {
 					// Its items end up in `unreadable` below.
