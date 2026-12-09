@@ -1,0 +1,172 @@
+import { FastifyInstance } from 'fastify';
+import { requireFreshUser, requireUnlockedUser } from 'services/AuthService';
+import { createOrgKeys, createOwnMembershipKey } from 'services/OrgKeyService';
+import {
+	listAudit,
+	listInvitations,
+	listMembers,
+	setPolicy,
+} from 'services/OrgService';
+import { wrapped } from 'utils/schemas';
+
+type Params = { Params: { orgId: string } };
+
+const params = {
+	type: 'object',
+	required: ['orgId'],
+	properties: { orgId: { type: 'string', maxLength: 64 } },
+};
+const publicKey = { type: 'string', maxLength: 64 };
+const keyId = { type: 'integer', enum: [1] };
+const membership = {
+	type: 'object',
+	required: ['publicKey', 'privateWrap'],
+	additionalProperties: false,
+	properties: { publicKey, privateWrap: wrapped },
+};
+
+/// Organisations themselves, members and invitations belong to the
+/// better-auth plugin (`/api/auth/organization/*`); here are the keys, the
+/// D36 policy and the reads the plugin does not offer. Members only: everyone
+/// else gets 404 O-NF.
+export default (fastify: FastifyInstance) => {
+	fastify.put<
+		Params & {
+			Body: {
+				keyId: number;
+				publicKey: string;
+				membership?: { publicKey: string; privateWrap: string };
+				grant: { envelope: string };
+			};
+		}
+	>(
+		'/api/v1/orgs/:orgId/keys',
+		{
+			schema: {
+				params,
+				body: {
+					type: 'object',
+					required: ['keyId', 'publicKey', 'grant'],
+					additionalProperties: false,
+					properties: {
+						keyId,
+						publicKey,
+						membership,
+						grant: {
+							type: 'object',
+							required: ['envelope'],
+							additionalProperties: false,
+							properties: { envelope: wrapped },
+						},
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await createOrgKeys(userId, request.params.orgId, request.body);
+			return reply.status(201).send();
+		}
+	);
+
+	fastify.put<
+		Params & {
+			Body: { keyId: number; publicKey: string; privateWrap: string };
+		}
+	>(
+		'/api/v1/orgs/:orgId/membership-key',
+		{
+			schema: {
+				params,
+				body: {
+					...membership,
+					required: ['keyId', ...membership.required],
+					properties: { keyId, ...membership.properties },
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await createOwnMembershipKey(
+				userId,
+				request.params.orgId,
+				request.body
+			);
+			return reply.status(201).send();
+		}
+	);
+
+	fastify.get<Params>(
+		'/api/v1/orgs/:orgId/members',
+		{ schema: { params } },
+		async (request) =>
+			listMembers(
+				await requireUnlockedUser(request),
+				request.params.orgId
+			)
+	);
+
+	fastify.get<Params>(
+		'/api/v1/orgs/:orgId/invitations',
+		{ schema: { params } },
+		async (request) =>
+			listInvitations(
+				await requireUnlockedUser(request),
+				request.params.orgId
+			)
+	);
+
+	fastify.patch<Params & { Body: { adminsSeeAllVaults: boolean } }>(
+		'/api/v1/orgs/:orgId/policy',
+		{
+			schema: {
+				params,
+				body: {
+					type: 'object',
+					required: ['adminsSeeAllVaults'],
+					additionalProperties: false,
+					properties: { adminsSeeAllVaults: { type: 'boolean' } },
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireFreshUser(request);
+			await requireUnlockedUser(request);
+			await setPolicy(
+				userId,
+				request.params.orgId,
+				request.body.adminsSeeAllVaults
+			);
+			return reply.status(204).send();
+		}
+	);
+
+	fastify.get<Params & { Querystring: { before?: string; limit?: number } }>(
+		'/api/v1/orgs/:orgId/audit',
+		{
+			schema: {
+				params,
+				querystring: {
+					type: 'object',
+					additionalProperties: false,
+					properties: {
+						before: { type: 'string', maxLength: 64 },
+						limit: {
+							type: 'integer',
+							minimum: 1,
+							maximum: 100,
+							default: 50,
+						},
+					},
+				},
+			},
+		},
+		async (request) =>
+			listAudit(
+				await requireUnlockedUser(request),
+				request.params.orgId,
+				request.query.before,
+				request.query.limit ?? 50
+			)
+	);
+};

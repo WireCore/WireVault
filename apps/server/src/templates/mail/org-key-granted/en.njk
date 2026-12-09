@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		<h1 style="font-size: 20px; margin: 0 0 16px">New holder of the organisation key in {{ organisation }}</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ granter }} has given {{ member }} access to the key of the organisation {{ organisation }}. {{ member }} can now see every organisation vault while admins see all vaults.
+		</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Fingerprint of the member key of {{ member }}:<br />
+			<code style="font-size: 15px">{{ fingerprint }}</code>
+		</p>
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			If you did not expect this, compare the fingerprint with {{ member }} and check the audit log of the organisation.
+		</p>
+	</body>
+</html>

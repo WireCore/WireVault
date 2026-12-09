@@ -5,7 +5,9 @@ import breachRoutes from 'routes/breach.route';
 import folderRoutes from 'routes/folders.route';
 import instanceRoutes from 'routes/instance.route';
 import itemRoutes from 'routes/items.route';
+import keyRequestRoutes from 'routes/keyRequests.route';
 import keysRoutes from 'routes/keys.route';
+import orgRoutes from 'routes/orgs.route';
 import syncRoutes from 'routes/sync.route';
 import vaultRoutes from 'routes/vaults.route';
 
@@ -29,6 +31,8 @@ export default (fastify: FastifyInstance) => {
 	breachRoutes(fastify);
 	instanceRoutes(fastify);
 	keysRoutes(fastify);
+	orgRoutes(fastify);
+	keyRequestRoutes(fastify);
 	syncRoutes(fastify);
 	vaultRoutes(fastify);
 	itemRoutes(fastify);

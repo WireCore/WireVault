@@ -32,6 +32,7 @@ const prismaMock = {
 	folder: model(),
 	itemUserMeta: model(),
 	invitation: model(),
+	member: model(),
 	auditEvent: model(),
 	$queryRaw: vi.fn(),
 
