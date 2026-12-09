@@ -55,13 +55,14 @@ async function invite(
 	cookie: string,
 	organizationId: string,
 	email: string,
-	role = 'member'
+	role: unknown = 'member',
+	remoteAddress = next()
 ) {
-	return post(
-		'organization/invite-member',
-		{ email, role, organizationId },
-		cookie
-	);
+	return call('POST', '/api/auth/organization/invite-member', {
+		remoteAddress,
+		payload: { email, role, organizationId },
+		headers: { cookie },
+	});
 }
 
 beforeEach(async () => {
@@ -73,6 +74,7 @@ beforeEach(async () => {
 	await prisma.user.deleteMany();
 	await prisma.verification.deleteMany();
 	await prisma.instanceInvite.deleteMany();
+	await prisma.instanceSetting.deleteMany({ where: { key: 'require-2fa' } });
 });
 
 test('any user with keys can create an organisation and becomes owner', async () => {
@@ -231,6 +233,88 @@ test('an invitation with role owner is refused', async () => {
 	const response = await invite(cookie, orgId, 'bob@example.com', 'owner');
 	expect([response.statusCode, response.json().code]).toEqual([400, 'V-IP']);
 	expect(await prisma.invitation.count()).toBe(0);
+});
+
+test('an invitation names exactly one role, admin or member', async () => {
+	const cookie = await admin();
+	const orgId = await createOrg(cookie);
+	for (const role of ['admin,member', ['member', 'admin'], ['owner']]) {
+		const response = await invite(cookie, orgId, 'bob@example.com', role);
+		expect([response.statusCode, response.json().code]).toEqual([
+			400,
+			'V-IP',
+		]);
+	}
+	expect(await prisma.invitation.count()).toBe(0);
+	const admin_ = await invite(cookie, orgId, 'bob@example.com', 'admin');
+	expect(admin_.statusCode).toBe(200);
+});
+
+test('invite-member is limited to 10 per minute and address', async () => {
+	const cookie = await admin();
+	const orgId = await createOrg(cookie);
+	const codes = [];
+	for (let i = 0; i < 11; i++) {
+		const response = await invite(
+			cookie,
+			orgId,
+			`u${i}@example.com`,
+			'member',
+			'10.11.0.1'
+		);
+		codes.push(response.statusCode);
+	}
+	expect(codes).toEqual([...Array<number>(10).fill(200), 429]);
+});
+
+test('under require-2fa an account without a second factor gets 403 A-2FA on organisation endpoints', async () => {
+	const cookie = await admin();
+	const orgId = await createOrg(cookie);
+	const invitationId = (await invite(cookie, orgId, 'bob@example.com')).json<{
+		id: string;
+	}>().id;
+	const bobCookie = cookies(
+		await signUp('bob@example.com', { orgInvitationId: invitationId })
+	);
+	await prisma.instanceSetting.create({
+		data: { key: 'require-2fa', value: 'true' },
+	});
+
+	const created = await post(
+		'organization/create',
+		{ name: 'Other', slug: 'other' },
+		cookie
+	);
+	expect([created.statusCode, created.json().code]).toEqual([403, 'A-2FA']);
+	const accepted = await post(
+		'organization/accept-invitation',
+		{ invitationId },
+		bobCookie
+	);
+	expect([accepted.statusCode, accepted.json().code]).toEqual([403, 'A-2FA']);
+	expect(await prisma.organization.count()).toBe(1);
+	expect(await prisma.member.count()).toBe(1);
+
+	// With a second factor both work.
+	await prisma.user.updateMany({ data: { twoFactorEnabled: true } });
+	expect(
+		(
+			await post(
+				'organization/create',
+				{ name: 'Other', slug: 'other' },
+				cookie
+			)
+		).statusCode
+	).toBe(200);
+	expect(
+		(
+			await post(
+				'organization/accept-invitation',
+				{ invitationId },
+				bobCookie
+			)
+		).statusCode
+	).toBe(200);
 });
 
 test('without SMTP no invitation mail is sent and the call succeeds', async () => {

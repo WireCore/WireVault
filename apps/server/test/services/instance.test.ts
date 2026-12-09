@@ -85,6 +85,48 @@ describe('decideRole', () => {
 		expect(await decideRole('bob@example.COM', 'tok', tx)).toBe('user');
 	});
 
+	const orgInvitation = (over: Record<string, unknown> = {}) => ({
+		id: 'oi-1',
+		email: 'bob@example.com',
+		status: 'pending',
+		expiresAt: future(),
+		...over,
+	});
+
+	test('a pending org invitation for the same email gives user and is not used up', async () => {
+		prismaMock.user.count.mockResolvedValue(1);
+		prismaMock.invitation.findUnique.mockResolvedValue(orgInvitation());
+		expect(await decideRole('Bob@Example.com', undefined, tx, 'oi-1')).toBe(
+			'user'
+		);
+		expect(prismaMock.invitation.findUnique).toHaveBeenCalledWith({
+			where: { id: 'oi-1' },
+		});
+		expect(prismaMock.invitation.update).not.toHaveBeenCalled();
+		expect(prismaMock.invitation.updateMany).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		['unknown', null],
+		['expired', orgInvitation({ expiresAt: new Date(Date.now() - 1000) })],
+		['cancelled', orgInvitation({ status: 'canceled' })],
+		['accepted', orgInvitation({ status: 'accepted' })],
+	])('%s org invitation gives I-IV', async (_name, found) => {
+		prismaMock.user.count.mockResolvedValue(1);
+		prismaMock.invitation.findUnique.mockResolvedValue(found);
+		await expect(
+			decideRole('bob@example.com', undefined, tx, 'oi-1')
+		).rejects.toMatchObject({ status: 403, code: 'I-IV' });
+	});
+
+	test('an org invitation for another email gives I-EM', async () => {
+		prismaMock.user.count.mockResolvedValue(1);
+		prismaMock.invitation.findUnique.mockResolvedValue(orgInvitation());
+		await expect(
+			decideRole('eve@example.com', undefined, tx, 'oi-1')
+		).rejects.toMatchObject({ status: 403, code: 'I-EM' });
+	});
+
 	test('concurrent first sign-ups: the locked second one sees the first account', async () => {
 		// Under the lock the calls run one after the other; the second sees
 		// what the first committed.
