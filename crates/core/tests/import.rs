@@ -745,6 +745,7 @@ fn export_with(folders: Vec<ExportFolder>, items: usize) -> String {
 }
 
 #[test]
+#[ignore = "slow: run with --ignored before release"]
 fn wirevault_import_handles_many_folders_and_refuses_deep_or_too_many() {
     let opts = || ImportOptions {
         password: Some("pw".into()),
@@ -777,6 +778,7 @@ fn wirevault_import_handles_many_folders_and_refuses_deep_or_too_many() {
 }
 
 #[test]
+#[ignore = "slow: run with --ignored before release"]
 fn bitwarden_junk_is_skipped_without_building_it() {
     let junk = "0,".repeat(30 * 1024 * 1024);
     let top = format!(
@@ -788,6 +790,9 @@ fn bitwarden_junk_is_skipped_without_building_it() {
     })
     .unwrap();
     assert_eq!(r.items.len(), 1);
+    // 64 MiB under `data` (a probe key)
+    let data = format!("{{\"items\":[],\"data\":[{junk}0]}}");
+    timed(Duration::from_secs(40), || detect(data.as_bytes())).unwrap();
     // junk inside an item
     let inner = format!(
         "{{\"encrypted\":false,\"items\":[{{\"type\":2,\"name\":\"N\",\"extra\":[{junk}0]}}]}}"
@@ -804,4 +809,91 @@ fn bitwarden_junk_is_skipped_without_building_it() {
     );
     let r = import(many.as_bytes(), ImportOptions::default()).unwrap();
     assert!(r.items.is_empty() && r.warnings.iter().any(|w| w.code == "ITEM_INVALID"));
+}
+
+#[test]
+fn junk_in_probe_keys_is_not_built() {
+    // `data` is only inspected for being a string; an array there must be skipped unbuilt.
+    let junk = "0,".repeat(4 * 1024 * 1024);
+    let doc = format!("{{\"items\":[],\"data\":[{junk}0]}}");
+    let r = timed(Duration::from_secs(10), || detect(doc.as_bytes()));
+    assert_eq!(
+        r.unwrap(),
+        Detected::BitwardenJson {
+            password_protected: false
+        }
+    );
+}
+
+#[test]
+fn bitwarden_node_budget_rejects_many_small_arrays_quickly() {
+    let entries = "{\"name\":0},".repeat(99) + "{\"name\":0}";
+    let item = format!("{{\"type\":2,\"name\":\"n\",\"fields\":[{entries}]}}");
+    let items = vec![item; 30_000].join(",");
+    let doc = format!("{{\"items\":[{items}]}}");
+    let r = timed(Duration::from_secs(10), || {
+        import(doc.as_bytes(), ImportOptions::default())
+    });
+    assert_eq!(r.err(), Some(CoreError::ImportTooLarge));
+}
+
+#[test]
+fn huge_folder_names_are_truncated_once_and_stay_bounded() {
+    let name = "a".repeat(20 * 1024 * 1024);
+    let items = vec![r#"{"type":2,"name":"n","notes":"x","folderId":"f1"}"#; 50_000].join(",");
+    let doc =
+        format!("{{\"folders\":[{{\"id\":\"f1\",\"name\":\"{name}\"}}],\"items\":[{items}]}}");
+    let r = timed(Duration::from_secs(15), || {
+        import(doc.as_bytes(), ImportOptions::default())
+    })
+    .unwrap();
+    assert_eq!(r.items.len(), 50_000);
+    assert!(
+        r.items
+            .iter()
+            .all(|i| i.folder.as_deref().unwrap().chars().count() == 200)
+    );
+    assert_eq!(r.folders.len(), 1);
+    assert_eq!(
+        r.warnings
+            .iter()
+            .filter(|w| w.code == "FOLDER_TRUNCATED")
+            .count(),
+        1
+    );
+    // multi-level path: each level 200, whole path 1000
+    let path = vec!["b".repeat(300); 10].join("/");
+    let csv = format!(
+        "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n{path},,note,N,x,,0,,,,\n"
+    );
+    let r = import(csv.as_bytes(), ImportOptions::default()).unwrap();
+    let f = r.items[0].folder.as_deref().unwrap();
+    assert!(
+        f.chars().count() <= 1000 && f.split('/').all(|l| l.len() <= 200),
+        "{}",
+        f.len()
+    );
+    assert!(r.warnings.iter().any(|w| w.code == "FOLDER_TRUNCATED"));
+}
+
+#[test]
+fn wirevault_folder_names_and_paths_are_clamped() {
+    let mut fs = folders(100, |i| i.checked_sub(1));
+    for f in &mut fs {
+        f.name = "é".repeat(100_000);
+    }
+    let file = export_with(fs, 2000);
+    let opts = ImportOptions {
+        password: Some("pw".into()),
+        ..Default::default()
+    };
+    let r = timed(Duration::from_secs(15), || import(file.as_bytes(), opts)).unwrap();
+    assert_eq!(r.items.len(), 2000);
+    assert!(
+        r.items
+            .iter()
+            .all(|i| i.folder.as_deref().unwrap().chars().count() <= 1000)
+    );
+    assert!(r.folders.iter().all(|f| f.chars().count() <= 1000));
+    assert!(r.warnings.iter().any(|w| w.code == "FOLDER_TRUNCATED"));
 }

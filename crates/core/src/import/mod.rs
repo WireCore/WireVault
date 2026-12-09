@@ -62,7 +62,7 @@ pub struct ImportedItem {
 pub struct ImportWarning {
     pub row_or_index: usize,
     /// `SKIPPED_EMPTY`, `LINKED_FIELD`, `PASSKEY_NOT_IMPORTED`, `SSH_KEY_INVALID`,
-    /// `FIELD_TRUNCATED`, `FIELD_INVALID`, `ITEM_TOO_LARGE`, `ITEM_INVALID`,
+    /// `FIELD_TRUNCATED`, `FIELD_INVALID`, `ITEM_TOO_LARGE`, `ITEM_INVALID`, `FOLDER_TRUNCATED`,
     /// `TYPE_UNSUPPORTED`.
     pub code: String,
     pub detail: String,
@@ -260,9 +260,42 @@ pub(crate) fn finish(
 
 /// Adds a folder path once; `seen` keeps the lookup O(1) for huge folder lists.
 pub(crate) fn push_folder(folders: &mut Vec<String>, seen: &mut HashSet<String>, path: &str) {
-    if !path.is_empty() && seen.insert(path.into()) {
+    // `contains` first: no allocation for the (many) repeats.
+    if !path.is_empty() && !seen.contains(path) {
+        seen.insert(path.into());
         folders.push(path.into());
     }
+}
+
+pub(crate) const MAX_FOLDER_NAME: usize = 200;
+const MAX_FOLDER_PATH: usize = 1000;
+
+fn cut(s: &str, max: usize) -> &str {
+    s.char_indices().nth(max).map_or(s, |(i, _)| &s[..i])
+}
+
+/// Each `/` level is cut to 200 chars and the whole path to 1000; a change is reported
+/// as `FOLDER_TRUNCATED` at `idx`.
+pub(crate) fn clamp_folder<'a>(
+    path: &'a str,
+    idx: usize,
+    warnings: &mut Vec<ImportWarning>,
+) -> std::borrow::Cow<'a, str> {
+    if path.len() <= MAX_FOLDER_NAME {
+        return path.into();
+    }
+    let levels: Vec<&str> = path.split('/').map(|p| cut(p, MAX_FOLDER_NAME)).collect();
+    let joined = levels.join("/");
+    let joined = cut(&joined, MAX_FOLDER_PATH);
+    if joined == path {
+        return path.into();
+    }
+    warnings.push(ImportWarning {
+        row_or_index: idx,
+        code: "FOLDER_TRUNCATED".into(),
+        detail: String::new(),
+    });
+    joined.to_string().into()
 }
 
 pub(crate) fn plain(
