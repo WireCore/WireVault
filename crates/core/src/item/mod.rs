@@ -48,12 +48,23 @@ pub struct Field {
     pub r#type: String,
     pub role: Option<String>,
     pub label: Option<String>,
-    pub value: Value,
+    /// `None` only for unknown types of later clients that carry no value.
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<String>>,
     /// Unknown keys of later clients, preserved verbatim.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Distinguishes an explicit `null` (kept) from an absent key (`None` via `default`).
+fn present_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
 /// Parses and validates item JSON (format and limits).
@@ -85,14 +96,14 @@ fn validate(item: &Item) -> Result<(), CoreError> {
     {
         return Err(CoreError::ItemInvalid);
     }
-    let mut section_ids = HashSet::new();
-    let mut field_ids = HashSet::new();
+    // Section and field ids share one namespace (`conflicts` mixes them).
+    let mut ids = HashSet::new();
     for s in &item.sections {
-        if s.id.is_empty() || !section_ids.insert(s.id.as_str()) {
+        if s.id.is_empty() || !ids.insert(s.id.as_str()) {
             return Err(CoreError::ItemInvalid);
         }
         for f in &s.fields {
-            if f.id.is_empty() || !field_ids.insert(f.id.as_str()) || !valid_value(f) {
+            if f.id.is_empty() || !ids.insert(f.id.as_str()) || !valid_value(f) {
                 return Err(CoreError::ItemInvalid);
             }
         }
@@ -101,7 +112,7 @@ fn validate(item: &Item) -> Result<(), CoreError> {
 }
 
 fn valid_value(f: &Field) -> bool {
-    let v = &f.value;
+    let v = f.value.as_ref().unwrap_or(&Value::Null);
     let too_long = match v {
         Value::String(s) => s.chars().count() > MAX_VALUE_CHARS,
         _ => v.to_string().chars().count() > MAX_VALUE_CHARS,

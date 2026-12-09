@@ -23,7 +23,7 @@ fn text(id: &str, v: &str) -> Field {
         r#type: "text".into(),
         role: None,
         label: None,
-        value: json!(v),
+        value: Some(json!(v)),
         options: None,
         extra: Default::default(),
     }
@@ -59,12 +59,14 @@ fn ids(i: &Item) -> Vec<&str> {
 }
 
 fn val<'a>(i: &'a Item, id: &str) -> &'a Value {
-    &i.sections[0]
+    i.sections[0]
         .fields
         .iter()
         .find(|f| f.id == id)
         .unwrap()
         .value
+        .as_ref()
+        .unwrap()
 }
 
 #[test]
@@ -164,9 +166,9 @@ fn limits() {
 fn merge_takes_one_sided_changes_from_both() {
     let base = item(vec![text("a", "1"), text("b", "1")]);
     let mut mine = base.clone();
-    mine.sections[0].fields[0].value = json!("mine");
+    mine.sections[0].fields[0].value = Some(json!("mine"));
     let mut theirs = base.clone();
-    theirs.sections[0].fields[1].value = json!("theirs");
+    theirs.sections[0].fields[1].value = Some(json!("theirs"));
     theirs.title = "new title".into();
     let r = merged(&base, &mine, &theirs);
     assert_eq!(val(&r.item, "a"), "mine");
@@ -179,9 +181,9 @@ fn merge_takes_one_sided_changes_from_both() {
 fn merge_same_field_changed_on_both_sides_prefers_mine_and_reports_conflict() {
     let base = item(vec![text("a", "1")]);
     let mut mine = base.clone();
-    mine.sections[0].fields[0].value = json!("mine");
+    mine.sections[0].fields[0].value = Some(json!("mine"));
     let mut theirs = base.clone();
-    theirs.sections[0].fields[0].value = json!("theirs");
+    theirs.sections[0].fields[0].value = Some(json!("theirs"));
     let r = merged(&base, &mine, &theirs);
     assert_eq!(val(&r.item, "a"), "mine");
     assert_eq!(r.conflicts, ["a"]);
@@ -192,9 +194,9 @@ fn merge_delete_vs_change_keeps_the_change() {
     let base = item(vec![text("a", "1"), text("b", "1")]);
     let mut mine = base.clone();
     mine.sections[0].fields.remove(0); // mine deletes a
-    mine.sections[0].fields[0].value = json!("m"); // and changes b
+    mine.sections[0].fields[0].value = Some(json!("m")); // and changes b
     let mut theirs = base.clone();
-    theirs.sections[0].fields[0].value = json!("t"); // theirs changes a
+    theirs.sections[0].fields[0].value = Some(json!("t")); // theirs changes a
     theirs.sections[0].fields.remove(1); // and deletes b
     let r = merged(&base, &mine, &theirs);
     assert_eq!(ids(&r.item), ["a", "b"]);
@@ -283,4 +285,49 @@ fn merge_field_moved_on_both_sides_lands_in_theirs_section() {
     let count: usize = r.item.sections.iter().map(|s| s.fields.len()).sum();
     assert_eq!(count, 1);
     assert_eq!(r.item.sections[2].fields, [text("x", "1")]);
+}
+
+#[test]
+fn merge_field_added_on_both_sides_prefers_mine_and_reports_conflict() {
+    let base = item(vec![]);
+    let mut mine = base.clone();
+    mine.sections[0].fields.push(text("n", "A"));
+    let mut theirs = base.clone();
+    theirs.sections[0].fields.push(text("n", "B"));
+    let r = merged(&base, &mine, &theirs);
+    assert_eq!(val(&r.item, "n"), "A");
+    assert_eq!(r.conflicts, ["n"]);
+
+    theirs.sections[0].fields[0] = text("n", "A");
+    let r = merged(&base, &mine, &theirs);
+    assert_eq!(val(&r.item, "n"), "A");
+    assert!(r.conflicts.is_empty());
+}
+
+#[test]
+fn section_and_field_ids_share_one_namespace() {
+    let mut i = item(vec![text("main", "")]);
+    assert_eq!(to_json(&i), Err(CoreError::ItemInvalid));
+    i.sections[0].fields[0].id = "ok".into();
+    assert!(to_json(&i).is_ok());
+}
+
+#[test]
+fn unknown_type_without_value_round_trips_and_merges() {
+    let input =
+        doc(json!([{"id":"x","type":"futureType","role":null,"label":null,"blob":{"a":[1]}}]));
+    let base = parse(&input).unwrap();
+    assert!(base.sections[0].fields[0].value.is_none());
+    let a: Value = serde_json::from_slice(&input).unwrap();
+    let b: Value = serde_json::from_slice(&to_json(&base).unwrap()).unwrap();
+    assert_eq!(a["sections"][0]["fields"], b["sections"][0]["fields"]);
+    let mut mine = base.clone();
+    mine.title = "m".into();
+    let r = merged(&base, &mine, &base);
+    assert_eq!(r.item.sections[0].fields, base.sections[0].fields);
+    // known types still require a value
+    assert_eq!(
+        parse(&doc(json!([{"id":"x","type":"text"}]))),
+        Err(CoreError::ItemInvalid)
+    );
 }
