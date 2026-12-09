@@ -553,6 +553,12 @@
 			"exportPrivate": "Export private key",
 			"confirmTitle": "Export the private key?",
 			"confirmBody": "The file holds your private key. Without a passphrase everyone who gets the file can use the key. Store it somewhere safe."
+		},
+		"leave": {
+			"title": "An import is still running",
+			"body": "{saved} batches are already saved. If you leave now, the rest is dropped, and importing the same file again would add the saved items a second time.",
+			"confirm": "Leave anyway",
+			"stay": "Stay"
 		}
 	}
 }

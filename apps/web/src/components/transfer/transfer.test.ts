@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
-import { createMemoryHistory, createRouter } from 'vue-router';
+import { h } from 'vue';
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import type { ExportPayloadJs, ItemJs } from '@wirevault/core-wasm';
 import type { HistoryEntryDto, ImportItem } from '../../lib/vaultApi';
 import en from '../../locales/en.json';
@@ -701,4 +702,91 @@ test('csv preview keeps quoted delimiters and line breaks and skips the header',
 		['q"t', 'z'],
 	]);
 	expect(csvPreview(file, ';', 1)).toEqual([['x;1', 'two\nlines']]);
+});
+
+test('lock while the private ssh key is being exported: nothing is downloaded', async () => {
+	mountSsh('ssh-rsa');
+	await click('[data-testid=ssh-export]');
+	let finish!: (text: string) => void;
+	crypto.exportSshKey.mockReturnValue(
+		new Promise<string>((resolve) => (finish = resolve))
+	);
+	ui.confirm.mockResolvedValue(true);
+	await click('[data-testid=ssh-export-private]');
+	expect(crypto.exportSshKey).toHaveBeenCalledTimes(1);
+	useVaultStore().status = 'locked';
+	await flushPromises();
+	finish('PRIVATE-TEXT');
+	await flushPromises();
+	expect(downloads).toHaveLength(0);
+
+	// A confirmation answered after the lock does not export either.
+	useVaultStore().status = 'unlocked';
+	crypto.exportSshKey.mockClear();
+	await click('[data-testid=ssh-export]');
+	ui.confirm.mockImplementation(async () => {
+		useVaultStore().status = 'locked';
+		return true;
+	});
+	await click('[data-testid=ssh-export-private]');
+	expect(crypto.exportSshKey).not.toHaveBeenCalled();
+});
+
+test('lock during the strength check: the encrypted export does not run', async () => {
+	mountIt(ExportPanel);
+	await type('[data-testid=export-password]', STRONG);
+	await type('[data-testid=export-password2]', STRONG);
+	q('[data-testid=export-encrypted]')!.click();
+	useVaultStore().status = 'locked';
+	await new Promise((resolve) => setTimeout(resolve, 1500));
+	expect(crypto.sealExport).not.toHaveBeenCalled();
+	expect(downloads).toHaveLength(0);
+});
+
+async function startRunningImport() {
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', component: ImportWizard },
+			{ path: '/other', component: { template: '<div />' } },
+		],
+	});
+	await router.push('/');
+	mounted = mount(() => h(RouterView), {
+		attachTo: document.body,
+		global: { plugins: [router, i18nPlugin()] },
+	});
+	await flushPromises();
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: [imported('one')],
+		warnings: [],
+	});
+	api.importItems.mockReturnValue(new Promise(() => {}));
+	await choose(mounted);
+	await click('[data-testid=import-start]');
+	expect(api.importItems).toHaveBeenCalledTimes(1);
+	return router;
+}
+
+test('leaving while the import runs asks first and stays on no', async () => {
+	const router = await startRunningImport();
+	ui.confirm.mockResolvedValueOnce(false);
+	await router.push('/other');
+	expect(ui.confirm).toHaveBeenCalledTimes(1);
+	expect(router.currentRoute.value.path).toBe('/');
+	ui.confirm.mockResolvedValueOnce(true);
+	await router.push('/other');
+	expect(router.currentRoute.value.path).toBe('/other');
+});
+
+test('lock while the import runs aborts without asking', async () => {
+	const router = await startRunningImport();
+	useVaultStore().status = 'locked';
+	items.clear();
+	await flushPromises();
+	await router.push('/other');
+	expect(ui.confirm).not.toHaveBeenCalled();
+	expect(router.currentRoute.value.path).toBe('/other');
 });

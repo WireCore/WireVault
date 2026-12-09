@@ -44,8 +44,10 @@
 		acknowledged.value = false;
 	});
 
-	async function run(work: (signal: AbortSignal) => Promise<void>) {
-		const signal = job.signal();
+	async function run(
+		work: (signal: AbortSignal) => Promise<void>,
+		signal = job.signal()
+	) {
 		error.value = '';
 		busy.value = true;
 		try {
@@ -59,6 +61,8 @@
 	}
 
 	async function encrypted() {
+		// Taken before the first await: a lock in between must still abort this run.
+		const signal = job.signal();
 		error.value = '';
 		if (password.value !== repeat.value) {
 			error.value = t('transfer.mismatch');
@@ -73,11 +77,12 @@
 			error.value = t('transfer.weak');
 			return;
 		}
+		if (signal.aborted) return;
 		await run(async (signal) => {
 			await exportEncrypted(password.value, signal);
 			password.value = '';
 			repeat.value = '';
-		});
+		}, signal);
 	}
 
 	async function csv() {
