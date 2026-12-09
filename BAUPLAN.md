@@ -653,7 +653,7 @@ services:
 
 ### Phase 1: MVP Web und Server (L)
 
-Aufgeteilt in vier Teilpläne unter `docs/superpowers/plans/`: **1a** Fundament (Datenbank, Konten, Registrierung nach D39/D40, Schlüssel, Master-Passwort, Recovery-Codes, Entsperren, Phase-1-Gates aus `docs/spikes/phase0.md`), **1b** Vault und Einträge, **1c** Sicherheit und Datenaustausch (Vault-Health, 2FA für den Login, Import, Export; **erledigt**, Stand v0.12, Protokoll in `docs/CLIENT.md`), **1d** Release und Self-Hosting (Docker-Hub-Release, `docker-compose.prod.yml`, Doku).
+Aufgeteilt in vier Teilpläne unter `docs/superpowers/plans/`: **1a** Fundament (Datenbank, Konten, Registrierung nach D39/D40, Schlüssel, Master-Passwort, Recovery-Codes, Entsperren, Phase-1-Gates aus `docs/spikes/phase0.md`), **1b** Vault und Einträge, **1c** Sicherheit und Datenaustausch (Vault-Health, 2FA für den Login, Import, Export; **erledigt**, Stand v0.12, Protokoll in `docs/CLIENT.md`), **1d** Release und Self-Hosting (Docker-Hub-Release, `docker-compose.prod.yml`, Doku; **umgesetzt** als Release-Kandidat 0.1.0, Veröffentlichung (Tag, Docker Hub) steht noch aus).
 
 - Lokaler Login, Master-Passwort, Recovery-Codes, privates Vault
 - Eintragsmodell mit Feldtypen und eigenen Feldern; mitgelieferte Typen Login, Notiz, Karte, Identität, SSH-Key, API-Credential; TOTP; Generator
