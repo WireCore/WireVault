@@ -13,6 +13,9 @@ export enum ErrorCodes {
 	AUTH_NOT_AUTHENTICATED = 'A-NA',
 	AUTH_NO_ACCESS_TO_RESOURCE = 'A-NATR',
 	AUTH_REAUTH_REQUIRED = 'A-RA',
+	// Account keys
+	KEY_NOT_FOUND = 'K-NF',
+	KEY_EXISTS = 'K-EX',
 	// Registration
 	REGISTRATION_BUSY = 'R-BUSY',
 	INVITE_REQUIRED = 'I-RQ',

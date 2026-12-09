@@ -8,10 +8,9 @@ import { HttpError } from 'utils/http';
 
 /// Everything here is for the instance admin.
 export default (fastify: FastifyInstance) => {
-	// `hasKeys` follows with the key tables.
 	fastify.get('/api/v1/admin/users', async (request) => {
 		await requireAdmin(request);
-		return prisma.user.findMany({
+		const users = await prisma.user.findMany({
 			select: {
 				id: true,
 				email: true,
@@ -19,9 +18,14 @@ export default (fastify: FastifyInstance) => {
 				instanceRole: true,
 				emailVerified: true,
 				createdAt: true,
+				keys: { select: { userId: true } },
 			},
 			orderBy: { createdAt: 'asc' },
 		});
+		return users.map(({ keys, ...user }) => ({
+			...user,
+			hasKeys: keys !== null,
+		}));
 	});
 
 	fastify.post<{ Body: { email?: string } }>(
