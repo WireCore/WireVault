@@ -494,6 +494,12 @@ password still unlocks it, a second factor protects only the server login.
   password). The secret is shown once as `otpauth://` URI (QR code) and as text;
   the account has TOTP only after a first valid code. The server rejects
   `trustDevice` (`400`) on both verify routes: no "remember this device".
+  New backup codes (`POST /api/auth/two-factor/generate-backup-codes`) and
+  turning TOTP off (`POST /api/auth/two-factor/disable`) also need a session
+  of at most **10 minutes** (else `403 A-RA`). `POST
+/api/auth/change-password` and `POST /api/auth/two-factor/get-totp-uri` are
+  refused with `403 A-OFF`: with the password alone they would hand out a new
+  fresh session or the TOTP secret.
 - **Sign-in with TOTP**: `POST /api/auth/sign-in/email` answers
   `{ twoFactorRedirect: true }` and sets a short-lived cookie instead of a
   session; then `POST /api/auth/two-factor/verify-totp` `{ code }` or
@@ -506,6 +512,15 @@ password still unlocks it, a second factor protects only the server login.
   hostname of `PUBLIC_URL`, the expected origin `new URL(PUBLIC_URL).origin`.
   Registering a passkey needs a session of at most **10 minutes** (else `403
 A-RA`, like the other sensitive changes) and rejects `createSession`.
+- **Passkey-only accounts** (at least one passkey, no TOTP) must sign in with
+  a passkey: `POST /api/auth/sign-in/email` with the right password answers
+  `403 A-PK`, opens no session and clears the session cookie (so a client
+  that used it for a fresh session is signed out afterwards and signs in with
+  the passkey instead). The web app shows "This account signs in with a
+  passkey" and offers the passkey button; its fresh-session step offers
+  "Confirm with a passkey" and switches to it on `A-PK`. A user who lost the
+  passkey gets back in through the admin reset or the emergency script below,
+  then signs in with the password.
 - **Required 2FA** (`require-2fa`, set by the instance admin, visible as
   `require2fa` in `GET /api/v1/instance`): an account without TOTP and
   without passkey gets `403 A-2FA` on every `/api/v1` route except `GET
@@ -678,6 +693,13 @@ the header is line 1), the 1-based position for JSON. Codes: `SKIPPED_EMPTY`,
 line for CSV), `IMPORT_ENCODING`, `IMPORT_UNSUPPORTED`, `IMPORT_TOO_LARGE`,
 `KDF_PARAMS`, `KDF_FAILED`, `DECRYPT_FAILED`, `EXPORT_INVALID`.
 
+**Folders.** The import rebuilds folders from their name paths, not from
+ids. Re-importing an own WireVault export therefore turns a folder name that
+contains `/` into nested folders, merges siblings of the same name (also with
+folders already in the vault) and trims blank space around names (an empty
+name level is dropped). No item is lost: each lands in the folder its path
+names, or at the top level.
+
 **Saving.** The client seals each item with a fresh item key and sends batches
 of at most 100 items and 6 MiB to the import route. A batch is one
 transaction (all or nothing); the import as a whole is not. A stopped import
@@ -756,7 +778,9 @@ rejected; a wrong type, a missing field or a value out of bounds is `400 V-IP`.
 ### Account (better-auth, `/api/auth/*`)
 
 Provided by better-auth; the ones the web app uses: `POST sign-up/email`,
-`POST sign-in/email` (`{ email, password }`), `POST sign-out`, `GET
+`POST sign-in/email` (`{ email, password }`; `{ twoFactorRedirect: true }`
+with TOTP, `403 A-PK` for a passkey-only account, see
+[Two-factor sign-in](#two-factor-sign-in-1c)), `POST sign-out`, `GET
 get-session` (the user carries `instanceRole`: `admin` or `user`, and
 `locale`), `POST reset-password` (`{ newPassword, token }`). Rate limit: three
 sign-ins or sign-ups per ten seconds and address, answered with `429`
@@ -831,13 +855,17 @@ rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 
 ### Administration (instance admin only; `403 A-NATR` for everyone else)
 
-| Method | Path                                     | Body         | Answer                                                                                |
-| ------ | ---------------------------------------- | ------------ | ------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/admin/users`                    | none         | `200 [{ id, email, name, instanceRole, emailVerified, createdAt, hasKeys }]`          |
-| POST   | `/api/v1/admin/invites`                  | `{ email? }` | `201 { id, link, expiresAt, mailed }`                                                 |
-| GET    | `/api/v1/admin/invites`                  | none         | `200 [{ id, email, createdById, createdAt, expiresAt }]` (open ones; never the token) |
-| DELETE | `/api/v1/admin/invites/:id`              | none         | `204`, `404 NF` if unknown or already used                                            |
-| POST   | `/api/v1/admin/users/:id/password-reset` | none         | `200 { link, mailed }`, `404 NF`                                                      |
+| Method | Path                                     | Body                   | Answer                                                                                                                         |
+| ------ | ---------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/admin/users`                    | none                   | `200 [{ id, email, name, instanceRole, emailVerified, createdAt, hasKeys, twoFactor }]`                                        |
+| POST   | `/api/v1/admin/invites`                  | `{ email? }`           | `201 { id, link, expiresAt, mailed }`                                                                                          |
+| GET    | `/api/v1/admin/invites`                  | none                   | `200 [{ id, email, createdById, createdAt, expiresAt }]` (open ones; never the token)                                          |
+| DELETE | `/api/v1/admin/invites/:id`              | none                   | `204`, `404 NF` if unknown or already used                                                                                     |
+| POST   | `/api/v1/admin/users/:id/password-reset` | none                   | `200 { link, mailed }`, `404 NF`                                                                                               |
+| PUT    | `/api/v1/admin/settings/require-2fa`     | `{ enabled: boolean }` | fresh session; `204`, `400 V-IP`, `403 A-RA`, `409 A-2FS` (turning it on without an own second factor)                         |
+| POST   | `/api/v1/admin/users/:id/reset-2fa`      | none                   | fresh session; `204`, `403 A-RA`, `400 V-IP` on the admin's own id, `404 NF`; see [Two-factor sign-in](#two-factor-sign-in-1c) |
+
+`twoFactor` is `true` when the account has TOTP or at least one passkey.
 
 An invitation with an `email` only works for that address (`403 I-EM`
 otherwise). `mailed` says whether the server sent the link by mail; without
@@ -865,6 +893,8 @@ requests per minute and user.
 | `A-NA`                  | 401           | Not signed in                                                                     |
 | `A-NATR`                | 403           | Signed in, but not allowed (not the instance admin)                               |
 | `A-RA`                  | 403           | Session too old for this change: ask for the login password, sign in again, retry |
+| `A-PK`                  | 403           | Password sign-in refused: this account signs in with a passkey (no session)       |
+| `A-OFF`                 | 403           | This better-auth route is switched off (`change-password`, `get-totp-uri`)        |
 | `A-2FA`                 | 403           | The instance requires a second factor and this account has none                   |
 | `A-2FS`                 | 409           | An admin without his own second factor cannot require it for everyone             |
 | `A-2FL`                 | 403           | The last second factor cannot be removed while it is required                     |
