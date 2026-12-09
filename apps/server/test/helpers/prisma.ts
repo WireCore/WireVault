@@ -46,5 +46,23 @@ const prismaMock = {
 	}),
 };
 
+/// The private grant `requireAccess` finds for the caller, or none with null.
+export function grantAs(grant: object | null) {
+	prismaMock.member.findMany.mockResolvedValue([]);
+	prismaMock.vaultGrant.findMany.mockResolvedValue(
+		grant
+			? [
+					{
+						granteeType: 'user',
+						keyVersion: 1,
+						envelope: 'e',
+						vault: { ownerOrgId: null },
+						...grant,
+					},
+				]
+			: []
+	);
+}
+
 export default prismaMock;
 export { prismaMock };

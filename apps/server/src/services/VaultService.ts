@@ -1,67 +1,144 @@
 import prisma from 'database';
+import { authRequest, record } from 'services/AuditService';
+import { isManager, requireMember } from 'services/OrgService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { vaultDto } from 'utils/dto';
 import { conflict } from 'utils/revision';
-import { Prisma } from '../generated/prisma/client';
+import {
+	Prisma,
+	type Vault,
+	type VaultGrant,
+} from '../generated/prisma/client';
 
 export type Role = 'read' | 'write' | 'manage';
-const RANK = new Map<string, number>([
-	['read', 1],
-	['write', 2],
-	['manage', 3],
-]);
+export type Via = 'user' | 'member' | 'org';
+const RANKS: Record<Role, number> = { read: 1, write: 2, manage: 3 };
+// A Map, so that a role string from the database never hits the prototype.
+const RANK = new Map(Object.entries(RANKS) as [Role, number][]);
+const rank = (role: string) => RANK.get(role as Role) ?? 0;
+// On equal rank the caller's own grant wins over a member grant, and that
+// over the org grant.
+const VIA: Via[] = ['user', 'member', 'org'];
 
 const notFound = () => new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
 
-/// The user's grant on the vault, or 404 VA-NF without an active one (so
-/// nothing leaks about whether the vault exists), or 403 when the role is too
-/// weak for `need`.
+export type Access = {
+	role: string;
+	grant: VaultGrant;
+	via: Via;
+	orgId: string | null;
+	vault: Vault;
+};
+
+/// For every vault `userId` reaches (only `vaultId`, if given) the best of
+/// the paths: their own grant (`user`), a grant to one of their memberships
+/// (`member`) or, for an owner or admin who holds the current org key while
+/// D36 is on, the organisation's grant (`org`). Best is the highest rank,
+/// then the newest key.
+async function reachable(userId: string, vaultId?: string) {
+	const members = await prisma.member.findMany({
+		where: { userId },
+		include: {
+			organization: { select: { orgKey: true } },
+			orgKeyGrants: true,
+		},
+	});
+	const viaOrg = members
+		.filter((m) => {
+			const key = m.organization.orgKey;
+			return (
+				isManager(m.role) &&
+				key?.adminsSeeAllVaults &&
+				m.orgKeyGrants.some((g) => g.keyId === key.keyId)
+			);
+		})
+		.map((m) => m.organizationId);
+	// The organisation a member grant (by member id) or an org grant (by org
+	// id) must belong to.
+	const orgOf = new Map([
+		...members.map((m) => [m.id, m.organizationId] as const),
+		...viaOrg.map((id) => [id, id] as const),
+	]);
+	const grants = await prisma.vaultGrant.findMany({
+		where: {
+			state: 'active',
+			...(vaultId && { vaultId }),
+			OR: [
+				{ granteeType: 'user', granteeId: userId },
+				{
+					granteeType: 'member',
+					granteeId: { in: members.map((m) => m.id) },
+				},
+				{ granteeType: 'org', granteeId: { in: viaOrg } },
+			],
+		},
+		include: { vault: true },
+	});
+	const usable = grants.filter((g) =>
+		g.granteeType === 'user'
+			? g.vault.ownerOrgId === null
+			: g.vault.ownerOrgId === orgOf.get(g.granteeId)
+	);
+	usable.sort(
+		(a, b) =>
+			rank(b.role) - rank(a.role) ||
+			b.keyVersion - a.keyVersion ||
+			VIA.indexOf(a.granteeType as Via) -
+				VIA.indexOf(b.granteeType as Via)
+	);
+	const best = new Map<string, Access>();
+	for (const g of usable) {
+		if (best.has(g.vaultId)) continue;
+		best.set(g.vaultId, {
+			role: g.role,
+			grant: g,
+			via: g.granteeType as Via,
+			orgId: g.vault.ownerOrgId,
+			vault: g.vault,
+		});
+	}
+	return [...best.values()];
+}
+
+/// The caller's best path to the vault, or 404 VA-NF without one (so nothing
+/// leaks about whether the vault exists), or 403 when its role is too weak
+/// for `need` (unknown roles fail closed).
 export async function requireAccess(
 	userId: string,
 	vaultId: string,
 	need: Role
-) {
-	const grant = await prisma.vaultGrant.findFirst({
-		where: {
-			vaultId,
-			granteeType: 'user',
-			granteeId: userId,
-			state: 'active',
-		},
-		orderBy: { keyVersion: 'desc' },
-	});
-	if (!grant) throw notFound();
-	// Deny unless the rank is known and high enough (unknown roles fail closed).
-	if ((RANK.get(grant.role) ?? 0) < (RANK.get(need) ?? Infinity)) {
+): Promise<Access> {
+	const [access] = await reachable(userId, vaultId);
+	if (!access) throw notFound();
+	if (rank(access.role) < (RANK.get(need) ?? Infinity)) {
 		throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
 	}
-	return grant;
+	return access;
 }
 
 export async function listForUser(userId: string) {
-	const grants = await prisma.vaultGrant.findMany({
-		where: { granteeType: 'user', granteeId: userId, state: 'active' },
-		include: { vault: true },
-	});
-	return grants.map((g) => vaultDto(g.vault, g));
+	return (await reachable(userId)).map((a) => vaultDto(a.vault, a));
 }
 
-export async function create(
-	userId: string,
-	input: {
-		id: string;
-		name: string;
-		keyVersion: number;
-		grant: { envelope: string };
-	}
-) {
+type CreateInput = {
+	id: string;
+	name: string;
+	keyVersion: number;
+	grant: { envelope: string };
+	orgId?: string;
+	orgGrant?: { envelope: string };
+};
+
+export async function create(userId: string, input: CreateInput) {
 	const exists = () => new HttpError(409, ErrorCodes.VAULT_EXISTS);
 	if (await prisma.vault.findUnique({ where: { id: input.id } })) {
 		throw exists();
 	}
 	try {
-		return await createRows(userId, input);
+		return await (input.orgId
+			? createOrgRows(userId, input.orgId, input)
+			: createRows(userId, input));
 	} catch (error) {
 		// A parallel create of the same id won the race.
 		if (
@@ -74,15 +151,7 @@ export async function create(
 	}
 }
 
-function createRows(
-	userId: string,
-	input: {
-		id: string;
-		name: string;
-		keyVersion: number;
-		grant: { envelope: string };
-	}
-) {
+function createRows(userId: string, input: CreateInput) {
 	return prisma.$transaction(async (tx) => {
 		const vault = await tx.vault.create({
 			data: {
@@ -102,16 +171,81 @@ function createRows(
 				envelope: input.grant.envelope,
 			},
 		});
-		return vaultDto(vault, grant);
+		return vaultDto(vault, { role: 'manage', via: 'user', grant });
 	});
 }
 
-async function currentOrGone(
-	id: string,
-	grant: Parameters<typeof vaultDto>[1]
-) {
+/// An organisation vault: `grant` is wrapped to the caller's membership key
+/// and becomes their member grant `manage`; `orgGrant` (wrapped to the org
+/// key) is required while D36 is on and refused while it is off.
+function createOrgRows(userId: string, orgId: string, input: CreateInput) {
+	const request = authRequest.getStore();
+	return prisma.$transaction(async (tx) => {
+		// The org lock, as in `lastManagerViolations`: the policy cannot change
+		// meanwhile.
+		const [orgKey] = await tx.$queryRaw<{ adminsSeeAllVaults: unknown }[]>`
+			SELECT adminsSeeAllVaults FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
+		const member = await requireMember(userId, orgId, false, tx);
+		if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
+		const key = await tx.membershipKey.findUnique({
+			where: { memberId: member.id },
+		});
+		if (!key) throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
+		if (Boolean(orgKey.adminsSeeAllVaults) !== Boolean(input.orgGrant)) {
+			throw new HttpError(
+				400,
+				ErrorCodes.INVALID_PAYLOAD,
+				orgKey.adminsSeeAllVaults
+					? 'orgGrant is required'
+					: 'orgGrant must be absent'
+			);
+		}
+		const vault = await tx.vault.create({
+			data: {
+				id: input.id,
+				ownerOrgId: orgId,
+				name: input.name,
+				keyVersion: input.keyVersion,
+			},
+		});
+		const grant = await tx.vaultGrant.create({
+			data: {
+				vaultId: input.id,
+				granteeType: 'member',
+				granteeId: member.id,
+				role: 'manage',
+				keyVersion: input.keyVersion,
+				envelope: input.grant.envelope,
+			},
+		});
+		if (input.orgGrant) {
+			await tx.vaultGrant.create({
+				data: {
+					vaultId: input.id,
+					granteeType: 'org',
+					granteeId: orgId,
+					role: 'manage',
+					keyVersion: input.keyVersion,
+					envelope: input.orgGrant.envelope,
+				},
+			});
+		}
+		await record(tx, {
+			orgId,
+			actorUserId: userId,
+			action: 'vault.create',
+			targetType: 'vault',
+			targetId: input.id,
+			data: { vaultId: input.id },
+			request,
+		});
+		return vaultDto(vault, { role: 'manage', via: 'member', grant });
+	});
+}
+
+async function currentOrGone(id: string, access: Access) {
 	const current = await prisma.vault.findUnique({ where: { id } });
-	return current ? conflict(vaultDto(current, grant)) : notFound();
+	return current ? conflict(vaultDto(current, access)) : notFound();
 }
 
 export async function rename(
@@ -120,19 +254,28 @@ export async function rename(
 	revision: number,
 	name: string
 ) {
-	const grant = await requireAccess(userId, id, 'manage');
+	const access = await requireAccess(userId, id, 'manage');
 	const { count } = await prisma.vault.updateMany({
 		where: { id, revision },
 		data: { name, revision: { increment: 1 } },
 	});
-	if (count === 0) throw await currentOrGone(id, grant);
+	if (count === 0) throw await currentOrGone(id, access);
 	return { revision: revision + 1 };
 }
 
-/// Only an empty vault goes: every item must be a tombstone.
+/// Only an empty vault goes: every item must be a tombstone. Its `vault_org`
+/// requests go with it (they have no foreign key).
 export async function remove(userId: string, id: string, revision: number) {
-	const grant = await requireAccess(userId, id, 'manage');
+	const access = await requireAccess(userId, id, 'manage');
+	const { orgId } = access;
+	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
+		// Before the vault row: a fulfilment locks the request, then the vault.
+		if (orgId) {
+			await tx.keyRequest.deleteMany({
+				where: { orgId, kind: 'vault_org', vaultId: id },
+			});
+		}
 		// Lock the row first: an item insert takes a shared lock on it through
 		// its foreign key, so none can commit between the count and the delete.
 		await tx.$queryRaw`SELECT id FROM Vault WHERE id = ${id} FOR UPDATE`;
@@ -142,6 +285,17 @@ export async function remove(userId: string, id: string, revision: number) {
 		const { count } = await tx.vault.deleteMany({
 			where: { id, revision },
 		});
-		if (count === 0) throw await currentOrGone(id, grant);
+		if (count === 0) throw await currentOrGone(id, access);
+		if (orgId) {
+			await record(tx, {
+				orgId,
+				actorUserId: userId,
+				action: 'vault.delete',
+				targetType: 'vault',
+				targetId: id,
+				data: { vaultId: id },
+				request,
+			});
+		}
 	});
 }

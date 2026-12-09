@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import prismaMock from '../helpers/prisma';
+import prismaMock, { grantAs } from '../helpers/prisma';
 import { call } from '../helpers/app';
 import { loginAs } from '../helpers/auth';
 
@@ -26,6 +26,8 @@ const vault = {
 	travelSafe: false,
 	approvalRequired: false,
 	revision: 3,
+	ownerOrgId: null,
+	keyStale: false,
 };
 const item = {
 	id: I,
@@ -111,7 +113,7 @@ test.each(routes.slice(2).filter(([name]) => name !== 'folder create'))(
 	'user B gets 404 on %s of user A’s data',
 	async (_name, method, url, payload) => {
 		loginAs('user-b');
-		prismaMock.vaultGrant.findFirst.mockResolvedValue(null);
+		grantAs(null);
 		prismaMock.item.findUnique.mockResolvedValue(item);
 		prismaMock.folder.findFirst.mockResolvedValue(null);
 		prismaMock.folder.findUnique.mockResolvedValue(null);
@@ -122,7 +124,7 @@ test.each(routes.slice(2).filter(([name]) => name !== 'folder create'))(
 );
 
 test('PUT item without If-Match → 428 S-PR; stale → 409 S-CF with the sync shape', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role: 'write' });
+	grantAs({ role: 'write' });
 	prismaMock.item.findUnique.mockResolvedValue(item);
 	const payload = { data: sym, schemaVersion: 1 };
 	const missing = await call('PUT', `/api/v1/items/${I}`, { payload });
@@ -154,7 +156,7 @@ test('PUT item without If-Match → 428 S-PR; stale → 409 S-CF with the sync s
 });
 
 test('vault rename conflict returns a VaultDto', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({
+	grantAs({
 		role: 'manage',
 		keyVersion: 1,
 		envelope: wrapEnv,
@@ -175,11 +177,14 @@ test('vault rename conflict returns a VaultDto', async () => {
 		grant: { envelope: wrapEnv, keyVersion: 1 },
 		travelSafe: false,
 		approvalRequired: false,
+		orgId: null,
+		via: 'user',
+		keyStale: false,
 	});
 });
 
 test('mutations answer with ETag and revision', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role: 'write' });
+	grantAs({ role: 'write' });
 	prismaMock.item.findUnique.mockResolvedValue({ ...item, revision: 1 });
 	prismaMock.item.updateMany.mockResolvedValue({ count: 1 });
 	const response = await call('POST', `/api/v1/items/${I}/trash`, {
@@ -216,7 +221,7 @@ test('ids must be UUIDv7, envelopes must match, item data is capped', async () =
 });
 
 test('data of exactly 270000 characters passes the schema', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(null);
+	grantAs(null);
 	const data = `wv1.xc20p.${'A'.repeat(270_000 - 12)}.B`;
 	expect(data).toHaveLength(270_000);
 	const response = await call('POST', `/api/v1/vaults/${V}/items`, {
@@ -226,9 +231,7 @@ test('data of exactly 270000 characters passes the schema', async () => {
 });
 
 test('sync returns tombstones without data and only the user’s own folders and metas', async () => {
-	prismaMock.vaultGrant.findMany.mockResolvedValue([
-		{ role: 'manage', keyVersion: 1, envelope: wrapEnv, vault },
-	]);
+	grantAs({ role: 'manage', envelope: wrapEnv, vault });
 	prismaMock.item.findMany.mockResolvedValue([
 		{
 			...item,
@@ -271,6 +274,7 @@ test('sync returns tombstones without data and only the user’s own folders and
 		deletedAt: null,
 	});
 	expect(body.metas).toEqual([{ itemId: I, data: sym, revision: 2 }]);
+	expect(body.orgs).toEqual([]);
 	expect(prismaMock.folder.findMany).toHaveBeenCalledWith({
 		where: { userId: 'user-1' },
 	});
@@ -282,7 +286,7 @@ test('sync returns tombstones without data and only the user’s own folders and
 test('meta is per user: B starts without meta, A’s row is not touched', async () => {
 	loginAs('user-b');
 	prismaMock.item.findUnique.mockResolvedValue(item);
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role: 'read' });
+	grantAs({ role: 'read' });
 	prismaMock.itemUserMeta.findUnique.mockResolvedValue(null);
 	prismaMock.itemUserMeta.create.mockResolvedValue({});
 	const response = await call('PUT', `/api/v1/items/${I}/meta`, {
@@ -299,7 +303,7 @@ test('meta is per user: B starts without meta, A’s row is not touched', async 
 
 test('meta PUT without If-Match while a meta exists → 409 S-CF with a MetaDto', async () => {
 	prismaMock.item.findUnique.mockResolvedValue(item);
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role: 'read' });
+	grantAs({ role: 'read' });
 	prismaMock.itemUserMeta.findUnique.mockResolvedValue({
 		userId: 'user-1',
 		itemId: I,

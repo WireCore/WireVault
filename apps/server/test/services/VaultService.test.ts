@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { Prisma } from '../../src/generated/prisma/client';
-import prismaMock from '../helpers/prisma';
+import prismaMock, { grantAs } from '../helpers/prisma';
 import {
 	create,
 	remove,
@@ -21,7 +21,7 @@ const grant = (role: string) => ({ role, keyVersion: 1, envelope: 'e' });
 beforeEach(() => vi.resetAllMocks());
 
 test('user without grant gets 404 for vault and its items', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(null);
+	grantAs(null);
 	await expect(requireAccess('u', 'v1', 'read')).rejects.toMatchObject({
 		status: 404,
 		code: 'VA-NF',
@@ -30,11 +30,11 @@ test('user without grant gets 404 for vault and its items', async () => {
 });
 
 test('read grant cannot write; write grant cannot rename or delete the vault', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('read'));
+	grantAs(grant('read'));
 	await expect(requireAccess('u', 'v1', 'write')).rejects.toMatchObject({
 		status: 403,
 	});
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('write'));
+	grantAs(grant('write'));
 	await expect(rename('u', 'v1', 3, 'n')).rejects.toMatchObject({
 		status: 403,
 	});
@@ -63,7 +63,7 @@ test('create gives the owner a manage grant in one transaction', async () => {
 });
 
 test('rename with stale revision → 409 S-CF with current vault', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('manage'));
+	grantAs(grant('manage'));
 	prismaMock.vault.updateMany.mockResolvedValue({ count: 0 });
 	prismaMock.vault.findUnique.mockResolvedValue(vault);
 	await expect(rename('u', 'v1', 2, 'n')).rejects.toMatchObject({
@@ -74,7 +74,7 @@ test('rename with stale revision → 409 S-CF with current vault', async () => {
 });
 
 test('vault delete with live items → 409 VA-NE', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('manage'));
+	grantAs(grant('manage'));
 	prismaMock.item.count.mockResolvedValue(2);
 	await expect(remove('u', 'v1', 3)).rejects.toMatchObject({
 		status: 409,
@@ -109,7 +109,7 @@ test('create with an existing vault id, or a P2002 race → 409 VA-EX', async ()
 });
 
 test('remove locks the vault row before it counts items', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('manage'));
+	grantAs(grant('manage'));
 	prismaMock.item.count.mockResolvedValue(0);
 	prismaMock.vault.deleteMany.mockResolvedValue({ count: 1 });
 	const order: string[] = [];
@@ -128,7 +128,7 @@ test('remove locks the vault row before it counts items', async () => {
 });
 
 test('an unknown role string is denied, not waved through', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('owner'));
+	grantAs(grant('owner'));
 	await expect(requireAccess('u', 'v1', 'read')).rejects.toMatchObject({
 		status: 403,
 	});
