@@ -27,6 +27,9 @@ if (!(HIBP_MODES as readonly string[]).includes(hibpMode)) {
 	);
 }
 export const HIBP_MODE = hibpMode as (typeof HIBP_MODES)[number];
+// Upper bound for the online cache: the sum of the cached body lengths.
+export const HIBP_CACHE_MAX_BYTES =
+	Number(process.env.HIBP_CACHE_MAX_BYTES) || 50 * 1024 * 1024;
 export const HIBP_DATA_DIR = process.env.HIBP_DATA_DIR || '/data/hibp';
 // Directory of the built web app (`apps/web/dist`). Empty: the server serves
 // no web app.

@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { requireUser } from 'services/AuthService';
 import { range } from 'services/BreachService';
 
 export default (fastify: FastifyInstance) => {
@@ -15,9 +16,19 @@ export default (fastify: FastifyInstance) => {
 					required: ['prefix'],
 				},
 			},
-			config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
+			config: {
+				rateLimit: {
+					max: 600,
+					timeWindow: '1 minute',
+					// Per user, so two users behind one address do not share a
+					// limit; anonymous requests (rejected below) fall back to the IP.
+					keyGenerator: async (request) =>
+						requireUser(request).catch(() => request.ip),
+				},
+			},
 		},
 		async (request, reply) => {
+			await requireUser(request);
 			const body = await range(request.params.prefix);
 			return reply
 				.header('Cache-Control', 'private, max-age=86400')
