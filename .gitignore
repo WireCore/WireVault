@@ -17,3 +17,5 @@ playwright-report/
 db-data/
 apps/server/src/generated/
 WIRELAYER-LUECKEN.md
+secrets/*
+!secrets/.gitignore

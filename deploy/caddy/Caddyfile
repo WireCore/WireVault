@@ -1,0 +1,10 @@
+# HTTPS in front of WireVault. WIREVAULT_DOMAIN and CADDY_TLS come from the
+# environment (docker-compose.prod.yml): CADDY_TLS=internal makes Caddy use its
+# own CA (tests, local use); empty means a public certificate via Let's Encrypt.
+# The server sets its own CSP and HSTS headers; Caddy adds none, so nothing is
+# overridden.
+{$WIREVAULT_DOMAIN} {
+	tls {$CADDY_TLS:}
+	encode zstd gzip
+	reverse_proxy wirevault:80
+}
