@@ -687,6 +687,9 @@
 			"needs-membership-key": "Schlüssel werden eingerichtet",
 			"needs-org-keys": "Schlüssel werden eingerichtet",
 			"waiting-org-key": "wartet auf Freigabe"
-		}
+		},
+		"auditIp": "IP-Adresse",
+		"auditUserAgent": "User-Agent",
+		"joinNoKeys": "Die Schlüssel der Organisation sind noch nicht eingerichtet, daher gibt es noch keinen Fingerprint zum Vergleichen. Bitte einen Admin, ihn in den Einstellungen zu prüfen, sobald er existiert."
 	}
 }

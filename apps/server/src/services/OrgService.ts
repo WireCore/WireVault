@@ -392,3 +392,32 @@ export async function listAudit(
 		createdAt: e.createdAt,
 	}));
 }
+
+/// What the invitation page shows before anyone is signed in: only for a
+/// `pending`, unexpired invitation, otherwise 404 I-IV (it says nothing about
+/// why). The invitation id is the secret; nothing else leaves here.
+export async function invitationLookup(id: string) {
+	const invitation = await prisma.invitation.findUnique({
+		where: { id },
+		include: {
+			organization: { include: { orgKey: true } },
+		},
+	});
+	if (
+		!invitation ||
+		invitation.status !== 'pending' ||
+		invitation.expiresAt <= new Date()
+	)
+		throw new HttpError(404, ErrorCodes.INVITE_INVALID);
+	const key = invitation.organization.orgKey;
+	return {
+		orgName: invitation.organization.name,
+		role: invitation.role,
+		email: invitation.email,
+		expiresAt: invitation.expiresAt,
+		orgKey: key && {
+			keyId: key.keyId,
+			publicKey: toBase64(key.publicKey),
+		},
+	};
+}

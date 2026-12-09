@@ -687,6 +687,9 @@
 			"needs-membership-key": "setting up keys",
 			"needs-org-keys": "setting up keys",
 			"waiting-org-key": "waiting for approval"
-		}
+		},
+		"auditIp": "IP address",
+		"auditUserAgent": "User agent",
+		"joinNoKeys": "The organisation's keys are not set up yet, so there is no fingerprint to compare. Ask an admin to check it in the settings once it exists."
 	}
 }

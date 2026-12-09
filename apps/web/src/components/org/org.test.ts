@@ -346,6 +346,11 @@ test('settings show the org key fingerprint, the rotation hint and who may delet
 		false
 	);
 	expect(plain.wrapper.find('[data-testid=org-leave]').exists()).toBe(true);
+	// Every role can compare the org key fingerprint.
+	expect(plain.wrapper.find('[data-testid=fingerprint]').text()).toContain(
+		'aaaa bbbb'
+	);
+	expect(plain.wrapper.text()).toContain(en.orgs.notVerified);
 });
 
 test('delete with O-VE says that the vaults must go first; leave goes back to the list', async () => {
@@ -396,10 +401,12 @@ test('audit log pages with before, translates actions and shows ip only in the d
 	expect(wrapper.text()).toContain('Member joined');
 	expect(wrapper.text()).toContain('Eve');
 	expect(wrapper.text()).not.toContain('10.0.0.1');
+	expect(wrapper.text()).not.toContain('User agent');
 	await wrapper.find('[data-testid=audit-details]').trigger('click');
-	expect(wrapper.find('[data-testid=audit-detail]').text()).toContain(
-		'10.0.0.1'
-	);
+	const detail = wrapper.find('[data-testid=audit-detail]').text();
+	expect(detail).toContain('10.0.0.1');
+	expect(detail).toContain(en.orgs.auditIp);
+	expect(detail).toContain(en.orgs.auditUserAgent);
 	await wrapper.find('[data-testid=audit-more]').trigger('click');
 	await flushPromises();
 	expect(org.listAudit).toHaveBeenLastCalledWith('o1', 'e49', 50);

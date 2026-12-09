@@ -34,6 +34,15 @@ export type AuditEventDto = {
 	userAgent: string | null;
 	createdAt: string;
 };
+/// Public (no session): what the join page of an invitation shows. 404 I-IV
+/// for anything that is not a pending, unexpired invitation.
+export type OrgInvitationInfo = {
+	orgName: string;
+	role: OrgRole;
+	email: string;
+	expiresAt: string;
+	orgKey: null | { keyId: number; publicKey: string };
+};
 export type KeyRequestDto = {
 	id: string;
 	orgId: string;
@@ -99,3 +108,8 @@ export const fulfilKeyRequest = (id: string, envelope: string) =>
 		method: 'POST',
 		body: { envelope },
 	});
+
+export const getOrgInvitation = (id: string) =>
+	apiFetch<OrgInvitationInfo>(
+		`/api/v1/org-invitations/${encodeURIComponent(id)}`
+	);

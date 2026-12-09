@@ -3,6 +3,7 @@ import { authRequest } from 'services/AuditService';
 import { requireFreshUser, requireUnlockedUser } from 'services/AuthService';
 import { createOrgKeys, createOwnMembershipKey } from 'services/OrgKeyService';
 import {
+	invitationLookup,
 	listAudit,
 	listInvitations,
 	listMembers,
@@ -32,6 +33,22 @@ const membership = {
 /// else gets 404 O-NF. Changes run inside `authRequest`, so that their audit
 /// events carry the address and user agent.
 export default (fastify: FastifyInstance) => {
+	// Public (no session): the join page of an invitation link.
+	fastify.get<{ Params: { id: string } }>(
+		'/api/v1/org-invitations/:id',
+		{
+			schema: {
+				params: {
+					type: 'object',
+					required: ['id'],
+					properties: { id: { type: 'string', maxLength: 64 } },
+				},
+			},
+			config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+		},
+		async (request) => invitationLookup(request.params.id)
+	);
+
 	fastify.put<
 		Params & {
 			Body: {
