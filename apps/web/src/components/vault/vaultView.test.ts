@@ -205,7 +205,12 @@ test('folder filter includes items of subfolders', async () => {
 	put(item('note', 'In other'), { meta: { folderId: 'other' } });
 	put(item('note', 'Nowhere'));
 	const { wrapper } = await mountVault();
-	await wrapper.get('[data-testid=folder-top]').trigger('click');
+	// The tree's own selection, as the keyboard does it (Enter on the node).
+	const node = wrapper
+		.findAll('[data-part=branch-control]')
+		.find((n) => n.text().startsWith('Top'))!;
+	(node.element as HTMLElement).focus();
+	await node.trigger('keydown', { key: 'Enter' });
 	await flushPromises();
 	expect(titles(wrapper).sort()).toEqual(['In sub', 'In top']);
 });

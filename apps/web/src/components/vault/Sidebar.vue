@@ -102,16 +102,12 @@
 				:items="nodes"
 				:label="t('vault.sectionFolders')"
 				:selected-value="filter.kind === 'folder' ? [filter.value] : []"
+				@update:selected-value="
+					(ids: string[]) =>
+						ids[0] &&
+						emit('select', { kind: 'folder', value: ids[0] })
+				"
 			>
-				<template #node="{ node }">
-					<span
-						:data-testid="`folder-${node.id}`"
-						@click="
-							emit('select', { kind: 'folder', value: node.id })
-						"
-						>{{ node.label }}</span
-					>
-				</template>
 			</Tree>
 		</div>
 		<nav class="flex flex-col gap-1 px-3">
