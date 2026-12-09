@@ -122,7 +122,8 @@ every wrap, so they can be raised later.
   matching wrap first instead of running up to eight Argon2 derivations.
   Labels within one set are unique.
 - Exactly **eight** codes exist at a time. Each wrap can be used once
-  (`usedAt`); the server marks it, the code is spent.
+  (`usedAt`, `state` `used`); once the client marks it the server no longer
+  returns that wrap, the code is spent.
 
 ## The flows
 
@@ -222,7 +223,8 @@ JSON `{ "code": "<code>", "detail"?: "<text>" }` (see [Errors](#errors)).
 ```
 
 A recovery wrap additionally carries `"label"` (1 to 16 characters).
-Unknown properties are rejected (`400 V-IP`).
+Unknown properties are silently stripped (Ajv `removeAdditional`), not
+rejected; a wrong type, a missing field or a value out of bounds is `400 V-IP`.
 
 ### Instance
 
@@ -238,10 +240,13 @@ Provided by better-auth; the ones the web app uses: `POST sign-up/email`,
 get-session` (the user carries `instanceRole`: `admin` or `user`, and
 `locale`), `POST reset-password` (`{ newPassword, token }`). Rate limit: three
 sign-ins or sign-ups per ten seconds and address, answered with `429`
-(better-auth's own body). Sign-up errors come as `{ code, message }` with the
-codes `I-RQ`, `I-IV`, `I-EM` (403), `R-BUSY`, and better-auth's
+(better-auth's own body). The refusals of the sign-up pre-check (`I-RQ`,
+`I-IV`, `I-EM`, all 403) and `R-BUSY` (503) come in the project format
+`{ code, detail? }`. better-auth's own errors come as `{ code, message }`
 (`USER_ALREADY_EXISTS`, `INVALID_EMAIL_OR_PASSWORD`, `EMAIL_NOT_VERIFIED`,
-`PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `INVALID_TOKEN`).
+`PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `INVALID_TOKEN`), and so does an
+`I-*` refusal that is only decided inside the registration transaction (a race).
+A client reads `code` in both cases.
 
 ### Keys
 
@@ -315,3 +320,17 @@ password, wrong code, or altered data: indistinguishable on purpose),
 `InvalidEnvelope`, `KdfParams` (outside the bounds), `KeyMismatch` (the
 server's public key does not belong to the opened private key),
 `InvalidPublicKey`, `KeyLength`.
+
+## Known limitations
+
+- **The login password alone can destroy the account key.** `PUT
+/api/v1/keys/me/password` and `PUT /api/v1/keys/me/recovery` need only a fresh
+  session (login password, at most ten minutes old) and hard-delete the old
+  wraps. Whoever has the login password (or a stolen fresh session) can replace
+  every wrap with ones the owner cannot open, so the owner loses access to the
+  account key; once vault data exists, to that data as well. The server cannot
+  tell a legitimate re-wrap from this, because it never sees the private key.
+  Phase 1b closes this before any vault data exists: a re-wrap must prove
+  possession of the private key (see the Phase-1-Gates in
+  `docs/spikes/phase0.md`). Until then, treat the login password like the key to
+  the key.
