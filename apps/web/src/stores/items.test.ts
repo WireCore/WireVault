@@ -212,7 +212,7 @@ test('save sends no undefined field value, creates a draft with item key version
 	expect(items.items.get(draft.id)?.revision).toBe(1);
 });
 
-test('save merges a newer server version when nothing collides, else throws the conflict', async () => {
+test('save merges a newer server version and returns the fields that collided', async () => {
 	const items = useItemsStore();
 	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
 	await items.load();
@@ -231,17 +231,38 @@ test('save merges a newer server version when nothing collides, else throws the 
 		schemaVersion: 1,
 	});
 	expect(saved).toMatchObject({ revision: 5, item: { title: 'merged' } });
+	expect(saved.conflicts).toBeUndefined();
 
-	api.updateItem.mockRejectedValueOnce(
-		apiError('S-CF', 409, { current: server })
-	);
+	// Collisions: mine wins, the merged item is saved all the same.
+	api.updateItem
+		.mockRejectedValueOnce(apiError('S-CF', 409, { current: server }))
+		.mockResolvedValueOnce({ revision: 6 });
 	crypto.mergeItems.mockResolvedValue({
 		item: loginItem('m'),
 		conflicts: ['title'],
 	});
-	await expect(items.save(saved, saved.item)).rejects.toMatchObject({
-		conflicts: ['title'],
+	const again = await items.save(saved, saved.item);
+	expect(again).toMatchObject({ revision: 6, conflicts: ['title'] });
+	expect(items.items.get('a')?.revision).toBe(6);
+});
+
+test('a second 409 in a row is thrown, with no third request', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	const mine = items.items.get('a')!;
+	const server = itemDto('a', { revision: 4, data: 'theirs' });
+	api.updateItem.mockRejectedValue(
+		apiError('S-CF', 409, { current: server })
+	);
+	crypto.mergeItems.mockResolvedValue({
+		item: loginItem('m'),
+		conflicts: [],
 	});
+	await expect(items.save(mine, mine.item)).rejects.toMatchObject({
+		code: 'S-CF',
+	});
+	expect(api.updateItem).toHaveBeenCalledTimes(2);
 });
 
 test('trash and restore use the stored revision; purge forgets the item', async () => {

@@ -34,6 +34,7 @@
 		"@zxcvbn-ts/language-de": "^4.1.2",
 		"@zxcvbn-ts/language-en": "^4.1.2",
 		"better-auth": "^1.7.30",
+		"jsqr": "^1.4.0",
 		"pinia": "^4.1.0",
 		"uuid": "^14.0.3",
 		"vue": "^3.5.47",

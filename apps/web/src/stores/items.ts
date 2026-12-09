@@ -39,16 +39,9 @@ export type Folder = {
 	revision: number;
 };
 
-/// Thrown by `save` when the item changed elsewhere and the fields collide.
-export class ItemConflictError extends Error {
-	constructor(
-		readonly theirs: DecryptedItem,
-		readonly merged: ItemJs,
-		readonly conflicts: string[]
-	) {
-		super('S-CF');
-	}
-}
+/// What `save` returns; `conflicts` names the fields that changed on both sides
+/// after a merge (mine won, theirs stays in the history).
+export type SavedItem = DecryptedItem & { conflicts?: string[] };
 
 const SCHEMA_VERSION = 1;
 const FIRST_VERSION = 1;
@@ -376,9 +369,12 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	/// Saves a draft or an edit. `base` is the item as the edit started from:
-	/// if the server has a newer one, the two are merged field by field. Fields
-	/// changed on both sides raise `ItemConflictError`.
-	async function save(draft: DecryptedItem, base: ItemJs) {
+	/// if the server has a newer one, the two are merged field by field and the
+	/// merge is saved. A second 409 in a row is thrown.
+	async function save(
+		draft: DecryptedItem,
+		base: ItemJs
+	): Promise<SavedItem> {
 		const mineEpoch = epoch;
 		const item = clean(draft.item);
 		if (draft.revision === 0) return insert(draft, item);
@@ -425,13 +421,10 @@ export const useItemsStore = defineStore('items', () => {
 				item,
 				theirs.item
 			);
-			if (merged.conflicts.length)
-				throw new ItemConflictError(
-					theirs,
-					merged.item,
-					merged.conflicts
-				);
-			return put(merged.item, server.revision);
+			const saved = await put(merged.item, server.revision);
+			return merged.conflicts.length
+				? { ...saved, conflicts: merged.conflicts }
+				: saved;
 		}
 	}
 

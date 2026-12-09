@@ -9,11 +9,12 @@
 		Input,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
+	import ItemEditor from '../components/vault/ItemEditor.vue';
 	import ItemDetail from '../components/vault/ItemDetail.vue';
 	import ItemList from '../components/vault/ItemList.vue';
 	import Sidebar from '../components/vault/Sidebar.vue';
 	import { visible, type Filter, type Sort } from '../components/vault/model';
-	import { useItemsStore } from '../stores/items';
+	import { useItemsStore, type DecryptedItem } from '../stores/items';
 	import { useSessionStore } from '../stores/session';
 	import { useVaultStore } from '../stores/vault';
 
@@ -29,6 +30,20 @@
 	const sort = ref<Sort>('name');
 	const error = ref(false);
 	const navOpen = ref(false);
+	// The item in the editor: a new draft or the selected item.
+	const editing = ref<DecryptedItem | null>(null);
+	const newType = ref('');
+	const TYPES = [
+		'login',
+		'note',
+		'card',
+		'identity',
+		'sshKey',
+		'apiCredential',
+	];
+	const typeItems = computed(() =>
+		TYPES.map((value) => ({ value, label: t(`templates.${value}.name`) }))
+	);
 
 	onMounted(async () => {
 		// Coming back from Settings: the data is still here.
@@ -74,6 +89,21 @@
 			] as const
 		).map(([value, key]) => ({ value, label: t(`vault.${key}`) }))
 	);
+
+	async function startNew(type: string) {
+		newType.value = '';
+		if (!type) return;
+		try {
+			editing.value = await items.create(type);
+		} catch {
+			error.value = true;
+		}
+	}
+
+	async function saved(entry: DecryptedItem) {
+		editing.value = null;
+		await router.push({ name: 'item', params: { id: entry.id } });
+	}
 
 	function choose(next: Filter) {
 		filter.value = next;
@@ -138,6 +168,14 @@
 						class="grow"
 					/>
 					<NativeSelect
+						v-model="newType"
+						data-testid="new-item"
+						:items="typeItems"
+						:placeholder="t('editor.newItem')"
+						:aria-label="t('editor.newItemType')"
+						@update:model-value="startNew"
+					/>
+					<NativeSelect
 						v-model="sort"
 						data-testid="sort"
 						:items="sortItems"
@@ -153,11 +191,19 @@
 					:selected="selected?.id"
 				/>
 			</section>
+			<ItemEditor
+				v-if="editing"
+				:key="editing.id"
+				:entry="editing"
+				@saved="saved"
+				@cancel="editing = null"
+			/>
 			<ItemDetail
-				v-if="selected"
+				v-else-if="selected"
 				:key="selected.id"
 				:entry="selected"
 				@copied="used"
+				@edit="editing = selected"
 			/>
 			<p v-else>{{ t('vault.pickItem') }}</p>
 		</div>
