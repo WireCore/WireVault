@@ -877,6 +877,30 @@ fn huge_folder_names_are_truncated_once_and_stay_bounded() {
 }
 
 #[test]
+fn folder_names_of_millions_of_slashes_stay_bounded() {
+    const MIB: usize = 1024 * 1024;
+    for (name, expected) in [
+        ("/".repeat(32 * MIB), "/".repeat(1000)),
+        ("a/".repeat(16 * MIB), "a/".repeat(500)),
+    ] {
+        let json = format!(
+            "{{\"folders\":[{{\"id\":\"f1\",\"name\":\"{name}\"}}],\"items\":[{{\"type\":2,\"name\":\"n\",\"notes\":\"x\",\"folderId\":\"f1\"}}]}}"
+        );
+        let csv = format!(
+            "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n{name},,note,N,x,,0,,,,\n"
+        );
+        for file in [json, csv] {
+            let r = timed(Duration::from_secs(5), || {
+                import(file.as_bytes(), ImportOptions::default())
+            })
+            .unwrap();
+            assert_eq!(r.items[0].folder.as_deref(), Some(expected.as_str()));
+            assert!(r.warnings.iter().any(|w| w.code == "FOLDER_TRUNCATED"));
+        }
+    }
+}
+
+#[test]
 fn wirevault_folder_names_and_paths_are_clamped() {
     let mut fs = folders(100, |i| i.checked_sub(1));
     for f in &mut fs {

@@ -284,9 +284,23 @@ pub(crate) fn clamp_folder<'a>(
     if path.len() <= MAX_FOLDER_NAME {
         return path.into();
     }
-    let levels: Vec<&str> = path.split('/').map(|p| cut(p, MAX_FOLDER_NAME)).collect();
-    let joined = levels.join("/");
-    let joined = cut(&joined, MAX_FOLDER_PATH);
+    // Built lazily and stopped past the limit: millions of `/` must not become a Vec.
+    // Empty levels (`a//b`) are kept as before.
+    let mut out = String::new();
+    let mut chars = 0;
+    for (i, level) in path.split('/').enumerate() {
+        if chars > MAX_FOLDER_PATH {
+            break;
+        }
+        let level = cut(level, MAX_FOLDER_NAME);
+        if i > 0 {
+            out.push('/');
+            chars += 1;
+        }
+        out.push_str(level);
+        chars += level.chars().count();
+    }
+    let joined = cut(&out, MAX_FOLDER_PATH);
     if joined == path {
         return path.into();
     }
