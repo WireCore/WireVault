@@ -2,8 +2,10 @@
 
 mod detect;
 mod fingerprint;
+mod legacy_pem;
 mod openssh;
 mod pem;
+mod ppk;
 
 use serde::Serialize;
 use ssh_key::{Algorithm, LineEnding, PrivateKey, PublicKey, public::KeyData};
@@ -82,6 +84,16 @@ pub(crate) fn malformed(e: impl core::fmt::Debug) -> SshError {
     SshError::Malformed(format!("{e:?}"))
 }
 
+pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
 pub fn import(data: &[u8], passphrase: Option<&str>) -> Result<SshKey, SshError> {
     if data.len() > MAX_IMPORT_BYTES {
         return Err(SshError::TooLarge);
@@ -92,19 +104,21 @@ pub fn import(data: &[u8], passphrase: Option<&str>) -> Result<SshKey, SshError>
             private(&openssh::private(&text, passphrase)?, SourceFormat::OpenSsh)
         }
         Detected::Pem(format) => private(&pem::private(&text, format, passphrase)?, format),
+        Detected::Ppk => {
+            let (key, format) = ppk::private(&text, passphrase)?;
+            private(&key, format)
+        }
         Detected::OpenSshPublic => public(&openssh::public(&text)?, SourceFormat::OpenSshPublic),
         Detected::Rfc4716 => public(&pem::rfc4716(&text)?, SourceFormat::Rfc4716Public),
         Detected::Spki => public(&pem::spki(&text)?, SourceFormat::SpkiPublic),
         Detected::Certificate => certificate(&text),
-        Detected::Unsupported(what) => Err(SshError::Unsupported(what.into())),
     }
 }
 
 fn bits(key: &KeyData) -> Option<u32> {
     match key {
         KeyData::Rsa(k) => Some(k.key_size()),
-        // shortcut: OpenSSH only ever produced 1024-bit DSA keys, Task 4 may measure it.
-        KeyData::Dsa(_) => Some(1024),
+        KeyData::Dsa(k) => u32::try_from(k.p().as_bytes().len() * 8).ok(),
         KeyData::Ed25519(_) | KeyData::SkEd25519(_) | KeyData::SkEcdsaSha2NistP256(_) => Some(256),
         KeyData::Ecdsa(k) => match k.algorithm().as_str() {
             "ecdsa-sha2-nistp256" => Some(256),
