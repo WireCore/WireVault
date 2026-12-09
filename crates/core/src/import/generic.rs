@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use std::collections::HashSet;
 
-use super::{ImportResult, login, plain, push_folder};
+use super::{ImportResult, clamp_folder, login, plain, push_folder};
 use crate::CoreError;
 
 /// Column indices (0-based) of the source file; `None` leaves the field empty.
@@ -46,8 +46,9 @@ pub(crate) fn import(file: &[u8], mapping: Option<&CsvMapping>) -> Result<Import
             get(m.notes),
         );
         if let Some(item) = super::finish(item, n, &mut out.warnings)? {
-            push_folder(&mut out.folders, &mut seen, get(m.folder));
-            out.items.push(plain(item, get(m.folder), false, None));
+            let folder = clamp_folder(get(m.folder), n, &mut out.warnings);
+            push_folder(&mut out.folders, &mut seen, &folder);
+            out.items.push(plain(item, &folder, false, None));
         }
     }
     Ok(out)

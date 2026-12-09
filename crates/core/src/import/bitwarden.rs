@@ -2,11 +2,12 @@
 
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Ids, ImportResult, ImportWarning, add_field, blank, custom_field, finish, login, new_section,
-    plain, push_folder, set,
+    Ids, ImportResult, ImportWarning, add_field, blank, clamp_folder, custom_field, finish, login,
+    new_section, plain, push_folder, set,
 };
 use crate::CoreError;
 use crate::item::Item;
@@ -130,16 +131,27 @@ static ROOT: Shape = Obj(&[
     ("items", Arr(&ITEM, super::MAX_ITEMS)),
 ]);
 
-impl<'de> DeserializeSeed<'de> for &'static Shape {
+/// Values built over the whole file; bounds memory however the arrays are spread.
+const MAX_NODES: usize = 2_000_000;
+
+#[derive(Clone, Copy)]
+struct Seed<'a>(&'static Shape, &'a Cell<usize>);
+
+impl<'de> DeserializeSeed<'de> for Seed<'_> {
     type Value = Value;
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
-        d.deserialize_any(ShapeVisitor(self))
+        let n = self.1.get() + 1;
+        self.1.set(n);
+        if n > MAX_NODES {
+            return Err(serde::de::Error::custom(super::detect::TOO_MANY));
+        }
+        d.deserialize_any(ShapeVisitor(self.0, self.1))
     }
 }
 
-struct ShapeVisitor(&'static Shape);
+struct ShapeVisitor<'a>(&'static Shape, &'a Cell<usize>);
 
-impl<'de> Visitor<'de> for ShapeVisitor {
+impl<'de> Visitor<'de> for ShapeVisitor<'_> {
     type Value = Value;
     fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("any JSON value")
@@ -169,7 +181,7 @@ impl<'de> Visitor<'de> for ShapeVisitor {
             match self.0 {
                 Obj(keys) => match keys.iter().find(|(n, _)| *n == k) {
                     Some((_, shape)) => {
-                        out.insert(k, m.next_value_seed(shape)?);
+                        out.insert(k, m.next_value_seed(Seed(shape, self.1))?);
                     }
                     None => {
                         m.next_value::<IgnoredAny>()?;
@@ -186,7 +198,7 @@ impl<'de> Visitor<'de> for ShapeVisitor {
         let mut out = Vec::new();
         if let Arr(elem, cap) = self.0 {
             while out.len() < *cap {
-                match s.next_element_seed(*elem)? {
+                match s.next_element_seed(Seed(elem, self.1))? {
                     Some(v) => out.push(v),
                     None => return Ok(Value::Array(out)),
                 }
@@ -197,7 +209,7 @@ impl<'de> Visitor<'de> for ShapeVisitor {
     }
 }
 
-impl ShapeVisitor {
+impl ShapeVisitor<'_> {
     fn leaf(&self, v: Value) -> Value {
         if matches!(self.0, Leaf) {
             v
@@ -209,9 +221,14 @@ impl ShapeVisitor {
 
 fn shaped(text: &str) -> Result<Value, CoreError> {
     let mut de = serde_json::Deserializer::from_str(text);
-    let v = (&ROOT)
-        .deserialize(&mut de)
-        .map_err(|_| CoreError::ImportFormat(None))?;
+    let nodes = Cell::new(0);
+    let v = Seed(&ROOT, &nodes).deserialize(&mut de).map_err(|e| {
+        if e.to_string().contains(super::detect::TOO_MANY) {
+            CoreError::ImportTooLarge
+        } else {
+            CoreError::ImportFormat(None)
+        }
+    })?;
     de.end().map_err(|_| CoreError::ImportFormat(None))?;
     Ok(v)
 }
@@ -228,20 +245,18 @@ pub(crate) fn import_json(file: &[u8]) -> Result<ImportResult, CoreError> {
     let items = root["items"]
         .as_array()
         .ok_or(CoreError::ImportFormat(None))?;
-    let folder_names: HashMap<&str, &str> = root["folders"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|f| (s(f, "id"), s(f, "name")))
-        .collect();
     let mut out = ImportResult {
         folders: vec![],
         items: vec![],
         warnings: vec![],
     };
     let mut seen = HashSet::new();
-    for f in root["folders"].as_array().into_iter().flatten() {
-        push_folder(&mut out.folders, &mut seen, s(f, "name"));
+    // Each folder is clamped once; items then copy the bounded string.
+    let mut folder_names: HashMap<&str, String> = HashMap::new();
+    for (n, f) in root["folders"].as_array().into_iter().flatten().enumerate() {
+        let name = clamp_folder(s(f, "name"), n + 1, &mut out.warnings).into_owned();
+        push_folder(&mut out.folders, &mut seen, &name);
+        folder_names.insert(s(f, "id"), name);
     }
     let mut ids = Ids::new()?;
     for (n, b) in items.iter().enumerate() {
@@ -250,7 +265,9 @@ pub(crate) fn import_json(file: &[u8]) -> Result<ImportResult, CoreError> {
             continue;
         };
         if let Some(item) = finish(item, idx, &mut out.warnings)? {
-            let folder = folder_names.get(s(b, "folderId")).copied().unwrap_or("");
+            let folder = folder_names
+                .get(s(b, "folderId"))
+                .map_or("", String::as_str);
             push_folder(&mut out.folders, &mut seen, folder);
             let created = b["creationDate"].as_str().map(str::to_string);
             out.items
@@ -479,9 +496,10 @@ pub(crate) fn import_csv(file: &[u8]) -> Result<ImportResult, CoreError> {
             add_field(&mut item, custom_field(&mut ids, "text", name, json!(val)));
         }
         if let Some(item) = finish(item, n, &mut out.warnings)? {
-            push_folder(&mut out.folders, &mut seen, get("folder"));
+            let folder = clamp_folder(get("folder"), n, &mut out.warnings);
+            push_folder(&mut out.folders, &mut seen, &folder);
             out.items
-                .push(plain(item, get("folder"), get("favorite") == "1", None));
+                .push(plain(item, &folder, get("favorite") == "1", None));
         }
     }
     Ok(out)
