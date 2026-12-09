@@ -1,6 +1,6 @@
 # WireVault: Bauplan für einen eigenen Passwort- und Secret-Manager
 
-Status: Entwurf v0.8, 2026-12-09. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
+Status: v0.9, 2026-12-09. Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
 
 Aufwandsangaben (S/M/L) sind Schätzungen. Aussagen über Bibliotheken, die vor der Umsetzung geprüft werden müssen, sind mit **Spike** markiert. Grundlage sind die Projekte WireTerm-Server, WireTerm (Tauri), CustomerAccountCenter/Frontend, WireLock/browser-extension und WireCloud sowie eine Recherche vom 2026-12-08 (Quellen in Abschnitt 17).
 
@@ -42,11 +42,11 @@ WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowled
 | D8 | SSH-Keys | Erzeugen und Hochladen in allen gängigen Formaten | gesetzt |
 | D9 | Automation | CLI, API, MCP prüfen | gesetzt (MCP-Umfang: F4) |
 | D10 | Repo-Struktur | Monorepo mit npm-Workspaces und Cargo-Workspace (Abschnitt 4) | gesetzt |
-| D11 | Krypto-Kern | Ein Rust-Kern, nativ für Desktop und CLI, als WASM fürs Web (Abschnitt 6) | gesetzt (F3) |
+| D11 | Krypto-Kern | Ein Rust-Kern, nativ für Desktop und CLI, als WASM fürs Web (Abschnitt 6) | gesetzt (F3), nach Phase 0 bestätigt: Argon2id im Browser 226–242 ms, WASM 464 KiB gzip |
 | D12 | Kryptoschema | Das WireTerm-Schema (Argon2id, X25519, XChaCha20-Poly1305, HKDF, Recovery-Codes, Key-Versionen) übernehmen und erweitern | gesetzt |
 | D13 | Auslieferung | Ein Docker-Image `wirecore/wirevault`: Fastify liefert API und Web-App aus | gesetzt |
 | D14 | Lizenz | AGPL-3.0-only wie WireTerm-Server, für alle Teile des Monorepos | gesetzt (F7) |
-| D15 | UI-Bibliothek | WireLayer (`@wirecore/wirelayer-vue`, `-recipes`, `-blocks-vue`). WireComponents und wirestyle sind veraltet. | gesetzt |
+| D15 | UI-Bibliothek | WireLayer (`@wirecore/wirelayer-vue`, `-recipes`, `-blocks-vue`) für alle Oberflächen: Web, Desktop und Browser-Extension (Popup, Seitenleiste, Dialoge im Content-Script). Gemeinsame Bausteine in `packages/ui`. WireComponents und wirestyle sind veraltet. | gesetzt |
 | D16 | Versionierung | Eine Versionsnummer für alle Teile. Ein Tag `X.Y.Z` erzeugt Image, Desktop-Builds und CLI-Binaries. | gesetzt |
 | D17 | MCP | Lokal in der CLI, gibt Referenzen statt Werten zurück. Klartext nur per Opt-in mit Freigabe in der Desktop-App. Kein MCP auf dem Server. | gesetzt (F4) |
 | D18 | Zielgruppe | Alle Bereiche gleichwertig: Privat, Teams/Firmen, IT/Entwickler | gesetzt (F1) |
@@ -666,6 +666,7 @@ services:
 Voraussetzung: Client `wirevault-extension` in WireCloud (10.1).
 
 - Extension für Chrome, Edge und Firefox mit Login, Entsperren und Suche
+- Oberfläche mit WireLayer (D15) über `packages/ui`, wie Web und Desktop. Der Popup aus dem Phase-0-Spike (nur Tailwind) wird ersetzt. Dialoge, die das Content-Script in fremde Seiten einblendet (Speichern-Dialog, Autofill-Auswahl), laufen in einem Shadow DOM, damit das CSS der Seite und WireLayer sich nicht gegenseitig beeinflussen. **Spike** zu Beginn von Phase 3: WireLayer-Theme und Fonts im Shadow DOM und unter der Extension-CSP.
 - Autofill für Logins inkl. mehrseitiger Formulare, Speichern-Dialog, Generator im Feld, TOTP
 - Passkeys speichern und nutzen (D32)
 - Store-Veröffentlichung und Release-Prozess
