@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="de">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		<h1 style="font-size: 20px; margin: 0 0 16px">Einladung in {{ organisation }}</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ inviter }} hat dich in die Organisation {{ organisation }} auf dieser WireVault-Instanz eingeladen. Die Einladung ist 7 Tage gültig:
+		</p>
+		<p style="margin: 0 0 24px">
+			<a
+				href="{{ invitelink }}"
+				style="
+					display: inline-block;
+					padding: 10px 18px;
+					background: #1c1c1e;
+					color: #fff;
+					border-radius: 6px;
+					text-decoration: none;
+				"
+				>Einladung öffnen</a
+			>
+		</p>
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			Hast du diese Einladung nicht erwartet, kannst du diese Mail ignorieren.
+		</p>
+	</body>
+</html>

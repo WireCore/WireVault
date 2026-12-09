@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import prisma from 'database';
 import type { Prisma } from '../generated/prisma/client';
 import { REGISTRATION, SMTP_HOST } from 'globals';
-import { consume, hashToken } from 'services/InviteService';
+import { checkOrgInvitation, consume, hashToken } from 'services/InviteService';
 import { isRequired } from 'services/TwoFactorPolicyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
@@ -10,8 +10,13 @@ import { HttpError } from 'utils/http';
 type Tx = Prisma.TransactionClient;
 
 /// What the sign-up request in progress carries: the transaction that holds
-/// the registration lock, and the invite token the client sent.
-export type RegistrationScope = { tx: Tx; inviteToken?: string };
+/// the registration lock, and the invite token or organisation invitation the
+/// client sent.
+export type RegistrationScope = {
+	tx: Tx;
+	inviteToken?: string;
+	orgInvitationId?: string;
+};
 
 export const registrationScope = new AsyncLocalStorage<RegistrationScope>();
 
@@ -44,10 +49,21 @@ export async function lockRegistration(tx: Tx): Promise<void> {
 /// used or expired), so that attempts without a valid invite never queue up
 /// for the lock or hold a connection. The decision stays with `decideRole`
 /// under the lock; this one only turns away the obvious.
-export async function precheck(inviteToken: unknown): Promise<void> {
+export async function precheck(
+	inviteToken: unknown,
+	orgInvitationId: unknown,
+	email: unknown
+): Promise<void> {
 	if (REGISTRATION === 'open') return;
 	if ((await prisma.user.count()) === 0) return;
 	if (typeof inviteToken !== 'string' || inviteToken === '') {
+		if (typeof orgInvitationId === 'string' && orgInvitationId !== '') {
+			return checkOrgInvitation(
+				orgInvitationId,
+				typeof email === 'string' ? email : '',
+				prisma
+			);
+		}
 		throw new HttpError(403, ErrorCodes.INVITE_REQUIRED);
 	}
 	const invite = await prisma.instanceInvite.findUnique({
@@ -61,15 +77,20 @@ export async function precheck(inviteToken: unknown): Promise<void> {
 /// The role of the account that registers with `email`, or an error that
 /// keeps it out. Call it inside the transaction that holds the lock, and
 /// create the account in that same transaction: the invitation is burnt here.
+/// An instance invite wins over an organisation invitation, which is only
+/// checked, not used up.
 export async function decideRole(
 	email: string,
 	inviteToken: string | undefined,
-	tx: Tx
+	tx: Tx,
+	orgInvitationId?: string
 ): Promise<'admin' | 'user'> {
 	if ((await tx.user.count()) === 0) return 'admin';
 	if (REGISTRATION === 'open') return 'user';
-	if (!inviteToken) throw new HttpError(403, ErrorCodes.INVITE_REQUIRED);
-	await consume(inviteToken, email, tx);
+	if (inviteToken) await consume(inviteToken, email, tx);
+	else if (orgInvitationId) {
+		await checkOrgInvitation(orgInvitationId, email, tx);
+	} else throw new HttpError(403, ErrorCodes.INVITE_REQUIRED);
 	return 'user';
 }
 
@@ -79,7 +100,8 @@ export async function decideRole(
 /// the burnt invitation back with it.
 export async function inRegistration(
 	inviteToken: unknown,
-	signUp: () => Promise<Response>
+	signUp: () => Promise<Response>,
+	orgInvitationId?: unknown
 ): Promise<Response> {
 	try {
 		return await prisma.$transaction(
@@ -91,6 +113,10 @@ export async function inRegistration(
 						inviteToken:
 							typeof inviteToken === 'string'
 								? inviteToken
+								: undefined,
+						orgInvitationId:
+							typeof orgInvitationId === 'string'
+								? orgInvitationId
 								: undefined,
 					},
 					signUp

@@ -31,6 +31,8 @@ const prismaMock = {
 	itemHistory: model(),
 	folder: model(),
 	itemUserMeta: model(),
+	invitation: model(),
+	auditEvent: model(),
 	$queryRaw: vi.fn(),
 
 	// Both forms the code uses: with a callback (interactive) and with a list

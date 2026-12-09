@@ -6,7 +6,11 @@ import type { Locale } from 'lib/locale';
 /// The mails the server sends. Each has a template per language under
 /// `templates/mail/<kind>/<locale>.njk` and a subject per language here.
 export type MailKind =
-	'email-verification' | 'password-reset' | 'invitation' | 'two-factor-reset';
+	| 'email-verification'
+	| 'password-reset'
+	| 'invitation'
+	| 'organisation-invitation'
+	| 'two-factor-reset';
 
 const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	'email-verification': {
@@ -20,6 +24,10 @@ const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	invitation: {
 		en: 'You are invited to WireVault',
 		de: 'Einladung zu WireVault',
+	},
+	'organisation-invitation': {
+		en: 'You are invited to an organisation on WireVault',
+		de: 'Einladung in eine Organisation auf WireVault',
 	},
 	'two-factor-reset': {
 		en: 'Your two-factor sign-in was reset',
@@ -62,5 +70,17 @@ export async function sendVerificationMail(
 	if (!onSignUp) return sending;
 	sending.catch((error: unknown) =>
 		app.log.error(error, 'Verification mail not sent')
+	);
+}
+
+/// The invitation to an organisation. A failing mail server is logged, not
+/// thrown: the invitation exists, and the inviter can still hand on the link.
+export async function sendOrgInvitationMail(
+	to: string,
+	locale: Locale,
+	data: { invitelink: string; organisation: string; inviter: string }
+) {
+	await sendTemplatedMail('organisation-invitation', to, locale, data).catch(
+		(error: unknown) => app.log.error(error, 'Invitation mail not sent')
 	);
 }
