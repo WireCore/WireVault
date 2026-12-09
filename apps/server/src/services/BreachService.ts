@@ -11,6 +11,18 @@ const MAX_ENTRIES = 10_000;
 // A Map keeps insertion order, so the first key is the oldest entry.
 const cache = new Map<string, { body: string; expires: number }>();
 
+// With Add-Padding the body is never empty; a 200 that is empty or not
+// `<35 hex>:<count>` lines (captive portal, truncated file) must not reach
+// the client, which would read it as "not leaked".
+const LINE = /^[0-9A-Fa-f]{35}:\d+$/;
+function validate(body: string): string {
+	const lines = body.split(/\r?\n/).filter((l) => l !== '');
+	if (lines.length === 0 || !lines.every((l) => LINE.test(l))) {
+		throw new HttpError(502, ErrorCodes.BREACH_UPSTREAM, 'invalid body');
+	}
+	return body;
+}
+
 /// Returns the HIBP range body for a 5-character hex prefix. The caller has
 /// validated the prefix; the offline path is built from nothing else.
 export async function range(prefix: string): Promise<string> {
@@ -30,7 +42,9 @@ export async function range(prefix: string): Promise<string> {
 async function offline(key: string): Promise<string> {
 	try {
 		// eslint-disable-next-line security/detect-non-literal-fs-filename -- key is a validated 5-hex prefix
-		return await readFile(join(HIBP_DATA_DIR, `${key}.txt`), 'utf8');
+		return validate(
+			await readFile(join(HIBP_DATA_DIR, `${key}.txt`), 'utf8')
+		);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
 			throw new HttpError(404, ErrorCodes.BREACH_NOT_FOUND);
@@ -56,7 +70,7 @@ async function online(key: string): Promise<string> {
 			}
 		);
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-		body = await response.text();
+		body = validate(await response.text());
 	} catch (error) {
 		throw new HttpError(
 			502,
