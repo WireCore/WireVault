@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
+use super::bitwarden_crypto::decrypt_protected;
 use super::{
     Ids, ImportResult, ImportWarning, add_field, blank, clamp_folder, custom_field, finish, login,
     new_section, plain, push_folder, set,
@@ -233,12 +234,23 @@ fn shaped(text: &str) -> Result<Value, CoreError> {
     Ok(v)
 }
 
-pub(crate) fn import_json(file: &[u8]) -> Result<ImportResult, CoreError> {
+pub(crate) fn import_json(file: &[u8], password: Option<&str>) -> Result<ImportResult, CoreError> {
     let text = super::csv::text(file)?;
+    if super::detect::probe(text)?.password_protected() {
+        let protected = serde_json::from_str(text).map_err(|_| CoreError::ImportFormat(None))?;
+        let plain = decrypt_protected(password.ok_or(CoreError::Decrypt)?, &protected)?;
+        // The plaintext is a regular export and goes through the same bounded path.
+        let plain = std::str::from_utf8(&plain).map_err(|_| CoreError::ImportFormat(None))?;
+        return import_text(plain);
+    }
+    import_text(text)
+}
+
+fn import_text(text: &str) -> Result<ImportResult, CoreError> {
     // Counts items and folders before anything is built.
     super::detect::probe(text)?;
     let root = shaped(text)?;
-    // Account-bound and password-protected exports are both encrypted.
+    // Account-bound exports (and a protected export nested in one) are not supported.
     if root["encrypted"] == true {
         return Err(CoreError::ImportUnsupported);
     }

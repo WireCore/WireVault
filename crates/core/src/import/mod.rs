@@ -2,6 +2,7 @@
 //! Pure functions over bytes; the client talks to the server.
 
 mod bitwarden;
+mod bitwarden_crypto;
 mod browser;
 mod csv;
 mod detect;
@@ -71,8 +72,7 @@ pub struct ImportWarning {
 pub fn import(file: &[u8], options: ImportOptions) -> Result<ImportResult, CoreError> {
     match detect(file)? {
         Detected::WireVault => wirevault::import(file, options.password.as_deref()),
-        // Password-protected files are rejected by `import_json` until they are supported.
-        Detected::BitwardenJson { .. } => bitwarden::import_json(file),
+        Detected::BitwardenJson { .. } => bitwarden::import_json(file, options.password.as_deref()),
         Detected::BitwardenCsv => bitwarden::import_csv(file),
         Detected::ChromeCsv | Detected::FirefoxCsv => browser::import(file),
         Detected::GenericCsv { .. } => generic::import(file, options.mapping.as_ref()),
