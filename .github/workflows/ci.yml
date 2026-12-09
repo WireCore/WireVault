@@ -108,6 +108,21 @@ jobs:
                       apps/web/test-results/
                   if-no-files-found: ignore
 
+    extension:
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 26
+                  cache: npm
+            - run: npm ci
+            - run: npm run compile -w @wirevault/extension
+            - run: npm test -w @wirevault/extension
+            - run: npm run build -w @wirevault/extension
+            - run: npm run build:firefox -w @wirevault/extension
+
     image:
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest

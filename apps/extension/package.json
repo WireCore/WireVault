@@ -1,0 +1,32 @@
+{
+	"name": "@wirevault/extension",
+	"description": "Browser extension of the WireVault password manager.",
+	"private": true,
+	"version": "0.0.0",
+	"type": "module",
+	"license": "AGPL-3.0-only",
+	"author": "WireCore GmbH",
+	"scripts": {
+		"dev": "wxt",
+		"dev:firefox": "wxt -b firefox",
+		"build": "wxt build",
+		"build:firefox": "wxt build -b firefox",
+		"zip": "wxt zip",
+		"zip:firefox": "wxt zip -b firefox",
+		"compile": "vue-tsc --noEmit",
+		"test": "vitest run --maxWorkers=2",
+		"postinstall": "wxt prepare"
+	},
+	"dependencies": {
+		"@tailwindcss/vite": "^4.3.5",
+		"tailwindcss": "^4.3.5",
+		"vue": "^3.5.47"
+	},
+	"devDependencies": {
+		"@wxt-dev/module-vue": "^1.0.3",
+		"cbor-x": "^1.6.0",
+		"vitest": "^5.0.5",
+		"vue-tsc": "^3.4.1",
+		"wxt": "^0.20.26"
+	}
+}
