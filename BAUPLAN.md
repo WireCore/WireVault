@@ -1,6 +1,6 @@
 # WireVault: Bauplan für einen eigenen Passwort- und Secret-Manager
 
-Status: v0.10, 2026-12-09 (Abschnitt 7 und Phase 1 an den Stand von 1b angeglichen: Tags als Strings in `ItemUserMeta`, `user_data_key` abgeleitet, Team-Tabellen und `TemporaryGrant` erst später). Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
+Status: v0.11, 2026-12-09 (D41 bis D43 für Phase 1c: 2FA, Import, Export. Davor v0.10: Abschnitt 7 und Phase 1 an den Stand von 1b angeglichen: Tags als Strings in `ItemUserMeta`, `user_data_key` abgeleitet, Team-Tabellen und `TemporaryGrant` erst später). Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
 
 Aufwandsangaben (S/M/L) sind Schätzungen. Aussagen über Bibliotheken, die vor der Umsetzung geprüft werden müssen, sind mit **Spike** markiert. Grundlage sind die Projekte WireTerm-Server, WireTerm (Tauri), CustomerAccountCenter/Frontend, WireLock/browser-extension und WireCloud sowie eine Recherche vom 2026-12-08 (Quellen in Abschnitt 17).
 
@@ -71,6 +71,9 @@ WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowled
 | D38 | Vertrauen in Org-Schlüssel | Risiko hingenommen und sichtbar gemacht: Org-Fingerprint beim Beitritt, Audit-Log, Mail bei Recovery; später Key Transparency | gesetzt (P4) |
 | D39 | Registrierung (lokaler Modus) | Der erste Account wird Instanz-Admin, danach nur per Einladungslink. `REGISTRATION=open` schaltet die offene Registrierung ein | gesetzt |
 | D40 | Mailserver | SMTP ist optional. Ohne SMTP: keine E-Mail-Bestätigung, Einladungen als kopierbarer Link, Reset des Login-Passworts nur über einen Link, den der Instanz-Admin erzeugt | gesetzt |
+| D41 | 2FA für den Login | TOTP mit Backup-Codes und Passkey-Anmeldung (better-auth). Der Instanz-Admin kann 2FA für alle Konten vorschreiben und die 2FA eines Kontos zurücksetzen | gesetzt |
+| D42 | Import | Bitwarden JSON (auch passwortgeschützt) und CSV, Chrome-/Edge-/Firefox-CSV, generisches CSV mit Spaltenzuordnung, eigener verschlüsselter Export | gesetzt |
+| D43 | Export | Verschlüsseltes JSON mit eigenem Export-Passwort, enthält auch Papierkorb und Versionsverlauf; CSV nur mit Warnung | gesetzt |
 | D25 | Name | „WireVault“ ist fest. Repo `github.com/WireCore/WireVault`, Images `wirecore/wirevault` und `ghcr.io/wirecore/wirevault` | gesetzt (F9) |
 
 ---
