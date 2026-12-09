@@ -1,0 +1,320 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { createI18n } from 'vue-i18n';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import type { ItemJs } from '@wirevault/core-wasm';
+import en from '../../locales/en.json';
+import de from '../../locales/de.json';
+
+const crypto = vi.hoisted(() => ({
+	totpCode: vi.fn(),
+	lockAll: vi.fn(),
+}));
+vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('../../lib/authClient', () => ({ authClient: {} }));
+vi.mock('../../lib/keysApi', () => ({}));
+
+import VaultView from '../../views/VaultView.vue';
+import { useItemsStore, type Meta } from '../../stores/items';
+import { useSessionStore } from '../../stores/session';
+
+type F = {
+	id: string;
+	type: string;
+	value?: unknown;
+	label?: string | null;
+	role?: string | null;
+};
+const item = (type: string, title: string, fields: F[] = []): ItemJs => ({
+	type,
+	templateVersion: 1,
+	title,
+	sections: [
+		{
+			id: 'main',
+			label: null,
+			fields: fields.map((f) => ({ label: null, role: null, ...f })),
+		},
+	],
+});
+// A UUIDv7 whose timestamp part is `ms`.
+const uuidAt = (ms: number, tail = '0') => {
+	const hex = ms.toString(16).padStart(12, '0');
+	return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-00000000000${tail}`;
+};
+let counter = 0;
+function put(
+	data: ItemJs,
+	extra: { id?: string; updatedAt?: string; meta?: Partial<Meta> } = {}
+) {
+	const items = useItemsStore();
+	const id = extra.id ?? uuidAt(1_000_000 + counter++);
+	items.items.set(id, {
+		id,
+		vaultId: 'v1',
+		revision: 3,
+		item: data,
+		deletedAt: null,
+		updatedAt: extra.updatedAt ?? '2026-01-01T00:00:00Z',
+	});
+	if (extra.meta)
+		items.metas.set(id, {
+			folderId: null,
+			tags: [],
+			favorite: false,
+			lastUsedAt: null,
+			...extra.meta,
+		});
+	return id;
+}
+
+async function mountVault(url = '/', locale = 'en') {
+	const stub = { template: '<div />' };
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'home', component: VaultView },
+			{ path: '/items/:id', name: 'item', component: VaultView },
+			{ path: '/settings', name: 'settings', component: stub },
+			{ path: '/admin', name: 'admin', component: stub },
+			{ path: '/login', name: 'login', component: stub },
+		],
+	});
+	await router.push(url);
+	const wrapper = mount(VaultView, {
+		attachTo: document.body,
+		global: {
+			plugins: [
+				router,
+				createI18n({ legacy: false, locale, messages: { en, de } }),
+			],
+		},
+	});
+	await flushPromises();
+	return { wrapper, router };
+}
+const titles = (w: ReturnType<typeof mount>) =>
+	w.findAll('[data-testid=item-title]').map((e) => e.text());
+const search = (w: ReturnType<typeof mount>, text: string) =>
+	w.get('input[type=search]').setValue(text);
+
+beforeEach(() => {
+	counter = 0;
+	setActivePinia(createPinia());
+	useSessionStore().user = {
+		id: 'u1',
+		email: 'a@b.c',
+		instanceRole: 'admin',
+	};
+	// A loaded store: the view must not fetch again.
+	useItemsStore().vaults = [
+		{
+			id: 'v1',
+			name: 'Private',
+			role: 'manage',
+			revision: 1,
+			keyVersion: 1,
+		},
+	];
+	crypto.totpCode.mockReset();
+	Object.assign(navigator, {
+		clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+	});
+});
+afterEach(() => {
+	document.body.innerHTML = '';
+});
+
+test('search is case- and accent-insensitive and never matches concealed values', async () => {
+	const items = useItemsStore();
+	put(item('login', 'Café Müller'));
+	put(
+		item('login', 'Bank', [
+			{ id: 'password', type: 'concealed', value: 'hunter2' },
+			{ id: 'username', type: 'text', value: 'ALICE' },
+		])
+	);
+	put(
+		item('login', 'Mail', [
+			{ id: 'url', type: 'url', value: 'https://x.example' },
+		]),
+		{ meta: { tags: ['Work'] } }
+	);
+	items.folders.push({
+		id: 'f1',
+		parentId: null,
+		name: 'Ärger',
+		revision: 1,
+	});
+	put(item('note', 'Plain'), { meta: { folderId: 'f1' } });
+	const { wrapper } = await mountVault();
+	expect(titles(wrapper)).toHaveLength(4);
+
+	await search(wrapper, 'cafe muller');
+	expect(titles(wrapper)).toEqual(['Café Müller']);
+	await search(wrapper, 'alice');
+	expect(titles(wrapper)).toEqual(['Bank']);
+	await search(wrapper, 'hunter2');
+	expect(titles(wrapper)).toEqual([]);
+	await search(wrapper, 'x.example');
+	expect(titles(wrapper)).toEqual(['Mail']);
+	await search(wrapper, 'WORK');
+	expect(titles(wrapper)).toEqual(['Mail']);
+	await search(wrapper, 'arger');
+	expect(titles(wrapper)).toEqual(['Plain']);
+});
+
+test('sort by name, modified, created and last used', async () => {
+	put(item('note', 'Bravo'), {
+		id: uuidAt(3000),
+		updatedAt: '2026-01-01T00:00:00Z',
+		meta: { lastUsedAt: '2026-03-01T00:00:00Z' },
+	});
+	put(item('note', 'Alpha'), {
+		id: uuidAt(1000),
+		updatedAt: '2026-03-01T00:00:00Z',
+	});
+	put(item('note', 'Charlie'), {
+		id: uuidAt(2000),
+		updatedAt: '2026-02-01T00:00:00Z',
+		meta: { lastUsedAt: '2026-04-01T00:00:00Z' },
+	});
+	const { wrapper } = await mountVault();
+	const sort = wrapper.get('select[data-testid=sort]');
+	const order = async (value: string) => {
+		await sort.setValue(value);
+		return titles(wrapper);
+	};
+	expect(await order('name')).toEqual(['Alpha', 'Bravo', 'Charlie']);
+	expect(await order('modified')).toEqual(['Alpha', 'Charlie', 'Bravo']);
+	// Created comes from the UUIDv7 timestamp, newest first.
+	expect(await order('created')).toEqual(['Bravo', 'Charlie', 'Alpha']);
+	expect(await order('lastUsed')).toEqual(['Charlie', 'Bravo', 'Alpha']);
+});
+
+test('folder filter includes items of subfolders', async () => {
+	const items = useItemsStore();
+	items.folders.push(
+		{ id: 'top', parentId: null, name: 'Top', revision: 1 },
+		{ id: 'sub', parentId: 'top', name: 'Sub', revision: 1 },
+		{ id: 'other', parentId: null, name: 'Other', revision: 1 }
+	);
+	put(item('note', 'In top'), { meta: { folderId: 'top' } });
+	put(item('note', 'In sub'), { meta: { folderId: 'sub' } });
+	put(item('note', 'In other'), { meta: { folderId: 'other' } });
+	put(item('note', 'Nowhere'));
+	const { wrapper } = await mountVault();
+	await wrapper.get('[data-testid=folder-top]').trigger('click');
+	await flushPromises();
+	expect(titles(wrapper).sort()).toEqual(['In sub', 'In top']);
+});
+
+test('concealed field is hidden until revealed; copy sets lastUsedAt via meta', async () => {
+	const items = useItemsStore();
+	const setMeta = vi.spyOn(items, 'setMeta').mockResolvedValue(undefined);
+	const id = put(
+		item('login', 'Bank', [
+			{
+				id: 'password',
+				type: 'concealed',
+				value: 'hunter2',
+				role: 'password',
+			},
+			{ id: 'url', type: 'url', value: 'https://bank.example' },
+			{
+				id: 'bad',
+				type: 'url',
+				value: 'javascript:alert(1)',
+				label: 'Bad',
+			},
+		])
+	);
+	const { wrapper } = await mountVault(`/items/${id}`);
+	const detail = wrapper.get('[data-testid=item-detail]');
+	expect(detail.text()).not.toContain('hunter2');
+	expect(detail.text()).toContain(en.templates.login.fields.password);
+
+	const link = detail.get('a[href^="https://bank.example"]');
+	expect(link.attributes('rel')).toBe('noopener noreferrer');
+	// Only web links become links.
+	expect(detail.find('a[href^="javascript"]').exists()).toBe(false);
+
+	await detail
+		.findAll('button')
+		.find((b) => b.text() === en.vault.show)!
+		.trigger('click');
+	expect(detail.text()).toContain('hunter2');
+
+	expect(setMeta).not.toHaveBeenCalled();
+	await detail
+		.get('[data-testid=field-password] button[aria-label]')
+		.trigger('click');
+	await flushPromises();
+	expect(setMeta).toHaveBeenCalledWith(id, {
+		lastUsedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) as string,
+	});
+	// The item itself is untouched: no revision change.
+	expect(items.items.get(id)!.revision).toBe(3);
+});
+
+test('unknown field type renders the unsupported notice and no value', async () => {
+	const id = put(
+		item('note', 'Future', [
+			{
+				id: 'p',
+				type: 'passkey',
+				value: { secret: 'S3CR3T' },
+				label: 'Key',
+			},
+		])
+	);
+	const { wrapper } = await mountVault(`/items/${id}`);
+	const detail = wrapper.get('[data-testid=item-detail]');
+	expect(detail.text()).toContain(en.vault.unsupportedField);
+	expect(detail.text()).not.toContain('S3CR3T');
+});
+
+test('unreadable item shows the notice and opens no detail', async () => {
+	useItemsStore().unreadable = new Set(['broken']);
+	put(item('note', 'Fine'));
+	const { wrapper } = await mountVault();
+	const row = wrapper.get('[data-testid=unreadable-row]');
+	expect(row.text()).toContain(en.vault.unreadable);
+	expect(row.find('a').exists()).toBe(false);
+	await row.trigger('click');
+	await flushPromises();
+	expect(wrapper.find('[data-testid=item-detail]').exists()).toBe(false);
+});
+
+test('totp shows a code and seconds remaining', async () => {
+	crypto.totpCode.mockResolvedValue({
+		code: '123456',
+		remaining: 12,
+		period: 30,
+		digits: 6,
+	});
+	const id = put(
+		item('login', 'Site', [
+			{ id: 'totp', type: 'totp', value: 'JBSWY3DPEHPK3PXP' },
+		])
+	);
+	const { wrapper } = await mountVault(`/items/${id}`);
+	const detail = wrapper.get('[data-testid=item-detail]');
+	expect(crypto.totpCode).toHaveBeenCalledWith(
+		'JBSWY3DPEHPK3PXP',
+		expect.any(Number)
+	);
+	expect(detail.text()).toContain('123456');
+	expect(detail.text()).toContain(
+		en.vault.totpRemaining.replace('{seconds}', '12')
+	);
+});
+
+test('the header and sidebar keep the labels the account tests rely on', async () => {
+	const { wrapper } = await mountVault();
+	expect(wrapper.text()).toContain('Signed in as a@b.c');
+	const links = wrapper.findAll('a').map((a) => a.text());
+	expect(links).toContain(en.home.settings);
+	expect(links).toContain(en.home.admin);
+});

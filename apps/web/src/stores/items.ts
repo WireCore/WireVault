@@ -182,12 +182,10 @@ export const useItemsStore = defineStore('items', () => {
 					});
 					next.vaults.push({
 						id: v.id,
-						name: await crypto.openVaultName(
-							vk,
-							v.id,
-							v.keyVersion,
-							v.name
-						),
+						// A name that does not open must not lock out the items.
+						name: await crypto
+							.openVaultName(vk, v.id, v.keyVersion, v.name)
+							.catch(() => i18n.global.t('vault.unreadableName')),
 						role: v.role,
 						revision: v.revision,
 						keyVersion: v.keyVersion,
@@ -341,6 +339,7 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	async function insert(draft: DecryptedItem, item: ItemJs) {
+		const mine = epoch;
 		const vk = vaultKeys.get(draft.vaultId);
 		if (!vk) throw new Error('VAULT_NOT_FOUND');
 		const ik = await crypto.newSymmetricKey();
@@ -363,13 +362,16 @@ export const useItemsStore = defineStore('items', () => {
 			release(ik);
 			throw error;
 		}
-		itemKeys.set(draft.id, { handle: ik, version: FIRST_VERSION });
-		return store({ ...draft, item, revision: 1 });
+		if (mine === epoch)
+			itemKeys.set(draft.id, { handle: ik, version: FIRST_VERSION });
+		else release(ik);
+		return store({ ...draft, item, revision: 1 }, mine);
 	}
 
-	function store(saved: DecryptedItem) {
+	// Locked since `mine` was read: the result goes back to the caller only.
+	function store(saved: DecryptedItem, mine: number) {
 		const result = { ...saved, updatedAt: new Date().toISOString() };
-		items.value.set(result.id, result);
+		if (mine === epoch) items.value.set(result.id, result);
 		return result;
 	}
 
@@ -377,6 +379,7 @@ export const useItemsStore = defineStore('items', () => {
 	/// if the server has a newer one, the two are merged field by field. Fields
 	/// changed on both sides raise `ItemConflictError`.
 	async function save(draft: DecryptedItem, base: ItemJs) {
+		const mineEpoch = epoch;
 		const item = clean(draft.item);
 		if (draft.revision === 0) return insert(draft, item);
 		const key = itemKeys.get(draft.id);
@@ -394,7 +397,10 @@ export const useItemsStore = defineStore('items', () => {
 					schemaVersion: SCHEMA_VERSION,
 				})
 			);
-			return store({ ...draft, item: mine, revision: result.revision });
+			return store(
+				{ ...draft, item: mine, revision: result.revision },
+				mineEpoch
+			);
 		};
 		try {
 			return await put(item, draft.revision);
@@ -434,9 +440,11 @@ export const useItemsStore = defineStore('items', () => {
 		call: (id: string, revision: number) => Promise<{ revision: number }>,
 		deletedAt: string | null
 	) {
+		const mine = epoch;
 		const item = current(id);
 		const { revision } = await proven(() => call(id, item.revision));
-		items.value.set(id, { ...item, revision, deletedAt });
+		if (mine === epoch)
+			items.value.set(id, { ...item, revision, deletedAt });
 	}
 
 	const trash = (id: string) =>
@@ -494,6 +502,7 @@ export const useItemsStore = defineStore('items', () => {
 
 	async function putMeta(id: string, patch: Partial<Meta>) {
 		if (dataKey === undefined) throw new Error('NOT_LOADED');
+		const mine = epoch;
 		const key = dataKey;
 		const uid = userId();
 		const put = async (base: Meta, revision: number) => {
@@ -515,6 +524,7 @@ export const useItemsStore = defineStore('items', () => {
 			const result = await proven(() =>
 				api.putMeta(id, data, revision || undefined)
 			);
+			if (mine !== epoch) return;
 			metas.value.set(id, next);
 			metaRevisions.set(id, result.revision);
 		};
@@ -554,11 +564,12 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	async function createFolder(name: string, parentId: string | null = null) {
+		const mine = epoch;
 		const id = uuidv7();
 		const sealed = await sealFolder(id, name);
 		await proven(() => api.createFolder({ id, parentId, name: sealed }));
 		const folder = { id, parentId, name, revision: 1 };
-		folders.value.push(folder);
+		if (mine === epoch) folders.value.push(folder);
 		return folder;
 	}
 

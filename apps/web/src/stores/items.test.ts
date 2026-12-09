@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import en from '../locales/en.json';
 
 const PUBLIC_KEY = new Uint8Array(32).fill(7);
 const crypto = vi.hoisted(() => ({
@@ -278,4 +279,83 @@ test('metadata and folder names are capped before anything is sent', async () =>
 	// No stored metadata yet: no If-Match revision.
 	expect(api.putMeta).toHaveBeenCalledWith('a', 'wv1.xc20p.m.m', undefined);
 	expect(items.metas.get('a')).toMatchObject({ favorite: true, tags: [] });
+});
+
+// A pending promise the test settles by hand.
+const gate = <T>() => {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((r) => (resolve = r));
+	return { promise, resolve };
+};
+
+test('a lock while a write is in flight keeps the store empty and frees new handles', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	crypto.newItem.mockResolvedValue(loginItem(''));
+	const draft = await items.create('login');
+
+	// insert
+	const created = gate<{ revision: number }>();
+	api.createItem.mockReturnValue(created.promise);
+	const inserting = items.save(draft, loginItem('new'));
+	await vi.waitFor(() => expect(api.createItem).toHaveBeenCalled());
+	items.clear();
+	created.resolve({ revision: 1 });
+	await inserting;
+	expect(items.items.size).toBe(0);
+	const itemKey = (await crypto.newSymmetricKey.mock.results.at(-1)!
+		.value) as number;
+	expect(crypto.releaseKey).toHaveBeenCalledWith(itemKey);
+
+	// update, trash, meta, folder
+	await items.load();
+	const mine = items.items.get('a')!;
+	const updated = gate<{ revision: number }>();
+	api.updateItem.mockReturnValue(updated.promise);
+	const saving = items.save(mine, mine.item);
+	await vi.waitFor(() => expect(api.updateItem).toHaveBeenCalled());
+	items.clear();
+	updated.resolve({ revision: 2 });
+	await saving;
+	expect(items.items.size).toBe(0);
+
+	await items.load();
+	const trashed = gate<{ revision: number }>();
+	api.trashItem.mockReturnValue(trashed.promise);
+	const trashing = items.trash('a');
+	items.clear();
+	trashed.resolve({ revision: 3 });
+	await trashing;
+	expect(items.items.size).toBe(0);
+
+	await items.load();
+	const meta = gate<{ revision: number }>();
+	api.putMeta.mockReturnValue(meta.promise);
+	const tagging = items.setMeta('a', { favorite: true });
+	await vi.waitFor(() => expect(api.putMeta).toHaveBeenCalled());
+	items.clear();
+	meta.resolve({ revision: 1 });
+	await tagging;
+	expect(items.metas.size).toBe(0);
+
+	await items.load();
+	const folder = gate<{ revision: number }>();
+	api.createFolder.mockReturnValue(folder.promise);
+	const making = items.createFolder('F');
+	await vi.waitFor(() => expect(api.createFolder).toHaveBeenCalled());
+	items.clear();
+	folder.resolve({ revision: 1 });
+	await making;
+	expect(items.folders).toEqual([]);
+});
+
+test('a vault name that does not open falls back to a placeholder and keeps the key', async () => {
+	const items = useItemsStore();
+	crypto.openVaultName.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	expect(items.vaults.map((v) => v.name)).toEqual([en.vault.unreadableName]);
+	expect([...items.items.keys()]).toEqual(['a']);
+	expect(items.unreadable.size).toBe(0);
 });
