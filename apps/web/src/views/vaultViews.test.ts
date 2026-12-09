@@ -63,3 +63,49 @@ test('continue is disabled until "saved" is ticked; download produces the 8 code
 	expect(click).toHaveBeenCalled();
 	expect((await blobs[0].text()).trim().split('\n')).toEqual(CODES);
 });
+
+async function mountWith(view: object, setup?: () => void) {
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'home', component: view },
+			{ path: '/recover', name: 'recover', component: view },
+		],
+	});
+	setup?.();
+	return mount(view, {
+		global: {
+			plugins: [
+				router,
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+		},
+	});
+}
+
+test('unlock shows the "keys already exist" hint after a lost setup response', async () => {
+	const UnlockView = (await import('./UnlockView.vue')).default;
+	const wrapper = await mountWith(UnlockView, () => {
+		useVaultStore().keysExisted = true;
+	});
+	expect(wrapper.text()).toContain(en.vault.keysExisted);
+});
+
+test.each(['KEY_MISMATCH', 'KDF_PARAMS'])(
+	'recover maps %s to the server-mismatch warning',
+	async (code) => {
+		const RecoverView = (await import('./RecoverView.vue')).default;
+		const wrapper = await mountWith(RecoverView, () => {
+			useVaultStore().recover = vi
+				.fn()
+				.mockRejectedValue(new Error(code));
+		});
+		await wrapper.find('input[autocomplete=off]').setValue('AAAA-1');
+		for (const input of wrapper.findAll('input[type=password]'))
+			await input.setValue('a master password 123!');
+		await wrapper.find('form').trigger('submit');
+		await flushPromises();
+		expect(wrapper.text()).toContain(en.vault.serverMismatch);
+		expect(wrapper.text()).not.toContain(en.errors.generic);
+	}
+);

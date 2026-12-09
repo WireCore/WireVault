@@ -45,6 +45,23 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/RecoverView.vue'),
 			},
 			{
+				path: '/reset-password/:token',
+				name: 'reset-password',
+				meta: { public: true },
+				component: () => import('./views/ResetPasswordView.vue'),
+			},
+			{
+				path: '/settings',
+				name: 'settings',
+				component: () => import('./views/SettingsView.vue'),
+			},
+			{
+				path: '/admin',
+				name: 'admin',
+				meta: { admin: true },
+				component: () => import('./views/AdminView.vue'),
+			},
+			{
 				path: '/',
 				name: 'home',
 				component: () => import('./views/HomeView.vue'),
@@ -63,8 +80,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 		}
 		if (to.name === 'setup')
 			return { name: session.user ? 'home' : 'login' };
+		if (to.meta.public) return true;
 		if (!session.user) return to.meta.guest ? true : { name: 'login' };
 		if (to.meta.guest) return { name: 'home' };
+		if (to.meta.admin && session.user.instanceRole !== 'admin')
+			return { name: 'home' };
 
 		const vault = useVaultStore();
 		if (!vault.checked) await vault.init();

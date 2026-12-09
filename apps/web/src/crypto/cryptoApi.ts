@@ -52,7 +52,7 @@ export function createCryptoApi(call: Call) {
 
 // The worker starts with the first call, not with the import.
 let call: Call | undefined;
-export const cryptoApi = createCryptoApi((request) => {
+const api = createCryptoApi((request) => {
 	call ??= createWorkerClient(
 		new Worker(new URL('./crypto.worker.ts', import.meta.url), {
 			type: 'module',
@@ -60,3 +60,8 @@ export const cryptoApi = createCryptoApi((request) => {
 	);
 	return call(request);
 });
+// Nothing to lock while the worker never ran: do not start it for that.
+export const cryptoApi = {
+	...api,
+	lockAll: () => (call ? api.lockAll() : Promise.resolve()),
+};

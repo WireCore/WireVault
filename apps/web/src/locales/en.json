@@ -23,7 +23,9 @@
 		"title": "Welcome",
 		"signedInAs": "Signed in as {email}",
 		"locked": "The vault is locked.",
-		"signOut": "Sign out"
+		"signOut": "Sign out",
+		"settings": "Settings",
+		"admin": "Administration"
 	},
 	"vault": {
 		"masterTitle": "Set your master password",
@@ -55,7 +57,9 @@
 		"wrongCode": "This recovery code does not fit, or it was already used.",
 		"freshSession": "For this change, please enter your login password once more.",
 		"recovered": "Your vault is unlocked and the master password is changed. The recovery code you used is spent: create new recovery codes soon.",
-		"recoveredContinue": "Continue"
+		"recoveredContinue": "Continue",
+		"keysExisted": "This account already has keys. If you didn't save recovery codes, create new ones in Settings after unlocking.",
+		"recoveredUnmarked": "The recovery code could not be marked as used on the server. Your vault is unlocked; this code may still work, so do not rely on it and create new recovery codes soon."
 	},
 	"errors": {
 		"generic": "Something went wrong. Please try again.",
@@ -67,6 +71,60 @@
 		"INVALID_EMAIL_OR_PASSWORD": "Email or login password is wrong.",
 		"EMAIL_NOT_VERIFIED": "Please confirm your email address first.",
 		"PASSWORD_TOO_SHORT": "The login password is too short.",
-		"PASSWORD_TOO_LONG": "The login password is too long."
+		"PASSWORD_TOO_LONG": "The login password is too long.",
+		"INVALID_TOKEN": "This reset link is invalid or has expired."
+	},
+	"settings": {
+		"title": "Settings",
+		"subtitle": "Signed in as {email}",
+		"masterTitle": "Change master password",
+		"masterNote": "This changes your master password, not your login password. Your recovery codes stay valid.",
+		"changeMaster": "Change master password",
+		"masterChanged": "Your master password was changed.",
+		"codesTitle": "Recovery codes",
+		"codesNote": "Creating new recovery codes makes all existing codes useless.",
+		"newCodes": "Create new recovery codes",
+		"autoLockTitle": "Auto-lock",
+		"autoLockLabel": "Lock after this many minutes of inactivity (1 to 240)",
+		"languageTitle": "Language",
+		"lock": "Lock now",
+		"signOut": "Sign out",
+		"back": "Back",
+		"reauth": "Confirm"
+	},
+	"admin": {
+		"title": "Administration",
+		"back": "Back",
+		"users": "Users",
+		"email": "Email",
+		"role": "Role",
+		"keys": "Has keys",
+		"yes": "Yes",
+		"no": "No",
+		"inviteTitle": "Invite someone",
+		"inviteEmail": "Email (optional)",
+		"inviteSubmit": "Create invitation",
+		"inviteSent": "The invitation was sent by email.",
+		"inviteLink": "Mail is not set up. Send this link yourself:",
+		"openInvites": "Open invitations",
+		"noInvites": "No open invitations.",
+		"anyone": "Anyone with the link",
+		"expires": "valid until {date}",
+		"revoke": "Revoke",
+		"resetLink": "Create login reset link",
+		"resetHint": "This resets only the login password, not the master password. Without the master password or a recovery code the data stays locked.",
+		"resetSent": "The reset link was sent by email.",
+		"resetFor": "Reset link for {email}:"
+	},
+	"reset": {
+		"title": "Reset your login password",
+		"subtitle": "Choose a new login password.",
+		"hint": "This resets only your login password, not your master password. Without your master password or a recovery code your data stays locked.",
+		"newPassword": "New login password",
+		"submit": "Reset login password",
+		"done": "Your login password was changed. Sign in with the new one.",
+		"toLogin": "Go to sign in",
+		"invalid": "This reset link is invalid or has expired.",
+		"confirm": "Repeat login password"
 	}
 }

@@ -34,6 +34,8 @@ export const useVaultStore = defineStore('vault', () => {
 	const checked = ref(false);
 	// Shown once after setup; cleared when the user confirms them.
 	const recoveryCodes = ref<string[]>([]);
+	// Setup got 409 K-EX: the keys exist, but this client never saw the codes.
+	const keysExisted = ref(false);
 	// Internal: never exposed to components.
 	let keyHandle: number | undefined;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -49,12 +51,14 @@ export const useVaultStore = defineStore('vault', () => {
 	function reset() {
 		checked.value = false;
 		recoveryCodes.value = [];
+		keysExisted.value = false;
 	}
 
 	function unlocked(handle: number) {
 		// A second unlock must not leave the first handle behind.
 		if (keyHandle !== undefined) void cryptoApi.releaseKey(keyHandle);
 		keyHandle = handle;
+		keysExisted.value = false;
 		status.value = 'unlocked';
 		startAutoLock();
 	}
@@ -91,6 +95,7 @@ export const useVaultStore = defineStore('vault', () => {
 			// Another tab was first: its keys stand, show no second code set.
 			if (errorCode(error) === 'K-EX') {
 				status.value = 'locked';
+				keysExisted.value = true;
 				return;
 			}
 			throw error;
@@ -120,7 +125,13 @@ export const useVaultStore = defineStore('vault', () => {
 		await assertStrong(newMasterPassword);
 		const keys = await keysApi.getMyKeys();
 		if (!keys) throw new Error('K-NF');
-		const label = code.trim().slice(0, 4).toUpperCase();
+		// Same normalization as `recovery::normalize` in the core.
+		const label = code
+			.toUpperCase()
+			.replace(/[^0-9A-Z]/g, '')
+			.replace(/[IL]/g, '1')
+			.replace(/O/g, '0')
+			.slice(0, 4);
 		const wraps = keys.wraps
 			.filter((w) => w.type === 'recovery_code' && !w.usedAt)
 			.sort(
@@ -150,16 +161,51 @@ export const useVaultStore = defineStore('vault', () => {
 						newMasterPassword
 					)
 				);
-				await keysApi.markRecoveryUsed(wrap.id);
 			} catch (error) {
 				// e.g. A-RA: the caller asks for the login password and retries.
 				await cryptoApi.releaseKey(handle);
 				throw error;
 			}
+			// The new password wrap is stored: the vault is open even if the
+			// code could not be marked as used.
 			unlocked(handle);
-			return;
+			try {
+				await keysApi.markRecoveryUsed(wrap.id);
+				return { marked: true };
+			} catch {
+				return { marked: false };
+			}
 		}
 		throw new Error('DECRYPT_FAILED');
+	}
+
+	// Both need an unlocked vault and a fresh session (A-RA is the caller's).
+	async function changeMasterPassword(newPassword: string) {
+		await assertStrong(newPassword);
+		const keys = await keysApi.getMyKeys();
+		if (!keys || keyHandle === undefined) throw new Error('K-NF');
+		await keysApi.replacePasswordWrap(
+			await cryptoApi.rewrapPassword(
+				keyHandle,
+				user().id,
+				keys.keyId,
+				newPassword
+			)
+		);
+	}
+
+	async function regenerateRecoveryCodes() {
+		const keys = await keysApi.getMyKeys();
+		if (!keys || keyHandle === undefined) throw new Error('K-NF');
+		const fresh = await cryptoApi.newRecoveryCodes(
+			keyHandle,
+			user().id,
+			keys.keyId
+		);
+		await keysApi.replaceRecoveryWraps(
+			fresh.map((r) => ({ ...r.wrap, label: r.label }))
+		);
+		recoveryCodes.value = fresh.map((r) => r.code);
 	}
 
 	function acknowledgeCodes() {
@@ -207,11 +253,14 @@ export const useVaultStore = defineStore('vault', () => {
 		status,
 		checked,
 		recoveryCodes,
+		keysExisted,
 		init,
 		reset,
 		setup,
 		unlock,
 		recover,
+		changeMasterPassword,
+		regenerateRecoveryCodes,
 		acknowledgeCodes,
 		lock,
 	};

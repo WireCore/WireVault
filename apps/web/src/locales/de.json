@@ -23,7 +23,9 @@
 		"title": "Willkommen",
 		"signedInAs": "Angemeldet als {email}",
 		"locked": "Der Tresor ist gesperrt.",
-		"signOut": "Abmelden"
+		"signOut": "Abmelden",
+		"settings": "Einstellungen",
+		"admin": "Verwaltung"
 	},
 	"vault": {
 		"masterTitle": "Master-Passwort festlegen",
@@ -55,7 +57,9 @@
 		"wrongCode": "Dieser Recovery-Code passt nicht oder wurde schon benutzt.",
 		"freshSession": "Für diese Änderung gib bitte noch einmal dein Login-Passwort ein.",
 		"recovered": "Dein Tresor ist entsperrt und das Master-Passwort geändert. Der benutzte Recovery-Code ist verbraucht: Erzeuge bald neue Recovery-Codes.",
-		"recoveredContinue": "Weiter"
+		"recoveredContinue": "Weiter",
+		"keysExisted": "Dieses Konto hat bereits Schlüssel. Falls du keine Recovery-Codes gespeichert hast, erzeuge nach dem Entsperren in den Einstellungen neue.",
+		"recoveredUnmarked": "Der Recovery-Code konnte auf dem Server nicht als benutzt markiert werden. Dein Tresor ist entsperrt; dieser Code funktioniert eventuell noch, verlass dich also nicht darauf und erzeuge bald neue Recovery-Codes."
 	},
 	"errors": {
 		"generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
@@ -67,6 +71,60 @@
 		"INVALID_EMAIL_OR_PASSWORD": "E-Mail oder Login-Passwort ist falsch.",
 		"EMAIL_NOT_VERIFIED": "Bitte bestätige zuerst deine E-Mail-Adresse.",
 		"PASSWORD_TOO_SHORT": "Das Login-Passwort ist zu kurz.",
-		"PASSWORD_TOO_LONG": "Das Login-Passwort ist zu lang."
+		"PASSWORD_TOO_LONG": "Das Login-Passwort ist zu lang.",
+		"INVALID_TOKEN": "Dieser Reset-Link ist ungültig oder abgelaufen."
+	},
+	"settings": {
+		"title": "Einstellungen",
+		"subtitle": "Angemeldet als {email}",
+		"masterTitle": "Master-Passwort ändern",
+		"masterNote": "Das ändert dein Master-Passwort, nicht dein Login-Passwort. Deine Recovery-Codes bleiben gültig.",
+		"changeMaster": "Master-Passwort ändern",
+		"masterChanged": "Dein Master-Passwort wurde geändert.",
+		"codesTitle": "Recovery-Codes",
+		"codesNote": "Neue Recovery-Codes machen alle bisherigen Codes unbrauchbar.",
+		"newCodes": "Neue Recovery-Codes erzeugen",
+		"autoLockTitle": "Automatisch sperren",
+		"autoLockLabel": "Nach so vielen Minuten ohne Aktivität sperren (1 bis 240)",
+		"languageTitle": "Sprache",
+		"lock": "Jetzt sperren",
+		"signOut": "Abmelden",
+		"back": "Zurück",
+		"reauth": "Bestätigen"
+	},
+	"admin": {
+		"title": "Verwaltung",
+		"back": "Zurück",
+		"users": "Nutzer",
+		"email": "E-Mail",
+		"role": "Rolle",
+		"keys": "Hat Schlüssel",
+		"yes": "Ja",
+		"no": "Nein",
+		"inviteTitle": "Jemanden einladen",
+		"inviteEmail": "E-Mail (optional)",
+		"inviteSubmit": "Einladung erzeugen",
+		"inviteSent": "Die Einladung wurde per E-Mail verschickt.",
+		"inviteLink": "Der Mailversand ist nicht eingerichtet. Schicke diesen Link selbst:",
+		"openInvites": "Offene Einladungen",
+		"noInvites": "Keine offenen Einladungen.",
+		"anyone": "Jeder mit dem Link",
+		"expires": "gültig bis {date}",
+		"revoke": "Widerrufen",
+		"resetLink": "Reset-Link für Login erzeugen",
+		"resetHint": "Setzt nur das Login-Passwort zurück, nicht das Master-Passwort. Ohne Master-Passwort oder Recovery-Code bleiben die Daten verschlossen.",
+		"resetSent": "Der Reset-Link wurde per E-Mail verschickt.",
+		"resetFor": "Reset-Link für {email}:"
+	},
+	"reset": {
+		"title": "Login-Passwort zurücksetzen",
+		"subtitle": "Wähle ein neues Login-Passwort.",
+		"hint": "Das setzt nur dein Login-Passwort zurück, nicht dein Master-Passwort. Ohne Master-Passwort oder Recovery-Code bleiben deine Daten verschlossen.",
+		"newPassword": "Neues Login-Passwort",
+		"submit": "Login-Passwort zurücksetzen",
+		"done": "Dein Login-Passwort wurde geändert. Melde dich mit dem neuen an.",
+		"toLogin": "Zur Anmeldung",
+		"invalid": "Dieser Reset-Link ist ungültig oder abgelaufen.",
+		"confirm": "Login-Passwort wiederholen"
 	}
 }
