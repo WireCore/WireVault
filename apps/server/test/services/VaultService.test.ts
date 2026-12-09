@@ -1,0 +1,82 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+import prismaMock from '../helpers/prisma';
+import {
+	create,
+	remove,
+	rename,
+	requireAccess,
+} from '../../src/services/VaultService';
+
+const vault = {
+	id: 'v1',
+	name: 'wv1.xc20p.a.b',
+	keyVersion: 1,
+	travelSafe: false,
+	approvalRequired: false,
+	revision: 3,
+};
+const grant = (role: string) => ({ role, keyVersion: 1, envelope: 'e' });
+
+beforeEach(() => vi.resetAllMocks());
+
+test('user without grant gets 404 for vault and its items', async () => {
+	prismaMock.vaultGrant.findFirst.mockResolvedValue(null);
+	await expect(requireAccess('u', 'v1', 'read')).rejects.toMatchObject({
+		status: 404,
+		code: 'VA-NF',
+	});
+	// Items of that vault look the same, see ItemService tests.
+});
+
+test('read grant cannot write; write grant cannot rename or delete the vault', async () => {
+	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('read'));
+	await expect(requireAccess('u', 'v1', 'write')).rejects.toMatchObject({
+		status: 403,
+	});
+	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('write'));
+	await expect(rename('u', 'v1', 3, 'n')).rejects.toMatchObject({
+		status: 403,
+	});
+	await expect(remove('u', 'v1', 3)).rejects.toMatchObject({ status: 403 });
+	expect(prismaMock.vault.updateMany).not.toHaveBeenCalled();
+});
+
+test('create gives the owner a manage grant in one transaction', async () => {
+	prismaMock.vault.findUnique.mockResolvedValue(null);
+	prismaMock.vault.create.mockResolvedValue(vault);
+	await create('u', {
+		id: 'v1',
+		name: 'n',
+		keyVersion: 1,
+		grant: { envelope: 'e' },
+	});
+	expect(prismaMock.$transaction).toHaveBeenCalled();
+	expect(prismaMock.vaultGrant.create).toHaveBeenCalledWith({
+		data: expect.objectContaining({
+			granteeType: 'user',
+			granteeId: 'u',
+			role: 'manage',
+		}),
+	});
+});
+
+test('rename with stale revision → 409 S-CF with current vault', async () => {
+	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('manage'));
+	prismaMock.vault.updateMany.mockResolvedValue({ count: 0 });
+	prismaMock.vault.findUnique.mockResolvedValue(vault);
+	await expect(rename('u', 'v1', 2, 'n')).rejects.toMatchObject({
+		status: 409,
+		code: 'S-CF',
+		body: { current: { id: 'v1', revision: 3 } },
+	});
+});
+
+test('vault delete with live items → 409 VA-NE', async () => {
+	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('manage'));
+	prismaMock.item.count.mockResolvedValue(2);
+	await expect(remove('u', 'v1', 3)).rejects.toMatchObject({
+		status: 409,
+		code: 'VA-NE',
+	});
+	expect(prismaMock.vault.deleteMany).not.toHaveBeenCalled();
+});

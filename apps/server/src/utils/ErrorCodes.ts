@@ -23,4 +23,15 @@ export enum ErrorCodes {
 	INVITE_REQUIRED = 'I-RQ',
 	INVITE_INVALID = 'I-IV',
 	INVITE_EMAIL_MISMATCH = 'I-EM',
+	// Vaults, items, folders
+	VAULT_NOT_FOUND = 'VA-NF',
+	VAULT_NOT_EMPTY = 'VA-NE',
+	ITEM_NOT_FOUND = 'IT-NF',
+	ITEM_EXISTS = 'IT-EX',
+	ITEM_NOT_TRASHED = 'IT-TR',
+	FOLDER_NOT_FOUND = 'F-NF',
+	FOLDER_CYCLE = 'F-CY',
+	// Revisions
+	PRECONDITION_REQUIRED = 'S-PR',
+	CONFLICT = 'S-CF',
 }
