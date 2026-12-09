@@ -18,6 +18,7 @@ import { BETTER_AUTH_SECRET, PUBLIC_URL, SMTP_HOST } from 'globals';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { takeVerifyAttempt } from 'lib/verifyLimit';
+import { FRESH_MS, passkeyOptions } from 'lib/passkey';
 import { isRequired } from 'services/TwoFactorPolicyService';
 
 /// The client better-auth talks to. During a sign-up it is the transaction of
@@ -101,6 +102,30 @@ async function keepLastFactor(ctx: {
 	}
 }
 
+/// Adding a passkey is adding a permanent second factor: like the A-RA rule
+/// the session must be at most 10 minutes old (better-auth's own limit is a
+/// day), and the registration may not open a session of its own.
+async function guardPasskeyRegistration(ctx: {
+	path: string;
+	body?: unknown;
+	context: AuthContext;
+}): Promise<void> {
+	const session = await getSessionFromCtx(ctx as never);
+	// No session: the endpoint refuses it itself.
+	if (!session) return;
+	if (Date.now() - new Date(session.session.createdAt).getTime() > FRESH_MS) {
+		throw new APIError('FORBIDDEN', {
+			code: ErrorCodes.AUTH_REAUTH_REQUIRED,
+			message: ErrorCodes.AUTH_REAUTH_REQUIRED,
+		});
+	}
+	if ((ctx.body as { createSession?: unknown } | undefined)?.createSession) {
+		throw new APIError('BAD_REQUEST', {
+			message: 'createSession is not supported',
+		});
+	}
+}
+
 export const auth = betterAuth({
 	// Given explicitly rather than left to better-auth's own reading of the
 	// environment, so that the secret can also come from a file (`_FILE`).
@@ -121,6 +146,13 @@ export const auth = betterAuth({
 	hooks: {
 		// 5 verify attempts per minute and account, whatever the address.
 		before: createAuthMiddleware(async (ctx) => {
+			if (
+				ctx.path === '/passkey/generate-register-options' ||
+				ctx.path === '/passkey/verify-registration'
+			) {
+				await guardPasskeyRegistration(ctx);
+				return;
+			}
 			if (
 				ctx.path === '/passkey/delete-passkey' ||
 				ctx.path === '/two-factor/disable'
@@ -231,12 +263,7 @@ export const auth = betterAuth({
 	},
 	plugins: [
 		twoFactor({ issuer: 'WireVault' }),
-		passkey({
-			rpID: new URL(PUBLIC_URL ?? '').hostname,
-			rpName: 'WireVault',
-			origin: PUBLIC_URL,
-			authenticatorSelection: { userVerification: 'required' },
-		}),
+		passkey(passkeyOptions(PUBLIC_URL ?? '')),
 	],
 	emailVerification: {
 		sendOnSignUp: Boolean(SMTP_HOST),

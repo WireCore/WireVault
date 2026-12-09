@@ -146,6 +146,73 @@ test('passkey registration and sign-in with a software authenticator (P-256, att
 	expect(replay.statusCode).toBe(400);
 });
 
+test('an assertion without the user-verification flag is rejected', async () => {
+	const cookie = await signUp();
+	const { authenticator } = await addPasskey(cookie);
+	await prisma.session.deleteMany();
+	const challenge = await send(
+		'GET',
+		'/api/auth/passkey/generate-authenticate-options'
+	);
+	const refused = await post(
+		'passkey/verify-authentication',
+		{
+			response: authenticator.authenticate(
+				challenge.json<{ challenge: string }>().challenge,
+				false
+			),
+		},
+		cookies(challenge)
+	);
+	expect(refused.statusCode).toBeGreaterThanOrEqual(400);
+	expect(await prisma.session.count()).toBe(0);
+});
+
+test('adding a passkey needs a session at most 10 minutes old (A-RA) and may not open a session', async () => {
+	const cookie = await signUp();
+	const authenticator = softwareAuthenticator(ORIGIN, RP_ID);
+	const register = () =>
+		send(
+			'GET',
+			'/api/auth/passkey/generate-register-options',
+			undefined,
+			cookie
+		);
+
+	// createSession is refused outright, with no new session cookie.
+	const options = await register();
+	const jar = cookies(options, cookie);
+	const withSession = await post(
+		'passkey/verify-registration',
+		{
+			response: authenticator.register(
+				options.json<{ challenge: string }>().challenge
+			),
+			createSession: true,
+		},
+		jar
+	);
+	expect(withSession.statusCode).toBe(400);
+	expect(cookies(withSession, jar)).toBe(jar);
+	expect(await prisma.passkey.count()).toBe(0);
+
+	// An old session passes better-auth's own limit (a day) but not ours.
+	await prisma.session.updateMany({
+		data: { createdAt: new Date(Date.now() - 11 * 60_000) },
+	});
+	const old = await register();
+	expect(old.statusCode).toBe(403);
+	expect(old.json().code).toBe('A-RA');
+	const oldVerify = await post(
+		'passkey/verify-registration',
+		{ response: authenticator.register('x') },
+		jar
+	);
+	expect(oldVerify.statusCode).toBe(403);
+	expect(oldVerify.json().code).toBe('A-RA');
+	expect(await prisma.passkey.count()).toBe(0);
+});
+
 test('passkeys can be listed, renamed and deleted', async () => {
 	const cookie = await signUp();
 	const { id } = await addPasskey(cookie);

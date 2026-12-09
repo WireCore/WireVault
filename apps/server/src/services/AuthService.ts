@@ -2,11 +2,9 @@ import { FastifyRequest } from 'fastify';
 import prisma from 'database';
 import { auth } from 'lib/auth';
 import { assertSecondFactor } from 'services/TwoFactorPolicyService';
+import { FRESH_MS } from 'lib/passkey';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
-
-/// How old the session may be for changes to key wraps.
-const FRESH_MS = 10 * 60 * 1000;
 
 export async function session(request: FastifyRequest) {
 	const found = await auth.api.getSession({
