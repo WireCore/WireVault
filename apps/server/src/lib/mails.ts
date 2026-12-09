@@ -1,4 +1,5 @@
 import nunjucks from 'nunjucks';
+import app from 'index';
 import { sendMail } from 'lib/mailer';
 import type { Locale } from 'lib/locale';
 
@@ -38,4 +39,23 @@ export async function sendTemplatedMail(
 	// `kind` and `locale` are closed unions, not input.
 	// eslint-disable-next-line security/detect-object-injection
 	await sendMail(to, SUBJECTS[kind][locale], html);
+}
+
+/// The mail better-auth asks for after a sign-up or on request. On sign-up it
+/// is not awaited: the sign-up holds the registration lock, and a slow or dead
+/// mail server must neither delay nor fail it. The explicit request for a new
+/// mail does await, so that its error reaches the user.
+export async function sendVerificationMail(
+	to: string,
+	locale: Locale,
+	link: string,
+	onSignUp: boolean
+) {
+	const sending = sendTemplatedMail('email-verification', to, locale, {
+		verifylink: link,
+	});
+	if (!onSignUp) return sending;
+	sending.catch((error: unknown) =>
+		app.log.error(error, 'Verification mail not sent')
+	);
 }

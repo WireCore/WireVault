@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { auth } from 'lib/auth';
-import { inRegistration } from 'services/InstanceService';
+import { inRegistration, precheck } from 'services/InstanceService';
 
 /// Everything about accounts is answered by better-auth itself (sign-in,
 /// sign-out, session, password reset). This route passes it through, and
@@ -29,15 +29,20 @@ export default (fastify: FastifyInstance) => {
 			});
 
 			const handle = () => auth.handler(req);
-			const response =
+			let response: Response;
+			if (
 				request.method === 'POST' &&
 				url.pathname === '/api/auth/sign-up/email'
-					? await inRegistration(
-							(request.body as { inviteToken?: unknown } | null)
-								?.inviteToken,
-							handle
-						)
-					: await handle();
+			) {
+				const inviteToken = (
+					request.body as { inviteToken?: unknown } | null
+				)?.inviteToken;
+				// Without the lock: attempts that cannot succeed never queue.
+				await precheck(inviteToken);
+				response = await inRegistration(inviteToken, handle);
+			} else {
+				response = await handle();
+			}
 
 			reply.status(response.status);
 			response.headers.forEach((value, key) => {
