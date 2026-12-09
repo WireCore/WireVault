@@ -26,6 +26,18 @@ export default defineConfig(
 			},
 		},
 	},
+	{
+		// `<script lang="ts">` in single-file components.
+		files: ['**/*.vue'],
+		languageOptions: {
+			parserOptions: {
+				parser: tseslint.parser,
+				extraFileExtensions: ['.vue'],
+			},
+		},
+		// TypeScript knows the browser globals.
+		rules: { 'no-undef': 0 },
+	},
 	security.configs.recommended,
 	vue.configs['flat/recommended'],
 	prettierRecommended,

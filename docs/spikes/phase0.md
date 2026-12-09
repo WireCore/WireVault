@@ -39,3 +39,22 @@ Notes:
 | gzip (level 9) | 464.2 |
 
 It contains argon2, XChaCha20-Poly1305, X25519 and the whole SSH importer (RSA, DSA, ECDSA, PPK, legacy PEM). `opt-level = "z"`, LTO and `wasm-opt -Oz` are untried levers if the size matters.
+
+## Argon2id times
+
+Default parameters (`m = 65536` KiB, `t = 3`, `p = 1`), one `deriveKey` call. Browser times are from the e2e run in `wirevault_e2e` (headless Chromium 159 and Firefox 159 on Linux, WSL2, 4 GiB limit), measured inside the web worker with `performance.now()`, wasm loaded from the server. Native is `cargo test --release -p wirevault-core --test kdf_timing -- --ignored --nocapture` (5 runs, after one warm-up).
+
+|                         | ms                          |
+| ----------------------- | --------------------------- |
+| native (release)        | 157 to 166                  |
+| Chromium (wasm, worker) | 226                         |
+| Firefox (wasm, worker)  | 242 (360 in an earlier run) |
+
+wasm is about 1.4 to 1.5 times slower than native, far below the 10 s limit in the e2e test. One run per browser, no repeated measurement. The 64 KiB seal/open takes 2 to 6 ms, wrap/unwrap under 2 ms and the Ed25519 import 0 to 3 ms in both browsers.
+
+## Web delivery and CSP
+
+The server sends `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. The spike page, the module worker and the wasm run under it in Chromium and Firefox with no CSP violation.
+
+- WireLayer (Vue components plus Tailwind) needs no inline styles: `style-src 'self'` is enough, so it was not widened.
+- Vite inlines assets under 4 KiB as `data:` URIs. A small font did that and Chromium blocked it. `build.assetsInlineLimit: 0` emits them as files instead of allowing `data:` in `font-src`.

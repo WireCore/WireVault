@@ -1,4 +1,6 @@
 export enum ErrorCodes {
+	// Routing
+	NOT_FOUND = 'NF',
 	// Input
 	INVALID_PAYLOAD = 'V-IP',
 	// Rate limit

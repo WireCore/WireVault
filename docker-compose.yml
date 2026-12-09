@@ -16,6 +16,19 @@ services:
             - cargo_registry:/usr/local/cargo/registry
             - cargo_target:/workspace/target
 
+    # Browser tests. Not started by `docker compose up`; do not run it next to
+    # heavy builds in wirevault_dev (little RAM):
+    # docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test'
+    wirevault_e2e:
+        build:
+            context: .
+            dockerfile: ./.docker/e2e/Dockerfile
+        profiles: [e2e]
+        user: node
+        mem_limit: 4g
+        volumes:
+            - .:/workspace
+
 volumes:
     cargo_registry:
     cargo_target:
