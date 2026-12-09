@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use wirevault_core::account::WrapKind;
-use wirevault_core::crypto::{KdfParams, aad, derive_key, public_key_of, testing};
+use wirevault_core::crypto::{KdfParams, aad, derive_key, proof, public_key_of, testing, vault};
 
 fn seq<const N: usize>(start: u8) -> [u8; N] {
     std::array::from_fn(|i| start.wrapping_add(i as u8))
@@ -76,6 +76,22 @@ fn main() {
             "vault_id": "v1", "vault_key_version": 3,
             "hex": hex::encode(aad::item_key("v1", 3)),
         }],
+        "vault_key": [{
+            "vault_id": "v1", "version": 3,
+            "hex": hex::encode(aad::vault_key("v1", 3)),
+        }],
+        "vault_name": [{
+            "vault_id": "v1", "version": 3,
+            "hex": hex::encode(aad::vault_name("v1", 3)),
+        }],
+        "folder": [{
+            "user_id": "u1", "id": "f1",
+            "hex": hex::encode(aad::folder("u1", "f1")),
+        }],
+        "item_meta": [{
+            "user_id": "u1", "id": "i1",
+            "hex": hex::encode(aad::item_meta("u1", "i1")),
+        }],
     });
 
     let account_case = |kind: WrapKind, kind_name: &str, secret: &str, start: u8| {
@@ -107,7 +123,28 @@ fn main() {
         ),
     ];
 
-    let doc = json!({ "kdf": kdf, "aead": aead, "wrap": wrap, "aad": aad, "account": account });
+    // Possession proof and personal data key share the account private key 0x20.
+    let user_private = seq::<32>(0x20);
+    let server_epk_private = seq::<32>(0x40);
+    let server_epk = public_key_of(&server_epk_private);
+    let proof_nonce = seq::<32>(0x60);
+    let proof = json!({
+        "user_private_hex": hex::encode(user_private),
+        "user_public_hex": hex::encode(public_key_of(&user_private)),
+        "server_epk_private_hex": hex::encode(server_epk_private),
+        "server_epk_hex": hex::encode(server_epk),
+        "nonce_hex": hex::encode(proof_nonce),
+        "tag_hex": hex::encode(proof::possession_tag(&user_private, &server_epk, &proof_nonce).unwrap()),
+    });
+    let user_data_key = json!({
+        "private_hex": hex::encode(user_private),
+        "key_hex": hex::encode(*vault::user_data_key(&user_private)),
+    });
+
+    let doc = json!({
+        "kdf": kdf, "aead": aead, "wrap": wrap, "aad": aad, "account": account,
+        "proof": proof, "user_data_key": user_data_key,
+    });
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/crypto-v1.json");
     std::fs::write(path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
 }
