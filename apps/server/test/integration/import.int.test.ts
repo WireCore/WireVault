@@ -124,3 +124,30 @@ test('two concurrent cross moves A→B and B→A: exactly one wins, never a cycl
 		expect(rows.filter((f) => f.parentId)).toHaveLength(1);
 	}
 });
+
+test('move or create under B racing remove of B: never a live folder under a deleted parent', async () => {
+	for (let round = 0; round < 8; round++) {
+		await prisma.folder.deleteMany();
+		const [a, b, c] = [
+			uuid(300 + round * 3),
+			uuid(301 + round * 3),
+			uuid(302 + round * 3),
+		];
+		await folders.create('u1', { id: a, name: 'a' });
+		await folders.create('u1', { id: b, name: 'b' });
+		await Promise.allSettled([
+			folders.update('u1', a, 1, { parentId: b }),
+			folders.create('u1', { id: c, name: 'c', parentId: b }),
+			folders.remove('u1', b, 1),
+		]);
+		const rows = await prisma.folder.findMany();
+		const deleted = new Set(
+			rows.filter((f) => f.deletedAt).map((f) => f.id)
+		);
+		for (const f of rows) {
+			if (!f.deletedAt && f.parentId) {
+				expect(deleted.has(f.parentId)).toBe(false);
+			}
+		}
+	}
+});

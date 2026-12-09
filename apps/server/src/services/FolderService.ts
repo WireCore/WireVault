@@ -40,21 +40,26 @@ export async function create(
 	userId: string,
 	input: { id: string; name: string; parentId?: string | null }
 ) {
-	if (input.parentId) await requireParent(prisma, userId, input.parentId);
-	if (await prisma.folder.findUnique({ where: { id: input.id } })) {
-		throw new HttpError(409, ErrorCodes.FOLDER_EXISTS);
-	}
 	try {
-		return dto(
-			await prisma.folder.create({
-				data: {
-					id: input.id,
-					userId,
-					name: input.name,
-					parentId: input.parentId ?? null,
-				},
-			})
-		);
+		return await prisma.$transaction(async (tx) => {
+			// Same lock as update and remove: the parent must not be deleted
+			// between the check and the insert.
+			await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
+			if (input.parentId) await requireParent(tx, userId, input.parentId);
+			if (await tx.folder.findUnique({ where: { id: input.id } })) {
+				throw new HttpError(409, ErrorCodes.FOLDER_EXISTS);
+			}
+			return dto(
+				await tx.folder.create({
+					data: {
+						id: input.id,
+						userId,
+						name: input.name,
+						parentId: input.parentId ?? null,
+					},
+				})
+			);
+		});
 	} catch (error) {
 		// A parallel create of the same id won the race.
 		if (
@@ -75,10 +80,8 @@ export async function update(
 ) {
 	return prisma.$transaction(async (tx) => {
 		// Two moves (A under B, B under A) must not both pass the cycle check
-		// on stale reads: the user row serializes a user's moves.
-		if (input.parentId) {
-			await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
-		}
+		// on stale reads: the user row serializes a user's folder changes.
+		await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
 		const folder = await own(userId, id, tx);
 		if (!folder) throw notFound();
 		assertRevision(folder.revision, revision, dto(folder));
@@ -100,16 +103,19 @@ export async function update(
 
 /// Marks the folder and all its subfolders deleted.
 export async function remove(userId: string, id: string, revision: number) {
-	const folder = await own(userId, id);
-	if (!folder) throw notFound();
-	assertRevision(folder.revision, revision, dto(folder));
 	await prisma.$transaction(async (tx) => {
+		// Lock first, so a concurrent move or create under the subtree is
+		// either seen by the walk below or waits for it.
+		await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
+		const folder = await own(userId, id, tx);
+		if (!folder) throw notFound();
+		assertRevision(folder.revision, revision, dto(folder));
 		const { count } = await tx.folder.updateMany({
 			where: { id, userId, revision },
 			data: { deletedAt: new Date(), revision: { increment: 1 } },
 		});
 		if (count === 0) {
-			const current = await own(userId, id);
+			const current = await own(userId, id, tx);
 			throw current ? conflict(dto(current)) : notFound();
 		}
 		const ids = [id];
