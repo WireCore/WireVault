@@ -1,0 +1,69 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { FastifyRequest } from 'fastify';
+import type { Prisma } from '../generated/prisma/client';
+
+type Tx = Prisma.TransactionClient;
+type From = Pick<FastifyRequest, 'ip' | 'headers'>;
+
+export type AuditAction =
+	| 'org.create'
+	| 'org.delete'
+	| 'org.keys.create'
+	| 'org.policy.update'
+	| 'member.invite'
+	| 'member.invite.cancel'
+	| 'member.join'
+	| 'member.role.update'
+	| 'member.remove'
+	| 'member.leave'
+	| 'member.key.create'
+	| 'orgkey.grant'
+	| 'orgkey.revoke'
+	| 'vault.create'
+	| 'vault.delete'
+	| 'vault.grant'
+	| 'vault.grant.update'
+	| 'vault.grant.revoke'
+	| 'keyrequest.fulfill';
+
+/// The Fastify request behind a better-auth call (set by `routes/auth.route.ts`),
+/// so that the plugin's hooks can record where a change came from.
+export const authRequest = new AsyncLocalStorage<From>();
+
+// Wherever they turn up in `data`, these never reach the log.
+const SECRET_FIELDS = new Set(['envelope', 'privateWrap', 'name']);
+
+/// Writes one audit event with `tx`, the client of the change it describes,
+/// so that both commit or neither does.
+export async function record(
+	tx: Tx,
+	event: {
+		orgId: string | null;
+		actorUserId: string | null;
+		action: AuditAction;
+		targetType?: string;
+		targetId?: string;
+		data?: Record<string, unknown>;
+		request?: From;
+	}
+): Promise<void> {
+	const { request, data, ...fields } = event;
+	const userAgent = request?.headers['user-agent'];
+	await tx.auditEvent.create({
+		data: {
+			...fields,
+			data:
+				data &&
+				(JSON.parse(
+					JSON.stringify(data, (key, value: unknown) =>
+						SECRET_FIELDS.has(key) ? undefined : value
+					)
+				) as Prisma.InputJsonObject),
+			ip: request?.ip.slice(0, 64),
+			userAgent:
+				typeof userAgent === 'string'
+					? userAgent.slice(0, 255)
+					: undefined,
+		},
+	});
+}

@@ -83,3 +83,24 @@ export async function attachUser(token: string, userId: string, tx: Tx) {
 		data: { usedById: userId },
 	});
 }
+
+/// An organisation invitation counts as an invitation to register: it must be
+/// pending, unexpired and for `email`. It is only checked here, never used
+/// up; the account accepts it afterwards with its keys.
+export async function checkOrgInvitation(
+	id: string,
+	email: string,
+	db: Tx
+): Promise<void> {
+	const invitation = await db.invitation.findUnique({ where: { id } });
+	if (
+		!invitation ||
+		invitation.status !== 'pending' ||
+		invitation.expiresAt.getTime() <= Date.now()
+	) {
+		throw new HttpError(403, ErrorCodes.INVITE_INVALID);
+	}
+	if (invitation.email.toLowerCase() !== email.toLowerCase()) {
+		throw new HttpError(403, ErrorCodes.INVITE_EMAIL_MISMATCH);
+	}
+}

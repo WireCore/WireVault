@@ -23,28 +23,30 @@ model InstanceSetting {
 // The four models below are the tables better-auth reads and writes
 // (`src/lib/auth.ts`); the field names are its own.
 model User {
-  id            String         @id
-  name          String         @db.Text
-  email         String         @db.VarChar(255)
-  emailVerified Boolean        @default(false)
-  image         String?        @db.Text
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  id               String         @id
+  name             String         @db.Text
+  email            String         @db.VarChar(255)
+  emailVerified    Boolean        @default(false)
+  image            String?        @db.Text
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
   /// `admin` for the first account of the instance, `user` for everyone else.
-  instanceRole  String         @default("user") @db.VarChar(16)
+  instanceRole     String         @default("user") @db.VarChar(16)
   /// Language of this account's mails: `en` or `de`.
-  locale        String         @default("en") @db.VarChar(8)
-  sessions      Session[]
-  accounts      Account[]
-  keys          UserKeys?
-  keyWraps      UserKeyWrap[]
-  vaults        Vault[]
-  folders       Folder[]
-  itemMetas     ItemUserMeta[]
+  locale           String         @default("en") @db.VarChar(8)
+  sessions         Session[]
+  accounts         Account[]
+  keys             UserKeys?
+  keyWraps         UserKeyWrap[]
+  vaults           Vault[]
+  folders          Folder[]
+  itemMetas        ItemUserMeta[]
   /// Set by better-auth's `twoFactor` plugin once the authenticator is confirmed.
-  twoFactorEnabled Boolean     @default(false)
-  twoFactor     TwoFactor?
-  passkeys      Passkey[]
+  twoFactorEnabled Boolean        @default(false)
+  twoFactor        TwoFactor?
+  passkeys         Passkey[]
+  memberships      Member[]
+  invitationsSent  Invitation[]
 
   @@unique([email])
 }
@@ -82,16 +84,18 @@ model Passkey {
 }
 
 model Session {
-  id        String           @id
-  expiresAt DateTime
-  token     String           @db.VarChar(255)
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
-  ipAddress String?          @db.Text
-  userAgent String?          @db.Text
-  userId    String
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  keyProof  SessionKeyProof?
+  id                   String           @id
+  expiresAt            DateTime
+  token                String           @db.VarChar(255)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  ipAddress            String?          @db.Text
+  userAgent            String?          @db.Text
+  userId               String
+  user                 User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyProof             SessionKeyProof?
+  /// Set by the `organization` plugin (`set-active`).
+  activeOrganizationId String?          @db.Text
 
   @@unique([token])
   @@index([userId])
@@ -194,20 +198,27 @@ model SessionKeyProof {
 /// A vault. The name is a symmetric envelope under the vault key; the id comes
 /// from the client (UUIDv7).
 model Vault {
-  id               String       @id @db.Char(36)
+  id               String        @id @db.Char(36)
   ownerUserId      String?
-  owner            User?        @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-  name             String       @db.Text
-  keyVersion       Int          @default(1)
-  travelSafe       Boolean      @default(false)
-  approvalRequired Boolean      @default(false)
-  revision         Int          @default(1)
-  createdAt        DateTime     @default(now())
-  updatedAt        DateTime     @updatedAt
+  owner            User?         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name             String        @db.Text
+  keyVersion       Int           @default(1)
+  travelSafe       Boolean       @default(false)
+  approvalRequired Boolean       @default(false)
+  revision         Int           @default(1)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
   grants           VaultGrant[]
   items            Item[]
+  /// Set for an organisation vault; `ownerUserId` is then null. An
+  /// organisation cannot be deleted while it still has vaults.
+  ownerOrgId       String?
+  ownerOrg         Organization? @relation(fields: [ownerOrgId], references: [id], onDelete: Restrict)
+  /// Someone lost access: the vault key should be rotated.
+  keyStale         Boolean       @default(false)
 
   @@index([ownerUserId])
+  @@index([ownerOrgId])
 }
 
 /// The vault key wrapped for one grantee (`user`), with the role they hold.
@@ -291,4 +302,137 @@ model ItemUserMeta {
   updatedAt DateTime @updatedAt
 
   @@id([userId, itemId])
+}
+
+// The three models below are the tables of better-auth's `organization`
+// plugin (`src/lib/auth.ts`, teams off); the field names are its own. The
+// name of an organisation is plaintext to the server.
+model Organization {
+  id          String       @id
+  name        String       @db.Text
+  slug        String       @db.VarChar(255)
+  logo        String?      @db.Text
+  createdAt   DateTime
+  metadata    String?      @db.Text
+  members     Member[]
+  invitations Invitation[]
+  orgKey      OrgKey?
+  keyRequests KeyRequest[]
+  vaults      Vault[]
+
+  @@unique([slug])
+}
+
+model Member {
+  id             String         @id
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// `owner`, `admin` or `member`.
+  role           String         @db.VarChar(64)
+  createdAt      DateTime
+  membershipKey  MembershipKey?
+  orgKeyGrants   OrgKeyGrant[]
+
+  @@index([organizationId])
+  @@index([userId])
+}
+
+model Invitation {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String       @db.VarChar(255)
+  role           String?      @db.VarChar(64)
+  /// `pending`, `accepted`, `rejected` or `canceled`.
+  status         String       @db.VarChar(16)
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+  inviterId      String
+  inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([email])
+}
+
+/// A member's key pair in one organisation: the public half in the clear, the
+/// private half wrapped to the user's key (`wirevault/membership-key/v1`).
+model MembershipKey {
+  memberId    String   @id
+  member      Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  orgId       String
+  userId      String
+  keyId       Int
+  publicKey   Bytes    @db.Binary(32)
+  privateWrap String   @db.Text
+  createdAt   DateTime @default(now())
+
+  @@index([orgId])
+  @@index([userId])
+}
+
+/// The public org key and the organisation's settings about it.
+model OrgKey {
+  orgId              String       @id
+  org                Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  keyId              Int
+  publicKey          Bytes        @db.Binary(32)
+  /// Someone who held the private org key lost access: rotate it.
+  stale              Boolean      @default(false)
+  /// D36: owners and admins see every vault of the organisation.
+  adminsSeeAllVaults Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+}
+
+/// The private org key wrapped to one member's membership key
+/// (`wirevault/org-key/v1`). Only owners and admins hold one.
+model OrgKeyGrant {
+  id        String   @id @default(uuid())
+  orgId     String
+  memberId  String
+  member    Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  keyId     Int
+  envelope  String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@unique([orgId, memberId, keyId])
+  @@index([memberId])
+}
+
+/// A key wrap the server asks a client to make: `org_key` (the org key to a
+/// member, `memberId` set) or `vault_org` (a vault key to the org key,
+/// `vaultId` set). The column a kind does not use holds '' instead of null,
+/// so that the unique index also catches duplicates (MySQL treats nulls as
+/// distinct). Without foreign keys on them: whoever removes a member or a
+/// vault deletes its requests.
+model KeyRequest {
+  id        String       @id @default(uuid())
+  orgId     String
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  kind      String       @db.VarChar(16)
+  memberId  String       @default("")
+  vaultId   String       @default("") @db.Char(36)
+  keyId     Int
+  createdAt DateTime     @default(now())
+
+  @@unique([kind, orgId, memberId, vaultId, keyId])
+  @@index([orgId])
+}
+
+/// What happened in an organisation. `data` never holds secrets, envelopes or
+/// vault names. No foreign keys: the log outlives what it names.
+model AuditEvent {
+  id          String   @id @default(uuid())
+  orgId       String?
+  actorUserId String?
+  action      String   @db.VarChar(48)
+  targetType  String?  @db.VarChar(16)
+  targetId    String?
+  data        Json?
+  ip          String?  @db.VarChar(64)
+  userAgent   String?  @db.VarChar(255)
+  createdAt   DateTime @default(now())
+
+  @@index([orgId, createdAt])
 }

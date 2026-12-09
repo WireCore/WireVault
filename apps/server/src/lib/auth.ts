@@ -5,12 +5,12 @@ import {
 	createAuthMiddleware,
 	getSessionFromCtx,
 } from 'better-auth/api';
-import { twoFactor } from 'better-auth/plugins';
+import { organization, twoFactor } from 'better-auth/plugins';
 import { passkey } from '@better-auth/passkey';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { deleteSessionCookie } from 'better-auth/cookies';
 import prisma from 'database';
-import { sendVerificationMail } from 'lib/mails';
+import { sendOrgInvitationMail, sendVerificationMail } from 'lib/mails';
 import { toLocale } from 'lib/locale';
 import { onResetPassword } from 'services/PasswordResetService';
 import { attachUser } from 'services/InviteService';
@@ -21,6 +21,7 @@ import { HttpError } from 'utils/http';
 import { takeVerifyAttempt } from 'lib/verifyLimit';
 import { FRESH_MS, passkeyOptions } from 'lib/passkey';
 import { isRequired } from 'services/TwoFactorPolicyService';
+import { authRequest, record } from 'services/AuditService';
 
 /// The client better-auth talks to. During a sign-up it is the transaction of
 /// `inRegistration` (which holds the registration lock), otherwise the plain
@@ -306,7 +307,8 @@ export const auth = betterAuth({
 						const instanceRole = await decideRole(
 							user.email,
 							scope.inviteToken,
-							scope.tx
+							scope.tx,
+							scope.orgInvitationId
 						);
 						return {
 							data: {
@@ -351,6 +353,64 @@ export const auth = betterAuth({
 	plugins: [
 		twoFactor({ issuer: 'WireVault' }),
 		passkey(passkeyOptions(PUBLIC_URL ?? '')),
+		// Organisations, members and invitations come from the plugin; keys,
+		// grants and the rest live in our own routes. Anyone signed in may
+		// create an organisation (no `organizationLimit`) and becomes owner.
+		organization({
+			teams: { enabled: false },
+			invitationExpiresIn: 604_800,
+			// Without SMTP nothing is sent: the web app shows the link to copy.
+			sendInvitationEmail: async ({
+				id,
+				email,
+				organization: org,
+				inviter,
+			}) => {
+				if (!SMTP_HOST) return;
+				const invitee = await prisma.user.findUnique({
+					where: { email },
+					select: { locale: true },
+				});
+				await sendOrgInvitationMail(
+					email,
+					toLocale(
+						invitee?.locale ??
+							(inviter.user as { locale?: unknown }).locale
+					) ?? 'en',
+					{
+						invitelink: `${(PUBLIC_URL ?? '').replace(/\/+$/, '')}/invite/org/${id}`,
+						organisation: org.name,
+						inviter: inviter.user.name,
+					}
+				);
+			},
+			organizationHooks: {
+				// The plugin creates the organisation without a transaction, so
+				// the event follows its commit.
+				afterCreateOrganization: async ({ organization: org, user }) =>
+					record(prisma, {
+						orgId: org.id,
+						actorUserId: user.id,
+						action: 'org.create',
+						targetType: 'org',
+						targetId: org.id,
+						request: authRequest.getStore(),
+					}),
+				// Owner only by a role change from an owner, never by invitation.
+				beforeCreateInvitation: async ({ invitation }) => {
+					if (
+						invitation.role
+							.split(',')
+							.some((r) => r.trim() === 'owner')
+					) {
+						throw new APIError('BAD_REQUEST', {
+							code: ErrorCodes.INVALID_PAYLOAD,
+							message: ErrorCodes.INVALID_PAYLOAD,
+						});
+					}
+				},
+			},
+		}),
 	],
 	emailVerification: {
 		sendOnSignUp: Boolean(SMTP_HOST),

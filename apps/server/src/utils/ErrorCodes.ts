@@ -42,4 +42,16 @@ export enum ErrorCodes {
 	// Revisions
 	PRECONDITION_REQUIRED = 'S-PR',
 	CONFLICT = 'S-CF',
+	// Organisations
+	ORG_NOT_FOUND = 'O-NF',
+	ORG_NO_KEYS = 'O-NK',
+	ORG_KEYS_EXIST = 'O-KE',
+	ORG_LAST_MANAGER = 'O-LM',
+	ORG_HAS_VAULTS = 'O-VE',
+	MEMBER_NO_KEY = 'M-NK',
+	MEMBER_KEY_EXISTS = 'M-KE',
+	GRANT_EXISTS = 'G-EX',
+	GRANT_NOT_FOUND = 'G-NF',
+	KEY_REQUEST_NOT_FOUND = 'KR-NF',
+	KEY_REQUEST_GONE = 'KR-GONE',
 }
