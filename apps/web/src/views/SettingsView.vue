@@ -9,6 +9,8 @@
 		Input,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import TotpStep from '../components/auth/TotpStep.vue';
+	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
 	import { errorCode } from '../lib/errors';
 	import { reauthenticate } from '../lib/reauth';
 	import { useSessionStore } from '../stores/session';
@@ -33,6 +35,8 @@
 	// Set when the server wants a fresh session (403 A-RA): the action waits
 	// for the login password and runs once more.
 	const pending = ref<(() => Promise<void>) | null>(null);
+	// The login needs the second step (TOTP or backup code) before the retry.
+	const secondStep = ref(false);
 
 	async function run(action: () => Promise<void>, retry = false) {
 		error.value = '';
@@ -84,17 +88,26 @@
 		const action = pending.value;
 		if (!action) return;
 		busy.value = true;
-		const ok = await reauthenticate(
+		const result = await reauthenticate(
 			session.user!.email,
 			loginPassword.value
 		).catch(() => false);
 		busy.value = false;
-		if (!ok) {
+		if (!result) {
 			error.value = t('errors.INVALID_EMAIL_OR_PASSWORD');
 			return;
 		}
 		loginPassword.value = '';
+		if (result === 'two-factor') {
+			secondStep.value = true;
+			return;
+		}
 		await run(action, true);
+	}
+
+	async function secondStepDone() {
+		secondStep.value = false;
+		if (pending.value) await run(pending.value, true);
 	}
 
 	watch(minutes, (value) => {
@@ -123,8 +136,9 @@
 		<Alert v-if="info" status="success">{{ info }}</Alert>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 
+		<TotpStep v-if="pending && secondStep" @done="secondStepDone" />
 		<form
-			v-if="pending"
+			v-else-if="pending"
 			data-testid="reauth-form"
 			class="flex flex-col gap-4"
 			@submit.prevent="confirmLogin"
@@ -179,6 +193,8 @@
 				t('settings.newCodes')
 			}}</Button>
 		</section>
+
+		<TwoFactorSettings />
 
 		<section class="flex flex-col gap-4">
 			<h2 class="text-lg font-semibold">

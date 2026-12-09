@@ -374,5 +374,37 @@
 			"FILE_INVALID_TYPE": "Dieser Dateityp wird nicht akzeptiert.",
 			"TOO_MANY_FILES": "Wähle nur eine Datei."
 		}
+	},
+	"twoFactor": {
+		"title": "Zwei-Faktor-Anmeldung",
+		"intro": "Ein zweiter Schritt bei der Anmeldung an diesem Server. Er schützt deine Anmeldung, nicht deinen Tresor: Dein Master-Passwort bleibt, wie es ist.",
+		"on": "Die Zwei-Faktor-Anmeldung ist eingeschaltet.",
+		"off": "Die Zwei-Faktor-Anmeldung ist ausgeschaltet.",
+		"enable": "Einschalten",
+		"disable": "Ausschalten",
+		"newCodes": "Neue Backup-Codes erzeugen",
+		"cancel": "Abbrechen",
+		"passwordNote": "Bestätige mit deinem Login-Passwort (nicht mit dem Master-Passwort).",
+		"confirmPassword": "Bestätigen",
+		"scan": "Scanne diesen QR-Code mit deiner Authenticator-App oder tippe das Secret von Hand ein.",
+		"qrLabel": "QR-Code für deine Authenticator-App",
+		"secretLabel": "Secret",
+		"confirmCode": "Code aus deiner App",
+		"confirmSubmit": "Zwei-Faktor-Anmeldung einschalten",
+		"codesTitle": "Backup-Codes für die Anmeldung",
+		"codesNote": "Jeder Code ersetzt bei der Anmeldung einmal den App-Code. Das sind nicht die Recovery-Codes deines Tresors und sie öffnen den Tresor nicht. Sie werden nur jetzt angezeigt.",
+		"codesDownload": "Als Textdatei herunterladen",
+		"codesCopy": "Kopieren",
+		"codesSaved": "Ich habe die Backup-Codes sicher aufbewahrt",
+		"codesDone": "Fertig",
+		"stepTitle": "Zweiter Schritt",
+		"stepSubtitle": "Gib den 6-stelligen Code aus deiner Authenticator-App ein, um die Anmeldung abzuschließen.",
+		"codeLabel": "Code aus deiner App",
+		"backupLabel": "Backup-Code für die Anmeldung",
+		"useBackup": "Backup-Code verwenden",
+		"useApp": "Stattdessen den App-Code verwenden",
+		"stepSubmit": "Prüfen",
+		"invalidCode": "Dieser Code ist ungültig. Bitte versuche es erneut.",
+		"rateLimited": "Zu viele Versuche. Warte eine Minute und versuche es erneut."
 	}
 }

@@ -374,5 +374,37 @@
 			"FILE_INVALID_TYPE": "This file type is not accepted.",
 			"TOO_MANY_FILES": "Choose one file only."
 		}
+	},
+	"twoFactor": {
+		"title": "Two-factor sign-in",
+		"intro": "A second step when you sign in to this server. It protects your login, not your vault: your master password stays as it is.",
+		"on": "Two-factor sign-in is on.",
+		"off": "Two-factor sign-in is off.",
+		"enable": "Turn on",
+		"disable": "Turn off",
+		"newCodes": "Create new backup codes",
+		"cancel": "Cancel",
+		"passwordNote": "Confirm with your login password (not your master password).",
+		"confirmPassword": "Confirm",
+		"scan": "Scan this QR code with your authenticator app, or type the secret in by hand.",
+		"qrLabel": "QR code for your authenticator app",
+		"secretLabel": "Secret",
+		"confirmCode": "Code from your app",
+		"confirmSubmit": "Turn on two-factor sign-in",
+		"codesTitle": "Backup codes for signing in",
+		"codesNote": "Each code replaces the app code once when you sign in. They are not your vault recovery codes and cannot unlock your vault. They are shown only now.",
+		"codesDownload": "Download as text file",
+		"codesCopy": "Copy",
+		"codesSaved": "I have stored the backup codes safely",
+		"codesDone": "Done",
+		"stepTitle": "Second step",
+		"stepSubtitle": "Enter the 6-digit code from your authenticator app to finish signing in.",
+		"codeLabel": "Code from your app",
+		"backupLabel": "Backup code for signing in",
+		"useBackup": "Use a backup code",
+		"useApp": "Use the app code instead",
+		"stepSubmit": "Verify",
+		"invalidCode": "This code is not valid. Please try again.",
+		"rateLimited": "Too many attempts. Wait a minute and try again."
 	}
 }

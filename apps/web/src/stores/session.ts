@@ -12,6 +12,7 @@ export type SessionUser = {
 	email: string;
 	name?: string;
 	instanceRole?: string;
+	twoFactorEnabled?: boolean;
 };
 
 export const useSessionStore = defineStore('session', () => {
