@@ -10,8 +10,10 @@
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
 	import { authClient } from '../lib/authClient';
+	import { errorCode } from '../lib/errors';
 
-	const { t } = useI18n();
+	const i18n = useI18n();
+	const t = i18n.t.bind(i18n);
 	const route = useRoute();
 	const router = useRouter();
 
@@ -33,8 +35,16 @@
 				newPassword: password.value,
 				token: String(route.params.token),
 			});
-			if (result.error) error.value = t('reset.invalid');
-			else done.value = true;
+			if (result.error) {
+				const code = errorCode(result.error);
+				error.value =
+					code === 'INVALID_TOKEN'
+						? t('reset.invalid')
+						: code === 'PASSWORD_TOO_SHORT' ||
+							  code === 'PASSWORD_TOO_LONG'
+							? t(`errors.${code}`)
+							: t('errors.generic');
+			} else done.value = true;
 		} catch {
 			error.value = t('errors.generic');
 		} finally {

@@ -17,6 +17,7 @@
 		"registerSubmit": "Konto anlegen",
 		"missingInvite": "Für diese Seite brauchst du einen Einladungslink.",
 		"verifyMail": "Wir haben dir eine E-Mail geschickt. Bestätige deine Adresse und melde dich dann an.",
+		"verified": "Deine E-Mail-Adresse ist bestätigt. Bitte melde dich an.",
 		"toLogin": "Schon ein Konto? Anmelden"
 	},
 	"home": {

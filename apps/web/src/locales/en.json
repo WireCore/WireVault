@@ -17,6 +17,7 @@
 		"registerSubmit": "Create account",
 		"missingInvite": "This page needs an invitation link.",
 		"verifyMail": "We sent you an email. Confirm your address, then sign in.",
+		"verified": "Your email address is confirmed. Please sign in.",
 		"toLogin": "Already have an account? Sign in"
 	},
 	"home": {
