@@ -1,27 +1,12 @@
 import prisma from 'database';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
+import { vaultDto } from 'utils/dto';
 import { conflict } from 'utils/revision';
 import { Prisma } from '../generated/prisma/client';
 
 export type Role = 'read' | 'write' | 'manage';
 const RANK: Record<Role, number> = { read: 1, write: 2, manage: 3 };
-
-const dto = (v: {
-	id: string;
-	name: string;
-	keyVersion: number;
-	travelSafe: boolean;
-	approvalRequired: boolean;
-	revision: number;
-}) => ({
-	id: v.id,
-	name: v.name,
-	keyVersion: v.keyVersion,
-	travelSafe: v.travelSafe,
-	approvalRequired: v.approvalRequired,
-	revision: v.revision,
-});
 
 const notFound = () => new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
 
@@ -43,7 +28,8 @@ export async function requireAccess(
 		orderBy: { keyVersion: 'desc' },
 	});
 	if (!grant) throw notFound();
-	if (RANK[grant.role as Role] < RANK[need]) {
+	// Deny unless the rank is known and high enough (unknown roles fail closed).
+	if (!(RANK[grant.role as Role] >= RANK[need])) {
 		throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
 	}
 	return grant;
@@ -54,14 +40,7 @@ export async function listForUser(userId: string) {
 		where: { granteeType: 'user', granteeId: userId, state: 'active' },
 		include: { vault: true },
 	});
-	return grants.map((g) => ({
-		...dto(g.vault),
-		role: g.role,
-		grant: {
-			keyVersion: g.keyVersion,
-			envelope: g.envelope,
-		},
-	}));
+	return grants.map((g) => vaultDto(g.vault, g));
 }
 
 export async function create(
@@ -109,7 +88,7 @@ function createRows(
 				keyVersion: input.keyVersion,
 			},
 		});
-		await tx.vaultGrant.create({
+		const grant = await tx.vaultGrant.create({
 			data: {
 				vaultId: input.id,
 				granteeType: 'user',
@@ -119,13 +98,16 @@ function createRows(
 				envelope: input.grant.envelope,
 			},
 		});
-		return dto(vault);
+		return vaultDto(vault, grant);
 	});
 }
 
-async function currentOrGone(id: string) {
+async function currentOrGone(
+	id: string,
+	grant: Parameters<typeof vaultDto>[1]
+) {
 	const current = await prisma.vault.findUnique({ where: { id } });
-	return current ? conflict(dto(current)) : notFound();
+	return current ? conflict(vaultDto(current, grant)) : notFound();
 }
 
 export async function rename(
@@ -134,18 +116,18 @@ export async function rename(
 	revision: number,
 	name: string
 ) {
-	await requireAccess(userId, id, 'manage');
+	const grant = await requireAccess(userId, id, 'manage');
 	const { count } = await prisma.vault.updateMany({
 		where: { id, revision },
 		data: { name, revision: { increment: 1 } },
 	});
-	if (count === 0) throw await currentOrGone(id);
+	if (count === 0) throw await currentOrGone(id, grant);
 	return { revision: revision + 1 };
 }
 
 /// Only an empty vault goes: every item must be a tombstone.
 export async function remove(userId: string, id: string, revision: number) {
-	await requireAccess(userId, id, 'manage');
+	const grant = await requireAccess(userId, id, 'manage');
 	await prisma.$transaction(async (tx) => {
 		// Lock the row first: an item insert takes a shared lock on it through
 		// its foreign key, so none can commit between the count and the delete.
@@ -156,6 +138,6 @@ export async function remove(userId: string, id: string, revision: number) {
 		const { count } = await tx.vault.deleteMany({
 			where: { id, revision },
 		});
-		if (count === 0) throw await currentOrGone(id);
+		if (count === 0) throw await currentOrGone(id, grant);
 	});
 }

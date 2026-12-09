@@ -45,6 +45,7 @@ test('read grant cannot write; write grant cannot rename or delete the vault', a
 test('create gives the owner a manage grant in one transaction', async () => {
 	prismaMock.vault.findUnique.mockResolvedValue(null);
 	prismaMock.vault.create.mockResolvedValue(vault);
+	prismaMock.vaultGrant.create.mockResolvedValue(grant('manage'));
 	await create('u', {
 		id: 'v1',
 		name: 'n',
@@ -124,4 +125,11 @@ test('remove locks the vault row before it counts items', async () => {
 	await remove('u', 'v1', 3);
 	expect(order[0]).toMatch(/FOR UPDATE/);
 	expect(order[1]).toBe('count');
+});
+
+test('an unknown role string is denied, not waved through', async () => {
+	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('owner'));
+	await expect(requireAccess('u', 'v1', 'read')).rejects.toMatchObject({
+		status: 403,
+	});
 });
