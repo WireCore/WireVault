@@ -1,7 +1,16 @@
-import { describe, expect, test, vi } from 'vitest';
-import { assertConfig } from '../src/lib/config';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { assertConfig, startupLine } from '../src/lib/config';
 
-const good = { publicUrl: 'https://v.example', secret: 'x'.repeat(32) };
+const good = {
+	databaseUrl: 'mysql://u:p@db/x',
+	publicUrl: 'https://v.example',
+	secret: 'x'.repeat(32),
+};
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe('assertConfig', () => {
 	test('accepts a complete configuration', () => {
@@ -30,9 +39,97 @@ describe('assertConfig', () => {
 	});
 });
 
-test('server refuses to start with REGISTRATION=sometimes', async () => {
-	vi.resetModules();
-	vi.stubEnv('REGISTRATION', 'sometimes');
-	await expect(import('../src/globals')).rejects.toThrow(/REGISTRATION/);
-	vi.unstubAllEnvs();
+describe('startup problems', () => {
+	test('missing DATABASE_URL, PUBLIC_URL and BETTER_AUTH_SECRET: one line each', () => {
+		const run = () =>
+			assertConfig({ secret: undefined, publicUrl: undefined });
+		expect(run).toThrow(
+			'DATABASE_URL is missing\nPUBLIC_URL is missing\nBETTER_AUTH_SECRET is missing'
+		);
+	});
+	test('PUBLIC_URL http://example.com is rejected; https and localhost pass', () => {
+		const url = (publicUrl: string) => () =>
+			assertConfig({ ...good, publicUrl });
+		expect(url('http://example.com')).toThrow(
+			/PUBLIC_URL must start with https/
+		);
+		expect(url('http://localhost.evil.com')).toThrow(/PUBLIC_URL/);
+		expect(url('nonsense')).toThrow(/PUBLIC_URL/);
+		for (const ok of [
+			'https://v.example',
+			'http://localhost',
+			'http://localhost:8080',
+			'http://127.0.0.1:80',
+		]) {
+			expect(url(ok)).not.toThrow();
+		}
+	});
+	test('bad REGISTRATION and HIBP_MODE are reported together', async () => {
+		vi.resetModules();
+		vi.stubEnv('REGISTRATION', 'sometimes');
+		vi.stubEnv('HIBP_MODE', 'maybe');
+		const { assertConfig: check } = await import('../src/lib/config');
+		// Default argument: the values `globals.ts` read from the environment.
+		vi.stubEnv('PUBLIC_URL', 'https://v.example');
+		expect(() => check()).toThrow(/HIBP_MODE[^]*REGISTRATION/);
+	});
+});
+
+describe('_FILE secrets', () => {
+	const load = async () => {
+		vi.resetModules();
+		return import('../src/lib/env');
+	};
+	const file = (content: string) => {
+		const path = join(mkdtempSync(join(tmpdir(), 'wv-')), 'secret');
+		writeFileSync(path, content);
+		return path;
+	};
+	test('a trailing newline is dropped', async () => {
+		vi.stubEnv('BETTER_AUTH_SECRET_FILE', file('s3cret\n'));
+		expect((await load()).secret('BETTER_AUTH_SECRET')).toBe('s3cret');
+	});
+	test('a missing file names the path, never content', async () => {
+		vi.stubEnv('BETTER_AUTH_SECRET_FILE', '/nonexistent/secret');
+		const env = await load();
+		expect(env.secret('BETTER_AUTH_SECRET')).toBeUndefined();
+		expect(env.envProblems).toEqual([
+			'BETTER_AUTH_SECRET_FILE /nonexistent/secret cannot be read',
+		]);
+	});
+	test('an empty file is a problem with its path', async () => {
+		const path = file('\n');
+		vi.stubEnv('BETTER_AUTH_SECRET_FILE', path);
+		const env = await load();
+		expect(env.secret('BETTER_AUTH_SECRET')).toBeUndefined();
+		expect(env.envProblems).toEqual([
+			`BETTER_AUTH_SECRET_FILE ${path} is empty`,
+		]);
+	});
+	test('both X and X_FILE set: X_FILE wins with a warning', async () => {
+		const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+		vi.stubEnv('BETTER_AUTH_SECRET', 'from-env');
+		vi.stubEnv('BETTER_AUTH_SECRET_FILE', file('from-file\n'));
+		expect((await load()).secret('BETTER_AUTH_SECRET')).toBe('from-file');
+		expect(write.mock.calls.join()).toMatch(
+			/BETTER_AUTH_SECRET.*BETTER_AUTH_SECRET_FILE/
+		);
+		expect(write.mock.calls.join()).not.toMatch(/from-/);
+		write.mockRestore();
+	});
+});
+
+describe('startupLine', () => {
+	test('has version and modes, no secret', () => {
+		vi.stubEnv('WIREVAULT_VERSION', '9.9.9');
+		vi.stubEnv('BETTER_AUTH_SECRET', 'topsecret-topsecret-topsecret-1234');
+		const line = startupLine({ smtpHost: 'smtp.example', trustProxy: '1' });
+		expect(line).toBe(
+			'WireVault 9.9.9 starting: REGISTRATION=invite HIBP_MODE=online SMTP=on TRUST_PROXY=1'
+		);
+		expect(line).not.toMatch(/topsecret/);
+	});
+	test('falls back to the package.json version', () => {
+		expect(startupLine({})).toMatch(/^WireVault 0\.1\.0 starting/);
+	});
 });

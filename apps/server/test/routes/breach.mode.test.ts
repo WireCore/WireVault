@@ -7,7 +7,9 @@ afterEach(() => {
 
 test('an unknown HIBP_MODE stops the start instead of falling back to online', async () => {
 	vi.stubEnv('HIBP_MODE', 'ofline');
-	await expect(import('../../src/globals')).rejects.toThrow(/HIBP_MODE/);
+	await import('../../src/globals');
+	const { envProblems } = await import('../../src/lib/env');
+	expect(envProblems.join()).toMatch(/HIBP_MODE/);
 });
 
 test('an empty HIBP_MODE means online', async () => {
