@@ -110,6 +110,8 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 	} catch (error) {
 		reply({
 			error: error instanceof Error ? error.message : String(error),
+			// IMPORT_FORMAT carries the failing row.
+			row: (error as { row?: unknown })?.row,
 		});
 	}
 };
