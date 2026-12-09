@@ -17,3 +17,4 @@ packages/core-wasm/pkg
 **/test-results
 **/playwright-report
 db-data/
+apps/server/src/generated
