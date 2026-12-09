@@ -7,7 +7,8 @@ coverage
 .output
 .wxt
 .superpowers
-.docker
+.docker/*
+!.docker/prod/
 .idea
 docs
 packages/core-wasm/pkg
