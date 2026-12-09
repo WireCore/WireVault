@@ -9,6 +9,7 @@ import fastifyStatic from '@fastify/static';
 import { resolve } from 'node:path';
 
 import { LOG_LEVEL, RATE_LIMIT_MAX, TRUST_PROXY, WEB_ROOT } from 'globals';
+import { loggerOptions } from 'lib/logger';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, sendError } from 'utils/http';
 
@@ -28,7 +29,7 @@ function trustProxy(
 }
 
 const app = fastify({
-	logger: { level: LOG_LEVEL },
+	logger: loggerOptions(LOG_LEVEL),
 	trustProxy: trustProxy(TRUST_PROXY),
 });
 
