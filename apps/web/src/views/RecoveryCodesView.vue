@@ -22,7 +22,8 @@
 		link.href = url;
 		link.download = 'wirevault-recovery-codes.txt';
 		link.click();
-		URL.revokeObjectURL(url);
+		// Firefox can cancel the download if the URL dies right after the click.
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
 	}
 
 	const copy = () => navigator.clipboard.writeText(codes.join('\n'));

@@ -239,3 +239,25 @@ test('reset-password page shows an error for a bad token', async () => {
 	await flushPromises();
 	expect(wrapper.text()).toContain(en.reset.invalid);
 });
+
+test.each([
+	['INVALID_TOKEN', en.reset.invalid],
+	['PASSWORD_TOO_SHORT', en.errors.PASSWORD_TOO_SHORT],
+	['PASSWORD_TOO_LONG', en.errors.PASSWORD_TOO_LONG],
+	['SOMETHING_ELSE', en.errors.generic],
+])(
+	'reset-password page maps the error %s to its own message',
+	async (code, text) => {
+		resetPassword.mockResolvedValue({ data: null, error: { code } });
+		const { wrapper } = await mountView(
+			ResetPasswordView,
+			'/reset-password/T'
+		);
+		const [a, b] = wrapper.findAll('input[type=password]');
+		await a.setValue('a-long-new-login-pw');
+		await b.setValue('a-long-new-login-pw');
+		await wrapper.find('form').trigger('submit');
+		await flushPromises();
+		expect(wrapper.get('[role=alert]').text()).toBe(text);
+	}
+);

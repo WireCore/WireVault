@@ -137,8 +137,10 @@ every wrap, so they can be raised later.
    (`password` is the _login_ password; the web app sends the email as `name`).
    `inviteToken` is the `invite` query parameter of the link
    `<PUBLIC_URL>/register?invite=<token>`. Without mail configured the account
-   is signed in at once (cookie); with mail the address must be confirmed
-   first.
+   is signed in at once (cookie). With mail no session is opened: the answer has
+   `token: null`, the server mails a link that lands on `<PUBLIC_URL>/login?verified=1`,
+   and `POST /api/auth/sign-in/email` answers `403 EMAIL_NOT_VERIFIED` until the
+   link has been used.
 3. Continue with "Create keys".
 
 The invitation link comes from an admin: `POST /api/v1/admin/invites`. The

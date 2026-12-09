@@ -32,7 +32,9 @@ test('continue is disabled until "saved" is ticked; download produces the 8 code
 		blobs.push(b as Blob);
 		return 'blob:x';
 	};
-	URL.revokeObjectURL = () => {};
+	const revoke = vi.fn();
+	URL.revokeObjectURL = revoke;
+	vi.useFakeTimers();
 	const click = vi
 		.spyOn(HTMLAnchorElement.prototype, 'click')
 		.mockImplementation(function (this: HTMLAnchorElement) {
@@ -61,6 +63,11 @@ test('continue is disabled until "saved" is ticked; download produces the 8 code
 		.find((b) => b.text() === en.vault.codesDownload)!
 		.trigger('click');
 	expect(click).toHaveBeenCalled();
+	// Firefox can cancel the download if the URL dies right after the click.
+	expect(revoke).not.toHaveBeenCalled();
+	await vi.runAllTimersAsync();
+	expect(revoke).toHaveBeenCalledWith('blob:x');
+	vi.useRealTimers();
 	expect((await blobs[0].text()).trim().split('\n')).toEqual(CODES);
 });
 
