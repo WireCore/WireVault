@@ -16,6 +16,23 @@
       }
     ]
   },
+  "account": [
+    {
+      "envelope": "wv1.xc20p.cHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaH.eXE7DK_oNEVt_KpQ7A-HXYmT_RJbKRGkfpgFKun6W6ZM9To4UZOHgam-RNE4xBBk",
+      "key_id": 1,
+      "kind": "password",
+      "m": 19456,
+      "nonce_hex": "707172737475767778797a7b7c7d7e7f8081828384858687",
+      "p": 1,
+      "password": "correct horse",
+      "private_key_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key_hex": "358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254",
+      "salt_hex": "606162636465666768696a6b6c6d6e6f",
+      "t": 2,
+      "user_id": "u1",
+      "user_key_aad_hex": "776972657661756c742f757365722d6b65792f76310000000002753100000004000000010000000870617373776f7264"
+    }
+  ],
   "aead": [
     {
       "aad_hex": "",
