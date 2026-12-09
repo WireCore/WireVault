@@ -4,8 +4,10 @@ const fetchMock = vi.fn();
 vi.stubGlobal('fetch', fetchMock);
 
 import { call } from '../helpers/app';
+import { loginAs, logout } from '../helpers/auth';
 
 beforeEach(() => {
+	loginAs();
 	fetchMock.mockReset();
 	vi.stubGlobal('fetch', fetchMock);
 });
@@ -86,4 +88,29 @@ test('online: an HTML 200 answers 502 B-UP', async () => {
 	const r = await call('GET', '/api/v1/breach/range/EEEEE');
 	expect(r.statusCode).toBe(502);
 	expect(r.json().code).toBe('B-UP');
+});
+
+test('breach range without session → 401 A-NA', async () => {
+	logout();
+	const r = await call('GET', '/api/v1/breach/range/FFFF0');
+	expect(r.statusCode).toBe(401);
+	expect(r.json().code).toBe('A-NA');
+	expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test('rate limit counts per user, not per IP', async () => {
+	fetchMock.mockResolvedValue(
+		new Response('00D4F6E8FA6EECAD2A3AA415EEC418D38EC:2\r\n', {
+			status: 200,
+		})
+	);
+	const get = () =>
+		call('GET', '/api/v1/breach/range/FFFF1', {
+			remoteAddress: '10.0.0.9',
+		});
+	loginAs('rl-user-1');
+	for (let i = 0; i < 600; i++) expect((await get()).statusCode).toBe(200);
+	expect((await get()).statusCode).toBe(429);
+	loginAs('rl-user-2');
+	expect((await get()).statusCode).toBe(200);
 });
