@@ -101,6 +101,10 @@ echo "ok TRUST_PROXY empty without Caddy"
 # Mode 2, with Caddy (the database volume stays).
 dc down || fail "down"
 sed -i '/^COMPOSE_FILE=/d; /^COMPOSE_PROFILES=/d; /^WIREVAULT_PORT=/d' .env
+# The default (acme) Caddyfile must parse; no network needed. CADDY_TLS is unset here.
+WIREVAULT_DOMAIN=vault.example.com dc -f docker-compose.prod.yml --profile caddy run --rm --no-deps caddy caddy adapt --config /etc/caddy/Caddyfile >/dev/null ||
+	fail "Caddyfile does not parse with the default CADDY_TLS"
+echo "ok Caddyfile parses with the default CADDY_TLS"
 cat >>.env <<ENV
 COMPOSE_FILE=docker-compose.prod.yml
 COMPOSE_PROFILES=caddy

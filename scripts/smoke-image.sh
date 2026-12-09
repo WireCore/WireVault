@@ -110,6 +110,8 @@ echo "ok labels"
 # The Prisma CLI runs at every start; its update checkpoint must stay off.
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$image" | grep -qx 'CHECKPOINT_DISABLE=1' ||
 	fail "CHECKPOINT_DISABLE=1 missing in the image env"
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$image" | grep -qx 'NPM_CONFIG_UPDATE_NOTIFIER=false' ||
+	fail "NPM_CONFIG_UPDATE_NOTIFIER=false missing in the image env"
 echo "ok no Prisma checkpoint"
 
 # Secrets are only passed at run time; this guards against future ARG/ENV slips.

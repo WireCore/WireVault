@@ -26,12 +26,11 @@ repository is private.
 1. Pick the version. A release candidate needs its own `## [X.Y.Z-rc.N]`
    section in `CHANGELOG.md`; a final release needs `## [X.Y.Z]`. Otherwise
    the `verify` job fails when it builds the notes, before any image is
-   pushed. Write the section before you tag.
+   pushed. Write the section before you tag and set its date (`## [X.Y.Z] - YYYY-MM-DD`) to the day you tag.
 2. Set the version in all files and check it:
 
     ```bash
-    node scripts/version.mjs set X.Y.Z-rc.N
-    node scripts/version.mjs check
+    docker compose exec wirevault_dev sh -c 'cd /workspace && node scripts/version.mjs set X.Y.Z-rc.N && node scripts/version.mjs check'
     ```
 
     The tag must equal this version (the `verify` job checks it).
@@ -42,6 +41,11 @@ repository is private.
     git tag X.Y.Z-rc.N
     git push origin X.Y.Z-rc.N
     ```
+
+After the first push, set the visibility of the `wirevault` package on GitHub
+(organization, Packages, Package settings) to public: GHCR packages are
+private by default (per GitHub docs, not tested). Check anonymously:
+`docker logout ghcr.io && docker pull ghcr.io/wirecore/wirevault:<tag>`.
 
 The workflow then checks the tag format and version, runs the CI checks, waits
 for approval of the `release` environment, builds `linux/amd64` and
@@ -63,7 +67,9 @@ Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
   architectures.
 - The GitHub release page exists, is marked pre-release for an rc, and its
   link to `docs/self-hosting.md` resolves.
-- Pull the image and start it as described in `docs/self-hosting.md`.
+- Pull the image and start it as described in `docs/self-hosting.md`. For the
+  rc use `base=.../0.1.0-rc.1` and `WIREVAULT_VERSION=0.1.0-rc.1`: the tag
+  `0.1.0` and the image tag `0.1` do not exist for an rc.
 
 ## If the post-push smoke test fails
 

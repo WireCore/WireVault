@@ -17,7 +17,7 @@ WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowled
 - SSH ist ein Kernthema, nicht nur ein Eintragstyp: Upload in allen gängigen Formaten, Erzeugen, SSH-Agent, Anbindung an WireTerm.
 - Prüfung auf geleakte Passwörter (HIBP) und Vault-Health.
 - API-first: Alles, was die Oberflächen können, geht über eine dokumentierte API (OpenAPI). Dazu eine CLI und Anbindungen für Automation und KI-Agenten.
-- Einfacher Betrieb: Ein Image auf Docker Hub plus MariaDB, eine `docker-compose.yml`.
+- Einfacher Betrieb: Ein Image auf Docker Hub plus MariaDB, eine `docker-compose.prod.yml`.
 - Gleiche Konventionen wie WireTerm, damit Wissen und Code wiederverwendbar sind.
 
 **Nicht-Ziele (vorerst, Vorschlag)**
@@ -36,7 +36,7 @@ WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowled
 | D2 | Datenbank | Prisma mit MariaDB als primärer Datenbank | gesetzt |
 | D3 | Web-Frontend | Vue 3, Struktur wie CustomerAccountCenter/Frontend | gesetzt |
 | D4 | Desktop | Tauri 2, Struktur wie WireTerm-Client | gesetzt |
-| D5 | Veröffentlichung | Open Source auf GitHub, Images auf Docker Hub, Installation per `docker-compose.yml` | gesetzt |
+| D5 | Veröffentlichung | Open Source auf GitHub, Images auf Docker Hub, Installation per `docker-compose.prod.yml` | gesetzt |
 | D6 | WireCloud | Einbindung wie WireTerm (`AUTH_MODE=wirecloud`) | gesetzt |
 | D7 | Leak-Check | Prüfung gegen Have I Been Pwned (Pwned Passwords) | gesetzt |
 | D8 | SSH-Keys | Erzeugen und Hochladen in allen gängigen Formaten | gesetzt |
@@ -581,7 +581,7 @@ WireTerm hat schon Secret-Quellen für 1Password (Go-Sidecar mit SDK) und Bitwar
 - Läuft als User `node`, Prisma-CLI ist im Image für `migrate deploy`, `/health` für Healthchecks.
 - **Tags:** `X.Y.Z`, `X.Y`, `X` (kein „v“), wie bei WireTerm.
 
-`docker-compose.yml` für Self-Hoster (Entwurf):
+`docker-compose.prod.yml` für Self-Hoster (Entwurf):
 ```yaml
 services:
   wirevault:
@@ -661,7 +661,7 @@ Aufgeteilt in vier Teilpläne unter `docs/superpowers/plans/`: **1a** Fundament 
 - Ordner, Tags, Suche, Papierkorb, Versionsverlauf
 - Leak-Check und Vault-Health (geleakt, schwach, wiederverwendet)
 - Import Bitwarden und CSV, verschlüsselter Export
-- Docker-Hub-Release, `docker-compose.yml`, Self-Hosting-Doku
+- Docker-Hub-Release, `docker-compose.prod.yml`, Self-Hosting-Doku
 
 ### Phase 2: Teams und WireCloud (L)
 - Organisationen, Teams, Team-Vaults, Rechte, Key-Rotation
