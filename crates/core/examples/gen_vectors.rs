@@ -31,11 +31,7 @@ fn aead_case(plaintext: Vec<u8>, aad: &[u8]) -> Value {
 }
 
 fn main() {
-    let small = KdfParams {
-        m: 1024,
-        t: 1,
-        p: 1,
-    };
+    let small = KdfParams::MIN;
     let kdf = [
         kdf_case("correct horse battery staple", seq(0x01), small),
         kdf_case("Mu\u{0308}ller🔑", seq(0x21), small),

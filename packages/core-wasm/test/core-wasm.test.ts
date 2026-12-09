@@ -108,8 +108,8 @@ test('seal/open and wrap/unwrap roundtrip in wasm', () => {
 	const key = deriveKey(
 		'pw',
 		unhex('0102030405060708090a0b0c0d0e0f10'),
-		1024,
-		1,
+		19456,
+		2,
 		1
 	);
 	const aad = new Uint8Array([1, 2, 3]);
