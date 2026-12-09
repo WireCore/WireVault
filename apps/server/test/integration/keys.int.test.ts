@@ -57,3 +57,40 @@ test('parallel POST keys/me: exactly one 201, the rest 409 K-EX, never 500', asy
 	expect(mine.statusCode).toBe(200);
 	expect(mine.json().wraps).toHaveLength(9);
 });
+
+test('a recovery wrap marked as used disappears from GET and cannot be marked again', async () => {
+	const signUp = await call('POST', '/api/auth/sign-up/email', {
+		remoteAddress: '10.8.1.1',
+		payload: {
+			name: 'a',
+			email: 'a@example.com',
+			password: 'correct horse',
+		},
+	});
+	const cookie = signUp.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+	await call('POST', '/api/v1/keys/me', {
+		headers: { cookie },
+		payload: payload(),
+	});
+	const before = (
+		await call('GET', '/api/v1/keys/me', { headers: { cookie } })
+	).json();
+	const id = before.wraps.find(
+		(w: { type: string }) => w.type === 'recovery_code'
+	).id;
+
+	const mark = () =>
+		call('POST', `/api/v1/keys/me/recovery/${id}/used`, {
+			headers: { cookie },
+		});
+	expect((await mark()).statusCode).toBe(204);
+
+	const after = (
+		await call('GET', '/api/v1/keys/me', { headers: { cookie } })
+	).json();
+	expect(after.wraps).toHaveLength(before.wraps.length - 1);
+	expect(after.wraps.map((w: { id: string }) => w.id)).not.toContain(id);
+	const again = await mark();
+	expect(again.statusCode).toBe(404);
+	expect(again.json().code).toBe('K-NF');
+});

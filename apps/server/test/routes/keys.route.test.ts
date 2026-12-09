@@ -186,7 +186,12 @@ test('mark recovery used only for own wrap', async () => {
 		id: 'w1',
 		userId: 'user-1',
 		type: 'recovery_code',
+		state: 'active',
 	});
+	// Spent for good: the wrap leaves GET keys/me.
+	expect(
+		prismaMock.userKeyWrap.updateMany.mock.calls[0][0].data
+	).toMatchObject({ state: 'used', usedAt: expect.any(Date) });
 
 	prismaMock.userKeyWrap.updateMany.mockResolvedValueOnce({ count: 0 });
 	response = await call('POST', '/api/v1/keys/me/recovery/w2/used');
