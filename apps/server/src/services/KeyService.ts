@@ -92,7 +92,7 @@ export const replaceRecovery = (userId: string, recovery: Wrap[]) =>
 export async function markRecoveryUsed(userId: string, id: string) {
 	const { count } = await prisma.userKeyWrap.updateMany({
 		where: { id, userId, type: 'recovery_code', state: 'active' },
-		data: { usedAt: new Date() },
+		data: { state: 'used', usedAt: new Date() },
 	});
 	if (count !== 1) throw new HttpError(404, ErrorCodes.KEY_NOT_FOUND);
 }
