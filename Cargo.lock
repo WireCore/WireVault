@@ -1237,7 +1237,7 @@ dependencies = [
 
 [[package]]
 name = "wirevault-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aes",
  "argon2",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "wirevault-core-wasm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "getrandom",
  "serde",
