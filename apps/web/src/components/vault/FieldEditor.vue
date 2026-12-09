@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref, watch } from 'vue';
+	import { computed, onBeforeUnmount, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Button,
@@ -66,30 +66,42 @@
 
 	// TOTP: the core is the judge, so the preview and the error come from it.
 	const totpCode = ref('');
+	const totpRemaining = ref(0);
 	const totpInvalid = ref(false);
 	let checking = 0;
-	watch(
-		() => (field.value.type === 'totp' ? text.value : ''),
-		async (secret) => {
-			const mine = ++checking;
-			totpCode.value = '';
-			totpInvalid.value = false;
-			if (!secret) return;
-			try {
-				const next = await cryptoApi.totpCode(
-					secret,
-					Math.floor(Date.now() / 1000)
-				);
-				if (mine === checking) totpCode.value = next.code;
-			} catch {
-				if (mine === checking) totpInvalid.value = true;
-			}
-		},
-		{ immediate: true }
-	);
+	async function refreshTotp(secret: string) {
+		const mine = ++checking;
+		totpCode.value = '';
+		totpInvalid.value = false;
+		if (!secret) return;
+		try {
+			const next = await cryptoApi.totpCode(
+				secret,
+				Math.floor(Date.now() / 1000)
+			);
+			if (mine !== checking) return;
+			totpCode.value = next.code;
+			totpRemaining.value = next.remaining;
+		} catch {
+			if (mine === checking) totpInvalid.value = true;
+		}
+	}
+	watch(() => (field.value.type === 'totp' ? text.value : ''), refreshTotp, {
+		immediate: true,
+	});
+	// One worker call per period; in between the countdown runs here.
+	const totpTimer =
+		field.value.type === 'totp'
+			? setInterval(() => {
+					if (totpCode.value && --totpRemaining.value <= 0)
+						void refreshTotp(text.value);
+				}, 1000)
+			: undefined;
+	onBeforeUnmount(() => clearInterval(totpTimer));
 
 	const upload = ref<InstanceType<typeof FileUpload>>();
 	const qrError = ref('');
+	const TOTP_QR = /^(otpauth:\/\/totp\/|[A-Z2-7 ]+=*$)/i;
 	const MAX_QR_BYTES = 10 * 1024 * 1024;
 	async function chooseQr(files: File[]) {
 		const file = files[0];
@@ -98,9 +110,11 @@
 		upload.value?.clear();
 		qrError.value = '';
 		try {
-			const found = await readQr(file);
-			if (found) setValue(found);
-			else qrError.value = t('editor.totpQrNone');
+			const found = (await readQr(file))?.trim();
+			if (!found) qrError.value = t('editor.totpQrNone');
+			// Only a TOTP secret goes into the field, never arbitrary QR text.
+			else if (TOTP_QR.test(found)) setValue(found);
+			else qrError.value = t('editor.totpQrUnsupported');
 		} catch {
 			qrError.value = t('editor.totpQrNone');
 		}
@@ -191,7 +205,14 @@
 			<p v-if="totpInvalid" role="alert">
 				{{ t('editor.errors.TOTP_INVALID') }}
 			</p>
-			<p v-else-if="totpCode" class="font-mono">{{ totpCode }}</p>
+			<p v-else-if="totpCode" class="flex items-center gap-3">
+				<span class="font-mono" data-testid="totp-preview">{{
+					totpCode
+				}}</span>
+				<span class="text-sm">{{
+					t('vault.totpRemaining', { seconds: totpRemaining })
+				}}</span>
+			</p>
 		</template>
 
 		<DatePicker

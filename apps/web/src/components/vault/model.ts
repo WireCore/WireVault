@@ -145,41 +145,77 @@ export function folderOptions(folders: Folder[], skip?: string) {
 		.sort((a, b) => a.label.localeCompare(b.label));
 }
 
+export type DiffPart = 'value' | 'label' | 'type' | 'section';
 export type FieldDiff = {
 	id: string;
-	kind: 'changed' | 'added' | 'removed';
+	kind: 'same' | 'changed' | 'added' | 'removed';
+	// What differs in a `changed` field.
+	parts: DiffPart[];
 	// The field as the version has it, and as the item has it now.
 	version?: FieldJs;
 	current?: FieldJs;
 };
 
-/// What differs between an older `version` and the `current` item, per field
+/// Every field of an older `version` against the `current` item, per field
 /// id: `added` is only in the version, `removed` only in the current item.
-/// The title counts as a field with the id `title`.
+/// A field is `changed` if its value, label, type or section differs. The
+/// title counts as a field with the id `title`.
 export function diffItems(version: ItemJs, current: ItemJs): FieldDiff[] {
-	const titled = (item: ItemJs): FieldJs => ({
-		id: 'title',
-		type: 'text',
-		role: null,
-		label: null,
-		value: item.title,
-	});
-	const mine = new Map(
-		[titled(version), ...fieldsOf(version)].map((f) => [f.id, f])
-	);
-	const theirs = new Map(
-		[titled(current), ...fieldsOf(current)].map((f) => [f.id, f])
-	);
-	const same = (a: FieldJs, b: FieldJs) =>
-		JSON.stringify(a.value ?? null) === JSON.stringify(b.value ?? null);
+	const index = (item: ItemJs) =>
+		new Map<string, { field: FieldJs; section: string }>([
+			[
+				'title',
+				{
+					field: {
+						id: 'title',
+						type: 'text',
+						role: null,
+						label: null,
+						value: item.title,
+					},
+					section: '',
+				},
+			],
+			...item.sections.flatMap((s) =>
+				s.fields.map(
+					(field) =>
+						[
+							field.id,
+							{ field, section: `${s.id}\0${s.label ?? ''}` },
+						] as const
+				)
+			),
+		]);
+	const mine = index(version);
+	const theirs = index(current);
+	const json = (v: unknown) => JSON.stringify(v ?? null);
 	const diffs: FieldDiff[] = [];
 	for (const [id, v] of mine) {
 		const c = theirs.get(id);
-		if (!c) diffs.push({ id, kind: 'added', version: v });
-		else if (!same(v, c))
-			diffs.push({ id, kind: 'changed', version: v, current: c });
+		if (!c) {
+			diffs.push({ id, kind: 'added', parts: [], version: v.field });
+			continue;
+		}
+		const parts: DiffPart[] = [
+			...(json(v.field.value) !== json(c.field.value)
+				? (['value'] as const)
+				: []),
+			...((v.field.label ?? null) !== (c.field.label ?? null)
+				? (['label'] as const)
+				: []),
+			...(v.field.type !== c.field.type ? (['type'] as const) : []),
+			...(v.section !== c.section ? (['section'] as const) : []),
+		];
+		diffs.push({
+			id,
+			kind: parts.length ? 'changed' : 'same',
+			parts,
+			version: v.field,
+			current: c.field,
+		});
 	}
 	for (const [id, c] of theirs)
-		if (!mine.has(id)) diffs.push({ id, kind: 'removed', current: c });
+		if (!mine.has(id))
+			diffs.push({ id, kind: 'removed', parts: [], current: c.field });
 	return diffs;
 }

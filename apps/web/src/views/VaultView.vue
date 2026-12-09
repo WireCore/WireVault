@@ -40,6 +40,8 @@
 	const error = ref(false);
 	// A failed folder or trash action.
 	const actionError = ref('');
+	// The error is a partial "empty trash": offer to reload.
+	const partial = ref(false);
 	const folderDialog = ref<{
 		mode: 'new' | 'rename' | 'move';
 		open: boolean;
@@ -61,14 +63,17 @@
 		TYPES.map((value) => ({ value, label: t(`templates.${value}.name`) }))
 	);
 
-	onMounted(async () => {
-		// Coming back from Settings: the data is still here.
-		if (items.vaults.length) return;
+	async function load() {
+		error.value = false;
 		try {
 			await items.load();
 		} catch {
 			error.value = true;
 		}
+	}
+	// Coming back from Settings: the data is still here.
+	onMounted(() => {
+		if (!items.vaults.length) void load();
 	});
 
 	const entries = computed(() =>
@@ -81,12 +86,16 @@
 			sort.value
 		)
 	);
-	// A broken item has no title to filter on: it shows with all items only.
-	const unreadable = computed(() =>
-		filter.value.kind === 'all' && !query.value.trim()
-			? [...items.unreadable]
-			: []
-	);
+	// A broken item has no title to filter on: it shows with all items (or
+	// the trash, if it is there) only.
+	const unreadable = computed(() => {
+		const kind = filter.value.kind;
+		if ((kind !== 'all' && kind !== 'trash') || query.value.trim())
+			return [];
+		return [...items.unreadable]
+			.filter(([, u]) => (u.deletedAt !== null) === (kind === 'trash'))
+			.map(([id]) => id);
+	});
 	const tags = computed(() =>
 		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort()
 	);
@@ -158,6 +167,7 @@
 
 	async function folderAction(action: 'new' | 'rename' | 'move' | 'delete') {
 		actionError.value = '';
+		partial.value = false;
 		if (action !== 'delete') {
 			folderDialog.value = { mode: action, open: true };
 			return;
@@ -181,6 +191,7 @@
 
 	async function emptyTrash() {
 		actionError.value = '';
+		partial.value = false;
 		const sure = await confirm({
 			title: t('organize.emptyTrashTitle'),
 			description: t('organize.emptyTrashBody'),
@@ -190,7 +201,34 @@
 		});
 		if (!sure) return;
 		try {
-			await items.emptyTrash();
+			const { total, failed } = await items.emptyTrash();
+			if (failed) {
+				actionError.value = t('organize.emptyTrashPartial', {
+					failed,
+					total,
+				});
+				partial.value = true;
+			}
+		} catch (e) {
+			actionError.value = errorText(e);
+		}
+	}
+
+	// Unreadable items: the server needs only id and revision.
+	async function unreadableAction(action: 'trash' | 'purge', id: string) {
+		actionError.value = '';
+		if (action === 'purge') {
+			const sure = await confirm({
+				title: t('organize.purgeTitle'),
+				description: t('organize.purgeBody'),
+				confirmLabel: t('organize.purge'),
+				cancelLabel: t('organize.cancel'),
+				status: 'danger',
+			});
+			if (!sure) return;
+		}
+		try {
+			await (action === 'purge' ? items.purge(id) : items.trash(id));
 		} catch (e) {
 			actionError.value = errorText(e);
 		}
@@ -199,6 +237,7 @@
 	function choose(next: Filter) {
 		filter.value = next;
 		actionError.value = '';
+		partial.value = false;
 		navOpen.value = false;
 	}
 
@@ -249,10 +288,27 @@
 			/>
 		</template>
 
-		<Alert v-if="error" status="danger">{{ t('vault.loadFailed') }}</Alert>
-		<Alert v-if="actionError" status="danger" data-testid="action-error">{{
-			actionError
-		}}</Alert>
+		<Alert v-if="error" status="danger">
+			{{ t('vault.loadFailed') }}
+			<Button
+				variant="secondary"
+				size="sm"
+				data-testid="load-retry"
+				@click="load"
+				>{{ t('vault.retry') }}</Button
+			>
+		</Alert>
+		<Alert v-if="actionError" status="danger" data-testid="action-error">
+			{{ actionError }}
+			<Button
+				v-if="partial"
+				variant="secondary"
+				size="sm"
+				data-testid="action-reload"
+				@click="load"
+				>{{ t('organize.reload') }}</Button
+			>
+		</Alert>
 		<div class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 			<section class="flex flex-col gap-3">
 				<div class="flex gap-2">
@@ -280,7 +336,10 @@
 					/>
 				</div>
 				<Button
-					v-if="filter.kind === 'trash' && entries.length"
+					v-if="
+						filter.kind === 'trash' &&
+						(entries.length || unreadable.length)
+					"
 					variant="secondary"
 					data-testid="empty-trash"
 					@click="emptyTrash"
@@ -292,7 +351,10 @@
 				<ItemList
 					:entries="entries"
 					:unreadable="unreadable"
+					:trashed="filter.kind === 'trash'"
 					:selected="selected?.id"
+					@trash="unreadableAction('trash', $event)"
+					@purge="unreadableAction('purge', $event)"
 				/>
 			</section>
 			<ItemEditor

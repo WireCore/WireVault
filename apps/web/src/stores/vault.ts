@@ -90,7 +90,14 @@ export const useVaultStore = defineStore('vault', () => {
 	}
 
 	async function unlocked(handle: number) {
-		const key = await cryptoApi.publicKeyOf(handle);
+		let key: Uint8Array;
+		try {
+			key = await cryptoApi.publicKeyOf(handle);
+		} catch (error) {
+			// The caller has handed the handle over: no one else frees it.
+			await Promise.resolve(cryptoApi.releaseKey(handle)).catch(() => {});
+			throw error;
+		}
 		// A second unlock must not leave the first handle behind.
 		if (keyHandle !== undefined) void cryptoApi.releaseKey(keyHandle);
 		keyHandle = handle;

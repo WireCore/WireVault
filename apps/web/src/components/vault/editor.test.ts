@@ -566,3 +566,148 @@ test('a failing leak check never blocks the save', async () => {
 	expect(w.emitted('saved')).toHaveLength(1);
 	expect(has(w, 'form-error')).toBe(false);
 });
+
+const qrOf = (text: string | null) => {
+	jsqr.mockReturnValue(text === null ? null : { data: text });
+	vi.stubGlobal(
+		'createImageBitmap',
+		vi.fn().mockResolvedValue({ width: 2, height: 2, close: vi.fn() })
+	);
+	vi.stubGlobal(
+		'OffscreenCanvas',
+		class {
+			getContext() {
+				return {
+					drawImage: () => {},
+					getImageData: () => ({
+						data: new Uint8ClampedArray(16),
+						width: 2,
+						height: 2,
+					}),
+				};
+			}
+		}
+	);
+};
+const scan = async (w: Mounted) => {
+	w.findComponent(FileUpload).vm.$emit('filesChange', [
+		new File(['x'], 'qr.png', { type: 'image/png' }),
+	]);
+	await flushPromises();
+};
+
+test('QR import takes only otpauth://totp/… or a Base32 secret', async () => {
+	const w = await newEditor();
+	const value = () => (id(w, 'value-totp').element as HTMLInputElement).value;
+	for (const bad of [
+		'https://evil.example/login',
+		'otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP',
+		'hello-world 1',
+	]) {
+		qrOf(bad);
+		await scan(w);
+		expect(value()).toBe('');
+		expect(w.get('[data-testid="field-totp"]').text()).toContain(
+			en.editor.totpQrUnsupported
+		);
+	}
+	qrOf('JBSWY3DPEHPK3PXP');
+	await scan(w);
+	expect(value()).toBe('JBSWY3DPEHPK3PXP');
+	qrOf('OTPAUTH://TOTP/x?secret=JBSWY3DPEHPK3PXP');
+	await scan(w);
+	expect(value()).toBe('OTPAUTH://TOTP/x?secret=JBSWY3DPEHPK3PXP');
+	vi.unstubAllGlobals();
+});
+
+test('totp preview keeps counting and refreshes after the period', async () => {
+	vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+	try {
+		const w = await newEditor();
+		crypto.totpCode
+			.mockResolvedValueOnce({ code: '111111', remaining: 2 })
+			.mockResolvedValueOnce({ code: '222222', remaining: 30 });
+		await id(w, 'value-totp').setValue('JBSWY3DPEHPK3PXP');
+		await flushPromises();
+		const field = () => w.get('[data-testid="field-totp"]').text();
+		expect(field()).toContain('111111');
+		expect(field()).toContain(
+			en.vault.totpRemaining.replace('{seconds}', '2')
+		);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(field()).toContain(
+			en.vault.totpRemaining.replace('{seconds}', '1')
+		);
+		await vi.advanceTimersByTimeAsync(1000);
+		await flushPromises();
+		expect(field()).toContain('222222');
+		w.unmount();
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test('cancel is disabled while saving', async () => {
+	const w = existingEditor();
+	await id(w, 'title').setValue('Mine');
+	let finish!: (v: { revision: number }) => void;
+	api.updateItem.mockReturnValue(new Promise((r) => (finish = r)));
+	await id(w, 'save').trigger('click');
+	await flushPromises();
+	expect(id(w, 'cancel').attributes('disabled')).toBeDefined();
+	finish({ revision: 2 });
+	await flushPromises();
+	expect(id(w, 'cancel').attributes('disabled')).toBeUndefined();
+});
+
+test('a conflict on the item type is named in the toast, in both languages', async () => {
+	for (const [locale, messages] of [
+		['en', en],
+		['de', de],
+	] as const) {
+		ui.toast.mockClear();
+		const w = mountEditor(items.items.get('a')!, locale);
+		await id(w, 'title').setValue(`Mine ${locale}`);
+		crypto.openItem.mockResolvedValueOnce({
+			...template('login'),
+			title: 'Theirs',
+		});
+		api.updateItem
+			.mockRejectedValueOnce(
+				apiError('S-CF', 409, { current: dto({ revision: 4 }) })
+			)
+			.mockResolvedValueOnce({ revision: 5 });
+		crypto.mergeItems.mockResolvedValue({
+			item: template('login'),
+			conflicts: ['type'],
+		});
+		await click(w, 'save');
+		const text = JSON.stringify(ui.toast.mock.calls[0]);
+		expect(text).toContain(messages.editor.itemType);
+		expect(text).not.toContain(' type.');
+		w.unmount();
+	}
+});
+
+test('a successful key file import no longer counts as a file: later pasted text survives a failure', async () => {
+	const w = await newEditor('sshKey');
+	const upload = w.findComponent(FileUpload);
+	crypto.importSshKey.mockResolvedValueOnce({
+		privateOpenssh: 'PRIV',
+		publicOpenssh: 'ssh-ed25519 AAAA',
+		fingerprintSha256: 'SHA256:x',
+		algorithm: 'ed25519',
+		comment: '',
+		sourceFormat: 'openSsh',
+	});
+	upload.vm.$emit('filesChange', [new File(['KEY'], 'id_ed25519')]);
+	await flushPromises();
+	await click(w, 'ssh-replace');
+	await id(w, 'ssh-paste').setValue('pasted');
+	crypto.importSshKey.mockRejectedValueOnce(new Error('SSH_MALFORMED'));
+	await click(w, 'ssh-import');
+	expect((id(w, 'ssh-paste').element as HTMLTextAreaElement).value).toBe(
+		'pasted'
+	);
+});

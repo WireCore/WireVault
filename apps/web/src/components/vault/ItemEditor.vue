@@ -90,6 +90,7 @@
 	// What a conflict entry (a field id, a section id or `title`) is called.
 	function nameOf(id: string) {
 		if (id === 'title') return t('editor.title');
+		if (id === 'type') return t('editor.itemType');
 		for (const s of draft.value.sections) {
 			if (s.id === id) return sectionLabel(s) || id;
 			const f = s.fields.find((x) => x.id === id);
@@ -225,9 +226,13 @@
 			<Button data-testid="save" :disabled="busy" @click="save">{{
 				t('editor.save')
 			}}</Button>
-			<Button variant="secondary" data-testid="cancel" @click="cancel">{{
-				t('editor.cancel')
-			}}</Button>
+			<Button
+				variant="secondary"
+				data-testid="cancel"
+				:disabled="busy"
+				@click="cancel"
+				>{{ t('editor.cancel') }}</Button
+			>
 		</div>
 	</article>
 </template>
