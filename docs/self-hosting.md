@@ -171,7 +171,9 @@ Traefik container cannot reach. Instead use your own override file that puts
 `wirevault` on Traefik's network, and set `COMPOSE_FILE` to
 `docker-compose.prod.yml:docker-compose.traefik.yml` without the Caddy profile.
 `docker-compose.prod.yml` already sets `TRUST_PROXY=1`, which fits Traefik as
-the only peer.
+the only peer. Any other container on that shared network can reach
+`wirevault:80` directly and forge `X-Forwarded-For`: use a dedicated network
+for Traefik and WireVault, or set `TRUST_PROXY` to Traefik's address.
 
 ```yaml
 # docker-compose.traefik.yml (yours, not part of the repository)
@@ -244,10 +246,11 @@ the log names the file, never its content.
 
 **`MIGRATE_ON_START=false`**: the container then starts without migrating, even
 on an empty database, and the API answers with 500 until the schema exists. You
-must run the migrations yourself (not tested):
+must run the migrations yourself. The entrypoint runs any other command as
+is, from `/app` (not tested):
 
 ```bash
-docker compose run --rm -w /app/apps/server wirevault npx prisma migrate deploy
+docker compose run --rm wirevault sh -c 'cd apps/server && npx prisma migrate deploy'
 ```
 
 ## 6. Update
@@ -288,8 +291,11 @@ Keep both files off the server. They contain secrets: protect them like the
 secrets themselves. The vault content in the dump is ciphertext, but
 `auth_secret` and the database password are in the archive.
 
-**If `auth_secret` is lost**, the TOTP secrets and sessions can no longer be
-used. Keep it in the backup.
+**If `auth_secret` is lost**, sessions, TOTP secrets and the 2FA backup codes
+can no longer be used (better-auth stores them encrypted with it). Users
+with TOTP and no passkey are then locked out of the second factor; reset it
+per account with `reset-2fa` (section 3) or let the admin do it in the admin
+area. Keep `auth_secret` in the backup.
 
 **Restore on a new machine** (the install directory holds the compose files
 and `deploy/caddy`):
@@ -326,7 +332,10 @@ need it.
   (`/data/hibp`, the `hibp-data` volume), one `<PREFIX>.txt` per range
   (`00000.txt` to `FFFFF.txt`). Download them with
   [PwnedPasswordsDownloader](https://github.com/HaveIBeenPwned/PwnedPasswordsDownloader)
-  (several tens of GB) and copy them into the volume (not tested):
+  (several tens of GB). Its default output is one `<PREFIX>.txt` per range in
+  a directory (SHA-1; do not pass `--single` and do not use `-n`), e.g.
+  `haveibeenpwned-downloader hashes` (per its README, not tested). Copy the
+  directory into the volume (not tested):
 
     ```bash
     docker run --rm -v <project>_hibp-data:/data/hibp -v "$PWD/hibp":/src:ro alpine cp -r /src/. /data/hibp/
@@ -341,15 +350,19 @@ Set the mode in `.env` (`HIBP_MODE=offline`) and run `docker compose up -d`.
 ## 9. Security
 
 - The server sees ciphertext, sizes, timestamps and ids; no titles, URLs or
-  other item contents. It never sees the master password or the recovery
-  codes. Known limits (rollback, timing metadata such as last use, TOTP secret
+  other item contents. It also holds account data: e-mail address and name,
+  session IP address and user agent, the first 5 hash characters of leak
+  checks in `online` mode, and the first 4 characters of each recovery code
+  (a plaintext label, see [CLIENT.md](CLIENT.md#recovery-codes)). It never
+  sees the master password or the full recovery codes. Known limits (rollback, timing metadata such as last use, TOTP secret
   on the server) are listed in
   [Known limitations](CLIENT.md#known-limitations).
 - The server sets its own CSP and HSTS headers; do not override them in your
   proxy.
-- No telemetry: the only outgoing connections in the server code are the
-  optional leak-check request (`online` mode, hash prefix only) and your SMTP
-  server.
+- No telemetry: the only outgoing connections are the optional leak-check
+  request (`online` mode, hash prefix only) and your SMTP server. The Prisma
+  CLI that migrates at start has its update checkpoint disabled in the image
+  (`CHECKPOINT_DISABLE=1`).
 - Emergency 2FA reset: `reset-2fa.js`, see section 3.
 - Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
 

@@ -69,8 +69,8 @@ Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
 ## If the post-push smoke test fails
 
 The smoke test runs only after the push. If it fails, the image and the
-floating `X.Y` tag are already on the registries (the `X.Y` tag has moved to
-the broken image), no GitHub release is created, and the arm64 image is not
+floating `X.Y` tag are already on the registries (for a final release the `X.Y` tag has moved to
+the broken image; a release candidate has no `X.Y` tag), no GitHub release is created, and the arm64 image is not
 smoke-tested at any point. Do not leave it:
 
 1. Re-point `X.Y` to the last good image, e.g. with
@@ -81,11 +81,17 @@ smoke-tested at any point. Do not leave it:
 
 ## Removing a pre-release
 
-Delete the GitHub release and the tag, and the rc tag on Docker Hub and GHCR:
+Delete the GitHub release (if the run got that far) and the tag:
 
 ```bash
 gh release delete X.Y.Z-rc.N --cleanup-tag
 ```
 
+If the smoke or release job failed there is no release page, the command
+fails and the tag stays: then run `git push --delete origin X.Y.Z-rc.N`.
+
 Delete the image tag in the Docker Hub web UI and under the repository's
-Packages page on GitHub. Registry tags are not removed by the workflow.
+Packages page on GitHub. The workflow does not remove registry tags. GHCR
+lists versions rather than tags: a multi-arch image with SBOM and provenance
+shows several untagged versions besides the tagged one, delete those of the rc
+too.
