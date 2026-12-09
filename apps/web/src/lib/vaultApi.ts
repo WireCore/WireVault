@@ -1,0 +1,161 @@
+import { apiFetch } from './http';
+
+export type VaultDto = {
+	id: string;
+	name: string;
+	keyVersion: number;
+	revision: number;
+	role: 'read' | 'write' | 'manage';
+	grant: { envelope: string; keyVersion: number };
+	travelSafe: boolean;
+	approvalRequired: boolean;
+};
+export type ItemDto = {
+	id: string;
+	vaultId: string;
+	itemKey: string | null;
+	itemKeyVersion: number;
+	vaultKeyVersion: number;
+	schemaVersion: number;
+	data: string | null;
+	revision: number;
+	deletedAt: string | null;
+	purgedAt: string | null;
+	updatedAt: string;
+};
+export type FolderDto = {
+	id: string;
+	parentId: string | null;
+	name: string;
+	revision: number;
+	deletedAt: string | null;
+};
+export type MetaDto = { itemId: string; data: string; revision: number };
+export type SyncDto = {
+	vaults: VaultDto[];
+	items: ItemDto[];
+	folders: FolderDto[];
+	metas: MetaDto[];
+};
+export type HistoryDto = {
+	revision: number;
+	itemKeyVersion: number;
+	schemaVersion: number;
+	data: string;
+	createdAt: string;
+};
+export type Revision = { revision: number };
+export type ItemFields = {
+	itemKey: string;
+	itemKeyVersion: number;
+	vaultKeyVersion: number;
+	schemaVersion: number;
+	data: string;
+};
+
+const KEYS = '/api/v1/keys/me/proof';
+const enc = encodeURIComponent;
+const post = <T>(path: string, ifMatch: number) =>
+	apiFetch<T>(path, { method: 'POST', ifMatch });
+const remove = (path: string, ifMatch: number) =>
+	apiFetch<void>(path, { method: 'DELETE', ifMatch });
+
+// Standard base64 on the wire, bytes in the app.
+const fromB64 = (text: string) =>
+	Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+
+export async function proofChallenge() {
+	const reply = await apiFetch<{
+		id: string;
+		serverPublicKey: string;
+		nonce: string;
+	}>(KEYS + '/challenge', { method: 'POST' });
+	return {
+		id: reply.id,
+		serverPublicKey: fromB64(reply.serverPublicKey),
+		nonce: fromB64(reply.nonce),
+	};
+}
+
+export const sendProof = (id: string, tag: Uint8Array) =>
+	apiFetch<void>(KEYS, { method: 'POST', body: { id, tag: toB64(tag) } });
+
+export const sync = () => apiFetch<SyncDto>('/api/v1/sync');
+
+export const createVault = (body: {
+	id: string;
+	name: string;
+	keyVersion: number;
+	grant: { envelope: string };
+}) => apiFetch<VaultDto>('/api/v1/vaults', { method: 'POST', body });
+
+export const renameVault = (id: string, revision: number, name: string) =>
+	apiFetch<Revision>(`/api/v1/vaults/${enc(id)}`, {
+		method: 'PATCH',
+		ifMatch: revision,
+		body: { name },
+	});
+
+export const deleteVault = (id: string, revision: number) =>
+	remove(`/api/v1/vaults/${enc(id)}`, revision);
+
+export const createItem = (
+	vaultId: string,
+	body: ItemFields & { id: string }
+) =>
+	apiFetch<Revision>(`/api/v1/vaults/${enc(vaultId)}/items`, {
+		method: 'POST',
+		body,
+	});
+
+export const updateItem = (
+	id: string,
+	revision: number,
+	body: Partial<ItemFields> & { data: string; schemaVersion: number }
+) =>
+	apiFetch<Revision>(`/api/v1/items/${enc(id)}`, {
+		method: 'PUT',
+		ifMatch: revision,
+		body,
+	});
+
+export const trashItem = (id: string, revision: number) =>
+	post<Revision>(`/api/v1/items/${enc(id)}/trash`, revision);
+
+export const restoreItem = (id: string, revision: number) =>
+	post<Revision>(`/api/v1/items/${enc(id)}/restore`, revision);
+
+export const purgeItem = (id: string, revision: number) =>
+	remove(`/api/v1/items/${enc(id)}`, revision);
+
+export const itemHistory = (id: string) =>
+	apiFetch<HistoryDto[]>(`/api/v1/items/${enc(id)}/history`);
+
+/// `revision` is the stored one; omit it while the item has no metadata yet.
+export const putMeta = (id: string, data: string, revision?: number) =>
+	apiFetch<Revision>(`/api/v1/items/${enc(id)}/meta`, {
+		method: 'PUT',
+		ifMatch: revision,
+		body: { data },
+	});
+
+export const createFolder = (body: {
+	id: string;
+	parentId: string | null;
+	name: string;
+}) => apiFetch<Revision>('/api/v1/folders', { method: 'POST', body });
+
+export const updateFolder = (
+	id: string,
+	revision: number,
+	body: { parentId: string | null; name: string }
+) =>
+	apiFetch<Revision>(`/api/v1/folders/${enc(id)}`, {
+		method: 'PUT',
+		ifMatch: revision,
+		body,
+	});
+
+export const deleteFolder = (id: string, revision: number) =>
+	remove(`/api/v1/folders/${enc(id)}`, revision);

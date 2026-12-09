@@ -5,3 +5,15 @@ export function errorCode(error: unknown): string | undefined {
 	const code = (error as { code?: unknown } | null | undefined)?.code;
 	return typeof code === 'string' ? code : undefined;
 }
+
+/// A refused call: `code` is the server's error code (`K-EX`, `A-RA` …),
+/// `body` the parsed JSON answer (e.g. `{ current }` on 409 S-CF).
+export class ApiError extends Error {
+	constructor(
+		readonly code: string | undefined,
+		readonly status: number,
+		readonly body: unknown = null
+	) {
+		super(code ?? `HTTP ${status}`);
+	}
+}

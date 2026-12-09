@@ -94,3 +94,19 @@ test('reset-password is reachable without a session', async () => {
 	instance('invite');
 	expect(await go('/reset-password/TOK')).toBe('/reset-password/TOK');
 });
+
+test('a network error in vault.init leads to /offline instead of a blank page', async () => {
+	instance('invite');
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c' } },
+	});
+	getMyKeys.mockRejectedValue(new TypeError('Failed to fetch'));
+	expect(await go('/settings')).toBe('/offline');
+	// "Try again" goes back to the wanted page once the server answers.
+	getMyKeys.mockResolvedValue({
+		keyId: 1,
+		publicKey: new Uint8Array(),
+		wraps: [],
+	});
+	expect(await go('/settings')).toBe('/unlock');
+});
