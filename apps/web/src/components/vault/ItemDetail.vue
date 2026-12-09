@@ -14,7 +14,7 @@
 	import { useErrorText } from './errorText';
 	import FieldView from './FieldView.vue';
 	import HistoryDialog from './HistoryDialog.vue';
-	import { NO_META, folderOptions } from './model';
+	import { NO_META, canWrite, folderOptions } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
 	const emit = defineEmits<{ copied: []; edit: [] }>();
@@ -37,6 +37,9 @@
 	const allTags = computed(() => [
 		...new Set([...items.metas.values()].flatMap((m) => m.tags)),
 	]);
+	const writable = computed(() =>
+		canWrite(items.vaults, props.entry.vaultId)
+	);
 	const error = ref('');
 	const historyOpen = ref(false);
 
@@ -109,6 +112,7 @@
 			<div class="mt-2 flex flex-wrap gap-2">
 				<template v-if="!entry.deletedAt">
 					<Button
+						v-if="writable"
 						variant="secondary"
 						data-testid="edit"
 						@click="emit('edit')"
@@ -121,13 +125,14 @@
 						>{{ t('organize.history') }}</Button
 					>
 					<Button
+						v-if="writable"
 						variant="secondary"
 						data-testid="trash"
 						@click="run(() => items.trash(entry.id))"
 						>{{ t('organize.moveToTrash') }}</Button
 					>
 				</template>
-				<template v-else>
+				<template v-else-if="writable">
 					<Button
 						variant="secondary"
 						data-testid="restore"

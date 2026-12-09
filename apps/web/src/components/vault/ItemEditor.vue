@@ -16,6 +16,7 @@
 	import { useHealthStore } from '../../stores/health';
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { FIELD_TYPES, emptyValue } from './editorModel';
+	import { canWrite } from './model';
 	import FieldEditor from './FieldEditor.vue';
 
 	// A draft (revision 0) or an item to edit.
@@ -34,6 +35,10 @@
 	const baseJson = JSON.stringify(base);
 	const draft = ref<ItemJs>(copy(base));
 
+	// The server refuses writes to a vault with `read`; the editor does not offer them.
+	const writable = computed(() =>
+		canWrite(items.vaults, props.entry.vaultId)
+	);
 	const busy = ref(false);
 	const error = ref('');
 	const newType = ref<string>('text');
@@ -108,6 +113,7 @@
 	}
 
 	async function save() {
+		if (!writable.value) return;
 		busy.value = true;
 		error.value = '';
 		try {
@@ -222,10 +228,15 @@
 		<Alert v-if="error" status="danger" data-testid="form-error">{{
 			error
 		}}</Alert>
+		<Alert v-if="!writable" status="info">{{ t('vault.readOnly') }}</Alert>
 		<div class="flex gap-2">
-			<Button data-testid="save" :disabled="busy" @click="save">{{
-				t('editor.save')
-			}}</Button>
+			<Button
+				v-if="writable"
+				data-testid="save"
+				:disabled="busy"
+				@click="save"
+				>{{ t('editor.save') }}</Button
+			>
 			<Button
 				variant="secondary"
 				data-testid="cancel"

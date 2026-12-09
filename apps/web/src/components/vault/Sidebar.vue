@@ -8,7 +8,8 @@
 		type SidebarNavItem,
 		type TreeNode,
 	} from '@wirecore/wirelayer-vue';
-	import type { Folder } from '../../stores/items';
+	import type { Folder, VaultInfo } from '../../stores/items';
+	import type { OrgInfo } from '../../stores/orgs';
 	import type { Filter } from './model';
 
 	// The file name is fixed by the plan; the rule wants two words.
@@ -28,10 +29,13 @@
 		folders: Folder[];
 		tags: string[];
 		admin: boolean;
+		vaults: VaultInfo[];
+		orgs: OrgInfo[];
 	}>();
 	const emit = defineEmits<{
 		select: [filter: Filter];
 		folder: [action: 'new' | 'rename' | 'move' | 'delete'];
+		createVault: [orgId: string];
 	}>();
 	const { t } = useI18n();
 
@@ -83,6 +87,31 @@
 		return build(null);
 	});
 
+	// Readable vaults (the store holds no others): private first, then per org.
+	const groups = computed(() => [
+		{
+			id: 'private',
+			name: t('vault.groupPrivate'),
+			vaults: props.vaults.filter((v) => !v.orgId),
+			org: undefined,
+		},
+		...props.orgs.map((o) => ({
+			id: o.id,
+			name: o.name,
+			vaults: props.vaults.filter((v) => v.orgId === o.id),
+			org: o,
+		})),
+	]);
+	const isVault = (id: string) =>
+		props.filter.kind === 'vault' && props.filter.value === id;
+	// Whatever keeps the org from showing vaults, as a text; null: it is ready.
+	const waiting = (o: OrgInfo) =>
+		o.status !== 'ready'
+			? t(`orgs.wait.${o.status}`)
+			: !o.orgKey
+				? t('orgs.noOrgKey')
+				: null;
+
 	const pick = (item: SidebarNavItem, event: MouseEvent) => {
 		event.preventDefault();
 		const f = item.href && filters.get(item.href);
@@ -98,6 +127,46 @@
 			:is-current="(i) => i.href === key(filter)"
 			@navigate="pick"
 		/>
+		<section class="flex flex-col gap-2 px-3">
+			<h2 class="text-sm font-semibold">
+				{{ t('vault.sectionVaults') }}
+			</h2>
+			<div
+				v-for="group in groups"
+				:key="group.id"
+				:data-testid="`group-${group.id}`"
+				class="flex flex-col gap-1"
+			>
+				<h3 class="text-sm">{{ group.name }}</h3>
+				<p v-if="group.org && waiting(group.org)" class="text-sm">
+					{{ waiting(group.org) }}
+				</p>
+				<Button
+					v-for="v in group.vaults"
+					:key="v.id"
+					size="sm"
+					variant="secondary"
+					:data-testid="`vault-${v.id}`"
+					:aria-pressed="isVault(v.id)"
+					@click="emit('select', { kind: 'vault', value: v.id })"
+					>{{ v.name
+					}}<template v-if="v.keyStale">
+						({{ t('vault.rotationRecommended') }})</template
+					></Button
+				>
+				<Button
+					v-if="
+						group.org &&
+						!waiting(group.org) &&
+						group.org.membership.key
+					"
+					size="sm"
+					:data-testid="`vault-new-${group.id}`"
+					@click="emit('createVault', group.id)"
+					>{{ t('vault.newVault') }}</Button
+				>
+			</div>
+		</section>
 		<div>
 			<h2 class="px-3 text-sm font-semibold">
 				{{ t('vault.sectionFolders') }}

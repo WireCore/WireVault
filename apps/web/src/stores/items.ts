@@ -36,6 +36,8 @@ export type VaultInfo = {
 	keyVersion: number;
 	// null: a private vault.
 	orgId: string | null;
+	// The vault key should be rotated (a reader lost access).
+	keyStale: boolean;
 };
 /// An item that does not open: trash and purge need only its revision.
 export type UnreadableItem = { revision: number; deletedAt: string | null };
@@ -204,6 +206,29 @@ export const useItemsStore = defineStore('items', () => {
 		);
 	}
 
+	async function renameVault(id: string, name: string) {
+		const key = vaultKeys.get(id);
+		const info = vaults.value.find((v) => v.id === id);
+		if (!key || !info) throw new Error('VAULT_NOT_FOUND');
+		const sealed = await crypto.sealVaultName(
+			key.handle,
+			id,
+			key.version,
+			name
+		);
+		const { revision } = await proven(() =>
+			api.renameVault(id, info.revision, sealed)
+		);
+		Object.assign(info, { name, revision });
+	}
+
+	async function deleteVault(id: string) {
+		const info = vaults.value.find((v) => v.id === id);
+		if (!info) throw new Error('VAULT_NOT_FOUND');
+		await proven(() => api.deleteVault(id, info.revision));
+		await load();
+	}
+
 	// Tabs of one browser queue here, so only one of them creates the vault.
 	// Without Web Locks (old browsers) the server's checks are all there is.
 	const withDefaultVaultLock = (action: () => Promise<void>) =>
@@ -286,6 +311,7 @@ export const useItemsStore = defineStore('items', () => {
 						revision: v.revision,
 						keyVersion: v.keyVersion,
 						orgId: via.orgId,
+						keyStale: v.keyStale,
 					});
 				} catch {
 					// Its items end up in `unreadable` below.
@@ -787,6 +813,8 @@ export const useItemsStore = defineStore('items', () => {
 		transferContext,
 		vaultKey,
 		createVault,
+		renameVault,
+		deleteVault,
 		grant,
 	};
 });

@@ -1,10 +1,32 @@
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
-import type { DecryptedItem, Folder, Meta } from '../../stores/items';
+import type {
+	DecryptedItem,
+	Folder,
+	Meta,
+	VaultInfo,
+} from '../../stores/items';
 
 export type Filter =
 	| { kind: 'all' | 'favorites' | 'trash' }
-	| { kind: 'type' | 'folder' | 'tag'; value: string };
+	| { kind: 'type' | 'folder' | 'tag' | 'vault'; value: string };
 export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
+
+/// The roles only show what the server allows: it checks them again.
+export const canWrite = (vaults: VaultInfo[], vaultId: string) =>
+	['write', 'manage'].includes(
+		vaults.find((v) => v.id === vaultId)?.role ?? ''
+	);
+
+/// The vault to write to: `preferred` if it allows writing, else the first
+/// private one that does, else any.
+export const targetVault = (vaults: VaultInfo[], preferred?: string) => {
+	const ok = vaults.filter((v) => canWrite(vaults, v.id));
+	return (
+		ok.find((v) => v.id === preferred) ??
+		ok.find((v) => !v.orgId) ??
+		ok[0]
+	)?.id;
+};
 
 export const NO_META: Meta = {
 	folderId: null,
@@ -106,6 +128,7 @@ export function visible(
 	const list = [...all].filter((e) => {
 		if (filter.kind === 'trash') return e.deletedAt !== null;
 		if (e.deletedAt) return false;
+		if (filter.kind === 'vault' && e.vaultId !== filter.value) return false;
 		const m = meta(e);
 		if (filter.kind === 'favorites' && !m.favorite) return false;
 		if (filter.kind === 'type' && e.item.type !== filter.value)

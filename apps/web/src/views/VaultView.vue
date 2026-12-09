@@ -19,10 +19,18 @@
 	import ItemEditor from '../components/vault/ItemEditor.vue';
 	import ItemDetail from '../components/vault/ItemDetail.vue';
 	import ItemList from '../components/vault/ItemList.vue';
+	import ShareDialog from '../components/vault/ShareDialog.vue';
+	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import Sidebar from '../components/vault/Sidebar.vue';
-	import { visible, type Filter, type Sort } from '../components/vault/model';
+	import {
+		targetVault,
+		visible,
+		type Filter,
+		type Sort,
+	} from '../components/vault/model';
 	import { useErrorText } from '../components/vault/errorText';
 	import { useItemsStore, type DecryptedItem } from '../stores/items';
+	import { useOrgsStore } from '../stores/orgs';
 	import { useSessionStore } from '../stores/session';
 	import { useVaultStore } from '../stores/vault';
 
@@ -30,6 +38,7 @@
 	const route = useRoute();
 	const router = useRouter();
 	const items = useItemsStore();
+	const orgs = useOrgsStore();
 	const session = useSessionStore();
 	const vault = useVaultStore();
 
@@ -46,6 +55,13 @@
 		mode: 'new' | 'rename' | 'move';
 		open: boolean;
 	}>({ mode: 'new', open: false });
+	// `orgId` of a new vault; `vault` of a rename.
+	const vaultDialog = ref<{
+		mode: 'new' | 'rename';
+		open: boolean;
+		orgId?: string;
+	}>({ mode: 'new', open: false });
+	const shareOpen = ref(false);
 	const navOpen = ref(false);
 	// The item in the editor: a new draft or the selected item.
 	const editing = ref<DecryptedItem | null>(null);
@@ -75,6 +91,22 @@
 	onMounted(() => {
 		if (!items.vaults.length) void load();
 	});
+
+	const chosen = computed(() =>
+		filter.value.kind === 'vault'
+			? items.vaults.find(
+					(v) => v.id === (filter.value as { value: string }).value
+				)
+			: undefined
+	);
+	// New items go to the chosen vault if it allows writing.
+	const target = computed(() => targetVault(items.vaults, chosen.value?.id));
+	// Only org vaults are managed here; the private vault stays as it is.
+	const managed = computed(() =>
+		chosen.value?.orgId && chosen.value.role === 'manage'
+			? chosen.value
+			: undefined
+	);
 
 	const entries = computed(() =>
 		visible(
@@ -146,9 +178,30 @@
 		if (!type) return;
 		if (!(await closeEditor())) return;
 		try {
-			editing.value = await items.create(type);
+			editing.value = await items.create(type, target.value);
 		} catch {
 			error.value = true;
+		}
+	}
+
+	async function deleteVault() {
+		if (!managed.value) return;
+		actionError.value = '';
+		const sure = await confirm({
+			title: t('vault.deleteVaultTitle'),
+			description: t('vault.deleteVaultBody', {
+				name: managed.value.name,
+			}),
+			confirmLabel: t('organize.deleteConfirm'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		});
+		if (!sure) return;
+		try {
+			await items.deleteVault(managed.value.id);
+			filter.value = { kind: 'all' };
+		} catch (e) {
+			actionError.value = errorText(e);
 		}
 	}
 
@@ -283,8 +336,13 @@
 				:folders="items.folders"
 				:tags="tags"
 				:admin="session.user?.instanceRole === 'admin'"
+				:vaults="items.vaults"
+				:orgs="orgs.orgs"
 				@select="choose"
 				@folder="folderAction"
+				@create-vault="
+					vaultDialog = { mode: 'new', open: true, orgId: $event }
+				"
 			/>
 		</template>
 
@@ -311,6 +369,52 @@
 		</Alert>
 		<div class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 			<section class="flex flex-col gap-3">
+				<div
+					v-if="chosen"
+					data-testid="vault-bar"
+					class="flex flex-col gap-2"
+				>
+					<div class="flex flex-wrap items-center gap-2">
+						<h2 class="font-semibold">{{ chosen.name }}</h2>
+						<span class="text-sm"
+							>({{
+								t(`vault.roles.${chosen.role as 'read'}`)
+							}})</span
+						>
+						<template v-if="managed">
+							<Button
+								variant="secondary"
+								size="sm"
+								data-testid="vault-share"
+								@click="shareOpen = true"
+								>{{ t('vault.share.button') }}</Button
+							>
+							<Button
+								variant="secondary"
+								size="sm"
+								data-testid="vault-rename"
+								@click="
+									vaultDialog = { mode: 'rename', open: true }
+								"
+								>{{ t('vault.rename') }}</Button
+							>
+							<Button
+								variant="secondary"
+								size="sm"
+								data-testid="vault-delete"
+								@click="deleteVault"
+								>{{ t('organize.deleteConfirm') }}</Button
+							>
+						</template>
+					</div>
+					<Alert
+						v-if="chosen.keyStale"
+						status="warn"
+						data-testid="vault-stale"
+						><strong>{{ t('vault.rotationRecommended') }}</strong>
+						{{ t('vault.rotationBody') }}</Alert
+					>
+				</div>
 				<div class="flex gap-2">
 					<Input
 						v-model="query"
@@ -322,7 +426,7 @@
 					<NativeSelect
 						v-model="newType"
 						data-testid="new-item"
-						:disabled="!items.vaults.length"
+						:disabled="!target"
 						:items="typeItems"
 						:placeholder="t('editor.newItem')"
 						:aria-label="t('editor.newItemType')"
@@ -374,6 +478,17 @@
 			/>
 			<p v-else>{{ t('vault.pickItem') }}</p>
 		</div>
+		<VaultDialog
+			v-model:open="vaultDialog.open"
+			:mode="vaultDialog.mode"
+			:org-id="vaultDialog.orgId"
+			:vault="chosen"
+		/>
+		<ShareDialog
+			v-if="managed"
+			v-model:open="shareOpen"
+			:vault-id="managed.id"
+		/>
 		<FolderDialog
 			v-model:open="folderDialog.open"
 			:mode="folderDialog.mode"

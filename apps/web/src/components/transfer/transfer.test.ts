@@ -810,3 +810,52 @@ test('lock while the import runs aborts without asking', async () => {
 	expect(ui.confirm).not.toHaveBeenCalled();
 	expect(router.currentRoute.value.path).toBe('/other');
 });
+
+test('the import goes to the chosen vault; only vaults with write are offered', async () => {
+	const vaultDto = (id: string, role: string) => ({
+		id,
+		name: 'n',
+		keyVersion: 1,
+		revision: 1,
+		role,
+		grant: { envelope: 'g', keyVersion: 1 },
+		travelSafe: false,
+		approvalRequired: false,
+		orgId: null,
+		via: 'user',
+		keyStale: false,
+	});
+	api.sync.mockResolvedValue({
+		vaults: [
+			vaultDto('v3', 'read'),
+			vaultDto('v1', 'manage'),
+			vaultDto('v2', 'write'),
+		],
+		items: [],
+		folders: [],
+		metas: [],
+		orgs: [],
+	});
+	await items.load();
+	const w = mountIt(ImportWizard);
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: [imported('one')],
+		warnings: [],
+	});
+	await choose(w);
+	const target = q<HTMLSelectElement>('[data-testid=import-target]')!;
+	expect([...target.options].map((o) => o.value).filter(Boolean)).toEqual([
+		'v1',
+		'v2',
+	]);
+	// The default is a private vault, whatever order the server sent.
+	expect(target.value).toBe('v1');
+	target.value = 'v2';
+	target.dispatchEvent(new Event('change', { bubbles: true }));
+	await flushPromises();
+	await click('[data-testid=import-start]');
+	expect(api.importItems.mock.calls[0][0]).toBe('v2');
+	expect(crypto.sealItemKey.mock.calls[0][2]).toBe('v2');
+});

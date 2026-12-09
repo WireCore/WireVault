@@ -97,7 +97,33 @@
 		"sshFingerprint": "Fingerprint",
 		"sshPublic": "Public key",
 		"sshPrivate": "Private key",
-		"modified": "Modified {date}"
+		"modified": "Modified {date}",
+		"sectionVaults": "Vaults",
+		"groupPrivate": "Private",
+		"newVault": "Create vault",
+		"renameVault": "Rename vault",
+		"vaultName": "Vault name",
+		"rename": "Rename",
+		"deleteVaultTitle": "Delete this vault?",
+		"deleteVaultBody": "The vault \"{name}\" and all its items are deleted for everyone who has access.",
+		"roles": {
+			"read": "read",
+			"write": "write",
+			"manage": "manage"
+		},
+		"readOnly": "You can only read this vault. Changes are not possible.",
+		"rotationRecommended": "Rotation recommended",
+		"rotationBody": "Someone who could read this vault lost access. They may still hold a copy of its key. Rotating the key is planned for a later version.",
+		"share": {
+			"title": "Share vault",
+			"button": "Share",
+			"access": "Who has access",
+			"none": "Nobody has been given access yet.",
+			"add": "Give access",
+			"addButton": "Add",
+			"noKey": "No key yet: this member can be added once they have signed in and their keys are set up.",
+			"adminsSee": "Owners and admins see this vault."
+		}
 	},
 	"health": {
 		"nav": "Security report",
@@ -587,7 +613,8 @@
 			"body": "{saved} batches are already saved. If you leave now, the rest is dropped, and importing the same file again would add the saved items a second time.",
 			"confirm": "Leave anyway",
 			"stay": "Stay"
-		}
+		},
+		"target": "Import into vault"
 	},
 	"orgs": {
 		"nav": "Organisations",

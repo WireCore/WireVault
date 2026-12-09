@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
 	import { Button } from '@wirecore/wirelayer-vue';
-	import type { DecryptedItem } from '../../stores/items';
+	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { subtitle } from './model';
 
 	defineProps<{
@@ -13,6 +13,12 @@
 	}>();
 	defineEmits<{ trash: [id: string]; purge: [id: string] }>();
 	const { t } = useI18n();
+	const store = useItemsStore();
+	// With only one vault the name would say nothing.
+	const vaultName = (id: string) =>
+		store.vaults.length > 1
+			? store.vaults.find((v) => v.id === id)?.name
+			: undefined;
 </script>
 
 <template>
@@ -27,6 +33,12 @@
 					entry.item.title || t('vault.untitled')
 				}}</span>
 				<span class="text-sm">{{ subtitle(entry.item) }}</span>
+				<span
+					v-if="vaultName(entry.vaultId)"
+					data-testid="item-vault"
+					class="text-sm"
+					>{{ vaultName(entry.vaultId) }}</span
+				>
 			</RouterLink>
 		</li>
 		<li

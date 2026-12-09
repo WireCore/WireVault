@@ -97,7 +97,33 @@
 		"sshFingerprint": "Fingerabdruck",
 		"sshPublic": "Öffentlicher Schlüssel",
 		"sshPrivate": "Privater Schlüssel",
-		"modified": "Geändert {date}"
+		"modified": "Geändert {date}",
+		"sectionVaults": "Tresore",
+		"groupPrivate": "Privat",
+		"newVault": "Tresor anlegen",
+		"renameVault": "Tresor umbenennen",
+		"vaultName": "Name des Tresors",
+		"rename": "Umbenennen",
+		"deleteVaultTitle": "Diesen Tresor löschen?",
+		"deleteVaultBody": "Der Tresor „{name}“ und alle seine Einträge werden für alle gelöscht, die Zugriff haben.",
+		"roles": {
+			"read": "lesen",
+			"write": "schreiben",
+			"manage": "verwalten"
+		},
+		"readOnly": "Dieser Tresor ist nur lesbar. Änderungen sind nicht möglich.",
+		"rotationRecommended": "Rotation empfohlen",
+		"rotationBody": "Jemand, der diesen Tresor lesen konnte, hat den Zugriff verloren und hat vielleicht noch eine Kopie des Schlüssels. Die Rotation des Schlüssels folgt in einer späteren Version.",
+		"share": {
+			"title": "Tresor teilen",
+			"button": "Teilen",
+			"access": "Wer Zugriff hat",
+			"none": "Noch niemand hat Zugriff bekommen.",
+			"add": "Zugriff geben",
+			"addButton": "Hinzufügen",
+			"noKey": "Noch kein Schlüssel: Das Mitglied kann hinzugefügt werden, sobald es sich angemeldet hat und seine Schlüssel eingerichtet sind.",
+			"adminsSee": "Owner und Admins sehen diesen Tresor."
+		}
 	},
 	"health": {
 		"nav": "Sicherheitsbericht",
@@ -587,7 +613,8 @@
 			"body": "{saved} Stapel sind schon gespeichert. Gehst du jetzt weg, entfällt der Rest, und würdest du dieselbe Datei noch einmal importieren, kämen die gespeicherten Einträge ein zweites Mal hinzu.",
 			"confirm": "Trotzdem verlassen",
 			"stay": "Bleiben"
-		}
+		},
+		"target": "In Tresor importieren"
 	},
 	"orgs": {
 		"nav": "Organisationen",
