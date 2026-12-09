@@ -1,0 +1,126 @@
+# shortcut: every job runs on every change; add path filters (dorny/paths-filter) once the desktop matrix exists
+# The repository is private for now and no jobs may run there. Every job is skipped
+# while it is private and runs by itself once it is public.
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+jobs:
+    node:
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 26
+                  cache: npm
+            - run: npm ci
+            - run: npm run lint
+            - run: npm run format:check
+            # Only the server: the web typecheck needs the wasm package and runs in the wasm job.
+            - run: npm run typecheck -w @wirevault/server
+            - run: npm test -w @wirevault/server
+            - run: npm audit --omit=dev
+
+    rust:
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            # rustup installs the toolchain from rust-toolchain.toml on first use.
+            - uses: Swatinem/rust-cache@v2
+            - run: cargo fmt --check
+            - run: cargo clippy --workspace -- -D warnings
+            - run: cargo test --workspace
+            - run: cargo check -p wirevault-core --target aarch64-linux-android
+            - uses: taiki-e/install-action@v2
+              with:
+                  tool: cargo-audit
+            - run: cargo audit
+
+    wasm:
+        if: ${{ !github.event.repository.private }}
+        needs: rust
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: Swatinem/rust-cache@v2
+            # Same version as the `wasm-bindgen = "=..."` pin in crates/core-wasm.
+            - name: Cache wasm-bindgen-cli
+              id: wasm-bindgen
+              uses: actions/cache@v5
+              with:
+                  path: ~/.cargo/bin/wasm-bindgen
+                  key: wasm-bindgen-cli-0.2.130
+            - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+              run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+            - run: ./scripts/build-wasm.sh
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 26
+                  cache: npm
+            - run: npm ci
+            - run: npm test -w @wirevault/core-wasm
+            # Web needs the built package for types and imports.
+            - run: npm run typecheck -w @wirevault/web
+            - run: npm test -w @wirevault/web
+            - name: Wasm size
+              run: node scripts/wasm-size.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+            - uses: actions/upload-artifact@v6
+              with:
+                  name: core-wasm-pkg
+                  path: packages/core-wasm/pkg
+                  retention-days: 1
+
+    e2e:
+        if: ${{ !github.event.repository.private }}
+        needs: wasm
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/download-artifact@v7
+              with:
+                  name: core-wasm-pkg
+                  path: packages/core-wasm/pkg
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 26
+                  cache: npm
+            - run: npm ci
+            - run: npx playwright install --with-deps chromium firefox
+            - run: npm run build -w @wirevault/web
+            - run: npm run build -w @wirevault/server
+            - run: npx -w @wirevault/web playwright test
+            - if: failure()
+              uses: actions/upload-artifact@v6
+              with:
+                  name: playwright-report
+                  # The list reporter writes no report; test-results/ holds failure output.
+                  path: |
+                      apps/web/playwright-report/
+                      apps/web/test-results/
+                  if-no-files-found: ignore
+
+    image:
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: docker/setup-buildx-action@v4
+            - uses: docker/build-push-action@v6
+              with:
+                  context: .
+                  file: .docker/prod/Dockerfile
+                  load: true
+                  push: false
+                  tags: wirevault:ci
+                  cache-from: type=gha
+                  cache-to: type=gha,mode=max
+            - run: ./scripts/smoke-image.sh wirevault:ci
