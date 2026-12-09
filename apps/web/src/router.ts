@@ -84,6 +84,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				name: 'health',
 				component: () => import('./views/HealthView.vue'),
 			},
+			{
+				path: '/transfer',
+				name: 'transfer',
+				component: () => import('./views/TransferView.vue'),
+			},
 			{ path: '/', name: 'home', component: vaultView },
 			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },

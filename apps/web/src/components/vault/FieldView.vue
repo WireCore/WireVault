@@ -8,12 +8,15 @@
 		Markdown,
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs } from '@wirevault/core-wasm';
+	import SshExport from './SshExport.vue';
 	import TotpCode from './TotpCode.vue';
 
 	const props = defineProps<{
 		field: FieldJs;
 		label: string;
 		leak?: number;
+		// Names the files of an SSH key export.
+		title?: string;
 	}>();
 	// Fired when the user copies a value.
 	const emit = defineEmits<{ copied: [] }>();
@@ -39,6 +42,7 @@
 				publicKey: string;
 				fingerprint: string;
 				keyType: string;
+				comment?: string;
 			}
 	);
 	const address = computed(() => {
@@ -96,6 +100,7 @@
 					:label="copyLabel(t('vault.sshPublic'))"
 					@click="emit('copied')"
 				/>
+				<SshExport :ssh="ssh" :title="title ?? ''" />
 				<div v-if="ssh.privateKey" class="flex flex-col gap-1">
 					<span class="text-sm">{{ t('vault.sshPrivate') }}</span>
 					<pre

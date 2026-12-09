@@ -1,0 +1,410 @@
+import type {
+	ExportHistoryJs,
+	ExportItemJs,
+	ExportPayloadJs,
+	ImportResultJs,
+	ImportWarningJs,
+	ItemJs,
+} from '@wirevault/core-wasm';
+import { onBeforeUnmount, watch } from 'vue';
+import {
+	cryptoApi,
+	openImportSession,
+	type ImportApi,
+} from '../crypto/cryptoApi';
+import { i18n } from '../i18n';
+import { useItemsStore } from '../stores/items';
+import { useVaultStore } from '../stores/vault';
+import { uuidv7 } from './uuid';
+import * as api from './vaultApi';
+import type { ImportItem } from './vaultApi';
+
+const MIB = 1024 * 1024;
+export const MAX_IMPORT_FILE = 64 * MIB;
+const BATCH_ITEMS = 100;
+const BATCH_BYTES = 6 * MIB;
+// The server's body limit is 8 MiB; a little room for the JSON around the items.
+const BODY_BYTES = 8 * MIB - 64 * 1024;
+const MAX_HISTORY = 100;
+const MAX_FOLDER_NAME = 200;
+const FIRST_VERSION = 1;
+const SCHEMA_VERSION = 1;
+
+// A JSON round trip drops reactive proxies so the worker can receive the value.
+const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+/// Lock always wins: every transfer step checks this and stops with `LOCKED`.
+function guardOf(alive: () => boolean, signal: AbortSignal) {
+	return () => {
+		if (signal.aborted || !alive()) throw new Error('LOCKED');
+	};
+}
+
+/// An abort signal that fires when the vault locks or the page is left, with a
+/// hook to drop the caller's intermediate data.
+export function useTransferJob(onAbort: () => void) {
+	const vault = useVaultStore();
+	let controller = new AbortController();
+	function abort() {
+		controller.abort();
+		controller = new AbortController();
+		onAbort();
+	}
+	watch(
+		() => vault.status,
+		(status) => {
+			if (status !== 'unlocked') abort();
+		}
+	);
+	onBeforeUnmount(abort);
+	return { signal: () => controller.signal };
+}
+
+/// Runs `work` in a fresh import worker and terminates it afterwards, or as
+/// soon as `signal` fires.
+export async function inImportWorker<T>(
+	signal: AbortSignal,
+	work: (api: ImportApi) => Promise<T>
+): Promise<T> {
+	if (signal.aborted) throw new Error('LOCKED');
+	const session = openImportSession();
+	const stop = () => session.terminate();
+	signal.addEventListener('abort', stop);
+	try {
+		return await Promise.race([
+			work(session.api),
+			new Promise<never>((_, reject) =>
+				signal.addEventListener('abort', () =>
+					reject(new Error('LOCKED'))
+				)
+			),
+		]);
+	} finally {
+		signal.removeEventListener('abort', stop);
+		session.terminate();
+	}
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+/// Hands text to the browser as a file. The Object URL lives a moment longer:
+/// Firefox can cancel the download if it dies right after the click.
+export function download(name: string, content: string, type: string) {
+	const url = URL.createObjectURL(new Blob([content], { type }));
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = name;
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/// `<title>.<extension>` without characters file systems refuse.
+export const fileName = (title: string, extension: string) =>
+	// eslint-disable-next-line no-control-regex
+	`${title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'ssh-key'}.${extension}`;
+
+// The creation time is in the UUIDv7 of the item; other ids fall back.
+function createdAt(id: string, fallback: string) {
+	if (!/^[0-9a-f]{8}-[0-9a-f]{4}-7/.test(id)) return fallback;
+	return new Date(
+		parseInt(id.replace(/-/g, '').slice(0, 12), 16)
+	).toISOString();
+}
+
+/// All items of the open vaults as an export payload. The history comes page
+/// by page from the server and is decrypted here; versions that do not open
+/// are left out.
+export async function buildPayload(
+	options: { history: boolean; trashed: boolean },
+	signal: AbortSignal
+): Promise<ExportPayloadJs> {
+	const store = useItemsStore();
+	const ctx = store.transferContext();
+	const guard = guardOf(ctx.alive, signal);
+	const history = new Map<
+		string,
+		(ExportHistoryJs & { revision: number })[]
+	>();
+
+	if (options.history)
+		for (const vault of store.vaults) {
+			let after: string | undefined;
+			do {
+				guard();
+				const page = await useVaultStore().withProof(() =>
+					api.vaultHistory(vault.id, after)
+				);
+				guard();
+				for (const e of page.entries) {
+					const key = ctx.itemKeys.get(e.itemId);
+					if (!key) continue;
+					try {
+						const item = await cryptoApi.openItem(
+							key.handle,
+							e.data,
+							e.itemId,
+							e.itemKeyVersion,
+							e.schemaVersion
+						);
+						const list = history.get(e.itemId) ?? [];
+						list.push({
+							item,
+							createdAt: e.createdAt,
+							revision: e.revision,
+						});
+						history.set(e.itemId, list);
+					} catch {
+						// A version that does not open stays out of the file.
+					}
+				}
+				after = page.next ?? undefined;
+			} while (after);
+		}
+	guard();
+
+	const items: ExportItemJs[] = [];
+	for (const entry of store.items.values()) {
+		if (!options.trashed && entry.deletedAt) continue;
+		const meta = store.metas.get(entry.id);
+		items.push({
+			item: entry.item,
+			folderId: store.folders.some((f) => f.id === meta?.folderId)
+				? meta!.folderId
+				: null,
+			tags: meta?.tags ?? [],
+			favorite: meta?.favorite ?? false,
+			trashed: !!entry.deletedAt,
+			createdAt: createdAt(entry.id, entry.updatedAt),
+			updatedAt: entry.updatedAt,
+			history: (history.get(entry.id) ?? [])
+				.sort((a, b) => a.revision - b.revision)
+				.map(({ item, createdAt }) => ({ item, createdAt })),
+		});
+	}
+	return clean({
+		exportedAt: new Date().toISOString(),
+		folders: store.folders.map((f) => ({
+			id: f.id,
+			parentId: f.parentId,
+			name: f.name,
+		})),
+		items,
+	});
+}
+
+export async function exportEncrypted(password: string, signal: AbortSignal) {
+	const payload = await buildPayload(
+		{ history: true, trashed: true },
+		signal
+	);
+	const file = await cryptoApi.sealExport(password, payload);
+	if (signal.aborted) throw new Error('LOCKED');
+	download(`wirevault-export-${today()}.wvx.json`, file, 'application/json');
+}
+
+/// Unencrypted; no trash, no history.
+export async function exportCsvFile(signal: AbortSignal) {
+	const payload = await buildPayload(
+		{ history: false, trashed: false },
+		signal
+	);
+	const csv = await cryptoApi.exportCsv(payload);
+	if (signal.aborted) throw new Error('LOCKED');
+	download(`wirevault-export-${today()}.csv`, csv, 'text/csv');
+}
+
+/// A batch failed: the earlier ones are stored and a second import would
+/// duplicate them.
+export class ImportBatchError extends Error {
+	constructor(
+		readonly batches: number,
+		readonly total: number,
+		readonly items: number,
+		readonly reason: unknown
+	) {
+		super('IMPORT_BATCH');
+	}
+}
+
+export type ImportProgress = {
+	phase: 'seal' | 'send';
+	done: number;
+	total: number;
+};
+export type ImportOutcome = {
+	items: number;
+	folders: number;
+	warnings: ImportWarningJs[];
+};
+
+/// Seals the result under new ids and keys and sends it in batches of at most
+/// 100 items and 6 MiB. An item over 6 MiB goes alone; over the body limit it
+/// loses its oldest history versions until it fits.
+export async function runImport(
+	result: ImportResultJs,
+	signal: AbortSignal,
+	onProgress: (progress: ImportProgress) => void
+): Promise<ImportOutcome> {
+	const store = useItemsStore();
+	const ctx = store.transferContext();
+	const guard = guardOf(ctx.alive, signal);
+	const vaultId = store.vaults.find((v) => ctx.vaultKeys.has(v.id))?.id;
+	if (!vaultId || ctx.dataKey === undefined)
+		throw new Error('VAULT_NOT_FOUND');
+	const vk = ctx.vaultKeys.get(vaultId)!;
+	const dataKey = ctx.dataKey;
+	const warnings = [...result.warnings];
+	const warn = (rowOrIndex: number, code: string) =>
+		warnings.push({ rowOrIndex, code, detail: '' });
+
+	// Folders by path: reuse what exists, create the rest, parents first.
+	const folderIds = new Map<string, string>();
+	async function folderOf(path: string | null) {
+		let parent: string | null = null;
+		let walked = '';
+		for (const raw of (path ?? '').split('/')) {
+			const name = raw.trim().slice(0, MAX_FOLDER_NAME);
+			if (!name) continue;
+			walked += '/' + name;
+			let id: string | undefined =
+				folderIds.get(walked) ??
+				store.folders.find(
+					(f) => f.parentId === parent && f.name === name
+				)?.id;
+			if (!id) {
+				guard();
+				id = (await store.createFolder(name, parent)).id;
+			}
+			folderIds.set(walked, id);
+			parent = id;
+		}
+		return parent;
+	}
+	for (const path of result.folders) await folderOf(path);
+
+	const sealed: { entry: ImportItem; index: number }[] = [];
+	for (const [index, imported] of result.items.entries()) {
+		guard();
+		onProgress({ phase: 'seal', done: index, total: result.items.length });
+		const id = uuidv7();
+		const key = await cryptoApi.newSymmetricKey();
+		try {
+			const seal = (item: ItemJs) =>
+				cryptoApi.sealItem(key, id, FIRST_VERSION, clean(item));
+			const item = clean(imported.item);
+			if (item.title === '')
+				item.title = i18n.global.t('transfer.untitled');
+			const kept = imported.history.slice(-MAX_HISTORY);
+			if (kept.length < imported.history.length)
+				warn(index, 'HISTORY_TRUNCATED');
+			const entry: ImportItem = {
+				id,
+				itemKey: await cryptoApi.sealItemKey(
+					vk.handle,
+					key,
+					vaultId,
+					vk.version
+				),
+				itemKeyVersion: FIRST_VERSION,
+				vaultKeyVersion: vk.version,
+				schemaVersion: SCHEMA_VERSION,
+				data: await seal(item),
+			};
+			if (imported.trashed) entry.trashed = true;
+			if (kept.length)
+				entry.history = await Promise.all(
+					kept.map(async (h) => ({
+						data: await seal(h),
+						schemaVersion: SCHEMA_VERSION,
+						itemKeyVersion: FIRST_VERSION,
+					}))
+				);
+			const folderId = await folderOf(imported.folder);
+			const meta = (tags: string[]) => ({
+				folderId,
+				tags,
+				favorite: imported.favorite,
+				lastUsedAt: null,
+			});
+			const tags = imported.tags
+				.filter((t) => t.length <= 64)
+				.slice(0, 50);
+			const sealMeta = (list: string[]) =>
+				cryptoApi.sealUserData(
+					dataKey,
+					'item-meta',
+					ctx.userId,
+					id,
+					meta(list)
+				);
+			let sealedMeta = await sealMeta(tags);
+			// The server caps a sealed meta at 4096 characters.
+			if (sealedMeta.length > 4096) sealedMeta = await sealMeta([]);
+			entry.meta = sealedMeta;
+			sealed.push({ entry, index });
+		} finally {
+			void cryptoApi.releaseKey(key).catch(() => {});
+		}
+	}
+
+	// Plan the batches.
+	const sizeOf = (e: ImportItem) => JSON.stringify(e).length;
+	const batches: ImportItem[][] = [];
+	let current: ImportItem[] = [];
+	let currentBytes = 0;
+	const flush = () => {
+		if (current.length) batches.push(current);
+		current = [];
+		currentBytes = 0;
+	};
+	for (const { entry, index } of sealed) {
+		let size = sizeOf(entry);
+		if (size > BODY_BYTES && entry.history?.length) {
+			while (entry.history.length && size > BODY_BYTES) {
+				entry.history.shift();
+				size = sizeOf(entry);
+			}
+			warn(index, 'HISTORY_TRUNCATED');
+		}
+		if (size > BODY_BYTES) {
+			warn(index, 'ITEM_TOO_LARGE');
+			continue;
+		}
+		if (size > BATCH_BYTES) {
+			flush();
+			batches.push([entry]);
+		} else {
+			if (
+				current.length >= BATCH_ITEMS ||
+				currentBytes + size > BATCH_BYTES
+			)
+				flush();
+			current.push(entry);
+			currentBytes += size;
+		}
+	}
+	flush();
+
+	let savedItems = 0;
+	for (const [done, batch] of batches.entries()) {
+		guard();
+		onProgress({ phase: 'send', done, total: batches.length });
+		try {
+			await useVaultStore().withProof(() =>
+				api.importItems(vaultId, batch)
+			);
+		} catch (reason) {
+			throw new ImportBatchError(
+				done,
+				batches.length,
+				savedItems,
+				reason
+			);
+		}
+		savedItems += batch.length;
+	}
+	guard();
+	// Show the new items; the result is stored either way.
+	await store.load().catch(() => {});
+	return { items: savedItems, folders: folderIds.size, warnings };
+}
