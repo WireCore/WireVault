@@ -2,6 +2,7 @@ import prisma from 'database';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { conflict } from 'utils/revision';
+import { Prisma } from '../generated/prisma/client';
 
 export type Role = 'read' | 'write' | 'manage';
 const RANK: Record<Role, number> = { read: 1, write: 2, manage: 3 };
@@ -72,9 +73,33 @@ export async function create(
 		grant: { envelope: string };
 	}
 ) {
+	const exists = () => new HttpError(409, ErrorCodes.VAULT_EXISTS);
 	if (await prisma.vault.findUnique({ where: { id: input.id } })) {
-		throw new HttpError(409, ErrorCodes.INVALID_PAYLOAD, 'vault id exists');
+		throw exists();
 	}
+	try {
+		return await createRows(userId, input);
+	} catch (error) {
+		// A parallel create of the same id won the race.
+		if (
+			error instanceof Prisma.PrismaClientKnownRequestError &&
+			error.code === 'P2002'
+		) {
+			throw exists();
+		}
+		throw error;
+	}
+}
+
+function createRows(
+	userId: string,
+	input: {
+		id: string;
+		name: string;
+		keyVersion: number;
+		grant: { envelope: string };
+	}
+) {
 	return prisma.$transaction(async (tx) => {
 		const vault = await tx.vault.create({
 			data: {
@@ -122,6 +147,9 @@ export async function rename(
 export async function remove(userId: string, id: string, revision: number) {
 	await requireAccess(userId, id, 'manage');
 	await prisma.$transaction(async (tx) => {
+		// Lock the row first: an item insert takes a shared lock on it through
+		// its foreign key, so none can commit between the count and the delete.
+		await tx.$queryRaw`SELECT id FROM Vault WHERE id = ${id} FOR UPDATE`;
 		if (await tx.item.count({ where: { vaultId: id, purgedAt: null } })) {
 			throw new HttpError(409, ErrorCodes.VAULT_NOT_EMPTY);
 		}

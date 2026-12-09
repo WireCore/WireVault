@@ -77,6 +77,10 @@ export async function create(
 			if (error.code === 'P2002') {
 				throw new HttpError(409, ErrorCodes.ITEM_EXISTS);
 			}
+			// The vault was removed after the access check.
+			if (error.code === 'P2003') {
+				throw new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
+			}
 		}
 		throw error;
 	}

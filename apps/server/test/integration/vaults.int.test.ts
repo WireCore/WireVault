@@ -91,3 +91,31 @@ test('folder subtree delete and item meta revisions', async () => {
 	});
 	await folders.putMeta('u1', I, 1, 'm2');
 });
+
+test('item create racing a vault remove: never a live item cascaded away', async () => {
+	await items.trash('u1', I, 1);
+	await items.purge('u1', I, 2);
+	for (let round = 0; round < 10; round++) {
+		const vid = uuid(100 + round);
+		const iid = uuid(200 + round);
+		await vaults.create('u1', {
+			id: vid,
+			name: 'wv1.xc20p.a.b',
+			keyVersion: 1,
+			grant: { envelope: 'wv1.x25519-xc20p.a.b.c' },
+		});
+		const [create, remove] = await Promise.allSettled([
+			items.create('u1', { ...fields, id: iid, vaultId: vid, data: 'x' }),
+			vaults.remove('u1', vid, 1),
+		]);
+		const item = await prisma.item.findUnique({ where: { id: iid } });
+		const vault = await prisma.vault.findUnique({ where: { id: vid } });
+		if (item) {
+			expect(vault).not.toBeNull();
+			expect(remove).toMatchObject({ reason: { code: 'VA-NE' } });
+		} else {
+			expect(vault).toBeNull();
+			expect(create).toMatchObject({ reason: { status: 404 } });
+		}
+	}
+});

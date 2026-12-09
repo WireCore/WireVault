@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
+import { Prisma } from '../../src/generated/prisma/client';
 import prismaMock from '../helpers/prisma';
 import {
 	create,
@@ -79,4 +80,48 @@ test('vault delete with live items → 409 VA-NE', async () => {
 		code: 'VA-NE',
 	});
 	expect(prismaMock.vault.deleteMany).not.toHaveBeenCalled();
+});
+
+test('create with an existing vault id, or a P2002 race → 409 VA-EX', async () => {
+	const input = {
+		id: 'v1',
+		name: 'n',
+		keyVersion: 1,
+		grant: { envelope: 'e' },
+	};
+	prismaMock.vault.findUnique.mockResolvedValue(vault);
+	await expect(create('u', input)).rejects.toMatchObject({
+		status: 409,
+		code: 'VA-EX',
+	});
+	prismaMock.vault.findUnique.mockResolvedValue(null);
+	prismaMock.vault.create.mockRejectedValue(
+		new Prisma.PrismaClientKnownRequestError('dup', {
+			code: 'P2002',
+			clientVersion: 'x',
+		})
+	);
+	await expect(create('u', input)).rejects.toMatchObject({
+		status: 409,
+		code: 'VA-EX',
+	});
+});
+
+test('remove locks the vault row before it counts items', async () => {
+	prismaMock.vaultGrant.findFirst.mockResolvedValue(grant('manage'));
+	prismaMock.item.count.mockResolvedValue(0);
+	prismaMock.vault.deleteMany.mockResolvedValue({ count: 1 });
+	const order: string[] = [];
+	prismaMock.$queryRaw.mockImplementation(
+		async (sql: TemplateStringsArray) => {
+			order.push(sql.join('?'));
+		}
+	);
+	prismaMock.item.count.mockImplementation(async () => {
+		order.push('count');
+		return 0;
+	});
+	await remove('u', 'v1', 3);
+	expect(order[0]).toMatch(/FOR UPDATE/);
+	expect(order[1]).toBe('count');
 });
