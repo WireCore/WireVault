@@ -116,36 +116,34 @@
 			@cancel="pending = null"
 		/>
 
-		<template v-if="org.role !== 'member'">
-			<div class="flex flex-col gap-2">
-				<Checkbox
-					:key="toggleKey"
-					:checked="org.policy.adminsSeeAllVaults"
-					data-testid="policy-toggle"
-					@update:checked="setSeeAll(!!$event)"
-					>{{ t('orgs.adminsSeeAll') }}</Checkbox
-				>
-				<p>{{ t('orgs.adminsSeeAllHint') }}</p>
-			</div>
+		<div v-if="org.role !== 'member'" class="flex flex-col gap-2">
+			<Checkbox
+				:key="toggleKey"
+				:checked="org.policy.adminsSeeAllVaults"
+				data-testid="policy-toggle"
+				@update:checked="setSeeAll(!!$event)"
+				>{{ t('orgs.adminsSeeAll') }}</Checkbox
+			>
+			<p>{{ t('orgs.adminsSeeAllHint') }}</p>
+		</div>
 
-			<div class="flex flex-col gap-2">
-				<h3 class="font-semibold">{{ t('orgs.orgKeyFingerprint') }}</h3>
-				<template v-if="org.orgKey">
-					<Fingerprint :public-key="org.orgKey.publicKey" />
-					<p>
-						{{
-							orgs.orgKeyHandle(org.id)
-								? t('orgs.verified')
-								: t('orgs.notVerified')
-						}}
-					</p>
-					<Alert v-if="org.orgKey.stale" status="warn">{{
-						t('orgs.rotationRecommended')
-					}}</Alert>
-				</template>
-				<p v-else>{{ t('orgs.noOrgKey') }}</p>
-			</div>
-		</template>
+		<div class="flex flex-col gap-2">
+			<h3 class="font-semibold">{{ t('orgs.orgKeyFingerprint') }}</h3>
+			<template v-if="org.orgKey">
+				<Fingerprint :public-key="org.orgKey.publicKey" />
+				<p>
+					{{
+						orgs.orgKeyHandle(org.id)
+							? t('orgs.verified')
+							: t('orgs.notVerified')
+					}}
+				</p>
+				<Alert v-if="org.orgKey.stale" status="warn">{{
+					t('orgs.rotationRecommended')
+				}}</Alert>
+			</template>
+			<p v-else>{{ t('orgs.noOrgKey') }}</p>
+		</div>
 
 		<div class="flex flex-wrap gap-2">
 			<Button

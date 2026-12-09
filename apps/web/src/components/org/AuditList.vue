@@ -81,9 +81,9 @@
 					<tr v-if="open === e.id" data-testid="audit-detail">
 						<td colspan="5">
 							<dl>
-								<dt>IP</dt>
+								<dt>{{ t('orgs.auditIp') }}</dt>
 								<dd>{{ e.ip ?? '–' }}</dd>
-								<dt>User agent</dt>
+								<dt>{{ t('orgs.auditUserAgent') }}</dt>
 								<dd>{{ e.userAgent ?? '–' }}</dd>
 							</dl>
 						</td>
