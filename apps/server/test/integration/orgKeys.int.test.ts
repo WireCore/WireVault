@@ -257,7 +257,19 @@ test('owner sets org keys once; second PUT is 409 O-KE; a plain member gets 403 
 	expect(
 		await prisma.orgKeyGrant.findMany({ where: { orgId } })
 	).toMatchObject([{ memberId: ownerMember, keyId: 1, envelope: WRAP }]);
-	expect(await events('org.keys.create')).toHaveLength(1);
+	// Events from the /api/v1 routes carry address and user agent.
+	for (const action of [
+		'org.keys.create',
+		'member.key.create',
+		'orgkey.grant',
+	]) {
+		expect(await events(action)).toMatchObject([
+			{
+				ip: expect.stringMatching(/^10\.12\./),
+				userAgent: expect.any(String),
+			},
+		]);
+	}
 
 	const again = await setKeys(owner, orgId, false);
 	expect([again.statusCode, again.json().code]).toEqual([409, 'O-KE']);
@@ -438,6 +450,8 @@ test('fulfilling an org_key request stores the grant, writes orgkey.grant and ke
 			actorUserId: owner.id,
 			targetId: request.id,
 			data: { kind: 'org_key', memberId: adminId },
+			ip: expect.stringMatching(/^10\.12\./),
+			userAgent: expect.any(String),
 		},
 	]);
 	// Every owner and admin but the one who granted: admin2 and other.
@@ -736,7 +750,12 @@ test('policy off deletes org grants; policy on creates vault_org requests for va
 			.adminsSeeAllVaults
 	).toBe(false);
 	expect(await events('org.policy.update')).toMatchObject([
-		{ orgId, actorUserId: owner.id, data: { adminsSeeAllVaults: false } },
+		{
+			orgId,
+			actorUserId: owner.id,
+			data: { adminsSeeAllVaults: false },
+			ip: expect.stringMatching(/^10\.12\./),
+		},
 	]);
 
 	const on = await api('PATCH', `/api/v1/orgs/${orgId}/policy`, owner, {
@@ -865,6 +884,8 @@ test('audit is readable by owner and admin only, newest first, paginated with be
 	// Events of one transaction share a millisecond: compare as a set.
 	expect(all.map((e) => e.action).sort()).toEqual(
 		[
+			'member.invite',
+			'member.invite',
 			'member.key.create',
 			'member.key.create',
 			'member.join',
@@ -891,7 +912,7 @@ test('audit is readable by owner and admin only, newest first, paginated with be
 		pages.push(page.map((e) => e.id));
 		before = page.at(-1)!.id;
 	}
-	expect(pages.map((p) => p.length)).toEqual([4, 3]);
+	expect(pages.map((p) => p.length)).toEqual([4, 4, 1]);
 	expect(pages.flat()).toEqual(all.map((e) => e.id));
 
 	const plain = await api('GET', url, member);
@@ -975,4 +996,117 @@ test('members list shows keys to every member and the org key grant to managers 
 	});
 	const plain = await api('GET', `/api/v1/orgs/${orgId}/invitations`, member);
 	expect([plain.statusCode, plain.json().code]).toEqual([403, 'A-NATR']);
+});
+
+test('with D36 on, the sole manager of a vault whose org grant is still pending cannot be removed or leave (409 O-LM)', async () => {
+	const owner = await account('owner');
+	const manager = await account('manager');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const managerId = await join(owner, orgId, manager, 'member');
+	await setMembershipKey(manager, orgId, 3);
+	const policy = (adminsSeeAllVaults: boolean) =>
+		api('PATCH', `/api/v1/orgs/${orgId}/policy`, owner, {
+			adminsSeeAllVaults,
+		});
+	expect((await policy(false)).statusCode).toBe(204);
+	// Created while D36 was off: no org grant.
+	const vault = await orgVault(
+		orgId,
+		[{ memberId: managerId, role: 'manage' }],
+		false
+	);
+	expect((await policy(true)).statusCode).toBe(204);
+	expect(await prisma.keyRequest.findMany()).toMatchObject([
+		{ kind: 'vault_org', vaultId: vault },
+	]);
+
+	const removed = await remove(owner, orgId, managerId);
+	expect([removed.statusCode, removed.json().code]).toEqual([409, 'O-LM']);
+	expect(removed.json().vaultIds).toEqual([vault]);
+	const left = await leave(manager, orgId);
+	expect([left.statusCode, left.json().code]).toEqual([409, 'O-LM']);
+	expect(left.json().vaultIds).toEqual([vault]);
+	expect(
+		await prisma.vaultGrant.count({ where: { granteeId: managerId } })
+	).toBe(1);
+	expect(await prisma.keyRequest.count()).toBe(1);
+
+	// Once the org grant exists, the manager may go.
+	const [request] = await keyRequests(manager);
+	expect((await fulfil(manager, request.id)).statusCode).toBe(204);
+	expect((await leave(manager, orgId)).statusCode).toBe(200);
+});
+
+test('inviting and cancelling an invitation are audited without the email', async () => {
+	const owner = await account('owner');
+	const orgId = await createOrg(owner);
+	const invited = await auth('organization/invite-member', owner, {
+		email: 'later@example.com',
+		role: 'admin',
+		organizationId: orgId,
+	});
+	const invitationId = invited.json<{ id: string }>().id;
+	const cancelled = await auth('organization/cancel-invitation', owner, {
+		invitationId,
+	});
+	expect(cancelled.statusCode).toBe(200);
+
+	for (const action of ['member.invite', 'member.invite.cancel']) {
+		const [event] = await events(action);
+		expect(event).toMatchObject({
+			orgId,
+			actorUserId: owner.id,
+			targetType: 'invitation',
+			targetId: invitationId,
+			data: { invitationId, role: 'admin' },
+			ip: expect.stringMatching(/^10\.12\./),
+		});
+		expect(JSON.stringify(event.data)).not.toContain('later@');
+	}
+});
+
+test('a plain member cannot remove someone else, and nothing of ours changes', async () => {
+	const owner = await account('owner');
+	const admin = await account('admin2');
+	const pending = await account('pending');
+	const member = await account('member');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const adminId = await join(owner, orgId, admin, 'admin');
+	await join(owner, orgId, pending, 'admin');
+	await join(owner, orgId, member, 'member');
+	await setMembershipKey(admin, orgId, 3);
+	await setMembershipKey(pending, orgId, 4);
+	const forAdmin = (await prisma.keyRequest.findMany()).find(
+		(r) => r.memberId === adminId
+	)!;
+	await fulfil(owner, forAdmin.id);
+	const vault = await orgVault(orgId, [
+		{ memberId: adminId, role: 'manage' },
+	]);
+	const snapshot = async () => ({
+		members: await prisma.member.count(),
+		membershipKeys: await prisma.membershipKey.count(),
+		vaultGrants: await prisma.vaultGrant.count(),
+		orgKeyGrants: await prisma.orgKeyGrant.count(),
+		requests: await prisma.keyRequest.count(),
+		keyStale: (
+			await prisma.vault.findUniqueOrThrow({ where: { id: vault } })
+		).keyStale,
+		stale: (await prisma.orgKey.findUniqueOrThrow({ where: { orgId } }))
+			.stale,
+	});
+	const before = await snapshot();
+
+	const refused = await remove(member, orgId, adminId);
+
+	expect(refused.statusCode).toBeGreaterThanOrEqual(400);
+	expect(await snapshot()).toEqual(before);
+	expect(before).toMatchObject({
+		requests: 1,
+		keyStale: false,
+		stale: false,
+	});
+	expect(await events('member.remove')).toHaveLength(0);
 });

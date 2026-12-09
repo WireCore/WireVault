@@ -34,11 +34,14 @@ export async function requireMember(
 	return member;
 }
 
-/// The org vaults that would be left without a member grant `manage` while
-/// D36 is off (or `policyOff`, as if it were), not counting the grants of
-/// `excludeMemberId` and the grant `excludeGrantId`. Locks the org key row
-/// first, so that two changes cannot each leave the other as last manager;
-/// call it at the start of the transaction that makes the change.
+/// The org vaults that would be left without anyone who manages them: no
+/// active member grant `manage` (not counting the grants of `excludeMemberId`
+/// and the grant `excludeGrantId`) and, while D36 is on (unless `policyOff`),
+/// no org grant either. A vault whose org grant is still a pending `vault_org`
+/// request counts as without one. With an exclusion only vaults the excluded
+/// grants manage are reported. Locks the org key row first, so that two
+/// changes cannot each leave the other as last manager; call it at the start
+/// of the transaction that makes the change.
 export async function lastManagerViolations(
 	tx: Tx,
 	orgId: string,
@@ -51,9 +54,8 @@ export async function lastManagerViolations(
 	const [orgKey] = await tx.$queryRaw<{ adminsSeeAllVaults: unknown }[]>`
 		SELECT adminsSeeAllVaults FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
 	// Without keys there are no org vaults.
-	if (!orgKey || (Boolean(orgKey.adminsSeeAllVaults) && !opts.policyOff)) {
-		return [];
-	}
+	if (!orgKey) return [];
+	const policyOn = Boolean(orgKey.adminsSeeAllVaults) && !opts.policyOff;
 	const exclude = [
 		...(opts.excludeMemberId ? [{ granteeId: opts.excludeMemberId }] : []),
 		...(opts.excludeGrantId ? [{ id: opts.excludeGrantId }] : []),
@@ -61,14 +63,47 @@ export async function lastManagerViolations(
 	const vaults = await tx.vault.findMany({
 		where: {
 			ownerOrgId: orgId,
-			grants: {
-				none: {
-					granteeType: 'member',
-					role: 'manage',
-					state: 'active',
-					...(exclude.length > 0 ? { NOT: exclude } : {}),
+			AND: [
+				{
+					grants: {
+						none: {
+							granteeType: 'member',
+							role: 'manage',
+							state: 'active',
+							...(exclude.length > 0 ? { NOT: exclude } : {}),
+						},
+					},
 				},
-			},
+				// Only what the excluded grants actually manage: an unrelated
+				// vault never blocks a removal.
+				...(exclude.length > 0
+					? [
+							{
+								grants: {
+									some: {
+										granteeType: 'member',
+										role: 'manage',
+										state: 'active',
+										OR: exclude,
+									},
+								},
+							},
+						]
+					: []),
+				...(policyOn
+					? [
+							{
+								grants: {
+									none: {
+										granteeType: 'org',
+										granteeId: orgId,
+										state: 'active',
+									},
+								},
+							},
+						]
+					: []),
+			],
 		},
 		select: { id: true },
 		orderBy: { id: 'asc' },
