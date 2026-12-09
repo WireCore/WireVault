@@ -348,7 +348,7 @@ const run = promisify(execFile);
 
 test('reset-2fa script resets by email and fails cleanly for an unknown email', async () => {
 	await seedVictim();
-	const script = ['tsx', 'scripts/reset-2fa.ts'];
+	const script = ['tsx', 'src/scripts/reset-2fa.ts'];
 
 	const ok = await run('npx', [...script, 'v@example.com']);
 	expect(ok.stdout.trim().split('\n')).toHaveLength(1);

@@ -73,10 +73,16 @@ docker run --rm -e DATABASE_URL=... -w /app/apps/server <image> npx prisma migra
 
 If an account has lost its authenticator app, backup codes and passkeys, the instance admin resets its two-factor sign-in under Users (a fresh sign-in is required). The user is signed out everywhere and gets a mail when SMTP is set; the master password is not affected.
 
-If the only admin is locked out (for example with "require two-factor" on), reset the account from the command line inside the server container:
+If the only admin is locked out (for example with "require two-factor" on), reset the account from the command line inside the server container. Production image (working directory `/app`):
 
 ```bash
-docker compose exec wirevault_dev sh -c 'cd /workspace && npm run reset-2fa -w @wirevault/server -- admin@example.com'
+docker compose exec <server-service> node apps/server/dist/scripts/reset-2fa.js admin@example.com
+```
+
+Dev container (build first, the script runs from `dist/`):
+
+```bash
+docker compose exec wirevault_dev sh -c 'cd /workspace && npm run build -w @wirevault/server && npm run reset-2fa -w @wirevault/server -- admin@example.com'
 ```
 
 The script removes TOTP, backup codes and passkeys of that account, ends its sessions and prints one line. It exits with code 1 for an unknown email. It reads the database from `DATABASE_URL`, like the server.
