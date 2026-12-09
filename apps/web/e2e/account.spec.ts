@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { expect, test as base, type Page } from '@playwright/test';
+import { assertE2eDatabase } from './database';
 
 // Strong enough for the strength check, different from each other.
 const LOGIN_PASSWORD = 'Login-Pw!4f7Qz9Lm2Xv';
@@ -104,6 +105,7 @@ test.setTimeout(90_000);
 let recoveryCodes: string[] = [];
 
 test.beforeAll(() => {
+	assertE2eDatabase();
 	// The other browser's worker may have signed in just before this one starts.
 	authTimes.push(Date.now(), Date.now());
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
