@@ -351,3 +351,18 @@ fn unknown_type_without_value_round_trips_and_merges() {
         Err(CoreError::ItemInvalid)
     );
 }
+
+#[test]
+fn merge_conflicts_are_sorted() {
+    let base = item(vec![text("z", "1"), text("a", "1")]);
+    let mut mine = base.clone();
+    mine.title = "mine".into();
+    mine.sections[0].fields[0].value = Some(json!("m"));
+    mine.sections[0].fields[1].value = Some(json!("m"));
+    let mut theirs = base.clone();
+    theirs.title = "theirs".into();
+    theirs.sections[0].fields[0].value = Some(json!("t"));
+    theirs.sections[0].fields[1].value = Some(json!("t"));
+    let r = merged(&base, &mine, &theirs);
+    assert_eq!(r.conflicts, ["a", "title", "z"]);
+}

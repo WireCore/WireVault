@@ -153,3 +153,124 @@ export async function history(userId: string, id: string) {
 		orderBy: { revision: 'desc' },
 	});
 }
+
+const ROW_CHARS = 1_000_000;
+
+/// Slices rows so one INSERT stays well below MariaDB's max_allowed_packet.
+function* batches<T extends { data: string }>(rows: T[]) {
+	let batch: T[] = [];
+	let size = 0;
+	for (const row of rows) {
+		if (batch.length && size + row.data.length > ROW_CHARS) {
+			yield batch;
+			batch = [];
+			size = 0;
+		}
+		batch.push(row);
+		size += row.data.length;
+	}
+	if (batch.length) yield batch;
+}
+
+type ImportEntry = ItemFields & {
+	id: string;
+	trashed?: boolean;
+	meta?: string;
+	history?: { data: string; schemaVersion: number; itemKeyVersion: number }[];
+};
+
+/// All or nothing: the whole batch is one transaction. The history becomes
+/// revisions 1..n, the item n + 1.
+export async function importItems(
+	userId: string,
+	vaultId: string,
+	entries: ImportEntry[]
+) {
+	await requireAccess(userId, vaultId, 'write');
+	const now = new Date();
+	try {
+		await prisma.$transaction(
+			async (tx) => {
+				const ids = entries.map((e) => e.id);
+				if (await tx.item.count({ where: { id: { in: ids } } })) {
+					throw new HttpError(409, ErrorCodes.ITEM_EXISTS);
+				}
+				const rows = entries.map((e) => ({
+					id: e.id,
+					vaultId,
+					itemKey: e.itemKey,
+					itemKeyVersion: e.itemKeyVersion,
+					vaultKeyVersion: e.vaultKeyVersion,
+					schemaVersion: e.schemaVersion,
+					data: e.data,
+					revision: (e.history?.length ?? 0) + 1,
+					deletedAt: e.trashed ? now : null,
+				}));
+				for (const batch of batches(rows)) {
+					await tx.item.createMany({ data: batch });
+				}
+				const history = entries.flatMap((e) =>
+					(e.history ?? []).map((h, i) => ({
+						itemId: e.id,
+						revision: i + 1,
+						...h,
+					}))
+				);
+				for (const batch of batches(history)) {
+					await tx.itemHistory.createMany({ data: batch });
+				}
+				const metas = entries.flatMap((e) =>
+					e.meta ? [{ userId, itemId: e.id, data: e.meta }] : []
+				);
+				for (const batch of batches(metas)) {
+					await tx.itemUserMeta.createMany({ data: batch });
+				}
+			},
+			{ timeout: 60_000 }
+		);
+	} catch (error) {
+		if (error instanceof Prisma.PrismaClientKnownRequestError) {
+			// The same id twice in one batch, or a parallel import won.
+			if (error.code === 'P2002') {
+				throw new HttpError(409, ErrorCodes.ITEM_EXISTS);
+			}
+			// The vault was removed after the access check.
+			if (error.code === 'P2003') {
+				throw new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
+			}
+		}
+		throw error;
+	}
+}
+
+/// One page of the history of the vault's live items, ordered by id (stable,
+/// not chronological: clients group by item and sort by revision).
+export async function exportHistory(
+	userId: string,
+	vaultId: string,
+	after: string | undefined,
+	limit: number
+) {
+	await requireAccess(userId, vaultId, 'read');
+	const rows = await prisma.itemHistory.findMany({
+		where: {
+			item: { vaultId, purgedAt: null },
+			...(after ? { id: { gt: after } } : {}),
+		},
+		orderBy: { id: 'asc' },
+		take: limit + 1,
+	});
+	const entries = rows.slice(0, limit).map((h) => ({
+		id: h.id,
+		itemId: h.itemId,
+		revision: h.revision,
+		itemKeyVersion: h.itemKeyVersion,
+		schemaVersion: h.schemaVersion,
+		data: h.data,
+		createdAt: h.createdAt,
+	}));
+	return {
+		entries,
+		next: rows.length > limit ? entries[limit - 1].id : null,
+	};
+}

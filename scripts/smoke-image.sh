@@ -87,3 +87,10 @@ echo "ok breach range without session 401"
 user=$(docker exec "$app" id -un)
 [ "$user" = node ] || fail "runs as '$user', expected node"
 echo "ok runs as node"
+
+# The emergency script ships in the image (WORKDIR /app): unknown email, exit 1, one line.
+status=0
+out=$(docker exec "$app" node apps/server/dist/scripts/reset-2fa.js nobody@example.invalid 2>&1) || status=$?
+[ "$status" = 1 ] || fail "reset-2fa exited with $status, expected 1"
+[ "$(printf '%s\n' "$out" | wc -l)" = 1 ] || fail "reset-2fa printed more than one line: $out"
+echo "ok reset-2fa unknown email exits 1"

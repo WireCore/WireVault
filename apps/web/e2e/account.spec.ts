@@ -8,6 +8,7 @@ import {
 	MASTER_PASSWORD,
 	NEW_MASTER_PASSWORD,
 	authTimes,
+	freshTotp,
 	pace,
 	readCodesAndContinue,
 	setMasterPassword,
@@ -137,8 +138,9 @@ test('recover with a recovery code sets a new master password; the code is marke
 		if (await reauth.isVisible({ timeout: 3_000 }).catch(() => false)) {
 			await reauth.fill(LOGIN_PASSWORD);
 			await pace(); // the re-sign-in counts, too
+			// The recovery runs again by itself after the confirmation.
 			await page
-				.getByRole('button', { name: 'Recover', exact: true })
+				.getByRole('button', { name: 'Confirm', exact: true })
 				.click();
 		}
 	};
@@ -160,6 +162,107 @@ test('recover with a recovery code sets a new master password; the code is marke
 			'This recovery code does not fit, or it was already used.'
 		)
 	).toBeVisible();
+});
+
+test('two-factor sign-in: set up with QR and secret, sign in with the code, turn off', async ({
+	page,
+	csp,
+}) => {
+	await signIn(page, ADMIN);
+	await unlock(page, NEW_MASTER_PASSWORD);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	const section = page.getByTestId('two-factor');
+	await section.getByRole('button', { name: 'Turn on', exact: true }).click();
+	await section.getByLabel('Login password').fill(LOGIN_PASSWORD);
+	await section.getByRole('button', { name: 'Confirm' }).click();
+	await expect(section.locator('svg[role=img]')).toBeVisible();
+	await shot(page, 'two-factor-setup');
+	const secret = ((await section.locator('code').innerText()) ?? '').replace(
+		/\s/g,
+		''
+	);
+	await section
+		.getByLabel('Code from your app')
+		.fill(await freshTotp(secret));
+	await section
+		.getByRole('button', { name: 'Turn on two-factor sign-in' })
+		.click();
+	await expect(section.locator('ul.font-mono li')).toHaveCount(10);
+	await section.getByText('I have stored the backup codes safely').click();
+	await section.getByRole('button', { name: 'Done' }).click();
+	await expect(section.getByText('Two-factor sign-in is on.')).toBeVisible();
+
+	// Sign in again: password first, then the second step.
+	await page.getByRole('button', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	await page.goto('/login');
+	await submitCredentials(page, ADMIN, 'Sign in');
+	await expect(page.getByTestId('totp-form')).toBeVisible();
+	await shot(page, 'two-factor-step');
+	await page.getByLabel('Code from your app').fill(await freshTotp(secret));
+	await page.getByRole('button', { name: 'Verify' }).click();
+	await expect(page).toHaveURL(/\/unlock$/);
+	await unlock(page, NEW_MASTER_PASSWORD);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	await section.getByRole('button', { name: 'Turn off' }).click();
+	await section.getByLabel('Login password').fill(LOGIN_PASSWORD);
+	await section.getByRole('button', { name: 'Confirm' }).click();
+	await expect(section.getByText('Two-factor sign-in is off.')).toBeVisible();
+	// The verify call shares the sign-in limiter's window: leave it empty.
+	await pace();
+	await pace();
+	expect(csp).toEqual([]);
+});
+
+test('passkey: add, sign in without a password, delete', async ({
+	page,
+	browserName,
+	csp,
+}) => {
+	test.skip(
+		browserName !== 'chromium',
+		'Needs the CDP virtual authenticator, which only Chromium has'
+	);
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send('WebAuthn.enable');
+	await cdp.send('WebAuthn.addVirtualAuthenticator', {
+		options: {
+			protocol: 'ctap2',
+			transport: 'internal',
+			hasResidentKey: true,
+			hasUserVerification: true,
+			isUserVerified: true,
+		},
+	});
+	await signIn(page, ADMIN);
+	await unlock(page, NEW_MASTER_PASSWORD);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	const section = page.getByTestId('passkeys');
+	await section.getByLabel('Name of the passkey').fill('E2E key');
+	await section.getByRole('button', { name: 'Add passkey' }).click();
+	await expect(section.getByText('E2E key')).toBeVisible();
+	await shot(page, 'passkeys');
+
+	await page.getByRole('button', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	// With a passkey and without TOTP the password alone is refused (A-PK).
+	await submitCredentials(page, ADMIN, 'Sign in');
+	await expect(
+		page.getByText('This account signs in with a passkey.')
+	).toBeVisible();
+	await expect(page).toHaveURL(/\/login$/);
+	await pace();
+	await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+	await expect(page).toHaveURL(/\/unlock$/);
+	await unlock(page, NEW_MASTER_PASSWORD);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	await section.getByRole('button', { name: 'Delete' }).click();
+	await page
+		.getByRole('button', { name: 'Delete', exact: true })
+		.last()
+		.click();
+	await expect(section.getByText('No passkeys yet.')).toBeVisible();
+	expect(csp).toEqual([]);
 });
 
 test('no CSP violation during the whole flow', async ({ page, csp }) => {

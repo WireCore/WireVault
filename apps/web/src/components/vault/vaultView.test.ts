@@ -86,6 +86,8 @@ async function mountVault(url = '/', locale = 'en') {
 			{ path: '/', name: 'home', component: VaultView },
 			{ path: '/items/:id', name: 'item', component: VaultView },
 			{ path: '/settings', name: 'settings', component: stub },
+			{ path: '/health', name: 'health', component: stub },
+			{ path: '/transfer', name: 'transfer', component: stub },
 			{ path: '/admin', name: 'admin', component: stub },
 			{ path: '/login', name: 'login', component: stub },
 			{ path: '/unlock', name: 'unlock', component: stub },
@@ -312,7 +314,9 @@ test('unknown type without a value still shows the notice; boolean false shows N
 });
 
 test('unreadable item shows the notice and opens no detail', async () => {
-	useItemsStore().unreadable = new Set(['broken']);
+	useItemsStore().unreadable = new Map([
+		['broken', { revision: 1, deletedAt: null }],
+	]);
 	put(item('note', 'Fine'));
 	const { wrapper } = await mountVault();
 	const row = wrapper.get('[data-testid=unreadable-row]');
@@ -450,4 +454,70 @@ test('locking while the route stays put still drops the draft', async () => {
 	await flushPromises();
 	expect(wrapper.find('[data-testid=item-editor]').exists()).toBe(false);
 	expect(document.body.innerHTML).not.toContain('secret draft');
+});
+
+test('a load error offers "try again" and a second attempt fills the view', async () => {
+	const items = useItemsStore();
+	items.vaults = [];
+	const load = vi
+		.spyOn(items, 'load')
+		.mockRejectedValueOnce(new Error('net'))
+		.mockResolvedValueOnce(undefined);
+	const { wrapper } = await mountVault();
+	expect(wrapper.text()).toContain(en.vault.loadFailed);
+	await wrapper.get('[data-testid=load-retry]').trigger('click');
+	await flushPromises();
+	expect(load).toHaveBeenCalledTimes(2);
+	expect(wrapper.text()).not.toContain(en.vault.loadFailed);
+});
+
+test('unreadable items can be moved to the trash and, there, deleted permanently', async () => {
+	const items = useItemsStore();
+	items.unreadable = new Map([
+		['live', { revision: 1, deletedAt: null }],
+		['dead', { revision: 2, deletedAt: '2026-02-01T00:00:00Z' }],
+	]);
+	const trash = vi.spyOn(items, 'trash').mockResolvedValue(undefined);
+	const purge = vi.spyOn(items, 'purge').mockResolvedValue(undefined);
+	const { wrapper } = await mountVault();
+	expect(wrapper.findAll('[data-testid=unreadable-row]')).toHaveLength(1);
+	expect(wrapper.find('[data-testid=unreadable-purge]').exists()).toBe(false);
+	await wrapper.get('[data-testid=unreadable-trash]').trigger('click');
+	expect(trash).toHaveBeenCalledWith('live');
+
+	await wrapper
+		.findAll('a')
+		.find((a) => a.text() === en.vault.filterTrash)!
+		.trigger('click');
+	await flushPromises();
+	expect(wrapper.find('[data-testid=unreadable-trash]').exists()).toBe(false);
+	ui.confirm.mockResolvedValueOnce(true);
+	await wrapper.get('[data-testid=unreadable-purge]').trigger('click');
+	await flushPromises();
+	expect(purge).toHaveBeenCalledWith('dead');
+	// An unreadable item in the trash is enough for "Empty trash".
+	expect(wrapper.find('[data-testid=empty-trash]').exists()).toBe(true);
+});
+
+test('empty trash reports "1 of 3 not deleted" with a reload action', async () => {
+	const items = useItemsStore();
+	vi.spyOn(items, 'emptyTrash').mockResolvedValue({ total: 3, failed: 1 });
+	const load = vi.spyOn(items, 'load').mockResolvedValue(undefined);
+	const id = put(item('note', 'Gone'));
+	items.items.get(id)!.deletedAt = '2026-02-01T00:00:00Z';
+	const { wrapper } = await mountVault();
+	await wrapper
+		.findAll('a')
+		.find((a) => a.text() === en.vault.filterTrash)!
+		.trigger('click');
+	ui.confirm.mockResolvedValueOnce(true);
+	await wrapper.get('[data-testid=empty-trash]').trigger('click');
+	await flushPromises();
+	expect(wrapper.get('[data-testid=action-error]').text()).toContain(
+		en.organize.emptyTrashPartial
+			.replace('{failed}', '1')
+			.replace('{total}', '3')
+	);
+	await wrapper.get('[data-testid=action-reload]').trigger('click');
+	expect(load).toHaveBeenCalledTimes(1);
 });

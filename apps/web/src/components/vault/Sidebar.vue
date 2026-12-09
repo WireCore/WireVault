@@ -136,6 +136,12 @@
 			</Tree>
 		</div>
 		<nav class="flex flex-col gap-1 px-3">
+			<RouterLink :to="{ name: 'health' }">{{
+				t('health.nav')
+			}}</RouterLink>
+			<RouterLink :to="{ name: 'transfer' }">{{
+				t('transfer.nav')
+			}}</RouterLink>
 			<RouterLink :to="{ name: 'settings' }">{{
 				t('home.settings')
 			}}</RouterLink>

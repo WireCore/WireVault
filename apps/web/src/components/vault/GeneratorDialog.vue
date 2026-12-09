@@ -153,6 +153,7 @@
 						{{ t('editor.generator.separator') }}
 						<Input
 							v-model="separator"
+							maxlength="3"
 							data-testid="gen-separator"
 						/>
 					</label>

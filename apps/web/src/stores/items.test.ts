@@ -146,7 +146,7 @@ test('an item whose key fails to open lands in unreadable, others load', async (
 	});
 	await items.load();
 	expect([...items.items.keys()].sort()).toEqual(['a', 'c']);
-	expect([...items.unreadable]).toEqual(['b']);
+	expect([...items.unreadable.keys()]).toEqual(['b']);
 });
 
 test('load of an unreadable vault marks its items unreadable; purged tombstones are skipped', async () => {
@@ -161,7 +161,7 @@ test('load of an unreadable vault marks its items unreadable; purged tombstones 
 		})
 	);
 	await items.load();
-	expect([...items.unreadable]).toEqual(['a']);
+	expect([...items.unreadable.keys()]).toEqual(['a']);
 	expect(items.items.size).toBe(0);
 });
 
@@ -429,4 +429,101 @@ test('a vault name that does not open falls back to a placeholder and keeps the 
 	expect(items.vaults.map((v) => v.name)).toEqual([en.vault.unreadableName]);
 	expect([...items.items.keys()]).toEqual(['a']);
 	expect(items.unreadable.size).toBe(0);
+});
+
+test('emptyTrash continues after a 409 and reports 1 of 3 not deleted', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(
+		syncOf({
+			items: ['a', 'b', 'c'].map((id) =>
+				itemDto(id, { deletedAt: '2026-01-02T00:00:00Z' })
+			),
+		})
+	);
+	await items.load();
+	api.purgeItem.mockImplementation(async (id: string) => {
+		if (id === 'b') throw apiError('S-CF', 409);
+	});
+	await expect(items.emptyTrash()).resolves.toEqual({ total: 3, failed: 1 });
+	expect(api.purgeItem).toHaveBeenCalledTimes(3);
+	expect([...items.items.keys()]).toEqual(['b']);
+});
+
+test('unreadable items keep id, revision and trash state; trash and purge need no decryption', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(
+		syncOf({
+			items: [
+				itemDto('x', { revision: 4 }),
+				itemDto('y', {
+					revision: 7,
+					deletedAt: '2026-01-02T00:00:00Z',
+				}),
+				itemDto('z', {
+					revision: 2,
+					deletedAt: '2026-01-02T00:00:00Z',
+				}),
+			],
+		})
+	);
+	crypto.openItemKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	await items.load();
+	expect(items.unreadable.get('x')).toMatchObject({
+		revision: 4,
+		deletedAt: null,
+	});
+	api.trashItem.mockResolvedValue({ revision: 5 });
+	await items.trash('x');
+	expect(api.trashItem).toHaveBeenCalledWith('x', 4);
+	expect(items.unreadable.get('x')?.deletedAt).not.toBeNull();
+	api.purgeItem.mockResolvedValue(undefined);
+	await items.purge('y');
+	expect(api.purgeItem).toHaveBeenCalledWith('y', 7);
+	expect(items.unreadable.has('y')).toBe(false);
+	// emptyTrash includes the unreadable ones in the trash (x was trashed above).
+	await expect(items.emptyTrash()).resolves.toEqual({ total: 2, failed: 0 });
+	expect(api.purgeItem).toHaveBeenCalledWith('x', 5);
+	expect(api.purgeItem).toHaveBeenCalledWith('z', 2);
+	expect(items.unreadable.size).toBe(0);
+	expect(crypto.openItem).not.toHaveBeenCalled();
+});
+
+// Two tabs of one browser share navigator.locks; the sync is the server's truth.
+test('two tabs unlocking first time create one private vault', async () => {
+	let tail: Promise<unknown> = Promise.resolve();
+	const request = vi.fn(
+		(_name: string, fn: () => Promise<unknown>) =>
+			(tail = tail.then(fn, fn))
+	);
+	vi.stubGlobal('navigator', { ...navigator, locks: { request } });
+	try {
+		let created = false;
+		api.sync.mockImplementation(async () =>
+			syncOf({ vaults: created ? [vaultDto] : [] })
+		);
+		api.createVault.mockImplementation(async () => {
+			await new Promise((r) => setTimeout(r, 5));
+			created = true;
+			return vaultDto;
+		});
+		crypto.sealVaultName.mockResolvedValue('wv1.xc20p.n.n');
+		crypto.wrapVaultKey.mockResolvedValue('wv1.x25519-xc20p.e.n.c');
+		const [one, two] = [createPinia(), createPinia()];
+		for (const p of [one, two]) {
+			setActivePinia(p);
+			useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+		}
+		await Promise.all([
+			useItemsStore(one).load(),
+			useItemsStore(two).load(),
+		]);
+		expect(api.createVault).toHaveBeenCalledTimes(1);
+		expect(request).toHaveBeenCalledWith(
+			'wirevault-default-vault',
+			expect.any(Function)
+		);
+		expect(useItemsStore(two).vaults).toHaveLength(1);
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

@@ -38,3 +38,17 @@ test('a messageerror rejects pending calls', async () => {
 	worker.dispatchEvent(new Event('messageerror'));
 	await expect(pending).rejects.toThrow('unreadable');
 });
+
+test('an error reply keeps a numeric row', async () => {
+	const { worker, call } = setup();
+	const promise = call({ type: 'x' });
+	worker.dispatchEvent(
+		Object.assign(new Event('message'), {
+			data: { id: 0, error: 'IMPORT_FORMAT', row: 4 },
+		})
+	);
+	await expect(promise).rejects.toMatchObject({
+		message: 'IMPORT_FORMAT',
+		row: 4,
+	});
+});

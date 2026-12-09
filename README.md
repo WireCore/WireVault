@@ -6,9 +6,9 @@ WebAssembly), a Vue web app and a browser extension.
 
 The design is in [BAUPLAN.md](BAUPLAN.md).
 
-## Phase 1a status
+## Phase 1c status
 
-Phase 1a covers accounts: setup of the first admin, sign-in, invitations, master password, recovery codes, unlock and the admin area. There are no vault entries yet. Do not operate the image publicly until Phase 1d.
+Phases 1a to 1c cover accounts (setup of the first admin, sign-in, invitations, master password, recovery codes, unlock, admin area), the vault (items, folders, tags, trash, history), two-factor sign-in (TOTP, backup codes, passkeys, optionally required for everyone), the security report (leaked, weak and reused passwords), encrypted and CSV export, import from Bitwarden, Chrome, Edge, Firefox and generic CSV, and SSH key export. Do not operate the image publicly until Phase 1d.
 
 The protocol for clients (formats, KDF bounds, flows, endpoints) is in [docs/CLIENT.md](docs/CLIENT.md).
 
@@ -68,3 +68,21 @@ docker run --rm -e DATABASE_URL=... -w /app/apps/server <image> npx prisma migra
 | `REGISTRATION`                                                                               | `invite`     | After the first account (the instance admin): `invite` needs an invitation, `open` lets anyone in. Other values abort startup.                                                    |
 | `INVITE_TTL_HOURS`                                                                           | `168`        | How long an invitation stays valid.                                                                                                                                               |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` (`_FILE`), `SMTP_FROM` | empty        | Optional mail. `SMTP_FROM` is required when `SMTP_HOST` is set. Without mail there is no address confirmation and no password reset by the user; invitations come back as a link. |
+
+## Locked out?
+
+If an account has lost its authenticator app, backup codes and passkeys, the instance admin resets its two-factor sign-in under Users (a fresh sign-in is required). The user is signed out everywhere and gets a mail when SMTP is set; the master password is not affected.
+
+If the only admin is locked out (for example with "require two-factor" on), reset the account from the command line inside the server container. Production image (working directory `/app`):
+
+```bash
+docker compose exec <server-service> node apps/server/dist/scripts/reset-2fa.js admin@example.com
+```
+
+Dev container (build first, the script runs from `dist/`):
+
+```bash
+docker compose exec wirevault_dev sh -c 'cd /workspace && npm run build -w @wirevault/server && npm run reset-2fa -w @wirevault/server -- admin@example.com'
+```
+
+The script removes TOTP, backup codes and passkeys of that account, ends its sessions and prints one line. It exits with code 1 for an unknown email. It reads the database from `DATABASE_URL`, like the server.

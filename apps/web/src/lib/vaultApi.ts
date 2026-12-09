@@ -44,6 +44,18 @@ export type HistoryDto = {
 	data: string;
 	createdAt: string;
 };
+export type HistoryEntryDto = HistoryDto & { id: string; itemId: string };
+export type ImportItem = {
+	id: string;
+	itemKey: string;
+	itemKeyVersion: number;
+	vaultKeyVersion: number;
+	schemaVersion: number;
+	data: string;
+	trashed?: boolean;
+	meta?: string;
+	history?: { data: string; schemaVersion: number; itemKeyVersion: number }[];
+};
 export type Revision = { revision: number };
 export type ItemFields = {
 	itemKey: string;
@@ -131,6 +143,20 @@ export const purgeItem = (id: string, revision: number) =>
 
 export const itemHistory = (id: string) =>
 	apiFetch<HistoryDto[]>(`/api/v1/items/${enc(id)}/history`);
+
+/// One page of the version history of all items of a vault, ordered by id.
+export const vaultHistory = (vaultId: string, after?: string) =>
+	apiFetch<{ entries: HistoryEntryDto[]; next: string | null }>(
+		`/api/v1/vaults/${enc(vaultId)}/history?limit=500` +
+			(after ? `&after=${enc(after)}` : '')
+	);
+
+/// All or nothing: one request is one transaction on the server.
+export const importItems = (vaultId: string, items: ImportItem[]) =>
+	apiFetch<{ imported: number }>(
+		`/api/v1/vaults/${enc(vaultId)}/items/import`,
+		{ method: 'POST', body: { items } }
+	);
 
 /// `revision` is the stored one; omit it while the item has no metadata yet.
 export const putMeta = (id: string, data: string, revision?: number) =>

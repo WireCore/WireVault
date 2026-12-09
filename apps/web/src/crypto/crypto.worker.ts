@@ -2,6 +2,7 @@ import init, {
 	breachCount,
 	breachQuery,
 	deriveUserDataKey,
+	exportSshKey,
 	generatePassphrase,
 	generatePassword,
 	generateSshKey,
@@ -92,6 +93,8 @@ const handlers = {
 	generatePassphrase,
 	generateSshKey,
 	importSshKey,
+	// Import parsing and the export files run in import.worker.ts.
+	exportSshKey,
 } as Record<string, (...args: never[]) => unknown>;
 
 const ready = init(wasmUrl);
@@ -110,6 +113,8 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 	} catch (error) {
 		reply({
 			error: error instanceof Error ? error.message : String(error),
+			// IMPORT_FORMAT carries the failing row.
+			row: (error as { row?: unknown })?.row,
 		});
 	}
 };

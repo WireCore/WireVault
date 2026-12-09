@@ -13,6 +13,7 @@
 	import { cryptoApi } from '../../crypto/cryptoApi';
 	import { errorCode } from '../../lib/errors';
 	import { uuidv7 } from '../../lib/uuid';
+	import { useHealthStore } from '../../stores/health';
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { FIELD_TYPES, emptyValue } from './editorModel';
 	import FieldEditor from './FieldEditor.vue';
@@ -23,6 +24,7 @@
 	const i18n = useI18n();
 	const { t } = i18n;
 	const items = useItemsStore();
+	const health = useHealthStore();
 
 	// A JSON round trip: plain objects, and no `undefined` values that wasm
 	// would read as null.
@@ -88,6 +90,7 @@
 	// What a conflict entry (a field id, a section id or `title`) is called.
 	function nameOf(id: string) {
 		if (id === 'title') return t('editor.title');
+		if (id === 'type') return t('editor.itemType');
 		for (const s of draft.value.sections) {
 			if (s.id === id) return sectionLabel(s) || id;
 			const f = s.fields.find((x) => x.id === id);
@@ -122,6 +125,8 @@
 					}),
 				});
 			emit('saved', saved);
+			// Not awaited: the notice appears at the field when the check is done.
+			void health.checkSaved(saved.id, saved.item, base);
 		} catch (e) {
 			error.value = messageOf(e);
 		} finally {
@@ -221,9 +226,13 @@
 			<Button data-testid="save" :disabled="busy" @click="save">{{
 				t('editor.save')
 			}}</Button>
-			<Button variant="secondary" data-testid="cancel" @click="cancel">{{
-				t('editor.cancel')
-			}}</Button>
+			<Button
+				variant="secondary"
+				data-testid="cancel"
+				:disabled="busy"
+				@click="cancel"
+				>{{ t('editor.cancel') }}</Button
+			>
 		</div>
 	</article>
 </template>

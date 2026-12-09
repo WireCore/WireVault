@@ -1,6 +1,14 @@
 import { betterAuth } from 'better-auth';
-import { APIError } from 'better-auth/api';
+import type { AuthContext } from '@better-auth/core';
+import {
+	APIError,
+	createAuthMiddleware,
+	getSessionFromCtx,
+} from 'better-auth/api';
+import { twoFactor } from 'better-auth/plugins';
+import { passkey } from '@better-auth/passkey';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
+import { deleteSessionCookie } from 'better-auth/cookies';
 import prisma from 'database';
 import { sendVerificationMail } from 'lib/mails';
 import { toLocale } from 'lib/locale';
@@ -10,6 +18,9 @@ import { decideRole, registrationScope } from 'services/InstanceService';
 import { BETTER_AUTH_SECRET, PUBLIC_URL, SMTP_HOST } from 'globals';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
+import { takeVerifyAttempt } from 'lib/verifyLimit';
+import { FRESH_MS, passkeyOptions } from 'lib/passkey';
+import { isRequired } from 'services/TwoFactorPolicyService';
 
 /// The client better-auth talks to. During a sign-up it is the transaction of
 /// `inRegistration` (which holds the registration lock), otherwise the plain
@@ -32,6 +43,96 @@ function toLoginPage(url: string): string {
 	return link.toString();
 }
 
+/// The account a verify request is for: the session's user, or the one the
+/// sign-in challenge cookie belongs to. Unknown: the endpoint refuses it itself.
+async function verifyingUserId(ctx: {
+	context: AuthContext;
+	getSignedCookie: (
+		name: string,
+		secret: string
+	) => Promise<string | false | null>;
+}): Promise<string | null> {
+	const session = await getSessionFromCtx(ctx as never);
+	if (session) return session.user.id;
+	const cookie = ctx.context.createAuthCookie('two_factor');
+	const identifier = await ctx.getSignedCookie(
+		cookie.name,
+		ctx.context.secret
+	);
+	if (!identifier) return null;
+	const found =
+		await ctx.context.internalAdapter.findVerificationValue(identifier);
+	return found?.value ?? null;
+}
+
+/// Under `require-2fa` the last second factor of an account cannot be removed
+/// (A-2FL): deleting the last passkey while TOTP is off, or switching TOTP off
+/// without a passkey. An unknown session or passkey is left to the endpoint.
+async function keepLastFactor(ctx: {
+	path: string;
+	body?: unknown;
+	context: AuthContext;
+}): Promise<void> {
+	if (!(await isRequired())) return;
+	const session = await getSessionFromCtx(ctx as never);
+	if (!session) return;
+	const userId = session.user.id;
+	const deleting = ctx.path === '/passkey/delete-passkey';
+	const id = (ctx.body as { id?: unknown } | undefined)?.id;
+	const passkeys = await prisma.passkey.count({
+		where: {
+			userId,
+			...(deleting && typeof id === 'string' ? { id: { not: id } } : {}),
+		},
+	});
+	const totpLeft = deleting
+		? Boolean(
+				(
+					await prisma.user.findUnique({
+						where: { id: userId },
+						select: { twoFactorEnabled: true },
+					})
+				)?.twoFactorEnabled
+			)
+		: false;
+	if (passkeys === 0 && !totpLeft) {
+		throw new APIError('FORBIDDEN', {
+			code: ErrorCodes.TWO_FACTOR_LAST,
+			message: ErrorCodes.TWO_FACTOR_LAST,
+		});
+	}
+}
+
+/// Like the A-RA rule of the API: the session must be at most 10 minutes old
+/// (better-auth's own limit is a day). No session: the endpoint refuses it.
+async function requireFreshSession(ctx: { context: AuthContext }) {
+	const session = await getSessionFromCtx(ctx as never);
+	if (
+		session &&
+		Date.now() - new Date(session.session.createdAt).getTime() > FRESH_MS
+	) {
+		throw new APIError('FORBIDDEN', {
+			code: ErrorCodes.AUTH_REAUTH_REQUIRED,
+			message: ErrorCodes.AUTH_REAUTH_REQUIRED,
+		});
+	}
+}
+
+/// Adding a passkey is adding a permanent second factor: the session must be
+/// fresh, and the registration may not open a session of its own.
+async function guardPasskeyRegistration(ctx: {
+	path: string;
+	body?: unknown;
+	context: AuthContext;
+}): Promise<void> {
+	await requireFreshSession(ctx);
+	if ((ctx.body as { createSession?: unknown } | undefined)?.createSession) {
+		throw new APIError('BAD_REQUEST', {
+			message: 'createSession is not supported',
+		});
+	}
+}
+
 export const auth = betterAuth({
 	// Given explicitly rather than left to better-auth's own reading of the
 	// environment, so that the secret can also come from a file (`_FILE`).
@@ -40,7 +141,100 @@ export const auth = betterAuth({
 	// Three attempts per ten seconds for sign-in and sign-up, three per minute
 	// for mails. Enabled regardless of `NODE_ENV`. `routes/auth.route.ts` sets
 	// the address from `request.ip`; the counter lives in memory.
-	rateLimit: { enabled: true },
+	rateLimit: {
+		enabled: true,
+		// Per address and path; replaces the plugin's own 3 per 10 s. The
+		// per-account limit is the `before` hook below.
+		customRules: {
+			'/two-factor/verify-totp': { window: 60, max: 5 },
+			'/two-factor/verify-backup-code': { window: 60, max: 5 },
+		},
+	},
+	hooks: {
+		// 5 verify attempts per minute and account, whatever the address.
+		before: createAuthMiddleware(async (ctx) => {
+			// Both hand out with the password alone what needs the second
+			// factor: a new fresh session (revokeOtherSessions) or the TOTP
+			// secret. The web app uses neither.
+			if (
+				ctx.path === '/change-password' ||
+				ctx.path === '/two-factor/get-totp-uri'
+			) {
+				throw new APIError('FORBIDDEN', {
+					code: ErrorCodes.AUTH_ROUTE_DISABLED,
+					message: ErrorCodes.AUTH_ROUTE_DISABLED,
+				});
+			}
+			if (
+				ctx.path === '/passkey/generate-register-options' ||
+				ctx.path === '/passkey/verify-registration'
+			) {
+				await guardPasskeyRegistration(ctx);
+				return;
+			}
+			if (ctx.path === '/two-factor/generate-backup-codes') {
+				await requireFreshSession(ctx);
+				return;
+			}
+			if (ctx.path === '/two-factor/disable') {
+				await requireFreshSession(ctx);
+				await keepLastFactor(ctx);
+				return;
+			}
+			if (ctx.path === '/passkey/delete-passkey') {
+				await keepLastFactor(ctx);
+				return;
+			}
+			if (
+				ctx.path !== '/two-factor/verify-totp' &&
+				ctx.path !== '/two-factor/verify-backup-code'
+			) {
+				return;
+			}
+			// "Trust this device" would let later sign-ins (and the A-RA
+			// re-login) skip the second step; the plugin has no switch for it.
+			if (
+				(ctx.body as { trustDevice?: unknown } | undefined)?.trustDevice
+			) {
+				throw new APIError('BAD_REQUEST', {
+					message: 'trustDevice is not supported',
+				});
+			}
+			const userId = await verifyingUserId(ctx);
+			if (userId && !takeVerifyAttempt(userId)) {
+				throw new APIError('TOO_MANY_REQUESTS', {
+					message: 'Too many requests. Please try again later.',
+				});
+			}
+		}),
+		// A passkey counts as second factor, but the twoFactor plugin only
+		// stops a password sign-in when TOTP is on: an account with a passkey
+		// and without TOTP signs in with the passkey only (A-PK).
+		after: createAuthMiddleware(async (ctx) => {
+			if (ctx.path !== '/sign-in/email') return;
+			const data = ctx.context.newSession;
+			if (
+				!data ||
+				(data.user as { twoFactorEnabled?: boolean }).twoFactorEnabled
+			) {
+				return;
+			}
+			if (
+				(await prisma.passkey.count({
+					where: { userId: data.user.id },
+				})) === 0
+			) {
+				return;
+			}
+			deleteSessionCookie(ctx);
+			await ctx.context.internalAdapter.deleteSession(data.session.token);
+			ctx.context.setNewSession(null);
+			throw new APIError('FORBIDDEN', {
+				code: ErrorCodes.AUTH_PASSKEY_ONLY,
+				message: ErrorCodes.AUTH_PASSKEY_ONLY,
+			});
+		}),
+	},
 	database: prismaAdapter(scopedClient, { provider: 'mysql' }),
 	user: {
 		additionalFields: {
@@ -119,6 +313,10 @@ export const auth = betterAuth({
 		// create a token without it; without SMTP only the admin gets a link.
 		sendResetPassword: (data) => onResetPassword(data),
 	},
+	plugins: [
+		twoFactor({ issuer: 'WireVault' }),
+		passkey(passkeyOptions(PUBLIC_URL ?? '')),
+	],
 	emailVerification: {
 		sendOnSignUp: Boolean(SMTP_HOST),
 		sendVerificationEmail: async ({ user, url }, request) => {

@@ -17,6 +17,9 @@ const model = () => ({
 const prismaMock = {
 	instanceSetting: model(),
 	user: model(),
+	passkey: model(),
+	twoFactor: model(),
+	session: model(),
 	userKeys: model(),
 	userKeyWrap: model(),
 	keyChallenge: model(),

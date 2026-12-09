@@ -10,7 +10,7 @@ use crate::{core_err, handles, key32, unknown_handle};
 
 /// Like `to_js`, but JSON objects become plain JS objects (not `Map`s) and
 /// `null` stays `null`.
-fn to_js_json<T: Serialize>(v: &T) -> Result<JsValue, JsError> {
+pub(crate) fn to_js_json<T: Serialize>(v: &T) -> Result<JsValue, JsError> {
     let s = serde_wasm_bindgen::Serializer::new()
         .serialize_maps_as_objects(true)
         .serialize_missing_as_null(true);

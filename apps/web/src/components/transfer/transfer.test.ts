@@ -1,0 +1,808 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { createI18n } from 'vue-i18n';
+import { h } from 'vue';
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
+import type { ExportPayloadJs, ItemJs } from '@wirevault/core-wasm';
+import type { HistoryEntryDto, ImportItem } from '../../lib/vaultApi';
+import en from '../../locales/en.json';
+import de from '../../locales/de.json';
+
+const MIB = 1024 * 1024;
+const crypto = vi.hoisted(() => ({
+	deriveUserDataKey: vi.fn(),
+	newSymmetricKey: vi.fn(),
+	unwrapVaultKey: vi.fn(),
+	openVaultName: vi.fn(),
+	openItemKey: vi.fn(),
+	openItem: vi.fn(),
+	sealItemKey: vi.fn(),
+	sealItem:
+		vi.fn<
+			(
+				key: number,
+				id: string,
+				v: number,
+				item: ItemJs
+			) => Promise<string>
+		>(),
+	sealUserData: vi.fn(),
+	openUserData: vi.fn(),
+	releaseKey: vi.fn(),
+	exportSshKey: vi.fn(),
+}));
+// The export files are made in the disposable worker, too.
+const importApi = vi.hoisted(() => ({
+	detectImport: vi.fn(),
+	importFile: vi.fn(),
+	previewCsv: vi.fn(),
+	sealExport:
+		vi.fn<(pw: string, payload: ExportPayloadJs) => Promise<string>>(),
+	exportCsv: vi.fn<(payload: ExportPayloadJs) => Promise<string>>(),
+}));
+const terminate = vi.hoisted(() => vi.fn());
+const api = vi.hoisted(() => ({
+	sync: vi.fn(),
+	createFolder:
+		vi.fn<
+			(body: {
+				id: string;
+				parentId: string | null;
+				name: string;
+			}) => Promise<unknown>
+		>(),
+	importItems:
+		vi.fn<(vaultId: string, items: ImportItem[]) => Promise<unknown>>(),
+	vaultHistory:
+		vi.fn<
+			(
+				vaultId: string,
+				after?: string
+			) => Promise<{ entries: HistoryEntryDto[]; next: string | null }>
+		>(),
+}));
+const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock('../../crypto/cryptoApi', () => ({
+	cryptoApi: crypto,
+	openImportSession: () => ({ api: importApi, terminate }),
+}));
+vi.mock('../../lib/vaultApi', () => api);
+vi.mock('../../lib/authClient', () => ({ authClient: {} }));
+vi.mock('../../stores/vault', async () => {
+	const { defineStore } = await import('pinia');
+	const { ref } = await import('vue');
+	return {
+		useVaultStore: defineStore('vault', () => ({
+			status: ref('unlocked'),
+			unlockedKeys: () => ({ handle: 1, publicKey: new Uint8Array(32) }),
+			withProof: <T>(action: () => Promise<T>) => action(),
+		})),
+	};
+});
+vi.mock('@wirecore/wirelayer-vue', async (original) => ({
+	...(await original<object>()),
+	confirm: ui.confirm,
+}));
+
+import { FileUpload } from '@wirecore/wirelayer-vue';
+import ExportPanel from './ExportPanel.vue';
+import ImportWizard from './ImportWizard.vue';
+import FieldView from '../vault/FieldView.vue';
+import { useItemsStore } from '../../stores/items';
+import { useSessionStore } from '../../stores/session';
+import { useVaultStore } from '../../stores/vault';
+
+const STRONG = 'Zebra-Quilt-Ocean-Lamp-Rocket-42';
+const login = (title: string): ItemJs => ({
+	type: 'login',
+	templateVersion: 1,
+	title,
+	sections: [{ id: 'main', label: null, fields: [] }],
+});
+const dto = (id: string, extra: object = {}) => ({
+	id,
+	vaultId: 'v1',
+	itemKey: 'ik-' + id,
+	itemKeyVersion: 1,
+	vaultKeyVersion: 1,
+	schemaVersion: 1,
+	data: 'data-' + id,
+	revision: 1,
+	deletedAt: null,
+	purgedAt: null,
+	updatedAt: '2026-01-01T00:00:00Z',
+	...extra,
+});
+
+let items: ReturnType<typeof useItemsStore>;
+let mounted: VueWrapper | undefined;
+let downloads: { name: string; blob: Blob; revoked: boolean }[];
+
+beforeEach(async () => {
+	vi.resetAllMocks();
+	setActivePinia(createPinia());
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	let handle = 100;
+	crypto.deriveUserDataKey.mockResolvedValue(50);
+	crypto.newSymmetricKey.mockImplementation(async () => ++handle);
+	crypto.unwrapVaultKey.mockResolvedValue(60);
+	crypto.openVaultName.mockResolvedValue('Private');
+	crypto.openItemKey.mockImplementation(async () => ++handle);
+	crypto.openItem.mockImplementation(async (_k, env: string) =>
+		login(env === 'data-a' ? 'Alpha' : env)
+	);
+	crypto.sealItem.mockImplementation(
+		async (_k, id: string) => 'sealed:' + id
+	);
+	crypto.sealItemKey.mockResolvedValue('wv1.xc20p.k.k');
+	crypto.sealUserData.mockResolvedValue('meta');
+	crypto.openUserData.mockImplementation(async (_k, kind: string) =>
+		kind === 'folder'
+			? 'Work'
+			: { folderId: 'f1', tags: ['t'], favorite: true, lastUsedAt: null }
+	);
+	crypto.releaseKey.mockResolvedValue(undefined);
+	importApi.sealExport.mockResolvedValue('SEALED');
+	importApi.exportCsv.mockResolvedValue('csv,data');
+	api.createFolder.mockResolvedValue({ revision: 1 });
+	api.importItems.mockResolvedValue({ imported: 0 });
+	api.vaultHistory.mockResolvedValue({ entries: [], next: null });
+	api.sync.mockResolvedValue({
+		vaults: [
+			{
+				id: 'v1',
+				name: 'n',
+				keyVersion: 1,
+				revision: 1,
+				role: 'manage',
+				grant: { envelope: 'g', keyVersion: 1 },
+				travelSafe: false,
+				approvalRequired: false,
+			},
+		],
+		items: [dto('a'), dto('b', { deletedAt: '2026-02-01T00:00:00Z' })],
+		folders: [
+			{
+				id: 'f1',
+				parentId: null,
+				name: 'enc',
+				revision: 1,
+				deletedAt: null,
+			},
+		],
+		metas: [{ itemId: 'a', data: 'm', revision: 1 }],
+	});
+	items = useItemsStore();
+	await items.load();
+
+	downloads = [];
+	let n = 0;
+	const blobs = new Map<string, Blob>();
+	URL.createObjectURL = vi.fn((blob: Blob) => {
+		const url = 'blob:' + n++;
+		blobs.set(url, blob);
+		return url;
+	});
+	URL.revokeObjectURL = vi.fn((url: string) => {
+		const d = downloads.find((d) => d.blob === blobs.get(url));
+		if (d) d.revoked = true;
+	});
+	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+		this: HTMLAnchorElement
+	) {
+		downloads.push({
+			name: this.download,
+			blob: blobs.get(this.href)!,
+			revoked: false,
+		});
+	});
+});
+afterEach(() => {
+	mounted?.unmount();
+	mounted = undefined;
+	document.body.innerHTML = '';
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+const i18nPlugin = (locale = 'en') =>
+	createI18n({ legacy: false, locale, messages: { en, de } });
+function mountIt(component: object, props: object = {}, locale = 'en') {
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [{ path: '/', component: { template: '<div />' } }],
+	});
+	mounted = mount(component, {
+		attachTo: document.body,
+		props,
+		global: { plugins: [router, i18nPlugin(locale)] },
+	});
+	return mounted;
+}
+const q = <T extends Element = HTMLElement>(sel: string) =>
+	document.body.querySelector<T>(sel);
+const qa = (sel: string) => [
+	...document.body.querySelectorAll<HTMLElement>(sel),
+];
+const type = async (sel: string, value: string) => {
+	const input =
+		q<HTMLInputElement>(`${sel} input`) ?? q<HTMLInputElement>(sel)!;
+	input.value = value;
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	await flushPromises();
+};
+const click = async (sel: string) => {
+	q(sel)!.click();
+	await flushPromises();
+};
+const text = (sel: string) => q(sel)?.textContent ?? '';
+
+// --- export -------------------------------------------------------------
+
+async function startEncryptedExport(first: string, second: string) {
+	const w = mountIt(ExportPanel);
+	await type('[data-testid=export-password]', first);
+	await type('[data-testid=export-password2]', second);
+	await click('[data-testid=export-encrypted]');
+	return w;
+}
+
+test('encrypted export asks the password twice, checks strength and downloads a .wvx.json', async () => {
+	await startEncryptedExport('short', 'short');
+	expect(text('[data-testid=export-error]')).toContain(en.transfer.weak);
+	await type('[data-testid=export-password]', STRONG);
+	await type('[data-testid=export-password2]', STRONG + 'x');
+	await click('[data-testid=export-encrypted]');
+	expect(text('[data-testid=export-error]')).toContain(en.transfer.mismatch);
+	expect(importApi.sealExport).not.toHaveBeenCalled();
+
+	await type('[data-testid=export-password2]', STRONG);
+	await click('[data-testid=export-encrypted]');
+	// The strength check loads zxcvbn on first use.
+	await vi.waitFor(() => expect(downloads).toHaveLength(1));
+	expect(importApi.sealExport).toHaveBeenCalledTimes(1);
+	expect(importApi.sealExport.mock.calls[0][0]).toBe(STRONG);
+	// The plaintext lived only in the disposable worker, which is gone.
+	expect(terminate).toHaveBeenCalledOnce();
+	expect(downloads).toHaveLength(1);
+	expect(downloads[0].name).toMatch(
+		/^wirevault-export-\d{4}-\d{2}-\d{2}\.wvx\.json$/
+	);
+	expect(await downloads[0].blob.text()).toBe('SEALED');
+	// The object URL dies after the download started, not before.
+	expect(downloads[0].revoked).toBe(false);
+	await vi.waitFor(() => expect(downloads[0].revoked).toBe(true), {
+		timeout: 3000,
+	});
+	// The password field is emptied after the export.
+	expect(q<HTMLInputElement>('[data-testid=export-password]')!.value).toBe(
+		''
+	);
+});
+
+test('export includes trashed items and decrypted history fetched page by page', async () => {
+	api.vaultHistory
+		.mockResolvedValueOnce({
+			entries: [
+				{
+					id: 'h2',
+					itemId: 'a',
+					revision: 2,
+					itemKeyVersion: 1,
+					schemaVersion: 1,
+					data: 'old2',
+					createdAt: '2026-01-03T00:00:00Z',
+				},
+				{
+					id: 'h1',
+					itemId: 'a',
+					revision: 1,
+					itemKeyVersion: 1,
+					schemaVersion: 1,
+					data: 'old1',
+					createdAt: '2026-01-02T00:00:00Z',
+				},
+			],
+			next: 'h2',
+		})
+		.mockResolvedValueOnce({ entries: [], next: null });
+	await startEncryptedExport(STRONG, STRONG);
+	await vi.waitFor(() => expect(downloads).toHaveLength(1));
+	expect(api.vaultHistory.mock.calls.map((c) => c[1])).toEqual([
+		undefined,
+		'h2',
+	]);
+	const payload = importApi.sealExport.mock.calls[0][1];
+	expect(payload.folders).toEqual([
+		{ id: 'f1', parentId: null, name: 'Work' },
+	]);
+	expect(
+		payload.items.map((i: { item: ItemJs }) => i.item.title).sort()
+	).toEqual(['Alpha', 'data-b']);
+	const a = payload.items.find(
+		(i: { item: ItemJs }) => i.item.title === 'Alpha'
+	);
+	expect(a).toMatchObject({
+		folderId: 'f1',
+		tags: ['t'],
+		favorite: true,
+		trashed: false,
+	});
+	// Oldest first, opened with the item key of its item.
+	expect(a!.history.map((h: { item: ItemJs }) => h.item.title)).toEqual([
+		'old1',
+		'old2',
+	]);
+	expect(
+		payload.items.find((i: { trashed: boolean }) => i.trashed)
+	).toBeTruthy();
+	// The plain payload never reaches a log, a URL or storage.
+	expect(JSON.stringify(localStorage)).not.toContain('Alpha');
+});
+
+test('csv export needs the checkbox in the warning dialog', async () => {
+	mountIt(ExportPanel);
+	await click('[data-testid=export-csv]');
+	const confirmButton = () =>
+		q<HTMLButtonElement>('[data-testid=csv-confirm]')!;
+	expect(text('[data-testid=csv-warning]')).toContain(en.transfer.csvWarning);
+	expect(
+		confirmButton().disabled ||
+			confirmButton().getAttribute('aria-disabled') === 'true'
+	).toBe(true);
+	await click('[data-testid=csv-confirm]');
+	expect(importApi.exportCsv).not.toHaveBeenCalled();
+	await click('[role=dialog] input[type=checkbox]');
+	await click('[data-testid=csv-confirm]');
+	expect(importApi.exportCsv).toHaveBeenCalledTimes(1);
+	await flushPromises();
+	expect(terminate).toHaveBeenCalledOnce();
+	// No trash, no history in a CSV.
+	const payload = importApi.exportCsv.mock.calls[0][0];
+	expect(payload.items.map((i: { item: ItemJs }) => i.item.title)).toEqual([
+		'Alpha',
+	]);
+	expect(payload.items[0].history).toEqual([]);
+	expect(api.vaultHistory).not.toHaveBeenCalled();
+	expect(downloads[0].name).toMatch(
+		/^wirevault-export-\d{4}-\d{2}-\d{2}\.csv$/
+	);
+	expect(await downloads[0].blob.text()).toBe('csv,data');
+});
+
+// --- import -------------------------------------------------------------
+
+const imported = (title: string, extra: object = {}) => ({
+	item: login(title),
+	folder: null,
+	tags: [],
+	favorite: false,
+	trashed: false,
+	history: [],
+	createdAt: null,
+	...extra,
+});
+const bytes = new TextEncoder().encode('file');
+async function choose(w: VueWrapper) {
+	const file = new File([bytes], 'in.json');
+	w.findComponent(FileUpload).vm.$emit('filesChange', [file]);
+	await flushPromises();
+}
+
+test('import wizard: detect → password → preview → batches of ≤100 items and ≤6 MiB', async () => {
+	const w = mountIt(ImportWizard);
+	importApi.detectImport.mockResolvedValue({ kind: 'wireVault' });
+	importApi.importFile.mockResolvedValue({
+		folders: ['A', 'A/B'],
+		items: [
+			...Array.from({ length: 249 }, (_, i) =>
+				imported('n' + i, { folder: 'A/B', tags: ['x'] })
+			),
+			imported('with history', {
+				history: [login('h1'), login('h2')],
+				trashed: true,
+			}),
+		],
+		warnings: [{ rowOrIndex: 3, code: 'LINKED_FIELD', detail: 'F' }],
+	});
+	await choose(w);
+	expect(importApi.detectImport).toHaveBeenCalledTimes(1);
+	// Parsing happened in a disposable worker that is gone again.
+	expect(terminate).toHaveBeenCalled();
+	expect(q('[data-testid=import-password]')).not.toBeNull();
+	await type('[data-testid=import-password]', 'pw');
+	await click('[data-testid=import-password-submit]');
+	expect(importApi.importFile.mock.calls[0][1]).toEqual({ password: 'pw' });
+
+	const preview = text('[data-testid=import-preview]');
+	expect(preview).toContain('250');
+	expect(preview).toContain(en.transfer.warning.LINKED_FIELD);
+	// The vault already holds items: the preview says so.
+	expect(preview).toContain(en.transfer.nonEmpty);
+	api.createFolder.mockClear();
+	await click('[data-testid=import-start]');
+
+	// Folders by path, parents first; the existing "Work" is not among them.
+	expect(
+		api.createFolder.mock.calls.map((c) => [
+			c[0].parentId === null,
+			'name' in c[0],
+		])
+	).toEqual([
+		[true, true],
+		[false, true],
+	]);
+	const batches = api.importItems.mock.calls.map(
+		(c) =>
+			c[1] as {
+				id: string;
+				history?: unknown[];
+				trashed?: boolean;
+				meta?: string;
+			}[]
+	);
+	expect(batches.map((b) => b.length)).toEqual([100, 100, 50]);
+	const all = batches.flat();
+	expect(new Set(all.map((i) => i.id)).size).toBe(250);
+	expect(all[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
+	expect(all[0]).toMatchObject({
+		itemKeyVersion: 1,
+		vaultKeyVersion: 1,
+		schemaVersion: 1,
+		meta: 'meta',
+	});
+	const last = all.at(-1)!;
+	expect(last.trashed).toBe(true);
+	expect(last.history).toHaveLength(2);
+	// History is sealed with the same new id and key as the item.
+	const calls = crypto.sealItem.mock.calls.filter((c) => c[1] === last.id);
+	expect(calls).toHaveLength(3);
+	expect(new Set(calls.map((c) => c[0])).size).toBe(1);
+	expect(q('[data-testid=import-done]')).not.toBeNull();
+	expect(text('[data-testid=import-done]')).toContain('250');
+});
+
+test('import batches stay under 6 MiB; a huge item loses its oldest history and says so', async () => {
+	const w = mountIt(ImportWizard);
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: [
+			...Array.from({ length: 5 }, (_, i) => imported('s' + i)),
+			imported('huge', {
+				history: [login('1'), login('2'), login('3'), login('4')],
+			}),
+		],
+		warnings: [],
+	});
+	crypto.sealItem.mockImplementation(async () => 'x'.repeat((5 * MIB) / 2));
+	await choose(w);
+	await flushPromises();
+	await click('[data-testid=import-start]');
+	const batches = api.importItems.mock.calls.map(
+		(c) => c[1] as { data: string; history?: { data: string }[] }[]
+	);
+	const size = (b: unknown) => JSON.stringify(b).length;
+	// Five items of 2.5 MiB: two per batch.
+	expect(batches.slice(0, 3).map((b) => b.length)).toEqual([2, 2, 1]);
+	const hugeBatch = batches.at(-1)!;
+	expect(hugeBatch).toHaveLength(1);
+	expect(size(hugeBatch)).toBeLessThanOrEqual(8 * MIB);
+	expect(hugeBatch[0].history!.length).toBe(2);
+	expect(text('[data-testid=import-done]')).toContain(
+		en.transfer.warning.HISTORY_TRUNCATED
+	);
+	for (const b of batches.slice(0, 3))
+		expect(size(b)).toBeLessThanOrEqual(6 * MIB);
+});
+
+test('generic csv shows mapping with preview rows and imports with it', async () => {
+	const w = mountIt(ImportWizard);
+	importApi.detectImport.mockResolvedValue({
+		kind: 'genericCsv',
+		headers: ['Site', 'User', 'Pass'],
+		delimiter: ';',
+	});
+	importApi.previewCsv.mockResolvedValue([
+		['s1', 'u1', 'p1'],
+		['s2', 'u2', 'p2'],
+	]);
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: [imported('s1')],
+		warnings: [],
+	});
+	await choose(w);
+	expect(importApi.previewCsv).toHaveBeenCalledWith(
+		expect.anything(),
+		';',
+		5
+	);
+	expect(text('[data-testid=csv-preview]')).toContain('s2');
+	expect(text('[data-testid=csv-preview]')).toContain('Pass');
+	const pick = async (field: string, value: string) => {
+		const select = q<HTMLSelectElement>(`[data-testid=map-${field}]`)!;
+		select.value = value;
+		select.dispatchEvent(new Event('change', { bubbles: true }));
+		await flushPromises();
+	};
+	await pick('title', '0');
+	await pick('username', '1');
+	await pick('password', '2');
+	await click('[data-testid=mapping-submit]');
+	expect(importApi.importFile.mock.calls[0][1]).toEqual({
+		mapping: { title: 0, username: 1, password: 2 },
+	});
+	expect(q('[data-testid=import-preview]')).not.toBeNull();
+});
+
+test('wrong password shows DECRYPT_FAILED message; IMPORT_FORMAT shows the row', async () => {
+	const w = mountIt(ImportWizard);
+	importApi.detectImport.mockResolvedValue({ kind: 'wireVault' });
+	importApi.importFile.mockRejectedValueOnce(new Error('DECRYPT_FAILED'));
+	await choose(w);
+	await type('[data-testid=import-password]', 'nope');
+	await click('[data-testid=import-password-submit]');
+	expect(text('[data-testid=import-error]')).toContain(
+		en.transfer.errors.DECRYPT_FAILED
+	);
+	// Still on the password step: the user can try again.
+	expect(q('[data-testid=import-password]')).not.toBeNull();
+
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockRejectedValueOnce(
+		Object.assign(new Error('IMPORT_FORMAT'), { row: 7 })
+	);
+	await choose(w);
+	expect(text('[data-testid=import-error]')).toContain('line 7');
+	expect(terminate).toHaveBeenCalled();
+});
+
+test('a failing batch stops the import and reports saved batches', async () => {
+	const w = mountIt(ImportWizard);
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: Array.from({ length: 250 }, (_, i) => imported('n' + i)),
+		warnings: [],
+	});
+	api.importItems
+		.mockResolvedValueOnce({ imported: 100 })
+		.mockRejectedValueOnce(
+			Object.assign(new Error('IT-EX'), { code: 'IT-EX', status: 409 })
+		);
+	await choose(w);
+	await click('[data-testid=import-start]');
+	expect(api.importItems).toHaveBeenCalledTimes(2);
+	const message = text('[data-testid=import-error]');
+	expect(message).toContain('1 of 3 batches');
+	expect(message).toContain('100 items');
+	expect(message).toContain(en.transfer.duplicates);
+});
+
+test('lock during import aborts and clears intermediate data', async () => {
+	const w = mountIt(ImportWizard);
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: Array.from({ length: 250 }, (_, i) => imported('n' + i)),
+		warnings: [],
+	});
+	api.importItems.mockImplementation(async () => {
+		useVaultStore().status = 'locked';
+		items.clear();
+		return { imported: 100 };
+	});
+	await choose(w);
+	await click('[data-testid=import-start]');
+	expect(api.importItems).toHaveBeenCalledTimes(1);
+	expect(q('[data-testid=import-preview]')).toBeNull();
+	expect(q('[data-testid=import-done]')).toBeNull();
+	expect(q('[data-testid=import-error]')).toBeNull();
+	expect(w.text()).not.toContain('n1');
+
+	// Locking while the worker still parses terminates it.
+	useVaultStore().status = 'unlocked';
+	await flushPromises();
+	terminate.mockClear();
+	importApi.importFile.mockReturnValue(new Promise(() => {}));
+	await choose(w);
+	// Only the finished detection step was terminated so far.
+	expect(terminate).toHaveBeenCalledTimes(1);
+	useVaultStore().status = 'locked';
+	await flushPromises();
+	expect(terminate.mock.calls.length).toBeGreaterThan(1);
+});
+
+// --- ssh export ---------------------------------------------------------
+
+const sshField = (keyType: string) => ({
+	id: 'key',
+	type: 'sshKey',
+	role: null,
+	label: null,
+	value: {
+		privateKey: 'PRIV',
+		publicKey: 'ssh-x pub',
+		fingerprint: 'SHA256:x',
+		keyType,
+		comment: 'me',
+	},
+});
+const mountSsh = (keyType: string) =>
+	mountIt(FieldView, {
+		field: sshField(keyType),
+		label: 'Key',
+		title: 'My/Server: key',
+	});
+
+test('ssh export: pkcs1 hidden for non-rsa keys; passphrase asked twice; download named after the item', async () => {
+	mountSsh('ssh-ed25519');
+	await click('[data-testid=ssh-export]');
+	const formats = () =>
+		qa('[data-testid=ssh-export-format] option').map(
+			(o) => (o as HTMLOptionElement).value
+		);
+	expect(formats()).toEqual(['openssh', 'pkcs8', 'ppk3']);
+	mounted!.unmount();
+	document.body.innerHTML = '';
+
+	mountSsh('ssh-rsa');
+	await click('[data-testid=ssh-export]');
+	expect(formats()).toEqual(['openssh', 'pkcs8', 'pkcs1', 'ppk3']);
+
+	const format = q<HTMLSelectElement>('[data-testid=ssh-export-format]')!;
+	format.value = 'ppk3';
+	format.dispatchEvent(new Event('change', { bubbles: true }));
+	await type('[data-testid=ssh-export-passphrase]', 'secret');
+	await type('[data-testid=ssh-export-passphrase2]', 'different');
+	ui.confirm.mockResolvedValue(true);
+	await click('[data-testid=ssh-export-private]');
+	expect(text('[data-testid=ssh-export-error]')).toContain(
+		en.transfer.mismatch
+	);
+	expect(crypto.exportSshKey).not.toHaveBeenCalled();
+
+	await type('[data-testid=ssh-export-passphrase2]', 'secret');
+	crypto.exportSshKey.mockResolvedValue('PPK-TEXT');
+	ui.confirm.mockResolvedValueOnce(false);
+	await click('[data-testid=ssh-export-private]');
+	// Without the confirmation the private part is not exported.
+	expect(crypto.exportSshKey).not.toHaveBeenCalled();
+	await click('[data-testid=ssh-export-private]');
+	expect(crypto.exportSshKey).toHaveBeenCalledWith(
+		'PRIV',
+		'ppk3',
+		'secret',
+		'me'
+	);
+	expect(downloads.at(-1)!.name).toBe('My_Server_ key.ppk');
+	expect(await downloads.at(-1)!.blob.text()).toBe('PPK-TEXT');
+
+	// The public key needs no confirmation and keeps its .pub name.
+	await click('[data-testid=ssh-export]');
+	await click('[data-testid=ssh-export-public]');
+	expect(downloads.at(-1)!.name).toBe('My_Server_ key.pub');
+	expect(await downloads.at(-1)!.blob.text()).toBe('ssh-x pub');
+});
+
+test('transfer texts exist in en and de', () => {
+	const keys = (o: Record<string, unknown>, p = ''): string[] =>
+		Object.entries(o).flatMap(([k, v]) =>
+			typeof v === 'object'
+				? keys(v as Record<string, unknown>, p + k + '.')
+				: [p + k]
+		);
+	expect(keys(de.transfer).sort()).toEqual(keys(en.transfer).sort());
+});
+
+test('csv preview keeps quoted delimiters and line breaks and skips the header', async () => {
+	const { csvPreview } = await import('../../crypto/csvPreview');
+	const file = new TextEncoder().encode(
+		'﻿a;b\r\n"x;1";"two\nlines"\r\n\r\n"q""t";z\n'
+	);
+	expect(csvPreview(file, ';', 5)).toEqual([
+		['x;1', 'two\nlines'],
+		['q"t', 'z'],
+	]);
+	expect(csvPreview(file, ';', 1)).toEqual([['x;1', 'two\nlines']]);
+});
+
+test('lock while the private ssh key is being exported: nothing is downloaded', async () => {
+	mountSsh('ssh-rsa');
+	await click('[data-testid=ssh-export]');
+	let finish!: (text: string) => void;
+	crypto.exportSshKey.mockReturnValue(
+		new Promise<string>((resolve) => (finish = resolve))
+	);
+	ui.confirm.mockResolvedValue(true);
+	await click('[data-testid=ssh-export-private]');
+	expect(crypto.exportSshKey).toHaveBeenCalledTimes(1);
+	useVaultStore().status = 'locked';
+	await flushPromises();
+	finish('PRIVATE-TEXT');
+	await flushPromises();
+	expect(downloads).toHaveLength(0);
+
+	// A confirmation answered after the lock does not export either.
+	useVaultStore().status = 'unlocked';
+	crypto.exportSshKey.mockClear();
+	await click('[data-testid=ssh-export]');
+	ui.confirm.mockImplementation(async () => {
+		useVaultStore().status = 'locked';
+		return true;
+	});
+	await click('[data-testid=ssh-export-private]');
+	expect(crypto.exportSshKey).not.toHaveBeenCalled();
+});
+
+test('lock during the strength check: the encrypted export does not run', async () => {
+	mountIt(ExportPanel);
+	await type('[data-testid=export-password]', STRONG);
+	await type('[data-testid=export-password2]', STRONG);
+	q('[data-testid=export-encrypted]')!.click();
+	useVaultStore().status = 'locked';
+	await new Promise((resolve) => setTimeout(resolve, 1500));
+	expect(importApi.sealExport).not.toHaveBeenCalled();
+	expect(downloads).toHaveLength(0);
+});
+
+test('lock while the export file is sealed: the worker is terminated, nothing is downloaded', async () => {
+	importApi.sealExport.mockReturnValue(new Promise<string>(() => {}));
+	await startEncryptedExport(STRONG, STRONG);
+	await vi.waitFor(() => expect(importApi.sealExport).toHaveBeenCalled());
+	expect(terminate).not.toHaveBeenCalled();
+	useVaultStore().status = 'locked';
+	await flushPromises();
+	expect(terminate).toHaveBeenCalled();
+	expect(downloads).toHaveLength(0);
+});
+
+async function startRunningImport() {
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', component: ImportWizard },
+			{ path: '/other', component: { template: '<div />' } },
+		],
+	});
+	await router.push('/');
+	mounted = mount(() => h(RouterView), {
+		attachTo: document.body,
+		global: { plugins: [router, i18nPlugin()] },
+	});
+	await flushPromises();
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: [imported('one')],
+		warnings: [],
+	});
+	api.importItems.mockReturnValue(new Promise(() => {}));
+	await choose(mounted);
+	await click('[data-testid=import-start]');
+	expect(api.importItems).toHaveBeenCalledTimes(1);
+	return router;
+}
+
+test('leaving while the import runs asks first and stays on no', async () => {
+	const router = await startRunningImport();
+	ui.confirm.mockResolvedValueOnce(false);
+	await router.push('/other');
+	expect(ui.confirm).toHaveBeenCalledTimes(1);
+	expect(router.currentRoute.value.path).toBe('/');
+	ui.confirm.mockResolvedValueOnce(true);
+	await router.push('/other');
+	expect(router.currentRoute.value.path).toBe('/other');
+});
+
+test('lock while the import runs aborts without asking', async () => {
+	const router = await startRunningImport();
+	useVaultStore().status = 'locked';
+	items.clear();
+	await flushPromises();
+	await router.push('/other');
+	expect(ui.confirm).not.toHaveBeenCalled();
+	expect(router.currentRoute.value.path).toBe('/other');
+});
