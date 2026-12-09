@@ -9,6 +9,7 @@ pub enum CoreError {
     Decrypt,
     KeyLength,
     InvalidPublicKey,
+    KeyMismatch,
 }
 
 impl CoreError {
@@ -22,6 +23,7 @@ impl CoreError {
             Self::Decrypt => "DECRYPT_FAILED",
             Self::KeyLength => "KEY_LENGTH",
             Self::InvalidPublicKey => "INVALID_PUBLIC_KEY",
+            Self::KeyMismatch => "KEY_MISMATCH",
         }
     }
 }

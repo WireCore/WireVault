@@ -1,5 +1,6 @@
 //! Platform-neutral core of WireVault: no Tauri, no file system, no OS key store.
 
+pub mod account;
 pub mod breach;
 pub mod crypto;
 pub mod error;
