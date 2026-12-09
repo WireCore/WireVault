@@ -20,5 +20,6 @@ First release: web client and server.
 - Vault health: leaked (leak check through a range-API proxy), weak and reused
   passwords.
 - Import and export: Bitwarden and CSV import, encrypted export, SSH export.
-- Self-hosting: Docker image and `docker-compose.yml`, with self-hosting
+- Self-hosting: Docker image, `docker-compose.prod.yml` (with an optional
+  `docker-compose.direct.yml`), release workflow, and self-hosting and releasing
   documentation.
