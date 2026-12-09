@@ -154,11 +154,13 @@ describe('describe', () => {
 		expect(await describeInstance()).toEqual({
 			registration: 'setup',
 			mail: false,
+			require2fa: false,
 		});
 		prismaMock.user.count.mockResolvedValueOnce(2);
 		expect(await describeInstance()).toEqual({
 			registration: 'invite',
 			mail: false,
+			require2fa: false,
 		});
 	});
 });

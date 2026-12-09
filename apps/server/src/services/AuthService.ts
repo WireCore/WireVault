@@ -1,6 +1,7 @@
 import { FastifyRequest } from 'fastify';
 import prisma from 'database';
 import { auth } from 'lib/auth';
+import { assertSecondFactor } from 'services/TwoFactorPolicyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 
@@ -14,6 +15,9 @@ export async function session(request: FastifyRequest) {
 	if (!found?.user?.id) {
 		throw new HttpError(401, ErrorCodes.AUTH_NOT_AUTHENTICATED);
 	}
+	// Every variant goes through here; `/api/auth/*` and `GET /instance` do
+	// not, which keeps the 2fa setup reachable.
+	await assertSecondFactor(found.user.id);
 	return found;
 }
 

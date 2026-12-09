@@ -44,6 +44,7 @@ model User {
   /// Set by better-auth's `twoFactor` plugin once the authenticator is confirmed.
   twoFactorEnabled Boolean     @default(false)
   twoFactor     TwoFactor?
+  passkeys      Passkey[]
 
   @@unique([email])
 }
@@ -59,6 +60,25 @@ model TwoFactor {
   verified                Boolean   @default(true)
   failedVerificationCount Int       @default(0)
   lockedUntil             DateTime?
+}
+
+/// WebAuthn credentials of `@better-auth/passkey`; the field names are its own.
+model Passkey {
+  id           String    @id
+  name         String?   @db.Text
+  publicKey    String    @db.Text
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialID String    @db.VarChar(512)
+  counter      Int
+  deviceType   String    @db.VarChar(32)
+  backedUp     Boolean
+  transports   String?   @db.Text
+  createdAt    DateTime? @default(now())
+  aaguid       String?   @db.VarChar(64)
+
+  @@index([userId])
+  @@index([credentialID])
 }
 
 model Session {

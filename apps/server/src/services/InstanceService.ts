@@ -3,6 +3,7 @@ import prisma from 'database';
 import type { Prisma } from '../generated/prisma/client';
 import { REGISTRATION, SMTP_HOST } from 'globals';
 import { consume, hashToken } from 'services/InviteService';
+import { isRequired } from 'services/TwoFactorPolicyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 
@@ -20,6 +21,7 @@ export async function describe() {
 	return {
 		registration: accounts === 0 ? ('setup' as const) : REGISTRATION,
 		mail: Boolean(SMTP_HOST),
+		require2fa: await isRequired(),
 	};
 }
 
