@@ -83,6 +83,8 @@ async function online(key: string): Promise<string> {
 		);
 	}
 
+	// A concurrent miss for the same prefix may have set it already.
+	drop(key);
 	cache.set(key, { body, expires: Date.now() + TTL_MS });
 	cachedBytes += body.length;
 	// Oldest first; the entry just added stays even if it alone exceeds the cap.
