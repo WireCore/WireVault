@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
 import { call } from '../helpers/app';
+import { proofUser } from '../helpers/proof';
 
 const b64 = (bytes: number) => Buffer.alloc(bytes, 1).toString('base64');
 const wrap = (label?: string) => ({
@@ -68,10 +69,25 @@ test('a recovery wrap marked as used disappears from GET and cannot be marked ag
 		},
 	});
 	const cookie = signUp.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+	const { userPublic, userTag } = proofUser();
 	await call('POST', '/api/v1/keys/me', {
 		headers: { cookie },
-		payload: payload(),
+		payload: { ...payload(), publicKey: userPublic.toString('base64') },
 	});
+	// Marking a code as used needs the possession proof.
+	const challenge = (
+		await call('POST', '/api/v1/keys/me/proof/challenge', {
+			headers: { cookie },
+		})
+	).json<{ id: string; serverPublicKey: string; nonce: string }>();
+	const proof = await call('POST', '/api/v1/keys/me/proof', {
+		headers: { cookie },
+		payload: {
+			id: challenge.id,
+			tag: userTag(challenge.serverPublicKey, challenge.nonce),
+		},
+	});
+	expect(proof.statusCode).toBe(204);
 	type Keys = { wraps: { id: string; type: string }[] };
 	const before = (
 		await call('GET', '/api/v1/keys/me', { headers: { cookie } })

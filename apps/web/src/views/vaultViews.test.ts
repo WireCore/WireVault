@@ -77,6 +77,7 @@ async function mountWith(view: object, setup?: () => void) {
 		routes: [
 			{ path: '/', name: 'home', component: view },
 			{ path: '/recover', name: 'recover', component: view },
+			{ path: '/unlock', name: 'unlock', component: view },
 		],
 	});
 	setup?.();
@@ -116,3 +117,11 @@ test.each(['KEY_MISMATCH', 'KDF_PARAMS'])(
 		expect(wrapper.text()).not.toContain(en.errors.generic);
 	}
 );
+
+test('recover links back to /unlock', async () => {
+	const RecoverView = (await import('./RecoverView.vue')).default;
+	const wrapper = await mountWith(RecoverView);
+	expect(wrapper.find('a[href="/unlock"]').text()).toBe(
+		en.vault.backToUnlock
+	);
+});

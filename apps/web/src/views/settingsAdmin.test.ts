@@ -115,6 +115,19 @@ test('regenerate recovery codes goes to the codes view', async () => {
 	expect(router.currentRoute.value.name).toBe('recovery-codes');
 });
 
+test('a lost recovery code upload that the server did not store says so', async () => {
+	const vault = useVaultStore();
+	vault.regenerateRecoveryCodes = vi
+		.fn()
+		.mockRejectedValue(new TypeError('network'));
+	const { wrapper, router } = await mountView(SettingsView);
+	await button(wrapper, en.settings.newCodes).trigger('click');
+	await flushPromises();
+	expect(wrapper.text()).toContain(en.vault.recoveryNotSaved);
+	expect(wrapper.text()).not.toContain(en.errors.generic);
+	expect(router.currentRoute.value.name).not.toBe('recovery-codes');
+});
+
 test('auto-lock time is saved and language switches', async () => {
 	const { wrapper } = await mountView(SettingsView);
 	await wrapper.find('input[type=number]').setValue('30');

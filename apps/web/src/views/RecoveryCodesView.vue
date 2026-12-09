@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { ref } from 'vue';
+	import { onBeforeUnmount, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRouter } from 'vue-router';
 	import { Alert, Button, Checkbox, Field } from '@wirecore/wirelayer-vue';
@@ -13,6 +13,13 @@
 	// Copied once: the store forgets the codes when the user continues.
 	const codes = [...vault.recoveryCodes];
 	const saved = ref<boolean | 'indeterminate'>(false);
+
+	// The codes are shown once: warn before a reload or tab close loses them.
+	const warn = (event: BeforeUnloadEvent) => {
+		if (vault.recoveryCodes.length) event.preventDefault();
+	};
+	onMounted(() => window.addEventListener('beforeunload', warn));
+	onBeforeUnmount(() => window.removeEventListener('beforeunload', warn));
 
 	function download() {
 		const url = URL.createObjectURL(

@@ -1,7 +1,15 @@
-import { createRouter, createWebHistory, type RouterHistory } from 'vue-router';
+import {
+	createRouter,
+	createWebHistory,
+	type RouteLocationNormalized,
+	type RouterHistory,
+} from 'vue-router';
 import { watch } from 'vue';
+import { ApiError } from './lib/errors';
 import { useSessionStore } from './stores/session';
 import { useVaultStore } from './stores/vault';
+
+const vaultView = () => import('./views/VaultView.vue');
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
 	const router = createRouter({
@@ -45,6 +53,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/RecoverView.vue'),
 			},
 			{
+				path: '/offline',
+				name: 'offline',
+				component: () => import('./views/OfflineView.vue'),
+			},
+			{
 				path: '/reset-password/:token',
 				name: 'reset-password',
 				meta: { public: true },
@@ -61,16 +74,26 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				meta: { admin: true },
 				component: () => import('./views/AdminView.vue'),
 			},
-			{
-				path: '/',
-				name: 'home',
-				component: () => import('./views/HomeView.vue'),
-			},
+			{ path: '/', name: 'home', component: vaultView },
+			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },
 		],
 	});
 
 	router.beforeEach(async (to) => {
+		if (to.name === 'offline') return true;
+		try {
+			return await check(to);
+		} catch (error) {
+			// An expired session was already handled by the 401 handler.
+			if (error instanceof ApiError && error.status === 401)
+				return { name: 'login' };
+			// Network or server failure: say so, with a way to try again.
+			return { name: 'offline', query: { to: to.fullPath } };
+		}
+	});
+
+	async function check(to: RouteLocationNormalized) {
 		const session = useSessionStore();
 		// Reload after a navigation that follows a sign-in or setup.
 		if (!session.loaded) await session.load();
@@ -106,7 +129,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 						? 'home'
 						: to.name;
 		return target === to.name ? true : { name: target };
-	});
+	}
 
 	// Locking (idle timeout, hidden tab) leaves the current page.
 	watch(

@@ -1,0 +1,182 @@
+//! Item model v1 (plaintext JSON inside the encrypted blob), built-in templates
+//! and field-level three-way merge. Platform neutral, no crypto.
+
+mod merge;
+mod template;
+
+use crate::CoreError;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::HashSet;
+
+pub use merge::{MergeResult, merge};
+pub use template::{Template, TemplateField, TemplateSection, new_item, templates};
+
+pub const MAX_JSON_BYTES: usize = 196_608;
+const MAX_SECTIONS: usize = 50;
+const MAX_FIELDS: usize = 500;
+const MAX_TITLE_CHARS: usize = 1000;
+const MAX_VALUE_CHARS: usize = 65_536;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub r#type: String,
+    pub template_version: u32,
+    pub title: String,
+    pub sections: Vec<Section>,
+    /// Unknown keys of later clients, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Section {
+    pub id: String,
+    pub label: Option<String>,
+    pub fields: Vec<Field>,
+    /// Unknown keys of later clients, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Field {
+    pub id: String,
+    pub r#type: String,
+    pub role: Option<String>,
+    pub label: Option<String>,
+    /// `None` only for unknown types of later clients that carry no value.
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<String>>,
+    /// Unknown keys of later clients, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Distinguishes an explicit `null` (kept) from an absent key (`None` via `default`).
+fn present_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
+/// Parses and validates item JSON (format and limits).
+pub fn parse(json: &[u8]) -> Result<Item, CoreError> {
+    if json.len() > MAX_JSON_BYTES {
+        return Err(CoreError::ItemTooLarge);
+    }
+    let item: Item = serde_json::from_slice(json).map_err(|_| CoreError::ItemInvalid)?;
+    validate(&item)?;
+    Ok(item)
+}
+
+/// Serializes an item after validating it; rejects more than 192 KiB.
+pub fn to_json(item: &Item) -> Result<Vec<u8>, CoreError> {
+    let bytes = serde_json::to_vec(item).map_err(|_| CoreError::ItemInvalid)?;
+    if bytes.len() > MAX_JSON_BYTES {
+        return Err(CoreError::ItemTooLarge);
+    }
+    validate(item)?;
+    Ok(bytes)
+}
+
+/// Length limits give `ItemTooLarge` (before any shape check), count and
+/// shape limits give `ItemInvalid`, so `parse` and `to_json` agree.
+fn validate(item: &Item) -> Result<(), CoreError> {
+    let too_long = |v: &Value| match v {
+        Value::String(s) => s.chars().count() > MAX_VALUE_CHARS,
+        _ => v.to_string().chars().count() > MAX_VALUE_CHARS,
+    };
+    if item.title.chars().count() > MAX_TITLE_CHARS
+        || item
+            .sections
+            .iter()
+            .flat_map(|s| &s.fields)
+            .any(|f| f.value.as_ref().is_some_and(too_long))
+    {
+        return Err(CoreError::ItemTooLarge);
+    }
+    let fields: usize = item.sections.iter().map(|s| s.fields.len()).sum();
+    if item.r#type.is_empty() || item.sections.len() > MAX_SECTIONS || fields > MAX_FIELDS {
+        return Err(CoreError::ItemInvalid);
+    }
+    // Section and field ids share one namespace (`conflicts` mixes them).
+    let mut ids = HashSet::new();
+    for s in &item.sections {
+        if s.id.is_empty() || !ids.insert(s.id.as_str()) {
+            return Err(CoreError::ItemInvalid);
+        }
+        for f in &s.fields {
+            if f.id.is_empty() || !ids.insert(f.id.as_str()) || !valid_value(f) {
+                return Err(CoreError::ItemInvalid);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn valid_value(f: &Field) -> bool {
+    let v = f.value.as_ref().unwrap_or(&Value::Null);
+    let str_of = |v: &Value| v.as_str().map(str::to_owned);
+    match f.r#type.as_str() {
+        "text" | "concealed" | "url" | "email" | "phone" | "number" | "multiline" | "totp"
+        | "reference" => v.is_string(),
+        // An empty string means "not set" (fresh template items).
+        "date" => str_of(v).is_some_and(|s| s.is_empty() || valid_date(&s)),
+        "monthYear" => str_of(v).is_some_and(|s| s.is_empty() || valid_month_year(&s)),
+        "boolean" => v.is_boolean(),
+        "select" => v.is_string() && f.options.is_some(),
+        "address" => v.as_object().is_some_and(|o| {
+            o.len() == 5
+                && ["street", "city", "postalCode", "region", "country"]
+                    .iter()
+                    .all(|k| o.get(*k).is_some_and(Value::is_string))
+        }),
+        "sshKey" => v.as_object().is_some_and(|o| {
+            o.len() == 5
+                && o.get("privateKey")
+                    .is_some_and(|p| p.is_string() || p.is_null())
+                && ["publicKey", "fingerprint", "keyType", "comment"]
+                    .iter()
+                    .all(|k| o.get(*k).is_some_and(Value::is_string))
+        }),
+        _ => true, // unknown types are preserved, never rejected
+    }
+}
+
+fn digits(s: &str) -> Option<u32> {
+    s.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| s.parse().ok())
+        .flatten()
+}
+
+fn valid_month_year(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 7
+        && b[4] == b'-'
+        && digits(&s[..4]).is_some()
+        && digits(&s[5..]).is_some_and(|m| (1..=12).contains(&m))
+}
+
+fn valid_date(s: &str) -> bool {
+    if s.len() != 10 || s.as_bytes()[7] != b'-' || !valid_month_year(&s[..7]) {
+        return false;
+    }
+    let (y, m) = (digits(&s[..4]).unwrap(), digits(&s[5..7]).unwrap());
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let max = match m {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    digits(&s[8..]).is_some_and(|d| (1..=max).contains(&d))
+}

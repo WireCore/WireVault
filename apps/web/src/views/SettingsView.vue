@@ -48,7 +48,9 @@
 				error.value =
 					(e as Error).message === 'WEAK_PASSWORD'
 						? t('vault.weak')
-						: t('errors.generic');
+						: (e as Error).message === 'RECOVERY_NOT_SAVED'
+							? t('vault.recoveryNotSaved')
+							: t('errors.generic');
 			}
 		} finally {
 			busy.value = false;
@@ -69,7 +71,12 @@
 
 	const newCodes = () =>
 		run(async () => {
-			await vault.regenerateRecoveryCodes();
+			// A lost upload that the server did not store: the old codes stay.
+			await vault.regenerateRecoveryCodes().catch((e) => {
+				throw e instanceof TypeError
+					? new Error('RECOVERY_NOT_SAVED')
+					: e;
+			});
 			await router.push({ name: 'recovery-codes' });
 		});
 
