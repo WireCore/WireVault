@@ -94,15 +94,6 @@ export default defineConfig(
 		},
 	},
 	{
-		// Phase-0 spike, remove in Task 9.
-		files: [
-			'apps/web/src/crypto.worker.ts',
-			'apps/web/src/selftest.ts',
-			'apps/**/test/**/*.ts',
-		],
-		rules: { 'no-restricted-imports': 0 },
-	},
-	{
 		files: ['scripts/**/*.{ts,mjs}'],
 		rules: {
 			'no-console': 0,

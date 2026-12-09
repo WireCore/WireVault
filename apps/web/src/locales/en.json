@@ -1,0 +1,38 @@
+{
+	"app": { "name": "WireVault" },
+	"auth": {
+		"email": "Email",
+		"loginPassword": "Login password",
+		"loginPasswordNote": "This is your login password: it signs you in to this server. Your master password, which encrypts your vault, is set after this step.",
+		"setupTitle": "Set up WireVault",
+		"setupSubtitle": "Create the first account. It becomes the administrator of this instance.",
+		"setupSubmit": "Create account",
+		"loginTitle": "Sign in",
+		"loginSubtitle": "Sign in with your login password. Your master password is asked for afterwards to unlock the vault.",
+		"loginSubmit": "Sign in",
+		"registerTitle": "Create your account",
+		"registerSubtitle": "You were invited to this WireVault instance.",
+		"registerSubmit": "Create account",
+		"missingInvite": "This page needs an invitation link.",
+		"verifyMail": "We sent you an email. Confirm your address, then sign in.",
+		"toLogin": "Already have an account? Sign in"
+	},
+	"home": {
+		"title": "Welcome",
+		"signedInAs": "Signed in as {email}",
+		"locked": "The vault is locked.",
+		"signOut": "Sign out"
+	},
+	"errors": {
+		"generic": "Something went wrong. Please try again.",
+		"I-RQ": "An invitation is required to create an account.",
+		"I-IV": "This invitation is invalid, expired or already used.",
+		"I-EM": "This invitation was issued for a different email address.",
+		"R-BUSY": "The server is busy. Please try again in a moment.",
+		"USER_ALREADY_EXISTS": "An account with this email address already exists.",
+		"INVALID_EMAIL_OR_PASSWORD": "Email or login password is wrong.",
+		"EMAIL_NOT_VERIFIED": "Please confirm your email address first.",
+		"PASSWORD_TOO_SHORT": "The login password is too short.",
+		"PASSWORD_TOO_LONG": "The login password is too long."
+	}
+}
