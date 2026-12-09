@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import adminRoutes from 'routes/admin.route';
 import authRoutes from 'routes/auth.route';
 import breachRoutes from 'routes/breach.route';
 import instanceRoutes from 'routes/instance.route';
@@ -18,6 +19,7 @@ export default (fastify: FastifyInstance) => {
 		status: 'ok',
 	}));
 
+	adminRoutes(fastify);
 	authRoutes(fastify);
 	breachRoutes(fastify);
 	instanceRoutes(fastify);

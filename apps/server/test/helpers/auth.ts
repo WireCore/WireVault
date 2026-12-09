@@ -8,7 +8,7 @@ let login: Login = null;
 // Replaces src/lib/auth.ts (see alias in vitest.config.ts): better-auth would
 // open a database connection on import.
 export const auth = {
-	api: { getSession: vi.fn() },
+	api: { getSession: vi.fn(), requestPasswordReset: vi.fn() },
 	handler: vi.fn(),
 };
 

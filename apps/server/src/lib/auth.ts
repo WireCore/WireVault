@@ -2,8 +2,9 @@ import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import prisma from 'database';
-import { sendTemplatedMail, sendVerificationMail } from 'lib/mails';
+import { sendVerificationMail } from 'lib/mails';
 import { toLocale } from 'lib/locale';
+import { onResetPassword } from 'services/PasswordResetService';
 import { attachUser } from 'services/InviteService';
 import { decideRole, registrationScope } from 'services/InstanceService';
 import { BETTER_AUTH_SECRET, PUBLIC_URL, SMTP_HOST } from 'globals';
@@ -22,8 +23,6 @@ const scopedClient = new Proxy(prisma, {
 			: value;
 	},
 });
-
-const baseUrl = (PUBLIC_URL ?? '').replace(/\/+$/, '');
 
 /// better-auth appends `callbackURL=/` when nobody sends one and redirects
 /// there after the verification. Without it `verify-email` answers with
@@ -115,25 +114,9 @@ export const auth = betterAuth({
 	emailAndPassword: {
 		enabled: true,
 		// Resets the *login password*, not the master password: whoever loses
-		// that one needs a recovery code. Without mail there is no reset.
-		...(SMTP_HOST
-			? {
-					sendResetPassword: async ({
-						user,
-						token,
-					}: {
-						user: { email: string; locale?: unknown };
-						token: string;
-					}) => {
-						await sendTemplatedMail(
-							'password-reset',
-							user.email,
-							toLocale(user.locale) ?? 'en',
-							{ resetlink: `${baseUrl}/reset-password/${token}` }
-						);
-					},
-				}
-			: {}),
+		// that one needs a recovery code. Always set, since better-auth refuses to
+		// create a token without it; without SMTP only the admin gets a link.
+		sendResetPassword: (data) => onResetPassword(data),
 	},
 	emailVerification: {
 		sendOnSignUp: Boolean(SMTP_HOST),
