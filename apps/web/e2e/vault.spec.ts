@@ -284,6 +284,9 @@ test('zero knowledge: dumpAllRows() contains none of the plaintext markers (titl
 	const dump = await dumpAllRows();
 	// The dump works: it holds the account.
 	expect(dump).toContain(ADMIN);
+	// Ciphertext of an item and of the vault grant is really there.
+	expect(dump).toContain('wv1.xc20p.');
+	expect(dump).toContain('wv1.x25519-xc20p.');
 	for (const marker of [
 		TITLE,
 		USERNAME,

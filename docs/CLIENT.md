@@ -328,7 +328,7 @@ migration and nothing more is wrapped. It seals folder names (AAD
 - **Folder**: `{ id, parentId, name (sealed), revision, deletedAt }`, nested,
   per user. Deleting a folder marks it and all its subfolders deleted; items
   keep their meta and show without a folder. A move into the folder itself or
-  one of its subfolders is `409 F-CY`.
+  one of its subfolders is `400 F-CY`.
 - **`ItemUserMeta`**: per user and item, sealed JSON
   `{ folderId, tags, favorite, lastUsedAt }` (at most 4096 characters sealed).
   **Tags are plain strings in this meta** (there is no tag table); renaming a
@@ -564,7 +564,7 @@ rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 | GET    | `/api/v1/items/:id/history` | none                                                                    |          | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]` | `404 IT-NF`                                       |
 | PUT    | `/api/v1/items/:id/meta`    | `{ data }` (sealed meta)                                                | optional | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF` (`current` may be `null`) |
 | POST   | `/api/v1/folders`           | `{ id, parentId?, name }` (sealed name)                                 |          | `201 { revision: 1 }`                                                | `409 F-EX`, `404 F-NF`                            |
-| PUT    | `/api/v1/folders/:id`       | `{ parentId?, name }`                                                   | yes      | `200 { revision }`                                                   | `404 F-NF`, `409 F-CY`/`S-CF`                     |
+| PUT    | `/api/v1/folders/:id`       | `{ parentId?, name }`                                                   | yes      | `200 { revision }`                                                   | `404 F-NF`, `400 F-CY`, `409 S-CF`                |
 | DELETE | `/api/v1/folders/:id`       | none (marks the folder and its subfolders deleted)                      | yes      | `204`                                                                | `404 F-NF`, `409 S-CF`                            |
 
 - A vault the caller has no grant on is `404 VA-NF`; a weak role on a visible
@@ -623,7 +623,7 @@ requests per minute and user.
 | `IT-TR`                 | 409           | Only an item in the trash can be deleted for good                                 |
 | `F-NF`                  | 404           | No such folder                                                                    |
 | `F-EX`                  | 409           | A folder with this id exists already                                              |
-| `F-CY`                  | 409           | The move would put a folder into itself or its own subfolders                     |
+| `F-CY`                  | 400           | The move would put a folder into itself or its own subfolders                     |
 | `S-PR`                  | 428           | `If-Match` header missing                                                         |
 | `S-CF`                  | 409           | Revision stale; the body carries `current`                                        |
 | `I-RQ`                  | 403           | Registration needs an invitation                                                  |
