@@ -13,6 +13,7 @@
 	import { cryptoApi } from '../../crypto/cryptoApi';
 	import { errorCode } from '../../lib/errors';
 	import { uuidv7 } from '../../lib/uuid';
+	import { useHealthStore } from '../../stores/health';
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { FIELD_TYPES, emptyValue } from './editorModel';
 	import FieldEditor from './FieldEditor.vue';
@@ -23,6 +24,7 @@
 	const i18n = useI18n();
 	const { t } = i18n;
 	const items = useItemsStore();
+	const health = useHealthStore();
 
 	// A JSON round trip: plain objects, and no `undefined` values that wasm
 	// would read as null.
@@ -122,6 +124,8 @@
 					}),
 				});
 			emit('saved', saved);
+			// Not awaited: the notice appears at the field when the check is done.
+			void health.checkSaved(saved.id, saved.item, base);
 		} catch (e) {
 			error.value = messageOf(e);
 		} finally {

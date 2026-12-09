@@ -9,6 +9,7 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs, SectionJs } from '@wirevault/core-wasm';
+	import { useHealthStore } from '../../stores/health';
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { useErrorText } from './errorText';
 	import FieldView from './FieldView.vue';
@@ -21,6 +22,7 @@
 	const { t } = i18n;
 	const te = (key: string) => i18n.te(key);
 	const items = useItemsStore();
+	const health = useHealthStore();
 	const errorText = useErrorText();
 
 	const meta = computed(() => items.metas.get(props.entry.id) ?? NO_META);
@@ -187,6 +189,7 @@
 				:key="field.id"
 				:field="field"
 				:label="fieldLabel(field)"
+				:leak="health.notices.get(entry.id)?.get(field.id)"
 				@copied="emit('copied')"
 			/>
 		</section>

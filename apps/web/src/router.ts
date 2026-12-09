@@ -79,6 +79,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				meta: { admin: true },
 				component: () => import('./views/AdminView.vue'),
 			},
+			{
+				path: '/health',
+				name: 'health',
+				component: () => import('./views/HealthView.vue'),
+			},
 			{ path: '/', name: 'home', component: vaultView },
 			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },

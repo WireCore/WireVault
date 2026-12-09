@@ -97,6 +97,27 @@
 		"sshPrivate": "Privater Schlüssel",
 		"modified": "Geändert {date}"
 	},
+	"health": {
+		"nav": "Sicherheitsbericht",
+		"title": "Sicherheitsbericht",
+		"subtitle": "Die Passwörter werden auf diesem Gerät geprüft. Für den Abgleich mit bekannten Datenlecks verlassen nur die ersten 5 Zeichen eines Hashes das Gerät.",
+		"leaked": "Geleakt",
+		"weak": "Schwach",
+		"reused": "Mehrfach",
+		"leakedHeading": "In bekannten Datenlecks gefunden",
+		"weakHeading": "Schwache Passwörter",
+		"reusedHeading": "Mehrfach verwendete Passwörter",
+		"none": "Nichts gefunden.",
+		"rerun": "Erneut prüfen",
+		"running": "Prüfe {done} von {total} …",
+		"off": "Der Leak-Check ist auf dieser Instanz aus. Es werden nur schwache und mehrfach genutzte Passwörter geprüft.",
+		"unchecked": "{count} Passwort konnte gerade nicht auf Leaks geprüft werden. Versuche es später erneut. | {count} Passwörter konnten gerade nicht auf Leaks geprüft werden. Versuche es später erneut.",
+		"leakNotice": "In {count} bekanntem Datenleck gefunden. Du solltest es ändern. | In {count} bekannten Datenlecks gefunden. Du solltest es ändern.",
+		"inBreaches": "{count} Datenleck | {count} Datenlecks",
+		"untitled": "(ohne Titel)",
+		"back": "Zurück zum Tresor",
+		"failed": "Der Bericht konnte nicht erstellt werden."
+	},
 	"organize": {
 		"newFolder": "Neuer Ordner",
 		"renameFolder": "Ordner umbenennen",

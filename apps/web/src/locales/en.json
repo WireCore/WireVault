@@ -97,6 +97,27 @@
 		"sshPrivate": "Private key",
 		"modified": "Modified {date}"
 	},
+	"health": {
+		"nav": "Security report",
+		"title": "Security report",
+		"subtitle": "Passwords are checked on this device. Only the first 5 characters of a hash leave it when checking for known data breaches.",
+		"leaked": "Leaked",
+		"weak": "Weak",
+		"reused": "Reused",
+		"leakedHeading": "Found in known data breaches",
+		"weakHeading": "Weak passwords",
+		"reusedHeading": "Passwords used more than once",
+		"none": "Nothing found.",
+		"rerun": "Check again",
+		"running": "Checking {done} of {total} …",
+		"off": "The leak check is off on this instance. Only weak and reused passwords are checked.",
+		"unchecked": "{count} password could not be checked for leaks right now. Try again later. | {count} passwords could not be checked for leaks right now. Try again later.",
+		"leakNotice": "Found in {count} known data breach. Consider changing it. | Found in {count} known data breaches. Consider changing it.",
+		"inBreaches": "{count} breach | {count} breaches",
+		"untitled": "(no title)",
+		"back": "Back to the vault",
+		"failed": "The report could not be created."
+	},
 	"organize": {
 		"newFolder": "New folder",
 		"renameFolder": "Rename folder",

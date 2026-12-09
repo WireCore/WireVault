@@ -20,9 +20,14 @@ export function setTwoFactorRequiredHandler(handler: () => void) {
 /// the parsed body (`undefined` without one) or throws `ApiError`.
 export async function apiFetch<T>(
 	path: string,
-	init: Omit<RequestInit, 'body'> & { ifMatch?: number; body?: unknown } = {}
+	init: Omit<RequestInit, 'body'> & {
+		ifMatch?: number;
+		body?: unknown;
+		// The answer is plain text, not JSON.
+		raw?: boolean;
+	} = {}
 ): Promise<T> {
-	const { ifMatch, body, ...rest } = init;
+	const { ifMatch, body, raw, ...rest } = init;
 	const headers: Record<string, string> = {};
 	if (body !== undefined) headers['content-type'] = 'application/json';
 	if (ifMatch !== undefined) headers['if-match'] = `"${ifMatch}"`;
@@ -42,5 +47,6 @@ export async function apiFetch<T>(
 	}
 	// 204 and some 201 answers have no body.
 	const text = await response.text();
+	if (raw) return text as T;
 	return (text ? JSON.parse(text) : undefined) as T;
 }
