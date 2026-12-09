@@ -69,6 +69,8 @@ WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowled
 | D36 | Admins und Org-Vaults | Owner und Admins können alle Org-Vaults lesen, pro Org abschaltbar. Ist es aus, kann der letzte Verwalter eines Vaults nicht austreten | gesetzt (P2) |
 | D37 | Provisioner früh | Schlanker Provisioner schon in Phase 2, volle CLI in Phase 5 | gesetzt (P3) |
 | D38 | Vertrauen in Org-Schlüssel | Risiko hingenommen und sichtbar gemacht: Org-Fingerprint beim Beitritt, Audit-Log, Mail bei Recovery; später Key Transparency | gesetzt (P4) |
+| D39 | Registrierung (lokaler Modus) | Der erste Account wird Instanz-Admin, danach nur per Einladungslink. `REGISTRATION=open` schaltet die offene Registrierung ein | gesetzt |
+| D40 | Mailserver | SMTP ist optional. Ohne SMTP: keine E-Mail-Bestätigung, Einladungen als kopierbarer Link, Reset des Login-Passworts nur über einen Link, den der Instanz-Admin erzeugt | gesetzt |
 | D25 | Name | „WireVault“ ist fest. Repo `github.com/WireCore/WireVault`, Images `wirecore/wirevault` und `ghcr.io/wirecore/wirevault` | gesetzt (F9) |
 
 ---
@@ -643,6 +645,9 @@ services:
 - Abschluss: Entscheidung, ob WASM-Kern trägt (sonst Fallback auf TS-Kern, Frage F3)
 
 ### Phase 1: MVP Web und Server (L)
+
+Aufgeteilt in vier Teilpläne unter `docs/superpowers/plans/`: **1a** Fundament (Datenbank, Konten, Registrierung nach D39/D40, Schlüssel, Master-Passwort, Recovery-Codes, Entsperren, Phase-1-Gates aus `docs/spikes/phase0.md`), **1b** Vault und Einträge, **1c** Sicherheit und Datenaustausch (Vault-Health, 2FA für den Login, Import, Export), **1d** Release und Self-Hosting (Docker-Hub-Release, `docker-compose.prod.yml`, Doku).
+
 - Lokaler Login, Master-Passwort, Recovery-Codes, privates Vault
 - Eintragsmodell mit Feldtypen und eigenen Feldern; mitgelieferte Typen Login, Notiz, Karte, Identität, SSH-Key, API-Credential; TOTP; Generator
 - Schlüsselschema mit `UserKeyWrap`, Team Keys und den Feldern für 6.5; Sync mit Client-IDs, Revisionen und Tombstones (6.6)
