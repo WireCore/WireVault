@@ -58,3 +58,7 @@ The server sends `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; work
 
 - WireLayer (Vue components plus Tailwind) needs no inline styles: `style-src 'self'` is enough, so it was not widened.
 - Vite inlines assets under 4 KiB as `data:` URIs. A small font did that and Chromium blocked it. `build.assetsInlineLimit: 0` emits them as files instead of allowing `data:` in `font-src`.
+
+## Production image
+
+`docker build -f .docker/prod/Dockerfile -t wirevault:smoke .` (wasm, builder and runtime stage, node:26-alpine, runs as `node` on port 80) gives an image of 350 MB on disk (`docker image ls`). Build took about 3 minutes with warm layer caches for the base images. `scripts/smoke-image.sh` passes against it.
