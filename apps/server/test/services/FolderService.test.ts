@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { Prisma } from '../../src/generated/prisma/client';
-import prismaMock from '../helpers/prisma';
+import prismaMock, { grantAs } from '../helpers/prisma';
 import {
 	create,
 	putMeta,
@@ -76,7 +76,7 @@ test('item meta: first put needs revision 0, later ones the current revision', a
 		vaultId: 'v1',
 		purgedAt: null,
 	});
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role: 'read' });
+	grantAs({ role: 'read' });
 	prismaMock.itemUserMeta.findUnique.mockResolvedValue(null);
 	await expect(putMeta('u', 'i1', 2, 'd')).rejects.toMatchObject({
 		status: 409,
@@ -87,7 +87,7 @@ test('item meta: first put needs revision 0, later ones the current revision', a
 	prismaMock.itemUserMeta.updateMany.mockResolvedValue({ count: 1 });
 	await expect(putMeta('u', 'i1', 1, 'd')).resolves.toEqual({ revision: 2 });
 
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(null);
+	grantAs(null);
 	await expect(putMeta('u', 'i1', 1, 'd')).rejects.toMatchObject({
 		code: 'IT-NF',
 	});

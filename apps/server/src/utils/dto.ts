@@ -9,17 +9,27 @@ export const vaultDto = (
 		travelSafe: boolean;
 		approvalRequired: boolean;
 		revision: number;
+		ownerOrgId: string | null;
+		keyStale: boolean;
 	},
-	g: { role: string; keyVersion: number; envelope: string }
+	/// The caller's path to the vault: its role and the grant it came with.
+	a: {
+		role: string;
+		via: 'user' | 'member' | 'org';
+		grant: { keyVersion: number; envelope: string };
+	}
 ) => ({
 	id: v.id,
 	name: v.name,
 	keyVersion: v.keyVersion,
 	revision: v.revision,
-	role: g.role,
-	grant: { envelope: g.envelope, keyVersion: g.keyVersion },
+	role: a.role,
+	grant: { envelope: a.grant.envelope, keyVersion: a.grant.keyVersion },
 	travelSafe: v.travelSafe,
 	approvalRequired: v.approvalRequired,
+	orgId: v.ownerOrgId,
+	via: a.via,
+	keyStale: v.keyStale,
 });
 
 export const itemDto = (i: {

@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import prismaMock from '../helpers/prisma';
+import prismaMock, { grantAs } from '../helpers/prisma';
 import {
 	create,
 	history,
@@ -22,14 +22,13 @@ const item = (over = {}) => ({
 	purgedAt: null,
 	...over,
 });
-const allow = (role = 'write') =>
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role });
+const allow = (role = 'write') => grantAs({ role });
 
 beforeEach(() => vi.resetAllMocks());
 
 test('user without grant gets 404 for items of the vault', async () => {
 	prismaMock.item.findUnique.mockResolvedValue(item());
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(null);
+	grantAs(null);
 	await expect(update('u', 'i1', 4, { data: 'x' })).rejects.toMatchObject({
 		status: 404,
 		code: 'IT-NF',

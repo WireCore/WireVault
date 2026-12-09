@@ -1,8 +1,24 @@
 import { FastifyInstance, FastifyReply } from 'fastify';
+import { authRequest } from 'services/AuditService';
 import { requireUnlockedUser } from 'services/AuthService';
-import { create, remove, rename } from 'services/VaultService';
+import * as grants from 'services/GrantService';
+import { create, remove, rename, type Role } from 'services/VaultService';
 import { parseIfMatch } from 'utils/revision';
-import { id, idParams, sealed, wrapped } from 'utils/schemas';
+import { id, idParams, sealed, version, wrapped } from 'utils/schemas';
+
+const envelope = {
+	type: 'object',
+	required: ['envelope'],
+	additionalProperties: false,
+	properties: { envelope: wrapped },
+};
+const role = { type: 'string', enum: ['read', 'write', 'manage'] };
+const grantParams = {
+	type: 'object',
+	required: ['id', 'grantId'],
+	properties: { id, grantId: { type: 'string', maxLength: 64 } },
+};
+type GrantParams = { Params: { id: string; grantId: string } };
 
 export const withEtag = (reply: FastifyReply, revision: number) =>
 	reply.header('ETag', `"${revision}"`);
@@ -14,6 +30,8 @@ export default (fastify: FastifyInstance) => {
 			name: string;
 			keyVersion: number;
 			grant: { envelope: string };
+			orgId?: string;
+			orgGrant?: { envelope: string };
 		};
 	}>(
 		'/api/v1/vaults',
@@ -27,19 +45,21 @@ export default (fastify: FastifyInstance) => {
 						id,
 						name: sealed(512),
 						keyVersion: { type: 'integer', enum: [1] },
-						grant: {
-							type: 'object',
-							required: ['envelope'],
-							additionalProperties: false,
-							properties: { envelope: wrapped },
-						},
+						// Without `orgId` a private vault and `grant` is wrapped
+						// to the user's key; with it `grant` is wrapped to the
+						// caller's membership key and `orgGrant` to the org key.
+						grant: envelope,
+						orgId: { type: 'string', maxLength: 64 },
+						orgGrant: envelope,
 					},
 				},
 			},
 		},
 		async (request, reply) => {
 			const userId = await requireUnlockedUser(request);
-			const vault = await create(userId, request.body);
+			const vault = await authRequest.run(request, () =>
+				create(userId, request.body)
+			);
 			return withEtag(reply, vault.revision).status(201).send(vault);
 		}
 	);
@@ -76,7 +96,93 @@ export default (fastify: FastifyInstance) => {
 		async (request, reply) => {
 			const userId = await requireUnlockedUser(request);
 			const revision = parseIfMatch(request.headers['if-match']);
-			await remove(userId, request.params.id, revision);
+			await authRequest.run(request, () =>
+				remove(userId, request.params.id, revision)
+			);
+			return reply.status(204).send();
+		}
+	);
+
+	// The grants of an organisation vault, for whoever manages it. Changes
+	// run inside `authRequest` for the address in their audit events.
+	fastify.get<{ Params: { id: string } }>(
+		'/api/v1/vaults/:id/grants',
+		{ schema: { params: idParams } },
+		async (request) =>
+			grants.list(await requireUnlockedUser(request), request.params.id)
+	);
+
+	fastify.post<{
+		Params: { id: string };
+		Body: {
+			memberId: string;
+			role: Role;
+			keyVersion: number;
+			envelope: string;
+		};
+	}>(
+		'/api/v1/vaults/:id/grants',
+		{
+			schema: {
+				params: idParams,
+				body: {
+					type: 'object',
+					required: ['memberId', 'role', 'keyVersion', 'envelope'],
+					additionalProperties: false,
+					properties: {
+						memberId: { type: 'string', maxLength: 64 },
+						role,
+						keyVersion: version,
+						// Wrapped to the member's membership key.
+						envelope: wrapped,
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			const grant = await authRequest.run(request, () =>
+				grants.create(userId, request.params.id, request.body)
+			);
+			return reply.status(201).send(grant);
+		}
+	);
+
+	fastify.patch<GrantParams & { Body: { role: Role } }>(
+		'/api/v1/vaults/:id/grants/:grantId',
+		{
+			schema: {
+				params: grantParams,
+				body: {
+					type: 'object',
+					required: ['role'],
+					additionalProperties: false,
+					properties: { role },
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				grants.update(
+					userId,
+					request.params.id,
+					request.params.grantId,
+					request.body.role
+				)
+			);
+			return reply.status(204).send();
+		}
+	);
+
+	fastify.delete<GrantParams>(
+		'/api/v1/vaults/:id/grants/:grantId',
+		{ schema: { params: grantParams } },
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				grants.revoke(userId, request.params.id, request.params.grantId)
+			);
 			return reply.status(204).send();
 		}
 	);

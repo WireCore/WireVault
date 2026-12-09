@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import prismaMock from '../helpers/prisma';
+import prismaMock, { grantAs } from '../helpers/prisma';
 import { call } from '../helpers/app';
 import { loginAs } from '../helpers/auth';
 
@@ -24,7 +24,7 @@ beforeEach(() => {
 	prismaMock.sessionKeyProof.findUnique.mockResolvedValue({
 		sessionId: 'session-1',
 	});
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role: 'write' });
+	grantAs({ role: 'write' });
 	prismaMock.item.count.mockResolvedValue(0);
 	prismaMock.$transaction.mockImplementation(async (a: unknown) =>
 		(a as (t: unknown) => unknown)(prismaMock)
@@ -107,12 +107,12 @@ test('import over 100 items or with history over 100 → 400 V-IP', async () => 
 
 test('import without write grant → 403 A-NATR / without grant → 404; without proof → 403 K-PR', async () => {
 	const payload = { items: [entry(1)] };
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role: 'read' });
+	grantAs({ role: 'read' });
 	let response = await call('POST', url, { payload });
 	expect(response.statusCode).toBe(403);
 	expect(response.json().code).toBe('A-NATR');
 
-	prismaMock.vaultGrant.findFirst.mockResolvedValue(null);
+	grantAs(null);
 	response = await call('POST', url, { payload });
 	expect(response.statusCode).toBe(404);
 
@@ -124,7 +124,7 @@ test('import without write grant → 403 A-NATR / without grant → 404; without
 });
 
 test('history export pages with after/limit and returns only the vault’s live items', async () => {
-	prismaMock.vaultGrant.findFirst.mockResolvedValue({ role: 'read' });
+	grantAs({ role: 'read' });
 	const row = (n: number) => ({
 		id: uuid(500 + n),
 		itemId: uuid(100),
