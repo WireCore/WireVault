@@ -10,6 +10,7 @@ export type AdminUser = {
 	emailVerified: boolean;
 	createdAt: string;
 	hasKeys: boolean;
+	twoFactor: boolean;
 };
 export type Invite = {
 	id: string;
@@ -41,3 +42,14 @@ export const createPasswordReset = (userId: string) =>
 			method: 'POST',
 		}
 	);
+
+export const setRequire2fa = (enabled: boolean) =>
+	apiFetch<void>(BASE + '/settings/require-2fa', {
+		method: 'PUT',
+		body: { enabled },
+	});
+
+export const reset2fa = (userId: string) =>
+	apiFetch<void>(BASE + `/users/${encodeURIComponent(userId)}/reset-2fa`, {
+		method: 'POST',
+	});

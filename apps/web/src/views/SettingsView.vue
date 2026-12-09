@@ -9,6 +9,7 @@
 		Input,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import TotpStep from '../components/auth/TotpStep.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
 	import { errorCode } from '../lib/errors';
@@ -204,6 +205,8 @@
 		</section>
 
 		<TwoFactorSettings />
+
+		<PasskeySettings />
 
 		<section class="flex flex-col gap-4">
 			<h2 class="text-lg font-semibold">

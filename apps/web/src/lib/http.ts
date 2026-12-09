@@ -8,6 +8,14 @@ export function setUnauthenticatedHandler(handler: () => void) {
 	onUnauthenticated = handler;
 }
 
+let onTwoFactorRequired: () => void = () => {};
+
+/// Registers what happens on any 403 A-2FA (the instance requires 2FA and the
+/// account has none): the app goes to the 2FA setup.
+export function setTwoFactorRequiredHandler(handler: () => void) {
+	onTwoFactorRequired = handler;
+}
+
 /// JSON call to the API. `ifMatch` becomes `If-Match: "<revision>"`. Returns
 /// the parsed body (`undefined` without one) or throws `ApiError`.
 export async function apiFetch<T>(
@@ -28,6 +36,8 @@ export async function apiFetch<T>(
 			code?: string;
 		} | null;
 		if (response.status === 401) onUnauthenticated();
+		if (response.status === 403 && reply?.code === 'A-2FA')
+			onTwoFactorRequired();
 		throw new ApiError(reply?.code, response.status, reply);
 	}
 	// 204 and some 201 answers have no body.

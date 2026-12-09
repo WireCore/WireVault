@@ -197,7 +197,14 @@
 		"resetLink": "Reset-Link für Login erzeugen",
 		"resetHint": "Setzt nur das Login-Passwort zurück, nicht das Master-Passwort. Ohne Master-Passwort oder Recovery-Code bleiben die Daten verschlossen.",
 		"resetSent": "Der Reset-Link wurde per E-Mail verschickt.",
-		"resetFor": "Reset-Link für {email}:"
+		"resetFor": "Reset-Link für {email}:",
+		"twoFactor": "2FA",
+		"require2fa": "Zwei-Faktor-Anmeldung für alle vorschreiben",
+		"require2faHint": "Konten ohne Authenticator-App oder Passkey müssen einen einrichten, bevor sie den Server nutzen können. Richte zuerst deinen eigenen ein.",
+		"selfFirst": "Richte zuerst deine eigene 2FA ein.",
+		"reset2fa": "2FA zurücksetzen",
+		"reset2faTitle": "Zwei-Faktor-Anmeldung zurücksetzen?",
+		"reset2faBody": "Das entfernt die Authenticator-App, die Backup-Codes und alle Passkeys von {email} und meldet das Konto überall ab."
 	},
 	"reset": {
 		"title": "Login-Passwort zurücksetzen",
@@ -408,5 +415,28 @@
 		"rateLimited": "Zu viele Versuche. Warte eine Minute und versuche es erneut.",
 		"back": "Zurück",
 		"wrongPassword": "Das Login-Passwort ist falsch."
+	},
+	"passkey": {
+		"title": "Passkeys",
+		"intro": "Anmelden ohne Passwort, mit deinem Gerät oder einem Sicherheitsschlüssel. Ein Passkey zählt auch als zweiter Faktor.",
+		"none": "Noch keine Passkeys.",
+		"unnamed": "Passkey ohne Namen",
+		"nameLabel": "Name des Passkeys",
+		"add": "Passkey hinzufügen",
+		"rename": "Umbenennen",
+		"renameTitle": "Passkey umbenennen",
+		"delete": "Löschen",
+		"deleteTitle": "Diesen Passkey löschen?",
+		"deleteBody": "Du kannst dich dann nicht mehr damit anmelden.",
+		"last": "Das ist dein letzter zweiter Faktor, und dieser Server verlangt einen. Richte zuerst einen anderen ein.",
+		"failed": "Der Passkey konnte nicht hinzugefügt werden.",
+		"signIn": "Mit Passkey anmelden",
+		"signInFailed": "Die Anmeldung mit Passkey hat nicht geklappt."
+	},
+	"twoFactorSetup": {
+		"title": "Zwei-Faktor-Anmeldung einrichten",
+		"subtitle": "Dieser Server verlangt einen zweiten Faktor. Schalte eine Authenticator-App ein oder füge einen Passkey hinzu, um weiterzumachen.",
+		"ready": "Ein zweiter Faktor ist eingerichtet. Du kannst jetzt weitermachen.",
+		"continue": "Weiter"
 	}
 }
