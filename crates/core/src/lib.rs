@@ -4,6 +4,7 @@ pub mod account;
 pub mod breach;
 pub mod crypto;
 pub mod error;
+pub mod export;
 pub mod generator;
 pub mod item;
 pub mod ssh;

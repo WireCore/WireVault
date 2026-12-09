@@ -4,6 +4,8 @@
 use serde_json::{Value, json};
 use wirevault_core::account::WrapKind;
 use wirevault_core::crypto::{KdfParams, aad, derive_key, proof, public_key_of, testing, vault};
+use wirevault_core::export::{ExportFolder, ExportHistory, ExportItem, ExportPayload};
+use wirevault_core::item::new_item;
 
 fn seq<const N: usize>(start: u8) -> [u8; N] {
     std::array::from_fn(|i| start.wrapping_add(i as u8))
@@ -141,9 +143,46 @@ fn main() {
         "key_hex": hex::encode(*vault::user_data_key(&user_private)),
     });
 
+    // Export file: fixed salt and nonce; the payload is one login with a history entry.
+    let mut login = new_item("login").unwrap();
+    login.title = "Mail".into();
+    let mut older = login.clone();
+    older.title = "Mail (old)".into();
+    let export_payload = ExportPayload {
+        exported_at: "2026-12-09T10:00:00Z".into(),
+        folders: vec![ExportFolder {
+            id: "f1".into(),
+            parent_id: None,
+            name: "Work".into(),
+        }],
+        items: vec![ExportItem {
+            item: login,
+            folder_id: Some("f1".into()),
+            tags: vec!["work".into()],
+            favorite: true,
+            trashed: false,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-02T00:00:00Z".into(),
+            history: vec![ExportHistory {
+                item: older,
+                created_at: "2025-12-01T00:00:00Z".into(),
+            }],
+        }],
+    };
+    let export_salt = seq::<16>(0x70);
+    let export_nonce = seq::<24>(0x90);
+    let export = json!({
+        "password": "export password",
+        "salt_hex": hex::encode(export_salt),
+        "m": small.m, "t": small.t, "p": small.p,
+        "nonce_hex": hex::encode(export_nonce),
+        "payload_json": serde_json::to_string(&export_payload).unwrap(),
+        "file": testing::seal_export_with("export password", &export_payload, small, export_salt, &export_nonce),
+    });
+
     let doc = json!({
         "kdf": kdf, "aead": aead, "wrap": wrap, "aad": aad, "account": account,
-        "proof": proof, "user_data_key": user_data_key,
+        "proof": proof, "user_data_key": user_data_key, "export": export,
     });
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/crypto-v1.json");
     std::fs::write(path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
