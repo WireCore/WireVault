@@ -10,8 +10,9 @@ if (!email) {
 	);
 	process.exit(1);
 }
+// better-auth stores the address in lower case.
 const user = await prisma.user.findUnique({
-	where: { email },
+	where: { email: email.toLowerCase() },
 	select: { id: true },
 });
 if (!user) {

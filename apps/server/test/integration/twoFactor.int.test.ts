@@ -203,3 +203,61 @@ test('trustDevice is rejected on both verify endpoints; the next sign-in still a
 	expect(await prisma.session.count()).toBe(0);
 	expect((await signIn()).response.json().twoFactorRedirect).toBe(true);
 });
+
+test('change-password and get-totp-uri are refused (403 A-OFF): both skip the second factor', async () => {
+	const { cookie } = await setup();
+	const sessions = await prisma.session.count();
+
+	const changed = await post(
+		'change-password',
+		{
+			currentPassword: credentials.password,
+			newPassword: 'another horse battery',
+			revokeOtherSessions: true,
+		},
+		cookie
+	);
+	expect(changed.statusCode).toBe(403);
+	expect(changed.json().code).toBe('A-OFF');
+	expect(cookies(changed, cookie)).toBe(cookie);
+	expect(await prisma.session.count()).toBe(sessions);
+
+	const uri = await post(
+		'two-factor/get-totp-uri',
+		{ password: credentials.password },
+		cookie
+	);
+	expect(uri.statusCode).toBe(403);
+	expect(uri.json().code).toBe('A-OFF');
+	expect(uri.body).not.toContain('otpauth');
+});
+
+test('new backup codes and disabling totp need a session at most 10 minutes old (A-RA)', async () => {
+	const { cookie } = await setup();
+	const fresh = await post(
+		'two-factor/generate-backup-codes',
+		{ password: credentials.password },
+		cookie
+	);
+	expect(fresh.statusCode).toBe(200);
+	const codes = (await prisma.twoFactor.findFirstOrThrow()).backupCodes;
+
+	await prisma.session.updateMany({
+		data: { createdAt: new Date(Date.now() - 11 * 60_000) },
+	});
+	for (const path of [
+		'two-factor/generate-backup-codes',
+		'two-factor/disable',
+	]) {
+		const old = await post(
+			path,
+			{ password: credentials.password },
+			cookie
+		);
+		expect(old.statusCode, path).toBe(403);
+		expect(old.json().code, path).toBe('A-RA');
+	}
+	const row = await prisma.twoFactor.findFirstOrThrow();
+	expect(row.backupCodes).toBe(codes);
+	expect((await prisma.user.findFirstOrThrow()).twoFactorEnabled).toBe(true);
+});

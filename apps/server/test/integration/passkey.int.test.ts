@@ -146,6 +146,54 @@ test('passkey registration and sign-in with a software authenticator (P-256, att
 	expect(replay.statusCode).toBe(400);
 });
 
+/// Password sign-in on a new device (no session cookie).
+const passwordSignIn = () => post('sign-in/email', credentials);
+
+test('an account with a passkey and without totp cannot sign in with the password alone (403 A-PK, no session); the passkey still works', async () => {
+	const cookie = await signUp();
+	const { authenticator } = await addPasskey(cookie);
+	await prisma.session.deleteMany();
+
+	const refused = await passwordSignIn();
+	expect(refused.statusCode).toBe(403);
+	expect(refused.json().code).toBe('A-PK');
+	expect(cookies(refused)).not.toContain('session_token');
+	expect(await prisma.session.count()).toBe(0);
+
+	const challenge = await send(
+		'GET',
+		'/api/auth/passkey/generate-authenticate-options'
+	);
+	const signedIn = await post(
+		'passkey/verify-authentication',
+		{
+			response: authenticator.authenticate(
+				challenge.json<{ challenge: string }>().challenge
+			),
+		},
+		cookies(challenge)
+	);
+	expect(signedIn.statusCode).toBe(200);
+	expect(await prisma.session.count()).toBe(1);
+});
+
+test('password sign-in is unchanged for an account without any factor and for one with totp (twoFactorRedirect)', async () => {
+	await signUp();
+	await prisma.session.deleteMany();
+	const plain = await passwordSignIn();
+	expect(plain.statusCode).toBe(200);
+	expect(cookies(plain)).toContain('session_token');
+	expect(await prisma.session.count()).toBe(1);
+
+	// Totp and a passkey: the totp step, not A-PK.
+	await addPasskey(await addTotp(cookies(plain)));
+	await prisma.session.deleteMany();
+	const withTotp = await passwordSignIn();
+	expect(withTotp.statusCode).toBe(200);
+	expect(withTotp.json().twoFactorRedirect).toBe(true);
+	expect(await prisma.session.count()).toBe(0);
+});
+
 test('an assertion without the user-verification flag is rejected', async () => {
 	const cookie = await signUp();
 	const { authenticator } = await addPasskey(cookie);
@@ -427,4 +475,11 @@ test('reset-2fa script resets by email and fails cleanly for an unknown email', 
 	await expect(
 		run('npx', [...script, 'nobody@example.com'])
 	).rejects.toMatchObject({ code: 1 });
+});
+
+test('reset-2fa script finds the account whatever the case of the email', async () => {
+	await seedVictim();
+	await run('npx', ['tsx', 'src/scripts/reset-2fa.ts', 'V@Example.COM']);
+	expect(await prisma.twoFactor.count()).toBe(0);
+	expect(await prisma.session.count()).toBe(0);
 });

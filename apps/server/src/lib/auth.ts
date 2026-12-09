@@ -8,6 +8,7 @@ import {
 import { twoFactor } from 'better-auth/plugins';
 import { passkey } from '@better-auth/passkey';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
+import { deleteSessionCookie } from 'better-auth/cookies';
 import prisma from 'database';
 import { sendVerificationMail } from 'lib/mails';
 import { toLocale } from 'lib/locale';
@@ -102,23 +103,29 @@ async function keepLastFactor(ctx: {
 	}
 }
 
-/// Adding a passkey is adding a permanent second factor: like the A-RA rule
-/// the session must be at most 10 minutes old (better-auth's own limit is a
-/// day), and the registration may not open a session of its own.
-async function guardPasskeyRegistration(ctx: {
-	path: string;
-	body?: unknown;
-	context: AuthContext;
-}): Promise<void> {
+/// Like the A-RA rule of the API: the session must be at most 10 minutes old
+/// (better-auth's own limit is a day). No session: the endpoint refuses it.
+async function requireFreshSession(ctx: { context: AuthContext }) {
 	const session = await getSessionFromCtx(ctx as never);
-	// No session: the endpoint refuses it itself.
-	if (!session) return;
-	if (Date.now() - new Date(session.session.createdAt).getTime() > FRESH_MS) {
+	if (
+		session &&
+		Date.now() - new Date(session.session.createdAt).getTime() > FRESH_MS
+	) {
 		throw new APIError('FORBIDDEN', {
 			code: ErrorCodes.AUTH_REAUTH_REQUIRED,
 			message: ErrorCodes.AUTH_REAUTH_REQUIRED,
 		});
 	}
+}
+
+/// Adding a passkey is adding a permanent second factor: the session must be
+/// fresh, and the registration may not open a session of its own.
+async function guardPasskeyRegistration(ctx: {
+	path: string;
+	body?: unknown;
+	context: AuthContext;
+}): Promise<void> {
+	await requireFreshSession(ctx);
 	if ((ctx.body as { createSession?: unknown } | undefined)?.createSession) {
 		throw new APIError('BAD_REQUEST', {
 			message: 'createSession is not supported',
@@ -146,6 +153,18 @@ export const auth = betterAuth({
 	hooks: {
 		// 5 verify attempts per minute and account, whatever the address.
 		before: createAuthMiddleware(async (ctx) => {
+			// Both hand out with the password alone what needs the second
+			// factor: a new fresh session (revokeOtherSessions) or the TOTP
+			// secret. The web app uses neither.
+			if (
+				ctx.path === '/change-password' ||
+				ctx.path === '/two-factor/get-totp-uri'
+			) {
+				throw new APIError('FORBIDDEN', {
+					code: ErrorCodes.AUTH_ROUTE_DISABLED,
+					message: ErrorCodes.AUTH_ROUTE_DISABLED,
+				});
+			}
 			if (
 				ctx.path === '/passkey/generate-register-options' ||
 				ctx.path === '/passkey/verify-registration'
@@ -153,10 +172,16 @@ export const auth = betterAuth({
 				await guardPasskeyRegistration(ctx);
 				return;
 			}
-			if (
-				ctx.path === '/passkey/delete-passkey' ||
-				ctx.path === '/two-factor/disable'
-			) {
+			if (ctx.path === '/two-factor/generate-backup-codes') {
+				await requireFreshSession(ctx);
+				return;
+			}
+			if (ctx.path === '/two-factor/disable') {
+				await requireFreshSession(ctx);
+				await keepLastFactor(ctx);
+				return;
+			}
+			if (ctx.path === '/passkey/delete-passkey') {
 				await keepLastFactor(ctx);
 				return;
 			}
@@ -181,6 +206,33 @@ export const auth = betterAuth({
 					message: 'Too many requests. Please try again later.',
 				});
 			}
+		}),
+		// A passkey counts as second factor, but the twoFactor plugin only
+		// stops a password sign-in when TOTP is on: an account with a passkey
+		// and without TOTP signs in with the passkey only (A-PK).
+		after: createAuthMiddleware(async (ctx) => {
+			if (ctx.path !== '/sign-in/email') return;
+			const data = ctx.context.newSession;
+			if (
+				!data ||
+				(data.user as { twoFactorEnabled?: boolean }).twoFactorEnabled
+			) {
+				return;
+			}
+			if (
+				(await prisma.passkey.count({
+					where: { userId: data.user.id },
+				})) === 0
+			) {
+				return;
+			}
+			deleteSessionCookie(ctx);
+			await ctx.context.internalAdapter.deleteSession(data.session.token);
+			ctx.context.setNewSession(null);
+			throw new APIError('FORBIDDEN', {
+				code: ErrorCodes.AUTH_PASSKEY_ONLY,
+				message: ErrorCodes.AUTH_PASSKEY_ONLY,
+			});
 		}),
 	},
 	database: prismaAdapter(scopedClient, { provider: 'mysql' }),
