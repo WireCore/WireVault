@@ -176,19 +176,40 @@ fn csv_cell(out: &mut String, v: &str) {
     }
 }
 
-pub(crate) fn folder_path(folders: &[ExportFolder], id: Option<&str>) -> String {
-    let mut names = Vec::new();
-    let mut cur = id;
-    // The depth bound stops cycles in a hand-made file.
-    while let Some(fid) = cur.filter(|_| names.len() <= folders.len()) {
-        let Some(f) = folders.iter().find(|f| f.id == fid) else {
-            break;
-        };
-        names.push(f.name.as_str());
-        cur = f.parent_id.as_deref();
+/// id -> (name, parent) built once, so every path lookup is O(depth).
+pub(crate) struct FolderIndex<'a>(std::collections::HashMap<&'a str, (&'a str, Option<&'a str>)>);
+
+impl<'a> FolderIndex<'a> {
+    pub fn new(folders: &'a [ExportFolder]) -> Self {
+        Self(
+            folders
+                .iter()
+                .map(|f| (f.id.as_str(), (f.name.as_str(), f.parent_id.as_deref())))
+                .collect(),
+        )
     }
-    names.reverse();
-    names.join("/")
+
+    /// `/`-joined path; `None` when it is more than `max_depth` levels deep.
+    pub fn path(&self, id: Option<&str>, max_depth: usize) -> Option<String> {
+        let mut names = Vec::new();
+        let mut cur = id;
+        while let Some(fid) = cur {
+            if names.len() >= max_depth {
+                return None;
+            }
+            // The size bound stops cycles in a hand-made file.
+            if names.len() > self.0.len() {
+                break;
+            }
+            let Some(&(name, parent)) = self.0.get(fid) else {
+                break;
+            };
+            names.push(name);
+            cur = parent;
+        }
+        names.reverse();
+        Some(names.join("/"))
+    }
 }
 
 fn value_text(v: &serde_json::Value) -> String {
@@ -203,6 +224,7 @@ fn value_text(v: &serde_json::Value) -> String {
 pub fn to_bitwarden_csv(payload: &ExportPayload) -> String {
     let mut out = String::from(CSV_HEADER);
     out.push_str("\r\n");
+    let folders = FolderIndex::new(&payload.folders);
     for e in payload.items.iter().filter(|e| !e.trashed) {
         let is_login = e.item.r#type == "login";
         let (mut notes, mut uri, mut user, mut pass, mut totp) = (
@@ -248,7 +270,9 @@ pub fn to_bitwarden_csv(payload: &ExportPayload) -> String {
             notes.push_str(&b);
         }
         let cells = [
-            folder_path(&payload.folders, e.folder_id.as_deref()),
+            folders
+                .path(e.folder_id.as_deref(), usize::MAX)
+                .unwrap_or_default(),
             if e.favorite { "1" } else { "" }.into(),
             if is_login { "login" } else { "note" }.into(),
             e.item.title.clone(),

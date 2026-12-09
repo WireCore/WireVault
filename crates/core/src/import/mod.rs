@@ -22,6 +22,7 @@ pub use generic::CsvMapping;
 
 pub(crate) const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_ITEMS: usize = 50_000;
+pub(crate) const MAX_FOLDER_DEPTH: usize = 100;
 const MAX_VALUE_CHARS: usize = 65_536;
 const MAX_TITLE_CHARS: usize = 1000;
 
