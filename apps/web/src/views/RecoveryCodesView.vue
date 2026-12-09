@@ -40,7 +40,7 @@
 		:subtitle="t('vault.codesSubtitle')"
 	>
 		<div class="flex flex-col gap-4">
-			<Alert status="danger">{{ t('vault.codesWarning') }}</Alert>
+			<Alert status="warn">{{ t('vault.codesWarning') }}</Alert>
 			<ul class="grid grid-cols-1 gap-1 font-mono">
 				<li v-for="code in codes" :key="code">{{ code }}</li>
 			</ul>
