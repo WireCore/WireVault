@@ -11,6 +11,8 @@ import {
 	type VaultGrant,
 } from '../generated/prisma/client';
 
+type Tx = Prisma.TransactionClient;
+
 export type Role = 'read' | 'write' | 'manage';
 export type Via = 'user' | 'member' | 'org';
 const RANKS: Record<Role, number> = { read: 1, write: 2, manage: 3 };
@@ -36,8 +38,12 @@ export type Access = {
 /// (`member`) or, for an owner or admin who holds the current org key while
 /// D36 is on, the organisation's grant (`org`). Best is the highest rank,
 /// then the newest key.
-async function reachable(userId: string, vaultId?: string) {
-	const members = await prisma.member.findMany({
+async function reachable(
+	userId: string,
+	vaultId?: string,
+	client: Tx = prisma
+) {
+	const members = await client.member.findMany({
 		where: { userId },
 		include: {
 			organization: { select: { orgKey: true } },
@@ -60,7 +66,7 @@ async function reachable(userId: string, vaultId?: string) {
 		...members.map((m) => [m.id, m.organizationId] as const),
 		...viaOrg.map((id) => [id, id] as const),
 	]);
-	const grants = await prisma.vaultGrant.findMany({
+	const grants = await client.vaultGrant.findMany({
 		where: {
 			state: 'active',
 			...(vaultId && { vaultId }),
@@ -103,18 +109,42 @@ async function reachable(userId: string, vaultId?: string) {
 
 /// The caller's best path to the vault, or 404 VA-NF without one (so nothing
 /// leaks about whether the vault exists), or 403 when its role is too weak
-/// for `need` (unknown roles fail closed).
+/// for `need` (unknown roles fail closed). Inside a transaction pass its
+/// client, after `lockOrg`, so that what committed while waiting counts.
 export async function requireAccess(
 	userId: string,
 	vaultId: string,
-	need: Role
+	need: Role,
+	client: Tx = prisma
 ): Promise<Access> {
-	const [access] = await reachable(userId, vaultId);
+	const [access] = await reachable(userId, vaultId, client);
 	if (!access) throw notFound();
 	if (rank(access.role) < (RANK.get(need) ?? Infinity)) {
 		throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
 	}
 	return access;
+}
+
+/// The org lock: the organisation's OrgKey row, as in `lastManagerViolations`.
+/// Policy changes, removals and grant changes wait for each other on it;
+/// take it first in the transaction. Undefined while the org has no keys.
+export async function lockOrg(tx: Tx, orgId: string) {
+	const [row] = await tx.$queryRaw<{ adminsSeeAllVaults: unknown }[]>`
+		SELECT adminsSeeAllVaults FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
+	return row;
+}
+
+/// For an org vault: the org lock, then `need` checked again with `tx`. A
+/// caller revoked while this request waited is refused here.
+async function recheckLocked(
+	tx: Tx,
+	userId: string,
+	access: Access,
+	need: Role
+) {
+	if (!access.orgId) return;
+	await lockOrg(tx, access.orgId);
+	await requireAccess(userId, access.vault.id, need, tx);
 }
 
 export async function listForUser(userId: string) {
@@ -131,6 +161,13 @@ type CreateInput = {
 };
 
 export async function create(userId: string, input: CreateInput) {
+	if (input.orgGrant && !input.orgId) {
+		throw new HttpError(
+			400,
+			ErrorCodes.INVALID_PAYLOAD,
+			'orgGrant needs orgId'
+		);
+	}
 	const exists = () => new HttpError(409, ErrorCodes.VAULT_EXISTS);
 	if (await prisma.vault.findUnique({ where: { id: input.id } })) {
 		throw exists();
@@ -181,10 +218,8 @@ function createRows(userId: string, input: CreateInput) {
 function createOrgRows(userId: string, orgId: string, input: CreateInput) {
 	const request = authRequest.getStore();
 	return prisma.$transaction(async (tx) => {
-		// The org lock, as in `lastManagerViolations`: the policy cannot change
-		// meanwhile.
-		const [orgKey] = await tx.$queryRaw<{ adminsSeeAllVaults: unknown }[]>`
-			SELECT adminsSeeAllVaults FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
+		// The policy cannot change meanwhile.
+		const orgKey = await lockOrg(tx, orgId);
 		const member = await requireMember(userId, orgId, false, tx);
 		if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
 		const key = await tx.membershipKey.findUnique({
@@ -255,9 +290,12 @@ export async function rename(
 	name: string
 ) {
 	const access = await requireAccess(userId, id, 'manage');
-	const { count } = await prisma.vault.updateMany({
-		where: { id, revision },
-		data: { name, revision: { increment: 1 } },
+	const { count } = await prisma.$transaction(async (tx) => {
+		await recheckLocked(tx, userId, access, 'manage');
+		return tx.vault.updateMany({
+			where: { id, revision },
+			data: { name, revision: { increment: 1 } },
+		});
 	});
 	if (count === 0) throw await currentOrGone(id, access);
 	return { revision: revision + 1 };
@@ -270,6 +308,9 @@ export async function remove(userId: string, id: string, revision: number) {
 	const { orgId } = access;
 	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
+		// The org lock first, as in `create`: a policy switched on meanwhile
+		// cannot ask for an org grant on the vault going away.
+		await recheckLocked(tx, userId, access, 'manage');
 		// Before the vault row: a fulfilment locks the request, then the vault.
 		if (orgId) {
 			await tx.keyRequest.deleteMany({
