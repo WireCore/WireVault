@@ -234,12 +234,9 @@ fn keypair(public: &PublicKey, mut private: &[u8]) -> Result<KeypairData, SshErr
             DsaKeypair::new(k.clone(), key).map_err(malformed)?.into()
         }
         KeyData::Ed25519(k) => {
-            let seed: Zeroizing<[u8; 32]> = Zeroizing::new(
-                padded(&mpint(r)?, 32)?
-                    .as_slice()
-                    .try_into()
-                    .map_err(malformed)?,
-            );
+            // PuTTY stores the seed as an SSH string of exactly 32 bytes, not as an mpint.
+            let seed: Zeroizing<[u8; 32]> =
+                Zeroizing::new(string(r)?.try_into().map_err(malformed)?);
             let pair = Ed25519Keypair::from_seed(&seed);
             if pair.public != *k {
                 return Err(malformed("ed25519 private key does not match public key"));
