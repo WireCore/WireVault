@@ -100,7 +100,11 @@
 				t('vault.recoveredContinue')
 			}}</Button>
 		</div>
-		<TotpStep v-else-if="secondStep" @done="secondStepDone" />
+		<TotpStep
+			v-else-if="secondStep"
+			@done="secondStepDone"
+			@cancel="secondStep = needLogin = false"
+		/>
 		<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
 			<Field :label="t('vault.recoveryCode')">
 				<Input v-model="code" autocomplete="off" required />

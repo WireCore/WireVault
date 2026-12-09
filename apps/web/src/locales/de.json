@@ -405,6 +405,8 @@
 		"useApp": "Stattdessen den App-Code verwenden",
 		"stepSubmit": "Prüfen",
 		"invalidCode": "Dieser Code ist ungültig. Bitte versuche es erneut.",
-		"rateLimited": "Zu viele Versuche. Warte eine Minute und versuche es erneut."
+		"rateLimited": "Zu viele Versuche. Warte eine Minute und versuche es erneut.",
+		"back": "Zurück",
+		"wrongPassword": "Das Login-Passwort ist falsch."
 	}
 }

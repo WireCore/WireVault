@@ -6,7 +6,7 @@
 
 	// The second sign-in step: a TOTP code or a backup code. Never sends
 	// `trustDevice` (the server refuses it).
-	const emit = defineEmits<{ done: [] }>();
+	const emit = defineEmits<{ done: []; cancel: [] }>();
 
 	const { t } = useI18n();
 	const code = ref('');
@@ -69,6 +69,9 @@
 		}}</Button>
 		<Button type="button" variant="secondary" @click="toggle">{{
 			backup ? t('twoFactor.useApp') : t('twoFactor.useBackup')
+		}}</Button>
+		<Button type="button" variant="secondary" @click="emit('cancel')">{{
+			t('twoFactor.back')
 		}}</Button>
 	</form>
 </template>

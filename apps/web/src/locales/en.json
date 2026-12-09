@@ -405,6 +405,8 @@
 		"useApp": "Use the app code instead",
 		"stepSubmit": "Verify",
 		"invalidCode": "This code is not valid. Please try again.",
-		"rateLimited": "Too many attempts. Wait a minute and try again."
+		"rateLimited": "Too many attempts. Wait a minute and try again.",
+		"back": "Back",
+		"wrongPassword": "The login password is wrong."
 	}
 }

@@ -40,11 +40,21 @@
 		password.value = code.value = uri.value = error.value = '';
 	}
 
-	function fail(result: { error: { status?: number } | null }) {
+	// Abandons a half-done setup: the held-back backup codes go, too.
+	function cancel() {
+		reset();
+		codes.value = [];
+	}
+
+	function fail(result: {
+		error: { status?: number; code?: string } | null;
+	}) {
 		error.value =
 			result.error?.status === 429
 				? t('twoFactor.rateLimited')
-				: t('errors.generic');
+				: result.error?.code === 'INVALID_PASSWORD'
+					? t('twoFactor.wrongPassword')
+					: t('errors.generic');
 	}
 
 	async function guarded(action: () => Promise<void>) {
@@ -141,7 +151,7 @@
 					<Button type="submit" :loading="busy">{{
 						t('twoFactor.confirmSubmit')
 					}}</Button>
-					<Button type="button" variant="secondary" @click="reset">{{
+					<Button type="button" variant="secondary" @click="cancel">{{
 						t('twoFactor.cancel')
 					}}</Button>
 				</div>
@@ -164,7 +174,7 @@
 					<Button type="submit" :loading="busy">{{
 						t('twoFactor.confirmPassword')
 					}}</Button>
-					<Button type="button" variant="secondary" @click="reset">{{
+					<Button type="button" variant="secondary" @click="cancel">{{
 						t('twoFactor.cancel')
 					}}</Button>
 				</div>

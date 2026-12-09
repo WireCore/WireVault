@@ -288,3 +288,73 @@ test('reauth after A-RA includes the totp step', async () => {
 	});
 	expect(change).toHaveBeenCalledTimes(2);
 });
+
+test('the second step has a way back to the password form', async () => {
+	const { wrapper } = await mountView(LoginView);
+	await signInToTotpStep(wrapper);
+	await button(wrapper, en.twoFactor.back).trigger('click');
+	expect(wrapper.find('form[data-testid=totp-form]').exists()).toBe(false);
+	expect(wrapper.find('input[type=password]').exists()).toBe(true);
+});
+
+test('cancelling the second step in settings abandons the reauth state', async () => {
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	useVaultStore().changeMasterPassword = vi
+		.fn()
+		.mockRejectedValue(Object.assign(new Error('A-RA'), { code: 'A-RA' }));
+	authClient.signIn.email.mockResolvedValue({
+		data: { twoFactorRedirect: true },
+		error: null,
+	});
+	const { wrapper } = await mountView(SettingsView);
+	const form = wrapper.find('form[data-testid=master-form]');
+	const [a, b] = form.findAll('input[type=password]');
+	await a.setValue('new master password 1!');
+	await b.setValue('new master password 1!');
+	await form.trigger('submit');
+	await flushPromises();
+	const reauth = wrapper.find('form[data-testid=reauth-form]');
+	await reauth.find('input[type=password]').setValue('login-pw');
+	await reauth.trigger('submit');
+	await flushPromises();
+	await button(wrapper, en.twoFactor.back).trigger('click');
+	expect(wrapper.find('form[data-testid=totp-form]').exists()).toBe(false);
+	expect(wrapper.find('form[data-testid=reauth-form]').exists()).toBe(false);
+});
+
+test('a wrong login password is named as such', async () => {
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	authClient.twoFactor.enable.mockResolvedValue({
+		data: null,
+		error: { code: 'INVALID_PASSWORD', status: 400 },
+	});
+	const { wrapper } = await mountView(TwoFactorSettings);
+	await button(wrapper, en.twoFactor.enable).trigger('click');
+	await wrapper.find('input[type=password]').setValue('nope');
+	await wrapper.find('form').trigger('submit');
+	await flushPromises();
+	expect(wrapper.text()).toContain(en.twoFactor.wrongPassword);
+	expect(wrapper.text()).not.toContain(en.errors.generic);
+});
+
+test('cancel in the code step drops the held-back backup codes', async () => {
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	authClient.twoFactor.enable.mockResolvedValue({
+		data: { method: 'totp', totpURI: URI, backupCodes: CODES },
+		error: null,
+	});
+	const { wrapper } = await mountView(TwoFactorSettings);
+	await button(wrapper, en.twoFactor.enable).trigger('click');
+	await wrapper.find('input[type=password]').setValue('login-pw');
+	await wrapper.find('form').trigger('submit');
+	await flushPromises();
+	await button(wrapper, en.twoFactor.cancel).trigger('click');
+	expect(wrapper.text()).not.toContain(CODES[0]);
+	// The held-back codes are gone, not just hidden: a wrong code step later
+	// must not reveal them. Confirming now has no setup to confirm.
+	expect(wrapper.find('svg').exists()).toBe(false);
+	expect(
+		(wrapper.vm as unknown as { $: { setupState: { codes: string[] } } }).$
+			.setupState.codes
+	).toEqual([]);
+});
