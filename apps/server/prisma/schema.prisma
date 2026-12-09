@@ -335,6 +335,7 @@ model Member {
   membershipKey  MembershipKey?
   orgKeyGrants   OrgKeyGrant[]
 
+  @@unique([organizationId, userId])
   @@index([organizationId])
   @@index([userId])
 }

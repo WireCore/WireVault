@@ -20,7 +20,7 @@ import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { takeVerifyAttempt } from 'lib/verifyLimit';
 import { FRESH_MS, passkeyOptions } from 'lib/passkey';
-import { isRequired } from 'services/TwoFactorPolicyService';
+import { hasSecondFactor, isRequired } from 'services/TwoFactorPolicyService';
 import { authRequest, record } from 'services/AuditService';
 
 /// The client better-auth talks to. During a sign-up it is the transaction of
@@ -173,11 +173,30 @@ export const auth = betterAuth({
 		customRules: {
 			'/two-factor/verify-totp': { window: 60, max: 5 },
 			'/two-factor/verify-backup-code': { window: 60, max: 5 },
+			// Sends a mail with a name the inviter chose.
+			'/organization/invite-member': { window: 60, max: 10 },
 		},
 	},
 	hooks: {
 		// 5 verify attempts per minute and account, whatever the address.
 		before: createAuthMiddleware(async (ctx) => {
+			// The A-2FA rule of the API (`AuthService.session`) also covers
+			// the organisation endpoints; the rest of /api/auth stays open so
+			// that the second factor can be set up.
+			if (ctx.path.startsWith('/organization/')) {
+				const session = await getSessionFromCtx(ctx as never);
+				if (
+					session &&
+					(await isRequired()) &&
+					!(await hasSecondFactor(session.user.id))
+				) {
+					throw new APIError('FORBIDDEN', {
+						code: ErrorCodes.TWO_FACTOR_REQUIRED,
+						message: ErrorCodes.TWO_FACTOR_REQUIRED,
+					});
+				}
+				return;
+			}
 			// Both hand out with the password alone what needs the second
 			// factor: a new fresh session (revokeOtherSessions) or the TOTP
 			// secret. The web app uses neither.
@@ -396,13 +415,10 @@ export const auth = betterAuth({
 						targetId: org.id,
 						request: authRequest.getStore(),
 					}),
-				// Owner only by a role change from an owner, never by invitation.
+				// Exactly one role, `admin` or `member`: owner only by a role
+				// change from an owner, never by invitation.
 				beforeCreateInvitation: async ({ invitation }) => {
-					if (
-						invitation.role
-							.split(',')
-							.some((r) => r.trim() === 'owner')
-					) {
+					if (!['admin', 'member'].includes(invitation.role)) {
 						throw new APIError('BAD_REQUEST', {
 							code: ErrorCodes.INVALID_PAYLOAD,
 							message: ErrorCodes.INVALID_PAYLOAD,
