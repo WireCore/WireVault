@@ -242,6 +242,51 @@ test('two-factor sign-in: set up with QR and secret, sign in with the code, turn
 	expect(csp).toEqual([]);
 });
 
+test('passkey: add, sign in without a password, delete', async ({
+	page,
+	browserName,
+	csp,
+}) => {
+	test.skip(
+		browserName !== 'chromium',
+		'Needs the CDP virtual authenticator, which only Chromium has'
+	);
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send('WebAuthn.enable');
+	await cdp.send('WebAuthn.addVirtualAuthenticator', {
+		options: {
+			protocol: 'ctap2',
+			transport: 'internal',
+			hasResidentKey: true,
+			hasUserVerification: true,
+			isUserVerified: true,
+		},
+	});
+	await signIn(page, ADMIN);
+	await unlock(page, NEW_MASTER_PASSWORD);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	const section = page.getByTestId('passkeys');
+	await section.getByLabel('Name of the passkey').fill('E2E key');
+	await section.getByRole('button', { name: 'Add passkey' }).click();
+	await expect(section.getByText('E2E key')).toBeVisible();
+	await shot(page, 'passkeys');
+
+	await page.getByRole('button', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	await pace();
+	await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+	await expect(page).toHaveURL(/\/unlock$/);
+	await unlock(page, NEW_MASTER_PASSWORD);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	await section.getByRole('button', { name: 'Delete' }).click();
+	await page
+		.getByRole('button', { name: 'Delete', exact: true })
+		.last()
+		.click();
+	await expect(section.getByText('No passkeys yet.')).toBeVisible();
+	expect(csp).toEqual([]);
+});
+
 test('no CSP violation during the whole flow', async ({ page, csp }) => {
 	await signIn(page, ADMIN);
 	await unlock(page, NEW_MASTER_PASSWORD);

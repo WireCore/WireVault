@@ -197,7 +197,14 @@
 		"resetLink": "Create login reset link",
 		"resetHint": "This resets only the login password, not the master password. Without the master password or a recovery code the data stays locked.",
 		"resetSent": "The reset link was sent by email.",
-		"resetFor": "Reset link for {email}:"
+		"resetFor": "Reset link for {email}:",
+		"twoFactor": "2FA",
+		"require2fa": "Require two-factor sign-in for everyone",
+		"require2faHint": "Accounts without an authenticator app or passkey must set one up before they can use the server. Set up your own first.",
+		"selfFirst": "Set up your own two-factor sign-in first.",
+		"reset2fa": "Reset 2FA",
+		"reset2faTitle": "Reset two-factor sign-in?",
+		"reset2faBody": "This removes the authenticator app, backup codes and all passkeys of {email} and signs them out everywhere."
 	},
 	"reset": {
 		"title": "Reset your login password",
@@ -408,5 +415,28 @@
 		"rateLimited": "Too many attempts. Wait a minute and try again.",
 		"back": "Back",
 		"wrongPassword": "The login password is wrong."
+	},
+	"passkey": {
+		"title": "Passkeys",
+		"intro": "Sign in without a password, with your device or a security key. A passkey also counts as a second factor.",
+		"none": "No passkeys yet.",
+		"unnamed": "Unnamed passkey",
+		"nameLabel": "Name of the passkey",
+		"add": "Add passkey",
+		"rename": "Rename",
+		"renameTitle": "Rename passkey",
+		"delete": "Delete",
+		"deleteTitle": "Delete this passkey?",
+		"deleteBody": "You can no longer sign in with it.",
+		"last": "This is your last second factor and this server requires one. Set up another one first.",
+		"failed": "The passkey could not be added.",
+		"signIn": "Sign in with a passkey",
+		"signInFailed": "Signing in with a passkey did not work."
+	},
+	"twoFactorSetup": {
+		"title": "Set up two-factor sign-in",
+		"subtitle": "This server requires a second factor. Turn on an authenticator app or add a passkey to go on.",
+		"ready": "A second factor is set up. You can go on now.",
+		"continue": "Continue"
 	}
 }

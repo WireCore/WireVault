@@ -110,3 +110,37 @@ test('a network error in vault.init leads to /offline instead of a blank page', 
 	});
 	expect(await go('/settings')).toBe('/unlock');
 });
+
+test('router redirects every route except setup, sign-out and public ones while 2fa is missing', async () => {
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c', instanceRole: 'admin' } },
+	});
+	const passkeys = vi.fn();
+	// Only the passkey list tells whether the account has a second factor.
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() =>
+			Promise.resolve(
+				new Response(
+					JSON.stringify({
+						registration: 'invite',
+						mail: false,
+						require2fa: true,
+					})
+				)
+			)
+		)
+	);
+	const { authClient } = await import('./lib/authClient');
+	(authClient as unknown as { passkey: unknown }).passkey = {
+		listUserPasskeys: passkeys,
+	};
+	passkeys.mockResolvedValue({ data: [], error: null });
+	for (const path of ['/', '/settings', '/admin', '/items/x', '/login'])
+		expect(await go(path)).toBe('/two-factor-setup');
+	expect(await go('/two-factor-setup')).toBe('/two-factor-setup');
+	expect(await go('/reset-password/TOK')).toBe('/reset-password/TOK');
+	// With a passkey the account is let through.
+	passkeys.mockResolvedValue({ data: [{ id: 'p' }], error: null });
+	expect(await go('/settings')).toBe('/unlock');
+});
