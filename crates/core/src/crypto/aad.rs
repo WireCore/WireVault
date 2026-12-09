@@ -70,6 +70,10 @@ pub fn user_key(user_id: &str, key_id: u32, kind: WrapKind) -> Vec<u8> {
     )
 }
 
+pub fn export(version: u32) -> Vec<u8> {
+    encode("wirevault/export/v1", &[&version.to_be_bytes()])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

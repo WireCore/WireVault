@@ -15,6 +15,7 @@ pub enum CoreError {
     TotpInvalid,
     GeneratorOptions,
     SshGenerate,
+    ExportInvalid,
 }
 
 impl CoreError {
@@ -34,6 +35,7 @@ impl CoreError {
             Self::TotpInvalid => "TOTP_INVALID",
             Self::GeneratorOptions => "GENERATOR_OPTIONS",
             Self::SshGenerate => "SSH_GENERATE",
+            Self::ExportInvalid => "EXPORT_INVALID",
         }
     }
 }
