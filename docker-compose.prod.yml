@@ -1,0 +1,92 @@
+# WireVault in production: WireVault + MariaDB, optionally Caddy for HTTPS
+# (`--profile caddy`). Settings come from `.env` (template: `.env.example`),
+# secrets from files in `./secrets/`.
+services:
+    wirevault:
+        image: ${WIREVAULT_IMAGE:-wirecore/wirevault:${WIREVAULT_VERSION:-0.1}}
+        restart: unless-stopped
+        depends_on:
+            mariadb:
+                condition: service_healthy
+        # Without Caddy this is the way in, from this machine only. Put your own
+        # reverse proxy in front of it, or use the `caddy` profile.
+        ports:
+            - '127.0.0.1:${WIREVAULT_PORT:-8080}:80'
+        environment:
+            PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
+            REGISTRATION: ${REGISTRATION:-invite}
+            HIBP_MODE: ${HIBP_MODE:-online}
+            # Empty: trust no proxy. With Caddy: 1 (see .env.example).
+            TRUST_PROXY: ${TRUST_PROXY:-}
+            SMTP_HOST: ${SMTP_HOST:-}
+            SMTP_PORT: ${SMTP_PORT:-587}
+            SMTP_SECURE: ${SMTP_SECURE:-false}
+            SMTP_USER: ${SMTP_USER:-}
+            SMTP_FROM: ${SMTP_FROM:-}
+            SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
+            DATABASE_URL_FILE: /run/secrets/database_url
+            BETTER_AUTH_SECRET_FILE: /run/secrets/auth_secret
+        secrets:
+            - database_url
+            - auth_secret
+            - smtp_password
+        volumes:
+            - hibp-data:/data/hibp
+
+    mariadb:
+        image: mariadb:11.4
+        restart: unless-stopped
+        # No `ports`: the database is only reachable from the other services.
+        environment:
+            MARIADB_DATABASE: wirevault
+            MARIADB_USER: wirevault
+            MARIADB_PASSWORD_FILE: /run/secrets/db_password
+            MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+        secrets:
+            - db_password
+            - db_root_password
+        volumes:
+            - mariadb-data:/var/lib/mysql
+        healthcheck:
+            test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+            interval: 10s
+            timeout: 5s
+            retries: 10
+            start_period: 30s
+
+    caddy:
+        image: caddy:2
+        profiles: [caddy]
+        restart: unless-stopped
+        depends_on:
+            wirevault:
+                condition: service_healthy
+        environment:
+            WIREVAULT_DOMAIN: ${WIREVAULT_DOMAIN:?set WIREVAULT_DOMAIN in .env}
+            CADDY_TLS: ${CADDY_TLS:-}
+        ports:
+            - '${CADDY_BIND:-0.0.0.0}:${CADDY_HTTP_PORT:-80}:80'
+            - '${CADDY_BIND:-0.0.0.0}:${CADDY_HTTPS_PORT:-443}:443'
+        volumes:
+            - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+            - caddy-data:/data
+            - caddy-config:/config
+
+secrets:
+    db_password:
+        file: ./secrets/db_password
+    db_root_password:
+        file: ./secrets/db_root_password
+    database_url:
+        file: ./secrets/database_url
+    auth_secret:
+        file: ./secrets/auth_secret
+    # Optional: /dev/null unless SMTP_PASSWORD_PATH points at a file.
+    smtp_password:
+        file: ${SMTP_PASSWORD_PATH:-/dev/null}
+
+volumes:
+    mariadb-data:
+    caddy-data:
+    caddy-config:
+    hibp-data:
