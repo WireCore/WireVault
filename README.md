@@ -6,9 +6,9 @@ WebAssembly), a Vue web app and a browser extension.
 
 The design is in [BAUPLAN.md](BAUPLAN.md).
 
-## Phase 1a status
+## Phase 1c status
 
-Phase 1a covers accounts: setup of the first admin, sign-in, invitations, master password, recovery codes, unlock and the admin area. There are no vault entries yet. Do not operate the image publicly until Phase 1d.
+Phases 1a to 1c cover accounts (setup of the first admin, sign-in, invitations, master password, recovery codes, unlock, admin area), the vault (items, folders, tags, trash, history), two-factor sign-in (TOTP, backup codes, passkeys, optionally required for everyone), the security report (leaked, weak and reused passwords), encrypted and CSV export, import from Bitwarden, Chrome, Edge, Firefox and generic CSV, and SSH key export. Do not operate the image publicly until Phase 1d.
 
 The protocol for clients (formats, KDF bounds, flows, endpoints) is in [docs/CLIENT.md](docs/CLIENT.md).
 
