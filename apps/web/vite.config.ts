@@ -10,9 +10,9 @@ export default defineConfig({
 	server: { port: 8080, host: '0.0.0.0' },
 	// The worker is an ES module: it imports the wasm glue.
 	worker: { format: 'es' },
-	// Small fonts would become data: URIs, which the CSP (no `data:` in
-	// font-src) blocks. Emit them as files.
 	// e2e/ belongs to Playwright.
 	test: { include: ['src/**/*.test.ts'] },
+	// Small fonts would become data: URIs, which the CSP (no `data:` in
+	// font-src) blocks. Emit them as files.
 	build: { assetsInlineLimit: 0 },
 });
