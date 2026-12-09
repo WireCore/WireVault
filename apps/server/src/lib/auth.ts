@@ -1,9 +1,11 @@
 import { betterAuth } from 'better-auth';
 import type { AuthContext } from '@better-auth/core';
+import { tryGetCurrentAuthEndpointContext } from '@better-auth/core/context';
 import {
 	APIError,
 	createAuthMiddleware,
 	getSessionFromCtx,
+	isAPIError,
 } from 'better-auth/api';
 import { organization, twoFactor } from 'better-auth/plugins';
 import { passkey } from '@better-auth/passkey';
@@ -22,6 +24,12 @@ import { takeVerifyAttempt } from 'lib/verifyLimit';
 import { FRESH_MS, passkeyOptions } from 'lib/passkey';
 import { hasSecondFactor, isRequired } from 'services/TwoFactorPolicyService';
 import { authRequest, record } from 'services/AuditService';
+import {
+	assertNoVaults,
+	invitationLink,
+	release,
+	roleChanged,
+} from 'services/OrgService';
 
 /// The client better-auth talks to. During a sign-up it is the transaction of
 /// `inRegistration` (which holds the registration lock), otherwise the plain
@@ -158,6 +166,53 @@ async function revokePreviousSession(ctx: {
 	await ctx.context.internalAdapter.deleteSession(token);
 }
 
+/// Our services speak `HttpError`; inside better-auth it has to be an
+/// `APIError` to reach the client with its status, code and body.
+async function asApiError(run: () => Promise<void>): Promise<void> {
+	try {
+		await run();
+	} catch (error) {
+		if (error instanceof HttpError) {
+			throw new APIError(error.status as 409, {
+				...error.body,
+				code: error.code,
+				message: error.code,
+			});
+		}
+		throw error;
+	}
+}
+
+/// Who made the current better-auth call: the plugin's member hooks are not
+/// given it.
+async function actorId(): Promise<string | null> {
+	const ctx = tryGetCurrentAuthEndpointContext();
+	if (!ctx) return null;
+	return (await getSessionFromCtx(ctx as never))?.user.id ?? null;
+}
+
+/// `/organization/leave` runs none of the plugin's member hooks (1.7.30), so
+/// this does what `beforeRemoveMember` does, unless the plugin is about to
+/// refuse anyway (not a member, the last owner).
+async function beforeLeave(userId: string, body: unknown): Promise<void> {
+	const organizationId = (body as { organizationId?: unknown } | undefined)
+		?.organizationId;
+	if (typeof organizationId !== 'string') return;
+	const member = await prisma.member.findUnique({
+		where: { organizationId_userId: { organizationId, userId } },
+	});
+	if (!member) return;
+	if (
+		member.role === 'owner' &&
+		(await prisma.member.count({
+			where: { organizationId, role: 'owner' },
+		})) <= 1
+	) {
+		return;
+	}
+	await asApiError(() => release(member));
+}
+
 export const auth = betterAuth({
 	// Given explicitly rather than left to better-auth's own reading of the
 	// environment, so that the secret can also come from a file (`_FILE`).
@@ -194,6 +249,9 @@ export const auth = betterAuth({
 						code: ErrorCodes.TWO_FACTOR_REQUIRED,
 						message: ErrorCodes.TWO_FACTOR_REQUIRED,
 					});
+				}
+				if (ctx.path === '/organization/leave' && session) {
+					await beforeLeave(session.user.id, ctx.body);
 				}
 				return;
 			}
@@ -259,6 +317,22 @@ export const auth = betterAuth({
 		// only stops a password sign-in when TOTP is on: an account with a passkey
 		// and without TOTP signs in with the passkey only (A-PK).
 		after: createAuthMiddleware(async (ctx) => {
+			if (ctx.path === '/organization/leave') {
+				const left = ctx.context.returned as
+					| { id: string; organizationId: string; userId: string }
+					| undefined;
+				if (left && !isAPIError(left)) {
+					await record(prisma, {
+						orgId: left.organizationId,
+						actorUserId: left.userId,
+						action: 'member.leave',
+						targetType: 'member',
+						targetId: left.id,
+						request: authRequest.getStore(),
+					});
+				}
+				return;
+			}
 			if (
 				ctx.path === '/sign-in/email' ||
 				ctx.path === '/passkey/verify-authentication' ||
@@ -397,7 +471,7 @@ export const auth = betterAuth({
 							(inviter.user as { locale?: unknown }).locale
 					) ?? 'en',
 					{
-						invitelink: `${(PUBLIC_URL ?? '').replace(/\/+$/, '')}/invite/org/${id}`,
+						invitelink: invitationLink(id),
 						organisation: org.name,
 						inviter: inviter.user.name,
 					}
@@ -425,6 +499,52 @@ export const auth = betterAuth({
 						});
 					}
 				},
+				afterAcceptInvitation: async ({ member, user }) =>
+					record(prisma, {
+						orgId: member.organizationId,
+						actorUserId: user.id,
+						action: 'member.join',
+						targetType: 'member',
+						targetId: member.id,
+						request: authRequest.getStore(),
+					}),
+				// The same rule for a role change: exactly one role.
+				beforeUpdateMemberRole: async ({ newRole }) => {
+					if (!['owner', 'admin', 'member'].includes(newRole)) {
+						throw new APIError('BAD_REQUEST', {
+							code: ErrorCodes.INVALID_PAYLOAD,
+							message: ErrorCodes.INVALID_PAYLOAD,
+						});
+					}
+				},
+				afterUpdateMemberRole: async ({ member, previousRole }) =>
+					roleChanged(member, previousRole, await actorId()),
+				// Runs after the plugin's own checks (rights, last owner).
+				beforeRemoveMember: async ({ member }) =>
+					asApiError(() => release(member)),
+				afterRemoveMember: async ({ member }) =>
+					record(prisma, {
+						orgId: member.organizationId,
+						actorUserId: await actorId(),
+						action: 'member.remove',
+						targetType: 'member',
+						targetId: member.id,
+						request: authRequest.getStore(),
+					}),
+				// Mandatory: the plugin deletes members and invitations before
+				// the vault foreign key would stop it, without a transaction.
+				beforeDeleteOrganization: async ({ organization: org }) =>
+					asApiError(() => assertNoVaults(org.id)),
+				// Without `orgId`, so that the event outlives the organisation.
+				afterDeleteOrganization: async ({ organization: org, user }) =>
+					record(prisma, {
+						orgId: null,
+						actorUserId: user.id,
+						action: 'org.delete',
+						targetType: 'org',
+						targetId: org.id,
+						request: authRequest.getStore(),
+					}),
 			},
 		}),
 	],

@@ -10,6 +10,7 @@ export type MailKind =
 	| 'password-reset'
 	| 'invitation'
 	| 'organisation-invitation'
+	| 'org-key-granted'
 	| 'two-factor-reset';
 
 const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
@@ -28,6 +29,10 @@ const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	'organisation-invitation': {
 		en: 'You are invited to an organisation on WireVault',
 		de: 'Einladung in eine Organisation auf WireVault',
+	},
+	'org-key-granted': {
+		en: 'A member received the organisation key',
+		de: 'Ein Mitglied hat den Organisationsschlüssel erhalten',
 	},
 	'two-factor-reset': {
 		en: 'Your two-factor sign-in was reset',
@@ -82,5 +87,22 @@ export async function sendOrgInvitationMail(
 ) {
 	await sendTemplatedMail('organisation-invitation', to, locale, data).catch(
 		(error: unknown) => app.log.error(error, 'Invitation mail not sent')
+	);
+}
+
+/// D38: an owner or admin received the org key. Logged, not thrown: the grant
+/// is committed, and the audit log has it.
+export async function sendOrgKeyGrantedMail(
+	to: string,
+	locale: Locale,
+	data: {
+		organisation: string;
+		member: string;
+		fingerprint: string;
+		granter: string;
+	}
+) {
+	await sendTemplatedMail('org-key-granted', to, locale, data).catch(
+		(error: unknown) => app.log.error(error, 'Org key mail not sent')
 	);
 }

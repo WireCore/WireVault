@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="de">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		<h1 style="font-size: 20px; margin: 0 0 16px">Neuer Inhaber des Organisationsschlüssels in {{ organisation }}</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ granter }} hat {{ member }} Zugriff auf den Schlüssel der Organisation {{ organisation }} gegeben. {{ member }} sieht damit jedes Org-Vault, solange Admins alle Vaults sehen.
+		</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Fingerprint des Mitgliedsschlüssels von {{ member }}:<br />
+			<code style="font-size: 15px">{{ fingerprint }}</code>
+		</p>
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			Hast du das nicht erwartet, vergleiche den Fingerprint mit {{ member }} und prüfe das Audit-Log der Organisation.
+		</p>
+	</body>
+</html>
