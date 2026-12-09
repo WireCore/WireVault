@@ -16,6 +16,7 @@ core.
 - [Formats `wv1`](#formats-wv1)
 - [KDF and its bounds](#kdf-and-its-bounds)
 - [Recovery codes](#recovery-codes)
+- [Proof of possession](#proof-of-possession)
 - [The flows](#the-flows)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
@@ -124,6 +125,33 @@ every wrap, so they can be raised later.
 - Exactly **eight** codes exist at a time. Each wrap can be used once
   (`usedAt`, `state` `used`); once the client marks it the server no longer
   returns that wrap, the code is spent.
+
+## Proof of possession
+
+Changing wraps needs more than the login password: the session must show that
+it can open the account key. Flow, after unlock, before the change:
+
+1. `POST /api/v1/keys/me/proof/challenge` answers `201 { id, serverPublicKey,
+nonce }` (base64; `serverPublicKey` is a fresh X25519 key, `nonce` 32 bytes).
+2. The client computes the tag with the core (`possession_tag`) from the
+   private key and sends `POST /api/v1/keys/me/proof { id, tag }`. `204`
+   marks this session as proven; anything else is `403 K-PF`.
+3. Now `PUT .../password`, `PUT .../recovery` and `POST .../recovery/:id/used`
+   work for this session (without the proof: `403 K-PR`). The proof lives and
+   dies with the session.
+
+```
+tag = HKDF-SHA256(ikm  = X25519(user_private, server_epk),
+                  salt = nonce,
+                  info = "wirevault/proof/v1" || server_epk || user_public,
+                  L    = 32)
+```
+
+The server computes the same secret as X25519(server_epk_private, user_public),
+stores only `sha256(tag)` and drops the ephemeral private key at once, so it
+holds no secret that opens a wrap. A challenge is valid for 2 minutes, once, and
+only for the session that fetched it. Test vector: `proof` in
+`crates/core/tests/vectors/crypto-v1.json`.
 
 ## The flows
 
@@ -250,13 +278,15 @@ A client reads `code` in both cases.
 
 ### Keys
 
-| Method | Path                                | Auth  | Body                                   | Success | Errors                                         |
-| ------ | ----------------------------------- | ----- | -------------------------------------- | ------- | ---------------------------------------------- |
-| GET    | `/api/v1/keys/me`                   | user  | none                                   | `200`   | `401 A-NA`, `404 K-NF`                         |
-| POST   | `/api/v1/keys/me`                   | user  | `{ publicKey, password, recovery[8] }` | `201`   | `400 V-IP`, `401 A-NA`, `409 K-EX`             |
-| PUT    | `/api/v1/keys/me/password`          | fresh | `{ password }`                         | `204`   | `400 V-IP`, `401 A-NA`, `403 A-RA`, `404 K-NF` |
-| PUT    | `/api/v1/keys/me/recovery`          | fresh | `{ recovery[8] }`                      | `204`   | `400 V-IP`, `401 A-NA`, `403 A-RA`, `404 K-NF` |
-| POST   | `/api/v1/keys/me/recovery/:id/used` | user  | none                                   | `204`   | `401 A-NA`, `404 K-NF`                         |
+| Method | Path                                | Auth  | Body                                   | Success | Errors                                                |
+| ------ | ----------------------------------- | ----- | -------------------------------------- | ------- | ----------------------------------------------------- |
+| GET    | `/api/v1/keys/me`                   | user  | none                                   | `200`   | `401 A-NA`, `404 K-NF`                                |
+| POST   | `/api/v1/keys/me`                   | user  | `{ publicKey, password, recovery[8] }` | `201`   | `400 V-IP`, `401 A-NA`, `409 K-EX`                    |
+| PUT    | `/api/v1/keys/me/password`          | fresh | `{ password }`                         | `204`   | `400 V-IP`, `401 A-NA`, `403 A-RA`/`K-PR`, `404 K-NF` |
+| PUT    | `/api/v1/keys/me/recovery`          | fresh | `{ recovery[8] }`                      | `204`   | `400 V-IP`, `401 A-NA`, `403 A-RA`/`K-PR`, `404 K-NF` |
+| POST   | `/api/v1/keys/me/recovery/:id/used` | proof | none                                   | `204`   | `401 A-NA`, `403 K-PR`, `404 K-NF`                    |
+| POST   | `/api/v1/keys/me/proof/challenge`   | user  | none                                   | `201`   | `401 A-NA`, `403 K-PF`, `404 K-NF`                    |
+| POST   | `/api/v1/keys/me/proof`             | user  | `{ id, tag }`                          | `204`   | `400 V-IP`, `401 A-NA`, `403 K-PF`                    |
 
 - `publicKey`: base64 of exactly 32 bytes.
 - `GET` answer: `{ keyId, algorithm, publicKey, wraps: [{ id, type:
@@ -267,6 +297,8 @@ A client reads `code` in both cases.
   transaction. The recovery list must hold exactly eight entries.
 - `.../used` marks one active recovery wrap; `404 K-NF` for an unknown id, a
   foreign id, a non-recovery wrap or one that is not active.
+- "proof" = the session has passed the possession proof; "fresh" routes need
+  it as well.
 - "fresh" = the session was created at most 10 minutes ago; otherwise `403
 A-RA`.
 
@@ -308,6 +340,8 @@ requests per minute and user.
 | `A-RA`                  | 403           | Session too old for this change: ask for the login password, sign in again, retry |
 | `K-NF`                  | 404           | No keys for this account yet / no such recovery wrap                              |
 | `K-EX`                  | 409           | Keys exist already                                                                |
+| `K-PR`                  | 403           | This session has not proven possession of the key yet                             |
+| `K-PF`                  | 403           | Proof failed: wrong tag, expired, used or foreign challenge                       |
 | `I-RQ`                  | 403           | Registration needs an invitation                                                  |
 | `I-IV`                  | 403           | Invitation invalid, expired or already used                                       |
 | `I-EM`                  | 403           | Invitation was issued for another email address                                   |
@@ -323,14 +357,6 @@ server's public key does not belong to the opened private key),
 
 ## Known limitations
 
-- **The login password alone can destroy the account key.** `PUT
-/api/v1/keys/me/password` and `PUT /api/v1/keys/me/recovery` need only a fresh
-  session (login password, at most ten minutes old) and hard-delete the old
-  wraps. Whoever has the login password (or a stolen fresh session) can replace
-  every wrap with ones the owner cannot open, so the owner loses access to the
-  account key; once vault data exists, to that data as well. The server cannot
-  tell a legitimate re-wrap from this, because it never sees the private key.
-  Phase 1b closes this before any vault data exists: a re-wrap must prove
-  possession of the private key (see the Phase-1-Gates in
-  `docs/spikes/phase0.md`). Until then, treat the login password like the key to
-  the key.
+- **The login password alone can no longer destroy the account key**: closed
+  in 1b by the possession proof. What remains: a tampered server can still
+  delete data or serve old versions of it; the client cannot detect that.

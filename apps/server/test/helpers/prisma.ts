@@ -19,6 +19,8 @@ const prismaMock = {
 	user: model(),
 	userKeys: model(),
 	userKeyWrap: model(),
+	keyChallenge: model(),
+	sessionKeyProof: model(),
 	instanceInvite: model(),
 	$queryRaw: vi.fn(),
 
