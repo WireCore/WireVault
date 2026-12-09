@@ -28,3 +28,14 @@ Notes:
 - For certificates the fingerprint is that of the certified key, as `ssh-keygen -l` prints it.
 - Inputs above 64 KiB are rejected before parsing; non-UTF-8 input is `SSH_UNKNOWN_FORMAT`.
 - Encrypted PKCS#8: only a failed decrypt or a garbage plaintext is `SSH_WRONG_PASSPHRASE`; unsupported encryption schemes or key types (Ed448, secp256k1, ...) are `SSH_UNSUPPORTED`.
+
+## WASM size
+
+`packages/core-wasm/pkg/core_bg.wasm`, release build of `wirevault-core-wasm` (default `opt-level = 3`, no LTO, no `wasm-opt`; binaryen is not in the dev image). Measured with `node scripts/wasm-size.mjs`.
+
+| | KiB |
+| --- | --- |
+| raw | 1597.0 |
+| gzip (level 9) | 464.2 |
+
+It contains argon2, XChaCha20-Poly1305, X25519 and the whole SSH importer (RSA, DSA, ECDSA, PPK, legacy PEM). `opt-level = "z"`, LTO and `wasm-opt -Oz` are untried levers if the size matters.

@@ -1,0 +1,22 @@
+{
+	"name": "@wirevault/core-wasm",
+	"version": "0.0.0",
+	"private": true,
+	"description": "WebAssembly build of the WireVault core.",
+	"type": "module",
+	"exports": {
+		".": "./pkg/core.js",
+		"./core_bg.wasm": "./pkg/core_bg.wasm"
+	},
+	"types": "./pkg/core.d.ts",
+	"scripts": {
+		"build": "../../scripts/build-wasm.sh",
+		"test": "vitest run --maxWorkers=2"
+	},
+	"author": "WireCore GmbH",
+	"license": "AGPL-3.0-only",
+	"devDependencies": {
+		"@types/node": "^26.6.5",
+		"vitest": "^5.0.5"
+	}
+}
