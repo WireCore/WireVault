@@ -27,6 +27,8 @@ Edge is Chromium-based and shares the extension API and `navigator.credentials`,
 
 Both are marked "pending, manual test": the agent has no GUI.
 
+Use a fresh or throwaway browser profile, never your everyday one: the spike registers passkeys on webauthn.io and stores their private keys unencrypted in the extension's `storage.local`, so they are lost with the extension. It only runs on `http://localhost/*` and `https://webauthn.io/*`.
+
 Build and load:
 
 1. `npm run build -w @wirevault/extension` (Chromium/Edge: `apps/extension/.output/chrome-mv3`) and `npm run build:firefox -w @wirevault/extension` (Firefox: `apps/extension/.output/firefox-mv3`).

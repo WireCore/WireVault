@@ -8,8 +8,9 @@ export default defineConfig({
 		description: 'Zero-knowledge password manager.',
 		version: '0.0.0',
 		permissions: ['storage'],
-		// shortcut: all sites, only for the passkey spike; narrow in phase 3
-		host_permissions: ['<all_urls>'],
+		// Spike only: the local relying party and the manual-test site, never
+		// every website (the spike stores passkeys unencrypted).
+		host_permissions: ['http://localhost/*', 'https://webauthn.io/*'],
 		// MAIN-world content scripts need Firefox 128+ (MV3).
 		browser_specific_settings: {
 			gecko: {
