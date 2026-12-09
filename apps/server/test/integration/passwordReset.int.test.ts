@@ -47,3 +47,26 @@ test('the real better-auth hands the admin a reset link; self-service stays sile
 	expect(answers[0]).toEqual(answers[1]);
 	expect(answers[0][0]).toBe(200);
 });
+
+test('a password reset ends the account sessions', async () => {
+	const signUp = await call('POST', '/api/auth/sign-up/email', {
+		remoteAddress: '10.9.2.1',
+		payload: {
+			name: 'a',
+			email: 'a@example.com',
+			password: 'correct horse',
+		},
+	});
+	expect(signUp.statusCode).toBe(200);
+	const user = await prisma.user.findFirstOrThrow();
+	expect(await prisma.session.count({ where: { userId: user.id } })).toBe(1);
+
+	const { link } = await createLink(user.id);
+	const token = link.split('/reset-password/')[1];
+	const reset = await call('POST', '/api/auth/reset-password', {
+		remoteAddress: '10.9.2.2',
+		payload: { token, newPassword: 'another horse' },
+	});
+	expect(reset.statusCode).toBe(200);
+	expect(await prisma.session.count({ where: { userId: user.id } })).toBe(0);
+});
