@@ -1,5 +1,5 @@
 # WireVault in production: WireVault + MariaDB, optionally Caddy for HTTPS
-# (`--profile caddy`). Settings come from `.env` (template: `.env.example`),
+# (`COMPOSE_PROFILES=caddy`). Settings come from `.env` (template: `.env.example`),
 # secrets from files in `./secrets/`.
 services:
     wirevault:
@@ -8,22 +8,21 @@ services:
         depends_on:
             mariadb:
                 condition: service_healthy
-        # Without Caddy this is the way in, from this machine only. Put your own
-        # reverse proxy in front of it, or use the `caddy` profile.
-        ports:
-            - '127.0.0.1:${WIREVAULT_PORT:-8080}:80'
+        # No `ports`: only Caddy reaches WireVault, over the compose network.
+        # Without Caddy add docker-compose.direct.yml (see .env.example).
         environment:
             PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
             REGISTRATION: ${REGISTRATION:-invite}
             HIBP_MODE: ${HIBP_MODE:-online}
-            # Empty: trust no proxy. With Caddy: 1 (see .env.example).
-            TRUST_PROXY: ${TRUST_PROXY:-}
+            RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-}
+            # Caddy is the only peer and replaces a client's X-Forwarded-For.
+            TRUST_PROXY: '1'
             SMTP_HOST: ${SMTP_HOST:-}
             SMTP_PORT: ${SMTP_PORT:-587}
             SMTP_SECURE: ${SMTP_SECURE:-false}
             SMTP_USER: ${SMTP_USER:-}
             SMTP_FROM: ${SMTP_FROM:-}
-            SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
+            SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_PATH:+/run/secrets/smtp_password}
             DATABASE_URL_FILE: /run/secrets/database_url
             BETTER_AUTH_SECRET_FILE: /run/secrets/auth_secret
         secrets:
@@ -62,7 +61,7 @@ services:
             wirevault:
                 condition: service_healthy
         environment:
-            WIREVAULT_DOMAIN: ${WIREVAULT_DOMAIN:?set WIREVAULT_DOMAIN in .env}
+            WIREVAULT_DOMAIN: ${WIREVAULT_DOMAIN:-}
             CADDY_TLS: ${CADDY_TLS:-}
         ports:
             - '${CADDY_BIND:-0.0.0.0}:${CADDY_HTTP_PORT:-80}:80'
