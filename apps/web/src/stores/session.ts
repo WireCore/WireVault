@@ -27,8 +27,13 @@ export const useSessionStore = defineStore('session', () => {
 		() => !!user.value?.twoFactorEnabled || passkeys.value.length > 0
 	);
 
+	// A failed list is unknown, not "no passkey": the router then lets the
+	// user in and the server's 403 A-2FA stays the gate.
+	const passkeysUnknown = ref(false);
+
 	async function refreshPasskeys() {
-		const { data } = await authClient.passkey.listUserPasskeys();
+		const { data, error } = await authClient.passkey.listUserPasskeys();
+		passkeysUnknown.value = !!error || !data;
 		passkeys.value = (data as Passkey[] | null) ?? [];
 	}
 
@@ -70,6 +75,7 @@ export const useSessionStore = defineStore('session', () => {
 		loaded,
 		passkeys,
 		hasSecondFactor,
+		passkeysUnknown,
 		refreshPasskeys,
 		load,
 		signOut,

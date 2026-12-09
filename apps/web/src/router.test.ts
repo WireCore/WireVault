@@ -144,3 +144,30 @@ test('router redirects every route except setup, sign-out and public ones while 
 	passkeys.mockResolvedValue({ data: [{ id: 'p' }], error: null });
 	expect(await go('/settings')).toBe('/unlock');
 });
+
+test('a failing passkey list counts as unknown: no redirect to the setup', async () => {
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c', instanceRole: 'admin' } },
+	});
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() =>
+			Promise.resolve(
+				new Response(
+					JSON.stringify({
+						registration: 'invite',
+						mail: false,
+						require2fa: true,
+					})
+				)
+			)
+		)
+	);
+	const { authClient } = await import('./lib/authClient');
+	(authClient as unknown as { passkey: unknown }).passkey = {
+		listUserPasskeys: vi
+			.fn()
+			.mockResolvedValue({ data: null, error: { status: 500 } }),
+	};
+	expect(await go('/settings')).toBe('/unlock');
+});

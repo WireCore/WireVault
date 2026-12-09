@@ -92,10 +92,15 @@
 		const result = await reauthenticate(
 			session.user!.email,
 			loginPassword.value
-		).catch(() => false);
+		).catch(() => 'error' as const);
 		busy.value = false;
-		if (!result) {
-			error.value = t('errors.INVALID_EMAIL_OR_PASSWORD');
+		if (result !== true && result !== 'two-factor') {
+			error.value =
+				result === false
+					? t('errors.INVALID_EMAIL_OR_PASSWORD')
+					: result === 'rate-limited'
+						? t('twoFactor.rateLimited')
+						: t('errors.generic');
 			return;
 		}
 		loginPassword.value = '';
