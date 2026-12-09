@@ -1,0 +1,38 @@
+{
+	"app": { "name": "WireVault" },
+	"auth": {
+		"email": "E-Mail",
+		"loginPassword": "Login-Passwort",
+		"loginPasswordNote": "Das ist dein Login-Passwort: Damit meldest du dich an diesem Server an. Dein Master-Passwort, das deinen Tresor verschlüsselt, legst du danach fest.",
+		"setupTitle": "WireVault einrichten",
+		"setupSubtitle": "Lege das erste Konto an. Es wird Administrator dieser Instanz.",
+		"setupSubmit": "Konto anlegen",
+		"loginTitle": "Anmelden",
+		"loginSubtitle": "Melde dich mit deinem Login-Passwort an. Danach wirst du nach dem Master-Passwort gefragt, um den Tresor zu entsperren.",
+		"loginSubmit": "Anmelden",
+		"registerTitle": "Konto anlegen",
+		"registerSubtitle": "Du wurdest zu dieser WireVault-Instanz eingeladen.",
+		"registerSubmit": "Konto anlegen",
+		"missingInvite": "Für diese Seite brauchst du einen Einladungslink.",
+		"verifyMail": "Wir haben dir eine E-Mail geschickt. Bestätige deine Adresse und melde dich dann an.",
+		"toLogin": "Schon ein Konto? Anmelden"
+	},
+	"home": {
+		"title": "Willkommen",
+		"signedInAs": "Angemeldet als {email}",
+		"locked": "Der Tresor ist gesperrt.",
+		"signOut": "Abmelden"
+	},
+	"errors": {
+		"generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
+		"I-RQ": "Für ein neues Konto ist eine Einladung nötig.",
+		"I-IV": "Diese Einladung ist ungültig, abgelaufen oder schon benutzt.",
+		"I-EM": "Diese Einladung wurde für eine andere E-Mail-Adresse ausgestellt.",
+		"R-BUSY": "Der Server ist ausgelastet. Bitte versuche es gleich noch einmal.",
+		"USER_ALREADY_EXISTS": "Mit dieser E-Mail-Adresse gibt es schon ein Konto.",
+		"INVALID_EMAIL_OR_PASSWORD": "E-Mail oder Login-Passwort ist falsch.",
+		"EMAIL_NOT_VERIFIED": "Bitte bestätige zuerst deine E-Mail-Adresse.",
+		"PASSWORD_TOO_SHORT": "Das Login-Passwort ist zu kurz.",
+		"PASSWORD_TOO_LONG": "Das Login-Passwort ist zu lang."
+	}
+}
