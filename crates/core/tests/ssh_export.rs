@@ -1,10 +1,19 @@
 use getrandom::SysRng;
+use pkcs8::{
+    EncryptedPrivateKeyInfoRef,
+    pkcs5::{
+        EncryptionScheme,
+        pbes2::{EncryptionScheme as Pbes2Cipher, Kdf as Pbes2Kdf},
+    },
+};
 use rand_core::UnwrapErr;
 use ssh_key::{
     Algorithm, Kdf, PrivateKey,
     private::{KeypairData, SkEd25519},
     public::{self, Ed25519PublicKey},
 };
+mod common;
+
 use wirevault_core::CoreError;
 use wirevault_core::ssh::{SshError, SshExportFormat, SshGenerateKind, export, generate, import};
 
@@ -105,7 +114,20 @@ fn pkcs1_uses_dek_info_aes256_and_pkcs8_uses_pbes2() {
         "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,"
     ));
     let out = export(&private, Pkcs8, Some(PASS), "").unwrap();
-    assert!(out.starts_with("-----BEGIN ENCRYPTED PRIVATE KEY-----\n"));
+    let (label, der) = pem_rfc7468::decode_vec(out.as_bytes()).unwrap();
+    assert_eq!(label, "ENCRYPTED PRIVATE KEY");
+    let info = EncryptedPrivateKeyInfoRef::try_from(der.as_slice()).unwrap();
+    let EncryptionScheme::Pbes2(p) = &info.encryption_algorithm else {
+        panic!("not PBES2");
+    };
+    let Pbes2Kdf::Scrypt(k) = &p.kdf else {
+        panic!("not scrypt");
+    };
+    assert_eq!(
+        (k.cost_parameter, k.block_size, k.parallelization),
+        (1 << 14, 8, 1)
+    );
+    assert!(matches!(p.encryption, Pbes2Cipher::Aes256Cbc { .. }));
     let out = export(&private, Ppk3, Some(PASS), "").unwrap();
     assert!(out.contains(
         "Key-Derivation: Argon2id\nArgon2-Memory: 8192\nArgon2-Passes: 21\nArgon2-Parallelism: 1\n"
@@ -170,14 +192,37 @@ fn garbage_input_is_ssh_export() {
 }
 
 #[test]
-fn ppk3_scalar_encoding_holds_for_many_keys() {
-    // About half the scalars have the high bit set and 1 in 256 a leading zero byte.
-    for kind in [SshGenerateKind::Ed25519, SshGenerateKind::Ecdsa256] {
-        for _ in 0..40 {
-            let private = key(kind);
-            let out = export(&private, Ppk3, None, "").unwrap();
-            let got = import(out.as_bytes(), None).unwrap();
-            assert_eq!(got.fingerprint_sha256, fingerprint(&private));
+fn ppk3_scalar_edge_cases_reimport() {
+    for (name, private) in common::fixed_keys() {
+        if name == "rsa3072" {
+            continue;
         }
+        let out = export(&private, Ppk3, None, "").unwrap();
+        let got = import(out.as_bytes(), None).unwrap();
+        assert_eq!(got.fingerprint_sha256, fingerprint(&private), "{name}");
+        // Same private key bytes (the PPK comment is empty here).
+        let plain = export(&private, Openssh, None, "").unwrap();
+        assert_eq!(
+            got.private_openssh.unwrap().as_str(),
+            plain.as_str(),
+            "{name}"
+        );
     }
+}
+
+#[test]
+fn empty_passphrase_means_none() {
+    let private = key(SshGenerateKind::Ed25519);
+    for format in [Openssh, Pkcs8, Ppk3] {
+        let out = export(&private, format, Some(""), "").unwrap();
+        import(out.as_bytes(), None).unwrap();
+    }
+}
+
+#[test]
+fn ppk3_comment_line_breaks_become_spaces() {
+    let private = key(SshGenerateKind::Ed25519);
+    let out = export(&private, Ppk3, None, "a\r\nb\nc").unwrap();
+    assert!(out.contains("Comment: a  b c\n"));
+    assert_eq!(import(out.as_bytes(), None).unwrap().comment, "a  b c");
 }

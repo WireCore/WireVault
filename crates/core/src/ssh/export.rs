@@ -7,6 +7,7 @@ use argon2::{Algorithm as Argon, Argon2, Params, Version};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use cbc::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::NoPadding};
+use core::fmt::Write as _;
 use der::{
     Encode,
     asn1::{AnyRef, ObjectIdentifier, OctetStringRef},
@@ -18,8 +19,12 @@ use pkcs8::{
     spki::AlgorithmIdentifier,
 };
 use rsa::pkcs1::EncodeRsaPrivateKey;
+use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use sha2::Sha256;
-use ssh_key::{Cipher, Kdf as SshKdf, LineEnding, PrivateKey, private::KeypairData};
+use ssh_key::{
+    Cipher, Kdf as SshKdf, LineEnding, PrivateKey,
+    private::{KeypairData, RsaKeypair},
+};
 use zeroize::Zeroizing;
 
 use super::legacy_pem;
@@ -39,8 +44,10 @@ const OID_RSA: &str = "1.2.840.113549.1.1.1";
 const OID_EC: &str = "1.2.840.10045.2.1";
 const OID_ED25519: &str = "1.3.101.112";
 
-// Within the import caps (scrypt N 2^20, Argon2 262144 KiB / 64 passes); PuTTYgen's Argon2id.
-const SCRYPT_LOG_N: u8 = 17;
+// All within the import caps. scrypt N 2^14 is OpenSSL's own `-scrypt` default (16 MiB);
+// OpenSSL refuses PBE-scrypt above 32 MiB, so larger values would not open with `openssl`
+// or `ssh-keygen`. The Argon2id values are PuTTYgen's defaults.
+const SCRYPT_LOG_N: u8 = 14;
 const BCRYPT_ROUNDS: u32 = 16;
 const PPK_ARGON_MEMORY_KIB: u32 = 8192;
 const PPK_ARGON_PASSES: u32 = 21;
@@ -54,6 +61,8 @@ pub fn export(
     passphrase: Option<&str>,
     comment: &str,
 ) -> Result<Zeroizing<String>, CoreError> {
+    // Like ssh-keygen and puttygen: an empty passphrase means none.
+    let passphrase = passphrase.filter(|p| !p.is_empty());
     let mut key = PrivateKey::from_openssh(private_openssh).map_err(fail)?;
     if key.is_encrypted() {
         return Err(CoreError::SshExport);
@@ -204,27 +213,54 @@ fn put_mpint(out: &mut Vec<u8>, be: &[u8]) {
     out.extend_from_slice(be);
 }
 
+/// PuTTY wants `p > q` and `iqmp = q^-1 mod p`; OpenSSH keys may have the primes either way.
+fn put_rsa(out: &mut Vec<u8>, pair: &RsaKeypair) -> Result<(), CoreError> {
+    let key = rsa::PrivateKey::try_from(pair).map_err(fail)?;
+    let mut primes: Vec<_> = key.primes().iter().map(|p| p.as_ref().clone()).collect();
+    if primes[0] < primes[1] {
+        primes.swap(0, 1);
+    }
+    let key = rsa::PrivateKey::from_components(
+        key.n().as_ref().clone(),
+        key.e().clone(),
+        key.d().clone(),
+        primes,
+    )
+    .map_err(fail)?;
+    let iqmp = key.crt_coefficient().ok_or(CoreError::SshExport)?;
+    for m in [
+        key.d(),
+        key.primes()[0].as_ref(),
+        key.primes()[1].as_ref(),
+        &iqmp,
+    ] {
+        put_mpint(out, &Zeroizing::new(m.to_be_bytes()));
+    }
+    Ok(())
+}
+
 /// PuTTY private key file v3, see PuTTY documentation, appendix C.
 fn ppk3(key: &PrivateKey, passphrase: Option<&str>) -> Result<Zeroizing<String>, CoreError> {
     let algorithm = key.algorithm();
     let algorithm = algorithm.as_str();
-    let comment: &str = key.comment().as_ref();
+    // A line break would end the header line.
+    let comment = key
+        .comment()
+        .as_str()
+        .map_err(fail)?
+        .replace(['\r', '\n'], " ");
     let public = key.public_key().to_bytes().map_err(fail)?;
-    let mut private = Zeroizing::new(Vec::new());
+    // Pre-sized everywhere: growing would leave unzeroized copies of the private blob.
+    let size = match key.key_data() {
+        KeypairData::Rsa(k) => k.public().n().as_bytes().len() * 5 / 2,
+        _ => 80,
+    };
+    let mut private = Zeroizing::new(Vec::with_capacity(size + 64));
     match key.key_data() {
-        KeypairData::Rsa(k) => {
-            let k = k.private();
-            for m in [k.d(), k.p(), k.q(), k.iqmp()] {
-                put(&mut private, m.as_bytes());
-            }
-        }
-        KeypairData::Ecdsa(k) => {
-            put_mpint(&mut private, k.private_key_bytes());
-        }
-        KeypairData::Ed25519(k) => {
-            let seed = Zeroizing::new(k.private.to_bytes());
-            put_mpint(&mut private, seed.as_slice());
-        }
+        KeypairData::Rsa(k) => put_rsa(&mut private, k)?,
+        KeypairData::Ecdsa(k) => put_mpint(&mut private, k.private_key_bytes()),
+        // PuTTY stores the seed as an SSH string of 32 bytes, not as an mpint.
+        KeypairData::Ed25519(k) => put(&mut private, &Zeroizing::new(k.private.to_bytes())[..]),
         _ => return Err(CoreError::SshExport),
     }
     let encryption = if passphrase.is_some() {
@@ -252,18 +288,17 @@ fn ppk3(key: &PrivateKey, passphrase: Option<&str>) -> Result<Zeroizing<String>,
         );
         mac_key.extend_from_slice(&out[48..]);
         // Pad to the AES block size (random, like PuTTY's hash-derived padding).
-        let mut fill = Zeroizing::new(vec![0u8; (16 - private.len() % 16) % 16]);
-        getrandom::fill(&mut fill).map_err(fail)?;
-        private.extend_from_slice(&fill);
+        let mut fill = Zeroizing::new([0u8; 16]);
+        let pad = (16 - private.len() % 16) % 16;
+        getrandom::fill(&mut fill[..pad]).map_err(fail)?;
+        private.extend_from_slice(&fill[..pad]);
     }
     // MAC over the plaintext, as the parser verifies it after decrypting.
-    let mut data = Zeroizing::new(Vec::new());
-    for s in [
-        algorithm.as_bytes(),
-        encryption.as_bytes(),
-        comment.as_bytes(),
-    ] {
-        put(&mut data, s);
+    let mut data = Zeroizing::new(Vec::with_capacity(
+        algorithm.len() + encryption.len() + comment.len() + public.len() + private.len() + 20,
+    ));
+    for s in [algorithm, encryption, comment.as_str()] {
+        put(&mut data, s.as_bytes());
     }
     put(&mut data, &public);
     put(&mut data, &private);
@@ -277,30 +312,37 @@ fn ppk3(key: &PrivateKey, passphrase: Option<&str>) -> Result<Zeroizing<String>,
         c.encrypt_padded::<NoPadding>(&mut private, len)
             .map_err(fail)?;
     }
-    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    let lines = |b: &[u8]| -> (usize, String) {
-        let b64 = STANDARD.encode(b);
-        let chunks: Vec<&str> = b64
-            .as_bytes()
-            .chunks(64)
-            .map(|c| core::str::from_utf8(c).unwrap_or_default())
-            .collect();
-        (chunks.len(), chunks.join("\n"))
+    // 48 bytes encode to exactly one 64 column line; the buffer is pre-sized so the
+    // (unencrypted) private blob never lands in a reallocated copy.
+    let lines = |b: &[u8]| b.len().div_ceil(48);
+    let b64 = |b: &[u8], out: &mut String| {
+        for chunk in b.chunks(48) {
+            STANDARD.encode_string(chunk, out);
+            out.push('\n');
+        }
     };
-    let (public_n, public_b64) = lines(&public);
-    let (private_n, private_b64) = lines(&private);
-    let mut out = Zeroizing::new(format!(
-        "PuTTY-User-Key-File-3: {algorithm}\nEncryption: {encryption}\nComment: {comment}\nPublic-Lines: {public_n}\n{public_b64}\n"
+    let mut out = Zeroizing::new(String::with_capacity(
+        512 + comment.len()
+            + (public.len() + private.len()) * 4 / 3
+            + lines(&public)
+            + lines(&private) * 2,
     ));
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let _ = write!(
+        out,
+        "PuTTY-User-Key-File-3: {algorithm}\nEncryption: {encryption}\nComment: {comment}\nPublic-Lines: {}\n",
+        lines(&public)
+    );
+    b64(&public, &mut out);
     if passphrase.is_some() {
-        out.push_str(&format!(
+        let _ = write!(
+            out,
             "Key-Derivation: Argon2id\nArgon2-Memory: {PPK_ARGON_MEMORY_KIB}\nArgon2-Passes: {PPK_ARGON_PASSES}\nArgon2-Parallelism: {PPK_ARGON_LANES}\nArgon2-Salt: {}\n",
             hex(&salt)
-        ));
+        );
     }
-    out.push_str(&format!(
-        "Private-Lines: {private_n}\n{private_b64}\nPrivate-MAC: {}\n",
-        hex(&mac)
-    ));
+    let _ = writeln!(out, "Private-Lines: {}", lines(&private));
+    b64(&private, &mut out);
+    let _ = writeln!(out, "Private-MAC: {}", hex(&mac));
     Ok(out)
 }
