@@ -1,0 +1,57 @@
+import { expect, test, vi } from 'vitest';
+
+await vi.hoisted(async () => {
+	const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+	const { tmpdir } = await import('node:os');
+	const { join } = await import('node:path');
+	const root = mkdtempSync(join(tmpdir(), 'wirevault-web-'));
+	mkdirSync(join(root, 'assets'));
+	writeFileSync(join(root, 'index.html'), '<div id="app"></div>');
+	writeFileSync(
+		join(root, 'assets', 'x.wasm'),
+		new Uint8Array([0, 97, 115, 109])
+	);
+	process.env.WEB_ROOT = root;
+	process.env.HIBP_MODE = 'off';
+});
+
+import { call } from '../helpers/app';
+
+test('serves index.html at /', async () => {
+	const r = await call('GET', '/');
+	expect(r.statusCode).toBe(200);
+	expect(r.body).toContain('<div id="app">');
+});
+
+test('serves wasm with application/wasm', async () => {
+	const r = await call('GET', '/assets/x.wasm');
+	expect(r.headers['content-type']).toBe('application/wasm');
+});
+
+test('unknown non-api GET falls back to index.html', async () => {
+	const r = await call('GET', '/vault/123');
+	expect(r.statusCode).toBe(200);
+	expect(r.body).toContain('<div id="app">');
+});
+
+test('unknown /api route stays a JSON 404', async () => {
+	const r = await call('GET', '/api/v1/nope');
+	expect(r.statusCode).toBe(404);
+	expect(r.headers['content-type']).toMatch(/json/);
+	expect(r.json().code).toBe('NF');
+});
+
+test('a POST to an unknown route is a JSON 404', async () => {
+	const r = await call('POST', '/vault/123');
+	expect(r.statusCode).toBe(404);
+	expect(r.json().code).toBe('NF');
+});
+
+test('CSP allows wasm and same-origin workers only', async () => {
+	const csp = (await call('GET', '/')).headers[
+		'content-security-policy'
+	] as string;
+	expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+	expect(csp).toContain("worker-src 'self'");
+	expect(csp).not.toContain('unsafe-inline');
+});

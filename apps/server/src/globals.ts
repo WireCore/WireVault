@@ -27,3 +27,6 @@ if (!(HIBP_MODES as readonly string[]).includes(hibpMode)) {
 }
 export const HIBP_MODE = hibpMode as (typeof HIBP_MODES)[number];
 export const HIBP_DATA_DIR = process.env.HIBP_DATA_DIR || '/data/hibp';
+// Directory of the built web app (`apps/web/dist`). Empty: the server serves
+// no web app.
+export const WEB_ROOT = process.env.WEB_ROOT || '';

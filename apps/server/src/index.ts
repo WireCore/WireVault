@@ -5,8 +5,10 @@ import fastify, { type FastifyServerOptions } from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import { resolve } from 'node:path';
 
-import { LOG_LEVEL, RATE_LIMIT_MAX, TRUST_PROXY } from 'globals';
+import { LOG_LEVEL, RATE_LIMIT_MAX, TRUST_PROXY, WEB_ROOT } from 'globals';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, sendError } from 'utils/http';
 
@@ -31,7 +33,24 @@ const app = fastify({
 });
 
 app.register(cors, { origin: false });
-app.register(helmet, { contentSecurityPolicy: false });
+// The page needs wasm and a same-origin worker, nothing inline and nothing
+// from elsewhere. `connect-src 'self'` keeps the page from calling out.
+app.register(helmet, {
+	contentSecurityPolicy: {
+		useDefaults: false,
+		directives: {
+			'default-src': ["'self'"],
+			'script-src': ["'self'", "'wasm-unsafe-eval'"],
+			'worker-src': ["'self'"],
+			'style-src': ["'self'"],
+			'img-src': ["'self'", 'data:'],
+			'connect-src': ["'self'"],
+			'object-src': ["'none'"],
+			'base-uri': ["'none'"],
+			'frame-ancestors': ["'none'"],
+		},
+	},
+});
 // Applies to every route except the probe.
 app.register(rateLimit, {
 	max: Number(RATE_LIMIT_MAX) || 600,
@@ -45,6 +64,11 @@ app.register(rateLimit, {
 		),
 });
 
+// The web app, only when there is a build to serve.
+if (WEB_ROOT) {
+	app.register(fastifyStatic, { root: resolve(WEB_ROOT) });
+}
+
 // Every route only throws — what becomes of that is decided in this one place.
 // Fastify's own schema validation ends up here too, with `validation` set.
 app.setErrorHandler((error, _request, reply) => {
@@ -55,6 +79,20 @@ app.setErrorHandler((error, _request, reply) => {
 		});
 	}
 	return sendError(reply, error);
+});
+
+// Client-side routes get the app; anything else that is missing is a JSON 404.
+app.setNotFoundHandler((request, reply) => {
+	const { url } = request;
+	if (
+		WEB_ROOT &&
+		request.method === 'GET' &&
+		url !== '/health' &&
+		!url.startsWith('/api/')
+	) {
+		return reply.sendFile('index.html');
+	}
+	return sendError(reply, new HttpError(404, ErrorCodes.NOT_FOUND));
 });
 
 export default app;
