@@ -1,4 +1,8 @@
 import { defineConfig } from '@playwright/test';
+import { assertE2eDatabase } from './e2e/database';
+
+// Before the web server resets the database.
+assertE2eDatabase();
 
 export default defineConfig({
 	testDir: 'e2e',
