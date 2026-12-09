@@ -3,35 +3,13 @@
 	import { Card } from '@wirecore/wirelayer-vue';
 	import type { SshKey } from '@wirevault/core-wasm';
 	import type { SelftestResult } from './selftest';
-	import type { WorkerRequest } from './crypto.worker';
+	import { createWorkerClient } from './workerClient';
 
 	const worker = new Worker(new URL('./crypto.worker.ts', import.meta.url), {
 		type: 'module',
 	});
 
-	let nextId = 0;
-	type Body<T> = T extends unknown ? Omit<T, 'id'> : never;
-	type Request = Body<WorkerRequest>;
-
-	function call<T>(request: Request): Promise<T> {
-		const id = nextId++;
-		return new Promise((resolve, reject) => {
-			const listener = (
-				event: MessageEvent<{
-					id: number;
-					result?: unknown;
-					error?: string;
-				}>
-			) => {
-				if (event.data.id !== id) return;
-				worker.removeEventListener('message', listener);
-				if (event.data.error) reject(new Error(event.data.error));
-				else resolve(event.data.result as T);
-			};
-			worker.addEventListener('message', listener);
-			worker.postMessage({ id, ...request });
-		});
-	}
+	const call = createWorkerClient(worker);
 
 	const status = ref('running');
 	const kdfMs = ref('');
