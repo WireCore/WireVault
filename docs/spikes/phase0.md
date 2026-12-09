@@ -5,23 +5,24 @@
 Importer: `wirevault_core::ssh::import`. Crates: `ssh-key` 0.7, `pkcs8` 0.11, `rsa` 0.10, `sec1` 0.8, `p256`/`p384`/`p521` 0.14 (same RustCrypto generation as `sha2` 0.11), `aes` 0.9, `cbc` 0.2, `des` 0.9, `sha1` 0.11, `md-5` 0.11, `argon2` 0.6. DSA needs no extra crate (`ssh-key` with its `dsa` feature).
 "ok" means every fixture (plain, CRLF and BOM copy, encrypted where applicable) matches `ssh-keygen -l` (SHA256 and MD5) and re-imports from the normalised OpenSSH private key.
 
-| Format | Ed25519 | RSA | ECDSA (P-256/384/521) | DSA | FIDO (sk-ed25519, sk-ecdsa) |
-| --- | --- | --- | --- | --- | --- |
-| OpenSSH private, unencrypted | ok | ok | ok | ok | ok |
-| OpenSSH private, encrypted (bcrypt/aes256-ctr) | ok | ok | ok | ok | n/a |
-| PKCS#1 PEM | n/a | ok | n/a | n/a | n/a |
-| PKCS#8 PEM, unencrypted | ok | ok | ok (P-256/384/521) | n/a | n/a |
-| PKCS#8 PEM, PBES2 (aes-256-cbc) | ok | ok | ok (P-256/384/521) | n/a | n/a |
-| SEC1 PEM (`EC PRIVATE KEY`, with and without `EC PARAMETERS`) | n/a | n/a | ok | n/a | n/a |
-| OpenSSH public line | ok | ok | ok | ok | ok |
-| RFC 4716 public | ok | ok | ok (P-256) | n/a | n/a |
-| SPKI PEM public | ok | ok | ok (P-256) | n/a | n/a |
-| OpenSSH certificate | ok | not covered | not covered | n/a | not covered |
-| Legacy encrypted PEM (`DEK-Info`: AES-128/192/256-CBC, DES-EDE3-CBC) | n/a | ok (all four) | ok (P-256, aes128) | ok (aes256) | n/a |
-| DSA PEM (`DSA PRIVATE KEY`) | n/a | n/a | n/a | ok | n/a |
-| PuTTY PPK v2 and v3, unencrypted and encrypted | ok | ok | ok (P-256) | ok | n/a |
+| Format                                                               | Ed25519 | RSA           | ECDSA (P-256/384/521) | DSA         | FIDO (sk-ed25519, sk-ecdsa) |
+| -------------------------------------------------------------------- | ------- | ------------- | --------------------- | ----------- | --------------------------- |
+| OpenSSH private, unencrypted                                         | ok      | ok            | ok                    | ok          | ok                          |
+| OpenSSH private, encrypted (bcrypt/aes256-ctr)                       | ok      | ok            | ok                    | ok          | n/a                         |
+| PKCS#1 PEM                                                           | n/a     | ok            | n/a                   | n/a         | n/a                         |
+| PKCS#8 PEM, unencrypted                                              | ok      | ok            | ok (P-256/384/521)    | n/a         | n/a                         |
+| PKCS#8 PEM, PBES2 (aes-256-cbc)                                      | ok      | ok            | ok (P-256/384/521)    | n/a         | n/a                         |
+| SEC1 PEM (`EC PRIVATE KEY`, with and without `EC PARAMETERS`)        | n/a     | n/a           | ok                    | n/a         | n/a                         |
+| OpenSSH public line                                                  | ok      | ok            | ok                    | ok          | ok                          |
+| RFC 4716 public                                                      | ok      | ok            | ok (P-256)            | n/a         | n/a                         |
+| SPKI PEM public                                                      | ok      | ok            | ok (P-256)            | n/a         | n/a                         |
+| OpenSSH certificate                                                  | ok      | not covered   | not covered           | n/a         | not covered                 |
+| Legacy encrypted PEM (`DEK-Info`: AES-128/192/256-CBC, DES-EDE3-CBC) | n/a     | ok (all four) | ok (P-256, aes128)    | ok (aes256) | n/a                         |
+| DSA PEM (`DSA PRIVATE KEY`)                                          | n/a     | n/a           | n/a                   | ok          | n/a                         |
+| PuTTY PPK v2 and v3, unencrypted and encrypted                       | ok      | ok            | ok (P-256)            | ok          | n/a                         |
 
 Notes:
+
 - PPK: v3 Argon2 parameters come from the file and are capped (256 MiB, 64 passes, 16 lanes) before deriving; above that is `SSH_UNSUPPORTED`. A MAC failure is `SSH_WRONG_PASSPHRASE` for encrypted files and `SSH_MALFORMED` for unencrypted ones. Ed25519 and ECDSA private parts are checked against the public blob.
 - Legacy PEM: bad padding or an unparsable plaintext is `SSH_WRONG_PASSPHRASE`; other ciphers are `SSH_UNSUPPORTED`. PKCS#8 DSA (`BEGIN PRIVATE KEY` with a DSA OID) is `SSH_UNSUPPORTED`.
 - DSA `bits` is derived from the length of `p` (1024 for all fixtures).
@@ -33,10 +34,10 @@ Notes:
 
 `packages/core-wasm/pkg/core_bg.wasm`, release build of `wirevault-core-wasm` (default `opt-level = 3`, no LTO, no `wasm-opt`; binaryen is not in the dev image). Measured with `node scripts/wasm-size.mjs`.
 
-| | KiB |
-| --- | --- |
-| raw | 1597.0 |
-| gzip (level 9) | 464.2 |
+|                | KiB    |
+| -------------- | ------ |
+| raw            | 1597.0 |
+| gzip (level 9) | 464.2  |
 
 It contains argon2, XChaCha20-Poly1305, X25519 and the whole SSH importer (RSA, DSA, ECDSA, PPK, legacy PEM). `opt-level = "z"`, LTO and `wasm-opt -Oz` are untried levers if the size matters.
 
@@ -62,3 +63,18 @@ The server sends `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; work
 ## Production image
 
 `docker build -f .docker/prod/Dockerfile -t wirevault:smoke .` (wasm, builder and runtime stage, node:26-alpine, runs as `node` on port 80) gives an image of 350 MB on disk (`docker image ls`). Build took about 3 minutes with warm layer caches for the base images. `scripts/smoke-image.sh` passes against it.
+
+## Ergebnis Phase 0
+
+| Topic                                    | Result                                                                                                                                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SSH formats                              | OpenSSH, PKCS#1/#8 (also PBES2), SEC1, legacy encrypted PEM, DSA PEM, PuTTY PPK v2/v3, public formats, FIDO keys covered. Not covered: RSA/ECDSA/FIDO certificates (see the table above).       |
+| WASM size                                | 1597 KiB raw, 464 KiB gzip, release build without LTO or `wasm-opt` (untried levers remain)                                                                                                     |
+| Argon2id (`m = 65536`, `t = 3`, `p = 1`) | native about 160 ms, Chromium 226 ms, Firefox 242 ms                                                                                                                                            |
+| CSP                                      | `script-src 'self' 'wasm-unsafe-eval'` is enough for page, worker and wasm; no inline styles                                                                                                    |
+| Production image                         | 350 MB                                                                                                                                                                                          |
+| Passkeys                                 | Chromium (headless, Playwright): register and sign in against a real RP (`@simplewebauthn/server`) work, `signCount` grows. Firefox and Edge: pending, manual test, checklist in `passkeys.md`. |
+
+Proposed decision on D11 (does the WASM core carry): **yes.** Reasons: the whole core (Argon2id, AEAD, wrapping, SSH import) runs in both browsers under a strict CSP; Argon2id takes 1.4 to 1.5 times the native time (about 230 ms), well below what a login tolerates; 464 KiB gzip is acceptable for an app that is loaded once and cached. The size has known levers (`opt-level = "z"`, LTO, `wasm-opt`) if it ever matters. The fallback plan from BAUPLAN 6.1 is not needed for now. Caveats: one measurement per browser, no mobile or low-end device numbers.
+
+Passkeys in Phase 3: feasible with limits. Chromium is proven; Firefox and Edge need the manual test, and the Phase-3 must-fixes in `passkeys.md` (origin from `sender`, error types, relay error handling) come first.

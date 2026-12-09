@@ -98,6 +98,9 @@ jobs:
             - run: npm run build -w @wirevault/web
             - run: npm run build -w @wirevault/server
             - run: npx -w @wirevault/web playwright test
+            # Chromium only. Firefox and Edge are tested by hand, see docs/spikes/passkeys.md.
+            - run: npm run build -w @wirevault/extension
+            - run: npx -w @wirevault/extension playwright test
             - if: failure()
               uses: actions/upload-artifact@v6
               with:
@@ -106,6 +109,7 @@ jobs:
                   path: |
                       apps/web/playwright-report/
                       apps/web/test-results/
+                      apps/extension/test-results/
                   if-no-files-found: ignore
 
     extension:
