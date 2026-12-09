@@ -598,9 +598,15 @@ export const useItemsStore = defineStore('items', () => {
 	/// Purges every trashed item, readable or not. One failure does not stop
 	/// the rest; the caller gets how many of how many were not deleted.
 	async function emptyTrash() {
-		const ids = [
-			...[...items.value.values()].filter((i) => i.deletedAt),
-		].map((i) => i.id);
+		// Vaults with `read` are left alone: the server would refuse.
+		const writable = new Set(
+			vaults.value
+				.filter((v) => v.role === 'write' || v.role === 'manage')
+				.map((v) => v.id)
+		);
+		const ids = [...items.value.values()]
+			.filter((i) => i.deletedAt && writable.has(i.vaultId))
+			.map((i) => i.id);
 		for (const [id, u] of unreadable.value) if (u.deletedAt) ids.push(id);
 		let failed = 0;
 		for (const id of ids)

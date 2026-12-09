@@ -122,7 +122,10 @@
 			"add": "Zugriff geben",
 			"addButton": "Hinzufügen",
 			"noKey": "Noch kein Schlüssel: Das Mitglied kann hinzugefügt werden, sobald es sich angemeldet hat und seine Schlüssel eingerichtet sind.",
-			"adminsSee": "Owner und Admins sehen diesen Tresor."
+			"adminsSee": "Owner und Admins sehen diesen Tresor.",
+			"selfTitle": "Eigenen Zugriff ändern?",
+			"selfLower": "Du senkst deinen eigenen Zugriff. Danach kannst du diesen Tresor vielleicht nicht mehr verwalten oder öffnen.",
+			"selfRemove": "Du entfernst deinen eigenen Zugriff auf diesen Tresor. Du kannst ihn nicht mehr öffnen, bis dir jemand den Zugriff zurückgibt."
 		}
 	},
 	"health": {

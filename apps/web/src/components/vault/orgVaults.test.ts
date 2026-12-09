@@ -18,6 +18,7 @@ const vaultApi = vi.hoisted(() => ({
 	listGrants: vi.fn(),
 	updateGrant: vi.fn(),
 	revokeGrant: vi.fn(),
+	purgeItem: vi.fn(),
 }));
 const orgApi = vi.hoisted(() => ({ listMembers: vi.fn() }));
 const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -258,6 +259,10 @@ test.each([
 		await flushPromises();
 		expect(q('[data-testid=edit]') !== null).toBe(writes);
 		expect(q('[data-testid=trash]') !== null).toBe(writes);
+		// Readers may still look at the history, but not restore from it.
+		vi.spyOn(useItemsStore(), 'history').mockResolvedValue([]);
+		await click('[data-testid=history]');
+		expect(q('[data-testid=history-restore]') !== null).toBe(writes);
 		expect(q('[data-testid=vault-share]') !== null).toBe(manages);
 		expect(q('[data-testid=vault-rename]') !== null).toBe(manages);
 		expect(q('[data-testid=vault-delete]') !== null).toBe(manages);
@@ -488,4 +493,43 @@ test('the new vault texts exist in en and de', () => {
 				: [`${p}${k}`]
 		);
 	expect(flat(de.vault).sort()).toEqual(flat(en.vault).sort());
+});
+
+test('empty trash purges only items of vaults with write access, and is hidden when none remains', async () => {
+	useItemsStore().vaults = [
+		vaultInfo({}),
+		vaultInfo({ id: 'v2', name: 'Look', orgId: 'o1', role: 'read' }),
+	];
+	setOrgs([orgInfo('o1')]);
+	const mine = put('v1', 'Mine');
+	const theirs = put('v2', 'Theirs');
+	for (const e of [mine, theirs]) e.deletedAt = '2026-02-01T00:00:00Z';
+	const purge = vaultApi.purgeItem.mockResolvedValue({ revision: 3 });
+	ui.confirm.mockResolvedValue(true);
+	await mountVault();
+	await click('[data-testid=vault-v1]');
+	await click('a[href="#trash:"]');
+	expect(q('[data-testid=empty-trash]')).not.toBeNull();
+	await click('[data-testid=empty-trash]');
+	expect(purge.mock.calls).toEqual([[mine.id, 2]]);
+	expect(q('[data-testid=action-error]')).toBeNull();
+});
+
+test('lowering or removing your own grant asks first', async () => {
+	vaultApi.listGrants.mockResolvedValue([grantOf('m1', 'manage')]);
+	orgApi.listMembers.mockResolvedValue([
+		member('m1', true, { userId: 'u1' }),
+	]);
+	vaultApi.updateGrant.mockResolvedValue(undefined);
+	vaultApi.revokeGrant.mockResolvedValue(undefined);
+	await mountShare();
+	ui.confirm.mockResolvedValueOnce(false);
+	await choose('[data-testid=grant-m1] [data-testid=grant-role]', 'read');
+	expect(vaultApi.updateGrant).not.toHaveBeenCalled();
+	ui.confirm.mockResolvedValueOnce(false);
+	await click('[data-testid=grant-m1] [data-testid=grant-remove]');
+	expect(vaultApi.revokeGrant).not.toHaveBeenCalled();
+	ui.confirm.mockResolvedValueOnce(true);
+	await click('[data-testid=grant-m1] [data-testid=grant-remove]');
+	expect(vaultApi.revokeGrant).toHaveBeenCalledWith('v2', 'g-m1');
 });

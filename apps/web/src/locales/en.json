@@ -122,7 +122,10 @@
 			"add": "Give access",
 			"addButton": "Add",
 			"noKey": "No key yet: this member can be added once they have signed in and their keys are set up.",
-			"adminsSee": "Owners and admins see this vault."
+			"adminsSee": "Owners and admins see this vault.",
+			"selfTitle": "Change your own access?",
+			"selfLower": "You are lowering your own access. You may not be able to manage or open this vault afterwards.",
+			"selfRemove": "You are removing your own access to this vault. You will not be able to open it again unless someone gives it back."
 		}
 	},
 	"health": {

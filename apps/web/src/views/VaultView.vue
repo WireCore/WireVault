@@ -23,6 +23,7 @@
 	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import Sidebar from '../components/vault/Sidebar.vue';
 	import {
+		canWrite,
 		targetVault,
 		visible,
 		type Filter,
@@ -128,6 +129,10 @@
 			.filter(([, u]) => (u.deletedAt !== null) === (kind === 'trash'))
 			.map(([id]) => id);
 	});
+	// Trashed items the user may delete for good.
+	const purgeable = computed(() =>
+		entries.value.some((e) => canWrite(items.vaults, e.vaultId))
+	);
 	const tags = computed(() =>
 		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort()
 	);
@@ -442,7 +447,7 @@
 				<Button
 					v-if="
 						filter.kind === 'trash' &&
-						(entries.length || unreadable.length)
+						(purgeable || unreadable.length)
 					"
 					variant="secondary"
 					data-testid="empty-trash"

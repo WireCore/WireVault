@@ -12,7 +12,7 @@
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { useVaultStore } from '../../stores/vault';
 	import { useErrorText } from './errorText';
-	import { diffItems } from './model';
+	import { canWrite, diffItems } from './model';
 
 	type Version = { revision: number; createdAt: string; item: ItemJs };
 
@@ -210,6 +210,7 @@
 			</div>
 			<template #footer>
 				<Button
+					v-if="canWrite(items.vaults, entry.vaultId)"
 					data-testid="history-restore"
 					:disabled="!version || busy"
 					@click="restore"
