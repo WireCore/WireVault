@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>WireVault test RP</title>
+	</head>
+	<body>
+		<button id="register">Register</button>
+		<button id="login">Sign in</button>
+		<p data-testid="rp-status">idle</p>
+		<script src="/simplewebauthn.js"></script>
+		<script>
+			const status = document.querySelector('[data-testid="rp-status"]');
+			const post = async (url, body) =>
+				(
+					await fetch(url, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify(body ?? {}),
+					})
+				).json();
+			const run = (id, start, ok) =>
+				document
+					.getElementById(id)
+					.addEventListener('click', async () => {
+						try {
+							const optionsJSON = await post(`/${id}/options`);
+							const response = await start({ optionsJSON });
+							const result = await post(
+								`/${id}/verify`,
+								response
+							);
+							status.dataset.counter = String(
+								result.newCounter ?? ''
+							);
+							status.textContent = result.verified
+								? ok
+								: 'failed';
+						} catch (e) {
+							status.textContent = `error: ${e}`;
+						}
+					});
+			run(
+				'register',
+				SimpleWebAuthnBrowser.startRegistration,
+				'registered'
+			);
+			run(
+				'login',
+				SimpleWebAuthnBrowser.startAuthentication,
+				'signed in'
+			);
+		</script>
+	</body>
+</html>
