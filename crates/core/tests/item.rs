@@ -7,9 +7,11 @@ fn item(fields: Vec<Field>) -> Item {
         r#type: "login".into(),
         template_version: 1,
         title: "t".into(),
+        extra: Default::default(),
         sections: vec![Section {
             id: "main".into(),
             label: None,
+            extra: Default::default(),
             fields,
         }],
     }
@@ -32,6 +34,24 @@ fn doc(fields: Value) -> Vec<u8> {
         "sections":[{"id":"main","label":null,"fields":fields}]})
     .to_string()
     .into_bytes()
+}
+
+/// Merges and asserts the result is a valid, storable item.
+fn merged(base: &Item, mine: &Item, theirs: &Item) -> wirevault_core::item::MergeResult {
+    let r = merge(base, mine, theirs);
+    assert_eq!(parse(&to_json(&r.item).unwrap()).unwrap(), r.item);
+    r
+}
+
+fn two_sections(main: Vec<Field>, other: Vec<Field>) -> Item {
+    let mut i = item(main);
+    i.sections.push(Section {
+        id: "other".into(),
+        label: None,
+        extra: Default::default(),
+        fields: other,
+    });
+    i
 }
 
 fn ids(i: &Item) -> Vec<&str> {
@@ -148,7 +168,7 @@ fn merge_takes_one_sided_changes_from_both() {
     let mut theirs = base.clone();
     theirs.sections[0].fields[1].value = json!("theirs");
     theirs.title = "new title".into();
-    let r = merge(&base, &mine, &theirs);
+    let r = merged(&base, &mine, &theirs);
     assert_eq!(val(&r.item, "a"), "mine");
     assert_eq!(val(&r.item, "b"), "theirs");
     assert_eq!(r.item.title, "new title");
@@ -162,7 +182,7 @@ fn merge_same_field_changed_on_both_sides_prefers_mine_and_reports_conflict() {
     mine.sections[0].fields[0].value = json!("mine");
     let mut theirs = base.clone();
     theirs.sections[0].fields[0].value = json!("theirs");
-    let r = merge(&base, &mine, &theirs);
+    let r = merged(&base, &mine, &theirs);
     assert_eq!(val(&r.item, "a"), "mine");
     assert_eq!(r.conflicts, ["a"]);
 }
@@ -176,14 +196,14 @@ fn merge_delete_vs_change_keeps_the_change() {
     let mut theirs = base.clone();
     theirs.sections[0].fields[0].value = json!("t"); // theirs changes a
     theirs.sections[0].fields.remove(1); // and deletes b
-    let r = merge(&base, &mine, &theirs);
+    let r = merged(&base, &mine, &theirs);
     assert_eq!(ids(&r.item), ["a", "b"]);
     assert_eq!(val(&r.item, "a"), "t");
     assert_eq!(val(&r.item, "b"), "m");
     // delete vs unchanged: the deletion wins
     let mut theirs2 = base.clone();
     theirs2.sections[0].fields.remove(1);
-    let r = merge(&base, &base, &theirs2);
+    let r = merged(&base, &base, &theirs2);
     assert_eq!(ids(&r.item), ["a"]);
 }
 
@@ -195,7 +215,7 @@ fn merge_keeps_theirs_order_then_appends_new_fields_of_mine() {
     let mut theirs = base.clone();
     theirs.sections[0].fields.reverse();
     theirs.sections[0].fields.push(text("t1", "y"));
-    let r = merge(&base, &mine, &theirs);
+    let r = merged(&base, &mine, &theirs);
     assert_eq!(ids(&r.item), ["b", "a", "t1", "m1"]);
 }
 
@@ -206,7 +226,61 @@ fn merge_keeps_unknown_field_types() {
     let base = parse(&input).unwrap();
     let mut mine = base.clone();
     mine.title = "renamed".into();
-    let r = merge(&base, &mine, &base);
+    let r = merged(&base, &mine, &base);
     assert_eq!(r.item.title, "renamed");
     assert_eq!(r.item.sections[0].fields, base.sections[0].fields);
+}
+
+#[test]
+fn unknown_item_and_section_keys_round_trip_and_merge() {
+    let input = json!({"type":"login","templateVersion":1,"title":"x","futureTop":{"a":1},
+        "sections":[{"id":"main","label":null,"futureSec":[1,2],"fields":[]}]});
+    let bytes = input.to_string().into_bytes();
+    let base = parse(&bytes).unwrap();
+    let out: Value = serde_json::from_slice(&to_json(&base).unwrap()).unwrap();
+    assert_eq!(out, input);
+
+    let mut mine = base.clone();
+    mine.extra.insert("futureTop".into(), json!({"a":2}));
+    let mut theirs = base.clone();
+    theirs.sections[0]
+        .extra
+        .insert("futureSec".into(), json!([3]));
+    theirs.extra.insert("another".into(), json!(true));
+    let r = merged(&base, &mine, &theirs);
+    assert_eq!(r.item.extra["futureTop"], json!({"a":2}));
+    assert_eq!(r.item.extra["another"], json!(true));
+    assert_eq!(r.item.sections[0].extra["futureSec"], json!([3]));
+}
+
+#[test]
+fn merge_moved_field_appears_once_in_mines_section_with_theirs_value() {
+    let base = two_sections(vec![text("x", "1"), text("y", "1")], vec![]);
+    let mine = two_sections(vec![text("y", "1")], vec![text("x", "1")]);
+    let theirs = two_sections(vec![text("x", "edited"), text("y", "1")], vec![]);
+    let r = merged(&base, &mine, &theirs);
+    assert_eq!(ids(&r.item), ["y"]);
+    assert_eq!(r.item.sections[1].fields, [text("x", "edited")]);
+    assert!(r.conflicts.is_empty());
+}
+
+#[test]
+fn merge_field_moved_on_both_sides_lands_in_theirs_section() {
+    let mut base = two_sections(vec![text("x", "1")], vec![]);
+    base.sections.push(Section {
+        id: "third".into(),
+        label: None,
+        extra: Default::default(),
+        fields: vec![],
+    });
+    let mut mine = base.clone();
+    mine.sections[0].fields.clear();
+    mine.sections[1].fields.push(text("x", "1"));
+    let mut theirs = base.clone();
+    theirs.sections[0].fields.clear();
+    theirs.sections[2].fields.push(text("x", "1"));
+    let r = merged(&base, &mine, &theirs);
+    let count: usize = r.item.sections.iter().map(|s| s.fields.len()).sum();
+    assert_eq!(count, 1);
+    assert_eq!(r.item.sections[2].fields, [text("x", "1")]);
 }
