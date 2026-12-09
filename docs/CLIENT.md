@@ -266,10 +266,11 @@ preserved as well. A client must never delete data it does not understand.
 one namespace within an item, so each id is unique. `label: null` on a
 template field means the client translates by `templates.<type>.fields.<id>`.
 
-**Limits** (checked by the core before sealing; violations are `ITEM_INVALID`
-and `ITEM_TOO_LARGE`): plaintext JSON at most 196608 bytes (192 KiB), at most
-50 sections and 500 fields, title at most 1000 characters, a value at most
-65536 characters. The server only sees the sealed size: `data` at most 270000
+**Limits** (checked by the core before sealing; `parse` and `to_json` give the same
+code). Length limits are `ITEM_TOO_LARGE`: plaintext JSON at most 196608 bytes
+(192 KiB), title at most 1000 characters, a value at most 65536 characters.
+Count and shape limits are `ITEM_INVALID`: at most 50 sections and 500
+fields, unique ids, correct value shapes. The server only sees the sealed size: `data` at most 270000
 characters (body limit 300 KiB); `itemKey`, grant envelope and vault name at
 most 512.
 
@@ -550,22 +551,22 @@ with `{ code, current }`). Unknown body properties are silently stripped (not
 rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 `401 A-NA`, `403 K-PR`.
 
-| Method | Path                        | Body                                                                    | If-Match | Success                                                              | Errors                                            |
-| ------ | --------------------------- | ----------------------------------------------------------------------- | -------- | -------------------------------------------------------------------- | ------------------------------------------------- |
-| GET    | `/api/v1/sync`              | none                                                                    |          | `200 { vaults, items, folders, metas }`                              |                                                   |
-| POST   | `/api/v1/vaults`            | `{ id, name, keyVersion: 1, grant: { envelope } }`                      |          | `201` vault                                                          | `409 VA-EX`                                       |
-| PATCH  | `/api/v1/vaults/:id`        | `{ name }`                                                              | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`             |
-| DELETE | `/api/v1/vaults/:id`        | none                                                                    | yes      | `204`                                                                | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`     |
-| POST   | `/api/v1/vaults/:id/items`  | `{ id, itemKey, itemKeyVersion, vaultKeyVersion, schemaVersion, data }` |          | `201 { revision: 1 }`                                                | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`            |
-| PUT    | `/api/v1/items/:id`         | `{ data, schemaVersion, itemKey?, itemKeyVersion?, vaultKeyVersion? }`  | yes      | `200 { revision }`                                                   | `404 IT-NF`, `403 A-NATR`, `409 S-CF`             |
-| POST   | `/api/v1/items/:id/trash`   | none                                                                    | yes      | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF`                           |
-| POST   | `/api/v1/items/:id/restore` | none                                                                    | yes      | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF`                           |
-| DELETE | `/api/v1/items/:id`         | none (only from the trash)                                              | yes      | `204`                                                                | `404 IT-NF`, `409 IT-TR`/`S-CF`                   |
-| GET    | `/api/v1/items/:id/history` | none                                                                    |          | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]` | `404 IT-NF`                                       |
-| PUT    | `/api/v1/items/:id/meta`    | `{ data }` (sealed meta)                                                | optional | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF` (`current` may be `null`) |
-| POST   | `/api/v1/folders`           | `{ id, parentId?, name }` (sealed name)                                 |          | `201 { revision: 1 }`                                                | `409 F-EX`, `404 F-NF`                            |
-| PUT    | `/api/v1/folders/:id`       | `{ parentId?, name }`                                                   | yes      | `200 { revision }`                                                   | `404 F-NF`, `400 F-CY`, `409 S-CF`                |
-| DELETE | `/api/v1/folders/:id`       | none (marks the folder and its subfolders deleted)                      | yes      | `204`                                                                | `404 F-NF`, `409 S-CF`                            |
+| Method | Path                        | Body                                                                                 | If-Match | Success                                                              | Errors                                            |
+| ------ | --------------------------- | ------------------------------------------------------------------------------------ | -------- | -------------------------------------------------------------------- | ------------------------------------------------- |
+| GET    | `/api/v1/sync`              | none                                                                                 |          | `200 { vaults, items, folders, metas }`                              |                                                   |
+| POST   | `/api/v1/vaults`            | `{ id, name, keyVersion: 1, grant: { envelope } }`                                   |          | `201` vault                                                          | `409 VA-EX`                                       |
+| PATCH  | `/api/v1/vaults/:id`        | `{ name }`                                                                           | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`             |
+| DELETE | `/api/v1/vaults/:id`        | none                                                                                 | yes      | `204`                                                                | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`     |
+| POST   | `/api/v1/vaults/:id/items`  | `{ id, itemKey, itemKeyVersion, vaultKeyVersion, schemaVersion, data }`              |          | `201 { revision: 1 }`                                                | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`            |
+| PUT    | `/api/v1/items/:id`         | `{ data, schemaVersion, itemKey?, itemKeyVersion?, vaultKeyVersion? }`               | yes      | `200 { revision }`                                                   | `404 IT-NF`, `403 A-NATR`, `409 S-CF`             |
+| POST   | `/api/v1/items/:id/trash`   | none                                                                                 | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`             |
+| POST   | `/api/v1/items/:id/restore` | none                                                                                 | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`             |
+| DELETE | `/api/v1/items/:id`         | none (only from the trash)                                                           | yes      | `204`                                                                | `403 A-NATR`, `404 IT-NF`, `409 IT-TR`/`S-CF`     |
+| GET    | `/api/v1/items/:id/history` | none                                                                                 |          | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]` | `404 IT-NF`                                       |
+| PUT    | `/api/v1/items/:id/meta`    | `{ data }` (sealed meta)                                                             | optional | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF` (`current` may be `null`) |
+| POST   | `/api/v1/folders`           | `{ id, parentId?, name }` (sealed name)                                              |          | `201 { revision: 1 }`                                                | `409 F-EX`, `404 F-NF`                            |
+| PUT    | `/api/v1/folders/:id`       | `{ parentId?, name }` (omitted `parentId` keeps the parent, `null` moves to the top) | yes      | `200 { revision }`                                                   | `404 F-NF`, `400 F-CY`, `409 S-CF`                |
+| DELETE | `/api/v1/folders/:id`       | none (marks the folder and its subfolders deleted)                                   | yes      | `204`                                                                | `404 F-NF`, `409 S-CF`                            |
 
 - A vault the caller has no grant on is `404 VA-NF`; a weak role on a visible
   vault is `403 A-NATR`.
@@ -656,6 +657,11 @@ failing.
 - **Deletion by a compromised server cannot be prevented** (it can drop rows
   or tombstone items). Rollback protection would need signed revisions; it is
   not part of 1b.
+- **The possession proof lasts for the whole session, also after the vault is
+  locked in the client.** A locked tab with a valid cookie can still trash or
+  purge items through the API (ciphertext only, it cannot read anything).
+- **Copying a field writes `lastUsedAt`** to the encrypted per-user meta, so
+  the server sees when an item was used (timing metadata).
 - No delta sync and no offline editing yet (Phase 4); `GET /sync` returns
   everything.
 - Sharing with other users, teams and temporary grants do not exist yet; the

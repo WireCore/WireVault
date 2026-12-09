@@ -294,6 +294,23 @@ test('unknown field type renders the unsupported notice and no value', async () 
 	expect(detail.text()).not.toContain('S3CR3T');
 });
 
+test('unknown type without a value still shows the notice; boolean false shows No', async () => {
+	const id = put(
+		item('note', 'Future', [
+			{ id: 'p', type: 'passkey', label: 'Key' },
+			{ id: 'b', type: 'boolean', value: false, label: 'Flag' },
+			{ id: 'e', type: 'text', value: '', label: 'Empty' },
+		])
+	);
+	const { wrapper } = await mountVault(`/items/${id}`);
+	const detail = wrapper.get('[data-testid=item-detail]');
+	expect(detail.get('[data-testid=field-p]').text()).toContain(
+		en.vault.unsupportedField
+	);
+	expect(detail.get('[data-testid=field-b]').text()).toContain(en.vault.no);
+	expect(detail.find('[data-testid=field-e]').exists()).toBe(false);
+});
+
 test('unreadable item shows the notice and opens no detail', async () => {
 	useItemsStore().unreadable = new Set(['broken']);
 	put(item('note', 'Fine'));

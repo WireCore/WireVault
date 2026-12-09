@@ -131,9 +131,13 @@ export function visible(
 /// Folders as `Parent / Child` options, skipping `skip` and its subfolders.
 export function folderOptions(folders: Folder[], skip?: string) {
 	const out = new Set(skip ? withSubfolders(skip, folders) : []);
-	const path = (f: Folder): string => {
+	// A cycle in the data (the server check is not atomic) ends at the repeat.
+	const path = (f: Folder, seen = new Set<string>()): string => {
+		seen.add(f.id);
 		const parent = folders.find((p) => p.id === f.parentId);
-		return parent ? `${path(parent)} / ${f.name}` : f.name;
+		return parent && !seen.has(parent.id)
+			? `${path(parent, seen)} / ${f.name}`
+			: f.name;
 	};
 	return folders
 		.filter((f) => !out.has(f.id))

@@ -69,14 +69,27 @@
 		const key = `templates.sections.${s.id}`;
 		return s.label ?? (te(key) ? t(key) : '');
 	};
-	// Known types without a value stay out; unknown ones always show the notice.
+	// Only empty values of known text-like types stay out; unknown types
+	// always show the notice and a boolean `false` shows as "No".
+	const TEXT_LIKE = [
+		'text',
+		'concealed',
+		'url',
+		'email',
+		'phone',
+		'number',
+		'multiline',
+		'totp',
+		'reference',
+		'date',
+		'monthYear',
+		'select',
+	];
 	const shown = (s: SectionJs) =>
 		s.fields.filter(
 			(f) =>
-				f.value !== '' &&
-				f.value !== null &&
-				f.value !== undefined &&
-				f.value !== false
+				!TEXT_LIKE.includes(f.type) ||
+				(f.value !== '' && f.value !== null && f.value !== undefined)
 		);
 	const typeName = () => {
 		const key = `templates.${props.entry.item.type}.name`;
