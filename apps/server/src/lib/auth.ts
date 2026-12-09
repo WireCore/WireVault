@@ -87,6 +87,15 @@ export const auth = betterAuth({
 			) {
 				return;
 			}
+			// "Trust this device" would let later sign-ins (and the A-RA
+			// re-login) skip the second step; the plugin has no switch for it.
+			if (
+				(ctx.body as { trustDevice?: unknown } | undefined)?.trustDevice
+			) {
+				throw new APIError('BAD_REQUEST', {
+					message: 'trustDevice is not supported',
+				});
+			}
 			const userId = await verifyingUserId(ctx);
 			if (userId && !takeVerifyAttempt(userId)) {
 				throw new APIError('TOO_MANY_REQUESTS', {
