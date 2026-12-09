@@ -176,6 +176,8 @@ pub fn merge(base: &Item, mine: &Item, theirs: &Item) -> MergeResult {
     );
     let mut sections = merge_sections(base, mine, theirs, &mut conflicts);
     merge_fields(base, mine, theirs, &mut sections, &mut conflicts);
+    // The order must not depend on how the sides are laid out.
+    conflicts.sort();
     MergeResult {
         item: Item {
             r#type,

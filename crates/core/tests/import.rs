@@ -1074,3 +1074,28 @@ fn wirevault_folder_names_and_paths_are_clamped() {
     assert!(r.folders.iter().all(|f| f.chars().count() <= 1000));
     assert!(r.warnings.iter().any(|w| w.code == "FOLDER_TRUNCATED"));
 }
+
+#[test]
+fn bitwarden_scalar_custom_field_values_are_kept_as_text() {
+    let big = "12345678901234567890123456789"; // far beyond 2^53 and u64
+    let doc = format!(
+        r#"{{"encrypted":false,"folders":[],"items":[{{"type":1,"name":"A","login":{{"username":"u"}},
+        "fields":[
+          {{"name":"n","value":42,"type":0}},
+          {{"name":"big","value":{big},"type":0}},
+          {{"name":"dec","value":1.50,"type":0}},
+          {{"name":"yes","value":true,"type":2}},
+          {{"name":"no","value":false,"type":0}},
+          {{"name":"obj","value":{{"a":1}},"type":0}}
+        ]}}]}}"#
+    );
+    let r = import(doc.as_bytes(), ImportOptions::default()).unwrap();
+    let i = &r.items[0].item;
+    let v = |l: &str| labelled(i, l).unwrap().value.clone().unwrap();
+    assert_eq!(v("n"), json!("42"));
+    assert_eq!(v("big"), json!(big));
+    assert_eq!(v("dec"), json!("1.50"));
+    assert_eq!(v("yes"), json!(true));
+    assert_eq!(v("no"), json!("false"));
+    assert_eq!(v("obj"), json!(""));
+}

@@ -104,3 +104,29 @@ fn entropy_bits_for_defaults() {
     let e = entropy_bits(&PasswordOptions::default());
     assert!((e - 20.0 * 75f64.log2()).abs() < 0.01, "{e}");
 }
+
+#[test]
+fn passphrase_separator_bounds() {
+    let sep = |s: &str, capitalize| PassphraseOptions {
+        separator: s.into(),
+        capitalize,
+        ..Default::default()
+    };
+    // Empty only with capitalize (words stay distinguishable), at most 3 characters.
+    assert_eq!(
+        passphrase(&sep("", false)).unwrap_err(),
+        CoreError::GeneratorOptions
+    );
+    assert!(passphrase(&sep("", true)).is_ok());
+    assert!(passphrase(&sep("abc", false)).is_ok());
+    assert_eq!(
+        passphrase(&sep("abcd", false)).unwrap_err(),
+        CoreError::GeneratorOptions
+    );
+    assert_eq!(
+        passphrase(&sep("abcd", true)).unwrap_err(),
+        CoreError::GeneratorOptions
+    );
+    // Length counts characters, not bytes.
+    assert!(passphrase(&sep("äöü", false)).is_ok());
+}
