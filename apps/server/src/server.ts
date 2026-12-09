@@ -1,9 +1,10 @@
 import app from './index';
 import { SERVER_HOST, SERVER_PORT } from 'globals';
-import { assertConfig } from 'lib/config';
+import { assertConfig, ConfigError, startupLine } from 'lib/config';
 
 const start = async () => {
 	assertConfig();
+	app.log.info(startupLine());
 	// Loaded only now: the routes pull in better-auth, which must not see a
 	// missing secret before `assertConfig` has named it.
 	const { default: router } = await import('./config/routes');
@@ -20,6 +21,11 @@ const start = async () => {
 // A failing start (a port in use) ends the process with the reason in the log
 // instead of an unhandled rejection.
 start().catch((error: unknown) => {
+	// A configuration problem is a plain line per problem, not a log record.
+	if (error instanceof ConfigError) {
+		process.stderr.write(`${error.message}\n`);
+		process.exit(1);
+	}
 	app.log.error(error);
 	process.exit(1);
 });

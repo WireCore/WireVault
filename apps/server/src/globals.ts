@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 dotenv.config({ quiet: true });
-import { secret } from './lib/env';
+import { envProblems, secret } from './lib/env';
 
 // Environment variables. Secrets go through `secret()` in `lib/env.ts`.
 
@@ -21,8 +21,9 @@ export const RATE_LIMIT_MAX = process.env.RATE_LIMIT_MAX;
 const HIBP_MODES = ['online', 'offline', 'off'] as const;
 const hibpMode = process.env.HIBP_MODE || 'online';
 // A typo must not silently fall back to `online`: the prefix would leave.
+// Reported at start by `assertConfig`.
 if (!(HIBP_MODES as readonly string[]).includes(hibpMode)) {
-	throw new Error(
+	envProblems.push(
 		`HIBP_MODE must be one of ${HIBP_MODES.join(', ')}, got "${hibpMode}"`
 	);
 }
@@ -54,7 +55,7 @@ const REGISTRATION_MODES = ['invite', 'open'] as const;
 const registration = process.env.REGISTRATION || 'invite';
 // A typo must not silently fall back to `open` or `invite`.
 if (!(REGISTRATION_MODES as readonly string[]).includes(registration)) {
-	throw new Error(
+	envProblems.push(
 		`REGISTRATION must be one of ${REGISTRATION_MODES.join(', ')}, got "${registration}"`
 	);
 }
