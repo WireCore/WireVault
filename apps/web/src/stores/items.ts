@@ -461,9 +461,12 @@ export const useItemsStore = defineStore('items', () => {
 
 	/// Older versions, newest first; versions that do not open are left out.
 	async function history(id: string) {
+		const mine = epoch;
 		const key = itemKeys.get(id);
 		if (!key) throw new Error('ITEM_UNREADABLE');
 		const list = await proven(() => api.itemHistory(id));
+		// Locked meanwhile: the handle is gone, nothing is decrypted.
+		if (mine !== epoch) throw new Error('LOCKED');
 		const opened = await Promise.all(
 			list.map(async (h) => {
 				try {

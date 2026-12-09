@@ -1,15 +1,64 @@
 <script setup lang="ts">
+	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Button } from '@wirecore/wirelayer-vue';
+	import {
+		Alert,
+		Button,
+		NativeSelect,
+		TagsInput,
+		confirm,
+	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs, SectionJs } from '@wirevault/core-wasm';
-	import type { DecryptedItem } from '../../stores/items';
+	import { useItemsStore, type DecryptedItem } from '../../stores/items';
+	import { useErrorText } from './errorText';
 	import FieldView from './FieldView.vue';
+	import HistoryDialog from './HistoryDialog.vue';
+	import { NO_META, folderOptions } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
 	const emit = defineEmits<{ copied: []; edit: [] }>();
 	const i18n = useI18n();
 	const { t } = i18n;
 	const te = (key: string) => i18n.te(key);
+	const items = useItemsStore();
+	const errorText = useErrorText();
+
+	const meta = computed(() => items.metas.get(props.entry.id) ?? NO_META);
+	const folders = computed(() => folderOptions(items.folders));
+	// A folder that was deleted counts as none.
+	const folderId = computed(() =>
+		items.folders.some((f) => f.id === meta.value.folderId)
+			? (meta.value.folderId ?? '')
+			: ''
+	);
+	// Suggestions: the tags of all own items.
+	const allTags = computed(() => [
+		...new Set([...items.metas.values()].flatMap((m) => m.tags)),
+	]);
+	const error = ref('');
+	const historyOpen = ref(false);
+
+	// Runs a change and shows its error, if any.
+	async function run(action: () => Promise<unknown>) {
+		error.value = '';
+		try {
+			await action();
+		} catch (e) {
+			error.value = errorText(e);
+		}
+	}
+	const setMeta = (patch: Parameters<typeof items.setMeta>[1]) =>
+		run(() => items.setMeta(props.entry.id, patch));
+	const purge = async () => {
+		const sure = await confirm({
+			title: t('organize.purgeTitle'),
+			description: t('organize.purgeBody'),
+			confirmLabel: t('organize.purge'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		});
+		if (sure) await run(() => items.purge(props.entry.id));
+	};
 
 	// Template fields carry no label: the client translates by id.
 	const fieldLabel = (f: FieldJs) => {
@@ -42,14 +91,76 @@
 				{{ entry.item.title || t('vault.untitled') }}
 			</h2>
 			<p class="text-sm">{{ typeName() }}</p>
-			<Button
-				v-if="!entry.deletedAt"
-				variant="secondary"
-				data-testid="edit"
-				@click="emit('edit')"
-				>{{ t('editor.edit') }}</Button
-			>
+			<div class="mt-2 flex flex-wrap gap-2">
+				<template v-if="!entry.deletedAt">
+					<Button
+						variant="secondary"
+						data-testid="edit"
+						@click="emit('edit')"
+						>{{ t('editor.edit') }}</Button
+					>
+					<Button
+						variant="secondary"
+						data-testid="history"
+						@click="historyOpen = true"
+						>{{ t('organize.history') }}</Button
+					>
+					<Button
+						variant="secondary"
+						data-testid="trash"
+						@click="run(() => items.trash(entry.id))"
+						>{{ t('organize.moveToTrash') }}</Button
+					>
+				</template>
+				<template v-else>
+					<Button
+						variant="secondary"
+						data-testid="restore"
+						@click="run(() => items.restore(entry.id))"
+						>{{ t('organize.restore') }}</Button
+					>
+					<Button
+						variant="secondary"
+						data-testid="purge"
+						@click="purge"
+						>{{ t('organize.purge') }}</Button
+					>
+				</template>
+			</div>
 		</header>
+		<Alert v-if="error" status="danger" data-testid="organize-error">{{
+			error
+		}}</Alert>
+		<p v-if="entry.deletedAt">{{ t('organize.trashed') }}</p>
+		<section v-else class="flex flex-col gap-2">
+			<div class="flex flex-wrap items-center gap-2">
+				<NativeSelect
+					data-testid="item-folder"
+					:model-value="folderId"
+					:items="folders"
+					:placeholder="t('organize.noFolder')"
+					:aria-label="t('organize.folder')"
+					@update:model-value="
+						(id: string) => setMeta({ folderId: id || null })
+					"
+				/>
+				<Button
+					variant="secondary"
+					data-testid="item-favorite"
+					:aria-pressed="meta.favorite"
+					@click="setMeta({ favorite: !meta.favorite })"
+					>{{ t('organize.favorite') }}</Button
+				>
+			</div>
+			<TagsInput
+				:model-value="meta.tags"
+				:suggestions="allTags"
+				open-on-focus
+				:placeholder="t('organize.tagsPlaceholder')"
+				:aria-label="t('organize.tags')"
+				@update:model-value="(tags: string[]) => setMeta({ tags })"
+			/>
+		</section>
 		<section
 			v-for="section in entry.item.sections"
 			:key="section.id"
@@ -66,5 +177,10 @@
 				@copied="emit('copied')"
 			/>
 		</section>
+		<HistoryDialog
+			v-if="!entry.deletedAt"
+			v-model:open="historyOpen"
+			:entry="entry"
+		/>
 	</article>
 </template>

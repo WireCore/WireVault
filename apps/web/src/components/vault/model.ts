@@ -81,7 +81,7 @@ function haystack(entry: DecryptedItem, meta: Meta, folders: Folder[]) {
 }
 
 /// The folder and all its subfolders.
-function withSubfolders(id: string, folders: Folder[]) {
+export function withSubfolders(id: string, folders: Folder[]) {
 	const ids = new Set([id]);
 	for (let size = 0; size !== ids.size;) {
 		size = ids.size;
@@ -126,4 +126,56 @@ export function visible(
 				? createdAt(b.id) - createdAt(a.id)
 				: time(b) - time(a)
 	);
+}
+
+/// Folders as `Parent / Child` options, skipping `skip` and its subfolders.
+export function folderOptions(folders: Folder[], skip?: string) {
+	const out = new Set(skip ? withSubfolders(skip, folders) : []);
+	const path = (f: Folder): string => {
+		const parent = folders.find((p) => p.id === f.parentId);
+		return parent ? `${path(parent)} / ${f.name}` : f.name;
+	};
+	return folders
+		.filter((f) => !out.has(f.id))
+		.map((f) => ({ value: f.id, label: path(f) }))
+		.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export type FieldDiff = {
+	id: string;
+	kind: 'changed' | 'added' | 'removed';
+	// The field as the version has it, and as the item has it now.
+	version?: FieldJs;
+	current?: FieldJs;
+};
+
+/// What differs between an older `version` and the `current` item, per field
+/// id: `added` is only in the version, `removed` only in the current item.
+/// The title counts as a field with the id `title`.
+export function diffItems(version: ItemJs, current: ItemJs): FieldDiff[] {
+	const titled = (item: ItemJs): FieldJs => ({
+		id: 'title',
+		type: 'text',
+		role: null,
+		label: null,
+		value: item.title,
+	});
+	const mine = new Map(
+		[titled(version), ...fieldsOf(version)].map((f) => [f.id, f])
+	);
+	const theirs = new Map(
+		[titled(current), ...fieldsOf(current)].map((f) => [f.id, f])
+	);
+	const same = (a: FieldJs, b: FieldJs) =>
+		JSON.stringify(a.value ?? null) === JSON.stringify(b.value ?? null);
+	const diffs: FieldDiff[] = [];
+	for (const [id, v] of mine) {
+		const c = theirs.get(id);
+		if (!c) diffs.push({ id, kind: 'added', version: v });
+		else if (!same(v, c))
+			diffs.push({ id, kind: 'changed', version: v, current: c });
+	}
+	for (const [id, c] of theirs)
+		if (!mine.has(id)) diffs.push({ id, kind: 'removed', current: c });
+	return diffs;
 }

@@ -2,6 +2,7 @@
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
+		Button,
 		SidebarNav,
 		Tree,
 		type SidebarNavItem,
@@ -28,7 +29,10 @@
 		tags: string[];
 		admin: boolean;
 	}>();
-	const emit = defineEmits<{ select: [filter: Filter] }>();
+	const emit = defineEmits<{
+		select: [filter: Filter];
+		folder: [action: 'new' | 'rename' | 'move' | 'delete'];
+	}>();
 	const { t } = useI18n();
 
 	const key = (f: Filter) => `#${f.kind}:${'value' in f ? f.value : ''}`;
@@ -94,11 +98,32 @@
 			:is-current="(i) => i.href === key(filter)"
 			@navigate="pick"
 		/>
-		<div v-if="nodes.length">
+		<div>
 			<h2 class="px-3 text-sm font-semibold">
 				{{ t('vault.sectionFolders') }}
 			</h2>
+			<div class="flex flex-wrap gap-1 px-3 py-1">
+				<Button
+					size="sm"
+					variant="secondary"
+					data-testid="folder-new"
+					@click="emit('folder', 'new')"
+					>{{ t('organize.newFolder') }}</Button
+				>
+				<template v-if="filter.kind === 'folder'">
+					<Button
+						v-for="action in ['rename', 'move', 'delete'] as const"
+						:key="action"
+						size="sm"
+						variant="secondary"
+						:data-testid="`folder-${action}`"
+						@click="emit('folder', action)"
+						>{{ t(`organize.${action}Folder`) }}</Button
+					>
+				</template>
+			</div>
 			<Tree
+				v-if="nodes.length"
 				:items="nodes"
 				:label="t('vault.sectionFolders')"
 				:selected-value="filter.kind === 'folder' ? [filter.value] : []"
