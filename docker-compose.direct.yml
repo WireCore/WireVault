@@ -1,0 +1,10 @@
+# Operation without Caddy: WireVault listens on 127.0.0.1 only, put your own
+# reverse proxy in front of it. Select with COMPOSE_FILE in `.env`.
+services:
+    wirevault:
+        ports:
+            - '127.0.0.1:${WIREVAULT_PORT:-8080}:80'
+        # Empty: trust no proxy. Set it only when your own proxy on this host
+        # sets X-Forwarded-For (e.g. TRUST_PROXY=127.0.0.1, see globals.ts).
+        environment:
+            TRUST_PROXY: ${TRUST_PROXY:-}
