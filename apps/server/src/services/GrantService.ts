@@ -1,7 +1,7 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { lastManagerViolations } from 'services/OrgService';
-import { requireAccess, type Role } from 'services/VaultService';
+import { lockOrg, requireAccess, type Role } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
@@ -9,9 +9,11 @@ import { Prisma } from '../generated/prisma/client';
 type Tx = Prisma.TransactionClient;
 
 /// The grants of an organisation vault, for whoever manages it (by any
-/// path). Private vaults take no grants: 400 V-IP.
-async function managedOrgVault(userId: string, vaultId: string) {
-	const access = await requireAccess(userId, vaultId, 'manage');
+/// path). Private vaults take no grants: 400 V-IP. Changes call it again with
+/// their transaction after the org lock, so that a caller revoked, demoted or
+/// cut off by the policy while waiting for the lock is refused.
+async function managedOrgVault(userId: string, vaultId: string, client?: Tx) {
+	const access = await requireAccess(userId, vaultId, 'manage', client);
 	if (!access.orgId) {
 		throw new HttpError(
 			400,
@@ -77,7 +79,8 @@ export async function create(
 	}
 	const request = authRequest.getStore();
 	return prisma.$transaction(async (tx) => {
-		await tx.$queryRaw`SELECT orgId FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
+		await lockOrg(tx, orgId);
+		await managedOrgVault(userId, vaultId, tx);
 		const member = await tx.member.findFirst({
 			where: { id: input.memberId, organizationId: orgId },
 			include: {
@@ -109,10 +112,14 @@ export async function create(
 				},
 			})
 			.catch((error: unknown) => {
-				throw error instanceof Prisma.PrismaClientKnownRequestError &&
-					error.code === 'P2002'
-					? exists()
-					: error;
+				if (error instanceof Prisma.PrismaClientKnownRequestError) {
+					if (error.code === 'P2002') throw exists();
+					// The vault was deleted after the access check.
+					if (error.code === 'P2003') {
+						throw new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
+					}
+				}
+				throw error;
 			});
 		await record(tx, {
 			orgId,
@@ -166,6 +173,7 @@ export async function update(
 		const vaultIds = await lastManagerViolations(tx, orgId, {
 			excludeGrantId: grantId,
 		});
+		await managedOrgVault(userId, vaultId, tx);
 		const grant = await memberGrant(tx, vaultId, grantId);
 		if (grant.role === role) return;
 		if (role !== 'manage') assertNotLast(vaultIds);
@@ -191,6 +199,7 @@ export async function revoke(userId: string, vaultId: string, grantId: string) {
 		const vaultIds = await lastManagerViolations(tx, orgId, {
 			excludeGrantId: grantId,
 		});
+		await managedOrgVault(userId, vaultId, tx);
 		const grant = await memberGrant(tx, vaultId, grantId);
 		assertNotLast(vaultIds);
 		await tx.vaultGrant.delete({ where: { id: grantId } });

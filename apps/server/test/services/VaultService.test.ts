@@ -83,6 +83,19 @@ test('vault delete with live items → 409 VA-NE', async () => {
 	expect(prismaMock.vault.deleteMany).not.toHaveBeenCalled();
 });
 
+test('an orgGrant without orgId is 400 V-IP, not silently dropped', async () => {
+	await expect(
+		create('u', {
+			id: 'v1',
+			name: 'n',
+			keyVersion: 1,
+			grant: { envelope: 'e' },
+			orgGrant: { envelope: 'e' },
+		})
+	).rejects.toMatchObject({ status: 400, code: 'V-IP' });
+	expect(prismaMock.vault.create).not.toHaveBeenCalled();
+});
+
 test('create with an existing vault id, or a P2002 race → 409 VA-EX', async () => {
 	const input = {
 		id: 'v1',
