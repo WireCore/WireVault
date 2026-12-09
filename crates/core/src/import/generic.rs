@@ -1,5 +1,7 @@
 use serde::Deserialize;
 
+use std::collections::HashSet;
+
 use super::{ImportResult, login, plain, push_folder};
 use crate::CoreError;
 
@@ -31,6 +33,7 @@ pub(crate) fn import(file: &[u8], mapping: Option<&CsvMapping>) -> Result<Import
         warnings: vec![],
     };
     let mut ids = super::Ids::new()?;
+    let mut seen = HashSet::new();
     for (n, rec) in rows {
         let get = |c: Option<usize>| c.and_then(|i| rec.get(i)).map_or("", |s| s.as_str());
         let item = login(
@@ -43,7 +46,7 @@ pub(crate) fn import(file: &[u8], mapping: Option<&CsvMapping>) -> Result<Import
             get(m.notes),
         );
         if let Some(item) = super::finish(item, n, &mut out.warnings)? {
-            push_folder(&mut out.folders, get(m.folder));
+            push_folder(&mut out.folders, &mut seen, get(m.folder));
             out.items.push(plain(item, get(m.folder), false, None));
         }
     }

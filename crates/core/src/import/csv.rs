@@ -1,6 +1,9 @@
 //! Small RFC 4180 reader (the `csv` crate is not needed for this subset).
 
 use super::{MAX_FILE_BYTES, MAX_ITEMS};
+
+/// More columns than this in one record is a hostile or broken file.
+const MAX_COLUMNS: usize = 1000;
 use crate::CoreError;
 
 /// Checks size and encoding and strips the UTF-8 BOM.
@@ -9,12 +12,18 @@ pub(crate) fn text(file: &[u8]) -> Result<&str, CoreError> {
         return Err(CoreError::ImportTooLarge);
     }
     let head = &file[..file.len().min(64)];
-    // UTF-16 BOMs, or NUL bytes in what should be text.
-    if file.starts_with(&[0xff, 0xfe]) || file.starts_with(&[0xfe, 0xff]) || head.contains(&0) {
+    // UTF-16: a BOM, or NUL at every other byte (ASCII text without BOM).
+    let alternating = |p: usize| head.len() >= 4 && head.iter().skip(p).step_by(2).all(|&b| b == 0);
+    if file.starts_with(&[0xff, 0xfe])
+        || file.starts_with(&[0xfe, 0xff])
+        || alternating(0)
+        || alternating(1)
+    {
         return Err(CoreError::ImportEncoding);
     }
     let file = file.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(file);
-    std::str::from_utf8(file).map_err(|_| CoreError::ImportEncoding)
+    // Other binary files (zip, kdbx, pdf) are simply not a supported format.
+    std::str::from_utf8(file).map_err(|_| CoreError::ImportFormat(None))
 }
 
 /// `;` wins only when the header line has more of them than commas.
@@ -29,6 +38,10 @@ pub(crate) struct Reader<'a> {
     pos: usize,
     delim: u8,
     row: usize,
+    /// Physical line (1-based, quoted newlines counted) of the next byte.
+    line: usize,
+    /// Line where the current record starts.
+    start: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -38,7 +51,14 @@ impl<'a> Reader<'a> {
             pos: 0,
             delim: delimiter(text),
             row: 0,
+            line: 1,
+            start: 1,
         }
+    }
+
+    /// Physical start line of the record last returned.
+    pub fn start_line(&self) -> usize {
+        self.start
     }
 
     pub fn delim(&self) -> u8 {
@@ -65,13 +85,17 @@ impl<'a> Reader<'a> {
 
     fn record(&mut self) -> Result<Vec<String>, CoreError> {
         let mut rec = Vec::new();
+        self.start = self.line;
         loop {
+            if rec.len() >= MAX_COLUMNS {
+                return Err(CoreError::ImportFormat(Some(self.start)));
+            }
             let mut f = Vec::new();
             if self.b.get(self.pos) == Some(&b'"') {
                 self.pos += 1;
                 loop {
                     match self.b.get(self.pos) {
-                        None => return Err(CoreError::ImportFormat(Some(self.row))),
+                        None => return Err(CoreError::ImportFormat(Some(self.start))),
                         Some(b'"') if self.b.get(self.pos + 1) == Some(&b'"') => {
                             f.push(b'"');
                             self.pos += 2;
@@ -81,6 +105,7 @@ impl<'a> Reader<'a> {
                             break;
                         }
                         Some(&c) => {
+                            self.line += usize::from(c == b'\n');
                             f.push(c);
                             self.pos += 1;
                         }
@@ -101,6 +126,7 @@ impl<'a> Reader<'a> {
                 Some(&c) if c == self.delim => self.pos += 1,
                 Some(b'\r') => {
                     self.pos += 1;
+                    self.line += 1;
                     if self.b.get(self.pos) == Some(&b'\n') {
                         self.pos += 1;
                     }
@@ -108,6 +134,7 @@ impl<'a> Reader<'a> {
                 }
                 Some(b'\n') => {
                     self.pos += 1;
+                    self.line += 1;
                     return Ok(rec);
                 }
                 _ => return Ok(rec),
@@ -116,7 +143,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Header plus data rows, each data row with its 1-based number.
+/// Header plus data rows, each data row with its physical start line.
 type Table = (Vec<String>, Vec<(usize, Vec<String>)>);
 
 pub(crate) fn read_all(text: &str) -> Result<Table, CoreError> {
@@ -124,7 +151,7 @@ pub(crate) fn read_all(text: &str) -> Result<Table, CoreError> {
     let header = r.next_record()?.ok_or(CoreError::ImportFormat(None))?;
     let mut rows = Vec::new();
     while let Some(rec) = r.next_record()? {
-        rows.push((rows.len() + 1, rec));
+        rows.push((r.start_line(), rec));
     }
     Ok((header, rows))
 }
