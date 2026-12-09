@@ -21,7 +21,7 @@ fn from_js<T: DeserializeOwned>(v: JsValue, code: CoreError) -> Result<T, JsErro
     serde_wasm_bindgen::from_value(v).map_err(|_| core_err(code))
 }
 
-fn with_key<T>(
+pub(crate) fn with_key<T>(
     handle: u32,
     f: impl FnOnce(&[u8; 32]) -> Result<T, CoreError>,
 ) -> Result<T, JsError> {
@@ -30,7 +30,7 @@ fn with_key<T>(
         .map_err(core_err)
 }
 
-fn insert_with_key(
+pub(crate) fn insert_with_key(
     handle: u32,
     f: impl FnOnce(&[u8; 32]) -> Result<crypto::Secret32, CoreError>,
 ) -> Result<u32, JsError> {
