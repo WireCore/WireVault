@@ -1,5 +1,7 @@
 {
-	"app": { "name": "WireVault" },
+	"app": {
+		"name": "WireVault"
+	},
 	"auth": {
 		"email": "E-Mail",
 		"loginPassword": "Login-Passwort",
@@ -22,6 +24,38 @@
 		"signedInAs": "Angemeldet als {email}",
 		"locked": "Der Tresor ist gesperrt.",
 		"signOut": "Abmelden"
+	},
+	"vault": {
+		"masterTitle": "Master-Passwort festlegen",
+		"masterSubtitle": "Das Master-Passwort verschlüsselt deinen Tresor. Niemand kann es für dich zurücksetzen.",
+		"masterDistinct": "Wähle ein Master-Passwort, das sich von deinem Login-Passwort unterscheidet. Wir können das nicht prüfen, weil das Login-Passwort diesen Teil der App nie erreicht.",
+		"masterPassword": "Master-Passwort",
+		"masterConfirm": "Master-Passwort wiederholen",
+		"masterSubmit": "Master-Passwort festlegen",
+		"mismatch": "Die beiden Passwörter sind nicht gleich.",
+		"weak": "Dieses Master-Passwort ist zu schwach. Nimm mindestens 12 schwer zu erratende Zeichen und nichts, was deine E-Mail oder deinen Namen enthält.",
+		"codesTitle": "Deine Recovery-Codes",
+		"codesSubtitle": "Mit jedem Code kannst du einmal wieder Zugriff bekommen, wenn du dein Master-Passwort vergisst.",
+		"codesWarning": "Diese Codes werden nur jetzt angezeigt. Bewahre sie sicher auf, getrennt von diesem Gerät.",
+		"codesDownload": "Als Textdatei herunterladen",
+		"codesCopy": "Kopieren",
+		"codesSaved": "Ich habe die Codes sicher aufbewahrt",
+		"codesContinue": "Weiter",
+		"unlockTitle": "Tresor entsperren",
+		"unlockSubtitle": "Gib dein Master-Passwort ein.",
+		"unlockSubmit": "Entsperren",
+		"forgot": "Master-Passwort vergessen? Recovery-Code verwenden",
+		"wrongPassword": "Master-Passwort falsch.",
+		"serverMismatch": "Die Antwort des Servers passt nicht zu deinem Schlüssel. Gib hier nichts weiter ein und wende dich an deinen Administrator: Die Daten auf dem Server könnten manipuliert worden sein.",
+		"recoverTitle": "Mit Recovery-Code wiederherstellen",
+		"recoverSubtitle": "Gib einen deiner Recovery-Codes ein und wähle ein neues Master-Passwort.",
+		"recoveryCode": "Recovery-Code",
+		"newMasterPassword": "Neues Master-Passwort",
+		"recoverSubmit": "Wiederherstellen",
+		"wrongCode": "Dieser Recovery-Code passt nicht oder wurde schon benutzt.",
+		"freshSession": "Für diese Änderung gib bitte noch einmal dein Login-Passwort ein.",
+		"recovered": "Dein Tresor ist entsperrt und das Master-Passwort geändert. Der benutzte Recovery-Code ist verbraucht: Erzeuge bald neue Recovery-Codes.",
+		"recoveredContinue": "Weiter"
 	},
 	"errors": {
 		"generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",

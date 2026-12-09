@@ -1,13 +1,18 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { cryptoApi } from '../crypto/cryptoApi';
 import { authClient } from '../lib/authClient';
+import { useVaultStore } from './vault';
 
 export type Instance = {
 	registration: 'setup' | 'invite' | 'open';
 	mail: boolean;
 };
-export type SessionUser = { id: string; email: string; instanceRole?: string };
+export type SessionUser = {
+	id: string;
+	email: string;
+	name?: string;
+	instanceRole?: string;
+};
 
 export const useSessionStore = defineStore('session', () => {
 	const user = ref<SessionUser | null>(null);
@@ -27,7 +32,9 @@ export const useSessionStore = defineStore('session', () => {
 	}
 
 	async function signOut() {
-		await cryptoApi.lockAll();
+		const vault = useVaultStore();
+		await vault.lock();
+		vault.reset();
 		await authClient.signOut();
 		user.value = null;
 	}

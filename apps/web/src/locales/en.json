@@ -1,5 +1,7 @@
 {
-	"app": { "name": "WireVault" },
+	"app": {
+		"name": "WireVault"
+	},
 	"auth": {
 		"email": "Email",
 		"loginPassword": "Login password",
@@ -22,6 +24,38 @@
 		"signedInAs": "Signed in as {email}",
 		"locked": "The vault is locked.",
 		"signOut": "Sign out"
+	},
+	"vault": {
+		"masterTitle": "Set your master password",
+		"masterSubtitle": "The master password encrypts your vault. Nobody can reset it for you.",
+		"masterDistinct": "Choose a master password that is different from your login password. We cannot check this for you, because the login password never reaches this part of the app.",
+		"masterPassword": "Master password",
+		"masterConfirm": "Repeat master password",
+		"masterSubmit": "Set master password",
+		"mismatch": "The two passwords are not the same.",
+		"weak": "This master password is too weak. Use at least 12 characters that are hard to guess, and nothing that contains your email or name.",
+		"codesTitle": "Your recovery codes",
+		"codesSubtitle": "Each code can restore access once if you forget your master password.",
+		"codesWarning": "These codes are shown only now. Store them somewhere safe, apart from this device.",
+		"codesDownload": "Download as text file",
+		"codesCopy": "Copy",
+		"codesSaved": "I have stored the codes safely",
+		"codesContinue": "Continue",
+		"unlockTitle": "Unlock your vault",
+		"unlockSubtitle": "Enter your master password.",
+		"unlockSubmit": "Unlock",
+		"forgot": "Forgot your master password? Use a recovery code",
+		"wrongPassword": "Wrong master password.",
+		"serverMismatch": "The server's answer does not match your key. Do not enter anything else here and contact your administrator: the data on the server may have been tampered with.",
+		"recoverTitle": "Recover with a recovery code",
+		"recoverSubtitle": "Enter one of your recovery codes and choose a new master password.",
+		"recoveryCode": "Recovery code",
+		"newMasterPassword": "New master password",
+		"recoverSubmit": "Recover",
+		"wrongCode": "This recovery code does not fit, or it was already used.",
+		"freshSession": "For this change, please enter your login password once more.",
+		"recovered": "Your vault is unlocked and the master password is changed. The recovery code you used is spent: create new recovery codes soon.",
+		"recoveredContinue": "Continue"
 	},
 	"errors": {
 		"generic": "Something went wrong. Please try again.",

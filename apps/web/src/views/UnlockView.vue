@@ -1,0 +1,74 @@
+<script setup lang="ts">
+	import { ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { useRouter } from 'vue-router';
+	import {
+		Alert,
+		Button,
+		Field,
+		PasswordInput,
+	} from '@wirecore/wirelayer-vue';
+	import AuthLayout from '../components/AuthLayout.vue';
+	import { useVaultStore } from '../stores/vault';
+
+	const { t } = useI18n();
+	const router = useRouter();
+	const vault = useVaultStore();
+
+	const password = ref('');
+	const error = ref('');
+	// KEY_MISMATCH and KDF_PARAMS: the server's answer is not trustworthy, so
+	// no retry hint.
+	const serverWarning = ref(false);
+	const busy = ref(false);
+
+	async function submit() {
+		error.value = '';
+		serverWarning.value = false;
+		busy.value = true;
+		try {
+			await vault.unlock(password.value);
+			await router.push({ name: 'home' });
+		} catch (e) {
+			const code = (e as Error).message;
+			if (code === 'KEY_MISMATCH' || code === 'KDF_PARAMS')
+				serverWarning.value = true;
+			else
+				error.value =
+					code === 'DECRYPT_FAILED'
+						? t('vault.wrongPassword')
+						: t('errors.generic');
+		} finally {
+			busy.value = false;
+		}
+	}
+</script>
+
+<template>
+	<AuthLayout
+		:title="t('vault.unlockTitle')"
+		:subtitle="t('vault.unlockSubtitle')"
+	>
+		<form class="flex flex-col gap-4" @submit.prevent="submit">
+			<Field :label="t('vault.masterPassword')">
+				<PasswordInput
+					v-model="password"
+					autocomplete="current-password"
+					required
+				/>
+			</Field>
+			<Alert v-if="serverWarning" status="danger">{{
+				t('vault.serverMismatch')
+			}}</Alert>
+			<Alert v-if="error" status="danger">{{ error }}</Alert>
+			<Button type="submit" block :loading="busy">{{
+				t('vault.unlockSubmit')
+			}}</Button>
+		</form>
+		<template #footer>
+			<RouterLink :to="{ name: 'recover' }">{{
+				t('vault.forgot')
+			}}</RouterLink>
+		</template>
+	</AuthLayout>
+</template>

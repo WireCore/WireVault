@@ -1,5 +1,7 @@
 import { createRouter, createWebHistory, type RouterHistory } from 'vue-router';
+import { watch } from 'vue';
 import { useSessionStore } from './stores/session';
+import { useVaultStore } from './stores/vault';
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
 	const router = createRouter({
@@ -23,6 +25,26 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/RegisterView.vue'),
 			},
 			{
+				path: '/master-password',
+				name: 'master-password',
+				component: () => import('./views/MasterPasswordView.vue'),
+			},
+			{
+				path: '/recovery-codes',
+				name: 'recovery-codes',
+				component: () => import('./views/RecoveryCodesView.vue'),
+			},
+			{
+				path: '/unlock',
+				name: 'unlock',
+				component: () => import('./views/UnlockView.vue'),
+			},
+			{
+				path: '/recover',
+				name: 'recover',
+				component: () => import('./views/RecoverView.vue'),
+			},
+			{
 				path: '/',
 				name: 'home',
 				component: () => import('./views/HomeView.vue'),
@@ -41,9 +63,38 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 		}
 		if (to.name === 'setup')
 			return { name: session.user ? 'home' : 'login' };
-		if (session.user) return to.meta.guest ? { name: 'home' } : true;
-		return to.meta.guest ? true : { name: 'login' };
+		if (!session.user) return to.meta.guest ? true : { name: 'login' };
+		if (to.meta.guest) return { name: 'home' };
+
+		const vault = useVaultStore();
+		if (!vault.checked) await vault.init();
+		// Right after setup the codes must be confirmed first.
+		const target = vault.recoveryCodes.length
+			? 'recovery-codes'
+			: vault.status === 'no-keys'
+				? 'master-password'
+				: vault.status === 'locked'
+					? to.name === 'recover'
+						? 'recover'
+						: 'unlock'
+					: [
+								'master-password',
+								'recovery-codes',
+								'unlock',
+								'recover',
+						  ].includes(to.name as string)
+						? 'home'
+						: to.name;
+		return target === to.name ? true : { name: target };
 	});
+
+	// Locking (idle timeout, hidden tab) leaves the current page.
+	watch(
+		() => useVaultStore().status,
+		(status) => {
+			if (status === 'locked') void router.push({ name: 'unlock' });
+		}
+	);
 
 	return router;
 }
