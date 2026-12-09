@@ -28,7 +28,10 @@ WORKDIR /app
 # Dependencies first, so that Docker reuses the layer when package-lock.json
 # and the workspace manifests are unchanged.
 COPY package.json package-lock.json ./
-COPY apps/server/package.json ./apps/server/
+COPY apps/server/package.json apps/server/prisma.config.ts ./apps/server/
+# `postinstall` of the server runs `prisma generate`, which needs the schema.
+# apps/extension is not copied, so its `wxt prepare` does not run here.
+COPY apps/server/prisma/ ./apps/server/prisma
 COPY apps/web/package.json ./apps/web/
 COPY packages/core-wasm/package.json ./packages/core-wasm/
 RUN npm ci
