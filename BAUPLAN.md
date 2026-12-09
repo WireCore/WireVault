@@ -1,6 +1,6 @@
 # WireVault: Bauplan für einen eigenen Passwort- und Secret-Manager
 
-Status: v0.11, 2026-12-09 (D41 bis D43 für Phase 1c: 2FA, Import, Export. Davor v0.10: Abschnitt 7 und Phase 1 an den Stand von 1b angeglichen: Tags als Strings in `ItemUserMeta`, `user_data_key` abgeleitet, Team-Tabellen und `TemporaryGrant` erst später). Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
+Status: v0.12, 2026-12-09 (Phase 1c ist erledigt: Login-2FA mit TOTP, Backup-Codes und Passkeys, Vault-Health, Import, verschlüsselter Export und SSH-Export, dokumentiert in `docs/CLIENT.md`. Davor v0.11: D41 bis D43 für Phase 1c: 2FA, Import, Export. Davor v0.10: Abschnitt 7 und Phase 1 an den Stand von 1b angeglichen: Tags als Strings in `ItemUserMeta`, `user_data_key` abgeleitet, Team-Tabellen und `TemporaryGrant` erst später). Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
 
 Aufwandsangaben (S/M/L) sind Schätzungen. Aussagen über Bibliotheken, die vor der Umsetzung geprüft werden müssen, sind mit **Spike** markiert. Grundlage sind die Projekte WireTerm-Server, WireTerm (Tauri), CustomerAccountCenter/Frontend, WireLock/browser-extension und WireCloud sowie eine Recherche vom 2026-12-08 (Quellen in Abschnitt 17).
 
@@ -653,7 +653,7 @@ services:
 
 ### Phase 1: MVP Web und Server (L)
 
-Aufgeteilt in vier Teilpläne unter `docs/superpowers/plans/`: **1a** Fundament (Datenbank, Konten, Registrierung nach D39/D40, Schlüssel, Master-Passwort, Recovery-Codes, Entsperren, Phase-1-Gates aus `docs/spikes/phase0.md`), **1b** Vault und Einträge, **1c** Sicherheit und Datenaustausch (Vault-Health, 2FA für den Login, Import, Export), **1d** Release und Self-Hosting (Docker-Hub-Release, `docker-compose.prod.yml`, Doku).
+Aufgeteilt in vier Teilpläne unter `docs/superpowers/plans/`: **1a** Fundament (Datenbank, Konten, Registrierung nach D39/D40, Schlüssel, Master-Passwort, Recovery-Codes, Entsperren, Phase-1-Gates aus `docs/spikes/phase0.md`), **1b** Vault und Einträge, **1c** Sicherheit und Datenaustausch (Vault-Health, 2FA für den Login, Import, Export; **erledigt**, Stand v0.12, Protokoll in `docs/CLIENT.md`), **1d** Release und Self-Hosting (Docker-Hub-Release, `docker-compose.prod.yml`, Doku).
 
 - Lokaler Login, Master-Passwort, Recovery-Codes, privates Vault
 - Eintragsmodell mit Feldtypen und eigenen Feldern; mitgelieferte Typen Login, Notiz, Karte, Identität, SSH-Key, API-Credential; TOTP; Generator

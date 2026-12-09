@@ -5,7 +5,13 @@ import {
 	ADMIN,
 	MASTER_PASSWORD,
 	authTimes,
+	begin,
+	link,
+	newItem,
 	readCodesAndContinue,
+	reopen,
+	row,
+	save,
 	setMasterPassword,
 	shot,
 	submitCredentials,
@@ -21,6 +27,11 @@ const USERNAME_B = 'bob-marker-user';
 const NOTE = 'note-marker-text';
 const FOLDER = 'Folder-Marker';
 const TAG = 'tag-marker';
+// Passwords of the security report. The leaked one has a range file in
+// e2e/fixtures/hibp/ (prefix AF61D); the other two have one without a match.
+const LEAKED_PASSWORD = 'Xk9#mQ2$vL7wRt4Zb';
+const WEAK_PASSWORD = 'qwerty123';
+const REUSED_PASSWORD = 'Reuse-Pw#9xQ2mLk7Zt';
 
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(90_000);
@@ -47,32 +58,6 @@ test.afterEach(() => {
 	expect(csp.splice(0)).toEqual([]);
 });
 test.afterAll(() => context.close());
-
-const list = (page: Page) => page.getByRole('list', { name: 'Items' });
-const row = (page: Page, title: string) =>
-	list(page).getByRole('link', { name: title });
-// A reload locks the vault: the key lives in memory only.
-async function reopen(page: Page) {
-	await page.reload();
-	await unlock(page, MASTER_PASSWORD);
-	await expect(page.getByTestId('new-item')).toBeVisible();
-}
-// A page load locks the vault; the session cookie stays.
-async function begin(page: Page) {
-	await page.goto('/');
-	await unlock(page, MASTER_PASSWORD);
-	await expect(page.getByTestId('new-item')).toBeVisible();
-}
-async function newItem(page: Page, type: string, title: string) {
-	await page.getByTestId('new-item').selectOption(type);
-	await page.getByTestId('title').fill(title);
-}
-async function save(page: Page) {
-	await page.getByTestId('save').click();
-	await expect(page.getByTestId('item-detail')).toBeVisible();
-}
-const link = (page: Page, name: string) =>
-	page.getByRole('link', { name, exact: true });
 
 test('first unlock creates the private vault; login item with generated password survives reload + unlock', async () => {
 	await page.goto('/');
@@ -278,6 +263,31 @@ test('lock clears the DOM: no item title or field value remains', async () => {
 	expect(await page.content()).not.toContain(TITLE);
 });
 
+test('security report lists a leaked, a weak and a reused password', async () => {
+	await begin(page);
+	for (const [title, pw] of [
+		['Leaky-Login', LEAKED_PASSWORD],
+		['Weak-Login', WEAK_PASSWORD],
+		['Reuse-A', REUSED_PASSWORD],
+		['Reuse-B', REUSED_PASSWORD],
+	]) {
+		await newItem(page, 'login', title);
+		await page.getByTestId('value-password').fill(pw);
+		await save(page);
+	}
+	await link(page, 'Security report').click();
+	await expect(page.getByTestId('count-leaked')).toHaveText('1');
+	const inList = (id: string, title: string) =>
+		page.getByTestId(id).getByRole('link', { name: title });
+	await expect(inList('list-leaked', 'Leaky-Login')).toContainText('4242');
+	await expect(inList('list-weak', 'Weak-Login')).toBeVisible();
+	await expect(inList('list-weak', 'Reuse-A')).toHaveCount(0);
+	await expect(inList('list-reused', 'Reuse-A')).toBeVisible();
+	await expect(inList('list-reused', 'Reuse-B')).toBeVisible();
+	await expect(inList('list-reused', 'Weak-Login')).toHaveCount(0);
+	await shot(page, 'health');
+});
+
 test('zero knowledge: dumpAllRows() contains none of the plaintext markers (title, username, password, folder name, tag, note)', async () => {
 	const dump = await dumpAllRows();
 	// The dump works: it holds the account.
@@ -297,6 +307,12 @@ test('zero knowledge: dumpAllRows() contains none of the plaintext markers (titl
 		'Deploy-Key',
 		'Trash-Me',
 		'JBSWY3DPEHPK3PXP',
+		'Leaky-Login',
+		'Weak-Login',
+		'Reuse-A',
+		LEAKED_PASSWORD,
+		WEAK_PASSWORD,
+		REUSED_PASSWORD,
 		MASTER_PASSWORD,
 	])
 		expect(dump).not.toContain(marker);
