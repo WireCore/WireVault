@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
 import { requireFreshUser } from '../../src/services/AuthService';
+import { create as createInvite } from '../../src/services/InviteService';
 import { call } from '../helpers/app';
 import { cookies, totp } from '../helpers/authFlow';
 
@@ -260,4 +261,70 @@ test('new backup codes and disabling totp need a session at most 10 minutes old 
 	const row = await prisma.twoFactor.findFirstOrThrow();
 	expect(row.backupCodes).toBe(codes);
 	expect((await prisma.user.findFirstOrThrow()).twoFactorEnabled).toBe(true);
+});
+
+test('enabling totp needs a session at most 10 minutes old (A-RA)', async () => {
+	const signUp = await post('sign-up/email', { name: 'a', ...credentials });
+	const cookie = cookies(signUp);
+	await prisma.session.updateMany({
+		data: { createdAt: new Date(Date.now() - 11 * 60_000) },
+	});
+	const old = await post(
+		'two-factor/enable',
+		{ password: credentials.password },
+		cookie
+	);
+	expect(old.statusCode).toBe(403);
+	expect(old.json().code).toBe('A-RA');
+	expect(await prisma.twoFactor.count()).toBe(0);
+});
+
+const tokenOf = (cookie: string) =>
+	/session_token=([^.;]+)/.exec(decodeURIComponent(cookie))?.[1];
+
+test('a password sign-in ends the session its cookie names, only for the same account', async () => {
+	const first = cookies(
+		await post('sign-up/email', { name: 'a', ...credentials })
+	);
+	const again = await post('sign-in/email', credentials, first);
+	expect(again.statusCode).toBe(200);
+	const jar = cookies(again, first);
+	const sessions = await prisma.session.findMany();
+	expect(sessions.map((s) => s.token)).toEqual([tokenOf(jar)]);
+	expect(tokenOf(jar)).not.toBe(tokenOf(first));
+
+	// Another account signing in with this cookie leaves the session alone.
+	const other = { email: 'b@example.com', password: 'other horse' };
+	const admin = await prisma.user.findFirstOrThrow();
+	const { link } = await createInvite(admin.id);
+	const inviteToken = new URL(link).searchParams.get('invite');
+	const b = await post('sign-up/email', { name: 'b', ...other, inviteToken });
+	expect(b.statusCode).toBe(200);
+	const foreign = await post('sign-in/email', other, jar);
+	expect(foreign.statusCode).toBe(200);
+	expect(await prisma.session.count({ where: { token: tokenOf(jar) } })).toBe(
+		1
+	);
+});
+
+test('a password + totp sign-in ends the previous session of the account', async () => {
+	const { totpURI, cookie: before } = await setup();
+	// The same browser: the old session cookie goes along.
+	const challenge = await post('sign-in/email', credentials, before);
+	expect(challenge.json().twoFactorRedirect).toBe(true);
+	const jar = cookies(challenge, before);
+	// The second step drops the cookie, so the old session ends right here.
+	expect(jar).not.toContain('session_token');
+	expect(await prisma.session.count()).toBe(0);
+
+	const verified = await post(
+		'two-factor/verify-totp',
+		{ code: totp(totpURI) },
+		jar
+	);
+	expect(verified.statusCode).toBe(200);
+	const after = cookies(verified, jar);
+	const sessions = await prisma.session.findMany();
+	expect(sessions.map((s) => s.token)).toEqual([tokenOf(after)]);
+	expect(tokenOf(after)).not.toBe(tokenOf(before));
 });

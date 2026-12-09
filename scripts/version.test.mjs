@@ -12,7 +12,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 function fixture(versions) {
 	const dir = mkdtempSync(join(tmpdir(), 'version-'));
 	VERSION_FILES.forEach((file, i) => {
-		const v = versions[i] ?? versions[0];
+		const v = versions.at(i) ?? versions[0];
 		mkdirSync(dirname(join(dir, file)), { recursive: true });
 		writeFileSync(
 			join(dir, file),

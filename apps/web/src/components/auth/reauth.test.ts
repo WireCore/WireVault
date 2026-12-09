@@ -12,6 +12,7 @@ const authClient = vi.hoisted(() => ({
 	signOut: vi.fn(),
 	getSession: vi.fn(),
 	twoFactor: {
+		enable: vi.fn(),
 		verifyTotp: vi.fn(),
 		disable: vi.fn(),
 		generateBackupCodes: vi.fn(),
@@ -110,8 +111,7 @@ test('reauthenticate maps A-PK to passkey; a passkey sign-in counts only for the
 	expect(authClient.signOut).not.toHaveBeenCalled();
 
 	authClient.signIn.passkey.mockResolvedValue(ok({ user: { id: 'u2' } }));
-	expect(await reauthenticateWithPasskey('u1')).toBe(false);
-	expect(authClient.signOut).toHaveBeenCalledOnce();
+	expect(await reauthenticateWithPasskey('u1')).toBe('foreign');
 
 	authClient.signIn.passkey.mockResolvedValue(refused('AUTH_FAILED', 400));
 	expect(await reauthenticateWithPasskey('u1')).toBe(false);
@@ -181,6 +181,20 @@ test('cancelling the totp step after the password step signs out cleanly and the
 	expect(login.wrapper.text()).toContain(en.auth.signedOut);
 });
 
+test('fresh-session step: a passkey of another account signs out locally and goes to the login, even if the server sign-out fails', async () => {
+	vi.stubGlobal('PublicKeyCredential', class {});
+	authClient.signIn.passkey.mockResolvedValue(ok({ user: { id: 'u2' } }));
+	authClient.signOut.mockRejectedValue(new Error('offline'));
+	const { wrapper, router, change } = await settingsAtReauth();
+	await button(wrapper, en.passkey.confirm).trigger('click');
+	await flushPromises();
+	expect(authClient.signOut).toHaveBeenCalledOnce();
+	expect(useSessionStore().user).toBeNull();
+	expect(router.currentRoute.value.name).toBe('login');
+	expect(router.currentRoute.value.query.signedOut).toBe('1');
+	expect(change).toHaveBeenCalledOnce();
+});
+
 test('cancelling before the password step only closes the prompt', async () => {
 	const { wrapper, router } = await settingsAtReauth();
 	await button(wrapper, en.twoFactor.cancel).trigger('click');
@@ -226,6 +240,34 @@ test.each([
 		if (kind === 'codes') expect(wrapper.text()).toContain('c1-abcde');
 	}
 );
+
+test('2fa settings (enable): A-RA asks for a fresh sign-in, then runs again and shows the setup', async () => {
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	authClient.twoFactor.enable
+		.mockResolvedValueOnce(refused('A-RA'))
+		.mockResolvedValueOnce(
+			ok({
+				method: 'totp',
+				totpURI: 'otpauth://totp/WireVault:a?secret=ABCDEFGH',
+				backupCodes: ['c1-abcde'],
+			})
+		);
+	authClient.signIn.email.mockResolvedValue(ok());
+	const { wrapper } = await mountView(TwoFactorSettings);
+	await button(wrapper, en.twoFactor.enable).trigger('click');
+	await wrapper.find('input[type=password]').setValue('login-pw');
+	await wrapper.find('form').trigger('submit');
+	await flushPromises();
+	expect(wrapper.find('form[data-testid=reauth-form]').exists()).toBe(true);
+
+	await submitLoginPassword(wrapper);
+	expect(authClient.twoFactor.enable).toHaveBeenCalledTimes(2);
+	expect(authClient.twoFactor.enable).toHaveBeenLastCalledWith({
+		password: 'login-pw',
+	});
+	expect(wrapper.text()).toContain(en.twoFactor.scan);
+	expect(wrapper.text()).toContain('ABCD EFGH');
+});
 
 test('2fa settings: turning off the last factor (A-2FL) gets the last-factor message', async () => {
 	authClient.twoFactor.disable.mockResolvedValue(refused('A-2FL'));

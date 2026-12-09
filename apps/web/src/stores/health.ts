@@ -28,9 +28,13 @@ export const useHealthStore = defineStore('health', () => {
 	const notices = ref(new Map<string, Map<string, number>>());
 	// Raised by `clear`: a run that was going on meanwhile is discarded.
 	let epoch = 0;
+	// Aborted by `clear`: ends a rate-limit backoff wait at once.
+	let lock = new AbortController();
 
 	function clear() {
 		epoch++;
+		lock.abort();
+		lock = new AbortController();
 		results.value = null;
 		progress.value = { done: 0, total: 0 };
 		disabled.value = false;
@@ -96,6 +100,7 @@ export const useHealthStore = defineStore('health', () => {
 					fields.map((f) => f.value),
 					{
 						isCurrent: () => mine === epoch,
+						signal: lock.signal,
 						onProgress: (done, total) => {
 							if (mine === epoch)
 								progress.value = { done, total };
@@ -141,7 +146,7 @@ export const useHealthStore = defineStore('health', () => {
 			if (!changed.length) return;
 			const counts = await leakCheck(
 				changed.map((f) => f.value),
-				{ isCurrent: () => mine === epoch }
+				{ isCurrent: () => mine === epoch, signal: lock.signal }
 			);
 			if (mine !== epoch) return;
 			const hits = new Map<string, number>();

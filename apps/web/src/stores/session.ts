@@ -63,9 +63,11 @@ export const useSessionStore = defineStore('session', () => {
 			await vault.lock();
 		} finally {
 			vault.reset();
-			await authClient.signOut();
+			// Local state first: a failed request must not keep the user in.
 			user.value = null;
 			passkeys.value = [];
+			passkeysUnknown.value = false;
+			await authClient.signOut();
 		}
 	}
 

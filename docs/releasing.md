@@ -25,9 +25,8 @@ repository is private.
 
 1. Pick the version. A release candidate needs its own `## [X.Y.Z-rc.N]`
    section in `CHANGELOG.md`; a final release needs `## [X.Y.Z]`. Otherwise
-   the `release` job exits 1 when it builds the notes. That job runs last,
-   after the image is pushed: the image exists but there is no release page, so
-   write the section before you tag.
+   the `verify` job fails when it builds the notes, before any image is
+   pushed. Write the section before you tag.
 2. Set the version in all files and check it:
 
     ```bash
