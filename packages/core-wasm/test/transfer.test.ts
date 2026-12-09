@@ -13,6 +13,7 @@ import {
 	sealExport,
 	validateItem,
 	type ExportPayloadJs,
+	type ItemJs,
 } from '../pkg/core.js';
 
 const fixtures = new URL(
@@ -140,4 +141,54 @@ test('exportSshKey roundtrips through importSshKey with the same fingerprint', (
 			exportSshKey(key.privateOpenssh!, 'nope' as never, '', 'me')
 		).message
 	).toBe('SSH_EXPORT');
+});
+
+const BIG = 9007199254740993n; // 2^53 + 1, not representable as a JS number
+const enc = (s: string) => new TextEncoder().encode(s);
+
+test('item parity: valueless field and unknown keys survive export and import', () => {
+	const p = payload();
+	const item = p.items[0].item as ItemJs & Record<string, unknown>;
+	const section = item.sections[0] as (typeof item.sections)[0] &
+		Record<string, unknown>;
+	item.futureKey = { n: [1, 'x', null] };
+	section.futureSection = 'keep';
+	section.fields.push({
+		id: 'nv',
+		type: 'futuretype',
+		role: null,
+		label: null,
+		futureField: true,
+	});
+	(section.fields[0] as Record<string, unknown>).futureField = 7;
+	p.items[0].trashed = false;
+	const file = sealExport('pw', p);
+	expect(openExport('pw', enc(file))).toEqual(p);
+	const r = importFile(enc(file), { password: 'pw' });
+	expect(r.items[0].item).toEqual(item);
+	expect('value' in r.items[0].item.sections[0].fields.at(-1)!).toBe(false);
+});
+
+test('big integer in an extra key: sealed exactly, reading it back fails with a stable code', () => {
+	const p = payload();
+	(p.items[0].item as Record<string, unknown>).big = BIG;
+	// A BigInt is the only way to hand 2^53 + 1 to wasm; serde_json keeps it as u64.
+	const file = enc(sealExport('pw', p));
+	expect(thrown(() => openExport('pw', file)).message).toBe('EXPORT_INVALID');
+	expect(thrown(() => importFile(file, { password: 'pw' })).message).toBe(
+		'IMPORT_FORMAT'
+	);
+});
+
+test('bitwarden json with a number above 2^53 as field value loses nothing silently', () => {
+	const json =
+		'{"encrypted":false,"folders":[],"items":[{"id":"i","type":1,"name":"n","login":{"username":"u"},' +
+		'"fields":[{"name":"Big","value":9007199254740993,"type":0}]}]}';
+	// The whitelist drops non-string values, so the field is empty, never rounded.
+	const r = importFile(enc(json), {});
+	const big = r.items[0].item.sections[0].fields.find(
+		(f) => f.label === 'Big'
+	);
+	expect(big?.value).toBe('');
+	expect(JSON.stringify(r)).not.toContain('9007199254740992');
 });
