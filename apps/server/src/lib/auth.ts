@@ -499,6 +499,33 @@ export const auth = betterAuth({
 						});
 					}
 				},
+				// Without the email: the id leads to it while the invitation exists.
+				afterCreateInvitation: async ({ invitation, inviter }) =>
+					record(prisma, {
+						orgId: invitation.organizationId,
+						actorUserId: inviter.id,
+						action: 'member.invite',
+						targetType: 'invitation',
+						targetId: invitation.id,
+						data: {
+							invitationId: invitation.id,
+							role: invitation.role,
+						},
+						request: authRequest.getStore(),
+					}),
+				afterCancelInvitation: async ({ invitation, cancelledBy }) =>
+					record(prisma, {
+						orgId: invitation.organizationId,
+						actorUserId: cancelledBy.id,
+						action: 'member.invite.cancel',
+						targetType: 'invitation',
+						targetId: invitation.id,
+						data: {
+							invitationId: invitation.id,
+							role: invitation.role,
+						},
+						request: authRequest.getStore(),
+					}),
 				afterAcceptInvitation: async ({ member, user }) =>
 					record(prisma, {
 						orgId: member.organizationId,

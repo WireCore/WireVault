@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { authRequest } from 'services/AuditService';
 import { requireUnlockedUser } from 'services/AuthService';
 import { fulfil, listForUser } from 'services/KeyRequestService';
 import { wrapped } from 'utils/schemas';
@@ -29,7 +30,10 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const userId = await requireUnlockedUser(request);
-			await fulfil(userId, request.params.id, request.body.envelope);
+			// The audit events of the fulfilment carry address and user agent.
+			await authRequest.run(request, () =>
+				fulfil(userId, request.params.id, request.body.envelope)
+			);
 			return reply.status(204).send();
 		}
 	);

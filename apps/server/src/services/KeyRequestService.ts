@@ -233,10 +233,12 @@ async function mailAdmins(
 	data: { member: string; fingerprint: string }
 ) {
 	if (!SMTP_HOST) return;
-	const org = await prisma.organization.findUniqueOrThrow({
+	const org = await prisma.organization.findUnique({
 		where: { id: orgId },
 		include: { members: { include: { user: true } } },
 	});
+	// Deleted since the commit: the grant went with it, nobody to tell.
+	if (!org) return;
 	const granter = org.members.find((m) => m.id === granterMemberId);
 	for (const m of org.members) {
 		if (m.id === granterMemberId || !isManager(m.role)) continue;

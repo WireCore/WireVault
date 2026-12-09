@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { authRequest } from 'services/AuditService';
 import { requireFreshUser, requireUnlockedUser } from 'services/AuthService';
 import { createOrgKeys, createOwnMembershipKey } from 'services/OrgKeyService';
 import {
@@ -28,7 +29,8 @@ const membership = {
 /// Organisations themselves, members and invitations belong to the
 /// better-auth plugin (`/api/auth/organization/*`); here are the keys, the
 /// D36 policy and the reads the plugin does not offer. Members only: everyone
-/// else gets 404 O-NF.
+/// else gets 404 O-NF. Changes run inside `authRequest`, so that their audit
+/// events carry the address and user agent.
 export default (fastify: FastifyInstance) => {
 	fastify.put<
 		Params & {
@@ -64,7 +66,9 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const userId = await requireUnlockedUser(request);
-			await createOrgKeys(userId, request.params.orgId, request.body);
+			await authRequest.run(request, () =>
+				createOrgKeys(userId, request.params.orgId, request.body)
+			);
 			return reply.status(201).send();
 		}
 	);
@@ -87,10 +91,12 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const userId = await requireUnlockedUser(request);
-			await createOwnMembershipKey(
-				userId,
-				request.params.orgId,
-				request.body
+			await authRequest.run(request, () =>
+				createOwnMembershipKey(
+					userId,
+					request.params.orgId,
+					request.body
+				)
 			);
 			return reply.status(201).send();
 		}
@@ -132,10 +138,12 @@ export default (fastify: FastifyInstance) => {
 		async (request, reply) => {
 			const userId = await requireFreshUser(request);
 			await requireUnlockedUser(request);
-			await setPolicy(
-				userId,
-				request.params.orgId,
-				request.body.adminsSeeAllVaults
+			await authRequest.run(request, () =>
+				setPolicy(
+					userId,
+					request.params.orgId,
+					request.body.adminsSeeAllVaults
+				)
 			);
 			return reply.status(204).send();
 		}
