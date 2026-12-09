@@ -1,0 +1,182 @@
+{
+  "encrypted": false,
+  "folders": [
+    {
+      "id": "fo1",
+      "name": "Work"
+    },
+    {
+      "id": "fo2",
+      "name": "Work/Servers"
+    }
+  ],
+  "items": [
+    {
+      "id": "i1",
+      "organizationId": null,
+      "folderId": "fo1",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Mail",
+      "notes": "my notes",
+      "favorite": true,
+      "fields": [
+        {
+          "name": "Pin",
+          "value": "1234",
+          "type": 1
+        },
+        {
+          "name": "Region",
+          "value": "eu",
+          "type": 0
+        },
+        {
+          "name": "Agreed",
+          "value": "true",
+          "type": 2
+        },
+        {
+          "name": "Linked",
+          "value": null,
+          "type": 3,
+          "linkedId": 100
+        }
+      ],
+      "login": {
+        "username": "me@example.com",
+        "password": "pw-1",
+        "totp": "JBSWY3DPEHPK3PXP",
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://mail.example.com"
+          },
+          {
+            "match": null,
+            "uri": "https://alt.example.com"
+          }
+        ],
+        "fido2Credentials": [
+          {
+            "credentialId": "abc"
+          }
+        ]
+      },
+      "passwordHistory": [
+        {
+          "lastUsedDate": "2025-01-01T00:00:00.000Z",
+          "password": "old-pw"
+        }
+      ],
+      "collectionIds": null,
+      "creationDate": "2025-01-01T10:00:00.000Z",
+      "revisionDate": "2025-02-01T10:00:00.000Z"
+    },
+    {
+      "id": "i2",
+      "folderId": null,
+      "type": 2,
+      "name": "Memo",
+      "notes": "secret memo",
+      "favorite": false,
+      "secureNote": {
+        "type": 0
+      }
+    },
+    {
+      "id": "i3",
+      "folderId": "fo2",
+      "type": 3,
+      "name": "Visa",
+      "notes": null,
+      "favorite": false,
+      "card": {
+        "cardholderName": "A Tester",
+        "brand": "Visa",
+        "number": "4111111111111111",
+        "expMonth": "3",
+        "expYear": "2030",
+        "code": "123"
+      }
+    },
+    {
+      "id": "i4",
+      "folderId": null,
+      "type": 3,
+      "name": "BadExp",
+      "favorite": false,
+      "card": {
+        "cardholderName": "B",
+        "number": "1",
+        "expMonth": "13",
+        "expYear": "20",
+        "code": "1"
+      }
+    },
+    {
+      "id": "i5",
+      "folderId": null,
+      "type": 4,
+      "name": "Me",
+      "favorite": false,
+      "identity": {
+        "title": "Dr",
+        "firstName": "Ada",
+        "middleName": "M",
+        "lastName": "Lovelace",
+        "address1": "1 Main St",
+        "address2": "Apt 2",
+        "address3": null,
+        "city": "London",
+        "state": "LDN",
+        "postalCode": "N1",
+        "country": "UK",
+        "company": "ACME",
+        "email": "ada@example.com",
+        "phone": "555",
+        "ssn": "123",
+        "username": "ada",
+        "passportNumber": null,
+        "licenseNumber": null
+      }
+    },
+    {
+      "id": "i6",
+      "folderId": null,
+      "type": 5,
+      "name": "Deploy key",
+      "favorite": true,
+      "sshKey": {
+        "privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACDjXOdJbY/X/b3cY7ppaEeZYrctPcRxiibgz08t+5qcqwAAAKCTcCFZk3Ah\nWQAAAAtzc2gtZWQyNTUxOQAAACDjXOdJbY/X/b3cY7ppaEeZYrctPcRxiibgz08t+5qcqw\nAAAEBi24FRVX0WgD+VTeRYkvaLPqg9QNRiJ3YRPOWMaV3/L+Nc50ltj9f9vdxjumloR5li\nty09xHGKJuDPTy37mpyrAAAAGXdpcmV2YXVsdC1vcGVuc3NoX2VkMjU1MTkBAgME\n-----END OPENSSH PRIVATE KEY-----\n",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIONc50ltj9f9vdxjumloR5lity09xHGKJuDPTy37mpyr wirevault-openssh_ed25519",
+        "keyFingerprint": "SHA256:x"
+      }
+    },
+    {
+      "id": "i7",
+      "folderId": null,
+      "type": 5,
+      "name": "Broken key",
+      "favorite": false,
+      "sshKey": {
+        "privateKey": "not a key",
+        "publicKey": "",
+        "keyFingerprint": ""
+      }
+    },
+    {
+      "id": "i8",
+      "folderId": null,
+      "type": 1,
+      "name": "",
+      "favorite": false,
+      "login": {
+        "username": null,
+        "password": null,
+        "totp": null,
+        "uris": []
+      }
+    }
+  ]
+}
