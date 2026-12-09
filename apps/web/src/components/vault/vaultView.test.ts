@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
-import { createMemoryHistory, createRouter } from 'vue-router';
+import { h } from 'vue';
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import type { ItemJs } from '@wirevault/core-wasm';
 import en from '../../locales/en.json';
 import de from '../../locales/de.json';
@@ -10,6 +11,13 @@ import de from '../../locales/de.json';
 const crypto = vi.hoisted(() => ({
 	totpCode: vi.fn(),
 	lockAll: vi.fn(),
+	newItem: vi.fn(),
+	validateItem: vi.fn(),
+}));
+const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock('@wirecore/wirelayer-vue', async (original) => ({
+	...(await original<object>()),
+	confirm: ui.confirm,
 }));
 vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
@@ -82,7 +90,8 @@ async function mountVault(url = '/', locale = 'en') {
 		],
 	});
 	await router.push(url);
-	const wrapper = mount(VaultView, {
+	// Through RouterView, so the route guards of the view are active.
+	const wrapper = mount(() => h(RouterView), {
 		attachTo: document.body,
 		global: {
 			plugins: [
@@ -118,6 +127,8 @@ beforeEach(() => {
 		},
 	];
 	crypto.totpCode.mockReset();
+	ui.confirm.mockReset();
+	crypto.validateItem.mockResolvedValue(undefined);
 	Object.assign(navigator, {
 		clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
 	});
@@ -334,4 +345,63 @@ test('edit opens the editor on the selected item; cancel brings the details back
 	await wrapper.get('[data-testid=cancel]').trigger('click');
 	await flushPromises();
 	expect(wrapper.find('[data-testid=item-detail]').exists()).toBe(true);
+});
+
+test('new item with a dirty draft asks first and keeps the draft on "no"', async () => {
+	crypto.newItem.mockImplementation((type: string) =>
+		Promise.resolve(item(type, ''))
+	);
+	const id = put(item('login', 'Bank'));
+	const { wrapper } = await mountVault(`/items/${id}`);
+	await wrapper.get('[data-testid=edit]').trigger('click');
+	await wrapper.get('[data-testid=title]').setValue('changed');
+	ui.confirm.mockResolvedValueOnce(false);
+	await wrapper.get('select[data-testid=new-item]').setValue('note');
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenCalledTimes(1);
+	expect(
+		wrapper.get<HTMLInputElement>('[data-testid=title]').element.value
+	).toBe('changed');
+	ui.confirm.mockResolvedValueOnce(true);
+	await wrapper.get('select[data-testid=new-item]').setValue('note');
+	await flushPromises();
+	expect(
+		wrapper.get<HTMLInputElement>('[data-testid=title]').element.value
+	).toBe('');
+});
+
+test('choosing another item closes a clean editor; a dirty one asks', async () => {
+	const a = put(item('login', 'Alpha'));
+	const b = put(item('login', 'Beta'));
+	const { wrapper, router } = await mountVault(`/items/${a}`);
+	await wrapper.get('[data-testid=edit]').trigger('click');
+	await router.push(`/items/${b}`);
+	await flushPromises();
+	expect(wrapper.find('[data-testid=item-editor]').exists()).toBe(false);
+	expect(wrapper.get('[data-testid=item-detail]').text()).toContain('Beta');
+
+	await wrapper.get('[data-testid=edit]').trigger('click');
+	await wrapper.get('[data-testid=title]').setValue('changed');
+	ui.confirm.mockResolvedValueOnce(false);
+	await router.push(`/items/${a}`);
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenCalledTimes(1);
+	expect(router.currentRoute.value.params.id).toBe(b);
+	expect(wrapper.find('[data-testid=item-editor]').exists()).toBe(true);
+});
+
+test('leaving the page with a dirty draft asks', async () => {
+	const id = put(item('login', 'Bank'));
+	const { wrapper, router } = await mountVault(`/items/${id}`);
+	await wrapper.get('[data-testid=edit]').trigger('click');
+	await wrapper.get('[data-testid=title]').setValue('changed');
+	ui.confirm.mockResolvedValueOnce(false);
+	await router.push('/settings');
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenCalledTimes(1);
+	expect(router.currentRoute.value.name).toBe('item');
+	ui.confirm.mockResolvedValueOnce(true);
+	await router.push('/settings');
+	await flushPromises();
+	expect(router.currentRoute.value.name).toBe('settings');
 });

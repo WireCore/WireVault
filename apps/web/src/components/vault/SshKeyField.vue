@@ -3,6 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import {
 		Button,
+		FileUpload,
 		Input,
 		NativeSelect,
 		PasswordInput,
@@ -42,6 +43,11 @@
 	const error = ref('');
 	// Only a key converted from another format (PuTTY, PKCS#8 …) gets a notice.
 	const converted = ref('');
+
+	const upload = ref<InstanceType<typeof FileUpload>>();
+	// A key text that came from a file is dropped when the import fails.
+	const fromFile = ref(false);
+	const MAX_KEY_BYTES = 1024 * 1024;
 
 	const hasKey = computed(() => model.value.fingerprint !== '');
 
@@ -84,7 +90,11 @@
 			) {
 				needsPassphrase.value = true;
 				if (e.message === 'SSH_WRONG_PASSPHRASE') fail(e);
-			} else fail(e);
+			} else {
+				fail(e);
+				if (fromFile.value) pasted.value = '';
+				fromFile.value = false;
+			}
 		} finally {
 			busy.value = false;
 		}
@@ -100,12 +110,23 @@
 			true
 		);
 
-	async function chooseFile(event: Event) {
-		const file = (event.target as HTMLInputElement).files?.[0];
+	async function chooseFile(files: File[]) {
+		const file = files[0];
 		if (!file) return;
+		// Clear the selection so the same file can be chosen again.
+		upload.value?.clear();
+		error.value = '';
 		pasted.value = await file.text();
+		fromFile.value = true;
 		await importText();
 	}
+
+	const rejected = (list: { errors: string[] }[]) => {
+		const code = list[0]?.errors[0] ?? '';
+		error.value = i18n.te(`editor.errors.${code}`)
+			? t(`editor.errors.${code}`)
+			: t('errors.generic');
+	};
 
 	const generate = () =>
 		run(() => cryptoApi.generateSshKey(kind.value, comment.value), false);
@@ -152,11 +173,15 @@
 					autocomplete="off"
 					spellcheck="false"
 				/>
-				<input
-					type="file"
+				<FileUpload
+					ref="upload"
+					variant="button"
 					data-testid="ssh-file"
-					:aria-label="t('editor.sshFile')"
-					@change="chooseFile"
+					:max-file-size="MAX_KEY_BYTES"
+					:show-file-list="false"
+					:trigger-label="t('editor.sshFile')"
+					@files-change="chooseFile"
+					@files-reject="rejected"
 				/>
 				<PasswordInput
 					v-if="needsPassphrase"

@@ -324,7 +324,10 @@
 			"SSH_UNKNOWN_FORMAT": "This is not a known SSH key format.",
 			"SSH_UNSUPPORTED": "This kind of SSH key is not supported.",
 			"SSH_MALFORMED": "This SSH key is damaged.",
-			"SSH_GENERATE": "The key could not be generated."
+			"SSH_GENERATE": "The key could not be generated.",
+			"FILE_TOO_LARGE": "This file is too large.",
+			"FILE_INVALID_TYPE": "This file type is not accepted.",
+			"TOO_MANY_FILES": "Choose one file only."
 		}
 	}
 }

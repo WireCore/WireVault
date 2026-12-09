@@ -50,6 +50,7 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	confirm: ui.confirm,
 }));
 
+import { FileUpload } from '@wirecore/wirelayer-vue';
 import ItemEditor from './ItemEditor.vue';
 import { useItemsStore, type DecryptedItem } from '../../stores/items';
 import { useSessionStore } from '../../stores/session';
@@ -441,11 +442,9 @@ test('invalid totp secret shows TOTP_INVALID; QR image with otpauth URI fills th
 			}
 		}
 	);
-	const input = id(w, 'totp-qr');
-	Object.defineProperty(input.element, 'files', {
-		value: [new File(['x'], 'qr.png', { type: 'image/png' })],
-	});
-	await input.trigger('change');
+	w.findComponent(FileUpload).vm.$emit('filesChange', [
+		new File(['x'], 'qr.png', { type: 'image/png' }),
+	]);
 	await flushPromises();
 	expect((id(w, 'value-totp').element as HTMLInputElement).value).toBe(uri);
 	expect(w.get('[data-testid="field-totp"]').text()).toContain('123456');
@@ -483,4 +482,54 @@ test('fields of an unknown type stay untouched and read-only', async () => {
 	await click(w, 'save');
 	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
 	expect(sealed.sections[0].fields[1]).toEqual(unknown);
+});
+
+test('a rejected QR image shows a field error; no QR in the image says so', async () => {
+	const w = await newEditor();
+	const upload = w.findComponent(FileUpload);
+	upload.vm.$emit('filesReject', [
+		{ file: new File(['x'], 'big.png'), errors: ['FILE_TOO_LARGE'] },
+	]);
+	await flushPromises();
+	expect(w.get('[data-testid="field-totp"]').text()).toContain(
+		en.editor.errors.FILE_TOO_LARGE
+	);
+});
+
+test('ssh key file: imported, and dropped from the text box when the import fails', async () => {
+	const w = await newEditor('sshKey');
+	const upload = w.findComponent(FileUpload);
+	crypto.importSshKey.mockRejectedValueOnce(new Error('SSH_MALFORMED'));
+	upload.vm.$emit('filesChange', [new File(['SECRET-KEY'], 'id_ed25519')]);
+	await flushPromises();
+	expect(crypto.importSshKey).toHaveBeenCalledTimes(1);
+	expect((id(w, 'ssh-paste').element as HTMLTextAreaElement).value).toBe('');
+	expect(w.text()).toContain(en.editor.errors.SSH_MALFORMED);
+
+	// Pasted text stays for the user to fix.
+	await id(w, 'ssh-paste').setValue('pasted');
+	crypto.importSshKey.mockRejectedValueOnce(new Error('SSH_MALFORMED'));
+	await click(w, 'ssh-import');
+	expect((id(w, 'ssh-paste').element as HTMLTextAreaElement).value).toBe(
+		'pasted'
+	);
+
+	upload.vm.$emit('filesReject', [
+		{ file: new File(['x'], 'big'), errors: ['FILE_TOO_LARGE'] },
+	]);
+	await flushPromises();
+	expect(w.text()).toContain(en.editor.errors.FILE_TOO_LARGE);
+});
+
+test('an unknown-type field keeps its custom label read-only', async () => {
+	const unknown = field('f1', 'passkey', { c: 1 }, { label: 'My passkey' });
+	crypto.openItem.mockResolvedValue({
+		...template('login'),
+		sections: [{ id: 'main', label: null, fields: [unknown] }],
+	});
+	await items.load();
+	const w = existingEditor();
+	expect(has(w, 'label-f1')).toBe(false);
+	expect(has(w, 'remove-f1')).toBe(false);
+	expect(w.get('[data-testid="field-f1"]').text()).toContain('My passkey');
 });

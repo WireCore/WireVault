@@ -1,7 +1,12 @@
 <script setup lang="ts">
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { useRoute, useRouter } from 'vue-router';
+	import {
+		onBeforeRouteLeave,
+		onBeforeRouteUpdate,
+		useRoute,
+		useRouter,
+	} from 'vue-router';
 	import {
 		Alert,
 		AppShell,
@@ -32,6 +37,7 @@
 	const navOpen = ref(false);
 	// The item in the editor: a new draft or the selected item.
 	const editing = ref<DecryptedItem | null>(null);
+	const editor = ref<InstanceType<typeof ItemEditor>>();
 	const newType = ref('');
 	const TYPES = [
 		'login',
@@ -90,9 +96,21 @@
 		).map(([value, key]) => ({ value, label: t(`vault.${key}`) }))
 	);
 
+	// Closes the editor unless it holds changes the user wants to keep.
+	async function closeEditor() {
+		if (!editing.value) return true;
+		if (!(await editor.value?.leave())) return false;
+		editing.value = null;
+		return true;
+	}
+	// Leaving the page or choosing another item ends the edit.
+	onBeforeRouteLeave(closeEditor);
+	onBeforeRouteUpdate(closeEditor);
+
 	async function startNew(type: string) {
 		newType.value = '';
 		if (!type) return;
+		if (!(await closeEditor())) return;
 		try {
 			editing.value = await items.create(type);
 		} catch {
@@ -193,6 +211,7 @@
 			</section>
 			<ItemEditor
 				v-if="editing"
+				ref="editor"
 				:key="editing.id"
 				:entry="editing"
 				@saved="saved"

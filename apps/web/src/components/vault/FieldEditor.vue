@@ -4,6 +4,7 @@
 	import {
 		Button,
 		DatePicker,
+		FileUpload,
 		Input,
 		MonthPicker,
 		NativeSelect,
@@ -23,7 +24,9 @@
 		'update:modelValue': [field: FieldJs];
 		remove: [];
 	}>();
-	const { t } = useI18n();
+	const i18n = useI18n();
+	const { t } = i18n;
+	const te = (key: string) => i18n.te(key);
 
 	const field = computed(() => props.modelValue);
 	// Template fields have no label of their own: only added fields are renamed
@@ -85,28 +88,36 @@
 		{ immediate: true }
 	);
 
-	const qrFailed = ref(false);
-	async function chooseQr(event: Event) {
-		const input = event.target as HTMLInputElement;
-		const file = input.files?.[0];
+	const upload = ref<InstanceType<typeof FileUpload>>();
+	const qrError = ref('');
+	const MAX_QR_BYTES = 10 * 1024 * 1024;
+	async function chooseQr(files: File[]) {
+		const file = files[0];
 		if (!file) return;
-		qrFailed.value = false;
+		// Clear the selection so the same file can be chosen again.
+		upload.value?.clear();
+		qrError.value = '';
 		try {
 			const found = await readQr(file);
 			if (found) setValue(found);
-			else qrFailed.value = true;
+			else qrError.value = t('editor.totpQrNone');
 		} catch {
-			qrFailed.value = true;
+			qrError.value = t('editor.totpQrNone');
 		}
-		input.value = '';
 	}
+	const qrRejected = (list: { errors: string[] }[]) => {
+		const code = list[0]?.errors[0] ?? '';
+		qrError.value = te(`editor.errors.${code}`)
+			? t(`editor.errors.${code}`)
+			: t('errors.generic');
+	};
 </script>
 
 <template>
 	<div :data-testid="`field-${field.id}`" class="flex flex-col gap-1">
 		<div class="flex items-center gap-2">
 			<Input
-				v-if="custom"
+				v-if="custom && known"
 				:model-value="field.label ?? ''"
 				:data-testid="`label-${field.id}`"
 				:aria-label="t('editor.fieldName')"
@@ -165,14 +176,18 @@
 				spellcheck="false"
 				@update:model-value="setValue"
 			/>
-			<input
-				type="file"
+			<FileUpload
+				ref="upload"
+				variant="button"
 				accept="image/*"
 				data-testid="totp-qr"
-				:aria-label="t('editor.totpQr')"
-				@change="chooseQr"
+				:max-file-size="MAX_QR_BYTES"
+				:show-file-list="false"
+				:trigger-label="t('editor.totpQr')"
+				@files-change="chooseQr"
+				@files-reject="qrRejected"
 			/>
-			<p v-if="qrFailed" role="alert">{{ t('editor.totpQrNone') }}</p>
+			<p v-if="qrError" role="alert">{{ qrError }}</p>
 			<p v-if="totpInvalid" role="alert">
 				{{ t('editor.errors.TOTP_INVALID') }}
 			</p>
