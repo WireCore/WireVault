@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import breachRoutes from 'routes/breach.route';
 
 // `hide` is read by @fastify/swagger, which is not installed (yet); the route
 // already carries the flag for when the API documentation arrives.
@@ -14,4 +15,6 @@ export default (fastify: FastifyInstance) => {
 	fastify.get('/health', { schema: { hide: true } }, async () => ({
 		status: 'ok',
 	}));
+
+	breachRoutes(fastify);
 };
