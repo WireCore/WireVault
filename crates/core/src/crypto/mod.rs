@@ -3,6 +3,7 @@
 pub mod aad;
 mod aead;
 mod kdf;
+pub mod org;
 pub mod proof;
 #[doc(hidden)]
 pub mod testing;

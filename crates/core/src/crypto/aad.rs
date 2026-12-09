@@ -70,6 +70,24 @@ pub fn user_key(user_id: &str, key_id: u32, kind: WrapKind) -> Vec<u8> {
     )
 }
 
+pub fn membership_key(user_id: &str, org_id: &str, key_id: u32) -> Vec<u8> {
+    encode(
+        "wirevault/membership-key/v1",
+        &[user_id.as_bytes(), org_id.as_bytes(), &key_id.to_be_bytes()],
+    )
+}
+
+pub fn org_key(org_id: &str, key_id: u32, member_id: &str) -> Vec<u8> {
+    encode(
+        "wirevault/org-key/v1",
+        &[
+            org_id.as_bytes(),
+            &key_id.to_be_bytes(),
+            member_id.as_bytes(),
+        ],
+    )
+}
+
 pub fn export(version: u32) -> Vec<u8> {
     encode("wirevault/export/v1", &[&version.to_be_bytes()])
 }
@@ -83,6 +101,22 @@ mod tests {
         assert_eq!(
             hex::encode(item_blob("i1", 2, 1)),
             "776972657661756c742f6974656d2d626c6f622f76310000000002693100000004000000020000000400000001"
+        );
+    }
+
+    #[test]
+    fn aad_membership_key_encoding() {
+        assert_eq!(
+            hex::encode(membership_key("u1", "o1", 2)),
+            "776972657661756c742f6d656d626572736869702d6b65792f763100000000027531000000026f310000000400000002"
+        );
+    }
+
+    #[test]
+    fn aad_org_key_encoding() {
+        assert_eq!(
+            hex::encode(org_key("o1", 2, "m1")),
+            "776972657661756c742f6f72672d6b65792f763100000000026f310000000400000002000000026d31"
         );
     }
 }
