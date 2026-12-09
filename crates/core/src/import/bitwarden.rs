@@ -1,6 +1,7 @@
 //! Bitwarden JSON (unencrypted) and CSV exports.
 
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 use super::{
     Ids, ImportResult, ImportWarning, add_field, blank, custom_field, finish, login, new_section,
@@ -22,15 +23,31 @@ fn warn(w: &mut Vec<ImportWarning>, idx: usize, code: &str, detail: &str) {
     });
 }
 
-/// `YYYY-MM` from Bitwarden's separate month and year strings.
+/// `YYYY-MM` from the separate month/year strings, also accepting `MM/YY`, `MM/YYYY`
+/// and `YYYY-MM` in one string and 2-digit years (YY becomes 20YY).
 fn expiry(m: &str, y: &str) -> Option<String> {
+    let (mut m, mut y) = (m.trim(), y.trim());
+    if y.is_empty() {
+        (m, y) = m.split_once(['/', '-'])?;
+    }
+    if m.len() == 4 {
+        (m, y) = (y, m); // YYYY-MM order
+    }
     let (m, y) = (m.trim().parse::<u32>().ok()?, y.trim());
-    (1..=12).contains(&m).then_some(())?;
-    (y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{y}-{m:02}"))
+    if !(1..=12).contains(&m) || !y.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match y.len() {
+        4 => Some(format!("{y}-{m:02}")),
+        2 => Some(format!("20{y}-{m:02}")),
+        _ => None,
+    }
 }
 
 pub(crate) fn import_json(file: &[u8]) -> Result<ImportResult, CoreError> {
     let text = super::csv::text(file)?;
+    // Counts items and folders before anything is built.
+    super::detect::probe(text)?;
     let root: Value = serde_json::from_str(text).map_err(|_| CoreError::ImportFormat(None))?;
     // Account-bound and password-protected exports are both encrypted.
     if root["encrypted"] == true {
@@ -39,45 +56,39 @@ pub(crate) fn import_json(file: &[u8]) -> Result<ImportResult, CoreError> {
     let items = root["items"]
         .as_array()
         .ok_or(CoreError::ImportFormat(None))?;
-    if items.len() > super::MAX_ITEMS {
-        return Err(CoreError::ImportTooLarge);
-    }
-    let folder_names = |id: &str| {
-        root["folders"]
-            .as_array()
-            .and_then(|a| a.iter().find(|f| s(f, "id") == id))
-            .map(|f| s(f, "name").to_string())
-            .unwrap_or_default()
-    };
+    let folder_names: HashMap<&str, &str> = root["folders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| (s(f, "id"), s(f, "name")))
+        .collect();
     let mut out = ImportResult {
         folders: vec![],
         items: vec![],
         warnings: vec![],
     };
+    let mut seen = HashSet::new();
     for f in root["folders"].as_array().into_iter().flatten() {
-        push_folder(&mut out.folders, s(f, "name"));
+        push_folder(&mut out.folders, &mut seen, s(f, "name"));
     }
     let mut ids = Ids::new()?;
     for (n, b) in items.iter().enumerate() {
         let idx = n + 1;
-        let item = convert(b, idx, &mut ids, &mut out.warnings)?;
+        let Some(item) = convert(b, idx, &mut ids, &mut out.warnings) else {
+            continue;
+        };
         if let Some(item) = finish(item, idx, &mut out.warnings)? {
-            let folder = folder_names(s(b, "folderId"));
-            push_folder(&mut out.folders, &folder);
+            let folder = folder_names.get(s(b, "folderId")).copied().unwrap_or("");
+            push_folder(&mut out.folders, &mut seen, folder);
             let created = b["creationDate"].as_str().map(str::to_string);
             out.items
-                .push(plain(item, &folder, b["favorite"] == true, created));
+                .push(plain(item, folder, b["favorite"] == true, created));
         }
     }
     Ok(out)
 }
 
-fn convert(
-    b: &Value,
-    idx: usize,
-    ids: &mut Ids,
-    w: &mut Vec<ImportWarning>,
-) -> Result<Item, CoreError> {
+fn convert(b: &Value, idx: usize, ids: &mut Ids, w: &mut Vec<ImportWarning>) -> Option<Item> {
     let (title, notes) = (s(b, "name"), s(b, "notes"));
     let mut item = match b["type"].as_u64() {
         Some(1) => {
@@ -114,7 +125,12 @@ fn convert(
             if !m.is_empty() || !y.is_empty() {
                 match expiry(m, y) {
                     Some(e) => set(&mut i, "expiry", &e),
-                    None => warn(w, idx, "FIELD_INVALID", "card expiry"),
+                    None => {
+                        // Keep what the file says rather than dropping it.
+                        let raw = format!("{m}/{y}");
+                        add_field(&mut i, custom_field(ids, "text", "Expiry", json!(raw)));
+                        warn(w, idx, "FIELD_INVALID", "card expiry");
+                    }
                 }
             }
             if !s(c, "brand").is_empty() {
@@ -127,7 +143,10 @@ fn convert(
         }
         Some(4) => identity(b, title, notes, ids),
         Some(5) => ssh_item(b, title, notes, idx, w),
-        _ => return Err(CoreError::ImportFormat(Some(idx))),
+        _ => {
+            warn(w, idx, "TYPE_UNSUPPORTED", &b["type"].to_string());
+            return None;
+        }
     };
     for f in b["fields"].as_array().into_iter().flatten() {
         let (name, val) = (s(f, "name"), s(f, "value"));
@@ -166,7 +185,7 @@ fn convert(
         sec.id = "passwordHistory".into();
         item.sections.push(sec);
     }
-    Ok(item)
+    Some(item)
 }
 
 fn identity(b: &Value, title: &str, notes: &str, ids: &mut Ids) -> Item {
@@ -235,6 +254,21 @@ fn ssh_item(b: &Value, title: &str, notes: &str, idx: usize, w: &mut Vec<ImportW
 pub(crate) fn import_csv(file: &[u8]) -> Result<ImportResult, CoreError> {
     let (header, rows) = super::csv::read_all(super::csv::text(file)?)?;
     let col = |n: &str| header.iter().position(|h| h.trim().eq_ignore_ascii_case(n));
+    // Column positions are looked up once, not per cell.
+    let names = [
+        "folder",
+        "favorite",
+        "type",
+        "name",
+        "notes",
+        "fields",
+        "login_uri",
+        "login_username",
+        "login_password",
+        "login_totp",
+    ];
+    let c: Vec<Option<usize>> = names.iter().map(|n| col(n)).collect();
+    let mut seen = HashSet::new();
     let mut out = ImportResult {
         folders: vec![],
         items: vec![],
@@ -242,8 +276,16 @@ pub(crate) fn import_csv(file: &[u8]) -> Result<ImportResult, CoreError> {
     };
     let mut ids = Ids::new()?;
     for (n, rec) in rows {
-        let get = |c: &str| col(c).and_then(|i| rec.get(i)).map_or("", String::as_str);
-        let uris: Vec<&str> = get("login_uri").lines().collect();
+        let get = |n: &str| {
+            let k = names.iter().position(|x| *x == n).expect("known column");
+            c[k].and_then(|i| rec.get(i)).map_or("", String::as_str)
+        };
+        // Bitwarden joins several URIs with ","; also accept newlines.
+        let uris: Vec<&str> = get("login_uri")
+            .split([',', '\r', '\n'])
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .collect();
         let mut item = if get("type") == "login" {
             login(
                 &mut ids,
@@ -265,7 +307,7 @@ pub(crate) fn import_csv(file: &[u8]) -> Result<ImportResult, CoreError> {
             add_field(&mut item, custom_field(&mut ids, "text", name, json!(val)));
         }
         if let Some(item) = finish(item, n, &mut out.warnings)? {
-            push_folder(&mut out.folders, get("folder"));
+            push_folder(&mut out.folders, &mut seen, get("folder"));
             out.items
                 .push(plain(item, get("folder"), get("favorite") == "1", None));
         }

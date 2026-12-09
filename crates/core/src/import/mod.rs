@@ -10,6 +10,8 @@ mod wirevault;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
+use zeroize::Zeroizing;
 
 use crate::CoreError;
 use crate::crypto;
@@ -52,13 +54,15 @@ pub struct ImportedItem {
     pub created_at: Option<String>,
 }
 
-/// `row_or_index` is the 1-based CSV data row or JSON item position.
+/// `row_or_index` is the physical start line (1-based, quoted newlines counted, header
+/// = line 1) of the record in a CSV file, or the 1-based item position in a JSON file.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportWarning {
     pub row_or_index: usize,
     /// `SKIPPED_EMPTY`, `LINKED_FIELD`, `PASSKEY_NOT_IMPORTED`, `SSH_KEY_INVALID`,
-    /// `FIELD_TRUNCATED`, `FIELD_INVALID`.
+    /// `FIELD_TRUNCATED`, `FIELD_INVALID`, `ITEM_TOO_LARGE`, `ITEM_INVALID`,
+    /// `TYPE_UNSUPPORTED`.
     pub code: String,
     pub detail: String,
 }
@@ -233,12 +237,29 @@ pub(crate) fn finish(
         });
         return Ok(None);
     }
-    item::to_json(&item)?;
+    // An entry the item rules reject is skipped; the rest of the file still imports.
+    match item::to_json(&item) {
+        Ok(json) => drop(Zeroizing::new(json)),
+        Err(e) => {
+            let code = if e == CoreError::ItemTooLarge {
+                "ITEM_TOO_LARGE"
+            } else {
+                "ITEM_INVALID"
+            };
+            warnings.push(ImportWarning {
+                row_or_index: idx,
+                code: code.into(),
+                detail: String::new(),
+            });
+            return Ok(None);
+        }
+    }
     Ok(Some(item))
 }
 
-pub(crate) fn push_folder(folders: &mut Vec<String>, path: &str) {
-    if !path.is_empty() && !folders.iter().any(|f| f == path) {
+/// Adds a folder path once; `seen` keeps the lookup O(1) for huge folder lists.
+pub(crate) fn push_folder(folders: &mut Vec<String>, seen: &mut HashSet<String>, path: &str) {
+    if !path.is_empty() && seen.insert(path.into()) {
         folders.push(path.into());
     }
 }

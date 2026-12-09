@@ -9,8 +9,13 @@ pub(crate) fn import(file: &[u8], password: Option<&str>) -> Result<ImportResult
         return Err(CoreError::ImportTooLarge);
     }
     let mut folders = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for f in &p.folders {
-        super::push_folder(&mut folders, &folder_path(&p.folders, Some(&f.id)));
+        super::push_folder(
+            &mut folders,
+            &mut seen,
+            &folder_path(&p.folders, Some(&f.id)),
+        );
     }
     let items = p
         .items

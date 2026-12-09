@@ -94,7 +94,7 @@ fn detects_every_supported_format_and_rejects_random_bytes() {
 
     assert_eq!(
         detect(&[0x80, 0x81, 0xfe, 0x00, 0x13]),
-        Err(CoreError::ImportEncoding)
+        Err(CoreError::ImportFormat(None))
     );
     assert_eq!(detect(b""), Err(CoreError::ImportFormat(None)));
     assert_eq!(detect(b"{\"foo\": 1}"), Err(CoreError::ImportFormat(None)));
@@ -524,4 +524,185 @@ fn bitwarden_csv_export_roundtrips_multiline_and_colon_values_via_notes() {
         .to_string();
     assert!(notes.contains("Recovery:\na\nb"), "{notes:?}");
     assert!(notes.contains("Q:\nwho: me"), "{notes:?}");
+}
+
+fn json_import(v: Value) -> Result<ImportResult, CoreError> {
+    import(v.to_string().as_bytes(), ImportOptions::default())
+}
+
+#[test]
+fn binary_files_are_import_format_not_encoding() {
+    let zip = b"PK\x03\x04\x14\x00\x00\x00\x08\x00\xff\xfe\x80\x81";
+    assert_eq!(detect(zip), Err(CoreError::ImportFormat(None)));
+    assert_eq!(
+        import(zip, ImportOptions::default()).err(),
+        Some(CoreError::ImportFormat(None))
+    );
+}
+
+#[test]
+fn unknown_bitwarden_type_is_skipped_with_a_warning() {
+    let r = json_import(json!({"encrypted": false, "folders": [], "items": [
+        {"type": 6, "name": "Future"},
+        {"type": 2, "name": "Memo", "notes": "n"}
+    ]}))
+    .unwrap();
+    assert_eq!(r.items.len(), 1);
+    let w = &r.warnings[0];
+    assert_eq!((w.code.as_str(), w.row_or_index), ("TYPE_UNSUPPORTED", 1));
+}
+
+#[test]
+fn bitwarden_csv_login_uri_splits_on_comma_and_newline() {
+    let csv = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,A,,,0,\"https://a.example, https://b.example,,\nhttps://c.example\",u,p,\n";
+    let r = import(csv.as_bytes(), ImportOptions::default()).unwrap();
+    let i = &r.items[0].item;
+    assert_eq!(field(i, "url"), "https://a.example");
+    assert_eq!(
+        labelled(i, "URL 2").unwrap().value,
+        Some(json!("https://b.example"))
+    );
+    assert_eq!(
+        labelled(i, "URL 3").unwrap().value,
+        Some(json!("https://c.example"))
+    );
+}
+
+fn card(m: &str, y: &str) -> ImportResult {
+    json_import(json!({"encrypted": false, "folders": [], "items": [
+        {"type": 3, "name": "C", "card": {"number": "1", "expMonth": m, "expYear": y}}
+    ]}))
+    .unwrap()
+}
+
+#[test]
+fn card_expiry_accepts_short_years_and_keeps_unparseable_values() {
+    for (m, y, want) in [
+        ("3", "30", "2030-03"),
+        ("03", "2030", "2030-03"),
+        ("3/30", "", "2030-03"),
+        ("03/2031", "", "2031-03"),
+        ("2032-04", "", "2032-04"),
+    ] {
+        let r = card(m, y);
+        assert_eq!(field(&r.items[0].item, "expiry"), want, "{m} {y}");
+        assert!(r.warnings.is_empty(), "{m} {y}");
+    }
+    let r = card("soon", "ish");
+    let i = &r.items[0].item;
+    assert_eq!(field(i, "expiry"), "");
+    assert_eq!(
+        labelled(i, "Expiry").unwrap().value,
+        Some(json!("soon/ish"))
+    );
+    assert!(r.warnings.iter().any(|w| w.code == "FIELD_INVALID"));
+}
+
+#[test]
+fn oversized_or_invalid_entries_are_skipped_not_fatal() {
+    let cjk = "漢".repeat(65_536);
+    let csv = format!("name,url,username,password,note\nBig,u,x,p,{cjk}\nOk,u,x,p,\n");
+    let r = import(csv.as_bytes(), ImportOptions::default()).unwrap();
+    assert_eq!(r.items.len(), 1);
+    assert_eq!(r.items[0].item.title, "Ok");
+    let w = r
+        .warnings
+        .iter()
+        .find(|w| w.code == "ITEM_TOO_LARGE")
+        .unwrap();
+    assert_eq!(w.row_or_index, 2);
+
+    let fields: Vec<_> = (0..501)
+        .map(|n| json!({"name": format!("f{n}"), "value": "v", "type": 0}))
+        .collect();
+    let r = json_import(json!({"encrypted": false, "folders": [], "items": [
+        {"type": 2, "name": "Many", "fields": fields},
+        {"type": 2, "name": "Fine", "notes": "x"}
+    ]}))
+    .unwrap();
+    assert_eq!(r.items.len(), 1);
+    let w = r
+        .warnings
+        .iter()
+        .find(|w| w.code == "ITEM_INVALID")
+        .unwrap();
+    assert_eq!(w.row_or_index, 1);
+}
+
+#[test]
+fn row_numbers_are_physical_start_lines() {
+    let csv = "name,url,username,password,note\nA,u,x,p,\"l1\nl2\nl3\"\n,,,,\nB,u,x,p,\n";
+    let r = import(csv.as_bytes(), ImportOptions::default()).unwrap();
+    let w = r
+        .warnings
+        .iter()
+        .find(|w| w.code == "SKIPPED_EMPTY")
+        .unwrap();
+    assert_eq!(w.row_or_index, 5);
+    let bad = "name,url,username,password,note\nA,u,x,p,\"l1\nl2\"\nB,u,x,p,\"open\n";
+    assert_eq!(
+        import(bad.as_bytes(), ImportOptions::default()).err(),
+        Some(CoreError::ImportFormat(Some(4)))
+    );
+}
+
+fn timed<T>(limit: Duration, f: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let out = f();
+    let e = t.elapsed();
+    eprintln!("elapsed {e:?}");
+    assert!(e < limit, "{e:?}");
+    out
+}
+
+#[test]
+fn hostile_files_are_rejected_fast() {
+    // 2 million folders
+    let mut j = String::from("{\"encrypted\":false,\"folders\":[");
+    for i in 0..2_000_000 {
+        if i > 0 {
+            j.push(',');
+        }
+        j.push_str(&format!("{{\"id\":\"{i}\",\"name\":\"f\"}}"));
+    }
+    j.push_str("],\"items\":[]}");
+    assert!(j.len() < 64 * 1024 * 1024);
+    let r = timed(Duration::from_secs(5), || {
+        import(j.as_bytes(), ImportOptions::default())
+    });
+    assert_eq!(r.err(), Some(CoreError::ImportTooLarge));
+
+    // one header line with a million columns
+    let h = format!("{}\n", ",".repeat(1_000_000));
+    let r = timed(Duration::from_secs(2), || {
+        import(h.as_bytes(), ImportOptions::default())
+    });
+    assert_eq!(r.err(), Some(CoreError::ImportFormat(Some(1))));
+    assert_eq!(detect(h.as_bytes()), Err(CoreError::ImportFormat(Some(1))));
+
+    // 50 000 distinct folders: must cost about the same as 50 000 rows in one folder
+    // (a quadratic dedupe would be many times slower).
+    let csv_with = |dir: &dyn Fn(usize) -> String| {
+        let mut c = String::from(
+            "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n",
+        );
+        for i in 0..50_000 {
+            c.push_str(&format!("{},,login,n{i},,,0,,u,p,\n", dir(i)));
+        }
+        c
+    };
+    let (same, distinct) = (
+        csv_with(&|_| "dir".into()),
+        csv_with(&|i| format!("dir{i}")),
+    );
+    let t = Instant::now();
+    let base = import(same.as_bytes(), ImportOptions::default()).unwrap();
+    let base_t = t.elapsed();
+    assert_eq!(base.folders.len(), 1);
+    let r = timed(base_t * 2 + Duration::from_secs(1), || {
+        import(distinct.as_bytes(), ImportOptions::default())
+    })
+    .unwrap();
+    eprintln!("baseline {base_t:?}");
+    assert_eq!((r.items.len(), r.folders.len()), (50_000, 50_000));
 }
