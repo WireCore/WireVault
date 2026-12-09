@@ -5,7 +5,8 @@ import type { Locale } from 'lib/locale';
 
 /// The mails the server sends. Each has a template per language under
 /// `templates/mail/<kind>/<locale>.njk` and a subject per language here.
-export type MailKind = 'email-verification' | 'password-reset' | 'invitation';
+export type MailKind =
+	'email-verification' | 'password-reset' | 'invitation' | 'two-factor-reset';
 
 const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	'email-verification': {
@@ -19,6 +20,10 @@ const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	invitation: {
 		en: 'You are invited to WireVault',
 		de: 'Einladung zu WireVault',
+	},
+	'two-factor-reset': {
+		en: 'Your two-factor sign-in was reset',
+		de: 'Deine Zwei-Faktor-Anmeldung wurde zurückgesetzt',
 	},
 };
 

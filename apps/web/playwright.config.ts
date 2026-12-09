@@ -27,7 +27,8 @@ export default defineConfig({
 			// Test value only.
 			BETTER_AUTH_SECRET: 'e2e-test-secret-0123456789abcdef0123456789',
 			WEB_ROOT: 'apps/web/dist',
-			HIBP_MODE: 'off',
+			HIBP_MODE: 'offline',
+			HIBP_DATA_DIR: 'apps/web/e2e/fixtures/hibp',
 			SERVER_PORT: '8080',
 			LOG_LEVEL: 'warn',
 		},

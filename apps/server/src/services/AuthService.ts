@@ -1,11 +1,10 @@
 import { FastifyRequest } from 'fastify';
 import prisma from 'database';
 import { auth } from 'lib/auth';
+import { assertSecondFactor } from 'services/TwoFactorPolicyService';
+import { FRESH_MS } from 'lib/passkey';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
-
-/// How old the session may be for changes to key wraps.
-const FRESH_MS = 10 * 60 * 1000;
 
 export async function session(request: FastifyRequest) {
 	const found = await auth.api.getSession({
@@ -14,6 +13,9 @@ export async function session(request: FastifyRequest) {
 	if (!found?.user?.id) {
 		throw new HttpError(401, ErrorCodes.AUTH_NOT_AUTHENTICATED);
 	}
+	// Every variant goes through here; `/api/auth/*` and `GET /instance` do
+	// not, which keeps the 2fa setup reachable.
+	await assertSecondFactor(found.user.id);
 	return found;
 }
 

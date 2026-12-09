@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { expect, test as base, type Page } from '@playwright/test';
 
 // Strong enough for the strength check, different from each other.
@@ -58,6 +59,35 @@ export async function pace() {
 	authTimes.push(Date.now());
 }
 
+// A code from just before a period boundary can expire in flight, and the
+// verify calls (5 per minute and account) share the limiter's window with the
+// sign-ins: pace first, then wait for a fresh period if it is nearly over.
+export async function freshTotp(secret: string) {
+	await pace();
+	const left = 30_000 - (Date.now() % 30_000);
+	if (left < 3_000) await new Promise((r) => setTimeout(r, left + 100));
+	return totp(secret);
+}
+
+// RFC 6238 (SHA1, 6 digits, 30 s) from a base32 secret.
+export function totp(secret: string) {
+	const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+	let bits = '';
+	for (const c of secret)
+		bits += alphabet.indexOf(c).toString(2).padStart(5, '0');
+	const key = Buffer.from(
+		(bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2))
+	);
+	const counter = Buffer.alloc(8);
+	counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+	const h = createHmac('sha1', key).update(counter).digest();
+	const o = h[h.length - 1] & 15;
+	return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(
+		6,
+		'0'
+	);
+}
+
 export async function submitCredentials(
 	page: Page,
 	email: string,
@@ -98,3 +128,30 @@ export async function unlock(page: Page, password: string) {
 	await page.getByLabel('Master password', { exact: true }).fill(password);
 	await page.getByRole('button', { name: 'Unlock' }).click();
 }
+
+// Vault view helpers shared by the vault and transfer specs.
+export const list = (page: Page) => page.getByRole('list', { name: 'Items' });
+export const row = (page: Page, title: string) =>
+	list(page).getByRole('link', { name: title });
+// A reload locks the vault: the key lives in memory only.
+export async function reopen(page: Page) {
+	await page.reload();
+	await unlock(page, MASTER_PASSWORD);
+	await expect(page.getByTestId('new-item')).toBeVisible();
+}
+// A page load locks the vault; the session cookie stays.
+export async function begin(page: Page) {
+	await page.goto('/');
+	await unlock(page, MASTER_PASSWORD);
+	await expect(page.getByTestId('new-item')).toBeVisible();
+}
+export async function newItem(page: Page, type: string, title: string) {
+	await page.getByTestId('new-item').selectOption(type);
+	await page.getByTestId('title').fill(title);
+}
+export async function save(page: Page) {
+	await page.getByTestId('save').click();
+	await expect(page.getByTestId('item-detail')).toBeVisible();
+}
+export const link = (page: Page, name: string) =>
+	page.getByRole('link', { name, exact: true });

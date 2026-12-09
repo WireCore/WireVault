@@ -1,0 +1,340 @@
+<script setup lang="ts">
+	import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+	import { onBeforeRouteLeave } from 'vue-router';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Field,
+		FileUpload,
+		PasswordInput,
+		Progress,
+		confirm,
+	} from '@wirecore/wirelayer-vue';
+	import type {
+		CsvMappingJs,
+		ImportDetectedJs,
+		ImportResultJs,
+		ImportWarningJs,
+	} from '@wirevault/core-wasm';
+	import {
+		MAX_IMPORT_FILE,
+		inImportWorker,
+		runImport,
+		useTransferJob,
+		type ImportOutcome,
+		type ImportProgress,
+	} from '../../lib/transfer';
+	import { useItemsStore } from '../../stores/items';
+	import { useSessionStore } from '../../stores/session';
+	import { useVaultStore } from '../../stores/vault';
+	import CsvMapping from './CsvMapping.vue';
+	import { useTransferError } from './transferError';
+
+	type Step =
+		'file' | 'password' | 'mapping' | 'preview' | 'running' | 'done';
+	const PREVIEW_ROWS = 5;
+
+	const i18n = useI18n();
+	const { t } = i18n;
+	const errorText = useTransferError();
+	const items = useItemsStore();
+	const vault = useVaultStore();
+	const session = useSessionStore();
+
+	const step = ref<Step>('file');
+	const error = ref('');
+	const busy = ref(false);
+	const password = ref('');
+	const headers = ref<string[]>([]);
+	const rows = ref<string[][]>([]);
+	const progress = ref<ImportProgress>({ phase: 'seal', done: 0, total: 0 });
+	const outcome = shallowRef<ImportOutcome | null>(null);
+	// Parsed items are plaintext: kept out of the reactive system and dropped
+	// as soon as they are sealed or the vault locks.
+	const result = shallowRef<ImportResultJs | null>(null);
+	let file: Uint8Array | undefined;
+	const upload = ref<InstanceType<typeof FileUpload>>();
+
+	function reset() {
+		file = undefined;
+		result.value = null;
+		outcome.value = null;
+		password.value = '';
+		headers.value = [];
+		rows.value = [];
+		error.value = '';
+		busy.value = false;
+		step.value = 'file';
+	}
+	// Lock always wins: the job's worker is terminated by its signal.
+	const job = useTransferJob(reset);
+
+	const counts = computed(() => {
+		const byType = new Map<string, number>();
+		for (const i of result.value?.items ?? [])
+			byType.set(i.item.type, (byType.get(i.item.type) ?? 0) + 1);
+		return [...byType];
+	});
+	const typeName = (type: string) =>
+		i18n.te(`templates.${type}.name`) ? t(`templates.${type}.name`) : type;
+	const warningText = (w: ImportWarningJs) =>
+		`${
+			i18n.te(`transfer.warning.${w.code}`)
+				? t(`transfer.warning.${w.code}`)
+				: w.code
+		}${w.detail ? ` (${w.detail})` : ''} #${w.rowOrIndex}`;
+	const warnings = computed(
+		() => (outcome.value ?? result.value)?.warnings ?? []
+	);
+
+	const isLocked = (e: unknown) => (e as Error).message === 'LOCKED';
+
+	// Runs a step in the import worker; on failure `back` is where the user
+	// continues. A lock resets everything, so nothing is shown then.
+	async function parse(
+		work: (signal: AbortSignal) => Promise<void>,
+		back: Step,
+		signal: AbortSignal
+	) {
+		error.value = '';
+		busy.value = true;
+		try {
+			await work(signal);
+		} catch (e) {
+			if (signal.aborted || isLocked(e)) return;
+			error.value = errorText(e);
+			step.value = back;
+		} finally {
+			if (!signal.aborted) busy.value = false;
+		}
+	}
+
+	async function open(files: File[]) {
+		// Taken before the first await: a lock in between must still abort this run.
+		const signal = job.signal();
+		const chosen = files[0];
+		if (!chosen) return;
+		upload.value?.clear();
+		reset();
+		const read = new Uint8Array(await chosen.arrayBuffer());
+		if (signal.aborted) return;
+		file = read;
+		await parse(
+			async (signal) => {
+				const bytes = file!;
+				const detected: ImportDetectedJs = await inImportWorker(
+					signal,
+					(w) => w.detectImport(bytes)
+				);
+				if (
+					detected.kind === 'wireVault' ||
+					(detected.kind === 'bitwardenJson' &&
+						detected.passwordProtected)
+				)
+					step.value = 'password';
+				else if (detected.kind === 'genericCsv') {
+					headers.value = detected.headers;
+					rows.value = await inImportWorker(signal, (w) =>
+						w.previewCsv(bytes, detected.delimiter, PREVIEW_ROWS)
+					);
+					step.value = 'mapping';
+				} else await convert({}, signal);
+			},
+			'file',
+			signal
+		);
+	}
+
+	async function convert(
+		options: { password?: string; mapping?: CsvMappingJs },
+		signal: AbortSignal
+	) {
+		const bytes = file!;
+		result.value = await inImportWorker(signal, (w) =>
+			w.importFile(bytes, options)
+		);
+		file = undefined;
+		password.value = '';
+		step.value = 'preview';
+	}
+
+	const submitPassword = () =>
+		parse(
+			(signal) => convert({ password: password.value }, signal),
+			'password',
+			job.signal()
+		);
+	const submitMapping = (mapping: CsvMappingJs) =>
+		parse(
+			(signal) => convert({ mapping }, signal),
+			'mapping',
+			job.signal()
+		);
+
+	// Leaving while the import runs would drop the rest and leave the saved
+	// batches behind. A lock or a forced redirect still wins without asking.
+	const FORCED = ['login', 'unlock', 'two-factor-setup', 'offline'];
+	onBeforeRouteLeave(async (to) => {
+		if (
+			step.value !== 'running' ||
+			vault.status !== 'unlocked' ||
+			!session.user ||
+			FORCED.includes(String(to.name))
+		)
+			return true;
+		const saved = progress.value.phase === 'send' ? progress.value.done : 0;
+		const leave = await confirm({
+			title: t('transfer.leave.title'),
+			description: t('transfer.leave.body', { saved }),
+			confirmLabel: t('transfer.leave.confirm'),
+			cancelLabel: t('transfer.leave.stay'),
+			status: 'danger',
+		});
+		return leave;
+	});
+	const warnUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+	watch(step, (now) => {
+		if (now === 'running')
+			window.addEventListener('beforeunload', warnUnload);
+		else window.removeEventListener('beforeunload', warnUnload);
+	});
+	onBeforeUnmount(() =>
+		window.removeEventListener('beforeunload', warnUnload)
+	);
+
+	async function start() {
+		const signal = job.signal();
+		const parsed = result.value!;
+		step.value = 'running';
+		error.value = '';
+		progress.value = { phase: 'seal', done: 0, total: parsed.items.length };
+		try {
+			outcome.value = await runImport(parsed, signal, (p) => {
+				if (!signal.aborted) progress.value = p;
+			});
+			result.value = null;
+			step.value = 'done';
+		} catch (e) {
+			if (signal.aborted || isLocked(e)) return;
+			// A second try would duplicate what is stored: start over.
+			result.value = null;
+			error.value = errorText(e);
+			step.value = 'file';
+		}
+	}
+</script>
+
+<template>
+	<section class="flex flex-col gap-4" data-testid="import-wizard">
+		<h2 class="text-lg font-semibold">{{ t('transfer.importTitle') }}</h2>
+		<p>{{ t('transfer.importHint') }}</p>
+
+		<FileUpload
+			v-if="['file', 'password', 'mapping'].includes(step)"
+			ref="upload"
+			variant="button"
+			data-testid="import-file"
+			:max-file-size="MAX_IMPORT_FILE"
+			:show-file-list="false"
+			:trigger-label="t('transfer.chooseFile')"
+			@files-change="open"
+			@files-reject="error = t('transfer.errors.IMPORT_TOO_LARGE')"
+		/>
+		<p v-if="busy" role="status">{{ t('transfer.working') }}</p>
+		<Alert v-if="error" status="danger" data-testid="import-error">{{
+			error
+		}}</Alert>
+
+		<form
+			v-if="step === 'password'"
+			class="flex flex-col gap-3"
+			@submit.prevent="submitPassword"
+		>
+			<Field :label="t('transfer.importPassword')">
+				<PasswordInput
+					v-model="password"
+					data-testid="import-password"
+					autocomplete="off"
+				/>
+			</Field>
+			<Button
+				type="submit"
+				:loading="busy"
+				data-testid="import-password-submit"
+				>{{ t('transfer.continue') }}</Button
+			>
+		</form>
+
+		<CsvMapping
+			v-if="step === 'mapping'"
+			:headers="headers"
+			:rows="rows"
+			@submit="submitMapping"
+		/>
+
+		<div
+			v-if="step === 'preview' && result"
+			class="flex flex-col gap-3"
+			data-testid="import-preview"
+		>
+			<h3 class="font-semibold">{{ t('transfer.previewTitle') }}</h3>
+			<p>
+				{{ t('transfer.previewTotal', { count: result.items.length }) }}
+			</p>
+			<ul>
+				<li v-for="[type, n] in counts" :key="type">
+					{{ typeName(type) }}: {{ n }}
+				</li>
+			</ul>
+			<p>
+				{{
+					t('transfer.previewFolders', {
+						count: result.folders.length,
+					})
+				}}
+			</p>
+			<Alert v-if="items.items.size" status="warn">{{
+				t('transfer.nonEmpty')
+			}}</Alert>
+			<ul v-if="warnings.length" class="max-h-64 overflow-auto">
+				<li v-for="(w, i) in warnings" :key="i">
+					{{ warningText(w) }}
+				</li>
+			</ul>
+			<Button data-testid="import-start" @click="start">{{
+				t('transfer.start')
+			}}</Button>
+		</div>
+
+		<Progress
+			v-if="step === 'running'"
+			:value="progress.done"
+			:max="progress.total || 1"
+			:label="t(`transfer.progress.${progress.phase}`)"
+			show-value
+			:value-text="
+				() =>
+					t('transfer.progress.count', {
+						done: progress.done,
+						total: progress.total,
+					})
+			"
+		/>
+
+		<div
+			v-if="step === 'done' && outcome"
+			class="flex flex-col gap-2"
+			data-testid="import-done"
+		>
+			<Alert status="success">{{
+				t('transfer.done', { count: outcome.items })
+			}}</Alert>
+			<ul v-if="warnings.length" class="max-h-64 overflow-auto">
+				<li v-for="(w, i) in warnings" :key="i">
+					{{ warningText(w) }}
+				</li>
+			</ul>
+		</div>
+	</section>
+</template>

@@ -1,0 +1,179 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import type { ItemJs } from '@wirevault/core-wasm';
+
+const crypto = vi.hoisted(() => ({
+	breachQuery: vi.fn(),
+	breachCount: vi.fn(),
+}));
+const http = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+const strength = vi.hoisted(() => ({ score: vi.fn() }));
+const listed = vi.hoisted(() => ({ items: new Map<string, unknown>() }));
+vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('../lib/http', () => http);
+vi.mock('../lib/passwordStrength', () => strength);
+vi.mock('./items', () => ({
+	useItemsStore: () => ({
+		get items() {
+			return listed.items;
+		},
+	}),
+}));
+
+import { ApiError } from '../lib/errors';
+import { useHealthStore } from './health';
+import { useSessionStore } from './session';
+
+const login = (title: string, password: string): ItemJs => ({
+	type: 'login',
+	templateVersion: 1,
+	title,
+	sections: [
+		{
+			id: 's',
+			label: null,
+			fields: [
+				{
+					id: 'password',
+					type: 'concealed',
+					role: 'password',
+					label: null,
+					value: password,
+				},
+			],
+		},
+	],
+});
+const add = (id: string, item: ItemJs, deletedAt: string | null = null) =>
+	listed.items.set(id, { id, item, deletedAt });
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	setActivePinia(createPinia());
+	useSessionStore().user = { id: 'u', email: 'me@example.com' };
+	listed.items = new Map();
+	crypto.breachQuery.mockImplementation(async (v: string) => ({
+		prefix: v.slice(0, 5),
+		suffix: v.slice(5),
+	}));
+	crypto.breachCount.mockImplementation(
+		async (body: string, suffix: string) => {
+			const line = body
+				.split('\n')
+				.find((l) => l.startsWith(`${suffix}:`));
+			return line ? Number(line.split(':')[1]) : 0;
+		}
+	);
+	strength.score.mockImplementation(async (p: string) =>
+		p.startsWith('strong') ? 4 : 1
+	);
+	http.apiFetch.mockResolvedValue('');
+});
+
+test('run reports leaked, weak and reused items and never sends more than the prefix', async () => {
+	add('a', login('A', 'strongAAAA-leaked'));
+	add('b', login('B', 'weakweak1'));
+	add('c', login('C', 'weakweak1'));
+	add('d', login('D', 'short'));
+	add('gone', login('G', 'weakweak1'), '2026-01-01');
+	http.apiFetch.mockImplementation(async (path: string) =>
+		path.endsWith('/stron') ? 'gAAAA-leaked:42' : ''
+	);
+	const health = useHealthStore();
+	await health.run();
+	expect(health.results!.leaked).toEqual([
+		{ itemId: 'a', fieldId: 'password', count: 42 },
+	]);
+	expect(health.results!.weak.sort()).toEqual(['b', 'c', 'd']);
+	expect(health.results!.reused).toEqual([['b', 'c']]);
+	for (const [path] of http.apiFetch.mock.calls)
+		expect(path).toMatch(/^\/api\/v1\/breach\/range\/.{5}$/);
+	expect(health.progress.done).toBe(health.progress.total);
+	// The e-mail and title reach zxcvbn as user inputs.
+	expect(strength.score).toHaveBeenCalledWith('weakweak1', [
+		'B',
+		'me@example.com',
+	]);
+});
+
+test('B-OFF marks the report as disabled and still computes weak and reused', async () => {
+	add('b', login('B', 'weakweak1'));
+	add('c', login('C', 'weakweak1'));
+	http.apiFetch.mockRejectedValue(new ApiError('B-OFF', 503));
+	const health = useHealthStore();
+	await health.run();
+	expect(health.disabled).toBe(true);
+	expect(health.results!.leaked).toEqual([]);
+	expect(health.results!.weak.sort()).toEqual(['b', 'c']);
+	expect(health.results!.reused).toEqual([['b', 'c']]);
+});
+
+test('lock during a run discards results and leaves the store empty', async () => {
+	add('a', login('A', 'strongAAAA'));
+	let release!: (body: string) => void;
+	http.apiFetch.mockReturnValue(new Promise<string>((r) => (release = r)));
+	const health = useHealthStore();
+	const running = health.run();
+	await vi.waitFor(() => expect(http.apiFetch).toHaveBeenCalled());
+	health.clear();
+	release('');
+	await running;
+	expect(health.results).toBeNull();
+	expect(health.disabled).toBe(false);
+	expect(health.progress).toEqual({ done: 0, total: 0 });
+});
+
+test('checkSaved notes a leaked changed field, skips unchanged ones and is dropped by clear', async () => {
+	http.apiFetch.mockResolvedValue('gAAAA-leaked:7');
+	const health = useHealthStore();
+	await health.checkSaved(
+		'a',
+		login('A', 'strongAAAA-leaked'),
+		login('A', 'old')
+	);
+	expect(health.notices.get('a')?.get('password')).toBe(7);
+	await health.checkSaved('b', login('B', 'same'), login('B', 'same'));
+	expect(health.notices.has('b')).toBe(false);
+	health.clear();
+	expect(health.notices.size).toBe(0);
+});
+
+test('lock during the weak loop sends no range request afterwards', async () => {
+	add('a', login('A', 'strongAAAA'));
+	add('b', login('B', 'strongBBBB'));
+	const health = useHealthStore();
+	strength.score.mockImplementationOnce(async () => {
+		health.clear(); // locked while zxcvbn runs
+		return 4;
+	});
+	await health.run();
+	expect(http.apiFetch).not.toHaveBeenCalled();
+	expect(health.results).toBeNull();
+});
+
+test('lock during the leak check stops further range requests', async () => {
+	add('a', login('A', 'strongAAAA'));
+	add('b', login('B', 'zzzzzBBBB'));
+	const health = useHealthStore();
+	http.apiFetch.mockImplementation(async () => {
+		health.clear();
+		return '';
+	});
+	await health.run();
+	expect(http.apiFetch).toHaveBeenCalledTimes(1);
+});
+
+test('a network error on one prefix leaves it unchecked and keeps the report', async () => {
+	add('a', login('A', 'weakweak1'));
+	add('b', login('B', 'weakweak1'));
+	add('c', login('C', 'strongCCCC'));
+	http.apiFetch.mockImplementation(async (url: string) => {
+		if (url.endsWith('weakw')) throw new TypeError('network down');
+		return '';
+	});
+	const health = useHealthStore();
+	await health.run();
+	expect(health.results!.unchecked).toBe(2);
+	expect(health.results!.weak.sort()).toEqual(['a', 'b']);
+	expect(health.results!.reused).toEqual([['a', 'b']]);
+});

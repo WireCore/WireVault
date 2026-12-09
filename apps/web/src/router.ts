@@ -64,6 +64,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/ResetPasswordView.vue'),
 			},
 			{
+				path: '/two-factor-setup',
+				name: 'two-factor-setup',
+				component: () => import('./views/TwoFactorSetupView.vue'),
+			},
+			{
 				path: '/settings',
 				name: 'settings',
 				component: () => import('./views/SettingsView.vue'),
@@ -73,6 +78,16 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				name: 'admin',
 				meta: { admin: true },
 				component: () => import('./views/AdminView.vue'),
+			},
+			{
+				path: '/health',
+				name: 'health',
+				component: () => import('./views/HealthView.vue'),
+			},
+			{
+				path: '/transfer',
+				name: 'transfer',
+				component: () => import('./views/TransferView.vue'),
 			},
 			{ path: '/', name: 'home', component: vaultView },
 			{ path: '/items/:id', name: 'item', component: vaultView },
@@ -105,9 +120,22 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			return { name: session.user ? 'home' : 'login' };
 		if (to.meta.public) return true;
 		if (!session.user) return to.meta.guest ? true : { name: 'login' };
+		// The instance requires 2FA and the account has none: only the setup.
+		if (
+			session.instance?.require2fa &&
+			!session.hasSecondFactor &&
+			!session.passkeysUnknown &&
+			to.name !== 'two-factor-setup'
+		)
+			return {
+				name: 'two-factor-setup',
+				query: to.name === 'login' ? {} : { to: to.fullPath },
+			};
 		if (to.meta.guest) return { name: 'home' };
 		if (to.meta.admin && session.user.instanceRole !== 'admin')
 			return { name: 'home' };
+
+		if (to.name === 'two-factor-setup') return true;
 
 		const vault = useVaultStore();
 		if (!vault.checked) await vault.init();

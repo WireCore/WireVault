@@ -5,6 +5,7 @@ import { errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
 import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
+import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useSessionStore } from './session';
 
@@ -89,7 +90,14 @@ export const useVaultStore = defineStore('vault', () => {
 	}
 
 	async function unlocked(handle: number) {
-		const key = await cryptoApi.publicKeyOf(handle);
+		let key: Uint8Array;
+		try {
+			key = await cryptoApi.publicKeyOf(handle);
+		} catch (error) {
+			// The caller has handed the handle over: no one else frees it.
+			await Promise.resolve(cryptoApi.releaseKey(handle)).catch(() => {});
+			throw error;
+		}
 		// A second unlock must not leave the first handle behind.
 		if (keyHandle !== undefined) void cryptoApi.releaseKey(keyHandle);
 		keyHandle = handle;
@@ -283,6 +291,7 @@ export const useVaultStore = defineStore('vault', () => {
 		publicKey = undefined;
 		// Data first, then the handles, then the status the UI reacts to.
 		useItemsStore().clear();
+		useHealthStore().clear();
 		try {
 			await cryptoApi.lockAll();
 		} finally {

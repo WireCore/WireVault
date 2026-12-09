@@ -1,0 +1,334 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+	expect,
+	type BrowserContext,
+	type Download,
+	type Page,
+} from '@playwright/test';
+import { assertE2eDatabase, dumpAllRows } from './database';
+import {
+	ADMIN,
+	GUEST,
+	MASTER_PASSWORD,
+	authTimes,
+	begin,
+	link,
+	list,
+	newItem,
+	readCodesAndContinue,
+	row,
+	save,
+	setMasterPassword,
+	shot,
+	submitCredentials,
+	test,
+	watchCsp,
+} from './helpers';
+
+// Export from one account, import into a fresh one, and the other formats.
+const FOLDER = 'Exp-Folder-Marker';
+const TAG = 'exp-tag-marker';
+const TITLE = 'Exp-Login-Marker';
+const USER_1 = 'exp-user-one-marker';
+const USER_2 = 'exp-user-two-marker';
+const PASSWORD = 'Exp-Item-Pw#5vK8nQ2x';
+const TRASHED = 'Exp-Trashed-Marker';
+const EXPORT_PASSWORD = 'Export-Pw#7nB4vQz9Wk2X';
+const PPK_PASSPHRASE = 'Ppk-Pass#3rT6yU1i';
+const FIXTURES = resolve(
+	process.cwd(),
+	'../../crates/core/tests/fixtures/import'
+);
+
+test.describe.configure({ mode: 'serial' });
+test.setTimeout(120_000);
+
+let adminContext: BrowserContext;
+let admin: Page;
+let guestContext: BrowserContext;
+let guest: Page;
+let exportFile = '';
+const csp: string[] = [];
+
+test.beforeAll(async ({ browser }) => {
+	assertE2eDatabase();
+	authTimes.push(Date.now(), Date.now());
+	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
+		cwd: '../server',
+		stdio: 'pipe',
+	});
+	adminContext = await browser.newContext();
+	admin = await adminContext.newPage();
+	guestContext = await browser.newContext();
+	guest = await guestContext.newPage();
+	await watchCsp(admin, csp);
+	await watchCsp(guest, csp);
+});
+test.afterEach(() => {
+	expect(csp.splice(0)).toEqual([]);
+});
+test.afterAll(async () => {
+	await adminContext.close();
+	await guestContext.close();
+});
+
+// The file picker is gone after an import: open the page again.
+async function again(page: Page) {
+	await page.getByRole('link', { name: 'Back to the vault' }).click();
+	await toTransfer(page);
+}
+
+async function toTransfer(page: Page) {
+	await link(page, 'Export and import').click();
+	await expect(page.getByTestId('export-panel')).toBeVisible();
+}
+
+// Clicks `trigger` and returns the downloaded file's text.
+async function downloaded(page: Page, trigger: () => Promise<void>) {
+	const [file] = await Promise.all([
+		page.waitForEvent('download'),
+		trigger(),
+	]);
+	return { file, text: readFileSync(await path(file), 'utf8') };
+}
+const path = async (file: Download) => await file.path();
+
+async function importFile(page: Page, name: string, password?: string) {
+	await page.locator('input[type=file]').setInputFiles(`${FIXTURES}/${name}`);
+	if (password !== undefined) {
+		await page.getByTestId('import-password').fill(password);
+		await page.getByTestId('import-password-submit').click();
+	}
+}
+
+async function runImport(page: Page) {
+	await expect(page.getByTestId('import-preview')).toBeVisible();
+	await page.getByTestId('import-start').click();
+	await expect(page.getByTestId('import-done')).toBeVisible();
+}
+
+test('encrypted export holds items, trash, history, folder, tag and favorite', async () => {
+	await admin.goto('/');
+	await submitCredentials(admin, ADMIN, 'Create account');
+	await setMasterPassword(admin, MASTER_PASSWORD);
+	await readCodesAndContinue(admin);
+
+	await admin.getByTestId('folder-new').click();
+	await admin.getByTestId('folder-name').fill(FOLDER);
+	await admin.getByTestId('folder-submit').click();
+	await expect(admin.getByRole('treeitem', { name: FOLDER })).toBeVisible();
+
+	await newItem(admin, 'login', TITLE);
+	await admin.getByTestId('value-username').fill(USER_1);
+	await admin.getByTestId('value-password').fill(PASSWORD);
+	await save(admin);
+	// A second version for the history.
+	await admin.getByTestId('edit').click();
+	await admin.getByTestId('value-username').fill(USER_2);
+	await save(admin);
+	await admin.getByTestId('history').click();
+	await expect(admin.getByTestId('history-version')).toHaveCount(1);
+	await admin.keyboard.press('Escape');
+	await admin.getByTestId('item-folder').selectOption({ label: FOLDER });
+	await admin.getByTestId('item-favorite').click();
+	await admin.getByPlaceholder('Add a tag').fill(TAG);
+	await admin.getByPlaceholder('Add a tag').press('Enter');
+	await expect(admin.getByTestId('item-favorite')).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+
+	await newItem(admin, 'note', TRASHED);
+	await save(admin);
+	await admin.getByTestId('trash').click();
+	await expect(row(admin, TRASHED)).toHaveCount(0);
+
+	await toTransfer(admin);
+	await shot(admin, 'export');
+	// A weak export password is refused.
+	await admin.getByTestId('export-password').fill('short');
+	await admin.getByTestId('export-password2').fill('short');
+	await admin.getByTestId('export-encrypted').click();
+	await expect(admin.getByTestId('export-error')).toBeVisible();
+
+	await admin.getByTestId('export-password').fill(EXPORT_PASSWORD);
+	await admin.getByTestId('export-password2').fill(EXPORT_PASSWORD);
+	const { file, text } = await downloaded(admin, () =>
+		admin.getByTestId('export-encrypted').click()
+	);
+	expect(file.suggestedFilename()).toMatch(
+		/^wirevault-export-.*\.wvx\.json$/
+	);
+	exportFile = await path(file);
+	// Encrypted: no marker in the file.
+	for (const marker of [TITLE, USER_1, PASSWORD, FOLDER, TRASHED, TAG])
+		expect(text).not.toContain(marker);
+	expect(JSON.parse(text)).toMatchObject({ format: expect.any(String) });
+});
+
+test('CSV export warns first and is Bitwarden-shaped', async () => {
+	await admin.getByTestId('export-csv').click();
+	await expect(admin.getByTestId('csv-warning')).toBeVisible();
+	await expect(admin.getByTestId('csv-confirm')).toBeDisabled();
+	await admin
+		.getByText('I understand that the file is not encrypted')
+		.click();
+	const { text } = await downloaded(admin, () =>
+		admin.getByTestId('csv-confirm').click()
+	);
+	expect(text.split('\n')[0]).toContain(
+		'login_uri,login_username,login_password'
+	);
+	expect(text).toContain(TITLE);
+	expect(text).toContain(PASSWORD);
+	expect(text).not.toContain(TRASHED);
+});
+
+test('import the encrypted export into a fresh account: everything is the same', async () => {
+	await admin.getByRole('link', { name: 'Back to the vault' }).click();
+	await admin.getByRole('link', { name: 'Administration' }).click();
+	await admin.getByTestId('invite-form').getByRole('button').click();
+	const invite = (
+		await admin.getByText(/\/register\?invite=/).innerText()
+	).trim();
+
+	await guest.goto(invite);
+	await submitCredentials(guest, GUEST, 'Create account');
+	await setMasterPassword(guest, MASTER_PASSWORD);
+	await readCodesAndContinue(guest);
+	await toTransfer(guest);
+
+	// A wrong password does not import.
+	await guest.locator('input[type=file]').setInputFiles(exportFile);
+	await guest.getByTestId('import-password').fill('Wrong-Pw#1a2b3c4d5e6f');
+	await guest.getByTestId('import-password-submit').click();
+	await expect(guest.getByTestId('import-error')).toBeVisible();
+	await guest.getByTestId('import-password').fill(EXPORT_PASSWORD);
+	await guest.getByTestId('import-password-submit').click();
+	await shot(guest, 'import-preview');
+	await runImport(guest);
+
+	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await expect(row(guest, TITLE)).toBeVisible();
+	await row(guest, TITLE).click();
+	await expect(guest.getByTestId('field-username')).toContainText(USER_2);
+	await expect(guest.getByTestId('item-favorite')).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await guest.getByTestId('history').click();
+	await expect(guest.getByTestId('history-version')).toHaveCount(1);
+	await guest.keyboard.press('Escape');
+
+	await expect(guest.getByRole('treeitem', { name: FOLDER })).toBeVisible();
+	await guest.getByRole('treeitem', { name: FOLDER }).click();
+	await expect(row(guest, TITLE)).toBeVisible();
+	await link(guest, 'All items').click();
+	await guest.getByRole('button', { name: 'Tags', exact: true }).click();
+	await link(guest, TAG).click();
+	await expect(row(guest, TITLE)).toBeVisible();
+	await link(guest, 'All items').click();
+	await link(guest, 'Trash').click();
+	await expect(row(guest, TRASHED)).toBeVisible();
+	await link(guest, 'All items').click();
+	await expect(row(guest, TRASHED)).toHaveCount(0);
+});
+
+test('import a Bitwarden JSON, the protected one with a wrong and the right password, and a Chrome CSV', async () => {
+	await toTransfer(guest);
+	await importFile(guest, 'bitwarden.json');
+	await expect(guest.getByTestId('import-preview')).toContainText('folder');
+	await runImport(guest);
+	await again(guest);
+
+	// Protected export: the wrong password is refused, the right one imports.
+	await importFile(guest, 'bitwarden-protected-pbkdf2.json', 'wrong');
+	await expect(guest.getByTestId('import-error')).toContainText(
+		'Wrong password, or the file is damaged.'
+	);
+	await guest.getByTestId('import-password').fill('pass');
+	await guest.getByTestId('import-password-submit').click();
+	await runImport(guest);
+	await again(guest);
+
+	await importFile(guest, 'chrome.csv');
+	await runImport(guest);
+	await again(guest);
+
+	// A CSV with unknown columns goes through the mapping step.
+	await importFile(guest, 'generic.csv');
+	await expect(
+		guest.getByText('Tell WireVault which column holds what.')
+	).toBeVisible();
+	await shot(guest, 'import-mapping');
+
+	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	for (const title of ['Mail', 'Example'])
+		await expect(
+			list(guest).getByRole('link', { name: new RegExp(`^${title}\\b`) })
+		).toBeVisible();
+	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
+});
+
+test('SSH key: export as PPK v3 with a passphrase and upload it again', async () => {
+	await begin(guest);
+	await newItem(guest, 'sshKey', 'Ssh-Export-Marker');
+	await guest.getByTestId('ssh-generate').click();
+	await expect(guest.getByText(/Fingerprint: SHA256:/)).toBeVisible();
+	await save(guest);
+	const fingerprint = /SHA256:\S+/.exec(
+		await guest.getByTestId('field-key').innerText()
+	)![0];
+
+	await guest.getByTestId('ssh-export').click();
+	await guest.getByTestId('ssh-export-format').selectOption('ppk3');
+	await guest.getByTestId('ssh-export-passphrase').fill(PPK_PASSPHRASE);
+	await guest.getByTestId('ssh-export-passphrase2').fill(PPK_PASSPHRASE);
+	await shot(guest, 'ssh-export');
+	const { file, text } = await downloaded(guest, async () => {
+		await guest.getByTestId('ssh-export-private').click();
+		await guest
+			.getByRole('alertdialog')
+			.getByRole('button', { name: 'Export private key' })
+			.click();
+	});
+	expect(file.suggestedFilename()).toMatch(/\.ppk$/);
+	expect(text).toContain('PuTTY-User-Key-File-3: ssh-ed25519');
+	expect(text).toContain('Encryption: aes256-cbc');
+
+	await newItem(guest, 'sshKey', 'Ssh-Reimport-Marker');
+	await guest.locator('input[type=file]').setInputFiles(await path(file));
+	await guest.getByTestId('ssh-passphrase').fill(PPK_PASSPHRASE);
+	await guest.getByTestId('ssh-import').click();
+	await expect(guest.getByText(`Fingerprint: ${fingerprint}`)).toBeVisible();
+});
+
+test('zero knowledge: no marker of the export, the import or the SSH key reaches the database', async () => {
+	const dump = await dumpAllRows();
+	expect(dump).toContain(GUEST);
+	expect(dump).toContain('wv1.xc20p.');
+	for (const marker of [
+		TITLE,
+		USER_1,
+		USER_2,
+		PASSWORD,
+		FOLDER,
+		TAG,
+		TRASHED,
+		EXPORT_PASSWORD,
+		PPK_PASSPHRASE,
+		'Ssh-Export-Marker',
+		'Ssh-Reimport-Marker',
+		'mail.example.com',
+		'me@example.com',
+		'JBSWY3DPEHPK3PXP',
+		'untitled.example.org',
+		'Servers',
+		'BEGIN OPENSSH',
+		'ssh-ed25519',
+		MASTER_PASSWORD,
+	])
+		expect(dump).not.toContain(marker);
+});

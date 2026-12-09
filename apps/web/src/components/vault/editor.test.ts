@@ -26,7 +26,10 @@ const crypto = vi.hoisted(() => ({
 	sealUserData: vi.fn(),
 	openUserData: vi.fn(),
 	releaseKey: vi.fn(),
+	breachQuery: vi.fn(),
+	breachCount: vi.fn(),
 }));
+const http = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 const api = vi.hoisted(() => ({
 	sync: vi.fn(),
 	createItem: vi.fn(),
@@ -36,6 +39,7 @@ const ui = vi.hoisted(() => ({ toast: vi.fn(), confirm: vi.fn() }));
 const jsqr = vi.hoisted(() => vi.fn());
 vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../../lib/vaultApi', () => api);
+vi.mock('../../lib/http', () => http);
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('../../stores/vault', () => ({
 	useVaultStore: () => ({
@@ -54,6 +58,7 @@ import { FileUpload } from '@wirecore/wirelayer-vue';
 import ItemEditor from './ItemEditor.vue';
 import { useItemsStore, type DecryptedItem } from '../../stores/items';
 import { useSessionStore } from '../../stores/session';
+import { useHealthStore } from '../../stores/health';
 
 const field = (id: string, type: string, value: unknown = '', extra = {}) => ({
 	id,
@@ -532,4 +537,183 @@ test('an unknown-type field keeps its custom label read-only', async () => {
 	expect(has(w, 'label-f1')).toBe(false);
 	expect(has(w, 'remove-f1')).toBe(false);
 	expect(w.get('[data-testid="field-f1"]').text()).toContain('My passkey');
+});
+
+test('editor shows the leak notice after saving a leaked password and still saves', async () => {
+	crypto.breachQuery.mockResolvedValue({ prefix: 'ABCDE', suffix: 'F0123' });
+	crypto.breachCount.mockResolvedValue(7);
+	http.apiFetch.mockResolvedValue('F0123:7');
+	const w = await newEditor();
+	await id(w, 'title').setValue('Example');
+	await id(w, 'value-password').setValue('hunter2hunter2');
+	await click(w, 'save');
+	await flushPromises();
+	expect(api.createItem).toHaveBeenCalled();
+	expect(w.emitted('saved')).toHaveLength(1);
+	const saved = w.emitted('saved')![0][0] as DecryptedItem;
+	// Only the prefix leaves the client.
+	expect(http.apiFetch).toHaveBeenCalledWith('/api/v1/breach/range/ABCDE', {
+		raw: true,
+	});
+	expect(useHealthStore().notices.get(saved.id)?.get('password')).toBe(7);
+});
+
+test('a failing leak check never blocks the save', async () => {
+	crypto.breachQuery.mockRejectedValue(new Error('boom'));
+	const w = await newEditor();
+	await id(w, 'value-password').setValue('hunter2hunter2');
+	await click(w, 'save');
+	expect(w.emitted('saved')).toHaveLength(1);
+	expect(has(w, 'form-error')).toBe(false);
+});
+
+const qrOf = (text: string | null) => {
+	jsqr.mockReturnValue(text === null ? null : { data: text });
+	vi.stubGlobal(
+		'createImageBitmap',
+		vi.fn().mockResolvedValue({ width: 2, height: 2, close: vi.fn() })
+	);
+	vi.stubGlobal(
+		'OffscreenCanvas',
+		class {
+			getContext() {
+				return {
+					drawImage: () => {},
+					getImageData: () => ({
+						data: new Uint8ClampedArray(16),
+						width: 2,
+						height: 2,
+					}),
+				};
+			}
+		}
+	);
+};
+const scan = async (w: Mounted) => {
+	w.findComponent(FileUpload).vm.$emit('filesChange', [
+		new File(['x'], 'qr.png', { type: 'image/png' }),
+	]);
+	await flushPromises();
+};
+
+test('QR import takes only otpauth://totp/… or a Base32 secret', async () => {
+	const w = await newEditor();
+	const value = () => (id(w, 'value-totp').element as HTMLInputElement).value;
+	for (const bad of [
+		'https://evil.example/login',
+		'otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP',
+		'hello-world 1',
+		'Visit our shop',
+		'JBSWY3DPEHPK3PX',
+	]) {
+		qrOf(bad);
+		await scan(w);
+		expect(value()).toBe('');
+		expect(w.get('[data-testid="field-totp"]').text()).toContain(
+			en.editor.totpQrUnsupported
+		);
+	}
+	qrOf('JBSWY3DPEHPK3PXP');
+	await scan(w);
+	expect(value()).toBe('JBSWY3DPEHPK3PXP');
+	qrOf('jbsw y3dp ehpk 3pxp==');
+	await scan(w);
+	expect(value()).toBe('jbsw y3dp ehpk 3pxp==');
+	// The core reads only the lower-case prefix.
+	qrOf('OTPAUTH://TOTP/x?secret=JBSWY3DPEHPK3PXP');
+	await scan(w);
+	expect(value()).toBe('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP');
+	vi.unstubAllGlobals();
+});
+
+test('totp preview keeps counting and refreshes after the period', async () => {
+	vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+	try {
+		const w = await newEditor();
+		crypto.totpCode
+			.mockResolvedValueOnce({ code: '111111', remaining: 2 })
+			.mockResolvedValueOnce({ code: '222222', remaining: 30 });
+		await id(w, 'value-totp').setValue('JBSWY3DPEHPK3PXP');
+		await flushPromises();
+		const field = () => w.get('[data-testid="field-totp"]').text();
+		expect(field()).toContain('111111');
+		expect(field()).toContain(
+			en.vault.totpRemaining.replace('{seconds}', '2')
+		);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(field()).toContain(
+			en.vault.totpRemaining.replace('{seconds}', '1')
+		);
+		await vi.advanceTimersByTimeAsync(1000);
+		await flushPromises();
+		expect(field()).toContain('222222');
+		w.unmount();
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test('cancel is disabled while saving', async () => {
+	const w = existingEditor();
+	await id(w, 'title').setValue('Mine');
+	let finish!: (v: { revision: number }) => void;
+	api.updateItem.mockReturnValue(new Promise((r) => (finish = r)));
+	await id(w, 'save').trigger('click');
+	await flushPromises();
+	expect(id(w, 'cancel').attributes('disabled')).toBeDefined();
+	finish({ revision: 2 });
+	await flushPromises();
+	expect(id(w, 'cancel').attributes('disabled')).toBeUndefined();
+});
+
+test('a conflict on the item type is named in the toast, in both languages', async () => {
+	for (const [locale, messages] of [
+		['en', en],
+		['de', de],
+	] as const) {
+		ui.toast.mockClear();
+		const w = mountEditor(items.items.get('a')!, locale);
+		await id(w, 'title').setValue(`Mine ${locale}`);
+		crypto.openItem.mockResolvedValueOnce({
+			...template('login'),
+			title: 'Theirs',
+		});
+		api.updateItem
+			.mockRejectedValueOnce(
+				apiError('S-CF', 409, { current: dto({ revision: 4 }) })
+			)
+			.mockResolvedValueOnce({ revision: 5 });
+		crypto.mergeItems.mockResolvedValue({
+			item: template('login'),
+			conflicts: ['type'],
+		});
+		await click(w, 'save');
+		const text = JSON.stringify(ui.toast.mock.calls[0]);
+		expect(text).toContain(messages.editor.itemType);
+		expect(text).not.toContain(' type.');
+		w.unmount();
+	}
+});
+
+test('a successful key file import no longer counts as a file: later pasted text survives a failure', async () => {
+	const w = await newEditor('sshKey');
+	const upload = w.findComponent(FileUpload);
+	crypto.importSshKey.mockResolvedValueOnce({
+		privateOpenssh: 'PRIV',
+		publicOpenssh: 'ssh-ed25519 AAAA',
+		fingerprintSha256: 'SHA256:x',
+		algorithm: 'ed25519',
+		comment: '',
+		sourceFormat: 'openSsh',
+	});
+	upload.vm.$emit('filesChange', [new File(['KEY'], 'id_ed25519')]);
+	await flushPromises();
+	await click(w, 'ssh-replace');
+	await id(w, 'ssh-paste').setValue('pasted');
+	crypto.importSshKey.mockRejectedValueOnce(new Error('SSH_MALFORMED'));
+	await click(w, 'ssh-import');
+	expect((id(w, 'ssh-paste').element as HTMLTextAreaElement).value).toBe(
+		'pasted'
+	);
 });

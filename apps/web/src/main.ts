@@ -5,7 +5,10 @@ import { de } from '@wirecore/wirelayer-vue/locales/de';
 import App from './App.vue';
 import { i18n } from './i18n';
 import { createAppRouter } from './router';
-import { setUnauthenticatedHandler } from './lib/http';
+import {
+	setTwoFactorRequiredHandler,
+	setUnauthenticatedHandler,
+} from './lib/http';
 import { useSessionStore } from './stores/session';
 import { useVaultStore } from './stores/vault';
 import './style.css';
@@ -30,5 +33,15 @@ async function expire() {
 	}
 }
 setUnauthenticatedHandler(() => void expire());
+
+// Any 403 A-2FA: set up a second factor, then go on to where the user was.
+setTwoFactorRequiredHandler(() => {
+	const current = router.currentRoute.value;
+	if (current.name === 'two-factor-setup') return;
+	void router.push({
+		name: 'two-factor-setup',
+		query: { to: current.fullPath },
+	});
+});
 
 createApp(App).use(pinia).use(i18n).use(router).mount('#app');

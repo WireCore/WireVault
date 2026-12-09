@@ -1,6 +1,10 @@
 import { FastifyInstance } from 'fastify';
 import prisma from 'database';
-import { requireAdmin } from 'services/AuthService';
+import { requireAdmin, requireFreshUser } from 'services/AuthService';
+import { sendTemplatedMail } from 'lib/mails';
+import { toLocale } from 'lib/locale';
+import { SMTP_HOST } from 'globals';
+import { resetTwoFactor, setRequired } from 'services/TwoFactorPolicyService';
 import { create } from 'services/InviteService';
 import { createLink } from 'services/PasswordResetService';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -19,12 +23,15 @@ export default (fastify: FastifyInstance) => {
 				emailVerified: true,
 				createdAt: true,
 				keys: { select: { userId: true } },
+				twoFactorEnabled: true,
+				_count: { select: { passkeys: true } },
 			},
 			orderBy: { createdAt: 'asc' },
 		});
-		return users.map(({ keys, ...user }) => ({
+		return users.map(({ keys, twoFactorEnabled, _count, ...user }) => ({
 			...user,
 			hasKeys: keys !== null,
+			twoFactor: twoFactorEnabled || _count.passkeys > 0,
 		}));
 	});
 
@@ -87,6 +94,56 @@ export default (fastify: FastifyInstance) => {
 		async (request) => {
 			await requireAdmin(request);
 			return createLink(request.params.id);
+		}
+	);
+
+	fastify.put<{ Body: { enabled: boolean } }>(
+		'/api/v1/admin/settings/require-2fa',
+		{
+			schema: {
+				body: {
+					type: 'object',
+					properties: { enabled: { type: 'boolean' } },
+					required: ['enabled'],
+					additionalProperties: false,
+				},
+			},
+		},
+		async (request, reply) => {
+			const admin = await requireAdmin(request);
+			await requireFreshUser(request);
+			await setRequired(admin, request.body.enabled);
+			return reply.status(204).send();
+		}
+	);
+
+	// The admin's own 2fa is reset with `npm run reset-2fa`.
+	fastify.post<{ Params: { id: string } }>(
+		'/api/v1/admin/users/:id/reset-2fa',
+		async (request, reply) => {
+			const admin = await requireAdmin(request);
+			await requireFreshUser(request);
+			if (request.params.id === admin) {
+				throw new HttpError(400, ErrorCodes.INVALID_PAYLOAD);
+			}
+			const user = await prisma.user.findUnique({
+				where: { id: request.params.id },
+				select: { id: true, email: true, locale: true },
+			});
+			if (!user) throw new HttpError(404, ErrorCodes.NOT_FOUND);
+			await resetTwoFactor(user.id);
+			// Fire and forget: the reset is done, a dead mail server must not fail it.
+			if (SMTP_HOST) {
+				sendTemplatedMail(
+					'two-factor-reset',
+					user.email,
+					toLocale(user.locale) ?? 'en',
+					{}
+				).catch((error: unknown) =>
+					fastify.log.error(error, 'Reset mail not sent')
+				);
+			}
+			return reply.status(204).send();
 		}
 	);
 };

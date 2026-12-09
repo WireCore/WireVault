@@ -1,23 +1,41 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { authClient } from '../lib/authClient';
 import { useVaultStore } from './vault';
 
 export type Instance = {
 	registration: 'setup' | 'invite' | 'open';
 	mail: boolean;
+	require2fa?: boolean;
 };
+export type Passkey = { id: string; name?: string | null };
 export type SessionUser = {
 	id: string;
 	email: string;
 	name?: string;
 	instanceRole?: string;
+	twoFactorEnabled?: boolean;
 };
 
 export const useSessionStore = defineStore('session', () => {
 	const user = ref<SessionUser | null>(null);
 	const instance = ref<Instance | null>(null);
 	const loaded = ref(false);
+	const passkeys = ref<Passkey[]>([]);
+	// A second factor is TOTP or at least one passkey.
+	const hasSecondFactor = computed(
+		() => !!user.value?.twoFactorEnabled || passkeys.value.length > 0
+	);
+
+	// A failed list is unknown, not "no passkey": the router then lets the
+	// user in and the server's 403 A-2FA stays the gate.
+	const passkeysUnknown = ref(false);
+
+	async function refreshPasskeys() {
+		const { data, error } = await authClient.passkey.listUserPasskeys();
+		passkeysUnknown.value = !!error || !data;
+		passkeys.value = (data as Passkey[] | null) ?? [];
+	}
 
 	async function load() {
 		const [session, response] = await Promise.all([
@@ -28,6 +46,13 @@ export const useSessionStore = defineStore('session', () => {
 		instance.value = response.ok
 			? ((await response.json()) as Instance)
 			: null;
+		// Only needed to tell whether the router must send the user to the setup.
+		if (
+			user.value &&
+			instance.value?.require2fa &&
+			!user.value.twoFactorEnabled
+		)
+			await refreshPasskeys();
 		loaded.value = true;
 	}
 
@@ -40,8 +65,19 @@ export const useSessionStore = defineStore('session', () => {
 			vault.reset();
 			await authClient.signOut();
 			user.value = null;
+			passkeys.value = [];
 		}
 	}
 
-	return { user, instance, loaded, load, signOut };
+	return {
+		user,
+		instance,
+		loaded,
+		passkeys,
+		hasSecondFactor,
+		passkeysUnknown,
+		refreshPasskeys,
+		load,
+		signOut,
+	};
 });

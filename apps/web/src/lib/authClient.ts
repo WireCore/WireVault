@@ -1,4 +1,8 @@
 import { createAuthClient } from 'better-auth/vue';
+import { twoFactorClient } from 'better-auth/client/plugins';
+import { passkeyClient } from '@better-auth/passkey/client';
 
 // Same origin: the server serves the app and `/api/auth`.
-export const authClient = createAuthClient();
+export const authClient = createAuthClient({
+	plugins: [twoFactorClient(), passkeyClient()],
+});

@@ -102,6 +102,22 @@ export default defineConfig(
 					selector: 'ImportSpecifier[imported.name=/^unsafe/]',
 					message: 'unsafe* functions hand secret bytes to JS.',
 				},
+				// `w['unsafeX']`, w[`unsafeX`] and `const { unsafeX } = w`.
+				{
+					selector:
+						'MemberExpression[computed=true][property.value=/^unsafe/]',
+					message: 'unsafe* functions hand secret bytes to JS.',
+				},
+				{
+					selector:
+						'MemberExpression[computed=true][property.type="TemplateLiteral"][property.quasis.0.value.cooked=/^unsafe/]',
+					message: 'unsafe* functions hand secret bytes to JS.',
+				},
+				{
+					selector:
+						'ObjectPattern > Property[key.name=/^unsafe/], ObjectPattern > Property[key.value=/^unsafe/]',
+					message: 'unsafe* functions hand secret bytes to JS.',
+				},
 			],
 		},
 	},

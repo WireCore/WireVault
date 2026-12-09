@@ -1,11 +1,16 @@
 import type {
 	AccountSetupJs,
 	BreachQuery,
+	CsvMappingJs,
+	ExportPayloadJs,
 	GeneratedJs,
+	ImportDetectedJs,
+	ImportResultJs,
 	ItemJs,
 	PassphraseOptionsJs,
 	PasswordOptionsJs,
 	RecoveryCodeJs,
+	SshExportFormat,
 	SshKey,
 	TemplateJs,
 	TotpCodeJs,
@@ -181,6 +186,53 @@ export function createCryptoApi(call: Call) {
 			run<SshKey>('generateSshKey', kind, comment),
 		importSshKey: (data: Uint8Array, passphrase?: string) =>
 			run<SshKey>('importSshKey', data, passphrase),
+		exportSshKey: (
+			privateOpenssh: string,
+			format: SshExportFormat,
+			passphrase: string | undefined,
+			comment: string
+		) =>
+			run<string>(
+				'exportSshKey',
+				privateOpenssh,
+				format,
+				passphrase,
+				comment
+			),
+	};
+}
+
+/// Import parsing: detection, decryption of protected files (Argon2id can take
+/// up to 1 GiB) and conversion; also the export files, which hold every item
+/// in plaintext. It runs in a worker of its own that dies after use: wasm
+/// memory never shrinks, and this worker holds no key handles.
+export function createImportApi(call: Call) {
+	const run = <T>(type: string, ...args: unknown[]) =>
+		call<T>({ type, args });
+	return {
+		detectImport: (file: Uint8Array) =>
+			run<ImportDetectedJs>('detectImport', file),
+		importFile: (
+			file: Uint8Array,
+			options: { password?: string; mapping?: CsvMappingJs }
+		) => run<ImportResultJs>('importFile', file, options),
+		previewCsv: (file: Uint8Array, delimiter: string, rows: number) =>
+			run<string[][]>('previewCsv', file, delimiter, rows),
+		sealExport: (password: string, payload: ExportPayloadJs) =>
+			run<string>('sealExport', password, payload),
+		exportCsv: (payload: ExportPayloadJs) =>
+			run<string>('exportCsv', payload),
+	};
+}
+export type ImportApi = ReturnType<typeof createImportApi>;
+
+export function openImportSession() {
+	const worker = new Worker(new URL('./import.worker.ts', import.meta.url), {
+		type: 'module',
+	});
+	return {
+		api: createImportApi(createWorkerClient(worker)),
+		terminate: () => worker.terminate(),
 	};
 }
 

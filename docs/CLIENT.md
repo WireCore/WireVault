@@ -2,7 +2,8 @@
 
 For the desktop app, the CLI and the browser extension, which build on this
 later. Everything here is taken from the running code (Phase 1a: account,
-keys, recovery) and 1b (vaults, items, folders, sync) and has been played
+keys, recovery; 1b: vaults, items, folders, sync; 1c: second factor, vault
+health, export and import) and has been played
 through in the browser; it is not a statement of intent. Sharing with other
 users and teams does not exist yet (the schema is prepared, see
 [Vaults and grants](#vaults-and-grants)).
@@ -25,6 +26,12 @@ core.
 - [Sync](#sync)
 - [Merging](#merging)
 - [The flows](#the-flows)
+- [Two-factor sign-in](#two-factor-sign-in-1c)
+- [Vault health](#vault-health-1c)
+- [Export format v1](#export-format-v1-1c)
+- [Import](#import-1c)
+- [SSH export](#ssh-export-1c)
+- [Import and history routes](#import-and-history-routes-1c)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -476,6 +483,272 @@ app does it on reload, on the Lock button, on idle (default 15 minutes, 1 to
 wins: no decrypted item, draft or dialog stays in the store or the DOM, an open
 editor is dropped without asking about unsaved edits.
 
+## Two-factor sign-in (1c)
+
+Provided by better-auth (`twoFactor` and `@better-auth/passkey` plugins); the
+login password stays the first step. The vault is not affected: the master
+password still unlocks it, a second factor protects only the server login.
+
+- **TOTP**: SHA-1, 6 digits, 30 seconds, plus **10 backup codes** (each works
+  once). Turning it on and off needs the **login password** (not the master
+  password). The secret is shown once as `otpauth://` URI (QR code) and as text;
+  the account has TOTP only after a first valid code. The server rejects
+  `trustDevice` (`400`) on both verify routes: no "remember this device".
+  New backup codes (`POST /api/auth/two-factor/generate-backup-codes`) and
+  turning TOTP off (`POST /api/auth/two-factor/disable`) also need a session
+  of at most **10 minutes** (else `403 A-RA`). `POST
+/api/auth/change-password` and `POST /api/auth/two-factor/get-totp-uri` are
+  refused with `403 A-OFF`: with the password alone they would hand out a new
+  fresh session or the TOTP secret.
+- **Sign-in with TOTP**: `POST /api/auth/sign-in/email` answers
+  `{ twoFactorRedirect: true }` and sets a short-lived cookie instead of a
+  session; then `POST /api/auth/two-factor/verify-totp` `{ code }` or
+  `verify-backup-code` `{ code }` opens the session. Verifying is limited to
+  **5 per minute and account** (in memory, per process, whatever the address)
+  and, from better-auth, to 5 per minute and address and route: `429`.
+- **Passkey sign-in** is a sign-in of its own, not a step after the password:
+  a passkey with user verification (`userVerification: required`) is
+  multi-factor already and counts as a second factor. Relying party id is the
+  hostname of `PUBLIC_URL`, the expected origin `new URL(PUBLIC_URL).origin`.
+  Registering a passkey needs a session of at most **10 minutes** (else `403
+A-RA`, like the other sensitive changes) and rejects `createSession`.
+- **Passkey-only accounts** (at least one passkey, no TOTP) must sign in with
+  a passkey: `POST /api/auth/sign-in/email` with the right password answers
+  `403 A-PK`, opens no session and clears the session cookie (so a client
+  that used it for a fresh session is signed out afterwards and signs in with
+  the passkey instead). The web app shows "This account signs in with a
+  passkey" and offers the passkey button; its fresh-session step offers
+  "Confirm with a passkey" and switches to it on `A-PK`. A user who lost the
+  passkey gets back in through the admin reset or the emergency script below,
+  then signs in with the password.
+- **Required 2FA** (`require-2fa`, set by the instance admin, visible as
+  `require2fa` in `GET /api/v1/instance`): an account without TOTP and
+  without passkey gets `403 A-2FA` on every `/api/v1` route except `GET
+/api/v1/instance`. `/api/auth/*` stays reachable, so the account can set a
+  factor up. The web app sends such an account to `/two-factor-setup`, even
+  before the master password is set. Two guards keep the admin from locking
+  himself out: `409 A-2FS` when an admin without his own second factor turns
+  the setting on, and `403 A-2FL` when the last factor of an account (last
+  passkey, or TOTP without a passkey) would be removed while the setting is on.
+- **Admin reset**: `POST /api/v1/admin/users/:id/reset-2fa` (instance admin,
+  fresh session, `A-RA` otherwise; `400 V-IP` on the admin's own id, `404 NF`
+  for an unknown id) removes TOTP, backup codes and passkeys of the account
+  and **ends all its sessions** (a lost device may still be signed in); `204`.
+  With SMTP configured the account gets a mail. The master password and the
+  data are not touched.
+- **Emergency script** for an admin who is locked out: in the production image
+  (`WORKDIR /app`) run `node apps/server/dist/scripts/reset-2fa.js <email>`.
+  It does the same as the admin reset, prints one line and exits `1` for an
+  unknown email.
+
+## Vault health (1c)
+
+Computed in the client from the decrypted items; the server stores nothing
+about it. The web app runs it when the report is opened and keeps the result
+in memory only: it is dropped when the vault locks, and a running check stops
+at the lock.
+
+- **Which values**: the leak check covers every non-empty `concealed` field
+  except the card template's number, CVV and PIN (they would always be
+  "leaked"). **Weak** (zxcvbn score below 3, or shorter than 8 characters) and
+  **reused** (same value in two or more items, compared in memory) apply only
+  to fields with `role: "password"`.
+- **What leaves the client**: only the first 5 hex characters of the SHA-1
+  (NFC-normalized password) go to `GET /api/v1/breach/range/:prefix`. The
+  suffix is compared locally with the returned range (core `breach_query`,
+  `breach_count`). Never a password, never the full hash.
+- **Requests**: at most 4 concurrent, one request per distinct prefix. On `429
+RL` a prefix is retried after 2, 4 and 8 seconds, then reported as
+  `unchecked`. Any other error (`B-UP`, `B-NF`, network) is `unchecked` for
+  that prefix, which is not "safe". `B-OFF` (`HIBP_MODE=off`) disables the
+  leak part and the report says so; weak and reused still work.
+
+## Export format v1 (1c)
+
+The encrypted export is one JSON file, `wirevault-export-<date>.wvx.json`:
+
+```json
+{
+	"format": "wirevault-export",
+	"version": 1,
+	"kdf": {
+		"alg": "argon2id",
+		"m": 65536,
+		"t": 3,
+		"p": 1,
+		"salt": "<base64url, no padding, 16 bytes>"
+	},
+	"payload": "wv1.xc20p.<nonce>.<ciphertext>"
+}
+```
+
+- Key: Argon2id over the export password (NFC-normalized, see [KDF](#kdf-and-its-bounds))
+  and `salt`. On opening, `m`, `t` and `p` are checked against the **same
+  bounds as for the account wraps** before Argon2 runs (`KDF_PARAMS`).
+  `format`, `version` and `alg` must match exactly, else `EXPORT_INVALID`.
+- `payload` is an [envelope](#envelope-symmetric-wv1xc20pnonceciphertext) of the UTF-8 JSON below.
+  AAD: domain `wirevault/export/v1`, one field, the file's `version` as u32
+  big-endian. A wrong password is `Decrypt` (`DECRYPT_FAILED` in the web app).
+- The web app asks for an export password of at least 12 characters and zxcvbn
+  score 3 (email and name count as guessable), entered twice. The file is read
+  on this device only.
+
+Payload (camelCase; `item` is an [item v1](#items-format-v1); the export
+holds **everything**, including trash and history):
+
+```json
+{
+	"exportedAt": "2026-12-09T10:00:00.000Z",
+	"folders": [{ "id": "<uuid>", "parentId": "<uuid>|null", "name": "Work" }],
+	"items": [
+		{
+			"item": { "...": "item v1" },
+			"folderId": "<uuid>|null",
+			"tags": ["tag"],
+			"favorite": false,
+			"trashed": false,
+			"createdAt": "<ISO 8601>",
+			"updatedAt": "<ISO 8601>",
+			"history": [
+				{ "item": { "...": "item v1" }, "createdAt": "<ISO 8601>" }
+			]
+		}
+	]
+}
+```
+
+Every item, also those in `history`, must be a valid item v1 (`EXPORT_INVALID`
+otherwise). A foreign integer above 2^53 in the `extra` keys of an item makes
+the call fail (`EXPORT_INVALID` on opening, `IMPORT_FORMAT` through the import
+entry point), not silently round. Import always creates **new ids and new item
+keys** (also for the own export), so the same file can be imported into any
+account, and twice.
+
+**CSV export** is the Bitwarden layout, **unencrypted**, `\r\n` line ends:
+`folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp`.
+Logins become `login`, every other type `note`. Trash and history are left
+out. Fields without a column go to `fields` as `label: value` lines; a value
+with a newline or `: ` (or a label with a newline) becomes a `label:\nvalue`
+block in `notes`. A value that starts with `=`, `+`, `-` or `@` is **not**
+altered (that would corrupt passwords), so a spreadsheet may read it as a
+formula. The folder column is the `/`-joined path: a folder name that contains
+`/` is ambiguous on re-import. The web app shows a warning and asks for
+confirmation first.
+
+## Import (1c)
+
+Everything runs in the client (core-wasm `detectImport`, `importFile`); the
+server only receives sealed items through the [import route](#import-and-history-routes).
+
+| Format                         | Detected by                                         | Notes                                                                                     |
+| ------------------------------ | --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| WireVault export               | `format: "wirevault-export"`                        | needs the export password; trash, history, folders, tags, favorites come back             |
+| Bitwarden JSON                 | top-level `items` / `folders`                       | `passwordProtected` files need the password                                               |
+| Bitwarden CSV                  | the Bitwarden header                                | columns as in the CSV export                                                              |
+| Chrome / Edge CSV, Firefox CSV | `name,url,username,password,note` / Firefox columns | logins only                                                                               |
+| Any other CSV                  | none of the above                                   | the client maps columns: title, username, password, URL, one-time password, notes, folder |
+
+`;` separates the columns when the header line has more of them than commas;
+a UTF-8 BOM is stripped. UTF-16 gives `IMPORT_ENCODING`; other binary files
+`IMPORT_FORMAT`.
+
+**Bitwarden JSON mapping**: type 1 login (username, password, TOTP, the first
+URI as `url`, further URIs as `URL 2`, `URL 3` …), 2 note, 3 card (holder,
+number, code as `cvv`, expiry as `YYYY-MM`, brand as extra field), 4 identity
+(name, email, phone, company, address; title, middle name, username, SSN,
+passport and license number as extra fields), 5 SSH key (read and normalized
+like an SSH import). Other types are skipped (`TYPE_UNSUPPORTED`). Custom
+fields: type 0 text, 1 concealed, 2 boolean, 3 linked (skipped,
+`LINKED_FIELD`); values are kept as the exact text of the file (numbers also
+above 2^53, booleans as `true`/`false`). A password history becomes the
+section "Password history"; FIDO2 credentials are not imported
+(`PASSKEY_NOT_IMPORTED`). Folders: Bitwarden folder names with `/` become
+nested folders; favorites are kept. In **Bitwarden CSV** the `login_uri` is
+split on `,` and newlines, so a URL that itself contains `,` is split; the
+`fields` column is split at the last `: ` of each line. Imported labels
+("Password history", "URL 2", "Brand" …) are fixed English text.
+
+**Protected Bitwarden JSON** (`passwordProtected`, `encKeyValidation`): the
+key comes from the password with PBKDF2-SHA256 (**5000 to 10 000 000**
+iterations) or Argon2id (salt = SHA-256 of the salt string; memory in MiB
+16 to 1024, iterations 2 to 10, parallelism 1 to 16); outside these bounds the
+file is refused (`KDF_PARAMS`). The MAC is verified **before** anything is
+decrypted; a wrong password or damaged file is `DECRYPT_FAILED`.
+Account-restricted exports (`encrypted: true` without a password) are not
+supported (`IMPORT_UNSUPPORTED`).
+
+**Limits.** Exceeding one fails the whole file with `IMPORT_TOO_LARGE`: file
+64 MiB, 50 000 items, rows or folders, 1000 columns in one CSV record,
+2 000 000 cells in one CSV, 2 000 000 nodes in a Bitwarden JSON, folder depth 100. Folder names are cut to 200 characters and a path to 1000
+(`FOLDER_TRUNCATED`); values are cut to 65 536 characters, titles to 1000
+(`FIELD_TRUNCATED`).
+
+**Warnings.** The result carries a list of `{ code, rowOrIndex, detail }`: the
+physical 1-based start line of the record for CSV (quoted newlines counted,
+the header is line 1), the 1-based position for JSON. Codes: `SKIPPED_EMPTY`,
+`LINKED_FIELD`, `PASSKEY_NOT_IMPORTED`, `SSH_KEY_INVALID` (the text is kept),
+`FIELD_TRUNCATED`, `FIELD_INVALID`, `FOLDER_TRUNCATED`, `ITEM_TOO_LARGE` and
+`ITEM_INVALID` (that entry is skipped, the rest imports), `TYPE_UNSUPPORTED`,
+`HISTORY_TRUNCATED`. Error codes of the call: `IMPORT_FORMAT` (also with the
+line for CSV), `IMPORT_ENCODING`, `IMPORT_UNSUPPORTED`, `IMPORT_TOO_LARGE`,
+`KDF_PARAMS`, `KDF_FAILED`, `DECRYPT_FAILED`, `EXPORT_INVALID`.
+
+**Folders.** The import rebuilds folders from their name paths, not from
+ids. Re-importing an own WireVault export therefore turns a folder name that
+contains `/` into nested folders, merges siblings of the same name (also with
+folders already in the vault) and trims blank space around names (an empty
+name level is dropped). No item is lost: each lands in the folder its path
+names, or at the top level.
+
+**Saving.** The client seals each item with a fresh item key and sends batches
+of at most 100 items and 6 MiB to the import route. A batch is one
+transaction (all or nothing); the import as a whole is not. A stopped import
+(error, closed tab, lock) leaves the saved batches in the vault, and importing
+the same file again **adds them a second time**. There is no duplicate
+detection (the web app only warns when the vault is not empty). An item larger
+than 8 MiB with its history loses its **oldest** versions (`HISTORY_TRUNCATED`).
+
+## SSH export (1c)
+
+`exportSshKey(privateOpenssh, format, passphrase?, comment)` turns the
+stored (unencrypted) OpenSSH key into a file. An empty passphrase means
+unencrypted.
+
+| Format            | Passphrase protection                                       | Comment              |
+| ----------------- | ----------------------------------------------------------- | -------------------- |
+| OpenSSH           | bcrypt-pbkdf, 16 rounds, `aes256-ctr`                       | kept                 |
+| PKCS#8 (PEM)      | PBES2: scrypt (log2 N 14, r 8, p 1) and AES-256-CBC         | none                 |
+| PKCS#1 (PEM, RSA) | traditional `DEK-Info: AES-256-CBC`                         | none                 |
+| PuTTY PPK v3      | Argon2id (m 8192 KiB, t 21, p 1), AES-256-CBC, HMAC-SHA-256 | kept, CR/LF to space |
+
+scrypt uses log2 N 14, not 17: OpenSSL caps PBE-scrypt at 32 MiB. All four
+formats were checked against `ssh-keygen`, `openssl` and `puttygen` (the PPK by
+a signature check), and every file can be read back by the SSH import, so the
+cost parameters stay within its caps. The web app exports the public key as a
+`.pub` file without any passphrase.
+
+## Import and history routes (1c)
+
+See the table in [Vaults, items, folders, sync](#vaults-items-folders-sync).
+
+- `POST /api/v1/vaults/:id/items/import` takes `{ items: [...] }`, at most 100
+  entries (body limit 8 MiB). An entry is `{ id, itemKey, itemKeyVersion,
+vaultKeyVersion, schemaVersion, data, trashed?, meta?, history? }`; `history`
+  is up to 100 `{ data, schemaVersion, itemKeyVersion }` (oldest first), `meta`
+  the sealed per-user meta (tags, favorite, folder; at most 4096 characters).
+  The revision becomes the number of history entries plus one. All entries are
+  written in **one transaction**: `409 IT-EX` if one id exists, `404 VA-NF`,
+  `403 A-NATR`; `201 { imported }`. Needs write access to the vault.
+- `GET /api/v1/vaults/:id/history?after=<id>&limit=<1..500>` returns
+  `{ entries: [{ id, itemId, revision, itemKeyVersion, schemaVersion, data,
+createdAt }], next }` for the history of the vault's live items, ordered by
+  the history row id (stable, not chronological: group by item, sort by
+  revision). `next` is the cursor for `after`, `null` at the end. It pages by
+  id and is **not a snapshot**: rows written during the paging may or may not
+  show up.
+- Folder create, move and remove are serialized **per user** (a lock on the
+  user row), which also makes the cycle check (`F-CY`) atomic.
+
 ## Endpoints
 
 All under the instance's `PUBLIC_URL`. Sessions are cookies set by
@@ -497,15 +770,17 @@ rejected; a wrong type, a missing field or a value out of bounds is `400 V-IP`.
 
 ### Instance
 
-| Method | Path               | Auth | Answer                                                               |
-| ------ | ------------------ | ---- | -------------------------------------------------------------------- |
-| GET    | `/api/v1/instance` | none | `200 { registration: "setup" \| "invite" \| "open", mail: boolean }` |
-| GET    | `/health`          | none | `200 { status: "ok" }`                                               |
+| Method | Path               | Auth | Answer                                                                                    |
+| ------ | ------------------ | ---- | ----------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/instance` | none | `200 { registration: "setup" \| "invite" \| "open", mail: boolean, require2fa: boolean }` |
+| GET    | `/health`          | none | `200 { status: "ok" }`                                                                    |
 
 ### Account (better-auth, `/api/auth/*`)
 
 Provided by better-auth; the ones the web app uses: `POST sign-up/email`,
-`POST sign-in/email` (`{ email, password }`), `POST sign-out`, `GET
+`POST sign-in/email` (`{ email, password }`; `{ twoFactorRedirect: true }`
+with TOTP, `403 A-PK` for a passkey-only account, see
+[Two-factor sign-in](#two-factor-sign-in-1c)), `POST sign-out`, `GET
 get-session` (the user carries `instanceRole`: `admin` or `user`, and
 `locale`), `POST reset-password` (`{ newPassword, token }`). Rate limit: three
 sign-ins or sign-ups per ten seconds and address, answered with `429`
@@ -551,22 +826,24 @@ with `{ code, current }`). Unknown body properties are silently stripped (not
 rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 `401 A-NA`, `403 K-PR`.
 
-| Method | Path                        | Body                                                                                 | If-Match | Success                                                              | Errors                                            |
-| ------ | --------------------------- | ------------------------------------------------------------------------------------ | -------- | -------------------------------------------------------------------- | ------------------------------------------------- |
-| GET    | `/api/v1/sync`              | none                                                                                 |          | `200 { vaults, items, folders, metas }`                              |                                                   |
-| POST   | `/api/v1/vaults`            | `{ id, name, keyVersion: 1, grant: { envelope } }`                                   |          | `201` vault                                                          | `409 VA-EX`                                       |
-| PATCH  | `/api/v1/vaults/:id`        | `{ name }`                                                                           | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`             |
-| DELETE | `/api/v1/vaults/:id`        | none                                                                                 | yes      | `204`                                                                | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`     |
-| POST   | `/api/v1/vaults/:id/items`  | `{ id, itemKey, itemKeyVersion, vaultKeyVersion, schemaVersion, data }`              |          | `201 { revision: 1 }`                                                | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`            |
-| PUT    | `/api/v1/items/:id`         | `{ data, schemaVersion, itemKey?, itemKeyVersion?, vaultKeyVersion? }`               | yes      | `200 { revision }`                                                   | `404 IT-NF`, `403 A-NATR`, `409 S-CF`             |
-| POST   | `/api/v1/items/:id/trash`   | none                                                                                 | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`             |
-| POST   | `/api/v1/items/:id/restore` | none                                                                                 | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`             |
-| DELETE | `/api/v1/items/:id`         | none (only from the trash)                                                           | yes      | `204`                                                                | `403 A-NATR`, `404 IT-NF`, `409 IT-TR`/`S-CF`     |
-| GET    | `/api/v1/items/:id/history` | none                                                                                 |          | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]` | `404 IT-NF`                                       |
-| PUT    | `/api/v1/items/:id/meta`    | `{ data }` (sealed meta)                                                             | optional | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF` (`current` may be `null`) |
-| POST   | `/api/v1/folders`           | `{ id, parentId?, name }` (sealed name)                                              |          | `201 { revision: 1 }`                                                | `409 F-EX`, `404 F-NF`                            |
-| PUT    | `/api/v1/folders/:id`       | `{ parentId?, name }` (omitted `parentId` keeps the parent, `null` moves to the top) | yes      | `200 { revision }`                                                   | `404 F-NF`, `400 F-CY`, `409 S-CF`                |
-| DELETE | `/api/v1/folders/:id`       | none (marks the folder and its subfolders deleted)                                   | yes      | `204`                                                                | `404 F-NF`, `409 S-CF`                            |
+| Method | Path                              | Body                                                                                 | If-Match | Success                                                              | Errors                                            |
+| ------ | --------------------------------- | ------------------------------------------------------------------------------------ | -------- | -------------------------------------------------------------------- | ------------------------------------------------- |
+| GET    | `/api/v1/sync`                    | none                                                                                 |          | `200 { vaults, items, folders, metas }`                              |                                                   |
+| POST   | `/api/v1/vaults`                  | `{ id, name, keyVersion: 1, grant: { envelope } }`                                   |          | `201` vault                                                          | `409 VA-EX`                                       |
+| PATCH  | `/api/v1/vaults/:id`              | `{ name }`                                                                           | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`             |
+| DELETE | `/api/v1/vaults/:id`              | none                                                                                 | yes      | `204`                                                                | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`     |
+| POST   | `/api/v1/vaults/:id/items/import` | `{ items[≤100] }`, see [Import and history routes](#import-and-history-routes-1c)    |          | `201 { imported }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`            |
+| GET    | `/api/v1/vaults/:id/history`      | query `after?`, `limit` (1 to 500)                                                   |          | `200 { entries, next }`                                              | `404 VA-NF`                                       |
+| POST   | `/api/v1/vaults/:id/items`        | `{ id, itemKey, itemKeyVersion, vaultKeyVersion, schemaVersion, data }`              |          | `201 { revision: 1 }`                                                | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`            |
+| PUT    | `/api/v1/items/:id`               | `{ data, schemaVersion, itemKey?, itemKeyVersion?, vaultKeyVersion? }`               | yes      | `200 { revision }`                                                   | `404 IT-NF`, `403 A-NATR`, `409 S-CF`             |
+| POST   | `/api/v1/items/:id/trash`         | none                                                                                 | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`             |
+| POST   | `/api/v1/items/:id/restore`       | none                                                                                 | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`             |
+| DELETE | `/api/v1/items/:id`               | none (only from the trash)                                                           | yes      | `204`                                                                | `403 A-NATR`, `404 IT-NF`, `409 IT-TR`/`S-CF`     |
+| GET    | `/api/v1/items/:id/history`       | none                                                                                 |          | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]` | `404 IT-NF`                                       |
+| PUT    | `/api/v1/items/:id/meta`          | `{ data }` (sealed meta)                                                             | optional | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF` (`current` may be `null`) |
+| POST   | `/api/v1/folders`                 | `{ id, parentId?, name }` (sealed name)                                              |          | `201 { revision: 1 }`                                                | `409 F-EX`, `404 F-NF`                            |
+| PUT    | `/api/v1/folders/:id`             | `{ parentId?, name }` (omitted `parentId` keeps the parent, `null` moves to the top) | yes      | `200 { revision }`                                                   | `404 F-NF`, `400 F-CY`, `409 S-CF`                |
+| DELETE | `/api/v1/folders/:id`             | none (marks the folder and its subfolders deleted)                                   | yes      | `204`                                                                | `404 F-NF`, `409 S-CF`                            |
 
 - A vault the caller has no grant on is `404 VA-NF`; a weak role on a visible
   vault is `403 A-NATR`.
@@ -578,13 +855,17 @@ rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 
 ### Administration (instance admin only; `403 A-NATR` for everyone else)
 
-| Method | Path                                     | Body         | Answer                                                                                |
-| ------ | ---------------------------------------- | ------------ | ------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/admin/users`                    | none         | `200 [{ id, email, name, instanceRole, emailVerified, createdAt, hasKeys }]`          |
-| POST   | `/api/v1/admin/invites`                  | `{ email? }` | `201 { id, link, expiresAt, mailed }`                                                 |
-| GET    | `/api/v1/admin/invites`                  | none         | `200 [{ id, email, createdById, createdAt, expiresAt }]` (open ones; never the token) |
-| DELETE | `/api/v1/admin/invites/:id`              | none         | `204`, `404 NF` if unknown or already used                                            |
-| POST   | `/api/v1/admin/users/:id/password-reset` | none         | `200 { link, mailed }`, `404 NF`                                                      |
+| Method | Path                                     | Body                   | Answer                                                                                                                         |
+| ------ | ---------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/admin/users`                    | none                   | `200 [{ id, email, name, instanceRole, emailVerified, createdAt, hasKeys, twoFactor }]`                                        |
+| POST   | `/api/v1/admin/invites`                  | `{ email? }`           | `201 { id, link, expiresAt, mailed }`                                                                                          |
+| GET    | `/api/v1/admin/invites`                  | none                   | `200 [{ id, email, createdById, createdAt, expiresAt }]` (open ones; never the token)                                          |
+| DELETE | `/api/v1/admin/invites/:id`              | none                   | `204`, `404 NF` if unknown or already used                                                                                     |
+| POST   | `/api/v1/admin/users/:id/password-reset` | none                   | `200 { link, mailed }`, `404 NF`                                                                                               |
+| PUT    | `/api/v1/admin/settings/require-2fa`     | `{ enabled: boolean }` | fresh session; `204`, `400 V-IP`, `403 A-RA`, `409 A-2FS` (turning it on without an own second factor)                         |
+| POST   | `/api/v1/admin/users/:id/reset-2fa`      | none                   | fresh session; `204`, `403 A-RA`, `400 V-IP` on the admin's own id, `404 NF`; see [Two-factor sign-in](#two-factor-sign-in-1c) |
+
+`twoFactor` is `true` when the account has TOTP or at least one passkey.
 
 An invitation with an `email` only works for that address (`403 I-EM`
 otherwise). `mailed` says whether the server sent the link by mail; without
@@ -612,6 +893,11 @@ requests per minute and user.
 | `A-NA`                  | 401           | Not signed in                                                                     |
 | `A-NATR`                | 403           | Signed in, but not allowed (not the instance admin)                               |
 | `A-RA`                  | 403           | Session too old for this change: ask for the login password, sign in again, retry |
+| `A-PK`                  | 403           | Password sign-in refused: this account signs in with a passkey (no session)       |
+| `A-OFF`                 | 403           | This better-auth route is switched off (`change-password`, `get-totp-uri`)        |
+| `A-2FA`                 | 403           | The instance requires a second factor and this account has none                   |
+| `A-2FS`                 | 409           | An admin without his own second factor cannot require it for everyone             |
+| `A-2FL`                 | 403           | The last second factor cannot be removed while it is required                     |
 | `K-NF`                  | 404           | No keys for this account yet / no such recovery wrap                              |
 | `K-EX`                  | 409           | Keys exist already                                                                |
 | `K-PR`                  | 403           | This session has not proven possession of the key yet                             |
@@ -640,7 +926,7 @@ password, wrong code, or altered data: indistinguishable on purpose),
 server's public key does not belong to the opened private key),
 `InvalidPublicKey`, `KeyLength`. Further core errors of 1b, raised before
 anything is sent: `ITEM_INVALID` (format violation), `ITEM_TOO_LARGE` (limits
-above), `TOTP_INVALID`, `GENERATOR_OPTIONS`, `SSH_GENERATE`, plus the SSH import
+above), `TOTP_INVALID`, `GENERATOR_OPTIONS`, `SSH_GENERATE`, `SSH_EXPORT` (1c), plus the SSH import
 errors (`SSH_WRONG_PASSPHRASE`, `SSH_UNKNOWN_FORMAT`, `SSH_UNSUPPORTED`,
 `SSH_MALFORMED`, `SSH_TOO_LARGE`). A key or blob from another vault, item or
 user opens as `Decrypt`; the web app shows that item as unreadable instead of
@@ -666,3 +952,19 @@ failing.
   everything.
 - Sharing with other users, teams and temporary grants do not exist yet; the
   schema is prepared (`VaultGrant.granteeType`, `state`).
+- **The TOTP secret is stored on the server** (encrypted with a key derived
+  from `BETTER_AUTH_SECRET`, as better-auth does it), so whoever holds the
+  database and that secret can compute the codes. TOTP protects the login, not
+  the vault.
+- **The CSV export is plaintext** and may be read as a formula by a
+  spreadsheet; it leaves out trash and history.
+- **A stopped import can leave duplicates**: batches that are already saved
+  stay, and importing the file again adds them a second time. No duplicate
+  detection.
+- **The history route is not a snapshot**: it pages by row id, so changes made
+  while a client pages may be missed or seen twice in an export.
+- **Very large Argon2 settings in a protected Bitwarden export** (up to 1024
+  MiB) may not run in a browser: the web app then reports `KDF_FAILED`.
+- The verify-attempt limit for the second step lives in memory, per process: a
+  restart resets it and several server processes do not share it.
+- Conflicts inside unknown keys of an item are not reported by the merge.

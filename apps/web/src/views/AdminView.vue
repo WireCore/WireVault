@@ -5,14 +5,20 @@
 	import {
 		Alert,
 		Button,
+		Checkbox,
 		CopyButton,
 		Field,
 		Input,
+		confirm,
 	} from '@wirecore/wirelayer-vue';
+	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import * as adminApi from '../lib/adminApi';
+	import { errorCode } from '../lib/errors';
+	import { useSessionStore } from '../stores/session';
 
 	const { t } = useI18n();
 	const router = useRouter();
+	const session = useSessionStore();
 
 	const users = ref<adminApi.AdminUser[]>([]);
 	const invites = ref<adminApi.Invite[]>([]);
@@ -29,13 +35,26 @@
 		]);
 	}
 
-	async function act(action: () => Promise<void>) {
+	// Set when the server wants a fresh session (403 A-RA): the action runs
+	// again after the login password.
+	const pending = ref<(() => Promise<void>) | null>(null);
+
+	async function act(action: () => Promise<void>, retry = false) {
 		error.value = '';
 		busy.value = true;
 		try {
 			await action();
-		} catch {
-			error.value = t('errors.generic');
+			pending.value = null;
+		} catch (e) {
+			const code = errorCode(e);
+			if (code === 'A-RA' && !retry) pending.value = action;
+			else {
+				pending.value = null;
+				error.value =
+					code === 'A-2FS'
+						? t('admin.selfFirst')
+						: t('errors.generic');
+			}
 		} finally {
 			busy.value = false;
 		}
@@ -58,6 +77,36 @@
 			invites.value = await adminApi.listInvites();
 		});
 
+	// Bumped to redraw the checkbox when the change was refused.
+	const toggleKey = ref(0);
+	const setRequire = (enabled: boolean) =>
+		act(async () => {
+			try {
+				await adminApi.setRequire2fa(enabled);
+				session.instance!.require2fa = enabled;
+				// The router must know a passkey-only admin has 2FA.
+				if (enabled) await session.refreshPasskeys();
+			} catch (e) {
+				toggleKey.value++;
+				throw e;
+			}
+		});
+
+	async function reset2fa(user: adminApi.AdminUser) {
+		const sure = await confirm({
+			title: t('admin.reset2faTitle'),
+			description: t('admin.reset2faBody', { email: user.email }),
+			confirmLabel: t('admin.reset2fa'),
+			cancelLabel: t('twoFactor.cancel'),
+			status: 'danger',
+		});
+		if (!sure) return;
+		await act(async () => {
+			await adminApi.reset2fa(user.id);
+			users.value = await adminApi.listUsers();
+		});
+	}
+
 	const createReset = (user: adminApi.AdminUser) =>
 		act(async () => {
 			reset.value = {
@@ -79,6 +128,21 @@
 		</header>
 
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
+		<ReauthPrompt
+			v-if="pending"
+			@done="act(pending!, true)"
+			@cancel="pending = null"
+		/>
+
+		<section class="flex flex-col gap-2">
+			<Checkbox
+				:key="toggleKey"
+				:checked="!!session.instance?.require2fa"
+				@update:checked="setRequire(!!$event)"
+				>{{ t('admin.require2fa') }}</Checkbox
+			>
+			<p>{{ t('admin.require2faHint') }}</p>
+		</section>
 
 		<section class="flex flex-col gap-4">
 			<h2 class="text-lg font-semibold">{{ t('admin.users') }}</h2>
@@ -88,6 +152,7 @@
 						<th>{{ t('admin.email') }}</th>
 						<th>{{ t('admin.role') }}</th>
 						<th>{{ t('admin.keys') }}</th>
+						<th>{{ t('admin.twoFactor') }}</th>
 						<th></th>
 					</tr>
 				</thead>
@@ -98,11 +163,22 @@
 						<td data-testid="has-keys">
 							{{ user.hasKeys ? t('admin.yes') : t('admin.no') }}
 						</td>
-						<td>
+						<td data-testid="two-factor">
+							{{
+								user.twoFactor ? t('admin.yes') : t('admin.no')
+							}}
+						</td>
+						<td class="flex gap-2">
 							<Button
 								variant="secondary"
 								@click="createReset(user)"
 								>{{ t('admin.resetLink') }}</Button
+							>
+							<Button
+								v-if="user.id !== session.user?.id"
+								variant="secondary"
+								@click="reset2fa(user)"
+								>{{ t('admin.reset2fa') }}</Button
 							>
 						</td>
 					</tr>

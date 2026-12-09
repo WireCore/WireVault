@@ -39,3 +39,25 @@ pub fn account_wrap_with(
     )
     .expect("fixed vector inputs are valid")
 }
+
+/// Export file with fixed salt and nonce.
+pub fn seal_export_with(
+    password: &str,
+    payload: &crate::export::ExportPayload,
+    params: super::KdfParams,
+    salt: [u8; 16],
+    nonce: &[u8; 24],
+) -> String {
+    crate::export::seal_export_with(password, payload, params, salt, nonce)
+        .expect("fixed vector inputs are valid")
+}
+
+/// Export file without item validation, to build files other clients might produce.
+pub fn seal_export_unchecked(
+    password: &str,
+    payload: &crate::export::ExportPayload,
+    params: super::KdfParams,
+) -> String {
+    crate::export::seal_file(password, payload, params, [7; 16], &[9; 24])
+        .expect("fixed inputs are valid")
+}

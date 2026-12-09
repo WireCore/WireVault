@@ -20,7 +20,14 @@ vi.mock('../lib/reauth', () => ({ reauthenticate }));
 vi.mock('../lib/keysApi', () => ({}));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
 vi.mock('../lib/authClient', () => ({
-	authClient: { resetPassword, signOut: vi.fn(), getSession: vi.fn() },
+	authClient: {
+		resetPassword,
+		signOut: vi.fn(),
+		getSession: vi.fn(),
+		passkey: {
+			listUserPasskeys: vi.fn(async () => ({ data: [], error: null })),
+		},
+	},
 }));
 
 import SettingsView from './SettingsView.vue';
