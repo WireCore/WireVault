@@ -1,11 +1,12 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
+	import { Button } from '@wirecore/wirelayer-vue';
 	import type { FieldJs, SectionJs } from '@wirevault/core-wasm';
 	import type { DecryptedItem } from '../../stores/items';
 	import FieldView from './FieldView.vue';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
-	const emit = defineEmits<{ copied: [] }>();
+	const emit = defineEmits<{ copied: []; edit: [] }>();
 	const i18n = useI18n();
 	const { t } = i18n;
 	const te = (key: string) => i18n.te(key);
@@ -41,6 +42,13 @@
 				{{ entry.item.title || t('vault.untitled') }}
 			</h2>
 			<p class="text-sm">{{ typeName() }}</p>
+			<Button
+				v-if="!entry.deletedAt"
+				variant="secondary"
+				data-testid="edit"
+				@click="emit('edit')"
+				>{{ t('editor.edit') }}</Button
+			>
 		</header>
 		<section
 			v-for="section in entry.item.sections"

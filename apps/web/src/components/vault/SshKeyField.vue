@@ -1,0 +1,210 @@
+<script setup lang="ts">
+	import { computed, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Button,
+		Input,
+		NativeSelect,
+		PasswordInput,
+		Spinner,
+		Textarea,
+	} from '@wirecore/wirelayer-vue';
+	import type { SshKey } from '@wirevault/core-wasm';
+	import { cryptoApi } from '../../crypto/cryptoApi';
+
+	type Value = {
+		privateKey: string | null;
+		publicKey: string;
+		fingerprint: string;
+		keyType: string;
+		comment: string;
+	};
+	const model = defineModel<Value>({ required: true });
+	const i18n = useI18n();
+	const { t } = i18n;
+
+	const KINDS = [
+		'ed25519',
+		'rsa3072',
+		'rsa4096',
+		'ecdsa256',
+		'ecdsa384',
+		'ecdsa521',
+	];
+	const kinds = KINDS.map((value) => ({ value, label: value }));
+
+	const pasted = ref('');
+	const passphrase = ref('');
+	const needsPassphrase = ref(false);
+	const kind = ref('ed25519');
+	const comment = ref('');
+	const busy = ref(false);
+	const error = ref('');
+	// Only a key converted from another format (PuTTY, PKCS#8 …) gets a notice.
+	const converted = ref('');
+
+	const hasKey = computed(() => model.value.fingerprint !== '');
+
+	const fail = (e: unknown) => {
+		const code = e instanceof Error ? e.message : '';
+		error.value = i18n.te(`editor.errors.${code}`)
+			? t(`editor.errors.${code}`)
+			: t('errors.generic');
+	};
+
+	function take(key: SshKey) {
+		model.value = {
+			privateKey: key.privateOpenssh ?? null,
+			publicKey: key.publicOpenssh,
+			fingerprint: key.fingerprintSha256,
+			keyType: key.algorithm,
+			comment: key.comment,
+		};
+	}
+
+	async function run(work: () => Promise<SshKey>, notice: boolean) {
+		busy.value = true;
+		error.value = '';
+		try {
+			const key = await work();
+			take(key);
+			converted.value =
+				notice && key.sourceFormat !== 'openSsh'
+					? key.sourceFormat
+					: '';
+			needsPassphrase.value = false;
+			pasted.value = '';
+			passphrase.value = '';
+		} catch (e) {
+			if (
+				e instanceof Error &&
+				['SSH_PASSPHRASE_REQUIRED', 'SSH_WRONG_PASSPHRASE'].includes(
+					e.message
+				)
+			) {
+				needsPassphrase.value = true;
+				if (e.message === 'SSH_WRONG_PASSPHRASE') fail(e);
+			} else fail(e);
+		} finally {
+			busy.value = false;
+		}
+	}
+
+	const importText = () =>
+		run(
+			() =>
+				cryptoApi.importSshKey(
+					new TextEncoder().encode(pasted.value),
+					needsPassphrase.value ? passphrase.value : undefined
+				),
+			true
+		);
+
+	async function chooseFile(event: Event) {
+		const file = (event.target as HTMLInputElement).files?.[0];
+		if (!file) return;
+		pasted.value = await file.text();
+		await importText();
+	}
+
+	const generate = () =>
+		run(() => cryptoApi.generateSshKey(kind.value, comment.value), false);
+
+	const clear = () => {
+		model.value = {
+			privateKey: null,
+			publicKey: '',
+			fingerprint: '',
+			keyType: '',
+			comment: '',
+		};
+		converted.value = '';
+	};
+</script>
+
+<template>
+	<div class="flex flex-col gap-3">
+		<div v-if="hasKey" class="flex flex-col gap-1">
+			<span>{{ t('vault.sshType') }}: {{ model.keyType }}</span>
+			<span class="break-all"
+				>{{ t('vault.sshFingerprint') }}: {{ model.fingerprint }}</span
+			>
+			<span v-if="!model.privateKey">{{
+				t('editor.sshPublicOnly')
+			}}</span>
+			<span v-if="converted" data-testid="ssh-converted">{{
+				t('editor.sshConverted', { format: converted })
+			}}</span>
+			<Button variant="secondary" @click="clear">{{
+				t('editor.sshReplace')
+			}}</Button>
+		</div>
+
+		<template v-else>
+			<div class="flex flex-col gap-2">
+				<label class="text-sm font-medium">{{
+					t('editor.sshPaste')
+				}}</label>
+				<Textarea
+					v-model="pasted"
+					data-testid="ssh-paste"
+					:aria-label="t('editor.sshPaste')"
+					autocomplete="off"
+					spellcheck="false"
+				/>
+				<input
+					type="file"
+					data-testid="ssh-file"
+					:aria-label="t('editor.sshFile')"
+					@change="chooseFile"
+				/>
+				<PasswordInput
+					v-if="needsPassphrase"
+					v-model="passphrase"
+					data-testid="ssh-passphrase"
+					autocomplete="off"
+					:aria-label="t('editor.sshPassphrase')"
+					:placeholder="t('editor.sshPassphrase')"
+				/>
+				<Button
+					variant="secondary"
+					data-testid="ssh-import"
+					:disabled="busy || !pasted"
+					@click="importText"
+					>{{ t('editor.sshImport') }}</Button
+				>
+			</div>
+
+			<div class="flex flex-wrap items-end gap-2">
+				<NativeSelect
+					v-model="kind"
+					data-testid="ssh-kind"
+					:items="kinds"
+					:aria-label="t('editor.sshKind')"
+				/>
+				<Input
+					v-model="comment"
+					data-testid="ssh-comment"
+					:aria-label="t('editor.sshComment')"
+					:placeholder="t('editor.sshComment')"
+				/>
+				<Button
+					variant="secondary"
+					data-testid="ssh-generate"
+					:disabled="busy"
+					@click="generate"
+					>{{ t('editor.sshGenerate') }}</Button
+				>
+			</div>
+			<Spinner
+				v-if="busy"
+				:label="
+					kind.startsWith('rsa')
+						? t('editor.sshGeneratingRsa')
+						: t('editor.sshWorking')
+				"
+			/>
+		</template>
+		<p v-if="error" role="alert">{{ error }}</p>
+	</div>
+</template>

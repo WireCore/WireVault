@@ -323,3 +323,15 @@ test('the header and sidebar keep the labels the account tests rely on', async (
 	expect(links).toContain(en.home.settings);
 	expect(links).toContain(en.home.admin);
 });
+
+test('edit opens the editor on the selected item; cancel brings the details back', async () => {
+	const id = put(item('login', 'Bank'));
+	const { wrapper } = await mountVault(`/items/${id}`);
+	await wrapper.get('[data-testid=edit]').trigger('click');
+	expect(wrapper.find('[data-testid=item-detail]').exists()).toBe(false);
+	const title = wrapper.get<HTMLInputElement>('[data-testid=title]');
+	expect(title.element.value).toBe('Bank');
+	await wrapper.get('[data-testid=cancel]').trigger('click');
+	await flushPromises();
+	expect(wrapper.find('[data-testid=item-detail]').exists()).toBe(true);
+});

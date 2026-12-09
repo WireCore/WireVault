@@ -1,0 +1,486 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { createI18n } from 'vue-i18n';
+import type { ItemJs } from '@wirevault/core-wasm';
+import en from '../../locales/en.json';
+import de from '../../locales/de.json';
+
+const crypto = vi.hoisted(() => ({
+	deriveUserDataKey: vi.fn(),
+	newSymmetricKey: vi.fn(),
+	unwrapVaultKey: vi.fn(),
+	openVaultName: vi.fn(),
+	openItemKey: vi.fn(),
+	openItem: vi.fn(),
+	sealItemKey: vi.fn(),
+	sealItem: vi.fn(),
+	mergeItems: vi.fn(),
+	newItem: vi.fn(),
+	validateItem: vi.fn(),
+	generatePassword: vi.fn(),
+	generatePassphrase: vi.fn(),
+	generateSshKey: vi.fn(),
+	importSshKey: vi.fn(),
+	totpCode: vi.fn(),
+	sealUserData: vi.fn(),
+	openUserData: vi.fn(),
+	releaseKey: vi.fn(),
+}));
+const api = vi.hoisted(() => ({
+	sync: vi.fn(),
+	createItem: vi.fn(),
+	updateItem: vi.fn(),
+}));
+const ui = vi.hoisted(() => ({ toast: vi.fn(), confirm: vi.fn() }));
+const jsqr = vi.hoisted(() => vi.fn());
+vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('../../lib/vaultApi', () => api);
+vi.mock('../../lib/authClient', () => ({ authClient: {} }));
+vi.mock('../../stores/vault', () => ({
+	useVaultStore: () => ({
+		unlockedKeys: () => ({ handle: 1, publicKey: new Uint8Array(32) }),
+		withProof: <T>(action: () => Promise<T>) => action(),
+	}),
+}));
+vi.mock('jsqr', () => ({ default: jsqr }));
+vi.mock('@wirecore/wirelayer-vue', async (original) => ({
+	...(await original<object>()),
+	toast: ui.toast,
+	confirm: ui.confirm,
+}));
+
+import ItemEditor from './ItemEditor.vue';
+import { useItemsStore, type DecryptedItem } from '../../stores/items';
+import { useSessionStore } from '../../stores/session';
+
+const field = (id: string, type: string, value: unknown = '', extra = {}) => ({
+	id,
+	type,
+	role: null,
+	label: null,
+	value,
+	...extra,
+});
+const template = (type: string): ItemJs => ({
+	type,
+	templateVersion: 1,
+	title: '',
+	sections: [
+		{
+			id: 'main',
+			label: null,
+			fields:
+				type === 'sshKey'
+					? [
+							field('key', 'sshKey', {
+								privateKey: null,
+								publicKey: '',
+								fingerprint: '',
+								keyType: '',
+								comment: '',
+							}),
+						]
+					: [
+							field('username', 'text'),
+							field('password', 'concealed'),
+							field('url', 'url'),
+							field('totp', 'totp'),
+							field('notes', 'multiline'),
+						],
+		},
+	],
+});
+const apiError = (code: string, status: number, body: unknown = null) =>
+	Object.assign(new Error(code), { code, status, body });
+const dto = (extra: object = {}) => ({
+	id: 'a',
+	vaultId: 'v1',
+	itemKey: 'ik',
+	itemKeyVersion: 1,
+	vaultKeyVersion: 1,
+	schemaVersion: 1,
+	data: 'data',
+	revision: 1,
+	deletedAt: null,
+	purgedAt: null,
+	updatedAt: '2026-01-01T00:00:00Z',
+	...extra,
+});
+
+let items: ReturnType<typeof useItemsStore>;
+beforeEach(async () => {
+	vi.resetAllMocks();
+	setActivePinia(createPinia());
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	let handle = 100;
+	crypto.deriveUserDataKey.mockResolvedValue(50);
+	crypto.newSymmetricKey.mockImplementation(async () => ++handle);
+	crypto.unwrapVaultKey.mockResolvedValue(60);
+	crypto.openVaultName.mockResolvedValue('Private');
+	crypto.openItemKey.mockImplementation(async () => ++handle);
+	crypto.openItem.mockResolvedValue({ ...template('login'), title: 'Old' });
+	crypto.sealItem.mockResolvedValue('wv1.xc20p.a.b');
+	crypto.sealItemKey.mockResolvedValue('wv1.xc20p.k.k');
+	crypto.newItem.mockImplementation(async (type: string) => template(type));
+	crypto.validateItem.mockResolvedValue(undefined);
+	crypto.releaseKey.mockResolvedValue(undefined);
+	crypto.generatePassword.mockImplementation(
+		async (o: { length: number }) => ({
+			value: 'x'.repeat(o.length),
+			entropyBits: 99,
+		})
+	);
+	crypto.totpCode.mockResolvedValue({
+		code: '123456',
+		remaining: 20,
+		period: 30,
+		digits: 6,
+	});
+	api.sync.mockResolvedValue({
+		vaults: [
+			{
+				id: 'v1',
+				name: 'n',
+				keyVersion: 1,
+				revision: 1,
+				role: 'manage',
+				grant: { envelope: 'g', keyVersion: 1 },
+				travelSafe: false,
+				approvalRequired: false,
+			},
+		],
+		items: [dto()],
+		folders: [],
+		metas: [],
+	});
+	items = useItemsStore();
+	await items.load();
+});
+
+type Mounted = VueWrapper;
+const mountEditor = (entry: DecryptedItem, locale = 'en') =>
+	mount(ItemEditor, {
+		attachTo: document.body,
+		props: { entry },
+		global: {
+			plugins: [
+				createI18n({ legacy: false, locale, messages: { en, de } }),
+			],
+		},
+	}) as Mounted;
+const newEditor = async (type = 'login') =>
+	mountEditor(await items.create(type));
+const existingEditor = () => mountEditor(items.items.get('a')!);
+const id = (w: Mounted, testid: string) => w.get(`[data-testid="${testid}"]`);
+const has = (w: Mounted, testid: string) =>
+	w.find(`[data-testid="${testid}"]`).exists();
+const click = async (w: Mounted, testid: string) => {
+	await id(w, testid).trigger('click');
+	await flushPromises();
+};
+
+test('new login item shows template fields and saves via sealItem with a UUIDv7 id', async () => {
+	const w = await newEditor();
+	for (const f of ['username', 'password', 'url', 'totp', 'notes'])
+		expect(w.find(`[data-testid="field-${f}"]`).exists()).toBe(true);
+	// Template labels come from the translation, not from the item.
+	expect(w.get('[data-testid="field-username"]').text()).toContain(
+		en.templates.login.fields.username
+	);
+	await id(w, 'title').setValue('Example');
+	await id(w, 'value-username').setValue('alice');
+	await click(w, 'save');
+	expect(crypto.validateItem).toHaveBeenCalled();
+	const body = api.createItem.mock.calls[0];
+	expect((body[1] as { id: string }).id).toMatch(
+		/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+	);
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	expect(sealed.title).toBe('Example');
+	expect(
+		sealed.sections[0].fields.find((f) => f.id === 'username')?.value
+	).toBe('alice');
+	expect(w.emitted('saved')).toHaveLength(1);
+});
+
+test('adding a custom field of each type and removing it again', async () => {
+	const w = await newEditor();
+	const select = w.get('select[data-testid="add-field-type"]');
+	const offered = select.findAll('option').map((o) => o.element.value);
+	expect(offered).not.toContain('file');
+	expect(offered).not.toContain('passkey');
+	expect(offered).toEqual(
+		expect.arrayContaining([
+			'text',
+			'concealed',
+			'url',
+			'email',
+			'phone',
+			'number',
+			'multiline',
+			'totp',
+			'reference',
+			'date',
+			'monthYear',
+			'boolean',
+			'select',
+			'address',
+			'sshKey',
+		])
+	);
+	const count = () => w.findAll('[data-testid^="field-"]').length;
+	const before = count();
+	for (const type of offered) {
+		await select.setValue(type);
+		await click(w, 'add-field');
+		expect(count()).toBe(before + 1);
+		const added = w
+			.findAll('[data-testid^="field-"]')
+			.map((e) => e.attributes('data-testid')!.slice(6))
+			.find(
+				(fid) =>
+					!['username', 'password', 'url', 'totp', 'notes'].includes(
+						fid
+					)
+			)!;
+		await click(w, `remove-${added}`);
+		expect(count()).toBe(before);
+	}
+	// A saved item has no trace of the removed fields.
+	await click(w, 'save');
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	expect(sealed.sections[0].fields).toHaveLength(before);
+});
+
+test('adds an extra URL field and a section, both with UUIDv7 ids', async () => {
+	const w = await newEditor();
+	await click(w, 'add-url');
+	await click(w, 'add-section');
+	await click(w, 'save');
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	const v7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7/;
+	expect(sealed.sections).toHaveLength(2);
+	expect(sealed.sections[1].id).toMatch(v7);
+	const urls = sealed.sections[0].fields.filter((f) => f.type === 'url');
+	expect(urls).toHaveLength(2);
+	expect(urls[1].id).toMatch(v7);
+});
+
+test('409 → mergeItems → second save with new revision; conflicts named in a toast', async () => {
+	const w = existingEditor();
+	await id(w, 'title').setValue('Mine');
+	const theirs = { ...template('login'), title: 'Theirs' };
+	crypto.openItem.mockResolvedValueOnce(theirs);
+	api.updateItem
+		.mockRejectedValueOnce(
+			apiError('S-CF', 409, {
+				current: dto({ revision: 4, data: 'theirs' }),
+			})
+		)
+		.mockResolvedValueOnce({ revision: 5 });
+	crypto.mergeItems.mockResolvedValue({
+		item: { ...template('login'), title: 'Mine' },
+		conflicts: ['password'],
+	});
+	await click(w, 'save');
+	const [base, mine, other] = crypto.mergeItems.mock.calls[0] as ItemJs[];
+	expect([base.title, mine.title, other.title]).toEqual([
+		'Old',
+		'Mine',
+		'Theirs',
+	]);
+	expect(api.updateItem).toHaveBeenLastCalledWith('a', 4, expect.anything());
+	expect(ui.toast).toHaveBeenCalledTimes(1);
+	expect(JSON.stringify(ui.toast.mock.calls[0])).toContain(
+		en.templates.login.fields.password
+	);
+	expect(w.emitted('saved')).toHaveLength(1);
+});
+
+test('two 409 in a row → reload message, no third request', async () => {
+	const w = existingEditor();
+	await id(w, 'title').setValue('Mine');
+	api.updateItem.mockRejectedValue(
+		apiError('S-CF', 409, { current: dto({ revision: 4, data: 'theirs' }) })
+	);
+	crypto.mergeItems.mockResolvedValue({
+		item: template('login'),
+		conflicts: [],
+	});
+	await click(w, 'save');
+	expect(api.updateItem).toHaveBeenCalledTimes(2);
+	expect(id(w, 'form-error').text()).toBe(en.editor.changedElsewhere);
+	expect(w.emitted('saved')).toBeUndefined();
+});
+
+test('ITEM_TOO_LARGE shown before any request', async () => {
+	const w = await newEditor('note');
+	crypto.validateItem.mockRejectedValue(new Error('ITEM_TOO_LARGE'));
+	await click(w, 'save');
+	expect(id(w, 'form-error').text()).toBe(en.editor.errors.ITEM_TOO_LARGE);
+	expect(api.createItem).not.toHaveBeenCalled();
+	expect(api.updateItem).not.toHaveBeenCalled();
+	expect(crypto.sealItem).not.toHaveBeenCalled();
+});
+
+test('generator applies a password with the chosen length into the field', async () => {
+	const w = await newEditor();
+	await click(w, 'generate-password');
+	const length = document.body.querySelector<HTMLInputElement>(
+		'[data-testid="gen-length"]'
+	)!;
+	length.value = '32';
+	length.dispatchEvent(new Event('input'));
+	await flushPromises();
+	expect(crypto.generatePassword).toHaveBeenLastCalledWith(
+		expect.objectContaining({ length: 32 })
+	);
+	expect(
+		document.body.querySelector('[data-testid="gen-entropy"]')?.textContent
+	).toContain('99');
+	document.body
+		.querySelector<HTMLElement>('[data-testid="gen-apply"]')!
+		.click();
+	await flushPromises();
+	expect((id(w, 'value-password').element as HTMLInputElement).value).toBe(
+		'x'.repeat(32)
+	);
+});
+
+test('ssh import asks for the passphrase of an encrypted key and fills the field', async () => {
+	const w = await newEditor('sshKey');
+	await id(w, 'ssh-paste').setValue('-----BEGIN OPENSSH PRIVATE KEY-----');
+	crypto.importSshKey.mockRejectedValueOnce(
+		new Error('SSH_PASSPHRASE_REQUIRED')
+	);
+	await click(w, 'ssh-import');
+	expect(has(w, 'ssh-passphrase')).toBe(true);
+	crypto.importSshKey.mockResolvedValueOnce({
+		kind: 'private',
+		algorithm: 'ssh-ed25519',
+		comment: 'me@host',
+		publicOpenssh: 'ssh-ed25519 AAAA me@host',
+		fingerprintSha256: 'SHA256:abc',
+		privateOpenssh: 'PRIVATE',
+		securityKey: false,
+		sourceFormat: 'openSsh',
+	});
+	await id(w, 'ssh-passphrase').setValue('secret');
+	await click(w, 'ssh-import');
+	const [bytes, pass] = crypto.importSshKey.mock.lastCall as [
+		Uint8Array,
+		string,
+	];
+	// Not `any(Uint8Array)`: jsdom's TextEncoder lives in another realm.
+	expect(Array.from(bytes)).toEqual(
+		Array.from(
+			new TextEncoder().encode('-----BEGIN OPENSSH PRIVATE KEY-----')
+		)
+	);
+	expect(pass).toBe('secret');
+	expect(w.text()).toContain('SHA256:abc');
+	await click(w, 'save');
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	expect(sealed.sections[0].fields[0].value).toEqual({
+		privateKey: 'PRIVATE',
+		publicKey: 'ssh-ed25519 AAAA me@host',
+		fingerprint: 'SHA256:abc',
+		keyType: 'ssh-ed25519',
+		comment: 'me@host',
+	});
+});
+
+test('ssh generate stores the key without an "imported" notice', async () => {
+	const w = await newEditor('sshKey');
+	crypto.generateSshKey.mockResolvedValue({
+		kind: 'private',
+		algorithm: 'ssh-ed25519',
+		bits: null,
+		comment: 'c',
+		publicOpenssh: 'ssh-ed25519 BBBB c',
+		fingerprintSha256: 'SHA256:gen',
+		privateOpenssh: null,
+		securityKey: false,
+		sourceFormat: 'openSsh',
+	});
+	await id(w, 'ssh-comment').setValue('c');
+	await click(w, 'ssh-generate');
+	expect(crypto.generateSshKey).toHaveBeenCalledWith('ed25519', 'c');
+	expect(w.text()).toContain('SHA256:gen');
+	expect(w.find('[data-testid="ssh-converted"]').exists()).toBe(false);
+});
+
+test('invalid totp secret shows TOTP_INVALID; QR image with otpauth URI fills the field', async () => {
+	const w = await newEditor();
+	crypto.totpCode.mockRejectedValueOnce(new Error('TOTP_INVALID'));
+	await id(w, 'value-totp').setValue('not a secret!');
+	await flushPromises();
+	expect(w.get('[data-testid="field-totp"]').text()).toContain(
+		en.editor.errors.TOTP_INVALID
+	);
+
+	const uri = 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP';
+	jsqr.mockReturnValue({ data: uri });
+	vi.stubGlobal(
+		'createImageBitmap',
+		vi.fn().mockResolvedValue({ width: 2, height: 2, close: vi.fn() })
+	);
+	vi.stubGlobal(
+		'OffscreenCanvas',
+		class {
+			getContext() {
+				return {
+					drawImage: () => {},
+					getImageData: () => ({
+						data: new Uint8ClampedArray(16),
+						width: 2,
+						height: 2,
+					}),
+				};
+			}
+		}
+	);
+	const input = id(w, 'totp-qr');
+	Object.defineProperty(input.element, 'files', {
+		value: [new File(['x'], 'qr.png', { type: 'image/png' })],
+	});
+	await input.trigger('change');
+	await flushPromises();
+	expect((id(w, 'value-totp').element as HTMLInputElement).value).toBe(uri);
+	expect(w.get('[data-testid="field-totp"]').text()).toContain('123456');
+	vi.unstubAllGlobals();
+});
+
+test('cancel with changes asks for confirmation', async () => {
+	const w = await newEditor();
+	await click(w, 'cancel');
+	expect(ui.confirm).not.toHaveBeenCalled();
+	expect(w.emitted('cancel')).toHaveLength(1);
+
+	await id(w, 'title').setValue('changed');
+	ui.confirm.mockResolvedValueOnce(false);
+	await click(w, 'cancel');
+	expect(ui.confirm).toHaveBeenCalledTimes(1);
+	expect(w.emitted('cancel')).toHaveLength(1);
+	ui.confirm.mockResolvedValueOnce(true);
+	await click(w, 'cancel');
+	expect(w.emitted('cancel')).toHaveLength(2);
+});
+
+test('fields of an unknown type stay untouched and read-only', async () => {
+	const unknown = field('f1', 'passkey', { credential: 1 }, { extra: 'x' });
+	crypto.openItem.mockResolvedValue({
+		...template('login'),
+		sections: [
+			{ id: 'main', label: null, fields: [field('a', 'text'), unknown] },
+		],
+	});
+	await items.load();
+	const w = existingEditor();
+	expect(w.find('[data-testid="value-f1"]').exists()).toBe(false);
+	await id(w, 'title').setValue('t');
+	await click(w, 'save');
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	expect(sealed.sections[0].fields[1]).toEqual(unknown);
+});

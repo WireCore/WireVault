@@ -5,6 +5,7 @@ import init, {
 	generatePassphrase,
 	generatePassword,
 	generateSshKey,
+	importSshKey,
 	itemTemplates,
 	lockAll,
 	mergeItems,
@@ -90,6 +91,7 @@ const handlers = {
 	generatePassword,
 	generatePassphrase,
 	generateSshKey,
+	importSshKey,
 } as Record<string, (...args: never[]) => unknown>;
 
 const ready = init(wasmUrl);

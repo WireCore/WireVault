@@ -179,6 +179,8 @@ export function createCryptoApi(call: Call) {
 			run<GeneratedJs>('generatePassphrase', options),
 		generateSshKey: (kind: string, comment: string) =>
 			run<SshKey>('generateSshKey', kind, comment),
+		importSshKey: (data: Uint8Array, passphrase?: string) =>
+			run<SshKey>('importSshKey', data, passphrase),
 	};
 }
 
