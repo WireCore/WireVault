@@ -138,12 +138,14 @@ pub fn new_item(item_type: &str) -> Result<Item, CoreError> {
         r#type: t.r#type.into(),
         template_version: t.version,
         title: String::new(),
+        extra: Map::new(),
         sections: t
             .sections
             .iter()
             .map(|s| Section {
                 id: s.id.into(),
                 label: None,
+                extra: Map::new(),
                 fields: s
                     .fields
                     .iter()

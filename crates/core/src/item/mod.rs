@@ -25,6 +25,9 @@ pub struct Item {
     pub template_version: u32,
     pub title: String,
     pub sections: Vec<Section>,
+    /// Unknown keys of later clients, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,6 +36,9 @@ pub struct Section {
     pub id: String,
     pub label: Option<String>,
     pub fields: Vec<Field>,
+    /// Unknown keys of later clients, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
