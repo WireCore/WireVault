@@ -55,7 +55,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // One request per prefix; 429 RL is retried after 2 s, 4 s and 8 s.
 async function rangeWithBackoff(
 	fetch: (prefix: string) => Promise<string>,
-	prefix: string
+	prefix: string,
+	isCurrent: () => boolean
 ) {
 	for (let attempt = 0; ; attempt++) {
 		try {
@@ -63,25 +64,33 @@ async function rangeWithBackoff(
 		} catch (error) {
 			if (errorCode(error) !== 'RL' || attempt === BACKOFF_MS.length)
 				throw error;
+			// A lock must not wait out the backoff nor send another request.
+			if (!isCurrent()) throw error;
 			await sleep(BACKOFF_MS[attempt]);
+			if (!isCurrent()) throw error;
 		}
 	}
 }
 
 /// Breach count per value. Values sharing a prefix share one request, at most
 /// `concurrency` run at once. A prefix that stays rate-limited or fails
-/// upstream (`B-UP`) gives 'unchecked'; `B-OFF` and other errors are thrown.
+/// upstream or on the network gives 'unchecked'; only `B-OFF` is thrown. Once
+/// `isCurrent` turns false (the vault was locked) it stops at once and returns
+/// what it has.
 export async function leakCheck(
 	values: string[],
 	opts: {
 		concurrency?: number;
 		fetchRange?: (prefix: string) => Promise<string>;
 		onProgress?: (done: number, total: number) => void;
+		isCurrent?: () => boolean;
 	} = {}
 ) {
 	const fetch = opts.fetchRange ?? fetchRange;
+	const isCurrent = opts.isCurrent ?? (() => true);
 	const byPrefix = new Map<string, { value: string; suffix: string }[]>();
 	for (const value of new Set(values)) {
+		if (!isCurrent()) return new Map<string, LeakResult>();
 		const { prefix, suffix } = await cryptoApi.breachQuery(value);
 		byPrefix.set(prefix, [
 			...(byPrefix.get(prefix) ?? []),
@@ -94,17 +103,22 @@ export async function leakCheck(
 	let done = 0;
 	let failed = false;
 	const worker = async () => {
-		for (let next = queue.shift(); next && !failed; next = queue.shift()) {
+		for (
+			let next = queue.shift();
+			next && !failed && isCurrent();
+			next = queue.shift()
+		) {
 			const [prefix, group] = next;
 			try {
-				const body = await rangeWithBackoff(fetch, prefix);
+				const body = await rangeWithBackoff(fetch, prefix, isCurrent);
 				for (const { value, suffix } of group)
 					result.set(
 						value,
 						await cryptoApi.breachCount(body, suffix)
 					);
 			} catch (error) {
-				if (!['RL', 'B-UP'].includes(errorCode(error) ?? '')) {
+				if (!isCurrent()) return;
+				if (errorCode(error) === 'B-OFF') {
 					failed = true;
 					throw error;
 				}

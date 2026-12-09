@@ -52,6 +52,7 @@ export const useHealthStore = defineStore('health', () => {
 				.map((e) => ({ id: e.id, item: e.item }));
 			const weak: string[] = [];
 			for (const e of entries) {
+				if (mine !== epoch) return;
 				const inputs = [
 					e.item.title,
 					...e.item.sections.flatMap((s) =>
@@ -73,6 +74,7 @@ export const useHealthStore = defineStore('health', () => {
 						(f.value.length < MIN_LENGTH ||
 							(await score(f.value, inputs)) < MIN_SCORE)
 					) {
+						if (mine !== epoch) return;
 						weak.push(e.id);
 						break;
 					}
@@ -93,6 +95,7 @@ export const useHealthStore = defineStore('health', () => {
 				counts = await leakCheck(
 					fields.map((f) => f.value),
 					{
+						isCurrent: () => mine === epoch,
 						onProgress: (done, total) => {
 							if (mine === epoch)
 								progress.value = { done, total };
@@ -136,7 +139,10 @@ export const useHealthStore = defineStore('health', () => {
 				(f) => before.get(f.fieldId) !== f.value
 			);
 			if (!changed.length) return;
-			const counts = await leakCheck(changed.map((f) => f.value));
+			const counts = await leakCheck(
+				changed.map((f) => f.value),
+				{ isCurrent: () => mine === epoch }
+			);
 			if (mine !== epoch) return;
 			const hits = new Map<string, number>();
 			for (const f of changed) {

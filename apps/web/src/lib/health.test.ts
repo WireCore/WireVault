@@ -178,3 +178,35 @@ test('500 items with 300 distinct prefixes → at most 300 range requests', asyn
 	await leakCheck(values, { concurrency: 4, fetchRange });
 	expect(fetchRange).toHaveBeenCalledTimes(300);
 });
+
+test('leakCheck stops at once when isCurrent turns false: no sleep, no further range request', async () => {
+	vi.useFakeTimers();
+	let current = true;
+	const fetchRange = vi.fn(async () => {
+		throw new ApiError('RL', 429);
+	});
+	const done = leakCheck(['ABCDEfoo', 'FGHIJbar'], {
+		concurrency: 1,
+		fetchRange,
+		isCurrent: () => current,
+	});
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(fetchRange).toHaveBeenCalledTimes(1);
+	current = false; // locked during the 2 s backoff
+	await vi.advanceTimersByTimeAsync(60_000);
+	await done;
+	expect(fetchRange).toHaveBeenCalledTimes(1);
+});
+
+test('leakCheck marks a prefix with a network or 5xx error unchecked and keeps going', async () => {
+	const out = await leakCheck(['ABCDEfoo', 'FGHIJbar'], {
+		concurrency: 1,
+		fetchRange: async (p) => {
+			if (p === 'ABCDE') throw new ApiError('SERVER', 500);
+			if (p === 'FGHIJ') return 'bar:3';
+			return '';
+		},
+	});
+	expect(out.get('ABCDEfoo')).toBe('unchecked');
+	expect(out.get('FGHIJbar')).toBe(3);
+});
