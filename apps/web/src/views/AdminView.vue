@@ -84,6 +84,8 @@
 			try {
 				await adminApi.setRequire2fa(enabled);
 				session.instance!.require2fa = enabled;
+				// The router must know a passkey-only admin has 2FA.
+				if (enabled) await session.refreshPasskeys();
 			} catch (e) {
 				toggleKey.value++;
 				throw e;

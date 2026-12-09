@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -24,6 +24,9 @@
 	// Held back until the first code is confirmed, then shown once.
 	const codes = ref<string[]>([]);
 	const showCodes = ref(false);
+	// True while backup codes are on screen and not yet confirmed.
+	const emit = defineEmits<{ codes: [shown: boolean] }>();
+	watch(showCodes, (shown) => emit('codes', shown));
 	const error = ref('');
 	const busy = ref(false);
 
@@ -106,8 +109,10 @@
 						: t('twoFactor.invalidCode');
 				return;
 			}
-			await session.load();
+			// Before the reload: the codes must be on screen as soon as the
+			// account counts as having 2FA.
 			showCodes.value = true;
+			await session.load();
 			reset();
 		});
 

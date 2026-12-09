@@ -114,6 +114,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 		if (
 			session.instance?.require2fa &&
 			!session.hasSecondFactor &&
+			!session.passkeysUnknown &&
 			to.name !== 'two-factor-setup'
 		)
 			return {

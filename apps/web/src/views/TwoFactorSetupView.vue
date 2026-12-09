@@ -1,4 +1,5 @@
 <script setup lang="ts">
+	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRoute, useRouter } from 'vue-router';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
@@ -10,6 +11,8 @@
 	const route = useRoute();
 	const router = useRouter();
 	const session = useSessionStore();
+	// Backup codes on screen: Continue waits until they are confirmed.
+	const codesShown = ref(false);
 
 	// Only local paths: the target comes from the address bar.
 	function target() {
@@ -34,11 +37,11 @@
 		<Alert v-if="session.hasSecondFactor" status="success">{{
 			t('twoFactorSetup.ready')
 		}}</Alert>
-		<TwoFactorSettings />
+		<TwoFactorSettings @codes="codesShown = $event" />
 		<PasskeySettings />
 		<footer class="flex gap-2">
 			<Button
-				:disabled="!session.hasSecondFactor"
+				:disabled="!session.hasSecondFactor || codesShown"
 				@click="router.push(target())"
 				>{{ t('twoFactorSetup.continue') }}</Button
 			>

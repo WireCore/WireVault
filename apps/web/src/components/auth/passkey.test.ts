@@ -239,3 +239,92 @@ test('admin toggle shows A-2FS message; reset-2fa asks and refreshes the list', 
 	expect(admin.reset2fa).toHaveBeenCalledWith('u2');
 	expect(admin.listUsers.mock.calls.length).toBeGreaterThan(callsBefore);
 });
+
+test('setup page: Continue stays disabled while the backup codes are shown, enabled after confirming', async () => {
+	const session = useSessionStore();
+	const total = {
+		verifyTotp: vi.fn().mockResolvedValue(ok({})),
+		enable: vi.fn().mockResolvedValue(
+			ok({
+				method: 'totp',
+				totpURI:
+					'otpauth://totp/WireVault:a%40b.c?secret=JBSWY3DPEHPK3PXP',
+				backupCodes: ['code0-abcde', 'code1-abcde'],
+			})
+		),
+	};
+	Object.assign(authClient.twoFactor, total);
+	authClient.getSession.mockImplementation(async () => ({
+		data: { user: { id: 'u1', email: 'a@b.c', twoFactorEnabled: true } },
+	}));
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() => Promise.resolve(new Response('{}')))
+	);
+	const { wrapper } = await mountView(
+		TwoFactorSetupView,
+		'/two-factor-setup'
+	);
+	await button(wrapper, en.twoFactor.enable).trigger('click');
+	await wrapper.find('input[type=password]').setValue('login-pw');
+	await wrapper.find('form').trigger('submit');
+	await flushPromises();
+	await wrapper.find('input[autocomplete=one-time-code]').setValue('123456');
+	await wrapper.find('form').trigger('submit');
+	await flushPromises();
+	expect(session.hasSecondFactor).toBe(true);
+	expect(wrapper.text()).toContain('code0-abcde');
+	expect(
+		button(wrapper, en.twoFactorSetup.continue).attributes('disabled')
+	).toBeDefined();
+
+	await wrapper.find('input[type=checkbox]').trigger('click');
+	await button(wrapper, en.twoFactor.codesDone).trigger('click');
+	await flushPromises();
+	expect(
+		button(wrapper, en.twoFactorSetup.continue).attributes('disabled')
+	).toBeUndefined();
+});
+
+test.each([
+	[false, en.errors.INVALID_EMAIL_OR_PASSWORD],
+	['rate-limited', en.twoFactor.rateLimited],
+	['error', en.errors.generic],
+])('reauth failure %s shows the matching message', async (result, text) => {
+	authClient.passkey.addPasskey.mockResolvedValue({
+		data: null,
+		error: { code: 'A-RA', status: 403 },
+	});
+	reauthenticate.mockResolvedValue(result);
+	const { wrapper } = await mountView(PasskeySettings);
+	await button(wrapper, en.passkey.add).trigger('click');
+	await flushPromises();
+	const form = wrapper.find('form[data-testid=reauth-form]');
+	await form.find('input[type=password]').setValue('x');
+	await form.trigger('submit');
+	await flushPromises();
+	expect(wrapper.get('[role=alert]').text()).toBe(text);
+
+	reauthenticate.mockRejectedValue(new TypeError('network'));
+	await form.trigger('submit');
+	await flushPromises();
+	expect(wrapper.get('[role=alert]').text()).toBe(en.errors.generic);
+});
+
+test('enabling require-2fa refreshes the passkey list', async () => {
+	useSessionStore().instance = {
+		registration: 'invite',
+		mail: false,
+		require2fa: false,
+	};
+	admin.listUsers.mockResolvedValue([]);
+	admin.listInvites.mockResolvedValue([]);
+	admin.setRequire2fa.mockResolvedValue(undefined);
+	authClient.passkey.listUserPasskeys.mockResolvedValue(list('Laptop'));
+	const { wrapper } = await mountView(AdminView);
+	authClient.passkey.listUserPasskeys.mockClear();
+	await wrapper.find('input[type=checkbox]').trigger('click');
+	await flushPromises();
+	expect(authClient.passkey.listUserPasskeys).toHaveBeenCalledOnce();
+	expect(useSessionStore().hasSecondFactor).toBe(true);
+});
