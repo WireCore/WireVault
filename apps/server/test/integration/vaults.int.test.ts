@@ -1,0 +1,93 @@
+import { beforeEach, expect, test } from 'vitest';
+import prisma from '../../src/database';
+import * as folders from '../../src/services/FolderService';
+import * as items from '../../src/services/ItemService';
+import * as vaults from '../../src/services/VaultService';
+
+const uuid = (n: number) =>
+	`0193a000-0000-7000-8000-${n.toString(16).padStart(12, '0')}`;
+const V = uuid(1);
+const I = uuid(2);
+const fields = {
+	itemKey: 'wv1.xc20p.a.b',
+	itemKeyVersion: 1,
+	vaultKeyVersion: 1,
+	schemaVersion: 1,
+};
+
+beforeEach(async () => {
+	await prisma.user.deleteMany();
+	await prisma.vault.deleteMany();
+	for (const id of ['u1', 'u2']) {
+		await prisma.user.create({
+			data: { id, name: id, email: `${id}@example.com` },
+		});
+	}
+	await vaults.create('u1', {
+		id: V,
+		name: 'wv1.xc20p.a.b',
+		keyVersion: 1,
+		grant: { envelope: 'wv1.x25519-xc20p.a.b.c' },
+	});
+	await items.create('u1', { ...fields, id: I, vaultId: V, data: 'd0' });
+});
+
+test('two updates with the same revision: exactly one wins, history keeps the loser out', async () => {
+	const results = await Promise.allSettled([
+		items.update('u1', I, 1, { data: 'a' }),
+		items.update('u1', I, 1, { data: 'b' }),
+	]);
+	expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+	const lost = results.find((r) => r.status === 'rejected');
+	expect(lost).toMatchObject({ reason: { status: 409, code: 'S-CF' } });
+	expect(await prisma.itemHistory.count({ where: { itemId: I } })).toBe(1);
+});
+
+test('history is trimmed to 100, purge leaves a tombstone', async () => {
+	for (let rev = 1; rev <= 105; rev++) {
+		await items.update('u1', I, rev, { data: `d${rev}` });
+	}
+	const rows = await prisma.itemHistory.findMany({ where: { itemId: I } });
+	expect(rows).toHaveLength(100);
+	expect(Math.min(...rows.map((r) => r.revision))).toBe(6);
+
+	await items.trash('u1', I, 106);
+	await items.purge('u1', I, 107);
+	const tomb = await prisma.item.findUniqueOrThrow({ where: { id: I } });
+	expect(tomb).toMatchObject({ data: null, itemKey: null, revision: 108 });
+	expect(tomb.purgedAt).not.toBeNull();
+	expect(await prisma.itemHistory.count({ where: { itemId: I } })).toBe(0);
+	await expect(items.trash('u1', I, 108)).rejects.toMatchObject({
+		code: 'IT-NF',
+	});
+});
+
+test('other user: 404; vault delete needs all items purged', async () => {
+	await expect(vaults.requireAccess('u2', V, 'read')).rejects.toMatchObject({
+		status: 404,
+	});
+	await expect(vaults.remove('u1', V, 1)).rejects.toMatchObject({
+		code: 'VA-NE',
+	});
+	await items.trash('u1', I, 1);
+	await items.purge('u1', I, 2);
+	await vaults.remove('u1', V, 1);
+	expect(await prisma.vault.count()).toBe(0);
+});
+
+test('folder subtree delete and item meta revisions', async () => {
+	await folders.create('u1', { id: uuid(10), name: 'a' });
+	await folders.create('u1', { id: uuid(11), name: 'b', parentId: uuid(10) });
+	await expect(
+		folders.update('u1', uuid(10), 1, { parentId: uuid(11) })
+	).rejects.toMatchObject({ code: 'F-CY' });
+	await folders.remove('u1', uuid(10), 1);
+	const rows = await prisma.folder.findMany();
+	expect(rows.every((f) => f.deletedAt)).toBe(true);
+
+	await folders.putMeta('u1', I, 0, 'm1');
+	await expect(folders.putMeta('u1', I, 0, 'm2')).rejects.toMatchObject({
+		code: 'S-CF',
+	});
+	await folders.putMeta('u1', I, 1, 'm2');
+});
