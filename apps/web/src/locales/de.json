@@ -324,7 +324,10 @@
 			"SSH_UNKNOWN_FORMAT": "Das ist kein bekanntes SSH-Schlüsselformat.",
 			"SSH_UNSUPPORTED": "Diese Art von SSH-Schlüssel wird nicht unterstützt.",
 			"SSH_MALFORMED": "Dieser SSH-Schlüssel ist beschädigt.",
-			"SSH_GENERATE": "Der Schlüssel konnte nicht erzeugt werden."
+			"SSH_GENERATE": "Der Schlüssel konnte nicht erzeugt werden.",
+			"FILE_TOO_LARGE": "Diese Datei ist zu groß.",
+			"FILE_INVALID_TYPE": "Dieser Dateityp wird nicht akzeptiert.",
+			"TOO_MANY_FILES": "Wähle nur eine Datei."
 		}
 	}
 }

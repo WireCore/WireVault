@@ -129,19 +129,22 @@
 		}
 	}
 
+	/// Whether the editor may be left: true if nothing changed or the user
+	/// agrees to discard the changes.
+	async function leave() {
+		if (JSON.stringify(draft.value) === baseJson) return true;
+		return confirm({
+			title: t('editor.discardTitle'),
+			description: t('editor.discardBody'),
+			confirmLabel: t('editor.discard'),
+			cancelLabel: t('editor.keepEditing'),
+			status: 'danger',
+		});
+	}
+	defineExpose({ leave });
+
 	async function cancel() {
-		if (
-			JSON.stringify(draft.value) !== baseJson &&
-			!(await confirm({
-				title: t('editor.discardTitle'),
-				description: t('editor.discardBody'),
-				confirmLabel: t('editor.discard'),
-				cancelLabel: t('editor.keepEditing'),
-				status: 'danger',
-			}))
-		)
-			return;
-		emit('cancel');
+		if (await leave()) emit('cancel');
 	}
 </script>
 
