@@ -15,6 +15,7 @@ pub enum CoreError {
     TotpInvalid,
     GeneratorOptions,
     SshGenerate,
+    SshExport,
     ExportInvalid,
     /// Not recognized or broken; carries the 1-based CSV row or JSON item when known.
     ImportFormat(Option<usize>),
@@ -40,6 +41,7 @@ impl CoreError {
             Self::TotpInvalid => "TOTP_INVALID",
             Self::GeneratorOptions => "GENERATOR_OPTIONS",
             Self::SshGenerate => "SSH_GENERATE",
+            Self::SshExport => "SSH_EXPORT",
             Self::ExportInvalid => "EXPORT_INVALID",
             Self::ImportFormat(_) => "IMPORT_FORMAT",
             Self::ImportEncoding => "IMPORT_ENCODING",

@@ -4,7 +4,7 @@
 use aes::{Aes128, Aes192, Aes256};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
+use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use des::TdesEde3;
 use md5::{Digest, Md5};
 use zeroize::Zeroizing;
@@ -105,4 +105,29 @@ pub fn decrypt(
     };
     buf.truncate(n);
     Ok(buf)
+}
+
+/// Encrypts a DER structure into a `Proc-Type: 4,ENCRYPTED` PEM block (AES-256-CBC).
+pub fn encrypt(label: &str, der: &[u8], passphrase: &str) -> Result<Zeroizing<String>, SshError> {
+    let mut iv = [0u8; 16];
+    getrandom::fill(&mut iv).map_err(malformed)?;
+    // OpenSSL uses the first 8 IV bytes as the salt.
+    let key = bytes_to_key(passphrase.as_bytes(), &iv[..8], 32);
+    let mut buf = Zeroizing::new(vec![0u8; (der.len() / 16 + 1) * 16]);
+    buf[..der.len()].copy_from_slice(der);
+    let encrypted = cbc::Encryptor::<Aes256>::new_from_slices(&key, &iv)
+        .map_err(malformed)?
+        .encrypt_padded::<Pkcs7>(&mut buf, der.len())
+        .map_err(malformed)?;
+    let iv_hex: String = iv.iter().map(|b| format!("{b:02X}")).collect();
+    let mut out = Zeroizing::new(format!(
+        "-----BEGIN {label}-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,{iv_hex}\n\n"
+    ));
+    let b64 = STANDARD.encode(encrypted);
+    for line in b64.as_bytes().chunks(64) {
+        out.push_str(core::str::from_utf8(line).map_err(malformed)?);
+        out.push('\n');
+    }
+    out.push_str(&format!("-----END {label}-----\n"));
+    Ok(out)
 }
