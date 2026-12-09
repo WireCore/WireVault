@@ -50,7 +50,7 @@ const vectors = JSON.parse(
 	account: {
 		envelope: string;
 		key_id: number;
-		kind: 'password';
+		kind: 'password' | 'recovery_code';
 		m: number;
 		t: number;
 		p: number;
@@ -309,4 +309,5 @@ test('a wrap produced by native rust unlocks in wasm', () => {
 		);
 		expect(hasKey(h)).toBe(true);
 	}
+	expect(vectors.account.map((v) => v.kind)).toContain('recovery_code');
 });

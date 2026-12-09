@@ -84,12 +84,24 @@ fn aad_vectors() {
 
 #[test]
 fn account_vectors() {
+    assert!(
+        vectors()["account"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "recovery_code"),
+        "recovery_code vector missing"
+    );
     for c in vectors()["account"].as_array().unwrap() {
         let (user_id, key_id) = (
             c["user_id"].as_str().unwrap(),
             c["key_id"].as_u64().unwrap() as u32,
         );
-        assert_eq!(c["kind"], "password");
+        let kind = match c["kind"].as_str().unwrap() {
+            "password" => WrapKind::Password,
+            "recovery_code" => WrapKind::RecoveryCode,
+            other => panic!("unknown kind {other}"),
+        };
         let params = KdfParams {
             m: c["m"].as_u64().unwrap() as u32,
             t: c["t"].as_u64().unwrap() as u32,
@@ -99,7 +111,7 @@ fn account_vectors() {
         let built = testing::account_wrap_with(
             user_id,
             key_id,
-            WrapKind::Password,
+            kind,
             c["password"].as_str().unwrap(),
             &private,
             arr(c, "salt_hex"),
@@ -115,7 +127,7 @@ fn account_vectors() {
         let k = unlock(
             user_id,
             key_id,
-            WrapKind::Password,
+            kind,
             c["password"].as_str().unwrap(),
             &wrap,
             &arr(c, "public_key_hex"),
@@ -123,7 +135,7 @@ fn account_vectors() {
         .unwrap();
         assert_eq!(*k, private);
         assert_eq!(
-            hex::encode(aad::user_key(user_id, key_id, WrapKind::Password)),
+            hex::encode(aad::user_key(user_id, key_id, kind)),
             c["user_key_aad_hex"].as_str().unwrap()
         );
     }

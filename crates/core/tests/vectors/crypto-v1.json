@@ -31,6 +31,21 @@
       "t": 2,
       "user_id": "u1",
       "user_key_aad_hex": "776972657661756c742f757365722d6b65792f76310000000002753100000004000000010000000870617373776f7264"
+    },
+    {
+      "envelope": "wv1.xc20p.eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6P.b6TBEnIRtyT-QUXntHtbtEjXAADPWyM2zU4tH72dBB2MDWYQHQCDFx2Pju02Lu5O",
+      "key_id": 1,
+      "kind": "recovery_code",
+      "m": 19456,
+      "nonce_hex": "78797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+      "p": 1,
+      "password": "7kq2 9xfd m3ht ovwb c4zr gn8j",
+      "private_key_hex": "28292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647",
+      "public_key_hex": "492f1cb85847ffc7bb427865f64c5e8041ec0499b37a1da945a15b4102af027e",
+      "salt_hex": "68696a6b6c6d6e6f7071727374757677",
+      "t": 2,
+      "user_id": "u1",
+      "user_key_aad_hex": "776972657661756c742f757365722d6b65792f76310000000002753100000004000000010000000d7265636f766572795f636f6465"
     }
   ],
   "aead": [
