@@ -39,6 +39,10 @@ fn setup_creates_eight_distinct_recovery_codes_with_labels() {
         assert!(is_code(&r.code));
         assert_eq!(r.label, r.code[..4]);
     }
+    let mut labels: Vec<&str> = s.recovery.iter().map(|r| r.label.as_str()).collect();
+    labels.sort();
+    labels.dedup();
+    assert_eq!(labels.len(), RECOVERY_CODE_COUNT);
     codes.sort();
     codes.dedup();
     assert_eq!(codes.len(), RECOVERY_CODE_COUNT);
@@ -159,4 +163,29 @@ fn code_with_character_outside_the_alphabet_does_not_unlock() {
 #[test]
 fn recovery_label_is_first_group() {
     assert_eq!(recovery::label(" wt7k-4m2p"), "WT7K");
+}
+
+#[test]
+fn serde_shape_is_pinned() {
+    let w = shared().password.clone();
+    // serde_json has no bytes type; a bytes-aware serializer would not emit a sequence.
+    let v = serde_json::to_value(&w).unwrap();
+    for k in ["kdfSalt", "kdfParams", "envelope"] {
+        assert!(v.get(k).is_some(), "{k}");
+    }
+    assert_eq!(
+        serde_json::to_string(&WrapKind::Password).unwrap(),
+        "\"password\""
+    );
+    assert_eq!(
+        serde_json::to_string(&WrapKind::RecoveryCode).unwrap(),
+        "\"recovery_code\""
+    );
+    // kind text in serde must equal the AAD text
+    for k in [WrapKind::Password, WrapKind::RecoveryCode] {
+        let json = serde_json::to_string(&k).unwrap();
+        let aad = wirevault_core::crypto::aad::user_key("u", 1, k);
+        let text = json.trim_matches('"').as_bytes();
+        assert!(aad.windows(text.len()).any(|x| x == text));
+    }
 }

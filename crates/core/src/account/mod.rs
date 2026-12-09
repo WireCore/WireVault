@@ -33,6 +33,7 @@ impl WrapKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretWrap {
+    #[serde(with = "serde_bytes")]
     pub kdf_salt: [u8; 16],
     pub kdf_params: KdfParams,
     pub envelope: String,
@@ -114,13 +115,22 @@ pub fn new_recovery_codes(
     key_id: u32,
     private_key: &[u8; 32],
 ) -> Result<Vec<RecoveryCode>, CoreError> {
+    let mut labels: Vec<String> = Vec::with_capacity(RECOVERY_CODE_COUNT);
     (0..RECOVERY_CODE_COUNT)
         .map(|_| {
-            let code = recovery::new_code()?;
+            // Labels (20 bits) identify the wrap; re-roll on a collision.
+            let code = loop {
+                let c = recovery::new_code()?;
+                let l = recovery::label(&c);
+                if !labels.contains(&l) {
+                    labels.push(l);
+                    break c;
+                }
+            };
             let wrap =
                 wrap_private_key(user_id, key_id, WrapKind::RecoveryCode, &code, private_key)?;
             Ok(RecoveryCode {
-                label: recovery::label(&code),
+                label: labels.last().cloned().expect("pushed above"),
                 code,
                 wrap,
             })
