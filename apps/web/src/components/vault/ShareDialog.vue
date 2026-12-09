@@ -1,0 +1,199 @@
+<script setup lang="ts">
+	import { computed, ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Dialog,
+		DialogContent,
+		NativeSelect,
+	} from '@wirecore/wirelayer-vue';
+	import { listMembers, type MemberDto } from '../../lib/orgApi';
+	import {
+		listGrants,
+		revokeGrant,
+		updateGrant,
+		type GrantDto,
+		type VaultRole,
+	} from '../../lib/vaultApi';
+	import { useItemsStore } from '../../stores/items';
+	import { useOrgsStore } from '../../stores/orgs';
+	import { useSessionStore } from '../../stores/session';
+	import { useVaultStore } from '../../stores/vault';
+	import { useOrgErrorText } from '../org/errorText';
+	import Fingerprint from '../org/Fingerprint.vue';
+
+	// The grants of an org vault; only for `manage`, the server checks it again.
+	const props = defineProps<{ vaultId: string }>();
+	const open = defineModel<boolean>('open', { required: true });
+	const { t } = useI18n();
+	const errorText = useOrgErrorText();
+	const items = useItemsStore();
+	const proven = <T,>(action: () => Promise<T>) =>
+		useVaultStore().withProof(action);
+
+	const grants = ref<GrantDto[]>([]);
+	const members = ref<MemberDto[]>([]);
+	const role = ref<VaultRole>('read');
+	const error = ref('');
+	const busy = ref(false);
+	const orgId = computed(
+		() => items.vaults.find((v) => v.id === props.vaultId)?.orgId
+	);
+	const adminsSee = computed(
+		() =>
+			useOrgsStore().orgs.find((o) => o.id === orgId.value)?.policy
+				.adminsSeeAllVaults
+	);
+	const roles = (['read', 'write', 'manage'] as const).map((value) => ({
+		value,
+		label: t(`vault.roles.${value}`),
+	}));
+	type MemberGrant = Extract<GrantDto, { granteeType: 'member' }>;
+	const memberGrants = computed(() =>
+		grants.value.filter((g): g is MemberGrant => g.granteeType === 'member')
+	);
+	// Everyone who has no access yet, except yourself.
+	const candidates = computed(() => {
+		const have = new Set(memberGrants.value.map((g) => g.memberId));
+		const me = useSessionStore().user?.id;
+		return members.value.filter(
+			(m) => !have.has(m.memberId) && m.userId !== me
+		);
+	});
+
+	// Runs a change and reads the list again, also after a failure: the
+	// answers of the grant routes carry no list.
+	async function run(action: () => Promise<unknown>) {
+		busy.value = true;
+		error.value = '';
+		try {
+			await action();
+		} catch (e) {
+			error.value = errorText(e);
+		}
+		try {
+			if (orgId.value) {
+				const id = props.vaultId;
+				[grants.value, members.value] = await Promise.all([
+					proven(() => listGrants(id)),
+					proven(() => listMembers(orgId.value!)),
+				]);
+			}
+		} catch (e) {
+			error.value ||= errorText(e);
+		} finally {
+			busy.value = false;
+		}
+	}
+
+	watch(
+		open,
+		(now) => {
+			if (!now) return;
+			role.value = 'read';
+			void run(async () => {});
+		},
+		{ immediate: true }
+	);
+
+	const add = (memberId: string) =>
+		run(() => items.grant(props.vaultId, memberId, role.value));
+	const change = (g: MemberGrant, next: string) =>
+		next !== g.role &&
+		run(() =>
+			proven(() => updateGrant(props.vaultId, g.id, next as VaultRole))
+		);
+	const remove = (g: MemberGrant) =>
+		run(() => proven(() => revokeGrant(props.vaultId, g.id)));
+</script>
+
+<template>
+	<Dialog v-model:open="open">
+		<DialogContent :title="t('vault.share.title')">
+			<div class="flex flex-col gap-4">
+				<Alert
+					v-if="adminsSee"
+					status="info"
+					data-testid="share-admins"
+					>{{ t('vault.share.adminsSee') }}</Alert
+				>
+				<Alert v-if="error" status="danger" data-testid="share-error">{{
+					error
+				}}</Alert>
+				<section class="flex flex-col gap-2">
+					<h3 class="font-semibold">{{ t('vault.share.access') }}</h3>
+					<p v-if="!memberGrants.length">
+						{{ t('vault.share.none') }}
+					</p>
+					<ul class="flex flex-col gap-2">
+						<li
+							v-for="g in memberGrants"
+							:key="g.id"
+							:data-testid="`grant-${g.memberId}`"
+							class="flex flex-wrap items-center gap-2"
+						>
+							<span>{{ g.name || g.email }} ({{ g.email }})</span>
+							<NativeSelect
+								:model-value="g.role"
+								:items="roles"
+								:disabled="busy"
+								:aria-label="t('orgs.role')"
+								data-testid="grant-role"
+								@update:model-value="
+									change(g, $event as string)
+								"
+							/>
+							<Button
+								variant="secondary"
+								size="sm"
+								:disabled="busy"
+								data-testid="grant-remove"
+								@click="remove(g)"
+								>{{ t('orgs.remove') }}</Button
+							>
+						</li>
+					</ul>
+				</section>
+				<section class="flex flex-col gap-2">
+					<h3 class="font-semibold">{{ t('vault.share.add') }}</h3>
+					<label class="flex items-center gap-2">
+						<span class="text-sm font-medium">{{
+							t('orgs.role')
+						}}</span>
+						<NativeSelect
+							v-model="role"
+							:items="roles"
+							data-testid="share-role"
+						/>
+					</label>
+					<ul class="flex flex-col gap-2">
+						<li
+							v-for="m in candidates"
+							:key="m.memberId"
+							:data-testid="`candidate-${m.memberId}`"
+							:class="[
+								'flex flex-wrap items-center gap-2',
+								!m.key && 'opacity-60',
+							]"
+						>
+							<span>{{ m.name || m.email }} ({{ m.email }})</span>
+							<Fingerprint
+								:public-key="m.key?.publicKey ?? null"
+							/>
+							<span v-if="!m.key" class="text-sm">{{
+								t('vault.share.noKey')
+							}}</span>
+							<Button
+								size="sm"
+								:disabled="busy || !m.key"
+								@click="add(m.memberId)"
+								>{{ t('vault.share.addButton') }}</Button
+							>
+						</li>
+					</ul>
+				</section>
+			</div>
+		</DialogContent>
+	</Dialog>
+</template>

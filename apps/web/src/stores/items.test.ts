@@ -41,6 +41,8 @@ const api = vi.hoisted(() => ({
 	createFolder: vi.fn(),
 	itemHistory: vi.fn(),
 	createGrant: vi.fn(),
+	renameVault: vi.fn(),
+	deleteVault: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/vaultApi', async (original) => ({
@@ -799,4 +801,26 @@ test('vault_org requests are fulfilled only for keys opened through that org, wh
 		['r3', 'wv1.vault-org'],
 	]);
 	expect(orgs.lastError).toBeNull();
+});
+
+test('load keeps keyStale; renameVault seals the name with the vault key; deleteVault reloads', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(
+		syncOf({ vaults: [{ ...vaultDto, keyStale: true }] })
+	);
+	await items.load();
+	expect(items.vaults[0].keyStale).toBe(true);
+
+	crypto.sealVaultName.mockResolvedValue('wv1.xc20p.n.n');
+	api.renameVault.mockResolvedValue({ revision: 2 });
+	await items.renameVault('v1', 'Renamed');
+	expect(crypto.sealVaultName).toHaveBeenCalledWith(60, 'v1', 1, 'Renamed');
+	expect(api.renameVault).toHaveBeenCalledWith('v1', 1, 'wv1.xc20p.n.n');
+	expect(items.vaults[0]).toMatchObject({ name: 'Renamed', revision: 2 });
+
+	api.deleteVault.mockResolvedValue(undefined);
+	api.sync.mockClear();
+	await items.deleteVault('v1');
+	expect(api.deleteVault).toHaveBeenCalledWith('v1', 2);
+	expect(api.sync).toHaveBeenCalled();
 });

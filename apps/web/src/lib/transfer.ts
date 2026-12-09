@@ -13,6 +13,7 @@ import {
 	type ImportApi,
 } from '../crypto/cryptoApi';
 import { i18n } from '../i18n';
+import { targetVault } from '../components/vault/model';
 import { useItemsStore } from '../stores/items';
 import { useVaultStore } from '../stores/vault';
 import { uuidv7 } from './uuid';
@@ -245,13 +246,15 @@ export type ImportOutcome = {
 export async function runImport(
 	result: ImportResultJs,
 	signal: AbortSignal,
-	onProgress: (progress: ImportProgress) => void
+	onProgress: (progress: ImportProgress) => void,
+	// A vault with `write`; default: the first private one.
+	target?: string
 ): Promise<ImportOutcome> {
 	const store = useItemsStore();
 	const ctx = store.transferContext();
 	const guard = guardOf(ctx.alive, signal);
-	const vaultId = store.vaults.find((v) => ctx.vaultKeys.has(v.id))?.id;
-	if (!vaultId || ctx.dataKey === undefined)
+	const vaultId = targetVault(store.vaults, target);
+	if (!vaultId || !ctx.vaultKeys.has(vaultId) || ctx.dataKey === undefined)
 		throw new Error('VAULT_NOT_FOUND');
 	const vk = ctx.vaultKeys.get(vaultId)!;
 	const dataKey = ctx.dataKey;

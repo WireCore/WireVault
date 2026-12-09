@@ -7,6 +7,7 @@
 		Button,
 		Field,
 		FileUpload,
+		NativeSelect,
 		PasswordInput,
 		Progress,
 		confirm,
@@ -28,6 +29,7 @@
 	import { useItemsStore } from '../../stores/items';
 	import { useSessionStore } from '../../stores/session';
 	import { useVaultStore } from '../../stores/vault';
+	import { canWrite, targetVault } from '../vault/model';
 	import CsvMapping from './CsvMapping.vue';
 	import { useTransferError } from './transferError';
 
@@ -41,6 +43,18 @@
 	const items = useItemsStore();
 	const vault = useVaultStore();
 	const session = useSessionStore();
+
+	// Every vault with write; the first private one until the user picks.
+	const picked = ref('');
+	const target = computed({
+		get: () => picked.value || targetVault(items.vaults) || '',
+		set: (id: string) => (picked.value = id),
+	});
+	const targets = computed(() =>
+		items.vaults
+			.filter((v) => canWrite(items.vaults, v.id))
+			.map((v) => ({ value: v.id, label: v.name }))
+	);
 
 	const step = ref<Step>('file');
 	const error = ref('');
@@ -210,9 +224,14 @@
 		error.value = '';
 		progress.value = { phase: 'seal', done: 0, total: parsed.items.length };
 		try {
-			outcome.value = await runImport(parsed, signal, (p) => {
-				if (!signal.aborted) progress.value = p;
-			});
+			outcome.value = await runImport(
+				parsed,
+				signal,
+				(p) => {
+					if (!signal.aborted) progress.value = p;
+				},
+				target.value
+			);
 			result.value = null;
 			step.value = 'done';
 		} catch (e) {
@@ -294,6 +313,16 @@
 					})
 				}}
 			</p>
+			<label v-if="targets.length > 1" class="flex flex-col gap-1">
+				<span class="text-sm font-medium">{{
+					t('transfer.target')
+				}}</span>
+				<NativeSelect
+					v-model="target"
+					:items="targets"
+					data-testid="import-target"
+				/>
+			</label>
 			<Alert v-if="items.items.size" status="warn">{{
 				t('transfer.nonEmpty')
 			}}</Alert>
