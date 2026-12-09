@@ -9,6 +9,12 @@ const crypto = vi.hoisted(() => ({
 	newRecoveryCodes: vi.fn(),
 	releaseKey: vi.fn(),
 	lockAll: vi.fn(),
+	publicKeyOf: vi.fn(),
+	proveKeyPossession: vi.fn(),
+}));
+const vaultApi = vi.hoisted(() => ({
+	proofChallenge: vi.fn(),
+	sendProof: vi.fn(),
 }));
 const keys = vi.hoisted(() => ({
 	getMyKeys: vi.fn(),
@@ -19,6 +25,7 @@ const keys = vi.hoisted(() => ({
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/keysApi', () => keys);
+vi.mock('../lib/vaultApi', () => vaultApi);
 vi.mock('../lib/authClient', () => ({
 	authClient: {
 		getSession: () =>
@@ -29,6 +36,7 @@ vi.mock('../lib/authClient', () => ({
 
 import { createAppRouter } from '../router';
 import { useSessionStore } from './session';
+import { useItemsStore } from './items';
 import { useVaultStore } from './vault';
 
 const STRONG = 'correct horse battery staple 42!';
@@ -73,6 +81,13 @@ beforeEach(() => {
 		password: wrap(9),
 		recovery: codes,
 		keyHandle: 5,
+	});
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(7));
+	crypto.proveKeyPossession.mockResolvedValue(new Uint8Array(32).fill(9));
+	vaultApi.proofChallenge.mockResolvedValue({
+		id: 'c1',
+		serverPublicKey: new Uint8Array(32).fill(1),
+		nonce: new Uint8Array(32).fill(2),
 	});
 });
 afterEach(async () => {
@@ -346,4 +361,147 @@ test('recover normalizes the code like the core before picking the label', async
 	await vault.recover(' o-a l1-xxxx', STRONG);
 	expect(crypto.unlockAccount).toHaveBeenCalledOnce();
 	expect(keys.markRecoveryUsed).toHaveBeenCalledWith('r1');
+});
+
+const passwordWrap = () =>
+	stored([
+		{ id: 'w1', type: 'password', label: null, usedAt: null, ...wrap(1) },
+	]);
+
+test('unlock runs the possession proof before loading items', async () => {
+	const vault = store();
+	keys.getMyKeys.mockResolvedValue(passwordWrap());
+	crypto.unlockAccount.mockResolvedValue(3);
+	await vault.unlock('x');
+	expect(crypto.proveKeyPossession).toHaveBeenCalledWith(
+		3,
+		new Uint8Array(32).fill(1),
+		new Uint8Array(32).fill(2)
+	);
+	expect(vaultApi.sendProof).toHaveBeenCalledWith(
+		'c1',
+		new Uint8Array(32).fill(9)
+	);
+	// Items load only through the unlocked keys, which exist after the proof.
+	expect(vault.unlockedKeys()).toEqual({
+		handle: 3,
+		publicKey: new Uint8Array(32).fill(7),
+	});
+});
+
+test('a failed proof releases the handle and leaves the vault locked', async () => {
+	const vault = store();
+	keys.getMyKeys.mockResolvedValue(passwordWrap());
+	crypto.unlockAccount.mockResolvedValue(3);
+	vaultApi.sendProof.mockRejectedValue(apiError('K-PF', 403));
+	await expect(vault.unlock('x')).rejects.toMatchObject({ code: 'K-PF' });
+	expect(crypto.releaseKey).toHaveBeenCalledWith(3);
+	expect(vault.status).toBe('locked');
+	expect(() => vault.unlockedKeys()).toThrow('LOCKED');
+});
+
+test('recover proves possession before replacing the password wrap', async () => {
+	const vault = store();
+	keys.getMyKeys.mockResolvedValue(
+		stored([
+			{
+				id: 'r1',
+				type: 'recovery_code',
+				label: 'AAAA',
+				usedAt: null,
+				...wrap(1),
+			},
+		])
+	);
+	crypto.unlockAccount.mockResolvedValue(8);
+	crypto.rewrapPassword.mockResolvedValue(wrap(4));
+	const order: string[] = [];
+	vaultApi.sendProof.mockImplementation(async () => void order.push('proof'));
+	keys.replacePasswordWrap.mockImplementation(
+		async () => void order.push('replace')
+	);
+	keys.markRecoveryUsed.mockImplementation(
+		async () => void order.push('used')
+	);
+	await vault.recover('AAAA-1', STRONG);
+	expect(order).toEqual(['proof', 'replace', 'used']);
+});
+
+test('a K-PR answer triggers one new proof and a retry', async () => {
+	const vault = store();
+	await vault.setup(STRONG);
+	vault.acknowledgeCodes();
+	keys.getMyKeys.mockResolvedValue(stored([]));
+	crypto.rewrapPassword.mockResolvedValue(wrap(4));
+	vaultApi.sendProof.mockClear();
+	keys.replacePasswordWrap
+		.mockRejectedValueOnce(apiError('K-PR', 403))
+		.mockResolvedValue(undefined);
+	await vault.changeMasterPassword('another horse battery staple 77!');
+	expect(vaultApi.sendProof).toHaveBeenCalledOnce();
+	expect(keys.replacePasswordWrap).toHaveBeenCalledTimes(2);
+});
+
+test('regenerate codes: lost PUT response with matching labels on reload → codes shown', async () => {
+	const vault = store();
+	await vault.setup(STRONG);
+	vault.acknowledgeCodes();
+	crypto.newRecoveryCodes.mockResolvedValue(codes);
+	keys.replaceRecoveryWraps.mockRejectedValue(new TypeError('network'));
+	const recovery = (label: string) => ({
+		id: label,
+		type: 'recovery_code',
+		label,
+		usedAt: null,
+		...wrap(1),
+	});
+	keys.getMyKeys.mockResolvedValue(
+		stored(codes.map((c) => recovery(c.label)))
+	);
+	await vault.regenerateRecoveryCodes();
+	expect(vault.recoveryCodes).toEqual(codes.map((c) => c.code));
+
+	// The server still has the old set: nothing is shown, the error stays.
+	vault.acknowledgeCodes();
+	keys.getMyKeys.mockResolvedValue(stored([recovery('OLD1')]));
+	await expect(vault.regenerateRecoveryCodes()).rejects.toThrow('network');
+	expect(vault.recoveryCodes).toEqual([]);
+});
+
+test('lock clears items, folders, metas and releases handles before status changes', async () => {
+	const vault = store();
+	await vault.setup(STRONG);
+	vault.acknowledgeCodes();
+	const items = useItemsStore();
+	items.items.set('i1', {} as never);
+	items.folders.push({ id: 'f', parentId: null, name: 'n', revision: 1 });
+	items.metas.set('i1', {} as never);
+	const seen: unknown[] = [];
+	crypto.lockAll.mockImplementation(async () => {
+		seen.push(
+			items.items.size,
+			items.folders.length,
+			items.metas.size,
+			vault.status
+		);
+	});
+	await vault.lock();
+	// Cleared and `lockAll` running while the status was still unlocked.
+	expect(seen).toEqual([0, 0, 0, 'unlocked']);
+	expect(vault.status).toBe('locked');
+});
+
+test('auto-lock activity listeners run in the capture phase', async () => {
+	vi.useFakeTimers();
+	const vault = store();
+	localStorage.setItem('wirevault.autoLockMinutes', '2');
+	await vault.setup(STRONG);
+	const child = document.createElement('button');
+	document.body.append(child);
+	child.addEventListener('pointerdown', (e) => e.stopPropagation());
+	vi.advanceTimersByTime(119_000);
+	child.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+	vi.advanceTimersByTime(2_000);
+	expect(crypto.lockAll).not.toHaveBeenCalled();
+	child.remove();
 });

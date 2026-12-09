@@ -91,6 +91,18 @@ export default defineConfig(
 					],
 				},
 			],
+			// `import * as w` would bypass the import ban above.
+			'no-restricted-syntax': [
+				'error',
+				{
+					selector: 'MemberExpression[property.name=/^unsafe/]',
+					message: 'unsafe* functions hand secret bytes to JS.',
+				},
+				{
+					selector: 'ImportSpecifier[imported.name=/^unsafe/]',
+					message: 'unsafe* functions hand secret bytes to JS.',
+				},
+			],
 		},
 	},
 	{

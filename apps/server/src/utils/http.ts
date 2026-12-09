@@ -8,7 +8,9 @@ export class HttpError extends Error {
 	constructor(
 		readonly status: number,
 		readonly code: ErrorCodes,
-		readonly detail?: string
+		readonly detail?: string,
+		/// Extra fields for the response body, e.g. `{ current }` on 409 S-CF.
+		readonly body?: object
 	) {
 		super(code);
 	}
@@ -18,7 +20,7 @@ export function sendError(reply: FastifyReply, error: unknown) {
 	if (error instanceof HttpError) {
 		return reply
 			.status(error.status)
-			.send({ code: error.code, detail: error.detail });
+			.send({ ...error.body, code: error.code, detail: error.detail });
 	}
 	reply.log.error(error);
 	return reply.status(500).send({ code: 'INTERNAL' });

@@ -21,9 +21,7 @@
 		"toLogin": "Schon ein Konto? Anmelden"
 	},
 	"home": {
-		"title": "Willkommen",
 		"signedInAs": "Angemeldet als {email}",
-		"locked": "Der Tresor ist gesperrt.",
 		"signOut": "Abmelden",
 		"settings": "Einstellungen",
 		"admin": "Verwaltung"
@@ -60,7 +58,86 @@
 		"recovered": "Dein Tresor ist entsperrt und das Master-Passwort geändert. Der benutzte Recovery-Code ist verbraucht: Erzeuge bald neue Recovery-Codes.",
 		"recoveredContinue": "Weiter",
 		"keysExisted": "Dieses Konto hat bereits Schlüssel. Falls du keine Recovery-Codes gespeichert hast, erzeuge nach dem Entsperren in den Einstellungen neue.",
-		"recoveredUnmarked": "Der Recovery-Code konnte auf dem Server nicht als benutzt markiert werden. Dein Tresor ist entsperrt; dieser Code funktioniert eventuell noch, verlass dich also nicht darauf und erzeuge bald neue Recovery-Codes."
+		"recoveredUnmarked": "Der Recovery-Code konnte auf dem Server nicht als benutzt markiert werden. Dein Tresor ist entsperrt; dieser Code funktioniert eventuell noch, verlass dich also nicht darauf und erzeuge bald neue Recovery-Codes.",
+		"unreadableName": "Name nicht lesbar",
+		"defaultName": "Privat",
+		"backToUnlock": "Zurück zum Entsperren",
+		"recoveryNotSaved": "Die neuen Wiederherstellungscodes konnten nicht gespeichert werden. Deine alten Codes gelten weiter.",
+		"show": "Anzeigen",
+		"hide": "Verbergen",
+		"unsupportedField": "Dieses Feld wird von dieser Version nicht unterstützt.",
+		"unreadable": "Dieser Eintrag kann nicht gelesen werden.",
+		"totpRemaining": "noch {seconds} s",
+		"totpInvalid": "Das Geheimnis des Einmalpassworts ist ungültig.",
+		"search": "Suchen",
+		"sortBy": "Sortieren nach",
+		"sortName": "Name",
+		"sortModified": "Geändert",
+		"sortCreated": "Erstellt",
+		"sortLastUsed": "Zuletzt genutzt",
+		"filterAll": "Alle Einträge",
+		"filterFavorites": "Favoriten",
+		"filterTrash": "Papierkorb",
+		"sectionTypes": "Typen",
+		"sectionFolders": "Ordner",
+		"sectionTags": "Tags",
+		"navLabel": "Tresor",
+		"listLabel": "Einträge",
+		"empty": "Hier sind keine Einträge.",
+		"pickItem": "Wähle einen Eintrag, um die Details zu sehen.",
+		"loadFailed": "Der Tresor konnte nicht geladen werden.",
+		"copy": "{label} kopieren",
+		"lock": "Sperren",
+		"yes": "Ja",
+		"no": "Nein",
+		"untitled": "(ohne Titel)",
+		"sshType": "Schlüsseltyp",
+		"sshFingerprint": "Fingerabdruck",
+		"sshPublic": "Öffentlicher Schlüssel",
+		"sshPrivate": "Privater Schlüssel",
+		"modified": "Geändert {date}"
+	},
+	"organize": {
+		"newFolder": "Neuer Ordner",
+		"renameFolder": "Ordner umbenennen",
+		"moveFolder": "Ordner verschieben",
+		"deleteFolder": "Ordner löschen",
+		"folderName": "Ordnername",
+		"parentFolder": "In Ordner",
+		"topLevel": "Oberste Ebene",
+		"folderSave": "Speichern",
+		"deleteFolderTitle": "Diesen Ordner löschen?",
+		"deleteFolderBody": "Seine Unterordner werden mitgelöscht. Die Einträge bleiben und erscheinen ohne Ordner.",
+		"deleteConfirm": "Löschen",
+		"folder": "Ordner",
+		"noFolder": "Kein Ordner",
+		"favorite": "Favorit",
+		"tags": "Tags",
+		"tagsPlaceholder": "Tag hinzufügen",
+		"moveToTrash": "In den Papierkorb",
+		"restore": "Wiederherstellen",
+		"purge": "Endgültig löschen",
+		"purgeTitle": "Endgültig löschen?",
+		"purgeBody": "Dieser Eintrag und sein Verlauf sind dann unwiederbringlich weg.",
+		"emptyTrash": "Papierkorb leeren",
+		"emptyTrashTitle": "Papierkorb leeren?",
+		"emptyTrashBody": "Alle Einträge im Papierkorb werden endgültig gelöscht.",
+		"cancel": "Abbrechen",
+		"trashed": "Dieser Eintrag liegt im Papierkorb.",
+		"history": "Verlauf",
+		"historyTitle": "Verlauf des Eintrags",
+		"historyVersions": "Versionen",
+		"historyEmpty": "Es gibt keine älteren Versionen.",
+		"historyRevision": "Version {revision}",
+		"historyRestore": "Diese Version wiederherstellen",
+		"historyHint": "Unterschiede zwischen dieser Version und dem aktuellen Eintrag. Beim Wiederherstellen wird sie der neue aktuelle Stand; der bisherige Stand landet im Verlauf.",
+		"historyNoDiff": "Diese Version ist gleich dem aktuellen Eintrag.",
+		"diffChanged": "Geändert",
+		"diffAdded": "Nicht im aktuellen Eintrag",
+		"diffRemoved": "Nur im aktuellen Eintrag",
+		"diffVersion": "Diese Version",
+		"diffCurrent": "Aktuell",
+		"diffTitle": "Titel"
 	},
 	"errors": {
 		"generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
@@ -73,7 +150,12 @@
 		"EMAIL_NOT_VERIFIED": "Bitte bestätige zuerst deine E-Mail-Adresse.",
 		"PASSWORD_TOO_SHORT": "Das Login-Passwort ist zu kurz.",
 		"PASSWORD_TOO_LONG": "Das Login-Passwort ist zu lang.",
-		"INVALID_TOKEN": "Dieser Reset-Link ist ungültig oder abgelaufen."
+		"INVALID_TOKEN": "Dieser Reset-Link ist ungültig oder abgelaufen.",
+		"META_TOO_LARGE": "Zu viele oder zu lange Tags (höchstens 50 Tags mit je 64 Zeichen).",
+		"FOLDER_NAME_TOO_LONG": "Der Ordnername ist zu lang (höchstens 200 Zeichen).",
+		"F-CY": "Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner verschoben werden.",
+		"IT-TR": "Nur Einträge im Papierkorb können endgültig gelöscht werden.",
+		"S-CF": "Das wurde gerade woanders geändert. Bitte neu laden und erneut versuchen."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -127,5 +209,170 @@
 		"toLogin": "Zur Anmeldung",
 		"invalid": "Dieser Reset-Link ist ungültig oder abgelaufen.",
 		"confirm": "Login-Passwort wiederholen"
+	},
+	"offline": {
+		"title": "Server nicht erreichbar",
+		"subtitle": "Der Server hat nicht geantwortet. Prüfe deine Verbindung.",
+		"retry": "Erneut versuchen"
+	},
+	"templates": {
+		"login": {
+			"name": "Zugangsdaten",
+			"fields": {
+				"username": "Benutzername",
+				"password": "Passwort",
+				"url": "Webseite",
+				"totp": "Einmalpasswort",
+				"notes": "Notizen"
+			}
+		},
+		"note": {
+			"name": "Notiz",
+			"fields": {
+				"notes": "Notizen"
+			}
+		},
+		"card": {
+			"name": "Karte",
+			"fields": {
+				"cardholder": "Karteninhaber",
+				"number": "Kartennummer",
+				"expiry": "Ablaufdatum",
+				"cvv": "Sicherheitscode",
+				"pin": "PIN",
+				"notes": "Notizen"
+			}
+		},
+		"identity": {
+			"name": "Identität",
+			"fields": {
+				"firstName": "Vorname",
+				"lastName": "Nachname",
+				"email": "E-Mail",
+				"phone": "Telefon",
+				"address": "Adresse",
+				"birthDate": "Geburtsdatum",
+				"company": "Firma",
+				"notes": "Notizen"
+			}
+		},
+		"sshKey": {
+			"name": "SSH-Schlüssel",
+			"fields": {
+				"key": "Schlüssel",
+				"notes": "Notizen"
+			}
+		},
+		"apiCredential": {
+			"name": "API-Zugang",
+			"fields": {
+				"token": "Token",
+				"username": "Benutzername",
+				"url": "URL",
+				"expires": "Läuft ab",
+				"notes": "Notizen"
+			}
+		},
+		"sections": {
+			"env": "Umgebungsvariablen"
+		}
+	},
+	"editor": {
+		"title": "Titel",
+		"fieldName": "Feldname",
+		"sectionName": "Abschnittsname",
+		"newSection": "Neuer Abschnitt",
+		"addField": "Feld hinzufügen",
+		"fieldType": "Feldtyp",
+		"addUrl": "Weitere URL hinzufügen",
+		"addSection": "Abschnitt hinzufügen",
+		"removeField": "Entfernen",
+		"save": "Speichern",
+		"cancel": "Abbrechen",
+		"newItem": "Neuer Eintrag",
+		"newItemType": "Eintragstyp",
+		"edit": "Bearbeiten",
+		"generate": "Erzeugen",
+		"options": "Optionen, eine pro Zeile",
+		"noChoice": "Keine",
+		"unsupportedField": "Dieses Feld wird von dieser Version nicht unterstützt. Es bleibt unverändert erhalten.",
+		"changedElsewhere": "Der Eintrag wurde gerade woanders geändert. Bitte lade ihn neu und versuche es noch einmal.",
+		"conflictTitle": "Änderungen zusammengeführt",
+		"conflictBody": "Diese Felder wurden auf beiden Seiten geändert, deine Fassung wurde behalten: {fields}. Die andere Fassung bleibt im Verlauf des Eintrags.",
+		"discardTitle": "Änderungen verwerfen?",
+		"discardBody": "Deine Änderungen an diesem Eintrag sind nicht gespeichert.",
+		"discard": "Verwerfen",
+		"keepEditing": "Weiter bearbeiten",
+		"totpQr": "Oder ein Bild mit QR-Code wählen",
+		"totpQrNone": "In diesem Bild wurde kein QR-Code gefunden.",
+		"sshPaste": "Privaten Schlüssel einfügen",
+		"sshFile": "Oder eine Schlüsseldatei wählen",
+		"sshPassphrase": "Passphrase des Schlüssels",
+		"sshImport": "Schlüssel importieren",
+		"sshKind": "Schlüsseltyp",
+		"sshComment": "Kommentar",
+		"sshGenerate": "Neuen Schlüssel erzeugen",
+		"sshReplace": "Schlüssel ersetzen",
+		"sshPublicOnly": "Nur öffentlicher Schlüssel, dieser Eintrag enthält keinen privaten Schlüssel.",
+		"sshConverted": "Aus {format} umgewandelt.",
+		"sshGeneratingRsa": "Ein RSA-Schlüssel wird erzeugt, das kann einige Sekunden dauern.",
+		"sshWorking": "Wird verarbeitet",
+		"fieldTypes": {
+			"text": "Text",
+			"concealed": "Verborgener Text",
+			"url": "URL",
+			"email": "E-Mail",
+			"phone": "Telefon",
+			"number": "Zahl",
+			"multiline": "Notizen",
+			"totp": "Einmalpasswort",
+			"reference": "Verweis auf einen Eintrag",
+			"date": "Datum",
+			"monthYear": "Monat und Jahr",
+			"boolean": "Schalter",
+			"select": "Auswahl",
+			"address": "Adresse",
+			"sshKey": "SSH-Schlüssel"
+		},
+		"address": {
+			"street": "Straße",
+			"postalCode": "Postleitzahl",
+			"city": "Ort",
+			"region": "Region",
+			"country": "Land"
+		},
+		"generator": {
+			"title": "Passwort erzeugen",
+			"password": "Passwort",
+			"passphrase": "Passphrase",
+			"length": "Länge (4 bis 128)",
+			"lower": "Kleinbuchstaben",
+			"upper": "Großbuchstaben",
+			"digits": "Ziffern",
+			"symbols": "Sonderzeichen",
+			"avoidAmbiguous": "Ähnlich aussehende Zeichen vermeiden (0 O 1 l I)",
+			"words": "Wörter (3 bis 20)",
+			"separator": "Trenner",
+			"capitalize": "Wörter großschreiben",
+			"includeNumber": "Zahl anhängen",
+			"entropy": "Etwa {bits} Bit Entropie",
+			"invalid": "Diese Optionen sind nicht gültig.",
+			"again": "Neu erzeugen",
+			"apply": "Übernehmen"
+		},
+		"errors": {
+			"ITEM_TOO_LARGE": "Der Eintrag ist zu groß zum Speichern. Kürze den Text oder entferne Inhalte.",
+			"ITEM_INVALID": "Der Eintrag enthält ungültige Inhalte und kann nicht gespeichert werden.",
+			"TOTP_INVALID": "Das ist kein gültiges Einmalpasswort-Geheimnis und kein otpauth-Link.",
+			"SSH_WRONG_PASSPHRASE": "Die Passphrase ist falsch.",
+			"SSH_TOO_LARGE": "Diese Schlüsseldatei ist zu groß.",
+			"SSH_UNKNOWN_FORMAT": "Das ist kein bekanntes SSH-Schlüsselformat.",
+			"SSH_UNSUPPORTED": "Diese Art von SSH-Schlüssel wird nicht unterstützt.",
+			"SSH_MALFORMED": "Dieser SSH-Schlüssel ist beschädigt.",
+			"SSH_GENERATE": "Der Schlüssel konnte nicht erzeugt werden.",
+			"FILE_TOO_LARGE": "Diese Datei ist zu groß.",
+			"FILE_INVALID_TYPE": "Dieser Dateityp wird nicht akzeptiert.",
+			"TOO_MANY_FILES": "Wähle nur eine Datei."
+		}
 	}
 }

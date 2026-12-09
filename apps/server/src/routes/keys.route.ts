@@ -1,5 +1,11 @@
 import { FastifyInstance } from 'fastify';
-import { requireFreshUser, requireUser } from 'services/AuthService';
+import {
+	requireFreshUser,
+	requireUnlockedUser,
+	requireUser,
+	session,
+} from 'services/AuthService';
+import { createChallenge, verifyProof } from 'services/KeyProofService';
 import {
 	createKeys,
 	getKeys,
@@ -109,6 +115,7 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const userId = await requireFreshUser(request);
+			await requireUnlockedUser(request);
 			await replacePassword(userId, request.body.password);
 			return reply.status(204).send();
 		}
@@ -128,6 +135,7 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const userId = await requireFreshUser(request);
+			await requireUnlockedUser(request);
 			await replaceRecovery(userId, request.body.recovery);
 			return reply.status(204).send();
 		}
@@ -136,8 +144,43 @@ export default (fastify: FastifyInstance) => {
 	fastify.post<{ Params: { id: string } }>(
 		'/api/v1/keys/me/recovery/:id/used',
 		async (request, reply) => {
-			const userId = await requireUser(request);
+			const userId = await requireUnlockedUser(request);
 			await markRecoveryUsed(userId, request.params.id);
+			return reply.status(204).send();
+		}
+	);
+
+	fastify.post('/api/v1/keys/me/proof/challenge', async (request, reply) => {
+		const { user, session: current } = await session(request);
+		const { id, serverPublicKey, nonce } = await createChallenge(
+			user.id,
+			current.id
+		);
+		return reply.status(201).send({
+			id,
+			serverPublicKey: toBase64(serverPublicKey),
+			nonce: toBase64(nonce),
+		});
+	});
+
+	fastify.post<{ Body: { id: string; tag: string } }>(
+		'/api/v1/keys/me/proof',
+		{
+			schema: {
+				body: {
+					type: 'object',
+					required: ['id', 'tag'],
+					additionalProperties: false,
+					properties: {
+						id: { type: 'string', maxLength: 64 },
+						tag: { type: 'string', maxLength: 64 },
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const { session: current } = await session(request);
+			await verifyProof(current.id, request.body.id, request.body.tag);
 			return reply.status(204).send();
 		}
 	);

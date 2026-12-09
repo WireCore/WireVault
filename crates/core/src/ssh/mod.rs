@@ -2,6 +2,7 @@
 
 mod detect;
 mod fingerprint;
+mod generate;
 mod legacy_pem;
 mod openssh;
 mod pem;
@@ -12,6 +13,7 @@ use ssh_key::{Algorithm, LineEnding, PrivateKey, PublicKey, public::KeyData};
 use zeroize::Zeroizing;
 
 use detect::Detected;
+pub use generate::{SshGenerateKind, generate};
 
 /// Inputs larger than this are rejected before any parsing.
 pub const MAX_IMPORT_BYTES: usize = 65536;

@@ -1,0 +1,37 @@
+<script setup lang="ts">
+	import { useI18n } from 'vue-i18n';
+	import type { DecryptedItem } from '../../stores/items';
+	import { subtitle } from './model';
+
+	defineProps<{
+		entries: DecryptedItem[];
+		unreadable: string[];
+		selected?: string;
+	}>();
+	const { t } = useI18n();
+</script>
+
+<template>
+	<ul :aria-label="t('vault.listLabel')" class="flex flex-col gap-1">
+		<li v-for="entry in entries" :key="entry.id">
+			<RouterLink
+				:to="{ name: 'item', params: { id: entry.id } }"
+				:aria-current="entry.id === selected ? 'true' : undefined"
+				class="flex flex-col rounded p-2"
+			>
+				<span data-testid="item-title" class="font-medium">{{
+					entry.item.title || t('vault.untitled')
+				}}</span>
+				<span class="text-sm">{{ subtitle(entry.item) }}</span>
+			</RouterLink>
+		</li>
+		<li
+			v-for="id in unreadable"
+			:key="id"
+			data-testid="unreadable-row"
+			class="rounded p-2 text-sm"
+		>
+			{{ t('vault.unreadable') }}
+		</li>
+	</ul>
+</template>

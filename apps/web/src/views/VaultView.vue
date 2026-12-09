@@ -1,0 +1,322 @@
+<script setup lang="ts">
+	import { computed, onMounted, ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		onBeforeRouteLeave,
+		onBeforeRouteUpdate,
+		useRoute,
+		useRouter,
+	} from 'vue-router';
+	import {
+		Alert,
+		AppShell,
+		Button,
+		Input,
+		NativeSelect,
+		confirm,
+	} from '@wirecore/wirelayer-vue';
+	import FolderDialog from '../components/vault/FolderDialog.vue';
+	import ItemEditor from '../components/vault/ItemEditor.vue';
+	import ItemDetail from '../components/vault/ItemDetail.vue';
+	import ItemList from '../components/vault/ItemList.vue';
+	import Sidebar from '../components/vault/Sidebar.vue';
+	import { visible, type Filter, type Sort } from '../components/vault/model';
+	import { useErrorText } from '../components/vault/errorText';
+	import { useItemsStore, type DecryptedItem } from '../stores/items';
+	import { useSessionStore } from '../stores/session';
+	import { useVaultStore } from '../stores/vault';
+
+	const { t } = useI18n();
+	const route = useRoute();
+	const router = useRouter();
+	const items = useItemsStore();
+	const session = useSessionStore();
+	const vault = useVaultStore();
+
+	const filter = ref<Filter>({ kind: 'all' });
+	const query = ref('');
+	const sort = ref<Sort>('name');
+	const errorText = useErrorText();
+	const error = ref(false);
+	// A failed folder or trash action.
+	const actionError = ref('');
+	const folderDialog = ref<{
+		mode: 'new' | 'rename' | 'move';
+		open: boolean;
+	}>({ mode: 'new', open: false });
+	const navOpen = ref(false);
+	// The item in the editor: a new draft or the selected item.
+	const editing = ref<DecryptedItem | null>(null);
+	const editor = ref<InstanceType<typeof ItemEditor>>();
+	const newType = ref('');
+	const TYPES = [
+		'login',
+		'note',
+		'card',
+		'identity',
+		'sshKey',
+		'apiCredential',
+	];
+	const typeItems = computed(() =>
+		TYPES.map((value) => ({ value, label: t(`templates.${value}.name`) }))
+	);
+
+	onMounted(async () => {
+		// Coming back from Settings: the data is still here.
+		if (items.vaults.length) return;
+		try {
+			await items.load();
+		} catch {
+			error.value = true;
+		}
+	});
+
+	const entries = computed(() =>
+		visible(
+			items.items.values(),
+			items.metas,
+			items.folders,
+			filter.value,
+			query.value,
+			sort.value
+		)
+	);
+	// A broken item has no title to filter on: it shows with all items only.
+	const unreadable = computed(() =>
+		filter.value.kind === 'all' && !query.value.trim()
+			? [...items.unreadable]
+			: []
+	);
+	const tags = computed(() =>
+		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort()
+	);
+	const selected = computed(() => {
+		const id = route.params.id;
+		return typeof id === 'string' ? items.items.get(id) : undefined;
+	});
+
+	const sortItems = computed(() =>
+		(
+			[
+				['name', 'sortName'],
+				['modified', 'sortModified'],
+				['created', 'sortCreated'],
+				['lastUsed', 'sortLastUsed'],
+			] as const
+		).map(([value, key]) => ({ value, label: t(`vault.${key}`) }))
+	);
+
+	// Closes the editor unless it holds changes the user wants to keep.
+	async function closeEditor() {
+		if (!editing.value) return true;
+		// Locked or signed out: the draft goes without a question.
+		if (vault.status !== 'unlocked') {
+			editing.value = null;
+			return true;
+		}
+		if (!(await editor.value?.leave())) return false;
+		editing.value = null;
+		return true;
+	}
+	// Lock always wins: no decrypted draft stays behind, whatever the route does.
+	watch(
+		() => vault.status,
+		(status) => {
+			if (status !== 'unlocked') {
+				editing.value = null;
+				folderDialog.value.open = false;
+			}
+		}
+	);
+	// Leaving the page or choosing another item ends the edit.
+	onBeforeRouteLeave(closeEditor);
+	onBeforeRouteUpdate(closeEditor);
+
+	async function startNew(type: string) {
+		newType.value = '';
+		if (!type) return;
+		if (!(await closeEditor())) return;
+		try {
+			editing.value = await items.create(type);
+		} catch {
+			error.value = true;
+		}
+	}
+
+	async function saved(entry: DecryptedItem) {
+		editing.value = null;
+		await router.push({ name: 'item', params: { id: entry.id } });
+	}
+
+	const folder = computed(() =>
+		filter.value.kind === 'folder'
+			? items.folders.find(
+					(f) => f.id === (filter.value as { value: string }).value
+				)
+			: undefined
+	);
+
+	async function folderAction(action: 'new' | 'rename' | 'move' | 'delete') {
+		actionError.value = '';
+		if (action !== 'delete') {
+			folderDialog.value = { mode: action, open: true };
+			return;
+		}
+		if (!folder.value) return;
+		const sure = await confirm({
+			title: t('organize.deleteFolderTitle'),
+			description: t('organize.deleteFolderBody'),
+			confirmLabel: t('organize.deleteConfirm'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		});
+		if (!sure) return;
+		try {
+			await items.deleteFolder(folder.value.id);
+			filter.value = { kind: 'all' };
+		} catch (e) {
+			actionError.value = errorText(e);
+		}
+	}
+
+	async function emptyTrash() {
+		actionError.value = '';
+		const sure = await confirm({
+			title: t('organize.emptyTrashTitle'),
+			description: t('organize.emptyTrashBody'),
+			confirmLabel: t('organize.emptyTrash'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		});
+		if (!sure) return;
+		try {
+			await items.emptyTrash();
+		} catch (e) {
+			actionError.value = errorText(e);
+		}
+	}
+
+	function choose(next: Filter) {
+		filter.value = next;
+		actionError.value = '';
+		navOpen.value = false;
+	}
+
+	// Copying counts as use. It goes into the meta, so the item keeps its revision.
+	function used() {
+		if (!selected.value) return;
+		void items
+			.setMeta(selected.value.id, {
+				lastUsedAt: new Date().toISOString(),
+			})
+			.catch(() => {});
+	}
+
+	async function signOut() {
+		await session.signOut();
+		await router.push({ name: 'login' });
+	}
+</script>
+
+<template>
+	<AppShell v-model:navbar-open="navOpen" :navbar-label="t('vault.navLabel')">
+		<template #header>
+			<div
+				class="flex w-full items-center justify-between gap-2 px-4 py-2"
+			>
+				<span class="font-semibold">{{ t('app.name') }}</span>
+				<span class="text-sm">{{
+					t('home.signedInAs', { email: session.user?.email })
+				}}</span>
+				<div class="flex gap-2">
+					<Button variant="secondary" @click="vault.lock()">{{
+						t('vault.lock')
+					}}</Button>
+					<Button variant="secondary" @click="signOut">{{
+						t('home.signOut')
+					}}</Button>
+				</div>
+			</div>
+		</template>
+		<template #navbar>
+			<Sidebar
+				:filter="filter"
+				:folders="items.folders"
+				:tags="tags"
+				:admin="session.user?.instanceRole === 'admin'"
+				@select="choose"
+				@folder="folderAction"
+			/>
+		</template>
+
+		<Alert v-if="error" status="danger">{{ t('vault.loadFailed') }}</Alert>
+		<Alert v-if="actionError" status="danger" data-testid="action-error">{{
+			actionError
+		}}</Alert>
+		<div class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+			<section class="flex flex-col gap-3">
+				<div class="flex gap-2">
+					<Input
+						v-model="query"
+						type="search"
+						:aria-label="t('vault.search')"
+						:placeholder="t('vault.search')"
+						class="grow"
+					/>
+					<NativeSelect
+						v-model="newType"
+						data-testid="new-item"
+						:disabled="!items.vaults.length"
+						:items="typeItems"
+						:placeholder="t('editor.newItem')"
+						:aria-label="t('editor.newItemType')"
+						@update:model-value="startNew"
+					/>
+					<NativeSelect
+						v-model="sort"
+						data-testid="sort"
+						:items="sortItems"
+						:aria-label="t('vault.sortBy')"
+					/>
+				</div>
+				<Button
+					v-if="filter.kind === 'trash' && entries.length"
+					variant="secondary"
+					data-testid="empty-trash"
+					@click="emptyTrash"
+					>{{ t('organize.emptyTrash') }}</Button
+				>
+				<p v-if="!entries.length && !unreadable.length">
+					{{ t('vault.empty') }}
+				</p>
+				<ItemList
+					:entries="entries"
+					:unreadable="unreadable"
+					:selected="selected?.id"
+				/>
+			</section>
+			<ItemEditor
+				v-if="editing"
+				ref="editor"
+				:key="editing.id"
+				:entry="editing"
+				@saved="saved"
+				@cancel="editing = null"
+			/>
+			<ItemDetail
+				v-else-if="selected"
+				:key="selected.id"
+				:entry="selected"
+				@copied="used"
+				@edit="editing = selected"
+			/>
+			<p v-else>{{ t('vault.pickItem') }}</p>
+		</div>
+		<FolderDialog
+			v-model:open="folderDialog.open"
+			:mode="folderDialog.mode"
+			:folder="folder"
+			:folders="items.folders"
+		/>
+	</AppShell>
+</template>

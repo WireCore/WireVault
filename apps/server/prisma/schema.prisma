@@ -1,8 +1,8 @@
 // WireVault backend. The server stores only ciphertext and public keys.
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
   // The generated files import each other with `.js` instead of `.ts`: tsc
   // writes the extension unchanged to dist/, and there is only .js there.
   // tsx and vitest resolve `.js` to the .ts file during development.
@@ -23,34 +23,39 @@ model InstanceSetting {
 // The four models below are the tables better-auth reads and writes
 // (`src/lib/auth.ts`); the field names are its own.
 model User {
-  id            String    @id
-  name          String    @db.Text
-  email         String    @db.VarChar(255)
-  emailVerified Boolean   @default(false)
-  image         String?   @db.Text
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id            String         @id
+  name          String         @db.Text
+  email         String         @db.VarChar(255)
+  emailVerified Boolean        @default(false)
+  image         String?        @db.Text
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
   /// `admin` for the first account of the instance, `user` for everyone else.
-  instanceRole  String    @default("user") @db.VarChar(16)
+  instanceRole  String         @default("user") @db.VarChar(16)
   /// Language of this account's mails: `en` or `de`.
-  locale        String    @default("en") @db.VarChar(8)
+  locale        String         @default("en") @db.VarChar(8)
   sessions      Session[]
   accounts      Account[]
   keys          UserKeys?
+  keyWraps      UserKeyWrap[]
+  vaults        Vault[]
+  folders       Folder[]
+  itemMetas     ItemUserMeta[]
 
   @@unique([email])
 }
 
 model Session {
-  id        String   @id
+  id        String           @id
   expiresAt DateTime
-  token     String   @db.VarChar(255)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  ipAddress String?  @db.Text
-  userAgent String?  @db.Text
+  token     String           @db.VarChar(255)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  ipAddress String?          @db.Text
+  userAgent String?          @db.Text
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyProof  SessionKeyProof?
 
   @@unique([token])
   @@index([userId])
@@ -117,6 +122,7 @@ model UserKeys {
 model UserKeyWrap {
   id        String    @id @default(uuid())
   userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   keyId     Int
   type      String    @db.VarChar(32)
   label     String?   @db.VarChar(16)
@@ -128,4 +134,125 @@ model UserKeyWrap {
   createdAt DateTime  @default(now())
 
   @@index([userId, type])
+}
+
+/// A pending proof-of-possession challenge. Only the SHA-256 of the expected
+/// tag is stored; the server drops the ephemeral private key at once.
+model KeyChallenge {
+  id        String   @id @default(uuid())
+  sessionId String
+  tagHash   Bytes    @db.Binary(32)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([sessionId])
+}
+
+/// The session has shown that it can open the user's private key.
+model SessionKeyProof {
+  sessionId  String   @id
+  session    Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  verifiedAt DateTime
+}
+
+/// A vault. The name is a symmetric envelope under the vault key; the id comes
+/// from the client (UUIDv7).
+model Vault {
+  id               String       @id @db.Char(36)
+  ownerUserId      String?
+  owner            User?        @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name             String       @db.Text
+  keyVersion       Int          @default(1)
+  travelSafe       Boolean      @default(false)
+  approvalRequired Boolean      @default(false)
+  revision         Int          @default(1)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  grants           VaultGrant[]
+  items            Item[]
+
+  @@index([ownerUserId])
+}
+
+/// The vault key wrapped for one grantee (`user`), with the role they hold.
+model VaultGrant {
+  id          String   @id @default(uuid())
+  vaultId     String   @db.Char(36)
+  vault       Vault    @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  granteeType String   @db.VarChar(16)
+  granteeId   String
+  /// `read`, `write` or `manage`.
+  role        String   @db.VarChar(16)
+  keyVersion  Int
+  envelope    String   @db.Text
+  state       String   @default("active") @db.VarChar(16)
+  createdAt   DateTime @default(now())
+
+  @@unique([vaultId, granteeType, granteeId, keyVersion])
+  @@index([granteeType, granteeId])
+}
+
+/// An item. After a permanent delete only the row stays (tombstone): `data`
+/// and `itemKey` are null and `purgedAt` is set.
+model Item {
+  id              String         @id @db.Char(36)
+  vaultId         String         @db.Char(36)
+  vault           Vault          @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  itemKey         String?        @db.Text
+  itemKeyVersion  Int            @default(1)
+  vaultKeyVersion Int
+  schemaVersion   Int
+  data            String?        @db.MediumText
+  revision        Int            @default(1)
+  deletedAt       DateTime?
+  purgedAt        DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  history         ItemHistory[]
+  userMeta        ItemUserMeta[]
+
+  @@index([vaultId])
+}
+
+/// The ciphertext an item had before `revision` was replaced.
+model ItemHistory {
+  id             String   @id @default(uuid())
+  itemId         String   @db.Char(36)
+  item           Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  revision       Int
+  itemKeyVersion Int
+  schemaVersion  Int
+  data           String   @db.MediumText
+  createdAt      DateTime @default(now())
+
+  @@unique([itemId, revision])
+}
+
+/// A folder of one user; the name is sealed with the user's data key.
+model Folder {
+  id        String    @id @db.Char(36)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentId  String?   @db.Char(36)
+  name      String    @db.Text
+  revision  Int       @default(1)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+/// Per-user data about an item (folder, favorite ...), sealed with the user's
+/// data key.
+model ItemUserMeta {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId    String   @db.Char(36)
+  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  data      String   @db.Text
+  revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, itemId])
 }

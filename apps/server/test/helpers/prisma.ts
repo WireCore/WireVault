@@ -19,7 +19,15 @@ const prismaMock = {
 	user: model(),
 	userKeys: model(),
 	userKeyWrap: model(),
+	keyChallenge: model(),
+	sessionKeyProof: model(),
 	instanceInvite: model(),
+	vault: model(),
+	vaultGrant: model(),
+	item: model(),
+	itemHistory: model(),
+	folder: model(),
+	itemUserMeta: model(),
 	$queryRaw: vi.fn(),
 
 	// Both forms the code uses: with a callback (interactive) and with a list

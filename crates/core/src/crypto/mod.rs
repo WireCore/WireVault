@@ -3,8 +3,10 @@
 pub mod aad;
 mod aead;
 mod kdf;
+pub mod proof;
 #[doc(hidden)]
 pub mod testing;
+pub mod vault;
 mod wrap;
 
 use zeroize::Zeroizing;

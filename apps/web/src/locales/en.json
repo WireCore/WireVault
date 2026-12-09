@@ -21,9 +21,7 @@
 		"toLogin": "Already have an account? Sign in"
 	},
 	"home": {
-		"title": "Welcome",
 		"signedInAs": "Signed in as {email}",
-		"locked": "The vault is locked.",
 		"signOut": "Sign out",
 		"settings": "Settings",
 		"admin": "Administration"
@@ -60,7 +58,86 @@
 		"recovered": "Your vault is unlocked and the master password is changed. The recovery code you used is spent: create new recovery codes soon.",
 		"recoveredContinue": "Continue",
 		"keysExisted": "This account already has keys. If you didn't save recovery codes, create new ones in Settings after unlocking.",
-		"recoveredUnmarked": "The recovery code could not be marked as used on the server. Your vault is unlocked; this code may still work, so do not rely on it and create new recovery codes soon."
+		"recoveredUnmarked": "The recovery code could not be marked as used on the server. Your vault is unlocked; this code may still work, so do not rely on it and create new recovery codes soon.",
+		"unreadableName": "Unreadable vault name",
+		"defaultName": "Private",
+		"backToUnlock": "Back to unlock",
+		"recoveryNotSaved": "The new recovery codes could not be saved. Your old codes still work.",
+		"show": "Show",
+		"hide": "Hide",
+		"unsupportedField": "This field is not supported by this version.",
+		"unreadable": "This item cannot be read.",
+		"totpRemaining": "{seconds} s remaining",
+		"totpInvalid": "The one-time password secret is not valid.",
+		"search": "Search",
+		"sortBy": "Sort by",
+		"sortName": "Name",
+		"sortModified": "Modified",
+		"sortCreated": "Created",
+		"sortLastUsed": "Last used",
+		"filterAll": "All items",
+		"filterFavorites": "Favorites",
+		"filterTrash": "Trash",
+		"sectionTypes": "Types",
+		"sectionFolders": "Folders",
+		"sectionTags": "Tags",
+		"navLabel": "Vault",
+		"listLabel": "Items",
+		"empty": "No items here.",
+		"pickItem": "Select an item to see its details.",
+		"loadFailed": "The vault could not be loaded.",
+		"copy": "Copy {label}",
+		"lock": "Lock",
+		"yes": "Yes",
+		"no": "No",
+		"untitled": "(untitled)",
+		"sshType": "Key type",
+		"sshFingerprint": "Fingerprint",
+		"sshPublic": "Public key",
+		"sshPrivate": "Private key",
+		"modified": "Modified {date}"
+	},
+	"organize": {
+		"newFolder": "New folder",
+		"renameFolder": "Rename folder",
+		"moveFolder": "Move folder",
+		"deleteFolder": "Delete folder",
+		"folderName": "Folder name",
+		"parentFolder": "Inside folder",
+		"topLevel": "Top level",
+		"folderSave": "Save",
+		"deleteFolderTitle": "Delete this folder?",
+		"deleteFolderBody": "Its subfolders are deleted too. The items stay and show without a folder.",
+		"deleteConfirm": "Delete",
+		"folder": "Folder",
+		"noFolder": "No folder",
+		"favorite": "Favorite",
+		"tags": "Tags",
+		"tagsPlaceholder": "Add a tag",
+		"moveToTrash": "Move to trash",
+		"restore": "Restore",
+		"purge": "Delete permanently",
+		"purgeTitle": "Delete permanently?",
+		"purgeBody": "This item and its history are gone for good.",
+		"emptyTrash": "Empty trash",
+		"emptyTrashTitle": "Empty the trash?",
+		"emptyTrashBody": "All items in the trash are deleted permanently.",
+		"cancel": "Cancel",
+		"trashed": "This item is in the trash.",
+		"history": "History",
+		"historyTitle": "Item history",
+		"historyVersions": "Versions",
+		"historyEmpty": "There are no older versions.",
+		"historyRevision": "Version {revision}",
+		"historyRestore": "Restore this version",
+		"historyHint": "Differences between this version and the current item. Restoring saves it as the new current version; the current one goes into the history.",
+		"historyNoDiff": "This version is the same as the current item.",
+		"diffChanged": "Changed",
+		"diffAdded": "Not in the current item",
+		"diffRemoved": "Only in the current item",
+		"diffVersion": "This version",
+		"diffCurrent": "Current",
+		"diffTitle": "Title"
 	},
 	"errors": {
 		"generic": "Something went wrong. Please try again.",
@@ -73,7 +150,12 @@
 		"EMAIL_NOT_VERIFIED": "Please confirm your email address first.",
 		"PASSWORD_TOO_SHORT": "The login password is too short.",
 		"PASSWORD_TOO_LONG": "The login password is too long.",
-		"INVALID_TOKEN": "This reset link is invalid or has expired."
+		"INVALID_TOKEN": "This reset link is invalid or has expired.",
+		"META_TOO_LARGE": "Too many or too long tags (at most 50 tags of 64 characters).",
+		"FOLDER_NAME_TOO_LONG": "The folder name is too long (at most 200 characters).",
+		"F-CY": "A folder cannot be moved into itself or one of its subfolders.",
+		"IT-TR": "Only items in the trash can be deleted permanently.",
+		"S-CF": "This was just changed elsewhere. Please reload and try again."
 	},
 	"settings": {
 		"title": "Settings",
@@ -127,5 +209,170 @@
 		"toLogin": "Go to sign in",
 		"invalid": "This reset link is invalid or has expired.",
 		"confirm": "Repeat login password"
+	},
+	"offline": {
+		"title": "Server not reachable",
+		"subtitle": "The server did not answer. Check your connection.",
+		"retry": "Try again"
+	},
+	"templates": {
+		"login": {
+			"name": "Login",
+			"fields": {
+				"username": "Username",
+				"password": "Password",
+				"url": "Website",
+				"totp": "One-time password",
+				"notes": "Notes"
+			}
+		},
+		"note": {
+			"name": "Note",
+			"fields": {
+				"notes": "Notes"
+			}
+		},
+		"card": {
+			"name": "Card",
+			"fields": {
+				"cardholder": "Cardholder",
+				"number": "Card number",
+				"expiry": "Expiry",
+				"cvv": "Security code",
+				"pin": "PIN",
+				"notes": "Notes"
+			}
+		},
+		"identity": {
+			"name": "Identity",
+			"fields": {
+				"firstName": "First name",
+				"lastName": "Last name",
+				"email": "Email",
+				"phone": "Phone",
+				"address": "Address",
+				"birthDate": "Date of birth",
+				"company": "Company",
+				"notes": "Notes"
+			}
+		},
+		"sshKey": {
+			"name": "SSH key",
+			"fields": {
+				"key": "Key",
+				"notes": "Notes"
+			}
+		},
+		"apiCredential": {
+			"name": "API credential",
+			"fields": {
+				"token": "Token",
+				"username": "Username",
+				"url": "URL",
+				"expires": "Expires",
+				"notes": "Notes"
+			}
+		},
+		"sections": {
+			"env": "Environment variables"
+		}
+	},
+	"editor": {
+		"title": "Title",
+		"fieldName": "Field name",
+		"sectionName": "Section name",
+		"newSection": "New section",
+		"addField": "Add field",
+		"fieldType": "Field type",
+		"addUrl": "Add another URL",
+		"addSection": "Add section",
+		"removeField": "Remove",
+		"save": "Save",
+		"cancel": "Cancel",
+		"newItem": "New item",
+		"newItemType": "Item type",
+		"edit": "Edit",
+		"generate": "Generate",
+		"options": "Options, one per line",
+		"noChoice": "None",
+		"unsupportedField": "This field is not supported by this version. It is kept unchanged.",
+		"changedElsewhere": "This item was just changed elsewhere. Please reload it and try again.",
+		"conflictTitle": "Changes merged",
+		"conflictBody": "These fields were changed on both sides, your version was kept: {fields}. The other version stays in the item history.",
+		"discardTitle": "Discard changes?",
+		"discardBody": "Your changes to this item are not saved.",
+		"discard": "Discard",
+		"keepEditing": "Keep editing",
+		"totpQr": "Or choose an image with a QR code",
+		"totpQrNone": "No QR code found in this image.",
+		"sshPaste": "Paste a private key",
+		"sshFile": "Or choose a key file",
+		"sshPassphrase": "Passphrase of the key",
+		"sshImport": "Import key",
+		"sshKind": "Key type",
+		"sshComment": "Comment",
+		"sshGenerate": "Generate new key",
+		"sshReplace": "Replace key",
+		"sshPublicOnly": "Public key only, there is no private key in this item.",
+		"sshConverted": "Converted from {format}.",
+		"sshGeneratingRsa": "Generating an RSA key, this can take several seconds.",
+		"sshWorking": "Working",
+		"fieldTypes": {
+			"text": "Text",
+			"concealed": "Hidden text",
+			"url": "URL",
+			"email": "Email",
+			"phone": "Phone",
+			"number": "Number",
+			"multiline": "Notes",
+			"totp": "One-time password",
+			"reference": "Item reference",
+			"date": "Date",
+			"monthYear": "Month and year",
+			"boolean": "Switch",
+			"select": "Choice",
+			"address": "Address",
+			"sshKey": "SSH key"
+		},
+		"address": {
+			"street": "Street",
+			"postalCode": "Postal code",
+			"city": "City",
+			"region": "Region",
+			"country": "Country"
+		},
+		"generator": {
+			"title": "Generate a password",
+			"password": "Password",
+			"passphrase": "Passphrase",
+			"length": "Length (4 to 128)",
+			"lower": "Lowercase letters",
+			"upper": "Uppercase letters",
+			"digits": "Digits",
+			"symbols": "Symbols",
+			"avoidAmbiguous": "Avoid look-alike characters (0 O 1 l I)",
+			"words": "Words (3 to 20)",
+			"separator": "Separator",
+			"capitalize": "Capitalize words",
+			"includeNumber": "Add a number",
+			"entropy": "About {bits} bits of entropy",
+			"invalid": "These options are not valid.",
+			"again": "Generate again",
+			"apply": "Use this"
+		},
+		"errors": {
+			"ITEM_TOO_LARGE": "This item is too large to save. Shorten the text or remove content.",
+			"ITEM_INVALID": "This item has invalid content and cannot be saved.",
+			"TOTP_INVALID": "This is not a valid one-time password secret or otpauth link.",
+			"SSH_WRONG_PASSPHRASE": "The passphrase is wrong.",
+			"SSH_TOO_LARGE": "This key file is too large.",
+			"SSH_UNKNOWN_FORMAT": "This is not a known SSH key format.",
+			"SSH_UNSUPPORTED": "This kind of SSH key is not supported.",
+			"SSH_MALFORMED": "This SSH key is damaged.",
+			"SSH_GENERATE": "The key could not be generated.",
+			"FILE_TOO_LARGE": "This file is too large.",
+			"FILE_INVALID_TYPE": "This file type is not accepted.",
+			"TOO_MANY_FILES": "Choose one file only."
+		}
 	}
 }

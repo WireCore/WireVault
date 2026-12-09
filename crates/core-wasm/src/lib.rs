@@ -2,6 +2,7 @@
 //! Errors are thrown as JS `Error`s whose message is the stable error code.
 
 mod handles;
+mod vault;
 
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -26,11 +27,6 @@ pub fn derive_key(password: &str, salt: &[u8], m: u32, t: u32, p: u32) -> Result
     let key =
         crypto::derive_key(password, salt, crypto::KdfParams { m, t, p }).map_err(core_err)?;
     Ok(key.to_vec())
-}
-
-#[wasm_bindgen]
-pub fn seal(key: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<String, JsError> {
-    crypto::seal(key32(key)?, plaintext, aad).map_err(core_err)
 }
 
 #[wasm_bindgen(js_name = unsafeOpen)]
@@ -91,11 +87,6 @@ pub fn generate_key_pair() -> Result<JsValue, JsError> {
         private_key: pair.private.to_vec(),
         public_key: pair.public.to_vec(),
     })
-}
-
-#[wasm_bindgen(js_name = wrapKey)]
-pub fn wrap_key(key: &[u8], recipient_public: &[u8], aad: &[u8]) -> Result<String, JsError> {
-    crypto::wrap_key(key32(key)?, key32(recipient_public)?, aad).map_err(core_err)
 }
 
 #[wasm_bindgen(js_name = unsafeUnwrapKey)]

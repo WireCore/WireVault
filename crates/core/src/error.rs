@@ -10,6 +10,11 @@ pub enum CoreError {
     KeyLength,
     InvalidPublicKey,
     KeyMismatch,
+    ItemInvalid,
+    ItemTooLarge,
+    TotpInvalid,
+    GeneratorOptions,
+    SshGenerate,
 }
 
 impl CoreError {
@@ -24,6 +29,11 @@ impl CoreError {
             Self::KeyLength => "KEY_LENGTH",
             Self::InvalidPublicKey => "INVALID_PUBLIC_KEY",
             Self::KeyMismatch => "KEY_MISMATCH",
+            Self::ItemInvalid => "ITEM_INVALID",
+            Self::ItemTooLarge => "ITEM_TOO_LARGE",
+            Self::TotpInvalid => "TOTP_INVALID",
+            Self::GeneratorOptions => "GENERATOR_OPTIONS",
+            Self::SshGenerate => "SSH_GENERATE",
         }
     }
 }

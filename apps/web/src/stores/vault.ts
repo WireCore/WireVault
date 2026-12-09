@@ -4,6 +4,8 @@ import { cryptoApi } from '../crypto/cryptoApi';
 import { errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
 import { score } from '../lib/passwordStrength';
+import * as vaultApi from '../lib/vaultApi';
+import { useItemsStore } from './items';
 import { useSessionStore } from './session';
 
 export type VaultStatus = 'no-keys' | 'locked' | 'unlocked';
@@ -38,6 +40,8 @@ export const useVaultStore = defineStore('vault', () => {
 	const keysExisted = ref(false);
 	// Internal: never exposed to components.
 	let keyHandle: number | undefined;
+	// Result of `publicKeyOf(keyHandle)`: the only key vault keys are wrapped to.
+	let publicKey: Uint8Array | undefined;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	let hiddenAt: number | undefined;
 
@@ -54,10 +58,42 @@ export const useVaultStore = defineStore('vault', () => {
 		keysExisted.value = false;
 	}
 
-	function unlocked(handle: number) {
+	// Shows the server that this session can open the private key.
+	async function prove(handle: number) {
+		const challenge = await vaultApi.proofChallenge();
+		const tag = await cryptoApi.proveKeyPossession(
+			handle,
+			challenge.serverPublicKey,
+			challenge.nonce
+		);
+		await vaultApi.sendProof(challenge.id, tag);
+	}
+
+	// The proof belongs to the session: after a new login the server asks for
+	// it again (403 K-PR), so repeat it once and retry.
+	async function withProof<T>(action: () => Promise<T>): Promise<T> {
+		try {
+			return await action();
+		} catch (error) {
+			if (errorCode(error) !== 'K-PR' || keyHandle === undefined)
+				throw error;
+			await prove(keyHandle);
+			return action();
+		}
+	}
+
+	// For the items store only: the open account key and its verified public key.
+	function unlockedKeys() {
+		if (keyHandle === undefined || !publicKey) throw new Error('LOCKED');
+		return { handle: keyHandle, publicKey };
+	}
+
+	async function unlocked(handle: number) {
+		const key = await cryptoApi.publicKeyOf(handle);
 		// A second unlock must not leave the first handle behind.
 		if (keyHandle !== undefined) void cryptoApi.releaseKey(keyHandle);
 		keyHandle = handle;
+		publicKey = key;
 		keysExisted.value = false;
 		status.value = 'unlocked';
 		startAutoLock();
@@ -101,7 +137,10 @@ export const useVaultStore = defineStore('vault', () => {
 			throw error;
 		}
 		recoveryCodes.value = account.recovery.map((r) => r.code);
-		unlocked(account.keyHandle);
+		// The keys exist now and the codes must be shown: a failed proof is
+		// repeated by `withProof` on the first call that needs it.
+		await prove(account.keyHandle).catch(() => {});
+		await unlocked(account.keyHandle);
 	}
 
 	async function unlock(masterPassword: string) {
@@ -109,16 +148,21 @@ export const useVaultStore = defineStore('vault', () => {
 		const wrap = keys?.wraps.find((w) => w.type === 'password');
 		if (!keys || !wrap) throw new Error('K-NF');
 		// DECRYPT_FAILED, KEY_MISMATCH and KDF_PARAMS reach the caller as is.
-		unlocked(
-			await cryptoApi.unlockAccount(
-				user().id,
-				keys.keyId,
-				'password',
-				masterPassword,
-				wrap,
-				keys.publicKey
-			)
+		const handle = await cryptoApi.unlockAccount(
+			user().id,
+			keys.keyId,
+			'password',
+			masterPassword,
+			wrap,
+			keys.publicKey
 		);
+		try {
+			await prove(handle);
+		} catch (error) {
+			await cryptoApi.releaseKey(handle);
+			throw error;
+		}
+		await unlocked(handle);
 	}
 
 	async function recover(code: string, newMasterPassword: string) {
@@ -153,6 +197,8 @@ export const useVaultStore = defineStore('vault', () => {
 				throw error;
 			}
 			try {
+				// The server wants the proof before it changes any wrap.
+				await prove(handle);
 				await keysApi.replacePasswordWrap(
 					await cryptoApi.rewrapPassword(
 						handle,
@@ -168,7 +214,7 @@ export const useVaultStore = defineStore('vault', () => {
 			}
 			// The new password wrap is stored: the vault is open even if the
 			// code could not be marked as used.
-			unlocked(handle);
+			await unlocked(handle);
 			try {
 				await keysApi.markRecoveryUsed(wrap.id);
 				return { marked: true };
@@ -184,14 +230,13 @@ export const useVaultStore = defineStore('vault', () => {
 		await assertStrong(newPassword);
 		const keys = await keysApi.getMyKeys();
 		if (!keys || keyHandle === undefined) throw new Error('K-NF');
-		await keysApi.replacePasswordWrap(
-			await cryptoApi.rewrapPassword(
-				keyHandle,
-				user().id,
-				keys.keyId,
-				newPassword
-			)
+		const wrap = await cryptoApi.rewrapPassword(
+			keyHandle,
+			user().id,
+			keys.keyId,
+			newPassword
 		);
+		await withProof(() => keysApi.replacePasswordWrap(wrap));
 	}
 
 	async function regenerateRecoveryCodes() {
@@ -202,10 +247,30 @@ export const useVaultStore = defineStore('vault', () => {
 			user().id,
 			keys.keyId
 		);
-		await keysApi.replaceRecoveryWraps(
-			fresh.map((r) => ({ ...r.wrap, label: r.label }))
-		);
+		const list = fresh.map((r) => ({ ...r.wrap, label: r.label }));
+		try {
+			await withProof(() => keysApi.replaceRecoveryWraps(list));
+		} catch (error) {
+			// The answer got lost on the way (network error): the server may
+			// have stored the new set. Only if it did, the new codes are valid.
+			if (!(error instanceof TypeError) || !(await stored(fresh)))
+				throw error;
+		}
 		recoveryCodes.value = fresh.map((r) => r.code);
+	}
+
+	// Whether the server holds exactly this set of recovery codes (by label).
+	async function stored(fresh: { label: string }[]) {
+		const keys = await keysApi.getMyKeys().catch(() => null);
+		const labels = (list: (string | null)[]) => list.sort().join();
+		return (
+			!!keys &&
+			labels(
+				keys.wraps
+					.filter((w) => w.type === 'recovery_code' && !w.usedAt)
+					.map((w) => w.label)
+			) === labels(fresh.map((r) => r.label))
+		);
 	}
 
 	function acknowledgeCodes() {
@@ -215,8 +280,14 @@ export const useVaultStore = defineStore('vault', () => {
 	async function lock() {
 		stopAutoLock();
 		keyHandle = undefined;
-		status.value = 'locked';
-		await cryptoApi.lockAll();
+		publicKey = undefined;
+		// Data first, then the handles, then the status the UI reacts to.
+		useItemsStore().clear();
+		try {
+			await cryptoApi.lockAll();
+		} finally {
+			status.value = 'locked';
+		}
 	}
 
 	function onActivity() {
@@ -236,15 +307,15 @@ export const useVaultStore = defineStore('vault', () => {
 	function startAutoLock() {
 		stopAutoLock();
 		onActivity();
-		document.addEventListener('pointerdown', onActivity);
-		document.addEventListener('keydown', onActivity);
+		document.addEventListener('pointerdown', onActivity, true);
+		document.addEventListener('keydown', onActivity, true);
 		document.addEventListener('visibilitychange', onVisibility);
 	}
 
 	function stopAutoLock() {
 		clearTimeout(idleTimer);
-		document.removeEventListener('pointerdown', onActivity);
-		document.removeEventListener('keydown', onActivity);
+		document.removeEventListener('pointerdown', onActivity, true);
+		document.removeEventListener('keydown', onActivity, true);
 		document.removeEventListener('visibilitychange', onVisibility);
 		hiddenAt = undefined;
 	}
@@ -263,5 +334,7 @@ export const useVaultStore = defineStore('vault', () => {
 		regenerateRecoveryCodes,
 		acknowledgeCodes,
 		lock,
+		withProof,
+		unlockedKeys,
 	};
 });

@@ -125,5 +125,10 @@
 				t('vault.recoverSubmit')
 			}}</Button>
 		</form>
+		<template #footer>
+			<RouterLink :to="{ name: 'unlock' }">{{
+				t('vault.backToUnlock')
+			}}</RouterLink>
+		</template>
 	</AuthLayout>
 </template>

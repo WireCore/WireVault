@@ -1,0 +1,273 @@
+<script setup lang="ts">
+	import { computed, ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Button,
+		DatePicker,
+		FileUpload,
+		Input,
+		MonthPicker,
+		NativeSelect,
+		PasswordInput,
+		Switch,
+		Textarea,
+	} from '@wirecore/wirelayer-vue';
+	import type { FieldJs } from '@wirevault/core-wasm';
+	import { cryptoApi } from '../../crypto/cryptoApi';
+	import { readQr } from '../../lib/qr';
+	import { isEditable } from './editorModel';
+	import GeneratorDialog from './GeneratorDialog.vue';
+	import SshKeyField from './SshKeyField.vue';
+
+	const props = defineProps<{ modelValue: FieldJs; label: string }>();
+	const emit = defineEmits<{
+		'update:modelValue': [field: FieldJs];
+		remove: [];
+	}>();
+	const i18n = useI18n();
+	const { t } = i18n;
+	const te = (key: string) => i18n.te(key);
+
+	const field = computed(() => props.modelValue);
+	// Template fields have no label of their own: only added fields are renamed
+	// or removed. Unknown types stay as they are.
+	const custom = computed(() => field.value.label !== null);
+	const known = computed(() => isEditable(field.value));
+	const text = computed(() =>
+		typeof field.value.value === 'string' ? field.value.value : ''
+	);
+	const address = computed(
+		() => (field.value.value ?? {}) as Record<string, string>
+	);
+	const options = computed(() => field.value.options ?? []);
+
+	const set = (patch: Partial<FieldJs>) =>
+		emit('update:modelValue', { ...field.value, ...patch });
+	const setValue = (value: unknown) => set({ value });
+	const setAddress = (key: string, value: string) =>
+		setValue({ ...address.value, [key]: value });
+	const setOptions = (value = '') =>
+		set({
+			options: value
+				.split('\n')
+				.map((o) => o.trim())
+				.filter(Boolean),
+		});
+	const selectItems = computed(() =>
+		options.value.map((o) => ({ value: o, label: o }))
+	);
+	const INPUT_TYPES: Record<string, string> = {
+		email: 'email',
+		phone: 'tel',
+		url: 'url',
+	};
+
+	const generating = ref(false);
+
+	// TOTP: the core is the judge, so the preview and the error come from it.
+	const totpCode = ref('');
+	const totpInvalid = ref(false);
+	let checking = 0;
+	watch(
+		() => (field.value.type === 'totp' ? text.value : ''),
+		async (secret) => {
+			const mine = ++checking;
+			totpCode.value = '';
+			totpInvalid.value = false;
+			if (!secret) return;
+			try {
+				const next = await cryptoApi.totpCode(
+					secret,
+					Math.floor(Date.now() / 1000)
+				);
+				if (mine === checking) totpCode.value = next.code;
+			} catch {
+				if (mine === checking) totpInvalid.value = true;
+			}
+		},
+		{ immediate: true }
+	);
+
+	const upload = ref<InstanceType<typeof FileUpload>>();
+	const qrError = ref('');
+	const MAX_QR_BYTES = 10 * 1024 * 1024;
+	async function chooseQr(files: File[]) {
+		const file = files[0];
+		if (!file) return;
+		// Clear the selection so the same file can be chosen again.
+		upload.value?.clear();
+		qrError.value = '';
+		try {
+			const found = await readQr(file);
+			if (found) setValue(found);
+			else qrError.value = t('editor.totpQrNone');
+		} catch {
+			qrError.value = t('editor.totpQrNone');
+		}
+	}
+	const qrRejected = (list: { errors: string[] }[]) => {
+		const code = list[0]?.errors[0] ?? '';
+		qrError.value = te(`editor.errors.${code}`)
+			? t(`editor.errors.${code}`)
+			: t('errors.generic');
+	};
+</script>
+
+<template>
+	<div :data-testid="`field-${field.id}`" class="flex flex-col gap-1">
+		<div class="flex items-center gap-2">
+			<Input
+				v-if="custom && known"
+				:model-value="field.label ?? ''"
+				:data-testid="`label-${field.id}`"
+				:aria-label="t('editor.fieldName')"
+				class="grow"
+				@update:model-value="set({ label: $event })"
+			/>
+			<span v-else class="text-sm font-medium">{{ label }}</span>
+			<Button
+				v-if="custom && known"
+				variant="secondary"
+				:data-testid="`remove-${field.id}`"
+				@click="emit('remove')"
+				>{{ t('editor.removeField') }}</Button
+			>
+		</div>
+
+		<p v-if="!known" class="text-sm">{{ t('editor.unsupportedField') }}</p>
+
+		<template v-else-if="field.type === 'concealed'">
+			<div class="flex gap-2">
+				<PasswordInput
+					:model-value="text"
+					:data-testid="`value-${field.id}`"
+					:aria-label="label"
+					autocomplete="off"
+					mono
+					class="grow"
+					@update:model-value="setValue"
+				/>
+				<Button
+					variant="secondary"
+					:data-testid="`generate-${field.id}`"
+					@click="generating = true"
+					>{{ t('editor.generate') }}</Button
+				>
+			</div>
+			<GeneratorDialog v-model:open="generating" @apply="setValue" />
+		</template>
+
+		<Textarea
+			v-else-if="field.type === 'multiline'"
+			:model-value="text"
+			:data-testid="`value-${field.id}`"
+			:aria-label="label"
+			auto-resize
+			@update:model-value="setValue"
+		/>
+
+		<template v-else-if="field.type === 'totp'">
+			<Input
+				:model-value="text"
+				:data-testid="`value-${field.id}`"
+				:aria-label="label"
+				:invalid="totpInvalid"
+				autocomplete="off"
+				spellcheck="false"
+				@update:model-value="setValue"
+			/>
+			<FileUpload
+				ref="upload"
+				variant="button"
+				accept="image/*"
+				data-testid="totp-qr"
+				:max-file-size="MAX_QR_BYTES"
+				:show-file-list="false"
+				:trigger-label="t('editor.totpQr')"
+				@files-change="chooseQr"
+				@files-reject="qrRejected"
+			/>
+			<p v-if="qrError" role="alert">{{ qrError }}</p>
+			<p v-if="totpInvalid" role="alert">
+				{{ t('editor.errors.TOTP_INVALID') }}
+			</p>
+			<p v-else-if="totpCode" class="font-mono">{{ totpCode }}</p>
+		</template>
+
+		<DatePicker
+			v-else-if="field.type === 'date'"
+			:model-value="text"
+			:aria-label="label"
+			clearable
+			@update:model-value="setValue(($event as string | null) ?? '')"
+		/>
+		<MonthPicker
+			v-else-if="field.type === 'monthYear'"
+			:model-value="text"
+			:aria-label="label"
+			clearable
+			@update:model-value="setValue(($event as string | null) ?? '')"
+		/>
+
+		<Switch
+			v-else-if="field.type === 'boolean'"
+			:checked="field.value === true"
+			:data-testid="`value-${field.id}`"
+			@update:checked="setValue"
+			>{{ label }}</Switch
+		>
+
+		<template v-else-if="field.type === 'select'">
+			<Textarea
+				v-if="custom"
+				:model-value="options.join('\n')"
+				:data-testid="`options-${field.id}`"
+				:aria-label="t('editor.options')"
+				:placeholder="t('editor.options')"
+				@update:model-value="setOptions"
+			/>
+			<NativeSelect
+				:model-value="text"
+				:items="selectItems"
+				:placeholder="t('editor.noChoice')"
+				:data-testid="`value-${field.id}`"
+				:aria-label="label"
+				@update:model-value="setValue"
+			/>
+		</template>
+
+		<div v-else-if="field.type === 'address'" class="flex flex-col gap-2">
+			<Input
+				v-for="key in [
+					'street',
+					'postalCode',
+					'city',
+					'region',
+					'country',
+				]"
+				:key="key"
+				:model-value="address[key] ?? ''"
+				:data-testid="`value-${field.id}-${key}`"
+				:aria-label="t(`editor.address.${key}`)"
+				:placeholder="t(`editor.address.${key}`)"
+				@update:model-value="setAddress(key, $event ?? '')"
+			/>
+		</div>
+
+		<SshKeyField
+			v-else-if="field.type === 'sshKey'"
+			:model-value="field.value as never"
+			@update:model-value="setValue"
+		/>
+
+		<Input
+			v-else
+			:model-value="text"
+			:type="INPUT_TYPES[field.type] ?? 'text'"
+			:inputmode="field.type === 'number' ? 'decimal' : undefined"
+			:data-testid="`value-${field.id}`"
+			:aria-label="label"
+			@update:model-value="setValue"
+		/>
+	</div>
+</template>
