@@ -137,3 +137,43 @@ test('checkSaved notes a leaked changed field, skips unchanged ones and is dropp
 	health.clear();
 	expect(health.notices.size).toBe(0);
 });
+
+test('lock during the weak loop sends no range request afterwards', async () => {
+	add('a', login('A', 'strongAAAA'));
+	add('b', login('B', 'strongBBBB'));
+	const health = useHealthStore();
+	strength.score.mockImplementationOnce(async () => {
+		health.clear(); // locked while zxcvbn runs
+		return 4;
+	});
+	await health.run();
+	expect(http.apiFetch).not.toHaveBeenCalled();
+	expect(health.results).toBeNull();
+});
+
+test('lock during the leak check stops further range requests', async () => {
+	add('a', login('A', 'strongAAAA'));
+	add('b', login('B', 'zzzzzBBBB'));
+	const health = useHealthStore();
+	http.apiFetch.mockImplementation(async () => {
+		health.clear();
+		return '';
+	});
+	await health.run();
+	expect(http.apiFetch).toHaveBeenCalledTimes(1);
+});
+
+test('a network error on one prefix leaves it unchecked and keeps the report', async () => {
+	add('a', login('A', 'weakweak1'));
+	add('b', login('B', 'weakweak1'));
+	add('c', login('C', 'strongCCCC'));
+	http.apiFetch.mockImplementation(async (url: string) => {
+		if (url.endsWith('weakw')) throw new TypeError('network down');
+		return '';
+	});
+	const health = useHealthStore();
+	await health.run();
+	expect(health.results!.unchecked).toBe(2);
+	expect(health.results!.weak.sort()).toEqual(['a', 'b']);
+	expect(health.results!.reused).toEqual([['a', 'b']]);
+});
