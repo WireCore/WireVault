@@ -180,15 +180,15 @@ test('big integer in an extra key: sealed exactly, reading it back fails with a 
 	);
 });
 
-test('bitwarden json with a number above 2^53 as field value loses nothing silently', () => {
+test('bitwarden json with a number above 2^53 as field value is kept as its exact text', () => {
 	const json =
 		'{"encrypted":false,"folders":[],"items":[{"id":"i","type":1,"name":"n","login":{"username":"u"},' +
 		'"fields":[{"name":"Big","value":9007199254740993,"type":0}]}]}';
-	// The whitelist drops non-string values, so the field is empty, never rounded.
+	// Scalars are kept as raw JSON text, so the number is never rounded.
 	const r = importFile(enc(json), {});
 	const big = r.items[0].item.sections[0].fields.find(
 		(f) => f.label === 'Big'
 	);
-	expect(big?.value).toBe('');
+	expect(big?.value).toBe('9007199254740993');
 	expect(JSON.stringify(r)).not.toContain('9007199254740992');
 });

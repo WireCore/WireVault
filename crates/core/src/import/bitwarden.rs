@@ -1,5 +1,6 @@
 //! Bitwarden JSON (unencrypted) and CSV exports.
 
+use serde::Deserialize;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
@@ -51,16 +52,18 @@ fn expiry(m: &str, y: &str) -> Option<String> {
 /// junk keys or huge nested arrays cost no memory.
 enum Shape {
     Leaf,
+    /// Like `Leaf`, but a scalar keeps its exact JSON text (numbers beyond 2^53, `1.50`).
+    Raw,
     Obj(&'static [(&'static str, Shape)]),
     /// Element shape and the most elements kept (the rest is skipped).
     Arr(&'static Shape, usize),
 }
 
-use Shape::{Arr, Leaf, Obj};
+use Shape::{Arr, Leaf, Obj, Raw};
 
 /// More than `MAX_FIELDS` (500) fields makes the item invalid anyway, so 501 are kept.
 const ITEM_ARR: usize = 501;
-static FIELD: Shape = Obj(&[("name", Leaf), ("value", Leaf), ("type", Leaf)]);
+static FIELD: Shape = Obj(&[("name", Leaf), ("value", Raw), ("type", Leaf)]);
 static URI: Shape = Obj(&[("uri", Leaf)]);
 static HIST: Shape = Obj(&[("password", Leaf), ("lastUsedDate", Leaf)]);
 static FOLDER: Shape = Obj(&[("id", Leaf), ("name", Leaf)]);
@@ -145,6 +148,15 @@ impl<'de> DeserializeSeed<'de> for Seed<'_> {
         self.1.set(n);
         if n > MAX_NODES {
             return Err(serde::de::Error::custom(super::detect::TOO_MANY));
+        }
+        if matches!(self.0, Raw) {
+            let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
+            let text = raw.get();
+            return Ok(match text.as_bytes()[0] {
+                b'"' => serde_json::from_str(text).map_err(serde::de::Error::custom)?,
+                b'{' | b'[' | b'n' => Value::Null,
+                _ => Value::String(text.into()),
+            });
         }
         d.deserialize_any(ShapeVisitor(self.0, self.1))
     }

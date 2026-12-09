@@ -121,6 +121,11 @@ pub fn passphrase(o: &PassphraseOptions) -> Result<Zeroizing<String>, CoreError>
     if !(3..=20).contains(&o.words) {
         return Err(CoreError::GeneratorOptions);
     }
+    // An empty separator is only readable when the words are capitalized.
+    let sep = o.separator.chars().count();
+    if sep > 3 || (sep == 0 && !o.capitalize) {
+        return Err(CoreError::GeneratorOptions);
+    }
     let mut words = Zeroizing::new(Vec::<String>::with_capacity(o.words));
     for _ in 0..o.words {
         let w = WORDS[below(WORDS.len())?];
