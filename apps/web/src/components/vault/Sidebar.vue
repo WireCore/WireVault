@@ -142,6 +142,7 @@
 			<RouterLink :to="{ name: 'transfer' }">{{
 				t('transfer.nav')
 			}}</RouterLink>
+			<RouterLink to="/orgs">{{ t('orgs.nav') }}</RouterLink>
 			<RouterLink :to="{ name: 'settings' }">{{
 				t('home.settings')
 			}}</RouterLink>

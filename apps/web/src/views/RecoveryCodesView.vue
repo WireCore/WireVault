@@ -1,12 +1,14 @@
 <script setup lang="ts">
 	import { onBeforeUnmount, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { useRouter } from 'vue-router';
+	import { useRoute, useRouter } from 'vue-router';
 	import { Alert, Button, Checkbox, Field } from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import { returnTo } from '../lib/returnTo';
 	import { useVaultStore } from '../stores/vault';
 
 	const { t } = useI18n();
+	const route = useRoute();
 	const router = useRouter();
 	const vault = useVaultStore();
 
@@ -37,7 +39,7 @@
 
 	async function next() {
 		vault.acknowledgeCodes();
-		await router.push({ name: 'home' });
+		await router.push(returnTo(route.query) ?? { name: 'home' });
 	}
 </script>
 

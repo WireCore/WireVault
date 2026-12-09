@@ -89,6 +89,23 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				name: 'transfer',
 				component: () => import('./views/TransferView.vue'),
 			},
+			{
+				path: '/orgs',
+				name: 'orgs',
+				component: () => import('./views/OrgsView.vue'),
+			},
+			{
+				path: '/orgs/:orgId',
+				name: 'org',
+				component: () => import('./views/OrgView.vue'),
+			},
+			{
+				// Signed-out visitors sign in or register here first.
+				path: '/invite/org/:invitationId',
+				name: 'org-invite',
+				meta: { guestOk: true },
+				component: () => import('./views/OrgInviteView.vue'),
+			},
 			{ path: '/', name: 'home', component: vaultView },
 			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },
@@ -119,7 +136,8 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 		if (to.name === 'setup')
 			return { name: session.user ? 'home' : 'login' };
 		if (to.meta.public) return true;
-		if (!session.user) return to.meta.guest ? true : { name: 'login' };
+		if (!session.user)
+			return to.meta.guest || to.meta.guestOk ? true : { name: 'login' };
 		// The instance requires 2FA and the account has none: only the setup.
 		if (
 			session.instance?.require2fa &&
@@ -156,7 +174,13 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 						  ].includes(to.name as string)
 						? 'home'
 						: to.name;
-		return target === to.name ? true : { name: target };
+		// The invitation page comes back after the key setup or unlock.
+		return target === to.name
+			? true
+			: {
+					name: target,
+					query: to.name === 'org-invite' ? { to: to.fullPath } : {},
+				};
 	}
 
 	// Locking (idle timeout, hidden tab) leaves the current page.

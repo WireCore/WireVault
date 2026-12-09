@@ -1,0 +1,122 @@
+<script setup lang="ts">
+	import { computed, onMounted, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { useRoute, useRouter } from 'vue-router';
+	import {
+		Alert,
+		Button,
+		Tabs,
+		TabsContent,
+		TabsList,
+		TabsTrigger,
+	} from '@wirecore/wirelayer-vue';
+	import AuditList from '../components/org/AuditList.vue';
+	import InviteDialog from '../components/org/InviteDialog.vue';
+	import MemberList from '../components/org/MemberList.vue';
+	import OrgSettings from '../components/org/OrgSettings.vue';
+	import { useErrorText } from '../components/vault/errorText';
+	import { listMembers, type MemberDto } from '../lib/orgApi';
+	import { useItemsStore } from '../stores/items';
+	import { useOrgsStore } from '../stores/orgs';
+	import { useSessionStore } from '../stores/session';
+
+	const { t } = useI18n();
+	const route = useRoute();
+	const router = useRouter();
+	const errorText = useErrorText();
+	const session = useSessionStore();
+	const orgs = useOrgsStore();
+	const items = useItemsStore();
+
+	const orgId = computed(() => String(route.params.orgId));
+	const org = computed(() => orgs.orgs.find((o) => o.id === orgId.value));
+	const manager = computed(() => org.value && org.value.role !== 'member');
+	const members = ref<MemberDto[]>([]);
+	const tab = ref('members');
+	const error = ref('');
+	const loaded = ref(false);
+
+	async function loadMembers() {
+		try {
+			members.value = await listMembers(orgId.value);
+		} catch (e) {
+			error.value = errorText(e);
+		}
+	}
+
+	// A role change may have changed this user's own view of the org too.
+	async function refresh() {
+		await items.load().catch(() => {});
+		await loadMembers();
+	}
+
+	onMounted(async () => {
+		await items.load().catch((e) => (error.value = errorText(e)));
+		loaded.value = true;
+		if (org.value) await loadMembers();
+	});
+</script>
+
+<template>
+	<main class="mx-auto flex max-w-4xl flex-col gap-6 p-6">
+		<header class="flex items-center justify-between">
+			<h1 class="text-xl font-semibold">
+				{{ org?.name ?? t('orgs.title') }}
+			</h1>
+			<Button
+				variant="secondary"
+				@click="router.push({ name: 'orgs' })"
+				>{{ t('orgs.back') }}</Button
+			>
+		</header>
+		<Alert v-if="error" status="danger">{{ error }}</Alert>
+		<Alert v-if="loaded && !org" status="warn" data-testid="org-missing">{{
+			t('orgs.notFound')
+		}}</Alert>
+		<template v-if="org">
+			<Alert
+				v-if="org.status !== 'ready'"
+				status="info"
+				data-testid="org-wait"
+				>{{ t(`orgs.wait.${org.status}`) }}</Alert
+			>
+			<Tabs v-model="tab" :label="org.name">
+				<TabsList>
+					<TabsTrigger value="members">{{
+						t('orgs.tabMembers')
+					}}</TabsTrigger>
+					<TabsTrigger v-if="manager" value="invitations">{{
+						t('orgs.tabInvitations')
+					}}</TabsTrigger>
+					<TabsTrigger value="settings">{{
+						t('orgs.tabSettings')
+					}}</TabsTrigger>
+					<TabsTrigger v-if="manager" value="audit">{{
+						t('orgs.tabAudit')
+					}}</TabsTrigger>
+				</TabsList>
+				<TabsContent value="members">
+					<MemberList
+						:org-id="org.id"
+						:role="org.role"
+						:members="members"
+						:user-id="session.user!.id"
+						@changed="refresh"
+					/>
+				</TabsContent>
+				<TabsContent v-if="manager" value="invitations">
+					<InviteDialog
+						:org-id="org.id"
+						:mail="!!session.instance?.mail"
+					/>
+				</TabsContent>
+				<TabsContent value="settings">
+					<OrgSettings :org="org" />
+				</TabsContent>
+				<TabsContent v-if="manager" value="audit">
+					<AuditList :org-id="org.id" :members="members" />
+				</TabsContent>
+			</Tabs>
+		</template>
+	</main>
+</template>
