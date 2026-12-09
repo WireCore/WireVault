@@ -223,3 +223,20 @@ test('fresh-session flow (A-RA) after re-login with 2fa yields a fresh session',
 		requireFreshUser({ headers: { cookie: jar } } as never)
 	).resolves.toEqual(expect.any(String));
 });
+
+test('trustDevice is rejected on both verify endpoints; the next sign-in still asks for the second step', async () => {
+	const { totpURI, backupCodes } = await setup();
+	await prisma.session.deleteMany();
+	const { cookie } = await signIn();
+
+	for (const [path, code] of [
+		['two-factor/verify-totp', totp(totpURI)],
+		['two-factor/verify-backup-code', backupCodes[0]],
+	]) {
+		const response = await post(path, { code, trustDevice: true }, cookie);
+		expect(response.statusCode).toBe(400);
+		expect(cookies(response, cookie)).not.toContain('trust_device');
+	}
+	expect(await prisma.session.count()).toBe(0);
+	expect((await signIn()).response.json().twoFactorRedirect).toBe(true);
+});
