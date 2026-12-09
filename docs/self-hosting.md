@@ -1,0 +1,378 @@
+# Self-hosting WireVault
+
+WireVault is a zero-knowledge password manager: the server stores ciphertext
+only. This guide sets up one instance with Docker Compose: WireVault, MariaDB
+and, optionally, Caddy for HTTPS. Status: version 0.1, no external audit yet
+(see [SECURITY.md](../SECURITY.md)).
+
+Every command below is a plain `docker compose ...` run in the install
+directory. The operating mode is chosen in `.env` (`COMPOSE_FILE`,
+`COMPOSE_PROFILES`), so never pass `-f` or `--profile`: `-f` overrides
+`COMPOSE_FILE` and silently drops the direct-mode override.
+
+Commands marked "(not tested)" are not part of the repository's smoke tests
+(`scripts/smoke-compose.sh`, `scripts/smoke-image.sh`).
+
+## 1. Requirements
+
+- Docker with Compose v2.
+- A domain name pointing at the server (for HTTPS).
+- About 1 GB of RAM.
+- With Caddy: ports 80 and 443 free and reachable from the internet (Let's
+  Encrypt).
+
+## 2. Installation
+
+1. Create a directory and get the deployment files from the repository at the
+   release tag you want to run (not tested):
+
+    ```bash
+    mkdir wirevault && cd wirevault
+    mkdir -p deploy/caddy secrets
+    base=https://raw.githubusercontent.com/WireCore/WireVault/0.1.0
+    curl -fsSLO $base/docker-compose.prod.yml
+    curl -fsSLO $base/docker-compose.direct.yml
+    curl -fsSL $base/.env.example -o .env
+    curl -fsSL $base/deploy/caddy/Caddyfile -o deploy/caddy/Caddyfile
+    ```
+
+2. Create the secrets. The password inside `database_url` must equal
+   `db_password` and be URL-safe, so generate hex:
+
+    ```bash
+    chmod 700 secrets
+    db_password=$(openssl rand -hex 16)
+    printf '%s' "$db_password" >secrets/db_password
+    openssl rand -hex 16 >secrets/db_root_password
+    printf 'mysql://wirevault:%s@mariadb:3306/wirevault' "$db_password" >secrets/database_url
+    openssl rand -hex 32 >secrets/auth_secret
+    chmod 644 secrets/*
+    ```
+
+    The files must be readable for the container users (`mariadb`, `node`);
+    the directory stays private.
+
+3. Edit `.env`. Set `PUBLIC_URL` (must be `https://...`; `http://` is accepted
+   only for exactly `localhost` and `127.0.0.1`) and keep exactly one mode
+   block active (see below).
+
+4. Start and check:
+
+    ```bash
+    docker compose up -d --wait
+    docker compose logs wirevault
+    ```
+
+    The server migrates the database on start. The log shows the start line
+    (`WireVault <version> starting: REGISTRATION=... TRUST_PROXY=...`).
+
+### Mode A: with Caddy (default in `.env.example`)
+
+```
+COMPOSE_FILE=docker-compose.prod.yml
+COMPOSE_PROFILES=caddy
+WIREVAULT_DOMAIN=vault.example.com
+```
+
+`PUBLIC_URL` and `WIREVAULT_DOMAIN` must match (`https://vault.example.com`
+and `vault.example.com`). Caddy gets a Let's Encrypt certificate and is the
+only service with published ports (80, 443). WireVault publishes no port and
+`TRUST_PROXY` is fixed to `1` (Caddy is the only peer and replaces any
+`X-Forwarded-For` a client sends). `CADDY_TLS=internal` makes Caddy use its own
+CA (tests, local use).
+
+### Mode B: behind your own reverse proxy
+
+```
+COMPOSE_FILE=docker-compose.prod.yml:docker-compose.direct.yml
+WIREVAULT_PORT=8080
+```
+
+Comment out the Caddy block. WireVault listens on `127.0.0.1:8080` only; your
+proxy terminates HTTPS. See [section 4](#4-https-and-reverse-proxies) for
+`TRUST_PROXY`.
+
+## 3. First steps
+
+- **The first account is the instance admin.** Until it exists the instance
+  reports registration `setup`; afterwards registration follows
+  `REGISTRATION` (`invite` by default).
+- **Invitations**: the admin invites people in the admin area. With SMTP the
+  invitation is mailed; without SMTP the API returns it as a link that you
+  pass on yourself.
+- **SMTP (optional)**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
+  `SMTP_USER`, `SMTP_FROM` in `.env` (`SMTP_FROM` is required when `SMTP_HOST`
+  is set). Put the password into `secrets/smtp_password` and add one line to
+  `.env`: `SMTP_PASSWORD_PATH=./secrets/smtp_password`. Without mail there is
+  no address confirmation and no password reset by e-mail.
+- **Required two-factor sign-in**: the admin can require TOTP or a passkey for
+  everyone in the admin area. An account without a second factor then has to
+  set one up first.
+- **Two passwords and recovery codes**: every account has a login password and
+  a separate master password that encrypts the vault. Eight recovery codes are
+  shown once when the master password is set.
+
+    **Nobody can reset the master password, not the admin and not you as
+    operator: the server never sees it. If a user loses the master password
+    and all recovery codes, the vault is gone.** Tell users to store the
+    recovery codes offline.
+
+- **Locked out of 2FA**: the admin resets another account's second factor in
+  the admin area. If the only admin is locked out, run in the install
+  directory (not tested):
+
+    ```bash
+    docker compose exec wirevault node apps/server/dist/scripts/reset-2fa.js admin@example.com
+    ```
+
+    It removes TOTP, backup codes and passkeys of that account and ends its
+    sessions; the master password is not affected.
+
+## 4. HTTPS and reverse proxies
+
+**Caddy** is mode A above (tested by `scripts/smoke-compose.sh`).
+
+**Your own proxy** (mode B). WireVault speaks plain HTTP on
+`127.0.0.1:${WIREVAULT_PORT:-8080}`. The proxy must forward `Host` and set
+`X-Forwarded-For`.
+
+`TRUST_PROXY` decides which address the rate limit sees. A proxy on the host
+reaches the published port through the Docker bridge gateway (for example
+`172.18.0.1`), not `127.0.0.1`. Use a hop count or the bridge subnet:
+
+- `TRUST_PROXY=1`: trust one hop (your proxy).
+- `TRUST_PROXY=172.16.0.0/12`: trust the Docker bridge networks.
+- Empty (the default in mode B): trust nobody. This is safe, but every client
+  then shares the gateway address, so the per-address rate limit
+  (`RATE_LIMIT_MAX`, default 600 per minute) applies to all clients together.
+
+Do not use `TRUST_PROXY=true` unless nothing but your proxy can reach the port.
+
+The examples below are minimal and **not tested**.
+
+nginx (mode B, `TRUST_PROXY=1`):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name vault.example.com;
+    # ssl_certificate / ssl_certificate_key ...
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Traefik: the direct override publishes the port on `127.0.0.1` only, which a
+Traefik container cannot reach. Instead use your own override file that puts
+`wirevault` on Traefik's network, and set `COMPOSE_FILE` to
+`docker-compose.prod.yml:docker-compose.traefik.yml` without the Caddy profile.
+`docker-compose.prod.yml` already sets `TRUST_PROXY=1`, which fits Traefik as
+the only peer.
+
+```yaml
+# docker-compose.traefik.yml (yours, not part of the repository)
+services:
+    wirevault:
+        networks: [default, traefik]
+        labels:
+            - traefik.enable=true
+            - traefik.docker.network=traefik
+            - traefik.http.routers.wirevault.rule=Host(`vault.example.com`)
+            - traefik.http.routers.wirevault.tls.certresolver=letsencrypt
+            - traefik.http.services.wirevault.loadbalancer.server.port=80
+networks:
+    traefik:
+        external: true
+```
+
+## 5. Configuration
+
+Compose reads `.env` and passes these variables on (all optional unless
+noted):
+
+| Variable                              | Default                        | Meaning                                                                                                                     |
+| ------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_FILE`                        | none                           | Mode: `docker-compose.prod.yml` (Caddy) or `docker-compose.prod.yml:docker-compose.direct.yml` (own proxy).                 |
+| `COMPOSE_PROFILES`                    | none                           | `caddy` in mode A, empty in mode B.                                                                                         |
+| `WIREVAULT_VERSION`                   | `0.1`                          | Image tag of `wirecore/wirevault`.                                                                                          |
+| `WIREVAULT_IMAGE`                     | `wirecore/wirevault:<version>` | Full image name; overrides the version. Set it in `.env`, not as a shell variable.                                          |
+| `WIREVAULT_DOMAIN`                    | empty                          | Mode A: the domain Caddy serves; must match `PUBLIC_URL`.                                                                   |
+| `CADDY_TLS`                           | empty                          | Empty: Let's Encrypt. `internal`: Caddy's own CA.                                                                           |
+| `CADDY_BIND`                          | `0.0.0.0`                      | Mode A: address Caddy binds.                                                                                                |
+| `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT` | `80`, `443`                    | Mode A: host ports of Caddy.                                                                                                |
+| `WIREVAULT_PORT`                      | `8080`                         | Mode B: port on `127.0.0.1`.                                                                                                |
+| `SMTP_PASSWORD_PATH`                  | none                           | Path of the file holding the SMTP password, e.g. `./secrets/smtp_password`.                                                 |
+| `MIGRATE_ON_START`                    | `true`                         | Image entrypoint: `false` skips the migration at start (see below). Not passed by compose; add it to the service to use it. |
+
+The server itself reads these variables (`apps/server/src/globals.ts`). The
+compose files pass through only those marked "compose"; for the others add an
+`environment:` entry in your own override file.
+
+| Variable                       | Default      | Meaning                                                                                                                                   |
+| ------------------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVER_HOST`                  | `0.0.0.0`    | Listen address.                                                                                                                           |
+| `SERVER_PORT`                  | `80`         | Listen port.                                                                                                                              |
+| `LOG_LEVEL`                    | `info`       | `fatal`, `error`, `warn`, `info` (logs every request), `debug`, `trace`, `silent`.                                                        |
+| `TRUST_PROXY`                  | empty        | Who may set `X-Forwarded-For`: empty (nobody), `true`, a hop count or addresses/networks. Compose: fixed `1` in mode A, `.env` in mode B. |
+| `RATE_LIMIT_MAX`               | `600`        | Requests per minute and address before 429. Compose passes it on.                                                                         |
+| `HIBP_MODE`                    | `online`     | Leak check: `online`, `offline` or `off`. Other values abort the start. Compose passes it on.                                             |
+| `HIBP_CACHE_MAX_BYTES`         | `52428800`   | Upper bound (50 MiB) of the online cache.                                                                                                 |
+| `HIBP_DATA_DIR`                | `/data/hibp` | Directory of the range files for `offline` (the `hibp-data` volume).                                                                      |
+| `WEB_ROOT`                     | `/app/web`   | Built web app. Set to that value in the image; empty means the server serves no web app.                                                  |
+| `DATABASE_URL` (`_FILE`)       | required     | `mysql://user:password@host:3306/database`. Compose: `DATABASE_URL_FILE` from `secrets/database_url`.                                     |
+| `DATABASE_SSL`                 | `false`      | `true`: TLS-only database connection with certificate check.                                                                              |
+| `DATABASE_SSL_CA`              | empty        | Path of the CA file to trust for `DATABASE_SSL`.                                                                                          |
+| `DATABASE_CONNECTION_LIMIT`    | `5`          | Size of the connection pool.                                                                                                              |
+| `PUBLIC_URL`                   | required     | Public address; base of invite links and the cookie. `https://`, or `http://` for exactly `localhost`/`127.0.0.1`. Compose passes it on.  |
+| `BETTER_AUTH_SECRET` (`_FILE`) | required     | Signs sessions, at least 32 characters. Compose: from `secrets/auth_secret`.                                                              |
+| `REGISTRATION`                 | `invite`     | After the first account: `invite` or `open`. Other values abort the start. Compose passes it on.                                          |
+| `INVITE_TTL_HOURS`             | `168`        | How long an invitation stays valid.                                                                                                       |
+| `SMTP_HOST`                    | empty        | Optional mail server. Compose passes it on.                                                                                               |
+| `SMTP_PORT`                    | `587`        | Compose passes it on.                                                                                                                     |
+| `SMTP_SECURE`                  | `false`      | `true` for implicit TLS. Compose passes it on.                                                                                            |
+| `SMTP_USER`                    | empty        | Compose passes it on.                                                                                                                     |
+| `SMTP_PASSWORD` (`_FILE`)      | empty        | Compose: `SMTP_PASSWORD_FILE` is set when `SMTP_PASSWORD_PATH` is.                                                                        |
+| `SMTP_FROM`                    | empty        | Sender; required when `SMTP_HOST` is set. Compose passes it on.                                                                           |
+
+For secrets, `<NAME>_FILE` names a file whose trimmed content is the value; if
+both are set the file wins. An unreadable or empty file aborts the start, and
+the log names the file, never its content.
+
+**`MIGRATE_ON_START=false`**: the container then starts without migrating, even
+on an empty database, and the API answers with 500 until the schema exists. You
+must run the migrations yourself (not tested):
+
+```bash
+docker compose run --rm -w /app/apps/server wirevault npx prisma migrate deploy
+```
+
+## 6. Update
+
+1. Back up first (section 7).
+2. Set the new version in `.env`, for example `WIREVAULT_VERSION=0.2`. The
+   default `0.1` follows the minor line: new `0.1.x` releases arrive with
+   `pull`.
+3. Pull and restart:
+
+    ```bash
+    docker compose pull
+    docker compose up -d --wait
+    ```
+
+4. Migrations run automatically on start. Check them in the log:
+
+    ```bash
+    docker compose logs wirevault
+    ```
+
+Do not `export WIREVAULT_IMAGE`: a shell variable beats `.env` and pins the
+old image. The smoke test exercises `pull` for MariaDB and Caddy and the
+restart with a new migration; `pull` of the `wirecore/wirevault` image itself
+is not covered (the test image is local).
+
+## 7. Backup and restore
+
+A backup is two things: a database dump and an archive of `secrets/` and
+`.env`.
+
+```bash
+docker compose exec -T mariadb sh -c 'MYSQL_PWD="$(cat /run/secrets/db_root_password)" mariadb-dump --single-transaction --routines --triggers -uroot wirevault' >backup.sql
+tar -czf backup-config.tgz secrets .env
+```
+
+Keep both files off the server. They contain secrets: protect them like the
+secrets themselves. The vault content in the dump is ciphertext, but
+`auth_secret` and the database password are in the archive.
+
+**If `auth_secret` is lost**, the TOTP secrets and sessions can no longer be
+used. Keep it in the backup.
+
+**Restore on a new machine** (the install directory holds the compose files
+and `deploy/caddy`):
+
+```bash
+tar -xzf backup-config.tgz
+docker compose up -d --wait mariadb
+docker compose exec -T mariadb sh -c 'MYSQL_PWD="$(cat /run/secrets/db_root_password)" mariadb -uroot wirevault' <backup.sql
+docker compose up -d --wait
+```
+
+The smoke test runs exactly this (backup, `down -v`, restore, sign-in).
+
+**Restore on the same host**: do not use `docker compose down -v` in Caddy
+mode, it also deletes `caddy-data` (the certificates, and Let's Encrypt rate
+limits apply). Remove only the database volume (not tested):
+
+```bash
+docker compose down
+docker volume rm <project>_mariadb-data   # <project> is the directory name, see `docker volume ls`
+```
+
+then run the restore steps above. Test a restore on a spare machine before you
+need it.
+
+## 8. Leak check
+
+`HIBP_MODE` controls the password leak check in the security report.
+
+- `online` (default): the client sends the first 5 characters of the SHA-1
+  hash to the server, which asks `api.pwnedpasswords.com` for that range (with
+  a cache) and returns it. Passwords and full hashes never leave the client.
+- `offline`: the server reads range files from `HIBP_DATA_DIR`
+  (`/data/hibp`, the `hibp-data` volume), one `<PREFIX>.txt` per range
+  (`00000.txt` to `FFFFF.txt`). Download them with
+  [PwnedPasswordsDownloader](https://github.com/HaveIBeenPwned/PwnedPasswordsDownloader)
+  (several tens of GB) and copy them into the volume (not tested):
+
+    ```bash
+    docker run --rm -v <project>_hibp-data:/data/hibp -v "$PWD/hibp":/src:ro alpine cp -r /src/. /data/hibp/
+    ```
+
+    A prefix without file is reported as not found.
+
+- `off`: no leak check; weak and reused checks still work.
+
+Set the mode in `.env` (`HIBP_MODE=offline`) and run `docker compose up -d`.
+
+## 9. Security
+
+- The server sees ciphertext, sizes, timestamps and ids; no titles, URLs or
+  other item contents. It never sees the master password or the recovery
+  codes. Known limits (rollback, timing metadata such as last use, TOTP secret
+  on the server) are listed in
+  [Known limitations](CLIENT.md#known-limitations).
+- The server sets its own CSP and HSTS headers; do not override them in your
+  proxy.
+- No telemetry: the only outgoing connections in the server code are the
+  optional leak-check request (`online` mode, hash prefix only) and your SMTP
+  server.
+- Emergency 2FA reset: `reset-2fa.js`, see section 3.
+- Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
+
+## 10. Troubleshooting
+
+- **A container does not start**: `docker compose logs wirevault`. A
+  configuration problem aborts the start with one line per problem (for
+  example `PUBLIC_URL must start with https://`, `BETTER_AUTH_SECRET is
+missing`, `DATABASE_URL_FILE ... cannot be read`). A failed migration
+  prints `wirevault: migration failed, not starting the server`; check that
+  `database_url` has the same password as `db_password`. `up --wait` also
+  fails while MariaDB is not healthy.
+- **`docker compose` asks for `PUBLIC_URL`**: run it in the directory with
+  `.env`.
+- **502 behind a proxy**: the proxy cannot reach WireVault. Mode A: look at
+  `docker compose ps` and the Caddy log, and check that `WIREVAULT_DOMAIN`
+  and `PUBLIC_URL` match. Mode B: the proxy must target `127.0.0.1:8080` (or
+  `WIREVAULT_PORT`), and `COMPOSE_FILE` must include
+  `docker-compose.direct.yml`.
+- **Passkeys or sign-in do not work**: `PUBLIC_URL` must be exactly the
+  address in the browser's address bar, with `https://`.
+- **No mail**: without `SMTP_HOST` nothing is sent (invitations come back as
+  a link). With it, check `SMTP_FROM`, port, `SMTP_SECURE` and the
+  `smtp_password` file, and read the log.
+- **Everyone is rate-limited together behind a host proxy**: see
+  `TRUST_PROXY` in section 4.

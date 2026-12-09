@@ -1,0 +1,91 @@
+# Releasing WireVault (maintainer guide)
+
+The release is built by `.github/workflows/release.yml` when you push a tag.
+Tags have no `v`: `X.Y.Z` or `X.Y.Z-rc.N`. Every job is skipped while the
+repository is private.
+
+## One-time setup
+
+1. **Make the repository public** when you are ready to publish.
+2. **Enable GitHub Private Vulnerability Reporting** in the repository
+   settings (Settings, Code security). `SECURITY.md` points to it.
+3. **Fill in the contact address** in `SECURITY.md` (it is a marked
+   placeholder).
+4. **Docker Hub**: create the organization `wirecore` and the repository
+   `wirevault`, then create an access token that can push to it.
+5. **Environment `release`** (Settings, Environments): add a protection rule
+   (required reviewer) and the secrets `DOCKERHUB_USERNAME` and
+   `DOCKERHUB_TOKEN`. The `image` job uses this environment. GitHub Container
+   Registry needs no extra secret (`GITHUB_TOKEN`).
+6. Dependabot opens weekly pull requests for npm, cargo, docker and GitHub
+   Actions even while the repository is private; their CI runs are skipped
+   then, so check them after the repository is public.
+
+## Release steps
+
+1. Pick the version. A release candidate needs its own `## [X.Y.Z-rc.N]`
+   section in `CHANGELOG.md`; a final release needs `## [X.Y.Z]`. Otherwise
+   the `release` job exits 1 when it builds the notes. That job runs last,
+   after the image is pushed: the image exists but there is no release page, so
+   write the section before you tag.
+2. Set the version in all files and check it:
+
+    ```bash
+    node scripts/version.mjs set X.Y.Z-rc.N
+    node scripts/version.mjs check
+    ```
+
+    The tag must equal this version (the `verify` job checks it).
+
+3. Commit, then tag and push the tag (the maintainer does this, after review):
+
+    ```bash
+    git tag X.Y.Z-rc.N
+    git push origin X.Y.Z-rc.N
+    ```
+
+The workflow then checks the tag format and version, runs the CI checks, waits
+for approval of the `release` environment, builds `linux/amd64` and
+`linux/arm64`, pushes to `wirecore/wirevault` and `ghcr.io/wirecore/wirevault`,
+attests the image, smoke-tests the pushed image and creates the GitHub release
+(a pre-release for `-rc.N`).
+
+Tags that are pushed: a release candidate gets only its full tag
+(`0.1.0-rc.1`). A final release gets `X.Y.Z` and `X.Y` (for `0.1.0`: `0.1.0`
+and `0.1`). There is no `latest` and no floating major tag while the major
+version is 0.
+
+## First release: dry run, then final
+
+Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
+
+- Docker Hub and GHCR show the tags listed above.
+- `docker buildx imagetools inspect wirecore/wirevault:<tag>` lists both
+  architectures.
+- The GitHub release page exists, is marked pre-release for an rc, and its
+  link to `docs/self-hosting.md` resolves.
+- Pull the image and start it as described in `docs/self-hosting.md`.
+
+## If the post-push smoke test fails
+
+The smoke test runs only after the push. If it fails, the image and the
+floating `X.Y` tag are already on the registries (the `X.Y` tag has moved to
+the broken image), no GitHub release is created, and the arm64 image is not
+smoke-tested at any point. Do not leave it:
+
+1. Re-point `X.Y` to the last good image, e.g. with
+   `docker buildx imagetools create -t wirecore/wirevault:0.1 wirecore/wirevault:<last good tag>`
+   (and the same for `ghcr.io/wirecore/wirevault`).
+2. Fix the cause, then release the next patch version (or the next rc) with a
+   new tag. Do not re-push the same tag.
+
+## Removing a pre-release
+
+Delete the GitHub release and the tag, and the rc tag on Docker Hub and GHCR:
+
+```bash
+gh release delete X.Y.Z-rc.N --cleanup-tag
+```
+
+Delete the image tag in the Docker Hub web UI and under the repository's
+Packages page on GitHub. Registry tags are not removed by the workflow.

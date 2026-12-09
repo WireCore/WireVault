@@ -6,11 +6,36 @@ WebAssembly), a Vue web app and a browser extension.
 
 The design is in [BAUPLAN.md](BAUPLAN.md).
 
-## Phase 1c status
+## Features
 
-Phases 1a to 1c cover accounts (setup of the first admin, sign-in, invitations, master password, recovery codes, unlock, admin area), the vault (items, folders, tags, trash, history), two-factor sign-in (TOTP, backup codes, passkeys, optionally required for everyone), the security report (leaked, weak and reused passwords), encrypted and CSV export, import from Bitwarden, Chrome, Edge, Firefox and generic CSV, and SSH key export. Do not operate the image publicly until Phase 1d.
+- Accounts with a master password and recovery codes; the first account is the instance admin, further people join by invitation.
+- Vault with items (login, note, card, identity, SSH key, API credential), folders, tags, search, trash and version history.
+- Two-factor sign-in (TOTP, backup codes, passkeys), optionally required for everyone.
+- Security report: leaked (online or offline leak check), weak and reused passwords.
+- Import (Bitwarden, Chrome, Edge, Firefox, generic CSV), encrypted and CSV export, SSH key export.
+- Self-hosting with Docker Compose, MariaDB and optional Caddy for HTTPS.
 
 The protocol for clients (formats, KDF bounds, flows, endpoints) is in [docs/CLIENT.md](docs/CLIENT.md).
+
+## Quick start
+
+```bash
+mkdir wirevault && cd wirevault   # then add the deployment files, see docs/self-hosting.md
+# create ./secrets/ and edit .env (PUBLIC_URL, WIREVAULT_DOMAIN)
+docker compose up -d --wait
+docker compose logs wirevault
+# open PUBLIC_URL and create the first account (the admin)
+```
+
+Full guide with secrets, backup, updates and reverse proxies: [docs/self-hosting.md](docs/self-hosting.md). Releasing: [docs/releasing.md](docs/releasing.md). Security reports: [SECURITY.md](SECURITY.md).
+
+## Status
+
+Version 0.1, no external security audit.
+
+## License
+
+AGPL-3.0-only, see [LICENSE](LICENSE).
 
 ## Development
 
