@@ -72,12 +72,11 @@ test('a recovery wrap marked as used disappears from GET and cannot be marked ag
 		headers: { cookie },
 		payload: payload(),
 	});
+	type Keys = { wraps: { id: string; type: string }[] };
 	const before = (
 		await call('GET', '/api/v1/keys/me', { headers: { cookie } })
-	).json();
-	const id = before.wraps.find(
-		(w: { type: string }) => w.type === 'recovery_code'
-	).id;
+	).json<Keys>();
+	const id = before.wraps.find((w) => w.type === 'recovery_code')!.id;
 
 	const mark = () =>
 		call('POST', `/api/v1/keys/me/recovery/${id}/used`, {
@@ -87,9 +86,9 @@ test('a recovery wrap marked as used disappears from GET and cannot be marked ag
 
 	const after = (
 		await call('GET', '/api/v1/keys/me', { headers: { cookie } })
-	).json();
+	).json<Keys>();
 	expect(after.wraps).toHaveLength(before.wraps.length - 1);
-	expect(after.wraps.map((w: { id: string }) => w.id)).not.toContain(id);
+	expect(after.wraps.map((w) => w.id)).not.toContain(id);
 	const again = await mark();
 	expect(again.statusCode).toBe(404);
 	expect(again.json().code).toBe('K-NF');
