@@ -1,8 +1,11 @@
 //! Thin wasm-bindgen wrapper around `wirevault-core`; no logic of its own.
 //! Errors are thrown as JS `Error`s whose message is the stable error code.
 
+mod handles;
+
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
+use wirevault_core::account::{self, SecretWrap, WrapKind};
 use wirevault_core::{CoreError, breach, crypto, ssh};
 
 fn key32(key: &[u8]) -> Result<&[u8; 32], JsError> {
@@ -18,7 +21,7 @@ fn to_js<T: Serialize>(v: &T) -> Result<JsValue, JsError> {
     serde_wasm_bindgen::to_value(v).map_err(|e| JsError::new(&e.to_string()))
 }
 
-#[wasm_bindgen(js_name = deriveKey)]
+#[wasm_bindgen(js_name = unsafeDeriveKey)]
 pub fn derive_key(password: &str, salt: &[u8], m: u32, t: u32, p: u32) -> Result<Vec<u8>, JsError> {
     let key =
         crypto::derive_key(password, salt, crypto::KdfParams { m, t, p }).map_err(core_err)?;
@@ -30,7 +33,7 @@ pub fn seal(key: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<String, JsError>
     crypto::seal(key32(key)?, plaintext, aad).map_err(core_err)
 }
 
-#[wasm_bindgen]
+#[wasm_bindgen(js_name = unsafeOpen)]
 pub fn open(key: &[u8], envelope: &str, aad: &[u8]) -> Result<Vec<u8>, JsError> {
     let plain = crypto::open(key32(key)?, envelope, aad).map_err(core_err)?;
     Ok(plain.to_vec())
@@ -54,6 +57,18 @@ struct JsBreachQuery {
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
 export interface KeyPair { privateKey: Uint8Array; publicKey: Uint8Array }
+export interface WrapJs {
+    kdfSalt: Uint8Array;
+    kdfParams: { m: number; t: number; p: number };
+    envelope: string;
+}
+export interface RecoveryCodeJs { code: string; label: string; wrap: WrapJs }
+export interface AccountSetupJs {
+    publicKey: Uint8Array;
+    password: WrapJs;
+    recovery: RecoveryCodeJs[];
+    keyHandle: number;
+}
 export interface BreachQuery { prefix: string; suffix: string }
 export interface SshKey {
     kind: string;
@@ -69,7 +84,7 @@ export interface SshKey {
 }
 "#;
 
-#[wasm_bindgen(js_name = generateKeyPair, unchecked_return_type = "KeyPair")]
+#[wasm_bindgen(js_name = unsafeGenerateKeyPair, unchecked_return_type = "KeyPair")]
 pub fn generate_key_pair() -> Result<JsValue, JsError> {
     let pair = crypto::generate_key_pair().map_err(core_err)?;
     to_js(&JsKeyPair {
@@ -83,7 +98,7 @@ pub fn wrap_key(key: &[u8], recipient_public: &[u8], aad: &[u8]) -> Result<Strin
     crypto::wrap_key(key32(key)?, key32(recipient_public)?, aad).map_err(core_err)
 }
 
-#[wasm_bindgen(js_name = unwrapKey)]
+#[wasm_bindgen(js_name = unsafeUnwrapKey)]
 pub fn unwrap_key(envelope: &str, private_key: &[u8], aad: &[u8]) -> Result<Vec<u8>, JsError> {
     let key = crypto::unwrap_key(envelope, key32(private_key)?, aad).map_err(core_err)?;
     Ok(key.to_vec())
@@ -117,4 +132,114 @@ pub fn breach_query(password: &str) -> Result<JsValue, JsError> {
 #[wasm_bindgen(js_name = breachCount)]
 pub fn breach_count(range_body: &str, suffix: &str) -> u32 {
     breach::breach_count(range_body, suffix)
+}
+
+#[derive(Serialize)]
+struct JsRecoveryCode {
+    code: String,
+    label: String,
+    wrap: SecretWrap,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsAccountSetup {
+    #[serde(with = "serde_bytes")]
+    public_key: Vec<u8>,
+    password: SecretWrap,
+    recovery: Vec<JsRecoveryCode>,
+    key_handle: u32,
+}
+
+fn recovery_js(codes: Vec<account::RecoveryCode>) -> Vec<JsRecoveryCode> {
+    codes
+        .into_iter()
+        .map(|c| JsRecoveryCode {
+            code: c.code.to_string(),
+            label: c.label,
+            wrap: c.wrap,
+        })
+        .collect()
+}
+
+fn unknown_handle() -> JsError {
+    JsError::new("UNKNOWN_KEY_HANDLE")
+}
+
+#[wasm_bindgen(js_name = setupAccount, unchecked_return_type = "AccountSetupJs")]
+pub fn setup_account(
+    user_id: &str,
+    key_id: u32,
+    master_password: &str,
+) -> Result<JsValue, JsError> {
+    let s = account::setup(user_id, key_id, master_password).map_err(core_err)?;
+    to_js(&JsAccountSetup {
+        public_key: s.public_key.to_vec(),
+        password: s.password,
+        recovery: recovery_js(s.recovery),
+        key_handle: handles::insert(s.private_key),
+    })
+}
+
+#[wasm_bindgen(js_name = unlockAccount)]
+pub fn unlock_account(
+    user_id: &str,
+    key_id: u32,
+    kind: &str,
+    secret: &str,
+    #[wasm_bindgen(unchecked_param_type = "WrapJs")] wrap: JsValue,
+    expected_public_key: &[u8],
+) -> Result<u32, JsError> {
+    let kind: WrapKind = serde_wasm_bindgen::from_value(JsValue::from_str(kind))
+        .map_err(|_| JsError::new("INVALID_WRAP_KIND"))?;
+    let wrap: SecretWrap =
+        serde_wasm_bindgen::from_value(wrap).map_err(|e| JsError::new(&e.to_string()))?;
+    let key = account::unlock(
+        user_id,
+        key_id,
+        kind,
+        secret,
+        &wrap,
+        key32(expected_public_key)?,
+    )
+    .map_err(core_err)?;
+    Ok(handles::insert(key))
+}
+
+#[wasm_bindgen(js_name = rewrapPassword, unchecked_return_type = "WrapJs")]
+pub fn rewrap_password(
+    handle: u32,
+    user_id: &str,
+    key_id: u32,
+    new_password: &str,
+) -> Result<JsValue, JsError> {
+    let wrap = handles::with(handle, |k| {
+        account::wrap_private_key(user_id, key_id, WrapKind::Password, new_password, k)
+    })
+    .ok_or_else(unknown_handle)?
+    .map_err(core_err)?;
+    to_js(&wrap)
+}
+
+#[wasm_bindgen(js_name = newRecoveryCodes, unchecked_return_type = "RecoveryCodeJs[]")]
+pub fn new_recovery_codes(handle: u32, user_id: &str, key_id: u32) -> Result<JsValue, JsError> {
+    let codes = handles::with(handle, |k| account::new_recovery_codes(user_id, key_id, k))
+        .ok_or_else(unknown_handle)?
+        .map_err(core_err)?;
+    to_js(&recovery_js(codes))
+}
+
+#[wasm_bindgen(js_name = releaseKey)]
+pub fn release_key(handle: u32) {
+    handles::remove(handle);
+}
+
+#[wasm_bindgen(js_name = lockAll)]
+pub fn lock_all() {
+    handles::clear();
+}
+
+#[wasm_bindgen(js_name = hasKey)]
+pub fn has_key(handle: u32) -> bool {
+    handles::contains(handle)
 }

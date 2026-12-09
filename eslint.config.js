@@ -68,6 +68,39 @@ export default defineConfig(
 		},
 	},
 	{
+		// Secret bytes must stay inside WASM; apps only get opaque handles.
+		files: ['apps/**/*.{ts,vue}'],
+		rules: {
+			'no-restricted-imports': [
+				'error',
+				{
+					paths: [
+						{
+							name: '@wirevault/core-wasm',
+							importNames: [
+								'unsafeDeriveKey',
+								'unsafeGenerateKeyPair',
+								'unsafeUnwrapKey',
+								'unsafeOpen',
+							],
+							message:
+								'unsafe* functions hand secret bytes to JS; use key handles.',
+						},
+					],
+				},
+			],
+		},
+	},
+	{
+		// Phase-0 spike, remove in Task 9.
+		files: [
+			'apps/web/src/crypto.worker.ts',
+			'apps/web/src/selftest.ts',
+			'apps/**/test/**/*.ts',
+		],
+		rules: { 'no-restricted-imports': 0 },
+	},
+	{
 		files: ['scripts/**/*.{ts,mjs}'],
 		rules: {
 			'no-console': 0,

@@ -1,11 +1,11 @@
 import {
 	aadItemBlob,
-	deriveKey,
-	generateKeyPair,
+	unsafeDeriveKey,
+	unsafeGenerateKeyPair,
 	importSshKey,
-	open,
+	unsafeOpen,
 	seal,
-	unwrapKey,
+	unsafeUnwrapKey,
 	wrapKey,
 } from '@wirevault/core-wasm';
 import sshFixture from '../../../crates/core/tests/fixtures/ssh/openssh_ed25519?raw';
@@ -48,7 +48,7 @@ export function selftest(): SelftestResult {
 	try {
 		const salt = new Uint8Array(16).fill(7);
 		const [key, kdfMs] = timed(() =>
-			deriveKey('correct horse battery staple', salt, 65536, 3, 1)
+			unsafeDeriveKey('correct horse battery staple', salt, 65536, 3, 1)
 		);
 		result.kdfMs = kdfMs;
 		if (key.length !== 32) throw new Error('derive key: wrong length');
@@ -56,14 +56,18 @@ export function selftest(): SelftestResult {
 		const aad = aadItemBlob('item-1', 1, 1);
 		const plaintext = new Uint8Array(64 * 1024).fill(42);
 		const [opened, sealOpenMs] = timed(() =>
-			open(key, seal(key, plaintext, aad), aad)
+			unsafeOpen(key, seal(key, plaintext, aad), aad)
 		);
 		result.sealOpenMs = sealOpenMs;
 		if (!same(opened, plaintext)) throw new Error('seal/open: mismatch');
 
-		const pair = generateKeyPair();
+		const pair = unsafeGenerateKeyPair();
 		const [unwrapped, wrapUnwrapMs] = timed(() =>
-			unwrapKey(wrapKey(key, pair.publicKey, aad), pair.privateKey, aad)
+			unsafeUnwrapKey(
+				wrapKey(key, pair.publicKey, aad),
+				pair.privateKey,
+				aad
+			)
 		);
 		result.wrapUnwrapMs = wrapUnwrapMs;
 		if (!same(unwrapped, key)) throw new Error('wrap/unwrap: mismatch');
