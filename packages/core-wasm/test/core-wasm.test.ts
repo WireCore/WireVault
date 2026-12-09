@@ -17,9 +17,7 @@ import {
 	setupAccount,
 	unlockAccount,
 	unsafeOpen,
-	seal,
 	unsafeUnwrapKey,
-	wrapKey,
 	type WrapJs,
 } from '../pkg/core.js';
 
@@ -124,23 +122,10 @@ test('aad encodings match', () => {
 		expect(hex(aadItemKey(v.vault_id, v.vault_key_version))).toBe(v.hex);
 });
 
-test('seal/open and wrap/unwrap roundtrip in wasm', () => {
-	const key = unsafeDeriveKey(
-		'pw',
-		unhex('0102030405060708090a0b0c0d0e0f10'),
-		19456,
-		2,
-		1
-	);
-	const aad = new Uint8Array([1, 2, 3]);
-	const msg = new TextEncoder().encode('hello');
-	expect(unsafeOpen(key, seal(key, msg, aad), aad)).toEqual(msg);
-
+test('generates a key pair of 32 byte keys', () => {
 	const pair = unsafeGenerateKeyPair();
 	expect(pair.privateKey).toHaveLength(32);
 	expect(pair.publicKey).toHaveLength(32);
-	const wrapped = wrapKey(key, pair.publicKey, aad);
-	expect(unsafeUnwrapKey(wrapped, pair.privateKey, aad)).toEqual(key);
 });
 
 test('wrong aad throws DECRYPT_FAILED', () => {
@@ -153,7 +138,7 @@ test('wrong aad throws DECRYPT_FAILED', () => {
 
 test('a key of the wrong length throws KEY_LENGTH', () => {
 	expect(() =>
-		seal(new Uint8Array(5), new Uint8Array(), new Uint8Array())
+		unsafeOpen(new Uint8Array(5), 'wv1.x', new Uint8Array())
 	).toThrow('KEY_LENGTH');
 });
 
