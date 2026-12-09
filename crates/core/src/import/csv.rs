@@ -4,6 +4,8 @@ use super::{MAX_FILE_BYTES, MAX_ITEMS};
 
 /// More columns than this in one record is a hostile or broken file.
 const MAX_COLUMNS: usize = 1000;
+/// Cells over the whole file: bounds memory when many rows are wide.
+const MAX_CELLS: usize = 2_000_000;
 use crate::CoreError;
 
 /// Checks size and encoding and strips the UTF-8 BOM.
@@ -42,6 +44,7 @@ pub(crate) struct Reader<'a> {
     line: usize,
     /// Line where the current record starts.
     start: usize,
+    cells: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -53,6 +56,7 @@ impl<'a> Reader<'a> {
             row: 0,
             line: 1,
             start: 1,
+            cells: 0,
         }
     }
 
@@ -121,6 +125,10 @@ impl<'a> Reader<'a> {
                 self.pos += 1;
             }
             // Cuts happen only at ASCII bytes, so the bytes stay valid UTF-8.
+            self.cells += 1;
+            if self.cells > MAX_CELLS {
+                return Err(CoreError::ImportTooLarge);
+            }
             rec.push(String::from_utf8(f).map_err(|_| CoreError::ImportEncoding)?);
             match self.b.get(self.pos) {
                 Some(&c) if c == self.delim => self.pos += 1,
@@ -130,14 +138,19 @@ impl<'a> Reader<'a> {
                     if self.b.get(self.pos) == Some(&b'\n') {
                         self.pos += 1;
                     }
+                    rec.shrink_to_fit();
                     return Ok(rec);
                 }
                 Some(b'\n') => {
                     self.pos += 1;
                     self.line += 1;
+                    rec.shrink_to_fit();
                     return Ok(rec);
                 }
-                _ => return Ok(rec),
+                _ => {
+                    rec.shrink_to_fit();
+                    return Ok(rec);
+                }
             }
         }
     }

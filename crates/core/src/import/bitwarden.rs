@@ -1,6 +1,7 @@
 //! Bitwarden JSON (unencrypted) and CSV exports.
 
-use serde_json::{Value, json};
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
 use super::{
@@ -44,11 +45,182 @@ fn expiry(m: &str, y: &str) -> Option<String> {
     }
 }
 
+/// The part of the Bitwarden file that is read; everything else is skipped unbuilt, so
+/// junk keys or huge nested arrays cost no memory.
+enum Shape {
+    Leaf,
+    Obj(&'static [(&'static str, Shape)]),
+    /// Element shape and the most elements kept (the rest is skipped).
+    Arr(&'static Shape, usize),
+}
+
+use Shape::{Arr, Leaf, Obj};
+
+/// More than `MAX_FIELDS` (500) fields makes the item invalid anyway, so 501 are kept.
+const ITEM_ARR: usize = 501;
+static FIELD: Shape = Obj(&[("name", Leaf), ("value", Leaf), ("type", Leaf)]);
+static URI: Shape = Obj(&[("uri", Leaf)]);
+static HIST: Shape = Obj(&[("password", Leaf), ("lastUsedDate", Leaf)]);
+static FOLDER: Shape = Obj(&[("id", Leaf), ("name", Leaf)]);
+static ITEM: Shape = Obj(&[
+    ("type", Leaf),
+    ("name", Leaf),
+    ("notes", Leaf),
+    ("favorite", Leaf),
+    ("folderId", Leaf),
+    ("creationDate", Leaf),
+    ("fields", Arr(&FIELD, ITEM_ARR)),
+    (
+        "login",
+        Obj(&[
+            ("username", Leaf),
+            ("password", Leaf),
+            ("totp", Leaf),
+            ("uris", Arr(&URI, ITEM_ARR)),
+            ("fido2Credentials", Arr(&Leaf, 1)),
+        ]),
+    ),
+    (
+        "card",
+        Obj(&[
+            ("cardholderName", Leaf),
+            ("brand", Leaf),
+            ("number", Leaf),
+            ("expMonth", Leaf),
+            ("expYear", Leaf),
+            ("code", Leaf),
+        ]),
+    ),
+    (
+        "identity",
+        Obj(&[
+            ("title", Leaf),
+            ("firstName", Leaf),
+            ("middleName", Leaf),
+            ("lastName", Leaf),
+            ("address1", Leaf),
+            ("address2", Leaf),
+            ("address3", Leaf),
+            ("city", Leaf),
+            ("state", Leaf),
+            ("postalCode", Leaf),
+            ("country", Leaf),
+            ("company", Leaf),
+            ("email", Leaf),
+            ("phone", Leaf),
+            ("ssn", Leaf),
+            ("username", Leaf),
+            ("passportNumber", Leaf),
+            ("licenseNumber", Leaf),
+        ]),
+    ),
+    (
+        "sshKey",
+        Obj(&[
+            ("privateKey", Leaf),
+            ("publicKey", Leaf),
+            ("keyFingerprint", Leaf),
+        ]),
+    ),
+    ("passwordHistory", Arr(&HIST, ITEM_ARR)),
+]);
+static ROOT: Shape = Obj(&[
+    ("encrypted", Leaf),
+    ("folders", Arr(&FOLDER, super::MAX_ITEMS)),
+    ("items", Arr(&ITEM, super::MAX_ITEMS)),
+]);
+
+impl<'de> DeserializeSeed<'de> for &'static Shape {
+    type Value = Value;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(ShapeVisitor(self))
+    }
+}
+
+struct ShapeVisitor(&'static Shape);
+
+impl<'de> Visitor<'de> for ShapeVisitor {
+    type Value = Value;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+    // Scalars are kept where a value is expected, dropped (null) elsewhere.
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(self.leaf(Value::Bool(v)))
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(self.leaf(v.into()))
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(self.leaf(v.into()))
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(self.leaf(json!(v)))
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(self.leaf(Value::String(v.into())))
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Value, A::Error> {
+        let mut out = Map::new();
+        while let Some(k) = m.next_key::<String>()? {
+            match self.0 {
+                Obj(keys) => match keys.iter().find(|(n, _)| *n == k) {
+                    Some((_, shape)) => {
+                        out.insert(k, m.next_value_seed(shape)?);
+                    }
+                    None => {
+                        m.next_value::<IgnoredAny>()?;
+                    }
+                },
+                _ => {
+                    m.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(Value::Object(out))
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut s: A) -> Result<Value, A::Error> {
+        let mut out = Vec::new();
+        if let Arr(elem, cap) = self.0 {
+            while out.len() < *cap {
+                match s.next_element_seed(*elem)? {
+                    Some(v) => out.push(v),
+                    None => return Ok(Value::Array(out)),
+                }
+            }
+        }
+        while s.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Value::Array(out))
+    }
+}
+
+impl ShapeVisitor {
+    fn leaf(&self, v: Value) -> Value {
+        if matches!(self.0, Leaf) {
+            v
+        } else {
+            Value::Null
+        }
+    }
+}
+
+fn shaped(text: &str) -> Result<Value, CoreError> {
+    let mut de = serde_json::Deserializer::from_str(text);
+    let v = (&ROOT)
+        .deserialize(&mut de)
+        .map_err(|_| CoreError::ImportFormat(None))?;
+    de.end().map_err(|_| CoreError::ImportFormat(None))?;
+    Ok(v)
+}
+
 pub(crate) fn import_json(file: &[u8]) -> Result<ImportResult, CoreError> {
     let text = super::csv::text(file)?;
     // Counts items and folders before anything is built.
     super::detect::probe(text)?;
-    let root: Value = serde_json::from_str(text).map_err(|_| CoreError::ImportFormat(None))?;
+    let root = shaped(text)?;
     // Account-bound and password-protected exports are both encrypted.
     if root["encrypted"] == true {
         return Err(CoreError::ImportUnsupported);

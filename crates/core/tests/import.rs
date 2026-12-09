@@ -706,3 +706,102 @@ fn hostile_files_are_rejected_fast() {
     eprintln!("baseline {base_t:?}");
     assert_eq!((r.items.len(), r.folders.len()), (50_000, 50_000));
 }
+
+#[test]
+fn wide_csv_hits_the_cell_budget_quickly() {
+    let mut s = String::from("name,url,username,password,note\n");
+    let row = format!("{}\n", ",".repeat(999));
+    for _ in 0..50_001 {
+        s.push_str(&row);
+    }
+    let r = timed(Duration::from_secs(3), || {
+        import(s.as_bytes(), ImportOptions::default())
+    });
+    assert_eq!(r.err(), Some(CoreError::ImportTooLarge));
+}
+
+fn folders(n: usize, parent: impl Fn(usize) -> Option<usize>) -> Vec<ExportFolder> {
+    (0..n)
+        .map(|i| ExportFolder {
+            id: format!("f{i}"),
+            parent_id: parent(i).map(|p| format!("f{p}")),
+            name: "d".into(),
+        })
+        .collect()
+}
+
+fn export_with(folders: Vec<ExportFolder>, items: usize) -> String {
+    let n = folders.len().max(1);
+    let items = (0..items)
+        .map(|i| {
+            let mut e = exp(login("x", "p"));
+            e.folder_id = Some(format!("f{}", i % n));
+            e
+        })
+        .collect();
+    let mut p = payload(items);
+    p.folders = folders;
+    seal_export("pw", &p, KdfParams::MIN).unwrap()
+}
+
+#[test]
+fn wirevault_import_handles_many_folders_and_refuses_deep_or_too_many() {
+    let opts = || ImportOptions {
+        password: Some("pw".into()),
+        ..Default::default()
+    };
+    // 50 000 folders (depth <= 3) and 50 000 items must cost about the same as the
+    // same items in one folder: the folder lookups are not super-linear.
+    let base_file = export_with(folders(1, |_| None), 50_000);
+    let t0 = Instant::now();
+    import(base_file.as_bytes(), opts()).unwrap();
+    let base_t = t0.elapsed();
+    drop(base_file);
+    let file = export_with(folders(50_000, |i| (i >= 3).then_some(i % 3)), 50_000);
+    let r = timed(base_t * 2 + Duration::from_secs(2), || {
+        import(file.as_bytes(), opts())
+    })
+    .unwrap();
+    eprintln!("baseline {base_t:?}");
+    assert_eq!(r.items.len(), 50_000);
+    // a single chain 50 000 deep: paths would grow quadratically, so it is refused
+    let file = export_with(folders(50_000, |i| i.checked_sub(1)), 10);
+    let r = timed(Duration::from_secs(8), || import(file.as_bytes(), opts()));
+    assert_eq!(r.err(), Some(CoreError::ImportTooLarge));
+    // 50 001 folders
+    let file = export_with(folders(50_001, |_| None), 1);
+    assert_eq!(
+        import(file.as_bytes(), opts()).err(),
+        Some(CoreError::ImportTooLarge)
+    );
+}
+
+#[test]
+fn bitwarden_junk_is_skipped_without_building_it() {
+    let junk = "0,".repeat(30 * 1024 * 1024);
+    let top = format!(
+        "{{\"encrypted\":false,\"folders\":[],\"junk\":[{junk}0],\"items\":[{{\"type\":2,\"name\":\"N\",\"notes\":\"n\"}}]}}"
+    );
+    assert!(top.len() < 64 * 1024 * 1024);
+    let r = timed(Duration::from_secs(40), || {
+        import(top.as_bytes(), ImportOptions::default())
+    })
+    .unwrap();
+    assert_eq!(r.items.len(), 1);
+    // junk inside an item
+    let inner = format!(
+        "{{\"encrypted\":false,\"items\":[{{\"type\":2,\"name\":\"N\",\"extra\":[{junk}0]}}]}}"
+    );
+    let r = timed(Duration::from_secs(40), || {
+        import(inner.as_bytes(), ImportOptions::default())
+    })
+    .unwrap();
+    assert_eq!(r.items[0].item.title, "N");
+    // 100 000 field entries: kept to 501, the item is skipped as invalid
+    let many = format!(
+        "{{\"items\":[{{\"type\":2,\"name\":\"N\",\"fields\":[{}{{}}]}}]}}",
+        "{\"name\":\"a\",\"value\":\"b\",\"type\":0},".repeat(100_000)
+    );
+    let r = import(many.as_bytes(), ImportOptions::default()).unwrap();
+    assert!(r.items.is_empty() && r.warnings.iter().any(|w| w.code == "ITEM_INVALID"));
+}
