@@ -10,7 +10,7 @@ import de from '../../locales/de.json';
 
 const crypto = vi.hoisted(() => ({
 	totpCode: vi.fn(),
-	lockAll: vi.fn(),
+	lockAll: vi.fn().mockResolvedValue(undefined),
 	newItem: vi.fn(),
 	validateItem: vi.fn(),
 }));
@@ -26,6 +26,7 @@ vi.mock('../../lib/keysApi', () => ({}));
 import VaultView from '../../views/VaultView.vue';
 import { useItemsStore, type Meta } from '../../stores/items';
 import { useSessionStore } from '../../stores/session';
+import { useVaultStore } from '../../stores/vault';
 
 type F = {
 	id: string;
@@ -87,6 +88,7 @@ async function mountVault(url = '/', locale = 'en') {
 			{ path: '/settings', name: 'settings', component: stub },
 			{ path: '/admin', name: 'admin', component: stub },
 			{ path: '/login', name: 'login', component: stub },
+			{ path: '/unlock', name: 'unlock', component: stub },
 		],
 	});
 	await router.push(url);
@@ -127,6 +129,7 @@ beforeEach(() => {
 		},
 	];
 	crypto.totpCode.mockReset();
+	useVaultStore().status = 'unlocked';
 	ui.confirm.mockReset();
 	crypto.validateItem.mockResolvedValue(undefined);
 	Object.assign(navigator, {
@@ -404,4 +407,30 @@ test('leaving the page with a dirty draft asks', async () => {
 	await router.push('/settings');
 	await flushPromises();
 	expect(router.currentRoute.value.name).toBe('settings');
+});
+
+test('lock with a dirty draft asks nothing and leaves no draft in the DOM', async () => {
+	const id = put(item('login', 'Bank'));
+	const { wrapper, router } = await mountVault(`/items/${id}`);
+	await wrapper.get('[data-testid=edit]').trigger('click');
+	await wrapper.get('[data-testid=title]').setValue('secret draft');
+	// What the router's lock watcher does: it pushes once the status changed.
+	await useVaultStore().lock();
+	await router.push({ name: 'unlock' });
+	await flushPromises();
+	expect(ui.confirm).not.toHaveBeenCalled();
+	expect(router.currentRoute.value.name).toBe('unlock');
+	expect(wrapper.find('[data-testid=item-editor]').exists()).toBe(false);
+	expect(document.body.innerHTML).not.toContain('secret draft');
+});
+
+test('locking while the route stays put still drops the draft', async () => {
+	const id = put(item('login', 'Bank'));
+	const { wrapper } = await mountVault(`/items/${id}`);
+	await wrapper.get('[data-testid=edit]').trigger('click');
+	await wrapper.get('[data-testid=title]').setValue('secret draft');
+	await useVaultStore().lock();
+	await flushPromises();
+	expect(wrapper.find('[data-testid=item-editor]').exists()).toBe(false);
+	expect(document.body.innerHTML).not.toContain('secret draft');
 });

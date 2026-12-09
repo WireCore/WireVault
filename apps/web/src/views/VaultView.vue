@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, onMounted, ref } from 'vue';
+	import { computed, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		onBeforeRouteLeave,
@@ -99,10 +99,22 @@
 	// Closes the editor unless it holds changes the user wants to keep.
 	async function closeEditor() {
 		if (!editing.value) return true;
+		// Locked or signed out: the draft goes without a question.
+		if (vault.status !== 'unlocked') {
+			editing.value = null;
+			return true;
+		}
 		if (!(await editor.value?.leave())) return false;
 		editing.value = null;
 		return true;
 	}
+	// Lock always wins: no decrypted draft stays behind, whatever the route does.
+	watch(
+		() => vault.status,
+		(status) => {
+			if (status !== 'unlocked') editing.value = null;
+		}
+	);
 	// Leaving the page or choosing another item ends the edit.
 	onBeforeRouteLeave(closeEditor);
 	onBeforeRouteUpdate(closeEditor);
