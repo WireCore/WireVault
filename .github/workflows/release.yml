@@ -1,0 +1,137 @@
+# Publishes the Docker image and the GitHub release for a version tag (X.Y.Z or X.Y.Z-rc.N, no "v").
+# Nothing publishes unless: the repository is public, the tag matches the regex, the tag equals the
+# version in the source, CI is green, and the `release` environment (with its secrets) allows it.
+# Every job is skipped while the repository is private.
+name: Release
+
+on:
+    push:
+        tags:
+            - '[0-9]+.[0-9]+.[0-9]+*'
+
+permissions: {}
+
+concurrency:
+    group: release
+    cancel-in-progress: false
+
+jobs:
+    verify:
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        outputs:
+            version: ${{ steps.v.outputs.version }}
+            prerelease: ${{ steps.v.outputs.prerelease }}
+        steps:
+            # First step on purpose: the glob above also matches things like 1.2.3x.
+            - name: Check the tag format
+              env:
+                  TAG: ${{ github.ref_name }}
+              run: |
+                  if ! printf '%s' "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then
+                    echo "::error::tag '$TAG' is not X.Y.Z or X.Y.Z-rc.N (no \"v\")"
+                    exit 1
+                  fi
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+            - name: Check the tag against the source version
+              id: v
+              env:
+                  TAG: ${{ github.ref_name }}
+              run: |
+                  node scripts/version.mjs check --tag "$TAG"
+                  echo "version=$TAG" >> "$GITHUB_OUTPUT"
+                  case "$TAG" in *-rc.*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+
+    checks:
+        needs: verify
+        if: ${{ !github.event.repository.private }}
+        permissions:
+            contents: read
+        uses: ./.github/workflows/ci.yml
+
+    image:
+        needs: [verify, checks]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        environment: release
+        permissions:
+            contents: read
+            packages: write
+            id-token: write
+            attestations: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+            - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+            - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  username: ${{ secrets.DOCKERHUB_USERNAME }}
+                  password: ${{ secrets.DOCKERHUB_TOKEN }}
+            - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+            # No "latest". Release candidates get only their full tag.
+            - id: meta
+              uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+              with:
+                  images: |
+                      wirecore/wirevault
+                      ghcr.io/wirecore/wirevault
+                  flavor: latest=false
+                  tags: |
+                      type=semver,pattern={{version}}
+                      type=semver,pattern={{major}}.{{minor}},enable=${{ needs.verify.outputs.prerelease == 'false' }}
+                      type=semver,pattern={{major}},enable=${{ needs.verify.outputs.prerelease == 'false' }}
+            - id: build
+              uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+              with:
+                  context: .
+                  file: .docker/prod/Dockerfile
+                  platforms: linux/amd64,linux/arm64
+                  push: true
+                  tags: ${{ steps.meta.outputs.tags }}
+                  labels: ${{ steps.meta.outputs.labels }}
+                  provenance: mode=max
+                  sbom: true
+                  build-args: |
+                      VERSION=${{ needs.verify.outputs.version }}
+                      REVISION=${{ github.sha }}
+            - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+              with:
+                  subject-name: ghcr.io/wirecore/wirevault
+                  subject-digest: ${{ steps.build.outputs.digest }}
+                  push-to-registry: true
+            # Pulls the pushed image by digest; the runner is amd64.
+            - name: Smoke test the pushed image
+              env:
+                  DIGEST: ${{ steps.build.outputs.digest }}
+              run: ./scripts/smoke-image.sh "ghcr.io/wirecore/wirevault@$DIGEST"
+
+    release:
+        needs: [verify, checks, image]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+            - name: Create the GitHub release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.verify.outputs.version }}
+                  PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+              run: |
+                  node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+                  flags=()
+                  if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+                  gh release create "$VERSION" --verify-tag --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

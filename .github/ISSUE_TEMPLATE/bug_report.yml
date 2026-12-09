@@ -1,0 +1,37 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+    - type: input
+      id: version
+      attributes:
+          label: WireVault version
+          description: Shown in the app, or the image tag.
+          placeholder: 0.1.0
+      validations:
+          required: true
+    - type: dropdown
+      id: install
+      attributes:
+          label: Installation
+          options:
+              - Docker Compose
+              - Docker image
+              - From source
+              - Browser extension
+              - Other
+      validations:
+          required: true
+    - type: textarea
+      id: what
+      attributes:
+          label: What happened, and what did you expect?
+          description: Include the steps to reproduce.
+      validations:
+          required: true
+    - type: textarea
+      id: logs
+      attributes:
+          label: Logs
+          description: Remove passwords, tokens, keys, recovery codes and vault contents before pasting.
+          render: text
