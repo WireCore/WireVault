@@ -20,6 +20,6 @@
 			"*": ["./src/*"]
 		}
 	},
-	"include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "*.ts"],
+	"include": ["src/**/*.ts", "test/**/*.ts", "*.ts"],
 	"exclude": ["node_modules", "dist"]
 }

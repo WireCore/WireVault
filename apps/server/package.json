@@ -7,7 +7,7 @@
 	"type": "module",
 	"scripts": {
 		"test": "vitest run --maxWorkers=2",
-		"reset-2fa": "tsx scripts/reset-2fa.ts",
+		"reset-2fa": "node dist/scripts/reset-2fa.js",
 		"dev": "tsx watch src/server.ts .env | pino-pretty --colorize",
 		"start": "node dist/server.js",
 		"build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json && node scripts/copy-templates.mjs",

@@ -1,12 +1,12 @@
 // Emergency exit for a locked-out account (e.g. the only admin):
-// `npm run reset-2fa -w @wirevault/server -- <email>`, run in the container.
+// `node apps/server/dist/scripts/reset-2fa.js <email>`, run in the container.
 import prisma from 'database';
 import { resetTwoFactor } from 'services/TwoFactorPolicyService';
 
 const email = process.argv[2];
 if (!email) {
 	process.stderr.write(
-		'Usage: npm run reset-2fa -w @wirevault/server -- <email>' + '\n'
+		'Usage: node apps/server/dist/scripts/reset-2fa.js <email>' + '\n'
 	);
 	process.exit(1);
 }
