@@ -55,7 +55,7 @@ wasm is about 1.4 to 1.5 times slower than native, far below the 10 s limit in t
 
 ## Web delivery and CSP
 
-The server sends `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. The spike page, the module worker and the wasm run under it in Chromium and Firefox with no CSP violation.
+The server sends `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. The spike page, the module worker and the wasm run under it in Chromium and Firefox. The e2e test listens for `securitypolicyviolation` DOM events (and console messages) in both browsers and finds none; a second test proves the listener sees a blocked inline script.
 
 - WireLayer (Vue components plus Tailwind) needs no inline styles: `style-src 'self'` is enough, so it was not widened.
 - Vite inlines assets under 4 KiB as `data:` URIs. A small font did that and Chromium blocked it. `build.assetsInlineLimit: 0` emits them as files instead of allowing `data:` in `font-src`.
