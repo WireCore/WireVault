@@ -79,21 +79,32 @@ pub fn parse(json: &[u8]) -> Result<Item, CoreError> {
 
 /// Serializes an item after validating it; rejects more than 192 KiB.
 pub fn to_json(item: &Item) -> Result<Vec<u8>, CoreError> {
-    validate(item)?;
     let bytes = serde_json::to_vec(item).map_err(|_| CoreError::ItemInvalid)?;
     if bytes.len() > MAX_JSON_BYTES {
         return Err(CoreError::ItemTooLarge);
     }
+    validate(item)?;
     Ok(bytes)
 }
 
+/// Length limits give `ItemTooLarge` (before any shape check), count and
+/// shape limits give `ItemInvalid`, so `parse` and `to_json` agree.
 fn validate(item: &Item) -> Result<(), CoreError> {
-    let fields: usize = item.sections.iter().map(|s| s.fields.len()).sum();
-    if item.r#type.is_empty()
-        || item.title.chars().count() > MAX_TITLE_CHARS
-        || item.sections.len() > MAX_SECTIONS
-        || fields > MAX_FIELDS
+    let too_long = |v: &Value| match v {
+        Value::String(s) => s.chars().count() > MAX_VALUE_CHARS,
+        _ => v.to_string().chars().count() > MAX_VALUE_CHARS,
+    };
+    if item.title.chars().count() > MAX_TITLE_CHARS
+        || item
+            .sections
+            .iter()
+            .flat_map(|s| &s.fields)
+            .any(|f| f.value.as_ref().is_some_and(too_long))
     {
+        return Err(CoreError::ItemTooLarge);
+    }
+    let fields: usize = item.sections.iter().map(|s| s.fields.len()).sum();
+    if item.r#type.is_empty() || item.sections.len() > MAX_SECTIONS || fields > MAX_FIELDS {
         return Err(CoreError::ItemInvalid);
     }
     // Section and field ids share one namespace (`conflicts` mixes them).
@@ -113,13 +124,6 @@ fn validate(item: &Item) -> Result<(), CoreError> {
 
 fn valid_value(f: &Field) -> bool {
     let v = f.value.as_ref().unwrap_or(&Value::Null);
-    let too_long = match v {
-        Value::String(s) => s.chars().count() > MAX_VALUE_CHARS,
-        _ => v.to_string().chars().count() > MAX_VALUE_CHARS,
-    };
-    if too_long {
-        return false;
-    }
     let str_of = |v: &Value| v.as_str().map(str::to_owned);
     match f.r#type.as_str() {
         "text" | "concealed" | "url" | "email" | "phone" | "number" | "multiline" | "totp"

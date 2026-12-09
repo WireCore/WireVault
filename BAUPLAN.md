@@ -320,7 +320,7 @@ better-auth bringt `user`, `session`, `account`, `organization`, `member`, `team
 | `Vault` | gehört einem User (privat) oder einer Organisation; verschlüsselter Name, `travelSafe`, „Freigabe nötig“ |
 | `VaultGrant` | Vault Key gewrappt für einen User, ein Team, den Org Key oder ein Service-Konto; Rolle (`read`, `write`, `manage`), `keyId`, Zustand (`active`, `sealed` für Notfallzugriff) |
 | `TemporaryGrant` | Item Key für einen Antragsteller nach Vier-Augen-Freigabe, mit Ablauf. **Erst später**, 1b legt die Tabelle nicht an |
-| `Item` | ID vom Client (UUIDv7), `vaultId`, gewrappter Item Key, verschlüsselte Daten (inkl. Typ), Revision, Tombstone `deletedAt` |
+| `Item` | ID vom Client (UUIDv7), `vaultId`, gewrappter Item Key, verschlüsselte Daten (inkl. Typ), Revision, `deletedAt` = Papierkorb, `purgedAt` = Tombstone (Daten und Item Key `null`) |
 | `ItemTemplate` | eigene Typen: gehört einem User oder einer Org, Version, verschlüsselte Definition (Org-Vorlagen mit dem Team Key „Alle Mitglieder“) |
 | `ItemHistory` | frühere Versionen (verschlüsselt), Feldhistorie für alle Felder |
 | `Attachment` | verschlüsselte Datei im Volume `/data/attachments`, eigener Schlüssel (mit dem Item Key gewrappt), Metadaten verschlüsselt |

@@ -151,7 +151,7 @@ fn limits() {
         doc(json!([{"id":"a","type":"text","role":null,"label":null,"value":"a".repeat(n)}]))
     };
     assert!(parse(&long(65536)).is_ok());
-    assert_eq!(parse(&long(65537)), Err(CoreError::ItemInvalid));
+    assert_eq!(parse(&long(65537)), Err(CoreError::ItemTooLarge));
 
     assert_eq!(parse(&long(200 * 1024)), Err(CoreError::ItemTooLarge));
     let big = item(
@@ -160,6 +160,26 @@ fn limits() {
             .collect(),
     );
     assert_eq!(to_json(&big), Err(CoreError::ItemTooLarge));
+}
+
+#[test]
+fn long_title_is_too_large() {
+    let mut i = item(vec![]);
+    i.title = "t".repeat(1001);
+    assert_eq!(to_json(&i), Err(CoreError::ItemTooLarge));
+    i.title = "t".repeat(1000);
+    assert!(to_json(&i).is_ok());
+}
+
+#[test]
+fn one_mb_in_notes_is_too_large_via_to_json_and_parse() {
+    let big = "n".repeat(1_000_000);
+    let mut i = item(vec![text("notes", "")]);
+    i.sections[0].fields[0].value = Some(json!(big));
+    assert_eq!(to_json(&i), Err(CoreError::ItemTooLarge));
+    let input =
+        doc(json!([{"id":"notes","type":"multiline","role":null,"label":null,"value":big}]));
+    assert_eq!(parse(&input), Err(CoreError::ItemTooLarge));
 }
 
 #[test]

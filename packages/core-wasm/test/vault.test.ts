@@ -160,6 +160,15 @@ test('sealItem of an oversized item → ITEM_TOO_LARGE', () => {
 	);
 });
 
+test('1 MB in notes → ITEM_TOO_LARGE for validateItem and sealItem', () => {
+	const item = newItem('note');
+	item.sections[0].fields[0].value = 'n'.repeat(1_000_000);
+	expect(() => validateItem(item)).toThrow('ITEM_TOO_LARGE');
+	expect(() => sealItem(newSymmetricKey(), 'i', 1, item)).toThrow(
+		'ITEM_TOO_LARGE'
+	);
+});
+
 test('folder and item-meta user data do not cross', () => {
 	const dk = deriveUserDataKey(account());
 	const env = sealUserData(dk, 'folder', 'u', 'id1', { name: 'Work' });
