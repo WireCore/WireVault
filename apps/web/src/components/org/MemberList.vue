@@ -116,7 +116,7 @@
 					<td>{{ m.email }}</td>
 					<td>
 						<NativeSelect
-							v-if="editable(m)"
+							v-if="editable(m) && !m.service"
 							:model-value="m.role"
 							:items="roles"
 							:aria-label="t('orgs.role')"
@@ -126,6 +126,9 @@
 						<template v-else>{{
 							t(`orgs.roles.${m.role}`)
 						}}</template>
+						<span v-if="m.service" data-testid="member-service">{{
+							t('orgs.provisioner.badge')
+						}}</span>
 					</td>
 					<td>
 						<Fingerprint :public-key="m.key?.publicKey ?? null" />

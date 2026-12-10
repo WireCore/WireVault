@@ -49,6 +49,7 @@ const orgMember = (id: string, over: object = {}) => ({
 	key: { keyId: 1, publicKey: 'AAAA', stale: false },
 	orgKeyGranted: false,
 	recovery: false,
+	service: false,
 	...over,
 });
 const teamMember = (id: string, over: object = {}) => ({

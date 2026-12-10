@@ -12,6 +12,7 @@
 	import { useOrgsStore, type OrgInfo } from '../../stores/orgs';
 	import { useOrgErrorText } from './errorText';
 	import Fingerprint from './Fingerprint.vue';
+	import ProvisionerSettings from './ProvisionerSettings.vue';
 
 	const props = defineProps<{ org: OrgInfo }>();
 	const { t } = useI18n();
@@ -152,6 +153,8 @@
 				{{ t('orgs.recoveryNeedsSeeAll') }}
 			</p>
 		</div>
+
+		<ProvisionerSettings v-if="org.role !== 'member'" :org-id="org.id" />
 
 		<div class="flex flex-col gap-2">
 			<h3 class="font-semibold">{{ t('orgs.orgKeyFingerprint') }}</h3>

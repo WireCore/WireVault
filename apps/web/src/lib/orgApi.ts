@@ -17,6 +17,8 @@ export type MemberDto = {
 	orgKeyGranted: boolean;
 	// Only filled for owners and admins.
 	recovery: boolean;
+	// The provisioner: a service account, no person.
+	service: boolean;
 };
 export type InvitationDto = {
 	id: string;
@@ -95,6 +97,29 @@ export const setPolicy = (
 	orgId: string,
 	policy: { adminsSeeAllVaults?: boolean; recoveryEnabled?: boolean }
 ) => apiFetch<void>(`${org(orgId)}/policy`, { method: 'PATCH', body: policy });
+
+export type ProvisionerDto = {
+	memberId: string;
+	setUp: boolean;
+	// Base64; null until the CLI has set it up.
+	membershipPublicKey: string | null;
+	lastSeenAt: string | null;
+};
+
+/// Needs a fresh session (403 A-RA) and the key proof (K-PR). The setup token
+/// comes back once.
+export const createProvisioner = (orgId: string) =>
+	apiFetch<{ memberId: string; setupToken: string }>(
+		`${org(orgId)}/provisioner`,
+		{ method: 'POST' }
+	);
+
+/// `null` while the org has none (404 PV-NF).
+export const getProvisioner = (orgId: string) =>
+	apiFetch<ProvisionerDto>(`${org(orgId)}/provisioner`).catch((e) => {
+		if ((e as { code?: string }).code === 'PV-NF') return null;
+		throw e;
+	});
 
 /// The own membership key wrapped to the org key `orgKeyId`.
 export const putMembershipRecovery = (
