@@ -91,6 +91,12 @@
 				:stale="!!org.orgKey?.stale"
 				show-error
 			/>
+			<RotationStatus
+				:id="org.id"
+				kind="membership"
+				:stale="!!org.membership.key?.stale"
+				show-error
+			/>
 			<Tabs v-model="tab" :label="org.name">
 				<TabsList>
 					<TabsTrigger value="members">{{

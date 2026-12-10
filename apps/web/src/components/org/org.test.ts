@@ -481,6 +481,7 @@ test('the notice shows the org fingerprint and the state; the settings switch is
 				publicKey: 'BBBB',
 				privateWrap: 'w',
 				recovery: { orgKeyId: 1 },
+				stale: false,
 			},
 		},
 	});

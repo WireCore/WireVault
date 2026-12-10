@@ -4,6 +4,8 @@ import { createMemoryHistory } from 'vue-router';
 
 const crypto = vi.hoisted(() => ({
 	setupAccount: vi.fn(),
+	setupNextAccount: vi.fn(),
+	wrapUserDataKey: vi.fn(),
 	unlockAccount: vi.fn(),
 	rewrapPassword: vi.fn(),
 	newRecoveryCodes: vi.fn(),
@@ -37,6 +39,7 @@ const keys = vi.hoisted(() => ({
 	getEnvelopes: vi.fn(),
 	mergeSealed: vi.fn(),
 	deleteSealed: vi.fn(),
+	rotate: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/keysApi', () => keys);
@@ -607,6 +610,7 @@ test('lock releases membership, org and vault handles', async () => {
 					publicKey: b64(3),
 					privateWrap: 'mw',
 					recovery: null,
+					stale: false,
 				},
 			},
 			teams: [],
@@ -1024,4 +1028,223 @@ test('a sealed entry that is not older than the active key is neither shown nor 
 			vault.restoreSealed(keyId, 'old password')
 		).rejects.toThrow('SEALED_KEY_INVALID');
 	expect(crypto.openSealedAccount).not.toHaveBeenCalled();
+});
+
+// Rotating the account key. Handles: active account key 3 (key id 1,
+// ACTIVE_PK, derived data key 14), the check of the master password 6, the
+// new account key 5 (NEXT_PK). Envelopes `old.*` open only with key 3.
+const NEXT_PK = new Uint8Array(32).fill(5);
+function rotationWorld(over: object = {}) {
+	const keysOf = {
+		keyId: 1,
+		publicKey: ACTIVE_PK,
+		dataKeyWrap: null,
+		wraps: [
+			{
+				id: 'w1',
+				type: 'password',
+				label: null,
+				usedAt: null,
+				...wrap(1),
+			},
+		],
+		pending: null,
+		sealed: [],
+		...over,
+	};
+	keys.getMyKeys.mockResolvedValue(keysOf);
+	crypto.unlockAccount.mockResolvedValue(3);
+	crypto.openSealedAccount.mockResolvedValue(6);
+	crypto.setupNextAccount.mockResolvedValue({
+		publicKey: NEXT_PK,
+		password: wrap(9),
+		recovery: codes,
+		keyHandle: 5,
+	});
+	crypto.deriveUserDataKey.mockResolvedValue(14);
+	crypto.wrapUserDataKey.mockResolvedValue('wv1.xc20p.data.2');
+	keys.getEnvelopes.mockResolvedValue({
+		grants: [
+			{ vaultId: 'v1', keyVersion: 1, envelope: 'old.v1.1' },
+			{ vaultId: 'v1', keyVersion: 2, envelope: 'old.v1.2' },
+			{ vaultId: 'v2', keyVersion: 1, envelope: 'old.v2.1' },
+		],
+		membershipKeys: [
+			{ memberId: 'm1', orgId: 'o1', keyId: 3, privateWrap: 'old.m1' },
+		],
+	});
+	let next = 40;
+	crypto.unwrapVaultKey.mockImplementation(
+		async (account: number, envelope: string) => {
+			if (account !== 3 || !envelope.startsWith('old.'))
+				throw new Error('DECRYPT_FAILED');
+			return ++next;
+		}
+	);
+	crypto.unwrapMembershipKey.mockImplementation(async (account: number) => {
+		if (account !== 3) throw new Error('DECRYPT_FAILED');
+		return ++next;
+	});
+	crypto.wrapVaultKey.mockImplementation(
+		async (_k: number, to: Uint8Array, vaultId: string, v: number) =>
+			`new.${vaultId}.${v}.${to[0]}`
+	);
+	crypto.wrapMembershipKey.mockImplementation(
+		async (_k: number, to: Uint8Array) => `new.m1.${to[0]}`
+	);
+	crypto.releaseKey.mockResolvedValue(undefined);
+	keys.rotate.mockResolvedValue(undefined);
+}
+
+async function unlockedForRotation() {
+	const vault = store();
+	const load = vi.spyOn(useItemsStore(), 'load').mockResolvedValue();
+	await vault.unlock(STRONG);
+	return { vault, load };
+}
+
+test('rotating the account key re-wraps every own grant and membership key, wraps the old data key, sends one rotate and shows new codes', async () => {
+	rotationWorld();
+	const { vault, load } = await unlockedForRotation();
+	await vault.rotateAccountKey(STRONG);
+
+	// The master password is checked against the active wrap, next to the
+	// open key, and the check handle is freed.
+	expect(crypto.openSealedAccount).toHaveBeenCalledWith(
+		'u1',
+		1,
+		'password',
+		STRONG,
+		expect.objectContaining({ id: 'w1' }),
+		ACTIVE_PK
+	);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(6);
+	expect(crypto.setupNextAccount).toHaveBeenCalledWith('u1', 2, STRONG);
+	// The current (derived) data key, sealed under the new key.
+	expect(crypto.deriveUserDataKey).toHaveBeenCalledWith(3);
+	expect(crypto.wrapUserDataKey).toHaveBeenCalledWith(14, 5, 'u1', 2);
+	expect(keys.rotate).toHaveBeenCalledOnce();
+	expect(keys.rotate).toHaveBeenCalledWith({
+		keyId: 2,
+		publicKey: NEXT_PK,
+		password: wrap(9),
+		recovery: codes.map((c) => ({ ...c.wrap, label: c.label })),
+		dataKeyWrap: 'wv1.xc20p.data.2',
+		grants: [
+			{ vaultId: 'v1', keyVersion: 1, envelope: 'new.v1.1.5' },
+			{ vaultId: 'v1', keyVersion: 2, envelope: 'new.v1.2.5' },
+			{ vaultId: 'v2', keyVersion: 1, envelope: 'new.v2.1.5' },
+		],
+		membershipKeys: [{ memberId: 'm1', privateWrap: 'new.m1.5' }],
+	});
+	expect(crypto.unwrapMembershipKey).toHaveBeenCalledWith(
+		3,
+		'old.m1',
+		'u1',
+		'o1',
+		3
+	);
+	expect(crypto.wrapMembershipKey).toHaveBeenCalledWith(
+		expect.any(Number),
+		NEXT_PK,
+		'u1',
+		'o1',
+		3
+	);
+	// The new key is the open one now; the old one and every opened key are
+	// freed, and the eight new codes are shown once.
+	expect(vault.unlockedKeys()).toEqual({
+		handle: 5,
+		publicKey: NEXT_PK,
+		keyId: 2,
+		dataKeyWrap: 'wv1.xc20p.data.2',
+	});
+	const freed = crypto.releaseKey.mock.calls.map((c) => c[0] as number);
+	expect(freed).toEqual(expect.arrayContaining([3, 14, 41, 42, 43, 44]));
+	expect(freed).not.toContain(5);
+	expect(vault.recoveryCodes).toEqual(codes.map((c) => c.code));
+	expect(vault.status).toBe('unlocked');
+	expect(load).toHaveBeenCalledOnce();
+
+	// A wrapped data key is unwrapped with its own key id first.
+	vi.clearAllMocks();
+	rotationWorld({ keyId: 4, dataKeyWrap: 'wv1.xc20p.data.4' });
+	crypto.unwrapUserDataKey.mockResolvedValue(15);
+	const other = await unlockedForRotation();
+	await other.vault.rotateAccountKey(STRONG);
+	expect(crypto.unwrapUserDataKey).toHaveBeenCalledWith(
+		3,
+		'wv1.xc20p.data.4',
+		'u1',
+		4
+	);
+	expect(crypto.wrapUserDataKey).toHaveBeenCalledWith(15, 5, 'u1', 5);
+});
+
+test('account key rotation waits for a pending or sealed key and checks the master password first', async () => {
+	rotationWorld();
+	const { vault } = await unlockedForRotation();
+	keys.getMyKeys.mockResolvedValue({
+		...(await keys.getMyKeys()),
+		pending: { keyId: 2, publicKey: 'x', createdAt: '2026-12-10' },
+	});
+	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow('K-PEND');
+	keys.getMyKeys.mockResolvedValue({
+		...(await keys.getMyKeys()),
+		pending: null,
+		sealed: [{ ...sealedKey, keyId: 0 }],
+	});
+	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow('K-SEAL');
+	rotationWorld();
+	crypto.openSealedAccount.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	await expect(vault.rotateAccountKey('wrong')).rejects.toThrow(
+		'DECRYPT_FAILED'
+	);
+	expect(crypto.setupNextAccount).not.toHaveBeenCalled();
+	expect(keys.rotate).not.toHaveBeenCalled();
+	expect(vault.unlockedKeys().handle).toBe(3);
+});
+
+test('a failed rotate keeps the old key usable and releases the new handle', async () => {
+	rotationWorld();
+	const { vault } = await unlockedForRotation();
+	keys.rotate.mockRejectedValue(apiError('K-SET', 409));
+	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow('K-SET');
+	expect(crypto.releaseKey).toHaveBeenCalledWith(5);
+	expect(crypto.releaseKey).not.toHaveBeenCalledWith(3);
+	expect(vault.unlockedKeys()).toEqual({
+		handle: 3,
+		publicKey: ACTIVE_PK,
+		keyId: 1,
+		dataKeyWrap: null,
+	});
+	expect(vault.recoveryCodes).toEqual([]);
+	expect(vault.status).toBe('unlocked');
+
+	// A failure before the call (an envelope that does not open) as well.
+	crypto.releaseKey.mockClear();
+	keys.rotate.mockClear();
+	keys.getEnvelopes.mockResolvedValue({
+		grants: [{ vaultId: 'v9', keyVersion: 1, envelope: 'bad' }],
+		membershipKeys: [],
+	});
+	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow(
+		'DECRYPT_FAILED'
+	);
+	expect(keys.rotate).not.toHaveBeenCalled();
+	expect(crypto.releaseKey).toHaveBeenCalledWith(5);
+	expect(vault.unlockedKeys().handle).toBe(3);
+
+	// A lost answer: if the server did take the new key, it is the open one.
+	rotationWorld();
+	keys.rotate.mockRejectedValue(new TypeError('network'));
+	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow('network');
+	expect(vault.unlockedKeys().handle).toBe(3);
+	const before = (await keys.getMyKeys()) as object;
+	keys.getMyKeys
+		.mockResolvedValueOnce(before)
+		.mockResolvedValueOnce({ ...before, keyId: 2, publicKey: NEXT_PK });
+	await vault.rotateAccountKey(STRONG);
+	expect(vault.unlockedKeys().handle).toBe(5);
+	expect(vault.recoveryCodes).toHaveLength(8);
 });

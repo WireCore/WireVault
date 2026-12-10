@@ -12,7 +12,10 @@ const ORG_PK = new Uint8Array(32).fill(4);
 const OTHER_PK = new Uint8Array(32).fill(5);
 const TEAM_PK = new Uint8Array(32).fill(8);
 const EVIL_PK = new Uint8Array(32).fill(9);
+const ACCOUNT_PK = new Uint8Array(32).fill(6);
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const fromB64 = (text: string) =>
+	Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
 const crypto = vi.hoisted(() => ({
 	newKeyPair: vi.fn(),
@@ -22,6 +25,10 @@ const crypto = vi.hoisted(() => ({
 	wrapOrgKey: vi.fn(),
 	wrapTeamKey: vi.fn(),
 	wrapVaultKey: vi.fn(),
+	unwrapOrgKey: vi.fn(),
+	unwrapTeamKey: vi.fn(),
+	wrapMembershipKey: vi.fn(),
+	wrapMembershipRecovery: vi.fn(),
 	sealVaultName: vi.fn(),
 	openVaultName: vi.fn(),
 	sealVaultKeyLink: vi.fn(),
@@ -45,7 +52,11 @@ const rotationApi = vi.hoisted(() => ({
 	rekey: vi.fn(),
 }));
 const api = vi.hoisted(() => ({ sync: vi.fn() }));
-const orgApi = vi.hoisted(() => ({ listMembers: vi.fn() }));
+const orgApi = vi.hoisted(() => ({
+	listMembers: vi.fn(),
+	membershipEnvelopes: vi.fn(),
+	rotateMembershipKey: vi.fn(),
+}));
 // The stores the engine reads, as plain fakes; `openVaultKeys` is the real
 // one (wired up below), so the vault key link rules run for real.
 const items = vi.hoisted(() => ({
@@ -75,9 +86,16 @@ vi.mock('../lib/authClient', () => ({ authClient: {} }));
 vi.mock('./items', () => ({ useItemsStore: () => items }));
 vi.mock('./orgs', () => ({ useOrgsStore: () => orgs }));
 vi.mock('./teams', () => ({ useTeamsStore: () => teams }));
+// The open account key: handle 10 with the verified public key ACCOUNT_PK.
 vi.mock('./vault', () => ({
 	useVaultStore: () => ({
 		withProof: <T>(action: () => Promise<T>) => action(),
+		unlockedKeys: () => ({
+			handle: 10,
+			publicKey: ACCOUNT_PK,
+			keyId: 1,
+			dataKeyWrap: null,
+		}),
 	}),
 }));
 
@@ -188,7 +206,12 @@ const members = () => [
 /// on the fly from a small state per id, so that a large vault stays light.
 function fakeVault(
 	count: number,
-	{ history = 1, data = (id: string) => `data-${id}` } = {}
+	{
+		history = 1,
+		data = (id: string) => `data-${id}`,
+		// A private vault of u1, its grant wrapped to the account key.
+		own = false,
+	} = {}
 ) {
 	const state = new Map(
 		Array.from({ length: count }, (_, n) => [
@@ -205,7 +228,17 @@ function fakeVault(
 		// The new key's link and what the sync hands out as its grant.
 		link: null as string | null,
 		grant: null as string | null,
-		recipients: recipients(),
+		recipients: own
+			? [
+					{
+						granteeType: 'user',
+						granteeId: 'u1',
+						role: 'manage',
+						keyId: 1,
+						publicKey: b64(ACCOUNT_PK),
+					},
+				]
+			: recipients(),
 		// Item ids the next batch reports as conflicts (edited meanwhile).
 		conflicts: [] as string[],
 		// Starts the server pretends came from elsewhere (a second tab).
@@ -317,8 +350,8 @@ function fakeVault(
 						},
 				travelSafe: false,
 				approvalRequired: false,
-				orgId: 'o1',
-				via: 'member',
+				orgId: own ? null : 'o1',
+				via: own ? 'user' : 'member',
 				teamId: null,
 				exposedAt: null,
 				keyStale: server.keyStale,
@@ -737,15 +770,12 @@ test('vault rotation wraps the new vault key only to recipients whose public key
 	);
 	expect(rotationApi.completeRotation).toHaveBeenCalled();
 
-	// A private vault (opened with the user key) never rotates, whatever its
-	// labels say; neither does one this client does not manage.
+	// One this client does not manage never rotates (private vaults rotate
+	// since 2c, see below).
 	freshPinia();
 	vi.clearAllMocks();
 	orgs.orgs = [org()];
-	items.vaults = [
-		vaultInfo({ id: 'v-private', orgId: null }),
-		vaultInfo({ id: 'v-write', role: 'write' }),
-	];
+	items.vaults = [vaultInfo({ id: 'v-write', role: 'write' })];
 	await useRotationStore().run();
 	expect(rotationApi.getRotation).not.toHaveBeenCalled();
 });
@@ -1453,4 +1483,383 @@ test('a team rotation re-wraps the new key of a rotating vault only when it came
 		],
 	});
 	expect(handles.size).toBe(0);
+});
+
+/// Org o1 whose own membership key (handle 20, key id 1) is stale, with
+/// every envelope wrapped to it: two vault grants, a team key grant and an
+/// org key grant. The org key (id 1, ORG_PK) is current.
+function staleMembership(over: object = {}) {
+	const own = org({
+		membership: {
+			memberId: 'm1',
+			key: {
+				keyId: 1,
+				publicKey: b64(MEMBER_PK),
+				privateWrap: 'mw',
+				recovery: null,
+				stale: true,
+			},
+		},
+		policy: { adminsSeeAllVaults: true, recoveryEnabled: true },
+		...over,
+	});
+	orgs.orgs = [own];
+	orgApi.membershipEnvelopes.mockResolvedValue({
+		vaultGrants: [
+			{ vaultId: 'v1', keyVersion: 1, envelope: 'K1' },
+			{ vaultId: 'v1', keyVersion: 2, envelope: 'K2' },
+		],
+		teamKeyGrants: [{ teamId: 't1', keyId: 1, envelope: 'tg' }],
+		orgKeyGrants: [{ keyId: 1, envelope: 'og' }],
+	});
+	let rotated = false;
+	orgApi.rotateMembershipKey.mockImplementation(async () => {
+		rotated = true;
+	});
+	let next = 900;
+	const open = (name: string) => {
+		names.set(++next, name);
+		handles.add(next);
+		return next;
+	};
+	crypto.unwrapTeamKey.mockImplementation(async () => open('T1'));
+	crypto.unwrapOrgKey.mockImplementation(async () => open('O1'));
+	crypto.wrapMembershipKey.mockImplementation(
+		async (_k, to: Uint8Array, _u, _o, keyId: number) =>
+			`mw-${to[0]}-${keyId}`
+	);
+	crypto.wrapMembershipRecovery.mockImplementation(
+		async (_k, to: Uint8Array, _o, orgKeyId: number) =>
+			`rw-${to[0]}-${orgKeyId}`
+	);
+	// The reload shows the key as rotated once the server took it.
+	items.load.mockImplementation(async () => {
+		if (rotated)
+			orgs.orgs = [org({ ...own, membership: org().membership })];
+	});
+	return own;
+}
+
+test('the engine rotates a stale membership key after the org key and before teams; not while the org key is stale', async () => {
+	const staleTeam = [
+		{
+			id: 't1',
+			kind: 'custom',
+			isMember: true,
+			key: teamKey({ stale: true }),
+		},
+	];
+	const own = staleMembership({
+		orgKey: { ...org().orgKey, stale: true },
+		teams: staleTeam,
+	});
+	teams.list = [{ id: 't1', orgId: 'o1', key: teamKey({ stale: true }) }];
+	teams.teamKey.mockReturnValue({
+		handle: 71,
+		orgId: 'o1',
+		via: 'member',
+		keyId: 1,
+		publicKey: b64(TEAM_PK),
+	});
+	rotationApi.getRekey.mockResolvedValue({
+		fromKeyId: 1,
+		toKeyId: 2,
+		orphaned: false,
+		stale: true,
+		recipients: [{ memberId: 'm1', keyId: 1, publicKey: b64(MEMBER_PK) }],
+		teams: [],
+		vaults: [],
+	});
+	rotationApi.getTeamRotation.mockResolvedValue({
+		fromKeyId: 1,
+		toKeyId: 2,
+		recipients: [
+			{
+				granteeType: 'member',
+				granteeId: 'm1',
+				keyId: 1,
+				publicKey: b64(MEMBER_PK),
+			},
+		],
+		vaults: [],
+	});
+	// Each reload shows what was rotated so far.
+	const orgKey2 = { ...org().orgKey, keyId: 2 };
+	orgs.openedOrgKey.mockImplementation(() =>
+		rotationApi.rekey.mock.calls.length
+			? { handle: 31, keyId: 2, publicKey: b64(ORG_PK), envelope: 'og2' }
+			: { handle: 30, keyId: 1, publicKey: b64(ORG_PK), envelope: 'og' }
+	);
+	items.load.mockImplementation(async () => {
+		const rotated = orgApi.rotateMembershipKey.mock.calls.length > 0;
+		orgs.orgs = [
+			org({
+				...own,
+				orgKey: orgKey2,
+				membership: rotated ? org().membership : own.membership,
+				teams: rotationApi.rotateTeam.mock.calls.length
+					? [{ ...staleTeam[0], key: teamKey() }]
+					: staleTeam,
+			}),
+		];
+	});
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	const at = (fn: { mock: { invocationCallOrder: number[] } }, n = 0) =>
+		fn.mock.invocationCallOrder.at(n) ?? -1;
+	const order = [
+		at(rotationApi.rekey),
+		at(items.load),
+		at(orgApi.rotateMembershipKey),
+		at(items.load, 1),
+		at(rotationApi.rotateTeam),
+	];
+	expect(order[0]).toBeGreaterThan(0);
+	expect(order).toEqual([...order].sort((a, b) => a - b));
+	// The recovery wrap goes to the org key after the rekey (key id 2).
+	expect(orgApi.rotateMembershipKey.mock.calls[0][1]).toMatchObject({
+		keyId: 2,
+		recovery: { orgKeyId: 2, envelope: `rw-${ORG_PK[0]}-2` },
+	});
+	expect(handles.size).toBe(0);
+
+	// A member cannot rekey: the stale org key stays, so the membership key
+	// waits (a departed holder could open a new recovery wrap) without error.
+	freshPinia();
+	vi.clearAllMocks();
+	staleMembership({
+		role: 'member',
+		orgKey: { ...org().orgKey, stale: true, grant: null },
+		teams: [],
+	});
+	orgs.openedOrgKey.mockReturnValue(undefined);
+	const waiting = useRotationStore();
+	await waiting.run();
+	expect(orgApi.membershipEnvelopes).not.toHaveBeenCalled();
+	expect(orgApi.rotateMembershipKey).not.toHaveBeenCalled();
+	expect(waiting.lastError).toBeNull();
+});
+
+test('membership rotation re-wraps vault, team and org key envelopes and adds a recovery wrap to the current org key; K-SET reloads and retries', async () => {
+	staleMembership();
+	orgApi.rotateMembershipKey.mockRejectedValueOnce(apiError('K-SET'));
+	const rotation = useRotationStore();
+	// The reload after K-SET runs the engine again (as `afterSync` would).
+	const reload = items.load.getMockImplementation()!;
+	items.load.mockImplementation(async () => {
+		await reload();
+		void rotation.run();
+	});
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	expect(orgApi.membershipEnvelopes).toHaveBeenCalledTimes(2);
+	expect(orgApi.rotateMembershipKey).toHaveBeenCalledTimes(2);
+	const [orgId, body] = orgApi.rotateMembershipKey.mock.calls[1] as [
+		string,
+		{ publicKey: string },
+	];
+	expect(orgId).toBe('o1');
+	const pair = fromB64(body.publicKey);
+	const p = pair[0];
+	expect(body).toEqual({
+		keyId: 2,
+		publicKey: body.publicKey,
+		// The private half goes to the own verified account key only.
+		privateWrap: `mw-${ACCOUNT_PK[0]}-2`,
+		recovery: { orgKeyId: 1, envelope: `rw-${ORG_PK[0]}-1` },
+		vaultGrants: [
+			{ vaultId: 'v1', keyVersion: 1, envelope: `vw-${p}` },
+			{ vaultId: 'v1', keyVersion: 2, envelope: `vw-${p}` },
+		],
+		teamKeyGrants: [{ teamId: 't1', keyId: 1, envelope: `tw-${p}` }],
+		orgKeyGrants: [{ keyId: 1, envelope: `ow-${p}` }],
+	});
+	// Opened with the old membership key (handle 20), each in its domain.
+	expect(crypto.unwrapVaultKey).toHaveBeenCalledWith(20, 'K1', 'v1', 1);
+	expect(crypto.unwrapTeamKey).toHaveBeenCalledWith(
+		20,
+		'tg',
+		't1',
+		1,
+		'member',
+		'm1'
+	);
+	expect(crypto.unwrapOrgKey).toHaveBeenCalledWith(20, 'og', 'o1', 1, 'm1');
+	expect(crypto.wrapTeamKey).toHaveBeenLastCalledWith(
+		expect.any(Number),
+		pair,
+		't1',
+		1,
+		'member',
+		'm1'
+	);
+	expect(crypto.wrapOrgKey).toHaveBeenLastCalledWith(
+		expect.any(Number),
+		pair,
+		'o1',
+		1,
+		'm1'
+	);
+	expect(crypto.wrapMembershipRecovery).toHaveBeenLastCalledWith(
+		expect.any(Number),
+		ORG_PK,
+		'o1',
+		1,
+		'm1',
+		2
+	);
+	expect(handles.size).toBe(0);
+
+	// Recovery off: no recovery wrap. An opened org key that is not the one
+	// of the sync refuses the rotation before anything is sent.
+	freshPinia();
+	vi.clearAllMocks();
+	staleMembership({
+		policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
+	});
+	await useRotationStore().run();
+	expect(orgApi.rotateMembershipKey.mock.calls[0][1]).toMatchObject({
+		recovery: null,
+	});
+	expect(crypto.wrapMembershipRecovery).not.toHaveBeenCalled();
+
+	freshPinia();
+	vi.clearAllMocks();
+	staleMembership();
+	orgs.openedOrgKey.mockReturnValue({
+		handle: 30,
+		keyId: 1,
+		publicKey: b64(EVIL_PK),
+		envelope: 'og',
+	});
+	const refused = useRotationStore();
+	await refused.run();
+	expect(orgApi.rotateMembershipKey).not.toHaveBeenCalled();
+	expect((refused.errorOf('membership', 'o1') as Error).message).toBe(
+		'ROTATION_RECIPIENTS'
+	);
+	expect(handles.size).toBe(0);
+});
+
+test('after a 429 the engine resumes without waiting for the next sync', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+	emptyVaults(['v1', 'v2']);
+	// v1 rotates elsewhere (a reload in 10 minutes), then v2 hits the limit.
+	const usual = rotationApi.getRotation.getMockImplementation()!;
+	rotationApi.getRotation
+		.mockImplementationOnce(async (id: string) => ({
+			...((await usual(id)) as object),
+			rotating: {
+				by: 'u2',
+				heartbeatAt: new Date().toISOString(),
+				link: 'link:K1:K2',
+			},
+		}))
+		.mockRejectedValueOnce(
+			Object.assign(apiError('RL', 429), { retryAfter: 5 })
+		);
+	// The reload itself is limited once more.
+	items.load.mockRejectedValueOnce(
+		Object.assign(apiError('RL', 429), { retryAfter: 3 })
+	);
+	await useRotationStore().run();
+	expect(rotationApi.getRotation).toHaveBeenCalledTimes(2);
+	vi.advanceTimersByTime(5_000);
+	expect(items.load).toHaveBeenCalledTimes(1);
+	await flush();
+	vi.advanceTimersByTime(3_000);
+	expect(items.load).toHaveBeenCalledTimes(2);
+});
+
+test('a stale per-subject error is cleared when the subject succeeds on a re-entered run', async () => {
+	emptyVaults(['v1']);
+	const rotation = useRotationStore();
+	const usual = rotationApi.getRotation.getMockImplementation()!;
+	// A sync during the pass asks for another one; this time v1 fails.
+	rotationApi.getRotation.mockImplementationOnce(async () => {
+		void rotation.run();
+		throw apiError('RO-SET');
+	});
+	rotationApi.getRotation.mockImplementation(usual);
+	await rotation.run();
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
+	expect(rotation.errorOf('vault', 'v1')).toBeUndefined();
+	expect(rotation.lastError).toBeNull();
+});
+
+test('a keyStale private vault rotates with its new key wrapped only to the own verified account key; any other recipient is refused; a new keyStale is picked up again', async () => {
+	const server = fakeVault(2, { history: 0, own: true });
+	items.vaults = [vaultInfo({ orgId: null })];
+	const rotation = useRotationStore();
+	const complete = rotationApi.completeRotation.getMockImplementation()!;
+	// An account key rotation meanwhile marks the vault stale once more.
+	rotationApi.completeRotation.mockImplementationOnce(
+		async (...args: [string, number]) => {
+			await complete(...args);
+			server.keyStale = true;
+			server.name = `name:K${server.keyVersion}`;
+		}
+	);
+	items.load.mockImplementation(async () => {
+		items.vaults = [
+			vaultInfo({
+				orgId: null,
+				keyVersion: server.keyVersion,
+				keyStale: server.keyStale,
+			}),
+		];
+		void rotation.run();
+	});
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	expect(orgApi.listMembers).not.toHaveBeenCalled();
+	// Opened through the account key (handle 10).
+	expect(crypto.unwrapVaultKey).toHaveBeenCalledWith(10, 'K1', 'v1', 1);
+	expect(rotationApi.startRotation.mock.calls[0][1]).toMatchObject({
+		fromVersion: 1,
+		toVersion: 2,
+		grants: [
+			{
+				granteeType: 'user',
+				granteeId: 'u1',
+				keyId: 1,
+				envelope: `vw-${ACCOUNT_PK[0]}`,
+			},
+		],
+	});
+	expect(rotationApi.completeRotation.mock.calls).toEqual([
+		['v1', 2],
+		['v1', 3],
+	]);
+	expect(sealedUnder().length).toBe(4);
+	expect(handles.size).toBe(0);
+
+	// A recipient this client cannot verify: nothing is started.
+	for (const bad of [
+		{ publicKey: b64(EVIL_PK) },
+		{ granteeId: 'u2' },
+		{ granteeType: 'member' },
+		{ keyId: 2 },
+	]) {
+		freshPinia();
+		vi.clearAllMocks();
+		const again = fakeVault(1, { own: true });
+		again.recipients = [{ ...again.recipients[0], ...bad }];
+		items.vaults = [vaultInfo({ orgId: null })];
+		const refused = useRotationStore();
+		await refused.run();
+		expect(rotationApi.startRotation).not.toHaveBeenCalled();
+		expect((refused.errorOf('vault', 'v1') as Error).message).toBe(
+			'ROTATION_RECIPIENTS'
+		);
+	}
+	// Two recipients for a private vault: refused as well.
+	freshPinia();
+	vi.clearAllMocks();
+	const two = fakeVault(1, { own: true });
+	two.recipients = [...two.recipients, ...recipients().slice(0, 1)];
+	items.vaults = [vaultInfo({ orgId: null })];
+	await useRotationStore().run();
+	expect(rotationApi.startRotation).not.toHaveBeenCalled();
 });

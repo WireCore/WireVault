@@ -71,6 +71,8 @@ export type OrgDto = {
 			privateWrap: string;
 			// Present while a recovery wrap for the current org key exists.
 			recovery: null | { orgKeyId: number };
+			// A manager who could open the recovery wrap left: rotate it.
+			stale: boolean;
 		};
 	};
 	teams: TeamDto[];

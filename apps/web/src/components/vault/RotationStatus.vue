@@ -6,12 +6,13 @@
 	import { useRotationStore } from '../../stores/rotation';
 	import { useErrorText } from './errorText';
 
-	// The rotation of a vault, team or org key: running (with progress, when
-	// this device rotates), pending, or, with `showError`, failed. `stale`:
-	// the key is due; `rotating`: the server says a rotation runs (maybe on
-	// another device).
+	// The rotation of a vault, team, org or own membership key (`id`: the
+	// org for membership): running (with progress, when this device
+	// rotates), pending, or, with `showError`, failed. `stale`: the key is
+	// due; `rotating`: the server says a rotation runs (maybe on another
+	// device).
 	const props = defineProps<{
-		kind: 'org' | 'team' | 'vault';
+		kind: 'org' | 'membership' | 'team' | 'vault';
 		id: string;
 		stale?: boolean;
 		rotating?: boolean;
@@ -35,7 +36,11 @@
 			: props.rotating
 				? t('rotation.running')
 				: props.stale
-					? t('rotation.pending')
+					? t(
+							props.kind === 'membership'
+								? 'rotation.membershipPending'
+								: 'rotation.pending'
+						)
 					: ''
 	);
 

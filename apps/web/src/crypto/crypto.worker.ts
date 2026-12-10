@@ -73,6 +73,8 @@ const handlers = {
 	},
 	unlockAccount: (...args: Parameters<typeof unlockAccount>) =>
 		keep(unlockAccount(...args)),
+	// Not kept: the active key stays open until the rotation to it succeeds.
+	setupNextAccount: setupAccount,
 	// Not kept: it lives next to the active account handle until released.
 	openSealedAccount: unlockAccount,
 	rewrapPassword,

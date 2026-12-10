@@ -25,7 +25,6 @@ const itemError = (itemId: string, vaultId = 'v1') =>
 // The store keeps one error per subject; the tests set it directly.
 const fail = (error: unknown, kind = 'vault', id = 'v1') => {
 	const rotation = useRotationStore();
-	rotation.lastError = error;
 	rotation.errors.set(`${kind}:${id}`, error);
 };
 

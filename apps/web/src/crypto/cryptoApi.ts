@@ -29,6 +29,19 @@ export function createCryptoApi(call: Call) {
 	return {
 		setupAccount: (userId: string, keyId: number, masterPassword: string) =>
 			run<AccountSetupJs>('setupAccount', userId, keyId, masterPassword),
+		// A new account key for a rotation: unlike `setupAccount`, the open
+		// account handle stays alive.
+		setupNextAccount: (
+			userId: string,
+			keyId: number,
+			masterPassword: string
+		) =>
+			run<AccountSetupJs>(
+				'setupNextAccount',
+				userId,
+				keyId,
+				masterPassword
+			),
 		unlockAccount: (
 			userId: string,
 			keyId: number,

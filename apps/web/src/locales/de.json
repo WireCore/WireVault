@@ -270,7 +270,9 @@
 		"RL": "Zu viele Versuche. Bitte warte eine Minute und versuche es erneut.",
 		"RECOVERY_MISMATCH": "Die Daten passen nicht zusammen. Es wurde nichts bestätigt.",
 		"META_LOCKED": "Tags und Ordner dieses Eintrags sind gesperrt, bis du deinen alten Schlüssel zurückholst.",
-		"SEALED_KEY_INVALID": "Die Daten des Servers zum alten Schlüssel passen nicht. Es wurde nichts geändert."
+		"SEALED_KEY_INVALID": "Die Daten des Servers zum alten Schlüssel passen nicht. Es wurde nichts geändert.",
+		"K-SEAL": "Gesperrte Daten eines älteren Kontoschlüssels müssen zuerst zurückgeholt oder aufgegeben werden.",
+		"K-SET": "Deine Zugriffe haben sich zwischendurch geändert. Versuche es erneut."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -288,7 +290,11 @@
 		"lock": "Jetzt sperren",
 		"signOut": "Abmelden",
 		"back": "Zurück",
-		"reauth": "Bestätigen"
+		"reauth": "Bestätigen",
+		"accountKeyTitle": "Kontoschlüssel erneuern",
+		"accountKeyNote": "Erzeugt einen neuen Kontoschlüssel für dein Master-Passwort, mit neuen Recovery-Codes. Deine bisherigen Recovery-Codes gelten dann nicht mehr, und deine anderen Geräte müssen neu entsperren.",
+		"accountKeyBlocked": "Gerade nicht möglich: Schließe zuerst die wartende Kontowiederherstellung ab oder brich sie ab, und hole gesperrte Daten zurück oder gib sie auf.",
+		"rotateAccountKey": "Kontoschlüssel erneuern"
 	},
 	"admin": {
 		"title": "Verwaltung",
@@ -811,7 +817,8 @@
 		"blockedUnnamed": "Ein Eintrag, der sich nicht öffnen lässt (ID {item}), lässt sich nicht auf den neuen Schlüssel umstellen und hält die Rotation auf.",
 		"purge": "Eintrag endgültig löschen",
 		"purgeTitle": "Diesen Eintrag endgültig löschen?",
-		"purgeBody": "Er ist dann für immer weg, und die Rotation läuft ohne ihn weiter."
+		"purgeBody": "Er ist dann für immer weg, und die Rotation läuft ohne ihn weiter.",
+		"membershipPending": "Dein Membership Key wird erneuert"
 	},
 	"recovery": {
 		"throughOrg": "Über eine Organisation",
