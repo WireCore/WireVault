@@ -89,10 +89,10 @@ export async function ensureAllMembersTeam(
 			createdAt: new Date(),
 		},
 	});
-	const members = await tx.member.findMany({
-		where: { organizationId: orgId },
-		select: { userId: true },
-	});
+	// A locking read: a member who joined meanwhile is seen, and one joining
+	// now waits until the team exists (and is then added by `joined`).
+	const members = await tx.$queryRaw<{ userId: string }[]>`
+		SELECT userId FROM Member WHERE organizationId = ${orgId} LOCK IN SHARE MODE`;
 	await insertMembers(
 		tx,
 		team.id,
@@ -119,7 +119,7 @@ export async function createTeam(
 		.catch((error: unknown) => {
 			throw error instanceof Prisma.PrismaClientKnownRequestError &&
 				error.code === 'P2002'
-				? new HttpError(409, ErrorCodes.TEAM_KEY_EXISTS, 'team exists')
+				? new HttpError(409, ErrorCodes.TEAM_EXISTS)
 				: error;
 		});
 	await audit(tx, team, caller.userId, 'team.create', { kind: 'custom' });
@@ -166,8 +166,8 @@ export async function addMember(
 	});
 }
 
-/// 409 T-LK: the member holds the only wrap of the current team key (and
-/// there is no org wrap) while others stay in the team.
+/// 409 T-LK: the member holds the only wrap of the current team key (an org
+/// wrap counts only while D36 is on) while others stay in the team.
 export async function assertNotSoleTeamKeyHolder(
 	tx: Tx,
 	teamId: string,
@@ -175,8 +175,15 @@ export async function assertNotSoleTeamKeyHolder(
 ) {
 	const key = await tx.teamKey.findUnique({ where: { teamId } });
 	if (!key) return;
+	const orgKey = await tx.orgKey.findUnique({
+		where: { orgId: member.organizationId },
+	});
 	const holders = await tx.teamKeyGrant.findMany({
-		where: { teamId, keyId: key.keyId },
+		where: {
+			teamId,
+			keyId: key.keyId,
+			...(!orgKey?.adminsSeeAllVaults && { granteeType: 'member' }),
+		},
 		select: { granteeType: true, granteeId: true },
 	});
 	if (
@@ -190,6 +197,43 @@ export async function assertNotSoleTeamKeyHolder(
 		where: { teamId, userId: { not: member.userId } },
 	});
 	if (others > 0) throw new HttpError(409, ErrorCodes.TEAM_LAST_KEY_HOLDER);
+}
+
+/// The teams with members but no member wrap of their current key: only the
+/// org wrap holds them.
+export async function heldOnlyByOrg(tx: Tx, orgId: string) {
+	const keys = await tx.teamKey.findMany({
+		where: { team: { organizationId: orgId, members: { some: {} } } },
+		include: {
+			team: {
+				select: {
+					keyGrants: {
+						where: { granteeType: 'member' },
+						select: { keyId: true },
+					},
+				},
+			},
+		},
+		orderBy: { teamId: 'asc' },
+	});
+	return keys
+		.filter((k) => !k.team.keyGrants.some((g) => g.keyId === k.keyId))
+		.map((k) => k.teamId);
+}
+
+/// The teams whose key the member holds a wrap of without being in them (a
+/// manager who set a key, or someone taken out of the team past our routes).
+export async function wrapsOutsideTeams(tx: Tx, member: MemberRef) {
+	const wraps = await tx.teamKeyGrant.findMany({
+		where: {
+			granteeType: 'member',
+			granteeId: member.id,
+			team: { members: { none: { userId: member.userId } } },
+		},
+		select: { teamId: true },
+		distinct: ['teamId'],
+	});
+	return wraps.map((w) => w.teamId);
 }
 
 /// Takes the member out of `teamIds`: their `team_key` requests, their wraps

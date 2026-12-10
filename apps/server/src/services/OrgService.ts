@@ -5,7 +5,9 @@ import { requestTeamOrg } from 'services/TeamKeyService';
 import {
 	addMember,
 	assertNotSoleTeamKeyHolder,
+	heldOnlyByOrg,
 	leaveTeams,
+	wrapsOutsideTeams,
 } from 'services/TeamService';
 import { exposeVaults, lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -319,8 +321,17 @@ export async function joined(member: MemberRef, actorUserId: string) {
 	});
 }
 
+/// Before a demotion: 409 T-LK if the member holds the only wrap of a team
+/// they are not in (the after hook drops those wraps).
+export async function assertDemotionKeepsTeamKeys(member: MemberRef) {
+	for (const teamId of await wrapsOutsideTeams(prisma, member)) {
+		await assertNotSoleTeamKeyHolder(prisma, teamId, member);
+	}
+}
+
 /// After a role change: a demoted owner or admin loses the org key grant (and
-/// the org key becomes stale), a promoted member gets an `org_key` request.
+/// the org key becomes stale) and the wraps of teams they are not in (those
+/// team keys become stale), a promoted member gets an `org_key` request.
 export async function roleChanged(
 	member: MemberRef & { role: string },
 	previousRole: string,
@@ -345,6 +356,7 @@ export async function roleChanged(
 					request,
 				});
 			}
+			await leaveTeams(tx, member, await wrapsOutsideTeams(tx, member));
 		}
 		if (!isManager(previousRole) && isManager(member.role)) {
 			await requestOrgKey(tx, orgId, member.id);
@@ -413,8 +425,10 @@ export async function listInvitations(userId: string, orgId: string) {
 	}));
 }
 
-/// D36. Off deletes the org grants (409 O-LM with `vaultIds` if a vault would
-/// be left without a member who manages it), on asks for an org grant on every
+/// D36. Off deletes the org grants and the org wraps of team keys (409 O-LM
+/// with `vaultIds` if a vault would be left without a member who manages it,
+/// 409 T-LK with `teamIds` if a team key would be left without a holder), on
+/// asks for an org grant on every
 /// org vault and an org wrap of every team key without one.
 export async function setPolicy(
 	userId: string,
@@ -434,14 +448,31 @@ export async function setPolicy(
 				vaultIds,
 			});
 		}
+		// Without the org wrap nobody could open these team keys any more.
+		const teamIds =
+			!adminsSeeAllVaults && orgKey.adminsSeeAllVaults
+				? await heldOnlyByOrg(tx, orgId)
+				: [];
+		if (teamIds.length > 0) {
+			throw new HttpError(
+				409,
+				ErrorCodes.TEAM_LAST_KEY_HOLDER,
+				undefined,
+				{
+					teamIds,
+				}
+			);
+		}
 		if (adminsSeeAllVaults) {
 			await requestVaultOrg(tx, orgId, orgKey.keyId);
 			await requestTeamOrg(tx, orgId);
 		} else {
-			// Requests first, as in `release`. The org wraps of team keys
-			// stay: only a manager under D36 on is given them.
+			// Requests first, as in `release`.
 			await tx.keyRequest.deleteMany({
 				where: { orgId, kind: { in: ['vault_org', 'team_org'] } },
+			});
+			await tx.teamKeyGrant.deleteMany({
+				where: { granteeType: 'org', granteeId: orgId },
 			});
 			await tx.vaultGrant.deleteMany({
 				where: { granteeType: 'org', granteeId: orgId },
