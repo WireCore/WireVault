@@ -49,6 +49,8 @@ export type VaultInfo = {
 };
 /// An item that does not open: trash and purge need only its revision.
 export type UnreadableItem = { revision: number; deletedAt: string | null };
+/// A private vault whose grant only a sealed account key opens.
+export type LockedVault = { id: string; revision: number; items: number };
 export type Folder = {
 	id: string;
 	parentId: string | null;
@@ -116,12 +118,15 @@ export const useItemsStore = defineStore('items', () => {
 	const vaults = ref<VaultInfo[]>([]);
 	const items = ref(new Map<string, DecryptedItem>());
 	const unreadable = ref(new Map<string, UnreadableItem>());
+	// Private vaults only a sealed account key opens.
+	const locked = ref<LockedVault[]>([]);
 	const folders = ref<Folder[]>([]);
 	const metas = ref(new Map<string, Meta>());
 	// Internal: key handles (they live in the worker) and stored revisions.
 	let vaultKeys = new Map<string, StoredVaultKey>();
 	let itemKeys = new Map<string, ItemKeyRef>();
 	let metaRevisions = new Map<string, number>();
+	let lockedMetas = new Set<string>();
 	let dataKey: number | undefined;
 	// Raised by `clear`: a load that was running meanwhile must not fill the
 	// store again after the vault was locked.
@@ -139,6 +144,8 @@ export const useItemsStore = defineStore('items', () => {
 		vaults.value = [];
 		items.value = new Map();
 		unreadable.value = new Map();
+		locked.value = [];
+		lockedMetas = new Set();
 		folders.value = [];
 		metas.value = new Map();
 		vaultKeys = new Map();
@@ -310,6 +317,14 @@ export const useItemsStore = defineStore('items', () => {
 		await load();
 	}
 
+	/// Deletes a locked private vault with its items, then reloads.
+	async function deleteLockedVault(id: string) {
+		const info = locked.value.find((v) => v.id === id);
+		if (!info) throw new Error('VAULT_NOT_FOUND');
+		await proven(() => api.deleteVault(id, info.revision, true));
+		await load();
+	}
+
 	// The key each grant is wrapped to and the org and team it belongs to
 	// (null: the user key, whatever `orgId` or `teamId` the server sends
 	// along); no handle while the chain waits. A team key counts only if it
@@ -436,7 +451,8 @@ export const useItemsStore = defineStore('items', () => {
 
 	async function load() {
 		const mine = epoch;
-		const { handle, publicKey } = vault().unlockedKeys();
+		const { handle, publicKey, keyId, dataKeyWrap } =
+			vault().unlockedKeys();
 		const uid = userId();
 		let data = await proven(() => api.sync());
 		// Every user has a private vault. One the sync names counts even if it
@@ -451,14 +467,22 @@ export const useItemsStore = defineStore('items', () => {
 			});
 		const orgs = useOrgsStore();
 		await orgs.openChain(data.orgs);
-		const key = await crypto.deriveUserDataKey(handle);
-		// Vaults whose chain waits: neither shown nor unreadable.
+		// A key from a recovery or a rotation has its data key wrapped to it.
+		const key = dataKeyWrap
+			? await crypto.unwrapUserDataKey(handle, dataKeyWrap, uid, keyId)
+			: await crypto.deriveUserDataKey(handle);
+		// An older, sealed account key exists: what only it opens is locked,
+		// not broken.
+		const sealed = vault().sealed.length > 0;
+		// Vaults whose chain waits, or locked ones: neither shown nor unreadable.
 		const hidden = new Set<string>();
 
 		const next = {
 			vaults: [] as VaultInfo[],
 			items: new Map<string, DecryptedItem>(),
 			unreadable: new Map<string, UnreadableItem>(),
+			locked: [] as LockedVault[],
+			lockedMetas: new Set<string>(),
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
 			vaultKeys: new Map<string, StoredVaultKey>(),
@@ -497,8 +521,18 @@ export const useItemsStore = defineStore('items', () => {
 						rotating: v.rotating,
 					});
 				} catch {
-					// Its items end up in `unreadable` below.
 					next.vaultKeys.delete(v.id);
+					if (sealed && v.via === 'user') {
+						hidden.add(v.id);
+						next.locked.push({
+							id: v.id,
+							revision: v.revision,
+							items: data.items.filter(
+								(i) => i.vaultId === v.id && !i.purgedAt
+							).length,
+						});
+					}
+					// Otherwise its items end up in `unreadable` below.
 				}
 			})
 		);
@@ -587,7 +621,9 @@ export const useItemsStore = defineStore('items', () => {
 						)
 					);
 				} catch {
-					// Unreadable metadata counts as none.
+					// Unreadable metadata counts as none; a locked one must
+					// not be overwritten before it is restored.
+					if (sealed) next.lockedMetas.add(m.itemId);
 				}
 			})
 		);
@@ -613,6 +649,8 @@ export const useItemsStore = defineStore('items', () => {
 		vaults.value = next.vaults;
 		items.value = next.items;
 		unreadable.value = next.unreadable;
+		locked.value = next.locked;
+		lockedMetas = next.lockedMetas;
 		folders.value = next.folders;
 		metas.value = next.metas;
 		// Key creation and key requests need the vault keys just opened.
@@ -888,6 +926,7 @@ export const useItemsStore = defineStore('items', () => {
 
 	async function putMetaNow(id: string, patch: Partial<Meta>) {
 		if (dataKey === undefined) throw new Error('NOT_LOADED');
+		if (lockedMetas.has(id)) throw new Error('META_LOCKED');
 		const mine = epoch;
 		const key = dataKey;
 		const uid = userId();
@@ -1035,6 +1074,7 @@ export const useItemsStore = defineStore('items', () => {
 		vaults,
 		items,
 		unreadable,
+		locked,
 		folders,
 		metas,
 		load,
@@ -1058,6 +1098,7 @@ export const useItemsStore = defineStore('items', () => {
 		createVault,
 		renameVault,
 		deleteVault,
+		deleteLockedVault,
 		grant,
 		grantTeam,
 		clearExposure,

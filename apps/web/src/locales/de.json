@@ -268,7 +268,8 @@
 		"K-VER": "Dein Kontoschlüssel hat sich inzwischen geändert. Lade neu und versuche es erneut.",
 		"K-PEND": "Es wartet schon eine Wiederherstellung, oder keine mehr. Lade neu und versuche es erneut.",
 		"RL": "Zu viele Versuche. Bitte warte eine Minute und versuche es erneut.",
-		"RECOVERY_MISMATCH": "Die Daten passen nicht zusammen. Es wurde nichts bestätigt."
+		"RECOVERY_MISMATCH": "Die Daten passen nicht zusammen. Es wurde nichts bestätigt.",
+		"META_LOCKED": "Tags und Ordner dieses Eintrags sind gesperrt, bis du deinen alten Schlüssel zurückholst."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -836,5 +837,23 @@
 		"keyMismatch": "Der wartende Schlüssel auf dem Server stimmt nicht mit dem dieses Geräts überein. Gib dem Admin keinen Fingerprint durch und brich die Wiederherstellung ab.",
 		"otherDevice": "Dieses Gerät kennt den neuen Schlüssel nicht. Vergleiche den Fingerprint auf dem Gerät, auf dem du die Wiederherstellung begonnen hast.",
 		"retry": "Erneut anfragen"
+	},
+	"locked": {
+		"title": "Gesperrte Daten",
+		"hint": "Diese Vaults und Organisationen öffnen nur mit deinem alten Kontoschlüssel. Gib dein altes Master-Passwort oder einen alten Recovery-Code ein, um sie samt Ordnern und Tags zurückzuholen.",
+		"privateVault": "Privates Vault ({count} Einträge)",
+		"oldKey": "Alter Schlüssel vom",
+		"secret": "Altes Master-Passwort oder alter Recovery-Code",
+		"restore": "Zurückholen",
+		"restored": "Deine gesperrten Daten sind zurück.",
+		"wrongSecret": "Dieses Passwort oder dieser Code öffnet den alten Schlüssel nicht.",
+		"deleteVault": "Gesperrtes Vault löschen",
+		"deleteTitle": "Gesperrtes Vault löschen?",
+		"deleteBody": "Das Vault und seine {count} Einträge werden endgültig gelöscht. Sie lassen sich danach nicht mehr zurückholen.",
+		"delete": "Löschen",
+		"giveUp": "Alten Schlüssel aufgeben",
+		"giveUpTitle": "Alten Schlüssel aufgeben?",
+		"giveUpBody": "Alles, was nur der alte Schlüssel öffnet, bleibt für immer gesperrt: private Vaults, Organisationen, Ordner und Tags. Tu das nur, wenn du weder das alte Master-Passwort noch einen alten Recovery-Code hast.",
+		"cancel": "Abbrechen"
 	}
 }

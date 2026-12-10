@@ -230,8 +230,12 @@ export const renameVault = (id: string, revision: number, name: string) =>
 		body: { name },
 	});
 
-export const deleteVault = (id: string, revision: number) =>
-	remove(`/api/v1/vaults/${enc(id)}`, revision);
+/// `withItems`: an own private vault goes with its items.
+export const deleteVault = (id: string, revision: number, withItems = false) =>
+	remove(
+		`/api/v1/vaults/${enc(id)}${withItems ? '?withItems=1' : ''}`,
+		revision
+	);
 
 export const createItem = (
 	vaultId: string,

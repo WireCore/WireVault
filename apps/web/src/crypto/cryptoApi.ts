@@ -46,6 +46,25 @@ export function createCryptoApi(call: Call) {
 				wrap,
 				expectedPublicKey
 			),
+		// A sealed (older) account key: unlike `unlockAccount`, the open
+		// account handle stays alive.
+		openSealedAccount: (
+			userId: string,
+			keyId: number,
+			kind: string,
+			secret: string,
+			wrap: WrapJs,
+			expectedPublicKey: Uint8Array
+		) =>
+			run<number>(
+				'openSealedAccount',
+				userId,
+				keyId,
+				kind,
+				secret,
+				wrap,
+				expectedPublicKey
+			),
 		rewrapPassword: (
 			handle: number,
 			userId: string,
@@ -222,6 +241,12 @@ export function createCryptoApi(call: Call) {
 				userId,
 				keyId
 			),
+		unwrapUserDataKey: (
+			account: number,
+			envelope: string,
+			userId: string,
+			keyId: number
+		) => run<number>('unwrapUserDataKey', account, envelope, userId, keyId),
 		unwrapTeamKey: (
 			recipient: number,
 			envelope: string,

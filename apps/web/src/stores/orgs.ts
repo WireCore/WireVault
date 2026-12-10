@@ -54,6 +54,8 @@ export const useOrgsStore = defineStore('orgs', () => {
 	const requestError = ref<unknown>(null);
 	// The last failure of key creation or of a key request pass.
 	const lastError = computed(() => requestError.value ?? keyError.value);
+	// Orgs whose membership key only a sealed account key opens.
+	const locked = ref<string[]>([]);
 	// Internal: handles in the worker by org id, freed by `lockAll`.
 	let members = new Map<string, Opened>();
 	let orgKeys = new Map<string, Opened>();
@@ -86,6 +88,10 @@ export const useOrgsStore = defineStore('orgs', () => {
 		const uid = userId();
 		const nextMembers = new Map<string, Opened>();
 		const nextOrgKeys = new Map<string, Opened>();
+		const nextLocked: string[] = [];
+		// An older, sealed account key exists: a membership key the active
+		// one does not open counts as locked, not broken.
+		const sealed = vault().sealed.length > 0;
 		const fresh: number[] = [];
 		const reuse = async (
 			old: Opened | undefined,
@@ -107,8 +113,9 @@ export const useOrgsStore = defineStore('orgs', () => {
 			const key = org.membership.key;
 			const orgKey = org.orgKey;
 			if (!key) continue;
+			let member: Opened | undefined;
 			try {
-				const member = await reuse(
+				member = await reuse(
 					members.get(org.id),
 					{
 						envelope: key.privateWrap,
@@ -129,6 +136,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 						)
 				);
 				nextMembers.set(org.id, member);
+				const memberHandle = member.handle;
 				const grant = orgKey?.grant;
 				if (!orgKey || !grant) continue;
 				nextOrgKeys.set(
@@ -144,7 +152,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 							openKey(
 								() =>
 									crypto.unwrapOrgKey(
-										member.handle,
+										memberHandle,
 										grant.envelope,
 										org.id,
 										orgKey.keyId,
@@ -156,6 +164,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 				);
 			} catch {
 				// Left without the handle, see above.
+				if (!member && sealed) nextLocked.push(org.id);
 			}
 		}
 		if (mine !== epoch) {
@@ -171,6 +180,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 			if (!kept.has(k.handle)) release(k.handle);
 		members = nextMembers;
 		orgKeys = nextOrgKeys;
+		locked.value = nextLocked;
 		list.value = next;
 		await useTeamsStore().openKeys(next);
 	}
@@ -566,6 +576,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 		clearInterval(timer);
 		timer = undefined;
 		list.value = [];
+		locked.value = [];
 		members = new Map();
 		orgKeys = new Map();
 		useTeamsStore().clear();
@@ -576,6 +587,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 
 	return {
 		orgs,
+		locked,
 		lastError,
 		openChain,
 		membershipHandle,

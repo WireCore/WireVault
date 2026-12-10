@@ -16,11 +16,23 @@ export type PendingKey = {
 	publicKey: string;
 	createdAt: string;
 };
+// An older account key, sealed by an approved recovery: what only it opens
+// stays locked until it is restored with its own password or codes.
+export type SealedKey = {
+	keyId: number;
+	publicKey: Uint8Array;
+	dataKeyWrap: string | null;
+	createdAt: string;
+	wraps: StoredWrap[];
+};
 export type StoredKeys = {
 	keyId: number;
 	publicKey: Uint8Array;
+	// null: the data key is derived from the account key.
+	dataKeyWrap: string | null;
 	wraps: StoredWrap[];
 	pending: PendingKey | null;
+	sealed: SealedKey[];
 };
 type WireWrap = {
 	kdfSalt: string;
@@ -43,20 +55,31 @@ const call = (method: string, path: string, body?: unknown) =>
 /// `null` while the account has no keys yet (404 K-NF).
 export async function getMyKeys(): Promise<StoredKeys | null> {
 	try {
+		type Wire = (WireWrap & StoredWrap)[];
 		const data = await apiFetch<{
 			keyId: number;
 			publicKey: string;
-			wraps: (WireWrap & StoredWrap)[];
+			dataKeyWrap?: string | null;
+			wraps: Wire;
 			pending?: PendingKey | null;
+			sealed?: (Omit<SealedKey, 'publicKey' | 'wraps'> & {
+				publicKey: string;
+				wraps: Wire;
+			})[];
 		}>(BASE);
+		const wraps = (list: Wire) =>
+			list.map((w) => ({ ...w, kdfSalt: fromB64(w.kdfSalt) }));
 		return {
 			keyId: data.keyId,
 			publicKey: fromB64(data.publicKey),
-			wraps: data.wraps.map((w) => ({
-				...w,
-				kdfSalt: fromB64(w.kdfSalt),
-			})),
+			dataKeyWrap: data.dataKeyWrap ?? null,
+			wraps: wraps(data.wraps),
 			pending: data.pending ?? null,
+			sealed: (data.sealed ?? []).map((k) => ({
+				...k,
+				publicKey: fromB64(k.publicKey),
+				wraps: wraps(k.wraps),
+			})),
 		};
 	} catch (error) {
 		if (error instanceof ApiError && error.status === 404) return null;
@@ -111,3 +134,31 @@ export const setPending = (payload: {
 
 /// Needs the proof of the active key.
 export const cancelPending = () => call('DELETE', '/pending');
+
+/// Every own user grant and membership key; needs the proof.
+export const getEnvelopes = () =>
+	apiFetch<{
+		grants: { vaultId: string; keyVersion: number; envelope: string }[];
+		membershipKeys: {
+			memberId: string;
+			orgId: string;
+			keyId: number;
+			privateWrap: string;
+		}[];
+	}>(BASE + '/envelopes');
+
+/// One batch (at most 500 entries in all) of what sealed key `keyId` opened,
+/// re-wrapped to the active key. Idempotent; needs the proof.
+export const mergeSealed = (
+	keyId: number,
+	batch: {
+		grants: { vaultId: string; keyVersion: number; envelope: string }[];
+		membershipKeys: { memberId: string; privateWrap: string }[];
+		folders: { id: string; name: string }[];
+		metas: { itemId: string; data: string }[];
+	}
+) => call('POST', `/sealed/${keyId}/merge`, batch);
+
+/// Gives up sealed key `keyId`. Needs the proof and a fresh session (A-RA).
+export const deleteSealed = (keyId: number) =>
+	call('DELETE', `/sealed/${keyId}`);

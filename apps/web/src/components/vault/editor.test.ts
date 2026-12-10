@@ -44,6 +44,7 @@ vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('../../stores/vault', () => ({
 	useVaultStore: () => ({
 		unlockedKeys: () => ({ handle: 1, publicKey: new Uint8Array(32) }),
+		sealed: [],
 		withProof: <T>(action: () => Promise<T>) => action(),
 	}),
 }));
