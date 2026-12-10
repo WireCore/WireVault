@@ -22,6 +22,7 @@ import {
 	createOrg,
 	grantOrgKeys,
 	join,
+	memberId as memberIdOf,
 	pub,
 	resetDatabase,
 	setKeys,
@@ -63,10 +64,10 @@ async function userKeys(who: Who) {
 	return keys;
 }
 
-const putPending = (who: Who, keyId = 2, fill = 7) =>
+const putPending = (who: Who, keyId = 2, fill = 7, publicKey = pub(fill)) =>
 	api('PUT', '/api/v1/keys/me/pending', who, {
 		keyId,
-		publicKey: pub(fill),
+		publicKey,
 		...wraps(),
 		dataKeyWrap: WRAP,
 	});
@@ -89,9 +90,9 @@ const recoveryOrgs = (who: Who) =>
 	api('GET', '/api/v1/keys/me/recovery-orgs', who);
 const policy = (who: Who, orgId: string, recoveryEnabled: boolean) =>
 	api('PATCH', `/api/v1/orgs/${orgId}/policy`, who, { recoveryEnabled });
-const putRecovery = (who: Who, orgId: string) =>
+const putRecovery = (who: Who, orgId: string, orgKeyId = 1) =>
 	api('PUT', `/api/v1/orgs/${orgId}/membership-key/recovery`, who, {
-		orgKeyId: 1,
+		orgKeyId,
 		envelope: RECOVERY,
 	});
 
@@ -99,16 +100,21 @@ const b64key = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const idOf = (r: { json: () => { id: string } }) => r.json().id;
 
 /// The session's possession proof, removed (signed in with the login
-/// password only) or given again.
-async function unlocked(who: Who, on: boolean) {
+/// password only) or given again, for the active key or `keyId`.
+async function unlocked(who: Who, on: boolean, keyId?: number) {
 	const sessions = await prisma.session.findMany({
 		where: { userId: who.id },
 	});
+	const key = await prisma.userKeys.findUnique({ where: { userId: who.id } });
 	for (const { id } of sessions) {
 		await prisma.sessionKeyProof.deleteMany({ where: { sessionId: id } });
 		if (on) {
 			await prisma.sessionKeyProof.create({
-				data: { sessionId: id, verifiedAt: new Date() },
+				data: {
+					sessionId: id,
+					verifiedAt: new Date(),
+					keyId: keyId ?? key?.keyId ?? 1,
+				},
 			});
 		}
 	}
@@ -229,7 +235,7 @@ test('a second PUT pending replaces the first key, its wraps and the requests th
 	expect(await prisma.recoveryRequest.count()).toBe(0);
 });
 
-test('the member cancels the pending key with a proof of the active key; every request becomes RC-GONE', async () => {
+test('the member cancels the pending key with a proof of the active key; every request aimed at it becomes RC-GONE', async () => {
 	const { owner, member, orgId } = await setup();
 	expect((await putPending(member)).statusCode).toBe(201);
 	const id = idOf(await requestRecovery(member, orgId));
@@ -498,6 +504,9 @@ test('after the approval a session of the member with the old key gets K-PR on s
 	const early = (
 		await api('POST', '/api/v1/keys/me/proof/challenge', member)
 	).json<{ id: string; serverPublicKey: string; nonce: string }>();
+	const earlyRow = await prisma.keyChallenge.findUniqueOrThrow({
+		where: { id: early.id },
+	});
 
 	expect((await approve(owner, id)).statusCode).toBe(204);
 
@@ -516,6 +525,46 @@ test('after the approval a session of the member with the old key gets K-PR on s
 	).json<{ id: string; serverPublicKey: string; nonce: string }>();
 	expect(codeOf(await proof(challenge))).toEqual([403, 'K-PF']);
 	expect(await proofsOf(member)).toBe(0);
+
+	// Races with the switch: a challenge for the old key stored after it
+	// (createChallenge read the old key) and a proof of the old key written
+	// after it (verifyProof checked before) do not unlock.
+	await prisma.keyChallenge.create({ data: earlyRow });
+	expect(codeOf(await proof(early))).toEqual([403, 'K-PF']);
+	await unlocked(member, true, 1);
+	expect(codeOf(await api('GET', '/api/v1/sync', member))).toEqual([
+		403,
+		'K-PR',
+	]);
+});
+
+test('after the approval the member unlocks with the new key as usual', async () => {
+	const { owner, member, orgId } = await setup();
+	const fresh = proofUser();
+	expect(
+		(await putPending(member, 2, 7, fresh.userPublic.toString('base64')))
+			.statusCode
+	).toBe(201);
+	const id = idOf(await requestRecovery(member, orgId));
+	expect((await approve(owner, id)).statusCode).toBe(204);
+
+	const c = (
+		await api('POST', '/api/v1/keys/me/proof/challenge', member)
+	).json<{ id: string; serverPublicKey: string; nonce: string }>();
+	expect(
+		(
+			await api('POST', '/api/v1/keys/me/proof', member, {
+				id: c.id,
+				tag: fresh.userTag(c.serverPublicKey, c.nonce),
+			})
+		).statusCode
+	).toBe(204);
+	expect(
+		await prisma.sessionKeyProof.findFirst({
+			where: { session: { userId: member.id } },
+		})
+	).toMatchObject({ keyId: 2 });
+	expect((await api('GET', '/api/v1/sync', member)).statusCode).toBe(200);
 });
 
 test('a second org approves onto the now active key without another key switch; its request targets the active key id', async () => {
@@ -561,7 +610,7 @@ test('a second org approves onto the now active key without another key switch; 
 });
 
 test('a request becomes RC-GONE when the member left, the membership key or the recovery org key id changed, or the target key is gone', async () => {
-	const { owner, member, orgId, memberId } = await setup();
+	const { owner, member, orgId, memberId, adminId } = await setup();
 	expect((await putPending(member)).statusCode).toBe(201);
 	const gone = async (id: string) => {
 		expect(codeOf(await approve(owner, id))).toEqual([409, 'RC-GONE']);
@@ -582,14 +631,35 @@ test('a request becomes RC-GONE when the member left, the membership key or the 
 		data: { keyId: 1 },
 	});
 
-	// The recovery wrap is for another org key.
+	// The org key rotated and the member wrapped again to the new one: the
+	// request stays gone.
 	id = idOf(await requestRecovery(member, orgId));
-	await prisma.membershipKey.update({
-		where: { memberId },
-		data: { recoveryOrgKeyId: 2 },
-	});
+	expect(
+		(
+			await auth('organization/update-member-role', owner, {
+				memberId: adminId,
+				role: 'member',
+				organizationId: orgId,
+			})
+		).statusCode
+	).toBe(200);
+	expect(
+		(
+			await api('POST', `/api/v1/orgs/${orgId}/keys/rekey`, owner, {
+				keyId: 2,
+				publicKey: pub(11),
+				grants: [
+					{
+						memberId: await memberIdOf(orgId, owner),
+						envelope: WRAP,
+					},
+				],
+			})
+		).statusCode
+	).toBe(204);
+	expect((await putRecovery(member, orgId, 2)).statusCode).toBe(204);
+	expect((await listRequests(owner, orgId)).json()).toEqual([]);
 	await gone(id);
-	expect((await putRecovery(member, orgId)).statusCode).toBe(204);
 
 	// The target key is neither pending nor active: a recovery through
 	// another org sealed the active key the request targets.

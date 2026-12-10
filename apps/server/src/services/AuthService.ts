@@ -37,15 +37,23 @@ export async function requireFreshUser(
 }
 
 /// Like `requireUser`, but this session must have passed the possession proof
-/// (see KeyProofService).
+/// (see KeyProofService) for the active account key: after a key switch a
+/// proof of the old key no longer counts. An account without keys has none to
+/// prove (and cannot get a proof).
 export async function requireUnlockedUser(
 	request: FastifyRequest
 ): Promise<string> {
 	const { user, session: current } = await session(request);
-	const proof = await prisma.sessionKeyProof.findUnique({
-		where: { sessionId: current.id },
-	});
-	if (!proof) throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
+	const [proof, key] = await Promise.all([
+		prisma.sessionKeyProof.findUnique({ where: { sessionId: current.id } }),
+		prisma.userKeys.findUnique({
+			where: { userId: user.id },
+			select: { keyId: true },
+		}),
+	]);
+	if (!proof || (key && proof.keyId !== key.keyId)) {
+		throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
+	}
 	return user.id;
 }
 

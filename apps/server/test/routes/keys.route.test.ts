@@ -34,7 +34,11 @@ beforeEach(() => {
 	prismaMock.sessionKeyProof.findUnique.mockReset();
 	prismaMock.sessionKeyProof.findUnique.mockResolvedValue({
 		sessionId: 'session-1',
+		keyId: 1,
 	});
+	// The locked key row (`lockUserKey`).
+	prismaMock.$queryRaw.mockReset();
+	prismaMock.$queryRaw.mockResolvedValue([{ keyId: 1 }]);
 });
 
 test('GET keys/me without keys → 404 K-NF', async () => {
@@ -166,7 +170,12 @@ test('PUT password with a stale session (> 10 min) → 403 A-RA, fresh → 204',
 	});
 	expect(response.statusCode).toBe(204);
 	expect(prismaMock.userKeyWrap.deleteMany).toHaveBeenCalledWith({
-		where: { userId: 'user-1', type: 'password', keyId: 1 },
+		where: {
+			userId: 'user-1',
+			type: 'password',
+			keyId: 1,
+			state: { in: ['active', 'used'] },
+		},
 	});
 });
 
@@ -177,7 +186,12 @@ test('PUT recovery replaces all recovery wraps', async () => {
 	});
 	expect(response.statusCode).toBe(204);
 	expect(prismaMock.userKeyWrap.deleteMany).toHaveBeenCalledWith({
-		where: { userId: 'user-1', type: 'recovery_code', keyId: 1 },
+		where: {
+			userId: 'user-1',
+			type: 'recovery_code',
+			keyId: 1,
+			state: { in: ['active', 'used'] },
+		},
 	});
 	expect(
 		prismaMock.userKeyWrap.createMany.mock.calls[0][0].data
@@ -324,6 +338,15 @@ test('correct tag → 204, then PUT keys/me/password with fresh session → 204'
 		payload: { password: wrap() },
 	});
 	expect(after.statusCode).toBe(204);
+});
+
+test('a proof of an older key id no longer counts → 403 K-PR', async () => {
+	prismaMock.userKeys.findUnique.mockResolvedValue({ keyId: 2 });
+	const response = await call('PUT', '/api/v1/keys/me/password', {
+		payload: { password: wrap() },
+	});
+	expect(response.statusCode).toBe(403);
+	expect(response.json().code).toBe('K-PR');
 });
 
 test('PUT password / PUT recovery / POST used without proof → 403 K-PR', async () => {

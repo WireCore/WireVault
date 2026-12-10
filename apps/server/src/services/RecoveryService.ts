@@ -18,6 +18,7 @@ type Request = {
 	memberId: string;
 	userKeyId: number;
 	membershipKeyId: number;
+	recoveryOrgKeyId: number;
 	member: { userId: string; membershipKey: MembershipKey | null };
 };
 
@@ -48,8 +49,8 @@ async function targetKey(client: Tx, userId: string, userKeyId: number) {
 }
 
 /// The target key of a request that still holds, or null (RC-GONE): recovery
-/// on, the same membership key with a wrap to the current org key, a target
-/// that waits or is active.
+/// on, the same membership key with a wrap to the same org key as at the
+/// request, still the current one, and a target that waits or is active.
 async function validTarget(
 	client: Tx,
 	request: Request,
@@ -59,6 +60,7 @@ async function validTarget(
 	if (
 		!orgKey?.recoveryEnabled ||
 		key?.keyId !== request.membershipKeyId ||
+		key.recoveryOrgKeyId !== request.recoveryOrgKeyId ||
 		!hasWrap(key, orgKey)
 	) {
 		return null;
@@ -154,6 +156,7 @@ export async function createRequest(
 				memberId: member.id,
 				userKeyId,
 				membershipKeyId: key.keyId,
+				recoveryOrgKeyId: orgKey.keyId,
 			},
 		});
 		await record(tx, {

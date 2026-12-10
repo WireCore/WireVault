@@ -74,6 +74,7 @@ export async function createChallenge(userId: string, sessionId: string) {
 		data: {
 			sessionId,
 			tagHash: new Uint8Array(sha256(tag)),
+			keyId: key.keyId,
 			expiresAt: new Date(Date.now() + CHALLENGE_MS),
 		},
 	});
@@ -81,8 +82,12 @@ export async function createChallenge(userId: string, sessionId: string) {
 }
 
 /// Checks the tag; the challenge is single use, whatever the outcome, but only its own
-/// session consumes it: a foreign verify leaves it in place.
+/// session consumes it: a foreign verify leaves it in place. The proof names
+/// the key id of the challenge; a challenge for a key that is no longer the
+/// active one fails (K-PF), and `requireUnlockedUser` checks the id again,
+/// for a key switch that commits after this check.
 export async function verifyProof(
+	userId: string,
 	sessionId: string,
 	id: string,
 	tagBase64: string
@@ -100,10 +105,13 @@ export async function verifyProof(
 	) {
 		throw failed();
 	}
+	const { keyId } = challenge;
+	const key = await prisma.userKeys.findUnique({ where: { userId } });
+	if (key?.keyId !== keyId) throw failed();
 	const verifiedAt = new Date();
 	await prisma.sessionKeyProof.upsert({
 		where: { sessionId },
-		create: { sessionId, verifiedAt },
-		update: { verifiedAt },
+		create: { sessionId, verifiedAt, keyId },
+		update: { verifiedAt, keyId },
 	});
 }

@@ -101,13 +101,18 @@ export async function createKeys(
 }
 
 async function replace(userId: string, type: string, wraps: Wrap[]) {
-	const key = await prisma.userKeys.findUnique({ where: { userId } });
-	if (!key) throw new HttpError(404, ErrorCodes.KEY_NOT_FOUND);
-	const data = wraps.map((wrap) => row(userId, key.keyId, type, wrap));
 	await prisma.$transaction(async (tx) => {
+		// Locked: a key switch must not move the generation underneath.
+		const key = await lockUserKey(tx, userId);
+		const data = wraps.map((wrap) => row(userId, key.keyId, type, wrap));
 		// Only the active key's: pending and sealed wraps stay.
 		await tx.userKeyWrap.deleteMany({
-			where: { userId, type, keyId: key.keyId },
+			where: {
+				userId,
+				type,
+				keyId: key.keyId,
+				state: { in: ['active', 'used'] },
+			},
 		});
 		await tx.userKeyWrap.createMany({ data });
 	});

@@ -207,6 +207,8 @@ model KeyChallenge {
   id        String   @id @default(uuid())
   sessionId String
   tagHash   Bytes    @db.Binary(32)
+  /// The account key id the tag was made for.
+  keyId     Int
   expiresAt DateTime
   createdAt DateTime @default(now())
 
@@ -218,6 +220,9 @@ model SessionKeyProof {
   sessionId  String   @id
   session    Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   verifiedAt DateTime
+  /// The account key id proven; the proof counts only while it is the active
+  /// one. Proofs from before the column proved key 1, the first generation.
+  keyId      Int      @default(1)
 }
 
 /// A vault. The name is a symmetric envelope under the vault key; the id comes
@@ -481,16 +486,19 @@ model OrgKey {
 /// the account key `userKeyId` (the pending key, or the active one after a
 /// first recovery in another org). One per member and org.
 model RecoveryRequest {
-  id              String       @id @default(uuid())
-  orgId           String
-  org             Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  memberId        String
-  member          Member       @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  userKeyId       Int
+  id               String       @id @default(uuid())
+  orgId            String
+  org              Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  memberId         String
+  member           Member       @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  userKeyId        Int
   /// The membership key id at the time of the request: after a membership
   /// rotation the request is gone (409 RC-GONE).
-  membershipKeyId Int
-  createdAt       DateTime     @default(now())
+  membershipKeyId  Int
+  /// The org key id of the member's recovery wrap at the time of the request:
+  /// after an org key rotation the request is gone (409 RC-GONE).
+  recoveryOrgKeyId Int
+  createdAt        DateTime     @default(now())
 
   @@unique([orgId, memberId])
   @@index([memberId])
