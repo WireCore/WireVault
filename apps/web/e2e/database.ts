@@ -75,3 +75,13 @@ export async function grantVersions(vaultId: string): Promise<number[]> {
 		await connection.end();
 	}
 }
+
+/// The rows of one query against the e2e database.
+export async function query<T>(sql: string, values: unknown[] = []) {
+	const connection = await connect();
+	try {
+		return await connection.query<T[]>(sql, values);
+	} finally {
+		await connection.end();
+	}
+}

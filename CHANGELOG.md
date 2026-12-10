@@ -25,6 +25,25 @@ All notable changes to WireVault are documented here. The format follows
   known limits in `docs/CLIENT.md`.
 - A public lookup for invitations (`GET /api/v1/org-invitations/:id`) for the join
   page.
+- Account recovery through an organisation: owners and admins switch it on
+  (only with "admins see all vaults"), each member's client wraps its
+  membership key to the organisation key. A member who lost the master password
+  and every recovery code sets up a pending account key and asks; another owner
+  or admin holding the organisation key approves by hand after comparing its
+  fingerprint, and the member gets a mail at each step and can cancel with the
+  old master password. Private vaults and other organisations stay locked
+  until an old master password or recovery code restores them; a locked
+  private vault can be deleted. Protocol in `docs/CLIENT.md`.
+- Account key rotation in the settings, with new recovery codes; other devices
+  must unlock again. Membership keys that someone who left could open are
+  rotated automatically, and private vaults rotate too.
+
+### Changed
+
+- Key proofs are bound to the account key: a key switch ends every proof, and
+  a client still holding the old key locks with a hint.
+- Sharing a vault with a member names the member's membership key
+  (`membershipKeyId` in `POST /api/v1/vaults/:id/grants`).
 
 ## [0.1.0] - 2026-12-09
 

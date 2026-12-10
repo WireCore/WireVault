@@ -12,6 +12,7 @@ The design is in [BAUPLAN.md](BAUPLAN.md).
 - Vault with items (login, note, card, identity, SSH key, API credential), folders, tags, search, trash and version history.
 - Organisations: invite people (also by registration link), vaults shared per member with read, write or manage rights, organisation key with fingerprints, admins see all vaults (switchable), audit log.
 - Teams and key rotation: teams of an organisation (managed by owners and admins), vaults shared with a team, new keys for vaults, teams and the organisation after someone leaves (done automatically by an open client), and a list of passwords to change after an exit.
+- Account recovery by organisation admins (switchable, needs "admins see all vaults"): a member who lost the master password and every recovery code asks the organisation, another owner or admin approves by hand after comparing a fingerprint; private vaults and other organisations come back with an old master password or recovery code. The account key can also be renewed in the settings.
 - Two-factor sign-in (TOTP, backup codes, passkeys), optionally required for everyone.
 - Security report: leaked (online or offline leak check), weak and reused passwords.
 - Import (Bitwarden, Chrome, Edge, Firefox, generic CSV), encrypted and CSV export, SSH key export.

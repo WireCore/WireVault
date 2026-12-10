@@ -3,10 +3,10 @@
 For the desktop app, the CLI and the browser extension, which build on this
 later. Everything here is taken from the running code (Phase 1a: account,
 keys, recovery; 1b: vaults, items, folders, sync; 1c: second factor, vault
-health, export and import; 2a: organisations) and has been played
-through in the browser; it is not a statement of intent. Sharing with other
-users happens only inside organisations (see
-[Organisations (2a)](#organisations-2a)); teams do not exist yet.
+health, export and import; 2a: organisations; 2b: teams and rotation; 2c:
+account recovery and key changes) and has been played through in the browser;
+it is not a statement of intent. Sharing with other users happens only inside
+organisations (see [Organisations (2a)](#organisations-2a)).
 
 Sources: `crates/core` (formats and flows, the single implementation of every
 cryptographic step; the web app uses it as WebAssembly), `apps/server/src`
@@ -34,6 +34,7 @@ core.
 - [Import and history routes](#import-and-history-routes-1c)
 - [Organisations (2a)](#organisations-2a)
 - [Teams and rotation (2b)](#teams-and-rotation-2b)
+- [Account recovery and key changes (2c)](#account-recovery-and-key-changes-2c)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -106,7 +107,9 @@ Numbers (`key_id`, versions) are u32 big-endian, 4 bytes, as a field.
 (`vault_id`, `item_id`, `folder_id` and `user_id` are their UTF-8 text.)
 
 Binding `user_id`, `key_id` and `kind` means a wrap moved to another account,
-another key generation or another kind does not open. `key_id` is `1` for now.
+another key generation or another kind does not open. `key_id` is the
+generation of the account key: `1` until the first switch (see
+[Account recovery and key changes (2c)](#account-recovery-and-key-changes-2c)).
 The same holds for the vault domains: a key, blob, name or folder moved to
 another vault, item or user does not open (`Decrypt`). The revision is **not**
 part of any AAD (see [Known limitations](#known-limitations)).
@@ -167,7 +170,8 @@ nonce }` (base64; `serverPublicKey` is a fresh X25519 key, `nonce` 32 bytes).
    work for this session (without the proof: `403 K-PR`). The same holds for
    every changing call under `/api/auth/organization/*` (see
    [Organisations](#organisations-2a)). The proof lives and dies with the
-   session.
+   session, and since 2c it names the account key id: a switch of the account
+   key ends it (see [Generations of the account key](#generations-of-the-account-key)).
 
 ```
 tag = HKDF-SHA256(ikm  = X25519(user_private, server_epk),
@@ -334,8 +338,11 @@ user_data_key = HKDF-SHA256(ikm = user_private, salt = empty,
                             info = "wirevault/user-data/v1", L = 32)
 ```
 
-It is symmetric and **derived, never stored**: accounts from 1a need no
-migration and nothing more is wrapped. It seals folder names (AAD
+It is symmetric and **derived, not stored**: accounts from 1a need no
+migration and nothing more is wrapped. Since 2c a switch of the account key
+keeps the data key by sealing it under the new key (`dataKeyWrap`, see
+[Account recovery and key changes (2c)](#account-recovery-and-key-changes-2c));
+`dataKeyWrap: null` means derived as above. It seals folder names (AAD
 `folder/v1`) and `ItemUserMeta` (AAD `item-meta/v1`).
 
 - **Folder**: `{ id, parentId, name (sealed), revision, deletedAt }`, nested,
@@ -442,6 +449,11 @@ password, secret, wrap, public_key)`: check the KDF parameters, derive, open
 3. Errors: `Decrypt` = wrong master password. `KeyMismatch` and `KdfParams` =
    the server's answer does not fit: do not offer a retry, warn that stored
    data may have been tampered with.
+4. The data key: `dataKeyWrap` opened with the private key (core
+   `unwrap_user_data_key`, AAD `user-data-key/v1` with `keyId`), or derived
+   when it is `null`. With a `sealed` key, data the active key does not open
+   is locked, not tampered with: see
+   [Unlock with a sealed key](#unlock-with-a-sealed-key).
 
 ### Recover (master password forgotten)
 
@@ -464,6 +476,9 @@ password, secret, wrap, public_key)`: check the KDF parameters, derive, open
    the wrap's `id`). The key is open at this point even if this call fails
    (the code may then still work once more; tell the user to create new
    codes soon).
+
+Without a working code the way back is an org with account recovery on:
+[Recover through an org](#recover-through-an-org-member) (2c).
 
 ### Change master password
 
@@ -799,7 +814,9 @@ Same encoding as [AAD domains](#aad-domains).
 | `wirevault/org-key/v1`        | `org_id`, `key_id` (u32), `member_id` | the org private key, wrapped to one member's membership key            |
 | `wirevault/vault-key/v1`      | `vault_id`, `vault_key_version` (u32) | unchanged: also the wrap of a vault key to a membership or the org key |
 
-`wirevault/membership-recovery/v1` is reserved for 2c and unused.
+2c adds `wirevault/membership-recovery/v1` (the membership key wrapped to
+the org key) and `wirevault/user-data-key/v1`: see
+[Account recovery and key changes (2c)](#aad-domains-3).
 
 ### Fingerprint
 
@@ -1122,8 +1139,11 @@ lost access and kept the old key can read nothing **new**. It starts when a
 key is `stale`. Order inside a client pass:
 
 1. **Org key** (`GET`/`POST /orgs/:orgId/keys/rekey`), if stale.
-2. **Team keys** (`GET`/`POST /teams/:teamId/rotation`), if stale.
-3. **Vaults** (below), if `keyStale` or `rotating`.
+2. **Own membership key** (2c, see
+   [Membership key rotation](#membership-key-rotation)), if stale and the org
+   key is not.
+3. **Team keys** (`GET`/`POST /teams/:teamId/rotation`), if stale.
+4. **Vaults** (below), if `keyStale` or `rotating`.
 
 A step that needs a stale key above it waits (`409 RO-ORD`). The web app runs
 the engine after every sync (so on unlock), for whatever its user may
@@ -1131,8 +1151,10 @@ rotate; no click. It reads each org's members list once per pass, reloads
 after each org or team step and once after all vault steps, pauses 250 ms
 between item batches, and on `429 RL` stops the pass without an error and
 runs again after `Retry-After` (a minute without it). Every route needs the
-key proof (`K-PR`) and, for vaults, an org vault (`400 V-IP` for a private
-one). Every change runs under the org lock.
+key proof (`K-PR`). Since 2c private vaults rotate too, by their owner only
+(`404 VA-NF` for anyone else; the one recipient is the owner's user grant).
+Every change runs under the org lock, for a private vault under the owner's
+account key row.
 
 Nothing new is wrapped to a stale key, as whoever lost it could open it:
 a team grant to a stale team key, a `team_org` fulfilment and the org wrap of
@@ -1287,7 +1309,7 @@ password field is found by the client.
 | GET/POST     | `/orgs/:orgId/keys/rekey`          | owner, admin                     | see above                                               | `200` / `204`                                                  |
 | GET/POST/PUT | `/vaults/:id/rotation[...]`        | see above                        | see above                                               | see above                                                      |
 | DELETE       | `/vaults/:id/exposure`             | `manage`                         | none                                                    | `204`                                                          |
-| POST         | `/vaults/:id/grants`               | `manage`                         | `{ memberId \| teamId, role, keyVersion, envelope }`    | `201`                                                          |
+| POST         | `/vaults/:id/grants`               | `manage`                         | `{ memberId, membershipKeyId \| teamId, role, ... }`    | `201`                                                          |
 
 The team `POST` takes exactly the caller's own member wrap, plus the org wrap
 while D36 is on (`400 V-IP` otherwise); a taken id is `409 T-EX`. The key
@@ -1325,6 +1347,399 @@ not open, so it cannot be re-sealed), `ROTATION_ITEM` (an item cannot be moved
 and blocks the rotation; the error names the item and vault, and a `manage` user
 may delete it for good), `ROTATION_CONFLICT` (an item kept changing).
 
+### Account recovery and key changes (2c)
+
+2c lets the owners and admins of an org recover a member's account when the
+member lost the master password **and** every recovery code, and it adds
+generations of the account key: a key can be replaced (by such a recovery or
+by a voluntary rotation in the settings), and data of the old key can be
+brought back. The cryptography is in `crates/core/src/crypto/org.rs` and
+`crates/core/src/account/mod.rs` and reaches the web app through `core-wasm`
+(`wrapMembershipRecovery`, `unwrapMembershipRecovery`, `newSymmetricKey`,
+`wrapUserDataKey`, `unwrapUserDataKey`). Test vectors:
+`crates/core/tests/vectors/recovery.json`.
+
+A recovery is never automatic: the login password (and second factor) only
+let someone ask; another owner or admin who holds the org key approves by
+hand after comparing a fingerprint with the member. Approving gives the member
+back the data of **that** org only. Private vaults and other orgs stay locked
+until an old secret (old master password or old recovery code) restores them.
+
+### Key chain
+
+```
+org key        ──▶ opens the recovery wrap of a membership key  (recovery on)
+account key    ──▶ opens the sealed user data key                (dataKeyWrap)
+```
+
+- The **recovery wrap** (`MembershipKey.recoveryWrap`) is the membership
+  private key wrapped to the public org key, made by the member's own client.
+  Whoever opens the org key can open every recovery wrap, which is why
+  recovery is only allowed while D36 is on (owners and admins see every org
+  vault anyway).
+- The **user data key** (folders and metas, see
+  [Personal data](#personal-data-user_data_key)) is no longer always derived:
+  `dataKeyWrap` `null` means derived as before, otherwise it is a 32-byte key
+  sealed under the account key (below). A key switch so does not re-seal
+  folders and metas, and accounts from before 2c need no migration.
+
+### AAD domains
+
+Same encoding as [AAD domains](#aad-domains).
+
+| Domain                             | Fields                                                               | Used for                                                                      |
+| ---------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `wirevault/membership-recovery/v1` | `org_id`, `org_key_id` (u32), `member_id`, `membership_key_id` (u32) | X25519 wrap (`wv1.x25519-xc20p`) of the membership private key to the org key |
+| `wirevault/user-data-key/v1`       | `user_id`, `key_id` (u32)                                            | the user data key, sealed (`wv1.xc20p`) under the account key `key_id`        |
+| `wirevault/membership-key/v1`      | `user_id`, `org_id`, `key_id` (u32)                                  | unchanged: also the membership key wrapped to a new account key               |
+
+The **data key seal** is symmetric, so that only the holder of the account
+private key can make it (an X25519 wrap to the public key could be made by
+the server, which could then plant a data key it knows):
+
+```
+seal_key    = HKDF-SHA256(ikm = account private key, salt = empty,
+                          info = "wirevault/user-data-key-wrap/v1", L = 32)
+dataKeyWrap = wv1.xc20p envelope of the 32-byte data key under seal_key,
+              AAD user-data-key/v1 (user_id, key_id of that account key)
+```
+
+Core `wrap_user_data_key(data_key, user_private, user_id, key_id)` and
+`unwrap_user_data_key(envelope, user_private, user_id, key_id)`. The server
+checks the `wv1.xc20p` pattern, at most 512 characters.
+
+### Generations of the account key
+
+- `UserKeys` is always the **active** key; `keyId` counts up by 1 with every
+  switch (it is part of the `user-key/v1` AAD of every wrap).
+- `InactiveUserKey { userId, keyId, state, publicKey, dataKeyWrap, createdAt }`
+  holds the keys that are not active: at most one `pending` per account (a
+  recovery waiting for approval, `keyId` = active + 1) and any number of
+  `sealed` (an active key replaced by a recovery, kept for restoring its data).
+- `UserKeyWrap.state` is `active` or `used` for the active key's wraps,
+  `pending` or `sealed` for those of an inactive key of the same `keyId`.
+- `GET /api/v1/keys/me` adds `dataKeyWrap`, `pending: null | { keyId,
+publicKey, createdAt }` and `sealed: [{ keyId, publicKey, dataKeyWrap,
+createdAt, wraps }]` (oldest first; `wraps` as in `wraps`). `wraps` itself
+  stays the active key's active and used wraps.
+- **Key proofs are bound to the key.** A challenge and a session's proof carry
+  the account `keyId`; a proof counts only while that is the active key (also
+  for the `K-PR` check of `/api/auth/organization/*`). Every switch of the
+  active key (approval of a pending key, rotation) deletes **all** proofs and
+  open challenges of the account, the switching session's included. A client
+  whose proof then fails with `K-PF` holds an old key: it must lock and tell
+  the user ("your account key was changed, unlock again").
+- Every write that wraps something to the account key (own vault grant,
+  membership key, private vault rotation, password and recovery wraps, merge,
+  rotate, giving up a sealed key) checks the proven `keyId` against the locked
+  key row (`403 K-PR` after a switch), so nothing lands wrapped to a key that
+  is no longer active. The server takes the account key row before the org
+  lock.
+
+### Recovery policy and recovery wrap
+
+- `OrgKey.recoveryEnabled` (off by default), in the sync as
+  `policy.recoveryEnabled`. `PATCH /orgs/:orgId/policy` takes
+  `{ adminsSeeAllVaults?, recoveryEnabled? }` (at least one): owners and
+  admins, fresh session, key proof. Recovery on while D36 is off, or D36 off
+  while recovery is on, is `409 RC-D36`. Recovery **off** deletes every
+  recovery wrap and every open recovery request of the org in the same
+  transaction.
+- After each sync a member's client sets up its recovery wrap when recovery is
+  on, it has a membership key, the org key exists and is not stale, and the
+  sync's `membership.key.recovery` is `null` or names another `orgKeyId`:
+  core `wrap_membership_recovery(membership_private, org_public, org_id,
+org_key_id, member_id, membership_key_id)` with the org public key **from
+  the sync** (D38), then `PUT /orgs/:orgId/membership-key/recovery
+{ orgKeyId, envelope }` (key proof; `204`). `409 RC-OFF` while recovery is
+  off, `M-NK` without a membership key, `RO-VER` for another org key id,
+  `RO-ORD` while the org key is stale.
+- `MembershipKey.recoveryOrgKeyId` is the org key id of the wrap. It **stays
+  set** when the wrap is deleted (recovery off, org rekey): it means "this
+  membership key was wrapped to an org key once".
+- An **org rekey** deletes every recovery wrap to an older org key; the
+  clients wrap again to the new one.
+- **Org key lost** (a holder demoted, removed or gone): next to the 2b marks,
+  every membership key with `recoveryOrgKeyId` set becomes `stale`, whatever
+  the policy is now (the holder could open its wrap), the departed holder's
+  own one included if it stays.
+
+Sync additions (`OrgDto`): `policy.recoveryEnabled`, and on
+`membership.key` `recovery: null | { orgKeyId }` (a wrap to the current org
+key exists; the wrap itself is not sent) and `stale`. The members list
+(`GET /orgs/:orgId/members`) adds `recovery: boolean` (a wrap to the current
+org key), filled only for owners and admins (`false` for plain members).
+
+### Membership key rotation
+
+A `stale` membership key is replaced by its own member's client: the rotation
+engine of 2b now runs **Org key → membership key → team keys → vaults**, and
+skips the membership step while the org key is stale (`409 RO-ORD`). A vault
+rotation waits (`409 RO-ORD`) while the membership key of one of its
+recipients is stale, so a vault shared with such a member rotates only after
+that member's client has rotated its key.
+
+1. `GET /orgs/:orgId/membership-key/envelopes` (key proof) answers
+   `{ vaultGrants: [{ vaultId, keyVersion, envelope }], teamKeyGrants:
+[{ teamId, keyId, envelope }], orgKeyGrants: [{ keyId, envelope }] }`:
+   every envelope wrapped to the own membership key (all vault key versions,
+   also of a rotating vault).
+2. New key pair; open each envelope with the old membership key and wrap it to
+   the new one (same AAD as before, with the new key's public half); wrap the
+   new private half to the own account key (`membership-key/v1`, `keyId` + 1)
+   and, while recovery is on, to the current org key.
+3. `POST /orgs/:orgId/membership-key/rotate` with `{ keyId, publicKey,
+privateWrap, recovery: null | { orgKeyId, envelope }, vaultGrants,
+teamKeyGrants, orgKeyGrants }` (key proof; body up to 4 MiB, at most 5000
+   vault grants, 1000 team key grants, 10 org key grants; `204`).
+
+The server checks `keyId` = current + 1 (`409 M-VER`, `M-NK` without a key),
+the org key not stale (`RO-ORD`), `recovery` for the current org key while
+recovery is on (`RO-VER`) and absent while it is off (`RC-OFF`), and that the
+three lists are exactly all envelopes of the old key (`409 K-SET`: reload and
+retry). It replaces them in one transaction, clears `stale`, sets
+`recoveryOrgKeyId` to the new wrap's org key id (or `null`), deletes the
+member's recovery requests and makes their `org_key` and `team_key` requests
+anew (new ids), so that no wrap for the old key is accepted. Audit
+`member.key.rotate`.
+
+Sharing a vault with a member now names the membership key the envelope is
+wrapped to: `POST /vaults/:id/grants` with `memberId` needs `membershipKeyId`
+(`409 M-VER` if it is not the member's current key, `M-NK` if they have
+none); `teamId` together with `memberId` or `membershipKeyId` is `400 V-IP`.
+
+### Recover through an org (member)
+
+The member signs in with the login password; the master password and the
+codes are lost, so nothing here needs the key proof.
+
+1. `GET /api/v1/keys/me/recovery-orgs` answers the orgs that can help: recovery
+   on and an own recovery wrap to the current org key, as `[{ orgId, name,
+orgKey: { keyId, publicKey }, request: null | { id, userKeyId, createdAt }
+}]` (`request` is `null` for one that no longer holds).
+2. Check the new master password (strength). Core `setup(user_id, key_id =
+active + 1, master_password)` makes the new pair, its password wrap and
+   eight codes. Make a **new random data key** and seal it under the new key
+   (`wrap_user_data_key`, `key_id` of the new key): the old data key is not
+   known.
+3. `PUT /api/v1/keys/me/pending` with `{ keyId, publicKey, password,
+recovery[8], dataKeyWrap }`: fresh session (`403 A-RA`), no proof, 5 per
+   minute and account; `201`. `409 K-VER` unless `keyId` = active + 1. It
+   replaces an earlier pending key with its wraps and requests. The account
+   gets the mail `recovery-requested` ("was this you?"). Audit
+   `user.key.pending` (`orgId` null).
+4. Keep the new public key on this device (the web app: `localStorage`,
+   public data only): the fingerprint the member reads out to the admin comes
+   from here, never from the server.
+5. Per chosen org `POST /api/v1/orgs/:orgId/recovery-requests { userKeyId }`
+   (fresh session, no proof, 5 per minute and account): `201 { id }`. A new
+   request replaces the member's earlier one in that org. `409 RC-OFF` while
+   recovery is off, `RC-NW` without a recovery wrap to the current org key,
+   `K-VER` if `userKeyId` is neither the pending nor the active key. The
+   owners and admins holding the org key get the mail `recovery-request` with
+   the fingerprint of the target key. Audit `member.recovery.request`.
+6. Show the eight new codes once, as after "Create keys".
+7. Wait: poll `GET /keys/me` (the web app every 30 seconds) and show the
+   fingerprint of the own new key. If the server's `pending` is not the key
+   this device made, warn and show none. Once `keyId` is the new key's and
+   `publicKey` the own one, unlock with the new master password. A pending
+   key that is gone counts as cancelled.
+
+A request **holds** while recovery is on, the member is still in the org, the
+membership key and its `recoveryOrgKeyId` are those at the time of the request
+(the request keeps a snapshot of both), and the target key still waits or is
+active. Otherwise it is `RC-GONE`.
+
+**Cancelling.** The real owner of the account gets the mail and unlocks with
+the **old** master password; the web app then shows a banner with "Cancel":
+`DELETE /api/v1/keys/me/pending` (proof of the active key; `204`, `409 K-PEND`
+without a pending key). It deletes the pending key, its wraps and the requests
+aimed at it (requests aimed at the active key stay); audit
+`user.key.pending.cancel`. The member can also withdraw a single request:
+`DELETE /api/v1/recovery-requests/:id` (session only; audit
+`member.recovery.cancel`).
+
+**Several orgs.** The first approval makes the pending key active. In another
+org the member then asks for the **active** key (`userKeyId` = its `keyId`);
+that approval only re-wraps the membership key.
+
+### Approve (owner or admin with the org key)
+
+1. `GET /api/v1/orgs/:orgId/recovery-requests` (key proof; owners and admins
+   holding an `OrgKeyGrant` of the current key, `403 A-NATR` for anyone else)
+   answers the requests that still hold: `[{ id, memberId, userId, name,
+email, createdAt, userKey: { keyId, publicKey }, membershipKey: { keyId,
+publicKey }, recovery: { orgKeyId, envelope } }]`.
+2. The client checks the request against the **members list**: same
+   `memberId` and `userId`, membership key with the same `keyId` and
+   `publicKey`, and `recovery.orgKeyId` is the org key it opened. It opens the
+   recovery wrap with the org key (core `unwrap_membership_recovery`) and
+   requires the opened key's public half to equal the listed one. Any mismatch
+   stops it ("data does not fit"); nothing is sent.
+3. It shows name, email, time and the **fingerprint of `userKey`** and asks:
+   "Did you talk to the member and compare the fingerprint?" A client never
+   offers the approval of the own request.
+4. It wraps the membership key to `userKey.publicKey` (core
+   `wrap_membership_key`, `membership-key/v1` with the membership key's
+   `keyId`) and sends `POST /api/v1/recovery-requests/:id/approve
+{ privateWrap }` (fresh session, key proof, 10 per minute and account;
+   `204`). The membership key handle is freed in any case.
+
+The server checks the caller holds the current org key (`403 A-NATR`), is in
+the request's org (`404 RC-NF`) and is not the member (`403 RC-SELF`). An
+unknown request or one that no longer holds is `409 RC-GONE` (and deleted).
+Then, in one transaction: if the target key is pending, it becomes the active
+key (the old active key and its wraps become `sealed`, the pending wraps
+`active`; every proof and challenge of the account goes), the membership key
+gets `privateWrap`, the request is deleted. Audit `member.recovery.approve`
+(`userKeyId`, `keySwitched`); the member gets the mail `account-recovered`
+(org and approver). Rejecting is `DELETE /api/v1/recovery-requests/:id` by a
+holder of the org key (key proof; audit `member.recovery.reject`, `404 RC-NF`
+for an unknown request or a caller outside the org).
+
+### Unlock with a sealed key
+
+Unlock (see [Unlock](#unlock)) now also opens the data key:
+`dataKeyWrap ? unwrap_user_data_key(dataKeyWrap, private, user_id, keyId) :
+derive`. After a recovery the account has a `sealed` key, and part of its data
+is wrapped to it:
+
+- A private vault whose grant the active key does not open, and an org whose
+  membership key it does not open, is **locked**, not tampered with, while a
+  sealed key exists. Folders and metas the active data key does not open are
+  left out (the item shows without folder and tags). Without a sealed key the
+  tamper warning stays as before.
+- A `sealed` entry with `keyId` >= the active one, or with the active public
+  key, is ignored.
+- A locked private vault can be deleted with its items:
+  `DELETE /api/v1/vaults/:id?withItems=1` (`If-Match`, owner only).
+
+### Restore the data of a sealed key
+
+With the old master password or an old recovery code:
+
+1. Open the sealed key: core `unlock` with its `keyId`, its wraps and its
+   `publicKey` (password wrap, or the code wraps label first, as in
+   [Recover](#recover-master-password-forgotten)). Only a failure to decrypt
+   means "this secret does not open the old key".
+2. Its data key: its `dataKeyWrap` opened with the old private key, or derived
+   from it.
+3. Collect only what the old key opens and the active key does not:
+   own user grants and membership key wraps from `GET
+/api/v1/keys/me/envelopes` (`{ grants: [{ vaultId, keyVersion, envelope }],
+membershipKeys: [{ memberId, orgId, keyId, privateWrap }] }`, key proof),
+   folders and metas from the sync. Re-wrap them to the active key, re-seal
+   them with the active data key.
+4. `POST /api/v1/keys/me/sealed/:keyId/merge { grants, membershipKeys,
+folders: [{ id, name }], metas: [{ itemId, data }] }` (key proof; all four
+   arrays required, at most 500 entries per batch together, `400 V-IP`
+   beyond; `204`). An id that is not the caller's is `404` (`VA-NF`, `K-NF`,
+   `F-NF`, `IT-NF`) and the batch changes nothing; `404 K-NF` without such a
+   sealed key. Folders and metas get a new revision. The first batch per key
+   is audited (`user.key.restore`).
+5. `DELETE /api/v1/keys/me/sealed/:keyId` (fresh session, key proof; `204`,
+   `404 K-NF`) and reload. Audit `user.key.sealed.delete`.
+
+A restore that stops (error, lock) leaves the sealed key in place; the next
+run starts again and only collects what is still locked. Used codes of the
+sealed key are not marked (the server marks only the active key's codes); the
+sealed key goes with its wraps at the end. **Giving up** an old key is the
+same `DELETE` without a merge: what only it opens stays locked for good.
+
+### Rotate the account key (settings)
+
+A voluntary replacement of the account key for the same master password, with
+new recovery codes. Not while a key is pending or sealed.
+
+1. Check the master password by opening the active password wrap again.
+2. Core `setup(user_id, keyId + 1, master_password)`; seal the **current**
+   data key under the new key (`wrap_user_data_key`).
+3. `GET /keys/me/envelopes`; open every own grant and membership key wrap with
+   the old key and wrap it to the new one.
+4. `POST /api/v1/keys/me/rotate { keyId, publicKey, password, recovery[8],
+dataKeyWrap, grants: [{ vaultId, keyVersion, envelope }], membershipKeys:
+[{ memberId, keyId, privateWrap }] }` (fresh session, key proof; body up to
+   2 MiB; `204`).
+5. Adopt the new key, prove it at once (the server dropped every proof of the
+   account, this session's too) and show the eight new codes once.
+
+The server checks `keyId` = active + 1 (`409 K-VER`), no pending key
+(`K-PEND`) and no sealed key (`K-SEAL`), and that `grants` are exactly all own
+user grants (all versions) and `membershipKeys` exactly all own membership keys
+at their current `keyId` (`409 K-SET` otherwise: one rotated meanwhile).
+More than 2000 grants are `413`. In one transaction the new key becomes active,
+the old wraps are **deleted** (not sealed), the grants and membership key
+wraps are replaced, the owner's private vaults become `keyStale` (the old key
+knew their keys, so the rotation engine re-keys them; private vaults rotate
+like org vaults, owner only, the one recipient being the owner's user grant;
+a vault that is rotating meanwhile is marked again and rotates once more)
+and every proof and challenge of the account is deleted. Audit
+`user.key.rotate`. If the answer is lost, the client asks `GET /keys/me`: the
+new `keyId` with its own public key means done; anything else locks, with the
+hint to unlock again and create new recovery codes. The rotation engine does
+not run in the same tab during an account rotation.
+
+### Mails, audit and limits (2c)
+
+- **Mails** (`en`, `de`; a failed send is logged, not thrown):
+  `recovery-requested` to the member, `recovery-request` to every owner and
+  admin holding the org key (with the fingerprint), `account-recovered` to the
+  member (org and approver).
+- **Audit**, org: `org.policy.update` (with `recoveryEnabled` in `data`),
+  `member.recovery.wrap`, `member.recovery.request`, `member.recovery.approve`,
+  `member.recovery.reject`, `member.recovery.cancel`, `member.key.rotate`.
+  Account (`orgId` null): `user.key.pending`, `user.key.pending.cancel`,
+  `user.key.rotate`, `user.key.restore`, `user.key.sealed.delete`.
+- **Rate limits per route**, counted per account (per address without a
+  session): `PUT /keys/me/pending` and `POST …/recovery-requests` 5 per minute,
+  `POST /recovery-requests/:id/approve` 10 per minute.
+
+### Endpoints (2c)
+
+| Method | Path                                    | Who                                   | Body                                                                               | Success                          |
+| ------ | --------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------- |
+| PATCH  | `/orgs/:orgId/policy`                   | owner, admin (fresh)                  | `{ adminsSeeAllVaults?, recoveryEnabled? }`                                        | `204`                            |
+| PUT    | `/orgs/:orgId/membership-key/recovery`  | any member (own key)                  | `{ orgKeyId, envelope }`                                                           | `204`                            |
+| GET    | `/orgs/:orgId/membership-key/envelopes` | any member (own key)                  | none                                                                               | `200` see above                  |
+| POST   | `/orgs/:orgId/membership-key/rotate`    | any member (own key)                  | see above                                                                          | `204`                            |
+| GET    | `/keys/me/recovery-orgs`                | user (no proof)                       | none                                                                               | `200` see above                  |
+| PUT    | `/keys/me/pending`                      | user, fresh, no proof                 | `{ keyId, publicKey, password, recovery[8], dataKeyWrap }`                         | `201`                            |
+| DELETE | `/keys/me/pending`                      | proof of the active key               | none                                                                               | `204`                            |
+| POST   | `/orgs/:orgId/recovery-requests`        | member, fresh, no proof               | `{ userKeyId }`                                                                    | `201 { id }`                     |
+| GET    | `/orgs/:orgId/recovery-requests`        | owner, admin with the org key         | none                                                                               | `200` see above                  |
+| POST   | `/recovery-requests/:id/approve`        | owner, admin with the org key (fresh) | `{ privateWrap }`                                                                  | `204`                            |
+| DELETE | `/recovery-requests/:id`                | the member; a holder of the org key   | none                                                                               | `204`                            |
+| GET    | `/keys/me/envelopes`                    | proof                                 | none                                                                               | `200 { grants, membershipKeys }` |
+| POST   | `/keys/me/sealed/:keyId/merge`          | proof                                 | `{ grants, membershipKeys, folders, metas }`                                       | `204`                            |
+| DELETE | `/keys/me/sealed/:keyId`                | proof, fresh                          | none                                                                               | `204`                            |
+| POST   | `/keys/me/rotate`                       | proof, fresh                          | `{ keyId, publicKey, password, recovery[8], dataKeyWrap, grants, membershipKeys }` | `204`                            |
+| DELETE | `/vaults/:id?withItems=1`               | owner of a private vault              | none (`If-Match`)                                                                  | `204`                            |
+
+All paths are under `/api/v1`. "Proof" is the key proof of the active key
+(`403 K-PR`); "fresh" a session at most 10 minutes old (`403 A-RA`).
+
+### Errors (2c)
+
+| Code      | HTTP | Meaning                                                                                                   |
+| --------- | ---- | --------------------------------------------------------------------------------------------------------- |
+| `RC-OFF`  | 409  | Recovery is off in this org (or a recovery wrap was sent while it is off)                                 |
+| `RC-D36`  | 409  | Recovery needs D36: recovery on with D36 off, or D36 off with recovery on                                 |
+| `RC-NW`   | 409  | The member has no recovery wrap to the current org key                                                    |
+| `RC-NF`   | 404  | No such recovery request, or the caller is not in its org                                                 |
+| `RC-SELF` | 403  | Nobody approves their own recovery                                                                        |
+| `RC-GONE` | 409  | The request no longer holds (member, membership key, org key, target key or policy changed) or is unknown |
+| `K-VER`   | 409  | The account key id is not the expected one (active + 1, or the target of a request)                       |
+| `K-PEND`  | 409  | A pending key exists (rotate), or there is none to cancel                                                 |
+| `K-SEAL`  | 409  | A sealed key exists (rotate)                                                                              |
+| `K-SET`   | 409  | The wraps sent are not exactly all of the key's (rotate of the account or a membership key)               |
+| `M-VER`   | 409  | The membership key id is not the current one (+ 1 for a rotation)                                         |
+
+`K-PR` also means "the key proven by this session is no longer the active
+one". Client-side errors of the web app: `RECOVERY_MISMATCH` (the request does
+not fit the members list or the opened key), `ROTATE_UNKNOWN` (the outcome of
+an account rotation could not be settled), `ROTATION_BUSY` (the rotation engine
+runs).
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -1346,13 +1761,13 @@ unlocked session:
 | PUT    | `/orgs/:orgId/membership-key` | any member (own key) | `{ keyId: 1, publicKey, privateWrap }`                                                  | `201`                                                                                     |
 | GET    | `/orgs/:orgId/members`        | any member           | none                                                                                    | `200 [{ memberId, userId, name, email, role, joinedAt, key, orgKeyGranted }]`             |
 | GET    | `/orgs/:orgId/invitations`    | owner, admin         | none                                                                                    | `200 [{ id, email, role, status, expiresAt, link }]`                                      |
-| PATCH  | `/orgs/:orgId/policy`         | owner, admin (fresh) | `{ adminsSeeAllVaults }`                                                                | `204`                                                                                     |
+| PATCH  | `/orgs/:orgId/policy`         | owner, admin (fresh) | `{ adminsSeeAllVaults?, recoveryEnabled? }` (2c)                                        | `204`                                                                                     |
 | GET    | `/orgs/:orgId/audit`          | owner, admin         | query `before` (event id), `limit` 1 to 100 (50)                                        | `200 [{ id, action, actorUserId, targetType, targetId, data, ip, userAgent, createdAt }]` |
 | GET    | `/key-requests`               | any                  | none                                                                                    | `200` what the caller can fulfil                                                          |
 | POST   | `/key-requests/:id`           | see above            | `{ envelope }`                                                                          | `204`                                                                                     |
 | POST   | `/vaults`                     | any member           | as before plus `orgId?`, `orgGrant?: { envelope }`                                      | `201` vault (`via: 'member'`)                                                             |
 | GET    | `/vaults/:id/grants`          | `manage`             | none                                                                                    | `200` member grants and the org grant                                                     |
-| POST   | `/vaults/:id/grants`          | `manage`             | `{ memberId, role, keyVersion, envelope }`                                              | `201` grant                                                                               |
+| POST   | `/vaults/:id/grants`          | `manage`             | `{ memberId, membershipKeyId, role, keyVersion, envelope }` (2c: `membershipKeyId`)     | `201` grant                                                                               |
 | PATCH  | `/vaults/:id/grants/:grantId` | `manage`             | `{ role }`                                                                              | `204`                                                                                     |
 | DELETE | `/vaults/:id/grants/:grantId` | `manage`             | none                                                                                    | `204` (sets `keyStale`)                                                                   |
 
@@ -1443,7 +1858,9 @@ A client reads `code` in both cases.
 - `publicKey`: base64 of exactly 32 bytes.
 - `GET` answer: `{ keyId, algorithm, publicKey, wraps: [{ id, type:
 "password" | "recovery_code", label, kdfSalt, kdfParams, envelope, usedAt }] }`,
-  oldest first, active wraps only. `label` is `null` for the password wrap,
+  oldest first, active wraps only (2c adds `dataKeyWrap`, `pending` and
+  `sealed`, see [Generations of the account key](#generations-of-the-account-key)).
+  `label` is `null` for the password wrap,
   `usedAt` an ISO time or `null`.
 - `PUT .../password` and `.../recovery` replace all wraps of that type in one
   transaction. The recovery list must hold exactly eight entries.
@@ -1679,3 +2096,31 @@ failing.
   open the old key (`ROTATION_KEY_MISSING`), while the vault rotation waits for
   the org key (`RO-ORD`). A manager who still has a path to the old version
   resolves it.
+
+### Account recovery and key changes (2c)
+
+- **The pending account key comes from the server.** The admin who approves
+  wraps the membership key to the public key the server names (D38). The
+  member's device shows the fingerprint of the key it generated itself, and
+  the admin compares it with the one in the request; only that comparison
+  catches a substituted key. On another device the member cannot show it.
+- **The `sealed` list is not authenticated.** A malicious server can add a fake
+  older entry, so that tampered data shows as "locked" instead of with the
+  tamper warning (D38 residual).
+- **Recovery opens every membership key of the org to whoever holds the org
+  key.** That is why it needs D36. A removed holder of the org key could open
+  every recovery wrap: all membership keys that were ever wrapped become
+  stale. Members who are offline keep envelopes to an exposed membership key
+  until their own client rotates it, and the vaults shared with them wait for
+  their rotation until then.
+- **An account key rotation does not rotate membership keys.** They belong to
+  the org and rotate through `stale` (when a holder of the org key leaves).
+  Under suspicion of a compromised account key, org data stays readable with
+  it until then.
+- **Org rekey grants and the own wraps of a new team or org vault carry no
+  membership `keyId` check.** A rekey is not possible while the org key is
+  stale, and an own wrap only races with the own second device.
+- **Size limits:** a member with more than 5000 vault grants cannot rotate the
+  membership key; more than 2000 own grants block an account rotation (`413`).
+- **Used recovery codes of a sealed key are not marked** during a restore; the
+  sealed key and its wraps are deleted at its end.
