@@ -62,6 +62,15 @@
 			<Alert v-if="vault.keysExisted" status="info">{{
 				t('vault.keysExisted')
 			}}</Alert>
+			<Alert
+				v-if="vault.keyChanged"
+				status="warn"
+				data-testid="key-changed"
+				>{{ t('vault.keyChanged') }}</Alert
+			>
+			<Alert v-if="route.query.recovered" status="success">{{
+				t('recovery.activated')
+			}}</Alert>
 			<Alert v-if="serverWarning" status="danger">{{
 				t('vault.serverMismatch')
 			}}</Alert>

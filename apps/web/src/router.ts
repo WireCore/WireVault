@@ -53,6 +53,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/RecoverView.vue'),
 			},
 			{
+				path: '/recovery-wait',
+				name: 'recovery-wait',
+				component: () => import('./views/RecoveryWaitView.vue'),
+			},
+			{
 				path: '/offline',
 				name: 'offline',
 				component: () => import('./views/OfflineView.vue'),
@@ -163,14 +168,15 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			: vault.status === 'no-keys'
 				? 'master-password'
 				: vault.status === 'locked'
-					? to.name === 'recover'
-						? 'recover'
+					? to.name === 'recover' || to.name === 'recovery-wait'
+						? to.name
 						: 'unlock'
 					: [
 								'master-password',
 								'recovery-codes',
 								'unlock',
 								'recover',
+								'recovery-wait',
 						  ].includes(to.name as string)
 						? 'home'
 						: to.name;

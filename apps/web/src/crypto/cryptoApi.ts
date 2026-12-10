@@ -190,6 +190,38 @@ export function createCryptoApi(call: Call) {
 				memberId,
 				membershipKeyId
 			),
+		// The membership key from its recovery wrap, opened with the org key.
+		unwrapMembershipRecovery: (
+			orgKey: number,
+			envelope: string,
+			orgId: string,
+			orgKeyId: number,
+			memberId: string,
+			membershipKeyId: number
+		) =>
+			run<number>(
+				'unwrapMembershipRecovery',
+				orgKey,
+				envelope,
+				orgId,
+				orgKeyId,
+				memberId,
+				membershipKeyId
+			),
+		// A user data key wrapped to an account public key.
+		wrapUserDataKey: (
+			dataKey: number,
+			userPublicKey: Uint8Array,
+			userId: string,
+			keyId: number
+		) =>
+			run<string>(
+				'wrapUserDataKey',
+				dataKey,
+				userPublicKey,
+				userId,
+				keyId
+			),
 		unwrapTeamKey: (
 			recipient: number,
 			envelope: string,

@@ -128,7 +128,8 @@
 			"selfRemove": "You are removing your own access to this vault. You will not be able to open it again unless someone gives it back.",
 			"team": "Team"
 		},
-		"rotatingNote": "The key of this vault is being rotated. Everyone can read it, but anyone who got access during the rotation can only write once it is finished."
+		"rotatingNote": "The key of this vault is being rotated. Everyone can read it, but anyone who got access during the rotation can only write once it is finished.",
+		"keyChanged": "Your account key was changed. Please unlock again."
 	},
 	"health": {
 		"nav": "Security report",
@@ -259,7 +260,15 @@
 		"ROTATION_NAME": "The vault name could not be moved to the new key.",
 		"ROTATION_ITEM": "An item cannot be moved to the new key.",
 		"ROTATION_CONFLICT": "An item kept changing during the rotation. Try again.",
-		"ROTATION_RECIPIENTS": "The list of who has access does not match what this device knows. Nothing was changed. Reload and try again."
+		"ROTATION_RECIPIENTS": "The list of who has access does not match what this device knows. Nothing was changed. Reload and try again.",
+		"RC-NW": "Account recovery is not set up yet for you in this organisation.",
+		"RC-NF": "This recovery request does not exist.",
+		"RC-SELF": "You cannot approve your own recovery.",
+		"RC-GONE": "This recovery request is no longer valid.",
+		"K-VER": "Your account key changed in the meantime. Reload and try again.",
+		"K-PEND": "A recovery is waiting already, or none is waiting any more. Reload and try again.",
+		"RL": "Too many attempts. Please wait a minute and try again.",
+		"RECOVERY_MISMATCH": "The data does not match. Nothing was approved."
 	},
 	"settings": {
 		"title": "Settings",
@@ -801,5 +810,28 @@
 		"purge": "Delete item permanently",
 		"purgeTitle": "Delete this item permanently?",
 		"purgeBody": "It is lost for good and the rotation continues without it."
+	},
+	"recovery": {
+		"throughOrg": "Through an organisation",
+		"lockedHint": "Private vaults and other organisations stay locked until you enter an old recovery code or your old master password.",
+		"requestSubmit": "Request recovery",
+		"showWaiting": "Show the waiting recovery",
+		"waitTitle": "Waiting for approval",
+		"waitSubtitle": "An admin of the organisation has to approve the recovery. This page checks every 30 seconds.",
+		"readFingerprint": "Read this fingerprint of your new key to the admin, so they can compare it:",
+		"requested": "requested",
+		"notRequested": "no open request",
+		"noPending": "No recovery is waiting.",
+		"activated": "Your account was recovered. Unlock with your new master password.",
+		"banner": "An account recovery was requested. Wasn't that you?",
+		"cancel": "Cancel",
+		"requestsTitle": "Account recovery requests",
+		"noRequests": "No open requests.",
+		"requestedAt": "Requested",
+		"approve": "Approve",
+		"reject": "Reject",
+		"ownRequest": "your own request",
+		"approveTitle": "Approve recovery?",
+		"approveBody": "Did you talk to {name} and compare the fingerprint?"
 	}
 }
