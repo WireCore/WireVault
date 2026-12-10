@@ -428,11 +428,12 @@ export function assertSet(own: string[], given: string[]) {
 /// each membership key at its current `keyId`: one rotated meanwhile would
 /// get a wrap of its old private key).
 /// 409 K-PEND / K-SEAL while a pending or sealed key exists. The old wraps
-/// are deleted, not sealed. Only the caller's session keeps its proof; own
+/// are deleted, not sealed. Every key proof of the account goes, the
+/// caller's too (tabs sharing the session may hold the old key); own
 /// private vaults become `keyStale` (the old key knew their keys).
 export async function rotate(
 	userId: string,
-	proven: { keyId: number; sessionId: string },
+	proven: { keyId: number },
 	input: {
 		keyId: number;
 		publicKey: string;
@@ -523,22 +524,17 @@ export async function rotate(
 				where: { ownerUserId: userId },
 				data: { keyStale: true },
 			});
-			// The own session goes on with the new key; every other one and
-			// every open challenge (made for the old key) must prove it.
+			// Every session must prove the new key, the own one too: tabs
+			// that share it may still hold the old key. Open challenges were
+			// made for the old key.
 			const sessionIds = (
 				await tx.session.findMany({
 					where: { userId },
 					select: { id: true },
 				})
 			).map((s) => s.id);
-			await tx.sessionKeyProof.updateMany({
-				where: { sessionId: proven.sessionId },
-				data: { keyId },
-			});
 			await tx.sessionKeyProof.deleteMany({
-				where: {
-					sessionId: { in: sessionIds, not: proven.sessionId },
-				},
+				where: { sessionId: { in: sessionIds } },
 			});
 			await tx.keyChallenge.deleteMany({
 				where: { sessionId: { in: sessionIds } },

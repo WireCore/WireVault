@@ -786,6 +786,15 @@ export const useVaultStore = defineStore('vault', () => {
 		keyId = next;
 		dataKeyWrap = nextDataKeyWrap;
 		release(active);
+		// The server dropped every proof of the account (tabs sharing this
+		// session may hold the old key): prove the new one before going on.
+		try {
+			await prove(account.keyHandle);
+		} catch (error) {
+			rotateUnknown.value = true;
+			await lock().catch(() => {});
+			throw new Error('ROTATE_UNKNOWN', { cause: error });
+		}
 		return true;
 	}
 

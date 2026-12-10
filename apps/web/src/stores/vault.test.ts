@@ -1166,6 +1166,16 @@ test('rotating the account key re-wraps every own grant and membership key, wrap
 	expect(vault.recoveryCodes).toEqual(codes.map((c) => c.code));
 	expect(vault.status).toBe('unlocked');
 	expect(load).toHaveBeenCalledOnce();
+	// The server dropped every proof: the new key proves at once, before
+	// the reload.
+	expect(crypto.proveKeyPossession).toHaveBeenLastCalledWith(
+		5,
+		expect.any(Uint8Array),
+		expect.any(Uint8Array)
+	);
+	expect(
+		crypto.proveKeyPossession.mock.invocationCallOrder.at(-1)
+	).toBeLessThan(load.mock.invocationCallOrder[0]);
 
 	// A wrapped data key is unwrapped with its own key id first.
 	vi.clearAllMocks();
@@ -1314,6 +1324,18 @@ test('an unknown rotate outcome adopts the new key if the server holds it, and l
 	expect(vault.recoveryCodes).toEqual([]);
 	vi.useRealTimers();
 
+	// The new key took, but its proof fails: its codes are shown and the
+	// tab locks with the note.
+	rotationWorld();
+	({ vault } = await unlockedForRotation());
+	vaultApi.sendProof.mockRejectedValueOnce(new TypeError('network'));
+	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow(
+		'ROTATE_UNKNOWN'
+	);
+	expect(vault.recoveryCodes).toHaveLength(8);
+	expect(vault.status).toBe('locked');
+	expect(vault.rotateUnknown).toBe(true);
+
 	// Locked and unlocked again (with the old key) during the call: the
 	// server took the new key, so its codes are shown and the tab locks.
 	rotationWorld();
@@ -1327,4 +1349,22 @@ test('an unknown rotate outcome adopts the new key if the server holds it, and l
 	expect(vault.recoveryCodes).toHaveLength(8);
 	expect(vault.status).toBe('locked');
 	expect(crypto.releaseKey).toHaveBeenCalledWith(5);
+});
+
+test('a tab that shares the session but still holds the old key gets K-PR, fails the new proof with K-PF and locks with the key-changed note', async () => {
+	rotationWorld();
+	const { vault } = await unlockedForRotation();
+	// Another tab rotated: this session's proof is gone, and the old key
+	// no longer proves.
+	vaultApi.sendProof.mockRejectedValue(apiError('K-PF', 403));
+	const write = vi.fn().mockRejectedValue(apiError('K-PR', 403));
+	await expect(vault.withProof(write)).rejects.toThrow('K-PF');
+	expect(write).toHaveBeenCalledOnce();
+	expect(crypto.proveKeyPossession).toHaveBeenLastCalledWith(
+		3,
+		expect.any(Uint8Array),
+		expect.any(Uint8Array)
+	);
+	expect(vault.status).toBe('locked');
+	expect(vault.keyChanged).toBe(true);
 });
