@@ -269,7 +269,8 @@
 		"K-PEND": "Es wartet schon eine Wiederherstellung, oder keine mehr. Lade neu und versuche es erneut.",
 		"RL": "Zu viele Versuche. Bitte warte eine Minute und versuche es erneut.",
 		"RECOVERY_MISMATCH": "Die Daten passen nicht zusammen. Es wurde nichts bestätigt.",
-		"META_LOCKED": "Tags und Ordner dieses Eintrags sind gesperrt, bis du deinen alten Schlüssel zurückholst."
+		"META_LOCKED": "Tags und Ordner dieses Eintrags sind gesperrt, bis du deinen alten Schlüssel zurückholst.",
+		"SEALED_KEY_INVALID": "Die Daten des Servers zum alten Schlüssel passen nicht. Es wurde nichts geändert."
 	},
 	"settings": {
 		"title": "Einstellungen",

@@ -26,6 +26,8 @@ import {
 
 const NEW_WRAP = 'wv1.x25519-xc20p.AAAA.BBBB.DDDD';
 const NEW_SEALED = 'wv1.xc20p.AAAA.CCCC';
+// The user data key is sealed, not wrapped to a public key.
+const DATA_KEY_WRAP = 'wv1.xc20p.AAAA.DDDD';
 
 const codeOf = (r: { statusCode: number; json: () => { code?: string } }) => [
 	r.statusCode,
@@ -229,7 +231,7 @@ const rotate = (who: Who, body: Rotate) =>
 		publicKey: pub(8),
 		...wraps(),
 		password: { ...wrap(), envelope: NEW_SEALED },
-		dataKeyWrap: NEW_WRAP,
+		dataKeyWrap: DATA_KEY_WRAP,
 		...body,
 	});
 
@@ -520,7 +522,7 @@ test('rotate swaps the key, password and recovery wraps, the data key wrap, ever
 	expect(keys).toMatchObject({
 		keyId: 2,
 		publicKey: pub(8),
-		dataKeyWrap: NEW_WRAP,
+		dataKeyWrap: DATA_KEY_WRAP,
 		sealed: [],
 		pending: null,
 	});
@@ -634,7 +636,7 @@ test('rotate refuses an incomplete or foreign set (K-SET), a wrong key id (K-VER
 		keyId: 2,
 		publicKey: pub(7),
 		...wraps(),
-		dataKeyWrap: WRAP,
+		dataKeyWrap: DATA_KEY_WRAP,
 	});
 	expect(pending.statusCode).toBe(201);
 	expect(codeOf(await rotate(me, set))).toEqual([409, 'K-PEND']);

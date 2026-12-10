@@ -35,6 +35,8 @@ import { proofUser } from '../helpers/proof';
 
 const RECOVERY = 'wv1.x25519-xc20p.AAAA.BBBB.EEEE';
 const NEW_WRAP = 'wv1.x25519-xc20p.AAAA.BBBB.DDDD';
+// The user data key is sealed, not wrapped to a public key.
+const DATA_KEY_WRAP = 'wv1.xc20p.AAAA.DDDD';
 
 const codeOf = (r: { statusCode: number; json: () => { code?: string } }) => [
 	r.statusCode,
@@ -69,7 +71,7 @@ const putPending = (who: Who, keyId = 2, fill = 7, publicKey = pub(fill)) =>
 		keyId,
 		publicKey,
 		...wraps(),
-		dataKeyWrap: WRAP,
+		dataKeyWrap: DATA_KEY_WRAP,
 	});
 const cancelPending = (who: Who) =>
 	api('DELETE', '/api/v1/keys/me/pending', who);
@@ -173,6 +175,17 @@ test('with the login password only, a user creates a pending key (K-VER for a wr
 
 	expect(codeOf(await putPending(member, 3))).toEqual([409, 'K-VER']);
 	expect(codeOf(await putPending(member, 1))).toEqual([409, 'K-VER']);
+	// A data key wrapped to the public key (anyone could make one) is refused.
+	expect(
+		(
+			await api('PUT', '/api/v1/keys/me/pending', member, {
+				keyId: 2,
+				publicKey: pub(7),
+				...wraps(),
+				dataKeyWrap: WRAP,
+			})
+		).statusCode
+	).toBe(400);
 	expect(await prisma.inactiveUserKey.count()).toBe(0);
 	expect(vi.mocked(sendMail)).not.toHaveBeenCalled();
 
@@ -192,7 +205,7 @@ test('with the login password only, a user creates a pending key (K-VER for a wr
 	).toBe(9);
 	expect(
 		await prisma.inactiveUserKey.findFirst({ where: { userId: member.id } })
-	).toMatchObject({ keyId: 2, state: 'pending', dataKeyWrap: WRAP });
+	).toMatchObject({ keyId: 2, state: 'pending', dataKeyWrap: DATA_KEY_WRAP });
 
 	expect(mailsTo()).toEqual(['member@example.com']);
 	expect(vi.mocked(sendMail).mock.calls[0][1]).toBe(
@@ -462,7 +475,7 @@ test('approving activates the pending key, seals the old key with its password a
 		active.keyId,
 		b64key(active.publicKey),
 		active.dataKeyWrap,
-	]).toEqual([2, pub(7), WRAP]);
+	]).toEqual([2, pub(7), DATA_KEY_WRAP]);
 	expect(
 		(
 			await prisma.inactiveUserKey.findMany({
@@ -492,7 +505,7 @@ test('approving activates the pending key, seals the old key with its password a
 	expect(mine).toMatchObject({
 		keyId: 2,
 		publicKey: pub(7),
-		dataKeyWrap: WRAP,
+		dataKeyWrap: DATA_KEY_WRAP,
 		pending: null,
 		sealed: [
 			{

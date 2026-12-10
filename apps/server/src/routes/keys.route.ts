@@ -84,6 +84,9 @@ const membershipKeys = (maxItems?: number) =>
 		maxItems
 	);
 
+// The user data key, sealed under a key only the account private key gives.
+const dataKeyWrap = sealed(512);
+
 const MERGE_MAX = 500;
 // shortcut: rotate takes every own grant at once, up to 2000 (the body limit
 // fits them); larger accounts get 413 until rotate takes batches.
@@ -170,7 +173,7 @@ export default (fastify: FastifyInstance) => {
 						publicKey: { type: 'string', maxLength: 64 },
 						password: wrap,
 						recovery,
-						dataKeyWrap: wrapped,
+						dataKeyWrap,
 					},
 				},
 			},
@@ -290,7 +293,7 @@ export default (fastify: FastifyInstance) => {
 						publicKey: { type: 'string', maxLength: 64 },
 						password: wrap,
 						recovery,
-						dataKeyWrap: wrapped,
+						dataKeyWrap,
 						grants: grants(),
 						membershipKeys: membershipKeys(),
 					},

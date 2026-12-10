@@ -227,20 +227,14 @@ export function createCryptoApi(call: Call) {
 				memberId,
 				membershipKeyId
 			),
-		// A user data key wrapped to an account public key.
+		// A user data key sealed under a key from the account private key
+		// (`account`), so only its holder makes a wrap that opens.
 		wrapUserDataKey: (
 			dataKey: number,
-			userPublicKey: Uint8Array,
+			account: number,
 			userId: string,
 			keyId: number
-		) =>
-			run<string>(
-				'wrapUserDataKey',
-				dataKey,
-				userPublicKey,
-				userId,
-				keyId
-			),
+		) => run<string>('wrapUserDataKey', dataKey, account, userId, keyId),
 		unwrapUserDataKey: (
 			account: number,
 			envelope: string,

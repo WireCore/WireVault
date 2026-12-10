@@ -6,6 +6,7 @@ import * as keysApi from '../lib/keysApi';
 import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
 import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
+import { toB64 } from '../lib/vaultApi';
 import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
@@ -21,15 +22,31 @@ const KEY_ID = 1;
 const MERGE_BATCH = 500;
 const STORAGE_KEY = 'wirevault.autoLockMinutes';
 
-// The recovery code wraps to try for `code`: unused ones, the one whose label
-// matches first (same normalization as `recovery::normalize` in the core).
-function codeWraps(wraps: StoredWrap[], code: string) {
-	const label = code
+// Errors of a key that does not open the given envelope (wrong key or bad
+// data); anything else (a freed handle after a lock, the worker) is not one.
+const NOT_OPENING = new Set([
+	'DECRYPT_FAILED',
+	'INVALID_ENVELOPE',
+	'KEY_LENGTH',
+	'ITEM_INVALID',
+]);
+const notOpening = (error: unknown) =>
+	NOT_OPENING.has((error as Error | undefined)?.message ?? '');
+
+// Same normalization as `recovery::normalize` in the core, without hyphens.
+const normalizeCode = (code: string) =>
+	code
 		.toUpperCase()
 		.replace(/[^0-9A-Z]/g, '')
 		.replace(/[IL]/g, '1')
-		.replace(/O/g, '0')
-		.slice(0, 4);
+		.replace(/O/g, '0');
+// 6 groups of 4 in the code alphabet (Crockford Base32 without I, L, O, U).
+const CODE_SHAPE = /^[0-9A-HJKMNP-TV-Z]{24}$/;
+
+// The recovery code wraps to try for `code`: unused ones, the one whose label
+// matches first.
+function codeWraps(wraps: StoredWrap[], code: string) {
+	const label = normalizeCode(code).slice(0, 4);
 	return wraps
 		.filter((w) => w.type === 'recovery_code' && !w.usedAt)
 		.sort((a, b) => Number(b.label === label) - Number(a.label === label));
@@ -143,7 +160,7 @@ export const useVaultStore = defineStore('vault', () => {
 		publicKey = key;
 		keyId = keys?.keyId ?? KEY_ID;
 		dataKeyWrap = keys?.dataKeyWrap ?? null;
-		sealed.value = keys?.sealed ?? [];
+		sealed.value = validSealed(keys?.sealed ?? []);
 		keysExisted.value = false;
 		keyChanged.value = false;
 		status.value = 'unlocked';
@@ -315,32 +332,51 @@ export const useVaultStore = defineStore('vault', () => {
 		);
 	}
 
-	// Opens sealed key `old` with its old master password or, in the order of
-	// `recover`, one of its codes (DECRYPT_FAILED if none fits).
+	// Opens sealed key `old` with its old master password or one of its codes
+	// (WRONG_SECRET if none fits). A code-shaped secret tries the unused code
+	// whose label matches first, then the password; anything else only the
+	// password: a code wrap with another label cannot open.
 	async function openSealed(old: SealedKey, secret: string) {
-		const open = (kind: string, text: string, wrap: StoredWrap) =>
-			cryptoApi
-				.openSealedAccount(
+		const normalized = normalizeCode(secret);
+		const tries: [string, StoredWrap][] = old.wraps
+			.filter((w) => w.type === 'password')
+			.map((w) => ['password', w]);
+		if (CODE_SHAPE.test(normalized))
+			tries.unshift(
+				...old.wraps
+					.filter(
+						(w) =>
+							w.type === 'recovery_code' &&
+							!w.usedAt &&
+							w.label === normalized.slice(0, 4)
+					)
+					.map((w): [string, StoredWrap] => ['recovery_code', w])
+			);
+		for (const [kind, wrap] of tries) {
+			try {
+				return await cryptoApi.openSealedAccount(
 					user().id,
 					old.keyId,
 					kind,
-					text,
+					kind === 'password' ? secret : secret.trim(),
 					wrap,
 					old.publicKey
-				)
-				.catch((error: unknown) => {
-					if ((error as Error).message === 'DECRYPT_FAILED') return;
-					throw error;
-				});
-		const password = old.wraps.find((w) => w.type === 'password');
-		const handle = password && (await open('password', secret, password));
-		if (handle !== undefined) return handle;
-		for (const wrap of codeWraps(old.wraps, secret)) {
-			const opened = await open('recovery_code', secret.trim(), wrap);
-			if (opened !== undefined) return opened;
+				);
+			} catch (error) {
+				// KEY_MISMATCH and KDF_PARAMS stop: the server's data is wrong.
+				if ((error as Error).message !== 'DECRYPT_FAILED') throw error;
+			}
 		}
-		throw new Error('DECRYPT_FAILED');
+		throw new Error('WRONG_SECRET');
 	}
+
+	// Only an older key that is not the active one can be sealed.
+	const validSealed = (list: SealedKey[]) =>
+		list.filter(
+			(k) =>
+				k.keyId < keyId &&
+				(!publicKey || toB64(k.publicKey) !== toB64(publicKey))
+		);
 
 	/// Brings back what only sealed key `sealedKeyId` opens: own user grants
 	/// and membership keys re-wrapped to the active key, folders and metas
@@ -360,7 +396,13 @@ export const useVaultStore = defineStore('vault', () => {
 			(k) => k.keyId === sealedKeyId
 		);
 		if (!old) throw new Error('K-NF');
+		if (!validSealed([old]).length) throw new Error('SEALED_KEY_INVALID');
 		const oldKey = await openSealed(old, secret);
+		// Locked meanwhile (idle, hidden tab, K-PF): every handle is gone, so
+		// nothing collected after it would be complete.
+		const alive = () => {
+			if (keyHandle !== active) throw new Error('LOCKED');
+		};
 		const handles = [oldKey];
 		const release = (handle: number) =>
 			void cryptoApi.releaseKey(handle).catch(() => {});
@@ -369,27 +411,25 @@ export const useVaultStore = defineStore('vault', () => {
 			handles.push(handle);
 			return handle;
 		};
-		// Whether `opening` gives a key; it is freed at once.
-		const opens = (opening: Promise<number>) =>
-			opening.then(
-				(handle) => {
-					release(handle);
-					return true;
-				},
-				() => false
-			);
+		// The opened value, or undefined if the envelope does not open with
+		// that key; any other failure is thrown.
+		const tryOpen = <T>(opening: Promise<T>) =>
+			opening.catch((error: unknown) => {
+				if (notOpening(error)) return undefined;
+				throw error;
+			});
 		// Wraps what `open(oldKey)` opens and `open(active)` does not.
 		const rewrap = async (
 			open: (account: number) => Promise<number>,
 			wrap: (key: number) => Promise<string>
 		) => {
-			if (await opens(open(active))) return;
-			let key: number;
-			try {
-				key = await open(oldKey);
-			} catch {
+			const probe = await tryOpen(open(active));
+			if (probe !== undefined) {
+				release(probe);
 				return;
 			}
+			const key = await tryOpen(open(oldKey));
+			if (key === undefined) return;
 			try {
 				return await wrap(key);
 			} finally {
@@ -470,18 +510,23 @@ export const useVaultStore = defineStore('vault', () => {
 				envelope: string
 			) => {
 				const open = (key: number) =>
-					cryptoApi.openUserData(key, kind, uid, id, envelope);
-				if (
-					await open(newData).then(
-						() => true,
-						() => false
-					)
-				)
-					return;
-				const value = await open(oldData).catch(() => undefined);
-				return value === undefined
-					? undefined
-					: cryptoApi.sealUserData(newData, kind, uid, id, value);
+					tryOpen(
+						cryptoApi
+							.openUserData(key, kind, uid, id, envelope)
+							// Opened, whatever the value (JSON null included).
+							.then((value) => ({ value }))
+					);
+				if (await open(newData)) return;
+				const opened = await open(oldData);
+				return opened
+					? cryptoApi.sealUserData(
+							newData,
+							kind,
+							uid,
+							id,
+							opened.value
+						)
+					: undefined;
 			};
 			for (const f of data.folders.filter((f) => !f.deletedAt)) {
 				const name = await reseal('folder', f.id, f.name);
@@ -507,8 +552,10 @@ export const useVaultStore = defineStore('vault', () => {
 					folders: take(found.folders),
 					metas: take(found.metas),
 				};
+				alive();
 				await withProof(() => keysApi.mergeSealed(old.keyId, batch));
 			}
+			alive();
 			await withProof(() => keysApi.deleteSealed(old.keyId));
 		} finally {
 			handles.forEach(release);
@@ -524,7 +571,7 @@ export const useVaultStore = defineStore('vault', () => {
 	}
 
 	async function reloadSealed() {
-		sealed.value = (await keysApi.getMyKeys())?.sealed ?? [];
+		sealed.value = validSealed((await keysApi.getMyKeys())?.sealed ?? []);
 		await useItemsStore().load();
 	}
 
