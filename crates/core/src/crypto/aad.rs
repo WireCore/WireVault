@@ -38,6 +38,19 @@ pub fn vault_key(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
     )
 }
 
+/// The new vault key of a rotation sealed under the old one: binds the
+/// rotation `from_version` → `to_version` of `vault_id`.
+pub fn vault_key_link(vault_id: &str, from_version: u32, to_version: u32) -> Vec<u8> {
+    encode(
+        "wirevault/vault-key-link/v1",
+        &[
+            vault_id.as_bytes(),
+            &from_version.to_be_bytes(),
+            &to_version.to_be_bytes(),
+        ],
+    )
+}
+
 pub fn vault_name(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
     encode(
         "wirevault/vault-name/v1",

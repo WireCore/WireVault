@@ -180,6 +180,40 @@ pub fn open_item_key(
     })
 }
 
+/// The new vault key of a rotation sealed under the old one (handles only).
+#[wasm_bindgen(js_name = sealVaultKeyLink)]
+pub fn seal_vault_key_link(
+    old_vault_key_handle: u32,
+    new_vault_key_handle: u32,
+    vault_id: &str,
+    from_version: u32,
+    to_version: u32,
+) -> Result<String, JsError> {
+    if !handles::contains(new_vault_key_handle) {
+        return Err(unknown_handle());
+    }
+    with_key(old_vault_key_handle, |old| {
+        handles::with(new_vault_key_handle, |new| {
+            cv::seal_vault_key_link(old, new, vault_id, from_version, to_version)
+        })
+        .expect("checked above")
+    })
+}
+
+/// Opens the link with the old vault key: a handle to the new one.
+#[wasm_bindgen(js_name = openVaultKeyLink)]
+pub fn open_vault_key_link(
+    old_vault_key_handle: u32,
+    envelope: &str,
+    vault_id: &str,
+    from_version: u32,
+    to_version: u32,
+) -> Result<u32, JsError> {
+    insert_with_key(old_vault_key_handle, |k| {
+        cv::open_vault_key_link(k, envelope, vault_id, from_version, to_version)
+    })
+}
+
 #[wasm_bindgen(js_name = sealItem)]
 pub fn seal_item(
     item_key_handle: u32,

@@ -82,6 +82,42 @@ pub fn open_item_key(
     Ok(Zeroizing::new(bytes))
 }
 
+/// The new vault key of a rotation sealed under the old one. Only a holder of
+/// the old key can open it, so a client that reads the old key through its own
+/// grant learns the genuine new key, whatever grant the server hands out.
+pub fn seal_vault_key_link(
+    old_vault_key: &[u8; KEY_LEN],
+    new_vault_key: &[u8; KEY_LEN],
+    vault_id: &str,
+    from_version: u32,
+    to_version: u32,
+) -> Result<String, CoreError> {
+    seal(
+        old_vault_key,
+        new_vault_key,
+        &aad::vault_key_link(vault_id, from_version, to_version),
+    )
+}
+
+pub fn open_vault_key_link(
+    old_vault_key: &[u8; KEY_LEN],
+    envelope: &str,
+    vault_id: &str,
+    from_version: u32,
+    to_version: u32,
+) -> Result<Secret32, CoreError> {
+    let opened = open(
+        old_vault_key,
+        envelope,
+        &aad::vault_key_link(vault_id, from_version, to_version),
+    )?;
+    let bytes: [u8; KEY_LEN] = opened
+        .as_slice()
+        .try_into()
+        .map_err(|_| CoreError::KeyLength)?;
+    Ok(Zeroizing::new(bytes))
+}
+
 pub fn seal_item_blob(
     item_key: &[u8; KEY_LEN],
     item_id: &str,
