@@ -97,6 +97,7 @@ const orgDto = (over: Partial<OrgDto> = {}): OrgDto => ({
 			publicKey: b64(MEMBER_PK),
 			privateWrap: 'wv1.member-wrap',
 			recovery: null,
+			stale: false,
 		},
 	},
 	teams: [],

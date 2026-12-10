@@ -105,6 +105,39 @@ export const putMembershipRecovery = (
 		body,
 	});
 
+export type VaultWrap = {
+	vaultId: string;
+	keyVersion: number;
+	envelope: string;
+};
+export type TeamWrap = { teamId: string; keyId: number; envelope: string };
+export type OrgWrap = { keyId: number; envelope: string };
+
+/// Every envelope wrapped to the own membership key (all versions).
+export const membershipEnvelopes = (orgId: string) =>
+	apiFetch<{
+		vaultGrants: VaultWrap[];
+		teamKeyGrants: TeamWrap[];
+		orgKeyGrants: OrgWrap[];
+	}>(`${org(orgId)}/membership-key/envelopes`);
+
+/// A new own membership key (`keyId`: current + 1, 409 M-VER) with exactly
+/// every envelope of `membershipEnvelopes` re-wrapped (409 K-SET); `recovery`
+/// while recovery is on. 409 RO-ORD while the org key is stale.
+export const rotateMembershipKey = (
+	orgId: string,
+	body: MembershipKeyBody & {
+		recovery: { orgKeyId: number; envelope: string } | null;
+		vaultGrants: VaultWrap[];
+		teamKeyGrants: TeamWrap[];
+		orgKeyGrants: OrgWrap[];
+	}
+) =>
+	apiFetch<void>(`${org(orgId)}/membership-key/rotate`, {
+		method: 'POST',
+		body,
+	});
+
 /// Newest first; `before` is the id of the last event of the previous page.
 export const listAudit = (orgId: string, before?: string, limit = 50) =>
 	apiFetch<AuditEventDto[]>(

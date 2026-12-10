@@ -270,7 +270,9 @@
 		"RL": "Too many attempts. Please wait a minute and try again.",
 		"RECOVERY_MISMATCH": "The data does not match. Nothing was approved.",
 		"META_LOCKED": "The tags and folder of this item are locked until you restore your old key.",
-		"SEALED_KEY_INVALID": "The server's data for the old key does not fit. Nothing was changed."
+		"SEALED_KEY_INVALID": "The server's data for the old key does not fit. Nothing was changed.",
+		"K-SEAL": "Locked data of an older account key must be restored or given up first.",
+		"K-SET": "Your access changed in the meantime. Try again."
 	},
 	"settings": {
 		"title": "Settings",
@@ -288,7 +290,11 @@
 		"lock": "Lock now",
 		"signOut": "Sign out",
 		"back": "Back",
-		"reauth": "Confirm"
+		"reauth": "Confirm",
+		"accountKeyTitle": "Renew account key",
+		"accountKeyNote": "Creates a new account key for your master password, with new recovery codes. Your old recovery codes stop working, and your other devices must unlock again.",
+		"accountKeyBlocked": "Not possible right now: first finish or cancel the waiting account recovery, and restore or give up locked data.",
+		"rotateAccountKey": "Renew account key"
 	},
 	"admin": {
 		"title": "Administration",
@@ -811,7 +817,8 @@
 		"blockedUnnamed": "An item that cannot be opened (id {item}) cannot be moved to the new key and blocks the rotation.",
 		"purge": "Delete item permanently",
 		"purgeTitle": "Delete this item permanently?",
-		"purgeBody": "It is lost for good and the rotation continues without it."
+		"purgeBody": "It is lost for good and the rotation continues without it.",
+		"membershipPending": "Your membership key will be renewed"
 	},
 	"recovery": {
 		"throughOrg": "Through an organisation",

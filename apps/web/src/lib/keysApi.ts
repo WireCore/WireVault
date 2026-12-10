@@ -132,6 +132,29 @@ export const setPending = (payload: {
 		})),
 	});
 
+/// Replaces the active key by `keyId` (active + 1, 409 K-VER) with exactly
+/// every own grant and membership key re-wrapped (409 K-SET); 409 K-PEND or
+/// K-SEAL while a pending or sealed key exists. Needs the proof and a fresh
+/// session (403 A-RA).
+export const rotate = (payload: {
+	keyId: number;
+	publicKey: Uint8Array;
+	password: WrapJs;
+	recovery: (WrapJs & { label: string })[];
+	dataKeyWrap: string;
+	grants: { vaultId: string; keyVersion: number; envelope: string }[];
+	membershipKeys: { memberId: string; privateWrap: string }[];
+}) =>
+	call('POST', '/rotate', {
+		...payload,
+		publicKey: toB64(payload.publicKey),
+		password: toWire(payload.password),
+		recovery: payload.recovery.map((w) => ({
+			...toWire(w),
+			label: w.label,
+		})),
+	});
+
 /// Needs the proof of the active key.
 export const cancelPending = () => call('DELETE', '/pending');
 

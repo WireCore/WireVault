@@ -563,6 +563,169 @@ export const useVaultStore = defineStore('vault', () => {
 		await reloadSealed();
 	}
 
+	/// Replaces the account key by a new one (key id + 1) for the same master
+	/// password, checked first against the active wrap. Every own grant and
+	/// membership key is opened with the open key and wrapped to the new one,
+	/// the current data key is sealed under it, all in one `rotate` (proof,
+	/// fresh session: A-RA is the caller's). Then the new key is the open one
+	/// and its eight codes are shown once; on any failure the open key stays
+	/// and the new one is freed. Not while a pending or sealed key exists.
+	async function rotateAccountKey(masterPassword: string) {
+		if (keyHandle === undefined || !publicKey) throw new Error('LOCKED');
+		const active = keyHandle;
+		const uid = user().id;
+		const release = (handle: number) =>
+			void cryptoApi.releaseKey(handle).catch(() => {});
+		const keys = await keysApi.getMyKeys();
+		if (!keys) throw new Error('K-NF');
+		if (keys.keyId !== keyId) throw new Error('K-VER');
+		if (keys.pending) throw new Error('K-PEND');
+		if (keys.sealed.length) throw new Error('K-SEAL');
+		const wrap = keys.wraps.find((w) => w.type === 'password');
+		if (!wrap) throw new Error('K-NF');
+		// DECRYPT_FAILED for a wrong password; the open key is not touched.
+		release(
+			await cryptoApi.openSealedAccount(
+				uid,
+				keyId,
+				'password',
+				masterPassword,
+				wrap,
+				keys.publicKey
+			)
+		);
+		const next = keyId + 1;
+		const account = await cryptoApi.setupNextAccount(
+			uid,
+			next,
+			masterPassword
+		);
+		const to = account.publicKey;
+		// Opened with the open key, wrapped to the new one, freed.
+		const move = async (
+			open: Promise<number>,
+			wrapTo: (key: number) => Promise<string>
+		) => {
+			const key = await open;
+			try {
+				return await wrapTo(key);
+			} finally {
+				release(key);
+			}
+		};
+		let nextDataKeyWrap: string;
+		try {
+			nextDataKeyWrap = await move(
+				dataKeyWrap
+					? cryptoApi.unwrapUserDataKey(
+							active,
+							dataKeyWrap,
+							uid,
+							keyId
+						)
+					: cryptoApi.deriveUserDataKey(active),
+				(dataKey) =>
+					cryptoApi.wrapUserDataKey(
+						dataKey,
+						account.keyHandle,
+						uid,
+						next
+					)
+			);
+			const envelopes = await withProof(() => keysApi.getEnvelopes());
+			const grants = [];
+			for (const g of envelopes.grants)
+				grants.push({
+					vaultId: g.vaultId,
+					keyVersion: g.keyVersion,
+					envelope: await move(
+						cryptoApi.unwrapVaultKey(
+							active,
+							g.envelope,
+							g.vaultId,
+							g.keyVersion
+						),
+						(key) =>
+							cryptoApi.wrapVaultKey(
+								key,
+								to,
+								g.vaultId,
+								g.keyVersion
+							)
+					),
+				});
+			const membershipKeys = [];
+			for (const m of envelopes.membershipKeys)
+				membershipKeys.push({
+					memberId: m.memberId,
+					privateWrap: await move(
+						cryptoApi.unwrapMembershipKey(
+							active,
+							m.privateWrap,
+							uid,
+							m.orgId,
+							m.keyId
+						),
+						(key) =>
+							cryptoApi.wrapMembershipKey(
+								key,
+								to,
+								uid,
+								m.orgId,
+								m.keyId
+							)
+					),
+				});
+			if (keyHandle !== active) throw new Error('LOCKED');
+			const payload = {
+				keyId: next,
+				publicKey: to,
+				password: account.password,
+				recovery: account.recovery.map((r) => ({
+					...r.wrap,
+					label: r.label,
+				})),
+				dataKeyWrap: nextDataKeyWrap,
+				grants,
+				membershipKeys,
+			};
+			try {
+				await withProof(() => keysApi.rotate(payload));
+			} catch (error) {
+				// The answer got lost on the way (network error): the server
+				// may have taken the new key. Only if it did, it counts.
+				const now =
+					error instanceof TypeError &&
+					(await keysApi.getMyKeys().catch(() => null));
+				if (
+					!now ||
+					now.keyId !== next ||
+					toB64(now.publicKey) !== toB64(to)
+				)
+					throw error;
+			}
+		} catch (error) {
+			release(account.keyHandle);
+			throw error;
+		}
+		// The server holds the new key only: its codes must be shown, even
+		// if this tab was locked meanwhile (the next unlock opens the new key).
+		recoveryCodes.value = account.recovery.map((r) => r.code);
+		if (keyHandle !== active) {
+			release(account.keyHandle);
+			return;
+		}
+		keyHandle = account.keyHandle;
+		publicKey = to;
+		keyId = next;
+		dataKeyWrap = nextDataKeyWrap;
+		release(active);
+		// New grants and membership wraps; private vaults are due to rotate.
+		await useItemsStore()
+			.load()
+			.catch(() => {});
+	}
+
 	/// Gives up sealed key `sealedKeyId`: what only it opens stays locked for
 	/// good. Needs a fresh session (A-RA is the caller's).
 	async function dropSealed(sealedKeyId: number) {
@@ -646,5 +809,6 @@ export const useVaultStore = defineStore('vault', () => {
 		assertStrong,
 		restoreSealed,
 		dropSealed,
+		rotateAccountKey,
 	};
 });

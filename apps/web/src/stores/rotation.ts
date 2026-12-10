@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { errorCode, type ApiError } from '../lib/errors';
 import * as orgApi from '../lib/orgApi';
@@ -14,10 +14,10 @@ import { useSessionStore } from './session';
 import { useTeamsStore } from './teams';
 import { useVaultStore } from './vault';
 
-/// What rotates right now: `done` of `total` items of a vault; an org or
-/// team key counts as one.
+/// What rotates right now: `done` of `total` items of a vault; an org,
+/// membership or team key counts as one (`id`: the org for membership).
 export type RotationProgress = {
-	kind: 'org' | 'team' | 'vault';
+	kind: 'org' | 'membership' | 'team' | 'vault';
 	id: string;
 	done: number;
 	total: number;
@@ -35,6 +35,9 @@ const RATE_LIMIT_MS = 60_000;
 const TAKEOVER_MS = 10 * 60_000;
 // Not now: another client rotates, or an org or team key must go first.
 const WAIT = ['RO-RUN', 'RO-ORD'];
+// A membership rotation against a sync that was behind (an envelope came or
+// went, another device rotated, the policy changed): reload, try once more.
+const RELOAD = ['K-SET', 'M-VER', 'RO-VER', 'RC-OFF'];
 
 type Recipient = {
 	granteeType: string;
@@ -61,15 +64,21 @@ const itemError = (itemId: string, vaultId: string) =>
 
 export const useRotationStore = defineStore('rotation', () => {
 	const progress = ref<RotationProgress | null>(null);
-	const lastError = ref<unknown>(null);
-	// The first failure per subject (`vault:<id>`, `team:<id>`, `org:<id>`).
+	// The first failure per subject (`vault:<id>`, `team:<id>`, `org:<id>`,
+	// `membership:<orgId>`); a subject that succeeds later drops it.
 	const errors = ref(new Map<string, unknown>());
+	const lastError = computed<unknown>(
+		() => errors.value.values().next().value ?? null
+	);
 	const running = ref(false);
+	// Orgs whose membership rotation got one reload in this run (`RELOAD`).
+	let retried = new Set<string>();
 	// A sync during a pass: one more pass after it.
 	let again = false;
 	// Raised by `clear` (lock): a pass stops at its next step.
 	let epoch = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
+	let retryAt = 0;
 	// After a 429: no pass before this time (`later` reloads then).
 	let quietUntil = 0;
 	// Each org's members list, once per pass.
@@ -164,6 +173,21 @@ export const useRotationStore = defineStore('rotation', () => {
 			result.push({ r, to: fromB64(to) });
 		}
 		return result;
+	}
+
+	/// A private vault's only recipient: the own account key as opened here.
+	function ownTarget<R extends Recipient>(recipients: R[]) {
+		const { publicKey, keyId } = useVaultStore().unlockedKeys();
+		const [r] = recipients;
+		if (
+			recipients.length !== 1 ||
+			r.granteeType !== 'user' ||
+			r.granteeId !== useSessionStore().user!.id ||
+			r.keyId !== keyId ||
+			r.publicKey !== toB64(publicKey)
+		)
+			throw new Error('ROTATION_RECIPIENTS');
+		return [{ r, to: publicKey }];
 	}
 
 	/// The listed vault keys, each opened here through this org's chain in
@@ -302,7 +326,171 @@ export const useRotationStore = defineStore('rotation', () => {
 		return true;
 	}
 
-	/// Step 2: a new team key for a stale one this client opened, wrapped to
+	/// Step 2: a new own membership key for a stale one (a manager who could
+	/// open its recovery wrap left). Every envelope wrapped to the old key is
+	/// opened here with it and wrapped to the new pair; the private half goes
+	/// to the own account key and, with recovery on, a recovery wrap to the
+	/// org key of the sync.
+	async function rotateMembership(orgId: string, mine: number) {
+		const orgs = useOrgsStore();
+		const org = orgs.orgs.find((o) => o.id === orgId);
+		const key = org?.membership.key;
+		const own = orgs.membershipHandle(orgId);
+		if (
+			!org ||
+			!key?.stale ||
+			own === undefined ||
+			toB64(await crypto.publicKeyOf(own)) !== key.publicKey
+		)
+			return false;
+		const memberId = org.membership.memberId;
+		const orgKey = org.orgKey;
+		const opened = orgs.openedOrgKey(orgId);
+		if (
+			org.policy.recoveryEnabled &&
+			(!orgKey ||
+				orgKey.stale ||
+				(opened &&
+					(opened.keyId !== orgKey.keyId ||
+						opened.publicKey !== orgKey.publicKey)))
+		)
+			throw new Error('ROTATION_RECIPIENTS');
+		const envelopes = await proven(() => orgApi.membershipEnvelopes(orgId));
+		alive(mine);
+		progress.value = { kind: 'membership', id: orgId, done: 0, total: 1 };
+		const uid = useSessionStore().user!.id;
+		const account = useVaultStore().unlockedKeys().publicKey;
+		const keyId = key.keyId + 1;
+		const pair = await crypto.newKeyPair();
+		// Opened with the old key, wrapped to the new pair, freed.
+		const move = async (
+			open: () => Promise<number>,
+			wrap: (handle: number) => Promise<string>
+		) => {
+			alive(mine);
+			const handle = await open();
+			try {
+				return await wrap(handle);
+			} finally {
+				release(handle);
+			}
+		};
+		try {
+			const vaultGrants: orgApi.VaultWrap[] = [];
+			for (const g of envelopes.vaultGrants)
+				vaultGrants.push({
+					vaultId: g.vaultId,
+					keyVersion: g.keyVersion,
+					envelope: await move(
+						() =>
+							crypto.unwrapVaultKey(
+								own,
+								g.envelope,
+								g.vaultId,
+								g.keyVersion
+							),
+						(h) =>
+							crypto.wrapVaultKey(
+								h,
+								pair.publicKey,
+								g.vaultId,
+								g.keyVersion
+							)
+					),
+				});
+			const teamKeyGrants: orgApi.TeamWrap[] = [];
+			for (const g of envelopes.teamKeyGrants)
+				teamKeyGrants.push({
+					teamId: g.teamId,
+					keyId: g.keyId,
+					envelope: await move(
+						() =>
+							crypto.unwrapTeamKey(
+								own,
+								g.envelope,
+								g.teamId,
+								g.keyId,
+								'member',
+								memberId
+							),
+						(h) =>
+							crypto.wrapTeamKey(
+								h,
+								pair.publicKey,
+								g.teamId,
+								g.keyId,
+								'member',
+								memberId
+							)
+					),
+				});
+			const orgKeyGrants: orgApi.OrgWrap[] = [];
+			for (const g of envelopes.orgKeyGrants)
+				orgKeyGrants.push({
+					keyId: g.keyId,
+					envelope: await move(
+						() =>
+							crypto.unwrapOrgKey(
+								own,
+								g.envelope,
+								orgId,
+								g.keyId,
+								memberId
+							),
+						(h) =>
+							crypto.wrapOrgKey(
+								h,
+								pair.publicKey,
+								orgId,
+								g.keyId,
+								memberId
+							)
+					),
+				});
+			const recovery =
+				org.policy.recoveryEnabled && orgKey
+					? {
+							orgKeyId: orgKey.keyId,
+							envelope: await crypto.wrapMembershipRecovery(
+								pair.handle,
+								fromB64(orgKey.publicKey),
+								orgId,
+								orgKey.keyId,
+								memberId,
+								keyId
+							),
+						}
+					: null;
+			const privateWrap = await crypto.wrapMembershipKey(
+				pair.handle,
+				account,
+				uid,
+				orgId,
+				keyId
+			);
+			alive(mine);
+			await proven(() =>
+				orgApi.rotateMembershipKey(orgId, {
+					keyId,
+					publicKey: toB64(pair.publicKey),
+					privateWrap,
+					recovery,
+					vaultGrants,
+					teamKeyGrants,
+					orgKeyGrants,
+				})
+			);
+		} catch (error) {
+			if (!RELOAD.includes(errorCode(error) ?? '') || retried.has(orgId))
+				throw error;
+			retried.add(orgId);
+		} finally {
+			release(pair.handle);
+		}
+		return true;
+	}
+
+	/// Step 3: a new team key for a stale one this client opened, wrapped to
 	/// the team members (and the org key under D36), with the team's vault
 	/// grants moved to it.
 	async function rotateTeam(teamId: string, orgId: string, mine: number) {
@@ -526,11 +714,12 @@ export const useRotationStore = defineStore('rotation', () => {
 		}
 	}
 
-	/// Step 3: a new vault key for every recipient, then the items in
-	/// batches, then complete. Resumes the own rotation and takes over one
-	/// whose heartbeat is older than 10 minutes, with the key from the link.
+	/// Step 4: a new vault key for every recipient (a private vault: only the
+	/// own account key), then the items in batches, then complete. Resumes
+	/// the own rotation and takes over one whose heartbeat is older than 10
+	/// minutes, with the key from the link.
 	async function rotateVault(v: VaultInfo, mine: number) {
-		const orgId = v.orgId!;
+		const orgId = v.orgId;
 		const info = await proven(() => rotationApi.getRotation(v.id));
 		alive(mine);
 		const { fromVersion, toVersion, recipients } = info;
@@ -549,11 +738,9 @@ export const useRotationStore = defineStore('rotation', () => {
 		// Not due (finished elsewhere, or never stale).
 		if ((!info.rotating && !info.keyStale) || toVersion !== fromVersion + 1)
 			return false;
-		const checked = await targets(orgId, recipients, [
-			'member',
-			'team',
-			'org',
-		]);
+		const checked = orgId
+			? await targets(orgId, recipients, ['member', 'team', 'org'])
+			: ownTarget(recipients);
 		const wrapAll = (key: number) =>
 			Promise.all(
 				checked.map(async ({ r, to }) => ({
@@ -746,18 +933,25 @@ export const useRotationStore = defineStore('rotation', () => {
 	}
 
 	// A rotation of another client (look again once it could be taken over),
-	// or the server's rate limit: reload after `ms`, at least `floor`.
+	// or the server's rate limit: reload after `ms`, at least `floor`. The
+	// earlier of two wins (the pass after it asks for the later one again);
+	// a reload the rate limit refuses is tried again after its wait.
 	function later(ms: number, floor = 60_000) {
-		if (retry !== undefined) return;
-		retry = setTimeout(
-			() => {
-				retry = undefined;
-				void useItemsStore()
-					.load()
-					.catch(() => {});
-			},
-			Math.max(ms, floor)
-		);
+		const wait = Math.max(ms, floor);
+		if (retry !== undefined && retryAt <= Date.now() + wait) return;
+		clearTimeout(retry);
+		retryAt = Date.now() + wait;
+		retry = setTimeout(() => {
+			retry = undefined;
+			void useItemsStore()
+				.load()
+				.catch((error: unknown) => {
+					const backoff = backoffOf(error);
+					if (backoff === undefined) return;
+					quietUntil = Date.now() + backoff;
+					later(backoff, 0);
+				});
+		}, wait);
 	}
 
 	async function pass(mine: number) {
@@ -777,6 +971,7 @@ export const useRotationStore = defineStore('rotation', () => {
 			try {
 				const changed = await action();
 				if (changed && reload && mine === epoch) await items.load();
+				if (mine === epoch) errors.value.delete(subject);
 				return changed;
 			} catch (error) {
 				const backoff = backoffOf(error);
@@ -784,11 +979,11 @@ export const useRotationStore = defineStore('rotation', () => {
 				if (backoff !== undefined) {
 					quietUntil = Date.now() + backoff;
 					later(backoff, 0);
-				} else if (!WAIT.includes(errorCode(error) ?? '')) {
-					lastError.value ??= error;
-					if (!errors.value.has(subject))
-						errors.value.set(subject, error);
-				}
+				} else if (
+					!WAIT.includes(errorCode(error) ?? '') &&
+					!errors.value.has(subject)
+				)
+					errors.value.set(subject, error);
 				return false;
 			} finally {
 				if (mine === epoch) progress.value = null;
@@ -808,6 +1003,15 @@ export const useRotationStore = defineStore('rotation', () => {
 			)
 				await step(`org:${org.id}`, () => rekeyOrg(org.id, mine));
 		}
+		// Never while the org key is stale: its departed holder could open the
+		// new recovery wrap.
+		for (const org of orgs.orgs) {
+			if (stopped()) return;
+			if (org.membership.key?.stale && !org.orgKey?.stale)
+				await step(`membership:${org.id}`, () =>
+					rotateMembership(org.id, mine)
+				);
+		}
 		for (const org of orgs.orgs)
 			for (const team of teams.teams(org.id)) {
 				if (stopped()) return;
@@ -821,12 +1025,12 @@ export const useRotationStore = defineStore('rotation', () => {
 						rotateTeam(team.id, org.id, mine)
 					);
 			}
-		// Never a private vault: `orgId` is the org whose chain opened it.
-		// One reload after all vaults: no vault step needs another's keys.
+		// A private vault too (`orgId` null). One reload after all vaults: no
+		// vault step needs another's keys.
 		let rotated = false;
 		for (const v of items.vaults) {
 			if (stopped()) break;
-			if (v.orgId && v.role === 'manage' && (v.keyStale || v.rotating))
+			if (v.role === 'manage' && (v.keyStale || v.rotating))
 				rotated =
 					(await step(
 						`vault:${v.id}`,
@@ -842,7 +1046,8 @@ export const useRotationStore = defineStore('rotation', () => {
 	}
 
 	/// After each sync while unlocked (`orgs.afterSync`): stale or orphaned
-	/// org keys, then stale team keys, then vaults. One pass at a time; a
+	/// org keys, then stale own membership keys, then stale team keys, then
+	/// vaults. One pass at a time; a
 	/// sync during a pass asks for one more after it.
 	async function run() {
 		if (running.value) {
@@ -853,8 +1058,8 @@ export const useRotationStore = defineStore('rotation', () => {
 		if (Date.now() < quietUntil) return;
 		const mine = epoch;
 		running.value = true;
-		lastError.value = null;
 		errors.value = new Map();
+		retried = new Set();
 		try {
 			do {
 				again = false;
@@ -878,12 +1083,12 @@ export const useRotationStore = defineStore('rotation', () => {
 		again = false;
 		running.value = false;
 		progress.value = null;
-		lastError.value = null;
 		errors.value = new Map();
+		retried = new Set();
 	}
 
 	/// The failure of one org, team or vault, for its own status line.
-	const errorOf = (kind: 'org' | 'team' | 'vault', id: string) =>
+	const errorOf = (kind: RotationProgress['kind'], id: string) =>
 		errors.value.get(`${kind}:${id}`);
 
 	return {

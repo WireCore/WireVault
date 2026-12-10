@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { ref, watch } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRouter } from 'vue-router';
 	import {
@@ -14,6 +14,7 @@
 	import LockedVaults from '../components/vault/LockedVaults.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
 	import { errorCode } from '../lib/errors';
+	import { useRecoveryStore } from '../stores/recovery';
 	import { useSessionStore } from '../stores/session';
 	import {
 		autoLockMinutes,
@@ -25,9 +26,11 @@
 	const router = useRouter();
 	const session = useSessionStore();
 	const vault = useVaultStore();
+	const recovery = useRecoveryStore();
 
 	const password = ref('');
 	const confirm = ref('');
+	const current = ref('');
 	const minutes = ref(String(autoLockMinutes()));
 	const error = ref('');
 	const info = ref('');
@@ -52,7 +55,13 @@
 						? t('vault.weak')
 						: (e as Error).message === 'RECOVERY_NOT_SAVED'
 							? t('vault.recoveryNotSaved')
-							: t('errors.generic');
+							: (e as Error).message === 'DECRYPT_FAILED'
+								? t('vault.wrongPassword')
+								: ['K-PEND', 'K-SEAL'].includes(
+											(e as Error).message
+									  )
+									? t('settings.accountKeyBlocked')
+									: t('errors.generic');
 			}
 		} finally {
 			busy.value = false;
@@ -79,6 +88,19 @@
 					? new Error('RECOVERY_NOT_SAVED')
 					: e;
 			});
+			await router.push({ name: 'recovery-codes' });
+		});
+
+	// Not while a recovery waits or older keys are sealed (the server says
+	// K-PEND or K-SEAL as well).
+	const keyBlocked = computed(
+		() => !!recovery.pending || vault.sealed.length > 0
+	);
+
+	const rotateKey = () =>
+		run(async () => {
+			await vault.rotateAccountKey(current.value);
+			current.value = '';
 			await router.push({ name: 'recovery-codes' });
 		});
 
@@ -155,6 +177,34 @@
 				t('settings.newCodes')
 			}}</Button>
 		</section>
+
+		<form
+			data-testid="account-key-form"
+			class="flex flex-col gap-4"
+			@submit.prevent="rotateKey"
+		>
+			<h2 class="text-lg font-semibold">
+				{{ t('settings.accountKeyTitle') }}
+			</h2>
+			<p>{{ t('settings.accountKeyNote') }}</p>
+			<Alert v-if="keyBlocked" status="warn">{{
+				t('settings.accountKeyBlocked')
+			}}</Alert>
+			<Field :label="t('vault.masterPassword')">
+				<PasswordInput
+					v-model="current"
+					autocomplete="current-password"
+					required
+				/>
+			</Field>
+			<Button
+				type="submit"
+				variant="secondary"
+				:loading="busy"
+				:disabled="keyBlocked"
+				>{{ t('settings.rotateAccountKey') }}</Button
+			>
+		</form>
 
 		<LockedVaults />
 
