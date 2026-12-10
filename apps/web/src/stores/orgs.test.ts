@@ -20,6 +20,7 @@ const orgApi = vi.hoisted(() => ({
 	putOrgKeys: vi.fn(),
 	putMembershipKey: vi.fn(),
 	listKeyRequests: vi.fn(),
+	listMembers: vi.fn(),
 	fulfilKeyRequest: vi.fn(),
 }));
 const api = vi.hoisted(() => ({ sync: vi.fn() }));
@@ -89,6 +90,12 @@ const orgKeyRequest = (id: string) => ({
 	org: { keyId: 1, publicKey: b64(ORG_PK) },
 });
 
+// A member as the members list shows them (D38).
+const listed = (memberId: string, key: Uint8Array | string, keyId = 1) => ({
+	memberId,
+	key: { keyId, publicKey: typeof key === 'string' ? key : b64(key) },
+});
+
 beforeEach(() => {
 	vi.resetAllMocks();
 	setActivePinia(createPinia());
@@ -108,6 +115,7 @@ beforeEach(() => {
 	crypto.wrapVaultKey.mockResolvedValue('wv1.vault-org');
 	crypto.releaseKey.mockResolvedValue(undefined);
 	orgApi.listKeyRequests.mockResolvedValue([]);
+	orgApi.listMembers.mockResolvedValue([listed('m2', OTHER_PK)]);
 	items.vaults = [];
 });
 
@@ -365,6 +373,8 @@ test('processKeyRequests never wraps a private vault or a vault of another org, 
 	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
 		['r5', { envelope: 'wv1.vault-org', orgKeyId: 1 }],
 	]);
+	// No member-targeted request: the members list is not loaded.
+	expect(orgApi.listMembers).not.toHaveBeenCalled();
 	expect(orgs.lastError).toBeNull();
 });
 
@@ -425,4 +435,54 @@ test('createOrg takes 409 O-KE as done, and loads before rethrowing any other fa
 		code: 'INTERNAL',
 	});
 	expect(items.load).toHaveBeenCalledTimes(2);
+});
+
+test('org_key wraps only to the key the members list shows for that member; a differing or missing entry is skipped without POST', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([orgDto()]);
+	const forMember = (
+		id: string,
+		memberId: string,
+		key: string,
+		keyId = 1
+	) => ({
+		...orgKeyRequest(id),
+		member: {
+			memberId,
+			userId: 'u',
+			name: 'X',
+			key: { keyId, publicKey: key },
+		},
+	});
+	orgApi.listMembers.mockResolvedValue([
+		listed('m2', OTHER_PK),
+		listed('m3', OTHER_PK, 2),
+		// Malformed in the list and in the request alike.
+		listed('m5', '%%%'),
+	]);
+	orgApi.listKeyRequests.mockResolvedValue([
+		// The server's own key for a real member, not the one in the list.
+		forMember('r1', 'm2', b64(PUBLIC_KEY)),
+		forMember('r2', 'm4', b64(OTHER_PK)),
+		forMember('r3', 'm3', b64(OTHER_PK)),
+		forMember('r4', 'm5', '%%%'),
+		forMember('r5', 'm2', b64(OTHER_PK)),
+	]);
+	await orgs.processKeyRequests();
+	expect(orgApi.listMembers).toHaveBeenCalledOnce();
+	expect(orgApi.listMembers).toHaveBeenCalledWith('o1');
+	expect(crypto.wrapOrgKey.mock.calls).toEqual([
+		[30, OTHER_PK, 'o1', 1, 'm2'],
+	]);
+	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
+		['r5', { envelope: 'wv1.org-new' }],
+	]);
+	expect(orgs.lastError).toBeNull();
+
+	// Without the members list nothing member-targeted is wrapped.
+	orgApi.fulfilKeyRequest.mockClear();
+	orgApi.listMembers.mockRejectedValue(apiError('INTERNAL', 500));
+	await orgs.processKeyRequests();
+	expect(orgApi.fulfilKeyRequest).not.toHaveBeenCalled();
+	expect(orgs.lastError).toBeNull();
 });

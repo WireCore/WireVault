@@ -21,6 +21,7 @@ const crypto = vi.hoisted(() => ({
 }));
 const orgApi = vi.hoisted(() => ({
 	listKeyRequests: vi.fn(),
+	listMembers: vi.fn(),
 	fulfilKeyRequest: vi.fn(),
 }));
 const teamApi = vi.hoisted(() => ({
@@ -134,6 +135,9 @@ beforeEach(() => {
 	);
 	crypto.releaseKey.mockResolvedValue(undefined);
 	orgApi.listKeyRequests.mockResolvedValue([]);
+	orgApi.listMembers.mockResolvedValue([
+		{ memberId: 'm2', key: { keyId: 1, publicKey: b64(OTHER_PK) } },
+	]);
 	items.vaults = [];
 	items.load.mockResolvedValue(undefined);
 });
@@ -413,4 +417,64 @@ test('lock releases team key handles', async () => {
 	await running;
 	expect(crypto.releaseKey).toHaveBeenCalledWith(72);
 	expect(teams.teamKeyHandle('t2')).toBeUndefined();
+});
+
+test('team_key wraps only to the members list key; a team key opened via the org wrap fulfils too; a team id named under two orgs counts only for the org that opened it', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([
+		orgDto({
+			teams: [
+				team('t1', { grant: null, orgGrant: { envelope: 'og-t1' } }),
+			],
+		}),
+		// The same team id under another org of the user.
+		orgDto({ id: 'o2', slug: 'b', teams: [team('t1')] }),
+	]);
+	expect(useTeamsStore().teamKey('t1')).toMatchObject({
+		orgId: 'o1',
+		via: 'org',
+	});
+	const request = (
+		id: string,
+		orgId: string,
+		memberId: string,
+		key: Uint8Array
+	) => ({
+		id,
+		orgId,
+		kind: 'team_key' as const,
+		keyId: 1,
+		member: {
+			memberId,
+			userId: 'u',
+			name: 'X',
+			key: { keyId: 1, publicKey: b64(key) },
+		},
+		team: { id: 't1', keyId: 1, publicKey: b64(TEAM_PK) },
+		org: { keyId: 1, publicKey: b64(ORG_PK) },
+	});
+	orgApi.listKeyRequests.mockResolvedValue([
+		request('r1', 'o2', 'm2', OTHER_PK),
+		// The server's own key for a real member, not the one in the list.
+		request('r2', 'o1', 'm2', PUBLIC_KEY),
+		request('r3', 'o1', 'm4', OTHER_PK),
+		request('r4', 'o1', 'm2', OTHER_PK),
+	]);
+	await orgs.processKeyRequests();
+	// Loaded once, and only for the org whose request got that far.
+	expect(orgApi.listMembers.mock.calls).toEqual([['o1']]);
+	expect(crypto.wrapTeamKey.mock.calls).toEqual([
+		[71, OTHER_PK, 't1', 1, 'member', 'm2'],
+	]);
+	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
+		['r4', { envelope: 'wrap-member-5' }],
+	]);
+	expect(orgs.lastError).toBeNull();
+
+	// Without the members list nothing member-targeted is wrapped.
+	orgApi.fulfilKeyRequest.mockClear();
+	orgApi.listMembers.mockRejectedValue(apiError('INTERNAL', 500));
+	await orgs.processKeyRequests();
+	expect(orgApi.fulfilKeyRequest).not.toHaveBeenCalled();
+	expect(orgs.lastError).toBeNull();
 });
