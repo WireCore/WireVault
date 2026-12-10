@@ -70,7 +70,7 @@
 			title: t('recovery.approveTitle'),
 			description: t('recovery.approveBody', { name: r.name }),
 			confirmLabel: t('recovery.approve'),
-			cancelLabel: t('twoFactor.cancel'),
+			cancelLabel: t('recovery.cancel'),
 			status: 'danger',
 		});
 		if (!sure) return;

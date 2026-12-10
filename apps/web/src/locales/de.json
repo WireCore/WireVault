@@ -832,6 +832,9 @@
 		"reject": "Ablehnen",
 		"ownRequest": "deine eigene Anfrage",
 		"approveTitle": "Wiederherstellung bestätigen?",
-		"approveBody": "Hast du mit {name} gesprochen und den Fingerprint verglichen?"
+		"approveBody": "Hast du mit {name} gesprochen und den Fingerprint verglichen?",
+		"keyMismatch": "Der wartende Schlüssel auf dem Server stimmt nicht mit dem dieses Geräts überein. Gib dem Admin keinen Fingerprint durch und brich die Wiederherstellung ab.",
+		"otherDevice": "Dieses Gerät kennt den neuen Schlüssel nicht. Vergleiche den Fingerprint auf dem Gerät, auf dem du die Wiederherstellung begonnen hast.",
+		"retry": "Erneut anfragen"
 	}
 }

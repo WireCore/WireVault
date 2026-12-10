@@ -32,6 +32,7 @@ import RecoveryBanner from '../components/vault/RecoveryBanner.vue';
 import RecoveryRequests from '../components/org/RecoveryRequests.vue';
 import RecoverView from './RecoverView.vue';
 import RecoveryWaitView from './RecoveryWaitView.vue';
+import { cryptoApi } from '../crypto/cryptoApi';
 import { useRecoveryStore } from '../stores/recovery';
 import { useSessionStore } from '../stores/session';
 import { useVaultStore } from '../stores/vault';
@@ -84,6 +85,8 @@ beforeEach(() => {
 	setActivePinia(createPinia());
 	document.body.innerHTML = '';
 	useSessionStore().user = { id: 'me', email: 'me@x.y', name: 'Me' };
+	localStorage.clear();
+	vi.mocked(cryptoApi.fingerprint).mockResolvedValue('aaaa bbbb');
 });
 afterEach(() => vi.useRealTimers());
 
@@ -134,18 +137,29 @@ test('the org path shows only with recovery orgs and sends the chosen orgs, then
 
 // Member: RecoveryWaitView
 
-test('the wait view polls and moves to unlock when the pending key became active', async () => {
+const OWN = 'AwM='; // [3, 3]
+const ownKey = (keyId = 3, publicKey = OWN) =>
+	localStorage.setItem(
+		'wirevault.recoveryKey.me',
+		JSON.stringify({ keyId, publicKey })
+	);
+const waiting = (publicKey = OWN) => ({
+	keyId: 2,
+	publicKey: new Uint8Array(32),
+	pending: { keyId: 3, publicKey, createdAt: '' },
+});
+
+test('the wait view shows the fingerprint of the key this device generated, polls and moves to unlock when it became active', async () => {
 	vi.useFakeTimers();
-	keys.getMyKeys.mockResolvedValue({
-		keyId: 2,
-		pending: { keyId: 3, publicKey: 'AwM=', createdAt: '' },
-	});
+	ownKey();
+	keys.getMyKeys.mockResolvedValue(waiting());
 	api.recoveryOrgs.mockResolvedValue([
 		orgEntry('o1', 'Acme', { id: 'r', userKeyId: 3, createdAt: '' }),
 		orgEntry('o2', 'Beta', null),
 	]);
 	const { wrapper, router } = await mountIt(RecoveryWaitView);
 	expect(wrapper.get('[data-testid=fingerprint]').text()).toBe('aaaa bbbb');
+	expect(cryptoApi.fingerprint).toHaveBeenCalledWith(new Uint8Array([3, 3]));
 	const states = wrapper.findAll('[data-testid=recovery-org]');
 	expect(states[0].text()).toContain(en.recovery.requested);
 	expect(states[1].text()).toContain(en.recovery.notRequested);
@@ -155,19 +169,101 @@ test('the wait view polls and moves to unlock when the pending key became active
 	expect(keys.getMyKeys).toHaveBeenCalledTimes(2);
 	expect(router.currentRoute.value.name).toBe('recover');
 
-	keys.getMyKeys.mockResolvedValue({ keyId: 3, pending: null });
+	keys.getMyKeys.mockResolvedValue({
+		keyId: 3,
+		publicKey: new Uint8Array([3, 3]),
+		pending: null,
+	});
 	await vi.advanceTimersByTimeAsync(30_000);
 	await flushPromises();
 	expect(router.currentRoute.value.name).toBe('unlock');
 	expect(router.currentRoute.value.query.recovered).toBe('1');
+	// Active now: the stored key is no longer needed.
+	expect(useRecoveryStore().ownPendingKey()).toBeNull();
 	wrapper.unmount();
 });
 
-test('the wait view says so when no key is pending', async () => {
-	keys.getMyKeys.mockResolvedValue({ keyId: 2, pending: null });
+test('a server key that differs from the generated one shows the warning and no fingerprint', async () => {
+	ownKey();
+	keys.getMyKeys.mockResolvedValue(waiting('BAQ='));
+	api.recoveryOrgs.mockResolvedValue([orgEntry('o2', 'Beta', null)]);
+	const { wrapper } = await mountIt(RecoveryWaitView);
+	expect(wrapper.get('[data-testid=key-mismatch]').text()).toBe(
+		en.recovery.keyMismatch
+	);
+	expect(wrapper.find('[data-testid=fingerprint]').exists()).toBe(false);
+	expect(
+		button(wrapper.findAll('button'), en.recovery.retry)
+	).toBeUndefined();
+	wrapper.unmount();
+
+	// Approved for a key that is not this device's: no unlock, the warning.
+	keys.getMyKeys.mockResolvedValue({
+		keyId: 3,
+		publicKey: new Uint8Array([4, 4]),
+		pending: null,
+	});
+	const again = await mountIt(RecoveryWaitView);
+	expect(again.wrapper.find('[data-testid=key-mismatch]').exists()).toBe(
+		true
+	);
+	expect(again.router.currentRoute.value.name).toBe('recover');
+	again.wrapper.unmount();
+});
+
+test('without a stored key the wait view shows the hint to compare on the other device, no fingerprint', async () => {
+	keys.getMyKeys.mockResolvedValue(waiting());
 	api.recoveryOrgs.mockResolvedValue([]);
 	const { wrapper } = await mountIt(RecoveryWaitView);
+	expect(wrapper.text()).toContain(en.recovery.otherDevice);
+	expect(wrapper.find('[data-testid=fingerprint]').exists()).toBe(false);
+	wrapper.unmount();
+});
+
+test('a failed request shows its reason and can be asked again, with the login password on A-RA', async () => {
+	ownKey();
+	keys.getMyKeys.mockResolvedValue(waiting());
+	api.recoveryOrgs.mockResolvedValue([orgEntry('o2', 'Beta', null)]);
+	const recovery = useRecoveryStore();
+	recovery.requestErrors = new Map([['o2', apiError('RL', 429)]]);
+	const retry = vi
+		.fn()
+		.mockRejectedValueOnce(apiError('A-RA', 403))
+		.mockResolvedValue(undefined);
+	recovery.retryRequest = retry;
+	const { wrapper } = await mountIt(RecoveryWaitView);
+	expect(wrapper.get('[data-testid=recovery-org]').text()).toContain(
+		en.errors.RL
+	);
+	await button(wrapper.findAll('button'), en.recovery.retry)!.trigger(
+		'click'
+	);
+	await flushPromises();
+	wrapper.findComponent(ReauthPrompt).vm.$emit('done');
+	await flushPromises();
+	expect(retry.mock.calls).toEqual([['o2'], ['o2']]);
+	expect(wrapper.findComponent(ReauthPrompt).exists()).toBe(false);
+	wrapper.unmount();
+});
+
+test('the wait view says so when no key is pending, and forgets a cancelled key', async () => {
+	ownKey();
+	// No keys and nothing seen: not taken for an approval.
+	keys.getMyKeys.mockResolvedValue(null);
+	api.recoveryOrgs.mockResolvedValue([]);
+	let { wrapper, router } = await mountIt(RecoveryWaitView);
+	expect(router.currentRoute.value.name).toBe('recover');
+	wrapper.unmount();
+
+	keys.getMyKeys.mockResolvedValue({
+		keyId: 2,
+		publicKey: new Uint8Array(32),
+		pending: null,
+	});
+	({ wrapper, router } = await mountIt(RecoveryWaitView));
 	expect(wrapper.text()).toContain(en.recovery.noPending);
+	expect(router.currentRoute.value.name).toBe('recover');
+	expect(useRecoveryStore().ownPendingKey()).toBeNull();
 	wrapper.unmount();
 });
 

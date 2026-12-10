@@ -89,7 +89,8 @@ export const useVaultStore = defineStore('vault', () => {
 			} catch (failure) {
 				if (errorCode(failure) === 'K-PF') {
 					keyChanged.value = true;
-					await lock();
+					// The caller must see K-PF, even if locking failed.
+					await lock().catch(() => {});
 				}
 				throw failure;
 			}
