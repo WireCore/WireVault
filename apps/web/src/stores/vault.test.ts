@@ -25,6 +25,7 @@ const crypto = vi.hoisted(() => ({
 	sealUserData: vi.fn(),
 }));
 const orgApi = vi.hoisted(() => ({ listKeyRequests: vi.fn() }));
+const sessionAge = vi.hoisted(() => ({ ms: 0 }));
 const vaultApi = vi.hoisted(() => ({
 	proofChallenge: vi.fn(),
 	sendProof: vi.fn(),
@@ -52,7 +53,14 @@ vi.mock('../lib/orgApi', () => orgApi);
 vi.mock('../lib/authClient', () => ({
 	authClient: {
 		getSession: () =>
-			Promise.resolve({ data: { user: { id: 'u1', email: 'a@b.c' } } }),
+			Promise.resolve({
+				data: {
+					user: { id: 'u1', email: 'a@b.c' },
+					session: {
+						createdAt: new Date(Date.now() - sessionAge.ms),
+					},
+				},
+			}),
 		signOut: vi.fn(),
 	},
 }));
@@ -1024,6 +1032,23 @@ test('a retry of giving up after A-RA skips the vaults already deleted; with ano
 	await vault.dropSealed(1);
 	expect(vaultApi.deleteVault).not.toHaveBeenCalled();
 	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
+});
+
+test('giving up the last sealed key checks for a fresh session first: a stale one (A-RA) deletes no vault', async () => {
+	oldAndNew();
+	serverWith({ sealed: [sealedKey] });
+	const { vault } = await unlockedWithSealed();
+	useItemsStore().locked = [{ id: 'v1', revision: 4, items: 2 }];
+	sessionAge.ms = 30 * 60 * 1000;
+	try {
+		await expect(vault.dropSealed(1)).rejects.toMatchObject({
+			code: 'A-RA',
+		});
+	} finally {
+		sessionAge.ms = 0;
+	}
+	expect(vaultApi.deleteVault).not.toHaveBeenCalled();
+	expect(keys.deleteSealed).not.toHaveBeenCalled();
 });
 
 test('a lock mid-restore or a failure other than "does not open" keeps the sealed key', async () => {

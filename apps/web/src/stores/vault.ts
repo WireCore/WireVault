@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { cryptoApi } from '../crypto/cryptoApi';
-import { errorCode } from '../lib/errors';
+import { authClient } from '../lib/authClient';
+import { ApiError, errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
 import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
 import { score } from '../lib/passwordStrength';
@@ -805,15 +806,32 @@ export const useVaultStore = defineStore('vault', () => {
 	/// a new private vault if none is left. Needs a fresh session (A-RA is
 	/// the caller's; a retry skips the vaults already deleted).
 	async function dropSealed(sealedKeyId: number) {
-		if (sealed.value.length === 1)
+		if (sealed.value.length === 1) {
+			await requireFreshSession();
 			for (const v of useItemsStore().locked)
 				await withProof(() =>
 					vaultApi.deleteVault(v.id, v.revision, true)
 				).catch((error: unknown) => {
 					if (errorCode(error) !== 'VA-NF') throw error;
 				});
+		}
 		await withProof(() => keysApi.deleteSealed(sealedKeyId));
 		await reloadSealed();
+	}
+
+	// Before anything is deleted that the fresh-session call after it cannot
+	// undo: A-RA as the server would answer it (10 minutes, FRESH_MS there;
+	// one minute less here so it cannot lapse in between).
+	async function requireFreshSession() {
+		const { data } = await authClient.getSession({
+			query: { disableCookieCache: true },
+		});
+		if (
+			!data ||
+			Date.now() - new Date(data.session.createdAt).getTime() >
+				9 * 60 * 1000
+		)
+			throw new ApiError('A-RA', 403);
 	}
 
 	async function reloadSealed() {

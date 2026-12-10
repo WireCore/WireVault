@@ -249,6 +249,37 @@ test('an org manager creates a team with its key; the creator is a team member; 
 	).toBe(404);
 });
 
+test('a caller whose membership key is stale cannot create a team key (RO-ORD) on either route; with a fresh key it works', async () => {
+	const owner = await account('owner');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const all = await allTeam(orgId);
+	const putKey = () =>
+		api('PUT', `/api/v1/teams/${all.id}/keys`, owner, {
+			keyId: 1,
+			publicKey: pub(8),
+			grants: [memberGrant(ownerId), orgGrant(orgId)],
+		});
+	await prisma.membershipKey.update({
+		where: { memberId: ownerId },
+		data: { stale: true },
+	});
+
+	const created = await postTeam(owner, orgId, ownerId);
+	expect([created.statusCode, created.json().code]).toEqual([409, 'RO-ORD']);
+	const put = await putKey();
+	expect([put.statusCode, put.json().code]).toEqual([409, 'RO-ORD']);
+	expect(await prisma.teamKey.count()).toBe(0);
+
+	await prisma.membershipKey.update({
+		where: { memberId: ownerId },
+		data: { stale: false },
+	});
+	expect((await postTeam(owner, orgId, ownerId)).statusCode).toBe(201);
+	expect((await putKey()).statusCode).toBe(201);
+});
+
 test('every org gets exactly one all-members team; it follows joins, removals and leaves; it cannot be renamed, deleted or edited (T-ALL)', async () => {
 	const owner = await account('owner');
 	const bob = await account('bob');

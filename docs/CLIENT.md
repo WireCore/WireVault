@@ -1489,7 +1489,8 @@ that a new org or team key is never wrapped to a membership key a departed
 holder of the old org key can open (through its recovery wrap). The org rekey
 and the team rotation leave stale membership keys out; their members get the
 new keys by `org_key` / `team_key` request once they rotated (see
-[Org rekey](#rotation) and team rotation). A vault rotation does not wait for
+[Org rekey](#rotation) and team rotation). Creating a team key is refused
+(409 RO-ORD) while the creator's own membership key is stale. A vault rotation does not wait for
 a recipient's stale membership key: the new vault key is wrapped to it as to
 any other. When that member rotates the stale key, every vault with a member
 grant to it becomes `keyStale` again (a second round; not exposed), so a
@@ -2142,7 +2143,10 @@ failing.
 - **Recovery opens every membership key of the org to whoever holds the org
   key.** That is why it needs D36. A removed holder of the org key could open
   every recovery wrap: all membership keys that were ever wrapped become
-  stale. New org and team keys are never wrapped to a stale membership key.
+  stale. New org and team keys are never wrapped to a stale membership key:
+  the org rekey and the team rotation leave it out, and creating a team key
+  (`POST /orgs/:orgId/teams`, `PUT /teams/:teamId/keys`) answers 409 RO-ORD
+  while the creator's own membership key is stale.
   New **vault** keys are: a vault rotated while a member is offline wraps its
   new key to that member's stale membership key, so whoever holds the old org
   key (and reads the database) can open that vault key until the member comes
