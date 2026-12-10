@@ -574,9 +574,10 @@ export type TeamRotationInput = {
 /// The current team key, for a caller who can open it (409 T-NK without one,
 /// 403 A-NATR otherwise): through their own wrap (in the team, or a manager)
 /// or, as a manager holding the org key while D36 is on, the org wrap. Then
-/// who gets the new key: every team member with a membership key and, while
-/// D36 is on, the org key (409 RO-ORD while that is stale); and the team's
-/// vault grants of each live key version, to re-wrap.
+/// who gets the new key: every team member with a membership key that is not
+/// stale and, while D36 is on, the org key (409 RO-ORD while that is stale,
+/// while the caller's own membership key is, or when only stale ones are
+/// left); and the team's vault grants of each live key version, to re-wrap.
 async function teamRotation(
 	tx: Tx,
 	team: Team,
@@ -620,7 +621,7 @@ async function teamRotation(
 		where: { teamId: team.id },
 		select: { userId: true },
 	});
-	const members = await tx.member.findMany({
+	const keyed = await tx.member.findMany({
 		where: {
 			organizationId: orgId,
 			userId: { in: users.map((u) => u.userId) },
@@ -629,6 +630,19 @@ async function teamRotation(
 		include: { membershipKey: true },
 		orderBy: { createdAt: 'asc' },
 	});
+	// A departed org key holder could open a stale membership key: its
+	// member gets a `team_key` request, fulfilled once they rotated it.
+	const members = keyed.filter((m) => !m.membershipKey!.stale);
+	const ownKey = await tx.membershipKey.findUnique({
+		where: { memberId: caller.id },
+	});
+	// The caller rotates first; nor may the new key end up with nobody.
+	if (
+		ownKey?.stale ||
+		(members.length < keyed.length && members.length === 0 && !d36)
+	) {
+		throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
+	}
 	const recipients = [
 		...members.map((m) => ({
 			granteeType: 'member',
@@ -740,6 +754,8 @@ export const rotate = (
 				data: { envelope: g.envelope },
 			});
 		}
+		// For the members left out with a stale membership key.
+		await requestTeamKey(tx, team);
 		await audit(tx, team, userId, 'teamkey.rotate', {
 			fromKeyId: key.keyId,
 			keyId: input.toKeyId,

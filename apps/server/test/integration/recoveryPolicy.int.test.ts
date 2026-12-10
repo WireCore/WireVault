@@ -333,10 +333,19 @@ test('rotating the org key deletes recovery wraps to the old key id', async () =
 	expect((await putRecovery(owner, orgId)).statusCode).toBe(204);
 	expect((await putRecovery(member, orgId)).statusCode).toBe(204);
 
-	// Demoting the admin makes the org key stale; the owner rotates it.
+	// Demoting the admin makes the org key stale; the owner rotates it,
+	// after the own stale membership key (stood in for here, wrap kept).
 	expect((await setRole(owner, orgId, adminId, 'member')).statusCode).toBe(
 		200
 	);
+	expect(codeOf(await rekey(owner, orgId, [ownerId]))).toEqual([
+		409,
+		'RO-ORD',
+	]);
+	await prisma.membershipKey.update({
+		where: { memberId: ownerId },
+		data: { stale: false },
+	});
 	expect((await rekey(owner, orgId, [ownerId])).statusCode).toBe(204);
 
 	for (const id of [ownerId, plainId]) {

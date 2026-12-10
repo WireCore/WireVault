@@ -29,6 +29,7 @@ const vaultApi = vi.hoisted(() => ({
 	proofChallenge: vi.fn(),
 	sendProof: vi.fn(),
 	sync: vi.fn(),
+	deleteVault: vi.fn(),
 }));
 const keys = vi.hoisted(() => ({
 	getMyKeys: vi.fn(),
@@ -798,7 +799,7 @@ async function unlockedWithSealed() {
 
 const restoredBatch = {
 	grants: [{ vaultId: 'v1', keyVersion: 1, envelope: 'new.v1' }],
-	membershipKeys: [{ memberId: 'm1', privateWrap: 'new.m1' }],
+	membershipKeys: [{ memberId: 'm1', keyId: 1, privateWrap: 'new.m1' }],
 	folders: [{ id: 'f1', name: 'new.f1' }],
 	metas: [{ itemId: 'i1', data: 'new.i1' }],
 };
@@ -959,15 +960,70 @@ test('an interrupted restore resumes and only sends what is still locked', async
 	expect(vault.sealed).toEqual([]);
 });
 
-test('giving up a sealed key deletes it with the proof and reloads', async () => {
+test('giving up the last sealed key deletes the locked private vaults with their items first, then the key; afterwards the account key renews', async () => {
 	oldAndNew();
-	serverWith();
+	// v1 is the private vault only the sealed key opens.
+	const server = serverWith({ membershipKeys: [] });
+	vaultApi.deleteVault.mockImplementation(async (id: string) => {
+		server.grants = server.grants.filter((g) => g.vaultId !== id);
+	});
 	const { vault, load } = await unlockedWithSealed();
+	useItemsStore().locked = [{ id: 'v1', revision: 4, items: 2 }];
 	await vault.dropSealed(1);
+	expect(vaultApi.deleteVault).toHaveBeenCalledExactlyOnceWith('v1', 4, true);
 	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
+	expect(vaultApi.deleteVault.mock.invocationCallOrder[0]).toBeLessThan(
+		keys.deleteSealed.mock.invocationCallOrder[0]
+	);
 	expect(vault.sealed).toEqual([]);
+	// The reload makes a new private vault if none is left.
 	expect(load).toHaveBeenCalled();
 	expect(crypto.openSealedAccount).not.toHaveBeenCalled();
+
+	// Nothing left that only the old key opens: the rotation goes through.
+	crypto.openSealedAccount.mockResolvedValue(6);
+	crypto.setupNextAccount.mockResolvedValue({
+		publicKey: new Uint8Array(32).fill(11),
+		password: wrap(9),
+		recovery: codes,
+		keyHandle: 5,
+	});
+	crypto.wrapUserDataKey.mockResolvedValue('wv1.xc20p.data.3');
+	keys.getEnvelopes.mockImplementation(async () => ({
+		grants: server.grants.map((g) => ({ ...g })),
+		membershipKeys: [],
+	}));
+	keys.rotate.mockResolvedValue(undefined);
+	await vault.rotateAccountKey('new password');
+	expect(keys.rotate).toHaveBeenCalledOnce();
+	expect(keys.rotate.mock.calls[0][0]).toMatchObject({
+		grants: [{ vaultId: 'v2', keyVersion: 1 }],
+	});
+});
+
+test('a retry of giving up after A-RA skips the vaults already deleted; with another sealed key left no vault is deleted', async () => {
+	oldAndNew();
+	serverWith({ sealed: [sealedKey] });
+	const { vault } = await unlockedWithSealed();
+	useItemsStore().locked = [{ id: 'v1', revision: 4, items: 2 }];
+	keys.deleteSealed.mockRejectedValueOnce(apiError('A-RA', 403));
+	await expect(vault.dropSealed(1)).rejects.toThrow('A-RA');
+	vaultApi.deleteVault.mockRejectedValueOnce(apiError('VA-NF', 404));
+	await vault.dropSealed(1);
+	expect(vaultApi.deleteVault).toHaveBeenCalledTimes(2);
+	expect(keys.deleteSealed).toHaveBeenCalledTimes(2);
+	expect(vault.sealed).toEqual([]);
+
+	vaultApi.deleteVault.mockClear();
+	keys.deleteSealed.mockClear();
+	vault.sealed = [
+		{ ...sealedKey, keyId: 0, wraps: [] },
+		{ ...sealedKey, keyId: 1, wraps: [] },
+	];
+	useItemsStore().locked = [{ id: 'v1', revision: 4, items: 2 }];
+	await vault.dropSealed(1);
+	expect(vaultApi.deleteVault).not.toHaveBeenCalled();
+	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
 });
 
 test('a lock mid-restore or a failure other than "does not open" keeps the sealed key', async () => {

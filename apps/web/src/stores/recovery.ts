@@ -69,11 +69,17 @@ export const useRecoveryStore = defineStore('recovery', () => {
 			if (dataKey !== undefined) release(dataKey);
 		}
 		// The fingerprint the member reads out comes from here, never from
-		// the server: a substituted pending key must not match.
-		localStorage.setItem(
-			storageKey(uid),
-			JSON.stringify({ keyId, publicKey: toB64(account.publicKey) })
-		);
+		// the server: a substituted pending key must not match. Storage
+		// full or blocked: the codes still show; the wait view then sends
+		// the member to compare on the starting device.
+		try {
+			localStorage.setItem(
+				storageKey(uid),
+				JSON.stringify({ keyId, publicKey: toB64(account.publicKey) })
+			);
+		} catch {
+			// Nothing to keep the key in.
+		}
 		requestErrors.value = new Map();
 		for (const orgId of orgIds)
 			await requestOrg(orgId, keyId).catch(() => {});

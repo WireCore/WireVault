@@ -845,7 +845,7 @@
 		"ownRequest": "your own request",
 		"approveTitle": "Approve recovery?",
 		"approveBody": "Did you talk to {name} and compare the fingerprint?",
-		"keyMismatch": "The waiting key on the server does not match the one of this device. Do not give the admin any fingerprint, and cancel the recovery.",
+		"keyMismatch": "The waiting key on the server does not match the one of this device. Do not read out any fingerprint to the admin, and contact them.",
 		"otherDevice": "This device does not know the new key. Compare the fingerprint on the device where you started the recovery.",
 		"retry": "Request again"
 	},
@@ -864,7 +864,9 @@
 		"delete": "Delete",
 		"giveUp": "Give up the old key",
 		"giveUpTitle": "Give up the old key?",
-		"giveUpBody": "Everything only the old key opens stays locked for good: private vaults, organisations, folders and tags. Do this only if you have neither the old master password nor an old recovery code.",
+		"giveUpBody": "Everything only the old key opens stays locked for good: organisations, folders and tags. An organisation listed here must recover your access, or you must leave it, before you can renew your account key. Do this only if you have neither the old master password nor an old recovery code.",
+		"giveUpVaults": "These locked private vaults are deleted with their items: {vaults}.",
+		"changed": "Your data changed in the meantime. Try again.",
 		"cancel": "Cancel"
 	}
 }

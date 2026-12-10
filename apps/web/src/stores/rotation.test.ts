@@ -1546,7 +1546,7 @@ function staleMembership(over: object = {}) {
 	return own;
 }
 
-test('the engine rotates a stale membership key after the org key and before teams; not while the org key is stale', async () => {
+test('departed admin: the engine rotates the own stale membership key first (no recovery wrap to the stale org key), then the org key and the team key, each wrapped only to fresh membership keys', async () => {
 	const staleTeam = [
 		{
 			id: 't1',
@@ -1572,7 +1572,7 @@ test('the engine rotates a stale membership key after the org key and before tea
 		toKeyId: 2,
 		orphaned: false,
 		stale: true,
-		recipients: [{ memberId: 'm1', keyId: 1, publicKey: b64(MEMBER_PK) }],
+		recipients: [{ memberId: 'm1', keyId: 2, publicKey: b64(MEMBER_PK) }],
 		teams: [],
 		vaults: [],
 	});
@@ -1583,26 +1583,45 @@ test('the engine rotates a stale membership key after the org key and before tea
 			{
 				granteeType: 'member',
 				granteeId: 'm1',
-				keyId: 1,
+				keyId: 2,
 				publicKey: b64(MEMBER_PK),
 			},
 		],
 		vaults: [],
 	});
-	// Each reload shows what was rotated so far.
+	// m1 rotated (key 2); m2 is offline with a stale key, left out.
+	orgApi.listMembers.mockResolvedValue([
+		{
+			memberId: 'm1',
+			role: 'owner',
+			key: { keyId: 2, publicKey: b64(MEMBER_PK), stale: false },
+		},
+		{
+			memberId: 'm2',
+			role: 'admin',
+			key: { keyId: 1, publicKey: b64(OTHER_PK), stale: true },
+		},
+	]);
 	const orgKey2 = { ...org().orgKey, keyId: 2 };
 	orgs.openedOrgKey.mockImplementation(() =>
 		rotationApi.rekey.mock.calls.length
 			? { handle: 31, keyId: 2, publicKey: b64(ORG_PK), envelope: 'og2' }
 			: { handle: 30, keyId: 1, publicKey: b64(ORG_PK), envelope: 'og' }
 	);
+	// Each reload shows what was rotated so far.
 	items.load.mockImplementation(async () => {
 		const rotated = orgApi.rotateMembershipKey.mock.calls.length > 0;
+		const fresh = {
+			memberId: 'm1',
+			key: { ...org().membership.key, keyId: 2, stale: false },
+		};
 		orgs.orgs = [
 			org({
 				...own,
-				orgKey: orgKey2,
-				membership: rotated ? org().membership : own.membership,
+				orgKey: rotationApi.rekey.mock.calls.length
+					? orgKey2
+					: own.orgKey,
+				membership: rotated ? fresh : own.membership,
 				teams: rotationApi.rotateTeam.mock.calls.length
 					? [{ ...staleTeam[0], key: teamKey() }]
 					: staleTeam,
@@ -1615,36 +1634,76 @@ test('the engine rotates a stale membership key after the org key and before tea
 	const at = (fn: { mock: { invocationCallOrder: number[] } }, n = 0) =>
 		fn.mock.invocationCallOrder.at(n) ?? -1;
 	const order = [
-		at(rotationApi.rekey),
-		at(items.load),
 		at(orgApi.rotateMembershipKey),
+		at(items.load),
+		at(rotationApi.rekey),
 		at(items.load, 1),
 		at(rotationApi.rotateTeam),
 	];
 	expect(order[0]).toBeGreaterThan(0);
 	expect(order).toEqual([...order].sort((a, b) => a - b));
-	// The recovery wrap goes to the org key after the rekey (key id 2).
+	// No recovery wrap to the stale org key: the auto-wrap adds it later.
 	expect(orgApi.rotateMembershipKey.mock.calls[0][1]).toMatchObject({
 		keyId: 2,
-		recovery: { orgKeyId: 2, envelope: `rw-${ORG_PK[0]}-2` },
+		recovery: null,
+	});
+	expect(crypto.wrapMembershipRecovery).not.toHaveBeenCalled();
+	expect(rotationApi.rekey.mock.calls[0][1]).toMatchObject({
+		grants: [{ memberId: 'm1' }],
 	});
 	expect(handles.size).toBe(0);
 
-	// A member cannot rekey: the stale org key stays, so the membership key
-	// waits (a departed holder could open a new recovery wrap) without error.
-	freshPinia();
-	vi.clearAllMocks();
-	staleMembership({
-		role: 'member',
-		orgKey: { ...org().orgKey, stale: true, grant: null },
-		teams: [],
-	});
-	orgs.openedOrgKey.mockReturnValue(undefined);
-	const waiting = useRotationStore();
-	await waiting.run();
-	expect(orgApi.membershipEnvelopes).not.toHaveBeenCalled();
-	expect(orgApi.rotateMembershipKey).not.toHaveBeenCalled();
-	expect(waiting.lastError).toBeNull();
+	// A server that lists the stale m2 as a recipient is refused.
+	for (const [kind, mockOf] of [
+		['org', () => rotationApi.getRekey],
+		['team', () => rotationApi.getTeamRotation],
+	] as const) {
+		freshPinia();
+		rotationApi.rekey.mockClear();
+		rotationApi.rotateTeam.mockClear();
+		orgApi.rotateMembershipKey.mockClear();
+		items.load.mockResolvedValue(undefined);
+		orgs.openedOrgKey.mockReturnValue({
+			handle: 30,
+			keyId: 1,
+			publicKey: b64(ORG_PK),
+			envelope: 'og',
+		});
+		teams.list =
+			kind === 'team'
+				? [{ id: 't1', orgId: 'o1', key: teamKey({ stale: true }) }]
+				: [];
+		orgs.orgs = [
+			org({
+				orgKey: { ...org().orgKey, stale: kind === 'org' },
+				teams: kind === 'team' ? staleTeam : [],
+			}),
+		];
+		const info = (await mockOf().getMockImplementation()!('o1')) as {
+			recipients: object[];
+		};
+		mockOf().mockResolvedValue({
+			...info,
+			recipients: [
+				...info.recipients,
+				kind === 'org'
+					? { memberId: 'm2', keyId: 1, publicKey: b64(OTHER_PK) }
+					: {
+							granteeType: 'member',
+							granteeId: 'm2',
+							keyId: 1,
+							publicKey: b64(OTHER_PK),
+						},
+			],
+		});
+		const refusing = useRotationStore();
+		await refusing.run();
+		expect(rotationApi.rekey).not.toHaveBeenCalled();
+		expect(rotationApi.rotateTeam).not.toHaveBeenCalled();
+		expect((refusing.lastError as Error | null)?.message).toBe(
+			'ROTATION_RECIPIENTS'
+		);
+	}
 });
 
 test('membership rotation re-wraps vault, team and org key envelopes and adds a recovery wrap to the current org key; K-SET reloads and retries', async () => {

@@ -176,7 +176,11 @@ export const mergeSealed = (
 	keyId: number,
 	batch: {
 		grants: { vaultId: string; keyVersion: number; envelope: string }[];
-		membershipKeys: { memberId: string; privateWrap: string }[];
+		membershipKeys: {
+			memberId: string;
+			keyId: number;
+			privateWrap: string;
+		}[];
 		folders: { id: string; name: string }[];
 		metas: { itemId: string; data: string }[];
 	}

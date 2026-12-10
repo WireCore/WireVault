@@ -78,17 +78,16 @@ const arrayOf = (properties: Record<string, unknown>, maxItems?: number) => ({
 });
 const grants = (maxItems?: number) =>
 	arrayOf({ vaultId: id, keyVersion: version, envelope: wrapped }, maxItems);
+// With the id of the membership key each wrap holds.
 const membershipKeys = (maxItems?: number) =>
 	arrayOf(
-		{ memberId: { type: 'string', maxLength: 64 }, privateWrap: wrapped },
+		{
+			memberId: { type: 'string', maxLength: 64 },
+			keyId: version,
+			privateWrap: wrapped,
+		},
 		maxItems
 	);
-// For rotate: with the id of the membership key each wrap holds.
-const membershipKeyIds = arrayOf({
-	memberId: { type: 'string', maxLength: 64 },
-	keyId: version,
-	privateWrap: wrapped,
-});
 
 // The user data key, sealed under a key only the account private key gives.
 const dataKeyWrap = sealed(512);
@@ -301,7 +300,7 @@ export default (fastify: FastifyInstance) => {
 						recovery,
 						dataKeyWrap,
 						grants: grants(),
-						membershipKeys: membershipKeyIds,
+						membershipKeys: membershipKeys(),
 					},
 				},
 			},

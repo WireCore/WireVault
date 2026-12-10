@@ -50,24 +50,49 @@
 					// Only the sealed key itself not opening is a wrong secret.
 					(e as Error).message === 'WRONG_SECRET'
 						? t('locked.wrongSecret')
-						: errorText(e);
+						: (e as Error).message === 'changed'
+							? t('locked.changed')
+							: errorText(e);
 			}
 		} finally {
 			busy.value = false;
 		}
 	}
 
+	// Something the restore re-wraps was deleted or rotated on another
+	// device meanwhile: a new run collects afresh.
+	const CHANGED = ['VA-NF', 'F-NF', 'IT-NF', 'K-NF', 'K-SET'];
+
 	const restore = (keyId: number) =>
 		act(async () => {
-			await vault.restoreSealed(keyId, secret.value);
+			await vault
+				.restoreSealed(keyId, secret.value)
+				.catch((e: unknown) => {
+					const code = errorCode(e) ?? (e as Error).message;
+					throw CHANGED.includes(code) ? new Error('changed') : e;
+				});
 			secret.value = '';
 			info.value = t('locked.restored');
 		});
 
 	async function giveUp(keyId: number) {
+		// Giving up the last sealed key deletes the locked private vaults.
+		const vaults =
+			vault.sealed.length === 1
+				? items.locked
+						.map((v) =>
+							t('locked.privateVault', { count: v.items })
+						)
+						.join(', ')
+				: '';
 		const sure = await confirm({
 			title: t('locked.giveUpTitle'),
-			description: t('locked.giveUpBody'),
+			description: [
+				vaults && t('locked.giveUpVaults', { vaults }),
+				t('locked.giveUpBody'),
+			]
+				.filter(Boolean)
+				.join(' '),
 			confirmLabel: t('locked.giveUp'),
 			cancelLabel: t('locked.cancel'),
 			status: 'danger',

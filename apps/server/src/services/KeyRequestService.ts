@@ -36,7 +36,9 @@ export function fingerprint(publicKey: Uint8Array): string {
 
 /// 'forbidden' when `caller` cannot fulfil the request, 'gone' when it no
 /// longer holds (other role, member or key gone, left the team, other team key,
-/// policy off, vault gone, grant already there), otherwise what the wrap needs.
+/// policy off, vault gone, grant already there), 'wait' while the member's
+/// membership key is stale (a departed org key holder could open it; its
+/// rotation makes the request anew), otherwise what the wrap needs.
 async function assess(tx: Tx, req: Request, caller: Caller) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId: req.orgId } });
 	if (!orgKey) return 'forbidden';
@@ -63,6 +65,7 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 		) {
 			return 'gone';
 		}
+		if (member.membershipKey.stale) return 'wait';
 		return {
 			kind: 'org_key' as const,
 			orgKey,
@@ -154,6 +157,7 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 		) {
 			return 'gone';
 		}
+		if (member.membershipKey.stale) return 'wait';
 		return {
 			kind: 'team_key' as const,
 			orgKey,
@@ -225,7 +229,8 @@ export async function listForUser(userId: string) {
 /// here (409 KR-GONE, the request is deleted). A wrap to the org key
 /// (`vault_org`, `team_org`) names the org key id it was made for (400 V-IP
 /// without, 409 RO-VER for an older key); `team_org` waits while the org key
-/// is stale (409 RO-ORD).
+/// is stale, `org_key` and `team_key` while the member's membership key is
+/// (409 RO-ORD).
 export async function fulfil(
 	userId: string,
 	id: string,
@@ -250,6 +255,8 @@ export async function fulfil(
 		if (!caller) return 'forbidden';
 		const found = await assess(tx, req, caller);
 		if (found === 'forbidden') return found;
+		if (found === 'wait')
+			throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
 		if (
 			found !== 'gone' &&
 			found.kind !== 'org_key' &&

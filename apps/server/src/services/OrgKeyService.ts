@@ -147,7 +147,9 @@ export async function createOwnMembershipKey(
 }
 
 /// The org key, the members who get the new one (every owner and admin with a
-/// membership key), whether nobody holds the current one (`orphaned`),
+/// membership key that is not stale: a departed holder of the org key could
+/// open a stale one; they get an `org_key` request, fulfilled once they
+/// rotated it), whether nobody holds the current one (`orphaned`),
 /// whether `callerId` does, and the vault org grants (of each live key
 /// version: the vault's and, while it rotates, the old one) that must be
 /// wrapped to the new key (none when orphaned: nobody can open them).
@@ -162,7 +164,7 @@ async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 		where: {
 			organizationId: orgId,
 			role: { in: ['owner', 'admin'] },
-			membershipKey: { isNot: null },
+			membershipKey: { is: { stale: false } },
 		},
 		include: { membershipKey: true },
 		orderBy: { createdAt: 'asc' },
@@ -215,8 +217,9 @@ export async function rekeyInfo(userId: string, orgId: string) {
 
 /// A new org key pair `keyId + 1` (org managers only): when nobody holds the
 /// current one (`orphaned`, any manager) or when it is stale and the caller
-/// holds it (rotation step 1). `grants` must be exactly the recipients of
-/// `rekeyInfo` (409 RO-SET). The old grants go; the org wraps of team keys
+/// holds it. The caller's own membership key must not be stale (409
+/// RO-ORD). `grants` must be exactly the recipients of `rekeyInfo` (409
+/// RO-SET). The old grants go; the org wraps of team keys
 /// move with it (`teamOrgGrants`) or become `team_org` requests. A team only
 /// the old org wrap holds must move (409 T-LK). The vault org grants were
 /// made for the old key: when stale, `vaultOrgGrants` must re-wrap exactly
@@ -262,6 +265,10 @@ export async function rekey(
 		}
 		if (!orphaned && !holds) {
 			throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
+		}
+		// The caller rotates a stale membership key first.
+		if (!recipients.some((r) => r.id === caller.id)) {
+			throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
 		}
 		if (input.keyId !== orgKey.keyId + 1) {
 			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);

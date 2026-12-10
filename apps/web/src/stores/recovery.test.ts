@@ -182,6 +182,24 @@ test('a refused request still shows the codes: the pending key is stored', async
 	expect(recovery.requestErrors.size).toBe(0);
 });
 
+test('storage that refuses the pending key still sends the requests and shows the codes', async () => {
+	const { vault, recovery } = stores();
+	keys.getMyKeys.mockResolvedValue(active());
+	api.requestRecovery.mockResolvedValue({ id: 'r' });
+	const setItem = vi
+		.spyOn(Storage.prototype, 'setItem')
+		.mockImplementation(() => {
+			throw new DOMException('full', 'QuotaExceededError');
+		});
+	try {
+		await recovery.requestThroughOrgs(STRONG, ['o1']);
+	} finally {
+		setItem.mockRestore();
+	}
+	expect(api.requestRecovery).toHaveBeenCalledOnce();
+	expect(vault.recoveryCodes).toHaveLength(8);
+});
+
 test('unlocking with the old password while a key is pending shows the banner; cancel deletes the pending key', async () => {
 	const { vault, recovery } = stores();
 	const pending = { keyId: 3, publicKey: 'AwM=', createdAt: '2026-12-10' };

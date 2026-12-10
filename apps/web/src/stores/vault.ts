@@ -508,6 +508,7 @@ export const useVaultStore = defineStore('vault', () => {
 				if (privateWrap)
 					found.membershipKeys.push({
 						memberId: m.memberId,
+						keyId: m.keyId,
 						privateWrap,
 					});
 			}
@@ -756,8 +757,8 @@ export const useVaultStore = defineStore('vault', () => {
 				await withProof(() => keysApi.rotate(payload));
 			} catch (error) {
 				// A 4xx is a refusal: nothing changed. Anything else (a lost
-				// answer, a proxy's 5xx after the commit) may have moved this
-				// session's proof to the new key: only the server's key tells.
+				// answer, a proxy's 5xx after the commit) may have switched the
+				// key (and dropped every proof): only the server's key tells.
 				const status = (error as { status?: number }).status;
 				if (status !== undefined && status >= 400 && status < 500)
 					throw error;
@@ -799,8 +800,18 @@ export const useVaultStore = defineStore('vault', () => {
 	}
 
 	/// Gives up sealed key `sealedKeyId`: what only it opens stays locked for
-	/// good. Needs a fresh session (A-RA is the caller's).
+	/// good. With the last one go the locked private vaults and their items
+	/// (afterwards nothing could list or delete them); the reload then makes
+	/// a new private vault if none is left. Needs a fresh session (A-RA is
+	/// the caller's; a retry skips the vaults already deleted).
 	async function dropSealed(sealedKeyId: number) {
+		if (sealed.value.length === 1)
+			for (const v of useItemsStore().locked)
+				await withProof(() =>
+					vaultApi.deleteVault(v.id, v.revision, true)
+				).catch((error: unknown) => {
+					if (errorCode(error) !== 'VA-NF') throw error;
+				});
 		await withProof(() => keysApi.deleteSealed(sealedKeyId));
 		await reloadSealed();
 	}

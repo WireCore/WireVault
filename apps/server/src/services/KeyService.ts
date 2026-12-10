@@ -251,9 +251,12 @@ export async function cancelPending(userId: string) {
 }
 
 type GrantWrap = { vaultId: string; keyVersion: number; envelope: string };
-type MembershipWrap = { memberId: string; privateWrap: string };
-// `keyId`: the membership key the wrap holds (rotate checks it is current).
-type MembershipKeyWrap = MembershipWrap & { keyId: number };
+// `keyId`: the membership key the wrap holds (checked to be current).
+type MembershipKeyWrap = {
+	memberId: string;
+	keyId: number;
+	privateWrap: string;
+};
 
 /// Every own user grant (all key versions, also while a vault rotates) and
 /// every own membership key: what a rotation or a restore re-wraps.
@@ -297,7 +300,8 @@ export async function lockProvenKey(
 }
 
 /// One batch of restoring what sealed key `keyId` opened (404 K-NF without
-/// it): own user grants and membership keys re-wrapped, own folders and metas
+/// it): own user grants and membership keys re-wrapped (a membership key
+/// names its `keyId`, 409 K-SET once rotated), own folders and metas
 /// sealed with the active data key; anything else is 404 and the batch
 /// changes nothing. Folders and metas get a new revision, so other devices
 /// reload them. Idempotent; the first batch per key is audited.
@@ -307,7 +311,7 @@ export async function mergeSealed(
 	keyId: number,
 	input: {
 		grants: GrantWrap[];
-		membershipKeys: MembershipWrap[];
+		membershipKeys: MembershipKeyWrap[];
 		folders: { id: string; name: string }[];
 		metas: { itemId: string; data: string }[];
 	}
@@ -335,11 +339,21 @@ export async function mergeSealed(
 				});
 				updated(count, ErrorCodes.VAULT_NOT_FOUND);
 			}
-			for (const { memberId, privateWrap } of input.membershipKeys) {
+			for (const m of input.membershipKeys) {
+				const { memberId, privateWrap } = m;
 				const { count } = await tx.membershipKey.updateMany({
-					where: { memberId, userId },
+					where: { memberId, userId, keyId: m.keyId },
 					data: { privateWrap },
 				});
+				// Rotated since the client read it: 409 K-SET.
+				if (
+					count === 0 &&
+					(await tx.membershipKey.count({
+						where: { memberId, userId },
+					}))
+				) {
+					throw new HttpError(409, ErrorCodes.KEY_SET);
+				}
 				updated(count, ErrorCodes.KEY_NOT_FOUND);
 			}
 			for (const { id, name } of input.folders) {
