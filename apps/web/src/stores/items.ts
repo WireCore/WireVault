@@ -223,7 +223,8 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	/// Gives a team of the vault's org access: the vault key is wrapped to the
-	/// team key the sync names (the server checks it is the current one).
+	/// team key the sync names (the server checks it is the current one), never
+	/// to a stale one.
 	async function grantTeam(vaultId: string, teamId: string, role: VaultRole) {
 		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId;
 		if (!orgId) throw new Error('VAULT_NOT_FOUND');
@@ -232,6 +233,8 @@ export const useItemsStore = defineStore('items', () => {
 			.teams(orgId)
 			.find((t) => t.id === teamId);
 		if (!team?.key) throw new Error('T-NK');
+		// A former holder may still have a stale key: wait for its rotation.
+		if (team.key.stale) throw new Error('RO-ORD');
 		const envelope = await crypto.wrapVaultKey(
 			key.handle,
 			fromB64(team.key.publicKey),

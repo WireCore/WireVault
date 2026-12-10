@@ -478,3 +478,73 @@ test('team_key wraps only to the members list key; a team key opened via the org
 	expect(orgApi.fulfilKeyRequest).not.toHaveBeenCalled();
 	expect(orgs.lastError).toBeNull();
 });
+
+test('nothing is wrapped to a stale org key: no team_org or vault_org fulfilment, no team with an org wrap (RO-ORD), a missing team key waits; a manager sets the key of a team that lost it', async () => {
+	const orgs = useOrgsStore();
+	const teams = useTeamsStore();
+	const stale = orgDto({
+		orgKey: { ...orgDto().orgKey!, stale: true },
+		teams: [team('t1'), team('t5', null)],
+	});
+	await orgs.openChain([stale]);
+	// A custom team without a key (its last holder left) needs one too.
+	expect(teams.teams('o1').map((t) => [t.id, t.status])).toEqual([
+		['t1', 'ready'],
+		['t5', 'needs-team-key'],
+	]);
+	items.vaultKey.mockReturnValue({
+		handle: 60,
+		version: 1,
+		orgId: 'o1',
+		teamId: null,
+		writable: true,
+	});
+	items.vaults = [{ id: 'v1', orgId: 'o1', role: 'manage' }];
+	const org = { keyId: 1, publicKey: b64(ORG_PK) };
+	orgApi.listKeyRequests.mockResolvedValue([
+		{
+			id: 'r1',
+			orgId: 'o1',
+			kind: 'team_org' as const,
+			keyId: 1,
+			team: { id: 't1', keyId: 1, publicKey: b64(TEAM_PK) },
+			org,
+		},
+		{
+			id: 'r2',
+			orgId: 'o1',
+			kind: 'vault_org' as const,
+			keyId: 1,
+			vault: { id: 'v1', keyVersion: 1 },
+			org,
+		},
+	]);
+	await orgs.processKeyRequests();
+	expect(orgApi.fulfilKeyRequest).not.toHaveBeenCalled();
+	expect(crypto.wrapTeamKey).not.toHaveBeenCalled();
+	expect(crypto.wrapVaultKey).not.toHaveBeenCalled();
+	expect(orgs.lastError).toBeNull();
+
+	await expect(teams.createTeam('o1', 'Sec')).rejects.toThrow('RO-ORD');
+	expect(teamApi.createTeam).not.toHaveBeenCalled();
+	expect(await teams.createMissingKeys()).toEqual({
+		changed: false,
+		failure: null,
+	});
+	expect(teamApi.putTeamKeys).not.toHaveBeenCalled();
+
+	// Rotated: the key of t5 is set, and the requests are answered.
+	await orgs.openChain([{ ...stale, orgKey: orgDto().orgKey }]);
+	expect(await teams.createMissingKeys()).toEqual({
+		changed: true,
+		failure: null,
+	});
+	expect(teamApi.putTeamKeys).toHaveBeenCalledWith(
+		't5',
+		expect.objectContaining({ keyId: 1 })
+	);
+	await orgs.processKeyRequests();
+	expect(
+		orgApi.fulfilKeyRequest.mock.calls.map((c: unknown[]) => c[0])
+	).toEqual(['r1', 'r2']);
+});

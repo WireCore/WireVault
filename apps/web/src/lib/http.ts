@@ -43,7 +43,12 @@ export async function apiFetch<T>(
 		if (response.status === 401) onUnauthenticated();
 		if (response.status === 403 && reply?.code === 'A-2FA')
 			onTwoFactorRequired();
-		throw new ApiError(reply?.code, response.status, reply);
+		throw new ApiError(
+			reply?.code,
+			response.status,
+			reply,
+			Number(response.headers.get('retry-after')) || undefined
+		);
 	}
 	// 204 and some 201 answers have no body.
 	const text = await response.text();

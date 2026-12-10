@@ -52,3 +52,22 @@ test('an answer without a body resolves to undefined', async () => {
 	);
 	expect(await apiFetch('/x', { method: 'DELETE' })).toBeUndefined();
 });
+
+test('a 429 carries the seconds of Retry-After', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() =>
+			Promise.resolve(
+				new Response(JSON.stringify({ code: 'RL' }), {
+					status: 429,
+					headers: { 'retry-after': '7' },
+				})
+			)
+		)
+	);
+	await expect(apiFetch('/api/v1/sync')).rejects.toMatchObject({
+		code: 'RL',
+		status: 429,
+		retryAfter: 7,
+	});
+});

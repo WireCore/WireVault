@@ -7,12 +7,14 @@ export function errorCode(error: unknown): string | undefined {
 }
 
 /// A refused call: `code` is the server's error code (`K-EX`, `A-RA` …),
-/// `body` the parsed JSON answer (e.g. `{ current }` on 409 S-CF).
+/// `body` the parsed JSON answer (e.g. `{ current }` on 409 S-CF),
+/// `retryAfter` the seconds of a `Retry-After` header (429).
 export class ApiError extends Error {
 	constructor(
 		readonly code: string | undefined,
 		readonly status: number,
-		readonly body: unknown = null
+		readonly body: unknown = null,
+		readonly retryAfter?: number
 	) {
 		super(code ?? `HTTP ${status}`);
 	}
