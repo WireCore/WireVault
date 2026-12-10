@@ -452,6 +452,9 @@ test('the last holder of a team key that manages a vault cannot leave the org (O
 	await addToTeam(owner, teamId, aliceId);
 	await giveTeamKey(teamId, aliceId);
 	const ownerId = await memberId(orgId, owner);
+	// Shared before the owner leaves: a stale team key takes no grant.
+	const vaultId = await orgVault(owner, orgId, false);
+	await shareWithTeam(owner, vaultId, teamId, 'manage');
 	expect(
 		(
 			await api(
@@ -461,8 +464,6 @@ test('the last holder of a team key that manages a vault cannot leave the org (O
 			)
 		).statusCode
 	).toBe(204);
-	const vaultId = await orgVault(owner, orgId, false);
-	await shareWithTeam(owner, vaultId, teamId, 'manage');
 	await prisma.vaultGrant.deleteMany({
 		where: { vaultId, granteeType: 'member' },
 	});
@@ -644,6 +645,9 @@ test('leaving or being removed from a team, or a demotion dropping a wrap, that 
 	const teamId = await createTeam(owner, orgId, false);
 	await addToTeam(owner, teamId, aliceId);
 	await giveTeamKey(teamId, aliceId);
+	// Shared before the owner leaves: a stale team key takes no grant.
+	const vaultId = await orgVault(owner, orgId, false);
+	await shareWithTeam(owner, vaultId, teamId, 'manage');
 	expect(
 		(
 			await api(
@@ -653,8 +657,6 @@ test('leaving or being removed from a team, or a demotion dropping a wrap, that 
 			)
 		).statusCode
 	).toBe(204);
-	const vaultId = await orgVault(owner, orgId, false);
-	await shareWithTeam(owner, vaultId, teamId, 'manage');
 	await prisma.vaultGrant.deleteMany({
 		where: { vaultId, granteeType: 'member' },
 	});

@@ -224,7 +224,8 @@ export async function listForUser(userId: string) {
 /// either waits for this commit (and then deletes the new grant) or is seen
 /// here (409 KR-GONE, the request is deleted). A wrap to the org key
 /// (`vault_org`, `team_org`) names the org key id it was made for (400 V-IP
-/// without, 409 RO-VER for an older key).
+/// without, 409 RO-VER for an older key); `team_org` waits while the org key
+/// is stale (409 RO-ORD).
 export async function fulfil(
 	userId: string,
 	id: string,
@@ -255,6 +256,15 @@ export async function fulfil(
 			found.kind !== 'team_key'
 		) {
 			assertOrgKeyId(orgKeyId, found.orgKey.keyId);
+		}
+		// A team key wrapped to a stale org key stays open to whoever lost
+		// it: only after the org key rotated.
+		if (
+			found !== 'gone' &&
+			found.kind === 'team_org' &&
+			found.orgKey.stale
+		) {
+			throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
 		}
 		await tx.keyRequest.delete({ where: { id } });
 		if (found === 'gone') return found;

@@ -52,11 +52,11 @@ app.register(helmet, {
 		},
 	},
 });
-// Applies to every route except the probe.
+// Applies to the API only: the probe and the web app's files are not limited.
 app.register(rateLimit, {
 	max: Number(RATE_LIMIT_MAX) || 600,
 	timeWindow: '1 minute',
-	allowList: (request) => request.url === '/health',
+	allowList: (request) => !request.url.startsWith('/api/'),
 	errorResponseBuilder: (_request, context) =>
 		new HttpError(
 			429,

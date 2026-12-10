@@ -5,6 +5,7 @@ import { requestTeamOrg } from 'services/TeamKeyService';
 import {
 	addMember,
 	assertNotSoleTeamKeyHolder,
+	dropUnheldKeys,
 	heldOnlyByOrg,
 	leaveTeams,
 	wrapsOutsideTeams,
@@ -643,6 +644,8 @@ export async function setPolicy(
 			await tx.vaultGrant.deleteMany({
 				where: { granteeType: 'org', granteeId: orgId },
 			});
+			// A team without members held only by the org wrap is lost.
+			await dropUnheldKeys(tx, orgId);
 		}
 		if (orgKey.adminsSeeAllVaults === adminsSeeAllVaults) return;
 		await tx.orgKey.update({

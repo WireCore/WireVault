@@ -95,7 +95,8 @@ export async function list(userId: string, vaultId: string) {
 
 /// The vault key, wrapped to the membership key of `memberId` (a member of
 /// the vault's organisation, 404 O-NF, 409 M-NK) or to the team key of
-/// `teamId` (a team of that organisation, 404 O-NF, 409 T-NK). The org lock
+/// `teamId` (a team of that organisation, 404 O-NF, 409 T-NK, 409 RO-ORD
+/// while its key is stale). The org lock
 /// comes first, so that a removal either sees the new grant or is seen here;
 /// `keyVersion` is checked against the vault as read after it.
 export async function create(
@@ -190,6 +191,8 @@ async function teamGrantee(tx: Tx, orgId: string, teamId: string) {
 	});
 	if (!team) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
 	if (!team.key) throw new HttpError(409, ErrorCodes.TEAM_NO_KEY);
+	// A former holder could open a stale key: share only after it rotated.
+	if (team.key.stale) throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
 	return { type: 'team', id: team.id, team } as const;
 }
 

@@ -1213,3 +1213,162 @@ test('sync gives the own wrap only to team members and managers; pendingKeyReque
 	// Carol waits for her own: nothing she can do.
 	expect((await synced(carol)).pendingKeyRequests).toBe(0);
 });
+
+/// What is left of a team's key: its key id (or null), its wraps, its vault
+/// grants and its requests.
+const keyState = async (teamId: string) => ({
+	keyId:
+		(await prisma.teamKey.findUnique({ where: { teamId } }))?.keyId ?? null,
+	wraps: await prisma.teamKeyGrant.count({ where: { teamId } }),
+	vaultGrants: await prisma.vaultGrant.count({
+		where: { granteeType: 'team', granteeId: teamId },
+	}),
+	requests: await prisma.keyRequest.count({ where: { teamId } }),
+});
+const shareWithTeam = (
+	by: Who,
+	vaultId: string,
+	teamId: string,
+	role: string
+) =>
+	api('POST', `/api/v1/vaults/${vaultId}/grants`, by, {
+		teamId,
+		role,
+		keyVersion: 1,
+		envelope: WRAP,
+	});
+
+test('with D36 off the last holder leaving (org exit or team route) drops the team key and its vault grants; the vaults rotate without it, a manager sets a new key; O-LM still refuses', async () => {
+	const owner = await account('owner');
+	const bob = await account('bob');
+	const carol = await account('carol');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const bobId = await join(owner, orgId, bob, 'member');
+	const carolId = await join(owner, orgId, carol, 'member');
+	await setMembershipKey(bob, orgId);
+	expect((await setPolicy(owner, orgId, false)).statusCode).toBe(204);
+	const vault = (
+		await createOrgVault(owner, orgId, { orgGrant: false })
+	).json<{ id: string }>().id;
+
+	// Bob ends up as the only member and holder of the team.
+	const teamId = await createTeam(owner, orgId, { org: false });
+	await addToTeam(owner, teamId, bobId);
+	await fulfil(owner, (await teamRequest(teamId, bobId))!.id);
+	expect((await shareWithTeam(owner, vault, teamId, 'read')).statusCode).toBe(
+		201
+	);
+	expect((await removeFromTeam(owner, teamId, ownerId)).statusCode).toBe(204);
+	expect(await keyState(teamId)).toMatchObject({ keyId: 1, vaultGrants: 1 });
+
+	// Bob leaves the org: nobody can open the team key any more.
+	expect(
+		(await auth('organization/leave', bob, { organizationId: orgId }))
+			.statusCode
+	).toBe(200);
+	expect(await keyState(teamId)).toEqual({
+		keyId: null,
+		wraps: 0,
+		vaultGrants: 0,
+		requests: 0,
+	});
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: vault } })
+	).toMatchObject({ keyStale: true, exposedAt: expect.any(Date) });
+	expect(
+		await prisma.auditEvent.findMany({
+			where: { action: 'team.keys.drop' },
+			select: { targetId: true, data: true },
+		})
+	).toEqual([
+		{ targetId: teamId, data: { teamId, keyId: 1, vaultIds: [vault] } },
+	]);
+	// The vault rotates with its other grantees, no RO-ORD from the team.
+	const rotation = await api(
+		'GET',
+		`/api/v1/vaults/${vault}/rotation`,
+		owner
+	);
+	expect(rotation.statusCode).toBe(200);
+	expect(
+		rotation
+			.json<{
+				recipients: { granteeType: string; granteeId: string }[];
+			}>()
+			.recipients.map((r) => `${r.granteeType}:${r.granteeId}`)
+	).toEqual([`member:${ownerId}`]);
+	// A manager sets a new key; the team can be shared with again.
+	const set = await api('PUT', `/api/v1/teams/${teamId}/keys`, owner, {
+		keyId: 1,
+		publicKey: pub(8),
+		grants: [memberGrant(ownerId)],
+	});
+	expect(set.statusCode).toBe(201);
+	expect((await shareWithTeam(owner, vault, teamId, 'read')).statusCode).toBe(
+		201
+	);
+
+	// The team route: the only member and holder leaves a second team.
+	const second = await createTeam(owner, orgId, { org: false });
+	await addToTeam(owner, second, carolId);
+	expect((await removeFromTeam(owner, second, carolId)).statusCode).toBe(204);
+	expect(await keyState(second)).toMatchObject({ keyId: 1 });
+	expect((await removeFromTeam(owner, second, ownerId)).statusCode).toBe(204);
+	expect(await keyState(second)).toMatchObject({ keyId: null, wraps: 0 });
+
+	// Where the team is a vault's last manager, O-LM refuses and keeps all.
+	const third = await createTeam(owner, orgId, { org: false });
+	const managed = (
+		await createOrgVault(owner, orgId, { orgGrant: false })
+	).json<{ id: string }>().id;
+	expect(
+		(await shareWithTeam(owner, managed, third, 'manage')).statusCode
+	).toBe(201);
+	const ownGrant = (
+		await api('GET', `/api/v1/vaults/${managed}/grants`, owner)
+	)
+		.json<{ id: string; memberId?: string }[]>()
+		.find((g) => g.memberId === ownerId)!;
+	expect(
+		(
+			await api(
+				'DELETE',
+				`/api/v1/vaults/${managed}/grants/${ownGrant.id}`,
+				owner
+			)
+		).statusCode
+	).toBe(204);
+	const refused = await removeFromTeam(owner, third, ownerId);
+	expect([refused.statusCode, refused.json().code]).toEqual([409, 'O-LM']);
+	expect(await keyState(third)).toMatchObject({ keyId: 1, vaultGrants: 1 });
+	expect(await teamUsers(third)).toEqual([owner.id]);
+});
+
+test('an empty team held only by the org wrap keeps its key while D36 is on and loses it with its vault grants when D36 goes off', async () => {
+	const owner = await account('owner');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const teamId = await createTeam(owner, orgId);
+	const vault = (await createOrgVault(owner, orgId)).json<{ id: string }>()
+		.id;
+	expect((await shareWithTeam(owner, vault, teamId, 'read')).statusCode).toBe(
+		201
+	);
+	expect((await removeFromTeam(owner, teamId, ownerId)).statusCode).toBe(204);
+	expect(await keyState(teamId)).toMatchObject({
+		keyId: 1,
+		wraps: 1,
+		vaultGrants: 1,
+	});
+
+	expect((await setPolicy(owner, orgId, false)).statusCode).toBe(204);
+	expect(await keyState(teamId)).toEqual({
+		keyId: null,
+		wraps: 0,
+		vaultGrants: 0,
+		requests: 0,
+	});
+});

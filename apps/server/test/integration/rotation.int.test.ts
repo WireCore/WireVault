@@ -1574,3 +1574,125 @@ test('GET rotation/items lists the pending live items with their history by id, 
 		codeOf(await api('GET', `/api/v1/vaults/${own}/rotation/items`, owner))
 	).toEqual([400, 'V-IP']);
 });
+
+test('a stale team key takes no new vault grant (RO-ORD); its rotation also marks a vault shared with it while stale, and leaves a cleared exposure alone', async () => {
+	const { owner, bob, orgId, ownerId, bobId, vaultId } = await setup();
+	const teamId = uuid7();
+	expect(
+		(
+			await api('POST', `/api/v1/orgs/${orgId}/teams`, owner, {
+				id: teamId,
+				name: 'Ops',
+				key: {
+					keyId: 1,
+					publicKey: pub(7),
+					grants: [
+						{
+							granteeType: 'member',
+							granteeId: ownerId,
+							envelope: WRAP,
+						},
+						{
+							granteeType: 'org',
+							granteeId: orgId,
+							envelope: WRAP,
+							orgKeyId: 1,
+						},
+					],
+				},
+			})
+		).statusCode
+	).toBe(201);
+	await api('POST', `/api/v1/teams/${teamId}/members`, owner, {
+		memberId: bobId,
+	});
+	await prisma.teamKeyGrant.create({
+		data: {
+			teamId,
+			granteeType: 'member',
+			granteeId: bobId,
+			keyId: 1,
+			envelope: WRAP,
+		},
+	});
+	expect(
+		(await shareWith(owner, vaultId, { teamId }, 'read')).statusCode
+	).toBe(201);
+
+	// Bob leaves the team: the key and the shared vault are stale; the
+	// vault's exposure is dealt with.
+	expect(
+		(await api('DELETE', `/api/v1/teams/${teamId}/members/${bobId}`, bob))
+			.statusCode
+	).toBe(204);
+	expect(
+		(await api('DELETE', `/api/v1/vaults/${vaultId}/exposure`, owner))
+			.statusCode
+	).toBe(204);
+
+	// Bob still has the old team key: no new vault is wrapped to it.
+	const later = (await createOrgVault(owner, orgId)).json<{ id: string }>()
+		.id;
+	expect(codeOf(await shareWith(owner, later, { teamId }, 'read'))).toEqual([
+		409,
+		'RO-ORD',
+	]);
+	// One shared before this check existed.
+	await prisma.vaultGrant.create({
+		data: {
+			vaultId: later,
+			granteeType: 'team',
+			granteeId: teamId,
+			role: 'read',
+			keyVersion: 1,
+			envelope: WRAP,
+		},
+	});
+	expect(await vaultRow(later)).toMatchObject({
+		keyStale: false,
+		exposedAt: null,
+	});
+
+	const state = (
+		await api('GET', `/api/v1/teams/${teamId}/rotation`, owner)
+	).json<{
+		recipients: { granteeType: string; granteeId: string; keyId: number }[];
+		vaults: { id: string; keyVersion: number }[];
+	}>();
+	const rotated = await api(
+		'POST',
+		`/api/v1/teams/${teamId}/rotation`,
+		owner,
+		{
+			fromKeyId: 1,
+			toKeyId: 2,
+			publicKey: pub(8),
+			grants: state.recipients.map((r) => ({
+				granteeType: r.granteeType,
+				granteeId: r.granteeId,
+				keyId: r.keyId,
+				envelope: REWRAP,
+			})),
+			vaultGrants: state.vaults.map((v) => ({
+				vaultId: v.id,
+				keyVersion: v.keyVersion,
+				envelope: REWRAP,
+			})),
+		}
+	);
+	expect(rotated.statusCode).toBe(204);
+	expect(await vaultRow(later)).toMatchObject({
+		keyStale: true,
+		exposedAt: expect.any(Date),
+	});
+	expect(await vaultRow(vaultId)).toMatchObject({
+		keyStale: true,
+		exposedAt: null,
+	});
+	// The rotated key takes grants again.
+	const third = (await createOrgVault(owner, orgId)).json<{ id: string }>()
+		.id;
+	expect((await shareWith(owner, third, { teamId }, 'read')).statusCode).toBe(
+		201
+	);
+});

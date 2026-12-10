@@ -227,7 +227,7 @@ compose files pass through only those marked "compose"; for the others add an
 | `SERVER_PORT`                  | `80`         | Listen port.                                                                                                                              |
 | `LOG_LEVEL`                    | `info`       | `fatal`, `error`, `warn`, `info` (logs every request), `debug`, `trace`, `silent`.                                                        |
 | `TRUST_PROXY`                  | empty        | Who may set `X-Forwarded-For`: empty (nobody), `true`, a hop count or addresses/networks. Compose: fixed `1` in mode A, `.env` in mode B. |
-| `RATE_LIMIT_MAX`               | `600`        | Requests per minute and address before 429. Compose passes it on.                                                                         |
+| `RATE_LIMIT_MAX`               | `600`        | API requests (`/api/`) per minute and address before 429. Compose passes it on.                                                           |
 | `HIBP_MODE`                    | `online`     | Leak check: `online`, `offline` or `off`. Other values abort the start. Compose passes it on.                                             |
 | `HIBP_CACHE_MAX_BYTES`         | `52428800`   | Upper bound (50 MiB) of the online cache.                                                                                                 |
 | `HIBP_DATA_DIR`                | `/data/hibp` | Directory of the range files for `offline` (the `hibp-data` volume).                                                                      |
