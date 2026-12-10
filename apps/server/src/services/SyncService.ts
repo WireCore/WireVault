@@ -78,7 +78,10 @@ async function listOrgs(userId: string) {
 				slug: org.slug,
 				role: m.role,
 				// Without keys there is no row yet; D36 starts on.
-				policy: { adminsSeeAllVaults: key?.adminsSeeAllVaults ?? true },
+				policy: {
+					adminsSeeAllVaults: key?.adminsSeeAllVaults ?? true,
+					recoveryEnabled: key?.recoveryEnabled ?? false,
+				},
 				orgKey: key && {
 					keyId: key.keyId,
 					publicKey: toBase64(key.publicKey),
@@ -91,6 +94,15 @@ async function listOrgs(userId: string) {
 						keyId: m.membershipKey.keyId,
 						publicKey: toBase64(m.membershipKey.publicKey),
 						privateWrap: m.membershipKey.privateWrap,
+						// Without the wrap: the own client never opens it.
+						recovery:
+							m.membershipKey.recoveryOrgKeyId === null
+								? null
+								: {
+										orgKeyId:
+											m.membershipKey.recoveryOrgKeyId,
+									},
+						stale: m.membershipKey.stale,
 					},
 				},
 				teams,

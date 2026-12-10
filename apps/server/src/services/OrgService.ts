@@ -268,12 +268,19 @@ export async function assertNotSoleKeyHolder(
 }
 
 /// Someone who held the org key lost it: the org key is stale, and so is
-/// every team key with an org wrap and, while D36 is on, every org vault with
-/// an org grant (it could open them all).
+/// every team key with an org wrap, while D36 is on every org vault with an
+/// org grant and, while recovery is on, every membership key with a recovery
+/// wrap (it could open them all).
 async function orgKeyLost(tx: Tx, orgId: string) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) return;
 	await tx.orgKey.update({ where: { orgId }, data: { stale: true } });
+	if (orgKey.recoveryEnabled) {
+		await tx.membershipKey.updateMany({
+			where: { orgId, recoveryWrap: { not: null } },
+			data: { stale: true },
+		});
+	}
 	await tx.teamKey.updateMany({
 		where: {
 			team: {
@@ -573,6 +580,11 @@ export async function listMembers(userId: string, orgId: string) {
 			publicKey: toBase64(m.membershipKey.publicKey),
 		},
 		orgKeyGranted: isManager(caller.role) && m.orgKeyGrants.length > 0,
+		// Recoverable: a recovery wrap to the current org key.
+		recovery:
+			isManager(caller.role) &&
+			m.membershipKey?.recoveryWrap != null &&
+			m.membershipKey.recoveryOrgKeyId === orgKey?.keyId,
 	}));
 }
 
@@ -592,32 +604,41 @@ export async function listInvitations(userId: string, orgId: string) {
 	}));
 }
 
-/// D36. Off deletes the org grants and the org wraps of team keys (409 O-LM
-/// with `vaultIds` if a vault would be left without a member who manages it,
-/// 409 T-LK with `teamIds` if a team key would be left without a holder), on
-/// asks for an org grant on every
-/// org vault and an org wrap of every team key without one.
+/// D36 and account recovery, each only if given. D36 off deletes the org
+/// grants and the org wraps of team keys (409 O-LM with `vaultIds` if a vault
+/// would be left without a member who manages it, 409 T-LK with `teamIds` if
+/// a team key would be left without a holder), on asks for an org grant on
+/// every org vault and an org wrap of every team key without one. Recovery
+/// needs D36 (409 RC-D36); off deletes every recovery wrap.
 export async function setPolicy(
 	userId: string,
 	orgId: string,
-	adminsSeeAllVaults: boolean
+	input: { adminsSeeAllVaults?: boolean; recoveryEnabled?: boolean }
 ) {
 	const caller = await requireMember(userId, orgId, true);
 	const request = authRequest.getStore();
+	const { adminsSeeAllVaults } = input;
 	await prisma.$transaction(async (tx) => {
 		const vaultIds = await lastManagerViolations(tx, orgId, {
-			policyOff: !adminsSeeAllVaults,
+			policyOff: adminsSeeAllVaults === false,
 		});
 		const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 		if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
-		if (!adminsSeeAllVaults && vaultIds.length > 0) {
+		const next = {
+			adminsSeeAllVaults: adminsSeeAllVaults ?? orgKey.adminsSeeAllVaults,
+			recoveryEnabled: input.recoveryEnabled ?? orgKey.recoveryEnabled,
+		};
+		if (next.recoveryEnabled && !next.adminsSeeAllVaults) {
+			throw new HttpError(409, ErrorCodes.RECOVERY_NEEDS_D36);
+		}
+		if (adminsSeeAllVaults === false && vaultIds.length > 0) {
 			throw new HttpError(409, ErrorCodes.ORG_LAST_MANAGER, undefined, {
 				vaultIds,
 			});
 		}
 		// Without the org wrap nobody could open these team keys any more.
 		const teamIds =
-			!adminsSeeAllVaults && orgKey.adminsSeeAllVaults
+			adminsSeeAllVaults === false && orgKey.adminsSeeAllVaults
 				? await heldOnlyByOrg(tx, orgId)
 				: [];
 		if (teamIds.length > 0) {
@@ -630,10 +651,10 @@ export async function setPolicy(
 				}
 			);
 		}
-		if (adminsSeeAllVaults) {
+		if (adminsSeeAllVaults === true) {
 			await requestVaultOrg(tx, orgId, orgKey.keyId);
 			await requestTeamOrg(tx, orgId);
-		} else {
+		} else if (adminsSeeAllVaults === false) {
 			// Requests first, as in `release`.
 			await tx.keyRequest.deleteMany({
 				where: { orgId, kind: { in: ['vault_org', 'team_org'] } },
@@ -647,18 +668,26 @@ export async function setPolicy(
 			// A team without members held only by the org wrap is lost.
 			await dropUnheldKeys(tx, orgId);
 		}
-		if (orgKey.adminsSeeAllVaults === adminsSeeAllVaults) return;
-		await tx.orgKey.update({
-			where: { orgId },
-			data: { adminsSeeAllVaults },
-		});
+		if (input.recoveryEnabled === false) {
+			await tx.membershipKey.updateMany({
+				where: { orgId, recoveryWrap: { not: null } },
+				data: { recoveryWrap: null, recoveryOrgKeyId: null },
+			});
+		}
+		const data = Object.fromEntries(
+			Object.entries(next).filter(
+				([field, value]) => orgKey[field as keyof typeof next] !== value
+			)
+		);
+		if (Object.keys(data).length === 0) return;
+		await tx.orgKey.update({ where: { orgId }, data });
 		await record(tx, {
 			orgId,
 			actorUserId: caller.userId,
 			action: 'org.policy.update',
 			targetType: 'org',
 			targetId: orgId,
-			data: { adminsSeeAllVaults },
+			data,
 			request,
 		});
 	});

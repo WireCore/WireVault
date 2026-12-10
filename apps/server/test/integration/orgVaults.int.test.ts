@@ -360,7 +360,7 @@ test('sync lists the organisations: org key grant only for owners and admins hol
 			name: 'Acme',
 			slug: org.slug,
 			role: 'owner',
-			policy: { adminsSeeAllVaults: true },
+			policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
 			orgKey: {
 				keyId: 1,
 				publicKey: pub(9),
@@ -369,7 +369,13 @@ test('sync lists the organisations: org key grant only for owners and admins hol
 			},
 			membership: {
 				memberId: ids.owner,
-				key: { keyId: 1, publicKey: pub(1), privateWrap: WRAP },
+				key: {
+					keyId: 1,
+					publicKey: pub(1),
+					privateWrap: WRAP,
+					recovery: null,
+					stale: false,
+				},
 			},
 			teams: [
 				{
@@ -407,7 +413,7 @@ test('sync lists the organisations: org key grant only for owners and admins hol
 		{
 			id: keyless,
 			role: 'owner',
-			policy: { adminsSeeAllVaults: true },
+			policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
 			orgKey: null,
 			membership: { key: null },
 			pendingKeyRequests: 0,

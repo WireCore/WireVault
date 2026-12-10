@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { authRequest } from 'services/AuditService';
 import { requireFreshUser, requireUnlockedUser } from 'services/AuthService';
+import { setRecoveryWrap } from 'services/MembershipKeyService';
 import {
 	createOrgKeys,
 	createOwnMembershipKey,
@@ -218,6 +219,29 @@ export default (fastify: FastifyInstance) => {
 		}
 	);
 
+	// The own membership key wrapped to the org key, while recovery is on.
+	fastify.put<Params & { Body: { orgKeyId: number; envelope: string } }>(
+		'/api/v1/orgs/:orgId/membership-key/recovery',
+		{
+			schema: {
+				params,
+				body: {
+					type: 'object',
+					required: ['orgKeyId', 'envelope'],
+					additionalProperties: false,
+					properties: { orgKeyId: version, envelope: wrapped },
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				setRecoveryWrap(userId, request.params.orgId, request.body)
+			);
+			return reply.status(204).send();
+		}
+	);
+
 	fastify.get<Params>(
 		'/api/v1/orgs/:orgId/members',
 		{ schema: { params } },
@@ -238,16 +262,23 @@ export default (fastify: FastifyInstance) => {
 			)
 	);
 
-	fastify.patch<Params & { Body: { adminsSeeAllVaults: boolean } }>(
+	fastify.patch<
+		Params & {
+			Body: { adminsSeeAllVaults?: boolean; recoveryEnabled?: boolean };
+		}
+	>(
 		'/api/v1/orgs/:orgId/policy',
 		{
 			schema: {
 				params,
 				body: {
 					type: 'object',
-					required: ['adminsSeeAllVaults'],
+					minProperties: 1,
 					additionalProperties: false,
-					properties: { adminsSeeAllVaults: { type: 'boolean' } },
+					properties: {
+						adminsSeeAllVaults: { type: 'boolean' },
+						recoveryEnabled: { type: 'boolean' },
+					},
 				},
 			},
 		},
@@ -255,11 +286,7 @@ export default (fastify: FastifyInstance) => {
 			const userId = await requireFreshUser(request);
 			await requireUnlockedUser(request);
 			await authRequest.run(request, () =>
-				setPolicy(
-					userId,
-					request.params.orgId,
-					request.body.adminsSeeAllVaults
-				)
+				setPolicy(userId, request.params.orgId, request.body)
 			);
 			return reply.status(204).send();
 		}

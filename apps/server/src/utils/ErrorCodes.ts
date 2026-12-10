@@ -51,6 +51,7 @@ export enum ErrorCodes {
 	ORG_HAS_VAULTS = 'O-VE',
 	MEMBER_NO_KEY = 'M-NK',
 	MEMBER_KEY_EXISTS = 'M-KE',
+	MEMBER_KEY_VERSION = 'M-VER',
 	GRANT_EXISTS = 'G-EX',
 	GRANT_NOT_FOUND = 'G-NF',
 	KEY_REQUEST_NOT_FOUND = 'KR-NF',
@@ -70,4 +71,7 @@ export enum ErrorCodes {
 	ROTATION_RUNNING = 'RO-RUN',
 	ROTATION_INCOMPLETE = 'RO-INC',
 	ROTATION_ORDER = 'RO-ORD',
+	// Account recovery
+	RECOVERY_OFF = 'RC-OFF',
+	RECOVERY_NEEDS_D36 = 'RC-D36',
 }
