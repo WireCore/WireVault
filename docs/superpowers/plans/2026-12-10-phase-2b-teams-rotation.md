@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Organisationen bekommen Teams mit eigenen Team Keys, Team-Verwaltern und dem festen Team „Alle Mitglieder“. Vaults lassen sich an Teams freigeben. Neue Teammitglieder bekommen den Team Key automatisch vom nächsten geöffneten berechtigten Client. Verliert jemand Zugriff (Vault, Team oder Admin-Rolle), rotiert der nächste entsperrte berechtigte Client die betroffenen Schlüssel im Hintergrund:
+**Goal:** Organisationen bekommen Teams mit eigenen Team Keys und dem festen Team „Alle Mitglieder“. Vaults lassen sich an Teams freigeben. Neue Teammitglieder bekommen den Team Key automatisch vom nächsten geöffneten berechtigten Client. Verliert jemand Zugriff (Vault, Team oder Admin-Rolle), rotiert der nächste entsperrte berechtigte Client die betroffenen Schlüssel im Hintergrund:
 
 - neuer Org Key
 - neue Team Keys
@@ -13,13 +13,18 @@ Die Rotation lässt sich unterbrechen und fortsetzen. Danach listet der Bericht 
 
 **Architecture:**
 
-- **Teams** liegen in eigenen Tabellen (`Team`, `TeamMember` mit Rolle `manager` oder `member`). Das better-auth-Plugin bleibt bei `teams: { enabled: false }`. Alle Team-Routen sind unsere eigenen. In 2a hat sich gezeigt, dass die Plugin-Hooks ohne Transaktion und ohne Request arbeiten; diesen Ärger sparen wir uns.
+- **Teams** liegen in den Tabellen des better-auth-Plugins (`team`, `teamMember`), wie bei WireTerm-Server:
+    - Das Plugin bekommt `teams: { enabled: true, defaultTeam: { enabled: false } }`; `team` bekommt über `additionalFields` das Feld `kind`.
+    - So kann 2e den WireCloud-Abgleich aus WireTerm übernehmen. Der schreibt Teams direkt in diese Tabellen (VERTRAG.md 8.3: im WireCloud-Modus kommen Teams nur von WireCloud und sind im Tool nur lesbar).
+    - **Geändert wird nur über unsere Routen** in einer Transaktion. Die ändernden Team-Endpunkte des Plugins (`create-team`, `update-team`, `remove-team`, `add-team-member`, `remove-team-member`) sind gesperrt (`403 A-OFF`, wie in 1c). In 2a hat sich gezeigt, dass Plugin-Hooks ohne Transaktion und ohne Request arbeiten. Die lesenden Endpunkte bleiben.
+    - Die Änderungen liegen in Dienstfunktionen, die einen `tx` nehmen, damit der WireCloud-Abgleich in 2e sie nutzen kann.
+    - **Es gibt keine Team-Rollen** (WireCloud kennt nur `owner`, `admin` und `member` der Firma, VERTRAG F5). Teams verwalten Org-Owner und -Admins.
 - **Team Key:**
     - X25519-Paar pro Team mit `keyId`.
     - Der private Teil liegt als `TeamKeyGrant` gewrappt an die Membership Keys der Teammitglieder. Ist D36 an, liegt er zusätzlich am Org Key. So können Owner und Admins immer bestätigen, und kein Team geht verloren.
     - Vault Keys werden an den öffentlichen Team Key gewrappt (`VaultGrant.granteeType = 'team'`).
 - **Neuer Zugriffsweg `team`:** Mitglied des Teams, `TeamKeyGrant` (an den eigenen Membership Key) der aktuellen Team-`keyId`, Team-Grant am Vault.
-- **Automatische Bestätigung:** neuer `KeyRequest`-Typ `team_key`. Erfüllen darf ein Team-Verwalter mit Team Key oder ein Owner/Admin, der den Team Key öffnen kann (über seinen eigenen `TeamKeyGrant` oder über den Org Key bei D36). Es gelten dieselben Regeln nach Öffnungsweg wie in 2a.
+- **Automatische Bestätigung:** neuer `KeyRequest`-Typ `team_key`. Erfüllen darf jedes Teammitglied, das den Team Key hat, und jeder Owner oder Admin, der ihn öffnen kann (über seinen eigenen `TeamKeyGrant` oder über den Org Key bei D36). So geht es schnell, und es funktioniert im WireCloud-Modus genauso (VERTRAG 8.4: „ein Berechtigter, der den Schlüssel hat“). Es gelten dieselben Regeln nach Öffnungsweg wie in 2a.
 - **Rotation:**
     - Der Server markiert, was rotiert werden muss (`OrgKey.stale`, `TeamKey.stale`, `Vault.keyStale`).
     - Der Client rotiert in fester Reihenfolge: erst Org Key, dann Team Keys, dann Vaults.
@@ -41,16 +46,20 @@ Die Rotation lässt sich unterbrechen und fortsetzen. Danach listet der Bericht 
     - Phase 2 in 12
 - [2a-Plan](2026-12-09-phase-2a-organisationen.md) mit seinen Global Constraints. Die Org-Schicht aus 2a ist die Grundlage, das Protokoll steht in [docs/CLIENT.md](../../CLIENT.md), Abschnitt „Organisations (2a)“.
 - Deine Antworten vom 2026-12-10:
-    - eigene Rolle „Team-Verwalter“
+    - Teams in den Tabellen des better-auth-Plugins, passend zu WireCloud
+    - keine eigene Rolle „Team-Verwalter“ (zurückgenommen, weil WireCloud keine Team-Rollen kennt)
+    - Bestätigen dürfen alle Teammitglieder mit Team Key und die Admins
     - Rotation automatisch im Hintergrund
     - Org-Export später (2d)
+- [WireCloud/backend/docs/VERTRAG.md](../../../../WireCloud/backend/docs/VERTRAG.md) 7, 8.3 und 8.4 (Teams kommen im WireCloud-Modus nur von WireCloud).
 
 **Nicht in 2b:**
 
 - Account-Recovery durch Org-Admins (D21), Recovery-Wrap des Membership Keys, Rotation des User Keys, Provisioner: 2c.
 - Org-Vorlagen, Collections, Export eines Org-Vaults, Geräte-Übersicht: 2d.
 - WireCloud, Teams aus WireCloud-Events: 2e.
-- Ein Org-Schalter „alle Teammitglieder dürfen bestätigen“ (BAUPLAN 6.4 als Alternative): nicht nötig, weil Team-Verwalter bestätigen.
+- Eine Rolle „Team-Verwalter“: entfällt, weil WireCloud keine Team-Rollen kennt.
+- Der WireCloud-Abgleich für Teams (`team.member_added`, `team.member_removed`, `team.deleted`): 2e. Die Dienstfunktionen aus 2b sind dafür vorbereitet.
 - Anhänge: Es gibt noch keine, also gibt es auch nichts zu rotieren.
 - Rotation der Membership Keys: Sie gehören nur ihrem Mitglied. Ein Entfernter verliert seinen Membership Key sowieso.
 
@@ -75,14 +84,15 @@ Neu oder präzisiert:
 
 - **Teams:**
     - Ein Team gehört zu einer Org. Es hat `name` (Klartext beim Server, wie der Org-Name; das kommt in die bekannten Grenzen) und `kind`: `custom` oder `all`.
-    - Teamrollen sind `manager` und `member`.
-    - Anlegen, Umbenennen, Löschen und Team-Verwalter ernennen: nur Org-Owner und -Admins.
-    - Mitglieder hinzufügen und entfernen: Org-Owner und -Admins sowie die Team-Verwalter dieses Teams.
+    - Tabellen: `team` und `teamMember` des Plugins. `teamMember` verweist auf `userId`; die Zuordnung zum Mitglied (`Member.id`, Grundlage der Schlüssel) läuft über `organizationId` und `userId`.
+    - Es gibt keine Team-Rollen.
+    - Anlegen, Umbenennen, Löschen, Mitglieder hinzufügen und entfernen: nur Org-Owner und -Admins. Ein Mitglied kann ein Team selbst verlassen (nicht bei „Alle Mitglieder“).
     - Nur Mitglieder der Org können ins Team. Wer die Org verlässt, verlässt alle Teams.
+    - Die ändernden Team-Endpunkte des Plugins sind gesperrt (`403 A-OFF`). Die lesenden (`list-teams`, `list-user-teams`, `list-team-members`) stehen auf der Allowlist aus 2a. `set-active-team` ändert nur die eigene Sitzung und bleibt erlaubt.
     - Ein Team lässt sich nur löschen, wenn es keine Vault-Grants mehr hat (`409 T-VG`).
 - **„Alle Mitglieder“** (`kind = 'all'`):
     - Genau ein solches Team pro Org. Der Server legt es mit den Org Keys an, bei bestehenden Orgs per Migration bzw. beim ersten Sync.
-    - Mitglieder sind immer alle Org-Mitglieder, gepflegt vom Server bei Beitritt, Austritt und Entfernen. Verwalter sind immer die Org-Owner und -Admins.
+    - Mitglieder sind immer alle Org-Mitglieder, gepflegt vom Server bei Beitritt, Austritt und Entfernen.
     - Es lässt sich nicht umbenennen, nicht löschen und nicht von Hand ändern (`409 T-ALL`).
 - **Team Key:**
     - `keyId` beginnt bei 1.
@@ -96,7 +106,7 @@ Neu oder präzisiert:
 - **KeyRequest `team_key`:**
     - Felder: `teamId` (neue Spalte, `''` wo unbenutzt, in den Unique-Index aufgenommen), `memberId`, `keyId` = die `keyId` des Team Keys.
     - Der Server legt ihn an, wenn ein Mitglied mit Membership Key ins Team kommt oder als Teammitglied seinen Membership Key anlegt.
-    - Erfüllen darf ein Team-Verwalter mit `TeamKeyGrant` oder ein Org-Manager, der den Team Key öffnen kann.
+    - Erfüllen darf jedes Teammitglied mit `TeamKeyGrant` (`member`) der aktuellen `keyId` oder ein Org-Manager, der den Team Key öffnen kann.
     - Ungültig (`KR-GONE`) wird er, wenn das Mitglied nicht mehr im Team ist, der Membership Key wechselt oder die Team-`keyId` wechselt.
     - Bei D36 an kommt zusätzlich der Typ `team_org` dazu: Team Key an den Org Key, für Teams ohne Org-Wrap, etwa nach dem Wiedereinschalten von D36. Er funktioniert wie `vault_org`.
 - **Letzter Halter:**
@@ -119,7 +129,7 @@ Neu oder präzisiert:
         - Gewrappt an alle aktuellen Manager mit Membership Key, ein neuer `OrgKeyGrant` pro Manager. Wer keinen Membership Key hat, bekommt später einen `org_key`-Request.
         - Danach werden die alten `OrgKeyGrant`s gelöscht und `stale` zurückgesetzt.
         - Gibt es keinen Halter mehr (alle alten Grants weg, Parkposten aus 2a), darf jeder Org-Manager ein neues Paar anlegen. Dann werden alle Org-Vaults mit Org-Grant `keyStale`.
-    2. **Team Key** (Team-Verwalter oder Org-Manager, der den aktuellen Team Key öffnen kann):
+    2. **Team Key** (ein Teammitglied oder Org-Manager, der den aktuellen Team Key öffnen kann):
         - Neues Paar mit `keyId + 1`.
         - Gewrappt an alle aktuellen Teammitglieder mit Membership Key und bei D36 an den aktuellen Org Key.
         - Die alten Grants werden gelöscht. Die Vaults mit Team-Grant sind schon `keyStale`.
@@ -264,46 +274,50 @@ docs/CLIENT.md, BAUPLAN.md, README.md, CHANGELOG.md
     - **Schema:**
 
         ```prisma
-        model Team { id String @id @default(uuid()); orgId String; org Organization @relation(… onDelete: Cascade); name String @db.VarChar(200); kind String @db.VarChar(8) @default("custom"); createdAt DateTime @default(now()); @@index([orgId]) }
-        model TeamMember { teamId String; team Team @relation(… onDelete: Cascade); memberId String; member Member @relation(… onDelete: Cascade); role String @db.VarChar(8) @default("member"); createdAt DateTime @default(now()); @@id([teamId, memberId]) @@index([memberId]) }
         model TeamKey { teamId String @id; team Team @relation(… onDelete: Cascade); keyId Int; publicKey Bytes @db.Binary(32); stale Boolean @default(false); createdAt DateTime @default(now()) }
         model TeamKeyGrant { id String @id @default(uuid()); teamId String; team Team @relation(… onDelete: Cascade); granteeType String @db.VarChar(8); granteeId String; keyId Int; envelope String @db.Text; createdAt DateTime @default(now()); @@unique([teamId, granteeType, granteeId, keyId]) @@index([granteeId]) }
         ```
 
+        Dazu die Plugin-Tabellen `Team` und `TeamMember`, so wie better-auth 1.7.30 sie mit `teams.enabled` erwartet (Vorbild: `../WireTerm/WireTerm-Server/prisma/schema.prisma`, ohne die WireTerm-Felder), plus `Team.kind String @db.VarChar(8) @default("custom")` (in der Plugin-Konfiguration als `schema.team.additionalFields.kind` angemeldet) und `Session.activeTeamId`, falls das Plugin es verlangt.
+
         `KeyRequest` bekommt `teamId String @default("")`, und der Unique-Index wird um `teamId` erweitert. `kind` bekommt die Werte `team_key` und `team_org`. Der Implementer zieht die Relationen nach, die Feldnamen sind verbindlich.
 
     - **Routen** (alle `requireUnlockedUser`, Änderungen in `authRequest.run`, Org-Lock zuerst):
-        - `GET /api/v1/orgs/:orgId/teams`: jedes Mitglied. Antwort `[{ id, name, kind, myRole: 'manager'|'member'|null, memberCount, key: null | { keyId, publicKey, stale } }]`.
-        - `POST /api/v1/orgs/:orgId/teams`: Org-Manager. Body `{ name, key: { keyId: 1, publicKey, grants: [{ granteeType, granteeId, envelope }] } }`. Der Ersteller wird Team-Verwalter. Die Grants enthalten den eigenen Membership Key und bei D36 den Org Key. `201`.
+        - `GET /api/v1/orgs/:orgId/teams`: jedes Mitglied. Antwort `[{ id, name, kind, isMember, memberCount, key: null | { keyId, publicKey, stale } }]`.
+        - `POST /api/v1/orgs/:orgId/teams`: Org-Manager. Body `{ name, key: { keyId: 1, publicKey, grants: [{ granteeType, granteeId, envelope }] } }`. Der Ersteller wird Teammitglied. Die Grants enthalten den eigenen Membership Key und bei D36 den Org Key. `201`.
         - `PATCH /api/v1/teams/:teamId`: `{ name }`, nur Org-Manager. `DELETE /api/v1/teams/:teamId`: Org-Manager, `T-VG`, `T-ALL`.
-        - `GET /api/v1/teams/:teamId/members`: Teammitglieder und Org-Manager. Antwort `[{ memberId, name, email, role, key: null | { keyId, publicKey }, teamKeyGranted }]`.
-        - `POST /api/v1/teams/:teamId/members`: Org-Manager oder Team-Verwalter. Body `{ memberId, role? }`; `role: 'manager'` dürfen nur Org-Manager setzen. Fehler `T-MEM`, `T-ALL`. Wenn das Mitglied einen Membership Key hat, entsteht ein `team_key`-Request.
-        - `PATCH /api/v1/teams/:teamId/members/:memberId`: `{ role }`, nur Org-Manager.
-        - `DELETE /api/v1/teams/:teamId/members/:memberId`: Org-Manager oder Team-Verwalter. Das Mitglied selbst darf auch (Team verlassen). Danach gilt die Stale-Tabelle; bei einzigem Halter `T-LK`.
+        - `GET /api/v1/teams/:teamId/members`: Teammitglieder und Org-Manager. Antwort `[{ memberId, userId, name, email, key: null | { keyId, publicKey }, teamKeyGranted }]`.
+        - `POST /api/v1/teams/:teamId/members`: Org-Manager. Body `{ memberId }`. Fehler `T-MEM`, `T-ALL`. Wenn das Mitglied einen Membership Key hat, entsteht ein `team_key`-Request.
+        - `DELETE /api/v1/teams/:teamId/members/:memberId`: Org-Manager. Das Mitglied selbst darf auch (Team verlassen). Danach gilt die Stale-Tabelle; bei einzigem Halter `T-LK`.
         - `PUT /api/v1/teams/:teamId/keys`: erster Key für ein Team ohne Key, vor allem für „Alle Mitglieder“. Org-Manager. Fehler `T-KE`.
     - **„Alle Mitglieder“:**
         - Entsteht in `createOrgKeys` und für bestehende Orgs beim ersten Sync eines Managers (Name `All members`, Anzeige übersetzt).
-        - Mitgliedschaft und Verwalterrolle pflegt der Server in denselben Transaktionen wie Beitritt (`member.join`), Austritt/Entfernen (`release`) und Rollenwechsel.
+        - Die Mitgliedschaft pflegt der Server in denselben Transaktionen wie Beitritt (`member.join`) und Austritt/Entfernen (`release`).
     - **KeyRequests:** Die Typen `team_key` und `team_org` kommen hinzu, mit der Gültigkeits- und Rechteprüfung aus den Global Constraints. `GET /api/v1/key-requests` liefert für Team-Requests `{ team: { id, keyId, publicKey } }`.
     - **Org-Austritt und Entfernen:**
         - `release` nimmt das Mitglied aus allen Teams, löscht seine `TeamKeyGrant`s und Team-Requests und markiert nach der Stale-Tabelle.
         - Prüft `T-LK` für jedes Team (ein Org-Wrap gilt als Halter).
-    - **Sync:** `orgs[].teams[]` mit `{ id, name, kind, myRole, key: null | { keyId, publicKey, stale, grant: null | { envelope }, orgGrant: null | { envelope } } }`. `grant` ist der eigene `TeamKeyGrant` (`member`); `orgGrant` sehen nur Manager mit Org Key.
+    - **Plugin-Endpunkte:** Die ändernden Team-Endpunkte des Plugins sind im before-Hook gesperrt (`403 A-OFF`). Das gilt nach der A-2FA- und vor der K-PR-Prüfung aus 2a, mit Test pro Endpunkt.
+    - **Dienstfunktionen** (`TeamService.addMember(tx, …)`, `removeMember(tx, …)`, `createTeam(tx, …)`, `deleteTeam(tx, …)`) nehmen einen `tx` und schreiben Audit und Stale selbst, damit der WireCloud-Abgleich (2e) sie wiederverwenden kann.
+    - **Sync:** `orgs[].teams[]` mit `{ id, name, kind, isMember, key: null | { keyId, publicKey, stale, grant: null | { envelope }, orgGrant: null | { envelope } } }`. `grant` ist der eigene `TeamKeyGrant` (`member`); `orgGrant` sehen nur Manager mit Org Key.
 
 - [ ] **Step 1: Failing Tests:**
 
 ```ts
 test(
-	'an org manager creates a team with its key; the creator is team manager; with D36 on the org grant is required'
+	'an org manager creates a team with its key; the creator is a team member; with D36 on the org grant is required'
 );
 test(
-	'every org gets exactly one all-members team; it follows joins, removals, leaves and role changes; it cannot be renamed, deleted or edited (T-ALL)'
+	'every org gets exactly one all-members team; it follows joins, removals and leaves; it cannot be renamed, deleted or edited (T-ALL)'
 );
 test(
-	'a team manager adds and removes members but cannot appoint managers; a plain member gets 403'
+	'only org managers add and remove team members; a plain member gets 403 but may leave a custom team'
 );
 test(
-	'adding a member with a membership key creates one team_key request; fulfilment by a team manager or an org manager who can open the team key works; by anyone else 404 KR-NF'
+	'the mutating plugin team endpoints (create-team, update-team, remove-team, add-team-member, remove-team-member) answer 403 A-OFF; the reading ones work'
+);
+test(
+	'adding a member with a membership key creates one team_key request; fulfilment by a team member with the team key or an org manager who can open it works; by anyone else 404 KR-NF'
 );
 test(
 	'team_key becomes KR-GONE when the member left the team or the team key id changed'
@@ -319,7 +333,7 @@ test(
 );
 test('deleting a team with vault grants is T-VG');
 test(
-	'sync lists teams with myRole and the own team key grant; orgGrant only for managers with the org key'
+	'sync lists teams with isMember and the own team key grant; orgGrant only for managers with the org key'
 );
 test('every change writes its audit event with ip; no names in data');
 test('team routes need the key proof (K-PR) for changes');
@@ -385,7 +399,7 @@ test(
 	'item writes in an org vault re-check access after the org lock (revoked writer gets 404)'
 );
 test(
-	'the rights matrix from 2a extended by team member with/without key, team manager, removed team member'
+	'the rights matrix from 2a extended by team member with/without key and removed team member'
 );
 ```
 
@@ -494,7 +508,7 @@ test(
         - `teams(orgId)` aus dem Sync, mit Status `ready`, `waiting-team-key`, `needs-team-key` (Org-Manager bei „Alle Mitglieder“ ohne Key).
         - `teamKeyHandle(teamId)`: geöffnet über den eigenen `TeamKeyGrant` (Membership-Handle) oder über `orgGrant` (Org-Handle). Der Public Key wird gegen den Sync geprüft.
         - `createTeam(orgId, name)` erzeugt das Paar, wrappt an den eigenen Membership Key (`publicKeyOf(handle)`) und bei D36 an den Org Key (verifiziert geöffnet).
-        - `addMember`, `removeMember`, `setRole`.
+        - `addMember`, `removeMember`, `leave`.
     - **Öffnungsweg:**
         - `VaultKeyRef` bekommt zusätzlich `teamId`, wenn der Key über ein Team geöffnet wurde.
         - `vault_org` bleibt wie in 2a.
@@ -542,7 +556,7 @@ test('lock releases team key handles');
     - `run()`: wird nach jedem Sync ausgelöst (über `afterSync`), solange entsperrt. Es läuft höchstens ein Durchgang zur Zeit.
     - Reihenfolge:
         1. stale Org Keys, wo der Client Org-Manager mit Org Key ist
-        2. stale Team Keys, wo der Client Team-Verwalter oder Org-Manager mit Team Key ist
+        2. stale Team Keys, wo der Client den Team Key öffnen kann (Teammitglied oder Org-Manager)
         3. Vaults mit `keyStale`, wo der Client `manage` hat
     - Vault-Rotation:
         - Empfänger-Satz holen und jeden Public Key gegen den Sync bzw. die Mitgliederliste prüfen.
@@ -610,8 +624,8 @@ test(
     - **Tab „Teams“** in der Org-Ansicht:
         - Liste mit Status.
         - Org-Manager können Teams anlegen.
-        - Pro Team: Mitglieder mit Rolle, Fingerprint (aus der Team-Mitgliederliste) und Status (bereit, wartet auf Team Key).
-        - Hinzufügen (Org-Manager, Team-Verwalter), Verwalter ernennen (Org-Manager), Entfernen, Verlassen.
+        - Pro Team: Mitglieder mit Fingerprint (aus der Team-Mitgliederliste) und Status (bereit, wartet auf Team Key).
+        - Hinzufügen und Entfernen (Org-Manager), Verlassen (jedes Mitglied, nicht bei „Alle Mitglieder“).
         - Fehler `T-LK`, `T-ALL`, `T-VG`, `T-MEM` werden verständlich angezeigt.
         - „Alle Mitglieder“ ist sichtbar, aber nicht bearbeitbar.
     - **Teilen-Dialog** zeigt Teams als Empfänger (nur Teams mit Key), mit Rolle; dazu die bestehenden Mitglieder-Grants.
@@ -645,9 +659,9 @@ test(
 - Consumes: alles aus Task 1 bis 7.
 - Produces:
     - **E2E** mit drei Browser-Kontexten (A Owner, B und C Mitglieder) im Container `wirevault_e2e`:
-        1. A legt ein Team an, macht B zum Team-Verwalter und legt ein Team-Vault mit Eintrag und einem geänderten Verlaufsstand an.
-        2. B fügt C hinzu. C bekommt den Team Key ohne Klick, sobald A oder B online ist, und liest den Eintrag.
-        3. A entfernt C aus dem Team. C verliert den Zugriff sofort. Bei B läuft die Rotation automatisch an (Fortschritt sichtbar); danach ist sie fertig, und das Vault trägt keinen „Rotation empfohlen“-Hinweis mehr.
+        1. A legt ein Team mit B an und ein Org-Vault mit Eintrag und einem geänderten Verlaufsstand. A gibt das Vault dem Team mit `manage`.
+        2. A fügt C hinzu, während A's Client keine Requests erfüllt (wie in 2a über blockierte Routen simuliert). C bekommt den Team Key ohne Klick vom Teammitglied B und liest den Eintrag.
+        3. A entfernt C aus dem Team. C verliert den Zugriff sofort. Bei B läuft die Rotation automatisch an (A's Client rotiert in diesem Schritt nicht; Fortschritt sichtbar). Danach ist sie fertig, und das Vault trägt keinen „Rotation empfohlen“-Hinweis mehr.
         4. Der Test prüft über die API, dass die alte Vault-Key-Version keine Grants mehr hat und alle Einträge auf der neuen Version stehen.
         5. Der Bericht zeigt bei A und B „Nach Austritt ändern“ mit dem Eintrag. Nach dem Ändern des Passworts verschwindet er.
     - **`CLIENT.md`** bekommt den Abschnitt „Teams and rotation (2b)“:
@@ -666,17 +680,16 @@ test(
 
 ## Rulings in diesem Plan (zur Prüfung)
 
-| #   | Entscheidung                                                                                                       | Warum                                                                                                                                    | Kosten, falls falsch                                   |
-| --- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| P1  | **Teams in eigenen Tabellen**, Plugin-Teams bleiben aus                                                            | Plugin-Hooks ohne Transaktion und Request haben in 2a viel Aufwand gekostet; Team-Verwalter braucht eine Rolle, die das Plugin nicht hat | Spätere Umstellung auf Plugin-Teams (unwahrscheinlich) |
-| P2  | **Team-Verwalter fügen Mitglieder hinzu und entfernen sie; nur Org-Manager ernennen Verwalter und legen Teams an** | Deine Antwort „eigene Rolle“; Ernennen bleibt bei der Org, damit niemand sich selbst Rechte gibt                                         | Ernennen auch durch Verwalter freigeben                |
-| P3  | **Team Key bei D36 zusätzlich am Org Key**                                                                         | Admins können immer bestätigen und rotieren; kein Team geht verloren, wenn alle Mitglieder gehen                                         | Org-Wrap entfernen (dann `T-LK` häufiger)              |
-| P4  | **Rotation N → N+1 mit alten Grants bis zum Abschluss**                                                            | Wiederaufnehmbar, kein Eintrag wird unlesbar, der Entfernte hat seine Grants schon verloren                                              | Mehr Speicher während der Rotation                     |
-| P5  | **Neuverschlüsseln im Worker ohne Klartext in JS** (`resealItemBlob`)                                              | Weniger Klartext im Hauptthread, schneller                                                                                               | Eine Kernfunktion mehr                                 |
-| P6  | **Übernahme nach 10 Minuten ohne Heartbeat**                                                                       | Ein geschlossener Tab blockiert nicht dauerhaft; 10 Minuten reichen für jeden Stapel                                                     | Wert anpassen                                          |
-| P7  | **„Nach Austritt ändern“ über `exposedAt` und `editedAt`**                                                         | Kein Klartext am Server, keine Feldhistorie nötig; ein Eintrag verschwindet, sobald er bearbeitet wurde                                  | Auch Änderungen anderer Felder lassen ihn verschwinden |
-| P8  | **Org-Rotation markiert bei D36 alle Org-Vaults**                                                                  | Wer den Org Key hatte, konnte alle Org-Vault-Keys öffnen                                                                                 | Viele Rotationen nach dem Entfernen eines Admins       |
-| P9  | **Kein Schalter „alle Teammitglieder bestätigen“**                                                                 | Team-Verwalter decken den Bedarf; YAGNI                                                                                                  | Schalter nachrüsten                                    |
+| #   | Entscheidung                                                                                                     | Warum                                                                                                                                                                          | Kosten, falls falsch                                   |
+| --- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| P1  | **Teams in den Plugin-Tabellen, Änderungen nur über eigene Routen**; ändernde Plugin-Endpunkte gesperrt          | Gleiches Datenmodell wie WireTerm und der WireCloud-Abgleich (2e, VERTRAG 8.3); Änderungen bleiben transaktional, weil Plugin-Hooks ohne Transaktion und Request arbeiten (2a) | Plugin-Endpunkte freigeben und Hooks schreiben         |
+| P2  | **Keine Team-Rollen; Teams verwalten Org-Owner und -Admins; bestätigen dürfen alle Teammitglieder mit Team Key** | WireCloud kennt keine Team-Rollen (F5); Bestätigen durch Teammitglieder geht schnell und in beiden Modi gleich (VERTRAG 8.4)                                                   | Team-Verwalter als lokale Rolle nachrüsten             |
+| P3  | **Team Key bei D36 zusätzlich am Org Key**                                                                       | Admins können immer bestätigen und rotieren; kein Team geht verloren, wenn alle Mitglieder gehen                                                                               | Org-Wrap entfernen (dann `T-LK` häufiger)              |
+| P4  | **Rotation N → N+1 mit alten Grants bis zum Abschluss**                                                          | Wiederaufnehmbar, kein Eintrag wird unlesbar, der Entfernte hat seine Grants schon verloren                                                                                    | Mehr Speicher während der Rotation                     |
+| P5  | **Neuverschlüsseln im Worker ohne Klartext in JS** (`resealItemBlob`)                                            | Weniger Klartext im Hauptthread, schneller                                                                                                                                     | Eine Kernfunktion mehr                                 |
+| P6  | **Übernahme nach 10 Minuten ohne Heartbeat**                                                                     | Ein geschlossener Tab blockiert nicht dauerhaft; 10 Minuten reichen für jeden Stapel                                                                                           | Wert anpassen                                          |
+| P7  | **„Nach Austritt ändern“ über `exposedAt` und `editedAt`**                                                       | Kein Klartext am Server, keine Feldhistorie nötig; ein Eintrag verschwindet, sobald er bearbeitet wurde                                                                        | Auch Änderungen anderer Felder lassen ihn verschwinden |
+| P8  | **Org-Rotation markiert bei D36 alle Org-Vaults**                                                                | Wer den Org Key hatte, konnte alle Org-Vault-Keys öffnen                                                                                                                       | Viele Rotationen nach dem Entfernen eines Admins       |
 
 ---
 
