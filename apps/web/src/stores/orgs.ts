@@ -5,7 +5,7 @@ import { authClient } from '../lib/authClient';
 import { errorCode } from '../lib/errors';
 import { orgCall } from '../lib/orgAuth';
 import * as orgApi from '../lib/orgApi';
-import type { KeyRequestDto } from '../lib/orgApi';
+import type { KeyRequestDto, MemberDto } from '../lib/orgApi';
 import * as api from '../lib/vaultApi';
 import { fromB64, toB64, type OrgDto } from '../lib/vaultApi';
 import { useItemsStore } from './items';
@@ -295,12 +295,26 @@ export const useOrgsStore = defineStore('orgs', () => {
 	}
 
 	// Vault and team keys go to the org key the sync names (with its key id),
-	// org and team keys to the membership key the request names. Anything else
-	// the server asks for is skipped.
+	// org and team keys to the membership key the members list shows for the
+	// member the request names (`membersOf`, D38). Anything else the server
+	// asks for is skipped.
 	async function wrapFor(
-		request: KeyRequestDto
+		request: KeyRequestDto,
+		membersOf: (orgId: string) => Promise<MemberDto[] | null>
 	): Promise<{ envelope: string; orgKeyId?: number } | undefined> {
 		const { member, vault: target, team } = request;
+		// Never a key only the request names: it must be the listed one.
+		const listedKey = async () => {
+			if (!member) return;
+			const key = (await membersOf(request.orgId))?.find(
+				(m) => m.memberId === member.memberId
+			)?.key;
+			return key &&
+				key.keyId === member.key.keyId &&
+				key.publicKey === member.key.publicKey
+				? fromB64(key.publicKey)
+				: undefined;
+		};
 		const orgKey = list.value.find((o) => o.id === request.orgId)?.orgKey;
 		// The org key of the sync, as the request names it.
 		const toOrg =
@@ -319,10 +333,12 @@ export const useOrgsStore = defineStore('orgs', () => {
 				key.publicKey !== request.org.publicKey
 			)
 				return;
+			const to = await listedKey();
+			if (!to) return;
 			return {
 				envelope: await crypto.wrapOrgKey(
 					key.handle,
-					fromB64(member.key.publicKey),
+					to,
 					request.orgId,
 					request.keyId,
 					member.memberId
@@ -342,12 +358,13 @@ export const useOrgsStore = defineStore('orgs', () => {
 				key.publicKey !== team.publicKey
 			)
 				return;
-			if (request.kind === 'team_key')
-				return member
+			if (request.kind === 'team_key') {
+				const to = await listedKey();
+				return to && member
 					? {
 							envelope: await crypto.wrapTeamKey(
 								key.handle,
-								fromB64(member.key.publicKey),
+								to,
 								team.id,
 								key.keyId,
 								'member',
@@ -355,6 +372,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 							),
 						}
 					: undefined;
+			}
 			return toOrg
 				? {
 						envelope: await crypto.wrapTeamKey(
@@ -403,9 +421,28 @@ export const useOrgsStore = defineStore('orgs', () => {
 		requestError.value = null;
 		try {
 			const requests = await proven(() => orgApi.listKeyRequests());
+			// Each org's members list at most once per pass, and only when a
+			// request needs it; one that does not load skips those requests.
+			const lists = new Map<string, Promise<MemberDto[] | null>>();
+			const membersOf = (orgId: string) => {
+				let found = lists.get(orgId);
+				if (!found) {
+					found = proven(() => orgApi.listMembers(orgId)).catch(
+						() => null
+					);
+					lists.set(orgId, found);
+				}
+				return found;
+			};
 			for (const request of requests.slice(0, MAX_REQUESTS)) {
 				if (mine !== epoch) return;
-				const wrap = await wrapFor(request);
+				let wrap;
+				try {
+					wrap = await wrapFor(request, membersOf);
+				} catch {
+					// A malformed request (key encoding, length) is skipped.
+					continue;
+				}
 				if (!wrap) continue;
 				try {
 					await proven(() =>
