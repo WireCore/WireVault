@@ -11,12 +11,18 @@ export const vaultDto = (
 		revision: number;
 		ownerOrgId: string | null;
 		keyStale: boolean;
+		exposedAt: Date | null;
+		rotatingTo: number | null;
+		rotationBy: string | null;
+		rotationHeartbeatAt: Date | null;
 	},
-	/// The caller's path to the vault: its role and the grant it came with.
+	/// The caller's path to the vault: its role, the grant it came with and,
+	/// while a rotation runs, the grant of the same path to the old version.
 	a: {
 		role: string;
 		via: 'user' | 'member' | 'team' | 'org';
 		grant: { keyVersion: number; envelope: string; granteeId: string };
+		fromGrant?: { keyVersion: number; envelope: string } | null;
 	}
 ) => ({
 	id: v.id,
@@ -32,6 +38,21 @@ export const vaultDto = (
 	// The team whose key opens `grant`, for `via: 'team'`.
 	teamId: a.via === 'team' ? a.grant.granteeId : null,
 	keyStale: v.keyStale,
+	exposedAt: v.exposedAt,
+	// Items not rotated yet open with the old version's key (`fromGrant`).
+	rotating:
+		v.rotatingTo === null
+			? null
+			: {
+					by: v.rotationBy,
+					heartbeatAt: v.rotationHeartbeatAt,
+					fromGrant: a.fromGrant
+						? {
+								envelope: a.fromGrant.envelope,
+								keyVersion: a.fromGrant.keyVersion,
+							}
+						: null,
+				},
 });
 
 export const itemDto = (i: {
@@ -46,6 +67,7 @@ export const itemDto = (i: {
 	deletedAt: Date | null;
 	purgedAt: Date | null;
 	updatedAt: Date;
+	editedAt: Date;
 }) => ({
 	id: i.id,
 	vaultId: i.vaultId,
@@ -58,6 +80,7 @@ export const itemDto = (i: {
 	deletedAt: i.deletedAt,
 	purgedAt: i.purgedAt,
 	updatedAt: i.updatedAt,
+	editedAt: i.editedAt,
 });
 
 export const folderDto = (f: {

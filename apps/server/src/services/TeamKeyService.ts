@@ -27,6 +27,34 @@ export function assertOrgKeyId(orgKeyId: number | undefined, current: number) {
 	}
 }
 
+type Recipient = {
+	granteeType: string;
+	granteeId: string;
+	keyId: number;
+	role?: string;
+};
+
+/// A rotation wraps the new key to exactly the recipients the server computed:
+/// each once, with its role where there is one (409 RO-SET), to its current
+/// key (409 RO-VER for any other `keyId`).
+export function assertRecipients(expected: Recipient[], given: Recipient[]) {
+	const key = (r: Recipient) => `${r.granteeType}:${r.granteeId}`;
+	const wanted = new Map(expected.map((r) => [key(r), r]));
+	const seen = new Set(given.map(key));
+	if (
+		seen.size !== given.length ||
+		seen.size !== wanted.size ||
+		given.some(
+			(g) => !wanted.has(key(g)) || wanted.get(key(g))!.role !== g.role
+		)
+	) {
+		throw new HttpError(409, ErrorCodes.ROTATION_SET);
+	}
+	if (given.some((g) => wanted.get(key(g))!.keyId !== g.keyId)) {
+		throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+	}
+}
+
 /// The first key of a team (409 T-KE if it has one): the public half and the
 /// private half wrapped to the caller's membership key and, exactly while D36
 /// is on, to the current org key (400 V-IP for any other set of wraps, 409

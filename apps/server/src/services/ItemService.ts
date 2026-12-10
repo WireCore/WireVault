@@ -3,7 +3,12 @@ import { ErrorCodes } from 'utils/ErrorCodes';
 import { itemDto } from 'utils/dto';
 import { HttpError } from 'utils/http';
 import { assertRevision, conflict } from 'utils/revision';
-import { recheckLocked, requireAccess, type Role } from './VaultService';
+import {
+	recheckLocked,
+	requireAccess,
+	type Access,
+	type Role,
+} from './VaultService';
 import { Prisma } from '../generated/prisma/client';
 
 const HISTORY_MAX = 100;
@@ -18,6 +23,14 @@ type ItemFields = {
 };
 
 type Tx = Prisma.TransactionClient;
+
+/// New content goes under the vault's current key (during a rotation the new
+/// one): 409 RO-VER for any other version.
+function assertKeyVersion(version: number, access: Access) {
+	if (version !== access.vault.keyVersion) {
+		throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+	}
+}
 
 /// A vault without grant looks like a missing item: 404 IT-NF.
 async function asItemNotFound<T>(run: () => Promise<T>) {
@@ -53,13 +66,16 @@ async function change(
 	data: Record<string, unknown>,
 	inTx?: (
 		tx: Tx,
-		item: Awaited<ReturnType<typeof load>>['item']
+		item: Awaited<ReturnType<typeof load>>['item'],
+		access: Access
 	) => Promise<void>
 ) {
 	const { item, access } = await load(userId, id, need);
 	assertRevision(item.revision, expected, itemDto(item));
 	await prisma.$transaction(async (tx) => {
-		await asItemNotFound(() => recheckLocked(tx, userId, access, need));
+		const fresh = await asItemNotFound(() =>
+			recheckLocked(tx, userId, access, need)
+		);
 		const { count } = await tx.item.updateMany({
 			where: { id, revision: expected },
 			data: { ...data, revision: { increment: 1 } },
@@ -70,7 +86,7 @@ async function change(
 				? conflict(itemDto(current))
 				: notFound();
 		}
-		await inTx?.(tx, item);
+		await inTx?.(tx, item, fresh);
 	});
 	return { revision: expected + 1 };
 }
@@ -85,7 +101,8 @@ export async function create(
 	}
 	try {
 		return await prisma.$transaction(async (tx) => {
-			await recheckLocked(tx, userId, access, 'write');
+			const fresh = await recheckLocked(tx, userId, access, 'write');
+			assertKeyVersion(input.vaultKeyVersion, fresh);
 			return tx.item.create({ data: input });
 		});
 	} catch (error) {
@@ -109,31 +126,45 @@ export async function update(
 	revision: number,
 	input: Partial<ItemFields>
 ) {
-	return change(userId, id, revision, 'write', input, async (tx, item) => {
-		if (input.data === undefined || item.data === null) return;
-		// The AAD does not bind the ciphertext to a revision, so the old
-		// blob can be copied as it is.
-		await tx.itemHistory.create({
-			data: {
-				itemId: id,
-				revision: item.revision,
-				itemKeyVersion: item.itemKeyVersion,
-				schemaVersion: item.schemaVersion,
-				data: item.data,
-			},
-		});
-		const old = await tx.itemHistory.findMany({
-			where: { itemId: id },
-			orderBy: { revision: 'desc' },
-			skip: HISTORY_MAX,
-			select: { id: true },
-		});
-		if (old.length) {
-			await tx.itemHistory.deleteMany({
-				where: { id: { in: old.map((h) => h.id) } },
+	const data = { ...input, editedAt: new Date() };
+	return change(
+		userId,
+		id,
+		revision,
+		'write',
+		data,
+		async (tx, item, fresh) => {
+			// An item not rotated yet is rotated first (rotation/items).
+			assertKeyVersion(item.vaultKeyVersion, fresh);
+			assertKeyVersion(
+				input.vaultKeyVersion ?? item.vaultKeyVersion,
+				fresh
+			);
+			if (input.data === undefined || item.data === null) return;
+			// The AAD does not bind the ciphertext to a revision, so the old
+			// blob can be copied as it is.
+			await tx.itemHistory.create({
+				data: {
+					itemId: id,
+					revision: item.revision,
+					itemKeyVersion: item.itemKeyVersion,
+					schemaVersion: item.schemaVersion,
+					data: item.data,
+				},
 			});
+			const old = await tx.itemHistory.findMany({
+				where: { itemId: id },
+				orderBy: { revision: 'desc' },
+				skip: HISTORY_MAX,
+				select: { id: true },
+			});
+			if (old.length) {
+				await tx.itemHistory.deleteMany({
+					where: { id: { in: old.map((h) => h.id) } },
+				});
+			}
 		}
-	});
+	);
 }
 
 export const trash = (userId: string, id: string, revision: number) =>
@@ -205,7 +236,9 @@ export async function importItems(
 	try {
 		await prisma.$transaction(
 			async (tx) => {
-				await recheckLocked(tx, userId, access, 'write');
+				const fresh = await recheckLocked(tx, userId, access, 'write');
+				for (const e of entries)
+					assertKeyVersion(e.vaultKeyVersion, fresh);
 				const ids = entries.map((e) => e.id);
 				if (await tx.item.count({ where: { id: { in: ids } } })) {
 					throw new HttpError(409, ErrorCodes.ITEM_EXISTS);

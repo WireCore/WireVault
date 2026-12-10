@@ -32,6 +32,8 @@ export type Access = {
 	via: Via;
 	orgId: string | null;
 	vault: Vault;
+	/// While the vault rotates: the same path's grant to the old version.
+	fromGrant: VaultGrant | null;
 };
 
 /// For every vault `userId` reaches (only `vaultId`, if given) the best of
@@ -131,12 +133,21 @@ async function reachable(
 	const best = new Map<string, Access>();
 	for (const g of usable) {
 		if (best.has(g.vaultId)) continue;
+		const from = g.vault.rotatingTo === null ? 0 : g.vault.rotatingTo - 1;
 		best.set(g.vaultId, {
 			role: g.role,
 			grant: g,
 			via: g.granteeType as Via,
 			orgId: g.vault.ownerOrgId,
 			vault: g.vault,
+			fromGrant:
+				usable.find(
+					(o) =>
+						o.vaultId === g.vaultId &&
+						o.granteeType === g.granteeType &&
+						o.granteeId === g.granteeId &&
+						o.keyVersion === from
+				) ?? null,
 		});
 	}
 	return [...best.values()];
@@ -172,26 +183,85 @@ export async function lockOrg(tx: Tx, orgId: string) {
 }
 
 /// Someone lost access to `where`: the vaults need a new key, and from now on
-/// they count as exposed (`exposedAt` keeps the first time).
+/// they count as exposed (`exposedAt` keeps the first time since the last
+/// completed rotation).
 export async function exposeVaults(tx: Tx, where: Prisma.VaultWhereInput) {
 	await tx.vault.updateMany({
-		where: { AND: [where, { exposedAt: null }] },
+		where: {
+			AND: [
+				where,
+				{
+					OR: [
+						{ exposedAt: null },
+						{ exposedAt: { lt: prisma.vault.fields.rotatedAt } },
+					],
+				},
+			],
+		},
 		data: { exposedAt: new Date() },
 	});
 	await tx.vault.updateMany({ where, data: { keyStale: true } });
 }
 
 /// For an org vault: the org lock, then `need` checked again with `tx`. A
-/// caller revoked while this request waited is refused here.
+/// caller revoked while this request waited is refused here. The access as
+/// it is now (for a private vault the one given).
 export async function recheckLocked(
 	tx: Tx,
 	userId: string,
 	access: Access,
 	need: Role
 ) {
-	if (!access.orgId) return;
+	if (!access.orgId) return access;
 	await lockOrg(tx, access.orgId);
-	await requireAccess(userId, access.vault.id, need, tx);
+	return requireAccess(userId, access.vault.id, need, tx);
+}
+
+/// The live grants of one grantee across vaults, at each vault's key version
+/// and, while it rotates, the old one: what a new org or team key must
+/// re-wrap.
+export async function liveGrants(
+	tx: Tx,
+	granteeType: 'org' | 'team',
+	granteeId: string
+) {
+	const grants = await tx.vaultGrant.findMany({
+		where: { granteeType, granteeId, state: 'active' },
+		select: {
+			vaultId: true,
+			keyVersion: true,
+			vault: { select: { keyVersion: true, rotatingTo: true } },
+		},
+		orderBy: [{ vaultId: 'asc' }, { keyVersion: 'asc' }],
+	});
+	return grants
+		.filter(
+			(g) =>
+				g.keyVersion === g.vault.keyVersion ||
+				(g.vault.rotatingTo !== null &&
+					g.keyVersion === g.vault.keyVersion - 1)
+		)
+		.map((g) => ({ id: g.vaultId, keyVersion: g.keyVersion }));
+}
+
+/// The passwords to change after someone lost access are dealt with
+/// (`manage`): the vault no longer counts as exposed.
+export async function clearExposure(userId: string, id: string) {
+	const access = await requireAccess(userId, id, 'manage');
+	const request = authRequest.getStore();
+	await prisma.$transaction(async (tx) => {
+		await recheckLocked(tx, userId, access, 'manage');
+		await tx.vault.update({ where: { id }, data: { exposedAt: null } });
+		await record(tx, {
+			orgId: access.orgId,
+			actorUserId: userId,
+			action: 'vault.exposure.clear',
+			targetType: 'vault',
+			targetId: id,
+			data: { vaultId: id },
+			request,
+		});
+	});
 }
 
 export async function listForUser(userId: string) {

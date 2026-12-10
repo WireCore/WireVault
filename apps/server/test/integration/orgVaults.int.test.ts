@@ -143,6 +143,8 @@ test('a member with a membership key creates an org vault; with D36 on the orgGr
 		via: 'member',
 		teamId: null,
 		keyStale: false,
+		exposedAt: null,
+		rotating: null,
 	});
 	expect(
 		await prisma.vault.findUniqueOrThrow({ where: { id } })

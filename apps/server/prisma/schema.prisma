@@ -201,27 +201,34 @@ model SessionKeyProof {
 /// A vault. The name is a symmetric envelope under the vault key; the id comes
 /// from the client (UUIDv7).
 model Vault {
-  id               String        @id @db.Char(36)
-  ownerUserId      String?
-  owner            User?         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-  name             String        @db.Text
-  keyVersion       Int           @default(1)
-  travelSafe       Boolean       @default(false)
-  approvalRequired Boolean       @default(false)
-  revision         Int           @default(1)
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
-  grants           VaultGrant[]
-  items            Item[]
+  id                  String        @id @db.Char(36)
+  ownerUserId         String?
+  owner               User?         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name                String        @db.Text
+  keyVersion          Int           @default(1)
+  travelSafe          Boolean       @default(false)
+  approvalRequired    Boolean       @default(false)
+  revision            Int           @default(1)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  grants              VaultGrant[]
+  items               Item[]
   /// Set for an organisation vault; `ownerUserId` is then null. An
   /// organisation cannot be deleted while it still has vaults.
-  ownerOrgId       String?
-  ownerOrg         Organization? @relation(fields: [ownerOrgId], references: [id], onDelete: Restrict)
+  ownerOrgId          String?
+  ownerOrg            Organization? @relation(fields: [ownerOrgId], references: [id], onDelete: Restrict)
   /// Someone lost access: the vault key should be rotated.
-  keyStale         Boolean       @default(false)
+  keyStale            Boolean       @default(false)
   /// When someone first lost access since the last rotation: the client lists
   /// the passwords not changed since then.
-  exposedAt        DateTime?
+  exposedAt           DateTime?
+  /// While a rotation runs: the key version it moves to (= `keyVersion`),
+  /// who runs it and when their last batch came.
+  rotatingTo          Int?
+  rotationBy          String?
+  rotationHeartbeatAt DateTime?
+  /// When the last rotation completed.
+  rotatedAt           DateTime?
 
   @@index([ownerUserId])
   @@index([ownerOrgId])
@@ -261,6 +268,8 @@ model Item {
   purgedAt        DateTime?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
+  /// When the content was last edited; a rotation does not count.
+  editedAt        DateTime       @default(now())
   history         ItemHistory[]
   userMeta        ItemUserMeta[]
 

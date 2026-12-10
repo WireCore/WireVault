@@ -9,10 +9,13 @@ import {
 	remove,
 	removeMemberById,
 	rename,
+	rotate,
+	rotationInfo,
 	setKey,
+	type TeamRotationInput,
 } from 'services/TeamService';
 import type { TeamKeyInput } from 'services/TeamKeyService';
-import { id, wrapped } from 'utils/schemas';
+import { id, version, wrapped } from 'utils/schemas';
 
 type TeamParams = { Params: { teamId: string } };
 
@@ -117,6 +120,66 @@ export default (fastify: FastifyInstance) => {
 				setKey(userId, request.params.teamId, request.body)
 			);
 			return reply.status(201).send();
+		}
+	);
+
+	fastify.get<TeamParams>(
+		'/api/v1/teams/:teamId/rotation',
+		{ schema: { params: teamParams } },
+		async (request) =>
+			rotationInfo(
+				await requireUnlockedUser(request),
+				request.params.teamId
+			)
+	);
+
+	fastify.post<TeamParams & { Body: TeamRotationInput }>(
+		'/api/v1/teams/:teamId/rotation',
+		{
+			// shortcut: one request re-wraps every vault grant of the team (at
+			// most 5000); batch it if teams grow past that.
+			bodyLimit: 4 * 1024 * 1024,
+			schema: {
+				params: teamParams,
+				body: {
+					...objectOf({
+						fromKeyId: version,
+						toKeyId: version,
+						publicKey: short,
+						grants: {
+							type: 'array',
+							minItems: 1,
+							maxItems: 1000,
+							items: objectOf({
+								granteeType: {
+									type: 'string',
+									enum: ['member', 'org'],
+								},
+								granteeId: short,
+								keyId: version,
+								envelope: wrapped,
+							}),
+						},
+						vaultGrants: {
+							type: 'array',
+							maxItems: 5000,
+							items: objectOf({
+								vaultId: id,
+								keyVersion: version,
+								envelope: wrapped,
+							}),
+						},
+					}),
+					required: ['fromKeyId', 'toKeyId', 'publicKey', 'grants'],
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				rotate(userId, request.params.teamId, request.body)
+			);
+			return reply.status(204).send();
 		}
 	);
 

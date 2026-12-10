@@ -3,13 +3,14 @@ import prisma from 'database';
 import { authRequest, record, type AuditAction } from 'services/AuditService';
 import { isManager, keepingManagers, requireMember } from 'services/OrgService';
 import {
+	assertRecipients,
 	createTeamKey,
 	requestTeamKey,
 	type TeamKeyInput,
 } from 'services/TeamKeyService';
-import { exposeVaults, lockOrg } from 'services/VaultService';
+import { exposeVaults, liveGrants, lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
-import { HttpError, toBase64 } from 'utils/http';
+import { fromBase64, HttpError, toBase64 } from 'utils/http';
 import { Prisma, type Team } from '../generated/prisma/client';
 
 type Tx = Prisma.TransactionClient;
@@ -498,3 +499,184 @@ export async function listMembers(userId: string, teamId: string) {
 		teamKeyGranted: granted.has(m.id),
 	}));
 }
+
+// ---- Rotation ---------------------------------------------------------------
+
+export type TeamRotationInput = {
+	fromKeyId: number;
+	toKeyId: number;
+	publicKey: string;
+	grants: {
+		granteeType: string;
+		granteeId: string;
+		keyId: number;
+		envelope: string;
+	}[];
+	vaultGrants?: { vaultId: string; keyVersion: number; envelope: string }[];
+};
+
+/// The current team key, for a caller who can open it (409 T-NK without one,
+/// 403 A-NATR otherwise): through their own wrap (in the team, or a manager)
+/// or, as a manager holding the org key while D36 is on, the org wrap. Then
+/// who gets the new key: every team member with a membership key and, while
+/// D36 is on, the org key (409 RO-ORD while that is stale); and the team's
+/// vault grants of each live key version, to re-wrap.
+async function teamRotation(
+	tx: Tx,
+	team: Team,
+	caller: MemberRef & { role: string }
+) {
+	const orgId = team.organizationId;
+	const key = await tx.teamKey.findUnique({ where: { teamId: team.id } });
+	if (!key) throw new HttpError(409, ErrorCodes.TEAM_NO_KEY);
+	const orgKey = await tx.orgKey.findUniqueOrThrow({ where: { orgId } });
+	const d36 = orgKey.adminsSeeAllVaults;
+	const wraps = await tx.teamKeyGrant.findMany({
+		where: {
+			teamId: team.id,
+			keyId: key.keyId,
+			OR: [
+				{ granteeType: 'member', granteeId: caller.id },
+				{ granteeType: 'org', granteeId: orgId },
+			],
+		},
+	});
+	const manager = isManager(caller.role);
+	const own =
+		wraps.some((w) => w.granteeType === 'member') &&
+		(manager ||
+			(await tx.teamMember.count({
+				where: { teamId: team.id, userId: caller.userId },
+			})) > 0);
+	const viaOrg =
+		d36 &&
+		manager &&
+		wraps.some((w) => w.granteeType === 'org') &&
+		(await tx.orgKeyGrant.count({
+			where: { memberId: caller.id, keyId: orgKey.keyId },
+		})) > 0;
+	if (!own && !viaOrg) {
+		throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
+	}
+	if (d36 && orgKey.stale)
+		throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
+	const users = await tx.teamMember.findMany({
+		where: { teamId: team.id },
+		select: { userId: true },
+	});
+	const members = await tx.member.findMany({
+		where: {
+			organizationId: orgId,
+			userId: { in: users.map((u) => u.userId) },
+			membershipKey: { isNot: null },
+		},
+		include: { membershipKey: true },
+		orderBy: { createdAt: 'asc' },
+	});
+	const recipients = [
+		...members.map((m) => ({
+			granteeType: 'member',
+			granteeId: m.id,
+			keyId: m.membershipKey!.keyId,
+			publicKey: m.membershipKey!.publicKey,
+		})),
+		...(d36
+			? [
+					{
+						granteeType: 'org',
+						granteeId: orgId,
+						keyId: orgKey.keyId,
+						publicKey: orgKey.publicKey,
+					},
+				]
+			: []),
+	];
+	return { key, recipients, vaults: await liveGrants(tx, 'team', team.id) };
+}
+
+/// What a new team key needs: the key ids, the recipients and the vault
+/// grants to re-wrap.
+export async function rotationInfo(userId: string, teamId: string) {
+	const { team, caller } = await requireTeam(userId, teamId, false);
+	const { key, recipients, vaults } = await teamRotation(
+		prisma,
+		team,
+		caller
+	);
+	return {
+		fromKeyId: key.keyId,
+		toKeyId: key.keyId + 1,
+		recipients: recipients.map((r) => ({
+			...r,
+			publicKey: toBase64(r.publicKey),
+		})),
+		vaults,
+	};
+}
+
+/// A new team key `keyId + 1` (409 RO-VER otherwise), wrapped to exactly the
+/// recipients (409 RO-SET, RO-VER for a wrap to another key). Every old wrap
+/// of the team goes, older keys and org wraps included: a leftover org wrap
+/// would mark the team stale again when the org key goes. The team's vault
+/// grants move to the new key (`vaultGrants`, exactly the live ones, 409
+/// RO-SET), so that no vault is lost with the old one.
+export const rotate = (
+	userId: string,
+	teamId: string,
+	input: TeamRotationInput
+) =>
+	changeTeam(userId, teamId, false, async (tx, { team, caller }) => {
+		const { key, recipients, vaults } = await teamRotation(
+			tx,
+			team,
+			caller
+		);
+		if (input.fromKeyId !== key.keyId || input.toKeyId !== key.keyId + 1) {
+			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+		}
+		assertRecipients(recipients, input.grants);
+		const vaultGrants = input.vaultGrants ?? [];
+		const given = new Set(
+			vaultGrants.map((g) => `${g.vaultId}:${g.keyVersion}`)
+		);
+		if (
+			given.size !== vaultGrants.length ||
+			given.size !== vaults.length ||
+			!vaults.every((v) => given.has(`${v.id}:${v.keyVersion}`))
+		) {
+			throw new HttpError(409, ErrorCodes.ROTATION_SET);
+		}
+		const publicKey = fromBase64(input.publicKey, 'publicKey', 32);
+		await tx.keyRequest.deleteMany({
+			where: { teamId: team.id, kind: { in: ['team_key', 'team_org'] } },
+		});
+		await tx.teamKeyGrant.deleteMany({ where: { teamId: team.id } });
+		await tx.teamKey.update({
+			where: { teamId: team.id },
+			data: { keyId: input.toKeyId, publicKey, stale: false },
+		});
+		await tx.teamKeyGrant.createMany({
+			data: input.grants.map((g) => ({
+				teamId: team.id,
+				granteeType: g.granteeType,
+				granteeId: g.granteeId,
+				keyId: input.toKeyId,
+				envelope: g.envelope,
+			})),
+		});
+		for (const g of vaultGrants) {
+			await tx.vaultGrant.updateMany({
+				where: {
+					vaultId: g.vaultId,
+					granteeType: 'team',
+					granteeId: team.id,
+					keyVersion: g.keyVersion,
+				},
+				data: { envelope: g.envelope },
+			});
+		}
+		await audit(tx, team, userId, 'teamkey.rotate', {
+			fromKeyId: key.keyId,
+			keyId: input.toKeyId,
+		});
+	});

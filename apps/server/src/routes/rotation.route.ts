@@ -1,0 +1,164 @@
+import { FastifyInstance } from 'fastify';
+import { authRequest } from 'services/AuditService';
+import { requireUnlockedUser } from 'services/AuthService';
+import {
+	complete,
+	fillGrants,
+	info,
+	rotateItems,
+	start,
+	type RotationGrant,
+	type RotationItem,
+} from 'services/RotationService';
+import {
+	id,
+	idParams,
+	ITEM_DATA_MAX,
+	sealed,
+	version,
+	wrapped,
+} from 'utils/schemas';
+
+type Params = { Params: { id: string } };
+
+const objectOf = (
+	properties: Record<string, unknown>,
+	required = Object.keys(properties)
+) => ({ type: 'object', required, additionalProperties: false, properties });
+
+/// The new vault key, wrapped to one recipient's current key (`keyId`).
+const grants = {
+	type: 'array',
+	maxItems: 1000,
+	items: objectOf({
+		granteeType: { type: 'string', enum: ['member', 'team', 'org'] },
+		granteeId: { type: 'string', maxLength: 64 },
+		role: { type: 'string', enum: ['read', 'write', 'manage'] },
+		keyId: version,
+		envelope: wrapped,
+	}),
+};
+
+/// A rotated item; a tombstone has only `id`, `revision` and the version.
+const item = objectOf(
+	{
+		id,
+		revision: { type: 'integer', minimum: 1 },
+		itemKey: sealed(512),
+		itemKeyVersion: version,
+		vaultKeyVersion: version,
+		data: sealed(ITEM_DATA_MAX),
+		history: {
+			type: 'array',
+			maxItems: 100,
+			items: objectOf({
+				revision: { type: 'integer', minimum: 1 },
+				data: sealed(ITEM_DATA_MAX),
+				itemKeyVersion: version,
+			}),
+		},
+	},
+	['id', 'revision', 'vaultKeyVersion']
+);
+
+/// Vault key rotation in resumable batches (`services/RotationService`).
+export default (fastify: FastifyInstance) => {
+	fastify.get<Params>(
+		'/api/v1/vaults/:id/rotation',
+		{ schema: { params: idParams } },
+		async (request) =>
+			info(await requireUnlockedUser(request), request.params.id)
+	);
+
+	fastify.post<
+		Params & {
+			Body: {
+				fromVersion: number;
+				toVersion: number;
+				name?: string;
+				grants?: RotationGrant[];
+			};
+		}
+	>(
+		'/api/v1/vaults/:id/rotation',
+		{
+			schema: {
+				params: idParams,
+				// `name` and `grants` start a rotation; without them it is a
+				// takeover.
+				body: objectOf(
+					{
+						fromVersion: version,
+						toVersion: version,
+						name: sealed(512),
+						grants,
+					},
+					['fromVersion', 'toVersion']
+				),
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await start(userId, request.params.id, request.body);
+			return reply.status(204).send();
+		}
+	);
+
+	fastify.post<Params & { Body: { items: RotationItem[] } }>(
+		'/api/v1/vaults/:id/rotation/items',
+		{
+			bodyLimit: 4 * 1024 * 1024,
+			schema: {
+				params: idParams,
+				body: objectOf({
+					items: {
+						type: 'array',
+						minItems: 1,
+						maxItems: 50,
+						items: item,
+					},
+				}),
+			},
+		},
+		async (request) =>
+			rotateItems(
+				await requireUnlockedUser(request),
+				request.params.id,
+				request.body.items
+			)
+	);
+
+	fastify.put<
+		Params & { Body: { toVersion: number; grants: RotationGrant[] } }
+	>(
+		'/api/v1/vaults/:id/rotation/grants',
+		{
+			schema: {
+				params: idParams,
+				body: objectOf({ toVersion: version, grants }),
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await fillGrants(userId, request.params.id, request.body);
+			return reply.status(204).send();
+		}
+	);
+
+	fastify.post<Params & { Body: { toVersion: number } }>(
+		'/api/v1/vaults/:id/rotation/complete',
+		{
+			schema: {
+				params: idParams,
+				body: objectOf({ toVersion: version }),
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				complete(userId, request.params.id, request.body.toVersion)
+			);
+			return reply.status(204).send();
+		}
+	);
+};

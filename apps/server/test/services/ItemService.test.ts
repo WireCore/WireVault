@@ -68,7 +68,11 @@ test('update stores the previous data in ItemHistory and keeps at most 100', asy
 	});
 	expect(prismaMock.item.updateMany).toHaveBeenCalledWith({
 		where: { id: 'i1', revision: 4 },
-		data: { data: 'new', revision: { increment: 1 } },
+		data: {
+			data: 'new',
+			editedAt: expect.any(Date),
+			revision: { increment: 1 },
+		},
 	});
 	expect(prismaMock.itemHistory.create).toHaveBeenCalledWith({
 		data: {
