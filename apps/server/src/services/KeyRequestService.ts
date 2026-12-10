@@ -5,6 +5,8 @@ import { toLocale } from 'lib/locale';
 import { sendOrgKeyGrantedMail } from 'lib/mails';
 import { authRequest, record } from 'services/AuditService';
 import { isManager } from 'services/OrgService';
+import { assertOrgKeyId } from 'services/TeamKeyService';
+import { requireAccess } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import type { Prisma } from '../generated/prisma/client';
@@ -69,25 +71,27 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 		};
 	}
 	if (req.kind === 'vault_org') {
-		// Whoever can open the vault key: a member with `manage`, or an admin
-		// through the org grant.
-		const grants = await tx.vaultGrant.findMany({
-			where: {
-				vaultId: req.vaultId,
-				state: 'active',
-				OR: [
-					{
-						granteeType: 'member',
-						granteeId: caller.id,
-						role: 'manage',
-					},
-					{ granteeType: 'org', granteeId: req.orgId },
-				],
-			},
-		});
-		const manages = grants.some((g) => g.granteeType === 'member');
-		const orgGrant = grants.some((g) => g.granteeType === 'org');
-		if (!manages && !(holdsOrgKey && orgGrant)) return 'forbidden';
+		// Whoever manages the vault by any path (member, team or org grant)
+		// can open its key.
+		const manages = await requireAccess(
+			caller.userId,
+			req.vaultId,
+			'manage',
+			tx
+		).then(
+			() => true,
+			() => false
+		);
+		if (!manages) return 'forbidden';
+		const orgGrant =
+			(await tx.vaultGrant.count({
+				where: {
+					vaultId: req.vaultId,
+					granteeType: 'org',
+					granteeId: req.orgId,
+					state: 'active',
+				},
+			})) > 0;
 		const vault = await tx.vault.findFirst({
 			where: { id: req.vaultId, ownerOrgId: req.orgId },
 		});
@@ -218,8 +222,15 @@ export async function listForUser(userId: string) {
 /// Stores the wrap a request asked for. The request row is locked first, and
 /// for `org_key` and `team_key` the member row too: a role change or removal
 /// either waits for this commit (and then deletes the new grant) or is seen
-/// here (409 KR-GONE, the request is deleted).
-export async function fulfil(userId: string, id: string, envelope: string) {
+/// here (409 KR-GONE, the request is deleted). A wrap to the org key
+/// (`vault_org`, `team_org`) names the org key id it was made for (400 V-IP
+/// without, 409 RO-VER for an older key).
+export async function fulfil(
+	userId: string,
+	id: string,
+	envelope: string,
+	orgKeyId?: number
+) {
 	const request = authRequest.getStore();
 	const outcome = await prisma.$transaction(async (tx) => {
 		const [req] = await tx.$queryRaw<Request[]>`
@@ -238,6 +249,13 @@ export async function fulfil(userId: string, id: string, envelope: string) {
 		if (!caller) return 'forbidden';
 		const found = await assess(tx, req, caller);
 		if (found === 'forbidden') return found;
+		if (
+			found !== 'gone' &&
+			found.kind !== 'org_key' &&
+			found.kind !== 'team_key'
+		) {
+			assertOrgKeyId(orgKeyId, found.orgKey.keyId);
+		}
 		await tx.keyRequest.delete({ where: { id } });
 		if (found === 'gone') return found;
 		if (found.kind === 'org_key') {

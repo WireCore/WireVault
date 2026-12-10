@@ -174,7 +174,10 @@ const keyRequests = async (who: Who) => {
 };
 
 const fulfil = (who: Who, id: string) =>
-	api('POST', `/api/v1/key-requests/${id}`, who, { envelope: WRAP });
+	api('POST', `/api/v1/key-requests/${id}`, who, {
+		envelope: WRAP,
+		orgKeyId: 1,
+	});
 
 /// An org vault written straight to the database (POST /vaults with an org
 /// comes with task 4): member grants and, unless `orgGrant` is false, the

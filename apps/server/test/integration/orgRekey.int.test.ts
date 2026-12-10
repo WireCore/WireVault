@@ -39,7 +39,11 @@ const rekey = (
 	who: Who,
 	orgId: string,
 	members: string[],
-	opts: { keyId?: number; teams?: string[] } = {}
+	opts: {
+		keyId?: number;
+		teams?: string[];
+		vaults?: { id: string; keyVersion: number }[];
+	} = {}
 ) =>
 	api('POST', `/api/v1/orgs/${orgId}/keys/rekey`, who, {
 		keyId: opts.keyId ?? 2,
@@ -51,7 +55,17 @@ const rekey = (
 				envelope: WRAP,
 			})),
 		}),
+		...(opts.vaults && {
+			vaultOrgGrants: opts.vaults.map((v) => ({
+				vaultId: v.id,
+				keyVersion: v.keyVersion,
+				envelope: REWRAP,
+			})),
+		}),
 	});
+
+/// A wrap to the new org key, told apart from `WRAP`.
+const REWRAP = 'wv1.x25519-xc20p.AAAA.BBBB.DDDD';
 
 const setRole = (by: Who, orgId: string, member: string, role: string) =>
 	auth('organization/update-member-role', by, {
@@ -74,7 +88,12 @@ async function createTeam(who: Who, orgId: string) {
 					granteeId: await memberId(orgId, who),
 					envelope: WRAP,
 				},
-				{ granteeType: 'org', granteeId: orgId, envelope: WRAP },
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
 			],
 		},
 	});
@@ -169,6 +188,26 @@ test('rekey of an orphaned org key: any org manager may; grants must equal the m
 	});
 	expect(vault.keyStale).toBe(true);
 	expect(vault.exposedAt).not.toBeNull();
+	// Nobody could re-wrap the org grant: it goes, and is asked for again.
+	expect(
+		await prisma.vaultGrant.count({ where: { granteeType: 'org' } })
+	).toBe(0);
+	expect(
+		await prisma.keyRequest.findMany({
+			where: { kind: 'vault_org' },
+			select: { vaultId: true, keyId: true },
+		})
+	).toEqual([{ vaultId, keyId: 2 }]);
+	// The dead org grant no longer manages the vault.
+	const ownerGrant = await prisma.vaultGrant.findFirstOrThrow({
+		where: { vaultId, granteeId: ownerId },
+	});
+	const last = await api(
+		'DELETE',
+		`/api/v1/vaults/${vaultId}/grants/${ownerGrant.id}`,
+		owner
+	);
+	expect([last.statusCode, last.json().code]).toEqual([409, 'O-LM']);
 	// The team's org wrap was made for the old key: gone, asked for again.
 	expect(
 		await prisma.teamKeyGrant.count({
@@ -332,4 +371,212 @@ test('releaseAfter writes the audit event even when its cleanup fails', async ()
 			where: { orgId, action: 'member.remove', targetId: member.id },
 		})
 	).toBe(1);
+});
+
+test('a stale rekey re-wraps every vault org grant (vaultOrgGrants, else RO-SET); the new holder opens the vault via org', async () => {
+	const owner = await account('owner');
+	const a = await account('a');
+	const b = await account('b');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const aId = await join(owner, orgId, a, 'admin');
+	const bId = await join(owner, orgId, b, 'admin');
+	await setMembershipKey(a, orgId, pub(3));
+	await setMembershipKey(b, orgId, pub(4));
+	await grantOrgKeys(owner);
+	const v1 = (await createOrgVault(owner, orgId)).json<{ id: string }>().id;
+	const v2 = (await createOrgVault(owner, orgId)).json<{ id: string }>().id;
+	await prisma.vault.update({ where: { id: v2 }, data: { keyVersion: 3 } });
+	await prisma.vaultGrant.updateMany({
+		where: { vaultId: v2 },
+		data: { keyVersion: 3 },
+	});
+	expect((await setRole(owner, orgId, bId, 'member')).statusCode).toBe(200);
+	const recipients = [ownerId, aId];
+
+	const info = (await rekeyInfo(a, orgId)).json<
+		Rekey & { vaults: unknown }
+	>();
+	expect(info.vaults).toEqual(
+		[
+			{ id: v1, keyVersion: 1 },
+			{ id: v2, keyVersion: 3 },
+		].sort((x, y) => (x.id < y.id ? -1 : 1))
+	);
+	const both = [
+		{ id: v1, keyVersion: 1 },
+		{ id: v2, keyVersion: 3 },
+	];
+	for (const vaults of [
+		undefined,
+		[both[0]],
+		[...both, { id: uuid7(), keyVersion: 1 }],
+		[both[0], { id: v2, keyVersion: 1 }],
+		[...both, both[0]],
+	]) {
+		const refused = await rekey(a, orgId, recipients, { vaults });
+		expect([refused.statusCode, refused.json().code]).toEqual([
+			409,
+			'RO-SET',
+		]);
+	}
+	expect((await orgKeyOf(orgId)).keyId).toBe(1);
+
+	const done = await rekey(a, orgId, recipients, { vaults: both });
+	expect(done.statusCode).toBe(204);
+	const orgGrants = await prisma.vaultGrant.findMany({
+		where: { granteeType: 'org' },
+	});
+	expect(orgGrants.map((g) => g.envelope)).toEqual([REWRAP, REWRAP]);
+	const sync = await api('GET', '/api/v1/sync', a);
+	expect(
+		sync
+			.json<{ vaults: { id: string; via: string; grant: unknown }[] }>()
+			.vaults.find((v) => v.id === v1)
+	).toMatchObject({ via: 'org', grant: { envelope: REWRAP, keyVersion: 1 } });
+	// Still to be rotated: b could open the old org key.
+	expect(
+		(await prisma.vault.findUniqueOrThrow({ where: { id: v1 } })).keyStale
+	).toBe(true);
+});
+
+test('after an orphaned rekey a member who manages the vault through a team answers its vault_org request', async () => {
+	const owner = await account('owner');
+	const alice = await account('alice');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const aliceId = await join(owner, orgId, alice, 'member');
+	await setMembershipKey(alice, orgId, pub(3));
+	const teamId = await createTeam(owner, orgId);
+	expect(
+		(
+			await api('POST', `/api/v1/teams/${teamId}/members`, owner, {
+				memberId: aliceId,
+			})
+		).statusCode
+	).toBe(204);
+	await prisma.teamKeyGrant.create({
+		data: {
+			teamId,
+			granteeType: 'member',
+			granteeId: aliceId,
+			keyId: 1,
+			envelope: WRAP,
+		},
+	});
+	const vaultId = (await createOrgVault(owner, orgId)).json<{ id: string }>()
+		.id;
+	expect(
+		(
+			await api('POST', `/api/v1/vaults/${vaultId}/grants`, owner, {
+				teamId,
+				role: 'manage',
+				keyVersion: 1,
+				envelope: WRAP,
+			})
+		).statusCode
+	).toBe(201);
+	await prisma.orgKeyGrant.deleteMany({ where: { orgId } });
+	expect(
+		(await rekey(owner, orgId, [await memberId(orgId, owner)])).statusCode
+	).toBe(204);
+
+	const req = await prisma.keyRequest.findFirstOrThrow({
+		where: { kind: 'vault_org', vaultId },
+	});
+	const listed = await api('GET', '/api/v1/key-requests', alice);
+	expect(listed.json<{ id: string }[]>().map((r) => r.id)).toContain(req.id);
+	const done = await api('POST', `/api/v1/key-requests/${req.id}`, alice, {
+		envelope: REWRAP,
+		orgKeyId: 2,
+	});
+	expect(done.statusCode).toBe(204);
+	expect(
+		(
+			await prisma.vaultGrant.findFirstOrThrow({
+				where: { vaultId, granteeType: 'org' },
+			})
+		).envelope
+	).toBe(REWRAP);
+});
+
+test('wraps to the org key name the org key id they were made for: an old id is RO-VER (vault create, team create, team key, vault_org and team_org fulfilment)', async () => {
+	const owner = await account('owner');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const teamId = await createTeam(owner, orgId);
+	const vaultId = (await createOrgVault(owner, orgId)).json<{ id: string }>()
+		.id;
+	// The org key moves on to keyId 2 while clients still wrap to 1.
+	await prisma.orgKeyGrant.deleteMany({ where: { orgId } });
+	expect((await rekey(owner, orgId, [ownerId])).statusCode).toBe(204);
+	const all = await prisma.team.findFirstOrThrow({
+		where: { organizationId: orgId, kind: 'all' },
+	});
+	const teamGrants = (orgKeyId?: number) => [
+		{ granteeType: 'member', granteeId: ownerId, envelope: WRAP },
+		{
+			granteeType: 'org',
+			granteeId: orgId,
+			envelope: WRAP,
+			...(orgKeyId !== undefined && { orgKeyId }),
+		},
+	];
+	const calls = (orgKeyId?: number) => [
+		api('POST', '/api/v1/vaults', owner, {
+			id: uuid7(),
+			name: 'wv1.xc20p.AAAA.BBBB',
+			keyVersion: 1,
+			orgId,
+			grant: { envelope: WRAP },
+			orgGrant: {
+				envelope: WRAP,
+				...(orgKeyId !== undefined && { orgKeyId }),
+			},
+		}),
+		api('POST', `/api/v1/orgs/${orgId}/teams`, owner, {
+			id: uuid7(),
+			name: 'Ops',
+			key: { keyId: 1, publicKey: pub(7), grants: teamGrants(orgKeyId) },
+		}),
+		api('PUT', `/api/v1/teams/${all.id}/keys`, owner, {
+			keyId: 1,
+			publicKey: pub(8),
+			grants: teamGrants(orgKeyId),
+		}),
+	];
+	for (const response of await Promise.all(calls(1))) {
+		expect([response.statusCode, response.json().code]).toEqual([
+			409,
+			'RO-VER',
+		]);
+	}
+	for (const response of await Promise.all(calls(undefined))) {
+		expect(response.statusCode).toBe(400);
+	}
+	const vaultOrg = await prisma.keyRequest.findFirstOrThrow({
+		where: { kind: 'vault_org', vaultId },
+	});
+	const teamOrg = await prisma.keyRequest.findFirstOrThrow({
+		where: { kind: 'team_org', teamId },
+	});
+	for (const req of [vaultOrg, teamOrg]) {
+		const url = `/api/v1/key-requests/${req.id}`;
+		const old = await api('POST', url, owner, {
+			envelope: WRAP,
+			orgKeyId: 1,
+		});
+		expect([old.statusCode, old.json().code]).toEqual([409, 'RO-VER']);
+		const missing = await api('POST', url, owner, { envelope: WRAP });
+		expect(missing.statusCode).toBe(400);
+		expect(
+			(await api('POST', url, owner, { envelope: WRAP, orgKeyId: 2 }))
+				.statusCode
+		).toBe(204);
+	}
+	for (const response of await Promise.all(calls(2))) {
+		expect(response.statusCode).toBe(201);
+	}
 });

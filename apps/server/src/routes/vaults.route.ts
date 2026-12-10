@@ -31,7 +31,7 @@ export default (fastify: FastifyInstance) => {
 			keyVersion: number;
 			grant: { envelope: string };
 			orgId?: string;
-			orgGrant?: { envelope: string };
+			orgGrant?: { envelope: string; orgKeyId: number };
 		};
 	}>(
 		'/api/v1/vaults',
@@ -50,7 +50,15 @@ export default (fastify: FastifyInstance) => {
 						// caller's membership key and `orgGrant` to the org key.
 						grant: envelope,
 						orgId: { type: 'string', maxLength: 64 },
-						orgGrant: envelope,
+						// With the org key id it was wrapped to.
+						orgGrant: {
+							...envelope,
+							required: ['envelope', 'orgKeyId'],
+							properties: {
+								envelope: wrapped,
+								orgKeyId: { type: 'integer', minimum: 1 },
+							},
+						},
 					},
 				},
 			},

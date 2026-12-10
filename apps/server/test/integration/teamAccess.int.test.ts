@@ -54,7 +54,14 @@ async function createTeam(who: Who, orgId: string, org = true) {
 			grants: [
 				{ granteeType: 'member', granteeId: mid, envelope: WRAP },
 				...(org
-					? [{ granteeType: 'org', granteeId: orgId, envelope: WRAP }]
+					? [
+							{
+								granteeType: 'org',
+								granteeId: orgId,
+								envelope: WRAP,
+								orgKeyId: 1,
+							},
+						]
 					: []),
 			],
 		},
@@ -619,4 +626,103 @@ test('item writes in an org vault re-check access after the org lock (revoked wr
 		).toBe(revision);
 		expect((await restore()).statusCode).toBe(201);
 	}
+});
+
+test('leaving or being removed from a team, or a demotion dropping a wrap, that leaves a vault without a manager is O-LM (the demotion is reverted)', async () => {
+	const owner = await account('owner');
+	const alice = await account('alice');
+	const a = await account('a');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const aliceId = await join(owner, orgId, alice, 'member');
+	const aId = await join(owner, orgId, a, 'admin');
+	await setMembershipKey(alice, orgId, pub(3));
+	await setMembershipKey(a, orgId, pub(4));
+	// D36 off: the team grant is the only manager of the vault.
+	expect((await setPolicy(owner, orgId, false)).statusCode).toBe(204);
+	const teamId = await createTeam(owner, orgId, false);
+	await addToTeam(owner, teamId, aliceId);
+	await giveTeamKey(teamId, aliceId);
+	expect(
+		(
+			await api(
+				'DELETE',
+				`/api/v1/teams/${teamId}/members/${ownerId}`,
+				owner
+			)
+		).statusCode
+	).toBe(204);
+	const vaultId = await orgVault(owner, orgId, false);
+	await shareWithTeam(owner, vaultId, teamId, 'manage');
+	await prisma.vaultGrant.deleteMany({
+		where: { vaultId, granteeType: 'member' },
+	});
+
+	// alice is the team's only member and only holder.
+	const wrapsBefore = await prisma.teamKeyGrant.count({ where: { teamId } });
+	for (const refused of [
+		await api(
+			'DELETE',
+			`/api/v1/teams/${teamId}/members/${aliceId}`,
+			alice
+		),
+		await api(
+			'DELETE',
+			`/api/v1/teams/${teamId}/members/${aliceId}`,
+			owner
+		),
+	]) {
+		expect([refused.statusCode, refused.json()]).toEqual([
+			409,
+			expect.objectContaining({ code: 'O-LM', vaultIds: [vaultId] }),
+		]);
+	}
+	expect(
+		await prisma.teamMember.count({ where: { teamId, userId: alice.id } })
+	).toBe(1);
+	expect(await prisma.teamKeyGrant.count({ where: { teamId } })).toBe(
+		wrapsBefore
+	);
+
+	// a holds the only wrap of a team without members that manages another
+	// vault; the demotion would drop it.
+	const other = await createTeam(a, orgId, false);
+	await prisma.teamMember.deleteMany({ where: { teamId: other } });
+	const vault2 = await orgVault(owner, orgId, false);
+	await prisma.vaultGrant.create({
+		data: {
+			vaultId: vault2,
+			granteeType: 'team',
+			granteeId: other,
+			role: 'manage',
+			keyVersion: 1,
+			envelope: WRAP,
+		},
+	});
+	await prisma.vaultGrant.deleteMany({
+		where: { vaultId: vault2, granteeType: 'member' },
+	});
+	const demoted = await setRole(owner, orgId, aId, 'member');
+	expect([demoted.statusCode, demoted.json()]).toEqual([
+		409,
+		expect.objectContaining({ code: 'O-LM', vaultIds: [vault2] }),
+	]);
+	expect(
+		(await prisma.member.findUniqueOrThrow({ where: { id: aId } })).role
+	).toBe('admin');
+	expect(
+		await prisma.teamKeyGrant.count({
+			where: { teamId: other, granteeId: aId },
+		})
+	).toBe(1);
+	expect(
+		(await prisma.teamKey.findUniqueOrThrow({ where: { teamId: other } }))
+			.stale
+	).toBe(false);
+	expect(
+		await prisma.auditEvent.count({
+			where: { action: 'member.role.revert', targetId: aId },
+		})
+	).toBe(1);
 });

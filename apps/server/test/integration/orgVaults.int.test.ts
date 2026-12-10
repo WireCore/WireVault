@@ -627,7 +627,10 @@ test('zero knowledge: after creating an org with keys, vaults, grants and items 
 		keyVersion: 1,
 		orgId,
 		grant: { envelope: wrapVaultKey(vk, ownerKey.publicKey, V, 1) },
-		orgGrant: { envelope: wrapVaultKey(vk, orgKey.publicKey, V, 1) },
+		orgGrant: {
+			envelope: wrapVaultKey(vk, orgKey.publicKey, V, 1),
+			orgKeyId: 1,
+		},
 	});
 	expect(created.statusCode).toBe(201);
 	const shared = await grant(

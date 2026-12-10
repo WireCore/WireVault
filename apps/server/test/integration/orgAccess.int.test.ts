@@ -90,7 +90,12 @@ beforeAll(async () => {
 					granteeId: members.owner,
 					envelope: WRAP,
 				},
-				{ granteeType: 'org', granteeId: orgId, envelope: WRAP },
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
 			],
 		},
 	});
@@ -209,7 +214,7 @@ type Call = [
 // prettier-ignore
 const MATRIX: [string, () => Call, number[]][] = [
 	//                                                                                                    own  aNK  adm  man  wri  rea  out  rem  tW   tNK  tRm
-	['create org vault', () => ['POST', '/api/v1/vaults', { id: uuid7(), name: SEALED, keyVersion: 1, orgId, grant: { envelope: WRAP }, orgGrant: { envelope: WRAP } }],
+	['create org vault', () => ['POST', '/api/v1/vaults', { id: uuid7(), name: SEALED, keyVersion: 1, orgId, grant: { envelope: WRAP }, orgGrant: { envelope: WRAP, orgKeyId: 1 } }],
 	                                                                                                      [201, 201, 201, 201, 201, 201, 404, 404, 201, 201, 201]],
 	['rename vault', () => ['PATCH', `/api/v1/vaults/${V}`, { name: SEALED }, ifMatch],                  [200, 404, 200, 200, 403, 403, 404, 404, 403, 404, 404]],
 	['delete vault', () => ['DELETE', `/api/v1/vaults/${E}`, undefined, ifMatch],                        [204, 404, 204, 204, 403, 403, 404, 404, 403, 404, 404]],

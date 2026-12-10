@@ -90,7 +90,7 @@ test('an orgGrant without orgId is 400 V-IP, not silently dropped', async () => 
 			name: 'n',
 			keyVersion: 1,
 			grant: { envelope: 'e' },
-			orgGrant: { envelope: 'e' },
+			orgGrant: { envelope: 'e', orgKeyId: 1 },
 		})
 	).rejects.toMatchObject({ status: 400, code: 'V-IP' });
 	expect(prismaMock.vault.create).not.toHaveBeenCalled();

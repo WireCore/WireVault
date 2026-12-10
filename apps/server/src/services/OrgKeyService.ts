@@ -135,8 +135,10 @@ export async function createOwnMembershipKey(
 }
 
 /// The org key, the members who get the new one (every owner and admin with a
-/// membership key), whether nobody holds the current one (`orphaned`) and
-/// whether `callerId` does.
+/// membership key), whether nobody holds the current one (`orphaned`),
+/// whether `callerId` does, and the vaults whose org grant (at the vault's
+/// key version) must be wrapped to the new key (none when orphaned: nobody
+/// can open them).
 async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
@@ -153,11 +155,37 @@ async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 		include: { membershipKey: true },
 		orderBy: { createdAt: 'asc' },
 	});
+	const orphaned = holders.length === 0;
+	const vaults = orphaned
+		? []
+		: (
+				await tx.vault.findMany({
+					where: { ownerOrgId: orgId },
+					select: {
+						id: true,
+						keyVersion: true,
+						grants: {
+							where: {
+								granteeType: 'org',
+								granteeId: orgId,
+								state: 'active',
+							},
+							select: { keyVersion: true },
+						},
+					},
+					orderBy: { id: 'asc' },
+				})
+			)
+				.filter((v) =>
+					v.grants.some((g) => g.keyVersion === v.keyVersion)
+				)
+				.map((v) => ({ id: v.id, keyVersion: v.keyVersion }));
 	return {
 		orgKey,
-		orphaned: holders.length === 0,
+		orphaned,
 		holds: holders.some((h) => h.memberId === callerId),
 		recipients,
+		vaults,
 	};
 }
 
@@ -166,7 +194,7 @@ async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 /// to it.
 export async function rekeyInfo(userId: string, orgId: string) {
 	const caller = await requireMember(userId, orgId, true);
-	const { orgKey, orphaned, recipients } = await rekeyState(
+	const { orgKey, orphaned, recipients, vaults } = await rekeyState(
 		prisma,
 		orgId,
 		caller.id
@@ -192,6 +220,7 @@ export async function rekeyInfo(userId: string, orgId: string) {
 			keyId: k.keyId,
 			publicKey: toBase64(k.publicKey),
 		})),
+		vaults,
 	};
 }
 
@@ -201,7 +230,10 @@ export async function rekeyInfo(userId: string, orgId: string) {
 /// `rekeyInfo` (409 RO-SET). The old grants go; the org wraps of team keys
 /// move with it (`teamOrgGrants`) or become `team_org` requests. A team only
 /// the old org wrap holds must move (409 T-LK). The vault org grants were
-/// made for the old key: their vaults need a new key (orphaned: exposed).
+/// made for the old key: when stale, `vaultOrgGrants` must re-wrap exactly
+/// the `vaults` of `rekeyInfo` (409 RO-SET) and replace them in place; when
+/// orphaned nobody can, so they go and become `vault_org` requests. Either
+/// way the vaults need a new key (orphaned: exposed).
 export async function rekey(
 	userId: string,
 	orgId: string,
@@ -210,6 +242,11 @@ export async function rekey(
 		publicKey: string;
 		grants: { memberId: string; envelope: string }[];
 		teamOrgGrants?: { teamId: string; envelope: string }[];
+		vaultOrgGrants?: {
+			vaultId: string;
+			keyVersion: number;
+			envelope: string;
+		}[];
 	}
 ) {
 	await requireMember(userId, orgId, true);
@@ -217,12 +254,19 @@ export async function rekey(
 	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
+		// Requests first, before any plain read starts the snapshot: a
+		// fulfilment holding one (with a wrap made for the old key) commits
+		// before, and its grant is then part of the sets checked below, or it
+		// finds the request gone.
+		await tx.keyRequest.deleteMany({
+			where: {
+				orgId,
+				kind: { in: ['org_key', 'vault_org', 'team_org'] },
+			},
+		});
 		const caller = await requireMember(userId, orgId, true, tx);
-		const { orgKey, orphaned, holds, recipients } = await rekeyState(
-			tx,
-			orgId,
-			caller.id
-		);
+		const { orgKey, orphaned, holds, recipients, vaults } =
+			await rekeyState(tx, orgId, caller.id);
 		if (!orphaned && !orgKey.stale) {
 			throw new HttpError(409, ErrorCodes.ORG_KEYS_EXIST);
 		}
@@ -237,6 +281,17 @@ export async function rekey(
 			given.size !== input.grants.length ||
 			given.size !== recipients.length ||
 			!recipients.every((r) => given.has(r.id))
+		) {
+			throw new HttpError(409, ErrorCodes.ROTATION_SET);
+		}
+		const vaultGrants = input.vaultOrgGrants ?? [];
+		const givenVaults = new Set(
+			vaultGrants.map((g) => `${g.vaultId}:${g.keyVersion}`)
+		);
+		if (
+			givenVaults.size !== vaultGrants.length ||
+			givenVaults.size !== vaults.length ||
+			!vaults.every((v) => givenVaults.has(`${v.id}:${v.keyVersion}`))
 		) {
 			throw new HttpError(409, ErrorCodes.ROTATION_SET);
 		}
@@ -284,14 +339,6 @@ export async function rekey(
 				);
 			}
 		}
-		// Requests first: a fulfilment holding one (with a wrap made for the
-		// old key) commits before the rows below change, or finds it gone.
-		await tx.keyRequest.deleteMany({
-			where: {
-				orgId,
-				kind: { in: ['org_key', 'vault_org', 'team_org'] },
-			},
-		});
 		await tx.orgKeyGrant.deleteMany({ where: { orgId } });
 		await tx.orgKey.update({
 			where: { orgId },
@@ -336,12 +383,28 @@ export async function rekey(
 				ownerOrgId: orgId,
 				grants: { some: { granteeType: 'org', granteeId: orgId } },
 			};
-			await (orphaned
-				? exposeVaults(tx, withOrgGrant)
-				: tx.vault.updateMany({
-						where: withOrgGrant,
-						data: { keyStale: true },
-					}));
+			if (orphaned) {
+				await exposeVaults(tx, withOrgGrant);
+				await tx.vaultGrant.deleteMany({
+					where: { granteeType: 'org', granteeId: orgId },
+				});
+			} else {
+				await tx.vault.updateMany({
+					where: withOrgGrant,
+					data: { keyStale: true },
+				});
+				for (const g of vaultGrants) {
+					await tx.vaultGrant.updateMany({
+						where: {
+							vaultId: g.vaultId,
+							granteeType: 'org',
+							granteeId: orgId,
+							keyVersion: g.keyVersion,
+						},
+						data: { envelope: g.envelope },
+					});
+				}
+			}
 			await requestVaultOrg(tx, orgId, input.keyId);
 			await requestTeamOrg(tx, orgId);
 		}

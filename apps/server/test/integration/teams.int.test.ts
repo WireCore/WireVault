@@ -50,6 +50,7 @@ const orgGrant = (orgId: string) => ({
 	granteeType: 'org',
 	granteeId: orgId,
 	envelope: WRAP,
+	orgKeyId: 1,
 });
 
 /// POST /orgs/:orgId/teams by `who` (member id `mid`), with the org wrap
@@ -115,7 +116,10 @@ const requestsOf = async (who: Who) => {
 	return response.json<Request[]>();
 };
 const fulfil = (who: Who, id: string) =>
-	api('POST', `/api/v1/key-requests/${id}`, who, { envelope: WRAP });
+	api('POST', `/api/v1/key-requests/${id}`, who, {
+		envelope: WRAP,
+		orgKeyId: 1,
+	});
 const teamRequest = (teamId: string, member: string) =>
 	prisma.keyRequest.findFirst({
 		where: { kind: 'team_key', teamId, memberId: member },
