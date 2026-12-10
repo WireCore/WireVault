@@ -37,6 +37,13 @@ test('an invitation mail is sent with SMTP and contains /invite/org/<id>', async
 		payload: credentials,
 	});
 	const cookie = cookies(signedIn);
+	// Organisation changes need the possession proof (K-PR).
+	const { id } = await prisma.session.findFirstOrThrow({
+		orderBy: { createdAt: 'desc' },
+	});
+	await prisma.sessionKeyProof.create({
+		data: { sessionId: id, verifiedAt: new Date() },
+	});
 	const org = await call('POST', '/api/auth/organization/create', {
 		remoteAddress: '10.10.0.3',
 		payload: { name: 'Acme', slug: 'acme' },

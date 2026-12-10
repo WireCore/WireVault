@@ -34,11 +34,25 @@ function signUp(
 	});
 }
 
+/// The session cookie of a sign-up, its session past the possession proof
+/// (organisation changes need it, K-PR).
+async function proven(response: {
+	headers: Record<string, unknown>;
+	json: <T>() => T;
+}) {
+	const { token } = response.json<{ token: string }>();
+	const { id } = await prisma.session.findUniqueOrThrow({ where: { token } });
+	await prisma.sessionKeyProof.create({
+		data: { sessionId: id, verifiedAt: new Date() },
+	});
+	return cookies(response);
+}
+
 /// The first account (instance admin) with its session cookie.
 async function admin() {
 	const response = await signUp('admin@example.com');
 	expect(response.statusCode).toBe(200);
-	return cookies(response);
+	return proven(response);
 }
 
 async function createOrg(cookie: string, slug = 'acme') {
@@ -92,7 +106,7 @@ test('any user with keys can create an organisation and becomes owner', async ()
 		data: { userId: carol.id, publicKey: Buffer.alloc(32, 1) },
 	});
 
-	const orgId = await createOrg(cookies(signedUp));
+	const orgId = await createOrg(await proven(signedUp));
 
 	const member = await prisma.member.findFirstOrThrow({
 		where: { organizationId: orgId },
@@ -199,7 +213,7 @@ test('the org invitation is still pending after sign-up and can be accepted once
 		).status
 	).toBe('pending');
 
-	const bobCookie = cookies(signedUp);
+	const bobCookie = await proven(signedUp);
 	const accepted = await post(
 		'organization/accept-invitation',
 		{ invitationId },
@@ -273,7 +287,7 @@ test('under require-2fa an account without a second factor gets 403 A-2FA on org
 	const invitationId = (await invite(cookie, orgId, 'bob@example.com')).json<{
 		id: string;
 	}>().id;
-	const bobCookie = cookies(
+	const bobCookie = await proven(
 		await signUp('bob@example.com', { orgInvitationId: invitationId })
 	);
 	await prisma.instanceSetting.create({

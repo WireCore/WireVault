@@ -212,6 +212,32 @@ test('O-LM on remove names the vaults', async () => {
 	expect(text).toContain('v9');
 });
 
+test('O-LK on remove and on leave asks to let another admin receive the org key first', async () => {
+	ui.confirm.mockResolvedValue(true);
+	const refused = { data: null, error: { code: 'O-LK', status: 409 } };
+	auth.organization.removeMember.mockResolvedValue(refused);
+	auth.organization.leave.mockResolvedValue(refused);
+	const list = await mountIt(MemberList, {
+		orgId: 'o1',
+		role: 'owner',
+		members,
+		userId: 'me',
+	});
+	await list.wrapper
+		.find('[data-testid="member-adm@x.y"] [data-testid=member-remove]')
+		.trigger('click');
+	await flushPromises();
+	expect(list.wrapper.find('[data-testid=member-error]').text()).toBe(
+		en.errors['O-LK']
+	);
+	const settings = await mountIt(OrgSettings, { org: base() });
+	await settings.wrapper.find('[data-testid=org-leave]').trigger('click');
+	await flushPromises();
+	expect(settings.wrapper.find('[data-testid=settings-error]').text()).toBe(
+		en.errors['O-LK']
+	);
+});
+
 // Invitations
 
 test('inviting without SMTP shows the link with a copy button', async () => {

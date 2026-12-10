@@ -49,7 +49,7 @@
 
 	const invite = () =>
 		run(async () => {
-			await orgCall(
+			await orgCall(() =>
 				authClient.organization.inviteMember({
 					email: email.value.trim(),
 					role: role.value as 'member' | 'admin',
@@ -61,7 +61,7 @@
 
 	const cancel = (id: string) =>
 		run(() =>
-			orgCall(
+			orgCall(() =>
 				authClient.organization.cancelInvitation({ invitationId: id })
 			)
 		);

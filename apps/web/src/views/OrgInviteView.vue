@@ -54,7 +54,7 @@
 		try {
 			const accepted = await orgCall<{
 				member?: { organizationId?: string };
-			}>(
+			}>(() =>
 				authClient.organization.acceptInvitation({
 					invitationId: id.value,
 				})

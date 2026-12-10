@@ -221,6 +221,7 @@
 		"O-NK": "The organisation has no keys yet.",
 		"O-KE": "The organisation keys exist already.",
 		"O-LM": "This would leave a vault without anyone who can manage it.",
+		"O-LK": "Nobody else holds the organisation key yet. First let another admin receive the organisation key.",
 		"O-VE": "The organisation still has vaults. Delete them first.",
 		"M-NK": "This member has no key yet. Try again later.",
 		"M-KE": "This member has a key already.",

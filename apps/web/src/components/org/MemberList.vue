@@ -60,7 +60,7 @@
 	const setRole = (m: MemberDto, role: string) =>
 		role !== m.role &&
 		run(() =>
-			orgCall(
+			orgCall(() =>
 				authClient.organization.updateMemberRole({
 					memberId: m.memberId,
 					role,
@@ -79,7 +79,7 @@
 		});
 		if (!sure) return;
 		await run(() =>
-			orgCall(
+			orgCall(() =>
 				authClient.organization.removeMember({
 					memberIdOrEmail: m.memberId,
 					organizationId: props.orgId,

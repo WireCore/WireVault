@@ -25,9 +25,12 @@ import { FRESH_MS, passkeyOptions } from 'lib/passkey';
 import { hasSecondFactor, isRequired } from 'services/TwoFactorPolicyService';
 import { authRequest, record } from 'services/AuditService';
 import {
+	assertNotSoleKeyHolder,
 	assertNoVaults,
 	invitationLink,
+	isManager,
 	release,
+	releaseAfter,
 	roleChanged,
 } from 'services/OrgService';
 
@@ -191,6 +194,27 @@ async function actorId(): Promise<string | null> {
 	return (await getSessionFromCtx(ctx as never))?.user.id ?? null;
 }
 
+/// The organisation endpoints (plugin 1.7.30) that change nothing but the
+/// session's active organisation; every other one needs the possession proof.
+const ORG_READS = new Set([
+	'/organization/get-invitation',
+	'/organization/list-invitations',
+	'/organization/list-user-invitations',
+	'/organization/check-slug',
+	'/organization/get-organization',
+	'/organization/get-full-organization',
+	'/organization/set-active',
+	'/organization/list',
+	'/organization/list-members',
+	'/organization/get-active-member',
+	'/organization/get-active-member-role',
+	'/organization/list-roles',
+	'/organization/get-role',
+	'/organization/list-teams',
+	'/organization/list-user-teams',
+	'/organization/list-team-members',
+]);
+
 /// `/organization/leave` runs none of the plugin's member hooks (1.7.30), so
 /// this does what `beforeRemoveMember` does, unless the plugin is about to
 /// refuse anyway (not a member, the last owner).
@@ -249,6 +273,20 @@ export const auth = betterAuth({
 						code: ErrorCodes.TWO_FACTOR_REQUIRED,
 						message: ErrorCodes.TWO_FACTOR_REQUIRED,
 					});
+				}
+				// Changes need the possession proof like the /api/v1 key
+				// routes (K-PR): the login password alone must not let anyone
+				// invite themselves in and receive the org key. Reads stay open.
+				if (session && !ORG_READS.has(ctx.path)) {
+					const proof = await prisma.sessionKeyProof.findUnique({
+						where: { sessionId: session.session.id },
+					});
+					if (!proof) {
+						throw new APIError('FORBIDDEN', {
+							code: ErrorCodes.KEY_PROOF_REQUIRED,
+							message: ErrorCodes.KEY_PROOF_REQUIRED,
+						});
+					}
 				}
 				if (ctx.path === '/organization/leave' && session) {
 					await beforeLeave(session.user.id, ctx.body);
@@ -322,6 +360,7 @@ export const auth = betterAuth({
 					| { id: string; organizationId: string; userId: string }
 					| undefined;
 				if (left && !isAPIError(left)) {
+					await releaseAfter(left);
 					await record(prisma, {
 						orgId: left.organizationId,
 						actorUserId: left.userId,
@@ -535,13 +574,24 @@ export const auth = betterAuth({
 						targetId: member.id,
 						request: authRequest.getStore(),
 					}),
-				// The same rule for a role change: exactly one role.
-				beforeUpdateMemberRole: async ({ newRole }) => {
+				// The same rule for a role change: exactly one role. A demotion
+				// of the only holder of the org key is refused here (O-LK); the
+				// after hook cannot refuse.
+				beforeUpdateMemberRole: async ({ member, newRole }) => {
 					if (!['owner', 'admin', 'member'].includes(newRole)) {
 						throw new APIError('BAD_REQUEST', {
 							code: ErrorCodes.INVALID_PAYLOAD,
 							message: ErrorCodes.INVALID_PAYLOAD,
 						});
+					}
+					if (isManager(member.role) && !isManager(newRole)) {
+						await asApiError(() =>
+							assertNotSoleKeyHolder(
+								prisma,
+								member.organizationId,
+								member.id
+							)
+						);
 					}
 				},
 				afterUpdateMemberRole: async ({ member, previousRole }) =>
@@ -549,15 +599,17 @@ export const auth = betterAuth({
 				// Runs after the plugin's own checks (rights, last owner).
 				beforeRemoveMember: async ({ member }) =>
 					asApiError(() => release(member)),
-				afterRemoveMember: async ({ member }) =>
-					record(prisma, {
+				afterRemoveMember: async ({ member }) => {
+					await releaseAfter(member);
+					await record(prisma, {
 						orgId: member.organizationId,
 						actorUserId: await actorId(),
 						action: 'member.remove',
 						targetType: 'member',
 						targetId: member.id,
 						request: authRequest.getStore(),
-					}),
+					});
+				},
 				// Mandatory: the plugin deletes members and invitations before
 				// the vault foreign key would stop it, without a transaction.
 				beforeDeleteOrganization: async ({ organization: org }) =>

@@ -1,6 +1,7 @@
 import prisma from 'database';
 import { PUBLIC_URL } from 'globals';
 import { authRequest, record } from 'services/AuditService';
+import { lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import type { Prisma } from '../generated/prisma/client';
@@ -158,12 +159,57 @@ async function requestVaultOrg(tx: Tx, orgId: string, keyId: number) {
 	});
 }
 
+/// 409 O-LK: the member holds the only grant of the current org key while
+/// others stay in the organisation, who could then never open it again.
+export async function assertNotSoleKeyHolder(
+	tx: Tx,
+	orgId: string,
+	memberId: string
+) {
+	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
+	if (!orgKey) return;
+	const holders = await tx.orgKeyGrant.findMany({
+		where: { orgId, keyId: orgKey.keyId },
+		select: { memberId: true },
+	});
+	if (holders.length !== 1 || holders[0].memberId !== memberId) return;
+	const others = await tx.member.count({
+		where: { organizationId: orgId, id: { not: memberId } },
+	});
+	if (others > 0) throw new HttpError(409, ErrorCodes.ORG_LAST_KEY_HOLDER);
+}
+
+/// Deletes the member's requests, vault grants, org key grant and membership
+/// key, and marks what they could read as stale.
+async function revokeMember(tx: Tx, orgId: string, memberId: string) {
+	// Requests first: a fulfilment holding the lock on one commits
+	// before the grants below are read.
+	await tx.keyRequest.deleteMany({
+		where: { orgId, kind: 'org_key', memberId },
+	});
+	const grants = await tx.$queryRaw<{ vaultId: string }[]>`
+		SELECT vaultId FROM VaultGrant
+		WHERE granteeType = 'member' AND granteeId = ${memberId} FOR UPDATE`;
+	await tx.vaultGrant.deleteMany({
+		where: { granteeType: 'member', granteeId: memberId },
+	});
+	await tx.vault.updateMany({
+		where: { id: { in: grants.map((g) => g.vaultId) } },
+		data: { keyStale: true },
+	});
+	const revoked = await tx.orgKeyGrant.deleteMany({ where: { memberId } });
+	if (revoked.count > 0) {
+		await tx.orgKey.updateMany({ where: { orgId }, data: { stale: true } });
+	}
+	await tx.membershipKey.deleteMany({ where: { memberId } });
+}
+
 /// Removing or leaving, before the plugin deletes the member row: refuses with
-/// 409 O-LM under D36 off, else deletes in one transaction the member's
-/// requests, vault grants, org key grant and membership key, and marks what
-/// they could read as stale. Done before the delete because the cascade of the
-/// member row would take the org key grant without a trace, and in the same
-/// transaction as the check so that the next removal sees it.
+/// 409 O-LM under D36 off and 409 O-LK for the only holder of the org key,
+/// else revokes everything of the member in one transaction. Done before the
+/// delete because the cascade of the member row would take the org key grant
+/// without a trace, and in the same transaction as the check so that the next
+/// removal sees it.
 export async function release(member: MemberRef) {
 	const orgId = member.organizationId;
 	await prisma.$transaction(async (tx) => {
@@ -175,31 +221,30 @@ export async function release(member: MemberRef) {
 				vaultIds,
 			});
 		}
-		// Requests first: a fulfilment holding the lock on one commits
-		// before the grants below are read.
-		await tx.keyRequest.deleteMany({
-			where: { orgId, kind: 'org_key', memberId: member.id },
+		await assertNotSoleKeyHolder(tx, orgId, member.id);
+		await revokeMember(tx, orgId, member.id);
+	});
+}
+
+/// After the plugin deleted the member: `release` again, for what an open
+/// client of theirs created in between. The cascade has taken a new org key
+/// grant by then; its audit event still tells that the org key is stale.
+export async function releaseAfter(member: MemberRef) {
+	const orgId = member.organizationId;
+	await prisma.$transaction(async (tx) => {
+		await lockOrg(tx, orgId);
+		await revokeMember(tx, orgId, member.id);
+		// shortcut: any grant ever, not only of the current keyId; enough
+		// while there is no rotation, filter by `data.keyId` with 2b.
+		const granted = await tx.auditEvent.count({
+			where: { orgId, action: 'orgkey.grant', targetId: member.id },
 		});
-		const grants = await tx.$queryRaw<{ vaultId: string }[]>`
-			SELECT vaultId FROM VaultGrant
-			WHERE granteeType = 'member' AND granteeId = ${member.id} FOR UPDATE`;
-		await tx.vaultGrant.deleteMany({
-			where: { granteeType: 'member', granteeId: member.id },
-		});
-		await tx.vault.updateMany({
-			where: { id: { in: grants.map((g) => g.vaultId) } },
-			data: { keyStale: true },
-		});
-		const revoked = await tx.orgKeyGrant.deleteMany({
-			where: { memberId: member.id },
-		});
-		if (revoked.count > 0) {
+		if (granted > 0) {
 			await tx.orgKey.updateMany({
 				where: { orgId },
 				data: { stale: true },
 			});
 		}
-		await tx.membershipKey.deleteMany({ where: { memberId: member.id } });
 	});
 }
 
@@ -213,6 +258,7 @@ export async function roleChanged(
 	const orgId = member.organizationId;
 	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
+		await lockOrg(tx, orgId);
 		if (isManager(previousRole) && !isManager(member.role)) {
 			const revoked = await tx.orgKeyGrant.deleteMany({
 				where: { memberId: member.id },
