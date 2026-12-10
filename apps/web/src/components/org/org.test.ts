@@ -11,6 +11,8 @@ const org = vi.hoisted(() => ({
 	listAudit: vi.fn(),
 	setPolicy: vi.fn(),
 	listMembers: vi.fn(),
+	createProvisioner: vi.fn(),
+	getProvisioner: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({
 	organization: {
@@ -45,6 +47,7 @@ import AuditList from './AuditList.vue';
 import InviteDialog from './InviteDialog.vue';
 import MemberList from './MemberList.vue';
 import OrgSettings from './OrgSettings.vue';
+import ProvisionerSettings from './ProvisionerSettings.vue';
 import RecoveryNotice from './RecoveryNotice.vue';
 import { useItemsStore } from '../../stores/items';
 import { useOrgsStore, type OrgInfo } from '../../stores/orgs';
@@ -543,4 +546,120 @@ test('switching recovery on asks for re-authentication on A-RA and retries', asy
 	await form.trigger('submit');
 	await flushPromises();
 	expect(org.setPolicy).toHaveBeenCalledTimes(2);
+});
+
+// Provisioner
+
+test('without a provisioner the warning and the create button show', async () => {
+	org.getProvisioner.mockResolvedValue(null);
+	const { wrapper } = await mountIt(ProvisionerSettings, { orgId: 'o1' });
+	expect(wrapper.text()).toContain(en.orgs.provisioner.hint);
+	expect(de.orgs.provisioner.hint).toContain('technisch auf die Vaults');
+	expect(wrapper.find('[data-testid=provisioner-create]').text()).toBe(
+		en.orgs.provisioner.create
+	);
+});
+
+test('creating shows the setup command once', async () => {
+	org.getProvisioner.mockResolvedValueOnce(null).mockResolvedValueOnce({
+		memberId: 'p',
+		setUp: false,
+		membershipPublicKey: null,
+		lastSeenAt: null,
+	});
+	org.createProvisioner.mockResolvedValue({
+		memberId: 'p',
+		setupToken: 'tok123',
+	});
+	const { wrapper } = await mountIt(ProvisionerSettings, { orgId: 'o1' });
+	await wrapper.find('[data-testid=provisioner-create]').trigger('click');
+	await flushPromises();
+	expect(org.createProvisioner).toHaveBeenCalledWith('o1');
+	expect(wrapper.find('[data-testid=provisioner-command]').text()).toBe(
+		`wirevault provision init --server ${window.location.origin} --token tok123`
+	);
+	expect(wrapper.text()).toContain(en.orgs.provisioner.tokenHint);
+	expect(wrapper.text()).toContain(en.orgs.provisioner.waiting);
+});
+
+test('an existing provisioner shows status, fingerprint and last seen', async () => {
+	org.getProvisioner.mockResolvedValue({
+		memberId: 'p',
+		setUp: true,
+		membershipPublicKey: 'AAAA',
+		lastSeenAt: '2026-12-10T10:00:00.000Z',
+	});
+	const { wrapper } = await mountIt(ProvisionerSettings, { orgId: 'o1' });
+	expect(wrapper.find('[data-testid=provisioner-status]').text()).toContain(
+		en.orgs.provisioner.setUp
+	);
+	expect(wrapper.find('[data-testid=fingerprint]').text()).toContain(
+		'aaaa bbbb'
+	);
+	expect(wrapper.find('[data-testid=provisioner-seen]').text()).not.toContain(
+		en.orgs.provisioner.never
+	);
+	expect(wrapper.find('[data-testid=provisioner-create]').exists()).toBe(
+		false
+	);
+});
+
+test('A-RA on creating asks for the password and repeats the call', async () => {
+	org.getProvisioner.mockResolvedValue(null);
+	org.createProvisioner
+		.mockRejectedValueOnce(
+			Object.assign(new Error('A-RA'), { code: 'A-RA' })
+		)
+		.mockResolvedValueOnce({ memberId: 'p', setupToken: 't' });
+	reauthenticate.mockResolvedValue(true);
+	const { wrapper } = await mountIt(ProvisionerSettings, { orgId: 'o1' });
+	await wrapper.find('[data-testid=provisioner-create]').trigger('click');
+	await flushPromises();
+	const form = wrapper.find('form[data-testid=reauth-form]');
+	await form.find('input[type=password]').setValue('pw');
+	await form.trigger('submit');
+	await flushPromises();
+	expect(reauthenticate).toHaveBeenCalledWith('me@x.y', 'pw');
+	expect(org.createProvisioner).toHaveBeenCalledTimes(2);
+});
+
+test('only owners and admins see the provisioner section in the settings', async () => {
+	org.getProvisioner.mockResolvedValue(null);
+	const admin = await mountIt(OrgSettings, { org: base({ role: 'admin' }) });
+	expect(admin.wrapper.find('[data-testid=provisioner]').exists()).toBe(true);
+	const plain = await mountIt(OrgSettings, { org: base({ role: 'member' }) });
+	expect(plain.wrapper.find('[data-testid=provisioner]').exists()).toBe(
+		false
+	);
+	expect(org.getProvisioner).toHaveBeenCalledTimes(1);
+});
+
+test('the provisioner has the service badge and no role select, but can be removed', async () => {
+	const { wrapper } = await mountIt(MemberList, {
+		orgId: 'o1',
+		role: 'owner',
+		userId: 'me',
+		members: [
+			...members,
+			member({
+				memberId: 'm9',
+				userId: 'u9',
+				email: 'svc@x.y',
+				role: 'member',
+				service: true,
+			}),
+		],
+	});
+	const row = wrapper.find('[data-testid="member-svc@x.y"]');
+	expect(row.find('[data-testid=member-service]').text()).toBe(
+		en.orgs.provisioner.badge
+	);
+	expect(row.find('[data-testid=member-role]').exists()).toBe(false);
+	expect(row.find('[data-testid=member-remove]').exists()).toBe(true);
+	expect(
+		wrapper
+			.find('[data-testid="member-ready@x.y"]')
+			.find('[data-testid=member-service]')
+			.exists()
+	).toBe(false);
 });
