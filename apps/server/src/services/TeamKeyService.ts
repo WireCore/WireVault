@@ -58,8 +58,8 @@ export function assertRecipients(expected: Recipient[], given: Recipient[]) {
 /// The first key of a team (409 T-KE if it has one): the public half and the
 /// private half wrapped to the caller's membership key and, exactly while D36
 /// is on, to the current org key (400 V-IP for any other set of wraps, 409
-/// RO-VER for a wrap to an older org key, 409 RO-ORD while the org key is
-/// stale). Every other
+/// RO-VER for a wrap to an older org key, 409 RO-ORD while the org key or the
+/// caller's own membership key is stale). Every other
 /// team member with a membership key then gets a `team_key` request. Call it
 /// under the org lock.
 export async function createTeamKey(
@@ -79,11 +79,12 @@ export async function createTeamKey(
 	if (orgKey.adminsSeeAllVaults && orgKey.stale) {
 		throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
 	}
-	if (
-		!(await tx.membershipKey.findUnique({ where: { memberId: caller.id } }))
-	) {
-		throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
-	}
+	const ownKey = await tx.membershipKey.findUnique({
+		where: { memberId: caller.id },
+	});
+	if (!ownKey) throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
+	// The new key would stay open to whoever lost the stale membership key.
+	if (ownKey.stale) throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
 	const expected = [
 		`member:${caller.id}`,
 		...(orgKey.adminsSeeAllVaults ? [`org:${orgId}`] : []),
