@@ -26,6 +26,8 @@ export enum ErrorCodes {
 	KEY_PROOF_FAILED = 'K-PF',
 	KEY_VERSION = 'K-VER',
 	KEY_PENDING = 'K-PEND',
+	KEY_SEALED = 'K-SEAL',
+	KEY_SET = 'K-SET',
 	// Registration
 	REGISTRATION_BUSY = 'R-BUSY',
 	INVITE_REQUIRED = 'I-RQ',

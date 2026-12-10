@@ -104,14 +104,31 @@ export default (fastify: FastifyInstance) => {
 		}
 	);
 
-	fastify.delete<{ Params: { id: string } }>(
+	// `withItems=1`: an own private vault goes with its items.
+	fastify.delete<{
+		Params: { id: string };
+		Querystring: { withItems?: '1' };
+	}>(
 		'/api/v1/vaults/:id',
-		{ schema: { params: idParams } },
+		{
+			schema: {
+				params: idParams,
+				querystring: {
+					type: 'object',
+					properties: { withItems: { type: 'string', enum: ['1'] } },
+				},
+			},
+		},
 		async (request, reply) => {
 			const userId = await requireUnlockedUser(request);
 			const revision = parseIfMatch(request.headers['if-match']);
 			await authRequest.run(request, () =>
-				remove(userId, request.params.id, revision)
+				remove(
+					userId,
+					request.params.id,
+					revision,
+					request.query.withItems === '1'
+				)
 			);
 			return reply.status(204).send();
 		}

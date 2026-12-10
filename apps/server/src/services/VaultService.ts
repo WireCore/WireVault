@@ -423,10 +423,18 @@ export async function rename(
 }
 
 /// Only an empty vault goes: every item must be a tombstone. Its `vault_org`
-/// requests go with it (they have no foreign key).
-export async function remove(userId: string, id: string, revision: number) {
+/// requests go with it (they have no foreign key). With `withItems` the
+/// caller's own private vault goes with its items and their history (one
+/// the account key can no longer open, phase 2c).
+export async function remove(
+	userId: string,
+	id: string,
+	revision: number,
+	withItems = false
+) {
 	const access = await requireAccess(userId, id, 'manage');
 	const { orgId } = access;
+	const mustBeEmpty = !(withItems && access.vault.ownerUserId === userId);
 	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
 		// The org lock first, as in `create`: a policy switched on meanwhile
@@ -440,8 +448,12 @@ export async function remove(userId: string, id: string, revision: number) {
 		}
 		// Lock the row first: an item insert takes a shared lock on it through
 		// its foreign key, so none can commit between the count and the delete.
+		// Items, their history and metas go by cascade.
 		await tx.$queryRaw`SELECT id FROM Vault WHERE id = ${id} FOR UPDATE`;
-		if (await tx.item.count({ where: { vaultId: id, purgedAt: null } })) {
+		if (
+			mustBeEmpty &&
+			(await tx.item.count({ where: { vaultId: id, purgedAt: null } }))
+		) {
 			throw new HttpError(409, ErrorCodes.VAULT_NOT_EMPTY);
 		}
 		const { count } = await tx.vault.deleteMany({
