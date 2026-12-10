@@ -3,10 +3,10 @@
 For the desktop app, the CLI and the browser extension, which build on this
 later. Everything here is taken from the running code (Phase 1a: account,
 keys, recovery; 1b: vaults, items, folders, sync; 1c: second factor, vault
-health, export and import) and has been played
+health, export and import; 2a: organisations) and has been played
 through in the browser; it is not a statement of intent. Sharing with other
-users and teams does not exist yet (the schema is prepared, see
-[Vaults and grants](#vaults-and-grants)).
+users happens only inside organisations (see
+[Organisations (2a)](#organisations-2a)); teams do not exist yet.
 
 Sources: `crates/core` (formats and flows, the single implementation of every
 cryptographic step; the web app uses it as WebAssembly), `apps/server/src`
@@ -32,6 +32,7 @@ core.
 - [Import](#import-1c)
 - [SSH export](#ssh-export-1c)
 - [Import and history routes](#import-and-history-routes-1c)
+- [Organisations (2a)](#organisations-2a)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -205,8 +206,9 @@ item key  ──▶ opens the item content                  (envelope, AAD item-
   and deleting the vault needs `manage`.
 - A vault can only be deleted when every item is purged (`409 VA-NE`).
   Creating a vault with a taken id is `409 VA-EX`.
-- `TemporaryGrant`, team keys and organisation keys do not exist yet (Phase 2
-  and later); adding them is a new migration, not a change of stored data.
+- `TemporaryGrant` and team keys do not exist yet (Phase 2b and later).
+  Member and org grants of organisation vaults are described in
+  [Organisations (2a)](#organisations-2a).
 
 ## Items (format v1)
 
@@ -348,7 +350,8 @@ migration and nothing more is wrapped. It seals folder names (AAD
 ## Sync
 
 `GET /api/v1/sync` returns everything the user can see in one answer:
-`{ vaults, items, folders, metas }`. There is no delta sync in 1b (`?since=`
+`{ vaults, items, folders, metas, orgs }` (`orgs` and the extra vault fields:
+[Organisations (2a)](#organisations-2a)). There is no delta sync in 1b (`?since=`
 comes with the desktop app); the web app keeps nothing offline.
 
 - `vaults[]`: `{ id, name, keyVersion, revision, role, grant: { envelope,
@@ -749,6 +752,256 @@ createdAt }], next }` for the history of the vault's live items, ordered by
 - Folder create, move and remove are serialized **per user** (a lock on the
   user row), which also makes the cycle check (`F-CY`) atomic.
 
+## Organisations (2a)
+
+An organisation (org) groups accounts that share vaults. 2a has owners, admins
+and members, org vaults with a grant per member, and a policy (D36) that lets
+owners and admins see every org vault. Team keys, rotation and recovery
+through the org key come later (2b, 2c). The server is the better-auth
+`organization` plugin plus the routes below; the cryptography is in
+`crates/core/src/crypto/org.rs` and reaches the web app through
+`core-wasm` (`newKeyPair`, `wrapMembershipKey`, `unwrapMembershipKey`,
+`wrapOrgKey`, `unwrapOrgKey`, `fingerprint`). Private keys stay in handles.
+
+### Key chain
+
+```
+account private key ──▶ opens the membership key   (one per member and org)
+membership key      ──▶ opens vault keys of the vaults granted to that member
+membership key      ──▶ opens the org key           (owners and admins only)
+org key             ──▶ opens vault keys of the vaults granted to the org (D36 on)
+```
+
+- The **membership key** is an X25519 key pair made by the member's client.
+  The public half is stored in the clear, the private half is wrapped to the
+  member's own public key (`MembershipKey.privateWrap`). Nobody else can open
+  it, so a vault key wrapped to a membership key is for that member only.
+- The **org key** is an X25519 key pair made by the first owner or admin's
+  client (`keyId` 1). The public half is stored in the clear. The private half
+  is stored once per owner or admin as an **`OrgKeyGrant`**: wrapped to that
+  member's membership key.
+- An org vault has `ownerOrgId` set. Its vault key is wrapped to the creator's
+  membership key (a member grant, role `manage`) and, with D36 on, also to the
+  org key (the org grant, role `manage`, `granteeType 'org'`).
+- Vault keys, items and names inside an org vault are exactly those of a
+  private vault ([Vaults and grants](#vaults-and-grants)).
+
+### AAD domains
+
+Same encoding as [AAD domains](#aad-domains).
+
+| Domain                        | Fields                                | Used for                                                               |
+| ----------------------------- | ------------------------------------- | ---------------------------------------------------------------------- |
+| `wirevault/membership-key/v1` | `user_id`, `org_id`, `key_id` (u32)   | the membership private key, wrapped to the account key                 |
+| `wirevault/org-key/v1`        | `org_id`, `key_id` (u32), `member_id` | the org private key, wrapped to one member's membership key            |
+| `wirevault/vault-key/v1`      | `vault_id`, `vault_key_version` (u32) | unchanged: also the wrap of a vault key to a membership or the org key |
+
+`wirevault/membership-recovery/v1` is reserved for 2c and unused.
+
+### Fingerprint
+
+`fingerprint(public)` is the first 16 bytes of
+`SHA-256("wirevault/fingerprint/v1" || 0x00 || public key)`, as 8 lower-case
+hex groups of 4 separated by spaces (`ab12 cd34 ...`). It is shown for the org
+key (join page, settings) and for the membership key of every member, so two
+people can compare it on the phone. A client compares it with a key it
+**opened**, not with what the server states: the web app opens the membership
+and org key with the private half and checks that its public key equals the one
+the sync names (on a mismatch the org's vaults stay hidden).
+
+### Roles and paths
+
+Org roles: `owner`, `admin`, `member` (an invitation names exactly one of
+`admin` or `member`; a role value is never a list). Owners and admins are
+**managers**.
+
+| Role   | Can                                                                                                                     |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| owner  | everything below; delete the org; promote and demote admins; the last owner cannot leave or be removed                  |
+| admin  | invite, remove members (not owners), change member roles, create org keys, grant vaults, switch D36, read the audit log |
+| member | see the member list, create org vaults, leave                                                                           |
+
+A vault can be reached through three **paths**; the sync returns one entry per
+vault (the best path: highest role, then newest key version, then `user`, then
+`member`, then `org`) with `via` set to the path:
+
+- `user`: a private vault, grant wrapped to the account key.
+- `member`: a grant for the member's membership key.
+- `org`: the org grant, only for a manager who holds an `OrgKeyGrant` of the
+  current `keyId` while D36 (`adminsSeeAllVaults`) is on.
+
+No access at all is `404 VA-NF` (also for a removed member with an open
+session); too weak a role is `403 A-NATR`. Only org vaults can be shared; a
+private vault stays private. Grants go to members, never to a user id.
+
+### Sync fields
+
+`GET /api/v1/sync` adds `orgs[]` and three fields per vault:
+
+```ts
+type VaultDto = {
+	/* as before */ orgId: string | null;
+	via: 'user' | 'member' | 'org';
+	keyStale: boolean;
+};
+type OrgDto = {
+	id: string;
+	name: string;
+	slug: string;
+	role: 'owner' | 'admin' | 'member';
+	policy: { adminsSeeAllVaults: boolean }; // true while there are no org keys yet
+	orgKey: null | {
+		keyId: number;
+		publicKey: string;
+		stale: boolean; // base64
+		grant: null | { envelope: string }; // managers holding an OrgKeyGrant of keyId
+	};
+	membership: {
+		memberId: string;
+		key: null | { keyId: number; publicKey: string; privateWrap: string };
+	};
+	pendingKeyRequests: number; // managers: all open requests of the org; members: 0
+};
+```
+
+A client opens `grant.envelope` of a vault with the key that matches `via`.
+Without that key (for example a manager still waiting for the org key) the
+vault is **hidden**, not reported as unreadable.
+
+### Joining
+
+1. A manager invites an email address: better-auth `organization/invite-member`
+   (`role` `admin` or `member`; 10 per minute). The invitation is valid for 7
+   days. With SMTP the server mails the link; without it
+   (`GET /api/v1/instance` says `mail: false`) the web app shows the link. The
+   invitation id in `/invite/org/<id>` is a bearer secret.
+2. The join page reads the public `GET /api/v1/org-invitations/:id` (no session,
+   30 per minute and address): `{ orgName, role, email, expiresAt, orgKey }`
+   (`orgKey` is `null` or `{ keyId, publicKey }`). It shows the org name, the
+   role, the org key fingerprint and the locked email address.
+3. Without an account the invitee registers: sign-up with `orgInvitationId` is
+   allowed under `REGISTRATION=invite` for exactly the invited address
+   (`403 I-EM` for another, `403 I-IV` for an unknown, used, withdrawn or
+   expired invitation). The invitation is **not** used up by the sign-up. After
+   the keys are set up the web app returns to the join page (`?to=`, local
+   paths only).
+4. The unlocked client accepts: `organization/accept-invitation`. The next sync
+   shows the org; the client creates the **membership key**
+   (`PUT /api/v1/orgs/:orgId/membership-key`).
+5. Owners and admins get the org key through a `KeyRequest` (below).
+
+Required two-factor applies to every `/api/auth/organization/*` call
+(`403 A-2FA`).
+
+### KeyRequests
+
+A `KeyRequest` is a task for an online client that holds a key. The server
+writes it, an unlocked manager's client fulfils it with a wrap the server
+cannot make. `kind` is:
+
+- `org_key`: a member became owner or admin (or created their membership key
+  as one) and has no `OrgKeyGrant`. A manager with an `OrgKeyGrant` wraps the
+  org key to the target's membership key.
+- `vault_org`: D36 was switched on while an org vault has no org grant. A
+  member with a `manage` grant (or a manager with the org key and an org grant)
+  wraps the vault key to the org key.
+
+`keyId` is the org key's `keyId` for both kinds. `memberId` and `vaultId`
+are `''` where a kind does not use them (not `null`, so that the unique index
+over kind, org, member, vault and key deduplicates). The web app answers open
+requests after every sync (so on unlock), and every 5 minutes while unlocked,
+at most 50 per pass. A client only fulfils what it can wrap with keys it has
+opened; the rest stays for someone else.
+
+### Lifecycle
+
+- **First manager**: after `organization/create` the creator's client sends
+  `PUT /api/v1/orgs/:orgId/keys` with the membership key (if missing), the org
+  key and its own `OrgKeyGrant`. D36 is on by default.
+- **Promotion** (`update-member-role` to `admin` or `owner`): an `org_key`
+  request for that member. Until a manager fulfils it, the member is waiting.
+- **Demotion** to `member`: the `OrgKeyGrant` is deleted. If one existed, the
+  org key is marked `stale` ("Rotation empfohlen", audit `orgkey.revoke`).
+- **Removal** and **leaving** (`remove-member`, `leave`; leave has its own
+  path because the plugin runs no hooks for it): under the org lock the
+  member's key requests, member grants, `OrgKeyGrant` and membership key are
+  deleted. Vaults the member held a grant on get `keyStale`; if they held an
+  `OrgKeyGrant`, the org key is `stale`. With D36 off, a removal that would
+  leave a vault without a `manage` member is refused (`409 O-LM`, `vaultIds`).
+- **D36 off** deletes all org grants and `vault_org` requests (refused with
+  `409 O-LM` if a vault would have no `manage` member); **on** creates
+  `vault_org` requests. Changing it needs a fresh session (`A-RA`).
+- **Deleting an org** needs it to hold no vaults (`409 O-VE`). Only the
+  owner can.
+- Rotation is not implemented: `keyStale` and `stale` only mark "Rotation
+  recommended"; the rotation comes with 2b.
+
+### Audit log
+
+Every change above writes an `AuditEvent` in the same transaction as the
+change (except `org.create`, see [Known limitations](#known-limitations)).
+Actions: `org.create`, `org.delete`, `org.keys.create`, `org.policy.update`,
+`member.invite`, `member.invite.cancel`, `member.join`, `member.role.update`,
+`member.remove`, `member.leave`, `member.key.create`, `orgkey.grant`,
+`orgkey.revoke`, `vault.create`, `vault.delete`, `vault.grant`,
+`vault.grant.update`, `vault.grant.revoke`, `keyrequest.fulfill`. Events carry
+ids, roles and the address and user agent of the request, never a name,
+email, envelope or private wrap. They have no foreign keys, so they outlive
+the org. Owners and admins also get a mail when an org key is shared.
+
+### Endpoints
+
+Organisation, member and invitation management is the better-auth
+`organization` plugin under `/api/auth/organization/*` (`create`,
+`update`, `delete`, `invite-member`, `cancel-invitation`, `accept-invitation`,
+`update-member-role`, `remove-member`, `leave`, `list-members`, ...). Ours, all
+under `/api/v1` and needing an unlocked session:
+
+| Method | Path                          | Who                  | Body or query                                                                           | Success                                                                                   |
+| ------ | ----------------------------- | -------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| GET    | `/org-invitations/:id`        | public (no session)  | none                                                                                    | `200 { orgName, role, email, expiresAt, orgKey }`                                         |
+| PUT    | `/orgs/:orgId/keys`           | owner, admin         | `{ keyId: 1, publicKey, membership?: { publicKey, privateWrap }, grant: { envelope } }` | `201`                                                                                     |
+| PUT    | `/orgs/:orgId/membership-key` | any member (own key) | `{ keyId: 1, publicKey, privateWrap }`                                                  | `201`                                                                                     |
+| GET    | `/orgs/:orgId/members`        | any member           | none                                                                                    | `200 [{ memberId, userId, name, email, role, joinedAt, key, orgKeyGranted }]`             |
+| GET    | `/orgs/:orgId/invitations`    | owner, admin         | none                                                                                    | `200 [{ id, email, role, status, expiresAt, link }]`                                      |
+| PATCH  | `/orgs/:orgId/policy`         | owner, admin (fresh) | `{ adminsSeeAllVaults }`                                                                | `204`                                                                                     |
+| GET    | `/orgs/:orgId/audit`          | owner, admin         | query `before` (event id), `limit` 1 to 100 (50)                                        | `200 [{ id, action, actorUserId, targetType, targetId, data, ip, userAgent, createdAt }]` |
+| GET    | `/key-requests`               | any                  | none                                                                                    | `200` what the caller can fulfil                                                          |
+| POST   | `/key-requests/:id`           | see above            | `{ envelope }`                                                                          | `204`                                                                                     |
+| POST   | `/vaults`                     | any member           | as before plus `orgId?`, `orgGrant?: { envelope }`                                      | `201` vault (`via: 'member'`)                                                             |
+| GET    | `/vaults/:id/grants`          | `manage`             | none                                                                                    | `200` member grants and the org grant                                                     |
+| POST   | `/vaults/:id/grants`          | `manage`             | `{ memberId, role, keyVersion, envelope }`                                              | `201` grant                                                                               |
+| PATCH  | `/vaults/:id/grants/:grantId` | `manage`             | `{ role }`                                                                              | `204`                                                                                     |
+| DELETE | `/vaults/:id/grants/:grantId` | `manage`             | none                                                                                    | `204` (sets `keyStale`)                                                                   |
+
+- `POST /vaults` with `orgId`: `grant` is wrapped to the caller's membership
+  key, `orgGrant` (wrapped to the org key) is required with D36 on and must be
+  absent with D36 off (`400 V-IP`).
+- Org grants cannot be changed through the grant routes (`400 V-IP`): they
+  follow the policy. `PATCH` to the same role is a no-op.
+- `DELETE /vaults/:id` on an org vault also deletes its `vault_org` requests.
+- `GET /orgs/:orgId/audit` pages by event id: `before` is the id of the last
+  event of the previous page (`400 V-IP` for an unknown id).
+
+### Errors
+
+| Code      | HTTP | Meaning                                                                   |
+| --------- | ---- | ------------------------------------------------------------------------- |
+| `O-NF`    | 404  | No such org, or the caller is not a member (also: target not a member)    |
+| `O-NK`    | 409  | The org has no keys yet                                                   |
+| `O-KE`    | 409  | The org keys exist already                                                |
+| `O-LM`    | 409  | The change would leave a vault without a `manage` member (`vaultIds`)     |
+| `O-VE`    | 409  | The org still has vaults                                                  |
+| `M-NK`    | 409  | The member has no membership key (yet, or any more)                       |
+| `M-KE`    | 409  | The member has a membership key already                                   |
+| `G-EX`    | 409  | The member has a grant on this vault already                              |
+| `G-NF`    | 404  | No such grant on this vault                                               |
+| `KR-NF`   | 404  | No such key request, or the caller may not fulfil it                      |
+| `KR-GONE` | 409  | The request is obsolete (member, vault or policy changed) and was deleted |
+
+`I-IV` and `I-EM` (invitation invalid, wrong address), `A-2FA`, `A-RA`,
+`A-NATR` and `V-IP` apply as before.
+
 ## Endpoints
 
 All under the instance's `PUBLIC_URL`. Sessions are cookies set by
@@ -950,8 +1203,8 @@ failing.
   the server sees when an item was used (timing metadata).
 - No delta sync and no offline editing yet (Phase 4); `GET /sync` returns
   everything.
-- Sharing with other users, teams and temporary grants do not exist yet; the
-  schema is prepared (`VaultGrant.granteeType`, `state`).
+- Sharing exists only for org vaults (2a). Teams and temporary grants do not
+  exist yet; the schema is prepared (`VaultGrant.granteeType`, `state`).
 - **The TOTP secret is stored on the server** (encrypted with a key derived
   from `BETTER_AUTH_SECRET`, as better-auth does it), so whoever holds the
   database and that secret can compute the codes. TOTP protects the login, not
@@ -968,3 +1221,25 @@ failing.
 - The verify-attempt limit for the second step lives in memory, per process: a
   restart resets it and several server processes do not share it.
 - Conflicts inside unknown keys of an item are not reported by the merge.
+
+### Organisations (2a)
+
+- **The org name is plaintext at the server.** The better-auth plugin needs it
+  for invitation mails and later for WireCloud. Vault, item and folder names
+  stay encrypted.
+- **The server supplies the public keys** of the members and of the org, which
+  the others wrap to (D38). Fingerprints (join page, member list, settings),
+  the audit log and the mail to the admins when an org key is shared make a
+  substitution visible; they do not prevent one. A malicious server can hand
+  out its own public key, and a client that does not compare the fingerprint
+  out of band wraps keys to it.
+- **A removed member keeps what they already decrypted.** Removal deletes
+  their grants, but a vault or org key they have seen is still theirs and
+  later changes stay readable to them. 2a only marks the vault and the org key
+  ("Rotation recommended"); the rotation comes with 2b.
+- **The invitation id is a bearer secret.** Whoever holds the link can read the
+  org name, the role and the invited email address from the public lookup, and
+  register with that address while it is pending.
+- **`org.create` is audited after the plugin has committed**, so not
+  atomically: if the audit insert fails, the organisation exists without the
+  event. The other events are written in the transaction of the change.

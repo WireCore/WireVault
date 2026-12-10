@@ -10,6 +10,7 @@ The design is in [BAUPLAN.md](BAUPLAN.md).
 
 - Accounts with a master password and recovery codes; the first account is the instance admin, further people join by invitation.
 - Vault with items (login, note, card, identity, SSH key, API credential), folders, tags, search, trash and version history.
+- Organisations: invite people (also by registration link), vaults shared per member with read, write or manage rights, organisation key with fingerprints, admins see all vaults (switchable), audit log.
 - Two-factor sign-in (TOTP, backup codes, passkeys), optionally required for everyone.
 - Security report: leaked (online or offline leak check), weak and reused passwords.
 - Import (Bitwarden, Chrome, Edge, Firefox, generic CSV), encrypted and CSV export, SSH key export.
