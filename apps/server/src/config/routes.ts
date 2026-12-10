@@ -8,6 +8,7 @@ import itemRoutes from 'routes/items.route';
 import keyRequestRoutes from 'routes/keyRequests.route';
 import keysRoutes from 'routes/keys.route';
 import orgRoutes from 'routes/orgs.route';
+import provisionerRoutes from 'routes/provisioner.route';
 import recoveryRoutes from 'routes/recovery.route';
 import rotationRoutes from 'routes/rotation.route';
 import syncRoutes from 'routes/sync.route';
@@ -35,6 +36,7 @@ export default (fastify: FastifyInstance) => {
 	instanceRoutes(fastify);
 	keysRoutes(fastify);
 	orgRoutes(fastify);
+	provisionerRoutes(fastify);
 	teamRoutes(fastify);
 	keyRequestRoutes(fastify);
 	recoveryRoutes(fastify);

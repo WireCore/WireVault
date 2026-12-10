@@ -562,7 +562,7 @@ export async function listMembers(userId: string, orgId: string) {
 	const members = await prisma.member.findMany({
 		where: { organizationId: orgId },
 		include: {
-			user: { select: { name: true, email: true } },
+			user: { select: { name: true, email: true, serviceOrgId: true } },
 			membershipKey: true,
 			orgKeyGrants: { where: { keyId: orgKey?.keyId ?? -1 } },
 		},
@@ -574,6 +574,8 @@ export async function listMembers(userId: string, orgId: string) {
 		name: m.user.name,
 		email: m.user.email,
 		role: m.role,
+		// The organisation's provisioner.
+		service: m.user.serviceOrgId !== null,
 		joinedAt: m.createdAt,
 		key: m.membershipKey && {
 			keyId: m.membershipKey.keyId,

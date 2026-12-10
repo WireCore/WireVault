@@ -49,8 +49,27 @@ model User {
   memberships      Member[]
   invitationsSent  Invitation[]
   teamMemberships  TeamMember[]
+  /// Set for an org's provisioner (a service account without login data);
+  /// null for a normal account. At most one per organisation.
+  serviceOrgId     String?           @unique
+  serviceOrg       Organization?     @relation(fields: [serviceOrgId], references: [id], onDelete: Cascade)
+  serviceTokens    ServiceToken[]
 
   @@unique([email])
+}
+
+/// A token of a service account: `setup` (once, 24 h) or `api` (no expiry).
+/// Only the SHA-256 of the token is stored.
+model ServiceToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String    @db.VarChar(8)
+  tokenHash Bytes     @unique @db.Binary(32)
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }
 
 /// TOTP secret and backup codes of `twoFactor` (both encrypted with
@@ -366,6 +385,7 @@ model Organization {
   vaults           Vault[]
   teams            Team[]
   recoveryRequests RecoveryRequest[]
+  provisioner      User?
 
   @@unique([slug])
 }

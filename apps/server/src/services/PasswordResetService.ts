@@ -48,9 +48,12 @@ export async function onResetPassword({
 export async function createLink(userId: string) {
 	const user = await prisma.user.findUnique({
 		where: { id: userId },
-		select: { email: true },
+		select: { email: true, serviceOrgId: true },
 	});
-	if (!user) throw new HttpError(404, ErrorCodes.NOT_FOUND);
+	// A service account has no login password to reset.
+	if (!user || user.serviceOrgId) {
+		throw new HttpError(404, ErrorCodes.NOT_FOUND);
+	}
 	const scope: { link?: string; mailed: boolean } = { mailed: false };
 	await adminReset.run(scope, () =>
 		auth.api.requestPasswordReset({

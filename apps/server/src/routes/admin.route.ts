@@ -15,6 +15,8 @@ export default (fastify: FastifyInstance) => {
 	fastify.get('/api/v1/admin/users', async (request) => {
 		await requireAdmin(request);
 		const users = await prisma.user.findMany({
+			// Service accounts belong to their organisation.
+			where: { serviceOrgId: null },
 			select: {
 				id: true,
 				email: true,
