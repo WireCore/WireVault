@@ -18,6 +18,7 @@ export type AuditAction =
 	| 'member.remove'
 	| 'member.leave'
 	| 'member.key.create'
+	| 'member.recovery.wrap'
 	| 'orgkey.grant'
 	| 'orgkey.revoke'
 	| 'orgkey.rotate'

@@ -417,14 +417,20 @@ model TeamMember {
 /// A member's key pair in one organisation: the public half in the clear, the
 /// private half wrapped to the user's key (`wirevault/membership-key/v1`).
 model MembershipKey {
-  memberId    String   @id
-  member      Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  orgId       String
-  userId      String
-  keyId       Int
-  publicKey   Bytes    @db.Binary(32)
-  privateWrap String   @db.Text
-  createdAt   DateTime @default(now())
+  memberId         String   @id
+  member           Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  orgId            String
+  userId           String
+  keyId            Int
+  publicKey        Bytes    @db.Binary(32)
+  privateWrap      String   @db.Text
+  createdAt        DateTime @default(now())
+  /// The private half wrapped to the public org key `recoveryOrgKeyId`
+  /// (`wirevault/membership-recovery/v1`), while recovery is on.
+  recoveryWrap     String?  @db.Text
+  recoveryOrgKeyId Int?
+  /// Someone who could open the recovery wrap lost the org key: rotate it.
+  stale            Boolean  @default(false)
 
   @@index([orgId])
   @@index([userId])
@@ -440,6 +446,8 @@ model OrgKey {
   stale              Boolean      @default(false)
   /// D36: owners and admins see every vault of the organisation.
   adminsSeeAllVaults Boolean      @default(true)
+  /// Account recovery by owners and admins (only with D36 on).
+  recoveryEnabled    Boolean      @default(false)
   createdAt          DateTime     @default(now())
 }
 
