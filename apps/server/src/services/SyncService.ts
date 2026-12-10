@@ -1,8 +1,9 @@
 import prisma from 'database';
 import { isManager } from 'services/OrgService';
+import { ensureAllMembersTeam } from 'services/TeamService';
 import { folderDto, itemDto, metaDto } from 'utils/dto';
 import { toBase64 } from 'utils/http';
-import { listForUser } from './VaultService';
+import { listForUser, lockOrg } from './VaultService';
 
 /// Everything the user can see, tombstones included, in the wire shapes.
 export async function sync(userId: string) {
@@ -27,7 +28,10 @@ export async function sync(userId: string) {
 
 /// The user's organisations with what their client needs for the keys: the
 /// org key (its private half only for owners and admins who hold it), their
-/// own membership key and, for owners and admins, how many key requests wait.
+/// own membership key, the teams and how many key requests wait (for owners
+/// and admins all, for the others the `team_key` requests of the teams whose
+/// key they hold). An organisation from before teams gets its all-members
+/// team at the first sync of an owner or admin.
 async function listOrgs(userId: string) {
 	const members = await prisma.member.findMany({
 		where: { userId },
@@ -47,6 +51,24 @@ async function listOrgs(userId: string) {
 				manager && key
 					? m.orgKeyGrants.find((g) => g.keyId === key.keyId)
 					: undefined;
+			if (
+				manager &&
+				key &&
+				!(await prisma.team.findFirst({
+					where: { organizationId: org.id, kind: 'all' },
+				}))
+			) {
+				await prisma.$transaction(async (tx) => {
+					await lockOrg(tx, org.id);
+					await ensureAllMembersTeam(tx, org.id, userId);
+				});
+			}
+			const teams = await listTeams(
+				org.id,
+				m,
+				Boolean(grant && key?.adminsSeeAllVaults)
+			);
+			const held = teams.filter((t) => t.key?.grant).map((t) => t.id);
 			return {
 				id: org.id,
 				name: org.name,
@@ -68,12 +90,65 @@ async function listOrgs(userId: string) {
 						privateWrap: m.membershipKey.privateWrap,
 					},
 				},
-				pendingKeyRequests: manager
-					? await prisma.keyRequest.count({
-							where: { orgId: org.id },
-						})
-					: 0,
+				teams,
+				pendingKeyRequests: await prisma.keyRequest.count({
+					where: {
+						orgId: org.id,
+						...(!manager && {
+							kind: 'team_key',
+							teamId: { in: held },
+						}),
+					},
+				}),
 			};
 		})
 	);
+}
+
+/// The organisation's teams for the member `m`: their own wrap of each team
+/// key and, for a manager with the org key under D36 (`viaOrg`), the org wrap.
+async function listTeams(
+	orgId: string,
+	m: { id: string; userId: string },
+	viaOrg: boolean
+) {
+	const teams = await prisma.team.findMany({
+		where: { organizationId: orgId },
+		include: {
+			key: true,
+			members: { where: { userId: m.userId }, select: { id: true } },
+			keyGrants: {
+				where: {
+					OR: [
+						{ granteeType: 'member', granteeId: m.id },
+						...(viaOrg
+							? [{ granteeType: 'org', granteeId: orgId }]
+							: []),
+					],
+				},
+			},
+		},
+		orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+	});
+	return teams.map((t) => {
+		const wrap = (type: string) => {
+			const found = t.keyGrants.find(
+				(g) => g.granteeType === type && g.keyId === t.key?.keyId
+			);
+			return found ? { envelope: found.envelope } : null;
+		};
+		return {
+			id: t.id,
+			name: t.name,
+			kind: t.kind,
+			isMember: t.members.length > 0,
+			key: t.key && {
+				keyId: t.key.keyId,
+				publicKey: toBase64(t.key.publicKey),
+				stale: t.key.stale,
+				grant: wrap('member'),
+				orgGrant: wrap('org'),
+			},
+		};
+	});
 }

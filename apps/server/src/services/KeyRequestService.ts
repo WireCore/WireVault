@@ -16,6 +16,7 @@ type Request = {
 	kind: string;
 	memberId: string;
 	vaultId: string;
+	teamId: string;
 	keyId: number;
 };
 type Caller = { id: string; userId: string; role: string };
@@ -32,8 +33,8 @@ export function fingerprint(publicKey: Uint8Array): string {
 }
 
 /// 'forbidden' when `caller` cannot fulfil the request, 'gone' when it no
-/// longer holds (other role, member or key gone, policy off, vault gone, grant
-/// already there), otherwise what the wrap needs.
+/// longer holds (other role, member or key gone, left the team, other team key,
+/// policy off, vault gone, grant already there), otherwise what the wrap needs.
 async function assess(tx: Tx, req: Request, caller: Caller) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId: req.orgId } });
 	if (!orgKey) return 'forbidden';
@@ -93,6 +94,70 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 		if (!vault || !orgKey.adminsSeeAllVaults || orgGrant) return 'gone';
 		return { kind: 'vault_org' as const, orgKey, vault };
 	}
+	if (req.kind === 'team_key' || req.kind === 'team_org') {
+		// Whoever can open the current team key: a team member or manager
+		// with their own wrap, or a manager with the org key through the
+		// org wrap while D36 is on.
+		const teamKey = await tx.teamKey.findFirst({
+			where: { teamId: req.teamId, team: { organizationId: req.orgId } },
+		});
+		if (!teamKey) return 'forbidden';
+		const wraps = await tx.teamKeyGrant.findMany({
+			where: {
+				teamId: req.teamId,
+				keyId: teamKey.keyId,
+				OR: [
+					{ granteeType: 'member', granteeId: caller.id },
+					{ granteeType: 'org', granteeId: req.orgId },
+				],
+			},
+		});
+		const orgWrap = wraps.some((w) => w.granteeType === 'org');
+		const own =
+			wraps.some((w) => w.granteeType === 'member') &&
+			(isManager(caller.role) ||
+				(await tx.teamMember.count({
+					where: { teamId: req.teamId, userId: caller.userId },
+				})) > 0);
+		if (!own && !(holdsOrgKey && orgKey.adminsSeeAllVaults && orgWrap)) {
+			return 'forbidden';
+		}
+		if (req.keyId !== teamKey.keyId) return 'gone';
+		if (req.kind === 'team_org') {
+			if (!orgKey.adminsSeeAllVaults || orgWrap) return 'gone';
+			return { kind: 'team_org' as const, orgKey, teamKey };
+		}
+		const member = await tx.member.findFirst({
+			where: { id: req.memberId, organizationId: req.orgId },
+			include: {
+				user: { select: { name: true } },
+				membershipKey: true,
+			},
+		});
+		if (
+			!member?.membershipKey ||
+			(await tx.teamMember.count({
+				where: { teamId: req.teamId, userId: member.userId },
+			})) === 0 ||
+			(await tx.teamKeyGrant.count({
+				where: {
+					teamId: req.teamId,
+					granteeType: 'member',
+					granteeId: member.id,
+					keyId: teamKey.keyId,
+				},
+			})) > 0
+		) {
+			return 'gone';
+		}
+		return {
+			kind: 'team_key' as const,
+			orgKey,
+			teamKey,
+			member,
+			membershipKey: member.membershipKey,
+		};
+	}
 	return 'forbidden';
 }
 
@@ -115,7 +180,7 @@ export async function listForUser(userId: string) {
 				orgId: req.orgId,
 				kind: req.kind,
 				keyId: req.keyId,
-				...(found.kind === 'org_key' && {
+				...((found.kind === 'org_key' || found.kind === 'team_key') && {
 					member: {
 						memberId: found.member.id,
 						userId: found.member.userId,
@@ -132,6 +197,14 @@ export async function listForUser(userId: string) {
 						keyVersion: found.vault.keyVersion,
 					},
 				}),
+				...((found.kind === 'team_key' ||
+					found.kind === 'team_org') && {
+					team: {
+						id: found.teamKey.teamId,
+						keyId: found.teamKey.keyId,
+						publicKey: toBase64(found.teamKey.publicKey),
+					},
+				}),
 				org: {
 					keyId: found.orgKey.keyId,
 					publicKey: toBase64(found.orgKey.publicKey),
@@ -143,17 +216,17 @@ export async function listForUser(userId: string) {
 }
 
 /// Stores the wrap a request asked for. The request row is locked first, and
-/// for `org_key` the member row too: a role change or removal either waits for
-/// this commit (and then deletes the new grant) or is seen here (409 KR-GONE,
-/// the request is deleted).
+/// for `org_key` and `team_key` the member row too: a role change or removal
+/// either waits for this commit (and then deletes the new grant) or is seen
+/// here (409 KR-GONE, the request is deleted).
 export async function fulfil(userId: string, id: string, envelope: string) {
 	const request = authRequest.getStore();
 	const outcome = await prisma.$transaction(async (tx) => {
 		const [req] = await tx.$queryRaw<Request[]>`
-			SELECT id, orgId, kind, memberId, vaultId, keyId FROM KeyRequest
+			SELECT id, orgId, kind, memberId, vaultId, teamId, keyId FROM KeyRequest
 			WHERE id = ${id} FOR UPDATE`;
 		if (!req) return 'forbidden';
-		if (req.kind === 'org_key') {
+		if (req.kind === 'org_key' || req.kind === 'team_key') {
 			await tx.$queryRaw`SELECT id FROM Member WHERE id = ${req.memberId} FOR UPDATE`;
 		}
 		// Plain reads only after the locks: their snapshot starts here.
@@ -185,6 +258,30 @@ export async function fulfil(userId: string, id: string, envelope: string) {
 				data: { keyId: found.orgKey.keyId },
 				request,
 			});
+		} else if (found.kind === 'team_key' || found.kind === 'team_org') {
+			const toMember = found.kind === 'team_key';
+			await tx.teamKeyGrant.create({
+				data: {
+					teamId: req.teamId,
+					granteeType: toMember ? 'member' : 'org',
+					granteeId: toMember ? found.member.id : req.orgId,
+					keyId: found.teamKey.keyId,
+					envelope,
+				},
+			});
+			await record(tx, {
+				orgId: req.orgId,
+				actorUserId: userId,
+				action: 'teamkey.grant',
+				targetType: toMember ? 'member' : 'team',
+				targetId: toMember ? found.member.id : req.teamId,
+				data: {
+					teamId: req.teamId,
+					granteeType: toMember ? 'member' : 'org',
+					keyId: found.teamKey.keyId,
+				},
+				request,
+			});
 		} else {
 			await tx.vaultGrant.create({
 				data: {
@@ -207,6 +304,7 @@ export async function fulfil(userId: string, id: string, envelope: string) {
 				kind: req.kind,
 				...(req.memberId && { memberId: req.memberId }),
 				...(req.vaultId && { vaultId: req.vaultId }),
+				...(req.teamId && { teamId: req.teamId }),
 			},
 			request,
 		});

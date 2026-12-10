@@ -1,7 +1,12 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { lastManagerViolations } from 'services/OrgService';
-import { lockOrg, requireAccess, type Role } from 'services/VaultService';
+import {
+	exposeVaults,
+	lockOrg,
+	requireAccess,
+	type Role,
+} from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
@@ -191,7 +196,7 @@ export async function update(
 }
 
 /// The grantee loses the vault at once; its key should then be rotated
-/// (`keyStale`, which leaves the revision alone).
+/// (`keyStale` and `exposedAt`, which leave the revision alone).
 export async function revoke(userId: string, vaultId: string, grantId: string) {
 	const { orgId } = await managedOrgVault(userId, vaultId);
 	const request = authRequest.getStore();
@@ -203,10 +208,7 @@ export async function revoke(userId: string, vaultId: string, grantId: string) {
 		const grant = await memberGrant(tx, vaultId, grantId);
 		assertNotLast(vaultIds);
 		await tx.vaultGrant.delete({ where: { id: grantId } });
-		await tx.vault.update({
-			where: { id: vaultId },
-			data: { keyStale: true },
-		});
+		await exposeVaults(tx, { id: vaultId });
 		await record(tx, {
 			orgId,
 			actorUserId: userId,

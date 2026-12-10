@@ -1,13 +1,19 @@
 import prisma from 'database';
 import { PUBLIC_URL } from 'globals';
 import { authRequest, record } from 'services/AuditService';
-import { lockOrg } from 'services/VaultService';
+import { requestTeamOrg } from 'services/TeamKeyService';
+import {
+	addMember,
+	assertNotSoleTeamKeyHolder,
+	leaveTeams,
+} from 'services/TeamService';
+import { exposeVaults, lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import type { Prisma } from '../generated/prisma/client';
 
 type Tx = Prisma.TransactionClient;
-type MemberRef = { id: string; organizationId: string };
+type MemberRef = { id: string; organizationId: string; userId: string };
 
 /// Owners and admins hold the org key and manage the organisation. A role is
 /// always exactly one of `owner`, `admin` and `member` (see `lib/auth.ts`).
@@ -179,9 +185,46 @@ export async function assertNotSoleKeyHolder(
 	if (others > 0) throw new HttpError(409, ErrorCodes.ORG_LAST_KEY_HOLDER);
 }
 
-/// Deletes the member's requests, vault grants, org key grant and membership
-/// key, and marks what they could read as stale.
-async function revokeMember(tx: Tx, orgId: string, memberId: string) {
+/// Someone who held the org key lost it: the org key is stale, and so is
+/// every team key with an org wrap and, while D36 is on, every org vault with
+/// an org grant (it could open them all).
+async function orgKeyLost(tx: Tx, orgId: string) {
+	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
+	if (!orgKey) return;
+	await tx.orgKey.update({ where: { orgId }, data: { stale: true } });
+	await tx.teamKey.updateMany({
+		where: {
+			team: {
+				organizationId: orgId,
+				keyGrants: { some: { granteeType: 'org', granteeId: orgId } },
+			},
+		},
+		data: { stale: true },
+	});
+	if (orgKey.adminsSeeAllVaults) {
+		await exposeVaults(tx, {
+			ownerOrgId: orgId,
+			grants: { some: { granteeType: 'org', granteeId: orgId } },
+		});
+	}
+}
+
+/// 409 T-LK if the member is the last holder of any team key of the
+/// organisation, team member or not.
+async function assertNoSoleTeamKey(tx: Tx, member: MemberRef) {
+	const teams = await tx.team.findMany({
+		where: { organizationId: member.organizationId },
+		select: { id: true },
+	});
+	for (const { id } of teams) {
+		await assertNotSoleTeamKeyHolder(tx, id, member);
+	}
+}
+
+/// Deletes the member's requests, vault grants, team memberships and wraps,
+/// org key grant and membership key, and marks what they could read as stale.
+async function revokeMember(tx: Tx, member: MemberRef) {
+	const { id: memberId, organizationId: orgId } = member;
 	// Requests first: a fulfilment holding the lock on one commits
 	// before the grants below are read.
 	await tx.keyRequest.deleteMany({
@@ -193,23 +236,27 @@ async function revokeMember(tx: Tx, orgId: string, memberId: string) {
 	await tx.vaultGrant.deleteMany({
 		where: { granteeType: 'member', granteeId: memberId },
 	});
-	await tx.vault.updateMany({
-		where: { id: { in: grants.map((g) => g.vaultId) } },
-		data: { keyStale: true },
+	await exposeVaults(tx, { id: { in: grants.map((g) => g.vaultId) } });
+	const teams = await tx.team.findMany({
+		where: { organizationId: orgId },
+		select: { id: true },
 	});
+	await leaveTeams(
+		tx,
+		member,
+		teams.map((t) => t.id)
+	);
 	const revoked = await tx.orgKeyGrant.deleteMany({ where: { memberId } });
-	if (revoked.count > 0) {
-		await tx.orgKey.updateMany({ where: { orgId }, data: { stale: true } });
-	}
+	if (revoked.count > 0) await orgKeyLost(tx, orgId);
 	await tx.membershipKey.deleteMany({ where: { memberId } });
 }
 
 /// Removing or leaving, before the plugin deletes the member row: refuses with
-/// 409 O-LM under D36 off and 409 O-LK for the only holder of the org key,
-/// else revokes everything of the member in one transaction. Done before the
-/// delete because the cascade of the member row would take the org key grant
-/// without a trace, and in the same transaction as the check so that the next
-/// removal sees it.
+/// 409 O-LM under D36 off, 409 O-LK for the only holder of the org key and
+/// 409 T-LK for the only holder of a team key, else revokes everything of the
+/// member in one transaction. Done before the delete because the cascade of
+/// the member row would take the org key grant without a trace, and in the
+/// same transaction as the check so that the next removal sees it.
 export async function release(member: MemberRef) {
 	const orgId = member.organizationId;
 	await prisma.$transaction(async (tx) => {
@@ -222,7 +269,8 @@ export async function release(member: MemberRef) {
 			});
 		}
 		await assertNotSoleKeyHolder(tx, orgId, member.id);
-		await revokeMember(tx, orgId, member.id);
+		await assertNoSoleTeamKey(tx, member);
+		await revokeMember(tx, member);
 	});
 }
 
@@ -233,18 +281,41 @@ export async function releaseAfter(member: MemberRef) {
 	const orgId = member.organizationId;
 	await prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
-		await revokeMember(tx, orgId, member.id);
-		// shortcut: any grant ever, not only of the current keyId; enough
-		// while there is no rotation, filter by `data.keyId` with 2b.
-		const granted = await tx.auditEvent.count({
-			where: { orgId, action: 'orgkey.grant', targetId: member.id },
+		await revokeMember(tx, member);
+		const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
+		const granted =
+			orgKey &&
+			(await tx.auditEvent.count({
+				where: {
+					orgId,
+					action: 'orgkey.grant',
+					targetId: member.id,
+					data: { path: '$.keyId', equals: orgKey.keyId },
+				},
+			}));
+		if (granted) await orgKeyLost(tx, orgId);
+	});
+}
+
+/// After the plugin added the member: into the all-members team, in the
+/// transaction of its audit event.
+export async function joined(member: MemberRef, actorUserId: string) {
+	const orgId = member.organizationId;
+	const request = authRequest.getStore();
+	await prisma.$transaction(async (tx) => {
+		await lockOrg(tx, orgId);
+		const all = await tx.team.findFirst({
+			where: { organizationId: orgId, kind: 'all' },
 		});
-		if (granted > 0) {
-			await tx.orgKey.updateMany({
-				where: { orgId },
-				data: { stale: true },
-			});
-		}
+		if (all) await addMember(tx, all, member, actorUserId);
+		await record(tx, {
+			orgId,
+			actorUserId,
+			action: 'member.join',
+			targetType: 'member',
+			targetId: member.id,
+			request,
+		});
 	});
 }
 
@@ -264,10 +335,7 @@ export async function roleChanged(
 				where: { memberId: member.id },
 			});
 			if (revoked.count > 0) {
-				await tx.orgKey.updateMany({
-					where: { orgId },
-					data: { stale: true },
-				});
+				await orgKeyLost(tx, orgId);
 				await record(tx, {
 					orgId,
 					actorUserId,
@@ -347,7 +415,7 @@ export async function listInvitations(userId: string, orgId: string) {
 
 /// D36. Off deletes the org grants (409 O-LM with `vaultIds` if a vault would
 /// be left without a member who manages it), on asks for an org grant on every
-/// org vault without one.
+/// org vault and an org wrap of every team key without one.
 export async function setPolicy(
 	userId: string,
 	orgId: string,
@@ -368,10 +436,12 @@ export async function setPolicy(
 		}
 		if (adminsSeeAllVaults) {
 			await requestVaultOrg(tx, orgId, orgKey.keyId);
+			await requestTeamOrg(tx, orgId);
 		} else {
-			// Requests first, as in `release`.
+			// Requests first, as in `release`. The org wraps of team keys
+			// stay: only a manager under D36 on is given them.
 			await tx.keyRequest.deleteMany({
-				where: { orgId, kind: 'vault_org' },
+				where: { orgId, kind: { in: ['vault_org', 'team_org'] } },
 			});
 			await tx.vaultGrant.deleteMany({
 				where: { granteeType: 'org', granteeId: orgId },

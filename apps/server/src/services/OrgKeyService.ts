@@ -1,6 +1,8 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { requestOrgKey, requireMember } from 'services/OrgService';
+import { requestTeamKeysFor } from 'services/TeamKeyService';
+import { ensureAllMembersTeam } from 'services/TeamService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { fromBase64, HttpError } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
@@ -46,7 +48,8 @@ async function createMembershipKey(
 
 /// The org key, once: the public half, the caller's membership key (unless
 /// they have one) and the private half wrapped to it. Then every other owner
-/// and admin with a membership key gets an `org_key` request.
+/// and admin with a membership key gets an `org_key` request, and the
+/// organisation its all-members team (still without a key).
 export async function createOrgKeys(
 	userId: string,
 	orgId: string,
@@ -105,11 +108,13 @@ export async function createOrgKeys(
 			request,
 		});
 		await requestOrgKey(tx, orgId);
+		await ensureAllMembersTeam(tx, orgId, userId);
 	});
 }
 
 /// The caller's own membership key. An owner or admin then waits for an
-/// `org_key` request to be fulfilled, if the organisation has keys.
+/// `org_key` request to be fulfilled, if the organisation has keys, and every
+/// member for a `team_key` request of each of their teams with a key.
 export async function createOwnMembershipKey(
 	userId: string,
 	orgId: string,
@@ -120,5 +125,6 @@ export async function createOwnMembershipKey(
 		await createMembershipKey(tx, member, input);
 		// Only owners and admins get one.
 		await requestOrgKey(tx, orgId, member.id);
+		await requestTeamKeysFor(tx, member);
 	});
 }
