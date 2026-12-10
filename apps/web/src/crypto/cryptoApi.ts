@@ -217,6 +217,37 @@ export function createCryptoApi(call: Call) {
 				vaultId,
 				vaultVersion
 			),
+		// The new vault key of a rotation sealed under the old one, and back.
+		sealVaultKeyLink: (
+			oldVaultKey: number,
+			newVaultKey: number,
+			vaultId: string,
+			fromVersion: number,
+			toVersion: number
+		) =>
+			run<string>(
+				'sealVaultKeyLink',
+				oldVaultKey,
+				newVaultKey,
+				vaultId,
+				fromVersion,
+				toVersion
+			),
+		openVaultKeyLink: (
+			oldVaultKey: number,
+			envelope: string,
+			vaultId: string,
+			fromVersion: number,
+			toVersion: number
+		) =>
+			run<number>(
+				'openVaultKeyLink',
+				oldVaultKey,
+				envelope,
+				vaultId,
+				fromVersion,
+				toVersion
+			),
 		// Re-encrypts an item blob from the old to the new item key inside the
 		// worker: the plaintext never reaches the page.
 		resealItemBlob: (

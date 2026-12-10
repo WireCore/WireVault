@@ -16,6 +16,8 @@ const crypto = vi.hoisted(() => ({
 	sealItemKey: vi.fn(),
 	sealItem: vi.fn(),
 	resealItemBlob: vi.fn(),
+	sealVaultKeyLink: vi.fn(),
+	openVaultKeyLink: vi.fn(),
 	mergeItems: vi.fn(),
 	newItem: vi.fn(),
 	sealUserData: vi.fn(),
@@ -931,7 +933,7 @@ test('team vaults open via team; a vault labelled as team but opened via user st
 	expect(items.unreadable.size).toBe(0);
 });
 
-test('saving an unrotated item during rotation writes it under the new version', async () => {
+test('saving an unrotated item during rotation writes it under the new version, with the key from the vault key link', async () => {
 	const items = useItemsStore();
 	const b64 = (n: number) =>
 		btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
@@ -952,9 +954,20 @@ test('saving an unrotated item during rotation writes it under the new version',
 	};
 	crypto.unwrapMembershipKey.mockResolvedValue(20);
 	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(3));
-	// The version-2 grant opens as 62, the old one (fromGrant) as 61.
+	// The version-2 grant opens as 62, the old one (fromGrant) as 61; the
+	// link opens with 61 as 63. Same key as 62 unless `forged`: what one
+	// seals ("probe") the other opens.
+	let forged = false;
 	crypto.unwrapVaultKey.mockImplementation(async (_h, envelope: string) =>
 		envelope === 'g2' ? 62 : 61
+	);
+	crypto.sealVaultKeyLink.mockResolvedValue('probe');
+	crypto.openVaultKeyLink.mockImplementation(
+		async (h: number, envelope: string) => {
+			if (envelope === 'link' && h === 61) return 63;
+			if (envelope === 'probe' && h === 62 && !forged) return 64;
+			throw new Error('DECRYPT_FAILED');
+		}
 	);
 	crypto.resealItemBlob.mockImplementation(
 		async (_a, _b, data: string) => `re-${data}`
@@ -974,6 +987,7 @@ test('saving an unrotated item during rotation writes it under the new version',
 					by: 'u2',
 					heartbeatAt: '2026-12-10T00:00:00Z',
 					fromGrant: { envelope: 'g1', keyVersion: 1 },
+					link: 'link',
 				},
 			},
 		],
@@ -1018,8 +1032,9 @@ test('saving an unrotated item during rotation writes it under the new version',
 		data: 're-data-a',
 		history: [{ revision: 2, data: 're-h2', itemKeyVersion: 2 }],
 	});
+	// (63: the key from the link, not the grant's handle.)
 	expect(crypto.sealItemKey).toHaveBeenCalledWith(
-		62,
+		63,
 		await newItemKey,
 		'v1',
 		2
@@ -1036,4 +1051,11 @@ test('saving an unrotated item during rotation writes it under the new version',
 		schemaVersion: 1,
 	});
 	expect(saved.revision).toBe(5);
+
+	// A version-2 grant that opens to another key than the link: the vault
+	// is refused (unreadable), nothing can be saved into it.
+	forged = true;
+	await items.load();
+	expect(items.vaults.map((v) => v.id)).toEqual(['p1']);
+	expect([...items.unreadable.keys()]).toEqual(['a']);
 });

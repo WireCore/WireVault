@@ -19,11 +19,14 @@ export type VaultDto = {
 	keyStale: boolean;
 	// While a rotation to `keyVersion` runs: `by` is a user id; `fromGrant` is
 	// the same path's grant of the old version, for items not rotated yet
-	// (null for a grantee added during the rotation).
+	// (null for a grantee added during the rotation); `link` the new vault key
+	// sealed under the old one, the only source of the new key a rotation
+	// trusts.
 	rotating: null | {
 		by: string;
 		heartbeatAt: string;
 		fromGrant: null | { envelope: string; keyVersion: number };
+		link: string | null;
 	};
 };
 export type OrgRole = 'owner' | 'admin' | 'member';
