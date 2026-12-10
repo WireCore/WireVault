@@ -1,0 +1,385 @@
+import prisma from 'database';
+import { authRequest, record } from 'services/AuditService';
+import { assertRecipients } from 'services/TeamKeyService';
+import { lockOrg, requireAccess, type Role } from 'services/VaultService';
+import { ErrorCodes } from 'utils/ErrorCodes';
+import { HttpError, toBase64 } from 'utils/http';
+import type { Prisma, Vault } from '../generated/prisma/client';
+
+type Tx = Prisma.TransactionClient;
+
+/// Without a batch for this long, another `manage` client may take over.
+const TAKEOVER_MS = 10 * 60_000;
+
+export type RotationGrant = {
+	granteeType: string;
+	granteeId: string;
+	role: string;
+	keyId: number;
+	envelope: string;
+};
+
+export type RotationItem = {
+	id: string;
+	revision: number;
+	itemKey?: string;
+	itemKeyVersion?: number;
+	vaultKeyVersion: number;
+	data?: string;
+	history?: { revision: number; data: string; itemKeyVersion: number }[];
+};
+
+const refused = (code: ErrorCodes, body?: object) =>
+	new HttpError(409, code, undefined, body);
+const invalid = (detail: string) =>
+	new HttpError(400, ErrorCodes.INVALID_PAYLOAD, detail);
+
+/// The versions of a rotation: the running one, or the next.
+const versions = (v: Vault) =>
+	v.rotatingTo === null
+		? { fromVersion: v.keyVersion, toVersion: v.keyVersion + 1 }
+		: { fromVersion: v.rotatingTo - 1, toVersion: v.rotatingTo };
+
+const running = (v: Vault) =>
+	v.rotatingTo === null
+		? null
+		: { by: v.rotationBy, heartbeatAt: v.rotationHeartbeatAt };
+
+/// `need` on an org vault (400 V-IP for a private one: it never rotates),
+/// then `change` under the org lock with `need` checked again.
+async function locked<T>(
+	userId: string,
+	vaultId: string,
+	need: Role,
+	change: (tx: Tx, vault: Vault) => Promise<T>
+) {
+	const { orgId } = await requireAccess(userId, vaultId, need);
+	if (!orgId) throw invalid('private vaults do not rotate');
+	return prisma.$transaction(
+		async (tx) => {
+			await lockOrg(tx, orgId);
+			const { vault } = await requireAccess(userId, vaultId, need, tx);
+			return change(tx, vault);
+		},
+		{ timeout: 60_000 }
+	);
+}
+
+/// Everyone the new vault key goes to: each grantee of the vault once (any
+/// key version), with the role of its newest grant and its current key: a
+/// member's membership key, a team's team key, the org key. A stale team or
+/// org key must be rotated first: 409 RO-ORD.
+async function recipientsOf(tx: Tx, vault: Vault) {
+	const grants = await tx.vaultGrant.findMany({
+		where: { vaultId: vault.id, state: 'active' },
+		orderBy: [{ keyVersion: 'asc' }, { createdAt: 'asc' }],
+	});
+	// The newest grant of each grantee wins.
+	const byGrantee = new Map(
+		grants.map((g) => [`${g.granteeType}:${g.granteeId}`, g])
+	);
+	const ids = (type: string) =>
+		[...byGrantee.values()]
+			.filter((g) => g.granteeType === type)
+			.map((g) => g.granteeId);
+	const keys = new Map<
+		string,
+		{ keyId: number; publicKey: Uint8Array; stale?: boolean }
+	>([
+		...(
+			await tx.membershipKey.findMany({
+				where: { memberId: { in: ids('member') } },
+			})
+		).map((k) => [`member:${k.memberId}`, k] as const),
+		...(
+			await tx.teamKey.findMany({
+				where: { teamId: { in: ids('team') } },
+			})
+		).map((k) => [`team:${k.teamId}`, k] as const),
+		...(
+			await tx.orgKey.findMany({ where: { orgId: { in: ids('org') } } })
+		).map((k) => [`org:${k.orgId}`, k] as const),
+	]);
+	return [...byGrantee].map(([grantee, g]) => {
+		const key = keys.get(grantee);
+		// Grants exist only while their grantee's key does.
+		if (!key) throw new Error(`no key for ${grantee}`);
+		if (key.stale) throw refused(ErrorCodes.ROTATION_ORDER);
+		return {
+			granteeType: g.granteeType,
+			granteeId: g.granteeId,
+			role: g.role,
+			keyId: key.keyId,
+			publicKey: key.publicKey,
+		};
+	});
+}
+
+/// Live items still to rotate: on an older vault key, or with a history
+/// entry on another item key than the item's.
+async function remaining(tx: Tx, vaultId: string, toVersion: number) {
+	const [row] = await tx.$queryRaw<{ n: bigint }[]>`
+		SELECT COUNT(*) AS n FROM Item i
+		WHERE i.vaultId = ${vaultId} AND i.purgedAt IS NULL
+		AND (i.vaultKeyVersion < ${toVersion} OR EXISTS (
+			SELECT 1 FROM ItemHistory h
+			WHERE h.itemId = i.id AND h.itemKeyVersion <> i.itemKeyVersion))`;
+	return Number(row.n);
+}
+
+/// What a `manage` client needs to start or continue a rotation.
+export async function info(userId: string, vaultId: string) {
+	const { vault, orgId } = await requireAccess(userId, vaultId, 'manage');
+	if (!orgId) throw invalid('private vaults do not rotate');
+	const { fromVersion, toVersion } = versions(vault);
+	const recipients = await recipientsOf(prisma, vault);
+	return {
+		fromVersion,
+		toVersion,
+		rotating: running(vault),
+		recipients: recipients.map((r) => ({
+			...r,
+			publicKey: toBase64(r.publicKey),
+		})),
+		remaining: await remaining(prisma, vaultId, toVersion),
+	};
+}
+
+/// Starts a rotation N → N + 1 (`manage`): the new grants for exactly the
+/// recipients and the name under the new key; `keyVersion` moves to N + 1 at
+/// once, the old grants stay until `complete`. While one runs: the rotating
+/// client resumes, another takes over once the heartbeat is older than 10
+/// minutes (same versions, `name` and `grants` are not needed), otherwise 409
+/// RO-RUN with `{ by, heartbeatAt }`.
+export function start(
+	userId: string,
+	vaultId: string,
+	input: {
+		fromVersion: number;
+		toVersion: number;
+		name?: string;
+		grants?: RotationGrant[];
+	}
+) {
+	return locked(userId, vaultId, 'manage', async (tx, vault) => {
+		const { fromVersion, toVersion } = versions(vault);
+		if (vault.rotatingTo !== null) {
+			const beat = vault.rotationHeartbeatAt?.getTime() ?? 0;
+			if (
+				vault.rotationBy !== userId &&
+				Date.now() - beat < TAKEOVER_MS
+			) {
+				throw refused(ErrorCodes.ROTATION_RUNNING, running(vault)!);
+			}
+		}
+		if (
+			input.fromVersion !== fromVersion ||
+			input.toVersion !== toVersion
+		) {
+			throw refused(ErrorCodes.ROTATION_VERSION);
+		}
+		if (vault.rotatingTo !== null) {
+			await tx.vault.update({
+				where: { id: vaultId },
+				data: { rotationBy: userId, rotationHeartbeatAt: new Date() },
+			});
+			return;
+		}
+		if (!input.name || !input.grants) throw invalid('name and grants');
+		assertRecipients(await recipientsOf(tx, vault), input.grants);
+		await tx.vaultGrant.createMany({
+			data: input.grants.map((g) => ({
+				vaultId,
+				granteeType: g.granteeType,
+				granteeId: g.granteeId,
+				role: g.role,
+				keyVersion: toVersion,
+				envelope: g.envelope,
+			})),
+		});
+		// The new key covers every loss so far; a loss from now on marks the
+		// vault again, for one more rotation after this one.
+		await tx.vault.update({
+			where: { id: vaultId },
+			data: {
+				name: input.name,
+				keyVersion: toVersion,
+				revision: { increment: 1 },
+				keyStale: false,
+				rotatingTo: toVersion,
+				rotationBy: userId,
+				rotationHeartbeatAt: new Date(),
+			},
+		});
+	});
+}
+
+/// One batch of rotated items (`write`: a writer rotates an item before
+/// saving it). Each applies if still at its `revision`, otherwise it is in
+/// `conflicts`. A live item brings its new key, data and its whole history;
+/// a tombstone only moves to the new version. Content edits stay where they
+/// were (`editedAt`); the revision goes up. Only the rotating client's
+/// batches count as heartbeat.
+export function rotateItems(
+	userId: string,
+	vaultId: string,
+	entries: RotationItem[]
+) {
+	return locked(userId, vaultId, 'write', async (tx, vault) => {
+		const toVersion = vault.rotatingTo;
+		if (
+			toVersion === null ||
+			entries.some((e) => e.vaultKeyVersion !== toVersion)
+		) {
+			throw refused(ErrorCodes.ROTATION_VERSION);
+		}
+		const items = await tx.item.findMany({
+			where: { vaultId, id: { in: entries.map((e) => e.id) } },
+			include: { history: { select: { revision: true } } },
+		});
+		const byId = new Map(items.map((i) => [i.id, i]));
+		const conflicts: string[] = [];
+		for (const e of entries) {
+			const item = byId.get(e.id);
+			if (!item || item.revision !== e.revision) {
+				conflicts.push(e.id);
+				continue;
+			}
+			const live = !item.purgedAt;
+			if (live) assertComplete(e, item.history);
+			// Conditional again: the same id twice in one batch.
+			const { count } = await tx.item.updateMany({
+				where: { id: e.id, revision: e.revision },
+				data: {
+					vaultKeyVersion: toVersion,
+					revision: { increment: 1 },
+					...(live && {
+						itemKey: e.itemKey,
+						itemKeyVersion: e.itemKeyVersion,
+						data: e.data,
+					}),
+				},
+			});
+			if (count === 0) {
+				conflicts.push(e.id);
+				continue;
+			}
+			for (const h of live ? e.history! : []) {
+				await tx.itemHistory.update({
+					where: {
+						itemId_revision: { itemId: e.id, revision: h.revision },
+					},
+					data: { data: h.data, itemKeyVersion: h.itemKeyVersion },
+				});
+			}
+		}
+		if (vault.rotationBy === userId) {
+			await tx.vault.update({
+				where: { id: vaultId },
+				data: { rotationHeartbeatAt: new Date() },
+			});
+		}
+		return {
+			conflicts,
+			remaining: await remaining(tx, vaultId, toVersion),
+		};
+	});
+}
+
+/// 400 V-IP unless a live item's entry has its key and data, and a history
+/// of exactly the stored revisions, all under the new item key.
+function assertComplete(e: RotationItem, stored: { revision: number }[]) {
+	const given = new Set(e.history?.map((h) => h.revision));
+	if (
+		e.itemKey === undefined ||
+		e.itemKeyVersion === undefined ||
+		e.data === undefined ||
+		!e.history ||
+		given.size !== e.history.length ||
+		given.size !== stored.length ||
+		!stored.every((h) => given.has(h.revision)) ||
+		e.history.some((h) => h.itemKeyVersion !== e.itemKeyVersion)
+	) {
+		throw invalid(`rotation of ${e.id}`);
+	}
+}
+
+/// The new grants for exactly the recipients (`manage`), created or replaced:
+/// after a takeover, for the recipients without one.
+export function fillGrants(
+	userId: string,
+	vaultId: string,
+	input: { toVersion: number; grants: RotationGrant[] }
+) {
+	return locked(userId, vaultId, 'manage', async (tx, vault) => {
+		if (vault.rotatingTo === null || input.toVersion !== vault.rotatingTo) {
+			throw refused(ErrorCodes.ROTATION_VERSION);
+		}
+		assertRecipients(await recipientsOf(tx, vault), input.grants);
+		for (const g of input.grants) {
+			const grant = {
+				vaultId,
+				granteeType: g.granteeType,
+				granteeId: g.granteeId,
+				keyVersion: input.toVersion,
+			};
+			await tx.vaultGrant.upsert({
+				where: { vaultId_granteeType_granteeId_keyVersion: grant },
+				create: { ...grant, role: g.role, envelope: g.envelope },
+				update: { role: g.role, envelope: g.envelope },
+			});
+		}
+	});
+}
+
+/// Ends the rotation (`manage`): only when no live item is left on the old
+/// key (409 RO-INC with `remaining`) and every grantee has a grant of the new
+/// version (409 RO-SET). The old grants go; tombstones move along.
+export function complete(userId: string, vaultId: string, toVersion: number) {
+	const request = authRequest.getStore();
+	return locked(userId, vaultId, 'manage', async (tx, vault) => {
+		if (vault.rotatingTo === null || toVersion !== vault.rotatingTo) {
+			throw refused(ErrorCodes.ROTATION_VERSION);
+		}
+		const left = await remaining(tx, vaultId, toVersion);
+		if (left > 0) {
+			throw refused(ErrorCodes.ROTATION_INCOMPLETE, { remaining: left });
+		}
+		const grants = await tx.vaultGrant.findMany({
+			where: { vaultId, state: 'active' },
+		});
+		const key = (g: { granteeType: string; granteeId: string }) =>
+			`${g.granteeType}:${g.granteeId}`;
+		const current = new Set(
+			grants.filter((g) => g.keyVersion === toVersion).map(key)
+		);
+		if (grants.some((g) => !current.has(key(g)))) {
+			throw refused(ErrorCodes.ROTATION_SET);
+		}
+		await tx.item.updateMany({
+			where: { vaultId, purgedAt: { not: null } },
+			data: { vaultKeyVersion: toVersion },
+		});
+		await tx.vaultGrant.deleteMany({
+			where: { vaultId, keyVersion: { lt: toVersion } },
+		});
+		await tx.vault.update({
+			where: { id: vaultId },
+			data: {
+				rotatingTo: null,
+				rotationBy: null,
+				rotationHeartbeatAt: null,
+				rotatedAt: new Date(),
+			},
+		});
+		await record(tx, {
+			orgId: vault.ownerOrgId,
+			actorUserId: userId,
+			action: 'vault.rotate',
+			targetType: 'vault',
+			targetId: vaultId,
+			data: { vaultId, fromVersion: toVersion - 1, toVersion },
+			request,
+		});
+	});
+}

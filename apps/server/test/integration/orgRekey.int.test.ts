@@ -2,6 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import prisma from '../../src/database';
 import { releaseAfter } from '../../src/services/OrgService';
 import {
+	SEALED,
 	WRAP,
 	type Who,
 	account,
@@ -439,6 +440,56 @@ test('a stale rekey re-wraps every vault org grant (vaultOrgGrants, else RO-SET)
 	expect(
 		(await prisma.vault.findUniqueOrThrow({ where: { id: v1 } })).keyStale
 	).toBe(true);
+});
+
+test('a stale rekey during a vault rotation re-wraps the org grants of both live versions', async () => {
+	const owner = await account('owner');
+	const b = await account('b');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const bId = await join(owner, orgId, b, 'admin');
+	await setMembershipKey(b, orgId, pub(4));
+	await grantOrgKeys(owner);
+	const v = (await createOrgVault(owner, orgId)).json<{ id: string }>().id;
+	const started = await api('POST', `/api/v1/vaults/${v}/rotation`, owner, {
+		fromVersion: 1,
+		toVersion: 2,
+		name: SEALED,
+		grants: [
+			{ granteeType: 'member', granteeId: ownerId, role: 'manage' },
+			{ granteeType: 'org', granteeId: orgId, role: 'manage' },
+		].map((g) => ({ ...g, keyId: 1, envelope: WRAP })),
+	});
+	expect(started.statusCode).toBe(204);
+	expect((await setRole(owner, orgId, bId, 'member')).statusCode).toBe(200);
+
+	const info = (await rekeyInfo(owner, orgId)).json<
+		Rekey & { vaults: unknown }
+	>();
+	const both = [
+		{ id: v, keyVersion: 1 },
+		{ id: v, keyVersion: 2 },
+	];
+	expect(info.vaults).toEqual(both);
+	const refused = await rekey(owner, orgId, [ownerId], {
+		vaults: [both[1]],
+	});
+	expect([refused.statusCode, refused.json().code]).toEqual([409, 'RO-SET']);
+	expect(
+		(await rekey(owner, orgId, [ownerId], { vaults: both })).statusCode
+	).toBe(204);
+	expect(
+		(
+			await prisma.vaultGrant.findMany({
+				where: { granteeType: 'org' },
+				orderBy: { keyVersion: 'asc' },
+			})
+		).map((g) => [g.keyVersion, g.envelope])
+	).toEqual([
+		[1, REWRAP],
+		[2, REWRAP],
+	]);
 });
 
 test('after an orphaned rekey a member who manages the vault through a team answers its vault_org request', async () => {

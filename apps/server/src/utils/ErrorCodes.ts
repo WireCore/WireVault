@@ -67,4 +67,7 @@ export enum ErrorCodes {
 	// Rotation
 	ROTATION_SET = 'RO-SET',
 	ROTATION_VERSION = 'RO-VER',
+	ROTATION_RUNNING = 'RO-RUN',
+	ROTATION_INCOMPLETE = 'RO-INC',
+	ROTATION_ORDER = 'RO-ORD',
 }

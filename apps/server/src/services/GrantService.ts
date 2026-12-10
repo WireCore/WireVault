@@ -56,10 +56,21 @@ const teamDto = (
 
 export async function list(userId: string, vaultId: string) {
 	await managedOrgVault(userId, vaultId);
-	const grants = await prisma.vaultGrant.findMany({
+	const all = await prisma.vaultGrant.findMany({
 		where: { vaultId, state: 'active' },
 		orderBy: { createdAt: 'asc' },
 	});
+	// During a rotation a grantee has a grant per version: the newest stands
+	// for all (changes apply to every version).
+	const grants = all.filter(
+		(g) =>
+			!all.some(
+				(o) =>
+					o.granteeType === g.granteeType &&
+					o.granteeId === g.granteeId &&
+					o.keyVersion > g.keyVersion
+			)
+	);
 	const ids = grants.map((g) => g.granteeId);
 	const members = await prisma.member.findMany({
 		where: { id: { in: ids } },
@@ -189,7 +200,8 @@ const granteeData = (g: { granteeType: string; granteeId: string }) =>
 		: { memberId: g.granteeId };
 
 /// A member or team grant of the vault (404 G-NF); org grants follow the
-/// policy and are not changed here (400 V-IP).
+/// policy and are not changed here (400 V-IP). Changes apply to the
+/// grantee's grants of every key version (`ofGrantee`).
 async function memberGrant(tx: Tx, vaultId: string, grantId: string) {
 	const grant = await tx.vaultGrant.findFirst({
 		where: { id: grantId, vaultId, state: 'active' },
@@ -204,6 +216,16 @@ async function memberGrant(tx: Tx, vaultId: string, grantId: string) {
 	}
 	return grant;
 }
+
+const ofGrantee = (g: {
+	vaultId: string;
+	granteeType: string;
+	granteeId: string;
+}) => ({
+	vaultId: g.vaultId,
+	granteeType: g.granteeType,
+	granteeId: g.granteeId,
+});
 
 /// 409 O-LM when the grant is the vault's last manager.
 function assertNotLast(vaultIds: string[]) {
@@ -231,7 +253,10 @@ export async function update(
 		const grant = await memberGrant(tx, vaultId, grantId);
 		if (grant.role === role) return;
 		if (role !== 'manage') assertNotLast(vaultIds);
-		await tx.vaultGrant.update({ where: { id: grantId }, data: { role } });
+		await tx.vaultGrant.updateMany({
+			where: ofGrantee(grant),
+			data: { role },
+		});
 		await record(tx, {
 			orgId,
 			actorUserId: userId,
@@ -256,7 +281,7 @@ export async function revoke(userId: string, vaultId: string, grantId: string) {
 		await managedOrgVault(userId, vaultId, tx);
 		const grant = await memberGrant(tx, vaultId, grantId);
 		assertNotLast(vaultIds);
-		await tx.vaultGrant.delete({ where: { id: grantId } });
+		await tx.vaultGrant.deleteMany({ where: ofGrantee(grant) });
 		await exposeVaults(tx, { id: vaultId });
 		await record(tx, {
 			orgId,

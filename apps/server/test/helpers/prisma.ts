@@ -59,7 +59,11 @@ export function grantAs(grant: object | null) {
 						granteeType: 'user',
 						keyVersion: 1,
 						envelope: 'e',
-						vault: { ownerOrgId: null },
+						vault: {
+							ownerOrgId: null,
+							keyVersion: 1,
+							rotatingTo: null,
+						},
 						...grant,
 					},
 				]

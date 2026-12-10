@@ -7,7 +7,7 @@ import {
 } from 'services/OrgService';
 import { requestTeamKeysFor, requestTeamOrg } from 'services/TeamKeyService';
 import { ensureAllMembersTeam } from 'services/TeamService';
-import { exposeVaults, lockOrg } from 'services/VaultService';
+import { exposeVaults, liveGrants, lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { fromBase64, HttpError, toBase64 } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
@@ -136,9 +136,9 @@ export async function createOwnMembershipKey(
 
 /// The org key, the members who get the new one (every owner and admin with a
 /// membership key), whether nobody holds the current one (`orphaned`),
-/// whether `callerId` does, and the vaults whose org grant (at the vault's
-/// key version) must be wrapped to the new key (none when orphaned: nobody
-/// can open them).
+/// whether `callerId` does, and the vault org grants (of each live key
+/// version: the vault's and, while it rotates, the old one) that must be
+/// wrapped to the new key (none when orphaned: nobody can open them).
 async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
@@ -156,30 +156,7 @@ async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 		orderBy: { createdAt: 'asc' },
 	});
 	const orphaned = holders.length === 0;
-	const vaults = orphaned
-		? []
-		: (
-				await tx.vault.findMany({
-					where: { ownerOrgId: orgId },
-					select: {
-						id: true,
-						keyVersion: true,
-						grants: {
-							where: {
-								granteeType: 'org',
-								granteeId: orgId,
-								state: 'active',
-							},
-							select: { keyVersion: true },
-						},
-					},
-					orderBy: { id: 'asc' },
-				})
-			)
-				.filter((v) =>
-					v.grants.some((g) => g.keyVersion === v.keyVersion)
-				)
-				.map((v) => ({ id: v.id, keyVersion: v.keyVersion }));
+	const vaults = orphaned ? [] : await liveGrants(tx, 'org', orgId);
 	return {
 		orgKey,
 		orphaned,

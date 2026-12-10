@@ -33,7 +33,10 @@ export type AuditAction =
 	| 'team.member.add'
 	| 'team.member.remove'
 	| 'team.keys.create'
-	| 'teamkey.grant';
+	| 'teamkey.grant'
+	| 'teamkey.rotate'
+	| 'vault.rotate'
+	| 'vault.exposure.clear';
 
 /// The Fastify request behind a better-auth call (set by `routes/auth.route.ts`),
 /// so that the plugin's hooks can record where a change came from.

@@ -28,6 +28,10 @@ const vault = {
 	revision: 3,
 	ownerOrgId: null,
 	keyStale: false,
+	exposedAt: null,
+	rotatingTo: null,
+	rotationBy: null,
+	rotationHeartbeatAt: null,
 };
 const item = {
 	id: I,
@@ -181,6 +185,8 @@ test('vault rename conflict returns a VaultDto', async () => {
 		via: 'user',
 		teamId: null,
 		keyStale: false,
+		exposedAt: null,
+		rotating: null,
 	});
 });
 

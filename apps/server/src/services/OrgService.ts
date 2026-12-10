@@ -68,9 +68,17 @@ export async function lastManagerViolations(
 	// Without keys there are no org vaults.
 	if (!orgKey) return [];
 	const policyOn = Boolean(orgKey.adminsSeeAllVaults) && !opts.policyOff;
+	// An excluded grant stands for its grantee's grants of every key version
+	// of the vault (a rotation keeps two).
+	const grant =
+		opts.excludeGrantId &&
+		((await tx.vaultGrant.findUnique({
+			where: { id: opts.excludeGrantId },
+			select: { vaultId: true, granteeType: true, granteeId: true },
+		})) ?? { id: opts.excludeGrantId });
 	const exclude = [
 		...(opts.excludeMemberId ? [{ granteeId: opts.excludeMemberId }] : []),
-		...(opts.excludeGrantId ? [{ id: opts.excludeGrantId }] : []),
+		...(grant ? [grant] : []),
 	];
 	const teamKeys = await tx.teamKey.findMany({
 		where: { team: { organizationId: orgId } },
@@ -112,9 +120,7 @@ export async function lastManagerViolations(
 							granteeId: { in: held },
 							role: 'manage',
 							state: 'active',
-							...(opts.excludeGrantId
-								? { NOT: { id: opts.excludeGrantId } }
-								: {}),
+							...(grant ? { NOT: grant } : {}),
 						},
 					},
 				},

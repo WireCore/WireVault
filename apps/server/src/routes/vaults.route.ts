@@ -2,7 +2,13 @@ import { FastifyInstance, FastifyReply } from 'fastify';
 import { authRequest } from 'services/AuditService';
 import { requireUnlockedUser } from 'services/AuthService';
 import * as grants from 'services/GrantService';
-import { create, remove, rename, type Role } from 'services/VaultService';
+import {
+	clearExposure,
+	create,
+	remove,
+	rename,
+	type Role,
+} from 'services/VaultService';
 import { parseIfMatch } from 'utils/revision';
 import { id, idParams, sealed, version, wrapped } from 'utils/schemas';
 
@@ -106,6 +112,19 @@ export default (fastify: FastifyInstance) => {
 			const revision = parseIfMatch(request.headers['if-match']);
 			await authRequest.run(request, () =>
 				remove(userId, request.params.id, revision)
+			);
+			return reply.status(204).send();
+		}
+	);
+
+	// The passwords to change after someone lost access are dealt with.
+	fastify.delete<{ Params: { id: string } }>(
+		'/api/v1/vaults/:id/exposure',
+		{ schema: { params: idParams } },
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				clearExposure(userId, request.params.id)
 			);
 			return reply.status(204).send();
 		}
