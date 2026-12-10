@@ -101,6 +101,30 @@ pub fn org_key(org_id: &str, key_id: u32, member_id: &str) -> Vec<u8> {
     )
 }
 
+pub fn membership_recovery(
+    org_id: &str,
+    org_key_id: u32,
+    member_id: &str,
+    membership_key_id: u32,
+) -> Vec<u8> {
+    encode(
+        "wirevault/membership-recovery/v1",
+        &[
+            org_id.as_bytes(),
+            &org_key_id.to_be_bytes(),
+            member_id.as_bytes(),
+            &membership_key_id.to_be_bytes(),
+        ],
+    )
+}
+
+pub fn user_data_key(user_id: &str, key_id: u32) -> Vec<u8> {
+    encode(
+        "wirevault/user-data-key/v1",
+        &[user_id.as_bytes(), &key_id.to_be_bytes()],
+    )
+}
+
 pub fn team_key(team_id: &str, key_id: u32, grantee_type: &str, grantee_id: &str) -> Vec<u8> {
     encode(
         "wirevault/team-key/v1",

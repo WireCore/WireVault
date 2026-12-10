@@ -63,6 +63,38 @@ pub fn unwrap_org_key(
     )
 }
 
+/// The membership private key wrapped to the org public key, so org admins can
+/// recover a member's membership key.
+pub fn wrap_membership_recovery(
+    membership_private: &[u8; KEY_LEN],
+    org_public: &[u8; KEY_LEN],
+    org_id: &str,
+    org_key_id: u32,
+    member_id: &str,
+    membership_key_id: u32,
+) -> Result<String, CoreError> {
+    wrap_key(
+        membership_private,
+        org_public,
+        &aad::membership_recovery(org_id, org_key_id, member_id, membership_key_id),
+    )
+}
+
+pub fn unwrap_membership_recovery(
+    envelope: &str,
+    org_private: &[u8; KEY_LEN],
+    org_id: &str,
+    org_key_id: u32,
+    member_id: &str,
+    membership_key_id: u32,
+) -> Result<Secret32, CoreError> {
+    unwrap_key(
+        envelope,
+        org_private,
+        &aad::membership_recovery(org_id, org_key_id, member_id, membership_key_id),
+    )
+}
+
 /// First 16 bytes of `SHA-256("wirevault/fingerprint/v1" || 0x00 || public)` as
 /// 8 lowercase hex groups of 4, separated by spaces.
 pub fn fingerprint(public: &[u8; KEY_LEN]) -> String {

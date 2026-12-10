@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
+use wirevault_core::account;
 use wirevault_core::crypto::{self, org};
 
 use crate::vault::{insert_with_key, with_key};
@@ -86,4 +87,65 @@ pub fn unwrap_org_key(
 #[wasm_bindgen]
 pub fn fingerprint(public_key: &[u8]) -> Result<String, JsError> {
     Ok(org::fingerprint(key32(public_key)?))
+}
+
+#[wasm_bindgen(js_name = wrapMembershipRecovery)]
+pub fn wrap_membership_recovery(
+    membership_handle: u32,
+    org_public_key: &[u8],
+    org_id: &str,
+    org_key_id: u32,
+    member_id: &str,
+    membership_key_id: u32,
+) -> Result<String, JsError> {
+    let op = key32(org_public_key)?;
+    with_key(membership_handle, |k| {
+        org::wrap_membership_recovery(k, op, org_id, org_key_id, member_id, membership_key_id)
+    })
+}
+
+#[wasm_bindgen(js_name = unwrapMembershipRecovery)]
+pub fn unwrap_membership_recovery(
+    org_handle: u32,
+    envelope: &str,
+    org_id: &str,
+    org_key_id: u32,
+    member_id: &str,
+    membership_key_id: u32,
+) -> Result<u32, JsError> {
+    insert_with_key(org_handle, |k| {
+        org::unwrap_membership_recovery(
+            envelope,
+            k,
+            org_id,
+            org_key_id,
+            member_id,
+            membership_key_id,
+        )
+    })
+}
+
+#[wasm_bindgen(js_name = wrapUserDataKey)]
+pub fn wrap_user_data_key(
+    data_key_handle: u32,
+    user_public_key: &[u8],
+    user_id: &str,
+    key_id: u32,
+) -> Result<String, JsError> {
+    let up = key32(user_public_key)?;
+    with_key(data_key_handle, |k| {
+        account::wrap_user_data_key(k, up, user_id, key_id)
+    })
+}
+
+#[wasm_bindgen(js_name = unwrapUserDataKey)]
+pub fn unwrap_user_data_key(
+    user_handle: u32,
+    envelope: &str,
+    user_id: &str,
+    key_id: u32,
+) -> Result<u32, JsError> {
+    insert_with_key(user_handle, |k| {
+        account::unwrap_user_data_key(envelope, k, user_id, key_id)
+    })
 }

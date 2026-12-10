@@ -1,0 +1,24 @@
+{
+	"membership_recovery": {
+		"org_id": "o1",
+		"org_key_id": 2,
+		"member_id": "m1",
+		"membership_key_id": 3,
+		"membership_private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+		"org_private_hex": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+		"ephemeral_private_hex": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+		"nonce_hex": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7",
+		"aad_hex": "776972657661756c742f6d656d626572736869702d7265636f766572792f763100000000026f310000000400000002000000026d310000000400000003",
+		"envelope": "wv1.x25519-xc20p.n9etbc_0KY3T-W1bGyr5EKBTWxSI1_j6uzSamCiAthU.0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn.ui-waI4aBkVTtGn13vlhHM8emom3yDQJSQfI8uJLvmwmlogrXTdoHG0_lUMB750A"
+	},
+	"user_data_key": {
+		"user_id": "u1",
+		"key_id": 2,
+		"data_key_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+		"user_private_hex": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+		"ephemeral_private_hex": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+		"nonce_hex": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7",
+		"aad_hex": "776972657661756c742f757365722d646174612d6b65792f7631000000000275310000000400000002",
+		"envelope": "wv1.x25519-xc20p.n9etbc_0KY3T-W1bGyr5EKBTWxSI1_j6uzSamCiAthU.0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn.ui-waI4aBkVTtGn13vlhHM8emom3yDQJSQfI8uJLvmwyYGkEjY59iPbfHPSpqzQc"
+	}
+}
