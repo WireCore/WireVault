@@ -106,14 +106,15 @@ export const useRotationStore = defineStore('rotation', () => {
 
 	/// The public key each recipient's wrap goes to, only as this client
 	/// knows it: a member's from the members list (the own one as opened
-	/// here), a team's and the org's from the sync (the org key, if opened
+	/// here; with `fresh` never a stale one, a departed org key holder could
+	/// open it), a team's and the org's from the sync (the org key, if opened
 	/// here, must be that one too). Anything else refuses the whole set,
 	/// before anything is wrapped.
 	async function targets<R extends Recipient>(
 		orgId: string,
 		recipients: R[],
 		types: string[],
-		managersOnly = false
+		{ managersOnly = false, fresh = false } = {}
 	) {
 		const orgs = useOrgsStore();
 		const org = orgs.orgs.find((o) => o.id === orgId);
@@ -132,6 +133,7 @@ export const useRotationStore = defineStore('rotation', () => {
 					m?.key &&
 					m.key.keyId === r.keyId &&
 					m.key.publicKey === r.publicKey &&
+					!(fresh && m.key.stale) &&
 					(!managersOnly || m.role !== 'member');
 				if (listed && r.granteeId === org?.membership.memberId)
 					to =
@@ -241,7 +243,9 @@ export const useRotationStore = defineStore('rotation', () => {
 		return true;
 	}
 
-	/// Step 1: a new org key, wrapped to the org managers, with the team keys
+	/// Step 2: a new org key, wrapped to the org managers whose membership key
+	/// is not stale (the others get it by request once they rotated), with
+	/// the team keys
 	/// opened here moved along. For a stale key this client holds, also the
 	/// vault keys; for an orphaned one (no holder left) the server turns the
 	/// vault org grants into requests.
@@ -263,7 +267,7 @@ export const useRotationStore = defineStore('rotation', () => {
 				publicKey: r.publicKey,
 			})),
 			['member'],
-			true
+			{ managersOnly: true, fresh: true }
 		);
 		const pair = await crypto.newKeyPair();
 		try {
@@ -326,11 +330,12 @@ export const useRotationStore = defineStore('rotation', () => {
 		return true;
 	}
 
-	/// Step 2: a new own membership key for a stale one (a manager who could
+	/// Step 1: a new own membership key for a stale one (a manager who could
 	/// open its recovery wrap left). Every envelope wrapped to the old key is
 	/// opened here with it and wrapped to the new pair; the private half goes
 	/// to the own account key and, with recovery on, a recovery wrap to the
-	/// org key of the sync.
+	/// org key of the sync; none while that is stale (its departed holder
+	/// could open it): `createRecoveryWraps` adds it after the rekey.
 	async function rotateMembership(orgId: string, mine: number) {
 		const orgs = useOrgsStore();
 		const org = orgs.orgs.find((o) => o.id === orgId);
@@ -346,10 +351,10 @@ export const useRotationStore = defineStore('rotation', () => {
 		const memberId = org.membership.memberId;
 		const orgKey = org.orgKey;
 		const opened = orgs.openedOrgKey(orgId);
+		const wrapRecovery = org.policy.recoveryEnabled && !orgKey?.stale;
 		if (
-			org.policy.recoveryEnabled &&
+			wrapRecovery &&
 			(!orgKey ||
-				orgKey.stale ||
 				(opened &&
 					(opened.keyId !== orgKey.keyId ||
 						opened.publicKey !== orgKey.publicKey)))
@@ -448,7 +453,7 @@ export const useRotationStore = defineStore('rotation', () => {
 					),
 				});
 			const recovery =
-				org.policy.recoveryEnabled && orgKey
+				wrapRecovery && orgKey
 					? {
 							orgKeyId: orgKey.keyId,
 							envelope: await crypto.wrapMembershipRecovery(
@@ -491,8 +496,9 @@ export const useRotationStore = defineStore('rotation', () => {
 	}
 
 	/// Step 3: a new team key for a stale one this client opened, wrapped to
-	/// the team members (and the org key under D36), with the team's vault
-	/// grants moved to it.
+	/// the team members whose membership key is not stale (the others get it
+	/// by request once they rotated) and the org key under D36, with the
+	/// team's vault grants moved to it.
 	async function rotateTeam(teamId: string, orgId: string, mine: number) {
 		const info = await proven(() => rotationApi.getTeamRotation(teamId));
 		alive(mine);
@@ -504,10 +510,12 @@ export const useRotationStore = defineStore('rotation', () => {
 		)
 			return false;
 		progress.value = { kind: 'team', id: teamId, done: 0, total: 1 };
-		const recipients = await targets(orgId, info.recipients, [
-			'member',
-			'org',
-		]);
+		const recipients = await targets(
+			orgId,
+			info.recipients,
+			['member', 'org'],
+			{ fresh: true }
+		);
 		// The client re-creates the team key: the vault grants go to its own
 		// new pair.
 		const pair = await crypto.newKeyPair();
@@ -994,6 +1002,15 @@ export const useRotationStore = defineStore('rotation', () => {
 				if (mine === epoch) progress.value = null;
 			}
 		};
+		// Own stale membership keys first: the org and team keys below are
+		// wrapped only to fresh ones, the own included.
+		for (const org of orgs.orgs) {
+			if (stopped()) return;
+			if (org.membership.key?.stale)
+				await step(`membership:${org.id}`, () =>
+					rotateMembership(org.id, mine)
+				);
+		}
 		for (const org of orgs.orgs) {
 			if (stopped()) return;
 			const key = org.orgKey;
@@ -1007,15 +1024,6 @@ export const useRotationStore = defineStore('rotation', () => {
 					!key.grant)
 			)
 				await step(`org:${org.id}`, () => rekeyOrg(org.id, mine));
-		}
-		// Never while the org key is stale: its departed holder could open the
-		// new recovery wrap.
-		for (const org of orgs.orgs) {
-			if (stopped()) return;
-			if (org.membership.key?.stale && !org.orgKey?.stale)
-				await step(`membership:${org.id}`, () =>
-					rotateMembership(org.id, mine)
-				);
 		}
 		for (const org of orgs.orgs)
 			for (const team of teams.teams(org.id)) {
@@ -1050,9 +1058,9 @@ export const useRotationStore = defineStore('rotation', () => {
 			});
 	}
 
-	/// After each sync while unlocked (`orgs.afterSync`): stale or orphaned
-	/// org keys, then stale own membership keys, then stale team keys, then
-	/// vaults. One pass at a time; a
+	/// After each sync while unlocked (`orgs.afterSync`): stale own
+	/// membership keys, then stale or orphaned org keys, then stale team
+	/// keys, then vaults. One pass at a time; a
 	/// sync during a pass asks for one more after it.
 	async function run() {
 		if (running.value) {

@@ -453,7 +453,7 @@ test('only a manager holding the current org key lists and approves; the member 
 	expect(await prisma.recoveryRequest.count()).toBe(1);
 });
 
-test('approving activates the pending key, seals the old key with its password and recovery wraps, replaces the membership wrap and deletes every key proof of the account', async () => {
+test('approving activates the pending key, seals the old key with its password and unused recovery wraps (a spent code is deleted), replaces the membership wrap and deletes every key proof of the account', async () => {
 	const { owner, member, orgId, memberId, keys } = await setup();
 	const { id: codeId } = await prisma.userKeyWrap.findFirstOrThrow({
 		where: { userId: member.id, type: 'recovery_code' },
@@ -489,7 +489,9 @@ test('approving activates the pending key, seals the old key with its password a
 				where: { userId: member.id, keyId },
 			})
 		).map((w) => w.state);
-	expect(await states(1)).toEqual(Array(9).fill('sealed'));
+	// The spent code cannot open the sealed key again.
+	expect(await states(1)).toEqual(Array(8).fill('sealed'));
+	expect(await prisma.userKeyWrap.count({ where: { id: codeId } })).toBe(0);
 	expect(await states(2)).toEqual(Array(9).fill('active'));
 	expect(
 		await prisma.membershipKey.findUniqueOrThrow({ where: { memberId } })
@@ -516,11 +518,8 @@ test('approving activates the pending key, seals the old key with its password a
 		],
 	});
 	expect(mine.wraps).toHaveLength(9);
-	expect(mine.sealed[0].wraps).toHaveLength(9);
-	expect(mine.sealed[0].wraps.find((w) => w.id === codeId)).toMatchObject({
-		type: 'recovery_code',
-		usedAt: expect.any(String),
-	});
+	expect(mine.sealed[0].wraps).toHaveLength(8);
+	expect(mine.sealed[0].wraps.find((w) => w.id === codeId)).toBeUndefined();
 });
 
 test('after the approval a session of the member with the old key gets K-PR on sync and K-PF on a new proof', async () => {

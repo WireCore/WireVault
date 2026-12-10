@@ -84,10 +84,11 @@ export async function getEnvelopes(userId: string, orgId: string) {
 /// A new membership key `keyId` (the current one + 1, 409 M-VER; M-NK
 /// without one) with its private half wrapped to the proven account key (403
 /// K-PR) and every envelope of `getEnvelopes` re-wrapped (409 K-SET unless
-/// exactly all). 409 RO-ORD while the org key is stale: rotate it first, or
-/// the new key would be wrapped to one a departed holder can open. With
-/// recovery on, `recovery` must wrap it to the current org key (409 RO-VER);
-/// with recovery off there is none (409 RC-OFF). Clears `stale`. The
+/// exactly all). With recovery on, `recovery` must wrap it to the current
+/// org key (409 RO-VER); while that is stale there is none (409 RO-ORD: a
+/// departed holder could open it; the client wraps it after the rekey), with
+/// recovery off neither (409 RC-OFF). Rotating a stale key marks every vault
+/// with a member grant to it `keyStale` (no exposure). Clears `stale`. The
 /// member's recovery requests go (made for the old key); the `org_key` and
 /// `team_key` requests are made anew, so that no wrap for the old key is
 /// accepted.
@@ -143,15 +144,18 @@ export async function rotate(
 				throw new HttpError(409, ErrorCodes.MEMBER_KEY_VERSION);
 			}
 			const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
-			if (orgKey?.stale) {
-				throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
-			}
-			if (orgKey?.recoveryEnabled) {
+			if (orgKey?.recoveryEnabled && !orgKey.stale) {
 				if (input.recovery?.orgKeyId !== orgKey.keyId) {
 					throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
 				}
 			} else if (input.recovery) {
-				throw new HttpError(409, ErrorCodes.RECOVERY_OFF);
+				// A departed holder of the stale org key could open the wrap.
+				throw new HttpError(
+					409,
+					orgKey?.recoveryEnabled
+						? ErrorCodes.ROTATION_ORDER
+						: ErrorCodes.RECOVERY_OFF
+				);
 			}
 			const vaultKey = (g: { vaultId: string; keyVersion: number }) =>
 				`${g.vaultId}:${g.keyVersion}`;
@@ -182,6 +186,22 @@ export async function rotate(
 					stale: false,
 				},
 			});
+			// Vault keys wrapped to the stale key (also by a rotation since
+			// it went stale) are open to whoever could read it: one more
+			// rotation round.
+			if (key.stale) {
+				await tx.vault.updateMany({
+					where: {
+						grants: {
+							some: {
+								granteeType: 'member',
+								granteeId: member.id,
+							},
+						},
+					},
+					data: { keyStale: true },
+				});
+			}
 			for (const g of input.vaultGrants) {
 				await tx.vaultGrant.updateMany({
 					where: {

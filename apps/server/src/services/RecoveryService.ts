@@ -265,8 +265,8 @@ export async function listRequests(userId: string, orgId: string) {
 	return out;
 }
 
-/// The pending key becomes the active one: the active key and its wraps are
-/// sealed (kept for restoring its data), the pending wraps become active, and
+/// The pending key becomes the active one: the active key and its unused
+/// wraps are sealed (kept for restoring its data; used codes go), the pending wraps become active, and
 /// every session of the account must prove the new key.
 async function activatePending(tx: Tx, userId: string, keyId: number) {
 	const active = await tx.userKeys.findUniqueOrThrow({ where: { userId } });
@@ -282,6 +282,10 @@ async function activatePending(tx: Tx, userId: string, keyId: number) {
 			dataKeyWrap: active.dataKeyWrap,
 			createdAt: active.createdAt,
 		},
+	});
+	// A spent recovery code must not open the sealed key again.
+	await tx.userKeyWrap.deleteMany({
+		where: { userId, keyId: active.keyId, state: 'used' },
 	});
 	await tx.userKeyWrap.updateMany({
 		where: { userId, keyId: active.keyId },

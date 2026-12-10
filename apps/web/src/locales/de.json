@@ -845,7 +845,7 @@
 		"ownRequest": "deine eigene Anfrage",
 		"approveTitle": "Wiederherstellung bestätigen?",
 		"approveBody": "Hast du mit {name} gesprochen und den Fingerprint verglichen?",
-		"keyMismatch": "Der wartende Schlüssel auf dem Server stimmt nicht mit dem dieses Geräts überein. Gib dem Admin keinen Fingerprint durch und brich die Wiederherstellung ab.",
+		"keyMismatch": "Der wartende Schlüssel auf dem Server stimmt nicht mit dem dieses Geräts überein. Gib dem Admin keinen Fingerprint durch und wende dich an ihn.",
 		"otherDevice": "Dieses Gerät kennt den neuen Schlüssel nicht. Vergleiche den Fingerprint auf dem Gerät, auf dem du die Wiederherstellung begonnen hast.",
 		"retry": "Erneut anfragen"
 	},
@@ -864,7 +864,9 @@
 		"delete": "Löschen",
 		"giveUp": "Alten Schlüssel aufgeben",
 		"giveUpTitle": "Alten Schlüssel aufgeben?",
-		"giveUpBody": "Alles, was nur der alte Schlüssel öffnet, bleibt für immer gesperrt: private Vaults, Organisationen, Ordner und Tags. Tu das nur, wenn du weder das alte Master-Passwort noch einen alten Recovery-Code hast.",
+		"giveUpBody": "Alles, was nur der alte Schlüssel öffnet, bleibt für immer gesperrt: Organisationen, Ordner und Tags. Eine hier aufgeführte Organisation muss deinen Zugang wiederherstellen, oder du musst sie verlassen, bevor du deinen Kontoschlüssel erneuern kannst. Tu das nur, wenn du weder das alte Master-Passwort noch einen alten Recovery-Code hast.",
+		"giveUpVaults": "Diese gesperrten privaten Vaults werden samt Einträgen gelöscht: {vaults}.",
+		"changed": "Deine Daten haben sich zwischendurch geändert. Versuche es erneut.",
 		"cancel": "Abbrechen"
 	}
 }

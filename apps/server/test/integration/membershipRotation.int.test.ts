@@ -181,13 +181,22 @@ async function setup() {
 	};
 }
 
-/// Bob leaves with the org key (org key and ada's key become stale); the
-/// owner rotates the org key to `o2`, wrapped to ada's `m1`.
-async function loseHolderAndRekey(ctx: Awaited<ReturnType<typeof setup>>) {
-	const { owner, orgId, ownerId, adaId, bobId, m1 } = ctx;
+/// Bob leaves with the org key: the org key and ada's key become stale.
+async function loseHolder(ctx: Awaited<ReturnType<typeof setup>>) {
+	const { owner, orgId, adaId, bobId } = ctx;
 	expect((await removeMember(owner, orgId, bobId)).statusCode).toBe(200);
 	expect((await keyOf(adaId)).stale).toBe(true);
-	const o2 = newKeyPair();
+}
+
+/// The owner rotates the org key to `o2`, wrapped to the owner and the
+/// `more` grants; the team keys move along with `teamOrgGrants`.
+async function rekey(
+	ctx: Awaited<ReturnType<typeof setup>>,
+	more: { memberId: string; envelope: string }[] = [],
+	teamOrgGrants: { teamId: string; envelope: string }[] = [],
+	o2 = newKeyPair()
+) {
+	const { owner, orgId, ownerId } = ctx;
 	const info = await api('GET', `/api/v1/orgs/${orgId}/keys/rekey`, owner);
 	const { vaults } = info.json<{
 		vaults: { id: string; keyVersion: number }[];
@@ -199,19 +208,8 @@ async function loseHolderAndRekey(ctx: Awaited<ReturnType<typeof setup>>) {
 		{
 			keyId: 2,
 			publicKey: b64(o2.publicKey),
-			grants: [
-				{ memberId: ownerId, envelope: WRAP },
-				{
-					memberId: adaId,
-					envelope: wrapOrgKey(
-						o2.handle,
-						m1.publicKey,
-						orgId,
-						2,
-						adaId
-					),
-				},
-			],
+			grants: [{ memberId: ownerId, envelope: WRAP }, ...more],
+			teamOrgGrants,
 			vaultOrgGrants: vaults.map((v) => ({
 				vaultId: v.id,
 				keyVersion: v.keyVersion,
@@ -243,10 +241,10 @@ beforeEach(async () => {
 	await resetDatabase();
 });
 
-test('a member rotates their stale membership key: every vault, team key and org key envelope is replaced, a new recovery wrap is stored, stale is cleared', async () => {
+test('a member rotates their stale membership key while the org key is stale: every vault, team key and org key envelope is replaced, no recovery wrap, stale is cleared, the vault is marked again', async () => {
 	const ctx = await setup();
 	const { ada, orgId, adaId, vaultId, teamId } = ctx;
-	await loseHolderAndRekey(ctx);
+	await loseHolder(ctx);
 	await prisma.recoveryRequest.create({
 		data: {
 			orgId,
@@ -265,19 +263,37 @@ test('a member rotates their stale membership key: every vault, team key and org
 		{ teamId, keyId: 1, envelope: expect.any(String) },
 	]);
 	expect(envs.orgKeyGrants).toEqual([
-		{ keyId: 2, envelope: expect.any(String) },
+		{ keyId: 1, envelope: expect.any(String) },
 	]);
+	// Rotated meanwhile (wrapped to the stale key): one more round.
+	await prisma.vault.update({
+		where: { id: vaultId },
+		data: { keyStale: false },
+	});
+	const { exposedAt } = await prisma.vault.findUniqueOrThrow({
+		where: { id: vaultId },
+	});
 
-	expect((await rotate(ada, orgId, bodyFor(envs))).statusCode).toBe(204);
+	// No recovery wrap to the stale org key: a departed holder could open it.
+	expect(codeOf(await rotate(ada, orgId, bodyFor(envs)))).toEqual([
+		409,
+		'RO-ORD',
+	]);
+	expect(
+		(await rotate(ada, orgId, bodyFor(envs, { recovery: null }))).statusCode
+	).toBe(204);
 
 	expect(await keyOf(adaId)).toMatchObject({
 		keyId: 2,
 		publicKey: new Uint8Array(Buffer.from(pub(20), 'base64')),
 		privateWrap: NEW,
-		recoveryWrap: RECOVERY,
-		recoveryOrgKeyId: 2,
+		recoveryWrap: null,
+		recoveryOrgKeyId: null,
 		stale: false,
 	});
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
+	).toMatchObject({ keyStale: true, exposedAt });
 	const after = await envelopesOf(ada, orgId);
 	for (const g of [
 		...after.vaultGrants,
@@ -318,14 +334,15 @@ test('an incomplete set is K-SET, a wrong key id M-VER, a stale org key RO-ORD, 
 	});
 	expect(codeOf(await rotate(ada, orgId, stale))).toEqual([409, 'RO-ORD']);
 	expect(await snapshot()).toEqual(first);
-	await loseHolderAndRekey(ctx);
+	await loseHolder(ctx);
+	// Ada's key is stale: the new org key is not wrapped to it.
+	await rekey(ctx);
 
 	const before = await snapshot();
 	const { envs } = before;
 	for (const [body, code] of [
 		[bodyFor(envs, { vaultGrants: [] }), 'K-SET'],
 		[bodyFor(envs, { teamKeyGrants: [] }), 'K-SET'],
-		[bodyFor(envs, { orgKeyGrants: [] }), 'K-SET'],
 		[
 			bodyFor(envs, {
 				orgKeyGrants: [
@@ -352,26 +369,17 @@ test('an incomplete set is K-SET, a wrong key id M-VER, a stale org key RO-ORD, 
 test('after org key rotation and membership rotation the old org key opens neither the new recovery wrap nor anything wrapped to the new membership key', async () => {
 	const ctx = await setup();
 	const { ada, orgId, adaId, o1, m1, vaultId, teamId, recovery } = ctx;
-	const o2 = await loseHolderAndRekey(ctx);
+	await loseHolder(ctx);
 
-	// Ada's client opens every envelope with m1 and wraps it to m2.
+	// Ada's client opens every envelope with m1 and wraps it to m2, first:
+	// the new org key then goes to m2 only.
 	const m2 = newKeyPair();
 	const envs = await envelopesOf(ada, orgId);
 	const response = await rotate(ada, orgId, {
 		keyId: 2,
 		publicKey: b64(m2.publicKey),
 		privateWrap: WRAP,
-		recovery: {
-			orgKeyId: 2,
-			envelope: wrapMembershipRecovery(
-				m2.handle,
-				o2.publicKey,
-				orgId,
-				2,
-				adaId,
-				2
-			),
-		},
+		recovery: null,
 		vaultGrants: envs.vaultGrants.map((g) => ({
 			...g,
 			envelope: wrapVaultKey(
@@ -399,18 +407,40 @@ test('after org key rotation and membership rotation the old org key opens neith
 				adaId
 			),
 		})),
-		orgKeyGrants: envs.orgKeyGrants.map((g) => ({
-			...g,
-			envelope: wrapOrgKey(
-				unwrapOrgKey(m1.handle, g.envelope, orgId, g.keyId, adaId),
-				m2.publicKey,
-				orgId,
-				g.keyId,
-				adaId
-			),
-		})),
+		// The stale org key's grant (a placeholder here) goes with the rekey.
+		orgKeyGrants: envs.orgKeyGrants.map((g) => ({ ...g, envelope: NEW })),
 	});
 	expect(response.statusCode).toBe(204);
+	const o2 = newKeyPair();
+	await rekey(
+		ctx,
+		[
+			{
+				memberId: adaId,
+				envelope: wrapOrgKey(o2.handle, m2.publicKey, orgId, 2, adaId),
+			},
+		],
+		[],
+		o2
+	);
+	// Ada's client wraps m2 to the new org key once it is there.
+	const wrapped = await api(
+		'PUT',
+		`/api/v1/orgs/${orgId}/membership-key/recovery`,
+		ada,
+		{
+			orgKeyId: 2,
+			envelope: wrapMembershipRecovery(
+				m2.handle,
+				o2.publicKey,
+				orgId,
+				2,
+				adaId,
+				2
+			),
+		}
+	);
+	expect(wrapped.statusCode).toBe(204);
 
 	// Whoever kept o1 opens the old recovery wrap and gets m1...
 	const leaked = unwrapMembershipRecovery(
@@ -661,4 +691,226 @@ test('a share to a member names the membership key it is wrapped to: the old one
 		})
 	).toBe(0);
 	expect((await share(2)).statusCode).toBe(201);
+});
+
+test('departed admin: the org rekey and the team rotation skip a stale membership key, whose member gets both keys by request after rotating it; a vault rotated to the stale key is marked again', async () => {
+	const ctx = await setup();
+	const { owner, ada, orgId, ownerId, adaId, vaultId, teamId } = ctx;
+	if (
+		(await prisma.teamMember.count({
+			where: { teamId, userId: ada.id },
+		})) === 0
+	) {
+		const added = await api(
+			'POST',
+			`/api/v1/teams/${teamId}/members`,
+			owner,
+			{ memberId: adaId }
+		);
+		expect(added.statusCode).toBe(204);
+	}
+	await loseHolder(ctx);
+
+	// Ada is offline: the rekey goes to the owner (fresh key) only.
+	const info = await api('GET', `/api/v1/orgs/${orgId}/keys/rekey`, owner);
+	expect(
+		info.json<{ recipients: { memberId: string }[] }>().recipients
+	).toEqual([expect.objectContaining({ memberId: ownerId })]);
+	const rekeyBody = (grants: { memberId: string; envelope: string }[]) => ({
+		keyId: 2,
+		publicKey: pub(30),
+		grants,
+		teamOrgGrants: [{ teamId, envelope: WRAP }],
+		vaultOrgGrants: [{ vaultId, keyVersion: 1, envelope: WRAP }],
+	});
+	const postRekey = (grants: { memberId: string; envelope: string }[]) =>
+		api(
+			'POST',
+			`/api/v1/orgs/${orgId}/keys/rekey`,
+			owner,
+			rekeyBody(grants)
+		);
+	expect(
+		codeOf(
+			await postRekey([
+				{ memberId: ownerId, envelope: WRAP },
+				{ memberId: adaId, envelope: WRAP },
+			])
+		)
+	).toEqual([409, 'RO-SET']);
+	// A caller with a stale membership key rotates it first.
+	await prisma.membershipKey.update({
+		where: { memberId: ownerId },
+		data: { stale: true },
+	});
+	expect(
+		codeOf(await postRekey([{ memberId: ownerId, envelope: WRAP }]))
+	).toEqual([409, 'RO-ORD']);
+	await prisma.membershipKey.update({
+		where: { memberId: ownerId },
+		data: { stale: false },
+	});
+	expect(
+		(await postRekey([{ memberId: ownerId, envelope: WRAP }])).statusCode
+	).toBe(204);
+
+	// Ada's org_key request exists but waits for her rotation.
+	const orgRequest = await prisma.keyRequest.findFirstOrThrow({
+		where: { memberId: adaId, kind: 'org_key' },
+	});
+	expect(orgRequest.keyId).toBe(2);
+	const listed = async () =>
+		(await api('GET', '/api/v1/key-requests', owner))
+			.json<
+				{ id: string; kind: string; member?: { memberId: string } }[]
+			>()
+			.filter((r) => r.member?.memberId === adaId);
+	expect(await listed()).toEqual([]);
+	const fulfil = (id: string) =>
+		api('POST', `/api/v1/key-requests/${id}`, owner, { envelope: WRAP });
+	expect(codeOf(await fulfil(orgRequest.id))).toEqual([409, 'RO-ORD']);
+
+	// The team key (stale with the org key) rotates past ada as well.
+	const teamInfo = await api(
+		'GET',
+		`/api/v1/teams/${teamId}/rotation`,
+		owner
+	);
+	expect(teamInfo.statusCode).toBe(200);
+	const { recipients } = teamInfo.json<{
+		recipients: { granteeType: string; granteeId: string; keyId: number }[];
+	}>();
+	expect(recipients.map((r) => r.granteeType)).toEqual(['org']);
+	const teamRotated = await api(
+		'POST',
+		`/api/v1/teams/${teamId}/rotation`,
+		owner,
+		{
+			fromKeyId: 1,
+			toKeyId: 2,
+			publicKey: pub(31),
+			grants: recipients.map((r) => ({ ...r, envelope: WRAP })),
+			vaultGrants: [],
+		}
+	);
+	expect(teamRotated.statusCode).toBe(204);
+	const teamRequest = await prisma.keyRequest.findFirstOrThrow({
+		where: { memberId: adaId, kind: 'team_key' },
+	});
+	expect(teamRequest.keyId).toBe(2);
+	expect(codeOf(await fulfil(teamRequest.id))).toEqual([409, 'RO-ORD']);
+
+	// The vault rotates with ada's stale key among the recipients.
+	const vaultInfo = await api(
+		'GET',
+		`/api/v1/vaults/${vaultId}/rotation`,
+		owner
+	);
+	expect(vaultInfo.statusCode).toBe(200);
+	const vaultRecipients = vaultInfo.json<{
+		recipients: { granteeId: string; keyId: number }[];
+	}>().recipients;
+	expect(vaultRecipients.find((r) => r.granteeId === adaId)?.keyId).toBe(1);
+	expect(
+		(
+			await api('POST', `/api/v1/vaults/${vaultId}/rotation`, owner, {
+				fromVersion: 1,
+				toVersion: 2,
+				name: SEALED,
+				link: SEALED,
+				grants: vaultRecipients.map((r) => ({ ...r, envelope: WRAP })),
+			})
+		).statusCode
+	).toBe(204);
+	expect(
+		(
+			await api(
+				'POST',
+				`/api/v1/vaults/${vaultId}/rotation/complete`,
+				owner,
+				{ toVersion: 2 }
+			)
+		).statusCode
+	).toBe(204);
+	const rotatedVault = await prisma.vault.findUniqueOrThrow({
+		where: { id: vaultId },
+	});
+	expect(rotatedVault.keyStale).toBe(false);
+
+	// Ada comes back and rotates: recovery wrap to the new org key.
+	const envs = await envelopesOf(ada, orgId);
+	expect(envs.teamKeyGrants).toEqual([]);
+	expect(envs.orgKeyGrants).toEqual([]);
+	expect(
+		(
+			await rotate(
+				ada,
+				orgId,
+				bodyFor(envs, { recovery: { orgKeyId: 2, envelope: RECOVERY } })
+			)
+		).statusCode
+	).toBe(204);
+	// The vault key ada's stale key opened: one more round, no exposure.
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
+	).toMatchObject({ keyStale: true, exposedAt: rotatedVault.exposedAt });
+
+	// Now her requests are listed and fulfilled: she gets both keys.
+	const open = await listed();
+	expect(open.map((r) => r.kind).sort()).toEqual(['org_key', 'team_key']);
+	for (const r of open) expect((await fulfil(r.id)).statusCode).toBe(204);
+	expect(
+		await prisma.orgKeyGrant.findMany({
+			where: { memberId: adaId },
+			select: { keyId: true },
+		})
+	).toEqual([{ keyId: 2 }]);
+	expect(
+		await prisma.teamKeyGrant.findMany({
+			where: { teamId, granteeType: 'member', granteeId: adaId },
+			select: { keyId: true },
+		})
+	).toEqual([{ keyId: 2 }]);
+});
+
+test('a team whose members all have stale membership keys does not rotate to nobody: RO-ORD', async () => {
+	const ctx = await setup();
+	const { owner, ada, orgId, adaId, teamId } = ctx;
+	if (
+		(await prisma.teamMember.count({
+			where: { teamId, userId: ada.id },
+		})) === 0
+	) {
+		const added = await api(
+			'POST',
+			`/api/v1/teams/${teamId}/members`,
+			owner,
+			{ memberId: adaId }
+		);
+		expect(added.statusCode).toBe(204);
+	}
+	await prisma.orgKey.update({
+		where: { orgId },
+		data: { adminsSeeAllVaults: false },
+	});
+	await prisma.teamKeyGrant.deleteMany({
+		where: { teamId, granteeType: 'org' },
+	});
+	const ownerId = ctx.ownerId;
+	await prisma.teamKeyGrant.create({
+		data: {
+			teamId,
+			granteeType: 'member',
+			granteeId: ownerId,
+			keyId: 1,
+			envelope: WRAP,
+		},
+	});
+	await prisma.membershipKey.updateMany({
+		where: { orgId, memberId: { not: ownerId } },
+		data: { stale: true },
+	});
+	await prisma.teamKey.update({ where: { teamId }, data: { stale: true } });
+	const info = await api('GET', `/api/v1/teams/${teamId}/rotation`, owner);
+	expect(codeOf(info)).toEqual([409, 'RO-ORD']);
 });

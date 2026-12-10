@@ -1138,10 +1138,10 @@ A rotation replaces a key and re-seals what hangs below it, so that whoever
 lost access and kept the old key can read nothing **new**. It starts when a
 key is `stale`. Order inside a client pass:
 
-1. **Org key** (`GET`/`POST /orgs/:orgId/keys/rekey`), if stale.
-2. **Own membership key** (2c, see
-   [Membership key rotation](#membership-key-rotation)), if stale and the org
-   key is not.
+1. **Own membership key** (2c, see
+   [Membership key rotation](#membership-key-rotation)), if stale, also while
+   the org key is stale (then without a recovery wrap).
+2. **Org key** (`GET`/`POST /orgs/:orgId/keys/rekey`), if stale.
 3. **Team keys** (`GET`/`POST /teams/:teamId/rotation`), if stale.
 4. **Vaults** (below), if `keyStale` or `rotating`.
 
@@ -1248,7 +1248,9 @@ the link and cannot write until the rotation completes.
 **Team rotation**
 
 `GET /teams/:teamId/rotation` answers `{ fromKeyId, toKeyId, recipients, vaults }`
-(recipients: every member with a membership key, plus the org while D36 is on;
+(recipients: every member with a membership key that is not `stale`, plus the
+org while D36 is on; a member left out gets a `team_key` request, which waits
+(`409 RO-ORD` on fulfil, not listed) until they rotated their membership key;
 `vaults`: `{ id, keyVersion }` of the team's vault grants, including the old
 version of a rotating vault). `POST` takes `{ fromKeyId, toKeyId, publicKey,
 grants, vaultGrants }` (at most 5000 vault grants; body limit 4 MiB): the client
@@ -1258,7 +1260,9 @@ wraps and the vault grants' envelopes in one transaction and clears `stale`.
 A vault shared with the team while its key was stale (and not `keyStale`
 yet) becomes `keyStale` and exposed in the same transaction.
 Who may do it: whoever can open the current team key (member wrap, or a
-manager with the org key while D36 is on).
+manager with the org key while D36 is on), with a membership key that is not
+stale (`409 RO-ORD`). `409 RO-ORD` too when only members with stale keys
+would be left and D36 is off (nobody would get the new key).
 
 **Org rekey**
 
@@ -1274,7 +1278,12 @@ teamOrgGrants?, vaultOrgGrants? }` (`204`).
   has one, **at most 5000 per rekey**) and `teamOrgGrants` for team keys held
   only through the org wrap (`409 T-LK`), otherwise they would not open with
   the new key. `409 RO-SET` if `grants` are not exactly the managers with a
-  membership key, `400 V-IP` for bad `teamOrgGrants`/`vaultOrgGrants`.
+  membership key that is not `stale` (a departed holder of the old org key
+  could open a stale one, see [Membership key rotation](#membership-key-rotation)),
+  `400 V-IP` for bad `teamOrgGrants`/`vaultOrgGrants`. The caller's own
+  membership key must not be stale (`409 RO-ORD`: rotate it first). A manager
+  left out gets an `org_key` request; it is not listed and its fulfilment is
+  `409 RO-ORD` until they rotated their membership key (which makes it anew).
 - `keyId` must be current + 1 (`409 RO-VER`). All org wraps of the old key
   are replaced; org vaults with an org grant become `keyStale` (and exposed if
   orphaned) so that the vault rotation follows. A stale rekey also marks every
@@ -1417,7 +1426,9 @@ checks the `wv1.xc20p` pattern, at most 512 characters.
   recovery waiting for approval, `keyId` = active + 1) and any number of
   `sealed` (an active key replaced by a recovery, kept for restoring its data).
 - `UserKeyWrap.state` is `active` or `used` for the active key's wraps,
-  `pending` or `sealed` for those of an inactive key of the same `keyId`.
+  `pending` or `sealed` for those of an inactive key of the same `keyId`. When
+  a pending key becomes active, the old key's unused wraps are sealed and its
+  used codes are deleted: a spent code never opens the sealed key.
 - `GET /api/v1/keys/me` adds `dataKeyWrap`, `pending: null | { keyId,
 publicKey, createdAt }` and `sealed: [{ keyId, publicKey, dataKeyWrap,
 createdAt, wraps }]` (oldest first; `wraps` as in `wraps`). `wraps` itself
@@ -1473,12 +1484,16 @@ org key), filled only for owners and admins (`false` for plain members).
 ### Membership key rotation
 
 A `stale` membership key is replaced by its own member's client: the rotation
-engine of 2b now runs **Org key → membership key → team keys → vaults**, and
-skips the membership step while the org key is stale (`409 RO-ORD`). A vault
-rotation does not wait for a recipient's stale membership key: the new vault
-key is wrapped to it as to any other, and that member's own membership
-rotation re-wraps the grant later (only a stale team or org key among the
-recipients is `409 RO-ORD`).
+engine of 2b now runs **membership key → org key → team keys → vaults**, so
+that a new org or team key is never wrapped to a membership key a departed
+holder of the old org key can open (through its recovery wrap). The org rekey
+and the team rotation leave stale membership keys out; their members get the
+new keys by `org_key` / `team_key` request once they rotated (see
+[Org rekey](#rotation) and team rotation). A vault rotation does not wait for
+a recipient's stale membership key: the new vault key is wrapped to it as to
+any other. When that member rotates the stale key, every vault with a member
+grant to it becomes `keyStale` again (a second round; not exposed), so a
+vault key the departed holder could open is replaced once more.
 
 1. `GET /orgs/:orgId/membership-key/envelopes` (key proof) answers
    `{ vaultGrants: [{ vaultId, keyVersion, envelope }], teamKeyGrants:
@@ -1488,20 +1503,24 @@ recipients is `409 RO-ORD`).
 2. New key pair; open each envelope with the old membership key and wrap it to
    the new one (same AAD as before, with the new key's public half); wrap the
    new private half to the own account key (`membership-key/v1`, `keyId` + 1)
-   and, while recovery is on, to the current org key.
+   and, while recovery is on and the org key is not stale, to the current org
+   key. While the org key is stale there is no recovery wrap: the client adds
+   it after the rekey (as after every sync).
 3. `POST /orgs/:orgId/membership-key/rotate` with `{ keyId, publicKey,
 privateWrap, recovery: null | { orgKeyId, envelope }, vaultGrants,
 teamKeyGrants, orgKeyGrants }` (key proof; body up to 4 MiB, at most 5000
    vault grants, 1000 team key grants, 10 org key grants; `204`).
 
 The server checks `keyId` = current + 1 (`409 M-VER`, `M-NK` without a key),
-the org key not stale (`RO-ORD`), `recovery` for the current org key while
-recovery is on (`RO-VER`) and absent while it is off (`RC-OFF`), and that the
+`recovery` for the current org key while recovery is on and the org key is
+not stale (`RO-VER`), absent while the org key is stale (`RO-ORD`) or recovery
+is off (`RC-OFF`), and that the
 three lists are exactly all envelopes of the old key (`409 K-SET`: reload and
 retry). It replaces them in one transaction, clears `stale`, sets
 `recoveryOrgKeyId` to the new wrap's org key id (or `null`), deletes the
 member's recovery requests and makes their `org_key` and `team_key` requests
-anew (new ids), so that no wrap for the old key is accepted. Audit
+anew (new ids), so that no wrap for the old key is accepted. Rotating a
+`stale` key marks every vault with a member grant to it `keyStale`. Audit
 `member.key.rotate`.
 
 Sharing a vault with a member now names the membership key the envelope is
@@ -1632,14 +1651,16 @@ membershipKeys: [{ memberId, orgId, keyId, privateWrap }] }`, key proof),
    folders and metas from the sync. Re-wrap them to the active key, re-seal
    them with the active data key.
 4. `POST /api/v1/keys/me/sealed/:keyId/merge { grants: [{ vaultId,
-keyVersion, envelope }], membershipKeys: [{ memberId, privateWrap }],
+keyVersion, envelope }], membershipKeys: [{ memberId, keyId, privateWrap }],
 folders: [{ id, name }], metas: [{ itemId, data }] }` (key proof; all four
    arrays required, exactly these fields: entries of `GET /keys/me/envelopes`
-   carry `orgId` and `keyId` and must be reduced to `{ memberId, privateWrap }`,
+   carry `orgId` and must be reduced to `{ memberId, keyId, privateWrap }`,
    any other field is `400 V-IP`; at most 500 entries per batch together, `400 V-IP`
    beyond; `204`). An id that is not the caller's is `404` (`VA-NF`, `K-NF`,
-   `F-NF`, `IT-NF`) and the batch changes nothing; `404 K-NF` without such a
-   sealed key. Folders and metas get a new revision. The first batch per key
+   `F-NF`, `IT-NF`) and the batch changes nothing; a membership key that is no
+   longer at `keyId` (rotated meanwhile) is `409 K-SET`, also without a change;
+   `404 K-NF` without such a sealed key. All of these mean the data changed
+   meanwhile: run the restore again. Folders and metas get a new revision. The first batch per key
    is audited (`user.key.restore`).
 5. `DELETE /api/v1/keys/me/sealed/:keyId` (fresh session, key proof; `204`,
    `404 K-NF`) and reload. Audit `user.key.sealed.delete`.
@@ -1648,7 +1669,14 @@ A restore that stops (error, lock) leaves the sealed key in place; the next
 run starts again and only collects what is still locked. Used codes of the
 sealed key are not marked (the server marks only the active key's codes); the
 sealed key goes with its wraps at the end. **Giving up** an old key is the
-same `DELETE` without a merge: what only it opens stays locked for good.
+same `DELETE` without a merge: what only it opens stays locked for good. When
+it is the last sealed key, the client first deletes the locked private vaults
+with their items (`DELETE /vaults/:id?withItems=1`, after one confirmation
+that lists them): afterwards nothing would list them, and their grants to the
+lost key would block every account key rotation (`ROTATE_UNREADABLE`). The
+next load then creates a new default private vault if none is left. An org
+whose membership key only the old key opened stays locked: recover through
+it or leave it before renewing the account key.
 
 ### Rotate the account key (settings)
 
@@ -2114,16 +2142,26 @@ failing.
 - **Recovery opens every membership key of the org to whoever holds the org
   key.** That is why it needs D36. A removed holder of the org key could open
   every recovery wrap: all membership keys that were ever wrapped become
-  stale. Members who are offline keep envelopes to an exposed membership key
-  until their own client rotates it: their grants of vaults rotated meanwhile
-  are wrapped to that key too, until their rotation re-wraps them.
+  stale. New org and team keys are never wrapped to a stale membership key.
+  New **vault** keys are: a vault rotated while a member is offline wraps its
+  new key to that member's stale membership key, so whoever holds the old org
+  key (and reads the database) can open that vault key until the member comes
+  back and rotates; that rotation marks the vault `keyStale`, and one more
+  rotation replaces the key. The same holds for the old envelopes of the
+  offline member.
+- **No recovery through an org between a rekey and the member's next
+  unlock.** An org rekey deletes every recovery wrap to the old org key; only
+  the member's own unlocked client wraps the membership key to the new one. A
+  member who loses the master password in that window cannot recover through
+  that org (the admin's members list shows who is not covered).
 - **An account key rotation does not rotate membership keys.** They belong to
   the org and rotate through `stale` (when a holder of the org key leaves).
   Under suspicion of a compromised account key, org data stays readable with
   it until then.
 - **Org rekey grants and the own wraps of a new team or org vault carry no
-  membership `keyId` check.** A rekey is not possible while the org key is
-  stale, and an own wrap only races with the own second device.
+  membership `keyId` check.** Rekey grants go only to managers whose
+  membership key is not stale, and an own wrap only races with the own second
+  device.
 - **Size limits:** a member with more than 5000 vault grants cannot rotate the
   membership key; more than 2000 own grants block an account rotation (`413`).
 - **Used recovery codes of a sealed key are not marked** during a restore; the

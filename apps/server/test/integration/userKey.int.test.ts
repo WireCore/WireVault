@@ -167,7 +167,7 @@ async function secondSession(who: Who) {
 
 type Merge = {
 	grants?: { vaultId: string; keyVersion: number; envelope: string }[];
-	membershipKeys?: { memberId: string; privateWrap: string }[];
+	membershipKeys?: { memberId: string; keyId: number; privateWrap: string }[];
 	folders?: { id: string; name: string }[];
 	metas?: { itemId: string; data: string }[];
 };
@@ -313,11 +313,35 @@ test('merge re-wraps own user grants, membership keys, folders and metas of a se
 		codeOf(
 			await merge(me, keyId, {
 				membershipKeys: [
-					{ memberId: foreignMember, privateWrap: NEW_WRAP },
+					{
+						memberId: foreignMember,
+						keyId: 1,
+						privateWrap: NEW_WRAP,
+					},
 				],
 			})
 		)
 	).toEqual([404, 'K-NF']);
+	// Rotated since the client read it: K-SET, nothing changes.
+	expect(
+		codeOf(
+			await merge(me, keyId, {
+				grants: [{ vaultId, keyVersion: 1, envelope: NEW_WRAP }],
+				membershipKeys: [
+					{ memberId: mine, keyId: 2, privateWrap: NEW_WRAP },
+				],
+			})
+		)
+	).toEqual([409, 'K-SET']);
+	expect(
+		await prisma.membershipKey.findUniqueOrThrow({
+			where: { memberId: mine },
+		})
+	).toMatchObject({ keyId: 1, privateWrap: WRAP });
+	expect(
+		(await prisma.vaultGrant.findFirstOrThrow({ where: { vaultId } }))
+			.envelope
+	).toBe(WRAP);
 	expect(
 		codeOf(
 			await merge(me, keyId, {
@@ -363,7 +387,9 @@ test('merge re-wraps own user grants, membership keys, folders and metas of a se
 		(
 			await merge(me, keyId, {
 				grants: [grant],
-				membershipKeys: [{ memberId: mine, privateWrap: NEW_WRAP }],
+				membershipKeys: [
+					{ memberId: mine, keyId: 1, privateWrap: NEW_WRAP },
+				],
 			})
 		).statusCode
 	).toBe(204);

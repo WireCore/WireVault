@@ -522,8 +522,10 @@ test('A removes C: after the next unlock of A and B the org key, the membership 
 		.click();
 	await expect(a.getByTestId(`member-${THIRD}`)).toHaveCount(0);
 
-	// A rotates the org key, its own membership key and the vault, B its
-	// membership key once the org key is done; polled from both sides.
+	// A rotates its own membership key, then the org key and the vault; B
+	// its membership key (without a recovery wrap while the org key is
+	// stale, the wrap follows after the rekey). B's rotation may mark the
+	// vault once more (a second round): polled from both sides.
 	await expect(async () => {
 		await reopenHome(a);
 		await reopenHome(b, NEW_MASTER_PASSWORD);
@@ -541,7 +543,8 @@ test('A removes C: after the next unlock of A and B the org key, the membership 
 			'SELECT keyVersion, keyStale FROM Vault WHERE ownerOrgId = ?',
 			[orgId]
 		);
-		expect(vault).toEqual({ keyVersion: 2, keyStale: 0 });
+		expect(vault.keyStale).toBe(0);
+		expect(vault.keyVersion).toBeGreaterThanOrEqual(2);
 	}).toPass({ timeout: 120_000 });
 
 	// The new org key opens B's new recovery wrap, the old one does not.

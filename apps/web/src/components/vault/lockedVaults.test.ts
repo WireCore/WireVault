@@ -97,8 +97,14 @@ test('restore shows a wrong secret only for the sealed key itself; giving up war
 	ui.confirm.mockResolvedValueOnce(true);
 	await wrapper.find('[data-testid=locked-give-up]').trigger('click');
 	await flushPromises();
+	// The one confirmation names the locked private vaults it deletes.
 	expect(ui.confirm).toHaveBeenCalledWith(
-		expect.objectContaining({ description: en.locked.giveUpBody })
+		expect.objectContaining({
+			description: `${en.locked.giveUpVaults.replace(
+				'{vaults}',
+				'Private vault (3 items)'
+			)} ${en.locked.giveUpBody}`,
+		})
 	);
 	expect(drop).toHaveBeenCalledWith(1);
 	const prompt = wrapper.findComponent(ReauthPrompt);
@@ -107,4 +113,21 @@ test('restore shows a wrong secret only for the sealed key itself; giving up war
 	await flushPromises();
 	expect(drop).toHaveBeenCalledTimes(2);
 	expect(wrapper.findComponent(ReauthPrompt).exists()).toBe(false);
+});
+
+test('a restore that finds data changed on another device asks to try again', async () => {
+	const restore = vi.spyOn(useVaultStore(), 'restoreSealed');
+	const wrapper = mountIt();
+	for (const code of ['VA-NF', 'F-NF', 'IT-NF', 'K-NF', 'K-SET']) {
+		restore.mockRejectedValueOnce(apiError(code, 404));
+		await wrapper.find('input').setValue('old secret');
+		await wrapper.find('[data-testid=locked-restore]').trigger('submit');
+		await flushPromises();
+		expect(wrapper.text()).toContain(en.locked.changed);
+	}
+	// The store's own K-NF (the sealed key is gone) as well.
+	restore.mockRejectedValueOnce(new Error('K-NF'));
+	await wrapper.find('[data-testid=locked-restore]').trigger('submit');
+	await flushPromises();
+	expect(wrapper.text()).toContain(en.locked.changed);
 });

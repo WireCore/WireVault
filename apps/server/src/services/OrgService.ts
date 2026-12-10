@@ -578,6 +578,7 @@ export async function listMembers(userId: string, orgId: string) {
 		key: m.membershipKey && {
 			keyId: m.membershipKey.keyId,
 			publicKey: toBase64(m.membershipKey.publicKey),
+			stale: m.membershipKey.stale,
 		},
 		orgKeyGranted: isManager(caller.role) && m.orgKeyGrants.length > 0,
 		// Recoverable: a recovery wrap to the current org key.

@@ -12,7 +12,8 @@ export type MemberDto = {
 	role: OrgRole;
 	joinedAt: string;
 	// The membership key's public half (base64); null while the member waits.
-	key: null | { keyId: number; publicKey: string };
+	// `stale`: a departed org key holder could open it.
+	key: null | { keyId: number; publicKey: string; stale: boolean };
 	orgKeyGranted: boolean;
 	// Only filled for owners and admins.
 	recovery: boolean;

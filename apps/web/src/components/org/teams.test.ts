@@ -46,7 +46,7 @@ const orgMember = (id: string, over: object = {}) => ({
 	email: `${id}@x.y`,
 	role: 'member' as const,
 	joinedAt: '',
-	key: { keyId: 1, publicKey: 'AAAA' },
+	key: { keyId: 1, publicKey: 'AAAA', stale: false },
 	orgKeyGranted: false,
 	recovery: false,
 	...over,
