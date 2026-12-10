@@ -145,7 +145,7 @@ export async function markRecoveryUsed(userId: string, id: string) {
 }
 
 /// The active key row, locked: a new pending key, its approval and its
-/// cancellation wait for each other on it. Take it after the org lock. 404
+/// cancellation wait for each other on it. Take it before the org lock. 404
 /// K-NF without keys when `required`.
 export async function lockUserKey(tx: Tx, userId: string, required = true) {
 	const [key] = await tx.$queryRaw<{ keyId: number }[]>`

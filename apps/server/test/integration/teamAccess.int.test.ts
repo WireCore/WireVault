@@ -270,6 +270,7 @@ test('a team grant with manage lets team members rename and share the vault; rea
 	).toBe(200);
 	const toBob = await api('POST', `/api/v1/vaults/${vaultId}/grants`, alice, {
 		memberId: bobId,
+		membershipKeyId: 1,
 		role: 'read',
 		keyVersion: 1,
 		envelope: WRAP,
@@ -324,6 +325,7 @@ test('granting to a team of another org or a keyless team: O-NF / T-NK', async (
 	expect(both.statusCode).toBe(400);
 	const stale = await api('POST', `/api/v1/vaults/${vaultId}/grants`, owner, {
 		memberId: aliceId,
+		membershipKeyId: 1,
 		role: 'read',
 		keyVersion: 2,
 		envelope: WRAP,

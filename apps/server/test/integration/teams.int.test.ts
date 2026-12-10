@@ -663,6 +663,7 @@ test('the 2a stale paths set exposedAt; demoting a manager with the org key also
 	// A revoked vault grant.
 	const granted = await api('POST', `/api/v1/vaults/${vault}/grants`, owner, {
 		memberId: bobId,
+		membershipKeyId: 1,
 		role: 'read',
 		keyVersion: 1,
 		envelope: WRAP,
@@ -681,6 +682,7 @@ test('the 2a stale paths set exposedAt; demoting a manager with the org key also
 		.id;
 	await api('POST', `/api/v1/vaults/${second}/grants`, owner, {
 		memberId: bobId,
+		membershipKeyId: 1,
 		role: 'read',
 		keyVersion: 1,
 		envelope: WRAP,

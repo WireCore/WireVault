@@ -160,6 +160,7 @@ export default (fastify: FastifyInstance) => {
 		Params: { id: string };
 		Body: {
 			memberId?: string;
+			membershipKeyId?: number;
 			teamId?: string;
 			role: Role;
 			keyVersion: number;
@@ -173,14 +174,24 @@ export default (fastify: FastifyInstance) => {
 				body: {
 					type: 'object',
 					required: ['role', 'keyVersion', 'envelope'],
-					// Exactly one grantee.
+					// Exactly one grantee; a member with the id of the
+					// membership key the envelope is wrapped to.
 					oneOf: [
-						{ required: ['memberId'] },
-						{ required: ['teamId'] },
+						{ required: ['memberId', 'membershipKeyId'] },
+						{
+							required: ['teamId'],
+							not: {
+								anyOf: [
+									{ required: ['memberId'] },
+									{ required: ['membershipKeyId'] },
+								],
+							},
+						},
 					],
 					additionalProperties: false,
 					properties: {
 						memberId: { type: 'string', maxLength: 64 },
+						membershipKeyId: version,
 						teamId: { type: 'string', maxLength: 64 },
 						role,
 						keyVersion: version,

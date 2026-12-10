@@ -231,6 +231,7 @@
 		"K-PR": "Diese Änderung braucht deinen entsperrten Tresor. Entsperre ihn und versuche es erneut.",
 		"O-VE": "Die Organisation hat noch Vaults. Lösche sie zuerst.",
 		"M-NK": "Dieses Mitglied hat noch keinen Schlüssel. Versuch es später noch einmal.",
+		"M-VER": "Der Schlüssel dieses Mitglieds hat sich geändert. Versuch es noch einmal.",
 		"M-KE": "Dieses Mitglied hat schon einen Schlüssel.",
 		"G-EX": "Dieser Zugriff besteht schon.",
 		"G-NF": "Diesen Zugriff gibt es nicht.",
