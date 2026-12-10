@@ -14,6 +14,7 @@
 	import Fingerprint from './Fingerprint.vue';
 
 	const props = defineProps<{ orgId: string }>();
+	const emit = defineEmits<{ changed: [] }>();
 	const { t } = useI18n();
 	const errorText = useOrgErrorText();
 	const vault = useVaultStore();
@@ -56,11 +57,21 @@
 
 	const create = () =>
 		act(async () => {
-			const created = await vault.withProof(() =>
-				createProvisioner(props.orgId)
-			);
-			token.value = created.setupToken;
+			try {
+				const created = await vault.withProof(() =>
+					createProvisioner(props.orgId)
+				);
+				token.value = created.setupToken;
+			} catch (e) {
+				// PV-EX: someone else created it meanwhile; show it and refresh.
+				if (errorCode(e) === 'PV-EX') {
+					await load();
+					emit('changed');
+				}
+				throw e;
+			}
 			await load();
+			emit('changed');
 		});
 
 	onMounted(() => act(load));
@@ -81,7 +92,10 @@
 		<template v-if="token">
 			<p>{{ t('orgs.provisioner.tokenHint') }}</p>
 			<code data-testid="provisioner-command">{{ command }}</code>
-			<CopyButton :value="command" />
+			<CopyButton
+				:value="command"
+				:label="t('orgs.provisioner.copyCommand')"
+			/>
 		</template>
 
 		<template v-if="provisioner">

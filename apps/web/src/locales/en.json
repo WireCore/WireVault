@@ -708,7 +708,7 @@
 			"fingerprint": "Key fingerprint",
 			"lastSeen": "Last seen",
 			"never": "never",
-			"tokenTitle": "Setup token",
+			"copyCommand": "Copy command",
 			"tokenHint": "The token is valid for 24 hours and is only shown now. Run this command on the machine of the provisioner:"
 		},
 		"remove": "Remove",
