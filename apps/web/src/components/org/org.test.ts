@@ -238,6 +238,32 @@ test('O-LK on remove and on leave asks to let another admin receive the org key 
 	);
 });
 
+test.each([
+	['O-LK', en.errors['O-LK'], de.errors['O-LK']],
+	['K-PR', en.errors['K-PR'], de.errors['K-PR']],
+])(
+	'%s on a role change shows its own text (German too)',
+	async (code, english, german) => {
+		auth.organization.updateMemberRole.mockResolvedValue({
+			data: null,
+			error: { code, status: code === 'K-PR' ? 403 : 409 },
+		});
+		const { wrapper } = await mountIt(MemberList, {
+			orgId: 'o1',
+			role: 'owner',
+			members,
+			userId: 'me',
+		});
+		await wrapper
+			.find('[data-testid="member-adm@x.y"] select')
+			.setValue('member');
+		await flushPromises();
+		expect(wrapper.find('[data-testid=member-error]').text()).toBe(english);
+		expect(german).toBeTruthy();
+		expect(german).not.toBe(english);
+	}
+);
+
 // Invitations
 
 test('inviting without SMTP shows the link with a copy button', async () => {

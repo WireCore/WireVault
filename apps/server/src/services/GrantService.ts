@@ -42,65 +42,81 @@ const memberDto = (
 	keyVersion: g.keyVersion,
 });
 
+const teamDto = (
+	g: { id: string; granteeId: string; role: string; keyVersion: number },
+	t?: { name: string }
+) => ({
+	id: g.id,
+	granteeType: 'team',
+	teamId: g.granteeId,
+	teamName: t?.name,
+	role: g.role,
+	keyVersion: g.keyVersion,
+});
+
 export async function list(userId: string, vaultId: string) {
 	await managedOrgVault(userId, vaultId);
 	const grants = await prisma.vaultGrant.findMany({
 		where: { vaultId, state: 'active' },
 		orderBy: { createdAt: 'asc' },
 	});
+	const ids = grants.map((g) => g.granteeId);
 	const members = await prisma.member.findMany({
-		where: { id: { in: grants.map((g) => g.granteeId) } },
+		where: { id: { in: ids } },
 		include: { user: { select: { name: true, email: true } } },
 	});
+	const teams = await prisma.team.findMany({ where: { id: { in: ids } } });
 	const byId = new Map(members.map((m) => [m.id, m]));
+	const teamById = new Map(teams.map((t) => [t.id, t]));
 	return grants.map((g) =>
 		g.granteeType === 'member'
 			? memberDto(g, byId.get(g.granteeId))
-			: {
-					id: g.id,
-					granteeType: g.granteeType,
-					role: g.role,
-					keyVersion: g.keyVersion,
-				}
+			: g.granteeType === 'team'
+				? teamDto(g, teamById.get(g.granteeId))
+				: {
+						id: g.id,
+						granteeType: g.granteeType,
+						role: g.role,
+						keyVersion: g.keyVersion,
+					}
 	);
 }
 
-/// The vault key, wrapped to the membership key of `memberId`, for a member
-/// of the vault's organisation. The org lock comes first, so that a removal
-/// either sees the new grant or is seen here (404 O-NF, 409 M-NK).
+/// The vault key, wrapped to the membership key of `memberId` (a member of
+/// the vault's organisation, 404 O-NF, 409 M-NK) or to the team key of
+/// `teamId` (a team of that organisation, 404 O-NF, 409 T-NK). The org lock
+/// comes first, so that a removal either sees the new grant or is seen here;
+/// `keyVersion` is checked against the vault as read after it.
 export async function create(
 	userId: string,
 	vaultId: string,
 	input: {
-		memberId: string;
+		memberId?: string;
+		teamId?: string;
 		role: Role;
 		keyVersion: number;
 		envelope: string;
 	}
 ) {
-	const { orgId, vault } = await managedOrgVault(userId, vaultId);
-	if (input.keyVersion !== vault.keyVersion) {
-		throw new HttpError(400, ErrorCodes.INVALID_PAYLOAD, 'keyVersion');
-	}
+	const { orgId } = await managedOrgVault(userId, vaultId);
 	const request = authRequest.getStore();
 	return prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
-		await managedOrgVault(userId, vaultId, tx);
-		const member = await tx.member.findFirst({
-			where: { id: input.memberId, organizationId: orgId },
-			include: {
-				membershipKey: true,
-				user: { select: { name: true, email: true } },
-			},
-		});
-		if (!member) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
-		if (!member.membershipKey) {
-			throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
+		const { vault } = await managedOrgVault(userId, vaultId, tx);
+		if (input.keyVersion !== vault.keyVersion) {
+			throw new HttpError(400, ErrorCodes.INVALID_PAYLOAD, 'keyVersion');
 		}
+		const grantee = input.teamId
+			? await teamGrantee(tx, orgId, input.teamId)
+			: await memberGrantee(tx, orgId, input.memberId ?? '');
 		const exists = () => new HttpError(409, ErrorCodes.GRANT_EXISTS);
 		if (
 			await tx.vaultGrant.count({
-				where: { vaultId, granteeType: 'member', granteeId: member.id },
+				where: {
+					vaultId,
+					granteeType: grantee.type,
+					granteeId: grantee.id,
+				},
 			})
 		) {
 			throw exists();
@@ -109,8 +125,8 @@ export async function create(
 			.create({
 				data: {
 					vaultId,
-					granteeType: 'member',
-					granteeId: member.id,
+					granteeType: grantee.type,
+					granteeId: grantee.id,
 					role: input.role,
 					keyVersion: input.keyVersion,
 					envelope: input.envelope,
@@ -132,21 +148,54 @@ export async function create(
 			action: 'vault.grant',
 			targetType: 'vault',
 			targetId: vaultId,
-			data: { memberId: member.id, role: input.role },
+			data: { ...granteeData(grant), role: input.role },
 			request,
 		});
-		return memberDto(grant, member);
+		return grantee.type === 'team'
+			? teamDto(grant, grantee.team)
+			: memberDto(grant, grantee.member);
 	});
 }
 
-/// A member grant of the vault (404 G-NF); org grants follow the policy and
-/// are not changed here (400 V-IP).
+async function memberGrantee(tx: Tx, orgId: string, memberId: string) {
+	const member = await tx.member.findFirst({
+		where: { id: memberId, organizationId: orgId },
+		include: {
+			membershipKey: true,
+			user: { select: { name: true, email: true } },
+		},
+	});
+	if (!member) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
+	if (!member.membershipKey) {
+		throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
+	}
+	return { type: 'member', id: member.id, member } as const;
+}
+
+async function teamGrantee(tx: Tx, orgId: string, teamId: string) {
+	const team = await tx.team.findFirst({
+		where: { id: teamId, organizationId: orgId },
+		include: { key: true },
+	});
+	if (!team) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
+	if (!team.key) throw new HttpError(409, ErrorCodes.TEAM_NO_KEY);
+	return { type: 'team', id: team.id, team } as const;
+}
+
+/// Who a grant is for, in audit data.
+const granteeData = (g: { granteeType: string; granteeId: string }) =>
+	g.granteeType === 'team'
+		? { teamId: g.granteeId }
+		: { memberId: g.granteeId };
+
+/// A member or team grant of the vault (404 G-NF); org grants follow the
+/// policy and are not changed here (400 V-IP).
 async function memberGrant(tx: Tx, vaultId: string, grantId: string) {
 	const grant = await tx.vaultGrant.findFirst({
 		where: { id: grantId, vaultId, state: 'active' },
 	});
 	if (!grant) throw new HttpError(404, ErrorCodes.GRANT_NOT_FOUND);
-	if (grant.granteeType !== 'member') {
+	if (grant.granteeType !== 'member' && grant.granteeType !== 'team') {
 		throw new HttpError(
 			400,
 			ErrorCodes.INVALID_PAYLOAD,
@@ -189,7 +238,7 @@ export async function update(
 			action: 'vault.grant.update',
 			targetType: 'vault',
 			targetId: vaultId,
-			data: { memberId: grant.granteeId, from: grant.role, to: role },
+			data: { ...granteeData(grant), from: grant.role, to: role },
 			request,
 		});
 	});
@@ -215,7 +264,7 @@ export async function revoke(userId: string, vaultId: string, grantId: string) {
 			action: 'vault.grant.revoke',
 			targetType: 'vault',
 			targetId: vaultId,
-			data: { memberId: grant.granteeId },
+			data: granteeData(grant),
 			request,
 		});
 	});

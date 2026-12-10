@@ -115,7 +115,8 @@ export default (fastify: FastifyInstance) => {
 	fastify.post<{
 		Params: { id: string };
 		Body: {
-			memberId: string;
+			memberId?: string;
+			teamId?: string;
 			role: Role;
 			keyVersion: number;
 			envelope: string;
@@ -127,13 +128,20 @@ export default (fastify: FastifyInstance) => {
 				params: idParams,
 				body: {
 					type: 'object',
-					required: ['memberId', 'role', 'keyVersion', 'envelope'],
+					required: ['role', 'keyVersion', 'envelope'],
+					// Exactly one grantee.
+					oneOf: [
+						{ required: ['memberId'] },
+						{ required: ['teamId'] },
+					],
 					additionalProperties: false,
 					properties: {
 						memberId: { type: 'string', maxLength: 64 },
+						teamId: { type: 'string', maxLength: 64 },
 						role,
 						keyVersion: version,
-						// Wrapped to the member's membership key.
+						// Wrapped to the member's membership key or the
+						// team's public key.
 						envelope: wrapped,
 					},
 				},
