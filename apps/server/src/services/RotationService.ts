@@ -45,6 +45,10 @@ const running = (v: Vault) =>
 		? null
 		: { by: v.rotationBy, heartbeatAt: v.rotationHeartbeatAt };
 
+/// One page of the items still to rotate: at most this many bytes of data
+/// and history (one item always fits alone, it is at most 3.5 MiB).
+const PAGE_BYTES = 3.75 * 1024 * 1024;
+
 /// `need` on an org vault (400 V-IP for a private one: it never rotates),
 /// then `change` under the org lock with `need` checked again.
 async function locked<T>(
@@ -136,7 +140,13 @@ export async function info(userId: string, vaultId: string) {
 	return {
 		fromVersion,
 		toVersion,
-		rotating: running(vault),
+		// The sealed name under the current key and whether a rotation is due.
+		name: vault.name,
+		keyStale: vault.keyStale,
+		rotating:
+			vault.rotatingTo === null
+				? null
+				: { ...running(vault)!, link: vault.rotationLink },
 		recipients: recipients.map((r) => ({
 			...r,
 			publicKey: toBase64(r.publicKey),
@@ -158,6 +168,7 @@ export function start(
 		fromVersion: number;
 		toVersion: number;
 		name?: string;
+		link?: string;
 		grants?: RotationGrant[];
 	}
 ) {
@@ -185,7 +196,9 @@ export function start(
 			});
 			return;
 		}
-		if (!input.name || !input.grants) throw invalid('name and grants');
+		if (!input.name || !input.link || !input.grants) {
+			throw invalid('name, link and grants');
+		}
 		assertRecipients(await recipientsOf(tx, vault), input.grants);
 		await tx.vaultGrant.createMany({
 			data: input.grants.map((g) => ({
@@ -209,6 +222,7 @@ export function start(
 				rotatingTo: toVersion,
 				rotationBy: userId,
 				rotationHeartbeatAt: new Date(),
+				rotationLink: input.link,
 			},
 		});
 	});
@@ -369,6 +383,7 @@ export function complete(userId: string, vaultId: string, toVersion: number) {
 				rotatingTo: null,
 				rotationBy: null,
 				rotationHeartbeatAt: null,
+				rotationLink: null,
 				rotatedAt: new Date(),
 			},
 		});
@@ -382,4 +397,57 @@ export function complete(userId: string, vaultId: string, toVersion: number) {
 			request,
 		});
 	});
+}
+
+/// The items still to rotate (`write`, like a batch), by id after `after`:
+/// on an older vault key, or with history on another item key. Each comes
+/// with its whole history; a page holds at most 50 items and `PAGE_BYTES`.
+/// `next` is the id to continue after, null on the last page.
+export async function pendingItems(
+	userId: string,
+	vaultId: string,
+	limit: number,
+	after = ''
+) {
+	const { vault, orgId } = await requireAccess(userId, vaultId, 'write');
+	if (!orgId) throw invalid('private vaults do not rotate');
+	const { toVersion } = versions(vault);
+	const rows = await prisma.$queryRaw<{ id: string; size: bigint }[]>`
+		SELECT i.id, LENGTH(i.data) + COALESCE((
+			SELECT SUM(LENGTH(h.data)) FROM ItemHistory h WHERE h.itemId = i.id
+		), 0) AS size
+		FROM Item i
+		WHERE i.vaultId = ${vaultId} AND i.purgedAt IS NULL AND i.id > ${after}
+		AND (i.vaultKeyVersion < ${toVersion} OR EXISTS (
+			SELECT 1 FROM ItemHistory h
+			WHERE h.itemId = i.id AND h.itemKeyVersion <> i.itemKeyVersion))
+		ORDER BY i.id LIMIT ${limit + 1}`;
+	let bytes = 0;
+	const page = rows.slice(0, limit).filter((r, i) => {
+		bytes += Number(r.size);
+		return i === 0 || bytes <= PAGE_BYTES;
+	});
+	const items = await prisma.item.findMany({
+		where: { id: { in: page.map((r) => r.id) } },
+		orderBy: { id: 'asc' },
+		include: { history: { orderBy: { revision: 'asc' } } },
+	});
+	return {
+		items: items.map((i) => ({
+			id: i.id,
+			revision: i.revision,
+			itemKey: i.itemKey,
+			itemKeyVersion: i.itemKeyVersion,
+			vaultKeyVersion: i.vaultKeyVersion,
+			schemaVersion: i.schemaVersion,
+			data: i.data,
+			history: i.history.map((h) => ({
+				revision: h.revision,
+				itemKeyVersion: h.itemKeyVersion,
+				schemaVersion: h.schemaVersion,
+				data: h.data,
+			})),
+		})),
+		next: page.length < rows.length ? page.at(-1)!.id : null,
+	};
 }

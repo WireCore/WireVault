@@ -456,6 +456,7 @@ test('a stale rekey during a vault rotation re-wraps the org grants of both live
 		fromVersion: 1,
 		toVersion: 2,
 		name: SEALED,
+		link: SEALED,
 		grants: [
 			{ granteeType: 'member', granteeId: ownerId, role: 'manage' },
 			{ granteeType: 'org', granteeId: orgId, role: 'manage' },

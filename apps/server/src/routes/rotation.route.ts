@@ -5,6 +5,7 @@ import {
 	complete,
 	fillGrants,
 	info,
+	pendingItems,
 	rotateItems,
 	start,
 	type RotationGrant,
@@ -76,6 +77,7 @@ export default (fastify: FastifyInstance) => {
 				fromVersion: number;
 				toVersion: number;
 				name?: string;
+				link?: string;
 				grants?: RotationGrant[];
 			};
 		}
@@ -84,13 +86,15 @@ export default (fastify: FastifyInstance) => {
 		{
 			schema: {
 				params: idParams,
-				// `name` and `grants` start a rotation; without them it is a
-				// takeover.
+				// `name`, `link` and `grants` start a rotation; without them it
+				// is a takeover.
 				body: objectOf(
 					{
 						fromVersion: version,
 						toVersion: version,
 						name: sealed(512),
+						// The new vault key sealed under the old one.
+						link: sealed(512),
 						grants,
 					},
 					['fromVersion', 'toVersion']
@@ -102,6 +106,30 @@ export default (fastify: FastifyInstance) => {
 			await start(userId, request.params.id, request.body);
 			return reply.status(204).send();
 		}
+	);
+
+	fastify.get<Params & { Querystring: { limit?: number; after?: string } }>(
+		'/api/v1/vaults/:id/rotation/items',
+		{
+			schema: {
+				params: idParams,
+				querystring: {
+					type: 'object',
+					additionalProperties: false,
+					properties: {
+						limit: { type: 'integer', minimum: 1, maximum: 50 },
+						after: id,
+					},
+				},
+			},
+		},
+		async (request) =>
+			pendingItems(
+				await requireUnlockedUser(request),
+				request.params.id,
+				request.query.limit ?? 50,
+				request.query.after
+			)
 	);
 
 	fastify.post<Params & { Body: { items: RotationItem[] } }>(

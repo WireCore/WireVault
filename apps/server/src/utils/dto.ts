@@ -15,6 +15,7 @@ export const vaultDto = (
 		rotatingTo: number | null;
 		rotationBy: string | null;
 		rotationHeartbeatAt: Date | null;
+		rotationLink: string | null;
 	},
 	/// The caller's path to the vault: its role, the grant it came with and,
 	/// while a rotation runs, the grant of the same path to the old version.
@@ -46,6 +47,8 @@ export const vaultDto = (
 			: {
 					by: v.rotationBy,
 					heartbeatAt: v.rotationHeartbeatAt,
+					// The new vault key sealed under the old one.
+					link: v.rotationLink,
 					fromGrant: a.fromGrant
 						? {
 								envelope: a.fromGrant.envelope,
