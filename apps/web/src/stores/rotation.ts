@@ -39,13 +39,15 @@ type Recipient = {
 };
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-// An item that cannot move: Task 7 offers to purge it.
-const itemError = (itemId: string) =>
-	Object.assign(new Error('ROTATION_ITEM'), { itemId });
+// An item that cannot move: the UI offers to purge it, in its own vault.
+const itemError = (itemId: string, vaultId: string) =>
+	Object.assign(new Error('ROTATION_ITEM'), { itemId, vaultId });
 
 export const useRotationStore = defineStore('rotation', () => {
 	const progress = ref<RotationProgress | null>(null);
 	const lastError = ref<unknown>(null);
+	// The first failure per subject (`vault:<id>`, `team:<id>`, `org:<id>`).
+	const errors = ref(new Map<string, unknown>());
 	const running = ref(false);
 	// A sync during a pass: one more pass after it.
 	let again = false;
@@ -352,7 +354,7 @@ export const useRotationStore = defineStore('rotation', () => {
 			!old ||
 			item.history.some((h) => h.itemKeyVersion !== item.itemKeyVersion)
 		)
-			throw itemError(item.id);
+			throw itemError(item.id, vaultId);
 		const from = await crypto
 			.openItemKey(
 				old.handle,
@@ -361,7 +363,7 @@ export const useRotationStore = defineStore('rotation', () => {
 				item.vaultKeyVersion
 			)
 			.catch(() => {
-				throw itemError(item.id);
+				throw itemError(item.id, vaultId);
 			});
 		let to: number | undefined;
 		try {
@@ -379,7 +381,7 @@ export const useRotationStore = defineStore('rotation', () => {
 						schema
 					)
 					.catch(() => {
-						throw itemError(item.id);
+						throw itemError(item.id, vaultId);
 					});
 			const entry: RotationItem = {
 				id: item.id,
@@ -728,12 +730,18 @@ export const useRotationStore = defineStore('rotation', () => {
 		const teams = useTeamsStore();
 		const items = useItemsStore();
 		// `true`: keys changed; the reload opens them for the next step.
-		const step = async (action: () => Promise<boolean>) => {
+		const step = async (
+			subject: string,
+			action: () => Promise<boolean>
+		) => {
 			try {
 				if ((await action()) && mine === epoch) await items.load();
 			} catch (error) {
-				if (mine === epoch && !WAIT.includes(errorCode(error) ?? ''))
+				if (mine === epoch && !WAIT.includes(errorCode(error) ?? '')) {
 					lastError.value ??= error;
+					if (!errors.value.has(subject))
+						errors.value.set(subject, error);
+				}
 			} finally {
 				if (mine === epoch) progress.value = null;
 			}
@@ -750,7 +758,7 @@ export const useRotationStore = defineStore('rotation', () => {
 					orgs.openedOrgKey(org.id)?.keyId === key.keyId) ||
 					!key.grant)
 			)
-				await step(() => rekeyOrg(org.id, mine));
+				await step(`org:${org.id}`, () => rekeyOrg(org.id, mine));
 		}
 		for (const org of orgs.orgs)
 			for (const team of teams.teams(org.id)) {
@@ -761,13 +769,15 @@ export const useRotationStore = defineStore('rotation', () => {
 					ref?.orgId === org.id &&
 					ref.keyId === team.key.keyId
 				)
-					await step(() => rotateTeam(team.id, org.id, mine));
+					await step(`team:${team.id}`, () =>
+						rotateTeam(team.id, org.id, mine)
+					);
 			}
 		// Never a private vault: `orgId` is the org whose chain opened it.
 		for (const v of items.vaults) {
 			if (mine !== epoch) return;
 			if (v.orgId && v.role === 'manage' && (v.keyStale || v.rotating))
-				await step(() => rotateVault(v, mine));
+				await step(`vault:${v.id}`, () => rotateVault(v, mine));
 		}
 	}
 
@@ -782,6 +792,7 @@ export const useRotationStore = defineStore('rotation', () => {
 		const mine = epoch;
 		running.value = true;
 		lastError.value = null;
+		errors.value = new Map();
 		try {
 			do {
 				again = false;
@@ -805,7 +816,21 @@ export const useRotationStore = defineStore('rotation', () => {
 		running.value = false;
 		progress.value = null;
 		lastError.value = null;
+		errors.value = new Map();
 	}
 
-	return { progress, lastError, running, run, rotateItem, clear };
+	/// The failure of one org, team or vault, for its own status line.
+	const errorOf = (kind: 'org' | 'team' | 'vault', id: string) =>
+		errors.value.get(`${kind}:${id}`);
+
+	return {
+		progress,
+		lastError,
+		errors,
+		errorOf,
+		running,
+		run,
+		rotateItem,
+		clear,
+	};
 });

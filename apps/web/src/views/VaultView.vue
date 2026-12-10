@@ -1,5 +1,4 @@
 <script setup lang="ts">
-	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import { computed, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
@@ -20,6 +19,7 @@
 	import ItemEditor from '../components/vault/ItemEditor.vue';
 	import ItemDetail from '../components/vault/ItemDetail.vue';
 	import ItemList from '../components/vault/ItemList.vue';
+	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import ShareDialog from '../components/vault/ShareDialog.vue';
 	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import Sidebar from '../components/vault/Sidebar.vue';

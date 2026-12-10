@@ -20,8 +20,14 @@ import { useRotationStore } from '../../stores/rotation';
 
 const apiError = (code: string) =>
 	Object.assign(new Error(code), { code, status: 409 });
-const itemError = (itemId: string) =>
-	Object.assign(new Error('ROTATION_ITEM'), { itemId });
+const itemError = (itemId: string, vaultId = 'v1') =>
+	Object.assign(new Error('ROTATION_ITEM'), { itemId, vaultId });
+// The store keeps one error per subject; the tests set it directly.
+const fail = (error: unknown, kind = 'vault', id = 'v1') => {
+	const rotation = useRotationStore();
+	rotation.lastError = error;
+	rotation.errors.set(`${kind}:${id}`, error);
+};
 
 const mountIt = async (props: Record<string, unknown>, locale = 'en') => {
 	const w = mount(RotationStatus, {
@@ -85,14 +91,14 @@ test('the german texts exist', async () => {
 
 test('a failed rotation shows its error with a retry button', async () => {
 	const rotation = useRotationStore();
-	rotation.lastError = new Error('ROTATION_KEY_MISSING');
+	fail(new Error('ROTATION_KEY_MISSING'));
 	const w = await mountIt({ kind: 'vault', id: 'v1', showError: true });
 	expect(w.get('[data-testid="rotation-error"]').text()).toContain(
 		en.errors.ROTATION_KEY_MISSING
 	);
 	await w.get('[data-testid="rotation-retry"]').trigger('click');
 	expect(rotation.run).toHaveBeenCalled();
-	rotation.lastError = apiError('RO-VER');
+	fail(apiError('RO-VER'));
 	await flushPromises();
 	expect(w.get('[data-testid="rotation-error"]').text()).toContain(
 		en.errors['RO-VER']
@@ -115,7 +121,7 @@ test('a blocking item is named and a manager can delete it permanently', async (
 	} as never);
 	items.trash = vi.fn().mockResolvedValue(undefined);
 	items.purge = vi.fn().mockResolvedValue(undefined);
-	rotation.lastError = itemError('i1');
+	fail(itemError('i1'));
 	const w = await mountIt({ kind: 'vault', id: 'v1', showError: true });
 	expect(w.get('[data-testid="rotation-error"]').text()).toContain(
 		'Router login'
@@ -130,11 +136,10 @@ test('a blocking item is named and a manager can delete it permanently', async (
 });
 
 test('an item that does not open is named by id; non-managers cannot delete it', async () => {
-	const rotation = useRotationStore();
 	const items = useItemsStore();
 	items.vaults = [{ id: 'v1', role: 'write' }] as never;
 	items.unreadable.set('i9', { revision: 1, deletedAt: '2026-01-01' });
-	rotation.lastError = itemError('i9');
+	fail(itemError('i9'));
 	const w = await mountIt({ kind: 'vault', id: 'v1', showError: true });
 	expect(w.get('[data-testid="rotation-error"]').text()).toContain('i9');
 	expect(w.find('[data-testid="rotation-purge"]').exists()).toBe(false);
@@ -147,4 +152,48 @@ test('an item that does not open is named by id; non-managers cannot delete it',
 	// Already in the trash.
 	expect(items.trash).not.toHaveBeenCalled();
 	expect(items.purge).toHaveBeenCalledWith('i9');
+});
+
+test('an error of another subject, or an item of another vault, is neither shown nor purgeable here', async () => {
+	const items = useItemsStore();
+	items.vaults = [
+		{ id: 'v1', role: 'manage' },
+		{ id: 'v2', role: 'manage' },
+	] as never;
+	items.trash = vi.fn();
+	items.purge = vi.fn();
+	// RO-RUN of vault v2 does not show on vault v1.
+	fail(apiError('RO-RUN'), 'vault', 'v2');
+	const other = await mountIt({ kind: 'vault', id: 'v1', showError: true });
+	expect(other.find('[data-testid="rotation-error"]').exists()).toBe(false);
+	// A blocking item of v2 (even if wrongly stored under v1): no error, no purge.
+	fail(itemError('i1', 'v2'), 'vault', 'v1');
+	const w = await mountIt({ kind: 'vault', id: 'v1', showError: true });
+	expect(w.find('[data-testid="rotation-error"]').exists()).toBe(false);
+	expect(w.find('[data-testid="rotation-purge"]').exists()).toBe(false);
+});
+
+test('the confirm names the item; without manage on this vault there is no purge', async () => {
+	const items = useItemsStore();
+	items.vaults = [{ id: 'v1', role: 'manage' }] as never;
+	items.items.set('i1', {
+		id: 'i1',
+		vaultId: 'v1',
+		revision: 1,
+		deletedAt: '2026-01-01',
+		item: { title: 'Router login' },
+	} as never);
+	items.purge = vi.fn().mockResolvedValue(undefined);
+	fail(itemError('i1'));
+	const w = await mountIt({ kind: 'vault', id: 'v1', showError: true });
+	await w.get('[data-testid="rotation-purge"]').trigger('click');
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenCalledWith(
+		expect.objectContaining({
+			description: expect.stringContaining('Router login') as string,
+		})
+	);
+	items.vaults = [{ id: 'v1', role: 'write' }] as never;
+	await flushPromises();
+	expect(w.find('[data-testid="rotation-purge"]').exists()).toBe(false);
 });
