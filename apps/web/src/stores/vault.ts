@@ -11,6 +11,7 @@ import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
 import { useRecoveryStore } from './recovery';
+import { useRotationStore } from './rotation';
 import { useSessionStore } from './session';
 
 export type VaultStatus = 'no-keys' | 'locked' | 'unlocked';
@@ -21,6 +22,8 @@ const KEY_ID = 1;
 // The server's limit of entries per merge batch.
 const MERGE_BATCH = 500;
 const STORAGE_KEY = 'wirevault.autoLockMinutes';
+// Before each look at the server's key after a rotate with an unknown outcome.
+const CHECK_WAITS = [0, 1000, 3000];
 
 // Errors of a key that does not open the given envelope (wrong key or bad
 // data); anything else (a freed handle after a lock, the worker) is not one.
@@ -78,6 +81,11 @@ export const useVaultStore = defineStore('vault', () => {
 	// Locked because the proof failed with K-PF: the account key was switched
 	// (a recovery approved elsewhere); cleared by the next unlock.
 	const keyChanged = ref(false);
+	// Locked because a key rotation's outcome stayed unknown; cleared by the
+	// next unlock.
+	const rotateUnknown = ref(false);
+	// A key rotation runs in this tab: the rotation engine starts no step.
+	const accountRotating = ref(false);
 	// Older account keys sealed by an approved recovery, as seen at unlock.
 	const sealed = ref<SealedKey[]>([]);
 	// Internal: never exposed to components.
@@ -163,6 +171,7 @@ export const useVaultStore = defineStore('vault', () => {
 		sealed.value = validSealed(keys?.sealed ?? []);
 		keysExisted.value = false;
 		keyChanged.value = false;
+		rotateUnknown.value = false;
 		status.value = 'unlocked';
 		startAutoLock();
 		useOrgsStore().start();
@@ -568,31 +577,79 @@ export const useVaultStore = defineStore('vault', () => {
 	/// membership key is opened with the open key and wrapped to the new one,
 	/// the current data key is sealed under it, all in one `rotate` (proof,
 	/// fresh session: A-RA is the caller's). Then the new key is the open one
-	/// and its eight codes are shown once; on any failure the open key stays
-	/// and the new one is freed. Not while a pending or sealed key exists.
+	/// and its eight codes are shown once; after a clear refusal the open key
+	/// stays and the new one is freed; an unknown outcome the server's key
+	/// does not settle locks (ROTATE_UNKNOWN). Not while a pending or sealed
+	/// key exists, nor while the rotation engine runs (ROTATION_BUSY): a step
+	/// could wrap a membership key to the open key meanwhile.
 	async function rotateAccountKey(masterPassword: string) {
 		if (keyHandle === undefined || !publicKey) throw new Error('LOCKED');
-		const active = keyHandle;
+		const rotation = useRotationStore();
+		if (rotation.running) throw new Error('ROTATION_BUSY');
+		accountRotating.value = true;
+		let rotated = false;
+		try {
+			rotated = await rotateAccount(keyHandle, publicKey, masterPassword);
+		} finally {
+			accountRotating.value = false;
+			// A pass the rotation held off.
+			if (!rotated) void rotation.run();
+		}
+		// New grants and membership wraps; private vaults are due to rotate.
+		if (rotated)
+			await useItemsStore()
+				.load()
+				.catch(() => {});
+	}
+
+	// Whether the server's active key is `id` with public key `key`, asked a
+	// few times.
+	async function serverHolds(id: number, key: Uint8Array) {
+		for (const wait of CHECK_WAITS) {
+			await new Promise((resolve) => setTimeout(resolve, wait));
+			const now = await keysApi.getMyKeys().catch(() => null);
+			if (now?.keyId === id && toB64(now.publicKey) === toB64(key))
+				return true;
+		}
+		return false;
+	}
+
+	// `true` once the new key is the open one.
+	async function rotateAccount(
+		active: number,
+		activePublic: Uint8Array,
+		masterPassword: string
+	) {
 		const uid = user().id;
 		const release = (handle: number) =>
 			void cryptoApi.releaseKey(handle).catch(() => {});
 		const keys = await keysApi.getMyKeys();
 		if (!keys) throw new Error('K-NF');
-		if (keys.keyId !== keyId) throw new Error('K-VER');
+		if (
+			keys.keyId !== keyId ||
+			toB64(keys.publicKey) !== toB64(activePublic)
+		)
+			throw new Error('K-VER');
 		if (keys.pending) throw new Error('K-PEND');
 		if (keys.sealed.length) throw new Error('K-SEAL');
 		const wrap = keys.wraps.find((w) => w.type === 'password');
 		if (!wrap) throw new Error('K-NF');
-		// DECRYPT_FAILED for a wrong password; the open key is not touched.
+		// Checked against the key open here; the open key is not touched.
 		release(
-			await cryptoApi.openSealedAccount(
-				uid,
-				keyId,
-				'password',
-				masterPassword,
-				wrap,
-				keys.publicKey
-			)
+			await cryptoApi
+				.openSealedAccount(
+					uid,
+					keyId,
+					'password',
+					masterPassword,
+					wrap,
+					activePublic
+				)
+				.catch((error: unknown) => {
+					throw (error as Error).message === 'DECRYPT_FAILED'
+						? new Error('WRONG_PASSWORD')
+						: error;
+				})
 		);
 		const next = keyId + 1;
 		const account = await cryptoApi.setupNextAccount(
@@ -606,7 +663,12 @@ export const useVaultStore = defineStore('vault', () => {
 			open: Promise<number>,
 			wrapTo: (key: number) => Promise<string>
 		) => {
-			const key = await open;
+			// Something of the own keys that the open key does not open.
+			const key = await open.catch((error: unknown) => {
+				throw notOpening(error)
+					? new Error('ROTATE_UNREADABLE')
+					: error;
+			});
 			try {
 				return await wrapTo(key);
 			} finally {
@@ -658,6 +720,7 @@ export const useVaultStore = defineStore('vault', () => {
 			for (const m of envelopes.membershipKeys)
 				membershipKeys.push({
 					memberId: m.memberId,
+					keyId: m.keyId,
 					privateWrap: await move(
 						cryptoApi.unwrapMembershipKey(
 							active,
@@ -692,17 +755,18 @@ export const useVaultStore = defineStore('vault', () => {
 			try {
 				await withProof(() => keysApi.rotate(payload));
 			} catch (error) {
-				// The answer got lost on the way (network error): the server
-				// may have taken the new key. Only if it did, it counts.
-				const now =
-					error instanceof TypeError &&
-					(await keysApi.getMyKeys().catch(() => null));
-				if (
-					!now ||
-					now.keyId !== next ||
-					toB64(now.publicKey) !== toB64(to)
-				)
+				// A 4xx is a refusal: nothing changed. Anything else (a lost
+				// answer, a proxy's 5xx after the commit) may have moved this
+				// session's proof to the new key: only the server's key tells.
+				const status = (error as { status?: number }).status;
+				if (status !== undefined && status >= 400 && status < 500)
 					throw error;
+				if (!(await serverHolds(next, to))) {
+					// Neither key is sure: the next unlock opens the server's.
+					rotateUnknown.value = true;
+					await lock().catch(() => {});
+					throw new Error('ROTATE_UNKNOWN', { cause: error });
+				}
 			}
 		} catch (error) {
 			release(account.keyHandle);
@@ -712,18 +776,17 @@ export const useVaultStore = defineStore('vault', () => {
 		// if this tab was locked meanwhile (the next unlock opens the new key).
 		recoveryCodes.value = account.recovery.map((r) => r.code);
 		if (keyHandle !== active) {
+			// Locked (and maybe unlocked with the old key) meanwhile.
 			release(account.keyHandle);
-			return;
+			await lock().catch(() => {});
+			return false;
 		}
 		keyHandle = account.keyHandle;
 		publicKey = to;
 		keyId = next;
 		dataKeyWrap = nextDataKeyWrap;
 		release(active);
-		// New grants and membership wraps; private vaults are due to rotate.
-		await useItemsStore()
-			.load()
-			.catch(() => {});
+		return true;
 	}
 
 	/// Gives up sealed key `sealedKeyId`: what only it opens stays locked for
@@ -794,6 +857,8 @@ export const useVaultStore = defineStore('vault', () => {
 		recoveryCodes,
 		keysExisted,
 		keyChanged,
+		rotateUnknown,
+		accountRotating,
 		sealed,
 		init,
 		reset,

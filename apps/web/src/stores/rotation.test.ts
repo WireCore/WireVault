@@ -86,9 +86,14 @@ vi.mock('../lib/authClient', () => ({ authClient: {} }));
 vi.mock('./items', () => ({ useItemsStore: () => items }));
 vi.mock('./orgs', () => ({ useOrgsStore: () => orgs }));
 vi.mock('./teams', () => ({ useTeamsStore: () => teams }));
-// The open account key: handle 10 with the verified public key ACCOUNT_PK.
+// The open account key: handle 10 with the verified public key ACCOUNT_PK;
+// `accountRotating` while an account key rotation runs.
+const vaultState = vi.hoisted(() => ({ accountRotating: false }));
 vi.mock('./vault', () => ({
 	useVaultStore: () => ({
+		get accountRotating() {
+			return vaultState.accountRotating;
+		},
 		withProof: <T>(action: () => Promise<T>) => action(),
 		unlockedKeys: () => ({
 			handle: 10,
@@ -401,6 +406,7 @@ const freshPinia = () => {
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	vaultState.accountRotating = false;
 	freshPinia();
 	names = new Map();
 	handles = new Set();
@@ -1786,6 +1792,49 @@ test('a stale per-subject error is cleared when the subject succeeds on a re-ent
 	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
 	expect(rotation.errorOf('vault', 'v1')).toBeUndefined();
 	expect(rotation.lastError).toBeNull();
+
+	// Neither does a re-entered pass that waits (RO-ORD) or is rate limited.
+	for (const then of [
+		apiError('RO-ORD'),
+		Object.assign(apiError('RL', 429), { retryAfter: 1 }),
+	]) {
+		freshPinia();
+		vi.clearAllMocks();
+		emptyVaults(['v1']);
+		const waiting = useRotationStore();
+		rotationApi.getRotation
+			.mockImplementationOnce(async () => {
+				void waiting.run();
+				throw apiError('RO-SET');
+			})
+			.mockRejectedValueOnce(then);
+		await waiting.run();
+		expect(rotationApi.getRotation).toHaveBeenCalledTimes(2);
+		expect(waiting.errorOf('vault', 'v1')).toBeUndefined();
+		expect(waiting.lastError).toBeNull();
+	}
+});
+
+test('while an account key rotation runs in this tab, the engine starts no pass and no further step', async () => {
+	emptyVaults(['v1', 'v2']);
+	const rotation = useRotationStore();
+	vaultState.accountRotating = true;
+	await rotation.run();
+	expect(rotationApi.getRotation).not.toHaveBeenCalled();
+
+	// One starting mid-pass (not possible from this tab's Settings, which
+	// waits for the engine, but the guard holds): v2 is not started.
+	vaultState.accountRotating = false;
+	const usual = rotationApi.getRotation.getMockImplementation()!;
+	rotationApi.getRotation.mockImplementationOnce(async (id: string) => {
+		vaultState.accountRotating = true;
+		return usual(id) as unknown;
+	});
+	await rotation.run();
+	// The step under way ends; the next one does not start.
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
+	expect(rotationApi.getRotation.mock.calls.flat()).not.toContain('v2');
+	expect(rotation.running).toBe(false);
 });
 
 test('a keyStale private vault rotates with its new key wrapped only to the own verified account key; any other recipient is refused; a new keyStale is picked up again', async () => {

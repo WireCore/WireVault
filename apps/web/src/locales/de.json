@@ -272,7 +272,10 @@
 		"META_LOCKED": "Tags und Ordner dieses Eintrags sind gesperrt, bis du deinen alten Schlüssel zurückholst.",
 		"SEALED_KEY_INVALID": "Die Daten des Servers zum alten Schlüssel passen nicht. Es wurde nichts geändert.",
 		"K-SEAL": "Gesperrte Daten eines älteren Kontoschlüssels müssen zuerst zurückgeholt oder aufgegeben werden.",
-		"K-SET": "Deine Zugriffe haben sich zwischendurch geändert. Versuche es erneut."
+		"K-SET": "Deine Zugriffe haben sich zwischendurch geändert. Versuche es erneut.",
+		"ROTATE_UNKNOWN": "Es ist nicht sicher, ob dein Kontoschlüssel erneuert wurde, darum wurde dieses Gerät gesperrt. Entsperre erneut mit deinem Master-Passwort und erzeuge danach in den Einstellungen neue Recovery-Codes.",
+		"ROTATION_BUSY": "Auf diesem Gerät werden gerade Schlüssel rotiert. Versuche es gleich noch einmal.",
+		"ROTATE_UNREADABLE": "Einige deiner Schlüssel lassen sich mit deinem Kontoschlüssel nicht öffnen. Es wurde nichts geändert."
 	},
 	"settings": {
 		"title": "Einstellungen",

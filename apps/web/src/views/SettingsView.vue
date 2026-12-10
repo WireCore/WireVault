@@ -13,6 +13,7 @@
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import LockedVaults from '../components/vault/LockedVaults.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
+	import { useErrorText } from '../components/vault/errorText';
 	import { errorCode } from '../lib/errors';
 	import { useRecoveryStore } from '../stores/recovery';
 	import { useSessionStore } from '../stores/session';
@@ -23,6 +24,7 @@
 	} from '../stores/vault';
 
 	const { t, locale } = useI18n();
+	const errorText = useErrorText();
 	const router = useRouter();
 	const session = useSessionStore();
 	const vault = useVaultStore();
@@ -55,13 +57,13 @@
 						? t('vault.weak')
 						: (e as Error).message === 'RECOVERY_NOT_SAVED'
 							? t('vault.recoveryNotSaved')
-							: (e as Error).message === 'DECRYPT_FAILED'
+							: (e as Error).message === 'WRONG_PASSWORD'
 								? t('vault.wrongPassword')
 								: ['K-PEND', 'K-SEAL'].includes(
 											(e as Error).message
 									  )
 									? t('settings.accountKeyBlocked')
-									: t('errors.generic');
+									: errorText(e);
 			}
 		} finally {
 			busy.value = false;

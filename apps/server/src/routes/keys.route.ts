@@ -83,6 +83,12 @@ const membershipKeys = (maxItems?: number) =>
 		{ memberId: { type: 'string', maxLength: 64 }, privateWrap: wrapped },
 		maxItems
 	);
+// For rotate: with the id of the membership key each wrap holds.
+const membershipKeyIds = arrayOf({
+	memberId: { type: 'string', maxLength: 64 },
+	keyId: version,
+	privateWrap: wrapped,
+});
 
 // The user data key, sealed under a key only the account private key gives.
 const dataKeyWrap = sealed(512);
@@ -295,7 +301,7 @@ export default (fastify: FastifyInstance) => {
 						recovery,
 						dataKeyWrap,
 						grants: grants(),
-						membershipKeys: membershipKeys(),
+						membershipKeys: membershipKeyIds,
 					},
 				},
 			},

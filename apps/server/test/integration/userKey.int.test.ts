@@ -223,7 +223,7 @@ async function startVaultRotation(who: Who, vaultId: string) {
 type Rotate = {
 	keyId?: number;
 	grants: { vaultId: string; keyVersion: number; envelope: string }[];
-	membershipKeys: { memberId: string; privateWrap: string }[];
+	membershipKeys: { memberId: string; keyId: number; privateWrap: string }[];
 };
 const rotate = (who: Who, body: Rotate) =>
 	api('POST', '/api/v1/keys/me/rotate', who, {
@@ -242,7 +242,7 @@ const audits = (action: string) =>
 async function fullSet(who: Who) {
 	const body = (await envelopes(who)).json<{
 		grants: { vaultId: string; keyVersion: number }[];
-		membershipKeys: { memberId: string }[];
+		membershipKeys: { memberId: string; keyId: number }[];
 	}>();
 	return {
 		grants: body.grants.map((g) => ({
@@ -252,6 +252,7 @@ async function fullSet(who: Who) {
 		})),
 		membershipKeys: body.membershipKeys.map((m) => ({
 			memberId: m.memberId,
+			keyId: m.keyId,
 			privateWrap: NEW_WRAP,
 		})),
 	};
@@ -608,8 +609,17 @@ test('rotate refuses an incomplete or foreign set (K-SET), a wrong key id (K-VER
 		{
 			...set,
 			membershipKeys: [
-				{ memberId: foreignMember, privateWrap: NEW_WRAP },
+				{ memberId: foreignMember, keyId: 1, privateWrap: NEW_WRAP },
 			],
+		},
+		// A membership key rotated since the envelopes were read: its wrap
+		// would hold the old private key.
+		{
+			...set,
+			membershipKeys: set.membershipKeys.map((m) => ({
+				...m,
+				keyId: m.keyId + 1,
+			})),
 		},
 	]) {
 		expect(codeOf(await rotate(me, body))).toEqual([409, 'K-SET']);

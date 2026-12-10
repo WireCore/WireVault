@@ -252,6 +252,8 @@ export async function cancelPending(userId: string) {
 
 type GrantWrap = { vaultId: string; keyVersion: number; envelope: string };
 type MembershipWrap = { memberId: string; privateWrap: string };
+// `keyId`: the membership key the wrap holds (rotate checks it is current).
+type MembershipKeyWrap = MembershipWrap & { keyId: number };
 
 /// Every own user grant (all key versions, also while a vault rotates) and
 /// every own membership key: what a rotation or a restore re-wraps.
@@ -422,7 +424,9 @@ export function assertSet(own: string[], given: string[]) {
 /// A voluntary rotation of the account key, in one transaction: the new key
 /// `keyId` (the active one + 1, 409 K-VER) with its password and recovery
 /// wraps and the old data key wrapped to it; every own user grant (all
-/// versions) and membership key re-wrapped (409 K-SET unless exactly all).
+/// versions) and membership key re-wrapped (409 K-SET unless exactly all,
+/// each membership key at its current `keyId`: one rotated meanwhile would
+/// get a wrap of its old private key).
 /// 409 K-PEND / K-SEAL while a pending or sealed key exists. The old wraps
 /// are deleted, not sealed. Only the caller's session keeps its proof; own
 /// private vaults become `keyStale` (the old key knew their keys).
@@ -436,7 +440,7 @@ export async function rotate(
 		recovery: Wrap[];
 		dataKeyWrap: string;
 		grants: GrantWrap[];
-		membershipKeys: MembershipWrap[];
+		membershipKeys: MembershipKeyWrap[];
 	}
 ) {
 	const { keyId } = input;
@@ -456,8 +460,10 @@ export async function rotate(
 			>`
 				SELECT vaultId, keyVersion FROM VaultGrant
 				WHERE granteeType = 'user' AND granteeId = ${userId} FOR UPDATE`;
-			const members = await tx.$queryRaw<{ memberId: string }[]>`
-				SELECT memberId FROM MembershipKey WHERE userId = ${userId} FOR UPDATE`;
+			const members = await tx.$queryRaw<
+				{ memberId: string; keyId: number }[]
+			>`
+				SELECT memberId, keyId FROM MembershipKey WHERE userId = ${userId} FOR UPDATE`;
 			// Plain reads only after the locks: their snapshot starts here.
 			const inactive = await tx.inactiveUserKey.findMany({
 				where: { userId },
@@ -474,9 +480,11 @@ export async function rotate(
 			const grantKey = (g: { vaultId: string; keyVersion: number }) =>
 				`${g.vaultId}:${g.keyVersion}`;
 			assertSet(grants.map(grantKey), input.grants.map(grantKey));
+			const memberKey = (m: { memberId: string; keyId: number }) =>
+				`${m.memberId}:${m.keyId}`;
 			assertSet(
-				members.map((m) => m.memberId),
-				input.membershipKeys.map((m) => m.memberId)
+				members.map(memberKey),
+				input.membershipKeys.map(memberKey)
 			);
 
 			await tx.userKeys.update({
@@ -501,9 +509,13 @@ export async function rotate(
 					data: { envelope },
 				});
 			}
-			for (const { memberId, privateWrap } of input.membershipKeys) {
-				await tx.membershipKey.update({
-					where: { memberId },
+			for (const {
+				memberId,
+				keyId,
+				privateWrap,
+			} of input.membershipKeys) {
+				await tx.membershipKey.updateMany({
+					where: { memberId, keyId },
 					data: { privateWrap },
 				});
 			}
