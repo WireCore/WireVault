@@ -2,6 +2,7 @@
 //! its session may call. No error message carries a key, token or envelope.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -10,6 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::Agent;
+use ureq::tls::{RootCerts, TlsConfig};
 use wirevault_core::crypto::proof::possession_tag;
 
 use crate::keyfile::{ConfigError, KeyFile};
@@ -45,6 +47,24 @@ pub fn exit_code(error: &Error) -> Option<u8> {
         // The API token is gone: the provisioner was removed.
         Error::Http { status: 401, code } if code == "PV-TOK" => Some(3),
         _ => None,
+    }
+}
+
+/// Set on SIGTERM or SIGINT: no new request starts.
+pub static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Per request: with `STOP` checked before each, a stop ends the process
+/// within Docker's 10 s grace even when the server hangs.
+const TIMEOUT: Duration = Duration::from_secs(8);
+
+/// A refused proof (`403 K-PF`) means the key file holds another key than
+/// the account's: a new session would not help, so it ends the provisioner.
+fn refused_proof(error: Error) -> Error {
+    match error {
+        Error::Http { status: 403, code } if code == "K-PF" => {
+            Error::Config("key file does not match the account".into())
+        }
+        other => other,
     }
 }
 
@@ -159,12 +179,19 @@ struct Challenge {
     nonce: String,
 }
 
+/// Trusts the system's certificates (ca-certificates and a CA the operator
+/// adds), not a bundle built into the binary.
 fn agent() -> Agent {
     Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
         .http_status_as_error(false)
         // Tokens travel in bodies and headers: never to another location.
         .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(TIMEOUT))
         .build()
         .new_agent()
 }
@@ -178,6 +205,9 @@ fn send(
     bearer: Option<&str>,
     body: Option<&Value>,
 ) -> Result<String, Error> {
+    if STOP.load(Ordering::Relaxed) {
+        return Err(Error::Other("stopped".into()));
+    }
     let mut request = ureq::http::Request::builder().method(method).uri(url);
     if let Some(token) = bearer {
         request = request.header("authorization", format!("Bearer {token}"));
@@ -268,7 +298,8 @@ impl<'a> Client<'a> {
         let tag = possession_tag(&self.file.private_key, &epk, &nonce)
             .map_err(|_| Error::Other("the proof challenge has an invalid key".into()))?;
         let body = json!({ "id": challenge.id, "tag": B64.encode(tag) });
-        self.send("POST", "/api/v1/keys/me/proof", Some(&body))?;
+        self.send("POST", "/api/v1/keys/me/proof", Some(&body))
+            .map_err(refused_proof)?;
         Ok(())
     }
 
@@ -357,5 +388,32 @@ mod tests {
         };
         assert_eq!(exit_code(&forbidden), None);
         assert_eq!(exit_code(&Error::Other("timeout".into())), None);
+    }
+
+    #[test]
+    fn a_refused_proof_ends_with_2_as_a_key_file_mismatch() {
+        let refused = refused_proof(Error::Http {
+            status: 403,
+            code: "K-PF".into(),
+        });
+        assert_eq!(exit_code(&refused), Some(2));
+        assert_eq!(refused.to_string(), "key file does not match the account");
+        let busy = refused_proof(Error::Http {
+            status: 503,
+            code: String::new(),
+        });
+        assert_eq!(exit_code(&busy), None);
+    }
+
+    #[test]
+    fn the_agent_trusts_the_platform_and_times_out_within_the_stop_grace() {
+        let agent = agent();
+        let config = agent.config();
+        assert!(matches!(
+            config.tls_config().root_certs(),
+            RootCerts::PlatformVerifier
+        ));
+        assert_eq!(config.timeouts().global, Some(TIMEOUT));
+        assert!(TIMEOUT < Duration::from_secs(10));
     }
 }

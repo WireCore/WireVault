@@ -8,9 +8,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use wirevault_core::crypto::org::{unwrap_membership_key, wrap_membership_key};
 use wirevault_core::crypto::team::{unwrap_team_key, wrap_team_key};
-use wirevault_core::crypto::{Secret32, generate_key_pair, public_key_of};
+use wirevault_core::crypto::{KeyPair, Secret32, generate_key_pair, public_key_of};
 
-use crate::api::{Client, Error, KeyRequest, decode32};
+use crate::api::{Client, Error, KeyRequest, MembershipKey, decode32};
 use crate::keyfile::KeyFile;
 
 /// The provisioner's own wrap of a team key, as the sync lists it.
@@ -99,6 +99,41 @@ pub fn needs_sync(requests: &[KeyRequest], own: &OwnKeys) -> bool {
     })
 }
 
+/// The own membership key from its wrap to the account key, checked against
+/// its public key.
+fn open_membership_key(key: &MembershipKey, file: &KeyFile) -> Result<Secret32, Error> {
+    let private = unwrap_membership_key(
+        &key.private_wrap,
+        &file.private_key,
+        &file.user_id,
+        &file.org_id,
+        key.key_id,
+    )
+    .map_err(|_| Error::Other("the own membership key does not open".into()))?;
+    if B64.encode(public_key_of(&private)) != key.public_key {
+        return Err(Error::Other(
+            "the own membership key does not match its public key".into(),
+        ));
+    }
+    Ok(private)
+}
+
+/// A new membership key (`keyId` 1) and its private half wrapped to the own
+/// account public key, never to one from the server.
+fn new_membership_key(file: &KeyFile) -> Result<(KeyPair, String), Error> {
+    let pair =
+        generate_key_pair().map_err(|_| Error::Other("cannot create a membership key".into()))?;
+    let wrap = wrap_membership_key(
+        &pair.private,
+        &public_key_of(&file.private_key),
+        &file.user_id,
+        &file.org_id,
+        1,
+    )
+    .map_err(|_| Error::Other("cannot wrap the membership key".into()))?;
+    Ok((pair, wrap))
+}
+
 /// Opens the own membership key from the sync, or creates it (`keyId` 1,
 /// wrapped to the own account public key) if the sync shows none.
 pub fn ensure_membership_key(client: &mut Client, file: &KeyFile) -> Result<OwnKeys, Error> {
@@ -111,33 +146,9 @@ pub fn ensure_membership_key(client: &mut Client, file: &KeyFile) -> Result<OwnK
             Error::Other("the provisioner is not a member of its organisation".into())
         })?;
     let membership = match &org.membership.key {
-        Some(key) => {
-            let private = unwrap_membership_key(
-                &key.private_wrap,
-                &file.private_key,
-                &file.user_id,
-                &file.org_id,
-                key.key_id,
-            )
-            .map_err(|_| Error::Other("the own membership key does not open".into()))?;
-            if B64.encode(public_key_of(&private)) != key.public_key {
-                return Err(Error::Other(
-                    "the own membership key does not match its public key".into(),
-                ));
-            }
-            private
-        }
+        Some(key) => open_membership_key(key, file)?,
         None => {
-            let pair = generate_key_pair()
-                .map_err(|_| Error::Other("cannot create a membership key".into()))?;
-            let wrap = wrap_membership_key(
-                &pair.private,
-                &public_key_of(&file.private_key),
-                &file.user_id,
-                &file.org_id,
-                1,
-            )
-            .map_err(|_| Error::Other("cannot wrap the membership key".into()))?;
+            let (pair, wrap) = new_membership_key(file)?;
             client.put_membership_key(&file.org_id, 1, &B64.encode(pair.public), &wrap)?;
             println!("created membership key org={}", file.org_id);
             pair.private
@@ -167,7 +178,47 @@ pub fn ensure_membership_key(client: &mut Client, file: &KeyFile) -> Result<OwnK
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wirevault_core::crypto::KeyPair;
+    use zeroize::Zeroizing;
+
+    fn key_file() -> KeyFile {
+        KeyFile {
+            version: 1,
+            server: "https://vault.example".into(),
+            user_id: "u1".into(),
+            org_id: "o1".into(),
+            member_id: "pm".into(),
+            api_token: "wvapi_x".into(),
+            private_key: generate_key_pair().unwrap().private,
+        }
+    }
+
+    #[test]
+    fn the_new_membership_key_opens_with_the_account_key_under_its_aad() {
+        let file = key_file();
+        let (pair, wrap) = new_membership_key(&file).ok().unwrap();
+        let opened = unwrap_membership_key(&wrap, &file.private_key, "u1", "o1", 1).unwrap();
+        assert_eq!(*opened, *pair.private);
+    }
+
+    #[test]
+    fn opens_the_own_membership_key_and_checks_its_public_key() {
+        let file = key_file();
+        let pair = generate_key_pair().unwrap();
+        let account = public_key_of(&file.private_key);
+        let key = |public: [u8; 32]| MembershipKey {
+            key_id: 3,
+            public_key: B64.encode(public),
+            private_wrap: wrap_membership_key(&pair.private, &account, "u1", "o1", 3).unwrap(),
+        };
+        let opened = open_membership_key(&key(pair.public), &file).ok().unwrap();
+        assert_eq!(*opened, *pair.private);
+        assert!(open_membership_key(&key([5; 32]), &file).is_err());
+        let other = KeyFile {
+            private_key: Zeroizing::new([9; 32]),
+            ..key_file()
+        };
+        assert!(open_membership_key(&key(pair.public), &other).is_err());
+    }
 
     struct Fixture {
         own: OwnKeys,
