@@ -10,6 +10,7 @@ import * as api from '../lib/vaultApi';
 import { fromB64, toB64, type OrgDto } from '../lib/vaultApi';
 import { useItemsStore } from './items';
 import { useSessionStore } from './session';
+import { useTeamsStore } from './teams';
 import { useVaultStore } from './vault';
 
 /// - `needs-membership-key`: this client creates it after the next sync
@@ -19,7 +20,7 @@ export type OrgStatus =
 	'ready' | 'needs-membership-key' | 'needs-org-keys' | 'waiting-org-key';
 export type OrgInfo = OrgDto & { status: OrgStatus };
 
-// Membership and org keys always have keyId 1 in phase 2a.
+// Membership keys and new org keys have keyId 1; a rekey raises the org's.
 const KEY_ID = 1;
 const MAX_REQUESTS = 50;
 const REQUEST_INTERVAL = 5 * 60_000;
@@ -170,10 +171,13 @@ export const useOrgsStore = defineStore('orgs', () => {
 		members = nextMembers;
 		orgKeys = nextOrgKeys;
 		list.value = next;
+		await useTeamsStore().openKeys(next);
 	}
 
 	const membershipHandle = (orgId: string) => members.get(orgId)?.handle;
 	const orgKeyHandle = (orgId: string) => orgKeys.get(orgId)?.handle;
+	/// The org key as opened: handle, keyId and verified public key (base64).
+	const openedOrgKey = (orgId: string) => orgKeys.get(orgId);
 
 	/// The own membership key (unless `memberKey`, its opened public half, is
 	/// given) and, with `withOrgKeys`, the org key wrapped to it. The new
@@ -279,14 +283,32 @@ export const useOrgsStore = defineStore('orgs', () => {
 			await resync().catch((error: unknown) => {
 				failure ??= error;
 			});
+		if (mine !== epoch) return;
+		const teams = await useTeamsStore().createMissingKeys();
+		failure ??= teams.failure;
+		if (teams.changed && mine === epoch)
+			await resync().catch((error: unknown) => {
+				failure ??= error;
+			});
 		if (mine === epoch) keyError.value = failure;
 		await processKeyRequests();
 	}
 
-	// Vault keys go to the org key the sync names, org keys to the membership
-	// key the request names. Anything else the server asks for is skipped.
-	async function wrapFor(request: KeyRequestDto) {
-		const { member, vault: target } = request;
+	// Vault and team keys go to the org key the sync names (with its key id),
+	// org and team keys to the membership key the request names. Anything else
+	// the server asks for is skipped.
+	async function wrapFor(
+		request: KeyRequestDto
+	): Promise<{ envelope: string; orgKeyId?: number } | undefined> {
+		const { member, vault: target, team } = request;
+		const orgKey = list.value.find((o) => o.id === request.orgId)?.orgKey;
+		// The org key of the sync, as the request names it.
+		const toOrg =
+			orgKey &&
+			orgKey.keyId === request.org.keyId &&
+			orgKey.publicKey === request.org.publicKey
+				? orgKey
+				: undefined;
 		if (request.kind === 'org_key') {
 			const key = orgKeys.get(request.orgId);
 			// Only the org key this client opened and verified, in its version.
@@ -297,35 +319,80 @@ export const useOrgsStore = defineStore('orgs', () => {
 				key.publicKey !== request.org.publicKey
 			)
 				return;
-			return crypto.wrapOrgKey(
-				key.handle,
-				fromB64(member.key.publicKey),
-				request.orgId,
-				request.keyId,
-				member.memberId
-			);
+			return {
+				envelope: await crypto.wrapOrgKey(
+					key.handle,
+					fromB64(member.key.publicKey),
+					request.orgId,
+					request.keyId,
+					member.memberId
+				),
+			};
+		}
+		if (request.kind === 'team_key' || request.kind === 'team_org') {
+			const key = team && useTeamsStore().teamKey(team.id);
+			// Only a team key opened through this org's chain, in the version
+			// and with the public key the request names.
+			if (
+				!team ||
+				!key ||
+				key.orgId !== request.orgId ||
+				key.keyId !== request.keyId ||
+				key.keyId !== team.keyId ||
+				key.publicKey !== team.publicKey
+			)
+				return;
+			if (request.kind === 'team_key')
+				return member
+					? {
+							envelope: await crypto.wrapTeamKey(
+								key.handle,
+								fromB64(member.key.publicKey),
+								team.id,
+								key.keyId,
+								'member',
+								member.memberId
+							),
+						}
+					: undefined;
+			return toOrg
+				? {
+						envelope: await crypto.wrapTeamKey(
+							key.handle,
+							fromB64(toOrg.publicKey),
+							team.id,
+							key.keyId,
+							'org',
+							request.orgId
+						),
+						orgKeyId: toOrg.keyId,
+					}
+				: undefined;
 		}
 		if (request.kind !== 'vault_org' || !target) return;
-		const orgKey = list.value.find((o) => o.id === request.orgId)?.orgKey;
 		const items = useItemsStore();
 		const vaultKey = items.vaultKey(target.id);
 		// Never a private vault or one of another org: only a vault key opened
-		// through this org's membership or org key, of a vault the user manages.
+		// through this org's membership, team or org key, of a vault the user
+		// manages.
 		const known = items.vaults.find((v) => v.id === target.id);
 		if (
-			!orgKey ||
+			!toOrg ||
 			!vaultKey ||
 			vaultKey.orgId !== request.orgId ||
 			known?.role !== 'manage' ||
 			vaultKey.version !== target.keyVersion
 		)
 			return;
-		return crypto.wrapVaultKey(
-			vaultKey.handle,
-			fromB64(orgKey.publicKey),
-			target.id,
-			vaultKey.version
-		);
+		return {
+			envelope: await crypto.wrapVaultKey(
+				vaultKey.handle,
+				fromB64(toOrg.publicKey),
+				target.id,
+				vaultKey.version
+			),
+			orgKeyId: toOrg.keyId,
+		};
 	}
 
 	/// Fulfils what the server asks of this user, at most 50 per pass, without
@@ -338,11 +405,11 @@ export const useOrgsStore = defineStore('orgs', () => {
 			const requests = await proven(() => orgApi.listKeyRequests());
 			for (const request of requests.slice(0, MAX_REQUESTS)) {
 				if (mine !== epoch) return;
-				const envelope = await wrapFor(request);
-				if (!envelope) continue;
+				const wrap = await wrapFor(request);
+				if (!wrap) continue;
 				try {
 					await proven(() =>
-						orgApi.fulfilKeyRequest(request.id, envelope)
+						orgApi.fulfilKeyRequest(request.id, wrap)
 					);
 				} catch (error) {
 					if (!SKIPPED.includes(errorCode(error) ?? '')) throw error;
@@ -406,6 +473,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 		list.value = [];
 		members = new Map();
 		orgKeys = new Map();
+		useTeamsStore().clear();
 		keyError.value = null;
 		requestError.value = null;
 	}
@@ -416,6 +484,8 @@ export const useOrgsStore = defineStore('orgs', () => {
 		openChain,
 		membershipHandle,
 		orgKeyHandle,
+		openedOrgKey,
+		openKey,
 		afterSync,
 		processKeyRequests,
 		createOrg,
