@@ -291,10 +291,63 @@ export const useOrgsStore = defineStore('orgs', () => {
 			await resync().catch((error: unknown) => {
 				failure ??= error;
 			});
+		if (mine !== epoch) return;
+		const recovery = await createRecoveryWraps();
+		failure ??= recovery.failure;
+		if (recovery.changed && mine === epoch)
+			await resync().catch((error: unknown) => {
+				failure ??= error;
+			});
 		if (mine === epoch) keyError.value = failure;
 		await processKeyRequests();
 		// Rotation needs the keys and requests above done.
 		if (mine === epoch) void useRotationStore().run();
+	}
+
+	/// With recovery on, wraps the opened membership key to the org key of the
+	/// sync once per org key (never to a stale one). A failure stays with its
+	/// org: it is returned, nothing else waits for it.
+	async function createRecoveryWraps() {
+		const mine = epoch;
+		let changed = false;
+		let failure: unknown = null;
+		for (const org of list.value) {
+			const key = org.membership.key;
+			const orgKey = org.orgKey;
+			const own = members.get(org.id);
+			if (
+				!org.policy.recoveryEnabled ||
+				!key ||
+				!own ||
+				own.keyId !== key.keyId ||
+				!orgKey ||
+				orgKey.stale ||
+				key.recovery?.orgKeyId === orgKey.keyId
+			)
+				continue;
+			try {
+				// To the public key of the sync, with the key ids it names.
+				const envelope = await crypto.wrapMembershipRecovery(
+					own.handle,
+					fromB64(orgKey.publicKey),
+					org.id,
+					orgKey.keyId,
+					org.membership.memberId,
+					key.keyId
+				);
+				if (mine !== epoch) return { changed, failure };
+				await proven(() =>
+					orgApi.putMembershipRecovery(org.id, {
+						orgKeyId: orgKey.keyId,
+						envelope,
+					})
+				);
+				changed = true;
+			} catch (error) {
+				failure ??= error;
+			}
+		}
+		return { changed, failure };
 	}
 
 	// Vault and team keys go to the org key the sync names (with its key id),

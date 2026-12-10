@@ -55,7 +55,7 @@ export type OrgDto = {
 	name: string;
 	slug: string;
 	role: OrgRole;
-	policy: { adminsSeeAllVaults: boolean };
+	policy: { adminsSeeAllVaults: boolean; recoveryEnabled: boolean };
 	orgKey: null | {
 		keyId: number;
 		publicKey: string;
@@ -65,7 +65,13 @@ export type OrgDto = {
 	};
 	membership: {
 		memberId: string;
-		key: null | { keyId: number; publicKey: string; privateWrap: string };
+		key: null | {
+			keyId: number;
+			publicKey: string;
+			privateWrap: string;
+			// Present while a recovery wrap for the current org key exists.
+			recovery: null | { orgKeyId: number };
+		};
 	};
 	teams: TeamDto[];
 	pendingKeyRequests: number;

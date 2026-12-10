@@ -172,6 +172,24 @@ export function createCryptoApi(call: Call) {
 				granteeType,
 				granteeId
 			),
+		// The membership key wrapped to the org public key (account recovery).
+		wrapMembershipRecovery: (
+			membership: number,
+			orgPublic: Uint8Array,
+			orgId: string,
+			orgKeyId: number,
+			memberId: string,
+			membershipKeyId: number
+		) =>
+			run<string>(
+				'wrapMembershipRecovery',
+				membership,
+				orgPublic,
+				orgId,
+				orgKeyId,
+				memberId,
+				membershipKeyId
+			),
 		unwrapTeamKey: (
 			recipient: number,
 			envelope: string,

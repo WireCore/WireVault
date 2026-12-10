@@ -579,7 +579,7 @@ test('lock releases membership, org and vault handles', async () => {
 			name: 'Acme',
 			slug: 'acme',
 			role: 'owner',
-			policy: { adminsSeeAllVaults: true },
+			policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
 			orgKey: {
 				keyId: 1,
 				publicKey: b64(4),
@@ -588,7 +588,12 @@ test('lock releases membership, org and vault handles', async () => {
 			},
 			membership: {
 				memberId: 'm1',
-				key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
+				key: {
+					keyId: 1,
+					publicKey: b64(3),
+					privateWrap: 'mw',
+					recovery: null,
+				},
 			},
 			teams: [],
 			pendingKeyRequests: 0,

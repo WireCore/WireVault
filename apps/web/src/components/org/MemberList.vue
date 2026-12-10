@@ -102,6 +102,7 @@
 					<th>{{ t('orgs.role') }}</th>
 					<th>{{ t('orgs.fingerprint') }}</th>
 					<th>{{ t('orgs.statusColumn') }}</th>
+					<th v-if="manager">{{ t('orgs.recoveryColumn') }}</th>
 					<th v-if="manager"></th>
 				</tr>
 			</thead>
@@ -131,6 +132,9 @@
 					</td>
 					<td data-testid="member-status">
 						{{ t(`orgs.member.${status(m)}`) }}
+					</td>
+					<td v-if="manager" data-testid="member-recovery">
+						{{ m.recovery ? t('orgs.recoverable') : '' }}
 					</td>
 					<td v-if="manager">
 						<Button

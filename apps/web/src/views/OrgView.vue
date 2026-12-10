@@ -14,6 +14,7 @@
 	import InviteDialog from '../components/org/InviteDialog.vue';
 	import MemberList from '../components/org/MemberList.vue';
 	import OrgSettings from '../components/org/OrgSettings.vue';
+	import RecoveryNotice from '../components/org/RecoveryNotice.vue';
 	import TeamList from '../components/org/TeamList.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import { useErrorText } from '../components/vault/errorText';
@@ -82,6 +83,7 @@
 				data-testid="org-wait"
 				>{{ t(`orgs.wait.${org.status}`) }}</Alert
 			>
+			<RecoveryNotice :org="org" />
 			<RotationStatus
 				:id="org.id"
 				kind="org"
