@@ -125,8 +125,10 @@
 			"adminsSee": "Owner und Admins sehen diesen Tresor.",
 			"selfTitle": "Eigenen Zugriff ändern?",
 			"selfLower": "Du senkst deinen eigenen Zugriff. Danach kannst du diesen Tresor vielleicht nicht mehr verwalten oder öffnen.",
-			"selfRemove": "Du entfernst deinen eigenen Zugriff auf diesen Tresor. Du kannst ihn nicht mehr öffnen, bis dir jemand den Zugriff zurückgibt."
-		}
+			"selfRemove": "Du entfernst deinen eigenen Zugriff auf diesen Tresor. Du kannst ihn nicht mehr öffnen, bis dir jemand den Zugriff zurückgibt.",
+			"team": "Team"
+		},
+		"rotatingNote": "Der Schlüssel dieses Tresors wird gerade rotiert. Alle können lesen, wer während der Rotation Zugriff bekommen hat, kann aber erst schreiben, wenn sie fertig ist."
 	},
 	"health": {
 		"nav": "Sicherheitsbericht",
@@ -147,7 +149,11 @@
 		"inBreaches": "{count} Datenleck | {count} Datenlecks",
 		"untitled": "(ohne Titel)",
 		"back": "Zurück zum Tresor",
-		"failed": "Der Bericht konnte nicht erstellt werden."
+		"failed": "Der Bericht konnte nicht erstellt werden.",
+		"exposed": "Nach Austritt ändern",
+		"exposedHeading": "Ändern, nachdem jemand den Zugriff verloren hat",
+		"exposedHint": "Jemand, der diese Tresore lesen konnte, hat den Zugriff verloren. Die Person kennt vielleicht die Passwörter unten: Ändere sie und markiere den Tresor dann als erledigt.",
+		"exposedDone": "Als erledigt markieren"
 	},
 	"organize": {
 		"newFolder": "Neuer Ordner",
@@ -232,7 +238,25 @@
 		"KR-GONE": "Diese Anfrage ist nicht mehr gültig.",
 		"A-2FA": "Richte zuerst die Zwei-Faktor-Anmeldung ein.",
 		"A-RA": "Bitte bestätige noch einmal dein Login-Passwort.",
-		"V-IP": "Dieser Wert ist nicht erlaubt."
+		"V-IP": "Dieser Wert ist nicht erlaubt.",
+		"T-NF": "Dieses Team gibt es nicht, oder du bist nicht darin.",
+		"T-ALL": "Das Team „Alle Mitglieder“ lässt sich nicht ändern: Es hat immer alle Mitglieder der Organisation.",
+		"T-VG": "Dieses Team hat noch Zugriff auf Tresore. Entziehe ihm zuerst den Zugriff auf diese Tresore.",
+		"T-LK": "Danach hätte ein Team niemanden mehr, der seinen Schlüssel öffnen kann.",
+		"T-MEM": "Nur Mitglieder der Organisation können in ein Team.",
+		"T-EX": "Ein Team mit diesem Namen gibt es schon.",
+		"T-NK": "Dieses Team hat noch keinen Schlüssel und kann keinen Zugriff bekommen.",
+		"RO-RUN": "Ein anderes Gerät rotiert diesen Tresor gerade. Versuche es in einigen Minuten erneut.",
+		"RO-INC": "Die Rotation ist noch nicht vollständig. Versuche es erneut.",
+		"RO-SET": "Wer Zugriff hat, hat sich während der Vorbereitung geändert. Versuche es erneut.",
+		"RO-ORD": "Zuerst muss der Organisationsschlüssel oder ein Team-Schlüssel rotiert werden. Das geschieht automatisch.",
+		"RO-VER": "Der Schlüssel dieses Tresors hat sich inzwischen geändert (Rotation). Lade die Seite neu, um zu synchronisieren, und versuche es dann erneut.",
+		"ROTATION_KEY_MISSING": "Dieses Gerät kann den Schlüssel, den es für die Rotation braucht, nicht öffnen. Wer während einer Rotation Zugriff bekommt, kann erst schreiben, wenn sie fertig ist. Lade neu oder versuche es später erneut.",
+		"ROTATION_KEY_MISMATCH": "Der neue Tresorschlüssel passt nicht zu dem, den der Server angekündigt hat. Es wurde nichts geändert. Frage einen Verwalter des Tresors.",
+		"ROTATION_NAME": "Der Name des Tresors ließ sich nicht auf den neuen Schlüssel umstellen.",
+		"ROTATION_ITEM": "Ein Eintrag lässt sich nicht auf den neuen Schlüssel umstellen.",
+		"ROTATION_CONFLICT": "Ein Eintrag hat sich während der Rotation immer wieder geändert. Versuche es erneut.",
+		"ROTATION_RECIPIENTS": "Die Liste, wer Zugriff hat, passt nicht zu dem, was dieses Gerät kennt. Es wurde nichts geändert. Lade neu und versuche es erneut."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -722,6 +746,48 @@
 		},
 		"auditIp": "IP-Adresse",
 		"auditUserAgent": "User-Agent",
-		"joinNoKeys": "Die Schlüssel der Organisation sind noch nicht eingerichtet, daher gibt es noch keinen Fingerprint zum Vergleichen. Bitte einen Admin, ihn in den Einstellungen zu prüfen, sobald er existiert."
+		"joinNoKeys": "Die Schlüssel der Organisation sind noch nicht eingerichtet, daher gibt es noch keinen Fingerprint zum Vergleichen. Bitte einen Admin, ihn in den Einstellungen zu prüfen, sobald er existiert.",
+		"tabTeams": "Teams"
+	},
+	"teams": {
+		"title": "Teams",
+		"empty": "Es gibt noch keine Teams.",
+		"allMembers": "Alle Mitglieder",
+		"allNote": "Dieses Team hat immer alle Mitglieder der Organisation. Es lässt sich nicht ändern.",
+		"notMember": "kein Mitglied",
+		"status": {
+			"ready": "bereit",
+			"waiting-team-key": "wartet auf den Team-Schlüssel",
+			"needs-team-key": "Team-Schlüssel wird erstellt"
+		},
+		"name": "Teamname",
+		"create": "Team anlegen",
+		"rename": "Umbenennen",
+		"delete": "Team löschen",
+		"deleteTitle": "Dieses Team löschen?",
+		"deleteBody": "Das Team und seine Mitgliedschaften werden entfernt.",
+		"leave": "Team verlassen",
+		"leaveTitle": "Dieses Team verlassen?",
+		"leaveBody": "Du verlierst den Zugriff, den dir dieses Team gibt.",
+		"members": "Mitglieder",
+		"addMember": "Hinzufügen",
+		"noKey": "noch keine Schlüssel",
+		"member": {
+			"ready": "bereit",
+			"waiting": "wartet auf den Team-Schlüssel"
+		},
+		"lastKeyHolder": "Danach hätten diese Teams niemanden mehr, der ihren Schlüssel öffnen kann: {teams}.",
+		"close": "Schließen"
+	},
+	"rotation": {
+		"pending": "Rotation ausstehend",
+		"running": "Rotation läuft",
+		"progress": "Rotation läuft ({done}/{total})",
+		"retry": "Erneut versuchen",
+		"blockedItem": "Der Eintrag „{item}“ lässt sich nicht auf den neuen Schlüssel umstellen und hält die Rotation auf.",
+		"blockedUnnamed": "Ein Eintrag, der sich nicht öffnen lässt (ID {item}), lässt sich nicht auf den neuen Schlüssel umstellen und hält die Rotation auf.",
+		"purge": "Eintrag endgültig löschen",
+		"purgeTitle": "Diesen Eintrag endgültig löschen?",
+		"purgeBody": "Er ist dann für immer weg, und die Rotation läuft ohne ihn weiter."
 	}
 }

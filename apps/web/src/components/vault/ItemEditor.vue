@@ -107,9 +107,12 @@
 	function messageOf(e: unknown) {
 		if (errorCode(e) === 'S-CF') return t('editor.changedElsewhere');
 		const code = e instanceof Error ? e.message : '';
+		// RO-VER: the local key version is stale (see `errors`).
 		return i18n.te(`editor.errors.${code}`)
 			? t(`editor.errors.${code}`)
-			: t('errors.generic');
+			: i18n.te(`errors.${code}`)
+				? t(`errors.${code}`)
+				: t('errors.generic');
 	}
 
 	async function save() {

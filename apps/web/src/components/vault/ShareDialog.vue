@@ -20,6 +20,7 @@
 	import { useItemsStore } from '../../stores/items';
 	import { useOrgsStore } from '../../stores/orgs';
 	import { useSessionStore } from '../../stores/session';
+	import { useTeamsStore } from '../../stores/teams';
 	import { useVaultStore } from '../../stores/vault';
 	import { useOrgErrorText } from '../org/errorText';
 	import Fingerprint from '../org/Fingerprint.vue';
@@ -54,6 +55,17 @@
 	const memberGrants = computed(() =>
 		grants.value.filter((g): g is MemberGrant => g.granteeType === 'member')
 	);
+	type TeamGrant = Extract<GrantDto, { granteeType: 'team' }>;
+	const teamGrants = computed(() =>
+		grants.value.filter((g): g is TeamGrant => g.granteeType === 'team')
+	);
+	// Only teams with a key can be given access.
+	const teamCandidates = computed(() => {
+		const have = new Set(teamGrants.value.map((g) => g.teamId));
+		return useTeamsStore()
+			.teams(orgId.value ?? '')
+			.filter((x) => x.key && !have.has(x.id));
+	});
 	const ownMemberId = computed(
 		() =>
 			members.value.find((m) => m.userId === useSessionStore().user?.id)
@@ -105,8 +117,11 @@
 
 	const add = (memberId: string) =>
 		run(() => items.grant(props.vaultId, memberId, role.value));
+	const addTeam = (teamId: string) =>
+		run(() => items.grantTeam(props.vaultId, teamId, role.value));
 	// Lowering or removing your own grant may lock you out of the vault.
-	const sure = async (g: MemberGrant, body: string) =>
+	const sure = async (g: MemberGrant | TeamGrant, body: string) =>
+		!('memberId' in g) ||
 		g.memberId !== ownMemberId.value ||
 		(await confirm({
 			title: t('vault.share.selfTitle'),
@@ -115,13 +130,13 @@
 			cancelLabel: t('organize.cancel'),
 			status: 'danger',
 		}));
-	const change = async (g: MemberGrant, next: string) =>
+	const change = async (g: MemberGrant | TeamGrant, next: string) =>
 		next !== g.role &&
 		(await sure(g, 'vault.share.selfLower')) &&
 		run(() =>
 			proven(() => updateGrant(props.vaultId, g.id, next as VaultRole))
 		);
-	const remove = async (g: MemberGrant) =>
+	const remove = async (g: MemberGrant | TeamGrant) =>
 		(await sure(g, 'vault.share.selfRemove')) &&
 		run(() => proven(() => revokeGrant(props.vaultId, g.id)));
 </script>
@@ -141,7 +156,7 @@
 				}}</Alert>
 				<section class="flex flex-col gap-2">
 					<h3 class="font-semibold">{{ t('vault.share.access') }}</h3>
-					<p v-if="!memberGrants.length">
+					<p v-if="!memberGrants.length && !teamGrants.length">
 						{{ t('vault.share.none') }}
 					</p>
 					<ul class="flex flex-col gap-2">
@@ -152,6 +167,36 @@
 							class="flex flex-wrap items-center gap-2"
 						>
 							<span>{{ g.name || g.email }} ({{ g.email }})</span>
+							<NativeSelect
+								:model-value="g.role"
+								:items="roles"
+								:disabled="busy"
+								:aria-label="t('orgs.role')"
+								data-testid="grant-role"
+								@update:model-value="
+									change(g, $event as string)
+								"
+							/>
+							<Button
+								variant="secondary"
+								size="sm"
+								:disabled="busy"
+								data-testid="grant-remove"
+								@click="remove(g)"
+								>{{ t('orgs.remove') }}</Button
+							>
+						</li>
+						<li
+							v-for="g in teamGrants"
+							:key="g.id"
+							:data-testid="`grant-team-${g.teamId}`"
+							class="flex flex-wrap items-center gap-2"
+						>
+							<span
+								>{{ g.teamName }} ({{
+									t('vault.share.team')
+								}})</span
+							>
 							<NativeSelect
 								:model-value="g.role"
 								:items="roles"
@@ -206,6 +251,29 @@
 								size="sm"
 								:disabled="busy || !m.key"
 								@click="add(m.memberId)"
+								>{{ t('vault.share.addButton') }}</Button
+							>
+						</li>
+					</ul>
+					<ul class="flex flex-col gap-2">
+						<li
+							v-for="x in teamCandidates"
+							:key="x.id"
+							:data-testid="`team-candidate-${x.id}`"
+							class="flex flex-wrap items-center gap-2"
+						>
+							<span
+								>{{
+									x.kind === 'all'
+										? t('teams.allMembers')
+										: x.name
+								}}
+								({{ t('vault.share.team') }})</span
+							>
+							<Button
+								size="sm"
+								:disabled="busy"
+								@click="addTeam(x.id)"
 								>{{ t('vault.share.addButton') }}</Button
 							>
 						</li>

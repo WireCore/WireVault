@@ -272,6 +272,16 @@ export const useTeamsStore = defineStore('teams', () => {
 		list.value = [];
 	}
 
+	async function renameTeam(teamId: string, name: string) {
+		await proven(() => teamApi.renameTeam(teamId, name));
+		await useItemsStore().load();
+	}
+
+	async function deleteTeam(teamId: string) {
+		await proven(() => teamApi.deleteTeam(teamId));
+		await useItemsStore().load();
+	}
+
 	return {
 		teams,
 		teamKey,
@@ -282,6 +292,8 @@ export const useTeamsStore = defineStore('teams', () => {
 		addMember,
 		removeMember,
 		leave,
+		renameTeam,
+		deleteTeam,
 		clear,
 	};
 });

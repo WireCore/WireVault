@@ -44,7 +44,9 @@ import {
 	type VaultInfo,
 } from '../../stores/items';
 import { useOrgsStore } from '../../stores/orgs';
+import { useRotationStore } from '../../stores/rotation';
 import { useSessionStore } from '../../stores/session';
+import { useTeamsStore } from '../../stores/teams';
 import { useVaultStore } from '../../stores/vault';
 
 const note = (title: string): ItemJs => ({
@@ -61,6 +63,7 @@ const vaultInfo = (over: Partial<VaultInfo>): VaultInfo => ({
 	revision: 1,
 	keyVersion: 1,
 	keyStale: false,
+	exposedAt: null,
 	rotating: null,
 	...over,
 });
@@ -533,4 +536,104 @@ test('lowering or removing your own grant asks first', async () => {
 	ui.confirm.mockResolvedValueOnce(true);
 	await click('[data-testid=grant-m1] [data-testid=grant-remove]');
 	expect(vaultApi.revokeGrant).toHaveBeenCalledWith('v2', 'g-m1');
+});
+
+// --- teams and rotation ----------------------------------------------------
+
+const teamOf = (id: string, over: object = {}) => ({
+	id,
+	name: `Team ${id}`,
+	kind: 'custom',
+	isMember: true,
+	key: { keyId: 1, publicKey: 'AAAA', stale: false, grant: null },
+	orgId: 'o1',
+	status: 'ready',
+	...over,
+});
+const teamGrant = (id: string, role: string) => ({
+	id: `g-${id}`,
+	granteeType: 'team',
+	teamId: id,
+	teamName: `Team ${id}`,
+	role,
+	keyVersion: 1,
+});
+
+test('the share dialog offers teams with a key as recipients and lists team grants', async () => {
+	vaultApi.listGrants.mockResolvedValue([
+		grantOf('m1', 'write'),
+		teamGrant('t1', 'read'),
+	]);
+	orgApi.listMembers.mockResolvedValue([member('m1', true)]);
+	useTeamsStore().teams = vi.fn(() => [
+		teamOf('t1'),
+		teamOf('t2'),
+		teamOf('t3', { key: null, status: 'waiting-team-key' }),
+	]) as never;
+	await mountShare();
+	expect(q('[data-testid=grant-team-t1]')!.textContent).toContain('Team t1');
+	// A team that has access already or has no key is not offered.
+	expect(q('[data-testid=team-candidate-t1]')).toBeNull();
+	expect(q('[data-testid=team-candidate-t3]')).toBeNull();
+	expect(q('[data-testid=team-candidate-t2]')!.textContent).toContain(
+		'Team t2'
+	);
+});
+
+test('sharing with a team wraps through the store with the chosen role and reloads', async () => {
+	vaultApi.listGrants.mockResolvedValue([]);
+	orgApi.listMembers.mockResolvedValue([]);
+	useTeamsStore().teams = vi.fn(() => [teamOf('t2')]) as never;
+	const grant = vi
+		.spyOn(useItemsStore(), 'grantTeam')
+		.mockResolvedValue({} as never);
+	await mountShare();
+	await choose('[data-testid=share-role]', 'manage');
+	await click('[data-testid=team-candidate-t2] button');
+	expect(grant).toHaveBeenCalledWith('v2', 't2', 'manage');
+	expect(vaultApi.listGrants).toHaveBeenCalledTimes(2);
+});
+
+test('team grants change their role and are removed like member grants; T-NK is shown', async () => {
+	vaultApi.listGrants.mockResolvedValue([teamGrant('t1', 'read')]);
+	orgApi.listMembers.mockResolvedValue([]);
+	vaultApi.updateGrant.mockResolvedValue(undefined);
+	vaultApi.revokeGrant.mockResolvedValue(undefined);
+	await mountShare();
+	await choose(
+		'[data-testid=grant-team-t1] [data-testid=grant-role]',
+		'write'
+	);
+	expect(vaultApi.updateGrant).toHaveBeenCalledWith('v2', 'g-t1', 'write');
+	await click('[data-testid=grant-team-t1] [data-testid=grant-remove]');
+	expect(vaultApi.revokeGrant).toHaveBeenCalledWith('v2', 'g-t1');
+	mounted!.unmount();
+	document.body.innerHTML = '';
+	useTeamsStore().teams = vi.fn(() => [teamOf('t2')]) as never;
+	vi.spyOn(useItemsStore(), 'grantTeam').mockRejectedValue(apiError('T-NK'));
+	await mountShare();
+	await click('[data-testid=team-candidate-t2] button');
+	expect(q('[data-testid=share-error]')!.textContent).toContain(
+		en.errors['T-NK']
+	);
+});
+
+test('a running rotation replaces "rotation recommended" in the sidebar', async () => {
+	useItemsStore().vaults = [
+		vaultInfo({ id: 'v1', name: 'A', keyStale: true }),
+		vaultInfo({ id: 'v2', name: 'B', keyStale: true }),
+	];
+	useRotationStore().progress = {
+		kind: 'vault',
+		id: 'v1',
+		done: 2,
+		total: 5,
+	};
+	await mountVault();
+	const a = q('[data-testid=vault-v1]')!.textContent;
+	expect(a).toContain('2/5');
+	expect(a).not.toContain(en.vault.rotationRecommended);
+	expect(q('[data-testid=vault-v2]')!.textContent).toContain(
+		en.vault.rotationRecommended
+	);
 });

@@ -129,6 +129,30 @@ export const useHealthStore = defineStore('health', () => {
 		}
 	}
 
+	/// "Change after exit": live items with a password field that were last
+	/// edited before their vault was exposed (someone who could read it lost
+	/// access), grouped by vault. Computed from the store, not part of `run`.
+	function exposed() {
+		const { vaults, items } = useItemsStore();
+		const result: { vaultId: string; itemIds: string[] }[] = [];
+		for (const v of vaults) {
+			if (!v.exposedAt) continue;
+			const since = Date.parse(v.exposedAt);
+			const itemIds = [...items.values()]
+				.filter(
+					(e) =>
+						e.vaultId === v.id &&
+						!e.deletedAt &&
+						e.editedAt &&
+						Date.parse(e.editedAt) < since &&
+						checkedFields(e).some((f) => f.role === 'password')
+				)
+				.map((e) => e.id);
+			if (itemIds.length) result.push({ vaultId: v.id, itemIds });
+		}
+		return result;
+	}
+
 	/// After saving: leak-checks the fields whose value differs from `base` and
 	/// remembers the hits for the item view. Never throws.
 	async function checkSaved(id: string, saved: ItemJs, base: ItemJs) {
@@ -169,6 +193,7 @@ export const useHealthStore = defineStore('health', () => {
 		running,
 		notices,
 		run,
+		exposed,
 		checkSaved,
 		clear,
 	};

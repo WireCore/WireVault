@@ -14,6 +14,8 @@
 	import InviteDialog from '../components/org/InviteDialog.vue';
 	import MemberList from '../components/org/MemberList.vue';
 	import OrgSettings from '../components/org/OrgSettings.vue';
+	import TeamList from '../components/org/TeamList.vue';
+	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import { useErrorText } from '../components/vault/errorText';
 	import { listMembers, type MemberDto } from '../lib/orgApi';
 	import { useItemsStore } from '../stores/items';
@@ -80,10 +82,19 @@
 				data-testid="org-wait"
 				>{{ t(`orgs.wait.${org.status}`) }}</Alert
 			>
+			<RotationStatus
+				:id="org.id"
+				kind="org"
+				:stale="!!org.orgKey?.stale"
+				show-error
+			/>
 			<Tabs v-model="tab" :label="org.name">
 				<TabsList>
 					<TabsTrigger value="members">{{
 						t('orgs.tabMembers')
+					}}</TabsTrigger>
+					<TabsTrigger value="teams">{{
+						t('orgs.tabTeams')
 					}}</TabsTrigger>
 					<TabsTrigger v-if="manager" value="invitations">{{
 						t('orgs.tabInvitations')
@@ -102,6 +113,14 @@
 						:members="members"
 						:user-id="session.user!.id"
 						@changed="refresh"
+					/>
+				</TabsContent>
+				<TabsContent value="teams">
+					<TeamList
+						:org-id="org.id"
+						:role="org.role"
+						:members="members"
+						:user-id="session.user!.id"
 					/>
 				</TabsContent>
 				<TabsContent v-if="manager" value="invitations">

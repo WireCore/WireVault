@@ -1,4 +1,5 @@
 <script setup lang="ts">
+	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import { computed, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
@@ -412,6 +413,19 @@
 							>
 						</template>
 					</div>
+					<RotationStatus
+						:id="chosen.id"
+						kind="vault"
+						:stale="chosen.keyStale"
+						:rotating="!!chosen.rotating"
+						show-error
+					/>
+					<Alert
+						v-if="chosen.rotating"
+						status="info"
+						data-testid="vault-rotating"
+						>{{ t('vault.rotatingNote') }}</Alert
+					>
 					<Alert
 						v-if="chosen.keyStale"
 						status="warn"

@@ -254,8 +254,16 @@ export async function runImport(
 	const ctx = store.transferContext();
 	const guard = guardOf(ctx.alive, signal);
 	const vaultId = targetVault(store.vaults, target);
-	if (!vaultId || !ctx.vaultKeys.has(vaultId) || ctx.dataKey === undefined)
+	if (!vaultId || ctx.dataKey === undefined)
 		throw new Error('VAULT_NOT_FOUND');
+	// Open, but without a write key: a rotation runs and this device has no
+	// verified link to the new key.
+	if (!ctx.vaultKeys.has(vaultId))
+		throw new Error(
+			store.vaults.find((v) => v.id === vaultId)?.rotating
+				? 'ROTATION_KEY_MISSING'
+				: 'VAULT_NOT_FOUND'
+		);
 	const vk = ctx.vaultKeys.get(vaultId)!;
 	const dataKey = ctx.dataKey;
 	const warnings = [...result.warnings];

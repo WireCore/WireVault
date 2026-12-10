@@ -148,6 +148,7 @@ beforeEach(() => {
 			revision: 1,
 			keyVersion: 1,
 			keyStale: false,
+			exposedAt: null,
 			rotating: null,
 		},
 	];

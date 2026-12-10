@@ -2,7 +2,8 @@ import { apiFetch } from './http';
 
 /// Teams of an organisation. The sync names them (`OrgDto.teams`); these are
 /// the routes that change them. Only owners and admins manage teams; a member
-/// may leave one (not the all-members team).
+/// may leave one (not the all-members team). A team with vault grants cannot
+/// be deleted (`T-VG`).
 
 export type TeamGrantBody =
 	| { granteeType: 'member'; granteeId: string; envelope: string }
@@ -45,6 +46,12 @@ export const createTeam = (
 /// The first key of a team without one (the all-members team).
 export const putTeamKeys = (teamId: string, body: TeamKeyBody) =>
 	apiFetch<void>(`${team(teamId)}/keys`, { method: 'PUT', body });
+
+export const renameTeam = (teamId: string, name: string) =>
+	apiFetch<void>(team(teamId), { method: 'PATCH', body: { name } });
+
+export const deleteTeam = (teamId: string) =>
+	apiFetch<void>(team(teamId), { method: 'DELETE' });
 
 export const listTeamMembers = (teamId: string) =>
 	apiFetch<TeamMemberDto[]>(`${team(teamId)}/members`);
