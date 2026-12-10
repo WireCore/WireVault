@@ -5,6 +5,7 @@ mod aead;
 mod kdf;
 pub mod org;
 pub mod proof;
+pub mod team;
 #[doc(hidden)]
 pub mod testing;
 pub mod vault;

@@ -1,0 +1,26 @@
+{
+	"member": {
+		"team_id": "t1",
+		"key_id": 2,
+		"grantee_type": "member",
+		"grantee_id": "m1",
+		"team_private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+		"grantee_private_hex": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+		"ephemeral_private_hex": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+		"nonce_hex": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7",
+		"aad_hex": "776972657661756c742f7465616d2d6b65792f7631000000000274310000000400000002000000066d656d626572000000026d31",
+		"envelope": "wv1.x25519-xc20p.n9etbc_0KY3T-W1bGyr5EKBTWxSI1_j6uzSamCiAthU.0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn.ui-waI4aBkVTtGn13vlhHM8emom3yDQJSQfI8uJLvmxZDRyMRgUM7wggottKe_8Z"
+	},
+	"org": {
+		"team_id": "t1",
+		"key_id": 2,
+		"grantee_type": "org",
+		"grantee_id": "o1",
+		"team_private_hex": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+		"grantee_private_hex": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+		"ephemeral_private_hex": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+		"nonce_hex": "101112131415161718191a1b1c1d1e1f2021222324252627",
+		"aad_hex": "776972657661756c742f7465616d2d6b65792f7631000000000274310000000400000002000000036f7267000000026f31",
+		"envelope": "wv1.x25519-xc20p.az7mdGNYPL49wI_p0HZcJmb_UhDdUnydhwXkSSfIDVU.EBESExQVFhcYGRobHB0eHyAhIiMkJSYn.2CLcaMAjr3xfU50OlSyGEtVWh8iNfnHnwThZUwonvau7cwhtg7pOMiEKENjJvd0W"
+	}
+}

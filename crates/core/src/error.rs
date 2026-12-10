@@ -22,6 +22,7 @@ pub enum CoreError {
     ImportEncoding,
     ImportUnsupported,
     ImportTooLarge,
+    InvalidInput,
 }
 
 impl CoreError {
@@ -47,6 +48,7 @@ impl CoreError {
             Self::ImportEncoding => "IMPORT_ENCODING",
             Self::ImportUnsupported => "IMPORT_UNSUPPORTED",
             Self::ImportTooLarge => "IMPORT_TOO_LARGE",
+            Self::InvalidInput => "INVALID_INPUT",
         }
     }
 }

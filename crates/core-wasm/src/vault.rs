@@ -194,6 +194,35 @@ pub fn seal_item(
     })
 }
 
+#[wasm_bindgen(js_name = resealItemBlob)]
+pub fn reseal_item_blob(
+    old_item_key_handle: u32,
+    new_item_key_handle: u32,
+    envelope: &str,
+    item_id: &str,
+    old_version: u32,
+    new_version: u32,
+    schema_version: u32,
+) -> Result<String, JsError> {
+    if !handles::contains(new_item_key_handle) {
+        return Err(unknown_handle());
+    }
+    with_key(old_item_key_handle, |old| {
+        handles::with(new_item_key_handle, |new| {
+            cv::reseal_item_blob(
+                old,
+                new,
+                envelope,
+                item_id,
+                old_version,
+                new_version,
+                schema_version,
+            )
+        })
+        .expect("checked above")
+    })
+}
+
 #[wasm_bindgen(js_name = openItem, unchecked_return_type = "ItemJs")]
 pub fn open_item(
     item_key_handle: u32,
