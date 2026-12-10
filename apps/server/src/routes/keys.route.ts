@@ -272,8 +272,13 @@ export default (fastify: FastifyInstance) => {
 			},
 		},
 		async (request, reply) => {
-			const { session: current } = await session(request);
-			await verifyProof(current.id, request.body.id, request.body.tag);
+			const { user, session: current } = await session(request);
+			await verifyProof(
+				user.id,
+				current.id,
+				request.body.id,
+				request.body.tag
+			);
 			return reply.status(204).send();
 		}
 	);

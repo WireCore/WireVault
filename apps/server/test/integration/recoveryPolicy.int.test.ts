@@ -203,7 +203,13 @@ test('switching recovery off deletes every recovery wrap and every open recovery
 	).toBe(2);
 
 	await prisma.recoveryRequest.create({
-		data: { orgId, memberId: plainId, userKeyId: 2, membershipKeyId: 1 },
+		data: {
+			orgId,
+			memberId: plainId,
+			userKeyId: 2,
+			membershipKeyId: 1,
+			recoveryOrgKeyId: 1,
+		},
 	});
 
 	expect(
