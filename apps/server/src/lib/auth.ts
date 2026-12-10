@@ -14,6 +14,7 @@ import { deleteSessionCookie } from 'better-auth/cookies';
 import prisma from 'database';
 import { sendOrgInvitationMail, sendVerificationMail } from 'lib/mails';
 import { toLocale } from 'lib/locale';
+import { provenKeyId } from 'services/KeyProofService';
 import { onResetPassword } from 'services/PasswordResetService';
 import { attachUser } from 'services/InviteService';
 import { decideRole, registrationScope } from 'services/InstanceService';
@@ -304,10 +305,11 @@ export const auth = betterAuth({
 				// routes (K-PR): the login password alone must not let anyone
 				// invite themselves in and receive the org key. Reads stay open.
 				if (session && !ORG_READS.has(ctx.path)) {
-					const proof = await prisma.sessionKeyProof.findUnique({
-						where: { sessionId: session.session.id },
-					});
-					if (!proof) {
+					const proven = await provenKeyId(
+						session.user.id,
+						session.session.id
+					);
+					if (proven === null) {
 						throw new APIError('FORBIDDEN', {
 							code: ErrorCodes.KEY_PROOF_REQUIRED,
 							message: ErrorCodes.KEY_PROOF_REQUIRED,

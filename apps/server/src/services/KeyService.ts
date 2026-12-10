@@ -100,10 +100,19 @@ export async function createKeys(
 	}
 }
 
-async function replace(userId: string, type: string, wraps: Wrap[]) {
+/// `provenKeyId`: the key the session proved. A key switch that committed
+/// since then must not get wraps of the old key (403 K-PR).
+async function replace(
+	userId: string,
+	provenKeyId: number,
+	type: string,
+	wraps: Wrap[]
+) {
 	await prisma.$transaction(async (tx) => {
-		// Locked: a key switch must not move the generation underneath.
 		const key = await lockUserKey(tx, userId);
+		if (key.keyId !== provenKeyId) {
+			throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
+		}
 		const data = wraps.map((wrap) => row(userId, key.keyId, type, wrap));
 		// Only the active key's: pending and sealed wraps stay.
 		await tx.userKeyWrap.deleteMany({
@@ -118,11 +127,17 @@ async function replace(userId: string, type: string, wraps: Wrap[]) {
 	});
 }
 
-export const replacePassword = (userId: string, password: Wrap) =>
-	replace(userId, 'password', [password]);
+export const replacePassword = (
+	userId: string,
+	provenKeyId: number,
+	password: Wrap
+) => replace(userId, provenKeyId, 'password', [password]);
 
-export const replaceRecovery = (userId: string, recovery: Wrap[]) =>
-	replace(userId, 'recovery_code', recovery);
+export const replaceRecovery = (
+	userId: string,
+	provenKeyId: number,
+	recovery: Wrap[]
+) => replace(userId, provenKeyId, 'recovery_code', recovery);
 
 export async function markRecoveryUsed(userId: string, id: string) {
 	const { count } = await prisma.userKeyWrap.updateMany({

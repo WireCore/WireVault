@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { authRequest } from 'services/AuditService';
 import {
 	requireFreshUser,
+	requireUnlocked,
 	requireUnlockedUser,
 	requireUser,
 	session,
@@ -208,8 +209,8 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const userId = await requireFreshUser(request);
-			await requireUnlockedUser(request);
-			await replacePassword(userId, request.body.password);
+			const { keyId } = await requireUnlocked(request);
+			await replacePassword(userId, keyId, request.body.password);
 			return reply.status(204).send();
 		}
 	);
@@ -228,8 +229,8 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const userId = await requireFreshUser(request);
-			await requireUnlockedUser(request);
-			await replaceRecovery(userId, request.body.recovery);
+			const { keyId } = await requireUnlocked(request);
+			await replaceRecovery(userId, keyId, request.body.recovery);
 			return reply.status(204).send();
 		}
 	);

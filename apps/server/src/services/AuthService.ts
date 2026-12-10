@@ -1,6 +1,6 @@
 import { FastifyRequest } from 'fastify';
-import prisma from 'database';
 import { auth } from 'lib/auth';
+import { provenKeyId } from 'services/KeyProofService';
 import { assertSecondFactor } from 'services/TwoFactorPolicyService';
 import { FRESH_MS } from 'lib/passkey';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -36,25 +36,22 @@ export async function requireFreshUser(
 	return user.id;
 }
 
+/// The user and the account key id this session has proven (see
+/// KeyProofService): 403 K-PR without a proof of the active key, so after a
+/// key switch a proof of the old key no longer counts.
+export async function requireUnlocked(request: FastifyRequest) {
+	const { user, session: current } = await session(request);
+	const keyId = await provenKeyId(user.id, current.id);
+	if (keyId === null) throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
+	return { userId: user.id, keyId };
+}
+
 /// Like `requireUser`, but this session must have passed the possession proof
-/// (see KeyProofService) for the active account key: after a key switch a
-/// proof of the old key no longer counts. An account without keys has none to
-/// prove (and cannot get a proof).
+/// for the active account key.
 export async function requireUnlockedUser(
 	request: FastifyRequest
 ): Promise<string> {
-	const { user, session: current } = await session(request);
-	const [proof, key] = await Promise.all([
-		prisma.sessionKeyProof.findUnique({ where: { sessionId: current.id } }),
-		prisma.userKeys.findUnique({
-			where: { userId: user.id },
-			select: { keyId: true },
-		}),
-	]);
-	if (!proof || (key && proof.keyId !== key.keyId)) {
-		throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
-	}
-	return user.id;
+	return (await requireUnlocked(request)).userId;
 }
 
 /// Like `requireUser`, for the instance admin only.

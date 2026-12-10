@@ -303,6 +303,21 @@ test('recovery-orgs lists only orgs with recovery on and a current own recovery 
 		createdAt: expect.any(String),
 	});
 
+	// A request that no longer holds (RC-GONE) is not open.
+	await prisma.membershipKey.update({
+		where: { memberId },
+		data: { keyId: 2 },
+	});
+	expect(
+		(await recoveryOrgs(member))
+			.json<{ orgId: string; request: unknown }[]>()
+			.find((o) => o.orgId === orgId)?.request
+	).toBeNull();
+	await prisma.membershipKey.update({
+		where: { memberId },
+		data: { keyId: 1 },
+	});
+
 	// A wrap to another org key id does not count.
 	await prisma.membershipKey.update({
 		where: { memberId },
@@ -536,6 +551,13 @@ test('after the approval a session of the member with the old key gets K-PR on s
 		403,
 		'K-PR',
 	]);
+	// The organisation routes of the plugin check the same.
+	expect(
+		codeOf(
+			await auth('organization/leave', member, { organizationId: orgId })
+		)
+	).toEqual([403, 'K-PR']);
+	expect(await prisma.member.count({ where: { userId: member.id } })).toBe(1);
 });
 
 test('after the approval the member unlocks with the new key as usual', async () => {
