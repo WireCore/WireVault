@@ -23,6 +23,7 @@ export type AuditAction =
 	| 'member.recovery.approve'
 	| 'member.recovery.reject'
 	| 'member.recovery.cancel'
+	| 'member.key.rotate'
 	| 'user.key.pending'
 	| 'user.key.pending.cancel'
 	| 'user.key.rotate'

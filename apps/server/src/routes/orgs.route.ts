@@ -5,7 +5,11 @@ import {
 	requireUnlocked,
 	requireUnlockedUser,
 } from 'services/AuthService';
-import { setRecoveryWrap } from 'services/MembershipKeyService';
+import {
+	getEnvelopes,
+	rotate,
+	setRecoveryWrap,
+} from 'services/MembershipKeyService';
 import {
 	createOrgKeys,
 	createOwnMembershipKey,
@@ -242,6 +246,126 @@ export default (fastify: FastifyInstance) => {
 			const userId = await requireUnlockedUser(request);
 			await authRequest.run(request, () =>
 				setRecoveryWrap(userId, request.params.orgId, request.body)
+			);
+			return reply.status(204).send();
+		}
+	);
+
+	// Every envelope wrapped to the own membership key, for its rotation.
+	fastify.get<Params>(
+		'/api/v1/orgs/:orgId/membership-key/envelopes',
+		{ schema: { params } },
+		async (request) =>
+			getEnvelopes(
+				await requireUnlockedUser(request),
+				request.params.orgId
+			)
+	);
+
+	fastify.post<
+		Params & {
+			Body: {
+				keyId: number;
+				publicKey: string;
+				privateWrap: string;
+				recovery: { orgKeyId: number; envelope: string } | null;
+				vaultGrants: {
+					vaultId: string;
+					keyVersion: number;
+					envelope: string;
+				}[];
+				teamKeyGrants: {
+					teamId: string;
+					keyId: number;
+					envelope: string;
+				}[];
+				orgKeyGrants: { keyId: number; envelope: string }[];
+			};
+		}
+	>(
+		'/api/v1/orgs/:orgId/membership-key/rotate',
+		{
+			// shortcut: one request re-wraps every grant of the member (at most
+			// 5000 vault grants, about 600 bytes each); batch it if members
+			// grow past that.
+			bodyLimit: 4 * 1024 * 1024,
+			schema: {
+				params,
+				body: {
+					type: 'object',
+					required: [
+						'keyId',
+						'publicKey',
+						'privateWrap',
+						'recovery',
+						'vaultGrants',
+						'teamKeyGrants',
+						'orgKeyGrants',
+					],
+					additionalProperties: false,
+					properties: {
+						keyId: version,
+						publicKey,
+						privateWrap: wrapped,
+						// The new key wrapped to the org key, while recovery is on.
+						recovery: {
+							type: ['object', 'null'],
+							required: ['orgKeyId', 'envelope'],
+							additionalProperties: false,
+							properties: {
+								orgKeyId: version,
+								envelope: wrapped,
+							},
+						},
+						vaultGrants: {
+							type: 'array',
+							maxItems: 5000,
+							items: {
+								type: 'object',
+								required: ['vaultId', 'keyVersion', 'envelope'],
+								additionalProperties: false,
+								properties: {
+									vaultId: { type: 'string', maxLength: 64 },
+									keyVersion: version,
+									envelope: wrapped,
+								},
+							},
+						},
+						teamKeyGrants: {
+							type: 'array',
+							maxItems: 1000,
+							items: {
+								type: 'object',
+								required: ['teamId', 'keyId', 'envelope'],
+								additionalProperties: false,
+								properties: {
+									teamId: { type: 'string', maxLength: 64 },
+									keyId: version,
+									envelope: wrapped,
+								},
+							},
+						},
+						orgKeyGrants: {
+							type: 'array',
+							maxItems: 10,
+							items: {
+								type: 'object',
+								required: ['keyId', 'envelope'],
+								additionalProperties: false,
+								properties: {
+									keyId: version,
+									envelope: wrapped,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const { userId, keyId } = await requireUnlocked(request);
+			await authRequest.run(request, () =>
+				rotate(userId, keyId, request.params.orgId, request.body)
 			);
 			return reply.status(204).send();
 		}

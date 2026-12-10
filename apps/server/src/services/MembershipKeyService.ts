@@ -1,9 +1,15 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
-import { requireMember } from 'services/OrgService';
+import { assertSet, lockProvenKey } from 'services/KeyService';
+import { requestOrgKey, requireMember } from 'services/OrgService';
+import { requestTeamKeysFor } from 'services/TeamKeyService';
 import { lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
-import { HttpError } from 'utils/http';
+import { fromBase64, HttpError } from 'utils/http';
+
+type VaultWrap = { vaultId: string; keyVersion: number; envelope: string };
+type TeamWrap = { teamId: string; keyId: number; envelope: string };
+type OrgWrap = { keyId: number; envelope: string };
 
 /// The caller's membership key wrapped to the current org key
 /// (`wirevault/membership-recovery/v1`), replacing an older recovery wrap.
@@ -48,4 +54,177 @@ export async function setRecoveryWrap(
 			request,
 		});
 	});
+}
+
+/// Every envelope wrapped to the caller's membership key: member grants of
+/// org vaults (all key versions, also while a vault rotates), team key
+/// grants and org key grants. Exactly what `rotate` re-wraps.
+export async function getEnvelopes(userId: string, orgId: string) {
+	const member = await requireMember(userId, orgId);
+	const [vaultGrants, teamKeyGrants, orgKeyGrants] = await Promise.all([
+		prisma.vaultGrant.findMany({
+			where: { granteeType: 'member', granteeId: member.id },
+			select: { vaultId: true, keyVersion: true, envelope: true },
+			orderBy: [{ vaultId: 'asc' }, { keyVersion: 'asc' }],
+		}),
+		prisma.teamKeyGrant.findMany({
+			where: { granteeType: 'member', granteeId: member.id },
+			select: { teamId: true, keyId: true, envelope: true },
+			orderBy: [{ teamId: 'asc' }, { keyId: 'asc' }],
+		}),
+		prisma.orgKeyGrant.findMany({
+			where: { memberId: member.id },
+			select: { keyId: true, envelope: true },
+			orderBy: { keyId: 'asc' },
+		}),
+	]);
+	return { vaultGrants, teamKeyGrants, orgKeyGrants };
+}
+
+/// A new membership key `keyId` (the current one + 1, 409 M-VER; M-NK
+/// without one) with its private half wrapped to the proven account key (403
+/// K-PR) and every envelope of `getEnvelopes` re-wrapped (409 K-SET unless
+/// exactly all). 409 RO-ORD while the org key is stale: rotate it first, or
+/// the new key would be wrapped to one a departed holder can open. With
+/// recovery on, `recovery` must wrap it to the current org key (409 RO-VER);
+/// with recovery off there is none (409 RC-OFF). Clears `stale`. The
+/// member's recovery requests go (made for the old key); the `org_key` and
+/// `team_key` requests are made anew, so that no wrap for the old key is
+/// accepted.
+export async function rotate(
+	userId: string,
+	provenKeyId: number,
+	orgId: string,
+	input: {
+		keyId: number;
+		publicKey: string;
+		privateWrap: string;
+		recovery: { orgKeyId: number; envelope: string } | null;
+		vaultGrants: VaultWrap[];
+		teamKeyGrants: TeamWrap[];
+		orgKeyGrants: OrgWrap[];
+	}
+) {
+	const publicKey = fromBase64(input.publicKey, 'publicKey', 32);
+	const request = authRequest.getStore();
+	await prisma.$transaction(
+		async (tx) => {
+			await lockProvenKey(tx, userId, provenKeyId, false);
+			await lockOrg(tx, orgId);
+			const member = await requireMember(userId, orgId, false, tx);
+			// Before the grants are read: a fulfilment holding one commits
+			// first (its grant is then in the set) or finds it gone.
+			await tx.keyRequest.deleteMany({
+				where: {
+					orgId,
+					memberId: member.id,
+					kind: { in: ['org_key', 'team_key'] },
+				},
+			});
+			// Locking reads: no grant to the old key can appear between the
+			// check and the commit.
+			const vaultGrants = await tx.$queryRaw<
+				{ vaultId: string; keyVersion: number }[]
+			>`
+				SELECT vaultId, keyVersion FROM VaultGrant
+				WHERE granteeType = 'member' AND granteeId = ${member.id} FOR UPDATE`;
+			const teamKeyGrants = await tx.$queryRaw<
+				{ teamId: string; keyId: number }[]
+			>`
+				SELECT teamId, keyId FROM TeamKeyGrant
+				WHERE granteeType = 'member' AND granteeId = ${member.id} FOR UPDATE`;
+			const orgKeyGrants = await tx.$queryRaw<{ keyId: number }[]>`
+				SELECT keyId FROM OrgKeyGrant WHERE memberId = ${member.id} FOR UPDATE`;
+			const key = await tx.membershipKey.findUnique({
+				where: { memberId: member.id },
+			});
+			if (!key) throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
+			if (input.keyId !== key.keyId + 1) {
+				throw new HttpError(409, ErrorCodes.MEMBER_KEY_VERSION);
+			}
+			const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
+			if (orgKey?.stale) {
+				throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
+			}
+			if (orgKey?.recoveryEnabled) {
+				if (input.recovery?.orgKeyId !== orgKey.keyId) {
+					throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+				}
+			} else if (input.recovery) {
+				throw new HttpError(409, ErrorCodes.RECOVERY_OFF);
+			}
+			const vaultKey = (g: { vaultId: string; keyVersion: number }) =>
+				`${g.vaultId}:${g.keyVersion}`;
+			const teamKey = (g: { teamId: string; keyId: number }) =>
+				`${g.teamId}:${g.keyId}`;
+			assertSet(
+				vaultGrants.map(vaultKey),
+				input.vaultGrants.map(vaultKey)
+			);
+			assertSet(
+				teamKeyGrants.map(teamKey),
+				input.teamKeyGrants.map(teamKey)
+			);
+			assertSet(
+				orgKeyGrants.map((g) => String(g.keyId)),
+				input.orgKeyGrants.map((g) => String(g.keyId))
+			);
+
+			await tx.membershipKey.update({
+				where: { memberId: member.id },
+				data: {
+					keyId: input.keyId,
+					publicKey,
+					privateWrap: input.privateWrap,
+					createdAt: new Date(),
+					recoveryWrap: input.recovery?.envelope ?? null,
+					recoveryOrgKeyId: input.recovery?.orgKeyId ?? null,
+					stale: false,
+				},
+			});
+			for (const g of input.vaultGrants) {
+				await tx.vaultGrant.updateMany({
+					where: {
+						vaultId: g.vaultId,
+						keyVersion: g.keyVersion,
+						granteeType: 'member',
+						granteeId: member.id,
+					},
+					data: { envelope: g.envelope },
+				});
+			}
+			for (const g of input.teamKeyGrants) {
+				await tx.teamKeyGrant.updateMany({
+					where: {
+						teamId: g.teamId,
+						keyId: g.keyId,
+						granteeType: 'member',
+						granteeId: member.id,
+					},
+					data: { envelope: g.envelope },
+				});
+			}
+			for (const g of input.orgKeyGrants) {
+				await tx.orgKeyGrant.updateMany({
+					where: { orgId, memberId: member.id, keyId: g.keyId },
+					data: { envelope: g.envelope },
+				});
+			}
+			await tx.recoveryRequest.deleteMany({
+				where: { memberId: member.id },
+			});
+			await requestOrgKey(tx, orgId, member.id);
+			await requestTeamKeysFor(tx, member);
+			await record(tx, {
+				orgId,
+				actorUserId: userId,
+				action: 'member.key.rotate',
+				targetType: 'member',
+				targetId: member.id,
+				data: { keyId: input.keyId },
+				request,
+			});
+		},
+		{ timeout: 60_000 }
+	);
 }

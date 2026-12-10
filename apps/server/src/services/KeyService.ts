@@ -408,7 +408,7 @@ export async function deleteSealed(
 }
 
 /// Exactly `own`, each once (409 K-SET otherwise).
-function assertSet(own: string[], given: string[]) {
+export function assertSet(own: string[], given: string[]) {
 	const set = new Set(given);
 	if (
 		given.length !== own.length ||
