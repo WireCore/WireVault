@@ -14,14 +14,14 @@ import {
 type Tx = Prisma.TransactionClient;
 
 export type Role = 'read' | 'write' | 'manage';
-export type Via = 'user' | 'member' | 'org';
+export type Via = 'user' | 'member' | 'team' | 'org';
 const RANKS: Record<Role, number> = { read: 1, write: 2, manage: 3 };
 // A Map, so that a role string from the database never hits the prototype.
 const RANK = new Map(Object.entries(RANKS) as [Role, number][]);
 const rank = (role: string) => RANK.get(role as Role) ?? 0;
-// On equal rank the caller's own grant wins over a member grant, and that
-// over the org grant.
-const VIA: Via[] = ['user', 'member', 'org'];
+// On equal rank and key version the caller's own grant wins over a member
+// grant, that over a team grant, and that over the org grant.
+const VIA: Via[] = ['user', 'member', 'team', 'org'];
 
 const notFound = () => new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
 
@@ -35,9 +35,10 @@ export type Access = {
 
 /// For every vault `userId` reaches (only `vaultId`, if given) the best of
 /// the paths: their own grant (`user`), a grant to one of their memberships
-/// (`member`) or, for an owner or admin who holds the current org key while
-/// D36 is on, the organisation's grant (`org`). Best is the highest rank,
-/// then the newest key.
+/// (`member`), a grant to a team they are in and hold the current team key of
+/// through their own wrap (`team`) or, for an owner or admin who holds the
+/// current org key while D36 is on, the organisation's grant (`org`). Best is
+/// the highest rank, then the newest key, then the order of `VIA`.
 async function reachable(
 	userId: string,
 	vaultId?: string,
@@ -60,10 +61,42 @@ async function reachable(
 			);
 		})
 		.map((m) => m.organizationId);
-	// The organisation a member grant (by member id) or an org grant (by org
-	// id) must belong to.
+	const memberIds = members.map((m) => m.id);
+	const teams = memberIds.length
+		? await client.team.findMany({
+				where: {
+					organizationId: {
+						in: members.map((m) => m.organizationId),
+					},
+					members: { some: { userId } },
+				},
+				include: {
+					key: true,
+					keyGrants: {
+						where: {
+							granteeType: 'member',
+							granteeId: { in: memberIds },
+						},
+					},
+				},
+			})
+		: [];
+	const viaTeam = teams.filter((t) =>
+		t.keyGrants.some(
+			(g) =>
+				g.keyId === t.key?.keyId &&
+				members.some(
+					(m) =>
+						m.id === g.granteeId &&
+						m.organizationId === t.organizationId
+				)
+		)
+	);
+	// The organisation a member grant (by member id), a team grant (by team
+	// id) or an org grant (by org id) must belong to.
 	const orgOf = new Map([
 		...members.map((m) => [m.id, m.organizationId] as const),
+		...viaTeam.map((t) => [t.id, t.organizationId] as const),
 		...viaOrg.map((id) => [id, id] as const),
 	]);
 	const grants = await client.vaultGrant.findMany({
@@ -72,9 +105,10 @@ async function reachable(
 			...(vaultId && { vaultId }),
 			OR: [
 				{ granteeType: 'user', granteeId: userId },
+				{ granteeType: 'member', granteeId: { in: memberIds } },
 				{
-					granteeType: 'member',
-					granteeId: { in: members.map((m) => m.id) },
+					granteeType: 'team',
+					granteeId: { in: viaTeam.map((t) => t.id) },
 				},
 				{ granteeType: 'org', granteeId: { in: viaOrg } },
 			],
@@ -146,7 +180,7 @@ export async function exposeVaults(tx: Tx, where: Prisma.VaultWhereInput) {
 
 /// For an org vault: the org lock, then `need` checked again with `tx`. A
 /// caller revoked while this request waited is refused here.
-async function recheckLocked(
+export async function recheckLocked(
 	tx: Tx,
 	userId: string,
 	access: Access,

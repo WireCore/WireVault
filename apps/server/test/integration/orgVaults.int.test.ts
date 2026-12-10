@@ -141,6 +141,7 @@ test('a member with a membership key creates an org vault; with D36 on the orgGr
 		approvalRequired: false,
 		orgId,
 		via: 'member',
+		teamId: null,
 		keyStale: false,
 	});
 	expect(

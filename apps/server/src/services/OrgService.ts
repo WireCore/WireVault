@@ -45,12 +45,15 @@ export async function requireMember(
 
 /// The org vaults that would be left without anyone who manages them: no
 /// active member grant `manage` (not counting the grants of `excludeMemberId`
-/// and the grant `excludeGrantId`) and, while D36 is on (unless `policyOff`),
+/// and the grant `excludeGrantId`), no team grant `manage` of a team with a
+/// holder of its current key (a member wrap, not counting `excludeMemberId`'s,
+/// or the org wrap while D36 is on) and, while D36 is on (unless `policyOff`),
 /// no org grant either. A vault whose org grant is still a pending `vault_org`
 /// request counts as without one. With an exclusion only vaults the excluded
-/// grants manage are reported. Locks the org key row first, so that two
-/// changes cannot each leave the other as last manager; call it at the start
-/// of the transaction that makes the change.
+/// grants manage (directly or through a team that loses its last holder) are
+/// reported. Locks the org key row first, so that two changes cannot each
+/// leave the other as last manager; call it at the start of the transaction
+/// that makes the change.
 export async function lastManagerViolations(
 	tx: Tx,
 	orgId: string,
@@ -69,6 +72,25 @@ export async function lastManagerViolations(
 		...(opts.excludeMemberId ? [{ granteeId: opts.excludeMemberId }] : []),
 		...(opts.excludeGrantId ? [{ id: opts.excludeGrantId }] : []),
 	];
+	const teamKeys = await tx.teamKey.findMany({
+		where: { team: { organizationId: orgId } },
+		include: { team: { select: { keyGrants: true } } },
+	});
+	const heldTeams = (without?: string) =>
+		teamKeys
+			.filter((k) =>
+				k.team.keyGrants.some(
+					(g) =>
+						g.keyId === k.keyId &&
+						(g.granteeType === 'member'
+							? g.granteeId !== without
+							: policyOn)
+				)
+			)
+			.map((k) => k.teamId);
+	const held = heldTeams(opts.excludeMemberId);
+	const heldBefore = heldTeams();
+	const lostTeams = heldBefore.filter((id) => !held.includes(id));
 	const vaults = await tx.vault.findMany({
 		where: {
 			ownerOrgId: orgId,
@@ -83,6 +105,19 @@ export async function lastManagerViolations(
 						},
 					},
 				},
+				{
+					grants: {
+						none: {
+							granteeType: 'team',
+							granteeId: { in: held },
+							role: 'manage',
+							state: 'active',
+							...(opts.excludeGrantId
+								? { NOT: { id: opts.excludeGrantId } }
+								: {}),
+						},
+					},
+				},
 				// Only what the excluded grants actually manage: an unrelated
 				// vault never blocks a removal.
 				...(exclude.length > 0
@@ -90,10 +125,26 @@ export async function lastManagerViolations(
 							{
 								grants: {
 									some: {
-										granteeType: 'member',
 										role: 'manage',
 										state: 'active',
-										OR: exclude,
+										OR: [
+											{
+												granteeType: 'member',
+												OR: exclude,
+											},
+											{
+												granteeType: 'team',
+												granteeId: { in: heldBefore },
+												OR: [
+													...exclude,
+													{
+														granteeId: {
+															in: lostTeams,
+														},
+													},
+												],
+											},
+										],
 									},
 								},
 							},
@@ -148,7 +199,7 @@ export async function requestOrgKey(tx: Tx, orgId: string, memberId?: string) {
 }
 
 /// `vault_org` requests for the org vaults without an org grant.
-async function requestVaultOrg(tx: Tx, orgId: string, keyId: number) {
+export async function requestVaultOrg(tx: Tx, orgId: string, keyId: number) {
 	const vaults = await tx.vault.findMany({
 		where: {
 			ownerOrgId: orgId,
@@ -279,7 +330,32 @@ export async function release(member: MemberRef) {
 /// After the plugin deleted the member: `release` again, for what an open
 /// client of theirs created in between. The cascade has taken a new org key
 /// grant by then; its audit event still tells that the org key is stale.
-export async function releaseAfter(member: MemberRef) {
+/// `audit` (`member.remove` or `member.leave`) is written even if this fails:
+/// the member is gone either way.
+export async function releaseAfter(
+	member: MemberRef,
+	audit?: {
+		action: 'member.remove' | 'member.leave';
+		actorUserId: string | null;
+	}
+) {
+	try {
+		await releaseRest(member);
+	} finally {
+		if (audit) {
+			await record(prisma, {
+				orgId: member.organizationId,
+				actorUserId: audit.actorUserId,
+				action: audit.action,
+				targetType: 'member',
+				targetId: member.id,
+				request: authRequest.getStore(),
+			});
+		}
+	}
+}
+
+async function releaseRest(member: MemberRef) {
 	const orgId = member.organizationId;
 	await prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
@@ -329,9 +405,28 @@ export async function assertDemotionKeepsTeamKeys(member: MemberRef) {
 	}
 }
 
+/// The O-LK and T-LK refusals of a demotion, or null.
+async function demotionRefusal(tx: Tx, member: MemberRef) {
+	try {
+		await assertNotSoleKeyHolder(tx, member.organizationId, member.id);
+		for (const teamId of await wrapsOutsideTeams(tx, member)) {
+			await assertNotSoleTeamKeyHolder(tx, teamId, member);
+		}
+		return null;
+	} catch (error) {
+		if (error instanceof HttpError && error.status === 409) return error;
+		throw error;
+	}
+}
+
 /// After a role change: a demoted owner or admin loses the org key grant (and
 /// the org key becomes stale) and the wraps of teams they are not in (those
 /// team keys become stale), a promoted member gets an `org_key` request.
+/// The before hook refuses a demotion of the last key holder, but two
+/// demotions can pass it together: under the org lock the check runs again,
+/// and a demotion that would now take the last holder of the org key (O-LK)
+/// or of a team key (T-LK) is reverted to `previousRole` (audit
+/// `member.role.revert`) and answered with that 409.
 export async function roleChanged(
 	member: MemberRef & { role: string },
 	previousRole: string,
@@ -339,9 +434,27 @@ export async function roleChanged(
 ) {
 	const orgId = member.organizationId;
 	const request = authRequest.getStore();
-	await prisma.$transaction(async (tx) => {
+	const refused = await prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
-		if (isManager(previousRole) && !isManager(member.role)) {
+		const demoted = isManager(previousRole) && !isManager(member.role);
+		const refusal = demoted ? await demotionRefusal(tx, member) : null;
+		if (refusal) {
+			await tx.member.update({
+				where: { id: member.id },
+				data: { role: previousRole },
+			});
+			await record(tx, {
+				orgId,
+				actorUserId,
+				action: 'member.role.revert',
+				targetType: 'member',
+				targetId: member.id,
+				data: { from: member.role, to: previousRole },
+				request,
+			});
+			return refusal;
+		}
+		if (demoted) {
 			const revoked = await tx.orgKeyGrant.deleteMany({
 				where: { memberId: member.id },
 			});
@@ -370,7 +483,9 @@ export async function roleChanged(
 			data: { from: previousRole, to: member.role },
 			request,
 		});
+		return null;
 	});
+	if (refused) throw refused;
 }
 
 /// The organisation cannot be deleted while it owns vaults (409 O-VE): the

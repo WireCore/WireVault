@@ -1,7 +1,12 @@
 import { FastifyInstance } from 'fastify';
 import { authRequest } from 'services/AuditService';
 import { requireFreshUser, requireUnlockedUser } from 'services/AuthService';
-import { createOrgKeys, createOwnMembershipKey } from 'services/OrgKeyService';
+import {
+	createOrgKeys,
+	createOwnMembershipKey,
+	rekey,
+	rekeyInfo,
+} from 'services/OrgKeyService';
 import {
 	invitationLookup,
 	listAudit,
@@ -87,6 +92,77 @@ export default (fastify: FastifyInstance) => {
 				createOrgKeys(userId, request.params.orgId, request.body)
 			);
 			return reply.status(201).send();
+		}
+	);
+
+	// A new org key: without holders, or stale (rotation step 1).
+	fastify.get<Params>(
+		'/api/v1/orgs/:orgId/keys/rekey',
+		{ schema: { params } },
+		async (request) =>
+			rekeyInfo(await requireUnlockedUser(request), request.params.orgId)
+	);
+
+	fastify.post<
+		Params & {
+			Body: {
+				keyId: number;
+				publicKey: string;
+				grants: { memberId: string; envelope: string }[];
+				teamOrgGrants?: { teamId: string; envelope: string }[];
+			};
+		}
+	>(
+		'/api/v1/orgs/:orgId/keys/rekey',
+		{
+			schema: {
+				params,
+				body: {
+					type: 'object',
+					required: ['keyId', 'publicKey', 'grants'],
+					additionalProperties: false,
+					properties: {
+						keyId: { type: 'integer', minimum: 2 },
+						publicKey,
+						// Wrapped to each recipient's membership key.
+						grants: {
+							type: 'array',
+							minItems: 1,
+							maxItems: 1000,
+							items: {
+								type: 'object',
+								required: ['memberId', 'envelope'],
+								additionalProperties: false,
+								properties: {
+									memberId: { type: 'string', maxLength: 64 },
+									envelope: wrapped,
+								},
+							},
+						},
+						// Team keys wrapped to the new org key.
+						teamOrgGrants: {
+							type: 'array',
+							maxItems: 1000,
+							items: {
+								type: 'object',
+								required: ['teamId', 'envelope'],
+								additionalProperties: false,
+								properties: {
+									teamId: { type: 'string', maxLength: 64 },
+									envelope: wrapped,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				rekey(userId, request.params.orgId, request.body)
+			);
+			return reply.status(204).send();
 		}
 	);
 

@@ -42,6 +42,9 @@ beforeEach(() => {
 	prismaMock.$queryRaw.mockResolvedValue([{ adminsSeeAllVaults: 1 }]);
 	prismaMock.vault.findMany.mockResolvedValue([]);
 	tx.member.findMany.mockResolvedValue([member]);
+	// No teams: no team paths, no team grants that manage.
+	prismaMock.team.findMany.mockResolvedValue([]);
+	prismaMock.teamKey.findMany.mockResolvedValue([]);
 });
 
 const changes: [string, () => Promise<unknown>][] = [

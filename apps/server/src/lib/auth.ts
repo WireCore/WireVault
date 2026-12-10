@@ -386,14 +386,9 @@ export const auth = betterAuth({
 					| { id: string; organizationId: string; userId: string }
 					| undefined;
 				if (left && !isAPIError(left)) {
-					await releaseAfter(left);
-					await record(prisma, {
-						orgId: left.organizationId,
-						actorUserId: left.userId,
+					await releaseAfter(left, {
 						action: 'member.leave',
-						targetType: 'member',
-						targetId: left.id,
-						request: authRequest.getStore(),
+						actorUserId: left.userId,
 					});
 				}
 				return;
@@ -629,22 +624,22 @@ export const auth = betterAuth({
 						});
 					}
 				},
-				afterUpdateMemberRole: async ({ member, previousRole }) =>
-					roleChanged(member, previousRole, await actorId()),
+				// Checks again under the org lock and reverts the role with
+				// 409 O-LK or T-LK when a parallel demotion got there first.
+				afterUpdateMemberRole: async ({ member, previousRole }) => {
+					const actor = await actorId();
+					await asApiError(() =>
+						roleChanged(member, previousRole, actor)
+					);
+				},
 				// Runs after the plugin's own checks (rights, last owner).
 				beforeRemoveMember: async ({ member }) =>
 					asApiError(() => release(member)),
-				afterRemoveMember: async ({ member }) => {
-					await releaseAfter(member);
-					await record(prisma, {
-						orgId: member.organizationId,
-						actorUserId: await actorId(),
+				afterRemoveMember: async ({ member }) =>
+					releaseAfter(member, {
 						action: 'member.remove',
-						targetType: 'member',
-						targetId: member.id,
-						request: authRequest.getStore(),
-					});
-				},
+						actorUserId: await actorId(),
+					}),
 				// Mandatory: the plugin deletes members and invitations before
 				// the vault foreign key would stop it, without a transaction.
 				beforeDeleteOrganization: async ({ organization: org }) =>

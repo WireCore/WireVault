@@ -3,7 +3,7 @@ import { ErrorCodes } from 'utils/ErrorCodes';
 import { itemDto } from 'utils/dto';
 import { HttpError } from 'utils/http';
 import { assertRevision, conflict } from 'utils/revision';
-import { requireAccess, type Role } from './VaultService';
+import { recheckLocked, requireAccess, type Role } from './VaultService';
 import { Prisma } from '../generated/prisma/client';
 
 const HISTORY_MAX = 100;
@@ -17,20 +17,30 @@ type ItemFields = {
 	data: string;
 };
 
-/// The item for a user who holds `need` on its vault. A missing item, a
-/// tombstone and a vault without grant all look the same: 404 IT-NF.
-async function load(userId: string, id: string, need: Role) {
-	const item = await prisma.item.findUnique({ where: { id } });
-	if (!item || item.purgedAt) throw notFound();
+type Tx = Prisma.TransactionClient;
+
+/// A vault without grant looks like a missing item: 404 IT-NF.
+async function asItemNotFound<T>(run: () => Promise<T>) {
 	try {
-		await requireAccess(userId, item.vaultId, need);
+		return await run();
 	} catch (error) {
 		if (error instanceof HttpError && error.status === 404) {
 			throw notFound();
 		}
 		throw error;
 	}
-	return item;
+}
+
+/// The item for a user who holds `need` on its vault, with that access. A
+/// missing item, a tombstone and a vault without grant all look the same:
+/// 404 IT-NF.
+async function load(userId: string, id: string, need: Role) {
+	const item = await prisma.item.findUnique({ where: { id } });
+	if (!item || item.purgedAt) throw notFound();
+	const access = await asItemNotFound(() =>
+		requireAccess(userId, item.vaultId, need)
+	);
+	return { item, access };
 }
 
 /// Applies `data` if the item is still at `expected`; the conditional update
@@ -42,13 +52,14 @@ async function change(
 	need: Role,
 	data: Record<string, unknown>,
 	inTx?: (
-		tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
-		item: Awaited<ReturnType<typeof load>>
+		tx: Tx,
+		item: Awaited<ReturnType<typeof load>>['item']
 	) => Promise<void>
 ) {
-	const item = await load(userId, id, need);
+	const { item, access } = await load(userId, id, need);
 	assertRevision(item.revision, expected, itemDto(item));
 	await prisma.$transaction(async (tx) => {
+		await asItemNotFound(() => recheckLocked(tx, userId, access, need));
 		const { count } = await tx.item.updateMany({
 			where: { id, revision: expected },
 			data: { ...data, revision: { increment: 1 } },
@@ -68,12 +79,15 @@ export async function create(
 	userId: string,
 	input: ItemFields & { id: string; vaultId: string }
 ) {
-	await requireAccess(userId, input.vaultId, 'write');
+	const access = await requireAccess(userId, input.vaultId, 'write');
 	if (await prisma.item.findUnique({ where: { id: input.id } })) {
 		throw new HttpError(409, ErrorCodes.ITEM_EXISTS);
 	}
 	try {
-		return await prisma.item.create({ data: input });
+		return await prisma.$transaction(async (tx) => {
+			await recheckLocked(tx, userId, access, 'write');
+			return tx.item.create({ data: input });
+		});
 	} catch (error) {
 		// A parallel create of the same id won the race.
 		if (error instanceof Prisma.PrismaClientKnownRequestError) {
@@ -130,7 +144,7 @@ export const restore = (userId: string, id: string, revision: number) =>
 
 /// Only from the trash. Leaves a tombstone: no data, no key, no history.
 export async function purge(userId: string, id: string, revision: number) {
-	const item = await load(userId, id, 'write');
+	const { item } = await load(userId, id, 'write');
 	if (!item.deletedAt) throw new HttpError(409, ErrorCodes.ITEM_NOT_TRASHED);
 	return change(
 		userId,
@@ -186,11 +200,12 @@ export async function importItems(
 	vaultId: string,
 	entries: ImportEntry[]
 ) {
-	await requireAccess(userId, vaultId, 'write');
+	const access = await requireAccess(userId, vaultId, 'write');
 	const now = new Date();
 	try {
 		await prisma.$transaction(
 			async (tx) => {
+				await recheckLocked(tx, userId, access, 'write');
 				const ids = entries.map((e) => e.id);
 				if (await tx.item.count({ where: { id: { in: ids } } })) {
 					throw new HttpError(409, ErrorCodes.ITEM_EXISTS);

@@ -222,6 +222,7 @@
 		"O-KE": "Die Organisationsschlüssel gibt es schon.",
 		"O-LM": "Danach hätte ein Vault niemanden mehr, der es verwaltet.",
 		"O-LK": "Niemand sonst hat den Organisationsschlüssel. Lass ihn zuerst einen anderen Admin erhalten.",
+		"K-PR": "Diese Änderung braucht deinen entsperrten Tresor. Entsperre ihn und versuche es erneut.",
 		"O-VE": "Die Organisation hat noch Vaults. Lösche sie zuerst.",
 		"M-NK": "Dieses Mitglied hat noch keinen Schlüssel. Versuch es später noch einmal.",
 		"M-KE": "Dieses Mitglied hat schon einen Schlüssel.",

@@ -35,6 +35,8 @@ const prismaMock = {
 	member: model(),
 	auditEvent: model(),
 	keyRequest: model(),
+	team: model(),
+	teamKey: model(),
 	$queryRaw: vi.fn(),
 
 	// Both forms the code uses: with a callback (interactive) and with a list

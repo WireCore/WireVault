@@ -15,8 +15,8 @@ export const vaultDto = (
 	/// The caller's path to the vault: its role and the grant it came with.
 	a: {
 		role: string;
-		via: 'user' | 'member' | 'org';
-		grant: { keyVersion: number; envelope: string };
+		via: 'user' | 'member' | 'team' | 'org';
+		grant: { keyVersion: number; envelope: string; granteeId: string };
 	}
 ) => ({
 	id: v.id,
@@ -29,6 +29,8 @@ export const vaultDto = (
 	approvalRequired: v.approvalRequired,
 	orgId: v.ownerOrgId,
 	via: a.via,
+	// The team whose key opens `grant`, for `via: 'team'`.
+	teamId: a.via === 'team' ? a.grant.granteeId : null,
 	keyStale: v.keyStale,
 });
 
