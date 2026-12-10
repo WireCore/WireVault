@@ -1105,7 +1105,8 @@ and **only if the members list shows the same `memberId`, `keyId` and
   `vaultIds`); `409 O-LM` still refuses where a vault would lose its last
   manager. Switching D36 off does the same for empty teams held only by the org
   wrap. A manager's client then sets a new key (`PUT /teams/:teamId/keys`,
-  automatically, as for the all-members team); the vaults are shared again by
+  automatically, as for the all-members team, and only for the all-members
+  team or a team that owner or admin is a member of); the vaults are shared again by
   hand.
 - **Delete** a team: refused while a vault is granted to it (`409 T-VG`).
 - **D36 off** deletes the org wraps of team keys, refused with `409 T-LK`

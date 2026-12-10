@@ -29,3 +29,9 @@ test('the global rate limit counts only /api/ calls: the web app and /health sta
 	expect(limited.json().code).toBe('RL');
 	expect(limited.headers['retry-after']).toBeDefined();
 });
+
+test('a percent-encoded /api path is counted like the plain one', async () => {
+	prismaMock.user.count.mockResolvedValue(1);
+	// The plain calls above used up this client's window; the encoded one shares it.
+	expect((await call('GET', '/%61pi/v1/instance')).statusCode).toBe(429);
+});

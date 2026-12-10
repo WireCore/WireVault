@@ -56,7 +56,12 @@ app.register(helmet, {
 app.register(rateLimit, {
 	max: Number(RATE_LIMIT_MAX) || 600,
 	timeWindow: '1 minute',
-	allowList: (request) => !request.url.startsWith('/api/'),
+	// The routed path counts too: find-my-way decodes `/%61pi/` to `/api/`.
+	allowList: (request) =>
+		!(
+			request.routeOptions.url?.startsWith('/api/') ||
+			request.url.startsWith('/api/')
+		),
 	errorResponseBuilder: (_request, context) =>
 		new HttpError(
 			429,

@@ -11,9 +11,9 @@ import { useOrgsStore } from './orgs';
 import { useVaultStore } from './vault';
 
 /// - `ready`: the team key is open on this client
-/// - `needs-team-key`: an owner or admin sees a team without a key (the
-///   all-members team at first, any team whose last holder left); this client
-///   creates it after the next sync
+/// - `needs-team-key`: an owner or admin sees a team without a key, but only
+///   the all-members team or a team they are a member of (at first, or after
+///   its last holder left); this client creates it after the next sync
 /// - `waiting-team-key`: no team key open here (not granted yet, or not a
 ///   team the user can open)
 export type TeamStatus = 'ready' | 'needs-team-key' | 'waiting-team-key';
@@ -136,7 +136,9 @@ export const useTeamsStore = defineStore('teams', () => {
 				orgId: org.id,
 				status: keys.has(team.id)
 					? 'ready'
-					: org.role !== 'member' && !team.key
+					: org.role !== 'member' &&
+						  !team.key &&
+						  (team.kind === 'all' || team.isMember)
 						? 'needs-team-key'
 						: 'waiting-team-key',
 			}))
