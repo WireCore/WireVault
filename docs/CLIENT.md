@@ -1098,6 +1098,15 @@ and **only if the members list shows the same `memberId`, `keyId` and
   removed (`release`) and for a demotion (`409 T-LK`; a demoted manager's wraps
   of teams they are not in are deleted, with the race guarded under the org
   lock by a rollback in a savepoint).
+- A team left **without any wrap of its current key** anyone can open (no
+  member wrap, and no org wrap or D36 off), e.g. after its last holder left
+  with nobody else in the team, loses its vault grants and its key (wraps and
+  requests too) in the same transaction (audit `team.keys.drop` with
+  `vaultIds`); `409 O-LM` still refuses where a vault would lose its last
+  manager. Switching D36 off does the same for empty teams held only by the org
+  wrap. A manager's client then sets a new key (`PUT /teams/:teamId/keys`,
+  automatically, as for the all-members team); the vaults are shared again by
+  hand.
 - **Delete** a team: refused while a vault is granted to it (`409 T-VG`).
 - **D36 off** deletes the org wraps of team keys, refused with `409 T-LK`
   (`teamIds`) if a team would be left without a member holder.
@@ -1117,9 +1126,17 @@ key is `stale`. Order inside a client pass:
 
 A step that needs a stale key above it waits (`409 RO-ORD`). The web app runs
 the engine after every sync (so on unlock), for whatever its user may
-rotate; no click. Every route needs the key proof (`K-PR`) and, for vaults,
-an org vault (`400 V-IP` for a private one). Every change runs under the org
-lock.
+rotate; no click. It reads each org's members list once per pass, reloads
+after each org or team step and once after all vault steps, pauses 250 ms
+between item batches, and on `429 RL` stops the pass without an error and
+runs again after `Retry-After` (a minute without it). Every route needs the
+key proof (`K-PR`) and, for vaults, an org vault (`400 V-IP` for a private
+one). Every change runs under the org lock.
+
+Nothing new is wrapped to a stale key, as whoever lost it could open it:
+a team grant to a stale team key, a `team_org` fulfilment and the org wrap of
+a new team key (team `POST`, `PUT /teams/:teamId/keys`) while the org key is
+stale are `409 RO-ORD`; the client skips them until the rotation is done.
 
 **Vault rotation N to N+1**
 
@@ -1132,10 +1149,10 @@ lock.
 | PUT    | `/vaults/:id/rotation/grants`   | manage | `{ toVersion, grants }`                                                                      | `204`                                      |
 | POST   | `/vaults/:id/rotation/complete` | manage | `{ toVersion }`                                                                              | `204`                                      |
 
-`GET /vaults/:id/rotation` answers `{ fromVersion, toVersion, rotating, keyStale,
-name, link, recipients: [{ granteeType, granteeId, role, publicKey, keyId }],
-remaining }`: one recipient per grantee with an active grant, with that
-grantee's current key (membership key, team key, org key; the org only while
+`GET /vaults/:id/rotation` answers `{ fromVersion, toVersion, rotating: null |
+{ by, heartbeatAt, link }, keyStale, name, recipients: [{ granteeType,
+granteeId, role, publicKey, keyId }], remaining }`: one recipient per grantee
+with an active grant, with that grantee's current key (membership key, team key, org key; the org only while
 D36 is on). `409 RO-ORD` if the team key or org key of a recipient is stale.
 
 Order of a fresh rotation:
@@ -1148,10 +1165,11 @@ Order of a fresh rotation:
    the right `keyId` each (`409 RO-VER`), creates the grants at `toVersion`,
    sets the name, `keyVersion = toVersion`, `keyStale = false` (the new key
    covers every loss so far) and stores the link. Old grants stay.
-4. Batches of at most 50 items and 3.5 MiB: for each item open its key with
-   the old vault key, make a new item key, seal it under the new vault key,
-   re-seal the data and every history version into the new item key
-   (`resealItemBlob`, no plaintext in JS) and `POST rotation/items`.
+4. Batches of at most 50 items (one page of `rotation/items`) and 3.75 MiB of
+   entries as sent (JSON; an item of up to 3.5 MiB goes alone): for each item
+   open its key with the old vault key, make a new item key, seal it under the
+   new vault key, re-seal the data and every history version into the new item
+   key (`resealItemBlob`, no plaintext in JS) and `POST rotation/items`.
    `vaultKeyVersion` must be `toVersion` (`409 RO-VER`); the history must be
    exactly the stored revisions (`400 V-IP`); an item whose `revision` changed
    is in `conflicts` and is retried after a sync. The batch body is limited to
@@ -1214,6 +1232,8 @@ grants, vaultGrants }` (at most 5000 vault grants; body limit 4 MiB): the client
 wraps the new team private key to every recipient (`team-key/v1`) and re-wraps
 the team's vault keys to the new team public key. The server replaces all
 wraps and the vault grants' envelopes in one transaction and clears `stale`.
+A vault shared with the team while its key was stale (and not `keyStale`
+yet) becomes `keyStale` and exposed in the same transaction.
 Who may do it: whoever can open the current team key (member wrap, or a
 manager with the org key while D36 is on).
 
@@ -1234,7 +1254,8 @@ teamOrgGrants?, vaultOrgGrants? }` (`204`).
   membership key, `400 V-IP` for bad `teamOrgGrants`/`vaultOrgGrants`.
 - `keyId` must be current + 1 (`409 RO-VER`). All org wraps of the old key
   are replaced; org vaults with an org grant become `keyStale` (and exposed if
-  orphaned) so that the vault rotation follows.
+  orphaned) so that the vault rotation follows. A stale rekey also marks every
+  team key with an org wrap `stale`, including one wrapped after the loss.
 
 ### Exposure and `editedAt`
 
@@ -1271,8 +1292,9 @@ The team `POST` takes exactly the caller's own member wrap, plus the org wrap
 while D36 is on (`400 V-IP` otherwise); a taken id is `409 T-EX`. The key
 requests of 2a are extended with the kinds above. Audit actions added:
 `team.create`, `team.update`, `team.delete`, `team.member.add`,
-`team.member.remove`, `team.keys.create`, `teamkey.grant`, `teamkey.rotate`,
-`vault.rotate`, `vault.exposure.clear`, `orgkey.rotate`, `member.role.revert`.
+`team.member.remove`, `team.keys.create`, `team.keys.drop`, `teamkey.grant`,
+`teamkey.rotate`, `vault.rotate`, `vault.exposure.clear`, `orgkey.rotate`,
+`member.role.revert`.
 
 ### Errors (2b)
 
@@ -1285,11 +1307,11 @@ requests of 2a are extended with the kinds above. Audit actions added:
 | `T-EX`   | 409  | A team with this id exists already                                                                                               |
 | `T-NK`   | 409  | The team has no key (yet)                                                                                                        |
 | `T-LK`   | 409  | The change would leave a team without a holder of its key (`teamIds` where it names several)                                     |
-| `T-MEM`  | 409  | The member has no membership key, or is not in this org                                                                          |
+| `T-MEM`  | 409  | The member is not in this org                                                                                                    |
 | `RO-RUN` | 409  | Another client rotates and its heartbeat is younger than 10 minutes (`by`, `heartbeatAt`)                                        |
 | `RO-INC` | 409  | The rotation is not complete: items remain (`remaining`)                                                                         |
 | `RO-SET` | 409  | The recipient set changed or is not exactly the one sent                                                                         |
-| `RO-ORD` | 409  | A key above must be rotated first (team key, org key)                                                                            |
+| `RO-ORD` | 409  | A key above must be rotated first (team key, org key), or a wrap would go to a stale key                                         |
 | `RO-VER` | 409  | The version or key id is not the current one, an item is not on the new version, or a wrap to the org carries another `orgKeyId` |
 
 `A-OFF` also covers the plugin's changing team endpoints. Client-side errors of
@@ -1643,4 +1665,16 @@ failing.
   client. Until then another client gets `RO-RUN` and waits.
 - **Team and org rotation need an unlocked client of someone who holds the
   key** (a team member, or a manager with the org key). A team whose members all
-  left only has the org wrap while D36 is on.
+  left only has the org wrap while D36 is on; with D36 off it loses its key and
+  its vault grants, and the vaults must be shared with it again.
+- **At most 1000 recipients per rotation request** (vault rotation grants,
+  team key wraps, org rekey grants). An organisation with more than 1000
+  members cannot rotate its all-members team key, and vaults shared with more
+  than 1000 grantees cannot rotate.
+- **A rare cycle can block a stale org rekey.** The rekey re-wraps the vault
+  keys of every live version, also the old version of a vault that rotates. If
+  the only holders of the stale org key reach such a vault only through a path
+  made during that rotation (no grant of the old version), their client cannot
+  open the old key (`ROTATION_KEY_MISSING`), while the vault rotation waits for
+  the org key (`RO-ORD`). A manager who still has a path to the old version
+  resolves it.

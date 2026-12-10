@@ -288,25 +288,46 @@ test('A removes C from the team: C loses access at once, B rotates while A is bl
 	await expect(b.getByText('Rotation recommended')).toHaveCount(0);
 	await expect(b.getByText(/Rotation running/)).toHaveCount(0);
 	await b.unroute('**/api/v1/vaults/*/rotation/items**');
+
+	// B rotated the team key too, and A sees nothing left to rotate.
+	await expect
+		.poll(async () => {
+			const teams = await getJson<
+				{
+					name: string;
+					key: { keyId: number; stale: boolean } | null;
+				}[]
+			>(b, `/api/v1/orgs/${orgId}/teams`);
+			return teams.find((t) => t.name === TEAM)?.key;
+		})
+		.toMatchObject({ keyId: 2, stale: false });
+	await reopenHome(a);
+	await expect(
+		group(a).getByRole('button', { name: VAULT, exact: true })
+	).toBeVisible();
+	await expect(a.getByText('Rotation recommended')).toHaveCount(0);
 });
 
 test('the old vault key version has no grants left and all items are on the new version', async () => {
-	const sync = await getJson<SyncBody>(b, '/api/v1/sync');
-	const vault = sync.vaults.find((v) => v.id === vaultId)!;
-	expect(vault.keyVersion).toBe(2);
-	expect(vault.rotating).toBeNull();
-	expect(vault.keyStale).toBe(false);
-	const items = sync.items.filter((i) => i.vaultId === vaultId);
-	expect(items.length).toBeGreaterThan(0);
-	for (const i of items) expect(i.vaultKeyVersion).toBe(2);
+	// The completion may still be on its way.
+	await expect(async () => {
+		const sync = await getJson<SyncBody>(b, '/api/v1/sync');
+		const vault = sync.vaults.find((v) => v.id === vaultId)!;
+		expect(vault.keyVersion).toBe(2);
+		expect(vault.rotating).toBeNull();
+		expect(vault.keyStale).toBe(false);
+		const items = sync.items.filter((i) => i.vaultId === vaultId);
+		expect(items.length).toBeGreaterThan(0);
+		for (const i of items) expect(i.vaultKeyVersion).toBe(2);
 
-	const grants = await getJson<{ keyVersion: number }[]>(
-		b,
-		`/api/v1/vaults/${vaultId}/grants`
-	);
-	expect(grants.length).toBeGreaterThan(0);
-	for (const g of grants) expect(g.keyVersion).toBe(2);
-	expect(await grantVersions(vaultId)).toEqual([2]);
+		const grants = await getJson<{ keyVersion: number }[]>(
+			b,
+			`/api/v1/vaults/${vaultId}/grants`
+		);
+		expect(grants.length).toBeGreaterThan(0);
+		for (const g of grants) expect(g.keyVersion).toBe(2);
+		expect(await grantVersions(vaultId)).toEqual([2]);
+	}).toPass({ timeout: 30_000 });
 });
 
 test('the report shows "Change after exit" with the item at A and B, and it disappears after changing the password', async () => {
