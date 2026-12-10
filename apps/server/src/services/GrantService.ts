@@ -93,8 +93,9 @@ export async function list(userId: string, vaultId: string) {
 	);
 }
 
-/// The vault key, wrapped to the membership key of `memberId` (a member of
-/// the vault's organisation, 404 O-NF, 409 M-NK) or to the team key of
+/// The vault key, wrapped to the membership key `membershipKeyId` of
+/// `memberId` (a member of the vault's organisation, 404 O-NF, 409 M-NK, 409
+/// M-VER for another than its current one) or to the team key of
 /// `teamId` (a team of that organisation, 404 O-NF, 409 T-NK, 409 RO-ORD
 /// while its key is stale). The org lock
 /// comes first, so that a removal either sees the new grant or is seen here;
@@ -104,6 +105,7 @@ export async function create(
 	vaultId: string,
 	input: {
 		memberId?: string;
+		membershipKeyId?: number;
 		teamId?: string;
 		role: Role;
 		keyVersion: number;
@@ -120,7 +122,12 @@ export async function create(
 		}
 		const grantee = input.teamId
 			? await teamGrantee(tx, orgId, input.teamId)
-			: await memberGrantee(tx, orgId, input.memberId ?? '');
+			: await memberGrantee(
+					tx,
+					orgId,
+					input.memberId ?? '',
+					input.membershipKeyId
+				);
 		const exists = () => new HttpError(409, ErrorCodes.GRANT_EXISTS);
 		if (
 			await tx.vaultGrant.count({
@@ -169,7 +176,12 @@ export async function create(
 	});
 }
 
-async function memberGrantee(tx: Tx, orgId: string, memberId: string) {
+async function memberGrantee(
+	tx: Tx,
+	orgId: string,
+	memberId: string,
+	membershipKeyId?: number
+) {
 	const member = await tx.member.findFirst({
 		where: { id: memberId, organizationId: orgId },
 		include: {
@@ -180,6 +192,10 @@ async function memberGrantee(tx: Tx, orgId: string, memberId: string) {
 	if (!member) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
 	if (!member.membershipKey) {
 		throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
+	}
+	// A member list from before a membership rotation names the old key.
+	if (membershipKeyId !== member.membershipKey.keyId) {
+		throw new HttpError(409, ErrorCodes.MEMBER_KEY_VERSION);
 	}
 	return { type: 'member', id: member.id, member } as const;
 }

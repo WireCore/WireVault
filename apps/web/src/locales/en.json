@@ -231,6 +231,7 @@
 		"K-PR": "This change needs your unlocked vault. Unlock it and try again.",
 		"O-VE": "The organisation still has vaults. Delete them first.",
 		"M-NK": "This member has no key yet. Try again later.",
+		"M-VER": "This member's key has changed. Try again.",
 		"M-KE": "This member has a key already.",
 		"G-EX": "This access exists already.",
 		"G-NF": "This access does not exist.",

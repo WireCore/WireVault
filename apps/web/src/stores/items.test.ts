@@ -695,12 +695,14 @@ test('createVault for an org wraps to the own membership key and the org key; gr
 	expect(items.vaults.map((v) => v.id).sort()).toEqual(['v1', 'v2']);
 
 	orgApi.listMembers.mockResolvedValue([
-		{ memberId: 'm2', key: { keyId: 1, publicKey: b64(9) } },
+		{ memberId: 'm2', key: { keyId: 3, publicKey: b64(9) } },
 	]);
 	await items.grant('v2', 'm2', 'write');
 	expect(orgApi.listMembers).toHaveBeenCalledWith('o1');
+	// The key id of the membership key the envelope is wrapped to.
 	expect(api.createGrant).toHaveBeenCalledWith('v2', {
 		memberId: 'm2',
+		membershipKeyId: 3,
 		role: 'write',
 		keyVersion: 1,
 		envelope: 'wrap-9',

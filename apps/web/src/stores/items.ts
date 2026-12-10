@@ -259,7 +259,8 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	/// Gives the member of the vault's org access: the vault key is wrapped to
-	/// the membership key from the org's member list.
+	/// the membership key from the org's member list, named by its key id (409
+	/// M-VER once the member rotated it).
 	async function grant(vaultId: string, memberId: string, role: VaultRole) {
 		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId;
 		if (!orgId) throw new Error('VAULT_NOT_FOUND');
@@ -268,6 +269,7 @@ export const useItemsStore = defineStore('items', () => {
 			(m) => m.memberId === memberId
 		);
 		if (!member?.key) throw new Error('M-NK');
+		const membershipKeyId = member.key.keyId;
 		const envelope = await crypto.wrapVaultKey(
 			key.handle,
 			fromB64(member.key.publicKey),
@@ -277,6 +279,7 @@ export const useItemsStore = defineStore('items', () => {
 		return proven(() =>
 			api.createGrant(vaultId, {
 				memberId,
+				membershipKeyId,
 				role,
 				keyVersion: key.version,
 				envelope,

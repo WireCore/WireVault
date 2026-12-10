@@ -176,6 +176,7 @@ const shareWith = (
 ) =>
 	api('POST', `/api/v1/vaults/${vaultId}/grants`, by, {
 		...grantee,
+		...('memberId' in grantee && { membershipKeyId: 1 }),
 		role,
 		keyVersion,
 		envelope: WRAP,

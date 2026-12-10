@@ -219,7 +219,7 @@ const MATRIX: [string, () => Call, number[]][] = [
 	['rename vault', () => ['PATCH', `/api/v1/vaults/${V}`, { name: SEALED }, ifMatch],                  [200, 404, 200, 200, 403, 403, 404, 404, 403, 404, 404]],
 	['delete vault', () => ['DELETE', `/api/v1/vaults/${E}`, undefined, ifMatch],                        [204, 404, 204, 204, 403, 403, 404, 404, 403, 404, 404]],
 	['list grants', () => ['GET', `/api/v1/vaults/${V}/grants`],                                         [200, 404, 200, 200, 403, 403, 404, 404, 403, 404, 404]],
-	['grant', () => ['POST', `/api/v1/vaults/${V}/grants`, { memberId: members.adminNoKey, role: 'read', keyVersion: 1, envelope: WRAP }],
+	['grant', () => ['POST', `/api/v1/vaults/${V}/grants`, { memberId: members.adminNoKey, membershipKeyId: 1, role: 'read', keyVersion: 1, envelope: WRAP }],
 	                                                                                                      [201, 404, 201, 201, 403, 403, 404, 404, 403, 404, 404]],
 	['change a grant', () => ['PATCH', `/api/v1/vaults/${V}/grants/${grantOf.reader}`, { role: 'write' }], [204, 404, 204, 204, 403, 403, 404, 404, 403, 404, 404]],
 	['revoke a grant', () => ['DELETE', `/api/v1/vaults/${V}/grants/${grantOf.reader}`],                 [204, 404, 204, 204, 403, 403, 404, 404, 403, 404, 404]],

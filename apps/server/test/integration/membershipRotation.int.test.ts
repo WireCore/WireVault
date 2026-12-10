@@ -303,20 +303,25 @@ test('an incomplete set is K-SET, a wrong key id M-VER, a stale org key RO-ORD, 
 	const ctx = await setup();
 	const { ada, orgId, adaId } = ctx;
 
+	const snapshot = async () => ({
+		key: await keyOf(adaId),
+		envs: await envelopesOf(ada, orgId),
+		requests: await prisma.keyRequest.findMany({ orderBy: { id: 'asc' } }),
+		events: await rotateEvents(orgId),
+	});
+
 	// The org key is stale: it must rotate first.
 	await prisma.orgKey.update({ where: { orgId }, data: { stale: true } });
-	const stale = bodyFor(await envelopesOf(ada, orgId), {
+	const first = await snapshot();
+	const stale = bodyFor(first.envs, {
 		recovery: { orgKeyId: 1, envelope: RECOVERY },
 	});
 	expect(codeOf(await rotate(ada, orgId, stale))).toEqual([409, 'RO-ORD']);
+	expect(await snapshot()).toEqual(first);
 	await loseHolderAndRekey(ctx);
 
-	const envs = await envelopesOf(ada, orgId);
-	const before = {
-		key: await keyOf(adaId),
-		envs,
-		requests: await prisma.keyRequest.findMany({ orderBy: { id: 'asc' } }),
-	};
+	const before = await snapshot();
+	const { envs } = before;
 	for (const [body, code] of [
 		[bodyFor(envs, { vaultGrants: [] }), 'K-SET'],
 		[bodyFor(envs, { teamKeyGrants: [] }), 'K-SET'],
@@ -340,12 +345,8 @@ test('an incomplete set is K-SET, a wrong key id M-VER, a stale org key RO-ORD, 
 	] as const) {
 		expect(codeOf(await rotate(ada, orgId, body))).toEqual([409, code]);
 	}
-	expect(await keyOf(adaId)).toEqual(before.key);
-	expect(await envelopesOf(ada, orgId)).toEqual(before.envs);
-	expect(
-		await prisma.keyRequest.findMany({ orderBy: { id: 'asc' } })
-	).toEqual(before.requests);
-	expect(await rotateEvents(orgId)).toHaveLength(0);
+	expect(await snapshot()).toEqual(before);
+	expect(before.events).toHaveLength(0);
 });
 
 test('after org key rotation and membership rotation the old org key opens neither the new recovery wrap nor anything wrapped to the new membership key', async () => {
@@ -621,4 +622,43 @@ test('a membership rotation during a vault rotation keeps the vault rotation com
 			select: { keyVersion: true, envelope: true },
 		})
 	).toEqual([{ keyVersion: 2, envelope: NEW }]);
+});
+
+test('a share to a member names the membership key it is wrapped to: the old one after a rotation is 409 M-VER', async () => {
+	const { owner, ada, orgId, adaId } = await setup();
+	const vaultId = uuid7();
+	const created = await api('POST', '/api/v1/vaults', owner, {
+		id: vaultId,
+		name: SEALED,
+		keyVersion: 1,
+		orgId,
+		grant: { envelope: WRAP },
+		orgGrant: { envelope: WRAP, orgKeyId: 1 },
+	});
+	expect(created.statusCode).toBe(201);
+	const rotated = await rotate(
+		ada,
+		orgId,
+		bodyFor(await envelopesOf(ada, orgId), {
+			recovery: { orgKeyId: 1, envelope: RECOVERY },
+		})
+	);
+	expect(rotated.statusCode).toBe(204);
+
+	const share = (membershipKeyId?: number) =>
+		api('POST', `/api/v1/vaults/${vaultId}/grants`, owner, {
+			memberId: adaId,
+			membershipKeyId,
+			role: 'read',
+			keyVersion: 1,
+			envelope: NEW,
+		});
+	expect(codeOf(await share())).toEqual([400, 'V-IP']);
+	expect(codeOf(await share(1))).toEqual([409, 'M-VER']);
+	expect(
+		await prisma.vaultGrant.count({
+			where: { vaultId, granteeType: 'member', granteeId: adaId },
+		})
+	).toBe(0);
+	expect((await share(2)).statusCode).toBe(201);
 });

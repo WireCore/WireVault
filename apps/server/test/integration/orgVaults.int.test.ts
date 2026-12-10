@@ -68,6 +68,7 @@ const grant = (
 ) =>
 	api('POST', `/api/v1/vaults/${vaultId}/grants`, by, {
 		memberId: member,
+		membershipKeyId: 1,
 		role,
 		keyVersion: 1,
 		envelope,

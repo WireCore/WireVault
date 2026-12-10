@@ -194,12 +194,12 @@ const grants = (vaultId: string) => `/api/v1/vaults/${enc(vaultId)}/grants`;
 export const listGrants = (vaultId: string) =>
 	apiFetch<GrantDto[]>(grants(vaultId));
 
-/// `envelope` is the vault key wrapped to the member's membership key or to
-/// the team key.
+/// `envelope` is the vault key wrapped to the member's membership key
+/// `membershipKeyId` or to the team key.
 export const createGrant = (
 	vaultId: string,
 	body: { role: VaultRole; keyVersion: number; envelope: string } & (
-		{ memberId: string } | { teamId: string }
+		{ memberId: string; membershipKeyId: number } | { teamId: string }
 	)
 ) => apiFetch<GrantDto>(grants(vaultId), { method: 'POST', body });
 

@@ -136,8 +136,9 @@ export async function createRequest(
 ) {
 	const request = authRequest.getStore();
 	const created = await prisma.$transaction(async (tx) => {
-		await lockOrg(tx, orgId);
+		// The account key row before the org lock, as everywhere.
 		await lockUserKey(tx, userId, false);
+		await lockOrg(tx, orgId);
 		// Plain reads only after the locks: their snapshot starts here.
 		const member = await requireMember(userId, orgId, false, tx);
 		const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
@@ -329,10 +330,10 @@ export async function approve(userId: string, id: string, privateWrap: string) {
 	// Deleted by a cancel, a new pending key, a leave or recovery off.
 	if (!found) throw new HttpError(409, ErrorCodes.RECOVERY_REQUEST_GONE);
 	const outcome = await prisma.$transaction(async (tx) => {
-		// The org lock before the account rows. The key row keeps a second
-		// org's approval from switching the key again.
-		await lockOrg(tx, found.orgId);
+		// The target's account key row before the org lock, as everywhere.
+		// It keeps a second org's approval from switching the key again.
 		await lockUserKey(tx, found.member.userId, false);
+		await lockOrg(tx, found.orgId);
 		const [locked] = await tx.$queryRaw<{ id: string }[]>`
 			SELECT id FROM RecoveryRequest WHERE id = ${id} FOR UPDATE`;
 		// Plain reads only after the locks: their snapshot starts here.
