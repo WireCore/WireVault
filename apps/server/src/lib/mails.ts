@@ -1,5 +1,6 @@
 import nunjucks from 'nunjucks';
 import app from 'index';
+import prisma from 'database';
 import { sendMail } from 'lib/mailer';
 import type { Locale } from 'lib/locale';
 
@@ -69,6 +70,12 @@ export async function sendTemplatedMail(
 	locale: Locale,
 	data: Record<string, unknown>
 ) {
+	// Service accounts have no mailbox.
+	const user = await prisma.user.findUnique({
+		where: { email: to },
+		select: { serviceOrgId: true },
+	});
+	if (user?.serviceOrgId) return;
 	const html = templates.render(`mail/${kind}/${locale}.njk`, data);
 	// `kind` and `locale` are closed unions, not input.
 	// eslint-disable-next-line security/detect-object-injection

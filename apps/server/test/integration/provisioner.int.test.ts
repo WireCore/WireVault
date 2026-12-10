@@ -1,0 +1,403 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+
+// With SMTP, so that mails go out (sendMail is mocked).
+vi.hoisted(() => {
+	process.env.SMTP_HOST = 'smtp.example.com';
+	process.env.SMTP_FROM = 'vault@example.com';
+});
+vi.mock('lib/mailer', async (importOriginal) => ({
+	...(await importOriginal<typeof import('lib/mailer')>()),
+	sendMail: vi.fn(async () => undefined),
+}));
+
+import { createHash } from 'node:crypto';
+import prisma from '../../src/database';
+import { sendMail } from '../../src/lib/mailer';
+import { call } from '../helpers/app';
+import {
+	WRAP,
+	type Who,
+	account,
+	api,
+	auth,
+	createOrg,
+	join,
+	memberId,
+	pub,
+	removeMember,
+	resetDatabase,
+	setKeys,
+	uuid7,
+} from '../helpers/org';
+
+/// Provisioner service accounts (phase 2c2, task 1): creation by a manager,
+/// the one-time setup token, status, the role lock and removal.
+
+let owner: Who;
+let orgId: string;
+
+beforeEach(async () => {
+	await resetDatabase();
+	owner = await account('owner');
+	orgId = await createOrg(owner);
+});
+
+let address = 0;
+// The setup route allows 5 calls per minute and address.
+const setup = (payload: unknown) =>
+	call('POST', '/api/v1/service/setup', {
+		remoteAddress: `10.77.${Math.floor(address / 250)}.${(address++ % 250) + 1}`,
+		payload,
+	});
+
+async function createProvisioner(by: Who = owner) {
+	const response = await api('POST', `/api/v1/orgs/${orgId}/provisioner`, by);
+	expect(response.statusCode).toBe(201);
+	return response.json<{ memberId: string; setupToken: string }>();
+}
+
+async function setUpProvisioner(publicKey = pub(5)) {
+	const created = await createProvisioner();
+	const response = await setup({ token: created.setupToken, publicKey });
+	expect(response.statusCode).toBe(201);
+	return {
+		...created,
+		...response.json<{
+			userId: string;
+			orgId: string;
+			memberId: string;
+			apiToken: string;
+		}>(),
+	};
+}
+
+const status = (who: Who = owner) =>
+	api('GET', `/api/v1/orgs/${orgId}/provisioner`, who);
+
+test('manager creates a provisioner once', async () => {
+	const created = await createProvisioner();
+	expect(created.setupToken).toMatch(/^wvsetup_[A-Za-z0-9_-]{43}$/);
+
+	const member = await prisma.member.findUniqueOrThrow({
+		where: { id: created.memberId },
+		include: { user: { include: { accounts: true } } },
+	});
+	expect(member.organizationId).toBe(orgId);
+	expect(member.role).toBe('member');
+	expect(member.user.serviceOrgId).toBe(orgId);
+	expect(member.user.name).toBe('Provisioner');
+	expect(member.user.email).toBe(
+		`provisioner-${member.userId}@service.invalid`
+	);
+	expect(member.user.emailVerified).toBe(true);
+	expect(member.user.accounts).toEqual([]);
+	// Only the hash is stored.
+	const token = await prisma.serviceToken.findFirstOrThrow({
+		where: { userId: member.userId },
+	});
+	expect(token.kind).toBe('setup');
+	expect(Buffer.from(token.tokenHash)).toEqual(
+		createHash('sha256').update(created.setupToken).digest()
+	);
+	expect(
+		await prisma.auditEvent.count({
+			where: {
+				orgId,
+				action: 'provisioner.create',
+				actorUserId: owner.id,
+			},
+		})
+	).toBe(1);
+	// Joined like any member.
+	expect(
+		await prisma.auditEvent.count({
+			where: { orgId, action: 'member.join', targetId: member.id },
+		})
+	).toBe(1);
+
+	const again = await api('POST', `/api/v1/orgs/${orgId}/provisioner`, owner);
+	expect(again.statusCode).toBe(409);
+	expect(again.json<{ code: string }>().code).toBe('PV-EX');
+
+	const bob = await account('bob');
+	await join(owner, orgId, bob, 'member');
+	const refused = await api('POST', `/api/v1/orgs/${orgId}/provisioner`, bob);
+	expect(refused.statusCode).toBe(403);
+});
+
+test('setup consumes the token once', async () => {
+	const created = await createProvisioner();
+	const publicKey = pub(5);
+	const done = await setup({ token: created.setupToken, publicKey });
+	expect(done.statusCode).toBe(201);
+	const body = done.json<{
+		userId: string;
+		orgId: string;
+		memberId: string;
+		apiToken: string;
+	}>();
+	expect(body.orgId).toBe(orgId);
+	expect(body.memberId).toBe(created.memberId);
+	expect(body.apiToken).toMatch(/^wvapi_[A-Za-z0-9_-]{43}$/);
+	const keys = await prisma.userKeys.findUniqueOrThrow({
+		where: { userId: body.userId },
+	});
+	expect(keys.keyId).toBe(1);
+	expect(Buffer.from(keys.publicKey).toString('base64')).toBe(publicKey);
+	expect(
+		await prisma.userKeyWrap.count({ where: { userId: body.userId } })
+	).toBe(0);
+	const tokens = await prisma.serviceToken.findMany({
+		where: { userId: body.userId },
+	});
+	expect(tokens.map((t) => [t.kind, t.expiresAt])).toEqual([['api', null]]);
+	expect(Buffer.from(tokens[0].tokenHash)).toEqual(
+		createHash('sha256').update(body.apiToken).digest()
+	);
+	expect(
+		await prisma.auditEvent.count({
+			where: {
+				orgId,
+				action: 'provisioner.setup',
+				actorUserId: body.userId,
+			},
+		})
+	).toBe(1);
+
+	const again = await setup({ token: created.setupToken, publicKey });
+	expect(again.statusCode).toBe(401);
+	expect(again.json<{ code: string }>().code).toBe('PV-TOK');
+
+	const unknown = await setup({ token: 'wvsetup_nope', publicKey });
+	expect(unknown.statusCode).toBe(401);
+	expect(unknown.json<{ code: string }>().code).toBe('PV-TOK');
+
+	// A fresh token, two setups at once: exactly one wins.
+	await prisma.user.deleteMany({ where: { serviceOrgId: orgId } });
+	const fresh = await createProvisioner();
+	const both = await Promise.all([
+		setup({ token: fresh.setupToken, publicKey: pub(6) }),
+		setup({ token: fresh.setupToken, publicKey: pub(7) }),
+	]);
+	expect(both.map((r) => r.statusCode).sort()).toEqual([201, 401]);
+	expect(
+		await prisma.userKeys.count({
+			where: { user: { serviceOrgId: orgId } },
+		})
+	).toBe(1);
+});
+
+test('expired setup token is refused', async () => {
+	const created = await createProvisioner();
+	await prisma.serviceToken.updateMany({
+		where: { kind: 'setup' },
+		data: { expiresAt: new Date(Date.now() - 1000) },
+	});
+	const response = await setup({
+		token: created.setupToken,
+		publicKey: pub(5),
+	});
+	expect(response.statusCode).toBe(401);
+	expect(response.json<{ code: string }>().code).toBe('PV-TOK');
+	expect(
+		await prisma.userKeys.count({
+			where: { user: { serviceOrgId: orgId } },
+		})
+	).toBe(0);
+});
+
+test('status reports setup and membership key', async () => {
+	const missing = await status();
+	expect(missing.statusCode).toBe(404);
+	expect(missing.json<{ code: string }>().code).toBe('PV-NF');
+
+	const created = await createProvisioner();
+	const before = await status();
+	expect(before.statusCode).toBe(200);
+	expect(before.json()).toEqual({
+		memberId: created.memberId,
+		setUp: false,
+		membershipPublicKey: null,
+		lastSeenAt: null,
+	});
+
+	const done = await setup({ token: created.setupToken, publicKey: pub(5) });
+	expect(done.statusCode).toBe(201);
+	const { userId } = done.json<{ userId: string }>();
+	await prisma.membershipKey.create({
+		data: {
+			memberId: created.memberId,
+			orgId,
+			userId,
+			keyId: 1,
+			publicKey: Buffer.alloc(32, 8),
+			privateWrap: WRAP,
+		},
+	});
+	const seen = new Date('2026-12-10T12:00:00.000Z');
+	await prisma.session.create({
+		data: {
+			id: uuid7(),
+			token: uuid7(),
+			userId,
+			expiresAt: new Date(Date.now() + 60_000),
+			updatedAt: seen,
+		},
+	});
+	const after = await status();
+	expect(after.json()).toEqual({
+		memberId: created.memberId,
+		setUp: true,
+		membershipPublicKey: pub(8),
+		lastSeenAt: seen.toISOString(),
+	});
+
+	const bob = await account('bob');
+	await join(owner, orgId, bob, 'member');
+	expect((await status(bob)).statusCode).toBe(403);
+});
+
+test('provisioner role cannot change', async () => {
+	const created = await createProvisioner();
+	const response = await auth('organization/update-member-role', owner, {
+		memberId: created.memberId,
+		role: 'admin',
+		organizationId: orgId,
+	});
+	expect(response.statusCode).toBe(409);
+	expect(response.json<{ code: string }>().code).toBe('PV-ROLE');
+	expect(
+		(
+			await prisma.member.findUniqueOrThrow({
+				where: { id: created.memberId },
+			})
+		).role
+	).toBe('member');
+});
+
+test('removing the provisioner deletes the service account', async () => {
+	await setKeys(owner, orgId);
+	const provisioner = await setUpProvisioner();
+	const ownerMember = await memberId(orgId, owner);
+	const team = await api('POST', `/api/v1/orgs/${orgId}/teams`, owner, {
+		id: uuid7(),
+		name: 'Ops',
+		key: {
+			keyId: 1,
+			publicKey: pub(7),
+			grants: [
+				{
+					granteeType: 'member',
+					granteeId: ownerMember,
+					envelope: WRAP,
+				},
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
+			],
+		},
+	});
+	expect(team.statusCode).toBe(201);
+	const teamId = team.json<{ id: string }>().id;
+	// The provisioner in the team, holding its key.
+	await prisma.teamMember.create({
+		data: { id: uuid7(), teamId, userId: provisioner.userId },
+	});
+	await prisma.teamKeyGrant.create({
+		data: {
+			teamId,
+			granteeType: 'member',
+			granteeId: provisioner.memberId,
+			keyId: 1,
+			envelope: WRAP,
+		},
+	});
+	await prisma.session.create({
+		data: {
+			id: uuid7(),
+			token: uuid7(),
+			userId: provisioner.userId,
+			expiresAt: new Date(Date.now() + 60_000),
+		},
+	});
+
+	const removed = await removeMember(owner, orgId, provisioner.memberId);
+	expect(removed.statusCode).toBe(200);
+	expect(
+		await prisma.user.findUnique({ where: { id: provisioner.userId } })
+	).toBeNull();
+	expect(
+		await prisma.serviceToken.count({
+			where: { userId: provisioner.userId },
+		})
+	).toBe(0);
+	expect(
+		await prisma.session.count({ where: { userId: provisioner.userId } })
+	).toBe(0);
+	expect(
+		(await prisma.teamKey.findUniqueOrThrow({ where: { teamId } })).stale
+	).toBe(true);
+	expect((await status()).statusCode).toBe(404);
+});
+
+test('deleting the org deletes its provisioner', async () => {
+	const provisioner = await setUpProvisioner();
+	const deleted = await auth('organization/delete', owner, {
+		organizationId: orgId,
+	});
+	expect(deleted.statusCode).toBe(200);
+	expect(
+		await prisma.user.findUnique({ where: { id: provisioner.userId } })
+	).toBeNull();
+	expect(await prisma.serviceToken.count()).toBe(0);
+});
+
+test('service accounts are not listed for the instance admin and get no mail', async () => {
+	const provisioner = await setUpProvisioner();
+	const users = await api('GET', '/api/v1/admin/users', owner);
+	expect(users.statusCode).toBe(200);
+	expect(users.json<{ id: string }[]>().map((u) => u.id)).toEqual([owner.id]);
+	expect(
+		(
+			await api(
+				'POST',
+				`/api/v1/admin/users/${provisioner.userId}/password-reset`,
+				owner
+			)
+		).statusCode
+	).toBe(404);
+
+	const { email } = await prisma.user.findUniqueOrThrow({
+		where: { id: provisioner.userId },
+	});
+	vi.mocked(sendMail).mockClear();
+	for (const to of [email, 'owner@example.com']) {
+		const response = await call(
+			'POST',
+			'/api/auth/request-password-reset',
+			{
+				remoteAddress: `10.78.0.${address++ % 250}`,
+				payload: { email: to, redirectTo: '/reset-password' },
+			}
+		);
+		expect(response.statusCode).toBe(200);
+	}
+	// Only the normal account got one.
+	expect(vi.mocked(sendMail).mock.calls.map(([to]) => to)).toEqual([
+		'owner@example.com',
+	]);
+});
+
+test('member list flags the provisioner', async () => {
+	const provisioner = await createProvisioner();
+	const response = await api('GET', `/api/v1/orgs/${orgId}/members`, owner);
+	expect(response.statusCode).toBe(200);
+	const members = response.json<{ memberId: string; service: boolean }[]>();
+	expect(members).toHaveLength(2);
+	for (const m of members) {
+		expect(m.service).toBe(m.memberId === provisioner.memberId);
+	}
+});

@@ -609,6 +609,21 @@ export const auth = betterAuth({
 				// a team they are not in (T-LK) is refused here; the after hook
 				// cannot refuse.
 				beforeUpdateMemberRole: async ({ member, newRole }) => {
+					// A provisioner stays a plain member: it never holds the
+					// org key.
+					if (
+						await prisma.user.count({
+							where: {
+								id: member.userId,
+								serviceOrgId: { not: null },
+							},
+						})
+					) {
+						throw new APIError('CONFLICT', {
+							code: ErrorCodes.PROVISIONER_ROLE,
+							message: ErrorCodes.PROVISIONER_ROLE,
+						});
+					}
 					if (!['owner', 'admin', 'member'].includes(newRole)) {
 						throw new APIError('BAD_REQUEST', {
 							code: ErrorCodes.INVALID_PAYLOAD,
@@ -637,11 +652,23 @@ export const auth = betterAuth({
 				// Runs after the plugin's own checks (rights, last owner).
 				beforeRemoveMember: async ({ member }) =>
 					asApiError(() => release(member)),
-				afterRemoveMember: async ({ member }) =>
-					releaseAfter(member, {
-						action: 'member.remove',
-						actorUserId: await actorId(),
-					}),
+				// A removed provisioner's service account goes with it: its
+				// sessions and tokens die by the cascade.
+				afterRemoveMember: async ({ member }) => {
+					try {
+						await releaseAfter(member, {
+							action: 'member.remove',
+							actorUserId: await actorId(),
+						});
+					} finally {
+						await prisma.user.deleteMany({
+							where: {
+								id: member.userId,
+								serviceOrgId: member.organizationId,
+							},
+						});
+					}
+				},
 				// Mandatory: the plugin deletes members and invitations before
 				// the vault foreign key would stop it, without a transaction.
 				beforeDeleteOrganization: async ({ organization: org }) =>
