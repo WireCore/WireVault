@@ -14,6 +14,15 @@ All notable changes to WireVault are documented here. The format follows
   with a grant per member, the policy "admins see all vaults", automatic
   hand-over of keys through open clients, removal and leaving with a "rotation
   recommended" hint, and an audit log. Protocol in `docs/CLIENT.md`.
+- Teams: teams of an organisation with a team key (owners and admins manage
+  them, any member holding the key confirms new members through key requests),
+  vaults shared with a team (access path `team`), and the all-members team.
+- Key rotation for vaults, teams and the organisation key after a member or
+  admin lost access: done automatically by an unlocked client, with a vault
+  key link that keeps a server from substituting the new key, takeover after 10
+  minutes and a rekey for an orphaned or stale organisation key. "Change after
+  exit" in the security report lists the passwords to change. Protocol and
+  known limits in `docs/CLIENT.md`.
 - A public lookup for invitations (`GET /api/v1/org-invitations/:id`) for the join
   page.
 

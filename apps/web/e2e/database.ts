@@ -19,17 +19,7 @@ export function assertE2eDatabase(url = process.env.DATABASE_URL) {
 /// zero-knowledge check. Binary columns are read as latin1 text, so a
 /// plaintext marker inside them would show up as a substring.
 export async function dumpAllRows(): Promise<string> {
-	assertE2eDatabase();
-	const { createConnection } = await import('mariadb');
-	const url = new URL(process.env.DATABASE_URL as string);
-	const connection = await createConnection({
-		host: url.hostname,
-		port: Number(url.port || 3306),
-		user: decodeURIComponent(url.username),
-		password: decodeURIComponent(url.password),
-		database: url.pathname.slice(1),
-		bigIntAsNumber: true,
-	});
+	const connection = await connect();
 	try {
 		const tables =
 			await connection.query<Record<string, string>[]>('SHOW TABLES');
@@ -52,6 +42,35 @@ export async function dumpAllRows(): Promise<string> {
 			);
 		}
 		return JSON.stringify(Object.fromEntries(dump));
+	} finally {
+		await connection.end();
+	}
+}
+
+async function connect() {
+	assertE2eDatabase();
+	const { createConnection } = await import('mariadb');
+	const url = new URL(process.env.DATABASE_URL as string);
+	return createConnection({
+		host: url.hostname,
+		port: Number(url.port || 3306),
+		user: decodeURIComponent(url.username),
+		password: decodeURIComponent(url.password),
+		database: url.pathname.slice(1),
+		bigIntAsNumber: true,
+	});
+}
+
+/// The key versions of all grants on a vault: after a finished rotation only
+/// the new one is left.
+export async function grantVersions(vaultId: string): Promise<number[]> {
+	const connection = await connect();
+	try {
+		const rows = await connection.query<{ keyVersion: number }[]>(
+			'SELECT DISTINCT keyVersion FROM VaultGrant WHERE vaultId = ?',
+			[vaultId]
+		);
+		return rows.map((r) => r.keyVersion);
 	} finally {
 		await connection.end();
 	}
