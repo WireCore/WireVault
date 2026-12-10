@@ -77,6 +77,7 @@ function stores() {
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	localStorage.clear();
 	crypto.setupAccount.mockResolvedValue({
 		publicKey: NEW_PUBLIC,
 		password: wrap(9),
@@ -126,6 +127,11 @@ test('the member flow sets up key id + 1 with a fresh data key, sends pending an
 	expect(crypto.releaseKey).toHaveBeenCalledWith(5);
 	expect(crypto.releaseKey).toHaveBeenCalledWith(6);
 	expect(vault.status).toBe('locked');
+	// The wait view reads out this key, never the server's.
+	expect(recovery.ownPendingKey()).toEqual({
+		keyId: 3,
+		publicKey: toB64(NEW_PUBLIC),
+	});
 });
 
 test('a weak password stops the member flow before any key; A-RA on pending reaches the caller and frees the handles', async () => {
@@ -155,6 +161,24 @@ test('a refused request still shows the codes: the pending key is stored', async
 	await recovery.requestThroughOrgs(STRONG, ['o1', 'o2']);
 	expect(api.requestRecovery).toHaveBeenCalledTimes(2);
 	expect(vault.recoveryCodes).toHaveLength(8);
+	// The reason stays with its org, for the wait view.
+	expect([...recovery.requestErrors.keys()]).toEqual(['o1']);
+	expect(recovery.requestErrors.get('o1')).toMatchObject({ code: 'RC-NW' });
+
+	// Asked again for the same pending key; A-RA reaches the caller.
+	api.requestRecovery.mockReset();
+	api.requestRecovery
+		.mockRejectedValueOnce(apiError('A-RA', 403))
+		.mockResolvedValueOnce({ id: 'r2' });
+	await expect(recovery.retryRequest('o1')).rejects.toMatchObject({
+		code: 'A-RA',
+	});
+	await recovery.retryRequest('o1');
+	expect(api.requestRecovery.mock.calls).toEqual([
+		['o1', 3],
+		['o1', 3],
+	]);
+	expect(recovery.requestErrors.size).toBe(0);
 });
 
 test('unlocking with the old password while a key is pending shows the banner; cancel deletes the pending key', async () => {
@@ -169,9 +193,14 @@ test('unlocking with the old password while a key is pending shows the banner; c
 	keys.cancelPending
 		.mockRejectedValueOnce(apiError('K-PR', 403))
 		.mockResolvedValueOnce(undefined);
+	localStorage.setItem(
+		'wirevault.recoveryKey.u1',
+		JSON.stringify({ keyId: 3, publicKey: 'AwM=' })
+	);
 	await recovery.cancelPending();
 	expect(keys.cancelPending).toHaveBeenCalledTimes(2);
 	expect(recovery.pending).toBeNull();
+	expect(recovery.ownPendingKey()).toBeNull();
 
 	// Cancelled on another device meanwhile (K-PEND): the banner goes too;
 	// any other failure keeps it.
@@ -211,6 +240,16 @@ test('a K-PF on a proof locks the client with the key-changed message', async ()
 	expect(vault.status).toBe('locked');
 	expect(vault.keyChanged).toBe(true);
 	expect(() => vault.unlockedKeys()).toThrow('LOCKED');
+
+	// A lock that fails itself still reports K-PF.
+	crypto.unlockAccount.mockResolvedValue(4);
+	vaultApi.sendProof.mockResolvedValueOnce(undefined);
+	await vault.unlock('pw');
+	crypto.lockAll.mockRejectedValueOnce(new Error('worker gone'));
+	await expect(vault.withProof(action)).rejects.toMatchObject({
+		code: 'K-PF',
+	});
+	expect(vault.status).toBe('locked');
 
 	// The next unlock clears the message.
 	vaultApi.sendProof.mockResolvedValue(undefined);
@@ -320,6 +359,15 @@ test('an admin approval opens the recovery wrap with the org key, refuses when t
 		)
 	).rejects.toThrow('RECOVERY_MISMATCH');
 	expect(crypto.unwrapMembershipRecovery).not.toHaveBeenCalled();
+});
+
+test('the store refuses to approve the own request', async () => {
+	const { recovery } = admin();
+	await expect(
+		recovery.approve('o1', { ...request, userId: 'u1' }, listed())
+	).rejects.toThrow('RC-SELF');
+	expect(crypto.unwrapMembershipRecovery).not.toHaveBeenCalled();
+	expect(api.approve).not.toHaveBeenCalled();
 });
 
 test('a failed approval frees the opened membership key', async () => {

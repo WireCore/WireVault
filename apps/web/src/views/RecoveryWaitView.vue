@@ -1,27 +1,46 @@
 <script setup lang="ts">
-	import { onBeforeUnmount, onMounted, ref } from 'vue';
+	import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRouter } from 'vue-router';
-	import { Alert } from '@wirecore/wirelayer-vue';
+	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import Fingerprint from '../components/org/Fingerprint.vue';
 	import { useErrorText } from '../components/vault/errorText';
+	import { errorCode } from '../lib/errors';
 	import { getMyKeys, type PendingKey } from '../lib/keysApi';
 	import { recoveryOrgs, type RecoveryOrgDto } from '../lib/recoveryApi';
+	import { toB64 } from '../lib/vaultApi';
+	import { useRecoveryStore } from '../stores/recovery';
 
 	const POLL_MS = 30_000;
 
 	const { t } = useI18n();
 	const router = useRouter();
 	const errorText = useErrorText();
+	const recovery = useRecoveryStore();
 
+	// The key this device generated: only its fingerprint is read out.
+	const own = recovery.ownPendingKey();
 	const pending = ref<PendingKey | null>(null);
 	const orgs = ref<RecoveryOrgDto[]>([]);
+	// The server's key is not the one this device generated.
+	const substituted = ref(false);
 	const loaded = ref(false);
 	const error = ref('');
-	// The key id this page waits for, once seen as pending.
-	let waitFor: number | undefined;
+	const busy = ref(false);
+	// The org to ask again after the login password (403 A-RA).
+	const needLogin = ref<string | null>(null);
+	// The key id this page waits for.
+	let waitFor = own?.keyId;
 	let timer: ReturnType<typeof setInterval> | undefined;
+
+	const verified = computed(
+		() =>
+			!!own &&
+			pending.value?.keyId === own.keyId &&
+			pending.value.publicKey === own.publicKey
+	);
 
 	async function poll() {
 		try {
@@ -30,22 +49,48 @@
 				recoveryOrgs(),
 			]);
 			error.value = '';
-			if (!keys?.pending && keys?.keyId === waitFor) {
-				// Approved: the new master password opens the vault now.
+			orgs.value = list;
+			pending.value = keys?.pending ?? null;
+			if (pending.value) {
+				waitFor ??= pending.value.keyId;
+				substituted.value = !!own && !verified.value;
+				return;
+			}
+			if (keys && waitFor !== undefined && keys.keyId === waitFor) {
+				// Approved, but for another key than this device's: warn.
+				substituted.value =
+					!!own && toB64(keys.publicKey) !== own.publicKey;
+				if (substituted.value) return;
+				// The new master password opens the vault now.
 				clearInterval(timer);
+				recovery.forgetPendingKey();
 				await router.push({
 					name: 'unlock',
 					query: { recovered: '1' },
 				});
 				return;
 			}
-			pending.value = keys?.pending ?? null;
-			waitFor = pending.value?.keyId ?? waitFor;
-			orgs.value = list;
+			// Cancelled: nothing waits for this device's key any more.
+			substituted.value = false;
+			if (own) recovery.forgetPendingKey();
 		} catch (e) {
 			error.value = errorText(e);
 		} finally {
 			loaded.value = true;
+		}
+	}
+
+	async function retry(orgId: string, again = false) {
+		error.value = '';
+		busy.value = true;
+		try {
+			await recovery.retryRequest(orgId);
+			needLogin.value = null;
+			await poll();
+		} catch (e) {
+			needLogin.value = errorCode(e) === 'A-RA' && !again ? orgId : null;
+		} finally {
+			busy.value = false;
 		}
 	}
 
@@ -63,9 +108,25 @@
 	>
 		<div class="flex flex-col gap-4">
 			<Alert v-if="error" status="danger">{{ error }}</Alert>
-			<template v-if="pending">
-				<p>{{ t('recovery.readFingerprint') }}</p>
-				<Fingerprint :public-key="pending.publicKey" />
+			<Alert
+				v-if="substituted"
+				status="danger"
+				data-testid="key-mismatch"
+				>{{ t('recovery.keyMismatch') }}</Alert
+			>
+			<template v-else-if="pending">
+				<template v-if="verified">
+					<p>{{ t('recovery.readFingerprint') }}</p>
+					<Fingerprint :public-key="own!.publicKey" />
+				</template>
+				<Alert v-else status="info" data-testid="other-device">{{
+					t('recovery.otherDevice')
+				}}</Alert>
+				<ReauthPrompt
+					v-if="needLogin"
+					@done="retry(needLogin!, true)"
+					@cancel="needLogin = null"
+				/>
 				<ul class="flex flex-col gap-1">
 					<li
 						v-for="o in orgs"
@@ -73,11 +134,27 @@
 						data-testid="recovery-org"
 					>
 						{{ o.name }}:
-						{{
-							o.request?.userKeyId === pending.keyId
-								? t('recovery.requested')
-								: t('recovery.notRequested')
-						}}
+						<template
+							v-if="o.request?.userKeyId === pending.keyId"
+							>{{ t('recovery.requested') }}</template
+						>
+						<template v-else>
+							{{ t('recovery.notRequested') }}
+							<span v-if="recovery.requestErrors.has(o.orgId)">
+								({{
+									errorText(
+										recovery.requestErrors.get(o.orgId)
+									)
+								}})
+							</span>
+							<Button
+								v-if="verified"
+								variant="secondary"
+								:loading="busy"
+								@click="retry(o.orgId)"
+								>{{ t('recovery.retry') }}</Button
+							>
+						</template>
 					</li>
 				</ul>
 			</template>
