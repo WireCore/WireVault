@@ -14,6 +14,8 @@ export type MemberDto = {
 	// The membership key's public half (base64); null while the member waits.
 	key: null | { keyId: number; publicKey: string };
 	orgKeyGranted: boolean;
+	// Only filled for owners and admins.
+	recovery: boolean;
 };
 export type InvitationDto = {
 	id: string;
@@ -88,10 +90,19 @@ export const listInvitations = (orgId: string) =>
 	apiFetch<InvitationDto[]>(`${org(orgId)}/invitations`);
 
 /// Needs a fresh session (403 A-RA otherwise).
-export const setPolicy = (orgId: string, adminsSeeAllVaults: boolean) =>
-	apiFetch<void>(`${org(orgId)}/policy`, {
-		method: 'PATCH',
-		body: { adminsSeeAllVaults },
+export const setPolicy = (
+	orgId: string,
+	policy: { adminsSeeAllVaults?: boolean; recoveryEnabled?: boolean }
+) => apiFetch<void>(`${org(orgId)}/policy`, { method: 'PATCH', body: policy });
+
+/// The own membership key wrapped to the org key `orgKeyId`.
+export const putMembershipRecovery = (
+	orgId: string,
+	body: { orgKeyId: number; envelope: string }
+) =>
+	apiFetch<void>(`${org(orgId)}/membership-key/recovery`, {
+		method: 'PUT',
+		body,
 	});
 
 /// Newest first; `before` is the id of the last event of the previous page.

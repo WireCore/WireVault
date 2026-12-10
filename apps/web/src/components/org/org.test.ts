@@ -45,6 +45,7 @@ import AuditList from './AuditList.vue';
 import InviteDialog from './InviteDialog.vue';
 import MemberList from './MemberList.vue';
 import OrgSettings from './OrgSettings.vue';
+import RecoveryNotice from './RecoveryNotice.vue';
 import { useItemsStore } from '../../stores/items';
 import { useOrgsStore, type OrgInfo } from '../../stores/orgs';
 import { useSessionStore } from '../../stores/session';
@@ -329,7 +330,7 @@ const base = (over: Partial<OrgInfo> = {}) =>
 		name: 'Org',
 		slug: 'org',
 		role: 'owner',
-		policy: { adminsSeeAllVaults: true },
+		policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
 		orgKey: {
 			keyId: 1,
 			publicKey: 'AAAA',
@@ -352,7 +353,9 @@ test('the D36 switch needs a fresh session: A-RA asks for the password and retri
 	const { wrapper } = await mountIt(OrgSettings, { org: base() });
 	await wrapper.find('input[type=checkbox]').trigger('click');
 	await flushPromises();
-	expect(org.setPolicy).toHaveBeenCalledWith('o1', false);
+	expect(org.setPolicy).toHaveBeenCalledWith('o1', {
+		adminsSeeAllVaults: false,
+	});
 	const form = wrapper.find('form[data-testid=reauth-form]');
 	await form.find('input[type=password]').setValue('pw');
 	await form.trigger('submit');
@@ -464,4 +467,79 @@ test('audit log pages with before, translates actions and shows ip only in the d
 	expect(org.listAudit).toHaveBeenLastCalledWith('o1', 'e49', 50);
 	expect(wrapper.findAll('[data-testid=audit-row]')).toHaveLength(53);
 	expect(wrapper.find('[data-testid=audit-more]').exists()).toBe(false);
+});
+
+// Recovery
+
+test('the notice shows the org fingerprint and the state; the settings switch is disabled with D36 off and the D36 switch with recovery on', async () => {
+	const on = base({
+		policy: { adminsSeeAllVaults: true, recoveryEnabled: true },
+		membership: {
+			memberId: 'm1',
+			key: {
+				keyId: 1,
+				publicKey: 'BBBB',
+				privateWrap: 'w',
+				recovery: { orgKeyId: 1 },
+			},
+		},
+	});
+	const notice = await mountIt(RecoveryNotice, { org: on });
+	expect(notice.wrapper.text()).toContain(en.orgs.recoveryNotice);
+	expect(notice.wrapper.text()).toContain('aaaa bbbb');
+	expect(notice.wrapper.text()).toContain(en.orgs.recoveryReady);
+	const waiting = await mountIt(RecoveryNotice, {
+		org: base({
+			policy: { adminsSeeAllVaults: true, recoveryEnabled: true },
+		}),
+	});
+	expect(waiting.wrapper.text()).toContain(en.orgs.recoverySettingUp);
+	const off = await mountIt(RecoveryNotice, { org: base() });
+	expect(off.wrapper.find('[data-testid=recovery-notice]').exists()).toBe(
+		false
+	);
+	const noSeeAll = await mountIt(OrgSettings, {
+		org: base({
+			policy: { adminsSeeAllVaults: false, recoveryEnabled: false },
+		}),
+	});
+	expect(
+		noSeeAll.wrapper
+			.find(
+				'[data-testid=recovery-toggle] input, input[data-testid=recovery-toggle]'
+			)
+			.attributes('disabled')
+	).toBeDefined();
+	const withRec = await mountIt(OrgSettings, { org: on });
+	expect(
+		withRec.wrapper
+			.find(
+				'[data-testid=policy-toggle] input, input[data-testid=policy-toggle]'
+			)
+			.attributes('disabled')
+	).toBeDefined();
+});
+
+test('switching recovery on asks for re-authentication on A-RA and retries', async () => {
+	org.setPolicy
+		.mockRejectedValueOnce(
+			Object.assign(new Error('A-RA'), { code: 'A-RA' })
+		)
+		.mockResolvedValueOnce(undefined);
+	reauthenticate.mockResolvedValue(true);
+	const { wrapper } = await mountIt(OrgSettings, { org: base() });
+	await wrapper
+		.find(
+			'[data-testid=recovery-toggle] input, input[data-testid=recovery-toggle]'
+		)
+		.trigger('click');
+	await flushPromises();
+	expect(org.setPolicy).toHaveBeenCalledWith('o1', {
+		recoveryEnabled: true,
+	});
+	const form = wrapper.find('form[data-testid=reauth-form]');
+	await form.find('input[type=password]').setValue('pw');
+	await form.trigger('submit');
+	await flushPromises();
+	expect(org.setPolicy).toHaveBeenCalledTimes(2);
 });

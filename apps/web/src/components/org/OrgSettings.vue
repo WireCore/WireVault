@@ -45,10 +45,12 @@
 		}
 	}
 
-	const setSeeAll = (enabled: boolean) =>
+	const setFlag = (
+		policy: { adminsSeeAllVaults: boolean } | { recoveryEnabled: boolean }
+	) =>
 		act(async () => {
 			try {
-				await setPolicy(props.org.id, enabled);
+				await setPolicy(props.org.id, policy);
 				// The sync carries the policy.
 				await items.load();
 			} catch (e) {
@@ -56,6 +58,11 @@
 				throw e;
 			}
 		});
+
+	const setSeeAll = (adminsSeeAllVaults: boolean) =>
+		setFlag({ adminsSeeAllVaults });
+	const setRecovery = (recoveryEnabled: boolean) =>
+		setFlag({ recoveryEnabled });
 
 	async function sure(title: string, description: string, label: string) {
 		return confirm({
@@ -120,11 +127,30 @@
 			<Checkbox
 				:key="toggleKey"
 				:checked="org.policy.adminsSeeAllVaults"
+				:disabled="org.policy.recoveryEnabled"
 				data-testid="policy-toggle"
 				@update:checked="setSeeAll(!!$event)"
 				>{{ t('orgs.adminsSeeAll') }}</Checkbox
 			>
 			<p>{{ t('orgs.adminsSeeAllHint') }}</p>
+			<p v-if="org.policy.recoveryEnabled">
+				{{ t('orgs.seeAllNeedsNoRecovery') }}
+			</p>
+		</div>
+
+		<div v-if="org.role !== 'member'" class="flex flex-col gap-2">
+			<Checkbox
+				:key="toggleKey"
+				:checked="org.policy.recoveryEnabled"
+				:disabled="!org.policy.adminsSeeAllVaults"
+				data-testid="recovery-toggle"
+				@update:checked="setRecovery(!!$event)"
+				>{{ t('orgs.recovery') }}</Checkbox
+			>
+			<p>{{ t('orgs.recoveryHint') }}</p>
+			<p v-if="!org.policy.adminsSeeAllVaults">
+				{{ t('orgs.recoveryNeedsSeeAll') }}
+			</p>
 		</div>
 
 		<div class="flex flex-col gap-2">

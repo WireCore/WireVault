@@ -9,6 +9,7 @@ const OTHER_PK = new Uint8Array(32).fill(5);
 const crypto = vi.hoisted(() => ({
 	newKeyPair: vi.fn(),
 	wrapMembershipKey: vi.fn(),
+	wrapMembershipRecovery: vi.fn(),
 	unwrapMembershipKey: vi.fn(),
 	wrapOrgKey: vi.fn(),
 	unwrapOrgKey: vi.fn(),
@@ -19,6 +20,7 @@ const crypto = vi.hoisted(() => ({
 const orgApi = vi.hoisted(() => ({
 	putOrgKeys: vi.fn(),
 	putMembershipKey: vi.fn(),
+	putMembershipRecovery: vi.fn(),
 	listKeyRequests: vi.fn(),
 	listMembers: vi.fn(),
 	fulfilKeyRequest: vi.fn(),
@@ -63,13 +65,14 @@ const memberKey = {
 	keyId: 1,
 	publicKey: b64(MEMBER_PK),
 	privateWrap: 'wv1.member-wrap',
+	recovery: null,
 };
 const orgDto = (over: Partial<OrgDto> = {}): OrgDto => ({
 	id: 'o1',
 	name: 'Acme',
 	slug: 'acme-x',
 	role: 'owner',
-	policy: { adminsSeeAllVaults: true },
+	policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
 	orgKey: orgKey(true),
 	membership: { memberId: 'm1', key: memberKey },
 	teams: [],
@@ -485,4 +488,79 @@ test('org_key wraps only to the key the members list shows for that member; a di
 	await orgs.processKeyRequests();
 	expect(orgApi.fulfilKeyRequest).not.toHaveBeenCalled();
 	expect(orgs.lastError).toBeNull();
+});
+
+// Recovery wrap
+
+const withRecovery = (
+	recovery: { orgKeyId: number } | null,
+	over: Partial<OrgDto> = {}
+) =>
+	orgDto({
+		role: 'member',
+		policy: { adminsSeeAllVaults: true, recoveryEnabled: true },
+		membership: { memberId: 'm1', key: { ...memberKey, recovery } },
+		...over,
+	});
+
+async function syncWith(dto: OrgDto) {
+	const orgs = useOrgsStore();
+	await orgs.openChain([dto]);
+	api.sync.mockResolvedValue({ orgs: [dto] });
+	await orgs.afterSync();
+	return orgs;
+}
+
+test('with recovery on, an unlocked member wraps the opened membership key to the sync org key and stores it once', async () => {
+	crypto.wrapMembershipRecovery.mockResolvedValue('wv1.recovery');
+	await syncWith(withRecovery(null));
+	expect(crypto.wrapMembershipRecovery).toHaveBeenCalledWith(
+		20,
+		ORG_PK,
+		'o1',
+		1,
+		'm1',
+		1
+	);
+	expect(orgApi.putMembershipRecovery).toHaveBeenCalledOnce();
+	expect(orgApi.putMembershipRecovery).toHaveBeenCalledWith('o1', {
+		orgKeyId: 1,
+		envelope: 'wv1.recovery',
+	});
+});
+
+test('no wrap while the org key is stale or missing, with recovery off, or when the stored org key id is current', async () => {
+	const stale = { ...orgKey(false), stale: true };
+	await syncWith(withRecovery(null, { orgKey: stale }));
+	await syncWith(withRecovery(null, { orgKey: null }));
+	await syncWith(
+		withRecovery(null, {
+			policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
+		})
+	);
+	await syncWith(withRecovery({ orgKeyId: 1 }));
+	expect(crypto.wrapMembershipRecovery).not.toHaveBeenCalled();
+	expect(orgApi.putMembershipRecovery).not.toHaveBeenCalled();
+});
+
+test('an old recovery org key id leads to a new wrap after org key rotation', async () => {
+	crypto.wrapMembershipRecovery.mockResolvedValue('wv1.recovery');
+	await syncWith(
+		withRecovery(
+			{ orgKeyId: 1 },
+			{ orgKey: { ...orgKey(false), keyId: 2 } }
+		)
+	);
+	expect(orgApi.putMembershipRecovery).toHaveBeenCalledWith('o1', {
+		orgKeyId: 2,
+		envelope: 'wv1.recovery',
+	});
+});
+
+test('a failing recovery wrap is kept as the error and blocks nothing', async () => {
+	crypto.wrapMembershipRecovery.mockResolvedValue('wv1.recovery');
+	orgApi.putMembershipRecovery.mockRejectedValue(apiError('RO-ORD', 409));
+	const orgs = await syncWith(withRecovery(null));
+	expect(orgApi.listKeyRequests).toHaveBeenCalled();
+	expect(orgs.lastError).toMatchObject({ code: 'RO-ORD' });
 });

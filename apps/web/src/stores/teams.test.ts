@@ -82,7 +82,7 @@ const orgDto = (over: Partial<OrgDto> = {}): OrgDto => ({
 	name: 'Acme',
 	slug: 'acme-x',
 	role: 'owner',
-	policy: { adminsSeeAllVaults: true },
+	policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
 	orgKey: {
 		keyId: 1,
 		publicKey: b64(ORG_PK),
@@ -95,6 +95,7 @@ const orgDto = (over: Partial<OrgDto> = {}): OrgDto => ({
 			keyId: 1,
 			publicKey: b64(MEMBER_PK),
 			privateWrap: 'wv1.member-wrap',
+			recovery: null,
 		},
 	},
 	teams: [],
@@ -278,7 +279,11 @@ test('createTeam wraps to the own verified membership key and, with D36 on, to t
 	expect(items.load).toHaveBeenCalledOnce();
 
 	// D36 off: no org wrap.
-	await orgs.openChain([orgDto({ policy: { adminsSeeAllVaults: false } })]);
+	await orgs.openChain([
+		orgDto({
+			policy: { adminsSeeAllVaults: false, recoveryEnabled: false },
+		}),
+	]);
 	await teams.createTeam('o1', 'Dev');
 	const { key } = teamApi.createTeam.mock.lastCall?.[1] as {
 		key: TeamKeyBody;
