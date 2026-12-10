@@ -10,6 +10,7 @@ import {
 	resealItemBlob,
 	sealItem,
 	sealItemKey,
+	sealVaultKeyLink,
 	sealVaultName,
 	wrapVaultKey,
 } from '@wirevault/core-wasm';
@@ -54,6 +55,8 @@ type Rotation = {
 /// Sealed blobs of the new version, told apart from `SEALED`.
 const RESEALED = 'wv1.xc20p.CCCC.DDDD';
 const REWRAP = 'wv1.x25519-xc20p.AAAA.BBBB.DDDD';
+/// The new vault key sealed under the old one (vault key link).
+const LINK = 'wv1.xc20p.EEEE.FFFF';
 
 const ITEM = {
 	itemKey: SEALED,
@@ -91,6 +94,7 @@ async function startRotation(who: Who, vaultId: string, fromVersion = 1) {
 		fromVersion,
 		toVersion: fromVersion + 1,
 		name: RESEALED,
+		link: LINK,
 		grants: grantsFor(await recipientsOf(who, vaultId)),
 	});
 	expect(response.statusCode).toBe(204);
@@ -264,6 +268,7 @@ test('rotation start needs manage, the exact recipient set (RO-SET) and fromVers
 		fromVersion: 1,
 		toVersion: 2,
 		name: RESEALED,
+		link: LINK,
 		grants: all,
 		...over,
 	});
@@ -372,6 +377,7 @@ test('org grant recipient with a stale org key or a team grant with a stale team
 		fromVersion: 1,
 		toVersion: 2,
 		name: RESEALED,
+		link: LINK,
 		grants: [],
 	});
 	expect(codeOf(refused)).toEqual([409, 'RO-ORD']);
@@ -414,6 +420,7 @@ test('org grant recipient with a stale org key or a team grant with a stale team
 				fromVersion: 1,
 				toVersion: 2,
 				name: RESEALED,
+				link: LINK,
 				grants: grantsFor(recipients),
 			})
 		)
@@ -1360,6 +1367,7 @@ test('zero knowledge: after a rotation the DB dump holds no plaintext; old vault
 				fromVersion: 1,
 				toVersion: 2,
 				name: sealVaultName(vk2, V, 2, markers.vault),
+				link: sealVaultKeyLink(vk1, vk2, V, 1, 2),
 				grants: recipients.map((r) => ({
 					granteeType: r.granteeType,
 					granteeId: r.granteeId,
@@ -1421,4 +1429,148 @@ test('zero knowledge: after a rotation the DB dump holds no plaintext; old vault
 	for (const marker of Object.values(markers)) {
 		expect(dump).not.toContain(marker);
 	}
+});
+
+test('a fresh start needs the link (V-IP without); GET rotation and sync show it while rotating, a takeover keeps it, complete clears it; GET also shows keyStale and the sealed name', async () => {
+	const { owner, bob, orgId, vaultId } = await setup();
+	const { admin } = await addAdmin(owner, orgId);
+	await prisma.vault.update({
+		where: { id: vaultId },
+		data: { keyStale: true },
+	});
+	type Shown = Rotation & {
+		keyStale: boolean;
+		name: string;
+		rotating: null | { link: string };
+	};
+	const before = (await info(owner, vaultId)).json<Shown>();
+	expect(before).toMatchObject({
+		keyStale: true,
+		name: (await vaultRow(vaultId)).name,
+		rotating: null,
+	});
+	const body = {
+		fromVersion: 1,
+		toVersion: 2,
+		name: RESEALED,
+		grants: grantsFor(before.recipients),
+	};
+	expect(codeOf(await start(owner, vaultId, body))).toEqual([400, 'V-IP']);
+	expect(
+		(await start(owner, vaultId, { ...body, link: LINK })).statusCode
+	).toBe(204);
+	expect((await info(owner, vaultId)).json<Shown>()).toMatchObject({
+		keyStale: false,
+		name: RESEALED,
+		rotating: { by: owner.id, link: LINK },
+	});
+	// A writer reads the link through the sync.
+	const synced = (await api('GET', '/api/v1/sync', bob))
+		.json<{ vaults: { id: string; rotating: unknown }[] }>()
+		.vaults.find((v) => v.id === vaultId);
+	expect(synced?.rotating).toMatchObject({ by: owner.id, link: LINK });
+
+	// A takeover keeps the link of the start, whatever it sends.
+	await prisma.vault.update({
+		where: { id: vaultId },
+		data: { rotationHeartbeatAt: new Date(Date.now() - 11 * 60_000) },
+	});
+	expect(
+		(
+			await start(admin, vaultId, {
+				fromVersion: 1,
+				toVersion: 2,
+				link: RESEALED,
+			})
+		).statusCode
+	).toBe(204);
+	expect((await vaultRow(vaultId)).rotationLink).toBe(LINK);
+	expect((await complete(admin, vaultId)).statusCode).toBe(204);
+	expect((await vaultRow(vaultId)).rotationLink).toBeNull();
+	expect((await info(owner, vaultId)).json<Shown>().rotating).toBeNull();
+});
+
+test('GET rotation/items lists the pending live items with their history by id, pages with limit and after, needs write; a private vault is V-IP', async () => {
+	const { owner, bob, orgId, vaultId } = await setup();
+	const ids = [
+		await createItem(owner, vaultId),
+		await createItem(owner, vaultId),
+		await createItem(owner, vaultId),
+	].sort();
+	// The first one gets a history entry.
+	expect((await putItem(owner, ids[0], 1)).statusCode).toBe(200);
+	await startRotation(owner, vaultId);
+	type Page = {
+		items: {
+			id: string;
+			revision: number;
+			history: { revision: number }[];
+		}[];
+		next: string | null;
+	};
+	const page = (who: Who, query = '') =>
+		api('GET', `/api/v1/vaults/${vaultId}/rotation/items${query}`, who);
+
+	// bob has write.
+	const first = await page(bob, '?limit=2');
+	expect(first.statusCode).toBe(200);
+	const body = first.json<Page>();
+	expect(body.items.map((i) => i.id)).toEqual(ids.slice(0, 2));
+	expect(body.items[0]).toEqual({
+		id: ids[0],
+		revision: 2,
+		itemKey: SEALED,
+		itemKeyVersion: 1,
+		vaultKeyVersion: 1,
+		schemaVersion: 1,
+		data: SEALED,
+		history: [
+			{ revision: 1, itemKeyVersion: 1, schemaVersion: 1, data: SEALED },
+		],
+	});
+	expect(body.next).toBe(ids[1]);
+	const second = (await page(bob, `?limit=2&after=${ids[1]}`)).json<Page>();
+	expect(second.items.map((i) => i.id)).toEqual([ids[2]]);
+	expect(second.next).toBeNull();
+
+	// Rotated items drop out; one whose history is left on an older item key
+	// comes back.
+	expect(
+		(await batch(owner, vaultId, [await rotated(ids[0])])).statusCode
+	).toBe(200);
+	expect((await page(owner)).json<Page>().items.map((i) => i.id)).toEqual(
+		ids.slice(1)
+	);
+	await prisma.itemHistory.updateMany({
+		where: { itemId: ids[0] },
+		data: { itemKeyVersion: 1 },
+	});
+	expect((await page(owner)).json<Page>().items.map((i) => i.id)).toEqual(
+		ids
+	);
+
+	expect(codeOf(await page(owner, '?limit=51'))).toEqual([400, 'V-IP']);
+	// A reader may not rotate, so it does not get the list either.
+	const carol = await account('carol');
+	const carolId = await join(owner, orgId, carol, 'member');
+	await setMembershipKey(carol, orgId, pub(6));
+	expect(
+		(await shareWith(owner, vaultId, { memberId: carolId }, 'read', 2))
+			.statusCode
+	).toBe(201);
+	expect(codeOf(await page(carol))).toEqual([403, 'A-NATR']);
+	const own = uuid7();
+	expect(
+		(
+			await api('POST', '/api/v1/vaults', owner, {
+				id: own,
+				name: SEALED,
+				keyVersion: 1,
+				grant: { envelope: WRAP },
+			})
+		).statusCode
+	).toBe(201);
+	expect(
+		codeOf(await api('GET', `/api/v1/vaults/${own}/rotation/items`, owner))
+	).toEqual([400, 'V-IP']);
 });

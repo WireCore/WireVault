@@ -227,6 +227,9 @@ model Vault {
   rotatingTo          Int?
   rotationBy          String?
   rotationHeartbeatAt DateTime?
+  /// While a rotation runs: the new vault key sealed under the old one (vault
+  /// key link). Clients read the new key only through it.
+  rotationLink        String?       @db.VarChar(512)
   /// When the last rotation completed.
   rotatedAt           DateTime?
 
