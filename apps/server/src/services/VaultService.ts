@@ -1,6 +1,7 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { isManager, requireMember } from 'services/OrgService';
+import { assertOrgKeyId } from 'services/TeamKeyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { vaultDto } from 'utils/dto';
@@ -163,8 +164,10 @@ export async function requireAccess(
 /// Policy changes, removals and grant changes wait for each other on it;
 /// take it first in the transaction. Undefined while the org has no keys.
 export async function lockOrg(tx: Tx, orgId: string) {
-	const [row] = await tx.$queryRaw<{ adminsSeeAllVaults: unknown }[]>`
-		SELECT adminsSeeAllVaults FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
+	const [row] = await tx.$queryRaw<
+		{ adminsSeeAllVaults: unknown; keyId: number }[]
+	>`
+		SELECT adminsSeeAllVaults, keyId FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
 	return row;
 }
 
@@ -201,7 +204,7 @@ type CreateInput = {
 	keyVersion: number;
 	grant: { envelope: string };
 	orgId?: string;
-	orgGrant?: { envelope: string };
+	orgGrant?: { envelope: string; orgKeyId: number };
 };
 
 export async function create(userId: string, input: CreateInput) {
@@ -257,8 +260,9 @@ function createRows(userId: string, input: CreateInput) {
 }
 
 /// An organisation vault: `grant` is wrapped to the caller's membership key
-/// and becomes their member grant `manage`; `orgGrant` (wrapped to the org
-/// key) is required while D36 is on and refused while it is off.
+/// and becomes their member grant `manage`; `orgGrant` (wrapped to the
+/// current org key, 409 RO-VER for an older one) is required while D36 is on
+/// and refused while it is off.
 function createOrgRows(userId: string, orgId: string, input: CreateInput) {
 	const request = authRequest.getStore();
 	return prisma.$transaction(async (tx) => {
@@ -278,6 +282,9 @@ function createOrgRows(userId: string, orgId: string, input: CreateInput) {
 					? 'orgGrant is required'
 					: 'orgGrant must be absent'
 			);
+		}
+		if (input.orgGrant) {
+			assertOrgKeyId(input.orgGrant.orgKeyId, Number(orgKey.keyId));
 		}
 		const vault = await tx.vault.create({
 			data: {

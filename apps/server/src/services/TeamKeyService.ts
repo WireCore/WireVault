@@ -8,12 +8,29 @@ type Tx = Prisma.TransactionClient;
 export type TeamKeyInput = {
 	keyId: number;
 	publicKey: string;
-	grants: { granteeType: string; granteeId: string; envelope: string }[];
+	grants: {
+		granteeType: string;
+		granteeId: string;
+		envelope: string;
+		orgKeyId?: number;
+	}[];
 };
+
+/// An org wrap names the org key it was made for: 400 V-IP without it, 409
+/// RO-VER when the org key changed meanwhile (read under the org lock).
+export function assertOrgKeyId(orgKeyId: number | undefined, current: number) {
+	if (orgKeyId === undefined) {
+		throw new HttpError(400, ErrorCodes.INVALID_PAYLOAD, 'orgKeyId');
+	}
+	if (orgKeyId !== current) {
+		throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+	}
+}
 
 /// The first key of a team (409 T-KE if it has one): the public half and the
 /// private half wrapped to the caller's membership key and, exactly while D36
-/// is on, to the org key (400 V-IP for any other set of wraps). Every other
+/// is on, to the current org key (400 V-IP for any other set of wraps, 409
+/// RO-VER for a wrap to an older org key). Every other
 /// team member with a membership key then gets a `team_key` request. Call it
 /// under the org lock.
 export async function createTeamKey(
@@ -50,6 +67,9 @@ export async function createTeamKey(
 				? 'grants are the own member wrap and the org wrap'
 				: 'grants are the own member wrap'
 		);
+	}
+	for (const g of input.grants) {
+		if (g.granteeType === 'org') assertOrgKeyId(g.orgKeyId, orgKey.keyId);
 	}
 	await tx.teamKey.create({
 		data: { teamId: team.id, keyId: input.keyId, publicKey },

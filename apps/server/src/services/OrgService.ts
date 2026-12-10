@@ -171,6 +171,28 @@ export async function lastManagerViolations(
 	return vaults.map((v) => v.id);
 }
 
+/// Runs `change` and refuses it with 409 O-LM and `vaultIds` if it leaves
+/// vaults without a manager that had one (a team losing the last holder of
+/// its key, for example). Call it under the org lock; the error rolls the
+/// transaction back.
+export async function keepingManagers<T>(
+	tx: Tx,
+	orgId: string,
+	change: () => Promise<T>
+) {
+	const before = new Set(await lastManagerViolations(tx, orgId));
+	const result = await change();
+	const vaultIds = (await lastManagerViolations(tx, orgId)).filter(
+		(id) => !before.has(id)
+	);
+	if (vaultIds.length > 0) {
+		throw new HttpError(409, ErrorCodes.ORG_LAST_MANAGER, undefined, {
+			vaultIds,
+		});
+	}
+	return result;
+}
+
 /// `org_key` requests for the owners and admins of the organisation that have
 /// a membership key but no grant of the org key (only for `memberId`, if
 /// given). The unique index drops duplicates.
@@ -405,6 +427,27 @@ export async function assertDemotionKeepsTeamKeys(member: MemberRef) {
 	}
 }
 
+/// A demoted owner or admin loses the org key grant (the org key becomes
+/// stale) and the wraps of teams they are not in.
+async function demote(tx: Tx, member: MemberRef, actorUserId: string | null) {
+	const orgId = member.organizationId;
+	const revoked = await tx.orgKeyGrant.deleteMany({
+		where: { memberId: member.id },
+	});
+	if (revoked.count > 0) {
+		await orgKeyLost(tx, orgId);
+		await record(tx, {
+			orgId,
+			actorUserId,
+			action: 'orgkey.revoke',
+			targetType: 'member',
+			targetId: member.id,
+			request: authRequest.getStore(),
+		});
+	}
+	await leaveTeams(tx, member, await wrapsOutsideTeams(tx, member));
+}
+
 /// The O-LK and T-LK refusals of a demotion, or null.
 async function demotionRefusal(tx: Tx, member: MemberRef) {
 	try {
@@ -425,8 +468,9 @@ async function demotionRefusal(tx: Tx, member: MemberRef) {
 /// The before hook refuses a demotion of the last key holder, but two
 /// demotions can pass it together: under the org lock the check runs again,
 /// and a demotion that would now take the last holder of the org key (O-LK)
-/// or of a team key (T-LK) is reverted to `previousRole` (audit
-/// `member.role.revert`) and answered with that 409.
+/// or of a team key (T-LK), or leave a vault without a manager because a
+/// dropped wrap was a team's last (O-LM), is undone and reverted to
+/// `previousRole` (audit `member.role.revert`) and answered with that 409.
 export async function roleChanged(
 	member: MemberRef & { role: string },
 	previousRole: string,
@@ -437,7 +481,25 @@ export async function roleChanged(
 	const refused = await prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
 		const demoted = isManager(previousRole) && !isManager(member.role);
-		const refusal = demoted ? await demotionRefusal(tx, member) : null;
+		let refusal = demoted ? await demotionRefusal(tx, member) : null;
+		if (demoted && !refusal) {
+			await tx.$executeRaw`SAVEPOINT demotion`;
+			refusal = await keepingManagers(tx, orgId, () =>
+				demote(tx, member, actorUserId)
+			).then(
+				() => null,
+				async (error: unknown) => {
+					if (
+						!(error instanceof HttpError) ||
+						error.code !== ErrorCodes.ORG_LAST_MANAGER
+					) {
+						throw error;
+					}
+					await tx.$executeRaw`ROLLBACK TO SAVEPOINT demotion`;
+					return error;
+				}
+			);
+		}
 		if (refusal) {
 			await tx.member.update({
 				where: { id: member.id },
@@ -453,23 +515,6 @@ export async function roleChanged(
 				request,
 			});
 			return refusal;
-		}
-		if (demoted) {
-			const revoked = await tx.orgKeyGrant.deleteMany({
-				where: { memberId: member.id },
-			});
-			if (revoked.count > 0) {
-				await orgKeyLost(tx, orgId);
-				await record(tx, {
-					orgId,
-					actorUserId,
-					action: 'orgkey.revoke',
-					targetType: 'member',
-					targetId: member.id,
-					request,
-				});
-			}
-			await leaveTeams(tx, member, await wrapsOutsideTeams(tx, member));
 		}
 		if (!isManager(previousRole) && isManager(member.role)) {
 			await requestOrgKey(tx, orgId, member.id);

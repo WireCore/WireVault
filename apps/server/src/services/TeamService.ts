@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import prisma from 'database';
 import { authRequest, record, type AuditAction } from 'services/AuditService';
-import { isManager, requireMember } from 'services/OrgService';
+import { isManager, keepingManagers, requireMember } from 'services/OrgService';
 import {
 	createTeamKey,
 	requestTeamKey,
@@ -281,7 +281,8 @@ export async function teamKeysLost(tx: Tx, teamIds: string[]) {
 	});
 }
 
-/// Removes a member from a custom team (409 T-LK for the last key holder).
+/// Removes a member from a custom team (409 T-LK for the last key holder,
+/// 409 O-LM if a vault the team manages would be left without a manager).
 export async function removeMember(
 	tx: Tx,
 	team: Team,
@@ -290,7 +291,9 @@ export async function removeMember(
 ) {
 	if (team.kind === 'all') throw allMembers();
 	await assertNotSoleTeamKeyHolder(tx, team.id, member);
-	await leaveTeams(tx, member, [team.id]);
+	await keepingManagers(tx, team.organizationId, () =>
+		leaveTeams(tx, member, [team.id])
+	);
 	await audit(tx, team, actorUserId, 'team.member.remove', {
 		memberId: member.id,
 	});

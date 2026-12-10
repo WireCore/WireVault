@@ -11,7 +11,10 @@ export default (fastify: FastifyInstance) => {
 		listForUser(await requireUnlockedUser(request))
 	);
 
-	fastify.post<{ Params: { id: string }; Body: { envelope: string } }>(
+	fastify.post<{
+		Params: { id: string };
+		Body: { envelope: string; orgKeyId?: number };
+	}>(
 		'/api/v1/key-requests/:id',
 		{
 			schema: {
@@ -24,7 +27,11 @@ export default (fastify: FastifyInstance) => {
 					type: 'object',
 					required: ['envelope'],
 					additionalProperties: false,
-					properties: { envelope: wrapped },
+					properties: {
+						envelope: wrapped,
+						// For wraps to the org key: the org key id used.
+						orgKeyId: { type: 'integer', minimum: 1 },
+					},
 				},
 			},
 		},
@@ -32,7 +39,12 @@ export default (fastify: FastifyInstance) => {
 			const userId = await requireUnlockedUser(request);
 			// The audit events of the fulfilment carry address and user agent.
 			await authRequest.run(request, () =>
-				fulfil(userId, request.params.id, request.body.envelope)
+				fulfil(
+					userId,
+					request.params.id,
+					request.body.envelope,
+					request.body.orgKeyId
+				)
 			);
 			return reply.status(204).send();
 		}

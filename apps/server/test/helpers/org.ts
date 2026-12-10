@@ -192,12 +192,12 @@ export const uuid7 = () => {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7${rest.slice(0, 3)}-8${rest.slice(3, 6)}-${rest.slice(6, 18)}`;
 };
 
-/// POST /api/v1/vaults for an organisation; the org grant unless `orgGrant`
-/// is false.
+/// POST /api/v1/vaults for an organisation; the org grant (wrapped to the
+/// org key `orgKeyId`, default 1) unless `orgGrant` is false.
 export const createOrgVault = (
 	who: Who,
 	orgId: string,
-	opts: { id?: string; orgGrant?: boolean } = {}
+	opts: { id?: string; orgGrant?: boolean; orgKeyId?: number } = {}
 ) =>
 	api('POST', '/api/v1/vaults', who, {
 		id: opts.id ?? uuid7(),
@@ -205,5 +205,7 @@ export const createOrgVault = (
 		keyVersion: 1,
 		orgId,
 		grant: { envelope: WRAP },
-		...(opts.orgGrant !== false && { orgGrant: { envelope: WRAP } }),
+		...(opts.orgGrant !== false && {
+			orgGrant: { envelope: WRAP, orgKeyId: opts.orgKeyId ?? 1 },
+		}),
 	});

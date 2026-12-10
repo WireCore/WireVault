@@ -33,11 +33,20 @@ const key = objectOf({
 		type: 'array',
 		minItems: 1,
 		maxItems: 2,
-		items: objectOf({
-			granteeType: { type: 'string', enum: ['member', 'org'] },
-			granteeId: short,
-			envelope: wrapped,
-		}),
+		items: {
+			...objectOf({
+				granteeType: { type: 'string', enum: ['member', 'org'] },
+				granteeId: short,
+				envelope: wrapped,
+			}),
+			properties: {
+				granteeType: { type: 'string', enum: ['member', 'org'] },
+				granteeId: short,
+				envelope: wrapped,
+				// The org key id an org wrap was made for.
+				orgKeyId: { type: 'integer', minimum: 1 },
+			},
+		},
 	},
 });
 

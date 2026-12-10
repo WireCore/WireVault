@@ -14,7 +14,7 @@ import {
 	listMembers,
 	setPolicy,
 } from 'services/OrgService';
-import { wrapped } from 'utils/schemas';
+import { version, wrapped } from 'utils/schemas';
 
 type Params = { Params: { orgId: string } };
 
@@ -110,11 +110,19 @@ export default (fastify: FastifyInstance) => {
 				publicKey: string;
 				grants: { memberId: string; envelope: string }[];
 				teamOrgGrants?: { teamId: string; envelope: string }[];
+				vaultOrgGrants?: {
+					vaultId: string;
+					keyVersion: number;
+					envelope: string;
+				}[];
 			};
 		}
 	>(
 		'/api/v1/orgs/:orgId/keys/rekey',
 		{
+			// shortcut: one request re-wraps every org vault (at most 5000, about
+			// 600 bytes each); batch it if organisations grow past that.
+			bodyLimit: 4 * 1024 * 1024,
 			schema: {
 				params,
 				body: {
@@ -149,6 +157,21 @@ export default (fastify: FastifyInstance) => {
 								additionalProperties: false,
 								properties: {
 									teamId: { type: 'string', maxLength: 64 },
+									envelope: wrapped,
+								},
+							},
+						},
+						// Vault keys wrapped to the new org key (stale case).
+						vaultOrgGrants: {
+							type: 'array',
+							maxItems: 5000,
+							items: {
+								type: 'object',
+								required: ['vaultId', 'keyVersion', 'envelope'],
+								additionalProperties: false,
+								properties: {
+									vaultId: { type: 'string', maxLength: 64 },
+									keyVersion: version,
 									envelope: wrapped,
 								},
 							},
