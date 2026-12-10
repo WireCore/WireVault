@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="de">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ member }} bittet in {{ organisation }} um Wiederherstellung</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ member }} hat Master-Passwort und Recovery-Codes verloren und bittet die Owner und Admins von {{ organisation }}, das Konto wiederherzustellen.
+		</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Fingerprint des neuen Kontoschlüssels von {{ member }}:<br />
+			<code style="font-size: 15px">{{ fingerprint }}</code>
+		</p>
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			Bestätige erst, wenn du mit {{ member }} persönlich oder telefonisch gesprochen und den Fingerprint verglichen hast.
+		</p>
+	</body>
+</html>

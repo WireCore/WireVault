@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
+import { releaseAfter } from '../../src/services/OrgService';
 import {
 	WRAP,
 	type Who,
@@ -188,7 +189,7 @@ test('recovery cannot be switched on while D36 is off, and D36 cannot be switche
 	});
 });
 
-test('switching recovery off deletes every recovery wrap of the org', async () => {
+test('switching recovery off deletes every recovery wrap and every open recovery request of the org; the recovery org key id stays', async () => {
 	const { owner, member, orgId, ownerId, plainId } = await setup();
 	expect(
 		(await policy(owner, orgId, { recoveryEnabled: true })).statusCode
@@ -201,16 +202,23 @@ test('switching recovery off deletes every recovery wrap of the org', async () =
 		})
 	).toBe(2);
 
+	await prisma.recoveryRequest.create({
+		data: { orgId, memberId: plainId, userKeyId: 2, membershipKeyId: 1 },
+	});
+
 	expect(
 		(await policy(owner, orgId, { recoveryEnabled: false })).statusCode
 	).toBe(204);
 
 	for (const id of [ownerId, plainId]) {
+		// The key was wrapped to org key 1 once (see the stale rule).
 		expect(await keyOf(id)).toMatchObject({
 			recoveryWrap: null,
-			recoveryOrgKeyId: null,
+			recoveryOrgKeyId: 1,
 		});
 	}
+	expect(await prisma.recoveryRequest.count({ where: { orgId } })).toBe(0);
+	expect((await syncOrg(member, orgId)).membership.key?.recovery).toBeNull();
 });
 
 test('a member stores a recovery wrap for the current org key; RC-OFF when off, RO-VER for an old org key id, RO-ORD while the org key is stale', async () => {
@@ -225,7 +233,7 @@ test('a member stores a recovery wrap for the current org key; RC-OFF when off, 
 	).toBe(204);
 
 	expect(codeOf(await putRecovery(stranger, orgId))).toEqual([404, 'O-NF']);
-	expect(codeOf(await putRecovery(noKey, orgId))).toEqual([409, 'M-VER']);
+	expect(codeOf(await putRecovery(noKey, orgId))).toEqual([409, 'M-NK']);
 	expect(codeOf(await putRecovery(member, orgId, 2))).toEqual([
 		409,
 		'RO-VER',
@@ -301,6 +309,14 @@ test('the sync shows recoveryEnabled, the own recovery org key id and stale; the
 		data: { recoveryOrgKeyId: 0 },
 	});
 	expect((await recovery(owner))[plainId]).toBe(false);
+	expect((await syncOrg(member, orgId)).membership.key?.recovery).toBeNull();
+	// Nor does a deleted wrap whose org key id stayed.
+	await prisma.membershipKey.update({
+		where: { memberId: plainId },
+		data: { recoveryWrap: null, recoveryOrgKeyId: 1 },
+	});
+	expect((await recovery(owner))[plainId]).toBe(false);
+	expect((await syncOrg(member, orgId)).membership.key?.recovery).toBeNull();
 });
 
 test('rotating the org key deletes recovery wraps to the old key id', async () => {
@@ -320,7 +336,7 @@ test('rotating the org key deletes recovery wraps to the old key id', async () =
 	for (const id of [ownerId, plainId]) {
 		expect(await keyOf(id)).toMatchObject({
 			recoveryWrap: null,
-			recoveryOrgKeyId: null,
+			recoveryOrgKeyId: 1,
 		});
 	}
 	expect((await syncOrg(member, orgId)).membership.key?.recovery).toBeNull();
@@ -383,6 +399,64 @@ test('removing or demoting an org key holder while recovery is on marks every me
 		expect((await keyOf(adminId)).stale).toBe(true);
 		expect((await keyOf(plainId)).stale).toBe(true);
 	}
+});
+
+test('a membership key once wrapped to the org key becomes stale when a holder goes, even after recovery was switched off', async () => {
+	const { owner, member, orgId, adminId, plainId } = await setup();
+	expect(
+		(await policy(owner, orgId, { recoveryEnabled: true })).statusCode
+	).toBe(204);
+	expect((await putRecovery(member, orgId)).statusCode).toBe(204);
+	expect(
+		(await policy(owner, orgId, { recoveryEnabled: false })).statusCode
+	).toBe(204);
+
+	expect((await removeMember(owner, orgId, adminId)).statusCode).toBe(200);
+
+	// The departed admin could open the wrap while it existed.
+	expect(await keyOf(plainId)).toMatchObject({
+		recoveryWrap: null,
+		stale: true,
+	});
+});
+
+test('an org key holder leaving marks the membership keys once wrapped to the org key stale', async () => {
+	const { owner, admin, member, orgId, plainId } = await setup();
+	const other = await account('other');
+	const otherId = await join(owner, orgId, other, 'member');
+	await setMembershipKey(other, orgId, pub(5));
+	expect(
+		(await policy(owner, orgId, { recoveryEnabled: true })).statusCode
+	).toBe(204);
+	expect((await putRecovery(member, orgId)).statusCode).toBe(204);
+
+	expect(
+		(await auth('organization/leave', admin, { organizationId: orgId }))
+			.statusCode
+	).toBe(200);
+
+	expect((await orgKeyOf(orgId)).stale).toBe(true);
+	expect((await keyOf(plainId)).stale).toBe(true);
+	expect((await keyOf(otherId)).stale).toBe(false);
+});
+
+test('releaseAfter marks the membership keys once wrapped to the org key stale for a member granted the current org key', async () => {
+	const { owner, member, orgId, adminId, plainId } = await setup();
+	expect(
+		(await policy(owner, orgId, { recoveryEnabled: true })).statusCode
+	).toBe(204);
+	expect((await putRecovery(member, orgId)).statusCode).toBe(204);
+	// As if the cascade of the member row had taken the grant: only the
+	// orgkey.grant event tells.
+	await prisma.orgKeyGrant.deleteMany({ where: { memberId: adminId } });
+	const admin = await prisma.member.findUniqueOrThrow({
+		where: { id: adminId },
+	});
+
+	await releaseAfter(admin);
+
+	expect((await orgKeyOf(orgId)).stale).toBe(true);
+	expect((await keyOf(plainId)).stale).toBe(true);
 });
 
 test('the policy change writes org.policy.update with recoveryEnabled; the wrap writes member.recovery.wrap', async () => {

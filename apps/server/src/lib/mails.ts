@@ -11,7 +11,11 @@ export type MailKind =
 	| 'invitation'
 	| 'organisation-invitation'
 	| 'org-key-granted'
-	| 'two-factor-reset';
+	| 'two-factor-reset'
+	| RecoveryMailKind;
+
+type RecoveryMailKind =
+	'recovery-requested' | 'recovery-request' | 'account-recovered';
 
 const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	'email-verification': {
@@ -37,6 +41,18 @@ const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	'two-factor-reset': {
 		en: 'Your two-factor sign-in was reset',
 		de: 'Deine Zwei-Faktor-Anmeldung wurde zurückgesetzt',
+	},
+	'recovery-requested': {
+		en: 'Account recovery requested',
+		de: 'Kontowiederherstellung angefragt',
+	},
+	'recovery-request': {
+		en: 'A member asks to recover their account',
+		de: 'Ein Mitglied bittet um die Wiederherstellung seines Kontos',
+	},
+	'account-recovered': {
+		en: 'Your account was recovered',
+		de: 'Dein Konto wurde wiederhergestellt',
 	},
 };
 
@@ -104,5 +120,19 @@ export async function sendOrgKeyGrantedMail(
 ) {
 	await sendTemplatedMail('org-key-granted', to, locale, data).catch(
 		(error: unknown) => app.log.error(error, 'Org key mail not sent')
+	);
+}
+
+/// The account recovery mails: to the account when a pending key is set up
+/// and when an org restored it, to the org's key holders on a request.
+/// Logged, not thrown: the change is committed, and the audit log has it.
+export async function sendRecoveryMail(
+	kind: RecoveryMailKind,
+	to: string,
+	locale: Locale,
+	data: Record<string, string>
+) {
+	await sendTemplatedMail(kind, to, locale, data).catch((error: unknown) =>
+		app.log.error(error, 'Recovery mail not sent')
 	);
 }

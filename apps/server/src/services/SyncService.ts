@@ -94,14 +94,13 @@ async function listOrgs(userId: string) {
 						keyId: m.membershipKey.keyId,
 						publicKey: toBase64(m.membershipKey.publicKey),
 						privateWrap: m.membershipKey.privateWrap,
-						// Without the wrap: the own client never opens it.
+						// A wrap to the current org key, without the wrap: the
+						// own client never opens it.
 						recovery:
-							m.membershipKey.recoveryOrgKeyId === null
-								? null
-								: {
-										orgKeyId:
-											m.membershipKey.recoveryOrgKeyId,
-									},
+							m.membershipKey.recoveryWrap !== null &&
+							m.membershipKey.recoveryOrgKeyId === key?.keyId
+								? { orgKeyId: key.keyId }
+								: null,
 						stale: m.membershipKey.stale,
 					},
 				},

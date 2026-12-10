@@ -22,6 +22,7 @@ const prismaMock = {
 	session: model(),
 	userKeys: model(),
 	userKeyWrap: model(),
+	inactiveUserKey: model(),
 	keyChallenge: model(),
 	sessionKeyProof: model(),
 	instanceInvite: model(),

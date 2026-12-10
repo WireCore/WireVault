@@ -7,7 +7,7 @@ import { HttpError } from 'utils/http';
 
 /// The caller's membership key wrapped to the current org key
 /// (`wirevault/membership-recovery/v1`), replacing an older recovery wrap.
-/// 409 RC-OFF while recovery is off, M-VER without a membership key, RO-VER
+/// 409 RC-OFF while recovery is off, M-NK without a membership key, RO-VER
 /// for another org key id, RO-ORD while the org key is stale (a departed
 /// holder could open the wrap).
 export async function setRecoveryWrap(
@@ -26,7 +26,7 @@ export async function setRecoveryWrap(
 		const key = await tx.membershipKey.findUnique({
 			where: { memberId: member.id },
 		});
-		if (!key) throw new HttpError(409, ErrorCodes.MEMBER_KEY_VERSION);
+		if (!key) throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
 		if (input.orgKeyId !== orgKey.keyId) {
 			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
 		}
