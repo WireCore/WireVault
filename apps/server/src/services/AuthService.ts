@@ -36,14 +36,14 @@ export async function requireFreshUser(
 	return user.id;
 }
 
-/// The user and the account key id this session has proven (see
+/// The user, the session and the account key id it has proven (see
 /// KeyProofService): 403 K-PR without a proof of the active key, so after a
 /// key switch a proof of the old key no longer counts.
 export async function requireUnlocked(request: FastifyRequest) {
 	const { user, session: current } = await session(request);
 	const keyId = await provenKeyId(user.id, current.id);
 	if (keyId === null) throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
-	return { userId: user.id, keyId };
+	return { userId: user.id, keyId, sessionId: current.id };
 }
 
 /// Like `requireUser`, but this session must have passed the possession proof

@@ -1,0 +1,693 @@
+import { beforeEach, expect, test } from 'vitest';
+import prisma from '../../src/database';
+import { call } from '../helpers/app';
+import { cookies } from '../helpers/authFlow';
+import {
+	SEALED,
+	WRAP,
+	type Who,
+	account,
+	api,
+	createOrg,
+	createOrgVault,
+	memberId,
+	pub,
+	resetDatabase,
+	setKeys,
+	uuid7,
+} from '../helpers/org';
+
+/// Restoring the data of a sealed account key, deleting it, deleting a
+/// locked private vault and rotating the account key (phase 2c, task 4).
+
+const NEW_WRAP = 'wv1.x25519-xc20p.AAAA.BBBB.DDDD';
+const NEW_SEALED = 'wv1.xc20p.AAAA.CCCC';
+
+const codeOf = (r: { statusCode: number; json: () => { code?: string } }) => [
+	r.statusCode,
+	r.json().code,
+];
+
+const b64 = (bytes: number) => Buffer.alloc(bytes, 1).toString('base64');
+const wrap = (label?: string) => ({
+	kdfSalt: b64(16),
+	kdfParams: { m: 65536, t: 3, p: 1 },
+	envelope: SEALED,
+	...(label ? { label } : {}),
+});
+const wraps = () => ({
+	password: wrap(),
+	recovery: Array.from({ length: 8 }, (_, i) => wrap(`CODE${i}`)),
+});
+
+/// A signed-in account with account key 1 and an unlocked session.
+async function user(name: string) {
+	const who = await account(name);
+	const created = await api('POST', '/api/v1/keys/me', who, {
+		publicKey: pub(5),
+		...wraps(),
+	});
+	expect(created.statusCode).toBe(201);
+	return who;
+}
+
+/// What an approved recovery leaves (RecoveryService.activatePending): the
+/// active key sealed with its wraps, the next one active and proven.
+async function seal(who: Who) {
+	const key = await prisma.userKeys.findUniqueOrThrow({
+		where: { userId: who.id },
+	});
+	await prisma.inactiveUserKey.create({
+		data: {
+			userId: who.id,
+			keyId: key.keyId,
+			state: 'sealed',
+			publicKey: key.publicKey,
+		},
+	});
+	await prisma.userKeyWrap.updateMany({
+		where: { userId: who.id },
+		data: { state: 'sealed' },
+	});
+	await prisma.userKeys.update({
+		where: { userId: who.id },
+		data: {
+			keyId: key.keyId + 1,
+			publicKey: Buffer.from(pub(6), 'base64'),
+		},
+	});
+	await prisma.sessionKeyProof.updateMany({
+		where: { session: { userId: who.id } },
+		data: { keyId: key.keyId + 1 },
+	});
+	return key.keyId;
+}
+
+async function privateVault(who: Who) {
+	const id = uuid7();
+	const created = await api('POST', '/api/v1/vaults', who, {
+		id,
+		name: SEALED,
+		keyVersion: 1,
+		grant: { envelope: WRAP },
+	});
+	expect(created.statusCode).toBe(201);
+	return id;
+}
+
+/// An item with one history entry and the user's meta.
+async function item(who: Who, vaultId: string) {
+	const id = uuid7();
+	await prisma.item.create({
+		data: {
+			id,
+			vaultId,
+			itemKey: SEALED,
+			vaultKeyVersion: 1,
+			schemaVersion: 1,
+			data: SEALED,
+			history: {
+				create: {
+					revision: 1,
+					itemKeyVersion: 1,
+					schemaVersion: 1,
+					data: SEALED,
+				},
+			},
+			userMeta: { create: { userId: who.id, data: SEALED } },
+		},
+	});
+	return id;
+}
+
+async function folder(who: Who) {
+	const id = uuid7();
+	await prisma.folder.create({ data: { id, userId: who.id, name: SEALED } });
+	return id;
+}
+
+let signIns = 0;
+
+/// A second signed-in, unlocked session of `who`; its cookie.
+async function secondSession(who: Who) {
+	const signedIn = await call('POST', '/api/auth/sign-in/email', {
+		remoteAddress: `10.15.0.${++signIns}`,
+		payload: {
+			email: `${who.name}@example.com`,
+			password: 'correct horse',
+		},
+	});
+	expect(signedIn.statusCode).toBe(200);
+	const key = await prisma.userKeys.findUniqueOrThrow({
+		where: { userId: who.id },
+	});
+	const session = await prisma.session.findFirstOrThrow({
+		where: { userId: who.id },
+		orderBy: { createdAt: 'desc' },
+	});
+	await prisma.sessionKeyProof.create({
+		data: {
+			sessionId: session.id,
+			verifiedAt: new Date(),
+			keyId: key.keyId,
+		},
+	});
+	return { ...who, cookie: cookies(signedIn) };
+}
+
+type Merge = {
+	grants?: { vaultId: string; keyVersion: number; envelope: string }[];
+	membershipKeys?: { memberId: string; privateWrap: string }[];
+	folders?: { id: string; name: string }[];
+	metas?: { itemId: string; data: string }[];
+};
+const merge = (who: Who, keyId: number, body: Merge) =>
+	api('POST', `/api/v1/keys/me/sealed/${keyId}/merge`, who, {
+		grants: [],
+		membershipKeys: [],
+		folders: [],
+		metas: [],
+		...body,
+	});
+const envelopes = (who: Who) => api('GET', '/api/v1/keys/me/envelopes', who);
+const dropSealed = (who: Who, keyId: number) =>
+	api('DELETE', `/api/v1/keys/me/sealed/${keyId}`, who);
+const deleteVault = (who: Who, id: string, query = '') =>
+	api('DELETE', `/api/v1/vaults/${id}${query}`, who, undefined, {
+		'if-match': '"1"',
+	});
+
+type Rotate = {
+	keyId?: number;
+	grants: { vaultId: string; keyVersion: number; envelope: string }[];
+	membershipKeys: { memberId: string; privateWrap: string }[];
+};
+const rotate = (who: Who, body: Rotate) =>
+	api('POST', '/api/v1/keys/me/rotate', who, {
+		keyId: 2,
+		publicKey: pub(8),
+		...wraps(),
+		password: { ...wrap(), envelope: NEW_SEALED },
+		dataKeyWrap: NEW_WRAP,
+		...body,
+	});
+
+const audits = (action: string) =>
+	prisma.auditEvent.findMany({ where: { action } });
+
+/// The own user grants and membership keys, re-wrapped.
+async function fullSet(who: Who) {
+	const body = (await envelopes(who)).json<{
+		grants: { vaultId: string; keyVersion: number }[];
+		membershipKeys: { memberId: string }[];
+	}>();
+	return {
+		grants: body.grants.map((g) => ({
+			vaultId: g.vaultId,
+			keyVersion: g.keyVersion,
+			envelope: NEW_WRAP,
+		})),
+		membershipKeys: body.membershipKeys.map((m) => ({
+			memberId: m.memberId,
+			privateWrap: NEW_WRAP,
+		})),
+	};
+}
+
+beforeEach(resetDatabase);
+
+test('merge re-wraps own user grants, membership keys, folders and metas of a sealed key in batches; foreign ids are 404; folders and metas get a new revision', async () => {
+	const me = await user('me');
+	const other = await user('other');
+	const vaultId = await privateVault(me);
+	const itemId = await item(me, vaultId);
+	const folderId = await folder(me);
+	const orgId = await createOrg(me);
+	await setKeys(me, orgId);
+	const mine = await memberId(orgId, me);
+	const foreignVault = await privateVault(other);
+	const foreignOrg = await createOrg(other);
+	await setKeys(other, foreignOrg);
+	const foreignMember = await memberId(foreignOrg, other);
+	const foreignFolder = await folder(other);
+	const foreignItem = await item(other, foreignVault);
+	const keyId = await seal(me);
+
+	const listed = await envelopes(me);
+	expect(listed.statusCode).toBe(200);
+	expect(listed.json()).toEqual({
+		grants: [{ vaultId, keyVersion: 1, envelope: WRAP }],
+		membershipKeys: [
+			{ memberId: mine, orgId, keyId: 1, privateWrap: WRAP },
+		],
+	});
+
+	const grant = { vaultId, keyVersion: 1, envelope: NEW_WRAP };
+	expect(
+		codeOf(
+			await merge(me, keyId, {
+				grants: [{ ...grant, vaultId: foreignVault }],
+			})
+		)
+	).toEqual([404, 'VA-NF']);
+	expect(
+		codeOf(
+			await merge(me, keyId, {
+				membershipKeys: [
+					{ memberId: foreignMember, privateWrap: NEW_WRAP },
+				],
+			})
+		)
+	).toEqual([404, 'K-NF']);
+	expect(
+		codeOf(
+			await merge(me, keyId, {
+				folders: [{ id: foreignFolder, name: NEW_SEALED }],
+			})
+		)
+	).toEqual([404, 'F-NF']);
+	expect(
+		codeOf(
+			await merge(me, keyId, {
+				metas: [{ itemId: foreignItem, data: NEW_SEALED }],
+			})
+		)
+	).toEqual([404, 'IT-NF']);
+	// A failed batch changes nothing, a foreign entry after an own one included.
+	expect(
+		(
+			await merge(me, keyId, {
+				grants: [grant, { ...grant, vaultId: foreignVault }],
+			})
+		).statusCode
+	).toBe(404);
+	expect(
+		(await prisma.vaultGrant.findFirstOrThrow({ where: { vaultId } }))
+			.envelope
+	).toBe(WRAP);
+	// More than 500 entries in all.
+	expect(
+		codeOf(
+			await merge(me, keyId, {
+				grants: Array.from({ length: 300 }, () => grant),
+				metas: Array.from({ length: 201 }, () => ({
+					itemId,
+					data: NEW_SEALED,
+				})),
+			})
+		)
+	).toEqual([400, 'V-IP']);
+	expect(await audits('user.key.restore')).toHaveLength(0);
+
+	// Two batches.
+	expect(
+		(
+			await merge(me, keyId, {
+				grants: [grant],
+				membershipKeys: [{ memberId: mine, privateWrap: NEW_WRAP }],
+			})
+		).statusCode
+	).toBe(204);
+	expect(
+		(
+			await merge(me, keyId, {
+				folders: [{ id: folderId, name: NEW_SEALED }],
+				metas: [{ itemId, data: NEW_SEALED }],
+			})
+		).statusCode
+	).toBe(204);
+
+	expect(await envelopes(me).then((r) => r.json())).toMatchObject({
+		grants: [{ vaultId, keyVersion: 1, envelope: NEW_WRAP }],
+		membershipKeys: [{ memberId: mine, privateWrap: NEW_WRAP }],
+	});
+	expect(
+		await prisma.folder.findUniqueOrThrow({ where: { id: folderId } })
+	).toMatchObject({ name: NEW_SEALED, revision: 2 });
+	expect(
+		await prisma.itemUserMeta.findUniqueOrThrow({
+			where: { userId_itemId: { userId: me.id, itemId } },
+		})
+	).toMatchObject({ data: NEW_SEALED, revision: 2 });
+	// Foreign objects untouched.
+	expect(
+		(
+			await prisma.vaultGrant.findFirstOrThrow({
+				where: { vaultId: foreignVault },
+			})
+		).envelope
+	).toBe(WRAP);
+	expect(
+		(
+			await prisma.membershipKey.findUniqueOrThrow({
+				where: { memberId: foreignMember },
+			})
+		).privateWrap
+	).toBe(WRAP);
+	// Once per key, at the first batch.
+	const events = await audits('user.key.restore');
+	expect(events).toHaveLength(1);
+	expect(events[0]).toMatchObject({
+		orgId: null,
+		actorUserId: me.id,
+		data: { keyId },
+	});
+});
+
+test('merge is idempotent: the same batch twice leaves the latest envelopes', async () => {
+	const me = await user('me');
+	const vaultId = await privateVault(me);
+	const itemId = await item(me, vaultId);
+	const keyId = await seal(me);
+	const batch = {
+		grants: [{ vaultId, keyVersion: 1, envelope: NEW_WRAP }],
+		metas: [{ itemId, data: NEW_SEALED }],
+	};
+
+	expect((await merge(me, keyId, batch)).statusCode).toBe(204);
+	expect((await merge(me, keyId, batch)).statusCode).toBe(204);
+
+	expect(
+		(await prisma.vaultGrant.findFirstOrThrow({ where: { vaultId } }))
+			.envelope
+	).toBe(NEW_WRAP);
+	expect(
+		await prisma.itemUserMeta.findUniqueOrThrow({
+			where: { userId_itemId: { userId: me.id, itemId } },
+		})
+	).toMatchObject({ data: NEW_SEALED, revision: 3 });
+	expect(await audits('user.key.restore')).toHaveLength(1);
+});
+
+test('deleting the sealed key removes it with its wraps; merge afterwards is K-NF', async () => {
+	const me = await user('me');
+	const vaultId = await privateVault(me);
+	const keyId = await seal(me);
+	const batch = { grants: [{ vaultId, keyVersion: 1, envelope: NEW_WRAP }] };
+
+	expect(codeOf(await merge(me, keyId + 1, batch))).toEqual([404, 'K-NF']);
+	expect(codeOf(await dropSealed(me, keyId + 1))).toEqual([404, 'K-NF']);
+	// Without the proof of the active key.
+	await prisma.sessionKeyProof.updateMany({
+		where: { session: { userId: me.id } },
+		data: { keyId },
+	});
+	expect(codeOf(await dropSealed(me, keyId))).toEqual([403, 'K-PR']);
+	expect(codeOf(await merge(me, keyId, batch))).toEqual([403, 'K-PR']);
+	await prisma.sessionKeyProof.updateMany({
+		where: { session: { userId: me.id } },
+		data: { keyId: keyId + 1 },
+	});
+	// Only with a fresh sign-in.
+	await prisma.session.updateMany({
+		where: { userId: me.id },
+		data: { createdAt: new Date(Date.now() - 11 * 60_000) },
+	});
+	expect(codeOf(await dropSealed(me, keyId))).toEqual([403, 'A-RA']);
+	await prisma.session.updateMany({
+		where: { userId: me.id },
+		data: { createdAt: new Date() },
+	});
+
+	expect((await dropSealed(me, keyId)).statusCode).toBe(204);
+
+	expect(await prisma.inactiveUserKey.count()).toBe(0);
+	expect(
+		await prisma.userKeyWrap.count({ where: { userId: me.id, keyId } })
+	).toBe(0);
+	expect(codeOf(await merge(me, keyId, batch))).toEqual([404, 'K-NF']);
+	expect(codeOf(await dropSealed(me, keyId))).toEqual([404, 'K-NF']);
+	expect(await audits('user.key.sealed.delete')).toMatchObject([
+		{ orgId: null, actorUserId: me.id, data: { keyId } },
+	]);
+});
+
+test('a private vault deletes with its items via withItems=1; an org vault still answers VA-NE', async () => {
+	const me = await user('me');
+	const vaultId = await privateVault(me);
+	const itemId = await item(me, vaultId);
+	const orgId = await createOrg(me);
+	await setKeys(me, orgId);
+	const orgVault = await createOrgVault(me, orgId);
+	expect(orgVault.statusCode).toBe(201);
+	const orgVaultId = orgVault.json<{ id: string }>().id;
+	await item(me, orgVaultId);
+
+	expect(codeOf(await deleteVault(me, vaultId))).toEqual([409, 'VA-NE']);
+	expect(codeOf(await deleteVault(me, orgVaultId, '?withItems=1'))).toEqual([
+		409,
+		'VA-NE',
+	]);
+
+	expect((await deleteVault(me, vaultId, '?withItems=1')).statusCode).toBe(
+		204
+	);
+
+	expect(await prisma.vault.findUnique({ where: { id: vaultId } })).toBe(
+		null
+	);
+	expect(await prisma.item.findUnique({ where: { id: itemId } })).toBe(null);
+	expect(await prisma.itemHistory.count({ where: { itemId } })).toBe(0);
+	expect(await prisma.itemUserMeta.count({ where: { itemId } })).toBe(0);
+	expect(
+		await prisma.vault.findUnique({ where: { id: orgVaultId } })
+	).not.toBe(null);
+});
+
+test('rotate swaps the key, password and recovery wraps, the data key wrap, every own user grant and membership wrap in one transaction', async () => {
+	const me = await user('me');
+	const other = await user('other');
+	const vaultId = await privateVault(me);
+	const second = await privateVault(me);
+	const orgId = await createOrg(me);
+	await setKeys(me, orgId);
+	const mine = await memberId(orgId, me);
+	const foreignVault = await privateVault(other);
+	// A grant to an older vault key version counts as well.
+	await prisma.vaultGrant.create({
+		data: {
+			vaultId,
+			granteeType: 'user',
+			granteeId: me.id,
+			role: 'manage',
+			keyVersion: 2,
+			envelope: WRAP,
+		},
+	});
+	const before = await prisma.userKeyWrap.findMany({
+		where: { userId: me.id },
+	});
+
+	const set = await fullSet(me);
+	expect(set.grants).toHaveLength(3);
+	expect((await rotate(me, set)).statusCode).toBe(204);
+
+	const keys = (await api('GET', '/api/v1/keys/me', me)).json<{
+		wraps: { type: string; envelope: string }[];
+	}>();
+	expect(keys).toMatchObject({
+		keyId: 2,
+		publicKey: pub(8),
+		dataKeyWrap: NEW_WRAP,
+		sealed: [],
+		pending: null,
+	});
+	expect(keys.wraps).toHaveLength(9);
+	expect(keys.wraps.find((w) => w.type === 'password')?.envelope).toBe(
+		NEW_SEALED
+	);
+	// The old wraps are gone, not sealed.
+	expect(
+		await prisma.userKeyWrap.count({
+			where: { id: { in: before.map((w) => w.id) } },
+		})
+	).toBe(0);
+	expect(
+		await prisma.userKeyWrap.count({ where: { userId: me.id, keyId: 2 } })
+	).toBe(9);
+	expect(await prisma.inactiveUserKey.count()).toBe(0);
+	const grants = await prisma.vaultGrant.findMany({
+		where: { granteeType: 'user', granteeId: me.id },
+	});
+	expect(grants).toHaveLength(3);
+	expect(grants.every((g) => g.envelope === NEW_WRAP)).toBe(true);
+	expect(new Set(grants.map((g) => g.vaultId))).toEqual(
+		new Set([vaultId, second])
+	);
+	expect(
+		(
+			await prisma.membershipKey.findUniqueOrThrow({
+				where: { memberId: mine },
+			})
+		).privateWrap
+	).toBe(NEW_WRAP);
+	expect(
+		(
+			await prisma.vaultGrant.findFirstOrThrow({
+				where: { vaultId: foreignVault },
+			})
+		).envelope
+	).toBe(WRAP);
+	expect(await audits('user.key.rotate')).toMatchObject([
+		{ orgId: null, actorUserId: me.id, data: { keyId: 2 } },
+	]);
+});
+
+test('rotate refuses an incomplete or foreign set (K-SET), a wrong key id (K-VER), a pending (K-PEND) or sealed key (K-SEAL), and changes nothing', async () => {
+	const me = await user('me');
+	const other = await user('other');
+	await privateVault(me);
+	await privateVault(me);
+	const orgId = await createOrg(me);
+	await setKeys(me, orgId);
+	const foreignVault = await privateVault(other);
+	const foreignOrg = await createOrg(other);
+	await setKeys(other, foreignOrg);
+	const foreignMember = await memberId(foreignOrg, other);
+	const set = await fullSet(me);
+
+	const snapshot = async () => ({
+		keys: await prisma.userKeys.findMany(),
+		wraps: await prisma.userKeyWrap.findMany({ orderBy: { id: 'asc' } }),
+		grants: await prisma.vaultGrant.findMany({ orderBy: { id: 'asc' } }),
+		membership: await prisma.membershipKey.findMany({
+			orderBy: { memberId: 'asc' },
+		}),
+		vaults: await prisma.vault.findMany({ orderBy: { id: 'asc' } }),
+		proofs: await prisma.sessionKeyProof.findMany({
+			orderBy: { sessionId: 'asc' },
+		}),
+	});
+	const before = await snapshot();
+
+	const foreignGrant = {
+		vaultId: foreignVault,
+		keyVersion: 1,
+		envelope: NEW_WRAP,
+	};
+	for (const body of [
+		{ ...set, grants: set.grants.slice(1) },
+		{ ...set, grants: [...set.grants.slice(1), foreignGrant] },
+		{ ...set, grants: [...set.grants, foreignGrant] },
+		{ ...set, grants: [set.grants[0], set.grants[0]] },
+		{ ...set, membershipKeys: [] },
+		{
+			...set,
+			membershipKeys: [
+				{ memberId: foreignMember, privateWrap: NEW_WRAP },
+			],
+		},
+	]) {
+		expect(codeOf(await rotate(me, body))).toEqual([409, 'K-SET']);
+	}
+	// More grants than one rotate takes.
+	expect(
+		(
+			await rotate(me, {
+				...set,
+				grants: Array.from({ length: 2001 }, () => set.grants[0]),
+			})
+		).statusCode
+	).toBe(413);
+	expect(codeOf(await rotate(me, { ...set, keyId: 3 }))).toEqual([
+		409,
+		'K-VER',
+	]);
+	expect(codeOf(await rotate(me, { ...set, keyId: 1 }))).toEqual([
+		409,
+		'K-VER',
+	]);
+
+	const pending = await api('PUT', '/api/v1/keys/me/pending', me, {
+		keyId: 2,
+		publicKey: pub(7),
+		...wraps(),
+		dataKeyWrap: WRAP,
+	});
+	expect(pending.statusCode).toBe(201);
+	expect(codeOf(await rotate(me, set))).toEqual([409, 'K-PEND']);
+	expect(
+		(await api('DELETE', '/api/v1/keys/me/pending', me)).statusCode
+	).toBe(204);
+
+	// Only with a fresh sign-in and the proof of the active key.
+	await prisma.session.updateMany({
+		where: { userId: me.id },
+		data: { createdAt: new Date(Date.now() - 11 * 60_000) },
+	});
+	expect(codeOf(await rotate(me, set))).toEqual([403, 'A-RA']);
+	await prisma.session.updateMany({
+		where: { userId: me.id },
+		data: { createdAt: new Date() },
+	});
+	await prisma.sessionKeyProof.deleteMany({
+		where: { session: { userId: me.id } },
+	});
+	expect(codeOf(await rotate(me, set))).toEqual([403, 'K-PR']);
+
+	// The proof removal above is the only change.
+	expect({ ...(await snapshot()), proofs: [] }).toEqual({
+		...before,
+		proofs: [],
+	});
+
+	// A sealed key (the proof follows the active key).
+	const keyId = await seal(me);
+	const session = await prisma.session.findFirstOrThrow({
+		where: { userId: me.id },
+	});
+	await prisma.sessionKeyProof.create({
+		data: { sessionId: session.id, verifiedAt: new Date(), keyId: 2 },
+	});
+	expect(codeOf(await rotate(me, { ...set, keyId: keyId + 2 }))).toEqual([
+		409,
+		'K-SEAL',
+	]);
+	expect(await audits('user.key.rotate')).toHaveLength(0);
+});
+
+test('rotate keeps the own key proof, deletes the proofs of other sessions and marks own private vaults keyStale without exposedAt', async () => {
+	const me = await user('me');
+	const other = await user('other');
+	const vaultId = await privateVault(me);
+	const foreignVault = await privateVault(other);
+	const device = await secondSession(me);
+	// An open challenge of the other device.
+	expect(
+		(await api('POST', '/api/v1/keys/me/proof/challenge', device))
+			.statusCode
+	).toBe(201);
+	expect((await envelopes(device)).statusCode).toBe(200);
+
+	expect((await rotate(me, await fullSet(me))).statusCode).toBe(204);
+
+	// The own session goes on with the new key, the other one must prove it.
+	expect((await envelopes(me)).statusCode).toBe(200);
+	expect(codeOf(await envelopes(device))).toEqual([403, 'K-PR']);
+	expect(
+		await prisma.sessionKeyProof.findMany({
+			where: { session: { userId: me.id } },
+		})
+	).toMatchObject([{ keyId: 2 }]);
+	expect(
+		await prisma.keyChallenge.count({
+			where: {
+				sessionId: {
+					in: (
+						await prisma.session.findMany({
+							where: { userId: me.id },
+						})
+					).map((s) => s.id),
+				},
+			},
+		})
+	).toBe(0);
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
+	).toMatchObject({ keyStale: true, exposedAt: null });
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: foreignVault } })
+	).toMatchObject({ keyStale: false });
+	// The other user's proof stays.
+	expect((await envelopes(other)).statusCode).toBe(200);
+});

@@ -252,3 +252,285 @@ export async function cancelPending(userId: string) {
 		});
 	});
 }
+
+type GrantWrap = { vaultId: string; keyVersion: number; envelope: string };
+type MembershipWrap = { memberId: string; privateWrap: string };
+
+/// Every own user grant (all key versions, also while a vault rotates) and
+/// every own membership key: what a rotation or a restore re-wraps.
+export async function getEnvelopes(userId: string) {
+	const [grants, membershipKeys] = await Promise.all([
+		prisma.vaultGrant.findMany({
+			where: { granteeType: 'user', granteeId: userId },
+			select: { vaultId: true, keyVersion: true, envelope: true },
+			orderBy: [{ vaultId: 'asc' }, { keyVersion: 'asc' }],
+		}),
+		prisma.membershipKey.findMany({
+			where: { userId },
+			select: {
+				memberId: true,
+				orgId: true,
+				keyId: true,
+				privateWrap: true,
+			},
+			orderBy: { memberId: 'asc' },
+		}),
+	]);
+	return { grants, membershipKeys };
+}
+
+/// The active key row, locked, if the session proved it (403 K-PR: a key
+/// switch committed since the proof).
+async function lockProvenKey(tx: Tx, userId: string, provenKeyId: number) {
+	const key = await lockUserKey(tx, userId);
+	if (key.keyId !== provenKeyId) {
+		throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
+	}
+	return key;
+}
+
+/// One batch of restoring what sealed key `keyId` opened (404 K-NF without
+/// it): own user grants and membership keys re-wrapped, own folders and metas
+/// sealed with the active data key; anything else is 404 and the batch
+/// changes nothing. Folders and metas get a new revision, so other devices
+/// reload them. Idempotent; the first batch per key is audited.
+export async function mergeSealed(
+	userId: string,
+	provenKeyId: number,
+	keyId: number,
+	input: {
+		grants: GrantWrap[];
+		membershipKeys: MembershipWrap[];
+		folders: { id: string; name: string }[];
+		metas: { itemId: string; data: string }[];
+	}
+) {
+	const request = authRequest.getStore();
+	await prisma.$transaction(
+		async (tx) => {
+			await lockProvenKey(tx, userId, provenKeyId);
+			const sealed = await tx.inactiveUserKey.findFirst({
+				where: { userId, keyId, state: 'sealed' },
+			});
+			if (!sealed) throw new HttpError(404, ErrorCodes.KEY_NOT_FOUND);
+			const updated = (count: number, code: ErrorCodes) => {
+				if (count !== 1) throw new HttpError(404, code);
+			};
+			for (const { vaultId, keyVersion, envelope } of input.grants) {
+				const { count } = await tx.vaultGrant.updateMany({
+					where: {
+						vaultId,
+						keyVersion,
+						granteeType: 'user',
+						granteeId: userId,
+					},
+					data: { envelope },
+				});
+				updated(count, ErrorCodes.VAULT_NOT_FOUND);
+			}
+			for (const { memberId, privateWrap } of input.membershipKeys) {
+				const { count } = await tx.membershipKey.updateMany({
+					where: { memberId, userId },
+					data: { privateWrap },
+				});
+				updated(count, ErrorCodes.KEY_NOT_FOUND);
+			}
+			for (const { id, name } of input.folders) {
+				const { count } = await tx.folder.updateMany({
+					where: { id, userId },
+					data: { name, revision: { increment: 1 } },
+				});
+				updated(count, ErrorCodes.FOLDER_NOT_FOUND);
+			}
+			for (const { itemId, data } of input.metas) {
+				const { count } = await tx.itemUserMeta.updateMany({
+					where: { itemId, userId },
+					data: { data, revision: { increment: 1 } },
+				});
+				updated(count, ErrorCodes.ITEM_NOT_FOUND);
+			}
+			// The key row lock keeps two first batches from both recording.
+			const restored = await tx.auditEvent.findFirst({
+				where: {
+					orgId: null,
+					actorUserId: userId,
+					action: 'user.key.restore',
+					data: { path: '$.keyId', equals: keyId },
+				},
+			});
+			if (restored) return;
+			await record(tx, {
+				orgId: null,
+				actorUserId: userId,
+				action: 'user.key.restore',
+				targetType: 'user',
+				targetId: userId,
+				data: { keyId },
+				request,
+			});
+		},
+		{ timeout: 60_000 }
+	);
+}
+
+/// Gives up sealed key `keyId` with its wraps (404 K-NF without it): what
+/// only it opened stays locked for good.
+export async function deleteSealed(userId: string, keyId: number) {
+	const request = authRequest.getStore();
+	await prisma.$transaction(async (tx) => {
+		const { count } = await tx.inactiveUserKey.deleteMany({
+			where: { userId, keyId, state: 'sealed' },
+		});
+		if (count === 0) throw new HttpError(404, ErrorCodes.KEY_NOT_FOUND);
+		await tx.userKeyWrap.deleteMany({
+			where: { userId, keyId, state: 'sealed' },
+		});
+		await record(tx, {
+			orgId: null,
+			actorUserId: userId,
+			action: 'user.key.sealed.delete',
+			targetType: 'user',
+			targetId: userId,
+			data: { keyId },
+			request,
+		});
+	});
+}
+
+/// Exactly `own`, each once (409 K-SET otherwise).
+function assertSet(own: string[], given: string[]) {
+	const set = new Set(given);
+	if (
+		given.length !== own.length ||
+		set.size !== own.length ||
+		own.some((k) => !set.has(k))
+	) {
+		throw new HttpError(409, ErrorCodes.KEY_SET);
+	}
+}
+
+/// A voluntary rotation of the account key, in one transaction: the new key
+/// `keyId` (the active one + 1, 409 K-VER) with its password and recovery
+/// wraps and the old data key wrapped to it; every own user grant (all
+/// versions) and membership key re-wrapped (409 K-SET unless exactly all).
+/// 409 K-PEND / K-SEAL while a pending or sealed key exists. The old wraps
+/// are deleted, not sealed. Only the caller's session keeps its proof; own
+/// private vaults become `keyStale` (the old key knew their keys).
+export async function rotate(
+	userId: string,
+	proven: { keyId: number; sessionId: string },
+	input: {
+		keyId: number;
+		publicKey: string;
+		password: Wrap;
+		recovery: Wrap[];
+		dataKeyWrap: string;
+		grants: GrantWrap[];
+		membershipKeys: MembershipWrap[];
+	}
+) {
+	const { keyId } = input;
+	const publicKey = fromBase64(input.publicKey, 'publicKey', 32);
+	const wraps = [
+		row(userId, keyId, 'password', input.password),
+		...recoveryRows(userId, keyId, input.recovery),
+	];
+	const request = authRequest.getStore();
+	await prisma.$transaction(
+		async (tx) => {
+			const key = await lockProvenKey(tx, userId, proven.keyId);
+			// Locking reads: no own grant or membership key can appear (still
+			// wrapped to the old key) between the check and the commit.
+			const grants = await tx.$queryRaw<
+				{ vaultId: string; keyVersion: number }[]
+			>`
+				SELECT vaultId, keyVersion FROM VaultGrant
+				WHERE granteeType = 'user' AND granteeId = ${userId} FOR UPDATE`;
+			const members = await tx.$queryRaw<{ memberId: string }[]>`
+				SELECT memberId FROM MembershipKey WHERE userId = ${userId} FOR UPDATE`;
+			// Plain reads only after the locks: their snapshot starts here.
+			const inactive = await tx.inactiveUserKey.findMany({
+				where: { userId },
+			});
+			if (inactive.some((k) => k.state === 'pending')) {
+				throw new HttpError(409, ErrorCodes.KEY_PENDING);
+			}
+			if (inactive.length > 0) {
+				throw new HttpError(409, ErrorCodes.KEY_SEALED);
+			}
+			if (keyId !== key.keyId + 1) {
+				throw new HttpError(409, ErrorCodes.KEY_VERSION);
+			}
+			const grantKey = (g: { vaultId: string; keyVersion: number }) =>
+				`${g.vaultId}:${g.keyVersion}`;
+			assertSet(grants.map(grantKey), input.grants.map(grantKey));
+			assertSet(
+				members.map((m) => m.memberId),
+				input.membershipKeys.map((m) => m.memberId)
+			);
+
+			await tx.userKeys.update({
+				where: { userId },
+				data: {
+					keyId,
+					publicKey,
+					dataKeyWrap: input.dataKeyWrap,
+					createdAt: new Date(),
+				},
+			});
+			await tx.userKeyWrap.deleteMany({ where: { userId } });
+			await tx.userKeyWrap.createMany({ data: wraps });
+			for (const { vaultId, keyVersion, envelope } of input.grants) {
+				await tx.vaultGrant.updateMany({
+					where: {
+						vaultId,
+						keyVersion,
+						granteeType: 'user',
+						granteeId: userId,
+					},
+					data: { envelope },
+				});
+			}
+			for (const { memberId, privateWrap } of input.membershipKeys) {
+				await tx.membershipKey.update({
+					where: { memberId },
+					data: { privateWrap },
+				});
+			}
+			await tx.vault.updateMany({
+				where: { ownerUserId: userId },
+				data: { keyStale: true },
+			});
+			// The own session goes on with the new key; every other one and
+			// every open challenge (made for the old key) must prove it.
+			const sessionIds = (
+				await tx.session.findMany({
+					where: { userId },
+					select: { id: true },
+				})
+			).map((s) => s.id);
+			await tx.sessionKeyProof.updateMany({
+				where: { sessionId: proven.sessionId },
+				data: { keyId },
+			});
+			await tx.sessionKeyProof.deleteMany({
+				where: {
+					sessionId: { in: sessionIds, not: proven.sessionId },
+				},
+			});
+			await tx.keyChallenge.deleteMany({
+				where: { sessionId: { in: sessionIds } },
+			});
+			await record(tx, {
+				orgId: null,
+				actorUserId: userId,
+				action: 'user.key.rotate',
+				targetType: 'user',
+				targetId: userId,
+				data: { keyId },
+				request,
+			});
+		},
+		{ timeout: 60_000 }
+	);
+}

@@ -12,16 +12,21 @@ import { createChallenge, verifyProof } from 'services/KeyProofService';
 import {
 	cancelPending,
 	createKeys,
+	deleteSealed,
+	getEnvelopes,
 	getKeys,
 	markRecoveryUsed,
+	mergeSealed,
 	replacePassword,
 	replaceRecovery,
+	rotate,
 	setPending,
 	Wrap,
 } from 'services/KeyService';
 import { recoveryOrgs } from 'services/RecoveryService';
-import { toBase64 } from 'utils/http';
-import { version, wrapped } from 'utils/schemas';
+import { ErrorCodes } from 'utils/ErrorCodes';
+import { HttpError, toBase64 } from 'utils/http';
+import { id, sealed, version, wrapped } from 'utils/schemas';
 
 const wrap = {
 	type: 'object',
@@ -59,6 +64,35 @@ const recovery = {
 			label: { type: 'string', minLength: 1, maxLength: 16 },
 		},
 	},
+};
+
+const arrayOf = (properties: Record<string, unknown>, maxItems?: number) => ({
+	type: 'array',
+	...(maxItems && { maxItems }),
+	items: {
+		type: 'object',
+		required: Object.keys(properties),
+		additionalProperties: false,
+		properties,
+	},
+});
+const grants = (maxItems?: number) =>
+	arrayOf({ vaultId: id, keyVersion: version, envelope: wrapped }, maxItems);
+const membershipKeys = (maxItems?: number) =>
+	arrayOf(
+		{ memberId: { type: 'string', maxLength: 64 }, privateWrap: wrapped },
+		maxItems
+	);
+
+const MERGE_MAX = 500;
+// shortcut: rotate takes every own grant at once, up to 2000 (the body limit
+// fits them); larger accounts get 413 until rotate takes batches.
+const ROTATE_GRANTS_MAX = 2000;
+
+const keyIdParams = {
+	type: 'object',
+	required: ['keyId'],
+	properties: { keyId: version },
 };
 
 const wrapDto = (w: {
@@ -164,6 +198,117 @@ export default (fastify: FastifyInstance) => {
 		await authRequest.run(request, () => cancelPending(userId));
 		return reply.status(204).send();
 	});
+
+	// Every own user grant and membership key: what rotate and the restore
+	// of a sealed key re-wrap.
+	fastify.get('/api/v1/keys/me/envelopes', async (request) =>
+		getEnvelopes(await requireUnlockedUser(request))
+	);
+
+	// One batch of restoring what a sealed key opened, re-wrapped to the
+	// active key.
+	fastify.post<{
+		Params: { keyId: number };
+		Body: Parameters<typeof mergeSealed>[3];
+	}>(
+		'/api/v1/keys/me/sealed/:keyId/merge',
+		{
+			bodyLimit: 4 * 1024 * 1024,
+			schema: {
+				params: keyIdParams,
+				body: {
+					type: 'object',
+					required: ['grants', 'membershipKeys', 'folders', 'metas'],
+					additionalProperties: false,
+					properties: {
+						grants: grants(MERGE_MAX),
+						membershipKeys: membershipKeys(MERGE_MAX),
+						folders: arrayOf({ id, name: sealed(4096) }, MERGE_MAX),
+						metas: arrayOf(
+							{ itemId: id, data: sealed(4096) },
+							MERGE_MAX
+						),
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const { userId, keyId } = await requireUnlocked(request);
+			const { body } = request;
+			const total =
+				body.grants.length +
+				body.membershipKeys.length +
+				body.folders.length +
+				body.metas.length;
+			if (total > MERGE_MAX) {
+				throw new HttpError(
+					400,
+					ErrorCodes.INVALID_PAYLOAD,
+					`at most ${MERGE_MAX} entries per batch`
+				);
+			}
+			await authRequest.run(request, () =>
+				mergeSealed(userId, keyId, request.params.keyId, body)
+			);
+			return reply.status(204).send();
+		}
+	);
+
+	// Gives up a sealed key: what only it opened stays locked for good.
+	fastify.delete<{ Params: { keyId: number } }>(
+		'/api/v1/keys/me/sealed/:keyId',
+		{ schema: { params: keyIdParams } },
+		async (request, reply) => {
+			await requireFreshUser(request);
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				deleteSealed(userId, request.params.keyId)
+			);
+			return reply.status(204).send();
+		}
+	);
+
+	fastify.post<{ Body: Parameters<typeof rotate>[2] }>(
+		'/api/v1/keys/me/rotate',
+		{
+			bodyLimit: 2 * 1024 * 1024,
+			schema: {
+				body: {
+					type: 'object',
+					required: [
+						'keyId',
+						'publicKey',
+						'password',
+						'recovery',
+						'dataKeyWrap',
+						'grants',
+						'membershipKeys',
+					],
+					additionalProperties: false,
+					properties: {
+						keyId: version,
+						publicKey: { type: 'string', maxLength: 64 },
+						password: wrap,
+						recovery,
+						dataKeyWrap: wrapped,
+						grants: grants(),
+						membershipKeys: membershipKeys(),
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			await requireFreshUser(request);
+			const { userId, keyId, sessionId } = await requireUnlocked(request);
+			if (request.body.grants.length > ROTATE_GRANTS_MAX) {
+				throw new HttpError(413, ErrorCodes.INVALID_PAYLOAD);
+			}
+			await authRequest.run(request, () =>
+				rotate(userId, { keyId, sessionId }, request.body)
+			);
+			return reply.status(204).send();
+		}
+	);
 
 	fastify.get('/api/v1/keys/me/recovery-orgs', async (request) =>
 		recoveryOrgs(await requireUser(request))
