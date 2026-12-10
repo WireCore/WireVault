@@ -16,8 +16,12 @@ export type RotationRecipient = {
 export type RotationInfo = {
 	fromVersion: number;
 	toVersion: number;
-	// `by` is a user id.
-	rotating: null | { by: string; heartbeatAt: string };
+	// The vault name sealed under the current key, and whether a rotation is
+	// due.
+	name: string;
+	keyStale: boolean;
+	// `by` is a user id; `link` the new vault key sealed under the old one.
+	rotating: null | { by: string; heartbeatAt: string; link: string | null };
 	recipients: RotationRecipient[];
 	// Live items still on the old key.
 	remaining: number;
@@ -71,9 +75,35 @@ export const startRotation = (
 		fromVersion: number;
 		toVersion: number;
 		name?: string;
+		link?: string;
 		grants?: RotationGrant[];
 	}
 ) => apiFetch<void>(vault(vaultId), { method: 'POST', body });
+
+/// A stored item still to rotate, with its whole history.
+export type PendingItem = {
+	id: string;
+	revision: number;
+	itemKey: string;
+	itemKeyVersion: number;
+	vaultKeyVersion: number;
+	schemaVersion: number;
+	data: string;
+	history: {
+		revision: number;
+		itemKeyVersion: number;
+		schemaVersion: number;
+		data: string;
+	}[];
+};
+
+/// The items still to rotate by id after `after`: at most 50 and about
+/// 3.75 MiB per page.
+export const pendingItems = (vaultId: string, after?: string) =>
+	apiFetch<{ items: PendingItem[]; next: string | null }>(
+		`${vault(vaultId)}/items?limit=50` +
+			(after ? `&after=${enc(after)}` : '')
+	);
 
 /// At most 50 items and 4 MiB.
 export const rotateItems = (vaultId: string, items: RotationItem[]) =>

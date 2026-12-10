@@ -94,9 +94,14 @@ export type VaultKeyRef = KeyRef & {
 	orgId: string | null;
 	teamId: string | null;
 };
-/// A vault key as its grant opens it and, while a rotation runs, the old
-/// version's key of the same path (`rotating.fromGrant`).
-export type OpenedVaultKeys = { key: VaultKeyRef; old?: KeyRef };
+/// A vault key and, while a rotation runs, the old version's key of the same
+/// path (`rotating.fromGrant`). `linked`: the new key came from the vault key
+/// link, opened with the old key; only then may it be rotated with.
+export type OpenedVaultKeys = {
+	key: VaultKeyRef;
+	old?: KeyRef;
+	linked: boolean;
+};
 // `vaultVersion`: the vault key version the item key is sealed under.
 type ItemKeyRef = KeyRef & { vaultVersion?: number };
 
@@ -281,39 +286,91 @@ export const useItemsStore = defineStore('items', () => {
 		};
 	};
 
-	/// Opens the vault key of `v` through the chain its path names and, while
-	/// a rotation runs, the old version's key with `rotating.fromGrant` of the
-	/// same path. Undefined while the chain waits. The caller owns the handles.
+	// Whether two handles hold the same key: what one seals the other opens.
+	async function sameKey(a: number, b: number, vaultId: string, v: number) {
+		const probe = await crypto.sealVaultKeyLink(a, a, vaultId, v, v);
+		try {
+			release(await crypto.openVaultKeyLink(b, probe, vaultId, v, v));
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/// Opens the vault key of `v` through the chain its path names. While a
+	/// rotation runs, the old version's key comes from `rotating.fromGrant`
+	/// (same path) and the new one only from the link sealed under it
+	/// (`linked`): a server cannot slip in a key of its own. A new-version
+	/// grant that opens to another key refuses the vault
+	/// (`ROTATION_KEY_MISMATCH`); without a link that opens, the grant is used
+	/// for reading only (`linked` false). Undefined while the chain waits. The
+	/// caller owns the handles.
 	async function openVaultKeys(
 		v: VaultDto
 	): Promise<OpenedVaultKeys | undefined> {
 		const via = opener(v);
-		if (via.handle === undefined) return undefined;
-		const key = {
-			handle: await crypto.unwrapVaultKey(
-				via.handle,
-				v.grant.envelope,
-				v.id,
-				v.grant.keyVersion
-			),
-			version: v.grant.keyVersion,
-			orgId: via.orgId,
-			teamId: via.teamId,
-		};
+		const parent = via.handle;
+		if (parent === undefined) return undefined;
+		const ref = { orgId: via.orgId, teamId: via.teamId };
+		const unwrap = (g: { envelope: string; keyVersion: number }) =>
+			crypto.unwrapVaultKey(parent, g.envelope, v.id, g.keyVersion);
 		const from = v.rotating?.fromGrant;
-		if (!from || from.keyVersion === key.version) return { key };
+		const plain = async () => ({
+			key: {
+				...ref,
+				handle: await unwrap(v.grant),
+				version: v.grant.keyVersion,
+			},
+			linked: false,
+		});
+		if (!from || from.keyVersion === v.keyVersion) return plain();
+		let old: number;
 		try {
-			const old = await crypto.unwrapVaultKey(
-				via.handle,
-				from.envelope,
-				v.id,
-				from.keyVersion
-			);
-			return { key, old: { handle: old, version: from.keyVersion } };
+			old = await unwrap(from);
 		} catch {
 			// Items not rotated yet stay unreadable.
-			return { key };
+			return plain();
 		}
+		const link = v.rotating?.link;
+		const linked = link
+			? await crypto
+					.openVaultKeyLink(
+						old,
+						link,
+						v.id,
+						from.keyVersion,
+						v.keyVersion
+					)
+					.catch(() => undefined)
+			: undefined;
+		const granted =
+			v.grant.keyVersion === v.keyVersion
+				? await unwrap(v.grant).catch(() => undefined)
+				: undefined;
+		const oldRef = { handle: old, version: from.keyVersion };
+		if (linked === undefined) {
+			if (granted !== undefined)
+				return {
+					key: { ...ref, handle: granted, version: v.keyVersion },
+					old: oldRef,
+					linked: false,
+				};
+			return { key: { ...ref, ...oldRef }, linked: false };
+		}
+		if (granted !== undefined) {
+			const same = await sameKey(linked, granted, v.id, v.keyVersion);
+			release(granted);
+			if (!same) {
+				release(linked);
+				release(old);
+				throw new Error('ROTATION_KEY_MISMATCH');
+			}
+		}
+		return {
+			key: { ...ref, handle: linked, version: v.keyVersion },
+			old: oldRef,
+			linked: true,
+		};
 	}
 
 	// Tabs of one browser queue here, so only one of them creates the vault.
