@@ -24,6 +24,8 @@ export enum ErrorCodes {
 	KEY_EXISTS = 'K-EX',
 	KEY_PROOF_REQUIRED = 'K-PR',
 	KEY_PROOF_FAILED = 'K-PF',
+	KEY_VERSION = 'K-VER',
+	KEY_PENDING = 'K-PEND',
 	// Registration
 	REGISTRATION_BUSY = 'R-BUSY',
 	INVITE_REQUIRED = 'I-RQ',
@@ -74,4 +76,8 @@ export enum ErrorCodes {
 	// Account recovery
 	RECOVERY_OFF = 'RC-OFF',
 	RECOVERY_NEEDS_D36 = 'RC-D36',
+	RECOVERY_NO_WRAP = 'RC-NW',
+	RECOVERY_REQUEST_NOT_FOUND = 'RC-NF',
+	RECOVERY_SELF = 'RC-SELF',
+	RECOVERY_REQUEST_GONE = 'RC-GONE',
 }

@@ -322,10 +322,11 @@ export async function rekey(
 			where: { orgId },
 			data: { keyId: input.keyId, publicKey, stale: false },
 		});
-		// The clients wrap their membership keys to the new org key again.
+		// The clients wrap their membership keys to the new org key again;
+		// `recoveryOrgKeyId` stays (see `orgKeyLost`).
 		await tx.membershipKey.updateMany({
 			where: { orgId, recoveryOrgKeyId: { lt: input.keyId } },
-			data: { recoveryWrap: null, recoveryOrgKeyId: null },
+			data: { recoveryWrap: null },
 		});
 		await tx.orgKeyGrant.createMany({
 			data: input.grants.map((g) => ({

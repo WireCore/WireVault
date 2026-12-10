@@ -28,6 +28,8 @@ beforeEach(() => {
 	prismaMock.userKeyWrap.updateMany.mockReset();
 	prismaMock.userKeys.findUnique.mockReset();
 	prismaMock.userKeyWrap.findMany.mockReset();
+	prismaMock.inactiveUserKey.findMany.mockReset();
+	prismaMock.inactiveUserKey.findMany.mockResolvedValue([]);
 	// Wrap changes need the proof; the proof tests below start without it.
 	prismaMock.sessionKeyProof.findUnique.mockReset();
 	prismaMock.sessionKeyProof.findUnique.mockResolvedValue({
@@ -48,6 +50,7 @@ test('GET keys/me returns the active wraps only', async () => {
 		keyId: 1,
 		algorithm: 'x25519',
 		publicKey: Buffer.alloc(32, 1),
+		dataKeyWrap: null,
 	});
 	prismaMock.userKeyWrap.findMany.mockResolvedValue([
 		{
@@ -57,6 +60,7 @@ test('GET keys/me returns the active wraps only', async () => {
 			kdfSalt: Buffer.alloc(16, 1),
 			kdfParams: { m: 65536, t: 3, p: 1 },
 			envelope: 'wv1.xc20p.AAAA.BBBB',
+			state: 'active',
 			usedAt: null,
 		},
 	]);
@@ -66,6 +70,9 @@ test('GET keys/me returns the active wraps only', async () => {
 		keyId: 1,
 		algorithm: 'x25519',
 		publicKey: b64(32),
+		dataKeyWrap: null,
+		pending: null,
+		sealed: [],
 		wraps: [
 			{
 				id: 'w1',
@@ -80,7 +87,7 @@ test('GET keys/me returns the active wraps only', async () => {
 	});
 	expect(prismaMock.userKeyWrap.findMany.mock.calls[0][0].where).toEqual({
 		userId: 'user-1',
-		state: 'active',
+		state: { in: ['active', 'sealed'] },
 	});
 });
 
@@ -159,7 +166,7 @@ test('PUT password with a stale session (> 10 min) → 403 A-RA, fresh → 204',
 	});
 	expect(response.statusCode).toBe(204);
 	expect(prismaMock.userKeyWrap.deleteMany).toHaveBeenCalledWith({
-		where: { userId: 'user-1', type: 'password' },
+		where: { userId: 'user-1', type: 'password', keyId: 1 },
 	});
 });
 
@@ -170,7 +177,7 @@ test('PUT recovery replaces all recovery wraps', async () => {
 	});
 	expect(response.statusCode).toBe(204);
 	expect(prismaMock.userKeyWrap.deleteMany).toHaveBeenCalledWith({
-		where: { userId: 'user-1', type: 'recovery_code' },
+		where: { userId: 'user-1', type: 'recovery_code', keyId: 1 },
 	});
 	expect(
 		prismaMock.userKeyWrap.createMany.mock.calls[0][0].data

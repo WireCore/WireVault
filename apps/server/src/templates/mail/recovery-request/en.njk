@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ member }} asks to recover their account in {{ organisation }}</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ member }} has lost their master password and recovery codes and asks the owners and admins of {{ organisation }} to recover their account.
+		</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Fingerprint of the new account key of {{ member }}:<br />
+			<code style="font-size: 15px">{{ fingerprint }}</code>
+		</p>
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			Approve only after you have spoken to {{ member }} in person or by phone and compared the fingerprint.
+		</p>
+	</body>
+</html>

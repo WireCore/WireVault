@@ -23,26 +23,27 @@ model InstanceSetting {
 // The four models below are the tables better-auth reads and writes
 // (`src/lib/auth.ts`); the field names are its own.
 model User {
-  id               String         @id
-  name             String         @db.Text
-  email            String         @db.VarChar(255)
-  emailVerified    Boolean        @default(false)
-  image            String?        @db.Text
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  id               String            @id
+  name             String            @db.Text
+  email            String            @db.VarChar(255)
+  emailVerified    Boolean           @default(false)
+  image            String?           @db.Text
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
   /// `admin` for the first account of the instance, `user` for everyone else.
-  instanceRole     String         @default("user") @db.VarChar(16)
+  instanceRole     String            @default("user") @db.VarChar(16)
   /// Language of this account's mails: `en` or `de`.
-  locale           String         @default("en") @db.VarChar(8)
+  locale           String            @default("en") @db.VarChar(8)
   sessions         Session[]
   accounts         Account[]
   keys             UserKeys?
+  inactiveKeys     InactiveUserKey[]
   keyWraps         UserKeyWrap[]
   vaults           Vault[]
   folders          Folder[]
   itemMetas        ItemUserMeta[]
   /// Set by better-auth's `twoFactor` plugin once the authenticator is confirmed.
-  twoFactorEnabled Boolean        @default(false)
+  twoFactorEnabled Boolean           @default(false)
   twoFactor        TwoFactor?
   passkeys         Passkey[]
   memberships      Member[]
@@ -151,17 +152,38 @@ model InstanceInvite {
 /// A user's key pair: the public half in the clear, the private half only
 /// inside the wraps below.
 model UserKeys {
-  userId    String   @id
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  keyId     Int      @default(1)
-  algorithm String   @default("x25519") @db.VarChar(32)
-  publicKey Bytes    @db.Binary(32)
-  createdAt DateTime @default(now())
+  userId      String   @id
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyId       Int      @default(1)
+  algorithm   String   @default("x25519") @db.VarChar(32)
+  publicKey   Bytes    @db.Binary(32)
+  /// The user data key wrapped to this key (`wirevault/user-data-key/v1`);
+  /// null: derived from the private key (HKDF).
+  dataKeyWrap String?  @db.Text
+  createdAt   DateTime @default(now())
+}
+
+/// A key pair that is not the active one: `pending` (at most one per account,
+/// set up for an account recovery by an org, `keyId` = active + 1) or
+/// `sealed` (the key before a recovery, kept so that its data can be
+/// restored). Its wraps carry the same `keyId` and `state`.
+model InactiveUserKey {
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyId       Int
+  state       String   @db.VarChar(16)
+  publicKey   Bytes    @db.Binary(32)
+  dataKeyWrap String?  @db.Text
+  createdAt   DateTime @default(now())
+
+  @@id([userId, keyId])
 }
 
 /// The private key sealed under one secret. `type` is `password` or
 /// `recovery_code`; `fido2_prf` and `emergency` follow later, so it stays a
 /// string.
+/// `state` is `active` or `used` for the active key, `pending` or `sealed`
+/// for an inactive key of the same `keyId`.
 model UserKeyWrap {
   id        String    @id @default(uuid())
   userId    String
@@ -326,33 +348,35 @@ model ItemUserMeta {
 // plugin (`src/lib/auth.ts`, with teams); the field names are its own. The
 // names of an organisation and its teams are plaintext to the server.
 model Organization {
-  id          String       @id
-  name        String       @db.Text
-  slug        String       @db.VarChar(255)
-  logo        String?      @db.Text
-  createdAt   DateTime
-  metadata    String?      @db.Text
-  members     Member[]
-  invitations Invitation[]
-  orgKey      OrgKey?
-  keyRequests KeyRequest[]
-  vaults      Vault[]
-  teams       Team[]
+  id               String            @id
+  name             String            @db.Text
+  slug             String            @db.VarChar(255)
+  logo             String?           @db.Text
+  createdAt        DateTime
+  metadata         String?           @db.Text
+  members          Member[]
+  invitations      Invitation[]
+  orgKey           OrgKey?
+  keyRequests      KeyRequest[]
+  vaults           Vault[]
+  teams            Team[]
+  recoveryRequests RecoveryRequest[]
 
   @@unique([slug])
 }
 
 model Member {
-  id             String         @id
-  organizationId String
-  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  userId         String
-  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id               String            @id
+  organizationId   String
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// `owner`, `admin` or `member`.
-  role           String         @db.VarChar(64)
-  createdAt      DateTime
-  membershipKey  MembershipKey?
-  orgKeyGrants   OrgKeyGrant[]
+  role             String            @db.VarChar(64)
+  createdAt        DateTime
+  membershipKey    MembershipKey?
+  orgKeyGrants     OrgKeyGrant[]
+  recoveryRequests RecoveryRequest[]
 
   @@unique([organizationId, userId])
   @@index([organizationId])
@@ -428,6 +452,8 @@ model MembershipKey {
   /// The private half wrapped to the public org key `recoveryOrgKeyId`
   /// (`wirevault/membership-recovery/v1`), while recovery is on.
   recoveryWrap     String?  @db.Text
+  /// Stays set when the wrap is deleted (recovery off, org key rotation): the
+  /// key was wrapped to an org key once. Only a membership rotation resets it.
   recoveryOrgKeyId Int?
   /// Someone who could open the recovery wrap lost the org key: rotate it.
   stale            Boolean  @default(false)
@@ -449,6 +475,25 @@ model OrgKey {
   /// Account recovery by owners and admins (only with D36 on).
   recoveryEnabled    Boolean      @default(false)
   createdAt          DateTime     @default(now())
+}
+
+/// A member asks the org's owners and admins to wrap their membership key to
+/// the account key `userKeyId` (the pending key, or the active one after a
+/// first recovery in another org). One per member and org.
+model RecoveryRequest {
+  id              String       @id @default(uuid())
+  orgId           String
+  org             Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  memberId        String
+  member          Member       @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  userKeyId       Int
+  /// The membership key id at the time of the request: after a membership
+  /// rotation the request is gone (409 RC-GONE).
+  membershipKeyId Int
+  createdAt       DateTime     @default(now())
+
+  @@unique([orgId, memberId])
+  @@index([memberId])
 }
 
 /// The private org key wrapped to one member's membership key

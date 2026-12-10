@@ -269,18 +269,16 @@ export async function assertNotSoleKeyHolder(
 
 /// Someone who held the org key lost it: the org key is stale, and so is
 /// every team key with an org wrap, while D36 is on every org vault with an
-/// org grant and, while recovery is on, every membership key with a recovery
-/// wrap (it could open them all).
+/// org grant and every membership key ever wrapped to an org key (whatever
+/// the policy now: the holder could open the wrap while it existed).
 async function orgKeyLost(tx: Tx, orgId: string) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) return;
 	await tx.orgKey.update({ where: { orgId }, data: { stale: true } });
-	if (orgKey.recoveryEnabled) {
-		await tx.membershipKey.updateMany({
-			where: { orgId, recoveryWrap: { not: null } },
-			data: { stale: true },
-		});
-	}
+	await tx.membershipKey.updateMany({
+		where: { orgId, recoveryOrgKeyId: { not: null } },
+		data: { stale: true },
+	});
 	await tx.teamKey.updateMany({
 		where: {
 			team: {
@@ -310,8 +308,9 @@ async function assertNoSoleTeamKey(tx: Tx, member: MemberRef) {
 	}
 }
 
-/// Deletes the member's requests, vault grants, team memberships and wraps,
-/// org key grant and membership key, and marks what they could read as stale.
+/// Deletes the member's requests (key and recovery), vault grants, team
+/// memberships and wraps, org key grant and membership key, and marks what
+/// they could read as stale.
 async function revokeMember(tx: Tx, member: MemberRef) {
 	const { id: memberId, organizationId: orgId } = member;
 	// Requests first: a fulfilment holding the lock on one commits
@@ -319,6 +318,7 @@ async function revokeMember(tx: Tx, member: MemberRef) {
 	await tx.keyRequest.deleteMany({
 		where: { orgId, kind: 'org_key', memberId },
 	});
+	await tx.recoveryRequest.deleteMany({ where: { memberId } });
 	const grants = await tx.$queryRaw<{ vaultId: string }[]>`
 		SELECT vaultId FROM VaultGrant
 		WHERE granteeType = 'member' AND granteeId = ${memberId} FOR UPDATE`;
@@ -609,7 +609,8 @@ export async function listInvitations(userId: string, orgId: string) {
 /// would be left without a member who manages it, 409 T-LK with `teamIds` if
 /// a team key would be left without a holder), on asks for an org grant on
 /// every org vault and an org wrap of every team key without one. Recovery
-/// needs D36 (409 RC-D36); off deletes every recovery wrap.
+/// needs D36 (409 RC-D36); off deletes every recovery wrap (the org key ids
+/// stay, see `orgKeyLost`) and every open recovery request.
 export async function setPolicy(
 	userId: string,
 	orgId: string,
@@ -669,9 +670,10 @@ export async function setPolicy(
 			await dropUnheldKeys(tx, orgId);
 		}
 		if (input.recoveryEnabled === false) {
+			await tx.recoveryRequest.deleteMany({ where: { orgId } });
 			await tx.membershipKey.updateMany({
 				where: { orgId, recoveryWrap: { not: null } },
-				data: { recoveryWrap: null, recoveryOrgKeyId: null },
+				data: { recoveryWrap: null },
 			});
 		}
 		const data = Object.fromEntries(

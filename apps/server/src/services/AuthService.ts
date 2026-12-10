@@ -57,3 +57,8 @@ export async function requireAdmin(request: FastifyRequest): Promise<string> {
 	}
 	return user.id;
 }
+
+/// The rate limit key of a route limited per account; requests without a
+/// session (refused by the route) count per address.
+export const userOrIp = (request: FastifyRequest) =>
+	requireUser(request).catch(() => request.ip);

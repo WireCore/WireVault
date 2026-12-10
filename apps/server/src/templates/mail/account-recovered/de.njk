@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		<h1 style="font-size: 20px; margin: 0 0 16px">Dein Konto wurde wiederhergestellt</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ approver }} hat die Wiederherstellung deines Kontos in der Organisation {{ organisation }} bestätigt. Entsperre WireVault mit deinem neuen Master-Passwort.
+		</p>
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			Private Vaults und andere Organisationen bleiben gesperrt, bis du einen alten Recovery-Code oder dein altes Master-Passwort eingibst. Hast du das nicht angefragt, wende dich an {{ approver }} und prüfe das Audit-Log der Organisation.
+		</p>
+	</body>
+</html>
