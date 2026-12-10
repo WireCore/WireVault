@@ -37,6 +37,7 @@ import init, {
 	unwrapMembershipRecovery,
 	unwrapOrgKey,
 	unwrapTeamKey,
+	unwrapUserDataKey,
 	unwrapVaultKey,
 	validateItem,
 	wrapMembershipKey,
@@ -72,6 +73,8 @@ const handlers = {
 	},
 	unlockAccount: (...args: Parameters<typeof unlockAccount>) =>
 		keep(unlockAccount(...args)),
+	// Not kept: it lives next to the active account handle until released.
+	openSealedAccount: unlockAccount,
 	rewrapPassword,
 	newRecoveryCodes,
 	releaseKey: (handle: number) => {
@@ -99,6 +102,7 @@ const handlers = {
 	wrapMembershipRecovery,
 	unwrapMembershipRecovery,
 	wrapUserDataKey,
+	unwrapUserDataKey,
 	unwrapTeamKey,
 	fingerprint,
 	sealItemKey,

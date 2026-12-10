@@ -76,6 +76,7 @@ vi.mock('../../stores/vault', async () => {
 		useVaultStore: defineStore('vault', () => ({
 			status: ref('unlocked'),
 			unlockedKeys: () => ({ handle: 1, publicKey: new Uint8Array(32) }),
+			sealed: ref([]),
 			withProof: <T>(action: () => Promise<T>) => action(),
 		})),
 	};

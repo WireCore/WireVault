@@ -268,7 +268,8 @@
 		"K-VER": "Your account key changed in the meantime. Reload and try again.",
 		"K-PEND": "A recovery is waiting already, or none is waiting any more. Reload and try again.",
 		"RL": "Too many attempts. Please wait a minute and try again.",
-		"RECOVERY_MISMATCH": "The data does not match. Nothing was approved."
+		"RECOVERY_MISMATCH": "The data does not match. Nothing was approved.",
+		"META_LOCKED": "The tags and folder of this item are locked until you restore your old key."
 	},
 	"settings": {
 		"title": "Settings",
@@ -836,5 +837,23 @@
 		"keyMismatch": "The waiting key on the server does not match the one of this device. Do not give the admin any fingerprint, and cancel the recovery.",
 		"otherDevice": "This device does not know the new key. Compare the fingerprint on the device where you started the recovery.",
 		"retry": "Request again"
+	},
+	"locked": {
+		"title": "Locked data",
+		"hint": "These vaults and organisations open only with your old account key. Enter your old master password or an old recovery code to get them back, folders and tags included.",
+		"privateVault": "Private vault ({count} items)",
+		"oldKey": "Old key from",
+		"secret": "Old master password or old recovery code",
+		"restore": "Restore",
+		"restored": "Your locked data is back.",
+		"wrongSecret": "This password or code does not open the old key.",
+		"deleteVault": "Delete locked vault",
+		"deleteTitle": "Delete the locked vault?",
+		"deleteBody": "The vault and its {count} items are deleted for good. They cannot be restored afterwards.",
+		"delete": "Delete",
+		"giveUp": "Give up the old key",
+		"giveUpTitle": "Give up the old key?",
+		"giveUpBody": "Everything only the old key opens stays locked for good: private vaults, organisations, folders and tags. Do this only if you have neither the old master password nor an old recovery code.",
+		"cancel": "Cancel"
 	}
 }

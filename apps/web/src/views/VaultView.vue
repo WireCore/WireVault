@@ -19,6 +19,7 @@
 	import ItemEditor from '../components/vault/ItemEditor.vue';
 	import ItemDetail from '../components/vault/ItemDetail.vue';
 	import ItemList from '../components/vault/ItemList.vue';
+	import LockedVaults from '../components/vault/LockedVaults.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import ShareDialog from '../components/vault/ShareDialog.vue';
 	import VaultDialog from '../components/vault/VaultDialog.vue';
@@ -343,7 +344,7 @@
 				:tags="tags"
 				:admin="session.user?.instanceRole === 'admin'"
 				:vaults="items.vaults"
-				:orgs="orgs.orgs"
+				:orgs="orgs.orgs.filter((o) => !orgs.locked.includes(o.id))"
 				@select="choose"
 				@folder="folderAction"
 				@create-vault="
@@ -373,6 +374,7 @@
 				>{{ t('organize.reload') }}</Button
 			>
 		</Alert>
+		<LockedVaults class="px-4 pt-4" />
 		<div class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 			<section class="flex flex-col gap-3">
 				<div

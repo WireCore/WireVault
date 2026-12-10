@@ -13,11 +13,20 @@ const crypto = vi.hoisted(() => ({
 	proveKeyPossession: vi.fn(),
 	unwrapMembershipKey: vi.fn(),
 	unwrapOrgKey: vi.fn(),
+	openSealedAccount: vi.fn(),
+	unwrapUserDataKey: vi.fn(),
+	deriveUserDataKey: vi.fn(),
+	unwrapVaultKey: vi.fn(),
+	wrapVaultKey: vi.fn(),
+	wrapMembershipKey: vi.fn(),
+	openUserData: vi.fn(),
+	sealUserData: vi.fn(),
 }));
 const orgApi = vi.hoisted(() => ({ listKeyRequests: vi.fn() }));
 const vaultApi = vi.hoisted(() => ({
 	proofChallenge: vi.fn(),
 	sendProof: vi.fn(),
+	sync: vi.fn(),
 }));
 const keys = vi.hoisted(() => ({
 	getMyKeys: vi.fn(),
@@ -25,6 +34,9 @@ const keys = vi.hoisted(() => ({
 	replacePasswordWrap: vi.fn(),
 	replaceRecoveryWraps: vi.fn(),
 	markRecoveryUsed: vi.fn(),
+	getEnvelopes: vi.fn(),
+	mergeSealed: vi.fn(),
+	deleteSealed: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/keysApi', () => keys);
@@ -395,6 +407,8 @@ test('unlock runs the possession proof before loading items', async () => {
 	expect(vault.unlockedKeys()).toEqual({
 		handle: 3,
 		publicKey: new Uint8Array(32).fill(7),
+		keyId: 1,
+		dataKeyWrap: null,
 	});
 });
 
@@ -618,4 +632,328 @@ test('lock releases membership, org and vault handles', async () => {
 	expect(crypto.lockAll).toHaveBeenCalledOnce();
 	// Each handle is released by `lockAll` only, not one by one.
 	expect(crypto.releaseKey).not.toHaveBeenCalledWith(20);
+});
+
+// Restoring a sealed key. Handles: active account key 3, old (sealed) key 4,
+// active data key 13, old data key 14. An envelope `old.*` opens only with an
+// old key, `new.*` only with an active one; wraps and seals give `new.<id>`.
+const ACTIVE_PK = new Uint8Array(32).fill(7);
+const OLD_PK = new Uint8Array(32).fill(8);
+const sealedWraps = [
+	{ id: 's0', type: 'password', label: null, usedAt: null, ...wrap(0) },
+	{
+		id: 's1',
+		type: 'recovery_code',
+		label: 'AAAA',
+		usedAt: null,
+		...wrap(1),
+	},
+	{
+		id: 's2',
+		type: 'recovery_code',
+		label: 'BBBB',
+		usedAt: null,
+		...wrap(2),
+	},
+];
+const sealedKey = {
+	keyId: 1,
+	publicKey: OLD_PK,
+	dataKeyWrap: null,
+	createdAt: '2026-12-01T00:00:00Z',
+	wraps: sealedWraps,
+};
+type Server = {
+	grants: { vaultId: string; keyVersion: number; envelope: string }[];
+	membershipKeys: {
+		memberId: string;
+		orgId: string;
+		keyId: number;
+		privateWrap: string;
+	}[];
+	folders: { id: string; name: string; deletedAt: string | null }[];
+	metas: { itemId: string; data: string }[];
+	sealed: object[];
+};
+
+function serverWith(over: Partial<Server> = {}) {
+	const server: Server = {
+		grants: [
+			{ vaultId: 'v1', keyVersion: 1, envelope: 'old.v1' },
+			{ vaultId: 'v2', keyVersion: 1, envelope: 'new.v2' },
+		],
+		membershipKeys: [
+			{ memberId: 'm1', orgId: 'o1', keyId: 1, privateWrap: 'old.m1' },
+		],
+		folders: [
+			{ id: 'f1', name: 'old.f1', deletedAt: null },
+			{ id: 'f2', name: 'new.f2', deletedAt: null },
+			{ id: 'f3', name: 'old.f3', deletedAt: '2026-01-01' },
+		],
+		metas: [{ itemId: 'i1', data: 'old.i1' }],
+		sealed: [sealedKey],
+		...over,
+	};
+	const keysOf = () => ({
+		keyId: 2,
+		publicKey: ACTIVE_PK,
+		dataKeyWrap: 'wv1.data-2',
+		wraps: [
+			{
+				id: 'w1',
+				type: 'password',
+				label: null,
+				usedAt: null,
+				...wrap(9),
+			},
+		],
+		pending: null,
+		sealed: server.sealed,
+	});
+	keys.getMyKeys.mockImplementation(async () => keysOf());
+	keys.getEnvelopes.mockImplementation(async () => ({
+		grants: server.grants.map((g) => ({ ...g })),
+		membershipKeys: server.membershipKeys.map((m) => ({ ...m })),
+	}));
+	vaultApi.sync.mockImplementation(async () => ({
+		vaults: [],
+		items: [],
+		orgs: [],
+		folders: server.folders.map((f) => ({
+			...f,
+			parentId: null,
+			revision: 1,
+		})),
+		metas: server.metas.map((m) => ({ ...m, revision: 1 })),
+	}));
+	// The server applies a batch like `mergeSealed`.
+	keys.mergeSealed.mockImplementation(
+		async (_keyId: number, batch: Omit<Server, 'sealed'>) => {
+			for (const g of batch.grants)
+				server.grants.find((x) => x.vaultId === g.vaultId)!.envelope =
+					g.envelope;
+			for (const m of batch.membershipKeys)
+				server.membershipKeys.find(
+					(x) => x.memberId === m.memberId
+				)!.privateWrap = m.privateWrap;
+			for (const f of batch.folders)
+				server.folders.find((x) => x.id === f.id)!.name = f.name;
+			for (const m of batch.metas)
+				server.metas.find((x) => x.itemId === m.itemId)!.data = m.data;
+		}
+	);
+	keys.deleteSealed.mockImplementation(async () => {
+		server.sealed = [];
+	});
+	return server;
+}
+
+function oldAndNew() {
+	const opens = (old: boolean, envelope: string, handle: number) =>
+		envelope.startsWith(old ? 'old.' : 'new.')
+			? Promise.resolve(handle)
+			: Promise.reject(new Error('DECRYPT_FAILED'));
+	crypto.unlockAccount.mockResolvedValue(3);
+	crypto.unwrapUserDataKey.mockResolvedValue(13);
+	crypto.deriveUserDataKey.mockResolvedValue(14);
+	crypto.unwrapVaultKey.mockImplementation(
+		async (account: number, envelope: string) =>
+			opens(account === 4, envelope, account === 4 ? 40 : 30)
+	);
+	crypto.wrapVaultKey.mockImplementation(
+		async (_k: number, _to: Uint8Array, vaultId: string) => `new.${vaultId}`
+	);
+	crypto.unwrapMembershipKey.mockImplementation(
+		async (account: number, envelope: string) =>
+			opens(account === 4, envelope, account === 4 ? 41 : 31)
+	);
+	crypto.wrapMembershipKey.mockResolvedValue('new.m1');
+	crypto.openUserData.mockImplementation(
+		async (
+			dataKey: number,
+			_kind: string,
+			_u: string,
+			id: string,
+			envelope: string
+		) => opens(dataKey === 14, envelope, 0).then(() => ({ id }))
+	);
+	crypto.sealUserData.mockImplementation(
+		async (_k: number, _kind: string, _u: string, id: string) => `new.${id}`
+	);
+	crypto.releaseKey.mockResolvedValue(undefined);
+}
+
+async function unlockedWithSealed() {
+	const vault = store();
+	const load = vi.spyOn(useItemsStore(), 'load').mockResolvedValue();
+	await vault.unlock('new password');
+	expect(vault.sealed).toHaveLength(1);
+	return { vault, load };
+}
+
+const restoredBatch = {
+	grants: [{ vaultId: 'v1', keyVersion: 1, envelope: 'new.v1' }],
+	membershipKeys: [{ memberId: 'm1', privateWrap: 'new.m1' }],
+	folders: [{ id: 'f1', name: 'new.f1' }],
+	metas: [{ itemId: 'i1', data: 'new.i1' }],
+};
+
+test('restore with an old recovery code re-wraps grants and membership keys, reseals folders and metas, then deletes the sealed key', async () => {
+	oldAndNew();
+	const server = serverWith();
+	crypto.openSealedAccount.mockImplementation(
+		async (_u, _k, kind: string, _s, w: { envelope: string }) => {
+			if (kind === 'recovery_code' && w.envelope.endsWith('.2')) return 4;
+			throw new Error('DECRYPT_FAILED');
+		}
+	);
+	const { vault, load } = await unlockedWithSealed();
+	await vault.restoreSealed(1, ' bbbb-1111-2222 ');
+
+	// The password first, then the code whose label matches, with the
+	// sealed key's own id and public key.
+	expect(
+		crypto.openSealedAccount.mock.calls.map((c) => c[2] as string)
+	).toEqual(['password', 'recovery_code']);
+	expect(crypto.openSealedAccount).toHaveBeenLastCalledWith(
+		'u1',
+		1,
+		'recovery_code',
+		'bbbb-1111-2222',
+		expect.objectContaining({ id: 's2' }),
+		OLD_PK
+	);
+	// The active data key comes from its wrap, the old one is derived.
+	expect(crypto.unwrapUserDataKey).toHaveBeenCalledWith(
+		3,
+		'wv1.data-2',
+		'u1',
+		2
+	);
+	expect(crypto.deriveUserDataKey).toHaveBeenCalledWith(4);
+	// Only to the verified active public key.
+	expect(crypto.wrapVaultKey).toHaveBeenCalledWith(40, ACTIVE_PK, 'v1', 1);
+	expect(crypto.wrapMembershipKey).toHaveBeenCalledWith(
+		41,
+		ACTIVE_PK,
+		'u1',
+		'o1',
+		1
+	);
+	expect(crypto.sealUserData).toHaveBeenCalledWith(13, 'folder', 'u1', 'f1', {
+		id: 'f1',
+	});
+	expect(keys.mergeSealed).toHaveBeenCalledOnce();
+	expect(keys.mergeSealed).toHaveBeenCalledWith(1, restoredBatch);
+	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
+	// The server marks only the active key's codes; the sealed key is gone.
+	expect(keys.markRecoveryUsed).not.toHaveBeenCalled();
+	expect(server.grants.map((g) => g.envelope)).toEqual(['new.v1', 'new.v2']);
+	expect(vault.sealed).toEqual([]);
+	expect(load).toHaveBeenCalled();
+	// Every handle of the restore is freed, the active account key is not.
+	const freed = crypto.releaseKey.mock.calls.map((c) => c[0] as number);
+	expect(freed).toEqual(expect.arrayContaining([4, 13, 14, 40, 41, 30]));
+	expect(freed).not.toContain(3);
+	expect(vault.status).toBe('unlocked');
+});
+
+test('restore with the old master password works the same; a wrong secret changes nothing', async () => {
+	oldAndNew();
+	serverWith();
+	crypto.openSealedAccount.mockImplementation(
+		async (_u, _k, kind: string, secret: string) => {
+			if (kind === 'password' && secret === 'old password') return 4;
+			throw new Error('DECRYPT_FAILED');
+		}
+	);
+	const { vault } = await unlockedWithSealed();
+
+	await expect(vault.restoreSealed(1, 'wrong')).rejects.toThrow(
+		'DECRYPT_FAILED'
+	);
+	// The password and both unused codes were tried.
+	expect(crypto.openSealedAccount).toHaveBeenCalledTimes(3);
+	expect(keys.getEnvelopes).not.toHaveBeenCalled();
+	expect(keys.mergeSealed).not.toHaveBeenCalled();
+	expect(keys.deleteSealed).not.toHaveBeenCalled();
+	expect(vault.sealed).toHaveLength(1);
+
+	crypto.openSealedAccount.mockClear();
+	await vault.restoreSealed(1, 'old password');
+	expect(crypto.openSealedAccount).toHaveBeenCalledOnce();
+	expect(keys.mergeSealed).toHaveBeenCalledWith(1, restoredBatch);
+	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(4);
+	expect(vault.sealed).toEqual([]);
+});
+
+test('an interrupted restore resumes and only sends what is still locked', async () => {
+	oldAndNew();
+	// 300 grants and 250 metas: two batches, 500 and 50 entries.
+	const server = serverWith({
+		grants: Array.from({ length: 300 }, (_, i) => ({
+			vaultId: `v${i}`,
+			keyVersion: 1,
+			envelope: `old.v${i}`,
+		})),
+		membershipKeys: [],
+		folders: [],
+		metas: Array.from({ length: 250 }, (_, i) => ({
+			itemId: `i${i}`,
+			data: `old.i${i}`,
+		})),
+	});
+	crypto.openSealedAccount.mockResolvedValue(4);
+	const merge = keys.mergeSealed.getMockImplementation()!;
+	keys.mergeSealed
+		.mockImplementationOnce(merge)
+		.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+	const { vault } = await unlockedWithSealed();
+
+	await expect(vault.restoreSealed(1, 'old password')).rejects.toThrow(
+		'Failed to fetch'
+	);
+	const [first, second] = keys.mergeSealed.mock.calls.map(
+		(c) => c[1] as Omit<Server, 'sealed'>
+	);
+	const size = (b: Omit<Server, 'sealed'>) =>
+		b.grants.length +
+		b.membershipKeys.length +
+		b.folders.length +
+		b.metas.length;
+	expect(size(first)).toBe(500);
+	expect(size(second)).toBe(50);
+	expect(keys.deleteSealed).not.toHaveBeenCalled();
+	expect(vault.sealed).toHaveLength(1);
+	// The handles are freed after the failure too.
+	expect(crypto.releaseKey).toHaveBeenCalledWith(4);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(14);
+
+	keys.mergeSealed.mockClear();
+	await vault.restoreSealed(1, 'old password');
+	expect(keys.mergeSealed).toHaveBeenCalledOnce();
+	expect(keys.mergeSealed).toHaveBeenCalledWith(1, {
+		grants: [],
+		membershipKeys: [],
+		folders: [],
+		metas: second.metas,
+	});
+	expect(server.metas.every((m) => m.data.startsWith('new.'))).toBe(true);
+	expect(server.grants.every((g) => g.envelope.startsWith('new.'))).toBe(
+		true
+	);
+	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
+	expect(vault.sealed).toEqual([]);
+});
+
+test('giving up a sealed key deletes it with the proof and reloads', async () => {
+	oldAndNew();
+	serverWith();
+	const { vault, load } = await unlockedWithSealed();
+	await vault.dropSealed(1);
+	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
+	expect(vault.sealed).toEqual([]);
+	expect(load).toHaveBeenCalled();
+	expect(crypto.openSealedAccount).not.toHaveBeenCalled();
 });

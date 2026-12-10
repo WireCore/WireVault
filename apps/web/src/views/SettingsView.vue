@@ -11,6 +11,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
+	import LockedVaults from '../components/vault/LockedVaults.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
 	import { errorCode } from '../lib/errors';
 	import { useSessionStore } from '../stores/session';
@@ -154,6 +155,8 @@
 				t('settings.newCodes')
 			}}</Button>
 		</section>
+
+		<LockedVaults />
 
 		<TwoFactorSettings />
 

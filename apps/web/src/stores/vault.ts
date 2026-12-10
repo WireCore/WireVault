@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { cryptoApi } from '../crypto/cryptoApi';
 import { errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
+import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
 import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
 import { useHealthStore } from './health';
@@ -16,7 +17,23 @@ export type VaultStatus = 'no-keys' | 'locked' | 'unlocked';
 const MIN_LENGTH = 12;
 const MIN_SCORE = 3;
 const KEY_ID = 1;
+// The server's limit of entries per merge batch.
+const MERGE_BATCH = 500;
 const STORAGE_KEY = 'wirevault.autoLockMinutes';
+
+// The recovery code wraps to try for `code`: unused ones, the one whose label
+// matches first (same normalization as `recovery::normalize` in the core).
+function codeWraps(wraps: StoredWrap[], code: string) {
+	const label = code
+		.toUpperCase()
+		.replace(/[^0-9A-Z]/g, '')
+		.replace(/[IL]/g, '1')
+		.replace(/O/g, '0')
+		.slice(0, 4);
+	return wraps
+		.filter((w) => w.type === 'recovery_code' && !w.usedAt)
+		.sort((a, b) => Number(b.label === label) - Number(a.label === label));
+}
 
 export function autoLockMinutes() {
 	const stored = Number(localStorage.getItem(STORAGE_KEY));
@@ -44,10 +61,15 @@ export const useVaultStore = defineStore('vault', () => {
 	// Locked because the proof failed with K-PF: the account key was switched
 	// (a recovery approved elsewhere); cleared by the next unlock.
 	const keyChanged = ref(false);
+	// Older account keys sealed by an approved recovery, as seen at unlock.
+	const sealed = ref<SealedKey[]>([]);
 	// Internal: never exposed to components.
 	let keyHandle: number | undefined;
 	// Result of `publicKeyOf(keyHandle)`: the only key vault keys are wrapped to.
 	let publicKey: Uint8Array | undefined;
+	// The open key's id and data key wrap (null: derived).
+	let keyId = KEY_ID;
+	let dataKeyWrap: string | null = null;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	let hiddenAt: number | undefined;
 
@@ -98,13 +120,15 @@ export const useVaultStore = defineStore('vault', () => {
 		}
 	}
 
-	// For the items store only: the open account key and its verified public key.
+	// For the items store only: the open account key, its verified public key,
+	// its id and its data key wrap.
 	function unlockedKeys() {
 		if (keyHandle === undefined || !publicKey) throw new Error('LOCKED');
-		return { handle: keyHandle, publicKey };
+		return { handle: keyHandle, publicKey, keyId, dataKeyWrap };
 	}
 
-	async function unlocked(handle: number) {
+	// `keys`: what the server said about the opened key (none after setup).
+	async function unlocked(handle: number, keys?: StoredKeys) {
 		let key: Uint8Array;
 		try {
 			key = await cryptoApi.publicKeyOf(handle);
@@ -117,6 +141,9 @@ export const useVaultStore = defineStore('vault', () => {
 		if (keyHandle !== undefined) void cryptoApi.releaseKey(keyHandle);
 		keyHandle = handle;
 		publicKey = key;
+		keyId = keys?.keyId ?? KEY_ID;
+		dataKeyWrap = keys?.dataKeyWrap ?? null;
+		sealed.value = keys?.sealed ?? [];
 		keysExisted.value = false;
 		keyChanged.value = false;
 		status.value = 'unlocked';
@@ -187,7 +214,7 @@ export const useVaultStore = defineStore('vault', () => {
 			await cryptoApi.releaseKey(handle);
 			throw error;
 		}
-		await unlocked(handle);
+		await unlocked(handle, keys);
 		useRecoveryStore().pending = keys.pending;
 	}
 
@@ -195,19 +222,7 @@ export const useVaultStore = defineStore('vault', () => {
 		await assertStrong(newMasterPassword);
 		const keys = await keysApi.getMyKeys();
 		if (!keys) throw new Error('K-NF');
-		// Same normalization as `recovery::normalize` in the core.
-		const label = code
-			.toUpperCase()
-			.replace(/[^0-9A-Z]/g, '')
-			.replace(/[IL]/g, '1')
-			.replace(/O/g, '0')
-			.slice(0, 4);
-		const wraps = keys.wraps
-			.filter((w) => w.type === 'recovery_code' && !w.usedAt)
-			.sort(
-				(a, b) => Number(b.label === label) - Number(a.label === label)
-			);
-		for (const wrap of wraps) {
+		for (const wrap of codeWraps(keys.wraps, code)) {
 			let handle: number;
 			try {
 				handle = await cryptoApi.unlockAccount(
@@ -240,7 +255,7 @@ export const useVaultStore = defineStore('vault', () => {
 			}
 			// The new password wrap is stored: the vault is open even if the
 			// code could not be marked as used.
-			await unlocked(handle);
+			await unlocked(handle, keys);
 			useRecoveryStore().pending = keys.pending;
 			try {
 				await keysApi.markRecoveryUsed(wrap.id);
@@ -300,6 +315,219 @@ export const useVaultStore = defineStore('vault', () => {
 		);
 	}
 
+	// Opens sealed key `old` with its old master password or, in the order of
+	// `recover`, one of its codes (DECRYPT_FAILED if none fits).
+	async function openSealed(old: SealedKey, secret: string) {
+		const open = (kind: string, text: string, wrap: StoredWrap) =>
+			cryptoApi
+				.openSealedAccount(
+					user().id,
+					old.keyId,
+					kind,
+					text,
+					wrap,
+					old.publicKey
+				)
+				.catch((error: unknown) => {
+					if ((error as Error).message === 'DECRYPT_FAILED') return;
+					throw error;
+				});
+		const password = old.wraps.find((w) => w.type === 'password');
+		const handle = password && (await open('password', secret, password));
+		if (handle !== undefined) return handle;
+		for (const wrap of codeWraps(old.wraps, secret)) {
+			const opened = await open('recovery_code', secret.trim(), wrap);
+			if (opened !== undefined) return opened;
+		}
+		throw new Error('DECRYPT_FAILED');
+	}
+
+	/// Brings back what only sealed key `sealedKeyId` opens: own user grants
+	/// and membership keys re-wrapped to the active key, folders and metas
+	/// sealed with the active data key, in batches; then the sealed key is
+	/// deleted. Only what the active key does not open yet is collected, so a
+	/// failed run is simply started again. Used codes of the sealed key are
+	/// not marked: the server marks only the active key's, and the sealed key
+	/// goes with its wraps at the end.
+	async function restoreSealed(sealedKeyId: number, secret: string) {
+		if (keyHandle === undefined || !publicKey) throw new Error('LOCKED');
+		const active = keyHandle;
+		const to = publicKey;
+		const activeKeyId = keyId;
+		const activeWrap = dataKeyWrap;
+		const uid = user().id;
+		const old = (await keysApi.getMyKeys())?.sealed.find(
+			(k) => k.keyId === sealedKeyId
+		);
+		if (!old) throw new Error('K-NF');
+		const oldKey = await openSealed(old, secret);
+		const handles = [oldKey];
+		const release = (handle: number) =>
+			void cryptoApi.releaseKey(handle).catch(() => {});
+		const keep = async (opening: Promise<number>) => {
+			const handle = await opening;
+			handles.push(handle);
+			return handle;
+		};
+		// Whether `opening` gives a key; it is freed at once.
+		const opens = (opening: Promise<number>) =>
+			opening.then(
+				(handle) => {
+					release(handle);
+					return true;
+				},
+				() => false
+			);
+		// Wraps what `open(oldKey)` opens and `open(active)` does not.
+		const rewrap = async (
+			open: (account: number) => Promise<number>,
+			wrap: (key: number) => Promise<string>
+		) => {
+			if (await opens(open(active))) return;
+			let key: number;
+			try {
+				key = await open(oldKey);
+			} catch {
+				return;
+			}
+			try {
+				return await wrap(key);
+			} finally {
+				release(key);
+			}
+		};
+		try {
+			// As at unlock: unwrapped if the key has a wrap, else derived.
+			const dataKeyOf = (
+				account: number,
+				wrap: string | null,
+				id: number
+			) =>
+				keep(
+					wrap
+						? cryptoApi.unwrapUserDataKey(account, wrap, uid, id)
+						: cryptoApi.deriveUserDataKey(account)
+				);
+			const oldData = await dataKeyOf(oldKey, old.dataKeyWrap, old.keyId);
+			const newData = await dataKeyOf(active, activeWrap, activeKeyId);
+			const envelopes = await withProof(() => keysApi.getEnvelopes());
+			const found: Parameters<typeof keysApi.mergeSealed>[1] = {
+				grants: [],
+				membershipKeys: [],
+				folders: [],
+				metas: [],
+			};
+			for (const g of envelopes.grants) {
+				const envelope = await rewrap(
+					(account) =>
+						cryptoApi.unwrapVaultKey(
+							account,
+							g.envelope,
+							g.vaultId,
+							g.keyVersion
+						),
+					// Only to the verified public key of the open account key.
+					(key) =>
+						cryptoApi.wrapVaultKey(key, to, g.vaultId, g.keyVersion)
+				);
+				if (envelope)
+					found.grants.push({
+						vaultId: g.vaultId,
+						keyVersion: g.keyVersion,
+						envelope,
+					});
+			}
+			for (const m of envelopes.membershipKeys) {
+				const privateWrap = await rewrap(
+					(account) =>
+						cryptoApi.unwrapMembershipKey(
+							account,
+							m.privateWrap,
+							uid,
+							m.orgId,
+							m.keyId
+						),
+					(key) =>
+						cryptoApi.wrapMembershipKey(
+							key,
+							to,
+							uid,
+							m.orgId,
+							m.keyId
+						)
+				);
+				if (privateWrap)
+					found.membershipKeys.push({
+						memberId: m.memberId,
+						privateWrap,
+					});
+			}
+			const data = await withProof(() => vaultApi.sync());
+			// Sealed again with the active data key if only the old one opens it.
+			const reseal = async (
+				kind: 'folder' | 'item-meta',
+				id: string,
+				envelope: string
+			) => {
+				const open = (key: number) =>
+					cryptoApi.openUserData(key, kind, uid, id, envelope);
+				if (
+					await open(newData).then(
+						() => true,
+						() => false
+					)
+				)
+					return;
+				const value = await open(oldData).catch(() => undefined);
+				return value === undefined
+					? undefined
+					: cryptoApi.sealUserData(newData, kind, uid, id, value);
+			};
+			for (const f of data.folders.filter((f) => !f.deletedAt)) {
+				const name = await reseal('folder', f.id, f.name);
+				if (name) found.folders.push({ id: f.id, name });
+			}
+			for (const m of data.metas) {
+				const sealedMeta = await reseal('item-meta', m.itemId, m.data);
+				if (sealedMeta)
+					found.metas.push({ itemId: m.itemId, data: sealedMeta });
+			}
+			// Batches of at most MERGE_BATCH entries in all.
+			const lists = Object.values(found) as unknown[][];
+			while (lists.some((list) => list.length)) {
+				let room = MERGE_BATCH;
+				const take = <T>(list: T[]) => {
+					const part = list.splice(0, room);
+					room -= part.length;
+					return part;
+				};
+				const batch = {
+					grants: take(found.grants),
+					membershipKeys: take(found.membershipKeys),
+					folders: take(found.folders),
+					metas: take(found.metas),
+				};
+				await withProof(() => keysApi.mergeSealed(old.keyId, batch));
+			}
+			await withProof(() => keysApi.deleteSealed(old.keyId));
+		} finally {
+			handles.forEach(release);
+		}
+		await reloadSealed();
+	}
+
+	/// Gives up sealed key `sealedKeyId`: what only it opens stays locked for
+	/// good. Needs a fresh session (A-RA is the caller's).
+	async function dropSealed(sealedKeyId: number) {
+		await withProof(() => keysApi.deleteSealed(sealedKeyId));
+		await reloadSealed();
+	}
+
+	async function reloadSealed() {
+		sealed.value = (await keysApi.getMyKeys())?.sealed ?? [];
+		await useItemsStore().load();
+	}
+
 	function acknowledgeCodes() {
 		recoveryCodes.value = [];
 	}
@@ -308,6 +536,7 @@ export const useVaultStore = defineStore('vault', () => {
 		stopAutoLock();
 		keyHandle = undefined;
 		publicKey = undefined;
+		sealed.value = [];
 		// Data first, then the handles, then the status the UI reacts to.
 		useItemsStore().clear();
 		useOrgsStore().clear();
@@ -355,6 +584,7 @@ export const useVaultStore = defineStore('vault', () => {
 		recoveryCodes,
 		keysExisted,
 		keyChanged,
+		sealed,
 		init,
 		reset,
 		setup,
@@ -367,5 +597,7 @@ export const useVaultStore = defineStore('vault', () => {
 		withProof,
 		unlockedKeys,
 		assertStrong,
+		restoreSealed,
+		dropSealed,
 	};
 });

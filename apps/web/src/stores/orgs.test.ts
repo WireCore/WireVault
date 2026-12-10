@@ -41,10 +41,15 @@ vi.mock('../lib/vaultApi', async (original) => ({
 vi.mock('../lib/authClient', () => ({
 	authClient: { organization: { create: auth.create } },
 }));
+// The sealed account keys seen at unlock.
+const sealed = vi.hoisted(() => ({ keys: [] as object[] }));
 vi.mock('./vault', () => ({
 	useVaultStore: () => ({
 		unlockedKeys: () => ({ handle: 1, publicKey: PUBLIC_KEY }),
 		withProof: <T>(action: () => Promise<T>) => action(),
+		get sealed() {
+			return sealed.keys;
+		},
 	}),
 }));
 vi.mock('./items', () => ({ useItemsStore: () => items }));
@@ -120,6 +125,7 @@ beforeEach(() => {
 	orgApi.listKeyRequests.mockResolvedValue([]);
 	orgApi.listMembers.mockResolvedValue([listed('m2', OTHER_PK)]);
 	items.vaults = [];
+	sealed.keys = [];
 });
 
 test('openChain opens the membership and org key and checks them against the sync', async () => {
@@ -563,4 +569,38 @@ test('a failing recovery wrap is kept as the error and blocks nothing', async ()
 	const orgs = await syncWith(withRecovery(null));
 	expect(orgApi.listKeyRequests).toHaveBeenCalled();
 	expect(orgs.lastError).toMatchObject({ code: 'RO-ORD' });
+});
+
+test('with a sealed key, an unreadable private vault and org show as locked, not as tampered; without one the tamper warning stays', async () => {
+	// Org o1's membership key opens only with the old key; o2's opens.
+	crypto.unwrapMembershipKey.mockImplementation(
+		async (_account, wrap: string) => {
+			if (wrap === 'wv1.old-wrap') throw new Error('DECRYPT_FAILED');
+			return 20;
+		}
+	);
+	const locked = orgDto({
+		membership: {
+			memberId: 'm1',
+			key: { ...memberKey, privateWrap: 'wv1.old-wrap' },
+		},
+	});
+	const open = orgDto({ id: 'o2', name: 'Open' });
+	sealed.keys = [{ keyId: 1 }];
+	const orgs = useOrgsStore();
+	await orgs.openChain([locked, open]);
+	expect(orgs.locked).toEqual(['o1']);
+	expect(orgs.membershipHandle('o1')).toBeUndefined();
+	expect(orgs.membershipHandle('o2')).toBe(20);
+	// An org key that does not open is not a locked membership.
+	crypto.unwrapOrgKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	await orgs.openChain([orgDto({ id: 'o3' })]);
+	expect(orgs.membershipHandle('o3')).toBe(20);
+	expect(orgs.orgKeyHandle('o3')).toBeUndefined();
+	expect(orgs.locked).toEqual([]);
+
+	sealed.keys = [];
+	await orgs.openChain([locked]);
+	expect(orgs.locked).toEqual([]);
+	expect(orgs.membershipHandle('o1')).toBeUndefined();
 });

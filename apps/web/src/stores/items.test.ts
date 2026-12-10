@@ -6,6 +6,7 @@ import en from '../locales/en.json';
 const PUBLIC_KEY = new Uint8Array(32).fill(7);
 const crypto = vi.hoisted(() => ({
 	deriveUserDataKey: vi.fn(),
+	unwrapUserDataKey: vi.fn(),
 	newSymmetricKey: vi.fn(),
 	sealVaultName: vi.fn(),
 	wrapVaultKey: vi.fn(),
@@ -57,10 +58,24 @@ const rotationApi = vi.hoisted(() => ({ rotateItems: vi.fn() }));
 vi.mock('../lib/orgApi', () => orgApi);
 vi.mock('../lib/rotationApi', () => rotationApi);
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
+// The open key's id and data key wrap, and the sealed keys seen at unlock.
+const keys = vi.hoisted(() => ({
+	keyId: 1,
+	dataKeyWrap: null as string | null,
+	sealed: [] as object[],
+}));
 vi.mock('./vault', () => ({
 	useVaultStore: () => ({
-		unlockedKeys: () => ({ handle: 1, publicKey: PUBLIC_KEY }),
+		unlockedKeys: () => ({
+			handle: 1,
+			publicKey: PUBLIC_KEY,
+			keyId: keys.keyId,
+			dataKeyWrap: keys.dataKeyWrap,
+		}),
 		withProof: <T>(action: () => Promise<T>) => action(),
+		get sealed() {
+			return keys.sealed;
+		},
 	}),
 }));
 
@@ -115,6 +130,7 @@ const loginItem = (title: string) => ({
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	Object.assign(keys, { keyId: 1, dataKeyWrap: null, sealed: [] });
 	setActivePinia(createPinia());
 	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
 	let handle = 100;
@@ -1225,4 +1241,108 @@ test('grantTeam wraps to the team key of the sync, never to a stale one (RO-ORD)
 		keyVersion: 1,
 		envelope: 'wrap-8',
 	});
+});
+
+test('unlock uses the wrapped data key when present and derives it otherwise', async () => {
+	const folder = {
+		id: 'f1',
+		parentId: null,
+		name: 'wv1.folder',
+		revision: 1,
+		deletedAt: null,
+	};
+	api.sync.mockResolvedValue(syncOf({ folders: [folder] }));
+	crypto.openUserData.mockResolvedValue('Work');
+	crypto.unwrapUserDataKey.mockResolvedValue(51);
+
+	Object.assign(keys, { keyId: 2, dataKeyWrap: 'wv1.data-key' });
+	const items = useItemsStore();
+	await items.load();
+	expect(crypto.unwrapUserDataKey).toHaveBeenCalledWith(
+		1,
+		'wv1.data-key',
+		'u1',
+		2
+	);
+	expect(crypto.deriveUserDataKey).not.toHaveBeenCalled();
+	expect(crypto.openUserData).toHaveBeenCalledWith(
+		51,
+		'folder',
+		'u1',
+		'f1',
+		'wv1.folder'
+	);
+	expect(items.folders.map((f) => f.name)).toEqual(['Work']);
+
+	Object.assign(keys, { keyId: 1, dataKeyWrap: null });
+	crypto.unwrapUserDataKey.mockClear();
+	await items.load();
+	expect(crypto.deriveUserDataKey).toHaveBeenCalledWith(1);
+	expect(crypto.unwrapUserDataKey).not.toHaveBeenCalled();
+	expect(crypto.openUserData).toHaveBeenLastCalledWith(
+		50,
+		'folder',
+		'u1',
+		'f1',
+		'wv1.folder'
+	);
+});
+
+test('with a sealed key, an unreadable private vault and org show as locked, not as tampered; without one the tamper warning stays', async () => {
+	// The private vault's grant and the folder and meta only open with the
+	// old key; the item's meta points to the locked folder.
+	crypto.unwrapVaultKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	crypto.openUserData.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	api.sync.mockResolvedValue(
+		syncOf({
+			items: [itemDto('i1'), itemDto('i2', { purgedAt: 'x' })],
+			folders: [
+				{
+					id: 'f1',
+					parentId: null,
+					name: 'wv1.old-folder',
+					revision: 1,
+					deletedAt: null,
+				},
+			],
+			metas: [{ itemId: 'i1', data: 'wv1.old-meta', revision: 3 }],
+		})
+	);
+
+	keys.sealed = [{ keyId: 1 }];
+	const items = useItemsStore();
+	await items.load();
+	expect(items.locked).toEqual([{ id: 'v1', revision: 1, items: 1 }]);
+	expect(items.vaults).toEqual([]);
+	expect(items.unreadable.size).toBe(0);
+	expect(items.folders).toEqual([]);
+	expect(items.metas.size).toBe(0);
+	// The old meta is kept until it is restored.
+	await expect(items.setMeta('i1', { favorite: true })).rejects.toThrow(
+		'META_LOCKED'
+	);
+	expect(api.putMeta).not.toHaveBeenCalled();
+	// No second private vault next to the locked one.
+	expect(api.createVault).not.toHaveBeenCalled();
+
+	keys.sealed = [];
+	await items.load();
+	expect(items.locked).toEqual([]);
+	expect([...items.unreadable.keys()]).toEqual(['i1']);
+});
+
+test('a locked private vault is deleted with its items after confirmation', async () => {
+	crypto.unwrapVaultKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('i1')] }));
+	keys.sealed = [{ keyId: 1 }];
+	const items = useItemsStore();
+	await items.load();
+	api.deleteVault.mockResolvedValue(undefined);
+	api.sync.mockClear();
+	await expect(items.deleteLockedVault('v9')).rejects.toThrow(
+		'VAULT_NOT_FOUND'
+	);
+	await items.deleteLockedVault('v1');
+	expect(api.deleteVault).toHaveBeenCalledWith('v1', 1, true);
+	expect(api.sync).toHaveBeenCalled();
 });
