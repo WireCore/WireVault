@@ -100,6 +100,11 @@ proxy terminates HTTPS. See [section 4](#4-https-and-reverse-proxies) for
 - **Invitations**: the admin invites people in the admin area. With SMTP the
   invitation is mailed; without SMTP the API returns it as a link that you
   pass on yourself.
+- **Organisation invitations also let people register**: under
+  `REGISTRATION=invite` every signed-in user can create an organisation and
+  invite any address to it, and a pending organisation invitation counts as
+  an invitation to the instance. So not only the admin decides who gets an
+  account.
 - **SMTP (optional)**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
   `SMTP_USER`, `SMTP_FROM` in `.env` (`SMTP_FROM` is required when `SMTP_HOST`
   is set). Put the password into `secrets/smtp_password` and add one line to

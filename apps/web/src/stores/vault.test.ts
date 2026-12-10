@@ -41,6 +41,7 @@ vi.mock('../lib/authClient', () => ({
 	},
 }));
 
+import { orgCall } from '../lib/orgAuth';
 import { createAppRouter } from '../router';
 import { useSessionStore } from './session';
 import { useItemsStore } from './items';
@@ -448,6 +449,25 @@ test('a K-PR answer triggers one new proof and a retry', async () => {
 	await vault.changeMasterPassword('another horse battery staple 77!');
 	expect(vaultApi.sendProof).toHaveBeenCalledOnce();
 	expect(keys.replacePasswordWrap).toHaveBeenCalledTimes(2);
+});
+
+test('a K-PR from an organisation call triggers the proof and one retry', async () => {
+	const vault = store();
+	await vault.setup(STRONG);
+	vault.acknowledgeCodes();
+	vaultApi.sendProof.mockClear();
+	const call = vi
+		.fn()
+		.mockResolvedValueOnce({
+			data: null,
+			error: { code: 'K-PR', status: 403 },
+		})
+		.mockResolvedValue({ data: { id: 'o1' }, error: null });
+
+	expect(await orgCall(call)).toEqual({ id: 'o1' });
+
+	expect(vaultApi.sendProof).toHaveBeenCalledOnce();
+	expect(call).toHaveBeenCalledTimes(2);
 });
 
 test('regenerate codes: lost PUT response with matching labels on reload → codes shown', async () => {

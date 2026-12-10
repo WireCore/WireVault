@@ -163,8 +163,10 @@ nonce }` (base64; `serverPublicKey` is a fresh X25519 key, `nonce` 32 bytes).
    private key and sends `POST /api/v1/keys/me/proof { id, tag }`. `204`
    marks this session as proven; anything else is `403 K-PF`.
 3. Now `PUT .../password`, `PUT .../recovery` and `POST .../recovery/:id/used`
-   work for this session (without the proof: `403 K-PR`). The proof lives and
-   dies with the session.
+   work for this session (without the proof: `403 K-PR`). The same holds for
+   every changing call under `/api/auth/organization/*` (see
+   [Organisations](#organisations-2a)). The proof lives and dies with the
+   session.
 
 ```
 tag = HKDF-SHA256(ikm  = X25519(user_private, server_epk),
@@ -807,7 +809,9 @@ key (join page, settings) and for the membership key of every member, so two
 people can compare it on the phone. A client compares it with a key it
 **opened**, not with what the server states: the web app opens the membership
 and org key with the private half and checks that its public key equals the one
-the sync names (on a mismatch the org's vaults stay hidden).
+the sync names (on a mismatch the org's vaults stay hidden). This check only
+shows that the private and public half belong together, not who made the pair:
+see [Known limitations](#organisations-2a-1).
 
 ### Roles and paths
 
@@ -852,8 +856,8 @@ type OrgDto = {
 	policy: { adminsSeeAllVaults: boolean }; // true while there are no org keys yet
 	orgKey: null | {
 		keyId: number;
-		publicKey: string;
-		stale: boolean; // base64
+		publicKey: string; // base64
+		stale: boolean;
 		grant: null | { envelope: string }; // managers holding an OrgKeyGrant of keyId
 	};
 	membership: {
@@ -922,12 +926,17 @@ opened; the rest stays for someone else.
   request for that member. Until a manager fulfils it, the member is waiting.
 - **Demotion** to `member`: the `OrgKeyGrant` is deleted. If one existed, the
   org key is marked `stale` ("Rotation empfohlen", audit `orgkey.revoke`).
+  The only holder of the org key cannot be demoted while others stay in the
+  org (`409 O-LK`): first another manager has to receive the org key.
 - **Removal** and **leaving** (`remove-member`, `leave`; leave has its own
   path because the plugin runs no hooks for it): under the org lock the
   member's key requests, member grants, `OrgKeyGrant` and membership key are
   deleted. Vaults the member held a grant on get `keyStale`; if they held an
   `OrgKeyGrant`, the org key is `stale`. With D36 off, a removal that would
   leave a vault without a `manage` member is refused (`409 O-LM`, `vaultIds`).
+  The only holder of the org key cannot leave or be removed while others stay
+  (`409 O-LK`). After the plugin has deleted the member the cleanup runs once
+  more, for what an open client of theirs created in between.
 - **D36 off** deletes all org grants and `vault_org` requests (refused with
   `409 O-LM` if a vault would have no `manage` member); **on** creates
   `vault_org` requests. Changing it needs a fresh session (`A-RA`).
@@ -954,8 +963,14 @@ the org. Owners and admins also get a mail when an org key is shared.
 Organisation, member and invitation management is the better-auth
 `organization` plugin under `/api/auth/organization/*` (`create`,
 `update`, `delete`, `invite-member`, `cancel-invitation`, `accept-invitation`,
-`update-member-role`, `remove-member`, `leave`, `list-members`, ...). Ours, all
-under `/api/v1` and needing an unlocked session:
+`update-member-role`, `remove-member`, `leave`, `list-members`, ...). Every
+changing call there needs the [proof of possession](#proof-of-possession)
+(`403 K-PR`, checked after `A-2FA`); only the reads (`list`,
+`get-full-organization`, `get-invitation`, `list-invitations`, `check-slug`,
+...) and `set-active` do not. Otherwise the login password alone would let
+someone invite an address of theirs as admin, accept and receive the org key
+from the next unlocked admin client. Ours, all under `/api/v1` and needing an
+unlocked session:
 
 | Method | Path                          | Who                  | Body or query                                                                           | Success                                                                                   |
 | ------ | ----------------------------- | -------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -991,6 +1006,7 @@ under `/api/v1` and needing an unlocked session:
 | `O-NK`    | 409  | The org has no keys yet                                                   |
 | `O-KE`    | 409  | The org keys exist already                                                |
 | `O-LM`    | 409  | The change would leave a vault without a `manage` member (`vaultIds`)     |
+| `O-LK`    | 409  | The member holds the only grant of the org key and others stay in the org |
 | `O-VE`    | 409  | The org still has vaults                                                  |
 | `M-NK`    | 409  | The member has no membership key (yet, or any more)                       |
 | `M-KE`    | 409  | The member has a membership key already                                   |
@@ -1000,7 +1016,7 @@ under `/api/v1` and needing an unlocked session:
 | `KR-GONE` | 409  | The request is obsolete (member, vault or policy changed) and was deleted |
 
 `I-IV` and `I-EM` (invitation invalid, wrong address), `A-2FA`, `A-RA`,
-`A-NATR` and `V-IP` apply as before.
+`K-PR`, `A-NATR` and `V-IP` apply as before.
 
 ## Endpoints
 
@@ -1232,11 +1248,18 @@ failing.
   the audit log and the mail to the admins when an org key is shared make a
   substitution visible; they do not prevent one. A malicious server can hand
   out its own public key, and a client that does not compare the fingerprint
-  out of band wraps keys to it.
+  out of band wraps keys to it. Wraps are not authenticated either: a
+  malicious server can generate a membership key pair itself and wrap the
+  private half to the user's public account key. The client opens it, the
+  public half matches, and it accepts the key; that a client compares with a
+  key it opened says nothing about who made it.
 - **A removed member keeps what they already decrypted.** Removal deletes
   their grants, but a vault or org key they have seen is still theirs and
   later changes stay readable to them. 2a only marks the vault and the org key
   ("Rotation recommended"); the rotation comes with 2b.
+- **Admins keep the vault keys they have seen when D36 is switched off.**
+  Switching it off deletes the org grants, but not what an admin client
+  already opened.
 - **The invitation id is a bearer secret.** Whoever holds the link can read the
   org name, the role and the invited email address from the public lookup, and
   register with that address while it is pending.

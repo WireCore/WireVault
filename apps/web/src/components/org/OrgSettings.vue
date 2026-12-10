@@ -78,7 +78,7 @@
 		)
 			return;
 		await act(async () => {
-			await orgCall(
+			await orgCall(() =>
 				authClient.organization.leave({ organizationId: props.org.id })
 			);
 			await items.load();
@@ -96,7 +96,7 @@
 		)
 			return;
 		await act(async () => {
-			await orgCall(
+			await orgCall(() =>
 				authClient.organization.delete({ organizationId: props.org.id })
 			);
 			await items.load();

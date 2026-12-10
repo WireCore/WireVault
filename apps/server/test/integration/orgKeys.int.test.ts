@@ -14,6 +14,7 @@ vi.mock('lib/mailer', async (importOriginal) => ({
 import prisma from '../../src/database';
 import { sendMail } from '../../src/lib/mailer';
 import { create as createInvite } from '../../src/services/InviteService';
+import { releaseAfter } from '../../src/services/OrgService';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
 
@@ -1109,4 +1110,216 @@ test('a plain member cannot remove someone else, and nothing of ours changes', a
 		stale: false,
 	});
 	expect(await events('member.remove')).toHaveLength(0);
+});
+
+/// Drops (or gives back) the possession proof of every session of `who`.
+const unprove = (who: Who) =>
+	prisma.sessionKeyProof.deleteMany({
+		where: { session: { userId: who.id } },
+	});
+async function prove(who: Who) {
+	for (const { id } of await prisma.session.findMany({
+		where: { userId: who.id },
+	})) {
+		await prisma.sessionKeyProof.upsert({
+			where: { sessionId: id },
+			create: { sessionId: id, verifiedAt: new Date() },
+			update: {},
+		});
+	}
+}
+
+test('organisation changes without the possession proof are 403 K-PR and change nothing; with it they work; reads stay open', async () => {
+	const owner = await account('owner');
+	const bob = await account('bob');
+	const carol = await account('carol');
+	const orgId = await createOrg(owner);
+	const bobId = await join(owner, orgId, bob, 'member');
+	const invited = await auth('organization/invite-member', owner, {
+		email: 'carol@example.com',
+		role: 'member',
+		organizationId: orgId,
+	});
+	const carolInvitation = invited.json<{ id: string }>().id;
+	const other = await auth('organization/invite-member', owner, {
+		email: 'dan@example.com',
+		role: 'member',
+		organizationId: orgId,
+	});
+	const danInvitation = other.json<{ id: string }>().id;
+	await unprove(owner);
+	await unprove(bob);
+	await unprove(carol);
+	const snapshot = async () => ({
+		orgs: await prisma.organization.count(),
+		members: await prisma.member.findMany({
+			select: { id: true, role: true },
+			orderBy: { id: 'asc' },
+		}),
+		invitations: await prisma.invitation.findMany({
+			select: { id: true, status: true },
+			orderBy: { id: 'asc' },
+		}),
+	});
+	const before = await snapshot();
+
+	const calls: [string, Who, unknown][] = [
+		['organization/create', owner, { name: 'Other', slug: 'other-org' }],
+		[
+			'organization/invite-member',
+			owner,
+			{ email: 'eve@example.com', role: 'admin', organizationId: orgId },
+		],
+		[
+			'organization/update-member-role',
+			owner,
+			{ memberId: bobId, role: 'admin', organizationId: orgId },
+		],
+		[
+			'organization/cancel-invitation',
+			owner,
+			{ invitationId: danInvitation },
+		],
+		[
+			'organization/accept-invitation',
+			carol,
+			{ invitationId: carolInvitation },
+		],
+		['organization/leave', bob, { organizationId: orgId }],
+		[
+			'organization/remove-member',
+			owner,
+			{ memberIdOrEmail: bobId, organizationId: orgId },
+		],
+		['organization/delete', owner, { organizationId: orgId }],
+	];
+	for (const [path, who, payload] of calls) {
+		const refused = await auth(path, who, payload);
+		expect([path, refused.statusCode, refused.json().code]).toEqual([
+			path,
+			403,
+			'K-PR',
+		]);
+	}
+	expect(await snapshot()).toEqual(before);
+	expect(await events('member.leave')).toHaveLength(0);
+	// Reads need no proof.
+	const listed = await call('GET', '/api/auth/organization/list', {
+		remoteAddress: '10.12.250.1',
+		headers: { cookie: owner.cookie },
+	});
+	expect(listed.statusCode).toBe(200);
+
+	await prove(owner);
+	await prove(carol);
+	for (const [path, who, payload] of calls) {
+		if (path === 'organization/leave') continue;
+		const done = await auth(path, who, payload);
+		expect([path, done.statusCode]).toEqual([path, 200]);
+	}
+	expect(
+		await prisma.organization.findMany({ select: { slug: true } })
+	).toEqual([{ slug: 'other-org' }]);
+});
+
+test('the only holder of the org key cannot leave, be removed or be demoted while others stay (409 O-LK); once another admin holds it they can', async () => {
+	const owner = await account('owner');
+	const second = await account('second');
+	const admin = await account('admin');
+	const other = await account('other');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const secondId = await join(owner, orgId, second, 'admin');
+	const adminId = await join(owner, orgId, admin, 'admin');
+	const otherId = await join(owner, orgId, other, 'admin');
+	await setMembershipKey(second, orgId, 3);
+	await setMembershipKey(admin, orgId, 4);
+	await setMembershipKey(other, orgId, 5);
+	expect((await setRole(owner, orgId, secondId, 'owner')).statusCode).toBe(
+		200
+	);
+	const snapshot = async () => ({
+		members: await prisma.member.findMany({
+			select: { id: true, role: true },
+			orderBy: { id: 'asc' },
+		}),
+		membershipKeys: await prisma.membershipKey.count(),
+		orgKeyGrants: await prisma.orgKeyGrant.count(),
+		requests: await prisma.keyRequest.count(),
+		stale: (await prisma.orgKey.findUniqueOrThrow({ where: { orgId } }))
+			.stale,
+	});
+	const before = await snapshot();
+	expect(before).toMatchObject({ orgKeyGrants: 1, requests: 3 });
+
+	for (const refused of [
+		await leave(owner, orgId),
+		await remove(second, orgId, ownerId),
+		await setRole(second, orgId, ownerId, 'member'),
+	]) {
+		expect([refused.statusCode, refused.json().code]).toEqual([
+			409,
+			'O-LK',
+		]);
+	}
+	expect(await snapshot()).toEqual(before);
+
+	// The org key reaches the others; now nobody is the only holder.
+	for (const req of await prisma.keyRequest.findMany()) {
+		expect((await fulfil(owner, req.id)).statusCode).toBe(204);
+	}
+	expect((await leave(admin, orgId)).statusCode).toBe(200);
+	expect((await setRole(second, orgId, otherId, 'member')).statusCode).toBe(
+		200
+	);
+	expect((await remove(second, orgId, ownerId)).statusCode).toBe(200);
+	expect(
+		(await prisma.orgKeyGrant.findMany({ select: { memberId: true } })).map(
+			(g) => g.memberId
+		)
+	).toEqual([secondId]);
+	expect(await prisma.member.count({ where: { id: adminId } })).toBe(0);
+});
+
+test('releaseAfter cleans up what a client created between release and the delete of the member row, and can run twice', async () => {
+	const owner = await account('owner');
+	const holder = await account('holder');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const holderId = await join(owner, orgId, holder, 'admin');
+	await setMembershipKey(holder, orgId, 3);
+	await fulfil(owner, (await prisma.keyRequest.findFirstOrThrow()).id);
+	const vault = await orgVault(orgId, [
+		{ memberId: ownerId, role: 'manage' },
+		{ memberId: holderId, role: 'read' },
+	]);
+	await prisma.keyRequest.create({
+		data: { orgId, kind: 'org_key', memberId: holderId, keyId: 1 },
+	});
+	// What the plugin's delete leaves: the cascade takes the org key grant
+	// and membership key, nothing else.
+	await prisma.member.delete({ where: { id: holderId } });
+	expect(
+		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })).stale
+	).toBe(false);
+
+	const member = { id: holderId, organizationId: orgId };
+	await releaseAfter(member);
+	await releaseAfter(member);
+
+	expect(
+		await prisma.vaultGrant.count({ where: { granteeId: holderId } })
+	).toBe(0);
+	expect(
+		await prisma.keyRequest.count({ where: { memberId: holderId } })
+	).toBe(0);
+	expect(
+		(await prisma.vault.findUniqueOrThrow({ where: { id: vault } }))
+			.keyStale
+	).toBe(true);
+	expect(
+		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })).stale
+	).toBe(true);
 });

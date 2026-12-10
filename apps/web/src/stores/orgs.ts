@@ -2,7 +2,8 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { authClient } from '../lib/authClient';
-import { ApiError, errorCode } from '../lib/errors';
+import { errorCode } from '../lib/errors';
+import { orgCall } from '../lib/orgAuth';
 import * as orgApi from '../lib/orgApi';
 import type { KeyRequestDto } from '../lib/orgApi';
 import * as api from '../lib/vaultApi';
@@ -368,14 +369,12 @@ export const useOrgsStore = defineStore('orgs', () => {
 			globalThis.crypto.getRandomValues(new Uint8Array(6)),
 			(b) => (b % 36).toString(36)
 		).join('');
-		const { data, error } = await authClient.organization.create({
-			name,
-			slug: `${base}-${suffix}`,
-		});
-		if (error || !data) {
-			const e = error as { code?: string; status?: number } | null;
-			throw new ApiError(e?.code, e?.status ?? 500, error);
-		}
+		const data = await orgCall(() =>
+			authClient.organization.create({
+				name,
+				slug: `${base}-${suffix}`,
+			})
+		);
 		try {
 			// The plugin answers with the creator as the only member.
 			await createKeys(data.id, data.members[0]!.id, true);

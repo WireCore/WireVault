@@ -47,6 +47,7 @@ export enum ErrorCodes {
 	ORG_NO_KEYS = 'O-NK',
 	ORG_KEYS_EXIST = 'O-KE',
 	ORG_LAST_MANAGER = 'O-LM',
+	ORG_LAST_KEY_HOLDER = 'O-LK',
 	ORG_HAS_VAULTS = 'O-VE',
 	MEMBER_NO_KEY = 'M-NK',
 	MEMBER_KEY_EXISTS = 'M-KE',
