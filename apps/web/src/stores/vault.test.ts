@@ -590,6 +590,7 @@ test('lock releases membership, org and vault handles', async () => {
 				memberId: 'm1',
 				key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
 			},
+			teams: [],
 			pendingKeyRequests: 0,
 		},
 	]);

@@ -12,11 +12,30 @@ export type VaultDto = {
 	// null: a private vault.
 	orgId: string | null;
 	// Which key `grant` is wrapped to: the user key, the caller's membership
-	// key of `orgId` or the org key of `orgId`.
-	via: 'user' | 'member' | 'org';
+	// key of `orgId`, the team key of `teamId` or the org key of `orgId`.
+	via: 'user' | 'member' | 'team' | 'org';
+	// Set for `via: 'team'` only.
+	teamId: string | null;
 	keyStale: boolean;
 };
 export type OrgRole = 'owner' | 'admin' | 'member';
+export type TeamDto = {
+	id: string;
+	name: string;
+	// `all`: the all-members team of the org.
+	kind: 'custom' | 'all';
+	isMember: boolean;
+	key: null | {
+		keyId: number;
+		publicKey: string;
+		stale: boolean;
+		// The team key wrapped to the own membership key (team members and
+		// owners and admins holding one).
+		grant: null | { envelope: string };
+		// Wrapped to the org key: only for owners and admins holding it, D36 on.
+		orgGrant: null | { envelope: string };
+	};
+};
 export type OrgDto = {
 	id: string;
 	name: string;
@@ -34,6 +53,7 @@ export type OrgDto = {
 		memberId: string;
 		key: null | { keyId: number; publicKey: string; privateWrap: string };
 	};
+	teams: TeamDto[];
 	pendingKeyRequests: number;
 };
 export type VaultRole = 'read' | 'write' | 'manage';
@@ -140,9 +160,9 @@ export const createVault = (body: {
 	keyVersion: number;
 	grant: { envelope: string };
 	// An organisation vault: `grant` is wrapped to the own membership key,
-	// `orgGrant` (with D36 on) to the org key.
+	// `orgGrant` (with D36 on) to the org key `orgKeyId`.
 	orgId?: string;
-	orgGrant?: { envelope: string };
+	orgGrant?: { envelope: string; orgKeyId: number };
 }) => apiFetch<VaultDto>('/api/v1/vaults', { method: 'POST', body });
 
 const grants = (vaultId: string) => `/api/v1/vaults/${enc(vaultId)}/grants`;

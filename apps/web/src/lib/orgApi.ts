@@ -46,7 +46,8 @@ export type OrgInvitationInfo = {
 export type KeyRequestDto = {
 	id: string;
 	orgId: string;
-	kind: 'org_key' | 'vault_org';
+	kind: 'org_key' | 'vault_org' | 'team_key' | 'team_org';
+	// The org key id, for team requests the team key id.
 	keyId: number;
 	member?: {
 		memberId: string;
@@ -55,6 +56,7 @@ export type KeyRequestDto = {
 		key: { keyId: number; publicKey: string };
 	};
 	vault?: { id: string; keyVersion: number };
+	team?: { id: string; keyId: number; publicKey: string };
 	org: { keyId: number; publicKey: string };
 };
 export type MembershipKeyBody = {
@@ -103,10 +105,14 @@ export const listAudit = (orgId: string, before?: string, limit = 50) =>
 export const listKeyRequests = () =>
 	apiFetch<KeyRequestDto[]>('/api/v1/key-requests');
 
-export const fulfilKeyRequest = (id: string, envelope: string) =>
+/// `orgKeyId` is required for wraps to the org key (`vault_org`, `team_org`).
+export const fulfilKeyRequest = (
+	id: string,
+	body: { envelope: string; orgKeyId?: number }
+) =>
 	apiFetch<void>(`/api/v1/key-requests/${encodeURIComponent(id)}`, {
 		method: 'POST',
-		body: { envelope },
+		body,
 	});
 
 export const getOrgInvitation = (id: string) =>

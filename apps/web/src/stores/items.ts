@@ -11,6 +11,7 @@ import { fromB64 } from '../lib/vaultApi';
 import type { ItemDto, MetaDto, VaultDto, VaultRole } from '../lib/vaultApi';
 import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
+import { useTeamsStore } from './teams';
 import { useVaultStore } from './vault';
 
 export type Meta = {
@@ -83,9 +84,10 @@ const parseMeta = (value: unknown): Meta => {
 };
 
 type KeyRef = { handle: number; version: number };
-// `orgId`: the org whose membership or org key opened the vault key; null for
-// the user key. Taken from how it opened, never from the server's labels.
-type VaultKeyRef = KeyRef & { orgId: string | null };
+// `orgId`: the org whose membership, team or org key opened the vault key;
+// null for the user key. `teamId`: the team whose key opened it. Taken from
+// how it opened, never from the server's labels.
+type VaultKeyRef = KeyRef & { orgId: string | null; teamId: string | null };
 
 export const useItemsStore = defineStore('items', () => {
 	const vaults = ref<VaultInfo[]>([]);
@@ -123,11 +125,11 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	// `recipient` is the verified user key or, with `org`, the own membership
-	// key; `org.key` (D36) the org key of the sync.
+	// key; `org.key` (D36) the org key of the sync with its key id.
 	async function newVault(
 		name: string,
 		recipient: Uint8Array,
-		org?: { id: string; key?: Uint8Array }
+		org?: { id: string; key?: { publicKey: Uint8Array; keyId: number } }
 	) {
 		const id = uuidv7();
 		const key = await crypto.newSymmetricKey();
@@ -147,7 +149,12 @@ export const useItemsStore = defineStore('items', () => {
 					keyVersion: FIRST_VERSION,
 					grant: await wrap(recipient),
 					...(org && { orgId: org.id }),
-					...(org?.key && { orgGrant: await wrap(org.key) }),
+					...(org?.key && {
+						orgGrant: {
+							...(await wrap(org.key.publicKey)),
+							orgKeyId: org.key.keyId,
+						},
+					}),
 				})
 			);
 		} finally {
@@ -166,15 +173,18 @@ export const useItemsStore = defineStore('items', () => {
 		else {
 			const org = useOrgsStore().orgs.find((o) => o.id === orgId);
 			const own = useOrgsStore().membershipHandle(orgId);
-			const orgKey = org?.policy.adminsSeeAllVaults
-				? org.orgKey?.publicKey
-				: null;
+			const orgKey = org?.policy.adminsSeeAllVaults ? org.orgKey : null;
 			if (!org || own === undefined || orgKey === undefined)
 				throw new Error('ORG_NOT_READY');
 			// The own grant goes to the opened membership key, not the sync's.
 			await newVault(name, await crypto.publicKeyOf(own), {
 				id: orgId,
-				key: orgKey ? fromB64(orgKey) : undefined,
+				key: orgKey
+					? {
+							publicKey: fromB64(orgKey.publicKey),
+							keyId: orgKey.keyId,
+						}
+					: undefined,
 			});
 		}
 		await load();
@@ -252,22 +262,33 @@ export const useItemsStore = defineStore('items', () => {
 					data.vaults.push(await createPrivateVault(publicKey));
 			});
 		const orgs = useOrgsStore();
+		const teams = useTeamsStore();
 		await orgs.openChain(data.orgs);
 		const key = await crypto.deriveUserDataKey(handle);
-		// The key each grant is wrapped to and the org it belongs to (null: the
-		// user key, whatever `orgId` the server sends along); no handle while
-		// the chain waits.
-		const opener = (v: VaultDto) =>
-			v.via === 'user'
-				? { handle, orgId: null }
-				: {
-						handle: !v.orgId
-							? undefined
-							: v.via === 'member'
-								? orgs.membershipHandle(v.orgId)
-								: orgs.orgKeyHandle(v.orgId),
-						orgId: v.orgId,
-					};
+		// The key each grant is wrapped to and the org and team it belongs to
+		// (null: the user key, whatever `orgId` or `teamId` the server sends
+		// along); no handle while the chain waits. A team key counts only if it
+		// opened through the chain of the vault's org.
+		const opener = (v: VaultDto) => {
+			if (v.via === 'user') return { handle, orgId: null, teamId: null };
+			const team =
+				v.via === 'team' && v.teamId
+					? teams.teamKey(v.teamId)
+					: undefined;
+			return {
+				handle: !v.orgId
+					? undefined
+					: v.via === 'member'
+						? orgs.membershipHandle(v.orgId)
+						: v.via === 'org'
+							? orgs.orgKeyHandle(v.orgId)
+							: team?.orgId === v.orgId
+								? team.handle
+								: undefined,
+				orgId: v.orgId,
+				teamId: v.via === 'team' ? v.teamId : null,
+			};
+		};
 		// Vaults whose chain waits: neither shown nor unreadable.
 		const hidden = new Set<string>();
 
@@ -300,6 +321,7 @@ export const useItemsStore = defineStore('items', () => {
 						handle: vk,
 						version: v.keyVersion,
 						orgId: via.orgId,
+						teamId: via.teamId,
 					});
 					next.vaults.push({
 						id: v.id,

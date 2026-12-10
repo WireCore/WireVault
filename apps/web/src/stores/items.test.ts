@@ -22,6 +22,7 @@ const crypto = vi.hoisted(() => ({
 	releaseKey: vi.fn(),
 	unwrapMembershipKey: vi.fn(),
 	unwrapOrgKey: vi.fn(),
+	unwrapTeamKey: vi.fn(),
 	publicKeyOf: vi.fn(),
 }));
 const orgApi = vi.hoisted(() => ({
@@ -570,6 +571,7 @@ test('load opens org vaults via member and via org; vaults with a missing chain 
 			memberId: `m-${id}`,
 			key: { keyId: 1, publicKey: b64(3), privateWrap: `mw-${id}` },
 		},
+		teams: [],
 		pendingKeyRequests: 0,
 	});
 	crypto.unwrapMembershipKey.mockImplementation(async (_a, wrap: string) =>
@@ -649,6 +651,7 @@ test('createVault for an org wraps to the own membership key and the org key; gr
 			memberId: 'm1',
 			key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
 		},
+		teams: [],
 		pendingKeyRequests: 0,
 	};
 	const orgVault = {
@@ -680,7 +683,7 @@ test('createVault for an org wraps to the own membership key and the org key; gr
 		expect.objectContaining({
 			orgId: 'o1',
 			grant: { envelope: 'wrap-3' },
-			orgGrant: { envelope: 'wrap-4' },
+			orgGrant: { envelope: 'wrap-4', orgKeyId: 1 },
 		})
 	);
 	expect(items.vaults.map((v) => v.id).sort()).toEqual(['v1', 'v2']);
@@ -740,6 +743,7 @@ test('vault_org requests are fulfilled only for keys opened through that org, wh
 			memberId: `m-${id}`,
 			key: { keyId: 1, publicKey: b64(pk), privateWrap: `mw-${id}` },
 		},
+		teams: [],
 		pendingKeyRequests: 0,
 	});
 	crypto.unwrapMembershipKey.mockImplementation(async (_a, wrap: string) =>
@@ -798,7 +802,7 @@ test('vault_org requests are fulfilled only for keys opened through that org, wh
 		1
 	);
 	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
-		['r3', 'wv1.vault-org'],
+		['r3', { envelope: 'wv1.vault-org', orgKeyId: 1 }],
 	]);
 	expect(orgs.lastError).toBeNull();
 });
@@ -823,4 +827,102 @@ test('load keeps keyStale; renameVault seals the name with the vault key; delete
 	await items.deleteVault('v1');
 	expect(api.deleteVault).toHaveBeenCalledWith('v1', 2);
 	expect(api.sync).toHaveBeenCalled();
+});
+
+test('team vaults open via team; a vault labelled as team but opened via user stays private', async () => {
+	const items = useItemsStore();
+	const key = (n: number) => new Uint8Array(32).fill(n);
+	const b64 = (n: number) => btoa(String.fromCharCode(...key(n)));
+	const team = (id: string) => ({
+		id,
+		name: id,
+		kind: 'custom',
+		isMember: true,
+		key: {
+			keyId: 1,
+			publicKey: b64(8),
+			stale: false,
+			grant: { envelope: `tg-${id}` },
+			orgGrant: null,
+		},
+	});
+	const org = (id: string, teams: object[]) => ({
+		id,
+		name: id,
+		slug: id,
+		role: 'member',
+		policy: { adminsSeeAllVaults: true },
+		orgKey: { keyId: 1, publicKey: b64(4), stale: false, grant: null },
+		membership: {
+			memberId: `m-${id}`,
+			key: { keyId: 1, publicKey: b64(3), privateWrap: `mw-${id}` },
+		},
+		teams,
+		pendingKeyRequests: 0,
+	});
+	crypto.unwrapMembershipKey.mockImplementation(async (_a, wrap: string) =>
+		wrap === 'mw-o1' ? 20 : 21
+	);
+	// t1 of o1 opens as 71, t2 of o2 as 72.
+	crypto.unwrapTeamKey.mockImplementation(async (_h, _e, teamId: string) =>
+		teamId === 't1' ? 71 : 72
+	);
+	crypto.publicKeyOf.mockImplementation(async (h: number) =>
+		key(h > 70 ? 8 : 3)
+	);
+	crypto.unwrapVaultKey.mockImplementation(async (h: number) => h + 100);
+	const vault = (
+		id: string,
+		via: string,
+		orgId: string | null,
+		teamId: string | null
+	) => ({ ...vaultDto, id, via, orgId, teamId });
+	api.sync.mockResolvedValue(
+		syncOf({
+			orgs: [org('o1', [team('t1')]), org('o2', [team('t2')])],
+			vaults: [
+				// The private vault, labelled as a team vault of o1.
+				vault('v1', 'user', 'o1', 't1'),
+				vault('v2', 'team', 'o1', 't1'),
+				// o1's vault naming o2's team: that key did not open via o1.
+				vault('v3', 'team', 'o1', 't2'),
+				vault('v4', 'team', 'o1', 't9'),
+				vault('v5', 'team', 'o1', null),
+			],
+			items: ['v1', 'v2', 'v3', 'v4', 'v5'].map((v) =>
+				itemDto(`i-${v}`, { vaultId: v })
+			),
+		})
+	);
+	await items.load();
+	expect(crypto.unwrapTeamKey).toHaveBeenCalledWith(
+		20,
+		'tg-t1',
+		't1',
+		1,
+		'member',
+		'm-o1'
+	);
+	expect(
+		crypto.unwrapVaultKey.mock.calls.map((c: unknown[]) => [c[0], c[2]])
+	).toEqual(
+		expect.arrayContaining([
+			[1, 'v1'],
+			[71, 'v2'],
+		])
+	);
+	expect(crypto.unwrapVaultKey).toHaveBeenCalledTimes(2);
+	expect(items.vaults.map((v) => [v.id, v.orgId]).sort()).toEqual([
+		['v1', null],
+		['v2', 'o1'],
+	]);
+	expect(items.vaultKey('v1')).toMatchObject({ orgId: null, teamId: null });
+	expect(items.vaultKey('v2')).toMatchObject({
+		handle: 171,
+		orgId: 'o1',
+		teamId: 't1',
+	});
+	// Hidden, not unreadable.
+	expect([...items.items.keys()].sort()).toEqual(['i-v1', 'i-v2']);
+	expect(items.unreadable.size).toBe(0);
 });

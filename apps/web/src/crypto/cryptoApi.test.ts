@@ -45,6 +45,8 @@ test('the organisation key calls reach the worker as handles and envelopes only'
 	await api.unwrapMembershipKey(1, 'wv1.x', 'u1', 'o1', 1);
 	await api.wrapOrgKey(5, pk, 'o1', 1, 'm1');
 	await api.unwrapOrgKey(4, 'wv1.y', 'o1', 1, 'm1');
+	await api.wrapTeamKey(6, pk, 't1', 1, 'org', 'o1');
+	await api.unwrapTeamKey(4, 'wv1.z', 't1', 1, 'member', 'm1');
 	await api.fingerprint(pk);
 	expect(calls).toEqual([
 		{ type: 'newKeyPair', args: [] },
@@ -52,6 +54,11 @@ test('the organisation key calls reach the worker as handles and envelopes only'
 		{ type: 'unwrapMembershipKey', args: [1, 'wv1.x', 'u1', 'o1', 1] },
 		{ type: 'wrapOrgKey', args: [5, pk, 'o1', 1, 'm1'] },
 		{ type: 'unwrapOrgKey', args: [4, 'wv1.y', 'o1', 1, 'm1'] },
+		{ type: 'wrapTeamKey', args: [6, pk, 't1', 1, 'org', 'o1'] },
+		{
+			type: 'unwrapTeamKey',
+			args: [4, 'wv1.z', 't1', 1, 'member', 'm1'],
+		},
 		{ type: 'fingerprint', args: [pk] },
 	]);
 });

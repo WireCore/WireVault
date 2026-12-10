@@ -154,6 +154,41 @@ export function createCryptoApi(call: Call) {
 				keyId,
 				memberId
 			),
+		// `granteeType` 'member' (granteeId: member id) or 'org' (the org id).
+		wrapTeamKey: (
+			teamKey: number,
+			recipientPublic: Uint8Array,
+			teamId: string,
+			keyId: number,
+			granteeType: 'member' | 'org',
+			granteeId: string
+		) =>
+			run<string>(
+				'wrapTeamKey',
+				teamKey,
+				recipientPublic,
+				teamId,
+				keyId,
+				granteeType,
+				granteeId
+			),
+		unwrapTeamKey: (
+			recipient: number,
+			envelope: string,
+			teamId: string,
+			keyId: number,
+			granteeType: 'member' | 'org',
+			granteeId: string
+		) =>
+			run<number>(
+				'unwrapTeamKey',
+				recipient,
+				envelope,
+				teamId,
+				keyId,
+				granteeType,
+				granteeId
+			),
 		fingerprint: (publicKey: Uint8Array) =>
 			run<string>('fingerprint', publicKey),
 		sealItemKey: (

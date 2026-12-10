@@ -71,6 +71,7 @@ const orgDto = (over: Partial<OrgDto> = {}): OrgDto => ({
 	policy: { adminsSeeAllVaults: true },
 	orgKey: orgKey(true),
 	membership: { memberId: 'm1', key: memberKey },
+	teams: [],
 	pendingKeyRequests: 0,
 	...over,
 });
@@ -290,8 +291,8 @@ test('processKeyRequests fulfils org_key with wrapOrgKey to the member public ke
 	expect(items.vaultKey).toHaveBeenCalledWith('v9');
 	expect(crypto.wrapVaultKey).toHaveBeenCalledWith(60, ORG_PK, 'v9', 2);
 	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
-		['r1', 'wv1.org-new'],
-		['r2', 'wv1.vault-org'],
+		['r1', { envelope: 'wv1.org-new' }],
+		['r2', { envelope: 'wv1.vault-org', orgKeyId: 1 }],
 	]);
 	expect(orgs.lastError).toBeNull();
 });
@@ -362,7 +363,7 @@ test('processKeyRequests never wraps a private vault or a vault of another org, 
 	expect(crypto.wrapVaultKey).toHaveBeenCalledOnce();
 	expect(crypto.wrapVaultKey).toHaveBeenCalledWith(60, ORG_PK, 'ok', 1);
 	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
-		['r5', 'wv1.vault-org'],
+		['r5', { envelope: 'wv1.vault-org', orgKeyId: 1 }],
 	]);
 	expect(orgs.lastError).toBeNull();
 });
@@ -377,7 +378,9 @@ test('processKeyRequests wraps the org key only in the opened version and public
 	]);
 	await orgs.processKeyRequests();
 	expect(crypto.wrapOrgKey).toHaveBeenCalledOnce();
-	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([['r3', 'wv1.org-new']]);
+	expect(orgApi.fulfilKeyRequest.mock.calls).toEqual([
+		['r3', { envelope: 'wv1.org-new' }],
+	]);
 });
 
 test('a sync that swaps only the public key reopens the key and drops it', async () => {
