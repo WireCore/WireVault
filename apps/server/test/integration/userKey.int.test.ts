@@ -5,6 +5,7 @@ import { start as startRotation } from '../../src/services/RotationService';
 import { create as createVault } from '../../src/services/VaultService';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
+import { proofUser } from '../helpers/proof';
 import {
 	SEALED,
 	WRAP,
@@ -28,6 +29,9 @@ const NEW_WRAP = 'wv1.x25519-xc20p.AAAA.BBBB.DDDD';
 const NEW_SEALED = 'wv1.xc20p.AAAA.CCCC';
 // The user data key is sealed, not wrapped to a public key.
 const DATA_KEY_WRAP = 'wv1.xc20p.AAAA.DDDD';
+// The account key a rotate switches to, with its side of the proof.
+const nextKey = proofUser();
+const NEXT_PUB = nextKey.userPublic.toString('base64');
 
 const codeOf = (r: { statusCode: number; json: () => { code?: string } }) => [
 	r.statusCode,
@@ -228,12 +232,23 @@ type Rotate = {
 const rotate = (who: Who, body: Rotate) =>
 	api('POST', '/api/v1/keys/me/rotate', who, {
 		keyId: 2,
-		publicKey: pub(8),
+		publicKey: NEXT_PUB,
 		...wraps(),
 		password: { ...wrap(), envelope: NEW_SEALED },
 		dataKeyWrap: DATA_KEY_WRAP,
 		...body,
 	});
+
+/// Answers a fresh key challenge of `who`'s session with `keys`.
+async function prove(who: Who, keys = nextKey) {
+	const challenge = (
+		await api('POST', '/api/v1/keys/me/proof/challenge', who)
+	).json<{ id: string; serverPublicKey: string; nonce: string }>();
+	return api('POST', '/api/v1/keys/me/proof', who, {
+		id: challenge.id,
+		tag: keys.userTag(challenge.serverPublicKey, challenge.nonce),
+	});
+}
 
 const audits = (action: string) =>
 	prisma.auditEvent.findMany({ where: { action } });
@@ -522,7 +537,7 @@ test('rotate swaps the key, password and recovery wraps, the data key wrap, ever
 	}>();
 	expect(keys).toMatchObject({
 		keyId: 2,
-		publicKey: pub(8),
+		publicKey: NEXT_PUB,
 		dataKeyWrap: DATA_KEY_WRAP,
 		sealed: [],
 		pending: null,
@@ -695,8 +710,15 @@ test('rotate refuses an incomplete or foreign set (K-SET), a wrong key id (K-VER
 	expect(await audits('user.key.rotate')).toHaveLength(0);
 });
 
-test('rotate keeps the own key proof, deletes the proofs of other sessions and marks own private vaults keyStale without exposedAt', async () => {
+test('rotate deletes every key proof of the account, the own one too, and every open challenge, and marks own private vaults keyStale without exposedAt; only the new key proves again', async () => {
 	const me = await user('me');
+	// A real old key, so that it can try to prove after the switch.
+	const oldKey = proofUser();
+	await prisma.userKeys.update({
+		where: { userId: me.id },
+		data: { publicKey: oldKey.userPublic },
+	});
+	expect((await prove(me, oldKey)).statusCode).toBe(204);
 	const other = await user('other');
 	const vaultId = await privateVault(me);
 	const foreignVault = await privateVault(other);
@@ -710,14 +732,15 @@ test('rotate keeps the own key proof, deletes the proofs of other sessions and m
 
 	expect((await rotate(me, await fullSet(me))).statusCode).toBe(204);
 
-	// The own session goes on with the new key, the other one must prove it.
-	expect((await envelopes(me)).statusCode).toBe(200);
+	// Every session must prove the new key: tabs sharing the own session
+	// may still hold the old one.
+	expect(codeOf(await envelopes(me))).toEqual([403, 'K-PR']);
 	expect(codeOf(await envelopes(device))).toEqual([403, 'K-PR']);
 	expect(
-		await prisma.sessionKeyProof.findMany({
+		await prisma.sessionKeyProof.count({
 			where: { session: { userId: me.id } },
 		})
-	).toMatchObject([{ keyId: 2 }]);
+	).toBe(0);
 	expect(
 		await prisma.keyChallenge.count({
 			where: {
@@ -739,6 +762,18 @@ test('rotate keeps the own key proof, deletes the proofs of other sessions and m
 	).toMatchObject({ keyStale: false });
 	// The other user's proof stays.
 	expect((await envelopes(other)).statusCode).toBe(200);
+
+	// The old key no longer proves; the new one does, for its own session.
+	expect(codeOf(await prove(me, oldKey))).toEqual([403, 'K-PF']);
+	expect(codeOf(await envelopes(me))).toEqual([403, 'K-PR']);
+	expect((await prove(me)).statusCode).toBe(204);
+	expect((await envelopes(me)).statusCode).toBe(200);
+	expect(
+		await prisma.sessionKeyProof.findMany({
+			where: { session: { userId: me.id } },
+		})
+	).toMatchObject([{ keyId: 2 }]);
+	expect(codeOf(await envelopes(device))).toEqual([403, 'K-PR']);
 });
 
 test('after a key switch, a session that proved the old key creates no vault, membership key or vault rotation grant wrapped to it (K-PR), even past the request check', async () => {
@@ -819,6 +854,7 @@ test('a private vault marked keyStale by rotate rotates start → items → comp
 	const vaultId = await privateVault(me);
 	const itemId = await item(me, vaultId);
 	expect((await rotate(me, await fullSet(me))).statusCode).toBe(204);
+	expect((await prove(me)).statusCode).toBe(204);
 	expect(
 		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
 	).toMatchObject({ keyStale: true });
@@ -844,7 +880,7 @@ test('a private vault marked keyStale by rotate rotates start → items → comp
 			granteeId: me.id,
 			role: 'manage',
 			keyId: 2,
-			publicKey: pub(8),
+			publicKey: NEXT_PUB,
 		},
 	]);
 	const pending = await api(

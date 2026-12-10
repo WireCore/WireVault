@@ -308,12 +308,12 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			await requireFreshUser(request);
-			const { userId, keyId, sessionId } = await requireUnlocked(request);
+			const { userId, keyId } = await requireUnlocked(request);
 			if (request.body.grants.length > ROTATE_GRANTS_MAX) {
 				throw new HttpError(413, ErrorCodes.INVALID_PAYLOAD);
 			}
 			await authRequest.run(request, () =>
-				rotate(userId, { keyId, sessionId }, request.body)
+				rotate(userId, { keyId }, request.body)
 			);
 			return reply.status(204).send();
 		}
