@@ -1,0 +1,138 @@
+<script setup lang="ts">
+	import { computed, onMounted, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { Alert, Button, Input, confirm } from '@wirecore/wirelayer-vue';
+	import type { MemberDto } from '../../lib/orgApi';
+	import { listTeamMembers, type TeamMemberDto } from '../../lib/teamApi';
+	import { useTeamsStore, type TeamInfo } from '../../stores/teams';
+	import { useOrgErrorText } from './errorText';
+	import TeamMembers from './TeamMembers.vue';
+
+	// One team: members, and for org managers rename, delete, add and remove.
+	// Any member may leave a custom team. The all-members team is read-only.
+	const props = defineProps<{
+		team: TeamInfo;
+		manager: boolean;
+		members: MemberDto[];
+		userId: string;
+	}>();
+	const emit = defineEmits<{ close: [] }>();
+	const { t } = useI18n();
+	const errorText = useOrgErrorText();
+	const teams = useTeamsStore();
+
+	const list = ref<TeamMemberDto[]>([]);
+	const name = ref(props.team.name);
+	const error = ref('');
+	const busy = ref(false);
+	const custom = computed(() => props.team.kind === 'custom');
+	const candidates = computed(() => {
+		const have = new Set(list.value.map((m) => m.memberId));
+		return props.members.filter((m) => !have.has(m.memberId));
+	});
+
+	async function load() {
+		try {
+			list.value = await listTeamMembers(props.team.id);
+		} catch (e) {
+			error.value ||= errorText(e);
+		}
+	}
+	onMounted(load);
+
+	// Runs a change, then reads the members again, also after a failure.
+	async function run(action: () => Promise<unknown>, closes = false) {
+		busy.value = true;
+		error.value = '';
+		try {
+			await action();
+			if (closes) return emit('close');
+		} catch (e) {
+			error.value = errorText(e);
+		} finally {
+			busy.value = false;
+		}
+		await load();
+	}
+
+	const sure = (title: string, body: string, label: string) =>
+		confirm({
+			title: t(title),
+			description: t(body),
+			confirmLabel: t(label),
+			cancelLabel: t('twoFactor.cancel'),
+			status: 'danger',
+		});
+	const rename = () =>
+		run(() => teams.renameTeam(props.team.id, name.value.trim()));
+	const remove = async () =>
+		(await sure('teams.deleteTitle', 'teams.deleteBody', 'teams.delete')) &&
+		run(() => teams.deleteTeam(props.team.id), true);
+	const leave = async () =>
+		(await sure('teams.leaveTitle', 'teams.leaveBody', 'teams.leave')) &&
+		run(() => teams.leave(props.team.id), true);
+</script>
+
+<template>
+	<section class="flex flex-col gap-4 rounded border p-4">
+		<header class="flex items-center justify-between">
+			<h2 class="text-lg font-semibold" data-testid="team-name">
+				{{ team.kind === 'all' ? t('teams.allMembers') : team.name }}
+			</h2>
+			<Button variant="secondary" size="sm" @click="emit('close')">{{
+				t('teams.close')
+			}}</Button>
+		</header>
+		<Alert v-if="error" status="danger" data-testid="team-error">{{
+			error
+		}}</Alert>
+		<Alert v-if="!custom" status="info" data-testid="team-all-note">{{
+			t('teams.allNote')
+		}}</Alert>
+		<form
+			v-if="manager && custom"
+			class="flex flex-wrap items-end gap-2"
+			data-testid="team-rename-form"
+			@submit.prevent="rename"
+		>
+			<label class="flex flex-col gap-1">
+				<span class="text-sm font-medium">{{ t('teams.name') }}</span>
+				<Input v-model="name" required data-testid="team-rename-name" />
+			</label>
+			<Button
+				type="submit"
+				variant="secondary"
+				:disabled="busy || !name.trim()"
+				data-testid="team-rename"
+				>{{ t('teams.rename') }}</Button
+			>
+		</form>
+		<Button
+			v-if="manager && custom"
+			type="button"
+			variant="secondary"
+			:disabled="busy"
+			data-testid="team-delete"
+			@click="remove"
+			>{{ t('teams.delete') }}</Button
+		>
+		<Button
+			v-if="custom && team.isMember"
+			type="button"
+			variant="secondary"
+			:disabled="busy"
+			data-testid="team-leave"
+			@click="leave"
+			>{{ t('teams.leave') }}</Button
+		>
+		<TeamMembers
+			:members="list"
+			:candidates="candidates"
+			:editable="manager && custom"
+			:user-id="userId"
+			:busy="busy"
+			@add="(id) => run(() => teams.addMember(team.id, id))"
+			@remove="(id) => run(() => teams.removeMember(team.id, id))"
+		/>
+	</section>
+</template>

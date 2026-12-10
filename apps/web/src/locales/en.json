@@ -125,8 +125,10 @@
 			"adminsSee": "Owners and admins see this vault.",
 			"selfTitle": "Change your own access?",
 			"selfLower": "You are lowering your own access. You may not be able to manage or open this vault afterwards.",
-			"selfRemove": "You are removing your own access to this vault. You will not be able to open it again unless someone gives it back."
-		}
+			"selfRemove": "You are removing your own access to this vault. You will not be able to open it again unless someone gives it back.",
+			"team": "Team"
+		},
+		"rotatingNote": "The key of this vault is being rotated. Everyone can read it, but anyone who got access during the rotation can only write once it is finished."
 	},
 	"health": {
 		"nav": "Security report",
@@ -147,7 +149,11 @@
 		"inBreaches": "{count} breach | {count} breaches",
 		"untitled": "(no title)",
 		"back": "Back to the vault",
-		"failed": "The report could not be created."
+		"failed": "The report could not be created.",
+		"exposed": "Change after exit",
+		"exposedHeading": "Change after someone lost access",
+		"exposedHint": "Someone who could read these vaults lost access. They may know the passwords below: change them, then mark the vault as done.",
+		"exposedDone": "Mark as done"
 	},
 	"organize": {
 		"newFolder": "New folder",
@@ -232,7 +238,25 @@
 		"KR-GONE": "This request is no longer valid.",
 		"A-2FA": "Set up two-factor sign-in first.",
 		"A-RA": "Please confirm your login password again.",
-		"V-IP": "This value is not allowed."
+		"V-IP": "This value is not allowed.",
+		"T-NF": "This team does not exist or you are not in it.",
+		"T-ALL": "The all-members team cannot be changed: it always has every member of the organisation.",
+		"T-VG": "This team still has access to vaults. Remove its access from those vaults first.",
+		"T-LK": "This would leave a team without anyone who can open its key.",
+		"T-MEM": "Only members of the organisation can be in a team.",
+		"T-EX": "A team with this name exists already.",
+		"T-NK": "This team has no key yet and cannot be given access.",
+		"RO-RUN": "Another device is rotating this vault right now. Try again in a few minutes.",
+		"RO-INC": "The rotation is not complete yet. Try again.",
+		"RO-SET": "Who has access changed while the rotation was prepared. Try again.",
+		"RO-ORD": "The organisation key or a team key has to be rotated first. This happens automatically.",
+		"RO-VER": "The key of this vault changed in the meantime (rotation). Reload the page to sync, then try again.",
+		"ROTATION_KEY_MISSING": "This device cannot open the key it needs for the rotation. Members who got access during a rotation can only write once it is finished. Reload or try again later.",
+		"ROTATION_KEY_MISMATCH": "The new vault key does not match the one the server announced. Nothing was changed. Ask a manager of the vault.",
+		"ROTATION_NAME": "The vault name could not be moved to the new key.",
+		"ROTATION_ITEM": "An item cannot be moved to the new key.",
+		"ROTATION_CONFLICT": "An item kept changing during the rotation. Try again.",
+		"ROTATION_RECIPIENTS": "The list of who has access does not match what this device knows. Nothing was changed. Reload and try again."
 	},
 	"settings": {
 		"title": "Settings",
@@ -722,6 +746,48 @@
 		},
 		"auditIp": "IP address",
 		"auditUserAgent": "User agent",
-		"joinNoKeys": "The organisation's keys are not set up yet, so there is no fingerprint to compare. Ask an admin to check it in the settings once it exists."
+		"joinNoKeys": "The organisation's keys are not set up yet, so there is no fingerprint to compare. Ask an admin to check it in the settings once it exists.",
+		"tabTeams": "Teams"
+	},
+	"teams": {
+		"title": "Teams",
+		"empty": "There are no teams yet.",
+		"allMembers": "All members",
+		"allNote": "This team always has every member of the organisation. It cannot be changed.",
+		"notMember": "not a member",
+		"status": {
+			"ready": "ready",
+			"waiting-team-key": "waiting for the team key",
+			"needs-team-key": "team key is being created"
+		},
+		"name": "Team name",
+		"create": "Create team",
+		"rename": "Rename",
+		"delete": "Delete team",
+		"deleteTitle": "Delete this team?",
+		"deleteBody": "The team and its memberships are removed.",
+		"leave": "Leave team",
+		"leaveTitle": "Leave this team?",
+		"leaveBody": "You lose the access this team gives you.",
+		"members": "Members",
+		"addMember": "Add",
+		"noKey": "no keys yet",
+		"member": {
+			"ready": "ready",
+			"waiting": "waiting for the team key"
+		},
+		"lastKeyHolder": "This would leave these teams without anyone who can open their key: {teams}.",
+		"close": "Close"
+	},
+	"rotation": {
+		"pending": "Rotation pending",
+		"running": "Rotation running",
+		"progress": "Rotation running ({done}/{total})",
+		"retry": "Try again",
+		"blockedItem": "The item \"{item}\" cannot be moved to the new key and blocks the rotation.",
+		"blockedUnnamed": "An item that cannot be opened (id {item}) cannot be moved to the new key and blocks the rotation.",
+		"purge": "Delete item permanently",
+		"purgeTitle": "Delete this item permanently?",
+		"purgeBody": "It is lost for good and the rotation continues without it."
 	}
 }

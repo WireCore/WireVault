@@ -6,10 +6,13 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import en from '../locales/en.json';
 
 const run = vi.hoisted(() => vi.fn());
+const clearExposure = vi.hoisted(() => vi.fn());
+const role = vi.hoisted(() => ({ value: 'manage' }));
 vi.mock('../stores/items', () => ({
 	useItemsStore: () => ({
-		vaults: [{ id: 'v' }],
+		vaults: [{ id: 'v', name: 'Ops', role: role.value }],
 		items: new Map([['a', { item: { title: 'Mail' } }]]),
+		clearExposure,
 	}),
 }));
 vi.mock('../lib/health', () => ({}));
@@ -56,4 +59,49 @@ test('shows the three counts, links to the items and the B-OFF note', async () =
 	expect(w.find('[data-testid="health-off"]').exists()).toBe(true);
 	await w.get('[data-testid="health-rerun"]').trigger('click');
 	expect(run).toHaveBeenCalledTimes(2);
+});
+
+const mountHealth = async () => {
+	const health = useHealthStore();
+	health.run = run.mockImplementation(async () => {
+		health.results = { leaked: [], weak: [], reused: [], unchecked: 0 };
+	});
+	health.exposed = () => [{ vaultId: 'v', itemIds: ['a', 'a2'] }];
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'home', component: HealthView },
+			{ path: '/items/:id', name: 'item', component: HealthView },
+		],
+	});
+	const w = mount(HealthView, {
+		global: {
+			plugins: [
+				router,
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+		},
+	});
+	await flushPromises();
+	return w;
+};
+
+test('"change after exit" lists the items per vault and counts each item', async () => {
+	role.value = 'manage';
+	const w = await mountHealth();
+	expect(w.get('[data-testid="count-exposed"]').text()).toBe('2');
+	const group = w.get('[data-testid="exposed-v"]');
+	expect(group.text()).toContain('Ops');
+	expect(group.get('a').attributes('href')).toBe('/items/a');
+});
+
+test('only a manager gets the done button, and it clears the exposure', async () => {
+	role.value = 'write';
+	const none = await mountHealth();
+	expect(none.find('[data-testid="exposed-done-v"]').exists()).toBe(false);
+	role.value = 'manage';
+	const w = await mountHealth();
+	await w.get('[data-testid="exposed-done-v"]').trigger('click');
+	await flushPromises();
+	expect(clearExposure).toHaveBeenCalledWith('v');
 });

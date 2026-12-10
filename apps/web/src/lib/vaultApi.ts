@@ -17,6 +17,9 @@ export type VaultDto = {
 	// Set for `via: 'team'` only.
 	teamId: string | null;
 	keyStale: boolean;
+	// Since when someone who could read the vault lost access, until a
+	// manager marks the secrets as changed (or the key rotates).
+	exposedAt: string | null;
 	// While a rotation to `keyVersion` runs: `by` is a user id; `fromGrant` is
 	// the same path's grant of the old version, for items not rotated yet
 	// (null for a grantee added during the rotation); `link` the new vault key
@@ -78,6 +81,14 @@ export type GrantDto =
 			role: VaultRole;
 			keyVersion: number;
 	  }
+	| {
+			id: string;
+			granteeType: 'team';
+			teamId: string;
+			teamName: string;
+			role: VaultRole;
+			keyVersion: number;
+	  }
 	| { id: string; granteeType: 'org'; role: 'manage'; keyVersion: number };
 export type ItemDto = {
 	id: string;
@@ -91,6 +102,8 @@ export type ItemDto = {
 	deletedAt: string | null;
 	purgedAt: string | null;
 	updatedAt: string;
+	// The last save of the content (not trash, restore or rotation).
+	editedAt: string;
 };
 export type FolderDto = {
 	id: string;
@@ -181,15 +194,13 @@ const grants = (vaultId: string) => `/api/v1/vaults/${enc(vaultId)}/grants`;
 export const listGrants = (vaultId: string) =>
 	apiFetch<GrantDto[]>(grants(vaultId));
 
-/// `envelope` is the vault key wrapped to the member's membership key.
+/// `envelope` is the vault key wrapped to the member's membership key or to
+/// the team key.
 export const createGrant = (
 	vaultId: string,
-	body: {
-		memberId: string;
-		role: VaultRole;
-		keyVersion: number;
-		envelope: string;
-	}
+	body: { role: VaultRole; keyVersion: number; envelope: string } & (
+		{ memberId: string } | { teamId: string }
+	)
 ) => apiFetch<GrantDto>(grants(vaultId), { method: 'POST', body });
 
 // Both answer 204 without a body: re-read the list afterwards.
@@ -289,3 +300,9 @@ export const updateFolder = (
 
 export const deleteFolder = (id: string, revision: number) =>
 	remove(`/api/v1/folders/${enc(id)}`, revision);
+
+/// Marks the secrets of an exposed vault as changed (`manage`).
+export const clearExposure = (vaultId: string) =>
+	apiFetch<void>(`/api/v1/vaults/${enc(vaultId)}/exposure`, {
+		method: 'DELETE',
+	});

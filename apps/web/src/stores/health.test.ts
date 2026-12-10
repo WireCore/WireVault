@@ -8,7 +8,10 @@ const crypto = vi.hoisted(() => ({
 }));
 const http = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 const strength = vi.hoisted(() => ({ score: vi.fn() }));
-const listed = vi.hoisted(() => ({ items: new Map<string, unknown>() }));
+const listed = vi.hoisted(() => ({
+	items: new Map<string, unknown>(),
+	vaults: [] as unknown[],
+}));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/http', () => http);
 vi.mock('../lib/passwordStrength', () => strength);
@@ -16,6 +19,9 @@ vi.mock('./items', () => ({
 	useItemsStore: () => ({
 		get items() {
 			return listed.items;
+		},
+		get vaults() {
+			return listed.vaults;
 		},
 	}),
 }));
@@ -52,6 +58,7 @@ beforeEach(() => {
 	setActivePinia(createPinia());
 	useSessionStore().user = { id: 'u', email: 'me@example.com' };
 	listed.items = new Map();
+	listed.vaults = [];
 	crypto.breachQuery.mockImplementation(async (v: string) => ({
 		prefix: v.slice(0, 5),
 		suffix: v.slice(5),
@@ -195,4 +202,34 @@ test('a network error on one prefix leaves it unchecked and keeps the report', a
 	expect(health.results!.unchecked).toBe(2);
 	expect(health.results!.weak.sort()).toEqual(['a', 'b']);
 	expect(health.results!.reused).toEqual([['a', 'b']]);
+});
+
+test('exposed lists live password items edited before their vault was exposed, grouped by vault, one entry each', () => {
+	const at = (vaultId: string, editedAt: string | undefined) => ({
+		vaultId,
+		editedAt,
+	});
+	const put = (
+		id: string,
+		item: ItemJs,
+		extra: object,
+		deletedAt: string | null = null
+	) => listed.items.set(id, { id, item, deletedAt, ...extra });
+	const note: ItemJs = { ...login('n', 'x'), sections: [] };
+	listed.vaults = [
+		{ id: 'v1', name: 'Ops', exposedAt: '2026-02-01T00:00:00Z' },
+		{ id: 'v2', name: 'Clean', exposedAt: null },
+		{ id: 'v3', name: 'Late', exposedAt: '2026-02-01T00:00:00Z' },
+	];
+	put('old', login('old', 'pw'), at('v1', '2026-01-01T00:00:00Z'));
+	put('new', login('new', 'pw'), at('v1', '2026-03-01T00:00:00Z'));
+	put('nopw', note, at('v1', '2026-01-01T00:00:00Z'));
+	put('gone', login('g', 'pw'), at('v1', '2026-01-01T00:00:00Z'), 'x');
+	put('safe', login('s', 'pw'), at('v2', '2026-01-01T00:00:00Z'));
+	put('unknown', login('u', 'pw'), at('v3', undefined));
+	put('old3', login('o3', 'pw'), at('v3', '2026-01-02T00:00:00Z'));
+	expect(useHealthStore().exposed()).toEqual([
+		{ vaultId: 'v1', itemIds: ['old'] },
+		{ vaultId: 'v3', itemIds: ['old3'] },
+	]);
 });

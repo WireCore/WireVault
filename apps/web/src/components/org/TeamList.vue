@@ -1,0 +1,109 @@
+<script setup lang="ts">
+	import { computed, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { Alert, Button, Input } from '@wirecore/wirelayer-vue';
+	import type { MemberDto } from '../../lib/orgApi';
+	import type { OrgRole } from '../../lib/vaultApi';
+	import { useTeamsStore } from '../../stores/teams';
+	import RotationStatus from '../vault/RotationStatus.vue';
+	import { useOrgErrorText } from './errorText';
+	import TeamView from './TeamView.vue';
+
+	// The teams of an org, visible to every member; owners and admins create
+	// them. A team opens below the list.
+	const props = defineProps<{
+		orgId: string;
+		role: OrgRole;
+		members: MemberDto[];
+		userId: string;
+	}>();
+	const { t } = useI18n();
+	const errorText = useOrgErrorText();
+	const store = useTeamsStore();
+
+	const manager = computed(() => props.role !== 'member');
+	const list = computed(() => store.teams(props.orgId));
+	const selected = computed(() =>
+		list.value.find((x) => x.id === open.value)
+	);
+	const open = ref<string | null>(null);
+	const name = ref('');
+	const error = ref('');
+	const busy = ref(false);
+
+	async function create() {
+		busy.value = true;
+		error.value = '';
+		try {
+			open.value = await store.createTeam(props.orgId, name.value.trim());
+			name.value = '';
+		} catch (e) {
+			error.value = errorText(e);
+		} finally {
+			busy.value = false;
+		}
+	}
+</script>
+
+<template>
+	<section class="flex flex-col gap-4">
+		<Alert v-if="error" status="danger" data-testid="team-error">{{
+			error
+		}}</Alert>
+		<form
+			v-if="manager"
+			class="flex flex-wrap items-end gap-2"
+			data-testid="team-create-form"
+			@submit.prevent="create"
+		>
+			<label class="flex flex-col gap-1">
+				<span class="text-sm font-medium">{{ t('teams.name') }}</span>
+				<Input v-model="name" required data-testid="team-create-name" />
+			</label>
+			<Button
+				type="submit"
+				:disabled="busy || !name.trim()"
+				data-testid="team-create"
+				>{{ t('teams.create') }}</Button
+			>
+		</form>
+		<p v-if="!list.length">{{ t('teams.empty') }}</p>
+		<ul class="flex flex-col gap-2">
+			<li
+				v-for="team in list"
+				:key="team.id"
+				:data-testid="`team-${team.id}`"
+				class="flex flex-wrap items-center gap-2"
+			>
+				<span data-testid="team-status">{{
+					team.isMember || team.kind === 'all'
+						? t(`teams.status.${team.status}`)
+						: t('teams.notMember')
+				}}</span>
+				<RotationStatus
+					:id="team.id"
+					kind="team"
+					:stale="!!team.key?.stale"
+				/>
+				<Button
+					variant="secondary"
+					size="sm"
+					:data-testid="`team-open-${team.id}`"
+					@click="open = team.id"
+					>{{
+						team.kind === 'all' ? t('teams.allMembers') : team.name
+					}}</Button
+				>
+			</li>
+		</ul>
+		<TeamView
+			v-if="selected"
+			:key="selected.id"
+			:team="selected"
+			:manager="manager"
+			:members="members"
+			:user-id="userId"
+			@close="open = null"
+		/>
+	</section>
+</template>

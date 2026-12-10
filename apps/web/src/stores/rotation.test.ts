@@ -320,6 +320,7 @@ function fakeVault(
 				orgId: 'o1',
 				via: 'member',
 				teamId: null,
+				exposedAt: null,
 				keyStale: server.keyStale,
 				rotating: server.rotating && {
 					...server.rotating,

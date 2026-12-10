@@ -14,6 +14,20 @@
 		items.items.get(id)?.item.title || t('health.untitled');
 	const leaked = computed(() => health.results?.leaked ?? []);
 	const weak = computed(() => health.results?.weak ?? []);
+	const exposed = computed(() => health.exposed());
+	const exposedCount = computed(() =>
+		exposed.value.reduce((n, g) => n + g.itemIds.length, 0)
+	);
+	const vaultOf = (id: string) => items.vaults.find((v) => v.id === id);
+	const doneError = ref(false);
+	async function done(vaultId: string) {
+		doneError.value = false;
+		try {
+			await items.clearExposure(vaultId);
+		} catch {
+			doneError.value = true;
+		}
+	}
 	const reused = computed(() => [...new Set(health.results?.reused.flat())]);
 
 	async function run() {
@@ -88,6 +102,15 @@
 						}}
 					</dd>
 				</div>
+				<div v-if="exposedCount">
+					<dt>{{ t('health.exposed') }}</dt>
+					<dd
+						class="text-2xl font-semibold"
+						data-testid="count-exposed"
+					>
+						{{ exposedCount }}
+					</dd>
+				</div>
 			</dl>
 
 			<section data-testid="list-leaked" class="flex flex-col gap-1">
@@ -121,6 +144,39 @@
 					:to="{ name: 'item', params: { id } }"
 					>{{ title(id) }}</RouterLink
 				>
+			</section>
+			<section
+				v-if="exposed.length"
+				data-testid="list-exposed"
+				class="flex flex-col gap-3"
+			>
+				<h2 class="font-semibold">{{ t('health.exposedHeading') }}</h2>
+				<p>{{ t('health.exposedHint') }}</p>
+				<Alert v-if="doneError" status="danger">{{
+					t('errors.generic')
+				}}</Alert>
+				<div
+					v-for="g in exposed"
+					:key="g.vaultId"
+					:data-testid="`exposed-${g.vaultId}`"
+					class="flex flex-col gap-1"
+				>
+					<h3 class="font-medium">{{ vaultOf(g.vaultId)?.name }}</h3>
+					<RouterLink
+						v-for="id in g.itemIds"
+						:key="id"
+						:to="{ name: 'item', params: { id } }"
+						>{{ title(id) }}</RouterLink
+					>
+					<Button
+						v-if="vaultOf(g.vaultId)?.role === 'manage'"
+						size="sm"
+						variant="secondary"
+						:data-testid="`exposed-done-${g.vaultId}`"
+						@click="done(g.vaultId)"
+						>{{ t('health.exposedDone') }}</Button
+					>
+				</div>
 			</section>
 		</template>
 	</main>

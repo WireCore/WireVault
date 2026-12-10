@@ -11,6 +11,8 @@
 	import type { Folder, VaultInfo } from '../../stores/items';
 	import type { OrgInfo } from '../../stores/orgs';
 	import type { Filter } from './model';
+	import RotationStatus from './RotationStatus.vue';
+	import { useRotationStore } from '../../stores/rotation';
 
 	// The file name is fixed by the plan; the rule wants two words.
 	defineOptions({ name: 'VaultSidebar' });
@@ -38,6 +40,11 @@
 		createVault: [orgId: string];
 	}>();
 	const { t } = useI18n();
+	const rotation = useRotationStore();
+	// A rotation of this vault runs, here or on another device.
+	const rotating = (v: VaultInfo) =>
+		!!v.rotating ||
+		(rotation.progress?.kind === 'vault' && rotation.progress.id === v.id);
 
 	const key = (f: Filter) => `#${f.kind}:${'value' in f ? f.value : ''}`;
 	const filters = new Map<string, Filter>();
@@ -141,6 +148,12 @@
 				<p v-if="group.org && waiting(group.org)" class="text-sm">
 					{{ waiting(group.org) }}
 				</p>
+				<RotationStatus
+					v-if="group.org"
+					:id="group.org.id"
+					kind="org"
+					:stale="!!group.org.orgKey?.stale"
+				/>
 				<Button
 					v-for="v in group.vaults"
 					:key="v.id"
@@ -150,7 +163,13 @@
 					:aria-pressed="isVault(v.id)"
 					@click="emit('select', { kind: 'vault', value: v.id })"
 					>{{ v.name
-					}}<template v-if="v.keyStale">
+					}}<template v-if="rotating(v)">
+						(<RotationStatus
+							:id="v.id"
+							kind="vault"
+							:rotating="!!v.rotating"
+						/>)</template
+					><template v-else-if="v.keyStale">
 						({{ t('vault.rotationRecommended') }})</template
 					></Button
 				>

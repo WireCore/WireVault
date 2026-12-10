@@ -29,6 +29,8 @@ export type DecryptedItem = {
 	item: ItemJs;
 	deletedAt: string | null;
 	updatedAt: string;
+	// The last save of the content; unset for a draft.
+	editedAt?: string;
 };
 export type VaultInfo = {
 	id: string;
@@ -40,6 +42,8 @@ export type VaultInfo = {
 	orgId: string | null;
 	// The vault key should be rotated (a reader lost access).
 	keyStale: boolean;
+	// Someone who could read the vault lost access at this time.
+	exposedAt: string | null;
 	// A rotation to `keyVersion` runs (`by` is a user id).
 	rotating: VaultDto['rotating'];
 };
@@ -216,6 +220,39 @@ export const useItemsStore = defineStore('items', () => {
 		if (!key) throw new Error('VAULT_NOT_FOUND');
 		if (!key.writable) throw new Error('ROTATION_KEY_MISSING');
 		return key;
+	}
+
+	/// Gives a team of the vault's org access: the vault key is wrapped to the
+	/// team key the sync names (the server checks it is the current one).
+	async function grantTeam(vaultId: string, teamId: string, role: VaultRole) {
+		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId;
+		if (!orgId) throw new Error('VAULT_NOT_FOUND');
+		const key = writeKey(vaultId);
+		const team = useTeamsStore()
+			.teams(orgId)
+			.find((t) => t.id === teamId);
+		if (!team?.key) throw new Error('T-NK');
+		const envelope = await crypto.wrapVaultKey(
+			key.handle,
+			fromB64(team.key.publicKey),
+			vaultId,
+			key.version
+		);
+		return proven(() =>
+			api.createGrant(vaultId, {
+				teamId,
+				role,
+				keyVersion: key.version,
+				envelope,
+			})
+		);
+	}
+
+	/// `manage`: the secrets of an exposed vault were changed.
+	async function clearExposure(vaultId: string) {
+		await proven(() => api.clearExposure(vaultId));
+		const info = vaults.value.find((v) => v.id === vaultId);
+		if (info) info.exposedAt = null;
 	}
 
 	/// Gives the member of the vault's org access: the vault key is wrapped to
@@ -450,6 +487,7 @@ export const useItemsStore = defineStore('items', () => {
 						keyVersion: v.keyVersion,
 						orgId: opened.key.orgId,
 						keyStale: v.keyStale,
+						exposedAt: v.exposedAt,
 						rotating: v.rotating,
 					});
 				} catch {
@@ -578,7 +616,12 @@ export const useItemsStore = defineStore('items', () => {
 	function toDecrypted(
 		i: Pick<
 			ItemDto,
-			'id' | 'vaultId' | 'revision' | 'deletedAt' | 'updatedAt'
+			| 'id'
+			| 'vaultId'
+			| 'revision'
+			| 'deletedAt'
+			| 'updatedAt'
+			| 'editedAt'
 		>,
 		item: ItemJs
 	): DecryptedItem {
@@ -589,6 +632,7 @@ export const useItemsStore = defineStore('items', () => {
 			item,
 			deletedAt: i.deletedAt,
 			updatedAt: i.updatedAt,
+			editedAt: i.editedAt,
 		};
 	}
 
@@ -647,7 +691,8 @@ export const useItemsStore = defineStore('items', () => {
 
 	// Locked since `mine` was read: the result goes back to the caller only.
 	function store(saved: DecryptedItem, mine: number) {
-		const result = { ...saved, updatedAt: new Date().toISOString() };
+		const now = new Date().toISOString();
+		const result = { ...saved, updatedAt: now, editedAt: now };
 		if (mine === epoch) items.value.set(result.id, result);
 		return result;
 	}
@@ -1008,5 +1053,7 @@ export const useItemsStore = defineStore('items', () => {
 		renameVault,
 		deleteVault,
 		grant,
+		grantTeam,
+		clearExposure,
 	};
 });
