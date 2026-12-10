@@ -231,7 +231,7 @@ test('A promotes B to admin: B waits until A syncs, then sees every org vault; t
 	await shot(b, 'org-admin');
 });
 
-test('A removes B: B loses the org vaults after the next sync and A sees "Rotation recommended"', async () => {
+test("A removes B: B loses the org vaults after the next sync and A's client rotates the keys by itself", async () => {
 	await a.getByRole('tab', { name: 'Members' }).click();
 	await memberRow(a).getByTestId('member-remove').click();
 	await a
@@ -245,9 +245,30 @@ test('A removes B: B loses the org vaults after the next sync and A sees "Rotati
 	await expect(list(b).getByRole('link', { name: ITEM })).toHaveCount(0);
 
 	await backToVault(a);
-	await vaultButton(a, `${VAULT_1} (Rotation recommended)`).click();
-	await expect(a.getByTestId('vault-stale')).toContainText(
-		'Rotation recommended'
-	);
-	await shot(a, 'org-stale');
+	// Since 2b the open client rotates the org key and the vault itself: the
+	// hint ("Rotation recommended") is gone once the rotation is finished.
+	await expect
+		.poll(
+			async () => {
+				const sync = (await (
+					await a.request.get('/api/v1/sync')
+				).json()) as {
+					vaults: {
+						orgId: string | null;
+						keyVersion: number;
+						keyStale: boolean;
+					}[];
+				};
+				const v = sync.vaults.find((x) => x.orgId === orgId)!;
+				return v.keyVersion > 1 && !v.keyStale;
+			},
+			{ timeout: 60_000 }
+		)
+		.toBe(true);
+	await a.reload();
+	await unlock(a, MASTER_PASSWORD);
+	await vaultButton(a, VAULT_1).click();
+	await expect(a.getByTestId('vault-stale')).toHaveCount(0);
+	await expect(row(a, ITEM)).toBeVisible();
+	await shot(a, 'org-rotated');
 });

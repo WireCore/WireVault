@@ -33,6 +33,7 @@ core.
 - [SSH export](#ssh-export-1c)
 - [Import and history routes](#import-and-history-routes-1c)
 - [Organisations (2a)](#organisations-2a)
+- [Teams and rotation (2b)](#teams-and-rotation-2b)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -942,8 +943,8 @@ opened; the rest stays for someone else.
   `vault_org` requests. Changing it needs a fresh session (`A-RA`).
 - **Deleting an org** needs it to hold no vaults (`409 O-VE`). Only the
   owner can.
-- Rotation is not implemented: `keyStale` and `stale` only mark "Rotation
-  recommended"; the rotation comes with 2b.
+- `keyStale` and `stale` mark "Rotation recommended"; the rotation is
+  described in [Teams and rotation (2b)](#teams-and-rotation-2b).
 
 ### Audit log
 
@@ -958,7 +959,350 @@ ids, roles and the address and user agent of the request, never a name,
 email, envelope or private wrap. They have no foreign keys, so they outlive
 the org. Owners and admins also get a mail when an org key is shared.
 
-### Endpoints
+### Teams and rotation (2b)
+
+A **team** is a named group of members of one org. A vault can be granted to a
+team, and every member of the team who holds the team key reaches it. 2b also
+adds the **rotation**: a new key for a vault, a team or the org after someone
+who held the old key left. There are no team roles: owners and admins manage
+teams (create, rename, delete, add and remove members) and the grants of
+vaults they manage; any member of a team who holds the team key may confirm
+the team key for others. The cryptography is in `crates/core/src/crypto/team.rs`
+and `vault.rs` and reaches the web app through `core-wasm` (`wrapTeamKey`,
+`unwrapTeamKey`, `sealVaultKeyLink`, `openVaultKeyLink`, `resealItemBlob`).
+
+Teams live in the better-auth plugin tables (`Team`, `TeamMember`), but only
+our routes change them: the plugin's changing endpoints (`create-team`,
+`update-team`, `remove-team`, `add-team-member`, `remove-team-member`) and
+`invite-member` with a `teamId` answer `403 A-OFF`. Team names are plaintext
+at the server (see [Known limitations](#teams-and-rotation-2b-1)).
+
+### Key chain
+
+```
+membership key ──▶ opens the team key           (one wrap per team member)
+org key        ──▶ opens the team key           (managers, only while D36 is on)
+team key       ──▶ opens vault keys of the vaults granted to the team
+```
+
+- The **team key** is an X25519 key pair made by the client of whoever creates
+  the team (`keyId` 1). The public half is stored in the clear, the private
+  half as a **`TeamKeyGrant`** per team member (wrapped to the member's
+  membership key) and, while D36 is on, one more wrapped to the org key.
+  A team key that goes stale is replaced by a rotation (`keyId` + 1).
+- The team id is chosen by the client (UUIDv7, like vaults), because the team
+  key's AAD binds it. A taken id answers `409 T-EX`.
+- A vault grant to a team is the vault key wrapped to the team's **public
+  key** (`granteeType 'team'`, `granteeId` the team id), AAD unchanged
+  (`wirevault/vault-key/v1`).
+- Every org has an **all-members team** (`kind 'all'`, shown as "All members"):
+  every member is in it, it cannot be changed (`409 T-ALL`). Its first key
+  is made by the first owner or admin client that sees `key: null`.
+- A wrap to the org key carries the `orgKeyId` it was made for (`vault_org`,
+  `team_org` fulfilment, vault and team creation, rekey grants): a mismatch
+  with the current org key is `409 RO-VER`. The AAD does not bind the org key
+  id; the field is how the server tells a wrap to the old key from one to the
+  new one.
+
+### AAD domains
+
+Same encoding as [AAD domains](#aad-domains).
+
+| Domain                        | Fields                                                  | Used for                                                          |
+| ----------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `wirevault/team-key/v1`       | `team_id`, `key_id` (u32), `grantee_type`, `grantee_id` | the team private key, wrapped to a member (`member`) or the org   |
+| `wirevault/vault-key-link/v1` | `vault_id`, `from_version` (u32), `to_version` (u32)    | the new vault key sealed under the old one (symmetric, see below) |
+| `wirevault/vault-key/v1`      | `vault_id`, `vault_key_version` (u32)                   | unchanged: also the wrap of a vault key to a team key             |
+
+`grantee_type` is `member` (`grantee_id` the member id) or `org` (the org id).
+A key sealed under one domain opens as `Decrypt` under another.
+
+### Access path `team`
+
+The sync returns one entry per vault, the best path as in 2a, now with four
+paths and `teamId` (the team whose key opens `grant`, `null` for the others):
+
+- `team` counts for a vault when the caller is in the team, holds their own
+  member wrap of the team's **current** `keyId`, and the vault belongs to the
+  team's org.
+- **Ranking:** highest role first, then the newest grant `keyVersion`, then
+  `user`, `member`, `team`, `org`.
+
+```ts
+type VaultDto = {
+	/* as in 2a */ via: 'user' | 'member' | 'team' | 'org';
+	teamId: string | null;
+	keyStale: boolean;
+	exposedAt: string | null; // see "Exposure"
+	rotating: null | {
+		by: string | null; // user id of the rotating client
+		heartbeatAt: string | null;
+		link: string | null; // the vault key link (below)
+		fromGrant: { envelope: string; keyVersion: number } | null;
+	};
+};
+type TeamDto = {
+	id: string;
+	name: string;
+	kind: 'custom' | 'all';
+	isMember: boolean;
+	key: null | {
+		keyId: number;
+		publicKey: string;
+		stale: boolean;
+		grant: null | { envelope: string }; // own wrap; members and managers only
+		orgGrant: null | { envelope: string }; // managers with the org key, D36 on
+	};
+};
+// OrgDto.teams: TeamDto[]; ItemDto.editedAt: string
+```
+
+A client opens a team key with its own member wrap (membership key) or with
+the org wrap (org key) and checks that the public key of what it opened
+equals the one the sync names; only then it opens vault keys with it. Without
+that key the team's vaults are hidden.
+
+A grant to a team is made by a `manage` client of the vault
+(`POST /vaults/:id/grants` with `teamId`, wrap to the team's public key;
+`409 T-NK` without a team key). A `PATCH` or `DELETE` of a grant applies to
+the grantee's grants of every key version. Revoking a team grant marks the
+vault stale and exposed. The "last manager" rule (`409 O-LM`) counts a team
+grant with `manage` only while the team has a holder of its key.
+
+### KeyRequests (team)
+
+- `team_key`: a member was added to a team with a key (or created their
+  membership key). Whoever holds a member wrap of the current team key and is a
+  team member or a manager (or a manager with the org key while D36 is on)
+  wraps the team key to the target's membership key. The request carries
+  `team: { id, keyId, publicKey }` and `member: { memberId, userId, name, key }`.
+  This is how a team member confirms without any manager being online.
+- `team_org`: D36 was switched on and a team key has no org wrap. The same
+  people fulfil it by wrapping the team key to the org key (`orgKeyId` in the
+  body).
+
+A client only fulfils what it can wrap with keys it opened through this org,
+and **only if the members list shows the same `memberId`, `keyId` and
+`publicKey` as the request** (D38): it wraps to the key of the list.
+`keyId` of both kinds is the team key's id; `teamId` is `''` for the 2a kinds.
+
+### Lifecycle
+
+- **Add** a member: `POST /teams/:id/members`; a `team_key` request follows.
+- **Remove** or **leave** (`DELETE /teams/:id/members/:memberId`; the member
+  themselves or a manager): the member's wraps of that team are deleted, and
+  if they held one the team key is `stale` and every vault granted to the team
+  is `keyStale` and exposed. The only holder of the current team key cannot
+  leave while others stay (`409 T-LK`, counting the org wrap only while D36 is
+  on). The same check runs for every team of an org when a member leaves or is
+  removed (`release`) and for a demotion (`409 T-LK`; a demoted manager's wraps
+  of teams they are not in are deleted, with the race guarded under the org
+  lock by a rollback in a savepoint).
+- **Delete** a team: refused while a vault is granted to it (`409 T-VG`).
+- **D36 off** deletes the org wraps of team keys, refused with `409 T-LK`
+  (`teamIds`) if a team would be left without a member holder.
+- **Demotion or removal of a manager** with the org key: org key `stale`,
+  every team key with an org wrap `stale`, and with D36 on every org vault with
+  an org grant `keyStale` and exposed.
+
+### Rotation
+
+A rotation replaces a key and re-seals what hangs below it, so that whoever
+lost access and kept the old key can read nothing **new**. It starts when a
+key is `stale`. Order inside a client pass:
+
+1. **Org key** (`GET`/`POST /orgs/:orgId/keys/rekey`), if stale.
+2. **Team keys** (`GET`/`POST /teams/:teamId/rotation`), if stale.
+3. **Vaults** (below), if `keyStale` or `rotating`.
+
+A step that needs a stale key above it waits (`409 RO-ORD`). The web app runs
+the engine after every sync (so on unlock), for whatever its user may
+rotate; no click. Every route needs the key proof (`K-PR`) and, for vaults,
+an org vault (`400 V-IP` for a private one). Every change runs under the org
+lock.
+
+**Vault rotation N to N+1**
+
+| Method | Path                            | Who    | Body                                                                                         | Success                                    |
+| ------ | ------------------------------- | ------ | -------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| GET    | `/vaults/:id/rotation`          | manage | none                                                                                         | `200` see below                            |
+| POST   | `/vaults/:id/rotation`          | manage | `{ fromVersion, toVersion, name?, link?, grants? }`                                          | `204`                                      |
+| GET    | `/vaults/:id/rotation/items`    | write  | query `limit` (50), `after`                                                                  | `200` the pending items with their history |
+| POST   | `/vaults/:id/rotation/items`    | write  | `{ items: [{ id, revision, vaultKeyVersion, itemKey?, itemKeyVersion?, data?, history? }] }` | `200 { conflicts, remaining }`             |
+| PUT    | `/vaults/:id/rotation/grants`   | manage | `{ toVersion, grants }`                                                                      | `204`                                      |
+| POST   | `/vaults/:id/rotation/complete` | manage | `{ toVersion }`                                                                              | `204`                                      |
+
+`GET /vaults/:id/rotation` answers `{ fromVersion, toVersion, rotating, keyStale,
+name, link, recipients: [{ granteeType, granteeId, role, publicKey, keyId }],
+remaining }`: one recipient per grantee with an active grant, with that
+grantee's current key (membership key, team key, org key; the org only while
+D36 is on). `409 RO-ORD` if the team key or org key of a recipient is stale.
+
+Order of a fresh rotation:
+
+1. `GET`; verify every recipient's public key (below).
+2. New vault key; wrap it to every recipient with `vault-key/v1` at `toVersion`;
+   seal the name under it; seal the **link** (below).
+3. `POST rotation`: the server checks `fromVersion` is the current version
+   (`409 RO-VER`), that `grants` are exactly the recipients (`409 RO-SET`) with
+   the right `keyId` each (`409 RO-VER`), creates the grants at `toVersion`,
+   sets the name, `keyVersion = toVersion`, `keyStale = false` (the new key
+   covers every loss so far) and stores the link. Old grants stay.
+4. Batches of at most 50 items and 3.5 MiB: for each item open its key with
+   the old vault key, make a new item key, seal it under the new vault key,
+   re-seal the data and every history version into the new item key
+   (`resealItemBlob`, no plaintext in JS) and `POST rotation/items`.
+   `vaultKeyVersion` must be `toVersion` (`409 RO-VER`); the history must be
+   exactly the stored revisions (`400 V-IP`); an item whose `revision` changed
+   is in `conflicts` and is retried after a sync. The batch body is limited to
+   4 MiB (`413`).
+5. When `remaining` is 0, `POST complete`: `409 RO-INC` while items remain,
+   `409 RO-SET` if a grantee has no grant at `toVersion` (fill them with
+   `PUT rotation/grants`, idempotent, full set). It deletes every grant of an
+   older version, clears the rotation fields and sets `rotatedAt`.
+
+A recipient is verified before anything is wrapped: a member must appear in the
+org's members list with the same `memberId`, `keyId` and `publicKey`; a team in
+the sync with the same `keyId` and `publicKey` and not stale; the org with the
+org key the sync names (equal to the opened one, if this client opened it). One
+bad entry refuses the whole set (`ROTATION_RECIPIENTS`). The server decides
+who the recipients are (see limitations).
+
+**The vault key link.** The new vault key is also stored sealed under the
+**old** vault key (`wirevault/vault-key-link/v1`, bound to `vault_id`,
+`from_version`, `to_version`) as `Vault.rotationLink`. It is returned by `GET
+rotation` and in the sync as `rotating.link`, and cleared on complete. A
+client takes the `toVersion` key for batches, grants and for writing **only**
+by opening the link with the genuine old key; a `toVersion` grant that opens
+to a different key is refused (`ROTATION_KEY_MISMATCH`). Without a verified
+link a rotating vault has no write key: reading stays possible, writing fails
+with `ROTATION_KEY_MISSING`. This keeps a server from handing a resuming client
+a key of its own, as only someone who held the old key can make a link.
+A grantee added during a rotation has only a `toVersion` grant, so cannot open
+the link and cannot write until the rotation completes.
+
+**While a vault rotates**
+
+- `PUT /items/:id` of an item not yet moved to the new version, or with a
+  changed `itemKey`/`itemKeyVersion`, is `409 RO-VER`. A writer therefore
+  rotates the item first (a one-item batch to `rotation/items`, `write` is
+  enough), then saves ("rotate on save"). New items use the vault's
+  `keyVersion`, which during a rotation is `toVersion`.
+- The sync gives `grant` at `toVersion` (name, new items) and
+  `rotating.fromGrant` (same path, old version) for the items not moved.
+- Member and grant changes apply to both versions. A member removed meanwhile
+  loses both, the recipient set shrinks and `keyStale` is set again.
+- **Heartbeat and takeover.** The rotating client (`rotationBy`, a user id)
+  renews `rotationHeartbeatAt` with each of its batches; other clients' batches
+  do not. Another `manage` client gets `409 RO-RUN { by, heartbeatAt }` while the
+  heartbeat is younger than **10 minutes**; after that `POST rotation` with the
+  same versions **takes over** (`name`, `link` and `grants` are ignored), then
+  `PUT rotation/grants` and the batches continue with the link from the sync.
+- An item with its history over **3.5 MiB** cannot be rotated in a batch: the
+  server trims the history by count (100) and by bytes (oldest first) when it
+  saves, and refuses an import beyond it (`400 V-IP`).
+- `rotation/items` takes `write` so that writers can rotate on save; it never
+  renews the heartbeat for anyone but the rotator.
+
+**Team rotation**
+
+`GET /teams/:teamId/rotation` answers `{ fromKeyId, toKeyId, recipients, vaults }`
+(recipients: every member with a membership key, plus the org while D36 is on;
+`vaults`: `{ id, keyVersion }` of the team's vault grants, including the old
+version of a rotating vault). `POST` takes `{ fromKeyId, toKeyId, publicKey,
+grants, vaultGrants }` (at most 5000 vault grants; body limit 4 MiB): the client
+wraps the new team private key to every recipient (`team-key/v1`) and re-wraps
+the team's vault keys to the new team public key. The server replaces all
+wraps and the vault grants' envelopes in one transaction and clears `stale`.
+Who may do it: whoever can open the current team key (member wrap, or a
+manager with the org key while D36 is on).
+
+**Org rekey**
+
+`GET /orgs/:orgId/keys/rekey` answers `{ fromKeyId, toKeyId, orphaned, stale,
+recipients, teams, vaults }`; `POST` takes `{ keyId, publicKey, grants,
+teamOrgGrants?, vaultOrgGrants? }` (`204`).
+
+- `409 O-KE` when the key is neither **orphaned** (nobody holds a grant of
+  the current key) nor stale. The engine rekeys an orphaned key automatically
+  (a manager with a membership key, like the first org key in 2a).
+- A **stale** rekey needs the old key: `403 A-NATR` if the caller cannot open it.
+  It needs `vaultOrgGrants` for every live org grant (every vault version that
+  has one, **at most 5000 per rekey**) and `teamOrgGrants` for team keys held
+  only through the org wrap (`409 T-LK`), otherwise they would not open with
+  the new key. `409 RO-SET` if `grants` are not exactly the managers with a
+  membership key, `400 V-IP` for bad `teamOrgGrants`/`vaultOrgGrants`.
+- `keyId` must be current + 1 (`409 RO-VER`). All org wraps of the old key
+  are replaced; org vaults with an org grant become `keyStale` (and exposed if
+  orphaned) so that the vault rotation follows.
+
+### Exposure and `editedAt`
+
+When someone who could read a vault loses access without the vault being
+rotated since, the vault gets `exposedAt` (first time since the last completed
+rotation) next to `keyStale`. Every item has `editedAt`, set by create, import
+and `PUT /items/:id` (so by a save or a version restore), not by rotation,
+trash, restore or purge. The web app's security report lists **"Change after
+exit"**: live items with a password field in a vault where
+`editedAt < exposedAt`, grouped by vault; saving the item removes it. A
+`manage` client can mark a vault as done: `DELETE /vaults/:id/exposure`
+(`204`, audit `vault.exposure.clear`). It reveals nothing to the server: the
+password field is found by the client.
+
+### Endpoints (2b)
+
+| Method       | Path                               | Who                              | Body                                                    | Success                                                        |
+| ------------ | ---------------------------------- | -------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
+| GET          | `/orgs/:orgId/teams`               | any member                       | none                                                    | `200 [{ id, name, kind, isMember, memberCount, key }]`         |
+| POST         | `/orgs/:orgId/teams`               | owner, admin                     | `{ id, name, key: { keyId: 1, publicKey, grants } }`    | `201`                                                          |
+| PATCH        | `/teams/:teamId`                   | owner, admin                     | `{ name }`                                              | `204`                                                          |
+| DELETE       | `/teams/:teamId`                   | owner, admin                     | none                                                    | `204`                                                          |
+| PUT          | `/teams/:teamId/keys`              | owner, admin                     | `{ keyId: 1, publicKey, grants }` (first key of a team) | `201`                                                          |
+| GET          | `/teams/:teamId/members`           | team members, managers           | none                                                    | `200 [{ memberId, userId, name, email, key, teamKeyGranted }]` |
+| POST         | `/teams/:teamId/members`           | owner, admin                     | `{ memberId }`                                          | `204`                                                          |
+| DELETE       | `/teams/:teamId/members/:memberId` | owner, admin; the member (leave) | none                                                    | `204`                                                          |
+| GET/POST     | `/teams/:teamId/rotation`          | see above                        | see above                                               | `200` / `204`                                                  |
+| GET/POST     | `/orgs/:orgId/keys/rekey`          | owner, admin                     | see above                                               | `200` / `204`                                                  |
+| GET/POST/PUT | `/vaults/:id/rotation[...]`        | see above                        | see above                                               | see above                                                      |
+| DELETE       | `/vaults/:id/exposure`             | `manage`                         | none                                                    | `204`                                                          |
+| POST         | `/vaults/:id/grants`               | `manage`                         | `{ memberId \| teamId, role, keyVersion, envelope }`    | `201`                                                          |
+
+The team `POST` takes exactly the caller's own member wrap, plus the org wrap
+while D36 is on (`400 V-IP` otherwise); a taken id is `409 T-EX`. The key
+requests of 2a are extended with the kinds above. Audit actions added:
+`team.create`, `team.update`, `team.delete`, `team.member.add`,
+`team.member.remove`, `team.keys.create`, `teamkey.grant`, `teamkey.rotate`,
+`vault.rotate`, `vault.exposure.clear`, `orgkey.rotate`, `member.role.revert`.
+
+### Errors (2b)
+
+| Code     | HTTP | Meaning                                                                                                                          |
+| -------- | ---- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `T-NF`   | 404  | No such team, or the caller is not in its org (or not in the team)                                                               |
+| `T-ALL`  | 409  | The all-members team cannot be changed                                                                                           |
+| `T-VG`   | 409  | The team still has vault grants                                                                                                  |
+| `T-KE`   | 409  | The team key exists already                                                                                                      |
+| `T-EX`   | 409  | A team with this id exists already                                                                                               |
+| `T-NK`   | 409  | The team has no key (yet)                                                                                                        |
+| `T-LK`   | 409  | The change would leave a team without a holder of its key (`teamIds` where it names several)                                     |
+| `T-MEM`  | 409  | The member has no membership key, or is not in this org                                                                          |
+| `RO-RUN` | 409  | Another client rotates and its heartbeat is younger than 10 minutes (`by`, `heartbeatAt`)                                        |
+| `RO-INC` | 409  | The rotation is not complete: items remain (`remaining`)                                                                         |
+| `RO-SET` | 409  | The recipient set changed or is not exactly the one sent                                                                         |
+| `RO-ORD` | 409  | A key above must be rotated first (team key, org key)                                                                            |
+| `RO-VER` | 409  | The version or key id is not the current one, an item is not on the new version, or a wrap to the org carries another `orgKeyId` |
+
+`A-OFF` also covers the plugin's changing team endpoints. Client-side errors of
+the rotation engine (raised before anything is sent, or shown after a failed
+pass): `ROTATION_RECIPIENTS` (a recipient does not match the members list or the
+sync), `ROTATION_KEY_MISSING` (no key for the new version: no verified link, or
+the vault key cannot be opened here), `ROTATION_KEY_MISMATCH` (the `toVersion`
+grant does not open to the key of the link), `ROTATION_NAME` (the vault name did
+not open, so it cannot be re-sealed), `ROTATION_ITEM` (an item cannot be moved
+and blocks the rotation; the error names the item and vault, and a `manage` user
+may delete it for good), `ROTATION_CONFLICT` (an item kept changing).
+
+## Endpoints
 
 Organisation, member and invitation management is the better-auth
 `organization` plugin under `/api/auth/organization/*` (`create`,
@@ -1219,8 +1563,9 @@ failing.
   the server sees when an item was used (timing metadata).
 - No delta sync and no offline editing yet (Phase 4); `GET /sync` returns
   everything.
-- Sharing exists only for org vaults (2a). Teams and temporary grants do not
-  exist yet; the schema is prepared (`VaultGrant.granteeType`, `state`).
+- Sharing exists only for org vaults (2a) and goes to members and teams (2b).
+  Temporary grants do not exist yet; the schema is prepared
+  (`VaultGrant.state`).
 - **The TOTP secret is stored on the server** (encrypted with a key derived
   from `BETTER_AUTH_SECRET`, as better-auth does it), so whoever holds the
   database and that secret can compute the codes. TOTP protects the login, not
@@ -1255,8 +1600,8 @@ failing.
   key it opened says nothing about who made it.
 - **A removed member keeps what they already decrypted.** Removal deletes
   their grants, but a vault or org key they have seen is still theirs and
-  later changes stay readable to them. 2a only marks the vault and the org key
-  ("Rotation recommended"); the rotation comes with 2b.
+  later changes stay readable to them. The rotation of 2b protects future
+  changes only, see [Teams and rotation (2b)](#teams-and-rotation-2b-1).
 - **Admins keep the vault keys they have seen when D36 is switched off.**
   Switching it off deletes the org grants, but not what an admin client
   already opened.
@@ -1266,3 +1611,36 @@ failing.
 - **`org.create` is audited after the plugin has committed**, so not
   atomically: if the audit insert fails, the organisation exists without the
   event. The other events are written in the transaction of the change.
+
+### Teams and rotation (2b)
+
+- **Team names are plaintext at the server**, like the org name (the plugin
+  tables need them, and WireCloud later). Vault, item and folder names stay
+  encrypted.
+- **The rotation protects only future changes.** A removed member keeps
+  what they saw: the old vault, team and org keys and everything they decrypted.
+  After a rotation they cannot read what is changed or added afterwards, but a
+  password they knew must be changed (the "Change after exit" list helps).
+- **The server decides who the recipients are.** It names the grantees of a
+  rotation and their public keys. A client checks them against the members list
+  and the sync, but a malicious server can still add a real member or team
+  (with their correct keys) to the set, and that grantee then reads what is
+  rotated.
+- **Outside a rotation a malicious server can substitute a vault grant.** Wraps
+  are anonymous and keys are not pinned, so it can hand a client a vault key of
+  its own. Existing items then become unreadable (visibly), but new items and
+  renames would be sealed under its key. Accepted for 2b under D38; the real
+  fix is signed grants or key pinning (later). The vault key link closes this
+  inside a rotation, but not for someone who held the old key (collusion).
+- **A rekey of the org key re-wraps at most 5000 vault grants** (`vaultOrgGrants`
+  per request); more org vault versions than that cannot be rekeyed in one go.
+- **A save with a stale local key version fails with `RO-VER`**: reload (sync)
+  and save again.
+- **Members added during a rotation cannot write** to the vault until it
+  completes: they have no grant of the old version and so cannot open the key
+  link. Reading what is already rotated works.
+- **A rotation is taken over after 10 minutes** without a heartbeat of its
+  client. Until then another client gets `RO-RUN` and waits.
+- **Team and org rotation need an unlocked client of someone who holds the
+  key** (a team member, or a manager with the org key). A team whose members all
+  left only has the org wrap while D36 is on.

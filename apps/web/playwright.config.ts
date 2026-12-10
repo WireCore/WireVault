@@ -30,6 +30,8 @@ export default defineConfig({
 			HIBP_MODE: 'offline',
 			HIBP_DATA_DIR: 'apps/web/e2e/fixtures/hibp',
 			SERVER_PORT: '8080',
+			// Three browsers share one address and every load fetches the assets.
+			RATE_LIMIT_MAX: '6000',
 			LOG_LEVEL: 'warn',
 		},
 	},
