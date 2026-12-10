@@ -821,15 +821,24 @@ export const useVaultStore = defineStore('vault', () => {
 
 	// Before anything is deleted that the fresh-session call after it cannot
 	// undo: A-RA as the server would answer it (10 minutes, FRESH_MS there;
-	// one minute less here so it cannot lapse in between).
+	// 9 here, so a minute is left until that call). Both times are the
+	// server's (`Date` header of the answer), never the client clock.
 	async function requireFreshSession() {
-		const { data } = await authClient.getSession({
+		let now = NaN;
+		const { data, error } = await authClient.getSession({
 			query: { disableCookieCache: true },
+			fetchOptions: {
+				onResponse: ({ response }) => {
+					now = Date.parse(response.headers.get('date') ?? '');
+				},
+			},
 		});
+		if (error)
+			throw Object.assign(new Error(error.message ?? 'SESSION'), error);
+		// A missing Date header counts as stale (A-RA); the re-auth answer carries it too.
 		if (
 			!data ||
-			Date.now() - new Date(data.session.createdAt).getTime() >
-				9 * 60 * 1000
+			!(now - new Date(data.session.createdAt).getTime() <= 9 * 60 * 1000)
 		)
 			throw new ApiError('A-RA', 403);
 	}

@@ -25,7 +25,11 @@ const crypto = vi.hoisted(() => ({
 	sealUserData: vi.fn(),
 }));
 const orgApi = vi.hoisted(() => ({ listKeyRequests: vi.fn() }));
-const sessionAge = vi.hoisted(() => ({ ms: 0 }));
+const sessionAge = vi.hoisted(() => ({
+	ms: 0,
+	failure: null as Error | null,
+	serverDate: undefined as string | undefined,
+}));
 const vaultApi = vi.hoisted(() => ({
 	proofChallenge: vi.fn(),
 	sendProof: vi.fn(),
@@ -52,15 +56,28 @@ vi.mock('../lib/vaultApi', async (original) => ({
 vi.mock('../lib/orgApi', () => orgApi);
 vi.mock('../lib/authClient', () => ({
 	authClient: {
-		getSession: () =>
-			Promise.resolve({
+		getSession: (options?: {
+			fetchOptions?: {
+				onResponse?: (c: { response: Response }) => void;
+			};
+		}) => {
+			if (sessionAge.failure) return Promise.reject(sessionAge.failure);
+			const now = Date.now();
+			const date = sessionAge.serverDate ?? new Date(now).toUTCString();
+			options?.fetchOptions?.onResponse?.({
+				response: new Response(null, { headers: { date } }),
+			});
+			return Promise.resolve({
 				data: {
 					user: { id: 'u1', email: 'a@b.c' },
 					session: {
-						createdAt: new Date(Date.now() - sessionAge.ms),
+						createdAt: new Date(
+							Date.parse(date) - sessionAge.ms
+						).toISOString(),
 					},
 				},
-			}),
+			});
+		},
 		signOut: vi.fn(),
 	},
 }));
@@ -1049,6 +1066,46 @@ test('giving up the last sealed key checks for a fresh session first: a stale on
 	}
 	expect(vaultApi.deleteVault).not.toHaveBeenCalled();
 	expect(keys.deleteSealed).not.toHaveBeenCalled();
+});
+
+test('the session age is measured with the server clock: a slow client clock does not hide an old session, a fast one does not block a fresh one, a failed lookup is not A-RA', async () => {
+	oldAndNew();
+	serverWith({ sealed: [sealedKey] });
+	const { vault } = await unlockedWithSealed();
+	useItemsStore().locked = [{ id: 'v1', revision: 4, items: 2 }];
+	vi.useFakeTimers({ toFake: ['Date'] });
+	try {
+		// Client clock 3 minutes behind, session 11 minutes old (server clock).
+		sessionAge.ms = 11 * 60 * 1000;
+		sessionAge.serverDate = new Date(
+			Date.now() + 3 * 60 * 1000
+		).toUTCString();
+		await expect(vault.dropSealed(1)).rejects.toMatchObject({
+			code: 'A-RA',
+		});
+		expect(vaultApi.deleteVault).not.toHaveBeenCalled();
+
+		// Client clock 10 minutes ahead of a fresh session.
+		sessionAge.ms = 1000;
+		sessionAge.serverDate = new Date(
+			Date.now() - 10 * 60 * 1000
+		).toUTCString();
+		await vault.dropSealed(1);
+		expect(vaultApi.deleteVault).toHaveBeenCalledOnce();
+
+		// A failed lookup keeps its own error and deletes nothing.
+		vaultApi.deleteVault.mockClear();
+		vault.sealed = [{ ...sealedKey, keyId: 1, wraps: [] }];
+		sessionAge.serverDate = undefined;
+		sessionAge.failure = new TypeError('network');
+		await expect(vault.dropSealed(1)).rejects.toThrow('network');
+		expect(vaultApi.deleteVault).not.toHaveBeenCalled();
+	} finally {
+		vi.useRealTimers();
+		sessionAge.ms = 0;
+		sessionAge.failure = null;
+		sessionAge.serverDate = undefined;
+	}
 });
 
 test('a lock mid-restore or a failure other than "does not open" keeps the sealed key', async () => {
