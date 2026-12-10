@@ -553,9 +553,11 @@ test('removing a member deletes membership key, member vault grants, org key gra
 		await prisma.orgKeyGrant.count({ where: { memberId: holderId } })
 	).toBe(0);
 	const vaults = await prisma.vault.findMany({ orderBy: { id: 'asc' } });
+	// The holder of the org key could open every vault with an org grant
+	// (D36 on), so those count too (2b).
 	expect(Object.fromEntries(vaults.map((v) => [v.id, v.keyStale]))).toEqual({
 		[shared]: true,
-		[untouched]: false,
+		[untouched]: true,
 	});
 	expect(
 		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })).stale
@@ -894,6 +896,10 @@ test('audit is readable by owner and admin only, newest first, paginated with be
 			'orgkey.grant',
 			'org.keys.create',
 			'org.create',
+			// The all-members team and the two who joined it.
+			'team.create',
+			'team.member.add',
+			'team.member.add',
 		].sort()
 	);
 	const times = all.map((e) => Date.parse(e.createdAt));
@@ -913,7 +919,7 @@ test('audit is readable by owner and admin only, newest first, paginated with be
 		pages.push(page.map((e) => e.id));
 		before = page.at(-1)!.id;
 	}
-	expect(pages.map((p) => p.length)).toEqual([4, 4, 1]);
+	expect(pages.map((p) => p.length)).toEqual([4, 4, 4]);
 	expect(pages.flat()).toEqual(all.map((e) => e.id));
 
 	const plain = await api('GET', url, member);
@@ -1305,7 +1311,7 @@ test('releaseAfter cleans up what a client created between release and the delet
 		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })).stale
 	).toBe(false);
 
-	const member = { id: holderId, organizationId: orgId };
+	const member = { id: holderId, organizationId: orgId, userId: holder.id };
 	await releaseAfter(member);
 	await releaseAfter(member);
 

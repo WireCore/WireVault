@@ -29,6 +29,7 @@ import {
 	assertNoVaults,
 	invitationLink,
 	isManager,
+	joined,
 	release,
 	releaseAfter,
 	roleChanged,
@@ -195,7 +196,8 @@ async function actorId(): Promise<string | null> {
 }
 
 /// The organisation endpoints (plugin 1.7.30) that change nothing but the
-/// session's active organisation; every other one needs the possession proof.
+/// session's active organisation or team; every other one needs the
+/// possession proof.
 const ORG_READS = new Set([
 	'/organization/get-invitation',
 	'/organization/list-invitations',
@@ -213,6 +215,17 @@ const ORG_READS = new Set([
 	'/organization/list-teams',
 	'/organization/list-user-teams',
 	'/organization/list-team-members',
+	'/organization/set-active-team',
+]);
+
+/// Teams change only through our routes (`routes/teams.route.ts`), in one
+/// transaction with their keys and audit events.
+const TEAM_WRITES = new Set([
+	'/organization/create-team',
+	'/organization/update-team',
+	'/organization/remove-team',
+	'/organization/add-team-member',
+	'/organization/remove-team-member',
 ]);
 
 /// `/organization/leave` runs none of the plugin's member hooks (1.7.30), so
@@ -272,6 +285,18 @@ export const auth = betterAuth({
 					throw new APIError('FORBIDDEN', {
 						code: ErrorCodes.TWO_FACTOR_REQUIRED,
 						message: ErrorCodes.TWO_FACTOR_REQUIRED,
+					});
+				}
+				// An invitation into a team would add the member to it on
+				// acceptance, past our routes.
+				if (
+					TEAM_WRITES.has(ctx.path) ||
+					(ctx.path === '/organization/invite-member' &&
+						(ctx.body as { teamId?: unknown } | undefined)?.teamId)
+				) {
+					throw new APIError('FORBIDDEN', {
+						code: ErrorCodes.AUTH_ROUTE_DISABLED,
+						message: ErrorCodes.AUTH_ROUTE_DISABLED,
 					});
 				}
 				// Changes need the possession proof like the /api/v1 key
@@ -486,10 +511,24 @@ export const auth = betterAuth({
 		twoFactor({ issuer: 'WireVault' }),
 		passkey(passkeyOptions(PUBLIC_URL ?? '')),
 		// Organisations, members and invitations come from the plugin; keys,
-		// grants and the rest live in our own routes. Anyone signed in may
-		// create an organisation (no `organizationLimit`) and becomes owner.
+		// grants, team changes and the rest live in our own routes. Anyone
+		// signed in may create an organisation (no `organizationLimit`) and
+		// becomes owner.
 		organization({
-			teams: { enabled: false },
+			teams: { enabled: true, defaultTeam: { enabled: false } },
+			schema: {
+				team: {
+					additionalFields: {
+						// `custom` or `all`; set by our routes only.
+						kind: {
+							type: 'string',
+							required: false,
+							input: false,
+							defaultValue: 'custom',
+						},
+					},
+				},
+			},
 			invitationExpiresIn: 604_800,
 			// Without SMTP nothing is sent: the web app shows the link to copy.
 			sendInvitationEmail: async ({
@@ -566,14 +605,7 @@ export const auth = betterAuth({
 						request: authRequest.getStore(),
 					}),
 				afterAcceptInvitation: async ({ member, user }) =>
-					record(prisma, {
-						orgId: member.organizationId,
-						actorUserId: user.id,
-						action: 'member.join',
-						targetType: 'member',
-						targetId: member.id,
-						request: authRequest.getStore(),
-					}),
+					joined(member, user.id),
 				// The same rule for a role change: exactly one role. A demotion
 				// of the only holder of the org key is refused here (O-LK); the
 				// after hook cannot refuse.

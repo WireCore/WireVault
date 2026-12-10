@@ -1,0 +1,453 @@
+import { createHash, randomUUID } from 'node:crypto';
+import prisma from 'database';
+import { authRequest, record, type AuditAction } from 'services/AuditService';
+import { isManager, requireMember } from 'services/OrgService';
+import {
+	createTeamKey,
+	requestTeamKey,
+	type TeamKeyInput,
+} from 'services/TeamKeyService';
+import { exposeVaults, lockOrg } from 'services/VaultService';
+import { ErrorCodes } from 'utils/ErrorCodes';
+import { HttpError, toBase64 } from 'utils/http';
+import { Prisma, type Team } from '../generated/prisma/client';
+
+type Tx = Prisma.TransactionClient;
+type MemberRef = { id: string; organizationId: string; userId: string };
+
+/// The name the server gives the all-members team; clients translate it.
+export const ALL_MEMBERS = 'All members';
+
+const notFound = () => new HttpError(404, ErrorCodes.TEAM_NOT_FOUND);
+const allMembers = () => new HttpError(409, ErrorCodes.TEAM_ALL_MEMBERS);
+
+/// What the plugin keeps in `membershipKey`, so that its own reads and
+/// uniqueness work on our rows too.
+export const membershipKeyOf = (teamId: string, userId: string) =>
+	createHash('sha256')
+		.update(JSON.stringify([teamId, userId]))
+		.digest('base64url');
+
+const audit = (
+	tx: Tx,
+	team: { id: string; organizationId: string },
+	actorUserId: string | null,
+	action: AuditAction,
+	data: Record<string, unknown> = {}
+) =>
+	record(tx, {
+		orgId: team.organizationId,
+		actorUserId,
+		action,
+		targetType: 'team',
+		targetId: team.id,
+		data: { teamId: team.id, ...data },
+		request: authRequest.getStore(),
+	});
+
+/// `memberCount` is the plugin's; kept equal to the rows.
+const recount = (tx: Tx, teamIds: string[]) =>
+	teamIds.length === 0
+		? Promise.resolve(0)
+		: tx.$executeRaw`UPDATE Team SET memberCount =
+			(SELECT COUNT(*) FROM TeamMember WHERE TeamMember.teamId = Team.id)
+			WHERE id IN (${Prisma.join(teamIds)})`;
+
+const insertMembers = async (tx: Tx, teamId: string, userIds: string[]) => {
+	await tx.teamMember.createMany({
+		data: userIds.map((userId) => ({
+			id: randomUUID(),
+			teamId,
+			userId,
+			membershipKey: membershipKeyOf(teamId, userId),
+			createdAt: new Date(),
+		})),
+	});
+	await recount(tx, [teamId]);
+};
+
+/// The one all-members team of the organisation, with every member, unless
+/// it exists. Call it under the org lock.
+export async function ensureAllMembersTeam(
+	tx: Tx,
+	orgId: string,
+	actorUserId: string
+) {
+	if (
+		await tx.team.findFirst({
+			where: { organizationId: orgId, kind: 'all' },
+		})
+	) {
+		return;
+	}
+	const team = await tx.team.create({
+		data: {
+			id: randomUUID(),
+			name: ALL_MEMBERS,
+			kind: 'all',
+			organizationId: orgId,
+			createdAt: new Date(),
+		},
+	});
+	const members = await tx.member.findMany({
+		where: { organizationId: orgId },
+		select: { userId: true },
+	});
+	await insertMembers(
+		tx,
+		team.id,
+		members.map((m) => m.userId)
+	);
+	await audit(tx, team, actorUserId, 'team.create', { kind: 'all' });
+}
+
+/// A custom team with its first key; the creator becomes its member.
+export async function createTeam(
+	tx: Tx,
+	caller: MemberRef,
+	input: { id: string; name: string; key: TeamKeyInput }
+) {
+	const team = await tx.team
+		.create({
+			data: {
+				id: input.id,
+				name: input.name,
+				organizationId: caller.organizationId,
+				createdAt: new Date(),
+			},
+		})
+		.catch((error: unknown) => {
+			throw error instanceof Prisma.PrismaClientKnownRequestError &&
+				error.code === 'P2002'
+				? new HttpError(409, ErrorCodes.TEAM_KEY_EXISTS, 'team exists')
+				: error;
+		});
+	await audit(tx, team, caller.userId, 'team.create', { kind: 'custom' });
+	await addMember(tx, team, caller, caller.userId);
+	await createTeamKey(tx, team, caller, input.key);
+	return team;
+}
+
+/// Only a team without vault grants (409 T-VG); never the all-members team.
+/// Its requests go with it, its key and wraps by the cascade.
+export async function deleteTeam(tx: Tx, team: Team, actorUserId: string) {
+	if (team.kind === 'all') throw allMembers();
+	if (
+		await tx.vaultGrant.count({
+			where: { granteeType: 'team', granteeId: team.id },
+		})
+	) {
+		throw new HttpError(409, ErrorCodes.TEAM_HAS_VAULTS);
+	}
+	await tx.keyRequest.deleteMany({ where: { teamId: team.id } });
+	await tx.team.delete({ where: { id: team.id } });
+	await audit(tx, team, actorUserId, 'team.delete');
+}
+
+/// Adds a member of the team's organisation (no-op if already in it); with a
+/// membership key they get a `team_key` request.
+export async function addMember(
+	tx: Tx,
+	team: { id: string; organizationId: string },
+	member: MemberRef,
+	actorUserId: string | null
+) {
+	if (
+		await tx.teamMember.findFirst({
+			where: { teamId: team.id, userId: member.userId },
+		})
+	) {
+		return;
+	}
+	await insertMembers(tx, team.id, [member.userId]);
+	await requestTeamKey(tx, team, member.id);
+	await audit(tx, team, actorUserId, 'team.member.add', {
+		memberId: member.id,
+	});
+}
+
+/// 409 T-LK: the member holds the only wrap of the current team key (and
+/// there is no org wrap) while others stay in the team.
+export async function assertNotSoleTeamKeyHolder(
+	tx: Tx,
+	teamId: string,
+	member: MemberRef
+) {
+	const key = await tx.teamKey.findUnique({ where: { teamId } });
+	if (!key) return;
+	const holders = await tx.teamKeyGrant.findMany({
+		where: { teamId, keyId: key.keyId },
+		select: { granteeType: true, granteeId: true },
+	});
+	if (
+		holders.length !== 1 ||
+		holders[0].granteeType !== 'member' ||
+		holders[0].granteeId !== member.id
+	) {
+		return;
+	}
+	const others = await tx.teamMember.count({
+		where: { teamId, userId: { not: member.userId } },
+	});
+	if (others > 0) throw new HttpError(409, ErrorCodes.TEAM_LAST_KEY_HOLDER);
+}
+
+/// Takes the member out of `teamIds`: their `team_key` requests, their wraps
+/// of the team keys and their membership. A team key they held becomes stale,
+/// and with it every vault shared with that team.
+export async function leaveTeams(tx: Tx, member: MemberRef, teamIds: string[]) {
+	if (teamIds.length === 0) return;
+	// Requests first: a fulfilment holding the lock on one commits before the
+	// wraps below are read.
+	await tx.keyRequest.deleteMany({
+		where: {
+			kind: 'team_key',
+			memberId: member.id,
+			teamId: { in: teamIds },
+		},
+	});
+	const held = await tx.$queryRaw<{ teamId: string }[]>`
+		SELECT teamId FROM TeamKeyGrant
+		WHERE granteeType = 'member' AND granteeId = ${member.id}
+		AND teamId IN (${Prisma.join(teamIds)}) FOR UPDATE`;
+	await tx.teamKeyGrant.deleteMany({
+		where: {
+			granteeType: 'member',
+			granteeId: member.id,
+			teamId: { in: teamIds },
+		},
+	});
+	await tx.teamMember.deleteMany({
+		where: { userId: member.userId, teamId: { in: teamIds } },
+	});
+	await recount(tx, teamIds);
+	await teamKeysLost(tx, [...new Set(held.map((h) => h.teamId))]);
+}
+
+/// Someone who could open these team keys lost access: rotate them and the
+/// vaults shared with the teams.
+export async function teamKeysLost(tx: Tx, teamIds: string[]) {
+	if (teamIds.length === 0) return;
+	await tx.teamKey.updateMany({
+		where: { teamId: { in: teamIds } },
+		data: { stale: true },
+	});
+	await exposeVaults(tx, {
+		grants: { some: { granteeType: 'team', granteeId: { in: teamIds } } },
+	});
+}
+
+/// Removes a member from a custom team (409 T-LK for the last key holder).
+export async function removeMember(
+	tx: Tx,
+	team: Team,
+	member: MemberRef,
+	actorUserId: string
+) {
+	if (team.kind === 'all') throw allMembers();
+	await assertNotSoleTeamKeyHolder(tx, team.id, member);
+	await leaveTeams(tx, member, [team.id]);
+	await audit(tx, team, actorUserId, 'team.member.remove', {
+		memberId: member.id,
+	});
+}
+
+// ---- Routes -----------------------------------------------------------------
+
+const teamInclude = (userId: string) => ({
+	key: true,
+	members: { where: { userId }, select: { id: true } },
+	_count: { select: { members: true } },
+});
+
+const teamDto = (
+	t: Team & {
+		key: { keyId: number; publicKey: Uint8Array; stale: boolean } | null;
+		members: unknown[];
+		_count: { members: number };
+	}
+) => ({
+	id: t.id,
+	name: t.name,
+	kind: t.kind,
+	isMember: t.members.length > 0,
+	memberCount: t._count.members,
+	key: t.key && {
+		keyId: t.key.keyId,
+		publicKey: toBase64(t.key.publicKey),
+		stale: t.key.stale,
+	},
+});
+
+/// The team and the caller's membership of its organisation: 404 T-NF for
+/// everyone outside it, 403 A-NATR for a plain member where `managersOnly`.
+async function requireTeam(
+	userId: string,
+	teamId: string,
+	managersOnly: boolean,
+	client: Tx = prisma
+) {
+	const team = await client.team.findUnique({ where: { id: teamId } });
+	if (!team) throw notFound();
+	const caller = await requireMember(
+		userId,
+		team.organizationId,
+		managersOnly,
+		client
+	).catch((error: unknown) => {
+		throw error instanceof HttpError && error.status === 404
+			? notFound()
+			: error;
+	});
+	return { team, caller };
+}
+
+/// A change to a team: the org lock first, then the team and the caller's
+/// rights checked again with the transaction.
+async function changeTeam<T>(
+	userId: string,
+	teamId: string,
+	managersOnly: boolean,
+	change: (
+		tx: Tx,
+		found: Awaited<ReturnType<typeof requireTeam>>
+	) => Promise<T>
+) {
+	const { team } = await requireTeam(userId, teamId, managersOnly);
+	return prisma.$transaction(async (tx) => {
+		await lockOrg(tx, team.organizationId);
+		return change(tx, await requireTeam(userId, teamId, managersOnly, tx));
+	});
+}
+
+export async function list(userId: string, orgId: string) {
+	await requireMember(userId, orgId);
+	const teams = await prisma.team.findMany({
+		where: { organizationId: orgId },
+		include: teamInclude(userId),
+		orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+	});
+	return teams.map(teamDto);
+}
+
+export async function create(
+	userId: string,
+	orgId: string,
+	input: { id: string; name: string; key: TeamKeyInput }
+) {
+	await requireMember(userId, orgId, true);
+	return prisma.$transaction(async (tx) => {
+		await lockOrg(tx, orgId);
+		const caller = await requireMember(userId, orgId, true, tx);
+		const team = await createTeam(tx, caller, input);
+		return teamDto(
+			await tx.team.findUniqueOrThrow({
+				where: { id: team.id },
+				include: teamInclude(userId),
+			})
+		);
+	});
+}
+
+export const rename = (userId: string, teamId: string, name: string) =>
+	changeTeam(userId, teamId, true, async (tx, { team }) => {
+		if (team.kind === 'all') throw allMembers();
+		await tx.team.update({
+			where: { id: teamId },
+			data: { name, updatedAt: new Date() },
+		});
+		await audit(tx, team, userId, 'team.update');
+	});
+
+export const remove = (userId: string, teamId: string) =>
+	changeTeam(userId, teamId, true, (tx, { team }) =>
+		deleteTeam(tx, team, userId)
+	);
+
+export const setKey = (userId: string, teamId: string, input: TeamKeyInput) =>
+	changeTeam(userId, teamId, true, (tx, { team, caller }) =>
+		createTeamKey(tx, team, caller, input)
+	);
+
+export const addMemberById = (
+	userId: string,
+	teamId: string,
+	memberId: string
+) =>
+	changeTeam(userId, teamId, true, async (tx, { team }) => {
+		if (team.kind === 'all') throw allMembers();
+		const member = await tx.member.findFirst({
+			where: { id: memberId, organizationId: team.organizationId },
+		});
+		if (!member) throw new HttpError(409, ErrorCodes.TEAM_NOT_ORG_MEMBER);
+		await addMember(tx, team, member, userId);
+	});
+
+/// Managers remove anyone; a member may leave a custom team.
+export const removeMemberById = (
+	userId: string,
+	teamId: string,
+	memberId: string
+) =>
+	changeTeam(userId, teamId, false, async (tx, { team, caller }) => {
+		if (team.kind === 'all') throw allMembers();
+		if (caller.id !== memberId && !isManager(caller.role)) {
+			throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
+		}
+		const member = await tx.member.findFirst({
+			where: {
+				id: memberId,
+				organizationId: team.organizationId,
+				user: { teamMemberships: { some: { teamId } } },
+			},
+		});
+		if (!member) throw notFound();
+		await removeMember(tx, team, member, userId);
+	});
+
+/// For the team's members and the org managers.
+export async function listMembers(userId: string, teamId: string) {
+	const { team, caller } = await requireTeam(userId, teamId, false);
+	const users = await prisma.teamMember.findMany({
+		where: { teamId },
+		select: { userId: true },
+	});
+	if (!isManager(caller.role) && !users.some((u) => u.userId === userId)) {
+		throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
+	}
+	const key = await prisma.teamKey.findUnique({ where: { teamId } });
+	const granted = new Set(
+		(
+			await prisma.teamKeyGrant.findMany({
+				where: {
+					teamId,
+					granteeType: 'member',
+					keyId: key?.keyId ?? -1,
+				},
+				select: { granteeId: true },
+			})
+		).map((g) => g.granteeId)
+	);
+	const members = await prisma.member.findMany({
+		where: {
+			organizationId: team.organizationId,
+			userId: { in: users.map((u) => u.userId) },
+		},
+		include: {
+			user: { select: { name: true, email: true } },
+			membershipKey: true,
+		},
+		orderBy: { createdAt: 'asc' },
+	});
+	return members.map((m) => ({
+		memberId: m.id,
+		userId: m.userId,
+		name: m.user.name,
+		email: m.user.email,
+		key: m.membershipKey && {
+			keyId: m.membershipKey.keyId,
+			publicKey: toBase64(m.membershipKey.publicKey),
+		},
+		teamKeyGranted: granted.has(m.id),
+	}));
+}

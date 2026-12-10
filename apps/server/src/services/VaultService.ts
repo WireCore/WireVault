@@ -134,6 +134,16 @@ export async function lockOrg(tx: Tx, orgId: string) {
 	return row;
 }
 
+/// Someone lost access to `where`: the vaults need a new key, and from now on
+/// they count as exposed (`exposedAt` keeps the first time).
+export async function exposeVaults(tx: Tx, where: Prisma.VaultWhereInput) {
+	await tx.vault.updateMany({
+		where: { AND: [where, { exposedAt: null }] },
+		data: { exposedAt: new Date() },
+	});
+	await tx.vault.updateMany({ where, data: { keyStale: true } });
+}
+
 /// For an org vault: the org lock, then `need` checked again with `tx`. A
 /// caller revoked while this request waited is refused here.
 async function recheckLocked(

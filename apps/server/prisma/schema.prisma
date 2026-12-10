@@ -47,6 +47,7 @@ model User {
   passkeys         Passkey[]
   memberships      Member[]
   invitationsSent  Invitation[]
+  teamMemberships  TeamMember[]
 
   @@unique([email])
 }
@@ -96,6 +97,8 @@ model Session {
   keyProof             SessionKeyProof?
   /// Set by the `organization` plugin (`set-active`).
   activeOrganizationId String?          @db.Text
+  /// Set by the `organization` plugin (`set-active-team`).
+  activeTeamId         String?          @db.Text
 
   @@unique([token])
   @@index([userId])
@@ -216,6 +219,9 @@ model Vault {
   ownerOrg         Organization? @relation(fields: [ownerOrgId], references: [id], onDelete: Restrict)
   /// Someone lost access: the vault key should be rotated.
   keyStale         Boolean       @default(false)
+  /// When someone first lost access since the last rotation: the client lists
+  /// the passwords not changed since then.
+  exposedAt        DateTime?
 
   @@index([ownerUserId])
   @@index([ownerOrgId])
@@ -304,9 +310,9 @@ model ItemUserMeta {
   @@id([userId, itemId])
 }
 
-// The three models below are the tables of better-auth's `organization`
-// plugin (`src/lib/auth.ts`, teams off); the field names are its own. The
-// name of an organisation is plaintext to the server.
+// The five models below are the tables of better-auth's `organization`
+// plugin (`src/lib/auth.ts`, with teams); the field names are its own. The
+// names of an organisation and its teams are plaintext to the server.
 model Organization {
   id          String       @id
   name        String       @db.Text
@@ -319,6 +325,7 @@ model Organization {
   orgKey      OrgKey?
   keyRequests KeyRequest[]
   vaults      Vault[]
+  teams       Team[]
 
   @@unique([slug])
 }
@@ -352,9 +359,47 @@ model Invitation {
   createdAt      DateTime     @default(now())
   inviterId      String
   inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+  /// Required by the plugin with teams on; always null here, an invitation
+  /// into a team is refused (`lib/auth.ts`).
+  teamId         String?      @db.Text
 
   @@index([organizationId])
   @@index([email])
+}
+
+/// Changed only through `services/TeamService.ts`; the plugin's team
+/// endpoints that change something are refused.
+model Team {
+  id             String         @id
+  name           String         @db.Text
+  /// Kept by the plugin; our routes keep it too.
+  memberCount    Int            @default(0)
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime
+  updatedAt      DateTime?
+  /// `custom` or `all` (every member of the organisation, one per org).
+  kind           String         @default("custom") @db.VarChar(8)
+  members        TeamMember[]
+  key            TeamKey?
+  keyGrants      TeamKeyGrant[]
+
+  @@index([organizationId])
+}
+
+model TeamMember {
+  id            String    @id
+  teamId        String
+  team          Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// SHA-256 of `[teamId, userId]` as the plugin computes it, so that the
+  /// same user is in a team only once.
+  membershipKey String?   @unique @db.VarChar(191)
+  createdAt     DateTime?
+
+  @@index([teamId])
+  @@index([userId])
 }
 
 /// A member's key pair in one organisation: the public half in the clear, the
@@ -402,11 +447,14 @@ model OrgKeyGrant {
 }
 
 /// A key wrap the server asks a client to make: `org_key` (the org key to a
-/// member, `memberId` set) or `vault_org` (a vault key to the org key,
-/// `vaultId` set). The column a kind does not use holds '' instead of null,
-/// so that the unique index also catches duplicates (MySQL treats nulls as
-/// distinct). Without foreign keys on them: whoever removes a member or a
-/// vault deletes its requests.
+/// member, `memberId` set), `vault_org` (a vault key to the org key,
+/// `vaultId` set), `team_key` (a team key to a member, `teamId` and
+/// `memberId` set) or `team_org` (a team key to the org key, `teamId` set).
+/// `keyId` is the id of the key being wrapped (org key or team key) or, for
+/// `vault_org`, of the org key. The column a kind does not use holds ''
+/// instead of null, so that the unique index also catches duplicates (MySQL
+/// treats nulls as distinct). Without foreign keys on them: whoever removes a
+/// member, a vault or a team deletes its requests.
 model KeyRequest {
   id        String       @id @default(uuid())
   orgId     String
@@ -414,10 +462,11 @@ model KeyRequest {
   kind      String       @db.VarChar(16)
   memberId  String       @default("")
   vaultId   String       @default("") @db.Char(36)
+  teamId    String       @default("")
   keyId     Int
   createdAt DateTime     @default(now())
 
-  @@unique([kind, orgId, memberId, vaultId, keyId])
+  @@unique([kind, orgId, memberId, vaultId, teamId, keyId])
   @@index([orgId])
 }
 
@@ -436,4 +485,32 @@ model AuditEvent {
   createdAt   DateTime @default(now())
 
   @@index([orgId, createdAt])
+}
+
+/// The public team key (`wirevault/team-key/v1`); `keyId` starts at 1.
+model TeamKey {
+  teamId    String   @id
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  keyId     Int
+  publicKey Bytes    @db.Binary(32)
+  /// Someone who could open the private team key lost access: rotate it.
+  stale     Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+/// The private team key wrapped to a member's membership key
+/// (`granteeType` `member`, `granteeId` the member id) or, while D36 is on,
+/// to the org key (`org`, the org id).
+model TeamKeyGrant {
+  id          String   @id @default(uuid())
+  teamId      String
+  team        Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  granteeType String   @db.VarChar(8)
+  granteeId   String
+  keyId       Int
+  envelope    String   @db.Text
+  createdAt   DateTime @default(now())
+
+  @@unique([teamId, granteeType, granteeId, keyId])
+  @@index([granteeId])
 }

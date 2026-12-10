@@ -9,6 +9,7 @@ import keyRequestRoutes from 'routes/keyRequests.route';
 import keysRoutes from 'routes/keys.route';
 import orgRoutes from 'routes/orgs.route';
 import syncRoutes from 'routes/sync.route';
+import teamRoutes from 'routes/teams.route';
 import vaultRoutes from 'routes/vaults.route';
 
 // `hide` is read by @fastify/swagger, which is not installed (yet); the route
@@ -32,6 +33,7 @@ export default (fastify: FastifyInstance) => {
 	instanceRoutes(fastify);
 	keysRoutes(fastify);
 	orgRoutes(fastify);
+	teamRoutes(fastify);
 	keyRequestRoutes(fastify);
 	syncRoutes(fastify);
 	vaultRoutes(fastify);

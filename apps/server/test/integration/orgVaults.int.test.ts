@@ -368,6 +368,15 @@ test('sync lists the organisations: org key grant only for owners and admins hol
 				memberId: ids.owner,
 				key: { keyId: 1, publicKey: pub(1), privateWrap: WRAP },
 			},
+			teams: [
+				{
+					id: expect.any(String),
+					name: 'All members',
+					kind: 'all',
+					isMember: true,
+					key: null,
+				},
+			],
 			// The admin's org_key request.
 			pendingKeyRequests: 1,
 		},
