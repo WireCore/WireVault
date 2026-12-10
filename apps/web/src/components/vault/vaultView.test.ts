@@ -130,6 +130,7 @@ beforeEach(() => {
 			revision: 1,
 			keyVersion: 1,
 			keyStale: false,
+			rotating: null,
 		},
 	];
 	crypto.totpCode.mockReset();

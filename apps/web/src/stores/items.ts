@@ -11,6 +11,7 @@ import { fromB64 } from '../lib/vaultApi';
 import type { ItemDto, MetaDto, VaultDto, VaultRole } from '../lib/vaultApi';
 import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
+import { useRotationStore } from './rotation';
 import { useTeamsStore } from './teams';
 import { useVaultStore } from './vault';
 
@@ -39,6 +40,8 @@ export type VaultInfo = {
 	orgId: string | null;
 	// The vault key should be rotated (a reader lost access).
 	keyStale: boolean;
+	// A rotation to `keyVersion` runs (`by` is a user id).
+	rotating: VaultDto['rotating'];
 };
 /// An item that does not open: trash and purge need only its revision.
 export type UnreadableItem = { revision: number; deletedAt: string | null };
@@ -83,11 +86,19 @@ const parseMeta = (value: unknown): Meta => {
 	};
 };
 
-type KeyRef = { handle: number; version: number };
+export type KeyRef = { handle: number; version: number };
 // `orgId`: the org whose membership, team or org key opened the vault key;
 // null for the user key. `teamId`: the team whose key opened it. Taken from
 // how it opened, never from the server's labels.
-type VaultKeyRef = KeyRef & { orgId: string | null; teamId: string | null };
+export type VaultKeyRef = KeyRef & {
+	orgId: string | null;
+	teamId: string | null;
+};
+/// A vault key as its grant opens it and, while a rotation runs, the old
+/// version's key of the same path (`rotating.fromGrant`).
+export type OpenedVaultKeys = { key: VaultKeyRef; old?: KeyRef };
+// `vaultVersion`: the vault key version the item key is sealed under.
+type ItemKeyRef = KeyRef & { vaultVersion?: number };
 
 export const useItemsStore = defineStore('items', () => {
 	const vaults = ref<VaultInfo[]>([]);
@@ -97,7 +108,7 @@ export const useItemsStore = defineStore('items', () => {
 	const metas = ref(new Map<string, Meta>());
 	// Internal: key handles (they live in the worker) and stored revisions.
 	let vaultKeys = new Map<string, VaultKeyRef>();
-	let itemKeys = new Map<string, KeyRef>();
+	let itemKeys = new Map<string, ItemKeyRef>();
 	let metaRevisions = new Map<string, number>();
 	let dataKey: number | undefined;
 	// Raised by `clear`: a load that was running meanwhile must not fill the
@@ -239,6 +250,72 @@ export const useItemsStore = defineStore('items', () => {
 		await load();
 	}
 
+	// The key each grant is wrapped to and the org and team it belongs to
+	// (null: the user key, whatever `orgId` or `teamId` the server sends
+	// along); no handle while the chain waits. A team key counts only if it
+	// opened through the chain of the vault's org.
+	const opener = (v: VaultDto) => {
+		const orgs = useOrgsStore();
+		if (v.via === 'user')
+			return {
+				handle: vault().unlockedKeys().handle,
+				orgId: null,
+				teamId: null,
+			};
+		const team =
+			v.via === 'team' && v.teamId
+				? useTeamsStore().teamKey(v.teamId)
+				: undefined;
+		return {
+			handle: !v.orgId
+				? undefined
+				: v.via === 'member'
+					? orgs.membershipHandle(v.orgId)
+					: v.via === 'org'
+						? orgs.orgKeyHandle(v.orgId)
+						: team?.orgId === v.orgId
+							? team.handle
+							: undefined,
+			orgId: v.orgId,
+			teamId: v.via === 'team' ? v.teamId : null,
+		};
+	};
+
+	/// Opens the vault key of `v` through the chain its path names and, while
+	/// a rotation runs, the old version's key with `rotating.fromGrant` of the
+	/// same path. Undefined while the chain waits. The caller owns the handles.
+	async function openVaultKeys(
+		v: VaultDto
+	): Promise<OpenedVaultKeys | undefined> {
+		const via = opener(v);
+		if (via.handle === undefined) return undefined;
+		const key = {
+			handle: await crypto.unwrapVaultKey(
+				via.handle,
+				v.grant.envelope,
+				v.id,
+				v.grant.keyVersion
+			),
+			version: v.grant.keyVersion,
+			orgId: via.orgId,
+			teamId: via.teamId,
+		};
+		const from = v.rotating?.fromGrant;
+		if (!from || from.keyVersion === key.version) return { key };
+		try {
+			const old = await crypto.unwrapVaultKey(
+				via.handle,
+				from.envelope,
+				v.id,
+				from.keyVersion
+			);
+			return { key, old: { handle: old, version: from.keyVersion } };
+		} catch {
+			// Items not rotated yet stay unreadable.
+			return { key };
+		}
+	}
+
 	// Tabs of one browser queue here, so only one of them creates the vault.
 	// Without Web Locks (old browsers) the server's checks are all there is.
 	const withDefaultVaultLock = (action: () => Promise<void>) =>
@@ -262,33 +339,8 @@ export const useItemsStore = defineStore('items', () => {
 					data.vaults.push(await createPrivateVault(publicKey));
 			});
 		const orgs = useOrgsStore();
-		const teams = useTeamsStore();
 		await orgs.openChain(data.orgs);
 		const key = await crypto.deriveUserDataKey(handle);
-		// The key each grant is wrapped to and the org and team it belongs to
-		// (null: the user key, whatever `orgId` or `teamId` the server sends
-		// along); no handle while the chain waits. A team key counts only if it
-		// opened through the chain of the vault's org.
-		const opener = (v: VaultDto) => {
-			if (v.via === 'user') return { handle, orgId: null, teamId: null };
-			const team =
-				v.via === 'team' && v.teamId
-					? teams.teamKey(v.teamId)
-					: undefined;
-			return {
-				handle: !v.orgId
-					? undefined
-					: v.via === 'member'
-						? orgs.membershipHandle(v.orgId)
-						: v.via === 'org'
-							? orgs.orgKeyHandle(v.orgId)
-							: team?.orgId === v.orgId
-								? team.handle
-								: undefined,
-				orgId: v.orgId,
-				teamId: v.via === 'team' ? v.teamId : null,
-			};
-		};
 		// Vaults whose chain waits: neither shown nor unreadable.
 		const hidden = new Set<string>();
 
@@ -299,30 +351,23 @@ export const useItemsStore = defineStore('items', () => {
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
 			vaultKeys: new Map<string, VaultKeyRef>(),
-			itemKeys: new Map<string, KeyRef>(),
+			itemKeys: new Map<string, ItemKeyRef>(),
 			metaRevisions: new Map<string, number>(),
 		};
 
+		// Old version keys of rotating vaults: only for the items below.
+		const oldKeys = new Map<string, KeyRef>();
 		await Promise.all(
 			data.vaults.map(async (v) => {
-				const via = opener(v);
-				if (via.handle === undefined) {
-					hidden.add(v.id);
-					return;
-				}
 				try {
-					const vk = await crypto.unwrapVaultKey(
-						via.handle,
-						v.grant.envelope,
-						v.id,
-						v.grant.keyVersion
-					);
-					next.vaultKeys.set(v.id, {
-						handle: vk,
-						version: v.keyVersion,
-						orgId: via.orgId,
-						teamId: via.teamId,
-					});
+					const opened = await openVaultKeys(v);
+					if (!opened) {
+						hidden.add(v.id);
+						return;
+					}
+					const vk = opened.key.handle;
+					next.vaultKeys.set(v.id, opened.key);
+					if (opened.old) oldKeys.set(v.id, opened.old);
 					next.vaults.push({
 						id: v.id,
 						// A name that does not open must not lock out the items.
@@ -332,8 +377,9 @@ export const useItemsStore = defineStore('items', () => {
 						role: v.role,
 						revision: v.revision,
 						keyVersion: v.keyVersion,
-						orgId: via.orgId,
+						orgId: opened.key.orgId,
 						keyStale: v.keyStale,
+						rotating: v.rotating,
 					});
 				} catch {
 					// Its items end up in `unreadable` below.
@@ -346,7 +392,11 @@ export const useItemsStore = defineStore('items', () => {
 			data.items
 				.filter((i) => !i.purgedAt && !hidden.has(i.vaultId))
 				.map(async (i) => {
-					const vk = next.vaultKeys.get(i.vaultId);
+					// An item not rotated yet opens with the old version's key.
+					const vk = [
+						next.vaultKeys.get(i.vaultId),
+						oldKeys.get(i.vaultId),
+					].find((k) => k?.version === i.vaultKeyVersion);
 					let ik: number | undefined;
 					try {
 						if (!vk || i.itemKey === null || i.data === null)
@@ -367,6 +417,7 @@ export const useItemsStore = defineStore('items', () => {
 						next.itemKeys.set(i.id, {
 							handle: ik,
 							version: i.itemKeyVersion,
+							vaultVersion: i.vaultKeyVersion,
 						});
 						next.items.set(i.id, toDecrypted(i, item));
 					} catch {
@@ -378,6 +429,8 @@ export const useItemsStore = defineStore('items', () => {
 					}
 				})
 		);
+
+		oldKeys.forEach((k) => release(k.handle));
 
 		await Promise.all(
 			data.folders
@@ -513,7 +566,11 @@ export const useItemsStore = defineStore('items', () => {
 			throw error;
 		}
 		if (mine === epoch)
-			itemKeys.set(draft.id, { handle: ik, version: FIRST_VERSION });
+			itemKeys.set(draft.id, {
+				handle: ik,
+				version: FIRST_VERSION,
+				vaultVersion: vk.version,
+			});
 		else release(ik);
 		return store({ ...draft, item, revision: 1 }, mine);
 	}
@@ -535,8 +592,36 @@ export const useItemsStore = defineStore('items', () => {
 		const mineEpoch = epoch;
 		const item = clean(draft.item);
 		if (draft.revision === 0) return insert(draft, item);
-		const key = itemKeys.get(draft.id);
+		let key = itemKeys.get(draft.id);
 		if (!key) throw new Error('ITEM_UNREADABLE');
+		let revision = draft.revision;
+		const keyVersion = vaults.value.find(
+			(v) => v.id === draft.vaultId
+		)?.keyVersion;
+		// A rotation runs and the item is still on the old vault key: rotate
+		// it first, the server takes a save only under the new one.
+		if (
+			keyVersion !== undefined &&
+			key.vaultVersion !== undefined &&
+			key.vaultVersion < keyVersion
+		) {
+			const moved = await useRotationStore().rotateItem(
+				draft.vaultId,
+				draft.id
+			);
+			if (mineEpoch !== epoch) {
+				release(moved.handle);
+				throw new Error('LOCKED');
+			}
+			release(key.handle);
+			key = {
+				handle: moved.handle,
+				version: moved.version,
+				vaultVersion: keyVersion,
+			};
+			itemKeys.set(draft.id, key);
+			if (moved.from === revision) revision = moved.revision;
+		}
 		const put = async (mine: ItemJs, revision: number) => {
 			const data = await crypto.sealItem(
 				key.handle,
@@ -556,7 +641,7 @@ export const useItemsStore = defineStore('items', () => {
 			);
 		};
 		try {
-			return await put(item, draft.revision);
+			return await put(item, revision);
 		} catch (error) {
 			const theirsDto = (error as ApiError).body as {
 				current?: ItemDto;
@@ -840,6 +925,7 @@ export const useItemsStore = defineStore('items', () => {
 		clear,
 		transferContext,
 		vaultKey,
+		openVaultKeys,
 		createVault,
 		renameVault,
 		deleteVault,

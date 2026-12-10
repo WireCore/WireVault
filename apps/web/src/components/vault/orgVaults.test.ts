@@ -61,6 +61,7 @@ const vaultInfo = (over: Partial<VaultInfo>): VaultInfo => ({
 	revision: 1,
 	keyVersion: 1,
 	keyStale: false,
+	rotating: null,
 	...over,
 });
 let n = 0;

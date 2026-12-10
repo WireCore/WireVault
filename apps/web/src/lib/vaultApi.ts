@@ -17,6 +17,14 @@ export type VaultDto = {
 	// Set for `via: 'team'` only.
 	teamId: string | null;
 	keyStale: boolean;
+	// While a rotation to `keyVersion` runs: `by` is a user id; `fromGrant` is
+	// the same path's grant of the old version, for items not rotated yet
+	// (null for a grantee added during the rotation).
+	rotating: null | {
+		by: string;
+		heartbeatAt: string;
+		fromGrant: null | { envelope: string; keyVersion: number };
+	};
 };
 export type OrgRole = 'owner' | 'admin' | 'member';
 export type TeamDto = {

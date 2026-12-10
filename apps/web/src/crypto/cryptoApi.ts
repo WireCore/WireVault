@@ -217,6 +217,27 @@ export function createCryptoApi(call: Call) {
 				vaultId,
 				vaultVersion
 			),
+		// Re-encrypts an item blob from the old to the new item key inside the
+		// worker: the plaintext never reaches the page.
+		resealItemBlob: (
+			oldItemKey: number,
+			newItemKey: number,
+			envelope: string,
+			itemId: string,
+			oldVersion: number,
+			newVersion: number,
+			schemaVersion: number
+		) =>
+			run<string>(
+				'resealItemBlob',
+				oldItemKey,
+				newItemKey,
+				envelope,
+				itemId,
+				oldVersion,
+				newVersion,
+				schemaVersion
+			),
 		sealItem: (
 			itemKey: number,
 			itemId: string,
