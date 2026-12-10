@@ -11,8 +11,9 @@ import { useOrgsStore } from './orgs';
 import { useVaultStore } from './vault';
 
 /// - `ready`: the team key is open on this client
-/// - `needs-team-key`: an owner or admin sees the all-members team without a
-///   key; this client creates it after the next sync
+/// - `needs-team-key`: an owner or admin sees a team without a key (the
+///   all-members team at first, any team whose last holder left); this client
+///   creates it after the next sync
 /// - `waiting-team-key`: no team key open here (not granted yet, or not a
 ///   team the user can open)
 export type TeamStatus = 'ready' | 'needs-team-key' | 'waiting-team-key';
@@ -135,7 +136,7 @@ export const useTeamsStore = defineStore('teams', () => {
 				orgId: org.id,
 				status: keys.has(team.id)
 					? 'ready'
-					: org.role !== 'member' && team.kind === 'all' && !team.key
+					: org.role !== 'member' && !team.key
 						? 'needs-team-key'
 						: 'waiting-team-key',
 			}))
@@ -163,6 +164,8 @@ export const useTeamsStore = defineStore('teams', () => {
 			: null;
 		if (!org || own === undefined || orgKey === undefined)
 			throw new Error('ORG_NOT_READY');
+		// Never an org wrap to a stale org key: whoever lost it could open it.
+		if (orgKey && org.orgKey?.stale) throw new Error('RO-ORD');
 		const memberId = org.membership.memberId;
 		const pair = await crypto.newKeyPair();
 		try {
@@ -213,8 +216,8 @@ export const useTeamsStore = defineStore('teams', () => {
 		return id;
 	}
 
-	/// For `orgs.afterSync`: an owner or admin creates the key of an
-	/// all-members team without one. 409 T-KE means another client was first.
+	/// For `orgs.afterSync`: an owner or admin creates the key of a team
+	/// without one. 409 T-KE means another client was first.
 	async function createMissingKeys() {
 		let changed = false;
 		let failure: unknown = null;
@@ -226,10 +229,14 @@ export const useTeamsStore = defineStore('teams', () => {
 				);
 				changed = true;
 			} catch (error) {
-				// Without an open chain (ORG_NOT_READY) it waits for a later sync.
+				// Without an open chain (ORG_NOT_READY) or while the org key is
+				// stale (RO-ORD) it waits for a later sync.
 				if (errorCode(error) === 'T-KE') changed = true;
 				else if (!(
-					error instanceof Error && error.message === 'ORG_NOT_READY'
+					error instanceof Error &&
+					['ORG_NOT_READY', 'RO-ORD'].includes(
+						errorCode(error) ?? error.message
+					)
 				))
 					failure ??= error;
 			}

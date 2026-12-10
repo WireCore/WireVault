@@ -319,9 +319,11 @@ export const useOrgsStore = defineStore('orgs', () => {
 				: undefined;
 		};
 		const orgKey = list.value.find((o) => o.id === request.orgId)?.orgKey;
-		// The org key of the sync, as the request names it.
+		// The org key of the sync, as the request names it; never a stale one
+		// (whoever lost it could open what is wrapped to it).
 		const toOrg =
 			orgKey &&
+			!orgKey.stale &&
 			orgKey.keyId === request.org.keyId &&
 			orgKey.publicKey === request.org.publicKey
 				? orgKey
@@ -395,7 +397,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 		const vaultKey = items.vaultKey(target.id);
 		// Never a private vault or one of another org: only a vault key opened
 		// through this org's membership, team or org key, of a vault the user
-		// manages.
+		// manages (`vaultKey`: while it rotates only the new key from the link).
 		const known = items.vaults.find((v) => v.id === target.id);
 		if (
 			!toOrg ||

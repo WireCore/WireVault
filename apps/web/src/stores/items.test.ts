@@ -1166,3 +1166,61 @@ test('a rotating vault without a link that opens has no write key: old items sta
 		expect(items.vaultKey('v1'), name).toBeUndefined();
 	}
 });
+
+test('grantTeam wraps to the team key of the sync, never to a stale one (RO-ORD)', async () => {
+	const items = useItemsStore();
+	const key = (n: number) => new Uint8Array(32).fill(n);
+	const b64 = (n: number) => btoa(String.fromCharCode(...key(n)));
+	const teamOf = (stale: boolean) => ({
+		id: 't1',
+		name: 'Ops',
+		kind: 'custom',
+		isMember: false,
+		key: {
+			keyId: 1,
+			publicKey: b64(8),
+			stale,
+			grant: null,
+			orgGrant: null,
+		},
+	});
+	const acme = (stale: boolean) => ({
+		id: 'o1',
+		name: 'Acme',
+		slug: 'acme',
+		role: 'member',
+		policy: { adminsSeeAllVaults: false },
+		orgKey: { keyId: 1, publicKey: b64(4), stale: false, grant: null },
+		membership: {
+			memberId: 'm1',
+			key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
+		},
+		teams: [teamOf(stale)],
+		pendingKeyRequests: 0,
+	});
+	const orgVault = { ...vaultDto, id: 'v2', orgId: 'o1', via: 'member' };
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.publicKeyOf.mockResolvedValue(key(3));
+	crypto.wrapVaultKey.mockImplementation(
+		async (_k, to: Uint8Array) => `wrap-${to[0]}`
+	);
+	api.sync.mockResolvedValue(
+		syncOf({ orgs: [acme(true)], vaults: [vaultDto, orgVault] })
+	);
+	await items.load();
+	await expect(items.grantTeam('v2', 't1', 'read')).rejects.toThrow('RO-ORD');
+	expect(crypto.wrapVaultKey).not.toHaveBeenCalled();
+	expect(api.createGrant).not.toHaveBeenCalled();
+
+	api.sync.mockResolvedValue(
+		syncOf({ orgs: [acme(false)], vaults: [vaultDto, orgVault] })
+	);
+	await items.load();
+	await items.grantTeam('v2', 't1', 'read');
+	expect(api.createGrant).toHaveBeenCalledWith('v2', {
+		teamId: 't1',
+		role: 'read',
+		keyVersion: 1,
+		envelope: 'wrap-8',
+	});
+});

@@ -801,7 +801,7 @@ test('items are resealed in the worker: no plaintext item reaches JS during rota
 	expect(handles.size).toBe(0);
 });
 
-test('batches of 50 with a tick between; progress counts; lock stops after the current batch and releases handles', async () => {
+test('batches of 50 with a 250 ms pause between; progress counts; lock stops after the current batch and releases handles', async () => {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 	items.vaults = [vaultInfo()];
 	fakeVault(170, { history: 0 });
@@ -818,7 +818,10 @@ test('batches of 50 with a tick between; progress counts; lock stops after the c
 		total: 170,
 	});
 	expect(rotation.running).toBe(true);
-	vi.runOnlyPendingTimers();
+	vi.advanceTimersByTime(249);
+	await flush();
+	expect(rotationApi.rotateItems).toHaveBeenCalledTimes(1);
+	vi.advanceTimersByTime(1);
 	await flush();
 	expect(rotationApi.rotateItems).toHaveBeenCalledTimes(2);
 	expect(rotation.progress).toMatchObject({ done: 100, total: 170 });
@@ -838,7 +841,8 @@ test('batches of 50 with a tick between; progress counts; lock stops after the c
 	await flush();
 	await running;
 	expect(rotationApi.rotateItems).toHaveBeenCalledTimes(3);
-	expect(rotationApi.pendingItems).toHaveBeenCalledTimes(pages + 1);
+	// The next page was read before the pause; nothing after the lock.
+	expect(rotationApi.pendingItems).toHaveBeenCalledTimes(pages);
 	expect(rotationApi.completeRotation).not.toHaveBeenCalled();
 	expect(rotation.progress).toBeNull();
 	expect(rotation.running).toBe(false);
@@ -1237,5 +1241,216 @@ test('a fresh start from a sync that still shows the last rotation releases its 
 		'v1',
 		expect.objectContaining({ fromVersion: 2, toVersion: 3 })
 	);
+	expect(handles.size).toBe(0);
+});
+
+test('batches count the entries as sent: resealed blobs that grow still keep every batch under the 4 MiB body limit', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	items.vaults = [vaultInfo()];
+	fakeVault(4, { history: 0, data: () => 'x'.repeat(1024 * 1024) });
+	// A reseal that doubles the size: 1 MiB in, 2 MiB out.
+	crypto.resealItemBlob.mockImplementation(
+		async (_a, _b, data: string) => data + data
+	);
+	const running = useRotationStore().run();
+	while (!rotationApi.completeRotation.mock.calls.length) {
+		await flush();
+		vi.runOnlyPendingTimers();
+	}
+	await running;
+	expect(batches().map((batch) => batch.length)).toEqual([1, 1, 1, 1]);
+	for (const batch of batches())
+		expect(JSON.stringify({ items: batch }).length).toBeLessThan(
+			4 * 1024 * 1024
+		);
+});
+
+/// Vaults v1, v2, … of org o1 without items, each with its own rotation
+/// state, all stale.
+function emptyVaults(ids: string[]) {
+	const links = new Map<string, string | undefined>();
+	rotationApi.getRotation.mockImplementation(async (id: string) => ({
+		fromVersion: 1,
+		toVersion: 2,
+		name: 'name:K1',
+		keyStale: true,
+		rotating: links.get(id)
+			? {
+					by: 'u1',
+					heartbeatAt: new Date().toISOString(),
+					link: links.get(id),
+				}
+			: null,
+		recipients: recipients(),
+		remaining: 0,
+	}));
+	rotationApi.startRotation.mockImplementation(
+		async (id: string, body: { link?: string }) => {
+			links.set(id, body.link ?? links.get(id));
+		}
+	);
+	rotationApi.completeRotation.mockResolvedValue(undefined);
+	api.sync.mockImplementation(async () => ({
+		vaults: ids.map((id): VaultDto => ({
+			id,
+			name: 'name:K1',
+			keyVersion: 1,
+			revision: 1,
+			role: 'manage',
+			grant: { envelope: 'K1', keyVersion: 1 },
+			travelSafe: false,
+			approvalRequired: false,
+			orgId: 'o1',
+			via: 'member',
+			teamId: null,
+			exposedAt: null,
+			keyStale: true,
+			rotating: null,
+		})),
+		items: [],
+		folders: [],
+		metas: [],
+		orgs: [],
+	}));
+	items.vaults = ids.map((id) => vaultInfo({ id }));
+}
+
+test('one members list per org and one reload after all vaults in a pass', async () => {
+	emptyVaults(['v1', 'v2']);
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v2', 2);
+	expect(orgApi.listMembers).toHaveBeenCalledTimes(1);
+	expect(items.load).toHaveBeenCalledTimes(1);
+
+	// The next pass asks again.
+	await rotation.run();
+	expect(orgApi.listMembers).toHaveBeenCalledTimes(2);
+});
+
+test('a 429 is no error: the pass stops and runs again after Retry-After, or after a minute without one', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+	emptyVaults(['v1', 'v2']);
+	rotationApi.getRotation.mockRejectedValueOnce(
+		Object.assign(apiError('RL', 429), { retryAfter: 5 })
+	);
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	expect(rotation.errorOf('vault', 'v1')).toBeUndefined();
+	// v2 waits too.
+	expect(rotationApi.getRotation).toHaveBeenCalledTimes(1);
+	// A sync meanwhile starts no pass.
+	await rotation.run();
+	expect(rotationApi.getRotation).toHaveBeenCalledTimes(1);
+	expect(items.load).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(4_999);
+	expect(items.load).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(1);
+	expect(items.load).toHaveBeenCalledTimes(1);
+	// The reload's sync runs the pass again (as `afterSync` would).
+	await rotation.run();
+	expect(rotationApi.completeRotation).toHaveBeenCalledTimes(2);
+
+	// Without Retry-After: a minute.
+	freshPinia();
+	vi.clearAllMocks();
+	emptyVaults(['v1']);
+	rotationApi.getRotation.mockRejectedValueOnce(apiError('RL', 429));
+	await useRotationStore().run();
+	vi.advanceTimersByTime(59_999);
+	expect(items.load).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(1);
+	expect(items.load).toHaveBeenCalledTimes(1);
+});
+
+test('a team rotation re-wraps the new key of a rotating vault only when it came from the link', async () => {
+	orgs.orgs = [
+		org({
+			teams: [
+				{
+					id: 't1',
+					kind: 'custom',
+					isMember: true,
+					key: teamKey({ stale: true }),
+				},
+			],
+		}),
+	];
+	teams.list = [{ id: 't1', orgId: 'o1', key: teamKey({ stale: true }) }];
+	teams.teamKey.mockReturnValue({
+		handle: 71,
+		orgId: 'o1',
+		via: 'member',
+		keyId: 1,
+		publicKey: b64(TEAM_PK),
+	});
+	const teamInfo = (versions: number[]) => ({
+		fromKeyId: 1,
+		toKeyId: 2,
+		recipients: [
+			{
+				granteeType: 'member',
+				granteeId: 'm1',
+				keyId: 1,
+				publicKey: b64(MEMBER_PK),
+			},
+		],
+		vaults: versions.map((keyVersion) => ({ id: 'v1', keyVersion })),
+	});
+	// v1 rotates 1 → 2 and the team has only a version 2 grant (shared
+	// during the rotation). The old grant does not open here, so the version
+	// 2 grant comes back unverified.
+	const syncWith = (fromEnvelope: string) =>
+		api.sync.mockResolvedValue({
+			vaults: [
+				{
+					...vaultInfo({ keyVersion: 2, keyStale: false }),
+					role: 'manage',
+					revision: 1,
+					grant: { envelope: 'K2', keyVersion: 2 },
+					travelSafe: false,
+					approvalRequired: false,
+					via: 'member',
+					teamId: null,
+					exposedAt: null,
+					rotating: {
+						by: 'u2',
+						heartbeatAt: new Date().toISOString(),
+						fromGrant: { envelope: fromEnvelope, keyVersion: 1 },
+						link: 'link:K1:K2',
+					},
+				} satisfies VaultDto,
+			],
+			items: [],
+			folders: [],
+			metas: [],
+			orgs: [],
+		});
+	rotationApi.getTeamRotation.mockResolvedValue(teamInfo([2]));
+	syncWith('bad-K1');
+	let rotation = useRotationStore();
+	await rotation.run();
+	expect(rotationApi.rotateTeam).not.toHaveBeenCalled();
+	expect((rotation.lastError as Error | null)?.message).toBe(
+		'ROTATION_KEY_MISSING'
+	);
+	expect(handles.size).toBe(0);
+
+	// With the old key the link opens: both versions are re-wrapped.
+	freshPinia();
+	rotationApi.getTeamRotation.mockResolvedValue(teamInfo([1, 2]));
+	syncWith('K1');
+	rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	expect(rotationApi.rotateTeam.mock.calls[0][1]).toMatchObject({
+		vaultGrants: [
+			{ vaultId: 'v1', keyVersion: 1 },
+			{ vaultId: 'v1', keyVersion: 2 },
+		],
+	});
 	expect(handles.size).toBe(0);
 });

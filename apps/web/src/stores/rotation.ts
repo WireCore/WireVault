@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
-import { errorCode } from '../lib/errors';
+import { errorCode, type ApiError } from '../lib/errors';
 import * as orgApi from '../lib/orgApi';
 import type { MemberDto } from '../lib/orgApi';
 import * as rotationApi from '../lib/rotationApi';
@@ -23,9 +23,14 @@ export type RotationProgress = {
 	total: number;
 };
 
-// The server takes 4 MiB per batch; the rest is room for the JSON around the
-// blobs. One item is at most 3.5 MiB, so each fits alone.
+// The server takes 4 MiB per batch: the entries as sent (JSON) stay below
+// this, the rest is room for the body around them. One item is at most
+// 3.5 MiB, so each fits alone.
 const BATCH_BYTES = 3.75 * 1024 * 1024;
+// Between two batches: the page stays usable and the server's limit is spared.
+const BATCH_PAUSE_MS = 250;
+// After a 429 without a Retry-After.
+const RATE_LIMIT_MS = 60_000;
 // Without a batch for this long, another manager may take over.
 const TAKEOVER_MS = 10 * 60_000;
 // Not now: another client rotates, or an org or team key must go first.
@@ -38,7 +43,18 @@ type Recipient = {
 	publicKey: string;
 };
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const pause = () =>
+	new Promise((resolve) => setTimeout(resolve, BATCH_PAUSE_MS));
+// The wait a 429 (RL) asks for, or undefined for any other error.
+function backoffOf(error: unknown) {
+	if (
+		errorCode(error) !== 'RL' &&
+		(error as ApiError | undefined)?.status !== 429
+	)
+		return;
+	const seconds = (error as ApiError).retryAfter;
+	return seconds ? seconds * 1000 : RATE_LIMIT_MS;
+}
 // An item that cannot move: the UI offers to purge it, in its own vault.
 const itemError = (itemId: string, vaultId: string) =>
 	Object.assign(new Error('ROTATION_ITEM'), { itemId, vaultId });
@@ -54,6 +70,18 @@ export const useRotationStore = defineStore('rotation', () => {
 	// Raised by `clear` (lock): a pass stops at its next step.
 	let epoch = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
+	// After a 429: no pass before this time (`later` reloads then).
+	let quietUntil = 0;
+	// Each org's members list, once per pass.
+	let memberLists = new Map<string, Promise<MemberDto[]>>();
+	const membersOf = (orgId: string) => {
+		let found = memberLists.get(orgId);
+		if (!found) {
+			found = proven(() => orgApi.listMembers(orgId));
+			memberLists.set(orgId, found);
+		}
+		return found;
+	};
 
 	const proven = <T>(action: () => Promise<T>) =>
 		useVaultStore().withProof(action);
@@ -89,7 +117,7 @@ export const useRotationStore = defineStore('rotation', () => {
 			const id = `${r.granteeType}:${r.granteeId}`;
 			let to: string | undefined;
 			if (r.granteeType === 'member') {
-				members ??= await proven(() => orgApi.listMembers(orgId));
+				members ??= await membersOf(orgId);
 				const m = members.find((x) => x.memberId === r.granteeId);
 				const listed =
 					m?.key &&
@@ -155,8 +183,11 @@ export const useRotationStore = defineStore('rotation', () => {
 			const v = vaults.find((x) => x.id === id);
 			const keys = v && (await useItemsStore().openVaultKeys(v));
 			try {
+				// While the vault rotates its new key counts only from the link.
+				const unverified =
+					v?.rotating && !keys?.linked && keyVersion === v.keyVersion;
 				const ref =
-					keys?.key.orgId === orgId
+					keys?.key.orgId === orgId && !unverified
 						? [keys.key, keys.old].find(
 								(k) => k?.version === keyVersion
 							)
@@ -584,48 +615,10 @@ export const useRotationStore = defineStore('rotation', () => {
 			// behind (conflicts) get another sweep while sweeps make progress.
 			let after: string | undefined;
 			let swept = 0;
-			for (let first = true; remaining > 0; first = false) {
-				// The page stays usable between batches.
-				if (!first) await tick();
-				alive(mine);
-				const page = await proven(() =>
-					rotationApi.pendingItems(v.id, after)
-				);
-				alive(mine);
-				if (!page.items.length) {
-					if (!after || !swept) break;
-					after = undefined;
-					swept = 0;
-					continue;
-				}
-				const batch: RotationItem[] = [];
-				let bytes = 0;
-				for (const item of page.items) {
-					alive(mine);
-					const size = [
-						item.data,
-						item.itemKey,
-						...item.history.map((h) => h.data),
-					].reduce((n, d) => n + d.length, 0);
-					if (batch.length && bytes + size > BATCH_BYTES) break;
-					bytes += size;
-					after = item.id;
-					try {
-						const { entry, handle } = await reseal(
-							v.id,
-							keys,
-							item
-						);
-						release(handle);
-						batch.push(entry);
-					} catch (error) {
-						// One item that cannot move does not hold up the rest.
-						if (!(error instanceof Error) || !('itemId' in error))
-							throw error;
-						failure ??= error;
-					}
-				}
-				if (!batch.length) continue;
+			let sent = false;
+			const send = async (batch: RotationItem[]) => {
+				if (sent) await pause();
+				sent = true;
 				alive(mine);
 				const result = await proven(() =>
 					rotationApi.rotateItems(v.id, batch)
@@ -641,6 +634,47 @@ export const useRotationStore = defineStore('rotation', () => {
 						done,
 						total: done + remaining,
 					};
+			};
+			while (remaining > 0) {
+				alive(mine);
+				const page = await proven(() =>
+					rotationApi.pendingItems(v.id, after)
+				);
+				alive(mine);
+				if (!page.items.length) {
+					if (!after || !swept) break;
+					after = undefined;
+					swept = 0;
+					continue;
+				}
+				let batch: RotationItem[] = [];
+				let bytes = 0;
+				for (const item of page.items) {
+					alive(mine);
+					after = item.id;
+					let entry: RotationItem;
+					try {
+						const resealed = await reseal(v.id, keys, item);
+						release(resealed.handle);
+						entry = resealed.entry;
+					} catch (error) {
+						// One item that cannot move does not hold up the rest.
+						if (!(error instanceof Error) || !('itemId' in error))
+							throw error;
+						failure ??= error;
+						continue;
+					}
+					// Counted as sent, so that a batch never exceeds the body limit.
+					const size = JSON.stringify(entry).length;
+					if (batch.length && bytes + size > BATCH_BYTES) {
+						await send(batch);
+						batch = [];
+						bytes = 0;
+					}
+					batch.push(entry);
+					bytes += size;
+				}
+				if (batch.length) await send(batch);
 			}
 			if (failure) throw failure;
 			// Left behind: someone edits meanwhile; a later pass retries.
@@ -711,8 +745,9 @@ export const useRotationStore = defineStore('rotation', () => {
 		}
 	}
 
-	// A rotation of another client: look again once it could be taken over.
-	function later(ms: number) {
+	// A rotation of another client (look again once it could be taken over),
+	// or the server's rate limit: reload after `ms`, at least `floor`.
+	function later(ms: number, floor = 60_000) {
 		if (retry !== undefined) return;
 		retry = setTimeout(
 			() => {
@@ -721,7 +756,7 @@ export const useRotationStore = defineStore('rotation', () => {
 					.load()
 					.catch(() => {});
 			},
-			Math.max(ms, 60_000)
+			Math.max(ms, floor)
 		);
 	}
 
@@ -729,25 +764,38 @@ export const useRotationStore = defineStore('rotation', () => {
 		const orgs = useOrgsStore();
 		const teams = useTeamsStore();
 		const items = useItemsStore();
-		// `true`: keys changed; the reload opens them for the next step.
+		memberLists = new Map();
+		// Locked, or held off by the rate limit: the pass ends.
+		const stopped = () => mine !== epoch || Date.now() < quietUntil;
+		// `true`: keys changed; with `reload` the reload opens them for the
+		// next step. A 429 is no failure: the pass stops and is retried later.
 		const step = async (
 			subject: string,
-			action: () => Promise<boolean>
+			action: () => Promise<boolean>,
+			reload = true
 		) => {
 			try {
-				if ((await action()) && mine === epoch) await items.load();
+				const changed = await action();
+				if (changed && reload && mine === epoch) await items.load();
+				return changed;
 			} catch (error) {
-				if (mine === epoch && !WAIT.includes(errorCode(error) ?? '')) {
+				const backoff = backoffOf(error);
+				if (mine !== epoch) return false;
+				if (backoff !== undefined) {
+					quietUntil = Date.now() + backoff;
+					later(backoff, 0);
+				} else if (!WAIT.includes(errorCode(error) ?? '')) {
 					lastError.value ??= error;
 					if (!errors.value.has(subject))
 						errors.value.set(subject, error);
 				}
+				return false;
 			} finally {
 				if (mine === epoch) progress.value = null;
 			}
 		};
 		for (const org of orgs.orgs) {
-			if (mine !== epoch) return;
+			if (stopped()) return;
 			const key = org.orgKey;
 			// Stale and held here, or held by nobody (no own grant: the
 			// server tells whether it is orphaned).
@@ -762,7 +810,7 @@ export const useRotationStore = defineStore('rotation', () => {
 		}
 		for (const org of orgs.orgs)
 			for (const team of teams.teams(org.id)) {
-				if (mine !== epoch) return;
+				if (stopped()) return;
 				const ref = teams.teamKey(team.id);
 				if (
 					team.key?.stale &&
@@ -774,11 +822,23 @@ export const useRotationStore = defineStore('rotation', () => {
 					);
 			}
 		// Never a private vault: `orgId` is the org whose chain opened it.
+		// One reload after all vaults: no vault step needs another's keys.
+		let rotated = false;
 		for (const v of items.vaults) {
-			if (mine !== epoch) return;
+			if (stopped()) break;
 			if (v.orgId && v.role === 'manage' && (v.keyStale || v.rotating))
-				await step(`vault:${v.id}`, () => rotateVault(v, mine));
+				rotated =
+					(await step(
+						`vault:${v.id}`,
+						() => rotateVault(v, mine),
+						false
+					)) || rotated;
 		}
+		if (rotated && !stopped())
+			await step('reload', async () => {
+				await items.load();
+				return false;
+			});
 	}
 
 	/// After each sync while unlocked (`orgs.afterSync`): stale or orphaned
@@ -789,6 +849,8 @@ export const useRotationStore = defineStore('rotation', () => {
 			again = true;
 			return;
 		}
+		// Rate limited: the reload scheduled by `later` runs it.
+		if (Date.now() < quietUntil) return;
 		const mine = epoch;
 		running.value = true;
 		lastError.value = null;
@@ -797,7 +859,7 @@ export const useRotationStore = defineStore('rotation', () => {
 			do {
 				again = false;
 				await pass(mine);
-			} while (again && mine === epoch);
+			} while (again && mine === epoch && Date.now() >= quietUntil);
 		} finally {
 			if (mine === epoch) {
 				running.value = false;
@@ -812,6 +874,7 @@ export const useRotationStore = defineStore('rotation', () => {
 		epoch++;
 		clearTimeout(retry);
 		retry = undefined;
+		quietUntil = 0;
 		again = false;
 		running.value = false;
 		progress.value = null;
