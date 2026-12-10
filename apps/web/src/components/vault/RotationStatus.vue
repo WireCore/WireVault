@@ -39,14 +39,20 @@
 					: ''
 	);
 
-	// An item that cannot move names itself in the error.
-	const blocked = computed(
-		() => (rotation.lastError as { itemId?: string } | null)?.itemId
-	);
+	// The failure of this subject only. An item that cannot move names
+	// itself and its vault; one of another vault is not shown here.
+	const error = computed(() => {
+		const e = rotation.errorOf(props.kind, props.id) as {
+			itemId?: string;
+			vaultId?: string;
+		} | null;
+		return e?.vaultId && e.vaultId !== props.id ? undefined : e;
+	});
+	const blocked = computed(() => error.value?.itemId);
 	const failure = computed(() => {
-		if (!props.showError || !rotation.lastError) return '';
+		if (!props.showError || !error.value) return '';
 		const id = blocked.value;
-		if (!id) return errorText(rotation.lastError);
+		if (!id) return errorText(error.value);
 		const title = items.items.get(id)?.item.title;
 		return title
 			? t('rotation.blockedItem', { item: title })
@@ -63,9 +69,10 @@
 	// Only items in the trash can be deleted permanently.
 	async function purge() {
 		const id = blocked.value!;
+		const title = items.items.get(id)?.item.title;
 		const sure = await confirm({
 			title: t('rotation.purgeTitle'),
-			description: t('rotation.purgeBody'),
+			description: `${title ? `"${title}": ` : `${id}: `}${t('rotation.purgeBody')}`,
 			confirmLabel: t('rotation.purge'),
 			cancelLabel: t('twoFactor.cancel'),
 			status: 'danger',

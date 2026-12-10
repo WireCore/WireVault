@@ -1164,7 +1164,12 @@ test('a name that does not open, a vault no longer stale, RO-VER after someone e
 	expect(rotation.lastError).toMatchObject({
 		message: 'ROTATION_ITEM',
 		itemId: 'i0001',
+		vaultId: 'v1',
 	});
+	// The error belongs to the vault that failed, and to no other subject.
+	expect(rotation.errorOf('vault', 'v1')).toBe(rotation.lastError);
+	expect(rotation.errorOf('vault', 'v2')).toBeUndefined();
+	expect(rotation.errorOf('org', 'o1')).toBeUndefined();
 	expect(rotationApi.completeRotation).not.toHaveBeenCalled();
 	expect(handles.size).toBe(0);
 });

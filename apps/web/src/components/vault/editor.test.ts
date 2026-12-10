@@ -324,6 +324,14 @@ test('two 409 in a row → reload message, no third request', async () => {
 	expect(w.emitted('saved')).toBeUndefined();
 });
 
+test('RO-VER on save (stale key version) tells to reload', async () => {
+	const w = existingEditor();
+	await id(w, 'title').setValue('Mine');
+	api.updateItem.mockRejectedValue(apiError('RO-VER', 409));
+	await click(w, 'save');
+	expect(id(w, 'form-error').text()).toBe(en.errors['RO-VER']);
+});
+
 test('ITEM_TOO_LARGE shown before any request', async () => {
 	const w = await newEditor('note');
 	crypto.validateItem.mockRejectedValue(new Error('ITEM_TOO_LARGE'));
