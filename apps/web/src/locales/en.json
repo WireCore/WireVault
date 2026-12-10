@@ -269,7 +269,8 @@
 		"K-PEND": "A recovery is waiting already, or none is waiting any more. Reload and try again.",
 		"RL": "Too many attempts. Please wait a minute and try again.",
 		"RECOVERY_MISMATCH": "The data does not match. Nothing was approved.",
-		"META_LOCKED": "The tags and folder of this item are locked until you restore your old key."
+		"META_LOCKED": "The tags and folder of this item are locked until you restore your old key.",
+		"SEALED_KEY_INVALID": "The server's data for the old key does not fit. Nothing was changed."
 	},
 	"settings": {
 		"title": "Settings",

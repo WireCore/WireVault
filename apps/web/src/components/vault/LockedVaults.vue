@@ -47,7 +47,8 @@
 			else {
 				pending.value = null;
 				error.value =
-					(e as Error).message === 'DECRYPT_FAILED'
+					// Only the sealed key itself not opening is a wrong secret.
+					(e as Error).message === 'WRONG_SECRET'
 						? t('locked.wrongSecret')
 						: errorText(e);
 			}

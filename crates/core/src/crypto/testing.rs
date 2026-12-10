@@ -15,6 +15,17 @@ pub fn wrap_with(
         .expect("fixed vector inputs are valid")
 }
 
+/// Deterministic user data key wrap: fixed nonce.
+pub fn user_data_key_wrap_with(
+    data_key: &[u8; 32],
+    user_private: &[u8; 32],
+    user_id: &str,
+    key_id: u32,
+    nonce: &[u8; 24],
+) -> String {
+    crate::account::wrap_user_data_key_with(data_key, user_private, user_id, key_id, nonce)
+}
+
 /// Deterministic account wrap: fixed salt, params and nonce.
 #[allow(clippy::too_many_arguments)]
 pub fn account_wrap_with(

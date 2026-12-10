@@ -71,10 +71,11 @@ test('a locked private vault is deleted with its items after confirmation', asyn
 	expect(del).toHaveBeenCalledWith('v1');
 });
 
-test('restore shows a wrong secret; giving up warns first and asks for the login password on A-RA', async () => {
+test('restore shows a wrong secret only for the sealed key itself; giving up warns first and asks for the login password on A-RA', async () => {
 	const vault = useVaultStore();
 	const restore = vi
 		.spyOn(vault, 'restoreSealed')
+		.mockRejectedValueOnce(new Error('WRONG_SECRET'))
 		.mockRejectedValue(new Error('DECRYPT_FAILED'));
 	const drop = vi
 		.spyOn(vault, 'dropSealed')
@@ -86,6 +87,12 @@ test('restore shows a wrong secret; giving up warns first and asks for the login
 	await flushPromises();
 	expect(restore).toHaveBeenCalledWith(1, 'old secret');
 	expect(wrapper.text()).toContain(en.locked.wrongSecret);
+	// A later step that does not open (e.g. the old data key) is not a wrong
+	// secret.
+	await wrapper.find('[data-testid=locked-restore]').trigger('submit');
+	await flushPromises();
+	expect(wrapper.text()).not.toContain(en.locked.wrongSecret);
+	expect(wrapper.text()).toContain(en.errors.generic);
 
 	ui.confirm.mockResolvedValueOnce(true);
 	await wrapper.find('[data-testid=locked-give-up]').trigger('click');

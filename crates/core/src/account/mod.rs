@@ -3,13 +3,15 @@
 
 pub mod recovery;
 
+use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::CoreError;
 use crate::crypto::{
     KdfParams, Secret32, aad, derive_key, generate_key_pair, open, public_key_of, random_array,
-    random_salt, seal_with_nonce, unwrap_key, wrap_key,
+    random_salt, seal_with_nonce,
 };
 
 pub const RECOVERY_CODE_COUNT: usize = 8;
@@ -180,14 +182,48 @@ pub fn unlock(
     Ok(private)
 }
 
-/// The user data key wrapped to an account public key (used to re-wrap it to a new account key).
+const USER_DATA_KEY_WRAP_INFO: &[u8] = b"wirevault/user-data-key-wrap/v1";
+
+/// Symmetric key that seals the user data key: only the holder of the account private key has it,
+/// so the server cannot plant a data key of its own (an X25519 wrap to the public key could).
+fn user_data_key_seal_key(user_private: &[u8; 32]) -> Secret32 {
+    let mut out = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::new(None, user_private)
+        .expand(USER_DATA_KEY_WRAP_INFO, out.as_mut())
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+    out
+}
+
+pub(crate) fn wrap_user_data_key_with(
+    data_key: &[u8; 32],
+    user_private: &[u8; 32],
+    user_id: &str,
+    key_id: u32,
+    nonce: &[u8; 24],
+) -> String {
+    seal_with_nonce(
+        &user_data_key_seal_key(user_private),
+        nonce,
+        data_key,
+        &aad::user_data_key(user_id, key_id),
+    )
+}
+
+/// The user data key sealed under a key derived from the account private key (used to carry it
+/// over to a new account key).
 pub fn wrap_user_data_key(
     data_key: &[u8; 32],
-    user_public: &[u8; 32],
+    user_private: &[u8; 32],
     user_id: &str,
     key_id: u32,
 ) -> Result<String, CoreError> {
-    wrap_key(data_key, user_public, &aad::user_data_key(user_id, key_id))
+    Ok(wrap_user_data_key_with(
+        data_key,
+        user_private,
+        user_id,
+        key_id,
+        &random_array()?,
+    ))
 }
 
 pub fn unwrap_user_data_key(
@@ -196,5 +232,15 @@ pub fn unwrap_user_data_key(
     user_id: &str,
     key_id: u32,
 ) -> Result<Secret32, CoreError> {
-    unwrap_key(envelope, user_private, &aad::user_data_key(user_id, key_id))
+    let plain = open(
+        &user_data_key_seal_key(user_private),
+        envelope,
+        &aad::user_data_key(user_id, key_id),
+    )?;
+    let mut key = Zeroizing::new([0u8; 32]);
+    if plain.len() != key.len() {
+        return Err(CoreError::KeyLength);
+    }
+    key.copy_from_slice(&plain);
+    Ok(key)
 }

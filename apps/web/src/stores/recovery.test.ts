@@ -85,7 +85,7 @@ beforeEach(() => {
 		keyHandle: 5,
 	});
 	crypto.newSymmetricKey.mockResolvedValue(6);
-	crypto.wrapUserDataKey.mockResolvedValue('wv1.x25519-xc20p.data');
+	crypto.wrapUserDataKey.mockResolvedValue('wv1.xc20p.data');
 	crypto.publicKeyOf.mockResolvedValue(OLD_PUBLIC);
 	crypto.proveKeyPossession.mockResolvedValue(new Uint8Array(32));
 	crypto.releaseKey.mockResolvedValue(undefined);
@@ -109,14 +109,15 @@ test('the member flow sets up key id + 1 with a fresh data key, sends pending an
 
 	expect(crypto.setupAccount).toHaveBeenCalledWith('u1', 3, STRONG);
 	expect(crypto.newSymmetricKey).toHaveBeenCalledOnce();
-	// The new random data key goes to the new public key, never a derived one.
-	expect(crypto.wrapUserDataKey).toHaveBeenCalledWith(6, NEW_PUBLIC, 'u1', 3);
+	// The new random data key is sealed with the new account key, never a
+	// derived one.
+	expect(crypto.wrapUserDataKey).toHaveBeenCalledWith(6, 5, 'u1', 3);
 	expect(keys.setPending).toHaveBeenCalledWith({
 		keyId: 3,
 		publicKey: NEW_PUBLIC,
 		password: wrap(9),
 		recovery: codes.map((c) => ({ ...c.wrap, label: c.label })),
-		dataKeyWrap: 'wv1.x25519-xc20p.data',
+		dataKeyWrap: 'wv1.xc20p.data',
 	});
 	expect(api.requestRecovery.mock.calls).toEqual([
 		['o1', 3],

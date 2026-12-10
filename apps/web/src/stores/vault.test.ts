@@ -808,18 +808,16 @@ test('restore with an old recovery code re-wraps grants and membership keys, res
 		}
 	);
 	const { vault, load } = await unlockedWithSealed();
-	await vault.restoreSealed(1, ' bbbb-1111-2222 ');
+	await vault.restoreSealed(1, ' bbbb-1111-2222-3333-4444-5555 ');
 
-	// The password first, then the code whose label matches, with the
-	// sealed key's own id and public key.
-	expect(
-		crypto.openSealedAccount.mock.calls.map((c) => c[2] as string)
-	).toEqual(['password', 'recovery_code']);
+	// A code-shaped secret opens only the code wrap whose label matches,
+	// with the sealed key's own id and public key; no password run.
+	expect(crypto.openSealedAccount).toHaveBeenCalledOnce();
 	expect(crypto.openSealedAccount).toHaveBeenLastCalledWith(
 		'u1',
 		1,
 		'recovery_code',
-		'bbbb-1111-2222',
+		'bbbb-1111-2222-3333-4444-5555',
 		expect.objectContaining({ id: 's2' }),
 		OLD_PK
 	);
@@ -870,10 +868,19 @@ test('restore with the old master password works the same; a wrong secret change
 	const { vault } = await unlockedWithSealed();
 
 	await expect(vault.restoreSealed(1, 'wrong')).rejects.toThrow(
-		'DECRYPT_FAILED'
+		'WRONG_SECRET'
 	);
-	// The password and both unused codes were tried.
-	expect(crypto.openSealedAccount).toHaveBeenCalledTimes(3);
+	// Not code-shaped: only the password wrap was tried.
+	expect(crypto.openSealedAccount).toHaveBeenCalledOnce();
+	expect(crypto.openSealedAccount.mock.calls[0][2]).toBe('password');
+	// A code-shaped secret whose code wrap does not open tries the password.
+	crypto.openSealedAccount.mockClear();
+	await expect(
+		vault.restoreSealed(1, 'AAAA-1111-2222-3333-4444-5555')
+	).rejects.toThrow('WRONG_SECRET');
+	expect(
+		crypto.openSealedAccount.mock.calls.map((c) => c[2] as string)
+	).toEqual(['recovery_code', 'password']);
 	expect(keys.getEnvelopes).not.toHaveBeenCalled();
 	expect(keys.mergeSealed).not.toHaveBeenCalled();
 	expect(keys.deleteSealed).not.toHaveBeenCalled();
@@ -955,5 +962,66 @@ test('giving up a sealed key deletes it with the proof and reloads', async () =>
 	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
 	expect(vault.sealed).toEqual([]);
 	expect(load).toHaveBeenCalled();
+	expect(crypto.openSealedAccount).not.toHaveBeenCalled();
+});
+
+test('a lock mid-restore or a failure other than "does not open" keeps the sealed key', async () => {
+	oldAndNew();
+	const server = serverWith();
+	crypto.openSealedAccount.mockResolvedValue(4);
+	const { vault } = await unlockedWithSealed();
+
+	// A freed handle (or any worker error) is not "locked for this key".
+	crypto.wrapVaultKey.mockRejectedValueOnce(new Error('UNKNOWN_KEY_HANDLE'));
+	await expect(vault.restoreSealed(1, 'old password')).rejects.toThrow(
+		'UNKNOWN_KEY_HANDLE'
+	);
+	expect(keys.mergeSealed).not.toHaveBeenCalled();
+	expect(keys.deleteSealed).not.toHaveBeenCalled();
+
+	// Locked while collecting (idle timer, hidden tab, K-PF elsewhere).
+	crypto.sealUserData.mockImplementationOnce(async () => {
+		await vault.lock();
+		return 'new.f1';
+	});
+	await expect(vault.restoreSealed(1, 'old password')).rejects.toThrow(
+		'LOCKED'
+	);
+	expect(keys.mergeSealed).not.toHaveBeenCalled();
+	expect(keys.deleteSealed).not.toHaveBeenCalled();
+	expect(server.sealed).toHaveLength(1);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(4);
+});
+
+test('KEY_MISMATCH on opening the sealed key stops before anything is collected', async () => {
+	oldAndNew();
+	serverWith();
+	crypto.openSealedAccount.mockRejectedValue(new Error('KEY_MISMATCH'));
+	const { vault } = await unlockedWithSealed();
+	await expect(vault.restoreSealed(1, 'old password')).rejects.toThrow(
+		'KEY_MISMATCH'
+	);
+	expect(keys.getEnvelopes).not.toHaveBeenCalled();
+	expect(vaultApi.sync).not.toHaveBeenCalled();
+	expect(keys.mergeSealed).not.toHaveBeenCalled();
+	expect(keys.deleteSealed).not.toHaveBeenCalled();
+	expect(vault.sealed).toHaveLength(1);
+});
+
+test('a sealed entry that is not older than the active key is neither shown nor restored', async () => {
+	oldAndNew();
+	const server = serverWith();
+	const vault = store();
+	vi.spyOn(useItemsStore(), 'load').mockResolvedValue();
+	server.sealed = [
+		{ ...sealedKey, keyId: 2 },
+		{ ...sealedKey, keyId: 1, publicKey: ACTIVE_PK },
+	];
+	await vault.unlock('new password');
+	expect(vault.sealed).toEqual([]);
+	for (const keyId of [2, 1])
+		await expect(
+			vault.restoreSealed(keyId, 'old password')
+		).rejects.toThrow('SEALED_KEY_INVALID');
 	expect(crypto.openSealedAccount).not.toHaveBeenCalled();
 });

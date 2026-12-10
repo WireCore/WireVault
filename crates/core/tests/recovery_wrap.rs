@@ -1,5 +1,6 @@
-// Vectors in vectors/recovery.json: fixed keys (byte ramps), ephemeral key and nonce wrapped through
-// `testing::wrap_with` with the AAD from `aad::membership_recovery` / `aad::user_data_key`.
+// Vector "membership_recovery" in vectors/recovery.json: fixed keys (byte ramps), ephemeral key and
+// nonce wrapped through `testing::wrap_with` with the AAD from `aad::membership_recovery` (the
+// "user_data_key" vector is a symmetric seal, see `data_key.rs`).
 // Generation: a throwaway test computed `hex::encode(aad::...)` and `testing::wrap_with(...)` for the
 // inputs below and printed them; the output was pasted into the JSON. `vectors_recovery_json` recomputes
 // and compares, so a changed encoding fails loudly.

@@ -50,7 +50,7 @@ export const useRecoveryStore = defineStore('recovery', () => {
 			dataKey = await crypto.newSymmetricKey();
 			const dataKeyWrap = await crypto.wrapUserDataKey(
 				dataKey,
-				account.publicKey,
+				account.keyHandle,
 				uid,
 				keyId
 			);

@@ -6,7 +6,7 @@ use wirevault_core::account;
 use wirevault_core::crypto::{self, org};
 
 use crate::vault::{insert_with_key, with_key};
-use crate::{core_err, handles, key32, to_js};
+use crate::{core_err, handles, key32, to_js, unknown_handle};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,16 +125,22 @@ pub fn unwrap_membership_recovery(
     })
 }
 
+/// Seals the user data key under a key derived from the account private key (`user_handle`).
 #[wasm_bindgen(js_name = wrapUserDataKey)]
 pub fn wrap_user_data_key(
     data_key_handle: u32,
-    user_public_key: &[u8],
+    user_handle: u32,
     user_id: &str,
     key_id: u32,
 ) -> Result<String, JsError> {
-    let up = key32(user_public_key)?;
+    if !handles::contains(user_handle) {
+        return Err(unknown_handle());
+    }
     with_key(data_key_handle, |k| {
-        account::wrap_user_data_key(k, up, user_id, key_id)
+        handles::with(user_handle, |up| {
+            account::wrap_user_data_key(k, up, user_id, key_id)
+        })
+        .expect("checked above")
     })
 }
 
