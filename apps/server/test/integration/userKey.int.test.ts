@@ -1,5 +1,8 @@
 import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
+import { createOwnMembershipKey } from '../../src/services/OrgKeyService';
+import { start as startRotation } from '../../src/services/RotationService';
+import { create as createVault } from '../../src/services/VaultService';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
 import {
@@ -10,6 +13,7 @@ import {
 	api,
 	createOrg,
 	createOrgVault,
+	join,
 	memberId,
 	pub,
 	resetDatabase,
@@ -176,6 +180,43 @@ const deleteVault = (who: Who, id: string, query = '') =>
 	api('DELETE', `/api/v1/vaults/${id}${query}`, who, undefined, {
 		'if-match': '"1"',
 	});
+
+const rotation = (who: Who, vaultId: string) =>
+	api('GET', `/api/v1/vaults/${vaultId}/rotation`, who);
+
+/// Starts the vault rotation 1 → 2 with the exact recipient set.
+async function startVaultRotation(who: Who, vaultId: string) {
+	const info = await rotation(who, vaultId);
+	expect(info.statusCode).toBe(200);
+	const { recipients } = info.json<{
+		recipients: {
+			granteeType: string;
+			granteeId: string;
+			role: string;
+			keyId: number;
+		}[];
+	}>();
+	const started = await api(
+		'POST',
+		`/api/v1/vaults/${vaultId}/rotation`,
+		who,
+		{
+			fromVersion: 1,
+			toVersion: 2,
+			name: NEW_SEALED,
+			link: NEW_SEALED,
+			grants: recipients.map((r) => ({
+				granteeType: r.granteeType,
+				granteeId: r.granteeId,
+				role: r.role,
+				keyId: r.keyId,
+				envelope: NEW_WRAP,
+			})),
+		}
+	);
+	expect(started.statusCode).toBe(204);
+	return recipients;
+}
 
 type Rotate = {
 	keyId?: number;
@@ -463,17 +504,8 @@ test('rotate swaps the key, password and recovery wraps, the data key wrap, ever
 	await setKeys(me, orgId);
 	const mine = await memberId(orgId, me);
 	const foreignVault = await privateVault(other);
-	// A grant to an older vault key version counts as well.
-	await prisma.vaultGrant.create({
-		data: {
-			vaultId,
-			granteeType: 'user',
-			granteeId: me.id,
-			role: 'manage',
-			keyVersion: 2,
-			envelope: WRAP,
-		},
-	});
+	// While a vault rotation runs, the grants of both versions count.
+	await startVaultRotation(me, vaultId);
 	const before = await prisma.userKeyWrap.findMany({
 		where: { userId: me.id },
 	});
@@ -633,11 +665,16 @@ test('rotate refuses an incomplete or foreign set (K-SET), a wrong key id (K-VER
 
 	// A sealed key (the proof follows the active key).
 	const keyId = await seal(me);
-	const session = await prisma.session.findFirstOrThrow({
+	// Every session (sign-up left one besides the cookie's).
+	const sessions = await prisma.session.findMany({
 		where: { userId: me.id },
 	});
-	await prisma.sessionKeyProof.create({
-		data: { sessionId: session.id, verifiedAt: new Date(), keyId: 2 },
+	await prisma.sessionKeyProof.createMany({
+		data: sessions.map((s) => ({
+			sessionId: s.id,
+			verifiedAt: new Date(),
+			keyId: 2,
+		})),
 	});
 	expect(codeOf(await rotate(me, { ...set, keyId: keyId + 2 }))).toEqual([
 		409,
@@ -690,4 +727,170 @@ test('rotate keeps the own key proof, deletes the proofs of other sessions and m
 	).toMatchObject({ keyStale: false });
 	// The other user's proof stays.
 	expect((await envelopes(other)).statusCode).toBe(200);
+});
+
+test('after a key switch, a session that proved the old key creates no vault, membership key or vault rotation grant wrapped to it (K-PR), even past the request check', async () => {
+	const me = await user('me');
+	const other = await user('other');
+	const vaultId = await privateVault(me);
+	const orgId = await createOrg(other);
+	await setKeys(other, orgId);
+	await join(other, orgId, me, 'member');
+	const device = await secondSession(me);
+	const vault = () => ({
+		id: uuid7(),
+		name: SEALED,
+		keyVersion: 1,
+		grant: { envelope: WRAP },
+	});
+	const membership = { publicKey: pub(3), privateWrap: WRAP };
+	const vaults = () => prisma.vault.count({ where: { ownerUserId: me.id } });
+	const membershipKeys = () =>
+		prisma.membershipKey.count({ where: { userId: me.id } });
+
+	expect((await rotate(me, await fullSet(me))).statusCode).toBe(204);
+
+	// The other device: refused at the request check.
+	expect(
+		codeOf(await api('POST', '/api/v1/vaults', device, vault()))
+	).toEqual([403, 'K-PR']);
+	expect(
+		codeOf(
+			await api('PUT', `/api/v1/orgs/${orgId}/membership-key`, device, {
+				keyId: 1,
+				...membership,
+			})
+		)
+	).toEqual([403, 'K-PR']);
+	// A request that passed the check with key 1 just before the switch.
+	await expect(createVault(me.id, 1, vault())).rejects.toMatchObject({
+		status: 403,
+		code: 'K-PR',
+	});
+	await expect(
+		createOwnMembershipKey(me.id, 1, orgId, membership)
+	).rejects.toMatchObject({ status: 403, code: 'K-PR' });
+	await expect(
+		startRotation(me.id, 1, vaultId, {
+			fromVersion: 1,
+			toVersion: 2,
+			name: NEW_SEALED,
+			link: NEW_SEALED,
+			grants: [],
+		})
+	).rejects.toMatchObject({ status: 403, code: 'K-PR' });
+	expect(await vaults()).toBe(1);
+	expect(await membershipKeys()).toBe(0);
+
+	// The same after an approved recovery switched the key (2 → 3).
+	await seal(me);
+	await expect(createVault(me.id, 2, vault())).rejects.toMatchObject({
+		status: 403,
+		code: 'K-PR',
+	});
+	await expect(
+		createOwnMembershipKey(me.id, 2, orgId, membership)
+	).rejects.toMatchObject({ status: 403, code: 'K-PR' });
+	expect(await vaults()).toBe(1);
+	expect(await membershipKeys()).toBe(0);
+
+	// With the active key both go through.
+	await createVault(me.id, 3, vault());
+	await createOwnMembershipKey(me.id, 3, orgId, membership);
+	expect(await vaults()).toBe(2);
+	expect(await membershipKeys()).toBe(1);
+});
+
+test('a private vault marked keyStale by rotate rotates start → items → complete by its owner only; the old grant goes and keyStale clears', async () => {
+	const me = await user('me');
+	const other = await user('other');
+	const vaultId = await privateVault(me);
+	const itemId = await item(me, vaultId);
+	expect((await rotate(me, await fullSet(me))).statusCode).toBe(204);
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
+	).toMatchObject({ keyStale: true });
+
+	// Another user does not see it.
+	expect(codeOf(await rotation(other, vaultId))).toEqual([404, 'VA-NF']);
+	expect(
+		codeOf(
+			await api('POST', `/api/v1/vaults/${vaultId}/rotation`, other, {
+				fromVersion: 1,
+				toVersion: 2,
+				name: NEW_SEALED,
+				link: NEW_SEALED,
+				grants: [],
+			})
+		)
+	).toEqual([404, 'VA-NF']);
+
+	// The recipients: exactly the owner's account key.
+	expect(await startVaultRotation(me, vaultId)).toEqual([
+		{
+			granteeType: 'user',
+			granteeId: me.id,
+			role: 'manage',
+			keyId: 2,
+			publicKey: pub(8),
+		},
+	]);
+	const pending = await api(
+		'GET',
+		`/api/v1/vaults/${vaultId}/rotation/items`,
+		me
+	);
+	expect(pending.json<{ items: { id: string }[] }>().items).toMatchObject([
+		{ id: itemId },
+	]);
+	const rotated = await api(
+		'POST',
+		`/api/v1/vaults/${vaultId}/rotation/items`,
+		me,
+		{
+			items: [
+				{
+					id: itemId,
+					revision: 1,
+					itemKey: NEW_SEALED,
+					itemKeyVersion: 2,
+					vaultKeyVersion: 2,
+					data: NEW_SEALED,
+					history: [
+						{ revision: 1, data: NEW_SEALED, itemKeyVersion: 2 },
+					],
+				},
+			],
+		}
+	);
+	expect(rotated.json()).toEqual({ conflicts: [], remaining: 0 });
+	expect(
+		(
+			await api(
+				'POST',
+				`/api/v1/vaults/${vaultId}/rotation/complete`,
+				me,
+				{
+					toVersion: 2,
+				}
+			)
+		).statusCode
+	).toBe(204);
+
+	expect(
+		await prisma.vaultGrant.findMany({ where: { vaultId } })
+	).toMatchObject([
+		{
+			granteeType: 'user',
+			granteeId: me.id,
+			keyVersion: 2,
+			envelope: NEW_WRAP,
+		},
+	]);
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
+	).toMatchObject({ keyStale: false, keyVersion: 2, rotatingTo: null });
+	expect(await audits('vault.rotate')).toMatchObject([
+		{ orgId: null, actorUserId: me.id },
+	]);
 });

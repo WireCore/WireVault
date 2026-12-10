@@ -1,6 +1,10 @@
 import { FastifyInstance } from 'fastify';
 import { authRequest } from 'services/AuditService';
-import { requireFreshUser, requireUnlockedUser } from 'services/AuthService';
+import {
+	requireFreshUser,
+	requireUnlocked,
+	requireUnlockedUser,
+} from 'services/AuthService';
 import { setRecoveryWrap } from 'services/MembershipKeyService';
 import {
 	createOrgKeys,
@@ -88,9 +92,9 @@ export default (fastify: FastifyInstance) => {
 			},
 		},
 		async (request, reply) => {
-			const userId = await requireUnlockedUser(request);
+			const { userId, keyId } = await requireUnlocked(request);
 			await authRequest.run(request, () =>
-				createOrgKeys(userId, request.params.orgId, request.body)
+				createOrgKeys(userId, keyId, request.params.orgId, request.body)
 			);
 			return reply.status(201).send();
 		}
@@ -207,10 +211,11 @@ export default (fastify: FastifyInstance) => {
 			},
 		},
 		async (request, reply) => {
-			const userId = await requireUnlockedUser(request);
+			const { userId, keyId } = await requireUnlocked(request);
 			await authRequest.run(request, () =>
 				createOwnMembershipKey(
 					userId,
+					keyId,
 					request.params.orgId,
 					request.body
 				)

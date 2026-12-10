@@ -23,7 +23,7 @@ beforeEach(async () => {
 			data: { id, name: id, email: `${id}@example.com` },
 		});
 	}
-	await vaults.create('u1', {
+	await vaults.create('u1', 1, {
 		id: V,
 		name: 'wv1.xc20p.a.b',
 		keyVersion: 1,
@@ -98,7 +98,7 @@ test('item create racing a vault remove: never a live item cascaded away', async
 	for (let round = 0; round < 10; round++) {
 		const vid = uuid(100 + round);
 		const iid = uuid(200 + round);
-		await vaults.create('u1', {
+		await vaults.create('u1', 1, {
 			id: vid,
 			name: 'wv1.xc20p.a.b',
 			keyVersion: 1,

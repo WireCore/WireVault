@@ -18,7 +18,11 @@ const vault = {
 };
 const grant = (role: string) => ({ role, keyVersion: 1, envelope: 'e' });
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+	vi.resetAllMocks();
+	// No account key row: the lock in `create` and `remove` finds none.
+	prismaMock.$queryRaw.mockResolvedValue([]);
+});
 
 test('user without grant gets 404 for vault and its items', async () => {
 	grantAs(null);
@@ -46,7 +50,7 @@ test('create gives the owner a manage grant in one transaction', async () => {
 	prismaMock.vault.findUnique.mockResolvedValue(null);
 	prismaMock.vault.create.mockResolvedValue(vault);
 	prismaMock.vaultGrant.create.mockResolvedValue(grant('manage'));
-	await create('u', {
+	await create('u', 1, {
 		id: 'v1',
 		name: 'n',
 		keyVersion: 1,
@@ -85,7 +89,7 @@ test('vault delete with live items → 409 VA-NE', async () => {
 
 test('an orgGrant without orgId is 400 V-IP, not silently dropped', async () => {
 	await expect(
-		create('u', {
+		create('u', 1, {
 			id: 'v1',
 			name: 'n',
 			keyVersion: 1,
@@ -104,7 +108,7 @@ test('create with an existing vault id, or a P2002 race → 409 VA-EX', async ()
 		grant: { envelope: 'e' },
 	};
 	prismaMock.vault.findUnique.mockResolvedValue(vault);
-	await expect(create('u', input)).rejects.toMatchObject({
+	await expect(create('u', 1, input)).rejects.toMatchObject({
 		status: 409,
 		code: 'VA-EX',
 	});
@@ -115,7 +119,7 @@ test('create with an existing vault id, or a P2002 race → 409 VA-EX', async ()
 			clientVersion: 'x',
 		})
 	);
-	await expect(create('u', input)).rejects.toMatchObject({
+	await expect(create('u', 1, input)).rejects.toMatchObject({
 		status: 409,
 		code: 'VA-EX',
 	});
@@ -129,6 +133,7 @@ test('remove locks the vault row before it counts items', async () => {
 	prismaMock.$queryRaw.mockImplementation(
 		async (sql: TemplateStringsArray) => {
 			order.push(sql.join('?'));
+			return [];
 		}
 	);
 	prismaMock.item.count.mockImplementation(async () => {
@@ -136,8 +141,10 @@ test('remove locks the vault row before it counts items', async () => {
 		return 0;
 	});
 	await remove('u', 'v1', 3);
-	expect(order[0]).toMatch(/FOR UPDATE/);
-	expect(order[1]).toBe('count');
+	// The account key row (a private vault), then the vault row.
+	expect(order[0]).toMatch(/FROM UserKeys .*FOR UPDATE/s);
+	expect(order[1]).toMatch(/FROM Vault .*FOR UPDATE/s);
+	expect(order[2]).toBe('count');
 });
 
 test('an unknown role string is denied, not waved through', async () => {

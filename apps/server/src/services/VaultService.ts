@@ -1,5 +1,6 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
+import { lockProvenKey, lockUserKey } from 'services/KeyService';
 import { isManager, requireMember } from 'services/OrgService';
 import { assertOrgKeyId } from 'services/TeamKeyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -277,7 +278,13 @@ type CreateInput = {
 	orgGrant?: { envelope: string; orgKeyId: number };
 };
 
-export async function create(userId: string, input: CreateInput) {
+/// `provenKeyId`: the account key the session proved; a private vault's
+/// grant is wrapped to it (403 K-PR once another key is active).
+export async function create(
+	userId: string,
+	provenKeyId: number,
+	input: CreateInput
+) {
 	if (input.orgGrant && !input.orgId) {
 		throw new HttpError(
 			400,
@@ -292,7 +299,7 @@ export async function create(userId: string, input: CreateInput) {
 	try {
 		return await (input.orgId
 			? createOrgRows(userId, input.orgId, input)
-			: createRows(userId, input));
+			: createRows(userId, provenKeyId, input));
 	} catch (error) {
 		// A parallel create of the same id won the race.
 		if (
@@ -305,8 +312,9 @@ export async function create(userId: string, input: CreateInput) {
 	}
 }
 
-function createRows(userId: string, input: CreateInput) {
+function createRows(userId: string, provenKeyId: number, input: CreateInput) {
 	return prisma.$transaction(async (tx) => {
+		await lockProvenKey(tx, userId, provenKeyId, false);
 		const vault = await tx.vault.create({
 			data: {
 				id: input.id,
@@ -438,7 +446,9 @@ export async function remove(
 	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
 		// The org lock first, as in `create`: a policy switched on meanwhile
-		// cannot ask for an org grant on the vault going away.
+		// cannot ask for an org grant on the vault going away. For a private
+		// vault the account key row, in the order of a key rotation.
+		if (!orgId) await lockUserKey(tx, userId, false);
 		await recheckLocked(tx, userId, access, 'manage');
 		// Before the vault row: a fulfilment locks the request, then the vault.
 		if (orgId) {

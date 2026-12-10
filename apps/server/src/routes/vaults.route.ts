@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyReply } from 'fastify';
 import { authRequest } from 'services/AuditService';
-import { requireUnlockedUser } from 'services/AuthService';
+import { requireUnlocked, requireUnlockedUser } from 'services/AuthService';
 import * as grants from 'services/GrantService';
 import {
 	clearExposure,
@@ -70,9 +70,9 @@ export default (fastify: FastifyInstance) => {
 			},
 		},
 		async (request, reply) => {
-			const userId = await requireUnlockedUser(request);
+			const { userId, keyId } = await requireUnlocked(request);
 			const vault = await authRequest.run(request, () =>
-				create(userId, request.body)
+				create(userId, keyId, request.body)
 			);
 			return withEtag(reply, vault.revision).status(201).send(vault);
 		}

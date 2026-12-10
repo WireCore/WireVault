@@ -31,7 +31,7 @@ beforeEach(async () => {
 			data: { id, name: id, email: `${id}@example.com` },
 		});
 	}
-	await vaults.create('u1', {
+	await vaults.create('u1', 1, {
 		id: V,
 		name: sym('v'),
 		keyVersion: 1,
