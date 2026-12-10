@@ -102,6 +102,9 @@ export type OpenedVaultKeys = {
 	old?: KeyRef;
 	linked: boolean;
 };
+// `writable`: the key may seal (new items, names, grants, saves): the vault
+// does not rotate, or the key came from the vault key link.
+type StoredVaultKey = VaultKeyRef & { writable: boolean };
 // `vaultVersion`: the vault key version the item key is sealed under.
 type ItemKeyRef = KeyRef & { vaultVersion?: number };
 
@@ -112,7 +115,7 @@ export const useItemsStore = defineStore('items', () => {
 	const folders = ref<Folder[]>([]);
 	const metas = ref(new Map<string, Meta>());
 	// Internal: key handles (they live in the worker) and stored revisions.
-	let vaultKeys = new Map<string, VaultKeyRef>();
+	let vaultKeys = new Map<string, StoredVaultKey>();
 	let itemKeys = new Map<string, ItemKeyRef>();
 	let metaRevisions = new Map<string, number>();
 	let dataKey: number | undefined;
@@ -206,12 +209,21 @@ export const useItemsStore = defineStore('items', () => {
 		await load();
 	}
 
+	/// The key a vault's writes are sealed under: during a rotation only the
+	/// one from the vault key link, never a grant the server could have made.
+	function writeKey(vaultId: string) {
+		const key = vaultKeys.get(vaultId);
+		if (!key) throw new Error('VAULT_NOT_FOUND');
+		if (!key.writable) throw new Error('ROTATION_KEY_MISSING');
+		return key;
+	}
+
 	/// Gives the member of the vault's org access: the vault key is wrapped to
 	/// the membership key from the org's member list.
 	async function grant(vaultId: string, memberId: string, role: VaultRole) {
-		const key = vaultKeys.get(vaultId);
 		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId;
-		if (!key || !orgId) throw new Error('VAULT_NOT_FOUND');
+		if (!orgId) throw new Error('VAULT_NOT_FOUND');
+		const key = writeKey(vaultId);
 		const member = (await proven(() => orgApi.listMembers(orgId))).find(
 			(m) => m.memberId === memberId
 		);
@@ -233,9 +245,9 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	async function renameVault(id: string, name: string) {
-		const key = vaultKeys.get(id);
 		const info = vaults.value.find((v) => v.id === id);
-		if (!key || !info) throw new Error('VAULT_NOT_FOUND');
+		if (!info) throw new Error('VAULT_NOT_FOUND');
+		const key = writeKey(id);
 		const sealed = await crypto.sealVaultName(
 			key.handle,
 			id,
@@ -302,9 +314,10 @@ export const useItemsStore = defineStore('items', () => {
 	/// (same path) and the new one only from the link sealed under it
 	/// (`linked`): a server cannot slip in a key of its own. A new-version
 	/// grant that opens to another key refuses the vault
-	/// (`ROTATION_KEY_MISMATCH`); without a link that opens, the grant is used
-	/// for reading only (`linked` false). Undefined while the chain waits. The
-	/// caller owns the handles.
+	/// (`ROTATION_KEY_MISMATCH`); without a link that opens, only the old key
+	/// comes back (`linked` false), for reading the items not rotated yet. A
+	/// rotating vault without `linked` has no write key (`writeKey`).
+	/// Undefined while the chain waits. The caller owns the handles.
 	async function openVaultKeys(
 		v: VaultDto
 	): Promise<OpenedVaultKeys | undefined> {
@@ -348,13 +361,11 @@ export const useItemsStore = defineStore('items', () => {
 				? await unwrap(v.grant).catch(() => undefined)
 				: undefined;
 		const oldRef = { handle: old, version: from.keyVersion };
+		// No link that opens: no legitimate rotation looks like this. Only the
+		// old key, for the items not rotated yet; the new-version grant could
+		// be a key of the server's and is never used.
 		if (linked === undefined) {
-			if (granted !== undefined)
-				return {
-					key: { ...ref, handle: granted, version: v.keyVersion },
-					old: oldRef,
-					linked: false,
-				};
+			if (granted !== undefined) release(granted);
 			return { key: { ...ref, ...oldRef }, linked: false };
 		}
 		if (granted !== undefined) {
@@ -407,7 +418,7 @@ export const useItemsStore = defineStore('items', () => {
 			unreadable: new Map<string, UnreadableItem>(),
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
-			vaultKeys: new Map<string, VaultKeyRef>(),
+			vaultKeys: new Map<string, StoredVaultKey>(),
 			itemKeys: new Map<string, ItemKeyRef>(),
 			metaRevisions: new Map<string, number>(),
 		};
@@ -423,7 +434,10 @@ export const useItemsStore = defineStore('items', () => {
 						return;
 					}
 					const vk = opened.key.handle;
-					next.vaultKeys.set(v.id, opened.key);
+					next.vaultKeys.set(v.id, {
+						...opened.key,
+						writable: !v.rotating || opened.linked,
+					});
 					if (opened.old) oldKeys.set(v.id, opened.old);
 					next.vaults.push({
 						id: v.id,
@@ -600,8 +614,7 @@ export const useItemsStore = defineStore('items', () => {
 
 	async function insert(draft: DecryptedItem, item: ItemJs) {
 		const mine = epoch;
-		const vk = vaultKeys.get(draft.vaultId);
-		if (!vk) throw new Error('VAULT_NOT_FOUND');
+		const vk = writeKey(draft.vaultId);
 		const ik = await crypto.newSymmetricKey();
 		try {
 			const body = {
@@ -647,6 +660,9 @@ export const useItemsStore = defineStore('items', () => {
 		base: ItemJs
 	): Promise<SavedItem> {
 		const mineEpoch = epoch;
+		// An item key opened through an unverified vault key may be known to
+		// the server: no save into such a vault.
+		writeKey(draft.vaultId);
 		const item = clean(draft.item);
 		if (draft.revision === 0) return insert(draft, item);
 		let key = itemKeys.get(draft.id);
@@ -943,15 +959,20 @@ export const useItemsStore = defineStore('items', () => {
 		folders.value = folders.value.filter((f) => !gone.has(f.id));
 	}
 
-	/// For the orgs store only: the open key of a vault.
-	const vaultKey = (id: string) => vaultKeys.get(id);
+	/// For the orgs store only: the open key of a vault, if it may be passed
+	/// on (see `writeKey`).
+	const vaultKey = (id: string) => {
+		const key = vaultKeys.get(id);
+		return key?.writable ? key : undefined;
+	};
 
 	/// For `lib/transfer` only: the key handles of the loaded vaults and items.
 	/// `alive` turns false when the vault is locked.
 	function transferContext() {
 		const mine = epoch;
 		return {
-			vaultKeys,
+			// Imports seal new items: only vaults with a write key.
+			vaultKeys: new Map([...vaultKeys].filter(([, k]) => k.writable)),
 			itemKeys,
 			dataKey,
 			userId: userId(),

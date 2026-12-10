@@ -1059,3 +1059,110 @@ test('saving an unrotated item during rotation writes it under the new version, 
 	expect(items.vaults.map((v) => v.id)).toEqual(['p1']);
 	expect([...items.unreadable.keys()]).toEqual(['a']);
 });
+
+test('a rotating vault without a link that opens has no write key: old items stay readable, insert, rename, grant and save are refused and nothing is sealed under the forged new-version key', async () => {
+	const b64 = (n: number) =>
+		btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
+	const org = {
+		id: 'o1',
+		name: 'o1',
+		slug: 'o1',
+		role: 'admin',
+		policy: { adminsSeeAllVaults: false },
+		orgKey: { keyId: 1, publicKey: b64(4), stale: false, grant: null },
+		membership: {
+			memberId: 'm1',
+			key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
+		},
+		teams: [],
+		pendingKeyRequests: 0,
+	};
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(3));
+	// The genuine old key opens as 61; the forged new-version grant as 62
+	// (a key of the server's). No link opens with 61.
+	crypto.unwrapVaultKey.mockImplementation(async (_h, envelope: string) =>
+		envelope === 'forged' ? 62 : 61
+	);
+	crypto.openVaultKeyLink.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	orgApi.listMembers.mockResolvedValue([
+		{ memberId: 'm2', key: { keyId: 1, publicKey: b64(5) } },
+	]);
+	for (const [name, link] of [
+		['missing link', null],
+		['link the old key does not open', 'link'],
+	] as const) {
+		vi.clearAllMocks();
+		setActivePinia(createPinia());
+		useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+		const items = useItemsStore();
+		api.sync.mockResolvedValue(
+			syncOf({
+				orgs: [org],
+				vaults: [
+					{ ...vaultDto, id: 'p1' },
+					{
+						...vaultDto,
+						orgId: 'o1',
+						via: 'member',
+						role: 'manage',
+						keyVersion: 2,
+						grant: { envelope: 'forged', keyVersion: 2 },
+						rotating: {
+							by: 'u2',
+							heartbeatAt: '2026-12-10T00:00:00Z',
+							fromGrant: { envelope: 'g1', keyVersion: 1 },
+							link,
+						},
+					},
+				],
+				items: [
+					itemDto('a'),
+					itemDto('b', { vaultKeyVersion: 2, itemKeyVersion: 2 }),
+				],
+			})
+		);
+		await items.load();
+		// Items not rotated yet open with the genuine old key; one claimed to
+		// be rotated does not open with the forged key.
+		expect(items.items.has('a'), name).toBe(true);
+		expect(crypto.openItemKey, name).toHaveBeenCalledWith(
+			61,
+			'ik-a',
+			'v1',
+			1
+		);
+		expect(crypto.openItemKey, name).not.toHaveBeenCalledWith(
+			62,
+			'ik-b',
+			'v1',
+			2
+		);
+		const refused = async (action: () => Promise<unknown>) =>
+			expect(action(), name).rejects.toThrow('ROTATION_KEY_MISSING');
+		await refused(async () =>
+			items.save(await items.create('login', 'v1'), loginItem(''))
+		);
+		await refused(() => items.renameVault('v1', 'Renamed'));
+		await refused(() => items.grant('v1', 'm2', 'read'));
+		const a = items.items.get('a')!;
+		await refused(() =>
+			items.save({ ...a, item: loginItem('changed') }, a.item)
+		);
+		expect(api.createItem, name).not.toHaveBeenCalled();
+		expect(api.renameVault, name).not.toHaveBeenCalled();
+		expect(api.createGrant, name).not.toHaveBeenCalled();
+		expect(api.updateItem, name).not.toHaveBeenCalled();
+		expect(rotationApi.rotateItems, name).not.toHaveBeenCalled();
+		// Nothing was sealed or wrapped under a key of the vault.
+		for (const fn of [
+			crypto.sealItemKey,
+			crypto.sealVaultName,
+			crypto.wrapVaultKey,
+			crypto.sealItem,
+		])
+			expect(fn, name).not.toHaveBeenCalled();
+		// The orgs store gets no key of it either (vault_org requests).
+		expect(items.vaultKey('v1'), name).toBeUndefined();
+	}
+});
