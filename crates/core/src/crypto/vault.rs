@@ -109,6 +109,30 @@ pub fn open_item_blob(
     )
 }
 
+/// Moves a blob from the old item key to the new one; the plaintext only lives in `Zeroizing`.
+pub fn reseal_item_blob(
+    old_key: &[u8; KEY_LEN],
+    new_key: &[u8; KEY_LEN],
+    envelope: &str,
+    item_id: &str,
+    old_item_key_version: u32,
+    new_item_key_version: u32,
+    schema_version: u32,
+) -> Result<String, CoreError> {
+    let plain = open_item_blob(
+        old_key,
+        envelope,
+        item_id,
+        old_item_key_version,
+        schema_version,
+    )?;
+    seal(
+        new_key,
+        &plain,
+        &aad::item_blob(item_id, new_item_key_version, schema_version),
+    )
+}
+
 pub fn seal_vault_name(
     vault_key: &[u8; KEY_LEN],
     name: &[u8],

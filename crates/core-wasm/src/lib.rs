@@ -3,6 +3,7 @@
 
 mod handles;
 mod org;
+mod team;
 mod transfer;
 mod vault;
 

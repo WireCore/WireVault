@@ -88,6 +88,18 @@ pub fn org_key(org_id: &str, key_id: u32, member_id: &str) -> Vec<u8> {
     )
 }
 
+pub fn team_key(team_id: &str, key_id: u32, grantee_type: &str, grantee_id: &str) -> Vec<u8> {
+    encode(
+        "wirevault/team-key/v1",
+        &[
+            team_id.as_bytes(),
+            &key_id.to_be_bytes(),
+            grantee_type.as_bytes(),
+            grantee_id.as_bytes(),
+        ],
+    )
+}
+
 pub fn export(version: u32) -> Vec<u8> {
     encode("wirevault/export/v1", &[&version.to_be_bytes()])
 }
