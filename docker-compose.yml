@@ -66,6 +66,9 @@ services:
         depends_on:
             wirevault_e2e_db:
                 condition: service_healthy
+            # recovery.spec.ts reads its mails from maildev.
+            wirevault_maildev:
+                condition: service_started
         user: node
         mem_limit: 4g
         environment:

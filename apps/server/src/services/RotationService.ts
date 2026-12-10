@@ -95,7 +95,8 @@ async function locked<T>(
 /// key version), with the role of its newest grant and its current key: a
 /// member's membership key, a team's team key, the org key, the owner's
 /// account key (private vault). A stale team or
-/// org key must be rotated first: 409 RO-ORD.
+/// org key must be rotated first: 409 RO-ORD. A stale membership key is
+/// wrapped to as usual: its member's own rotation re-wraps the grant.
 async function recipientsOf(tx: Tx, vault: Vault) {
 	const grants = await tx.vaultGrant.findMany({
 		where: { vaultId: vault.id, state: 'active' },
@@ -136,7 +137,9 @@ async function recipientsOf(tx: Tx, vault: Vault) {
 		const key = keys.get(grantee);
 		// Grants exist only while their grantee's key does.
 		if (!key) throw new Error(`no key for ${grantee}`);
-		if (key.stale) throw refused(ErrorCodes.ROTATION_ORDER);
+		if (key.stale && g.granteeType !== 'member') {
+			throw refused(ErrorCodes.ROTATION_ORDER);
+		}
 		return {
 			granteeType: g.granteeType,
 			granteeId: g.granteeId,
