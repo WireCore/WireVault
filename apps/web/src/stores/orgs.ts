@@ -9,6 +9,7 @@ import type { KeyRequestDto, MemberDto } from '../lib/orgApi';
 import * as api from '../lib/vaultApi';
 import { fromB64, toB64, type OrgDto } from '../lib/vaultApi';
 import { useItemsStore } from './items';
+import { useRotationStore } from './rotation';
 import { useSessionStore } from './session';
 import { useTeamsStore } from './teams';
 import { useVaultStore } from './vault';
@@ -292,6 +293,8 @@ export const useOrgsStore = defineStore('orgs', () => {
 			});
 		if (mine === epoch) keyError.value = failure;
 		await processKeyRequests();
+		// Rotation needs the keys and requests above done.
+		if (mine === epoch) void useRotationStore().run();
 	}
 
 	// Vault and team keys go to the org key the sync names (with its key id),
@@ -511,6 +514,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 		members = new Map();
 		orgKeys = new Map();
 		useTeamsStore().clear();
+		useRotationStore().clear();
 		keyError.value = null;
 		requestError.value = null;
 	}

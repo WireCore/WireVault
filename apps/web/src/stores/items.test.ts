@@ -15,6 +15,7 @@ const crypto = vi.hoisted(() => ({
 	openItem: vi.fn(),
 	sealItemKey: vi.fn(),
 	sealItem: vi.fn(),
+	resealItemBlob: vi.fn(),
 	mergeItems: vi.fn(),
 	newItem: vi.fn(),
 	sealUserData: vi.fn(),
@@ -50,7 +51,9 @@ vi.mock('../lib/vaultApi', async (original) => ({
 	...(await original<object>()),
 	...api,
 }));
+const rotationApi = vi.hoisted(() => ({ rotateItems: vi.fn() }));
 vi.mock('../lib/orgApi', () => orgApi);
+vi.mock('../lib/rotationApi', () => rotationApi);
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
 vi.mock('./vault', () => ({
 	useVaultStore: () => ({
@@ -91,6 +94,7 @@ const vaultDto = {
 	orgId: null,
 	via: 'user',
 	keyStale: false,
+	rotating: null,
 };
 const syncOf = (over: object = {}) => ({
 	vaults: [vaultDto],
@@ -925,4 +929,111 @@ test('team vaults open via team; a vault labelled as team but opened via user st
 	// Hidden, not unreadable.
 	expect([...items.items.keys()].sort()).toEqual(['i-v1', 'i-v2']);
 	expect(items.unreadable.size).toBe(0);
+});
+
+test('saving an unrotated item during rotation writes it under the new version', async () => {
+	const items = useItemsStore();
+	const b64 = (n: number) =>
+		btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
+	// A writer of o1's vault v1, rotating 1 → 2 by another manager.
+	const org = {
+		id: 'o1',
+		name: 'o1',
+		slug: 'o1',
+		role: 'member',
+		policy: { adminsSeeAllVaults: false },
+		orgKey: { keyId: 1, publicKey: b64(4), stale: false, grant: null },
+		membership: {
+			memberId: 'm1',
+			key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
+		},
+		teams: [],
+		pendingKeyRequests: 0,
+	};
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(3));
+	// The version-2 grant opens as 62, the old one (fromGrant) as 61.
+	crypto.unwrapVaultKey.mockImplementation(async (_h, envelope: string) =>
+		envelope === 'g2' ? 62 : 61
+	);
+	crypto.resealItemBlob.mockImplementation(
+		async (_a, _b, data: string) => `re-${data}`
+	);
+	const sync = syncOf({
+		orgs: [org],
+		vaults: [
+			{ ...vaultDto, id: 'p1' },
+			{
+				...vaultDto,
+				orgId: 'o1',
+				via: 'member',
+				role: 'write',
+				keyVersion: 2,
+				grant: { envelope: 'g2', keyVersion: 2 },
+				rotating: {
+					by: 'u2',
+					heartbeatAt: '2026-12-10T00:00:00Z',
+					fromGrant: { envelope: 'g1', keyVersion: 1 },
+				},
+			},
+		],
+		items: [itemDto('a', { revision: 3 })],
+	});
+	api.sync.mockResolvedValue(sync);
+	await items.load();
+	// Not rotated yet: it opens with the old vault key.
+	expect(crypto.openItemKey).toHaveBeenCalledWith(61, 'ik-a', 'v1', 1);
+	expect(items.items.get('a')?.item.title).toBe('data-a');
+
+	api.itemHistory.mockResolvedValue([
+		{
+			revision: 2,
+			itemKeyVersion: 1,
+			schemaVersion: 1,
+			data: 'h2',
+			createdAt: '2026-12-01T00:00:00Z',
+		},
+	]);
+	rotationApi.rotateItems.mockResolvedValue({ conflicts: [], remaining: 0 });
+	api.updateItem.mockResolvedValue({ revision: 5 });
+	const draft = items.items.get('a')!;
+	const saved = await items.save(
+		{ ...draft, item: loginItem('changed') },
+		draft.item
+	);
+	// First the item moves to the new keys, history included …
+	const newItemKey = crypto.newSymmetricKey.mock.results.at(-1)!
+		.value as Promise<number>;
+	const [vaultId, [entry]] = rotationApi.rotateItems.mock.calls[0] as [
+		string,
+		object[],
+	];
+	expect(vaultId).toBe('v1');
+	expect(entry).toEqual({
+		id: 'a',
+		revision: 3,
+		vaultKeyVersion: 2,
+		itemKey: 'wv1.xc20p.k.k',
+		itemKeyVersion: 2,
+		data: 're-data-a',
+		history: [{ revision: 2, data: 're-h2', itemKeyVersion: 2 }],
+	});
+	expect(crypto.sealItemKey).toHaveBeenCalledWith(
+		62,
+		await newItemKey,
+		'v1',
+		2
+	);
+	// … then the edit is saved with the new item key at the new revision.
+	expect(crypto.sealItem).toHaveBeenLastCalledWith(
+		await newItemKey,
+		'a',
+		2,
+		loginItem('changed')
+	);
+	expect(api.updateItem).toHaveBeenCalledWith('a', 4, {
+		data: 'wv1.xc20p.a.b',
+		schemaVersion: 1,
+	});
+	expect(saved.revision).toBe(5);
 });
