@@ -66,8 +66,11 @@ async function listOrgs(userId: string) {
 			const teams = await listTeams(
 				org.id,
 				m,
+				manager,
 				Boolean(grant && key?.adminsSeeAllVaults)
 			);
+			// What a plain member can fulfil: the requests of their teams
+			// whose key they hold.
 			const held = teams.filter((t) => t.key?.grant).map((t) => t.id);
 			return {
 				id: org.id,
@@ -95,7 +98,7 @@ async function listOrgs(userId: string) {
 					where: {
 						orgId: org.id,
 						...(!manager && {
-							kind: 'team_key',
+							kind: { in: ['team_key', 'team_org'] },
 							teamId: { in: held },
 						}),
 					},
@@ -106,10 +109,12 @@ async function listOrgs(userId: string) {
 }
 
 /// The organisation's teams for the member `m`: their own wrap of each team
-/// key and, for a manager with the org key under D36 (`viaOrg`), the org wrap.
+/// key (only in their teams, or for a manager) and, for a manager with the org
+/// key under D36 (`viaOrg`), the org wrap.
 async function listTeams(
 	orgId: string,
 	m: { id: string; userId: string },
+	manager: boolean,
 	viaOrg: boolean
 ) {
 	const teams = await prisma.team.findMany({
@@ -137,16 +142,17 @@ async function listTeams(
 			);
 			return found ? { envelope: found.envelope } : null;
 		};
+		const isMember = t.members.length > 0;
 		return {
 			id: t.id,
 			name: t.name,
 			kind: t.kind,
-			isMember: t.members.length > 0,
+			isMember,
 			key: t.key && {
 				keyId: t.key.keyId,
 				publicKey: toBase64(t.key.publicKey),
 				stale: t.key.stale,
-				grant: wrap('member'),
+				grant: isMember || manager ? wrap('member') : null,
 				orgGrant: wrap('org'),
 			},
 		};

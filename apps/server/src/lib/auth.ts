@@ -26,6 +26,7 @@ import { hasSecondFactor, isRequired } from 'services/TwoFactorPolicyService';
 import { authRequest, record } from 'services/AuditService';
 import {
 	assertNotSoleKeyHolder,
+	assertDemotionKeepsTeamKeys,
 	assertNoVaults,
 	invitationLink,
 	isManager,
@@ -607,8 +608,9 @@ export const auth = betterAuth({
 				afterAcceptInvitation: async ({ member, user }) =>
 					joined(member, user.id),
 				// The same rule for a role change: exactly one role. A demotion
-				// of the only holder of the org key is refused here (O-LK); the
-				// after hook cannot refuse.
+				// of the only holder of the org key (O-LK) or of a team key of
+				// a team they are not in (T-LK) is refused here; the after hook
+				// cannot refuse.
 				beforeUpdateMemberRole: async ({ member, newRole }) => {
 					if (!['owner', 'admin', 'member'].includes(newRole)) {
 						throw new APIError('BAD_REQUEST', {
@@ -617,13 +619,14 @@ export const auth = betterAuth({
 						});
 					}
 					if (isManager(member.role) && !isManager(newRole)) {
-						await asApiError(() =>
-							assertNotSoleKeyHolder(
+						await asApiError(async () => {
+							await assertNotSoleKeyHolder(
 								prisma,
 								member.organizationId,
 								member.id
-							)
-						);
+							);
+							await assertDemotionKeepsTeamKeys(member);
+						});
 					}
 				},
 				afterUpdateMemberRole: async ({ member, previousRole }) =>

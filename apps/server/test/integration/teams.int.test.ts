@@ -214,9 +214,8 @@ test('an org manager creates a team with its key; the creator is a team member; 
 		{ granteeType: 'org', granteeId: orgId, keyId: 1 },
 	]);
 	// The same id again.
-	expect((await postTeam(owner, orgId, ownerId, { id })).statusCode).toBe(
-		409
-	);
+	const taken = await postTeam(owner, orgId, ownerId, { id });
+	expect([taken.statusCode, taken.json().code]).toEqual([409, 'T-EX']);
 
 	// A plain member and a stranger.
 	const byBob = await postTeam(bob, orgId, bobId);
@@ -1026,4 +1025,187 @@ test('switching D36 on asks for a team_org wrap of every team key without one; a
 	expect(await prisma.keyRequest.count({ where: { kind: 'team_org' } })).toBe(
 		0
 	);
+});
+
+const orgWraps = (orgId: string) =>
+	prisma.teamKeyGrant.count({
+		where: { granteeType: 'org', granteeId: orgId },
+	});
+
+test('switching D36 off deletes the org wraps of team keys and the team_org requests', async () => {
+	const owner = await account('owner');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	expect((await setPolicy(owner, orgId, false)).statusCode).toBe(204);
+	const unwrapped = await createTeam(owner, orgId, { org: false });
+	expect((await setPolicy(owner, orgId, true)).statusCode).toBe(204);
+	await createTeam(owner, orgId);
+	expect(await orgWraps(orgId)).toBe(1);
+	expect(
+		await prisma.keyRequest.count({
+			where: { kind: 'team_org', teamId: unwrapped },
+		})
+	).toBe(1);
+
+	expect((await setPolicy(owner, orgId, false)).statusCode).toBe(204);
+	expect(await orgWraps(orgId)).toBe(0);
+	expect(await prisma.keyRequest.count({ where: { kind: 'team_org' } })).toBe(
+		0
+	);
+});
+
+test('D36 off is refused with 409 T-LK and the team ids while a team with members has only the org wrap; nothing changes', async () => {
+	const owner = await account('owner');
+	const bob = await account('bob');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const bobId = await join(owner, orgId, bob, 'member');
+	await setMembershipKey(bob, orgId);
+	const teamId = await createTeam(owner, orgId);
+	await addToTeam(owner, teamId, bobId);
+	// The org wrap lets the owner go before bob has the key.
+	expect((await removeFromTeam(owner, teamId, ownerId)).statusCode).toBe(204);
+	const vault = (await createOrgVault(owner, orgId)).json<{ id: string }>()
+		.id;
+
+	const refused = await setPolicy(owner, orgId, false);
+	expect(refused.statusCode).toBe(409);
+	expect(refused.json()).toMatchObject({ code: 'T-LK', teamIds: [teamId] });
+	expect(
+		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } }))
+			.adminsSeeAllVaults
+	).toBe(true);
+	expect(await orgWraps(orgId)).toBe(1);
+	expect(
+		await prisma.vaultGrant.count({
+			where: { vaultId: vault, granteeType: 'org' },
+		})
+	).toBe(1);
+});
+
+test('with D36 off the last member holder of a team with other members cannot leave (T-LK), even where an org wrap was made under D36 on', async () => {
+	const owner = await account('owner');
+	const bob = await account('bob');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const bobId = await join(owner, orgId, bob, 'member');
+	await setMembershipKey(bob, orgId);
+	const teamId = await createTeam(owner, orgId);
+	await addToTeam(owner, teamId, bobId);
+	expect((await setPolicy(owner, orgId, false)).statusCode).toBe(204);
+	const leaves = await removeFromTeam(owner, teamId, ownerId);
+	expect([leaves.statusCode, leaves.json().code]).toEqual([409, 'T-LK']);
+	// An org wrap left over (as before this rule) does not count while off.
+	await prisma.teamKeyGrant.create({
+		data: {
+			teamId,
+			granteeType: 'org',
+			granteeId: orgId,
+			keyId: 1,
+			envelope: WRAP,
+		},
+	});
+	expect((await removeFromTeam(owner, teamId, ownerId)).json().code).toBe(
+		'T-LK'
+	);
+});
+
+test('demotion drops the wraps of teams the member is not in (stale marks), and is refused with T-LK when it would leave such a team without a holder', async () => {
+	const owner = await account('owner');
+	const admin = await account('admin');
+	const bob = await account('bob');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const adminId = await join(owner, orgId, admin, 'admin');
+	await setMembershipKey(admin, orgId, pub(3));
+	const bobId = await join(owner, orgId, bob, 'member');
+	await setMembershipKey(bob, orgId);
+	expect((await setPolicy(owner, orgId, false)).statusCode).toBe(204);
+	const teamId = await createTeam(admin, orgId, { org: false });
+	const vaultId = await teamVault(owner, orgId, teamId, false);
+	await addToTeam(admin, teamId, bobId);
+	// Out of the team behind our back (as a directory sync might do it),
+	// still holding the only wrap.
+	await prisma.teamMember.deleteMany({
+		where: { teamId, userId: admin.id },
+	});
+	const demote = () =>
+		auth('organization/update-member-role', owner, {
+			memberId: adminId,
+			role: 'member',
+			organizationId: orgId,
+		});
+	const refused = await demote();
+	expect([refused.statusCode, refused.json().code]).toEqual([409, 'T-LK']);
+	expect(
+		(await prisma.member.findUniqueOrThrow({ where: { id: adminId } })).role
+	).toBe('admin');
+
+	await prisma.teamKeyGrant.create({
+		data: {
+			teamId,
+			granteeType: 'member',
+			granteeId: bobId,
+			keyId: 1,
+			envelope: WRAP,
+		},
+	});
+	expect((await demote()).statusCode).toBe(200);
+	expect(await holds(teamId, adminId)).toBe(false);
+	expect(await holds(teamId, bobId)).toBe(true);
+	expect(
+		(await prisma.teamKey.findUniqueOrThrow({ where: { teamId } })).stale
+	).toBe(true);
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
+	).toMatchObject({ keyStale: true, exposedAt: expect.any(Date) });
+});
+
+test('sync gives the own wrap only to team members and managers; pendingKeyRequests of a plain member counts what they can fulfil', async () => {
+	const owner = await account('owner');
+	const bob = await account('bob');
+	const carol = await account('carol');
+	const dave = await account('dave');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const bobId = await join(owner, orgId, bob, 'member');
+	const carolId = await join(owner, orgId, carol, 'member');
+	const daveId = await join(owner, orgId, dave, 'member');
+	for (const who of [bob, carol, dave]) await setMembershipKey(who, orgId);
+	const teamId = await createTeam(owner, orgId);
+	await addToTeam(owner, teamId, bobId);
+	await fulfil(owner, (await teamRequest(teamId, bobId))!.id);
+	await addToTeam(owner, teamId, carolId);
+	// A wrap of someone not in the team (left behind our back).
+	await prisma.teamKeyGrant.create({
+		data: {
+			teamId,
+			granteeType: 'member',
+			granteeId: daveId,
+			keyId: 1,
+			envelope: WRAP,
+		},
+	});
+	type Synced = {
+		orgs: {
+			pendingKeyRequests: number;
+			teams: { id: string; key: null | { grant: unknown } }[];
+		}[];
+	};
+	const synced = async (who: Who) =>
+		(await api('GET', '/api/v1/sync', who)).json<Synced>().orgs[0];
+	const of = (org: Synced['orgs'][0]) =>
+		org.teams.find((t) => t.id === teamId)!.key!.grant;
+
+	const bobs = await synced(bob);
+	expect(of(bobs)).toEqual({ envelope: WRAP });
+	// Carol's team_key request.
+	expect(bobs.pendingKeyRequests).toBe(1);
+	const daves = await synced(dave);
+	expect(of(daves)).toBeNull();
+	expect(daves.pendingKeyRequests).toBe(0);
+	// Carol waits for her own: nothing she can do.
+	expect((await synced(carol)).pendingKeyRequests).toBe(0);
 });

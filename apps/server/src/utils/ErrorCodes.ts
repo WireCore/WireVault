@@ -57,6 +57,7 @@ export enum ErrorCodes {
 	KEY_REQUEST_GONE = 'KR-GONE',
 	// Teams
 	TEAM_NOT_FOUND = 'T-NF',
+	TEAM_EXISTS = 'T-EX',
 	TEAM_ALL_MEMBERS = 'T-ALL',
 	TEAM_HAS_VAULTS = 'T-VG',
 	TEAM_KEY_EXISTS = 'T-KE',
