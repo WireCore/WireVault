@@ -430,14 +430,17 @@ export const useRotationStore = defineStore('rotation', () => {
 		const { fromVersion, toVersion } = info;
 		const dto = await vaultOf(v.id);
 		const current = dto && (await useItemsStore().openVaultKeys(dto));
-		alive(mine);
 		if (
+			mine !== epoch ||
 			current?.key.orgId !== v.orgId ||
 			current.key.version !== fromVersion
 		) {
 			releaseKeys(current);
+			alive(mine);
 			throw new Error('ROTATION_KEY_MISSING');
 		}
+		// The sync may still show the last rotation: its old key is not needed.
+		if (current.old) release(current.old.handle);
 		const old = current.key;
 		const key = await crypto.newSymmetricKey();
 		const keys = {

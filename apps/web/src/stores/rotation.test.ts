@@ -1212,3 +1212,24 @@ test('a 1000-item fake vault rotates with bounded memory (at most one batch of c
 	await packed;
 	expect(batches().map((batch) => batch.length)).toEqual([3, 3, 1]);
 });
+
+test('a fresh start from a sync that still shows the last rotation releases its old key', async () => {
+	const server = fakeVault(1, { history: 0 });
+	startedElsewhere(server, 'u1');
+	// The server already completed it: not rotating, version 2 is stale.
+	rotationApi.getRotation.mockResolvedValue({
+		fromVersion: 2,
+		toVersion: 3,
+		name: 'name:K2',
+		keyStale: true,
+		rotating: null,
+		recipients: recipients(),
+		remaining: 1,
+	});
+	await useRotationStore().run();
+	expect(rotationApi.startRotation).toHaveBeenCalledWith(
+		'v1',
+		expect.objectContaining({ fromVersion: 2, toVersion: 3 })
+	);
+	expect(handles.size).toBe(0);
+});
