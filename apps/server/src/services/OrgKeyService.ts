@@ -1,5 +1,6 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
+import { lockProvenKey } from 'services/KeyService';
 import {
 	requestOrgKey,
 	requestVaultOrg,
@@ -23,11 +24,15 @@ const exists = (code: ErrorCodes) => (error: unknown) => {
 		: error;
 };
 
+/// `provenKeyId`: the account key the session proved; the private half is
+/// wrapped to it (403 K-PR once another key is active).
 async function createMembershipKey(
 	tx: Tx,
 	member: { id: string; organizationId: string; userId: string },
-	input: MembershipInput
+	input: MembershipInput,
+	provenKeyId: number
 ) {
+	await lockProvenKey(tx, member.userId, provenKeyId, false);
 	const publicKey = fromBase64(input.publicKey, 'publicKey', 32);
 	await tx.membershipKey
 		.create({
@@ -57,6 +62,7 @@ async function createMembershipKey(
 /// organisation its all-members team (still without a key).
 export async function createOrgKeys(
 	userId: string,
+	provenKeyId: number,
 	orgId: string,
 	input: {
 		publicKey: string;
@@ -93,7 +99,12 @@ export async function createOrgKeys(
 			request,
 		});
 		if (input.membership) {
-			await createMembershipKey(tx, member, input.membership);
+			await createMembershipKey(
+				tx,
+				member,
+				input.membership,
+				provenKeyId
+			);
 		}
 		await tx.orgKeyGrant.create({
 			data: {
@@ -122,12 +133,13 @@ export async function createOrgKeys(
 /// member for a `team_key` request of each of their teams with a key.
 export async function createOwnMembershipKey(
 	userId: string,
+	provenKeyId: number,
 	orgId: string,
 	input: MembershipInput
 ) {
 	const member = await requireMember(userId, orgId);
 	await prisma.$transaction(async (tx) => {
-		await createMembershipKey(tx, member, input);
+		await createMembershipKey(tx, member, input, provenKeyId);
 		// Only owners and admins get one.
 		await requestOrgKey(tx, orgId, member.id);
 		await requestTeamKeysFor(tx, member);

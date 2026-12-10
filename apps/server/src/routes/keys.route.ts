@@ -260,9 +260,9 @@ export default (fastify: FastifyInstance) => {
 		{ schema: { params: keyIdParams } },
 		async (request, reply) => {
 			await requireFreshUser(request);
-			const userId = await requireUnlockedUser(request);
+			const { userId, keyId } = await requireUnlocked(request);
 			await authRequest.run(request, () =>
-				deleteSealed(userId, request.params.keyId)
+				deleteSealed(userId, keyId, request.params.keyId)
 			);
 			return reply.status(204).send();
 		}

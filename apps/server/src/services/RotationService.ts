@@ -1,6 +1,7 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { assertRecipients } from 'services/TeamKeyService';
+import { lockProvenKey } from 'services/KeyService';
 import { lockOrg, requireAccess, type Role } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
@@ -49,20 +50,41 @@ const running = (v: Vault) =>
 /// and history (one item always fits alone, it is at most 3.5 MiB).
 const PAGE_BYTES = 3.75 * 1024 * 1024;
 
-/// `need` on an org vault (400 V-IP for a private one: it never rotates),
-/// then `change` under the org lock with `need` checked again.
+/// `need` on the vault; a private one only for its owner (404 VA-NF).
+async function rotatable(
+	userId: string,
+	vaultId: string,
+	need: Role,
+	client?: Tx
+) {
+	const access = await requireAccess(userId, vaultId, need, client);
+	if (!access.orgId && access.vault.ownerUserId !== userId) {
+		throw new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
+	}
+	return access;
+}
+
+/// `need` on the vault, then `change` with `need` checked again: an org
+/// vault under the org lock; a private one under the owner's account key
+/// row (proven as `provenKeyId`, 403 K-PR: its grant is wrapped to it; taken
+/// first, as a key rotation does) and then the vault row.
 async function locked<T>(
 	userId: string,
+	provenKeyId: number,
 	vaultId: string,
 	need: Role,
 	change: (tx: Tx, vault: Vault) => Promise<T>
 ) {
-	const { orgId } = await requireAccess(userId, vaultId, need);
-	if (!orgId) throw invalid('private vaults do not rotate');
+	const { orgId } = await rotatable(userId, vaultId, need);
 	return prisma.$transaction(
 		async (tx) => {
-			await lockOrg(tx, orgId);
-			const { vault } = await requireAccess(userId, vaultId, need, tx);
+			if (orgId) {
+				await lockOrg(tx, orgId);
+			} else {
+				await lockProvenKey(tx, userId, provenKeyId);
+				await tx.$queryRaw`SELECT id FROM Vault WHERE id = ${vaultId} FOR UPDATE`;
+			}
+			const { vault } = await rotatable(userId, vaultId, need, tx);
 			return change(tx, vault);
 		},
 		{ timeout: 60_000 }
@@ -71,7 +93,8 @@ async function locked<T>(
 
 /// Everyone the new vault key goes to: each grantee of the vault once (any
 /// key version), with the role of its newest grant and its current key: a
-/// member's membership key, a team's team key, the org key. A stale team or
+/// member's membership key, a team's team key, the org key, the owner's
+/// account key (private vault). A stale team or
 /// org key must be rotated first: 409 RO-ORD.
 async function recipientsOf(tx: Tx, vault: Vault) {
 	const grants = await tx.vaultGrant.findMany({
@@ -103,6 +126,11 @@ async function recipientsOf(tx: Tx, vault: Vault) {
 		...(
 			await tx.orgKey.findMany({ where: { orgId: { in: ids('org') } } })
 		).map((k) => [`org:${k.orgId}`, k] as const),
+		...(
+			await tx.userKeys.findMany({
+				where: { userId: { in: ids('user') } },
+			})
+		).map((k) => [`user:${k.userId}`, k] as const),
 	]);
 	return [...byGrantee].map(([grantee, g]) => {
 		const key = keys.get(grantee);
@@ -133,8 +161,7 @@ async function remaining(tx: Tx, vaultId: string, toVersion: number) {
 
 /// What a `manage` client needs to start or continue a rotation.
 export async function info(userId: string, vaultId: string) {
-	const { vault, orgId } = await requireAccess(userId, vaultId, 'manage');
-	if (!orgId) throw invalid('private vaults do not rotate');
+	const { vault } = await rotatable(userId, vaultId, 'manage');
 	const { fromVersion, toVersion } = versions(vault);
 	const recipients = await recipientsOf(prisma, vault);
 	return {
@@ -163,6 +190,7 @@ export async function info(userId: string, vaultId: string) {
 /// RO-RUN with `{ by, heartbeatAt }`.
 export function start(
 	userId: string,
+	provenKeyId: number,
 	vaultId: string,
 	input: {
 		fromVersion: number;
@@ -172,7 +200,7 @@ export function start(
 		grants?: RotationGrant[];
 	}
 ) {
-	return locked(userId, vaultId, 'manage', async (tx, vault) => {
+	return locked(userId, provenKeyId, vaultId, 'manage', async (tx, vault) => {
 		const { fromVersion, toVersion } = versions(vault);
 		if (vault.rotatingTo !== null) {
 			const beat = vault.rotationHeartbeatAt?.getTime() ?? 0;
@@ -236,10 +264,11 @@ export function start(
 /// batches count as heartbeat.
 export function rotateItems(
 	userId: string,
+	provenKeyId: number,
 	vaultId: string,
 	entries: RotationItem[]
 ) {
-	return locked(userId, vaultId, 'write', async (tx, vault) => {
+	return locked(userId, provenKeyId, vaultId, 'write', async (tx, vault) => {
 		const toVersion = vault.rotatingTo;
 		if (
 			toVersion === null ||
@@ -322,10 +351,11 @@ function assertComplete(e: RotationItem, stored: { revision: number }[]) {
 /// after a takeover, for the recipients without one.
 export function fillGrants(
 	userId: string,
+	provenKeyId: number,
 	vaultId: string,
 	input: { toVersion: number; grants: RotationGrant[] }
 ) {
-	return locked(userId, vaultId, 'manage', async (tx, vault) => {
+	return locked(userId, provenKeyId, vaultId, 'manage', async (tx, vault) => {
 		if (vault.rotatingTo === null || input.toVersion !== vault.rotatingTo) {
 			throw refused(ErrorCodes.ROTATION_VERSION);
 		}
@@ -349,9 +379,14 @@ export function fillGrants(
 /// Ends the rotation (`manage`): only when no live item is left on the old
 /// key (409 RO-INC with `remaining`) and every grantee has a grant of the new
 /// version (409 RO-SET). The old grants go; tombstones move along.
-export function complete(userId: string, vaultId: string, toVersion: number) {
+export function complete(
+	userId: string,
+	provenKeyId: number,
+	vaultId: string,
+	toVersion: number
+) {
 	const request = authRequest.getStore();
-	return locked(userId, vaultId, 'manage', async (tx, vault) => {
+	return locked(userId, provenKeyId, vaultId, 'manage', async (tx, vault) => {
 		if (vault.rotatingTo === null || toVersion !== vault.rotatingTo) {
 			throw refused(ErrorCodes.ROTATION_VERSION);
 		}
@@ -409,8 +444,7 @@ export async function pendingItems(
 	limit: number,
 	after = ''
 ) {
-	const { vault, orgId } = await requireAccess(userId, vaultId, 'write');
-	if (!orgId) throw invalid('private vaults do not rotate');
+	const { vault } = await rotatable(userId, vaultId, 'write');
 	const { toVersion } = versions(vault);
 	const rows = await prisma.$queryRaw<{ id: string; size: bigint }[]>`
 		SELECT i.id, LENGTH(i.data) + COALESCE((

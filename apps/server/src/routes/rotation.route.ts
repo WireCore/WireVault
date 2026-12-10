@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { authRequest } from 'services/AuditService';
-import { requireUnlockedUser } from 'services/AuthService';
+import { requireUnlocked, requireUnlockedUser } from 'services/AuthService';
 import {
 	complete,
 	fillGrants,
@@ -32,7 +32,10 @@ const grants = {
 	type: 'array',
 	maxItems: 1000,
 	items: objectOf({
-		granteeType: { type: 'string', enum: ['member', 'team', 'org'] },
+		granteeType: {
+			type: 'string',
+			enum: ['user', 'member', 'team', 'org'],
+		},
 		granteeId: { type: 'string', maxLength: 64 },
 		role: { type: 'string', enum: ['read', 'write', 'manage'] },
 		keyId: version,
@@ -102,8 +105,8 @@ export default (fastify: FastifyInstance) => {
 			},
 		},
 		async (request, reply) => {
-			const userId = await requireUnlockedUser(request);
-			await start(userId, request.params.id, request.body);
+			const { userId, keyId } = await requireUnlocked(request);
+			await start(userId, keyId, request.params.id, request.body);
 			return reply.status(204).send();
 		}
 	);
@@ -148,12 +151,15 @@ export default (fastify: FastifyInstance) => {
 				}),
 			},
 		},
-		async (request) =>
-			rotateItems(
-				await requireUnlockedUser(request),
+		async (request) => {
+			const { userId, keyId } = await requireUnlocked(request);
+			return rotateItems(
+				userId,
+				keyId,
 				request.params.id,
 				request.body.items
-			)
+			);
+		}
 	);
 
 	fastify.put<
@@ -167,8 +173,8 @@ export default (fastify: FastifyInstance) => {
 			},
 		},
 		async (request, reply) => {
-			const userId = await requireUnlockedUser(request);
-			await fillGrants(userId, request.params.id, request.body);
+			const { userId, keyId } = await requireUnlocked(request);
+			await fillGrants(userId, keyId, request.params.id, request.body);
 			return reply.status(204).send();
 		}
 	);
@@ -182,9 +188,14 @@ export default (fastify: FastifyInstance) => {
 			},
 		},
 		async (request, reply) => {
-			const userId = await requireUnlockedUser(request);
+			const { userId, keyId } = await requireUnlocked(request);
 			await authRequest.run(request, () =>
-				complete(userId, request.params.id, request.body.toVersion)
+				complete(
+					userId,
+					keyId,
+					request.params.id,
+					request.body.toVersion
+				)
 			);
 			return reply.status(204).send();
 		}

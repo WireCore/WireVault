@@ -1490,7 +1490,7 @@ test('a fresh start needs the link (V-IP without); GET rotation and sync show it
 	expect((await info(owner, vaultId)).json<Shown>().rotating).toBeNull();
 });
 
-test('GET rotation/items lists the pending live items with their history by id, pages with limit and after, needs write; a private vault is V-IP', async () => {
+test('GET rotation/items lists the pending live items with their history by id, pages with limit and after, needs write; a private vault lists for its owner (phase 2c)', async () => {
 	const { owner, bob, orgId, vaultId } = await setup();
 	const ids = [
 		await createItem(owner, vaultId),
@@ -1571,8 +1571,12 @@ test('GET rotation/items lists the pending live items with their history by id, 
 		).statusCode
 	).toBe(201);
 	expect(
-		codeOf(await api('GET', `/api/v1/vaults/${own}/rotation/items`, owner))
-	).toEqual([400, 'V-IP']);
+		(await api('GET', `/api/v1/vaults/${own}/rotation/items`, owner))
+			.statusCode
+	).toBe(200);
+	expect(
+		codeOf(await api('GET', `/api/v1/vaults/${own}/rotation/items`, bob))
+	).toEqual([404, 'VA-NF']);
 });
 
 test('a stale team key takes no new vault grant (RO-ORD); its rotation also marks a vault shared with it while stale, and leaves a cleared exposure alone', async () => {

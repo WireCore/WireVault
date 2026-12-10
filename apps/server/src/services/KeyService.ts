@@ -109,10 +109,7 @@ async function replace(
 	wraps: Wrap[]
 ) {
 	await prisma.$transaction(async (tx) => {
-		const key = await lockUserKey(tx, userId);
-		if (key.keyId !== provenKeyId) {
-			throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
-		}
+		const key = await lockProvenKey(tx, userId, provenKeyId);
 		const data = wraps.map((wrap) => row(userId, key.keyId, type, wrap));
 		// Only the active key's: pending and sealed wraps stay.
 		await tx.userKeyWrap.deleteMany({
@@ -280,10 +277,18 @@ export async function getEnvelopes(userId: string) {
 }
 
 /// The active key row, locked, if the session proved it (403 K-PR: a key
-/// switch committed since the proof).
-async function lockProvenKey(tx: Tx, userId: string, provenKeyId: number) {
-	const key = await lockUserKey(tx, userId);
-	if (key.keyId !== provenKeyId) {
+/// switch committed since the proof). Every write of a wrap to the account
+/// key takes it, so none lands wrapped to a key that is no longer active.
+/// 404 K-NF without keys when `required`; otherwise an account without keys
+/// passes, as in `provenKeyId`.
+export async function lockProvenKey(
+	tx: Tx,
+	userId: string,
+	provenKeyId: number,
+	required = true
+) {
+	const key = await lockUserKey(tx, userId, required);
+	if (key && key.keyId !== provenKeyId) {
 		throw new HttpError(403, ErrorCodes.KEY_PROOF_REQUIRED);
 	}
 	return key;
@@ -375,9 +380,14 @@ export async function mergeSealed(
 
 /// Gives up sealed key `keyId` with its wraps (404 K-NF without it): what
 /// only it opened stays locked for good.
-export async function deleteSealed(userId: string, keyId: number) {
+export async function deleteSealed(
+	userId: string,
+	provenKeyId: number,
+	keyId: number
+) {
 	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
+		await lockProvenKey(tx, userId, provenKeyId);
 		const { count } = await tx.inactiveUserKey.deleteMany({
 			where: { userId, keyId, state: 'sealed' },
 		});
