@@ -232,7 +232,7 @@ export const useTeamsStore = defineStore('teams', () => {
 				changed = true;
 			} catch (error) {
 				// Without an open chain (ORG_NOT_READY) or while the org key is
-				// stale (RO-ORD) it waits for a later sync.
+				// stale, or the own membership key (RO-ORD), it waits for a later sync.
 				if (errorCode(error) === 'T-KE') changed = true;
 				else if (!(
 					error instanceof Error &&

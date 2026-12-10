@@ -1158,8 +1158,8 @@ account key row.
 
 Nothing new is wrapped to a stale key, as whoever lost it could open it:
 a team grant to a stale team key, a `team_org` fulfilment and the org wrap of
-a new team key (team `POST`, `PUT /teams/:teamId/keys`) while the org key is
-stale are `409 RO-ORD`; the client skips them until the rotation is done.
+a new team key (team `POST`, `PUT /teams/:teamId/keys`) while the org key
+or the creator's own membership key is stale are `409 RO-ORD`; the client skips them until the rotation is done.
 
 **Vault rotation N to N+1**
 
