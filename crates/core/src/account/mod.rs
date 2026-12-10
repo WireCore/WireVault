@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 use crate::CoreError;
 use crate::crypto::{
     KdfParams, Secret32, aad, derive_key, generate_key_pair, open, public_key_of, random_array,
-    random_salt, seal_with_nonce,
+    random_salt, seal_with_nonce, unwrap_key, wrap_key,
 };
 
 pub const RECOVERY_CODE_COUNT: usize = 8;
@@ -178,4 +178,23 @@ pub fn unlock(
         return Err(CoreError::KeyMismatch);
     }
     Ok(private)
+}
+
+/// The user data key wrapped to an account public key (used to re-wrap it to a new account key).
+pub fn wrap_user_data_key(
+    data_key: &[u8; 32],
+    user_public: &[u8; 32],
+    user_id: &str,
+    key_id: u32,
+) -> Result<String, CoreError> {
+    wrap_key(data_key, user_public, &aad::user_data_key(user_id, key_id))
+}
+
+pub fn unwrap_user_data_key(
+    envelope: &str,
+    user_private: &[u8; 32],
+    user_id: &str,
+    key_id: u32,
+) -> Result<Secret32, CoreError> {
+    unwrap_key(envelope, user_private, &aad::user_data_key(user_id, key_id))
 }
