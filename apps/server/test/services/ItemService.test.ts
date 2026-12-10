@@ -62,7 +62,10 @@ test('update stores the previous data in ItemHistory and keeps at most 100', asy
 	allow();
 	prismaMock.item.findUnique.mockResolvedValue(item());
 	prismaMock.item.updateMany.mockResolvedValue({ count: 1 });
-	prismaMock.itemHistory.findMany.mockResolvedValue([{ id: 'h1' }]);
+	// 101 versions, newest first: the oldest goes.
+	prismaMock.$queryRaw.mockResolvedValue(
+		Array.from({ length: 101 }, (_, i) => ({ id: `h${i}`, size: 1n }))
+	);
 	await expect(update('u', 'i1', 4, { data: 'new' })).resolves.toEqual({
 		revision: 5,
 	});
@@ -83,11 +86,25 @@ test('update stores the previous data in ItemHistory and keeps at most 100', asy
 			data: 'old',
 		},
 	});
-	expect(prismaMock.itemHistory.findMany).toHaveBeenCalledWith(
-		expect.objectContaining({ skip: 100 })
-	);
 	expect(prismaMock.itemHistory.deleteMany).toHaveBeenCalledWith({
-		where: { id: { in: ['h1'] } },
+		where: { id: { in: ['h100'] } },
+	});
+});
+
+test('update drops the oldest versions beyond 3.5 MiB of data and history', async () => {
+	allow();
+	prismaMock.item.findUnique.mockResolvedValue(item());
+	prismaMock.item.updateMany.mockResolvedValue({ count: 1 });
+	const data = 'n'.repeat(600_000);
+	// Newest first: 600 000 + 3 000 000 fits, the next 70 017 bytes not.
+	prismaMock.$queryRaw.mockResolvedValue([
+		{ id: 'h3', size: 3_000_000n },
+		{ id: 'h2', size: 70_017n },
+		{ id: 'h1', size: 1n },
+	]);
+	await update('u', 'i1', 4, { data });
+	expect(prismaMock.itemHistory.deleteMany).toHaveBeenCalledWith({
+		where: { id: { in: ['h2', 'h1'] } },
 	});
 });
 

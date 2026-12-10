@@ -12,6 +12,9 @@ import {
 import { Prisma } from '../generated/prisma/client';
 
 const HISTORY_MAX = 100;
+/// Data plus history of one item, in bytes (base64 text): any item fits alone
+/// in a 4 MiB rotation batch.
+const ITEM_BYTES_MAX = 3_670_016;
 const notFound = () => new HttpError(404, ErrorCodes.ITEM_NOT_FOUND);
 
 type ItemFields = {
@@ -140,6 +143,15 @@ export async function update(
 				input.vaultKeyVersion ?? item.vaultKeyVersion,
 				fresh
 			);
+			// Item keys change only through a rotation, which re-seals the
+			// history along with them.
+			if (
+				(input.itemKey ?? item.itemKey) !== item.itemKey ||
+				(input.itemKeyVersion ?? item.itemKeyVersion) !==
+					item.itemKeyVersion
+			) {
+				throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+			}
 			if (input.data === undefined || item.data === null) return;
 			// The AAD does not bind the ciphertext to a revision, so the old
 			// blob can be copied as it is.
@@ -152,12 +164,17 @@ export async function update(
 					data: item.data,
 				},
 			});
-			const old = await tx.itemHistory.findMany({
-				where: { itemId: id },
-				orderBy: { revision: 'desc' },
-				skip: HISTORY_MAX,
-				select: { id: true },
-			});
+			// Newest first: at most HISTORY_MAX versions and, with the new
+			// data, ITEM_BYTES_MAX; the oldest go.
+			const rows = await tx.$queryRaw<{ id: string; size: bigint }[]>`
+				SELECT id, LENGTH(data) AS size FROM ItemHistory
+				WHERE itemId = ${id} ORDER BY revision DESC`;
+			let bytes = input.data.length;
+			const old = rows.filter(
+				(h, i) =>
+					(bytes += Number(h.size)) > ITEM_BYTES_MAX ||
+					i >= HISTORY_MAX
+			);
 			if (old.length) {
 				await tx.itemHistory.deleteMany({
 					where: { id: { in: old.map((h) => h.id) } },
@@ -231,6 +248,19 @@ export async function importItems(
 	vaultId: string,
 	entries: ImportEntry[]
 ) {
+	const tooLarge = entries.some(
+		(e) =>
+			e.data.length +
+				(e.history ?? []).reduce((n, h) => n + h.data.length, 0) >
+			ITEM_BYTES_MAX
+	);
+	if (tooLarge) {
+		throw new HttpError(
+			400,
+			ErrorCodes.INVALID_PAYLOAD,
+			'item with history over 3.5 MiB'
+		);
+	}
 	const access = await requireAccess(userId, vaultId, 'write');
 	const now = new Date();
 	try {

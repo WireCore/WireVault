@@ -643,6 +643,214 @@ test('new items during rotation must use toVersion (RO-VER)', async () => {
 	).toBe(200);
 });
 
+test('an item keeps at most 3.5 MiB of data and history: saves drop the oldest versions, a larger import is refused, and a maximal item rotates alone in one batch', async () => {
+	const { owner, vaultId } = await setup();
+	const big = (c: string) => `wv1.xc20p.AAAA.${c.repeat(270_000 - 15)}`;
+	const a = await createItem(owner, vaultId);
+	for (let revision = 1; revision <= 15; revision++) {
+		expect(
+			(await putItem(owner, a, revision, { data: big('B') })).statusCode
+		).toBe(200);
+	}
+	const stored = await prisma.item.findUniqueOrThrow({
+		where: { id: a },
+		include: { history: { orderBy: { revision: 'asc' } } },
+	});
+	const bytes = (entries: { data: string | null }[]) =>
+		entries.reduce((n, e) => n + (e.data?.length ?? 0), 0);
+	expect(bytes([stored, ...stored.history])).toBeLessThanOrEqual(3_670_016);
+	// The 12 newest versions fit next to the item; the older ones went.
+	expect(stored.history.map((h) => h.revision)).toEqual(
+		Array.from({ length: 12 }, (_, i) => i + 4)
+	);
+
+	const tooLarge = await api(
+		'POST',
+		`/api/v1/vaults/${vaultId}/items/import`,
+		owner,
+		{
+			items: [
+				{
+					id: uuid7(),
+					...ITEM,
+					data: big('B'),
+					history: Array.from({ length: 13 }, () => ({
+						data: big('B'),
+						schemaVersion: 1,
+						itemKeyVersion: 1,
+					})),
+				},
+			],
+		}
+	);
+	expect(codeOf(tooLarge)).toEqual([400, 'V-IP']);
+
+	await startRotation(owner, vaultId);
+	const entry = await rotated(a);
+	const done = await batch(owner, vaultId, [
+		{
+			...entry,
+			data: big('C'),
+			history: entry.history.map((h) => ({ ...h, data: big('C') })),
+		},
+	]);
+	expect(done.statusCode).toBe(200);
+	expect(done.json()).toEqual({ conflicts: [], remaining: 0 });
+});
+
+test('a save cannot change the item key: only a rotation does (RO-VER)', async () => {
+	const { owner, vaultId } = await setup();
+	const a = await createItem(owner, vaultId);
+	for (const keyChange of [
+		{ itemKey: RESEALED, itemKeyVersion: 2 },
+		{ itemKey: RESEALED, itemKeyVersion: 1 },
+	]) {
+		expect(codeOf(await putItem(owner, a, 1, keyChange))).toEqual([
+			409,
+			'RO-VER',
+		]);
+	}
+	expect(
+		(await putItem(owner, a, 1, { itemKey: SEALED, itemKeyVersion: 1 }))
+			.statusCode
+	).toBe(200);
+});
+
+test('a team member leaves during a vault rotation: 404 at once, RO-ORD until the team key rotates with both live versions, then complete marks the vault again', async () => {
+	const { owner, orgId, ownerId, vaultId } = await setup();
+	const carol = await account('carol');
+	const dave = await account('dave');
+	const carolId = await join(owner, orgId, carol, 'member');
+	const daveId = await join(owner, orgId, dave, 'member');
+	await setMembershipKey(carol, orgId, pub(6));
+	await setMembershipKey(dave, orgId, pub(7));
+	const created = await api('POST', `/api/v1/orgs/${orgId}/teams`, owner, {
+		id: uuid7(),
+		name: 'Ops',
+		key: {
+			keyId: 1,
+			publicKey: pub(8),
+			grants: [
+				{ granteeType: 'member', granteeId: ownerId, envelope: WRAP },
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
+			],
+		},
+	});
+	expect(created.statusCode).toBe(201);
+	const teamId = created.json<{ id: string }>().id;
+	for (const member of [carolId, daveId]) {
+		expect(
+			(
+				await api('POST', `/api/v1/teams/${teamId}/members`, owner, {
+					memberId: member,
+				})
+			).statusCode
+		).toBe(204);
+		// What a fulfilled `team_key` request leaves.
+		await prisma.teamKeyGrant.create({
+			data: {
+				teamId,
+				granteeType: 'member',
+				granteeId: member,
+				keyId: 1,
+				envelope: WRAP,
+			},
+		});
+	}
+	expect(
+		(await shareWith(owner, vaultId, { teamId }, 'read')).statusCode
+	).toBe(201);
+	const a = await createItem(owner, vaultId);
+	const history = (who: Who) => api('GET', `/api/v1/items/${a}/history`, who);
+	expect((await history(carol)).statusCode).toBe(200);
+
+	await startRotation(owner, vaultId);
+	expect((await batch(owner, vaultId, [await rotated(a)])).statusCode).toBe(
+		200
+	);
+	expect(
+		(
+			await api(
+				'DELETE',
+				`/api/v1/teams/${teamId}/members/${carolId}`,
+				carol
+			)
+		).statusCode
+	).toBe(204);
+	expect((await history(carol)).statusCode).toBe(404);
+	expect((await vaultRow(vaultId)).keyStale).toBe(true);
+
+	// The team key first.
+	const fill = await api(
+		'PUT',
+		`/api/v1/vaults/${vaultId}/rotation/grants`,
+		owner,
+		{ toVersion: 2, grants: [] }
+	);
+	expect(codeOf(fill)).toEqual([409, 'RO-ORD']);
+	const team = (
+		await api('GET', `/api/v1/teams/${teamId}/rotation`, owner)
+	).json<{
+		recipients: { granteeType: string; granteeId: string; keyId: number }[];
+		vaults: { id: string; keyVersion: number }[];
+	}>();
+	expect(team.vaults).toEqual([
+		{ id: vaultId, keyVersion: 1 },
+		{ id: vaultId, keyVersion: 2 },
+	]);
+	expect(team.recipients.map((r) => r.granteeId).sort()).toEqual(
+		[ownerId, daveId, orgId].sort()
+	);
+	const rotatedTeam = await api(
+		'POST',
+		`/api/v1/teams/${teamId}/rotation`,
+		owner,
+		{
+			fromKeyId: 1,
+			toKeyId: 2,
+			publicKey: pub(12),
+			grants: team.recipients.map((r) => ({ ...r, envelope: REWRAP })),
+			vaultGrants: team.vaults.map((v) => ({
+				vaultId: v.id,
+				keyVersion: v.keyVersion,
+				envelope: REWRAP,
+			})),
+		}
+	);
+	expect(rotatedTeam.statusCode).toBe(204);
+
+	// Dave opens both versions through the new team key.
+	const synced = (await api('GET', '/api/v1/sync', dave)).json<{
+		vaults: {
+			id: string;
+			via: string;
+			grant: { keyVersion: number; envelope: string };
+			rotating: { fromGrant: { keyVersion: number; envelope: string } };
+		}[];
+	}>();
+	expect(synced.vaults.find((v) => v.id === vaultId)).toMatchObject({
+		via: 'team',
+		grant: { keyVersion: 2, envelope: REWRAP },
+		rotating: { fromGrant: { keyVersion: 1, envelope: REWRAP } },
+	});
+	expect((await history(dave)).statusCode).toBe(200);
+
+	expect((await complete(owner, vaultId)).statusCode).toBe(204);
+	expect(
+		await prisma.vaultGrant.findMany({
+			where: { vaultId, granteeType: 'team' },
+			select: { keyVersion: true, envelope: true },
+		})
+	).toEqual([{ keyVersion: 2, envelope: REWRAP }]);
+	// Carol may have seen the new vault key: one more rotation.
+	expect((await vaultRow(vaultId)).keyStale).toBe(true);
+});
+
 test('takeover after 10 minutes of no heartbeat by another manage client continues the same toVersion; PUT grants fills missing recipients', async () => {
 	const { owner, orgId, bobId, vaultId } = await setup();
 	const { admin } = await addAdmin(owner, orgId);

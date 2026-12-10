@@ -362,10 +362,17 @@ async function changeTeam<T>(
 	) => Promise<T>
 ) {
 	const { team } = await requireTeam(userId, teamId, managersOnly);
-	return prisma.$transaction(async (tx) => {
-		await lockOrg(tx, team.organizationId);
-		return change(tx, await requireTeam(userId, teamId, managersOnly, tx));
-	});
+	return prisma.$transaction(
+		async (tx) => {
+			await lockOrg(tx, team.organizationId);
+			return change(
+				tx,
+				await requireTeam(userId, teamId, managersOnly, tx)
+			);
+		},
+		// A rotation may re-wrap thousands of vault grants.
+		{ timeout: 60_000 }
+	);
 }
 
 export async function list(userId: string, orgId: string) {
