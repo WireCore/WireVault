@@ -106,12 +106,35 @@ export async function verifyProof(
 		throw failed();
 	}
 	const { keyId } = challenge;
-	const key = await prisma.userKeys.findUnique({ where: { userId } });
-	if (key?.keyId !== keyId) throw failed();
-	const verifiedAt = new Date();
-	await prisma.sessionKeyProof.upsert({
-		where: { sessionId },
-		create: { sessionId, verifiedAt, keyId },
-		update: { verifiedAt, keyId },
+	// The shared lock waits for a key switch in flight; one that starts
+	// later deletes this proof after the commit.
+	await prisma.$transaction(async (tx) => {
+		const [key] = await tx.$queryRaw<{ keyId: number }[]>`
+			SELECT keyId FROM UserKeys WHERE userId = ${userId} LOCK IN SHARE MODE`;
+		if (key?.keyId !== keyId) throw failed();
+		const verifiedAt = new Date();
+		await tx.sessionKeyProof.upsert({
+			where: { sessionId },
+			create: { sessionId, verifiedAt, keyId },
+			update: { verifiedAt, keyId },
+		});
 	});
+}
+
+/// The account key id the session has proven, while it is still the active
+/// key, else null. An account without keys has none to prove (and cannot get
+/// a proof): its proof counts as it is.
+export async function provenKeyId(
+	userId: string,
+	sessionId: string
+): Promise<number | null> {
+	const [proof, key] = await Promise.all([
+		prisma.sessionKeyProof.findUnique({ where: { sessionId } }),
+		prisma.userKeys.findUnique({
+			where: { userId },
+			select: { keyId: true },
+		}),
+	]);
+	if (!proof || (key && proof.keyId !== key.keyId)) return null;
+	return proof.keyId;
 }

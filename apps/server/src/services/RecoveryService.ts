@@ -93,30 +93,35 @@ export async function recoveryOrgs(userId: string) {
 		},
 		orderBy: { createdAt: 'asc' },
 	});
-	return members.flatMap((m) => {
+	const out = [];
+	for (const m of members) {
 		const { orgKey } = m.organization;
 		if (!orgKey?.recoveryEnabled || !hasWrap(m.membershipKey, orgKey)) {
-			return [];
+			continue;
 		}
 		const [request] = m.recoveryRequests;
-		return [
-			{
-				orgId: m.organizationId,
-				name: m.organization.name,
-				orgKey: {
-					keyId: orgKey.keyId,
-					publicKey: toBase64(orgKey.publicKey),
-				},
-				request: request
-					? {
-							id: request.id,
-							userKeyId: request.userKeyId,
-							createdAt: request.createdAt,
-						}
-					: null,
+		// One that no longer holds (RC-GONE) is not open.
+		const open =
+			request &&
+			(await validTarget(prisma, { ...request, member: m }, orgKey)) !==
+				null;
+		out.push({
+			orgId: m.organizationId,
+			name: m.organization.name,
+			orgKey: {
+				keyId: orgKey.keyId,
+				publicKey: toBase64(orgKey.publicKey),
 			},
-		];
-	});
+			request: open
+				? {
+						id: request.id,
+						userKeyId: request.userKeyId,
+						createdAt: request.createdAt,
+					}
+				: null,
+		});
+	}
+	return out;
 }
 
 /// Asks the org to wrap the caller's membership key to the account key

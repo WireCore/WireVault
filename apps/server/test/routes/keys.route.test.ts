@@ -340,6 +340,19 @@ test('correct tag → 204, then PUT keys/me/password with fresh session → 204'
 	expect(after.statusCode).toBe(204);
 });
 
+test('PUT password after a key switch since the proof → 403 K-PR, nothing replaced', async () => {
+	// The proof is of key 1, the locked key row already says 2.
+	prismaMock.userKeys.findUnique.mockResolvedValue({ keyId: 1 });
+	prismaMock.$queryRaw.mockResolvedValue([{ keyId: 2 }]);
+	const response = await call('PUT', '/api/v1/keys/me/password', {
+		payload: { password: wrap() },
+	});
+	expect(response.statusCode).toBe(403);
+	expect(response.json().code).toBe('K-PR');
+	expect(prismaMock.userKeyWrap.deleteMany).not.toHaveBeenCalled();
+	expect(prismaMock.userKeyWrap.createMany).not.toHaveBeenCalled();
+});
+
 test('a proof of an older key id no longer counts → 403 K-PR', async () => {
 	prismaMock.userKeys.findUnique.mockResolvedValue({ keyId: 2 });
 	const response = await call('PUT', '/api/v1/keys/me/password', {
