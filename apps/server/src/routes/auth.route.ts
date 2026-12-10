@@ -55,8 +55,12 @@ export default (fastify: FastifyInstance) => {
 
 			reply.status(response.status);
 			response.headers.forEach((value, key) => {
-				// Several cookies would be joined into one header here.
-				if (key !== 'set-cookie') reply.header(key, value);
+				// Several cookies would be joined into one header here. The
+				// bearer plugin would hand the httpOnly session token to
+				// scripts as `set-auth-token`.
+				if (key !== 'set-cookie' && key !== 'set-auth-token') {
+					reply.header(key, value);
+				}
 			});
 			const cookies = response.headers.getSetCookie();
 			if (cookies.length > 0) reply.header('set-cookie', cookies);

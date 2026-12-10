@@ -6,6 +6,18 @@ import { FRESH_MS } from 'lib/passkey';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 
+/// The only routes (method and Fastify route pattern) a service account's
+/// session reaches; everything else is 403 PV-SVC.
+const SERVICE_ROUTES = new Set([
+	'GET /api/v1/keys/me',
+	'POST /api/v1/keys/me/proof/challenge',
+	'POST /api/v1/keys/me/proof',
+	'GET /api/v1/sync',
+	'PUT /api/v1/orgs/:orgId/membership-key',
+	'GET /api/v1/key-requests',
+	'POST /api/v1/key-requests/:id',
+]);
+
 export async function session(request: FastifyRequest) {
 	const found = await auth.api.getSession({
 		headers: new Headers(request.headers as Record<string, string>),
@@ -13,14 +25,23 @@ export async function session(request: FastifyRequest) {
 	if (!found?.user?.id) {
 		throw new HttpError(401, ErrorCodes.AUTH_NOT_AUTHENTICATED);
 	}
+	if (found.user.serviceOrgId) {
+		if (
+			!SERVICE_ROUTES.has(`${request.method} ${request.routeOptions.url}`)
+		) {
+			throw new HttpError(403, ErrorCodes.PROVISIONER_ROUTE);
+		}
+		// A service account has no second factor to give.
+		return found;
+	}
 	// Every variant goes through here; `/api/auth/*` and `GET /instance` do
 	// not, which keeps the 2fa setup reachable.
 	await assertSecondFactor(found.user.id);
 	return found;
 }
 
-/// Who is making the request: the session from the cookie (no API keys in
-/// phase 1a).
+/// Who is making the request: the session from the cookie or the bearer
+/// header.
 export async function requireUser(request: FastifyRequest): Promise<string> {
 	return (await session(request)).user.id;
 }
