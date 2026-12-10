@@ -210,6 +210,25 @@ test('team key opened via own grant or via org grant; public key mismatch hides 
 	expect(crypto.releaseKey).toHaveBeenCalledWith(72);
 });
 
+test('an owner or admin who is not in a keyless custom team does not create its key; a member of it does', async () => {
+	const orgs = useOrgsStore();
+	const teams = useTeamsStore();
+	await orgs.openChain([
+		orgDto({
+			teams: [
+				{ ...team('t1', null), isMember: false },
+				team('t2', null),
+				{ ...team('t3', null, 'all'), isMember: false },
+			],
+		}),
+	]);
+	expect(teams.teams('o1').map((t) => [t.id, t.status])).toEqual([
+		['t1', 'waiting-team-key'],
+		['t2', 'needs-team-key'],
+		['t3', 'needs-team-key'],
+	]);
+});
+
 test('createTeam wraps to the own verified membership key and, with D36 on, to the verified org key', async () => {
 	const orgs = useOrgsStore();
 	const teams = useTeamsStore();
