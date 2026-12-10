@@ -68,6 +68,12 @@
 				data-testid="key-changed"
 				>{{ t('vault.keyChanged') }}</Alert
 			>
+			<Alert
+				v-if="vault.rotateUnknown"
+				status="warn"
+				data-testid="rotate-unknown"
+				>{{ t('errors.ROTATE_UNKNOWN') }}</Alert
+			>
 			<Alert v-if="route.query.recovered" status="success">{{
 				t('recovery.activated')
 			}}</Alert>

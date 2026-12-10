@@ -959,8 +959,12 @@ export const useRotationStore = defineStore('rotation', () => {
 		const teams = useTeamsStore();
 		const items = useItemsStore();
 		memberLists = new Map();
-		// Locked, or held off by the rate limit: the pass ends.
-		const stopped = () => mine !== epoch || Date.now() < quietUntil;
+		// Locked, held off by the rate limit, or an account key rotation in
+		// this tab (it must not race a wrap to the account key): the pass ends.
+		const stopped = () =>
+			mine !== epoch ||
+			Date.now() < quietUntil ||
+			useVaultStore().accountRotating;
 		// `true`: keys changed; with `reload` the reload opens them for the
 		// next step. A 429 is no failure: the pass stops and is retried later.
 		const step = async (
@@ -979,10 +983,11 @@ export const useRotationStore = defineStore('rotation', () => {
 				if (backoff !== undefined) {
 					quietUntil = Date.now() + backoff;
 					later(backoff, 0);
-				} else if (
-					!WAIT.includes(errorCode(error) ?? '') &&
-					!errors.value.has(subject)
-				)
+					// Not a failure of the subject: an older one is stale.
+					errors.value.delete(subject);
+				} else if (WAIT.includes(errorCode(error) ?? ''))
+					errors.value.delete(subject);
+				else if (!errors.value.has(subject))
 					errors.value.set(subject, error);
 				return false;
 			} finally {
@@ -1054,8 +1059,9 @@ export const useRotationStore = defineStore('rotation', () => {
 			again = true;
 			return;
 		}
-		// Rate limited: the reload scheduled by `later` runs it.
-		if (Date.now() < quietUntil) return;
+		// Rate limited: the reload scheduled by `later` runs it. An account
+		// key rotation runs the engine when it ends.
+		if (Date.now() < quietUntil || useVaultStore().accountRotating) return;
 		const mine = epoch;
 		running.value = true;
 		errors.value = new Map();

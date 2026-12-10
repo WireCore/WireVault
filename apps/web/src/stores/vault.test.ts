@@ -61,6 +61,7 @@ import { createAppRouter } from '../router';
 import { useSessionStore } from './session';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
+import { useRotationStore } from './rotation';
 import { useVaultStore } from './vault';
 
 const STRONG = 'correct horse battery staple 42!';
@@ -1135,7 +1136,7 @@ test('rotating the account key re-wraps every own grant and membership key, wrap
 			{ vaultId: 'v1', keyVersion: 2, envelope: 'new.v1.2.5' },
 			{ vaultId: 'v2', keyVersion: 1, envelope: 'new.v2.1.5' },
 		],
-		membershipKeys: [{ memberId: 'm1', privateWrap: 'new.m1.5' }],
+		membershipKeys: [{ memberId: 'm1', keyId: 3, privateWrap: 'new.m1.5' }],
 	});
 	expect(crypto.unwrapMembershipKey).toHaveBeenCalledWith(
 		3,
@@ -1181,28 +1182,57 @@ test('rotating the account key re-wraps every own grant and membership key, wrap
 	expect(crypto.wrapUserDataKey).toHaveBeenCalledWith(15, 5, 'u1', 5);
 });
 
-test('account key rotation waits for a pending or sealed key and checks the master password first', async () => {
+test('account key rotation waits for a pending or sealed key and a running engine, and checks the master password against the open key first', async () => {
 	rotationWorld();
 	const { vault } = await unlockedForRotation();
+	const base = (await keys.getMyKeys()) as object;
 	keys.getMyKeys.mockResolvedValue({
-		...(await keys.getMyKeys()),
+		...base,
 		pending: { keyId: 2, publicKey: 'x', createdAt: '2026-12-10' },
 	});
 	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow('K-PEND');
 	keys.getMyKeys.mockResolvedValue({
-		...(await keys.getMyKeys()),
-		pending: null,
+		...base,
 		sealed: [{ ...sealedKey, keyId: 0 }],
 	});
 	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow('K-SEAL');
+	// The server names another public key at the same id.
+	keys.getMyKeys.mockResolvedValue({ ...base, publicKey: NEXT_PK });
+	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow('K-VER');
 	rotationWorld();
 	crypto.openSealedAccount.mockRejectedValue(new Error('DECRYPT_FAILED'));
 	await expect(vault.rotateAccountKey('wrong')).rejects.toThrow(
-		'DECRYPT_FAILED'
+		'WRONG_PASSWORD'
 	);
+	// Checked against the key open here, not one the server names.
+	expect(crypto.openSealedAccount).toHaveBeenLastCalledWith(
+		'u1',
+		1,
+		'password',
+		'wrong',
+		expect.objectContaining({ id: 'w1' }),
+		ACTIVE_PK
+	);
+	// A rotation engine pass could wrap a membership key to the open key.
+	rotationWorld();
+	const rotation = useRotationStore();
+	rotation.running = true;
+	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow(
+		'ROTATION_BUSY'
+	);
+	rotation.running = false;
 	expect(crypto.setupNextAccount).not.toHaveBeenCalled();
 	expect(keys.rotate).not.toHaveBeenCalled();
 	expect(vault.unlockedKeys().handle).toBe(3);
+
+	// While it runs, the engine starts no step.
+	const seen: boolean[] = [];
+	keys.rotate.mockImplementation(async () => {
+		seen.push(vault.accountRotating);
+	});
+	await vault.rotateAccountKey(STRONG);
+	expect(seen).toEqual([true]);
+	expect(vault.accountRotating).toBe(false);
 });
 
 test('a failed rotate keeps the old key usable and releases the new handle', async () => {
@@ -1220,8 +1250,11 @@ test('a failed rotate keeps the old key usable and releases the new handle', asy
 	});
 	expect(vault.recoveryCodes).toEqual([]);
 	expect(vault.status).toBe('unlocked');
+	// A clear refusal needs no look at the server's key.
+	expect(keys.getMyKeys).toHaveBeenCalledTimes(2);
 
-	// A failure before the call (an envelope that does not open) as well.
+	// A failure before the call (an envelope that does not open) as well,
+	// and it is not a wrong password.
 	crypto.releaseKey.mockClear();
 	keys.rotate.mockClear();
 	keys.getEnvelopes.mockResolvedValue({
@@ -1229,22 +1262,69 @@ test('a failed rotate keeps the old key usable and releases the new handle', asy
 		membershipKeys: [],
 	});
 	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow(
-		'DECRYPT_FAILED'
+		'ROTATE_UNREADABLE'
 	);
 	expect(keys.rotate).not.toHaveBeenCalled();
 	expect(crypto.releaseKey).toHaveBeenCalledWith(5);
 	expect(vault.unlockedKeys().handle).toBe(3);
+});
 
-	// A lost answer: if the server did take the new key, it is the open one.
+test('an unknown rotate outcome adopts the new key if the server holds it, and locks otherwise', async () => {
+	// A lost answer (network error), and the server took the new key: it is
+	// the open one and its codes are shown.
 	rotationWorld();
-	keys.rotate.mockRejectedValue(new TypeError('network'));
-	await expect(vault.rotateAccountKey(STRONG)).rejects.toThrow('network');
-	expect(vault.unlockedKeys().handle).toBe(3);
+	let { vault } = await unlockedForRotation();
 	const before = (await keys.getMyKeys()) as object;
-	keys.getMyKeys
-		.mockResolvedValueOnce(before)
-		.mockResolvedValueOnce({ ...before, keyId: 2, publicKey: NEXT_PK });
+	const took = { ...before, keyId: 2, publicKey: NEXT_PK };
+	keys.rotate.mockRejectedValue(new TypeError('network'));
+	keys.getMyKeys.mockResolvedValueOnce(before).mockResolvedValue(took);
 	await vault.rotateAccountKey(STRONG);
 	expect(vault.unlockedKeys().handle).toBe(5);
 	expect(vault.recoveryCodes).toHaveLength(8);
+
+	// A proxy's 502 after the commit: the same look at the server's key.
+	rotationWorld();
+	({ vault } = await unlockedForRotation());
+	keys.rotate.mockRejectedValue(apiError('HTTP 502', 502));
+	keys.getMyKeys.mockResolvedValueOnce(before).mockResolvedValue(took);
+	await vault.rotateAccountKey(STRONG);
+	expect(vault.unlockedKeys().handle).toBe(5);
+	expect(vault.recoveryCodes).toHaveLength(8);
+
+	// A lost answer and no look succeeds (or it still shows the old key):
+	// locked, with a note to unlock again and make new codes.
+	vi.useFakeTimers({ toFake: ['setTimeout'] });
+	rotationWorld();
+	({ vault } = await unlockedForRotation());
+	keys.rotate.mockRejectedValue(new TypeError('network'));
+	keys.getMyKeys
+		.mockResolvedValueOnce(before)
+		.mockRejectedValueOnce(new TypeError('network'))
+		.mockResolvedValue(before);
+	const calls = keys.getMyKeys.mock.calls.length;
+	const failing = expect(vault.rotateAccountKey(STRONG)).rejects.toThrow(
+		'ROTATE_UNKNOWN'
+	);
+	await vi.advanceTimersByTimeAsync(5_000);
+	await failing;
+	// The check before, then three looks.
+	expect(keys.getMyKeys.mock.calls.length - calls).toBe(4);
+	expect(vault.status).toBe('locked');
+	expect(vault.rotateUnknown).toBe(true);
+	expect(vault.recoveryCodes).toEqual([]);
+	vi.useRealTimers();
+
+	// Locked and unlocked again (with the old key) during the call: the
+	// server took the new key, so its codes are shown and the tab locks.
+	rotationWorld();
+	({ vault } = await unlockedForRotation());
+	keys.rotate.mockImplementation(async () => {
+		await vault.lock();
+		crypto.unlockAccount.mockResolvedValue(7);
+		await vault.unlock(STRONG);
+	});
+	await vault.rotateAccountKey(STRONG);
+	expect(vault.recoveryCodes).toHaveLength(8);
+	expect(vault.status).toBe('locked');
+	expect(crypto.releaseKey).toHaveBeenCalledWith(5);
 });

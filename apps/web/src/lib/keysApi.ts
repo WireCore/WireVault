@@ -143,7 +143,7 @@ export const rotate = (payload: {
 	recovery: (WrapJs & { label: string })[];
 	dataKeyWrap: string;
 	grants: { vaultId: string; keyVersion: number; envelope: string }[];
-	membershipKeys: { memberId: string; privateWrap: string }[];
+	membershipKeys: { memberId: string; keyId: number; privateWrap: string }[];
 }) =>
 	call('POST', '/rotate', {
 		...payload,
