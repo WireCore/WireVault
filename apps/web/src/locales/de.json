@@ -708,7 +708,7 @@
 			"fingerprint": "Schlüssel-Fingerabdruck",
 			"lastSeen": "Zuletzt gesehen",
 			"never": "nie",
-			"tokenTitle": "Setup-Token",
+			"copyCommand": "Befehl kopieren",
 			"tokenHint": "Das Token gilt 24 Stunden und ist nur jetzt sichtbar. Führe diesen Befehl auf dem Rechner des Provisioners aus:"
 		},
 		"remove": "Entfernen",

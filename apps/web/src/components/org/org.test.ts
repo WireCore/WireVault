@@ -580,6 +580,41 @@ test('creating shows the setup command once', async () => {
 	);
 	expect(wrapper.text()).toContain(en.orgs.provisioner.tokenHint);
 	expect(wrapper.text()).toContain(en.orgs.provisioner.waiting);
+	expect(wrapper.emitted('changed')).toHaveLength(1);
+	expect(wrapper.find('button[aria-label]').attributes('aria-label')).toBe(
+		en.orgs.provisioner.copyCommand
+	);
+	// Once: a fresh panel (reload of the status) does not know the token.
+	org.getProvisioner.mockResolvedValue({
+		memberId: 'p',
+		setUp: false,
+		membershipPublicKey: null,
+		lastSeenAt: null,
+	});
+	const again = await mountIt(ProvisionerSettings, { orgId: 'o1' });
+	expect(again.wrapper.text()).not.toContain('tok123');
+	expect(
+		again.wrapper.find('[data-testid=provisioner-command]').exists()
+	).toBe(false);
+});
+
+test('PV-EX on creating shows the existing provisioner and refreshes', async () => {
+	org.getProvisioner.mockResolvedValueOnce(null).mockResolvedValueOnce({
+		memberId: 'p',
+		setUp: false,
+		membershipPublicKey: null,
+		lastSeenAt: null,
+	});
+	org.createProvisioner.mockRejectedValue(
+		Object.assign(new Error('PV-EX'), { code: 'PV-EX' })
+	);
+	const { wrapper } = await mountIt(ProvisionerSettings, { orgId: 'o1' });
+	await wrapper.find('[data-testid=provisioner-create]').trigger('click');
+	await flushPromises();
+	expect(wrapper.emitted('changed')).toHaveLength(1);
+	expect(wrapper.find('[data-testid=provisioner-status]').exists()).toBe(
+		true
+	);
 });
 
 test('an existing provisioner shows status, fingerprint and last seen', async () => {

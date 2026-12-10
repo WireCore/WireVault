@@ -15,6 +15,7 @@
 	import ProvisionerSettings from './ProvisionerSettings.vue';
 
 	const props = defineProps<{ org: OrgInfo }>();
+	const emit = defineEmits<{ changed: [] }>();
 	const { t } = useI18n();
 	const router = useRouter();
 	const errorText = useOrgErrorText();
@@ -154,7 +155,11 @@
 			</p>
 		</div>
 
-		<ProvisionerSettings v-if="org.role !== 'member'" :org-id="org.id" />
+		<ProvisionerSettings
+			v-if="org.role !== 'member'"
+			:org-id="org.id"
+			@changed="emit('changed')"
+		/>
 
 		<div class="flex flex-col gap-2">
 			<h3 class="font-semibold">{{ t('orgs.orgKeyFingerprint') }}</h3>

@@ -148,7 +148,7 @@
 					/>
 				</TabsContent>
 				<TabsContent value="settings">
-					<OrgSettings :org="org" />
+					<OrgSettings :org="org" @changed="refresh" />
 				</TabsContent>
 				<TabsContent v-if="manager" value="audit">
 					<AuditList :org-id="org.id" :members="members" />
