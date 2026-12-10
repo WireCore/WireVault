@@ -15,6 +15,7 @@
 	import MemberList from '../components/org/MemberList.vue';
 	import OrgSettings from '../components/org/OrgSettings.vue';
 	import RecoveryNotice from '../components/org/RecoveryNotice.vue';
+	import RecoveryRequests from '../components/org/RecoveryRequests.vue';
 	import TeamList from '../components/org/TeamList.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import { useErrorText } from '../components/vault/errorText';
@@ -115,6 +116,15 @@
 						:members="members"
 						:user-id="session.user!.id"
 						@changed="refresh"
+					/>
+					<!-- Only with the org key this client opened. -->
+					<RecoveryRequests
+						v-if="
+							manager && orgs.orgKeyHandle(org.id) !== undefined
+						"
+						:org-id="org.id"
+						:members="members"
+						:user-id="session.user!.id"
 					/>
 				</TabsContent>
 				<TabsContent value="teams">

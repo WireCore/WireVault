@@ -10,6 +10,8 @@ vi.mock('../lib/orgApi', () => orgApi);
 vi.mock('../lib/teamApi', () => ({ listTeamMembers: vi.fn() }));
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
 vi.mock('../lib/keysApi', () => ({}));
+const recoveryApi = vi.hoisted(() => ({ listRequests: vi.fn() }));
+vi.mock('../lib/recoveryApi', () => recoveryApi);
 vi.mock('../crypto/cryptoApi', () => ({
 	cryptoApi: { lockAll: vi.fn(), fingerprint: vi.fn(async () => 'aa') },
 }));
@@ -100,5 +102,27 @@ test('a stale org key shows the rotation as pending', async () => {
 		document.body.querySelector('[data-testid="rotation-status"]')
 			?.textContent
 	).toBe(en.rotation.pending);
+	w.unmount();
+});
+
+test('recovery approval is offered only to managers with the opened org key', async () => {
+	recoveryApi.listRequests.mockResolvedValue([]);
+	const shown = () =>
+		!!document.body.querySelector('[data-testid="recovery-requests"]');
+	for (const [role, handle] of [
+		['admin', undefined],
+		['member', 7],
+	] as const) {
+		useOrgsStore().orgKeyHandle = vi.fn(() => handle);
+		const w = await mountOrg(role);
+		expect(shown()).toBe(false);
+		w.unmount();
+	}
+	expect(recoveryApi.listRequests).not.toHaveBeenCalled();
+
+	useOrgsStore().orgKeyHandle = vi.fn(() => 7);
+	const w = await mountOrg('owner');
+	expect(shown()).toBe(true);
+	expect(recoveryApi.listRequests).toHaveBeenCalledWith('o1');
 	w.unmount();
 });

@@ -8,6 +8,7 @@ import * as vaultApi from '../lib/vaultApi';
 import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
+import { useRecoveryStore } from './recovery';
 import { useSessionStore } from './session';
 
 export type VaultStatus = 'no-keys' | 'locked' | 'unlocked';
@@ -40,6 +41,9 @@ export const useVaultStore = defineStore('vault', () => {
 	const recoveryCodes = ref<string[]>([]);
 	// Setup got 409 K-EX: the keys exist, but this client never saw the codes.
 	const keysExisted = ref(false);
+	// Locked because the proof failed with K-PF: the account key was switched
+	// (a recovery approved elsewhere); cleared by the next unlock.
+	const keyChanged = ref(false);
 	// Internal: never exposed to components.
 	let keyHandle: number | undefined;
 	// Result of `publicKeyOf(keyHandle)`: the only key vault keys are wrapped to.
@@ -72,14 +76,23 @@ export const useVaultStore = defineStore('vault', () => {
 	}
 
 	// The proof belongs to the session: after a new login the server asks for
-	// it again (403 K-PR), so repeat it once and retry.
+	// it again (403 K-PR), so repeat it once and retry. K-PF: the open key is
+	// no longer the account's key, so nothing may be written with it.
 	async function withProof<T>(action: () => Promise<T>): Promise<T> {
 		try {
 			return await action();
 		} catch (error) {
 			if (errorCode(error) !== 'K-PR' || keyHandle === undefined)
 				throw error;
-			await prove(keyHandle);
+			try {
+				await prove(keyHandle);
+			} catch (failure) {
+				if (errorCode(failure) === 'K-PF') {
+					keyChanged.value = true;
+					await lock();
+				}
+				throw failure;
+			}
 			return action();
 		}
 	}
@@ -104,6 +117,7 @@ export const useVaultStore = defineStore('vault', () => {
 		keyHandle = handle;
 		publicKey = key;
 		keysExisted.value = false;
+		keyChanged.value = false;
 		status.value = 'unlocked';
 		startAutoLock();
 		useOrgsStore().start();
@@ -173,6 +187,7 @@ export const useVaultStore = defineStore('vault', () => {
 			throw error;
 		}
 		await unlocked(handle);
+		useRecoveryStore().pending = keys.pending;
 	}
 
 	async function recover(code: string, newMasterPassword: string) {
@@ -225,6 +240,7 @@ export const useVaultStore = defineStore('vault', () => {
 			// The new password wrap is stored: the vault is open even if the
 			// code could not be marked as used.
 			await unlocked(handle);
+			useRecoveryStore().pending = keys.pending;
 			try {
 				await keysApi.markRecoveryUsed(wrap.id);
 				return { marked: true };
@@ -337,6 +353,7 @@ export const useVaultStore = defineStore('vault', () => {
 		checked,
 		recoveryCodes,
 		keysExisted,
+		keyChanged,
 		init,
 		reset,
 		setup,
@@ -348,5 +365,6 @@ export const useVaultStore = defineStore('vault', () => {
 		lock,
 		withProof,
 		unlockedKeys,
+		assertStrong,
 	};
 });

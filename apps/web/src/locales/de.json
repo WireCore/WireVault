@@ -128,7 +128,8 @@
 			"selfRemove": "Du entfernst deinen eigenen Zugriff auf diesen Tresor. Du kannst ihn nicht mehr öffnen, bis dir jemand den Zugriff zurückgibt.",
 			"team": "Team"
 		},
-		"rotatingNote": "Der Schlüssel dieses Tresors wird gerade rotiert. Alle können lesen, wer während der Rotation Zugriff bekommen hat, kann aber erst schreiben, wenn sie fertig ist."
+		"rotatingNote": "Der Schlüssel dieses Tresors wird gerade rotiert. Alle können lesen, wer während der Rotation Zugriff bekommen hat, kann aber erst schreiben, wenn sie fertig ist.",
+		"keyChanged": "Dein Kontoschlüssel wurde geändert. Bitte neu entsperren."
 	},
 	"health": {
 		"nav": "Sicherheitsbericht",
@@ -259,7 +260,15 @@
 		"ROTATION_NAME": "Der Name des Tresors ließ sich nicht auf den neuen Schlüssel umstellen.",
 		"ROTATION_ITEM": "Ein Eintrag lässt sich nicht auf den neuen Schlüssel umstellen.",
 		"ROTATION_CONFLICT": "Ein Eintrag hat sich während der Rotation immer wieder geändert. Versuche es erneut.",
-		"ROTATION_RECIPIENTS": "Die Liste, wer Zugriff hat, passt nicht zu dem, was dieses Gerät kennt. Es wurde nichts geändert. Lade neu und versuche es erneut."
+		"ROTATION_RECIPIENTS": "Die Liste, wer Zugriff hat, passt nicht zu dem, was dieses Gerät kennt. Es wurde nichts geändert. Lade neu und versuche es erneut.",
+		"RC-NW": "Account-Recovery ist für dich in dieser Organisation noch nicht eingerichtet.",
+		"RC-NF": "Diese Wiederherstellungsanfrage gibt es nicht.",
+		"RC-SELF": "Deine eigene Wiederherstellung kannst du nicht bestätigen.",
+		"RC-GONE": "Diese Wiederherstellungsanfrage gilt nicht mehr.",
+		"K-VER": "Dein Kontoschlüssel hat sich inzwischen geändert. Lade neu und versuche es erneut.",
+		"K-PEND": "Es wartet schon eine Wiederherstellung, oder keine mehr. Lade neu und versuche es erneut.",
+		"RL": "Zu viele Versuche. Bitte warte eine Minute und versuche es erneut.",
+		"RECOVERY_MISMATCH": "Die Daten passen nicht zusammen. Es wurde nichts bestätigt."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -801,5 +810,28 @@
 		"purge": "Eintrag endgültig löschen",
 		"purgeTitle": "Diesen Eintrag endgültig löschen?",
 		"purgeBody": "Er ist dann für immer weg, und die Rotation läuft ohne ihn weiter."
+	},
+	"recovery": {
+		"throughOrg": "Über eine Organisation",
+		"lockedHint": "Private Vaults und andere Organisationen bleiben gesperrt, bis du einen alten Recovery-Code oder dein altes Master-Passwort eingibst.",
+		"requestSubmit": "Wiederherstellung anfragen",
+		"showWaiting": "Wartende Wiederherstellung ansehen",
+		"waitTitle": "Warten auf Bestätigung",
+		"waitSubtitle": "Ein Admin der Organisation muss die Wiederherstellung bestätigen. Diese Seite prüft alle 30 Sekunden.",
+		"readFingerprint": "Lies dem Admin diesen Fingerprint deines neuen Schlüssels vor, damit er ihn vergleichen kann:",
+		"requested": "angefragt",
+		"notRequested": "keine offene Anfrage",
+		"noPending": "Es wartet keine Wiederherstellung.",
+		"activated": "Dein Konto wurde wiederhergestellt. Entsperre mit deinem neuen Master-Passwort.",
+		"banner": "Es wurde eine Wiederherstellung angefragt. Warst du das nicht?",
+		"cancel": "Abbrechen",
+		"requestsTitle": "Anfragen zur Account-Recovery",
+		"noRequests": "Keine offenen Anfragen.",
+		"requestedAt": "Angefragt",
+		"approve": "Bestätigen",
+		"reject": "Ablehnen",
+		"ownRequest": "deine eigene Anfrage",
+		"approveTitle": "Wiederherstellung bestätigen?",
+		"approveBody": "Hast du mit {name} gesprochen und den Fingerprint verglichen?"
 	}
 }
