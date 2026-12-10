@@ -632,3 +632,99 @@ test('wraps to the org key name the org key id they were made for: an old id is 
 		expect(response.statusCode).toBe(201);
 	}
 });
+
+test('while the org key is stale no team key is wrapped to it (team create, PUT keys, team_org: RO-ORD); a stale rekey marks every team key with an org wrap stale, also one wrapped after the loss', async () => {
+	const owner = await account('owner');
+	const a = await account('a');
+	const b = await account('b');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const ownerId = await memberId(orgId, owner);
+	const aId = await join(owner, orgId, a, 'admin');
+	const bId = await join(owner, orgId, b, 'admin');
+	await setMembershipKey(a, orgId, pub(3));
+	await setMembershipKey(b, orgId, pub(4));
+	await grantOrgKeys(owner);
+	const before = await createTeam(owner, orgId);
+	// Its org wrap is still a request when the org key becomes stale.
+	const after = await createTeam(owner, orgId);
+	await prisma.teamKeyGrant.deleteMany({
+		where: { teamId: after, granteeType: 'org' },
+	});
+	const request = await prisma.keyRequest.create({
+		data: { orgId, kind: 'team_org', teamId: after, keyId: 1 },
+	});
+	const all = await prisma.team.findFirstOrThrow({
+		where: { organizationId: orgId, kind: 'all' },
+	});
+
+	expect((await setRole(owner, orgId, bId, 'member')).statusCode).toBe(200);
+	expect((await orgKeyOf(orgId)).stale).toBe(true);
+	const teamKey = (teamId: string) =>
+		prisma.teamKey.findUniqueOrThrow({ where: { teamId } });
+	expect((await teamKey(before)).stale).toBe(true);
+	expect((await teamKey(after)).stale).toBe(false);
+
+	const fulfilled = await api(
+		'POST',
+		`/api/v1/key-requests/${request.id}`,
+		owner,
+		{ envelope: WRAP, orgKeyId: 1 }
+	);
+	expect([fulfilled.statusCode, fulfilled.json().code]).toEqual([
+		409,
+		'RO-ORD',
+	]);
+	expect(await prisma.keyRequest.count({ where: { id: request.id } })).toBe(
+		1
+	);
+	const created = await api('POST', `/api/v1/orgs/${orgId}/teams`, owner, {
+		id: uuid7(),
+		name: 'Late',
+		key: {
+			keyId: 1,
+			publicKey: pub(7),
+			grants: [
+				{ granteeType: 'member', granteeId: ownerId, envelope: WRAP },
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
+			],
+		},
+	});
+	expect([created.statusCode, created.json().code]).toEqual([409, 'RO-ORD']);
+	const set = await api('PUT', `/api/v1/teams/${all.id}/keys`, owner, {
+		keyId: 1,
+		publicKey: pub(7),
+		grants: [
+			{ granteeType: 'member', granteeId: ownerId, envelope: WRAP },
+			{
+				granteeType: 'org',
+				granteeId: orgId,
+				envelope: WRAP,
+				orgKeyId: 1,
+			},
+		],
+	});
+	expect([set.statusCode, set.json().code]).toEqual([409, 'RO-ORD']);
+
+	// One wrapped to the stale key before these checks existed.
+	await prisma.teamKeyGrant.create({
+		data: {
+			teamId: after,
+			granteeType: 'org',
+			granteeId: orgId,
+			keyId: 1,
+			envelope: WRAP,
+		},
+	});
+	const done = await rekey(owner, orgId, [ownerId, aId], {
+		teams: [before, after],
+	});
+	expect(done.statusCode).toBe(204);
+	expect((await teamKey(before)).stale).toBe(true);
+	expect((await teamKey(after)).stale).toBe(true);
+});

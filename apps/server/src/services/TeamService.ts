@@ -239,7 +239,8 @@ export async function wrapsOutsideTeams(tx: Tx, member: MemberRef) {
 
 /// Takes the member out of `teamIds`: their `team_key` requests, their wraps
 /// of the team keys and their membership. A team key they held becomes stale,
-/// and with it every vault shared with that team.
+/// and with it every vault shared with that team; one nobody holds any more
+/// is dropped (`dropUnheldKeys`).
 export async function leaveTeams(tx: Tx, member: MemberRef, teamIds: string[]) {
 	if (teamIds.length === 0) return;
 	// Requests first: a fulfilment holding the lock on one commits before the
@@ -266,7 +267,55 @@ export async function leaveTeams(tx: Tx, member: MemberRef, teamIds: string[]) {
 		where: { userId: member.userId, teamId: { in: teamIds } },
 	});
 	await recount(tx, teamIds);
-	await teamKeysLost(tx, [...new Set(held.map((h) => h.teamId))]);
+	const lost = [...new Set(held.map((h) => h.teamId))];
+	await teamKeysLost(tx, lost);
+	if (lost.length > 0) await dropUnheldKeys(tx, member.organizationId, lost);
+}
+
+/// The team keys of the organisation (only `teamIds`, if given) without a
+/// wrap of their current key that anyone could still open: no member wrap,
+/// and no org wrap or D36 off. Nobody can rotate them, so their vault grants
+/// (exposed already where a holder left) and the key with its wraps and
+/// requests go; a manager sets a new key with `PUT /teams/:id/keys`. Callers
+/// guard the vaults' last managers (O-LM).
+export async function dropUnheldKeys(
+	tx: Tx,
+	orgId: string,
+	teamIds?: string[]
+) {
+	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
+	const keys = await tx.teamKey.findMany({
+		where: {
+			team: { organizationId: orgId },
+			...(teamIds && { teamId: { in: teamIds } }),
+		},
+		include: { team: { select: { keyGrants: true } } },
+		orderBy: { teamId: 'asc' },
+	});
+	for (const key of keys) {
+		const held = key.team.keyGrants.some(
+			(g) =>
+				g.keyId === key.keyId &&
+				(g.granteeType === 'member' || !!orgKey?.adminsSeeAllVaults)
+		);
+		if (held) continue;
+		const team = { id: key.teamId, organizationId: orgId };
+		const vaults = await tx.vaultGrant.findMany({
+			where: { granteeType: 'team', granteeId: team.id },
+			select: { vaultId: true },
+			distinct: ['vaultId'],
+		});
+		await tx.keyRequest.deleteMany({ where: { teamId: team.id } });
+		await tx.vaultGrant.deleteMany({
+			where: { granteeType: 'team', granteeId: team.id },
+		});
+		await tx.teamKeyGrant.deleteMany({ where: { teamId: team.id } });
+		await tx.teamKey.delete({ where: { teamId: team.id } });
+		await audit(tx, team, null, 'team.keys.drop', {
+			keyId: key.keyId,
+			vaultIds: vaults.map((v) => v.vaultId),
+		});
+	}
 }
 
 /// Someone who could open these team keys lost access: rotate them and the
@@ -654,6 +703,15 @@ export const rotate = (
 			throw new HttpError(409, ErrorCodes.ROTATION_SET);
 		}
 		const publicKey = fromBase64(input.publicKey, 'publicKey', 32);
+		// Vaults shared with the team while its key was stale were wrapped to
+		// a key a former holder can open: they rotate too. The ones shared
+		// before are marked already (and keep a cleared exposure cleared).
+		if (key.stale) {
+			await exposeVaults(tx, {
+				keyStale: false,
+				grants: { some: { granteeType: 'team', granteeId: team.id } },
+			});
+		}
 		await tx.keyRequest.deleteMany({
 			where: { teamId: team.id, kind: { in: ['team_key', 'team_org'] } },
 		});

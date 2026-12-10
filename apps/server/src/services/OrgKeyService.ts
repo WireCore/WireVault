@@ -210,7 +210,8 @@ export async function rekeyInfo(userId: string, orgId: string) {
 /// made for the old key: when stale, `vaultOrgGrants` must re-wrap exactly
 /// the `vaults` of `rekeyInfo` (409 RO-SET) and replace them in place; when
 /// orphaned nobody can, so they go and become `vault_org` requests. Either
-/// way the vaults need a new key (orphaned: exposed).
+/// way the vaults need a new key (orphaned: exposed), and so does every team
+/// key with a wrap to a stale old key.
 export async function rekey(
 	userId: string,
 	orgId: string,
@@ -338,6 +339,21 @@ export async function rekey(
 				targetId: g.memberId,
 				data: { keyId: input.keyId },
 				request,
+			});
+		}
+		// Whoever lost the stale org key can open every team key wrapped to
+		// it, also one wrapped after the loss: those rotate too.
+		if (orgKey.stale) {
+			await tx.teamKey.updateMany({
+				where: {
+					team: {
+						organizationId: orgId,
+						keyGrants: {
+							some: { granteeType: 'org', granteeId: orgId },
+						},
+					},
+				},
+				data: { stale: true },
 			});
 		}
 		await tx.teamKeyGrant.deleteMany({

@@ -33,6 +33,7 @@ export type AuditAction =
 	| 'team.member.add'
 	| 'team.member.remove'
 	| 'team.keys.create'
+	| 'team.keys.drop'
 	| 'teamkey.grant'
 	| 'teamkey.rotate'
 	| 'vault.rotate'
