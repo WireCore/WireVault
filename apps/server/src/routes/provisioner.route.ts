@@ -5,7 +5,12 @@ import {
 	requireUnlocked,
 	requireUnlockedUser,
 } from 'services/AuthService';
-import { create, setup, status } from 'services/ProvisionerService';
+import {
+	create,
+	openSession,
+	setup,
+	status,
+} from 'services/ProvisionerService';
 
 type Params = { Params: { orgId: string } };
 
@@ -62,5 +67,23 @@ export default (fastify: FastifyInstance) => {
 			);
 			return reply.status(201).send(done);
 		}
+	);
+
+	// Without a session: the API token is the credential.
+	fastify.post<{ Body: { token: string } }>(
+		'/api/v1/service/session',
+		{
+			schema: {
+				body: {
+					type: 'object',
+					required: ['token'],
+					additionalProperties: false,
+					properties: { token: { type: 'string', maxLength: 128 } },
+				},
+			},
+			config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+		},
+		async (request, reply) =>
+			reply.status(201).send(await openSession(request.body.token))
 	);
 };

@@ -10,11 +10,13 @@ vi.mock('lib/mailer', async (importOriginal) => ({
 	sendMail: vi.fn(async () => undefined),
 }));
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import prisma from '../../src/database';
 import { sendMail } from '../../src/lib/mailer';
 import { call } from '../helpers/app';
+import { proofUser } from '../helpers/proof';
 import {
+	SEALED,
 	WRAP,
 	type Who,
 	account,
@@ -27,11 +29,13 @@ import {
 	removeMember,
 	resetDatabase,
 	setKeys,
+	setMembershipKey,
 	uuid7,
 } from '../helpers/org';
 
-/// Provisioner service accounts (phase 2c2, task 1): creation by a manager,
-/// the one-time setup token, status, the role lock and removal.
+/// Provisioner service accounts (phase 2c2, tasks 1 and 2): creation by a
+/// manager, the one-time setup token, status, the role lock, removal and the
+/// bearer session confined to a fixed set of routes.
 
 let owner: Who;
 let orgId: string;
@@ -73,6 +77,67 @@ async function setUpProvisioner(publicKey = pub(5)) {
 
 const status = (who: Who = owner) =>
 	api('GET', `/api/v1/orgs/${orgId}/provisioner`, who);
+
+type Opened = {
+	sessionToken: string;
+	userId: string;
+	orgId: string;
+	memberId: string;
+	keyId: number;
+};
+
+// The session route allows 10 calls per minute and address.
+const openSession = (token: string) =>
+	call('POST', '/api/v1/service/session', {
+		remoteAddress: `10.79.${Math.floor(address / 250)}.${(address++ % 250) + 1}`,
+		payload: { token },
+	});
+
+/// A request with the service session in the `Authorization` header.
+const asService = (
+	sessionToken: string,
+	method: 'GET' | 'PUT' | 'POST',
+	url: string,
+	payload?: unknown
+) =>
+	call(method, url, {
+		payload,
+		headers: { authorization: `Bearer ${sessionToken}` },
+	});
+
+/// A set-up provisioner (key pair of the test) with a session that passed
+/// the possession proof.
+async function signedInProvisioner() {
+	const keys = proofUser();
+	const provisioner = await setUpProvisioner(
+		keys.userPublic.toString('base64')
+	);
+	const opened = await openSession(provisioner.apiToken);
+	expect(opened.statusCode).toBe(201);
+	const { sessionToken } = opened.json<Opened>();
+	const challenge = await asService(
+		sessionToken,
+		'POST',
+		'/api/v1/keys/me/proof/challenge'
+	);
+	expect(challenge.statusCode).toBe(201);
+	const { id, serverPublicKey, nonce } = challenge.json<{
+		id: string;
+		serverPublicKey: string;
+		nonce: string;
+	}>();
+	const proof = await asService(
+		sessionToken,
+		'POST',
+		'/api/v1/keys/me/proof',
+		{
+			id,
+			tag: keys.userTag(serverPublicKey, nonce),
+		}
+	);
+	expect(proof.statusCode).toBe(204);
+	return { ...provisioner, sessionToken, keys };
+}
 
 test('manager creates a provisioner once', async () => {
 	const created = await createProvisioner();
@@ -123,6 +188,7 @@ test('manager creates a provisioner once', async () => {
 	await join(owner, orgId, bob, 'member');
 	const refused = await api('POST', `/api/v1/orgs/${orgId}/provisioner`, bob);
 	expect(refused.statusCode).toBe(403);
+	expect(refused.json<{ code: string }>().code).toBe('A-NATR');
 });
 
 test('setup consumes the token once', async () => {
@@ -254,7 +320,9 @@ test('status reports setup and membership key', async () => {
 
 	const bob = await account('bob');
 	await join(owner, orgId, bob, 'member');
-	expect((await status(bob)).statusCode).toBe(403);
+	const refused = await status(bob);
+	expect(refused.statusCode).toBe(403);
+	expect(refused.json<{ code: string }>().code).toBe('A-NATR');
 });
 
 test('provisioner role cannot change', async () => {
@@ -400,4 +468,310 @@ test('member list flags the provisioner', async () => {
 	for (const m of members) {
 		expect(m.service).toBe(m.memberId === provisioner.memberId);
 	}
+});
+
+test('an orphaned service user does not block the org', async () => {
+	// Left behind by a create that died between the user and the member row.
+	const orphan = await prisma.user.create({
+		data: {
+			id: randomUUID(),
+			name: 'Provisioner',
+			email: 'provisioner-orphan@service.invalid',
+			emailVerified: true,
+			serviceOrgId: orgId,
+		},
+	});
+	const created = await createProvisioner();
+	expect(
+		await prisma.user.findUnique({ where: { id: orphan.id } })
+	).toBeNull();
+	expect((await status()).json<{ memberId: string }>().memberId).toBe(
+		created.memberId
+	);
+});
+
+test('api token yields a bearer session', async () => {
+	await setKeys(owner, orgId);
+	const keys = proofUser();
+	const provisioner = await setUpProvisioner(
+		keys.userPublic.toString('base64')
+	);
+	const opened = await openSession(provisioner.apiToken);
+	expect(opened.statusCode).toBe(201);
+	const body = opened.json<Opened>();
+	expect(body).toEqual({
+		sessionToken: expect.any(String),
+		userId: provisioner.userId,
+		orgId,
+		memberId: provisioner.memberId,
+		keyId: 1,
+	});
+
+	const me = await asService(body.sessionToken, 'GET', '/api/v1/keys/me');
+	expect(me.statusCode).toBe(200);
+	expect(me.json<{ keyId: number; publicKey: string }>()).toMatchObject({
+		keyId: 1,
+		publicKey: keys.userPublic.toString('base64'),
+	});
+
+	const challenge = await asService(
+		body.sessionToken,
+		'POST',
+		'/api/v1/keys/me/proof/challenge'
+	);
+	expect(challenge.statusCode).toBe(201);
+	const { id, serverPublicKey, nonce } = challenge.json<{
+		id: string;
+		serverPublicKey: string;
+		nonce: string;
+	}>();
+	const proof = await asService(
+		body.sessionToken,
+		'POST',
+		'/api/v1/keys/me/proof',
+		{ id, tag: keys.userTag(serverPublicKey, nonce) }
+	);
+	expect(proof.statusCode).toBe(204);
+
+	const membership = await asService(
+		body.sessionToken,
+		'PUT',
+		`/api/v1/orgs/${orgId}/membership-key`,
+		{ keyId: 1, publicKey: pub(2), privateWrap: WRAP }
+	);
+	expect(membership.statusCode).toBe(201);
+});
+
+test('service session is confined to the allowlist', async () => {
+	const { sessionToken, memberId: provisionerId } =
+		await signedInProvisioner();
+	const refused = async (response: {
+		statusCode: number;
+		json: <T>() => T;
+	}) => {
+		expect(response.statusCode).toBe(403);
+		expect(response.json<{ code: string }>().code).toBe('PV-SVC');
+	};
+	// There is no GET /api/v1/vaults: a read and a write outside the list.
+	await refused(
+		await asService(sessionToken, 'GET', `/api/v1/orgs/${orgId}/members`)
+	);
+	await refused(
+		await asService(sessionToken, 'POST', '/api/v1/vaults', {
+			id: uuid7(),
+			name: SEALED,
+			keyVersion: 1,
+			grant: { envelope: WRAP },
+		})
+	);
+	await refused(
+		await asService(
+			sessionToken,
+			'POST',
+			`/api/v1/orgs/${orgId}/provisioner`
+		)
+	);
+	await refused(
+		await asService(sessionToken, 'POST', '/api/auth/organization/leave', {
+			organizationId: orgId,
+		})
+	);
+	// Before the role lock (PV-ROLE): nothing of the plugin runs.
+	await refused(
+		await asService(
+			sessionToken,
+			'POST',
+			'/api/auth/organization/update-member-role',
+			{ memberId: provisionerId, role: 'admin', organizationId: orgId }
+		)
+	);
+	// The same session as a cookie.
+	const name = /([^;\s=]*session_token)=/.exec(owner.cookie)![1];
+	await refused(
+		await call('POST', '/api/auth/organization/leave', {
+			payload: { organizationId: orgId },
+			headers: {
+				cookie: `${name}=${encodeURIComponent(sessionToken)}`,
+			},
+		})
+	);
+	const member = await prisma.member.findUniqueOrThrow({
+		where: { id: provisionerId },
+	});
+	expect(member.role).toBe('member');
+	// The allowed routes still answer.
+	expect(
+		(await asService(sessionToken, 'GET', '/api/v1/key-requests'))
+			.statusCode
+	).toBe(200);
+});
+
+test('provisioner fulfils a team_key request', async () => {
+	await setKeys(owner, orgId);
+	const provisioner = await signedInProvisioner();
+	const membership = await asService(
+		provisioner.sessionToken,
+		'PUT',
+		`/api/v1/orgs/${orgId}/membership-key`,
+		{ keyId: 1, publicKey: pub(2), privateWrap: WRAP }
+	);
+	expect(membership.statusCode).toBe(201);
+	const ownerMember = await memberId(orgId, owner);
+	const team = await api('POST', `/api/v1/orgs/${orgId}/teams`, owner, {
+		id: uuid7(),
+		name: 'Ops',
+		key: {
+			keyId: 1,
+			publicKey: pub(7),
+			grants: [
+				{
+					granteeType: 'member',
+					granteeId: ownerMember,
+					envelope: WRAP,
+				},
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
+			],
+		},
+	});
+	expect(team.statusCode).toBe(201);
+	const teamId = team.json<{ id: string }>().id;
+	const addToTeam = async (member: string) => {
+		const added = await api(
+			'POST',
+			`/api/v1/teams/${teamId}/members`,
+			owner,
+			{ memberId: member }
+		);
+		expect(added.statusCode).toBe(204);
+		return prisma.keyRequest.findFirstOrThrow({
+			where: { kind: 'team_key', teamId, memberId: member },
+		});
+	};
+	// The provisioner's own wrap, from the owner.
+	const forProvisioner = await addToTeam(provisioner.memberId);
+	expect(
+		(
+			await api(
+				'POST',
+				`/api/v1/key-requests/${forProvisioner.id}`,
+				owner,
+				{
+					envelope: WRAP,
+				}
+			)
+		).statusCode
+	).toBe(204);
+
+	const bob = await account('bob');
+	const bobId = await join(owner, orgId, bob, 'member');
+	await setMembershipKey(bob, orgId, pub(3));
+	const forBob = await addToTeam(bobId);
+
+	const listed = await asService(
+		provisioner.sessionToken,
+		'GET',
+		'/api/v1/key-requests'
+	);
+	expect(listed.statusCode).toBe(200);
+	expect(listed.json<{ id: string }[]>()).toEqual([
+		expect.objectContaining({
+			id: forBob.id,
+			kind: 'team_key',
+			member: expect.objectContaining({
+				memberId: bobId,
+				key: { keyId: 1, publicKey: pub(3) },
+			}),
+		}),
+	]);
+	const done = await asService(
+		provisioner.sessionToken,
+		'POST',
+		`/api/v1/key-requests/${forBob.id}`,
+		{ envelope: WRAP }
+	);
+	expect(done.statusCode).toBe(204);
+	expect(
+		await prisma.teamKeyGrant.count({
+			where: { teamId, granteeType: 'member', granteeId: bobId },
+		})
+	).toBe(1);
+});
+
+test('require2fa does not block the provisioner', async () => {
+	const { sessionToken } = await signedInProvisioner();
+	await prisma.instanceSetting.create({
+		data: { key: 'require-2fa', value: 'true' },
+	});
+	try {
+		const human = await api('GET', '/api/v1/sync', owner);
+		expect(human.statusCode).toBe(403);
+		expect(human.json<{ code: string }>().code).toBe('A-2FA');
+		expect(
+			(await asService(sessionToken, 'GET', '/api/v1/sync')).statusCode
+		).toBe(200);
+	} finally {
+		await prisma.instanceSetting.deleteMany({
+			where: { key: 'require-2fa' },
+		});
+	}
+});
+
+test('unknown or removed api token is refused', async () => {
+	const expectRefused = async (token: string) => {
+		const response = await openSession(token);
+		expect(response.statusCode).toBe(401);
+		expect(response.json<{ code: string }>().code).toBe('PV-TOK');
+	};
+	await expectRefused('wvapi_nope');
+
+	const created = await createProvisioner();
+	// A setup token is no api token.
+	await expectRefused(created.setupToken);
+	await prisma.user.deleteMany({ where: { serviceOrgId: orgId } });
+
+	const {
+		sessionToken,
+		apiToken,
+		memberId: provisionerId,
+	} = await signedInProvisioner();
+	expect((await removeMember(owner, orgId, provisionerId)).statusCode).toBe(
+		200
+	);
+	await expectRefused(apiToken);
+	// Its session went with the account.
+	expect(
+		(await asService(sessionToken, 'GET', '/api/v1/keys/me')).statusCode
+	).toBe(401);
+});
+
+test('human sessions are unaffected', async () => {
+	expect((await api('GET', '/api/v1/sync', owner)).statusCode).toBe(200);
+	expect(
+		(await api('GET', `/api/v1/orgs/${orgId}/members`, owner)).statusCode
+	).toBe(200);
+	// A person's session in the bearer header gets nothing from /api/auth:
+	// the checks there read the cookie.
+	const token = decodeURIComponent(
+		/session_token=([^;]+)/.exec(owner.cookie)![1]
+	);
+	const invite = await asService(
+		token,
+		'POST',
+		'/api/auth/organization/invite-member',
+		{ email: 'eve@example.com', role: 'member', organizationId: orgId }
+	);
+	expect(invite.statusCode).toBe(403);
+	expect(invite.json<{ code: string }>().code).toBe('PV-SVC');
+	// The session token stays in the httpOnly cookie.
+	const signedIn = await call('POST', '/api/auth/sign-in/email', {
+		remoteAddress: `10.80.0.${(address++ % 250) + 1}`,
+		payload: { email: 'owner@example.com', password: 'correct horse' },
+	});
+	expect(signedIn.statusCode).toBe(200);
+	expect(signedIn.headers['set-auth-token']).toBeUndefined();
 });

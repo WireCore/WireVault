@@ -7,7 +7,7 @@ import {
 	getSessionFromCtx,
 	isAPIError,
 } from 'better-auth/api';
-import { organization, twoFactor } from 'better-auth/plugins';
+import { bearer, organization, twoFactor } from 'better-auth/plugins';
 import { passkey } from '@better-auth/passkey';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { deleteSessionCookie } from 'better-auth/cookies';
@@ -230,6 +230,38 @@ const TEAM_WRITES = new Set([
 	'/organization/remove-team-member',
 ]);
 
+/// A service account gets nothing from /api/auth (PV-SVC): no leaving the
+/// org, no role change, no passkey or second factor. Bearer sessions go to
+/// service accounts only, and the plugin turns the header into the cookie
+/// after this hook, so the header itself is refused: otherwise the checks
+/// below would not see the session.
+async function refuseServiceSession(ctx: {
+	request?: Request;
+	context: AuthContext;
+	getSignedCookie: (
+		name: string,
+		secret: string
+	) => Promise<string | false | null>;
+}): Promise<void> {
+	const token = await ctx.getSignedCookie(
+		ctx.context.authCookies.sessionToken.name,
+		ctx.context.secret
+	);
+	const found = token
+		? await ctx.context.internalAdapter.findSession(token)
+		: null;
+	if (
+		/^bearer /i.test(ctx.request?.headers.get('authorization') ?? '') ||
+		(found?.user as { serviceOrgId?: string | null } | undefined)
+			?.serviceOrgId
+	) {
+		throw new APIError('FORBIDDEN', {
+			code: ErrorCodes.PROVISIONER_ROUTE,
+			message: ErrorCodes.PROVISIONER_ROUTE,
+		});
+	}
+}
+
 /// `/organization/leave` runs none of the plugin's member hooks (1.7.30), so
 /// this does what `beforeRemoveMember` does, unless the plugin is about to
 /// refuse anyway (not a member, the last owner).
@@ -274,6 +306,9 @@ export const auth = betterAuth({
 	hooks: {
 		// 5 verify attempts per minute and account, whatever the address.
 		before: createAuthMiddleware(async (ctx) => {
+			// Only requests through the route: our own `auth.api` calls (the
+			// session lookup of `AuthService`) have none.
+			if (ctx.request) await refuseServiceSession(ctx);
 			// The A-2FA rule of the API (`AuthService.session`) also covers
 			// the organisation endpoints; the rest of /api/auth stays open so
 			// that the second factor can be set up.
@@ -436,6 +471,13 @@ export const auth = betterAuth({
 				input: false,
 				defaultValue: 'user',
 			},
+			// Set for a provisioner's service account only
+			// (`ProvisionerService`), never by the client.
+			serviceOrgId: {
+				type: 'string',
+				required: false,
+				input: false,
+			},
 			// The language of this account's mails.
 			locale: {
 				type: 'string',
@@ -506,6 +548,9 @@ export const auth = betterAuth({
 		sendResetPassword: (data) => onResetPassword(data),
 	},
 	plugins: [
+		// The provisioner's session (`POST /api/v1/service/session`) comes in
+		// the `Authorization` header, in the signed form of the cookie.
+		bearer({ requireSignature: true }),
 		twoFactor({ issuer: 'WireVault' }),
 		passkey(passkeyOptions(PUBLIC_URL ?? '')),
 		// Organisations, members and invitations come from the plugin; keys,

@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { makeSignature } from 'better-auth/crypto';
 import prisma from 'database';
 import { auth } from 'lib/auth';
 import { authRequest, record } from 'services/AuditService';
@@ -32,25 +33,47 @@ export async function create(
 	await requireMember(callerUserId, orgId, true);
 	const userId = randomUUID();
 	// The unique `serviceOrgId` keeps parallel calls to one provisioner.
-	await prisma.$transaction(async (tx) => {
-		await lockProvenKey(tx, callerUserId, provenKeyId, false);
-		await tx.user
-			.create({
-				data: {
-					id: userId,
-					name: 'Provisioner',
-					email: `provisioner-${userId}@service.invalid`,
-					emailVerified: true,
-					serviceOrgId: orgId,
-				},
-			})
-			.catch((error: unknown) => {
-				throw error instanceof Prisma.PrismaClientKnownRequestError &&
-					error.code === 'P2002'
-					? new HttpError(409, ErrorCodes.PROVISIONER_EXISTS)
-					: error;
-			});
-	});
+	const insert = () =>
+		prisma.$transaction(async (tx) => {
+			await lockProvenKey(tx, callerUserId, provenKeyId, false);
+			await tx.user
+				.create({
+					data: {
+						id: userId,
+						name: 'Provisioner',
+						email: `provisioner-${userId}@service.invalid`,
+						emailVerified: true,
+						serviceOrgId: orgId,
+					},
+				})
+				.catch((error: unknown) => {
+					throw error instanceof
+						Prisma.PrismaClientKnownRequestError &&
+						error.code === 'P2002'
+						? new HttpError(409, ErrorCodes.PROVISIONER_EXISTS)
+						: error;
+				});
+		});
+	try {
+		await insert();
+	} catch (error) {
+		if (
+			!(error instanceof HttpError) ||
+			error.code !== ErrorCodes.PROVISIONER_EXISTS
+		) {
+			throw error;
+		}
+		// A service user without its member row is left from a create that
+		// died before `addMember`; nothing else could ever remove it.
+		const orphan = await prisma.user.deleteMany({
+			where: {
+				serviceOrgId: orgId,
+				memberships: { none: { organizationId: orgId } },
+			},
+		});
+		if (orphan.count === 0) throw error;
+		await insert();
+	}
 	try {
 		// Through the plugin, so that a member row looks like any other.
 		const member = await auth.api.addMember({
@@ -78,8 +101,11 @@ export async function create(
 		});
 		return { memberId: member.id, setupToken: token };
 	} catch (error) {
-		// Takes the member row with it.
-		await prisma.user.delete({ where: { id: userId } });
+		// Takes the member row with it. Gone already or failing, it must not
+		// hide `error`; an orphan left behind is dropped by the next create.
+		await prisma.user
+			.deleteMany({ where: { id: userId } })
+			.catch(() => undefined);
 		throw error;
 	}
 }
@@ -149,6 +175,12 @@ export async function setup(token: string, publicKey: string) {
 		) {
 			throw refused;
 		}
+		// The removal of the provisioner deletes this user: it waits for this
+		// commit (and takes the new key with it), or it is done and this is
+		// 401. Without the lock the key insert below could deadlock with it.
+		const [user] = await tx.$queryRaw<{ id: string }[]>`
+			SELECT id FROM User WHERE id = ${found.userId} FOR UPDATE`;
+		if (!user) throw refused;
 		const deleted = await tx.serviceToken.deleteMany({
 			where: { id: found.id },
 		});
@@ -178,4 +210,41 @@ export async function setup(token: string, publicKey: string) {
 			apiToken: api.token,
 		};
 	});
+}
+
+/// Exchanges the API token for a better-auth session of the service account.
+/// `sessionToken` is the signed form the `bearer` plugin takes in the
+/// `Authorization` header. 401 PV-TOK for anything but a live API token.
+export async function openSession(token: string) {
+	const found = await prisma.serviceToken.findUnique({
+		where: { tokenHash: hashToken(token) },
+		include: {
+			user: {
+				select: {
+					serviceOrgId: true,
+					memberships: true,
+					keys: { select: { keyId: true } },
+				},
+			},
+		},
+	});
+	const orgId = found?.user.serviceOrgId;
+	const member = found?.user.memberships.find(
+		(m) => m.organizationId === orgId
+	);
+	const keyId = found?.user.keys?.keyId;
+	if (found?.kind !== 'api' || !orgId || !member || keyId === undefined) {
+		throw new HttpError(401, ErrorCodes.PROVISIONER_TOKEN);
+	}
+	const ctx = await auth.$context;
+	const { token: raw } = await ctx.internalAdapter.createSession(
+		found.userId
+	);
+	return {
+		sessionToken: `${raw}.${await makeSignature(raw, ctx.secret)}`,
+		userId: found.userId,
+		orgId,
+		memberId: member.id,
+		keyId,
+	};
 }
