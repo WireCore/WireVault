@@ -428,6 +428,62 @@ test('org grant recipient with a stale org key or a team grant with a stale team
 	).toEqual([409, 'RO-ORD']);
 });
 
+test('a member grant with a stale membership key does not hold the vault rotation back: start to complete, while a stale team key still refuses (phase 2c)', async () => {
+	const { owner, orgId, ownerId, bobId, vaultId } = await setup();
+	const item = await createItem(owner, vaultId);
+	await prisma.vault.update({
+		where: { id: vaultId },
+		data: { keyStale: true },
+	});
+	// Bob's membership key could be opened by someone who left: the grant
+	// still goes to it, Bob's own membership rotation re-wraps it later.
+	await prisma.membershipKey.update({
+		where: { memberId: bobId },
+		data: { stale: true },
+	});
+	const recipients = await recipientsOf(owner, vaultId);
+	expect(recipients.find((r) => r.granteeId === bobId)).toMatchObject({
+		granteeType: 'member',
+		keyId: 1,
+		publicKey: pub(4),
+	});
+	await startRotation(owner, vaultId);
+	expect(
+		(await batch(owner, vaultId, [await rotated(item)])).statusCode
+	).toBe(200);
+	expect((await complete(owner, vaultId)).statusCode).toBe(204);
+	expect(await grantRows(vaultId)).toEqual(
+		[`member:${ownerId}:2`, `member:${bobId}:2`, `org:${orgId}:2`].sort()
+	);
+	expect((await vaultRow(vaultId)).keyStale).toBe(false);
+
+	// A stale team key among the recipients still refuses.
+	const team = await api('POST', `/api/v1/orgs/${orgId}/teams`, owner, {
+		id: uuid7(),
+		name: 'Ops',
+		key: {
+			keyId: 1,
+			publicKey: pub(7),
+			grants: [
+				{ granteeType: 'member', granteeId: ownerId, envelope: WRAP },
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
+			],
+		},
+	});
+	expect(team.statusCode).toBe(201);
+	const teamId = team.json<{ id: string }>().id;
+	expect(
+		(await shareWith(owner, vaultId, { teamId }, 'read', 2)).statusCode
+	).toBe(201);
+	await prisma.teamKey.update({ where: { teamId }, data: { stale: true } });
+	expect(codeOf(await info(owner, vaultId))).toEqual([409, 'RO-ORD']);
+});
+
 test('items batch: per item revision check, conflicts returned, others applied; history re-sealed; editedAt unchanged; revision bumps', async () => {
 	const { owner, bob, orgId, vaultId } = await setup();
 	const reader = await account('reader');

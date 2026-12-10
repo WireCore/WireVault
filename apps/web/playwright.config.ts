@@ -44,7 +44,8 @@ export default defineConfig({
 			// The same server on the same database with mail to maildev (of the
 			// dev Compose project), for the recovery mails of recovery.spec.ts.
 			// Separate, because with mail every sign-up waits for a verified
-			// address and invitations are no longer shown as a link.
+			// address and invitations are no longer shown as a link. It starts
+			// for every run, and its mails stay in the maildev inbox.
 			command: 'node apps/server/dist/server.js',
 			cwd: '../..',
 			url: 'http://localhost:8090/health',

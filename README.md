@@ -62,7 +62,7 @@ docker compose exec wirevault_dev sh -c 'cd /workspace && cargo test -p wirevaul
 
 The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev container already sets `DATABASE_URL`); `npm run dev -w @wirevault/server` reads them from `apps/server/.env`.
 
-Browser tests (build the web app, server and extension in the dev container first). The web tests run against their own throwaway database, `wirevault_e2e_db`, which Compose starts with the `e2e` profile. The run resets its database, so it refuses to start unless the name in `DATABASE_URL` ends in `_e2e` (never run it in the dev container):
+Browser tests (build the web app, server and extension in the dev container first). The web tests run against their own throwaway database, `wirevault_e2e_db`, which Compose starts with the `e2e` profile. The run resets its database, so it refuses to start unless the name in `DATABASE_URL` ends in `_e2e` (never run it in the dev container). The recovery test reads its mails from maildev (`wirevault_maildev`), which the `wirevault_e2e` run starts as well:
 
 ```bash
 docker compose exec wirevault_dev sh -c 'cd /workspace && npm run build -w @wirevault/web && npm run build -w @wirevault/server && npm run build -w @wirevault/extension'

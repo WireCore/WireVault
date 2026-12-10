@@ -41,7 +41,9 @@ import {
 // Three accounts, one organisation with account recovery: A (owner), B (a
 // member who forgets the master password), C (an admin with the org key who
 // is removed). B asks through the twin server with mail (see
-// playwright.config.ts), so that the recovery mails reach maildev.
+// playwright.config.ts), so that the recovery mails reach maildev:
+// `wirevault_maildev` must run (`docker compose up -d` starts it, and so does
+// the `wirevault_e2e` run through `depends_on`).
 const THIRD = 'third@example.test';
 const ORG = 'Recovery-Org-Marker';
 const ORG_VAULT = 'Recovery-Org-Vault';
@@ -520,9 +522,8 @@ test('A removes C: after the next unlock of A and B the org key, the membership 
 		.click();
 	await expect(a.getByTestId(`member-${THIRD}`)).toHaveCount(0);
 
-	// A rotates the org key and its own membership key, B its membership key
-	// once the org key is done, then A the vault (it waits while a
-	// recipient's membership key is stale).
+	// A rotates the org key, its own membership key and the vault, B its
+	// membership key once the org key is done; polled from both sides.
 	await expect(async () => {
 		await reopenHome(a);
 		await reopenHome(b, NEW_MASTER_PASSWORD);
