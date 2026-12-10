@@ -8,6 +8,7 @@ mod provision;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
@@ -83,17 +84,15 @@ fn main() -> ExitCode {
 }
 
 fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
-    // Before the token is spent: it works only once.
-    if path.exists() {
-        return Err(Error::Config(format!(
-            "key file {} exists already",
-            path.display()
-        )));
-    }
     let pair =
         generate_key_pair().map_err(|_| Error::Other("cannot create the account key".into()))?;
+    // Before the token is spent (it works only once): the file must be ours.
+    let out = keyfile::create_new(path)?;
     let server = server.trim_end_matches('/');
-    let done = Client::setup(server, token, &B64.encode(pair.public))?;
+    let done = Client::setup(server, token, &B64.encode(pair.public)).inspect_err(|_| {
+        // Still empty: a retry must not find it.
+        let _ = std::fs::remove_file(path);
+    })?;
     let file = KeyFile {
         version: 1,
         server: server.into(),
@@ -103,7 +102,7 @@ fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
         api_token: done.api_token,
         private_key: pair.private,
     };
-    keyfile::write_new(path, &file)?;
+    keyfile::write(out, &file)?;
     println!(
         "set up provisioner org={} member={}",
         file.org_id, file.member_id
@@ -122,13 +121,20 @@ fn run(path: &Path, interval: Duration) -> Result<(), Error> {
     let file = keyfile::read(path)?;
     let (stop, stopped) = mpsc::channel();
     ctrlc::set_handler(move || {
+        api::STOP.store(true, Ordering::Relaxed);
         let _ = stop.send(());
     })
     .map_err(|_| Error::Other("cannot install the signal handler".into()))?;
     let mut client = Client::new(&file);
     let mut own = None;
     loop {
-        if let Err(error) = round(&mut client, &file, &mut own) {
+        let result = round(&mut client, &file, &mut own);
+        // A stop makes the round's next request fail: not an error.
+        if api::STOP.load(Ordering::Relaxed) {
+            println!("stopped");
+            return Ok(());
+        }
+        if let Err(error) = result {
             if exit_code(&error).is_some() {
                 return Err(error);
             }

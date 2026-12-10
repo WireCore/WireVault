@@ -2,7 +2,7 @@
 //! readable by its owner only. No error message carries a value of the file.
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
@@ -101,9 +101,9 @@ pub fn read(path: &Path) -> Result<KeyFile, ConfigError> {
     })
 }
 
-/// Writes a new key file with mode 0600; an existing file stays untouched.
-pub fn write_new(path: &Path, file: &KeyFile) -> Result<(), ConfigError> {
-    let name = path.display();
+/// Creates the key file with mode 0600, still empty; an existing file stays
+/// untouched. `init` takes it before the setup token is spent.
+pub fn create_new(path: &Path) -> Result<File, ConfigError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -111,9 +111,17 @@ pub fn write_new(path: &Path, file: &KeyFile) -> Result<(), ConfigError> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut out = options
-        .open(path)
-        .map_err(|e| ConfigError(format!("cannot create key file {name}: {}", e.kind())))?;
+    options.open(path).map_err(|e| {
+        ConfigError(format!(
+            "cannot create key file {}: {}",
+            path.display(),
+            e.kind()
+        ))
+    })
+}
+
+/// Writes the content into the file from `create_new`.
+pub fn write(mut out: File, file: &KeyFile) -> Result<(), ConfigError> {
     let json = Zeroizing::new(
         serde_json::to_string_pretty(&Stored {
             version: file.version,
@@ -129,7 +137,7 @@ pub fn write_new(path: &Path, file: &KeyFile) -> Result<(), ConfigError> {
     out.write_all(json.as_bytes())
         .and_then(|()| out.write_all(b"\n"))
         .and_then(|()| out.sync_all())
-        .map_err(|e| ConfigError(format!("cannot write key file {name}: {}", e.kind())))
+        .map_err(|e| ConfigError(format!("cannot write key file: {}", e.kind())))
 }
 
 #[cfg(test)]
@@ -144,6 +152,10 @@ mod tests {
         let path = dir.join(name);
         let _ = fs::remove_file(&path);
         path
+    }
+
+    fn write_new(path: &Path, file: &KeyFile) -> Result<(), ConfigError> {
+        write(create_new(path)?, file)
     }
 
     fn sample() -> KeyFile {
@@ -177,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn write_new_refuses_an_existing_file() {
+    fn create_new_refuses_an_existing_file() {
         let path = temp("exists.json");
         fs::write(&path, "keep").unwrap();
         assert!(write_new(&path, &sample()).is_err());
@@ -186,7 +198,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn write_new_creates_mode_0600_and_read_refuses_0644() {
+    fn create_new_makes_mode_0600_and_read_refuses_0644() {
         use std::os::unix::fs::PermissionsExt;
         let path = temp("mode.json");
         write_new(&path, &sample()).unwrap();
