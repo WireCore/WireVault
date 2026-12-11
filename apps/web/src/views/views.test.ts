@@ -155,6 +155,7 @@ test('a sign-up that opens no session (SMTP) asks to confirm the mail', async ()
 const wirecloud: Instance = {
 	authMode: 'wirecloud',
 	wirecloudUrl: 'https://cloud.example.com',
+	wirecloudAppUrl: 'https://app.cloud.example.com',
 	registration: 'closed',
 	mail: false,
 	require2fa: false,
