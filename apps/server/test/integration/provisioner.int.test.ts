@@ -832,3 +832,18 @@ test('human sessions are unaffected', async () => {
 	expect(signedIn.statusCode).toBe(200);
 	expect(signedIn.headers['set-auth-token']).toBeUndefined();
 });
+
+test('get-session is not rate limited per address', async () => {
+	// Every page load reads it: many users behind one address must not get
+	// 429 (the web app takes it for signed out).
+	for (let i = 0; i < 150; i++) {
+		const response = await call('GET', '/api/auth/get-session', {
+			remoteAddress: '10.81.0.1',
+			headers: { cookie: owner.cookie },
+		});
+		expect([i, response.statusCode]).toEqual([i, 200]);
+		expect(response.json<{ user: { id: string } }>().user.id).toBe(
+			owner.id
+		);
+	}
+});
