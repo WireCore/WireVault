@@ -1,3 +1,5 @@
 @import 'tailwindcss';
 @import '@wirecore/wirelayer-vue/theme.css';
 @import '@wirecore/wirelayer-vue/fonts.css';
+/* Tailwind scans apps/web only; the shared components live outside it. */
+@source '../../../packages/ui/src';

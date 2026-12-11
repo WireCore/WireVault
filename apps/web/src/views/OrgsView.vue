@@ -3,7 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import { RouterLink, useRouter } from 'vue-router';
 	import { Alert, Button, Input } from '@wirecore/wirelayer-vue';
-	import { useErrorText } from '../components/vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';

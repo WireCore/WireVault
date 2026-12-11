@@ -10,8 +10,7 @@ import type {
 	TemplateDefFieldJs,
 	TemplateDefJs,
 } from '@wirevault/core-wasm';
-import en from '../../locales/en.json';
-import de from '../../locales/de.json';
+import { de, en } from '../../locales';
 
 const crypto = vi.hoisted(() => ({
 	lockAll: vi.fn().mockResolvedValue(undefined),

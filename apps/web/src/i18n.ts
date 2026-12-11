@@ -1,6 +1,5 @@
 import { createI18n } from 'vue-i18n';
-import en from './locales/en.json';
-import de from './locales/de.json';
+import { de, en } from './locales';
 
 // English is the source; the language chosen in Settings wins, otherwise
 // German follows the browser language.

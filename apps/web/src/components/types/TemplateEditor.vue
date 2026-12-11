@@ -23,7 +23,7 @@
 		type DataScope,
 	} from '@wirevault/client/stores/data';
 	import { FIELD_TYPES } from '../vault/editorModel';
-	import { useErrorText } from '../vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { DEFAULT_ICON, TEMPLATE_ICONS } from './templateIcons';
 
 	type Section = TemplateDefJs['sections'][number];

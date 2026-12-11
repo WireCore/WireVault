@@ -5,8 +5,7 @@ import { createI18n } from 'vue-i18n';
 import { h } from 'vue';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import type { ItemJs } from '@wirevault/core-wasm';
-import en from '../../locales/en.json';
-import de from '../../locales/de.json';
+import { de, en } from '../../locales';
 
 const crypto = vi.hoisted(() => ({
 	totpCode: vi.fn(),

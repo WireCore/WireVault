@@ -20,9 +20,13 @@
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import { FIELD_TYPES, emptyValue } from './editorModel';
-	import { plain, useTypeChoices, useTypeLabels } from './itemTypes';
+	import {
+		plain,
+		useTypeChoices,
+		useTypeLabels,
+	} from '@wirevault/ui/itemTypes';
 	import { canWrite } from './model';
-	import { useErrorText } from './errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldEditor from './FieldEditor.vue';
 
 	// A draft (revision 0) or an item to edit.

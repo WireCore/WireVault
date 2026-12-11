@@ -7,7 +7,7 @@
 		type AuditEventDto,
 		type MemberDto,
 	} from '@wirevault/client/lib/orgApi';
-	import { useErrorText } from '../vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 
 	const PAGE = 50;
 	const props = defineProps<{ orgId: string; members: MemberDto[] }>();

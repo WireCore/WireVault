@@ -12,7 +12,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
-	import { useErrorText } from '../components/vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import {
 		recoveryOrgs,

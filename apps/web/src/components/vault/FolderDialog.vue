@@ -10,7 +10,7 @@
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
 	import { useItemsStore, type Folder } from '@wirevault/client/stores/items';
-	import { useErrorText } from './errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { folderOptions } from './model';
 
 	const props = defineProps<{

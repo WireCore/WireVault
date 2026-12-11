@@ -33,8 +33,8 @@
 		type Filter,
 		type Sort,
 	} from '../components/vault/model';
-	import { useErrorText } from '../components/vault/errorText';
-	import { useTypeChoices } from '../components/vault/itemTypes';
+	import { useErrorText } from '@wirevault/ui/errorText';
+	import { useTypeChoices } from '@wirevault/ui/itemTypes';
 	import {
 		useDataStore,
 		type DataScope,

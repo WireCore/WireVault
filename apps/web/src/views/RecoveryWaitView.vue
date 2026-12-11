@@ -6,7 +6,7 @@
 	import AuthLayout from '../components/AuthLayout.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import Fingerprint from '../components/org/Fingerprint.vue';
-	import { useErrorText } from '../components/vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { getMyKeys, type PendingKey } from '@wirevault/client/lib/keysApi';
 	import {

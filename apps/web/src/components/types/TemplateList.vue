@@ -7,7 +7,7 @@
 		useDataStore,
 		type DataScope,
 	} from '@wirevault/client/stores/data';
-	import { useErrorText } from '../vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { iconOf } from './templateIcons';
 	import TemplateEditor from './TemplateEditor.vue';
 
