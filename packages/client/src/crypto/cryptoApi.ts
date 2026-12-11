@@ -24,6 +24,27 @@ import { createWorkerClient } from './workerClient';
 
 type Call = <T>(request: object) => Promise<T>;
 
+/// Answers one core request `{ type, args }` (see crypto.worker.ts) with its
+/// result. The web app's backend is a Web Worker (`createWorkerClient`); a
+/// host without workers (an MV3 service worker) can answer the same requests
+/// in-process.
+export type CryptoBackend = Call;
+
+let createBackend: () => CryptoBackend = () => {
+	throw new Error('createClient has not set a crypto backend');
+};
+let createImportWorker: (() => Worker) | undefined;
+
+/// Sets how the crypto backend starts (on the first call) and, for the
+/// import and export files, how an import worker starts.
+export function setCryptoBackend(
+	backend: () => CryptoBackend,
+	importWorker?: () => Worker
+) {
+	createBackend = backend;
+	createImportWorker = importWorker;
+}
+
 /// The WASM exports of the account functions as promises. Secret keys stay in
 /// the worker; the page only sees handles (`number`).
 export function createCryptoApi(call: Call) {
@@ -552,9 +573,8 @@ export function createImportApi(call: Call) {
 export type ImportApi = ReturnType<typeof createImportApi>;
 
 export function openImportSession() {
-	const worker = new Worker(new URL('./import.worker.ts', import.meta.url), {
-		type: 'module',
-	});
+	if (!createImportWorker) throw new Error('no import worker configured');
+	const worker = createImportWorker();
 	return {
 		api: createImportApi(createWorkerClient(worker)),
 		terminate: () => worker.terminate(),
@@ -564,11 +584,7 @@ export function openImportSession() {
 // The worker starts with the first call, not with the import.
 let call: Call | undefined;
 const api = createCryptoApi((request) => {
-	call ??= createWorkerClient(
-		new Worker(new URL('./crypto.worker.ts', import.meta.url), {
-			type: 'module',
-		})
-	);
+	call ??= createBackend();
 	return call(request);
 });
 // Nothing to lock while the worker never ran: do not start it for that.

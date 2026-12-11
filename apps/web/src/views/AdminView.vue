@@ -12,9 +12,9 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
-	import * as adminApi from '../lib/adminApi';
-	import { errorCode } from '../lib/errors';
-	import { useSessionStore } from '../stores/session';
+	import * as adminApi from '@wirevault/client/lib/adminApi';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const { t } = useI18n();
 	const router = useRouter();

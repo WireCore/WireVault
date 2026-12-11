@@ -2,9 +2,12 @@
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import { useDataStore } from '../../stores/data';
-	import { useItemsStore, type DecryptedItem } from '../../stores/items';
-	import { useOrgsStore } from '../../stores/orgs';
+	import { useDataStore } from '@wirevault/client/stores/data';
+	import {
+		useItemsStore,
+		type DecryptedItem,
+	} from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useErrorText } from './errorText';
 	import { canWrite } from './model';
 

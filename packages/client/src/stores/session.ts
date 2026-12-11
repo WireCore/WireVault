@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { authClient } from '../lib/authClient';
+import { apiUrl } from '../lib/http';
 import { useVaultStore } from './vault';
 
 export type Instance = {
@@ -48,7 +49,7 @@ export const useSessionStore = defineStore('session', () => {
 	async function load() {
 		const [session, response] = await Promise.all([
 			authClient.getSession(),
-			fetch('/api/v1/instance'),
+			fetch(apiUrl('/api/v1/instance')),
 		]);
 		user.value = (session.data?.user as SessionUser | undefined) ?? null;
 		instance.value = response.ok

@@ -19,16 +19,18 @@ const authClient = vi.hoisted(() => ({
 	},
 }));
 vi.mock('../../lib/authClient', () => ({ authClient }));
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
-vi.mock('../../lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { lockAll: vi.fn() },
+}));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import LoginView from '../../views/LoginView.vue';
 import RecoverView from '../../views/RecoverView.vue';
 import SettingsView from '../../views/SettingsView.vue';
 import TwoFactorSettings from './TwoFactorSettings.vue';
 import { reauthenticate, reauthenticateWithPasskey } from '../../lib/reauth';
-import { useSessionStore } from '../../stores/session';
-import { useVaultStore } from '../../stores/vault';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const pages = ['home', 'login', 'unlock', 'recovery-codes'].map((name) => ({
 	path: `/${name}`,

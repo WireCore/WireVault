@@ -8,9 +8,9 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import { authClient } from '../../lib/authClient';
-	import { orgCall } from '../../lib/orgAuth';
-	import type { MemberDto } from '../../lib/orgApi';
-	import type { OrgRole } from '../../lib/vaultApi';
+	import { orgCall } from '@wirevault/client/lib/orgAuth';
+	import type { MemberDto } from '@wirevault/client/lib/orgApi';
+	import type { OrgRole } from '@wirevault/client/lib/vaultApi';
 	import { useOrgErrorText } from './errorText';
 	import Fingerprint from './Fingerprint.vue';
 

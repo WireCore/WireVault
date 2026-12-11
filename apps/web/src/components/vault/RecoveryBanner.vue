@@ -2,8 +2,8 @@
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import { useRecoveryStore } from '../../stores/recovery';
-	import { useVaultStore } from '../../stores/vault';
+	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useErrorText } from './errorText';
 
 	// Unlocked with the active key while a recovery key waits: whoever asked

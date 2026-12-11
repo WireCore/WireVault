@@ -4,9 +4,9 @@
 	import { RouterLink, useRouter } from 'vue-router';
 	import { Alert, Button, Input } from '@wirecore/wirelayer-vue';
 	import { useErrorText } from '../components/vault/errorText';
-	import { useItemsStore } from '../stores/items';
-	import { useOrgsStore } from '../stores/orgs';
-	import { useSessionStore } from '../stores/session';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const { t } = useI18n();
 	const router = useRouter();

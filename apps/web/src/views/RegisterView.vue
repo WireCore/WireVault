@@ -5,7 +5,7 @@
 	import { Alert } from '@wirecore/wirelayer-vue';
 	import AuthForm from '../components/AuthForm.vue';
 	import AuthLayout from '../components/AuthLayout.vue';
-	import { useSessionStore } from '../stores/session';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const { t } = useI18n();
 	const route = useRoute();

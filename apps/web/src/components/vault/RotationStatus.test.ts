@@ -10,13 +10,13 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
 	confirm: ui.confirm,
 }));
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: {} }));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: {} }));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../../lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import RotationStatus from './RotationStatus.vue';
-import { useItemsStore } from '../../stores/items';
-import { useRotationStore } from '../../stores/rotation';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useRotationStore } from '@wirevault/client/stores/rotation';
 
 const apiError = (code: string) =>
 	Object.assign(new Error(code), { code, status: 409 });

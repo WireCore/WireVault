@@ -37,11 +37,11 @@ const api = vi.hoisted(() => ({
 }));
 const ui = vi.hoisted(() => ({ toast: vi.fn(), confirm: vi.fn() }));
 const jsqr = vi.hoisted(() => vi.fn());
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
-vi.mock('../../lib/vaultApi', () => api);
-vi.mock('../../lib/http', () => http);
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('@wirevault/client/lib/vaultApi', () => api);
+vi.mock('@wirevault/client/lib/http', () => http);
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../../stores/vault', () => ({
+vi.mock('@wirevault/client/stores/vault', () => ({
 	useVaultStore: () => ({
 		unlockedKeys: () => ({ handle: 1, publicKey: new Uint8Array(32) }),
 		sealed: [],
@@ -57,9 +57,12 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 
 import { FileUpload } from '@wirecore/wirelayer-vue';
 import ItemEditor from './ItemEditor.vue';
-import { useItemsStore, type DecryptedItem } from '../../stores/items';
-import { useSessionStore } from '../../stores/session';
-import { useHealthStore } from '../../stores/health';
+import {
+	useItemsStore,
+	type DecryptedItem,
+} from '@wirevault/client/stores/items';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useHealthStore } from '@wirevault/client/stores/health';
 
 const field = (id: string, type: string, value: unknown = '', extra = {}) => ({
 	id,

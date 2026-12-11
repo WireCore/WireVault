@@ -1,8 +1,8 @@
 import { useI18n } from 'vue-i18n';
-import { errorCode } from '../../lib/errors';
-import { useItemsStore } from '../../stores/items';
-import { useOrgsStore } from '../../stores/orgs';
-import { useTeamsStore } from '../../stores/teams';
+import { errorCode } from '@wirevault/client/lib/errors';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
+import { useTeamsStore } from '@wirevault/client/stores/teams';
 import { useErrorText } from '../vault/errorText';
 
 /// Like `useErrorText`, but O-LM (the last manager of a vault) names the

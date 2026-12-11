@@ -1,8 +1,8 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { FieldJs, SectionJs } from '@wirevault/core-wasm';
-import { useDataStore } from '../../stores/data';
-import { useItemsStore } from '../../stores/items';
+import { useDataStore } from '@wirevault/client/stores/data';
+import { useItemsStore } from '@wirevault/client/stores/items';
 
 export const BUILTIN_TYPES = [
 	'login',

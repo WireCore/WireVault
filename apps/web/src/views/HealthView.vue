@@ -2,8 +2,8 @@
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import { useHealthStore } from '../stores/health';
-	import { useItemsStore } from '../stores/items';
+	import { useHealthStore } from '@wirevault/client/stores/health';
+	import { useItemsStore } from '@wirevault/client/stores/items';
 
 	const { t } = useI18n();
 	const health = useHealthStore();

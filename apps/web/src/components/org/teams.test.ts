@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
-import type { OrgRole } from '../../lib/vaultApi';
+import type { OrgRole } from '@wirevault/client/lib/vaultApi';
 import en from '../../locales/en.json';
 import de from '../../locales/de.json';
 
@@ -15,10 +15,10 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
 	confirm: ui.confirm,
 }));
-vi.mock('../../lib/teamApi', () => teamApi);
+vi.mock('@wirevault/client/lib/teamApi', () => teamApi);
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../../lib/keysApi', () => ({}));
-vi.mock('../../crypto/cryptoApi', () => ({
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: {
 		lockAll: vi.fn(),
 		fingerprint: vi.fn(
@@ -28,9 +28,9 @@ vi.mock('../../crypto/cryptoApi', () => ({
 }));
 
 import TeamList from './TeamList.vue';
-import { useItemsStore } from '../../stores/items';
-import { useOrgsStore } from '../../stores/orgs';
-import { useTeamsStore } from '../../stores/teams';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
+import { useTeamsStore } from '@wirevault/client/stores/teams';
 
 const team = (over: object) => ({
 	id: 't1',

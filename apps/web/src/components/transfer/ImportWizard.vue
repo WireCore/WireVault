@@ -26,9 +26,9 @@
 		type ImportOutcome,
 		type ImportProgress,
 	} from '../../lib/transfer';
-	import { useItemsStore } from '../../stores/items';
-	import { useSessionStore } from '../../stores/session';
-	import { useVaultStore } from '../../stores/vault';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useSessionStore } from '@wirevault/client/stores/session';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { canWrite, targetVault } from '../vault/model';
 	import CsvMapping from './CsvMapping.vue';
 	import { useTransferError } from './transferError';

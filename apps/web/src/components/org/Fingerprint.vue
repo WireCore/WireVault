@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { ref, watchEffect } from 'vue';
-	import { cryptoApi } from '../../crypto/cryptoApi';
-	import { fromB64 } from '../../lib/vaultApi';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import { fromB64 } from '@wirevault/client/lib/vaultApi';
 
 	// The file name is fixed by the plan; the rule wants two words.
 	defineOptions({ name: 'KeyFingerprint' });

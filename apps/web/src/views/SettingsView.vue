@@ -16,14 +16,14 @@
 	import TemplateList from '../components/types/TemplateList.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
 	import { useErrorText } from '../components/vault/errorText';
-	import { errorCode } from '../lib/errors';
-	import { useRecoveryStore } from '../stores/recovery';
-	import { useSessionStore } from '../stores/session';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 	import {
 		autoLockMinutes,
 		setAutoLockMinutes,
 		useVaultStore,
-	} from '../stores/vault';
+	} from '@wirevault/client/stores/vault';
 
 	const { t, locale } = useI18n();
 	const errorText = useErrorText();

@@ -2,10 +2,10 @@
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, Input } from '@wirecore/wirelayer-vue';
-	import type { MemberDto } from '../../lib/orgApi';
-	import { listTeams } from '../../lib/teamApi';
-	import type { OrgRole } from '../../lib/vaultApi';
-	import { useTeamsStore } from '../../stores/teams';
+	import type { MemberDto } from '@wirevault/client/lib/orgApi';
+	import { listTeams } from '@wirevault/client/lib/teamApi';
+	import type { OrgRole } from '@wirevault/client/lib/vaultApi';
+	import { useTeamsStore } from '@wirevault/client/stores/teams';
 	import RotationStatus from '../vault/RotationStatus.vue';
 	import { useOrgErrorText } from './errorText';
 	import TeamView from './TeamView.vue';

@@ -30,11 +30,11 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
 	confirm: ui.confirm,
 }));
-vi.mock('../../lib/orgApi', () => org);
+vi.mock('@wirevault/client/lib/orgApi', () => org);
 vi.mock('../../lib/authClient', () => ({ authClient: auth }));
 vi.mock('../../lib/reauth', () => ({ reauthenticate }));
-vi.mock('../../lib/keysApi', () => ({}));
-vi.mock('../../crypto/cryptoApi', () => ({
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: {
 		lockAll: vi.fn(),
 		fingerprint: vi.fn(
@@ -49,9 +49,9 @@ import MemberList from './MemberList.vue';
 import OrgSettings from './OrgSettings.vue';
 import ProvisionerSettings from './ProvisionerSettings.vue';
 import RecoveryNotice from './RecoveryNotice.vue';
-import { useItemsStore } from '../../stores/items';
-import { useOrgsStore, type OrgInfo } from '../../stores/orgs';
-import { useSessionStore } from '../../stores/session';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore, type OrgInfo } from '@wirevault/client/stores/orgs';
+import { useSessionStore } from '@wirevault/client/stores/session';
 
 const pages = ['orgs'].map((name) => ({
 	path: `/${name}`,

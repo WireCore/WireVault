@@ -9,7 +9,7 @@
 		Input,
 	} from '@wirecore/wirelayer-vue';
 	import type { GeneratedJs } from '@wirevault/core-wasm';
-	import { cryptoApi } from '../../crypto/cryptoApi';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ apply: [value: string] }>();

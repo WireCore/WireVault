@@ -10,7 +10,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
 	import { returnTo } from '../lib/returnTo';
-	import { useVaultStore } from '../stores/vault';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 
 	const { t } = useI18n();
 	const route = useRoute();

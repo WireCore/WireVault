@@ -16,9 +16,12 @@
 		TemplateDefFieldJs,
 		TemplateDefJs,
 	} from '@wirevault/core-wasm';
-	import { cryptoApi } from '../../crypto/cryptoApi';
-	import { uuidv7 } from '../../lib/uuid';
-	import { useDataStore, type DataScope } from '../../stores/data';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import { uuidv7 } from '@wirevault/client/lib/uuid';
+	import {
+		useDataStore,
+		type DataScope,
+	} from '@wirevault/client/stores/data';
 	import { FIELD_TYPES } from '../vault/editorModel';
 	import { useErrorText } from '../vault/errorText';
 	import { DEFAULT_ICON, TEMPLATE_ICONS } from './templateIcons';

@@ -5,7 +5,10 @@ import { createI18n } from 'vue-i18n';
 import { h } from 'vue';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import type { ExportPayloadJs, ItemJs } from '@wirevault/core-wasm';
-import type { HistoryEntryDto, ImportItem } from '../../lib/vaultApi';
+import type {
+	HistoryEntryDto,
+	ImportItem,
+} from '@wirevault/client/lib/vaultApi';
 import en from '../../locales/en.json';
 import de from '../../locales/de.json';
 
@@ -65,16 +68,16 @@ const api = vi.hoisted(() => ({
 		>(),
 }));
 const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
-vi.mock('../../crypto/cryptoApi', () => ({
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: crypto,
 	openImportSession: () => ({ api: importApi, terminate }),
 }));
-vi.mock('../../lib/vaultApi', async (original) => ({
+vi.mock('@wirevault/client/lib/vaultApi', async (original) => ({
 	...(await original<object>()),
 	...api,
 }));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../../stores/vault', async () => {
+vi.mock('@wirevault/client/stores/vault', async () => {
 	const { defineStore } = await import('pinia');
 	const { ref } = await import('vue');
 	return {
@@ -95,9 +98,9 @@ import { FileUpload } from '@wirecore/wirelayer-vue';
 import ExportPanel from './ExportPanel.vue';
 import ImportWizard from './ImportWizard.vue';
 import FieldView from '../vault/FieldView.vue';
-import { useItemsStore } from '../../stores/items';
-import { useSessionStore } from '../../stores/session';
-import { useVaultStore } from '../../stores/vault';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const STRONG = 'Zebra-Quilt-Ocean-Lamp-Rocket-42';
 const login = (title: string): ItemJs => ({
@@ -858,7 +861,7 @@ test('transfer texts exist in en and de', () => {
 });
 
 test('csv preview keeps quoted delimiters and line breaks and skips the header', async () => {
-	const { csvPreview } = await import('../../crypto/csvPreview');
+	const { csvPreview } = await import('@wirevault/client/crypto/csvPreview');
 	const file = new TextEncoder().encode(
 		'﻿a;b\r\n"x;1";"two\nlines"\r\n\r\n"q""t";z\n'
 	);

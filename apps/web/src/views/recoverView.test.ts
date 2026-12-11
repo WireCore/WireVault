@@ -16,11 +16,11 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
 	confirm: ui.confirm,
 }));
-vi.mock('../lib/keysApi', () => keys);
-vi.mock('../lib/recoveryApi', () => api);
+vi.mock('@wirevault/client/lib/keysApi', () => keys);
+vi.mock('@wirevault/client/lib/recoveryApi', () => api);
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
 vi.mock('../lib/reauth', () => ({ reauthenticate: vi.fn() }));
-vi.mock('../crypto/cryptoApi', () => ({
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: {
 		lockAll: vi.fn(),
 		fingerprint: vi.fn(async () => 'aaaa bbbb'),
@@ -32,10 +32,10 @@ import RecoveryBanner from '../components/vault/RecoveryBanner.vue';
 import RecoveryRequests from '../components/org/RecoveryRequests.vue';
 import RecoverView from './RecoverView.vue';
 import RecoveryWaitView from './RecoveryWaitView.vue';
-import { cryptoApi } from '../crypto/cryptoApi';
-import { useRecoveryStore } from '../stores/recovery';
-import { useSessionStore } from '../stores/session';
-import { useVaultStore } from '../stores/vault';
+import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+import { useRecoveryStore } from '@wirevault/client/stores/recovery';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const STRONG = 'correct horse battery staple 42!';
 const apiError = (code: string, status: number) =>

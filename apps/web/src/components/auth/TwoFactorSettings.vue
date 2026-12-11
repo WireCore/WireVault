@@ -10,8 +10,8 @@
 		QrCode,
 	} from '@wirecore/wirelayer-vue';
 	import { authClient } from '../../lib/authClient';
-	import { errorCode } from '../../lib/errors';
-	import { useSessionStore } from '../../stores/session';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 	import BackupCodes from './BackupCodes.vue';
 	import ReauthPrompt from './ReauthPrompt.vue';
 

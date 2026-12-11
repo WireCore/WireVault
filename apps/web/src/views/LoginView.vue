@@ -7,7 +7,7 @@
 	import AuthLayout from '../components/AuthLayout.vue';
 	import { authClient } from '../lib/authClient';
 	import { signInWithWireCloud } from '../lib/reauth';
-	import { useSessionStore } from '../stores/session';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const i18n = useI18n();
 	const { t } = i18n;

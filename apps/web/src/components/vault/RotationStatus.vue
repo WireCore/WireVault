@@ -2,8 +2,8 @@
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
-	import { useItemsStore } from '../../stores/items';
-	import { useRotationStore } from '../../stores/rotation';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useRotationStore } from '@wirevault/client/stores/rotation';
 	import { useErrorText } from './errorText';
 
 	// The rotation of a vault, team, org or own membership key (`id`: the

@@ -7,11 +7,15 @@ vi.mock('./lib/authClient', () => ({
 	authClient: { getSession: () => getSession(), signOut: vi.fn() },
 }));
 const getMyKeys = vi.fn<() => Promise<unknown>>();
-vi.mock('./lib/keysApi', () => ({ getMyKeys: () => getMyKeys() }));
-vi.mock('./crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
+vi.mock('@wirevault/client/lib/keysApi', () => ({
+	getMyKeys: () => getMyKeys(),
+}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { lockAll: vi.fn() },
+}));
 
 import { createAppRouter } from './router';
-import { useVaultStore } from './stores/vault';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 function instance(registration: string) {
 	vi.stubGlobal(

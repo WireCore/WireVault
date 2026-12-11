@@ -13,7 +13,7 @@
 		type CollectionDef,
 		type DataEntry,
 		type DataScope,
-	} from '../../stores/data';
+	} from '@wirevault/client/stores/data';
 	import { useErrorText } from './errorText';
 
 	const props = defineProps<{

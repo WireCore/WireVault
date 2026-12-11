@@ -9,13 +9,13 @@ const api = vi.hoisted(() => ({
 	revokeSession: vi.fn(),
 	revokeOtherSessions: vi.fn(),
 }));
-vi.mock('../../lib/sessionApi', async (original) => ({
+vi.mock('@wirevault/client/lib/sessionApi', async (original) => ({
 	...(await original<object>()),
 	...api,
 }));
 
 import SessionList from './SessionList.vue';
-import { describeAgent } from '../../lib/sessionApi';
+import { describeAgent } from '@wirevault/client/lib/sessionApi';
 
 const row = (id: string, current: boolean, userAgent: string | null) => ({
 	id,

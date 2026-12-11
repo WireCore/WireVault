@@ -71,7 +71,7 @@ export default defineConfig(
 	},
 	{
 		// Secret bytes must stay inside WASM; apps only get opaque handles.
-		files: ['apps/**/*.{ts,vue}'],
+		files: ['apps/**/*.{ts,vue}', 'packages/client/**/*.ts'],
 		rules: {
 			'no-restricted-imports': [
 				'error',

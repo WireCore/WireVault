@@ -20,15 +20,17 @@ const authClient = vi.hoisted(() => ({
 	},
 }));
 vi.mock('../../lib/authClient', () => ({ authClient }));
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
-vi.mock('../../lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { lockAll: vi.fn() },
+}));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import LoginView from '../../views/LoginView.vue';
 import SettingsView from '../../views/SettingsView.vue';
 import TwoFactorSettings from './TwoFactorSettings.vue';
 import { reauthenticate } from '../../lib/reauth';
-import { useSessionStore } from '../../stores/session';
-import { useVaultStore } from '../../stores/vault';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 const URI = `otpauth://totp/WireVault:a%40b.c?secret=${SECRET}&issuer=WireVault`;

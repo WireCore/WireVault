@@ -2,7 +2,7 @@
 	import { onBeforeUnmount, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { CopyButton } from '@wirecore/wirelayer-vue';
-	import { cryptoApi } from '../../crypto/cryptoApi';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 
 	const props = defineProps<{ secret: string; label: string }>();
 	const emit = defineEmits<{ copied: [] }>();

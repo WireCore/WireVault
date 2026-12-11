@@ -8,18 +8,18 @@ import en from '../locales/en.json';
 const run = vi.hoisted(() => vi.fn());
 const clearExposure = vi.hoisted(() => vi.fn());
 const role = vi.hoisted(() => ({ value: 'manage' }));
-vi.mock('../stores/items', () => ({
+vi.mock('@wirevault/client/stores/items', () => ({
 	useItemsStore: () => ({
 		vaults: [{ id: 'v', name: 'Ops', role: role.value }],
 		items: new Map([['a', { item: { title: 'Mail' } }]]),
 		clearExposure,
 	}),
 }));
-vi.mock('../lib/health', () => ({}));
-vi.mock('../lib/passwordStrength', () => ({}));
+vi.mock('@wirevault/client/lib/health', () => ({}));
+vi.mock('@wirevault/client/lib/passwordStrength', () => ({}));
 
 import HealthView from './HealthView.vue';
-import { useHealthStore } from '../stores/health';
+import { useHealthStore } from '@wirevault/client/stores/health';
 
 beforeEach(() => setActivePinia(createPinia()));
 

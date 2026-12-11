@@ -8,13 +8,16 @@
 		type SidebarNavItem,
 		type TreeNode,
 	} from '@wirecore/wirelayer-vue';
-	import type { Folder, VaultInfo } from '../../stores/items';
-	import type { OrgInfo } from '../../stores/orgs';
+	import type { Folder, VaultInfo } from '@wirevault/client/stores/items';
+	import type { OrgInfo } from '@wirevault/client/stores/orgs';
 	import type { Filter } from './model';
 	import { BUILTIN_TYPES } from './itemTypes';
 	import RotationStatus from './RotationStatus.vue';
-	import { useDataStore, type DataScope } from '../../stores/data';
-	import { useRotationStore } from '../../stores/rotation';
+	import {
+		useDataStore,
+		type DataScope,
+	} from '@wirevault/client/stores/data';
+	import { useRotationStore } from '@wirevault/client/stores/rotation';
 
 	// The file name is fixed by the plan; the rule wants two words.
 	defineOptions({ name: 'VaultSidebar' });

@@ -8,10 +8,13 @@
 	import Fingerprint from '../components/org/Fingerprint.vue';
 	import { useErrorText } from '../components/vault/errorText';
 	import { authClient } from '../lib/authClient';
-	import { orgCall } from '../lib/orgAuth';
-	import { getOrgInvitation, type OrgInvitationInfo } from '../lib/orgApi';
-	import { useItemsStore } from '../stores/items';
-	import { useSessionStore } from '../stores/session';
+	import { orgCall } from '@wirevault/client/lib/orgAuth';
+	import {
+		getOrgInvitation,
+		type OrgInvitationInfo,
+	} from '@wirevault/client/lib/orgApi';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const { t } = useI18n();
 	const route = useRoute();

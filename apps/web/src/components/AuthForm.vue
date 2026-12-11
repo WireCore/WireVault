@@ -10,9 +10,9 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import { authClient } from '../lib/authClient';
-	import { errorCode } from '../lib/errors';
+	import { errorCode } from '@wirevault/client/lib/errors';
 	import TotpStep from './auth/TotpStep.vue';
-	import { useSessionStore } from '../stores/session';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	// `setup` and `register` create an account (register with an invite
 	// token), `login` signs in. All three use the login password.

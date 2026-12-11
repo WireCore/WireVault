@@ -5,9 +5,9 @@ import {
 	type RouterHistory,
 } from 'vue-router';
 import { watch } from 'vue';
-import { ApiError } from './lib/errors';
-import { useSessionStore } from './stores/session';
-import { useVaultStore } from './stores/vault';
+import { ApiError } from '@wirevault/client/lib/errors';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const vaultView = () => import('./views/VaultView.vue');
 

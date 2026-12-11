@@ -15,14 +15,16 @@ const admin = vi.hoisted(() => ({
 }));
 const reauthenticate = vi.hoisted(() => vi.fn());
 const resetPassword = vi.hoisted(() => vi.fn());
-vi.mock('../lib/adminApi', () => admin);
+vi.mock('@wirevault/client/lib/adminApi', () => admin);
 vi.mock('../lib/reauth', () => ({ reauthenticate }));
-vi.mock('../lib/keysApi', () => ({}));
-vi.mock('../lib/sessionApi', () => ({
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/lib/sessionApi', () => ({
 	listSessions: vi.fn(async () => []),
 	describeAgent: vi.fn(() => ''),
 }));
-vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { lockAll: vi.fn() },
+}));
 vi.mock('../lib/authClient', () => ({
 	authClient: {
 		resetPassword,
@@ -37,8 +39,8 @@ vi.mock('../lib/authClient', () => ({
 import SettingsView from './SettingsView.vue';
 import AdminView from './AdminView.vue';
 import ResetPasswordView from './ResetPasswordView.vue';
-import { useSessionStore } from '../stores/session';
-import { useVaultStore } from '../stores/vault';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const pages = ['home', 'login', 'recovery-codes'].map((name) => ({
 	path: `/${name}`,

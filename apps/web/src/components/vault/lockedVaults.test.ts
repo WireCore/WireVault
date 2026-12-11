@@ -11,12 +11,12 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 }));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('../../lib/reauth', () => ({ reauthenticate: vi.fn() }));
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: {} }));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: {} }));
 
 import LockedVaults from './LockedVaults.vue';
 import ReauthPrompt from '../auth/ReauthPrompt.vue';
-import { useItemsStore } from '../../stores/items';
-import { useVaultStore } from '../../stores/vault';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const apiError = (code: string, status: number) =>
 	Object.assign(new Error(code), { code, status });

@@ -10,15 +10,15 @@
 		Field,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
-	import { score } from '../../lib/passwordStrength';
+	import { score } from '@wirevault/client/lib/passwordStrength';
 	import {
 		exportCsvFile,
 		exportEncrypted,
 		useTransferJob,
 	} from '../../lib/transfer';
-	import { useItemsStore } from '../../stores/items';
-	import { useOrgsStore } from '../../stores/orgs';
-	import { useSessionStore } from '../../stores/session';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useTransferError } from './transferError';
 
 	// Same rule as for the master password.

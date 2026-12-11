@@ -10,12 +10,15 @@
 		toast,
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs, ItemJs, SectionJs } from '@wirevault/core-wasm';
-	import { cryptoApi } from '../../crypto/cryptoApi';
-	import { errorCode } from '../../lib/errors';
-	import { uuidv7 } from '../../lib/uuid';
-	import { useDataStore } from '../../stores/data';
-	import { useHealthStore } from '../../stores/health';
-	import { useItemsStore, type DecryptedItem } from '../../stores/items';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import { uuidv7 } from '@wirevault/client/lib/uuid';
+	import { useDataStore } from '@wirevault/client/stores/data';
+	import { useHealthStore } from '@wirevault/client/stores/health';
+	import {
+		useItemsStore,
+		type DecryptedItem,
+	} from '@wirevault/client/stores/items';
 	import { FIELD_TYPES, emptyValue } from './editorModel';
 	import { plain, useTypeChoices, useTypeLabels } from './itemTypes';
 	import { canWrite } from './model';

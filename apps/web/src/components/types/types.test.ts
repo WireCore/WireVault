@@ -19,18 +19,22 @@ const items = vi.hoisted(() => ({
 	grantTeam: vi.fn(),
 }));
 const orgs = vi.hoisted(() => ({ orgs: [] as object[] }));
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../../stores/items', () => ({ useItemsStore: () => items }));
-vi.mock('../../stores/orgs', () => ({ useOrgsStore: () => orgs }));
-vi.mock('../../stores/teams', () => ({
+vi.mock('@wirevault/client/stores/items', () => ({
+	useItemsStore: () => items,
+}));
+vi.mock('@wirevault/client/stores/orgs', () => ({ useOrgsStore: () => orgs }));
+vi.mock('@wirevault/client/stores/teams', () => ({
 	useTeamsStore: () => ({ teams: () => [] }),
 }));
-vi.mock('../../stores/vault', () => ({ useVaultStore: () => ({}) }));
+vi.mock('@wirevault/client/stores/vault', () => ({
+	useVaultStore: () => ({}),
+}));
 
 import TemplateEditor from './TemplateEditor.vue';
 import TemplateList from './TemplateList.vue';
-import type { DataScope } from '../../stores/data';
+import type { DataScope } from '@wirevault/client/stores/data';
 
 const template = (over: Partial<TemplateDefJs> = {}): TemplateDefJs => ({
 	kind: 'template',

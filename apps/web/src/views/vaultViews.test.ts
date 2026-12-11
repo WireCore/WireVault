@@ -5,12 +5,14 @@ import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import en from '../locales/en.json';
 
-vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { lockAll: vi.fn() },
+}));
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import RecoveryCodesView from './RecoveryCodesView.vue';
-import { useVaultStore } from '../stores/vault';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const CODES = Array.from(
 	{ length: 8 },

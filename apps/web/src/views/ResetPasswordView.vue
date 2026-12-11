@@ -10,7 +10,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
 	import { authClient } from '../lib/authClient';
-	import { errorCode } from '../lib/errors';
+	import { errorCode } from '@wirevault/client/lib/errors';
 
 	const i18n = useI18n();
 	const t = i18n.t.bind(i18n);
