@@ -30,8 +30,9 @@ import { Prisma } from '../generated/prisma/client';
 type Tx = Prisma.TransactionClient;
 type MemberRef = { id: string; organizationId: string; userId: string };
 type Team = { id: string; organizationId: string };
-/// What caused a change: an event (with its id) or a sign-in.
-export type Source = { eventId?: string };
+/// What caused a change: an event (with its id and, for
+/// `membership.revoked`, its `at`) or a sign-in.
+export type Source = { eventId?: string; at?: Date };
 
 const audited = (source: Source) => ({
 	source: 'wirecloud',
@@ -242,8 +243,9 @@ export async function alignRole(
 /// The membership becomes dormant (no-op if it is): its key and recovery
 /// requests go, it leaves every team of the organisation, and what it could
 /// open is stale (the org key if it ever held it, the team keys it holds
-/// wraps of, the vaults with a grant to it); grants and wraps stay. Call it
-/// under the org lock.
+/// wraps of, the vaults with a grant to it); grants and wraps stay. With
+/// `source.at` it keeps that time and the teams it left for
+/// `wakeMembership`. Call it under the org lock.
 export async function revokeMembership(
 	tx: Tx,
 	member: MemberRef & { dormantAt: Date | null },
@@ -254,9 +256,24 @@ export async function revokeMembership(
 	// Requests first, as in `revokeMember`.
 	await tx.keyRequest.deleteMany({ where: { orgId, memberId: member.id } });
 	await tx.recoveryRequest.deleteMany({ where: { memberId: member.id } });
+	const left =
+		source.at &&
+		(
+			await tx.teamMember.findMany({
+				where: {
+					userId: member.userId,
+					team: { organizationId: orgId },
+				},
+				select: { teamId: true },
+			})
+		).map((t) => t.teamId);
 	await tx.member.update({
 		where: { id: member.id },
-		data: { dormantAt: new Date() },
+		data: {
+			dormantAt: new Date(),
+			revokedAt: source.at ?? null,
+			revokedTeams: left ?? Prisma.DbNull,
+		},
 	});
 	const teams = await tx.team.findMany({
 		where: { organizationId: orgId },
@@ -280,6 +297,43 @@ export async function revokeMembership(
 		targetType: 'member',
 		targetId: member.id,
 		data: audited(source),
+	});
+}
+
+/// Wakes a membership the end of a booking made dormant: like a sign-in
+/// does, but without the `members` limit (it was a member already), with
+/// the teams it left back unless they are dormant now. Call it under the
+/// org lock.
+export async function wakeMembership(
+	tx: Tx,
+	member: MemberRef & { revokedTeams: Prisma.JsonValue },
+	source: { eventId: string; revokedBy?: string }
+) {
+	const orgId = member.organizationId;
+	await tx.member.update({
+		where: { id: member.id },
+		data: { dormantAt: null, revokedAt: null, revokedTeams: Prisma.DbNull },
+	});
+	await join(tx, member, null, audited(source));
+	await requestOrgKey(tx, orgId, member.id);
+	const teams = await tx.team.findMany({
+		where: {
+			id: { in: (member.revokedTeams ?? []) as string[] },
+			organizationId: orgId,
+			dormantAt: null,
+		},
+	});
+	for (const team of teams) await addToTeam(tx, team, member, source);
+	await record(tx, {
+		orgId,
+		actorUserId: null,
+		action: 'member.wake',
+		targetType: 'member',
+		targetId: member.id,
+		data: {
+			...audited(source),
+			...(source.revokedBy && { revokedBy: source.revokedBy }),
+		},
 	});
 }
 
@@ -380,7 +434,11 @@ async function applyCompany(
 		member = member
 			? await tx.member.update({
 					where: { id: member.id },
-					data: { dormantAt: null },
+					data: {
+						dormantAt: null,
+						revokedAt: null,
+						revokedTeams: Prisma.DbNull,
+					},
 				})
 			: await tx.member.create({
 					data: {
