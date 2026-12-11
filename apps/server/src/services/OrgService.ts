@@ -52,7 +52,9 @@ export async function requireMember(
 /// no org grant either. A vault whose org grant is still a pending `vault_org`
 /// request counts as without one. With an exclusion only vaults the excluded
 /// grants manage (directly or through a team that loses its last holder) are
-/// reported. Locks the org key row first, so that two changes cannot each
+/// reported. Data vaults never count: their all-members team grant keeps them
+/// shared, and a hidden vault must not block a leave or removal. Locks the
+/// org key row first, so that two changes cannot each
 /// leave the other as last manager; call it at the start of the transaction
 /// that makes the change.
 export async function lastManagerViolations(
@@ -103,6 +105,7 @@ export async function lastManagerViolations(
 	const vaults = await tx.vault.findMany({
 		where: {
 			ownerOrgId: orgId,
+			dataFor: null,
 			AND: [
 				{
 					grants: {

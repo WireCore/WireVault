@@ -6,6 +6,7 @@ import {
 	exposeVaults,
 	lockOrg,
 	requireAccess,
+	teamGrantee,
 	type Role,
 } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -101,7 +102,7 @@ export async function list(userId: string, vaultId: string) {
 /// while its key is stale). The org lock
 /// comes first, so that a removal either sees the new grant or is seen here;
 /// `keyVersion` is checked against the vault as read after it. A data vault
-/// takes only the all-members team with `manage` (403 DV-OP).
+/// takes no grant here (403 DV-OP): its team grant comes with its creation.
 export async function create(
 	userId: string,
 	vaultId: string,
@@ -119,6 +120,7 @@ export async function create(
 	return prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
 		const { vault } = await managedOrgVault(userId, vaultId, tx);
+		if (vault.dataFor) throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
 		if (input.keyVersion !== vault.keyVersion) {
 			throw new HttpError(400, ErrorCodes.INVALID_PAYLOAD, 'keyVersion');
 		}
@@ -130,16 +132,6 @@ export async function create(
 					input.memberId ?? '',
 					input.membershipKeyId
 				);
-		if (
-			vault.dataFor &&
-			!(
-				grantee.type === 'team' &&
-				grantee.team.kind === 'all' &&
-				input.role === 'manage'
-			)
-		) {
-			throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
-		}
 		const exists = () => new HttpError(409, ErrorCodes.GRANT_EXISTS);
 		if (
 			await tx.vaultGrant.count({
@@ -210,18 +202,6 @@ async function memberGrantee(
 		throw new HttpError(409, ErrorCodes.MEMBER_KEY_VERSION);
 	}
 	return { type: 'member', id: member.id, member } as const;
-}
-
-async function teamGrantee(tx: Tx, orgId: string, teamId: string) {
-	const team = await tx.team.findFirst({
-		where: { id: teamId, organizationId: orgId },
-		include: { key: true },
-	});
-	if (!team) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
-	if (!team.key) throw new HttpError(409, ErrorCodes.TEAM_NO_KEY);
-	// A former holder could open a stale key: share only after it rotated.
-	if (team.key.stale) throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
-	return { type: 'team', id: team.id, team } as const;
 }
 
 /// Who a grant is for, in audit data.

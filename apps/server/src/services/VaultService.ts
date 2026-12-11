@@ -300,6 +300,9 @@ type CreateInput = {
 	orgGrant?: { envelope: string; orgKeyId: number };
 	/// The hidden data vault of the caller or, with `orgId`, of the org.
 	data?: boolean;
+	/// An org data vault's grant to the all-members team (required for it,
+	/// refused otherwise), wrapped to its current team key `keyId`.
+	teamGrant?: { teamId: string; keyId: number; envelope: string };
 };
 
 /// `provenKeyId`: the account key the session proved; a private vault's
@@ -314,6 +317,13 @@ export async function create(
 			400,
 			ErrorCodes.INVALID_PAYLOAD,
 			'orgGrant needs orgId'
+		);
+	}
+	if (Boolean(input.teamGrant) !== Boolean(input.data && input.orgId)) {
+		throw new HttpError(
+			400,
+			ErrorCodes.INVALID_PAYLOAD,
+			'teamGrant is for an org data vault, and it needs one'
 		);
 	}
 	const exists = () => new HttpError(409, ErrorCodes.VAULT_EXISTS);
@@ -385,8 +395,10 @@ function createRows(
 /// and becomes their member grant `manage`; `orgGrant` (wrapped to the
 /// current org key, 409 RO-VER for an older one) is required while D36 is on
 /// and refused while it is off. A data vault is only for owners and admins
-/// (403) and never takes an org grant (403 DV-OP): the all-members team
-/// grant shares it.
+/// (403) and never takes an org grant (403 DV-OP): it is shared with the
+/// all-members team in the same transaction (`teamGrant`, as checked by
+/// `teamGrantee`, 409 RO-VER for another than the current team key), so that
+/// it never exists without that grant.
 function createOrgRows(
 	userId: string,
 	orgId: string,
@@ -421,6 +433,17 @@ function createOrgRows(
 		if (input.orgGrant) {
 			assertOrgKeyId(input.orgGrant.orgKeyId, Number(orgKey.keyId));
 		}
+		const team =
+			input.teamGrant &&
+			(await teamGrantee(tx, orgId, input.teamGrant.teamId)).team;
+		if (team) {
+			if (team.kind !== 'all') {
+				throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
+			}
+			if (team.key.keyId !== input.teamGrant?.keyId) {
+				throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+			}
+		}
 		const vault = await tx.vault.create({
 			data: {
 				id: input.id,
@@ -440,6 +463,18 @@ function createOrgRows(
 				envelope: input.grant.envelope,
 			},
 		});
+		if (team && input.teamGrant) {
+			await tx.vaultGrant.create({
+				data: {
+					vaultId: input.id,
+					granteeType: 'team',
+					granteeId: team.id,
+					role: 'manage',
+					keyVersion: input.keyVersion,
+					envelope: input.teamGrant.envelope,
+				},
+			});
+		}
 		if (input.orgGrant) {
 			await tx.vaultGrant.create({
 				data: {
@@ -461,8 +496,37 @@ function createOrgRows(
 			data: { vaultId: input.id },
 			request,
 		});
+		if (team) {
+			await record(tx, {
+				orgId,
+				actorUserId: userId,
+				action: 'vault.grant',
+				targetType: 'vault',
+				targetId: input.id,
+				data: { teamId: team.id, role: 'manage' },
+				request,
+			});
+		}
 		return vaultDto(vault, { role: 'manage', via: 'member', grant });
 	});
+}
+
+/// Team `teamId` of `orgId` with its key (404 O-NF, 409 T-NK without a key,
+/// 409 RO-ORD while it is stale).
+export async function teamGrantee(tx: Tx, orgId: string, teamId: string) {
+	const team = await tx.team.findFirst({
+		where: { id: teamId, organizationId: orgId },
+		include: { key: true },
+	});
+	if (!team) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
+	if (!team.key) throw new HttpError(409, ErrorCodes.TEAM_NO_KEY);
+	// A former holder could open a stale key: share only after it rotated.
+	if (team.key.stale) throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
+	return {
+		type: 'team',
+		id: team.id,
+		team: { ...team, key: team.key },
+	} as const;
 }
 
 async function currentOrGone(id: string, access: Access) {
