@@ -393,7 +393,11 @@ export default (fastify: FastifyInstance) => {
 
 	fastify.patch<
 		Params & {
-			Body: { adminsSeeAllVaults?: boolean; recoveryEnabled?: boolean };
+			Body: {
+				adminsSeeAllVaults?: boolean;
+				recoveryEnabled?: boolean;
+				exportAllowed?: boolean;
+			};
 		}
 	>(
 		'/api/v1/orgs/:orgId/policy',
@@ -407,6 +411,7 @@ export default (fastify: FastifyInstance) => {
 					properties: {
 						adminsSeeAllVaults: { type: 'boolean' },
 						recoveryEnabled: { type: 'boolean' },
+						exportAllowed: { type: 'boolean' },
 					},
 				},
 			},

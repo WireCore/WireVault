@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { ref } from 'vue';
+	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -16,6 +16,8 @@
 		exportEncrypted,
 		useTransferJob,
 	} from '../../lib/transfer';
+	import { useItemsStore } from '../../stores/items';
+	import { useOrgsStore } from '../../stores/orgs';
 	import { useSessionStore } from '../../stores/session';
 	import { useTransferError } from './transferError';
 
@@ -26,6 +28,35 @@
 	const { t } = useI18n();
 	const errorText = useTransferError();
 	const session = useSessionStore();
+	const store = useItemsStore();
+	const orgs = useOrgsStore();
+
+	// Every readable vault is chosen unless unchecked here. The org's block is
+	// only enforced by this client.
+	const unchecked = ref(new Set<string>());
+	const vaults = computed(() =>
+		store.vaults.map((v) => {
+			const org = orgs.orgs.find((o) => o.id === v.orgId);
+			return {
+				id: v.id,
+				name: v.name,
+				blocked:
+					!!org && !org.policy.exportAllowed && org.role === 'member',
+			};
+		})
+	);
+	const chosen = computed(() =>
+		vaults.value
+			.filter((v) => !v.blocked && !unchecked.value.has(v.id))
+			.map((v) => v.id)
+	);
+	const anyBlocked = computed(() => vaults.value.some((v) => v.blocked));
+	function toggle(id: string, on: boolean) {
+		const next = new Set(unchecked.value);
+		if (on) next.delete(id);
+		else next.add(id);
+		unchecked.value = next;
+	}
 
 	const password = ref('');
 	const repeat = ref('');
@@ -79,7 +110,7 @@
 		}
 		if (signal.aborted) return;
 		await run(async (signal) => {
-			await exportEncrypted(password.value, signal);
+			await exportEncrypted(password.value, signal, chosen.value);
 			password.value = '';
 			repeat.value = '';
 		}, signal);
@@ -88,7 +119,7 @@
 	async function csv() {
 		csvOpen.value = false;
 		acknowledged.value = false;
-		await run(exportCsvFile);
+		await run((signal) => exportCsvFile(signal, chosen.value));
 	}
 </script>
 
@@ -97,6 +128,19 @@
 		<h2 class="text-lg font-semibold">{{ t('transfer.exportTitle') }}</h2>
 		<p>{{ t('transfer.exportHint') }}</p>
 		<form class="flex flex-col gap-3" @submit.prevent="encrypted">
+			<div class="flex flex-col gap-2">
+				<h3 class="font-semibold">{{ t('transfer.exportVaults') }}</h3>
+				<Checkbox
+					v-for="v in vaults"
+					:key="v.id"
+					:checked="!v.blocked && !unchecked.has(v.id)"
+					:disabled="v.blocked"
+					:data-testid="`export-vault-${v.id}`"
+					@update:checked="toggle(v.id, !!$event)"
+					>{{ v.name }}</Checkbox
+				>
+				<p v-if="anyBlocked">{{ t('transfer.exportBlocked') }}</p>
+			</div>
 			<Field :label="t('transfer.exportPassword')">
 				<PasswordInput
 					v-model="password"
@@ -115,12 +159,13 @@
 				<Button
 					type="submit"
 					:loading="busy"
+					:disabled="chosen.length === 0"
 					data-testid="export-encrypted"
 					>{{ t('transfer.exportEncrypted') }}</Button
 				>
 				<Button
 					variant="secondary"
-					:disabled="busy"
+					:disabled="busy || chosen.length === 0"
 					data-testid="export-csv"
 					@click="csvOpen = true"
 					>{{ t('transfer.exportCsv') }}</Button

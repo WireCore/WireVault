@@ -49,7 +49,10 @@
 	}
 
 	const setFlag = (
-		policy: { adminsSeeAllVaults: boolean } | { recoveryEnabled: boolean }
+		policy:
+			| { adminsSeeAllVaults: boolean }
+			| { recoveryEnabled: boolean }
+			| { exportAllowed: boolean }
 	) =>
 		act(async () => {
 			try {
@@ -66,6 +69,7 @@
 		setFlag({ adminsSeeAllVaults });
 	const setRecovery = (recoveryEnabled: boolean) =>
 		setFlag({ recoveryEnabled });
+	const setExport = (exportAllowed: boolean) => setFlag({ exportAllowed });
 
 	async function sure(title: string, description: string, label: string) {
 		return confirm({
@@ -154,6 +158,17 @@
 			<p v-if="!org.policy.adminsSeeAllVaults">
 				{{ t('orgs.recoveryNeedsSeeAll') }}
 			</p>
+		</div>
+
+		<div v-if="org.role !== 'member'" class="flex flex-col gap-2">
+			<Checkbox
+				:key="toggleKey"
+				:checked="org.policy.exportAllowed"
+				data-testid="export-toggle"
+				@update:checked="setExport(!!$event)"
+				>{{ t('orgs.exportAllowed') }}</Checkbox
+			>
+			<p>{{ t('orgs.exportAllowedHint') }}</p>
 		</div>
 
 		<ProvisionerSettings

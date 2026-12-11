@@ -24,7 +24,11 @@ import {
 const policy = (
 	who: Who,
 	orgId: string,
-	body: { adminsSeeAllVaults?: boolean; recoveryEnabled?: boolean }
+	body: {
+		adminsSeeAllVaults?: boolean;
+		recoveryEnabled?: boolean;
+		exportAllowed?: boolean;
+	}
 ) => api('PATCH', `/api/v1/orgs/${orgId}/policy`, who, body);
 
 /// A recovery wrap, told apart from `WRAP` (the private wrap and grants).
@@ -67,7 +71,11 @@ const rekey = (who: Who, orgId: string, members: string[], keyId = 2) =>
 
 type SyncOrg = {
 	id: string;
-	policy: { adminsSeeAllVaults: boolean; recoveryEnabled: boolean };
+	policy: {
+		adminsSeeAllVaults: boolean;
+		recoveryEnabled: boolean;
+		exportAllowed: boolean;
+	};
 	membership: {
 		key: {
 			recovery: { orgKeyId: number } | null;
@@ -509,4 +517,34 @@ test('the policy change writes org.policy.update with recoveryEnabled; the wrap 
 		},
 	]);
 	expect(JSON.stringify(events)).not.toContain(RECOVERY);
+});
+
+test('policy accepts exportAllowed and sync reports it', async () => {
+	const { owner, admin, orgId } = await setup();
+	expect((await syncOrg(owner, orgId)).policy.exportAllowed).toBe(true);
+	expect(
+		(await policy(owner, orgId, { exportAllowed: false })).statusCode
+	).toBe(204);
+	expect((await orgKeyOf(orgId)).exportAllowed).toBe(false);
+	expect((await syncOrg(admin, orgId)).policy).toMatchObject({
+		exportAllowed: false,
+		adminsSeeAllVaults: true,
+	});
+	const audit = await prisma.auditEvent.findFirstOrThrow({
+		where: { orgId, action: 'org.policy.update' },
+		orderBy: { createdAt: 'desc' },
+	});
+	expect(audit.data).toMatchObject({ exportAllowed: false });
+	expect(
+		(await policy(admin, orgId, { exportAllowed: true })).statusCode
+	).toBe(204);
+	expect((await orgKeyOf(orgId)).exportAllowed).toBe(true);
+});
+
+test('member cannot change it', async () => {
+	const { member, orgId } = await setup();
+	expect(
+		codeOf(await policy(member, orgId, { exportAllowed: false }))
+	).toEqual([403, 'A-NATR']);
+	expect((await orgKeyOf(orgId)).exportAllowed).toBe(true);
 });

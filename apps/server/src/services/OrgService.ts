@@ -620,7 +620,7 @@ export async function listInvitations(userId: string, orgId: string) {
 	}));
 }
 
-/// D36 and account recovery, each only if given. D36 off deletes the org
+/// D36, account recovery and `exportAllowed` (client-side only), each only if given. D36 off deletes the org
 /// grants and the org wraps of team keys (409 O-LM with `vaultIds` if a vault
 /// would be left without a member who manages it, 409 T-LK with `teamIds` if
 /// a team key would be left without a holder), on asks for an org grant on
@@ -630,7 +630,11 @@ export async function listInvitations(userId: string, orgId: string) {
 export async function setPolicy(
 	userId: string,
 	orgId: string,
-	input: { adminsSeeAllVaults?: boolean; recoveryEnabled?: boolean }
+	input: {
+		adminsSeeAllVaults?: boolean;
+		recoveryEnabled?: boolean;
+		exportAllowed?: boolean;
+	}
 ) {
 	const caller = await requireMember(userId, orgId, true);
 	const request = authRequest.getStore();
@@ -644,6 +648,7 @@ export async function setPolicy(
 		const next = {
 			adminsSeeAllVaults: adminsSeeAllVaults ?? orgKey.adminsSeeAllVaults,
 			recoveryEnabled: input.recoveryEnabled ?? orgKey.recoveryEnabled,
+			exportAllowed: input.exportAllowed ?? orgKey.exportAllowed,
 		};
 		if (next.recoveryEnabled && !next.adminsSeeAllVaults) {
 			throw new HttpError(409, ErrorCodes.RECOVERY_NEEDS_D36);

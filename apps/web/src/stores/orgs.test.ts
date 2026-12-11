@@ -79,7 +79,11 @@ const orgDto = (over: Partial<OrgDto> = {}): OrgDto => ({
 	name: 'Acme',
 	slug: 'acme-x',
 	role: 'owner',
-	policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
+	policy: {
+		adminsSeeAllVaults: true,
+		recoveryEnabled: false,
+		exportAllowed: true,
+	},
 	orgKey: orgKey(true),
 	membership: { memberId: 'm1', key: memberKey },
 	teams: [],
@@ -506,7 +510,11 @@ const withRecovery = (
 ) =>
 	orgDto({
 		role: 'member',
-		policy: { adminsSeeAllVaults: true, recoveryEnabled: true },
+		policy: {
+			adminsSeeAllVaults: true,
+			recoveryEnabled: true,
+			exportAllowed: true,
+		},
 		membership: { memberId: 'm1', key: { ...memberKey, recovery } },
 		...over,
 	});
@@ -543,7 +551,11 @@ test('no wrap while the org key is stale or missing, with recovery off, or when 
 	await syncWith(withRecovery(null, { orgKey: null }));
 	await syncWith(
 		withRecovery(null, {
-			policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
+			policy: {
+				adminsSeeAllVaults: true,
+				recoveryEnabled: false,
+				exportAllowed: true,
+			},
 		})
 	);
 	await syncWith(withRecovery({ orgKeyId: 1 }));

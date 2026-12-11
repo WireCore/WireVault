@@ -31,6 +31,8 @@ const crypto = vi.hoisted(() => ({
 	openUserData: vi.fn(),
 	releaseKey: vi.fn(),
 	exportSshKey: vi.fn(),
+	unwrapMembershipKey: vi.fn(),
+	publicKeyOf: vi.fn(),
 }));
 // The export files are made in the disposable worker, too.
 const importApi = vi.hoisted(() => ({
@@ -67,7 +69,10 @@ vi.mock('../../crypto/cryptoApi', () => ({
 	cryptoApi: crypto,
 	openImportSession: () => ({ api: importApi, terminate }),
 }));
-vi.mock('../../lib/vaultApi', () => api);
+vi.mock('../../lib/vaultApi', async (original) => ({
+	...(await original<object>()),
+	...api,
+}));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('../../stores/vault', async () => {
 	const { defineStore } = await import('pinia');
@@ -376,6 +381,144 @@ test('csv export needs the checkbox in the warning dialog', async () => {
 	);
 	expect(await downloads[0].blob.text()).toBe('csv,data');
 });
+
+// --- export: vault choice -----------------------------------------------
+
+const b64 = (n: number) =>
+	btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
+const org = (role: string, exportAllowed: boolean) => ({
+	id: 'o1',
+	name: 'Acme',
+	slug: 'acme',
+	role,
+	policy: { adminsSeeAllVaults: true, recoveryEnabled: false, exportAllowed },
+	orgKey: null,
+	membership: {
+		memberId: 'm1',
+		key: { keyId: 1, publicKey: b64(3), privateWrap: 'mw' },
+	},
+	teams: [],
+	pendingKeyRequests: 0,
+});
+const vaultOf = (id: string, extra: object = {}) => ({
+	id,
+	name: 'n',
+	keyVersion: 1,
+	revision: 1,
+	role: 'manage',
+	grant: { envelope: 'g', keyVersion: 1 },
+	travelSafe: false,
+	approvalRequired: false,
+	orgId: null,
+	via: 'user',
+	keyStale: false,
+	rotating: null,
+	...extra,
+});
+const folderOf = (id: string, parentId: string | null) => ({
+	id,
+	parentId,
+	name: 'enc',
+	revision: 1,
+	deletedAt: null,
+});
+
+/// v1 private (item a in folder f1 below f0), v2 org vault of o1 (item c),
+/// v3 data vault (item d); f2 is used by nobody.
+async function loadVaults(role: string, exportAllowed: boolean) {
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(3));
+	crypto.openVaultName.mockImplementation(async (_k, id: string) =>
+		id === 'v2' ? 'Acme vault' : 'Private'
+	);
+	api.sync.mockResolvedValue({
+		vaults: [
+			vaultOf('v1'),
+			vaultOf('v2', { orgId: 'o1', via: 'member' }),
+			vaultOf('v3', { data: true }),
+		],
+		items: [
+			dto('a'),
+			dto('c', { vaultId: 'v2' }),
+			dto('d', { vaultId: 'v3' }),
+		],
+		folders: [
+			folderOf('f0', null),
+			folderOf('f1', 'f0'),
+			folderOf('f2', null),
+		],
+		metas: [{ itemId: 'a', data: 'm', revision: 1 }],
+		orgMetas: [],
+		orgs: [org(role, exportAllowed)],
+	});
+	await items.load();
+}
+const box = (id: string) =>
+	q<HTMLInputElement>(
+		`[data-testid=export-vault-${id}] input, input[data-testid=export-vault-${id}]`
+	)!;
+const titlesOf = (payload: ExportPayloadJs) =>
+	payload.items.map((i) => i.item.title).sort();
+
+test('export contains only the chosen vaults and their folders', async () => {
+	await loadVaults('member', true);
+	mountIt(ExportPanel);
+	// All readable vaults are chosen; the data vault is not offered.
+	expect(box('v1').checked).toBe(true);
+	expect(box('v2').checked).toBe(true);
+	expect(q('[data-testid=export-vault-v3]')).toBeNull();
+	box('v2').click();
+	await flushPromises();
+	await click('[data-testid=export-csv]');
+	await click('[role=dialog] input[type=checkbox]');
+	await click('[data-testid=csv-confirm]');
+	const payload = importApi.exportCsv.mock.calls[0][0];
+	expect(titlesOf(payload)).toEqual(['Alpha']);
+	// f1 and its parent f0; f2 is used by no exported item.
+	expect(payload.folders.map((f) => f.id).sort()).toEqual(['f0', 'f1']);
+});
+
+test('member cannot choose org vaults when export is blocked', async () => {
+	await loadVaults('member', false);
+	mountIt(ExportPanel);
+	expect(box('v2').disabled).toBe(true);
+	expect(box('v2').checked).toBe(false);
+	expect(box('v1').disabled).toBe(false);
+	expect(text('[data-testid=export-panel]')).toContain(
+		en.transfer.exportBlocked
+	);
+	await startEncryptedExportOnMounted();
+	const payload = importApi.sealExport.mock.calls[0][1];
+	expect(titlesOf(payload)).toEqual(['Alpha']);
+});
+
+test('admin can export them', async () => {
+	await loadVaults('admin', false);
+	mountIt(ExportPanel);
+	expect(box('v2').disabled).toBe(false);
+	expect(box('v2').checked).toBe(true);
+	await startEncryptedExportOnMounted();
+	expect(titlesOf(importApi.sealExport.mock.calls[0][1])).toEqual([
+		'Alpha',
+		'data-c',
+	]);
+});
+
+test('data vaults are never exported', async () => {
+	await loadVaults('owner', true);
+	mountIt(ExportPanel);
+	await startEncryptedExportOnMounted();
+	const titles = titlesOf(importApi.sealExport.mock.calls[0][1]);
+	expect(titles).not.toContain('data-d');
+	expect(titles).toEqual(['Alpha', 'data-c']);
+});
+
+async function startEncryptedExportOnMounted() {
+	await type('[data-testid=export-password]', STRONG);
+	await type('[data-testid=export-password2]', STRONG);
+	await click('[data-testid=export-encrypted]');
+	await vi.waitFor(() => expect(importApi.sealExport).toHaveBeenCalled());
+}
 
 // --- import -------------------------------------------------------------
 

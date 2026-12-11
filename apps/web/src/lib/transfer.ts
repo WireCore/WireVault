@@ -112,23 +112,25 @@ function createdAt(id: string, fallback: string) {
 	).toISOString();
 }
 
-/// All items of the open vaults as an export payload. The history comes page
-/// by page from the server and is decrypted here; versions that do not open
-/// are left out.
+/// All items of the chosen vaults as an export payload (data vaults are not
+/// in `store.vaults`, so they never get in). The history comes page by page
+/// from the server and is decrypted here; versions that do not open are left
+/// out. Folders: those an exported item sits in, plus their ancestors.
 export async function buildPayload(
-	options: { history: boolean; trashed: boolean },
+	options: { history: boolean; trashed: boolean; vaultIds: string[] },
 	signal: AbortSignal
 ): Promise<ExportPayloadJs> {
 	const store = useItemsStore();
 	const ctx = store.transferContext();
 	const guard = guardOf(ctx.alive, signal);
+	const chosen = store.vaults.filter((v) => options.vaultIds.includes(v.id));
 	const history = new Map<
 		string,
 		(ExportHistoryJs & { revision: number })[]
 	>();
 
 	if (options.history)
-		for (const vault of store.vaults) {
+		for (const vault of chosen) {
 			let after: string | undefined;
 			do {
 				guard();
@@ -164,7 +166,9 @@ export async function buildPayload(
 	guard();
 
 	const items: ExportItemJs[] = [];
+	const chosenIds = new Set(chosen.map((v) => v.id));
 	for (const entry of store.items.values()) {
+		if (!chosenIds.has(entry.vaultId)) continue;
 		if (!options.trashed && entry.deletedAt) continue;
 		const meta = store.metas.get(entry.id);
 		items.push({
@@ -182,20 +186,30 @@ export async function buildPayload(
 				.map(({ item, createdAt }) => ({ item, createdAt })),
 		});
 	}
+	const used = new Set<string>();
+	for (const { folderId } of items) {
+		let id = folderId;
+		while (id && !used.has(id)) {
+			used.add(id);
+			id = store.folders.find((f) => f.id === id)?.parentId ?? null;
+		}
+	}
 	return clean({
 		exportedAt: new Date().toISOString(),
-		folders: store.folders.map((f) => ({
-			id: f.id,
-			parentId: f.parentId,
-			name: f.name,
-		})),
+		folders: store.folders
+			.filter((f) => used.has(f.id))
+			.map((f) => ({ id: f.id, parentId: f.parentId, name: f.name })),
 		items,
 	});
 }
 
-export async function exportEncrypted(password: string, signal: AbortSignal) {
+export async function exportEncrypted(
+	password: string,
+	signal: AbortSignal,
+	vaultIds: string[]
+) {
 	const payload = await buildPayload(
-		{ history: true, trashed: true },
+		{ history: true, trashed: true, vaultIds },
 		signal
 	);
 	const file = await inImportWorker(signal, (w) =>
@@ -206,9 +220,9 @@ export async function exportEncrypted(password: string, signal: AbortSignal) {
 }
 
 /// Unencrypted; no trash, no history.
-export async function exportCsvFile(signal: AbortSignal) {
+export async function exportCsvFile(signal: AbortSignal, vaultIds: string[]) {
 	const payload = await buildPayload(
-		{ history: false, trashed: false },
+		{ history: false, trashed: false, vaultIds },
 		signal
 	);
 	const csv = await inImportWorker(signal, (w) => w.exportCsv(payload));
