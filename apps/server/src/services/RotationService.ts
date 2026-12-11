@@ -272,8 +272,9 @@ export function start(
 /// `conflicts`. A live item brings its new key, data and its whole history;
 /// a tombstone only moves to the new version. Content edits stay where they
 /// were (`editedAt`); the revision goes up. Only the rotating client's
-/// batches count as heartbeat. An org collection assignment (`orgMeta`)
-/// comes along under the new item key and keeps its revision.
+/// batches count as heartbeat. A stored org collection assignment
+/// (`orgMeta`) comes along under the new item key and keeps its revision;
+/// one missing or sent without a stored one puts the item in `conflicts`.
 export function rotateItems(
 	userId: string,
 	provenKeyId: number,
@@ -304,7 +305,13 @@ export function rotateItems(
 				continue;
 			}
 			const live = !item.purgedAt;
-			if (live) assertComplete(e, item.history, item.orgMeta !== null);
+			if (live) assertComplete(e, item.history);
+			// An org meta set or not seen since the client's page: as if the
+			// item had changed.
+			if (live && (item.orgMeta !== null) !== (e.orgMeta !== undefined)) {
+				conflicts.push(e.id);
+				continue;
+			}
 			// Conditional again: the same id twice in one batch.
 			const { count } = await tx.item.updateMany({
 				where: { id: e.id, revision: e.revision },
@@ -350,14 +357,10 @@ export function rotateItems(
 	});
 }
 
-/// 400 V-IP unless a live item's entry has its key and data, a history of
-/// exactly the stored revisions and an org meta exactly if one is stored,
-/// all under the new item key.
-function assertComplete(
-	e: RotationItem,
-	stored: { revision: number }[],
-	hasOrgMeta: boolean
-) {
+/// 400 V-IP unless a live item's entry has its key and data, and a history
+/// of exactly the stored revisions, all (and its org meta) under the new item
+/// key.
+function assertComplete(e: RotationItem, stored: { revision: number }[]) {
 	const given = new Set(e.history?.map((h) => h.revision));
 	if (
 		e.itemKey === undefined ||
@@ -368,7 +371,6 @@ function assertComplete(
 		given.size !== stored.length ||
 		!stored.every((h) => given.has(h.revision)) ||
 		e.history.some((h) => h.itemKeyVersion !== e.itemKeyVersion) ||
-		hasOrgMeta !== (e.orgMeta !== undefined) ||
 		(e.orgMeta && e.orgMeta.itemKeyVersion !== e.itemKeyVersion)
 	) {
 		throw invalid(`rotation of ${e.id}`);
