@@ -3,7 +3,7 @@ import prisma from 'database';
 import { requireAdmin, requireFreshUser } from 'services/AuthService';
 import { sendTemplatedMail } from 'lib/mails';
 import { toLocale } from 'lib/locale';
-import { SMTP_HOST } from 'globals';
+import { SMTP_HOST, isWireCloud } from 'globals';
 import { resetTwoFactor, setRequired } from 'services/TwoFactorPolicyService';
 import { create } from 'services/InviteService';
 import { createLink } from 'services/PasswordResetService';
@@ -12,6 +12,14 @@ import { HttpError } from 'utils/http';
 
 /// Everything here is for the instance admin.
 export default (fastify: FastifyInstance) => {
+	// `wirecloud` mode: accounts, invitations and the second factor belong to
+	// WireCloud; there is no instance admin here.
+	if (isWireCloud()) {
+		fastify.all('/api/v1/admin/*', async () => {
+			throw new HttpError(403, ErrorCodes.AUTH_ROUTE_DISABLED);
+		});
+		return;
+	}
 	fastify.get('/api/v1/admin/users', async (request) => {
 		await requireAdmin(request);
 		const users = await prisma.user.findMany({

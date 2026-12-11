@@ -1,4 +1,6 @@
 import { FastifyRequest } from 'fastify';
+import prisma from 'database';
+import { isWireCloud } from 'globals';
 import { auth } from 'lib/auth';
 import { provenKeyId } from 'services/KeyProofService';
 import { assertSecondFactor } from 'services/TwoFactorPolicyService';
@@ -18,6 +20,10 @@ const SERVICE_ROUTES = new Set([
 	'POST /api/v1/key-requests/:id',
 ]);
 
+/// `wirecloud` mode: a sign-in counts for 12 hours (like the CAC), then
+/// WireCloud is asked again, so that a withdrawal does not linger.
+const WIRECLOUD_SESSION_MS = 12 * 60 * 60 * 1000;
+
 export async function session(request: FastifyRequest) {
 	const found = await auth.api.getSession({
 		headers: new Headers(request.headers as Record<string, string>),
@@ -32,6 +38,19 @@ export async function session(request: FastifyRequest) {
 			throw new HttpError(403, ErrorCodes.PROVISIONER_ROUTE);
 		}
 		// A service account has no second factor to give.
+		return found;
+	}
+	// The second factor is WireCloud's business there.
+	if (isWireCloud()) {
+		if (
+			Date.now() - new Date(found.session.createdAt).getTime() >
+			WIRECLOUD_SESSION_MS
+		) {
+			await prisma.session.deleteMany({
+				where: { id: found.session.id },
+			});
+			throw new HttpError(401, ErrorCodes.AUTH_NOT_AUTHENTICATED);
+		}
 		return found;
 	}
 	// Every variant goes through here; `/api/auth/*` and `GET /instance` do

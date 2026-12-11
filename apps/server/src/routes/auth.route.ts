@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { auth } from 'lib/auth';
 import { inRegistration, precheck } from 'services/InstanceService';
 import { authRequest } from 'services/AuditService';
+import { isWireCloud } from 'globals';
 
 /// Everything about accounts is answered by better-auth itself (sign-in,
 /// sign-out, session, password reset). This route passes it through, and
@@ -32,7 +33,9 @@ export default (fastify: FastifyInstance) => {
 			const handle = () =>
 				authRequest.run(request, () => auth.handler(req));
 			let response: Response;
+			// In `wirecloud` mode better-auth refuses the sign-up itself (A-OFF).
 			if (
+				!isWireCloud() &&
 				request.method === 'POST' &&
 				url.pathname === '/api/auth/sign-up/email'
 			) {

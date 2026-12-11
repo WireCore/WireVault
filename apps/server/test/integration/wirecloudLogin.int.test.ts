@@ -1,0 +1,489 @@
+import { afterAll, beforeEach, expect, test, vi } from 'vitest';
+
+// WireCloud mode for this whole file: the fake runs before the app is loaded,
+// since `globals.ts` reads the settings once.
+const fake = await vi.hoisted(async () => {
+	const { start } = await import('../helpers/fakeWireCloud');
+	const started = await start();
+	process.env.AUTH_MODE = 'wirecloud';
+	process.env.WIRECLOUD_URL = started.url;
+	process.env.WIRECLOUD_OIDC_CLIENT_ID = 'wirevault';
+	process.env.WIRECLOUD_OIDC_CLIENT_SECRET = 'client-secret';
+	return started;
+});
+
+import { randomUUID } from 'node:crypto';
+import prisma from '../../src/database';
+import { call } from '../helpers/app';
+import { cookies } from '../helpers/authFlow';
+import { proofUser } from '../helpers/proof';
+import { WRAP, pub, resetDatabase } from '../helpers/org';
+
+/// Sign-in through WireCloud (phase 2e, task 3): OIDC against the fake, the
+/// contract applied on every sign-in, refusals, the local sign-in paths
+/// switched off and the 12-hour session cap.
+
+afterAll(() => fake.stop());
+
+beforeEach(async () => {
+	await resetDatabase();
+	await prisma.externalRef.deleteMany();
+	await prisma.instanceSetting.deleteMany({ where: { key: 'require-2fa' } });
+});
+
+let address = 0;
+// better-auth limits sign-ins per address: one address per call.
+const next = () =>
+	`10.81.${Math.floor(address / 250)}.${(address++ % 250) + 1}`;
+
+const company = (id: string, role = 'owner', name = `Company ${id}`) => ({
+	company: id,
+	name,
+	tool_role: role,
+	teams: [],
+});
+const contract = (...memberships: ReturnType<typeof company>[]) => ({
+	ver: 1,
+	memberships,
+});
+
+type SignedIn = { status: number; location: string; cookie: string };
+
+/// The browser's way: start at WireVault, follow WireCloud's redirect by
+/// hand, come back to the callback with the cookies of the start.
+async function signIn(account: {
+	sub: string;
+	email?: string;
+	wc: unknown;
+	iat?: number;
+}): Promise<SignedIn> {
+	fake.setNext({
+		email: `${account.sub}@example.com`,
+		name: account.sub,
+		...account,
+	});
+	const started = await call('POST', '/api/auth/sign-in/sso', {
+		remoteAddress: next(),
+		payload: {
+			providerId: 'wirecloud',
+			callbackURL: '/',
+			errorCallbackURL: '/login',
+		},
+	});
+	expect(started.statusCode).toBe(200);
+	const jar = cookies(started);
+	const authorized = await fetch(started.json<{ url: string }>().url, {
+		redirect: 'manual',
+	});
+	expect(authorized.status).toBe(302);
+	const back = new URL(authorized.headers.get('location')!);
+	expect(back.origin).toBe('https://vault.example.com');
+	const done = await call('GET', `${back.pathname}${back.search}`, {
+		remoteAddress: next(),
+		headers: { cookie: jar },
+	});
+	return {
+		status: done.statusCode,
+		location: String(done.headers.location),
+		cookie: cookies(done, jar),
+	};
+}
+
+const hasSession = (cookie: string) => /session_token=/.test(cookie);
+
+const userBySub = async (sub: string) => {
+	const ref = await prisma.externalRef.findUnique({
+		where: {
+			entityType_issuer_externalId: {
+				entityType: 'user',
+				issuer: fake.url,
+				externalId: sub,
+			},
+		},
+	});
+	return ref ? prisma.user.findUnique({ where: { id: ref.localId } }) : null;
+};
+
+const orgOf = async (companyId: string) => {
+	const ref = await prisma.externalRef.findUniqueOrThrow({
+		where: {
+			entityType_issuer_externalId: {
+				entityType: 'org',
+				issuer: fake.url,
+				externalId: companyId,
+			},
+		},
+	});
+	return prisma.organization.findUniqueOrThrow({
+		where: { id: ref.localId },
+	});
+};
+
+/// The session of the cookie has passed the possession proof.
+async function proven(userId: string) {
+	const session = await prisma.session.findFirstOrThrow({
+		where: { userId },
+		orderBy: { createdAt: 'desc' },
+	});
+	await prisma.sessionKeyProof.create({
+		data: { sessionId: session.id, verifiedAt: new Date() },
+	});
+	return session;
+}
+
+test('first sign-in creates the account, ref, org and membership', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	expect(signedIn.status).toBe(302);
+	expect(signedIn.location).toBe('/');
+	expect(hasSession(signedIn.cookie)).toBe(true);
+
+	const user = await userBySub('ann');
+	expect(user).toMatchObject({ email: 'ann@example.com', name: 'ann' });
+	const org = await orgOf('c1');
+	expect(org.name).toBe('Company c1');
+	expect(
+		await prisma.member.findUniqueOrThrow({
+			where: {
+				organizationId_userId: {
+					organizationId: org.id,
+					userId: user!.id,
+				},
+			},
+		})
+	).toMatchObject({ role: 'owner', dormantAt: null });
+
+	const session = await call('GET', '/api/auth/get-session', {
+		headers: { cookie: signedIn.cookie },
+	});
+	expect(session.json<{ user: { id: string } }>().user.id).toBe(user!.id);
+});
+
+test('next sign-in reconciles again', async () => {
+	await signIn({ sub: 'ann', wc: contract(company('c1'), company('c2')) });
+	const again = await signIn({
+		sub: 'ann',
+		wc: contract(company('c1', 'admin', 'Renamed')),
+	});
+	expect(again.status).toBe(302);
+	expect(hasSession(again.cookie)).toBe(true);
+
+	const user = await userBySub('ann');
+	expect(await prisma.user.count()).toBe(1);
+	const member = (orgId: string) =>
+		prisma.member.findUniqueOrThrow({
+			where: {
+				organizationId_userId: {
+					organizationId: orgId,
+					userId: user!.id,
+				},
+			},
+		});
+	const c1 = await orgOf('c1');
+	expect(c1.name).toBe('Renamed');
+	expect(await member(c1.id)).toMatchObject({
+		role: 'admin',
+		dormantAt: null,
+	});
+	// Missing from the token: dormant.
+	expect((await member((await orgOf('c2')).id)).dormantAt).not.toBeNull();
+});
+
+test('no_grant refuses: no session, redirect with wc_error, new empty account deleted', async () => {
+	const refused = await signIn({
+		sub: 'bob',
+		wc: { ver: 1, error: 'no_grant' },
+	});
+	expect(refused.status).toBe(302);
+	expect(refused.location).toBe(
+		'https://vault.example.com/login?wc_error=no_grant'
+	);
+	expect(hasSession(refused.cookie)).toBe(false);
+	expect(
+		await prisma.user.count({ where: { email: 'bob@example.com' } })
+	).toBe(0);
+	expect(await prisma.session.count()).toBe(0);
+	expect(
+		await prisma.externalRef.count({ where: { entityType: 'user' } })
+	).toBe(0);
+});
+
+test('a contract that cannot be read is refused with invalid_contract', async () => {
+	const refused = await signIn({ sub: 'bob', wc: { ver: 2 } });
+	expect(refused.location).toBe(
+		'https://vault.example.com/login?wc_error=invalid_contract'
+	);
+	expect(hasSession(refused.cookie)).toBe(false);
+});
+
+test('only unknown roles are refused with unknown_role', async () => {
+	const refused = await signIn({
+		sub: 'bob',
+		wc: contract(company('c1', 'auditor')),
+	});
+	expect(refused.location).toBe(
+		'https://vault.example.com/login?wc_error=unknown_role'
+	);
+	expect(hasSession(refused.cookie)).toBe(false);
+});
+
+test('subscription_required with a suspended org signs in read-only', async () => {
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const org = await orgOf('c1');
+	await prisma.wcPlan.upsert({
+		where: { orgId: org.id },
+		create: { orgId: org.id, suspendedAt: new Date() },
+		update: { suspendedAt: new Date() },
+	});
+
+	const signedIn = await signIn({
+		sub: 'ann',
+		wc: { ver: 1, error: 'subscription_required' },
+	});
+	expect(signedIn.status).toBe(302);
+	expect(signedIn.location).toBe('/');
+	expect(hasSession(signedIn.cookie)).toBe(true);
+	const user = await userBySub('ann');
+	// The suspended org keeps the membership.
+	expect(
+		await prisma.member.findUniqueOrThrow({
+			where: {
+				organizationId_userId: {
+					organizationId: org.id,
+					userId: user!.id,
+				},
+			},
+		})
+	).toMatchObject({ role: 'owner', dormantAt: null });
+});
+
+test('subscription_required without anything suspended is refused', async () => {
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const refused = await signIn({
+		sub: 'ann',
+		wc: { ver: 1, error: 'subscription_required' },
+	});
+	expect(refused.location).toBe(
+		'https://vault.example.com/login?wc_error=subscription_required'
+	);
+	expect(hasSession(refused.cookie)).toBe(false);
+	// Not new: the account stays, its earlier session is gone.
+	expect(await userBySub('ann')).not.toBeNull();
+	expect(await prisma.session.count()).toBe(0);
+});
+
+test('existing email is not linked: wc_error=email_conflict', async () => {
+	const local = await prisma.user.create({
+		data: {
+			id: 'local-user',
+			name: 'Local',
+			email: 'taken@example.com',
+			emailVerified: true,
+		},
+	});
+	const refused = await signIn({
+		sub: 'eve',
+		email: 'taken@example.com',
+		wc: contract(company('c1')),
+	});
+	expect(refused.status).toBe(302);
+	expect(refused.location).toBe(
+		'https://vault.example.com/login?wc_error=email_conflict'
+	);
+	expect(hasSession(refused.cookie)).toBe(false);
+	expect(await prisma.account.count({ where: { userId: local.id } })).toBe(0);
+	expect(await prisma.member.count()).toBe(0);
+});
+
+test('local sign-in, sign-up, password reset, 2fa and organization routes answer 403 A-OFF', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const off = async (
+		method: 'GET' | 'POST',
+		url: string,
+		payload: unknown = {}
+	) => {
+		const response = await call(method, url, {
+			remoteAddress: next(),
+			payload: method === 'POST' ? payload : undefined,
+			headers: { cookie: signedIn.cookie },
+		});
+		expect(response.statusCode, url).toBe(403);
+		expect(response.json<{ code: string }>().code, url).toBe('A-OFF');
+	};
+	await off('POST', '/api/auth/sign-up/email', {
+		name: 'x',
+		email: 'x@example.com',
+		password: 'correct horse',
+	});
+	await off('POST', '/api/auth/sign-in/email', {
+		email: 'ann@example.com',
+		password: 'correct horse',
+	});
+	await off('POST', '/api/auth/request-password-reset', {
+		email: 'ann@example.com',
+	});
+	await off('POST', '/api/auth/reset-password', {
+		token: 'x',
+		newPassword: 'correct horse battery',
+	});
+	await off('POST', '/api/auth/change-password', {
+		currentPassword: 'a',
+		newPassword: 'b',
+	});
+	await off('POST', '/api/auth/change-email', { newEmail: 'y@example.com' });
+	await off('POST', '/api/auth/two-factor/enable', { password: 'x' });
+	await off('GET', '/api/auth/passkey/generate-register-options');
+	await off('GET', '/api/auth/organization/list');
+	await off('POST', '/api/auth/organization/create', {
+		name: 'Own',
+		slug: 'own',
+	});
+	await off('POST', '/api/auth/sso/register', {
+		providerId: 'other',
+		issuer: 'https://idp.example',
+		domain: 'example.com',
+	});
+	await off('GET', '/api/v1/admin/users');
+	await off('POST', '/api/v1/admin/invites', {});
+
+	// What stays: the session and signing out.
+	const session = await call('GET', '/api/auth/get-session', {
+		headers: { cookie: signedIn.cookie },
+	});
+	expect(session.statusCode).toBe(200);
+	const out = await call('POST', '/api/auth/sign-out', {
+		remoteAddress: next(),
+		headers: {
+			cookie: signedIn.cookie,
+			origin: 'https://vault.example.com',
+		},
+	});
+	expect(out.statusCode).toBe(200);
+});
+
+test('session older than 12 hours is refused and deleted', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const user = await userBySub('ann');
+	const session = await proven(user!.id);
+	const sessions = () =>
+		call('GET', '/api/v1/sessions', {
+			headers: { cookie: signedIn.cookie },
+		});
+	expect((await sessions()).statusCode).toBe(200);
+
+	await prisma.session.update({
+		where: { id: session.id },
+		data: { createdAt: new Date(Date.now() - 12 * 3600_000 - 60_000) },
+	});
+	const refused = await sessions();
+	expect(refused.statusCode).toBe(401);
+	expect(refused.json<{ code: string }>().code).toBe('A-NA');
+	expect(await prisma.session.count({ where: { id: session.id } })).toBe(0);
+});
+
+test('2fa policy is not enforced in wirecloud mode', async () => {
+	await prisma.instanceSetting.create({
+		data: { key: 'require-2fa', value: 'true' },
+	});
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	await proven((await userBySub('ann'))!.id);
+	const response = await call('GET', '/api/v1/sessions', {
+		headers: { cookie: signedIn.cookie },
+	});
+	expect(response.statusCode).toBe(200);
+});
+
+test('provisioner session works in wirecloud mode', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	await proven((await userBySub('ann'))!.id);
+	const orgId = (await orgOf('c1')).id;
+	const asOwner = (method: 'PUT' | 'POST', url: string, payload?: unknown) =>
+		call(method, url, {
+			remoteAddress: next(),
+			payload,
+			headers: { cookie: signedIn.cookie },
+		});
+	expect(
+		(
+			await asOwner('PUT', `/api/v1/orgs/${orgId}/keys`, {
+				keyId: 1,
+				publicKey: pub(9),
+				membership: { publicKey: pub(1), privateWrap: WRAP },
+				grant: { envelope: WRAP },
+			})
+		).statusCode
+	).toBe(201);
+	const created = await asOwner('POST', `/api/v1/orgs/${orgId}/provisioner`);
+	expect(created.statusCode).toBe(201);
+	const keys = proofUser();
+	const setUp = await call('POST', '/api/v1/service/setup', {
+		remoteAddress: next(),
+		payload: {
+			token: created.json<{ setupToken: string }>().setupToken,
+			publicKey: keys.userPublic.toString('base64'),
+		},
+	});
+	expect(setUp.statusCode).toBe(201);
+	const opened = await call('POST', '/api/v1/service/session', {
+		remoteAddress: next(),
+		payload: { token: setUp.json<{ apiToken: string }>().apiToken },
+	});
+	expect(opened.statusCode).toBe(201);
+	const { sessionToken, userId } = opened.json<{
+		sessionToken: string;
+		userId: string;
+	}>();
+	// Exempt from the 12-hour cap.
+	await prisma.session.updateMany({
+		where: { userId },
+		data: { createdAt: new Date(Date.now() - 24 * 3600_000) },
+	});
+	const asService = (
+		method: 'GET' | 'PUT' | 'POST',
+		url: string,
+		payload?: unknown
+	) =>
+		call(method, url, {
+			payload,
+			headers: { authorization: `Bearer ${sessionToken}` },
+		});
+
+	expect((await asService('GET', '/api/v1/keys/me')).statusCode).toBe(200);
+	const challenge = await asService(
+		'POST',
+		'/api/v1/keys/me/proof/challenge'
+	);
+	expect(challenge.statusCode).toBe(201);
+	const { id, serverPublicKey, nonce } = challenge.json<{
+		id: string;
+		serverPublicKey: string;
+		nonce: string;
+	}>();
+	expect(
+		(
+			await asService('POST', '/api/v1/keys/me/proof', {
+				id,
+				tag: keys.userTag(serverPublicKey, nonce),
+			})
+		).statusCode
+	).toBe(204);
+	expect((await asService('GET', '/api/v1/sync')).statusCode).toBe(200);
+	expect(
+		(
+			await asService('PUT', `/api/v1/orgs/${orgId}/membership-key`, {
+				keyId: 1,
+				publicKey: pub(2),
+				privateWrap: WRAP,
+			})
+		).statusCode
+	).toBe(201);
+	expect((await asService('GET', '/api/v1/key-requests')).statusCode).toBe(
+		200
+	);
+	// An unknown request: the route answers, not the session check.
+	const fulfil = await asService(
+		'POST',
+		`/api/v1/key-requests/${randomUUID()}`,
+		{ envelope: WRAP }
+	);
+	expect([401, 403]).not.toContain(fulfil.statusCode);
+});
