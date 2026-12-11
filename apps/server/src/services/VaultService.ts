@@ -473,6 +473,7 @@ export async function rename(
 	name: string
 ) {
 	const access = await requireAccess(userId, id, 'manage');
+	assertNotDataVault(access.vault);
 	const { count } = await prisma.$transaction(async (tx) => {
 		await recheckLocked(tx, userId, access, 'manage');
 		return tx.vault.updateMany({
@@ -495,7 +496,10 @@ export async function remove(
 	withItems = false
 ) {
 	const access = await requireAccess(userId, id, 'manage');
-	assertNotDataVault(access.vault);
+	// Only the owner gives up their own private data vault, with its items.
+	if (!(withItems && access.vault.dataFor === userId)) {
+		assertNotDataVault(access.vault);
+	}
 	const { orgId } = access;
 	const mustBeEmpty = !(withItems && access.vault.ownerUserId === userId);
 	const request = authRequest.getStore();

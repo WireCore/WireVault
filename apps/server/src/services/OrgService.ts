@@ -564,6 +564,8 @@ export async function assertNoVaults(orgId: string) {
 	) {
 		throw new HttpError(409, ErrorCodes.ORG_HAS_VAULTS);
 	}
+	// Not in one transaction with the plugin's delete: if that fails now, the
+	// data vault is gone already (accepted; the foreign key is Restrict).
 	await prisma.vault.deleteMany({ where: { dataFor: orgId } });
 }
 
