@@ -496,6 +496,26 @@ test('emptyTrash continues after a 409 and reports 1 of 3 not deleted', async ()
 	expect([...items.items.keys()]).toEqual(['b']);
 });
 
+test('emptyTrash leaves a vault WireCloud suspended alone', async () => {
+	const items = useItemsStore();
+	const trashed = { deletedAt: '2026-01-02T00:00:00Z' };
+	api.sync.mockResolvedValue(
+		syncOf({
+			vaults: [vaultDto, { ...vaultDto, id: 'v2' }],
+			items: [
+				itemDto('a', trashed),
+				itemDto('b', { ...trashed, vaultId: 'v2' }),
+			],
+		})
+	);
+	await items.load();
+	items.vaults.find((v) => v.id === 'v1')!.suspended = true;
+	api.purgeItem.mockResolvedValue(undefined);
+	await expect(items.emptyTrash()).resolves.toEqual({ total: 1, failed: 0 });
+	expect(api.purgeItem).toHaveBeenCalledTimes(1);
+	expect(api.purgeItem.mock.calls[0]?.[0]).toBe('b');
+});
+
 test('unreadable items keep id, revision and trash state; trash and purge need no decryption', async () => {
 	const items = useItemsStore();
 	api.sync.mockResolvedValue(
