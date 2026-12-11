@@ -11,25 +11,19 @@
 	import type { Folder, VaultInfo } from '../../stores/items';
 	import type { OrgInfo } from '../../stores/orgs';
 	import type { Filter } from './model';
+	import { BUILTIN_TYPES } from './itemTypes';
 	import RotationStatus from './RotationStatus.vue';
 	import { useRotationStore } from '../../stores/rotation';
 
 	// The file name is fixed by the plan; the rule wants two words.
 	defineOptions({ name: 'VaultSidebar' });
 
-	const TYPES = [
-		'login',
-		'note',
-		'card',
-		'identity',
-		'sshKey',
-		'apiCredential',
-	];
-
 	const props = defineProps<{
 		filter: Filter;
 		folders: Folder[];
 		tags: string[];
+		// `t:<id>` types of the items, with their template's name.
+		customTypes: { value: string; label: string }[];
 		admin: boolean;
 		vaults: VaultInfo[];
 		orgs: OrgInfo[];
@@ -60,11 +54,14 @@
 			link(t('vault.filterFavorites'), { kind: 'favorites' }),
 			{
 				label: t('vault.sectionTypes'),
-				children: TYPES.map((type) =>
-					link(t(`templates.${type}.name`), {
-						kind: 'type',
-						value: type,
-					})
+				children: [
+					...BUILTIN_TYPES.map((value) => ({
+						value,
+						label: t(`templates.${value}.name`),
+					})),
+					...props.customTypes,
+				].map(({ value, label }) =>
+					link(label, { kind: 'type', value })
 				),
 			},
 			...(props.tags.length

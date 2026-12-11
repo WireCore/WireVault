@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -8,19 +8,20 @@
 		TagsInput,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
-	import type { FieldJs, SectionJs } from '@wirevault/core-wasm';
+	import type { ItemJs, SectionJs } from '@wirevault/core-wasm';
+	import { cryptoApi } from '../../crypto/cryptoApi';
 	import { useHealthStore } from '../../stores/health';
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { useErrorText } from './errorText';
 	import FieldView from './FieldView.vue';
 	import HistoryDialog from './HistoryDialog.vue';
+	import { plain, useTypeLabels } from './itemTypes';
 	import { NO_META, canWrite, folderOptions } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
 	const emit = defineEmits<{ copied: []; edit: [] }>();
 	const i18n = useI18n();
 	const { t } = i18n;
-	const te = (key: string) => i18n.te(key);
 	const items = useItemsStore();
 	const health = useHealthStore();
 	const errorText = useErrorText();
@@ -65,15 +66,27 @@
 		if (sure) await run(() => items.purge(props.entry.id));
 	};
 
-	// Template fields carry no label: the client translates by id.
-	const fieldLabel = (f: FieldJs) => {
-		const key = `templates.${props.entry.item.type}.fields.${f.id}`;
-		return f.label ?? (te(key) ? t(key) : f.id);
-	};
-	const sectionLabel = (s: SectionJs) => {
-		const key = `templates.sections.${s.id}`;
-		return s.label ?? (te(key) ? t(key) : '');
-	};
+	const { template, fieldLabel, sectionLabel, typeName } = useTypeLabels(
+		() => props.entry.item.type,
+		() => props.entry.vaultId
+	);
+	// The item as shown: brought up to its readable template (display only,
+	// nothing is saved).
+	const item = ref<ItemJs>(props.entry.item);
+	let reconciling = 0;
+	watch(
+		[() => props.entry.item, template],
+		async ([stored, def]) => {
+			const mine = ++reconciling;
+			item.value = stored;
+			if (!def) return;
+			const reconciled = await cryptoApi
+				.reconcileItem(plain(stored), plain(def))
+				.catch(() => stored);
+			if (mine === reconciling) item.value = reconciled;
+		},
+		{ immediate: true }
+	);
 	// Only empty values of known text-like types stay out; unknown types
 	// always show the notice and a boolean `false` shows as "No".
 	const TEXT_LIKE = [
@@ -96,10 +109,6 @@
 				!TEXT_LIKE.includes(f.type) ||
 				(f.value !== '' && f.value !== null && f.value !== undefined)
 		);
-	const typeName = () => {
-		const key = `templates.${props.entry.item.type}.name`;
-		return te(key) ? t(key) : props.entry.item.type;
-	};
 </script>
 
 <template>
@@ -108,7 +117,7 @@
 			<h2 class="text-xl font-semibold">
 				{{ entry.item.title || t('vault.untitled') }}
 			</h2>
-			<p class="text-sm">{{ typeName() }}</p>
+			<p class="text-sm">{{ typeName }}</p>
 			<div class="mt-2 flex flex-wrap gap-2">
 				<template v-if="!entry.deletedAt">
 					<Button
@@ -182,7 +191,7 @@
 			/>
 		</section>
 		<section
-			v-for="section in entry.item.sections"
+			v-for="section in item.sections"
 			:key="section.id"
 			class="flex flex-col gap-3"
 		>

@@ -32,6 +32,8 @@
 		type Sort,
 	} from '../components/vault/model';
 	import { useErrorText } from '../components/vault/errorText';
+	import { useTypeChoices } from '../components/vault/itemTypes';
+	import { useDataStore } from '../stores/data';
 	import { useItemsStore, type DecryptedItem } from '../stores/items';
 	import { useOrgsStore } from '../stores/orgs';
 	import { useSessionStore } from '../stores/session';
@@ -70,17 +72,9 @@
 	const editing = ref<DecryptedItem | null>(null);
 	const editor = ref<InstanceType<typeof ItemEditor>>();
 	const newType = ref('');
-	const TYPES = [
-		'login',
-		'note',
-		'card',
-		'identity',
-		'sshKey',
-		'apiCredential',
-	];
-	const typeItems = computed(() =>
-		TYPES.map((value) => ({ value, label: t(`templates.${value}.name`) }))
-	);
+	const choices = useTypeChoices();
+	const typeItems = computed(() => choices(target.value));
+	const data = useDataStore();
 
 	async function load() {
 		error.value = false;
@@ -135,6 +129,20 @@
 	const purgeable = computed(() =>
 		entries.value.some((e) => canWrite(items.vaults, e.vaultId))
 	);
+	// Custom types of the items in the list, by template name.
+	const customTypes = computed(() => {
+		const found = new Map<string, string>();
+		for (const e of items.items.values()) {
+			const type = e.item.type;
+			if (!type.startsWith('t:') || e.deletedAt) continue;
+			const name = data.templateFor(type, e.vaultId)?.name;
+			if (name || !found.has(type))
+				found.set(type, name ?? t('types.unknown'));
+		}
+		return [...found]
+			.map(([value, label]) => ({ value, label }))
+			.sort((a, b) => a.label.localeCompare(b.label));
+	});
 	const tags = computed(() =>
 		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort()
 	);
@@ -342,6 +350,7 @@
 				:filter="filter"
 				:folders="items.folders"
 				:tags="tags"
+				:custom-types="customTypes"
 				:admin="session.user?.instanceRole === 'admin'"
 				:vaults="items.vaults"
 				:orgs="orgs.orgs.filter((o) => !orgs.locked.includes(o.id))"

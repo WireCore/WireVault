@@ -12,17 +12,21 @@
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { useVaultStore } from '../../stores/vault';
 	import { useErrorText } from './errorText';
+	import { useTypeLabels } from './itemTypes';
 	import { canWrite, diffItems } from './model';
 
 	type Version = { revision: number; createdAt: string; item: ItemJs };
 
 	const props = defineProps<{ entry: DecryptedItem }>();
 	const open = defineModel<boolean>('open', { required: true });
-	const i18n = useI18n();
-	const { t } = i18n;
+	const { t } = useI18n();
 	const errorText = useErrorText();
 	const items = useItemsStore();
 	const vault = useVaultStore();
+	const { fieldLabel } = useTypeLabels(
+		() => props.entry.item.type,
+		() => props.entry.vaultId
+	);
 
 	const versions = ref<Version[]>([]);
 	const chosen = ref<number | null>(null);
@@ -89,9 +93,7 @@
 		current?: FieldJs;
 	}) => {
 		if (diff.id === 'title') return t('editor.title');
-		const field = diff.version ?? diff.current!;
-		const key = `templates.${props.entry.item.type}.fields.${field.id}`;
-		return field.label ?? (i18n.te(key) ? t(key) : field.id);
+		return fieldLabel(diff.version ?? diff.current!);
 	};
 	// Secrets and structured values stay hidden until revealed.
 	const secret = (f: FieldJs) =>

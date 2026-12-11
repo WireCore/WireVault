@@ -19,7 +19,12 @@
 	import GeneratorDialog from './GeneratorDialog.vue';
 	import SshKeyField from './SshKeyField.vue';
 
-	const props = defineProps<{ modelValue: FieldJs; label: string }>();
+	// `fixed`: a field of the item's template, named by the template.
+	const props = defineProps<{
+		modelValue: FieldJs;
+		label: string;
+		fixed?: boolean;
+	}>();
 	const emit = defineEmits<{
 		'update:modelValue': [field: FieldJs];
 		remove: [];
@@ -31,7 +36,7 @@
 	const field = computed(() => props.modelValue);
 	// Template fields have no label of their own: only added fields are renamed
 	// or removed. Unknown types stay as they are.
-	const custom = computed(() => field.value.label !== null);
+	const custom = computed(() => !props.fixed && field.value.label !== null);
 	const known = computed(() => isEditable(field.value));
 	const text = computed(() =>
 		typeof field.value.value === 'string' ? field.value.value : ''

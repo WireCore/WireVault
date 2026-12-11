@@ -9,6 +9,7 @@ import * as api from '../lib/vaultApi';
 import * as orgApi from '../lib/orgApi';
 import { fromB64 } from '../lib/vaultApi';
 import type { ItemDto, MetaDto, VaultDto, VaultRole } from '../lib/vaultApi';
+import { useDataStore } from './data';
 import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
 import { useRotationStore } from './rotation';
@@ -755,15 +756,23 @@ export const useItemsStore = defineStore('items', () => {
 		return found;
 	};
 
-	/// A new, unsaved item (revision 0) from the template of `type`.
+	/// A new, unsaved item (revision 0) from the template of `type`: a
+	/// built-in one, or `t:<id>`, a template readable for vault `vaultId`.
 	async function create(type: string, vaultId?: string) {
 		const target = vaultId ?? vaults.value[0]?.id;
 		if (!target) throw new Error('VAULT_NOT_FOUND');
+		const template = useDataStore().templateFor(type, target);
 		return {
 			id: uuidv7(),
 			vaultId: target,
 			revision: 0,
-			item: await crypto.newItem(type),
+			item: template
+				? await crypto.newItemFromTemplate(
+						type.slice(2),
+						// A plain copy the worker can receive.
+						JSON.parse(JSON.stringify(template)) as typeof template
+					)
+				: await crypto.newItem(type),
 			deletedAt: null,
 			updatedAt: new Date().toISOString(),
 		} satisfies DecryptedItem;

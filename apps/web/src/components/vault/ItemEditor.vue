@@ -13,9 +13,11 @@
 	import { cryptoApi } from '../../crypto/cryptoApi';
 	import { errorCode } from '../../lib/errors';
 	import { uuidv7 } from '../../lib/uuid';
+	import { useDataStore } from '../../stores/data';
 	import { useHealthStore } from '../../stores/health';
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
 	import { FIELD_TYPES, emptyValue } from './editorModel';
+	import { plain, useTypeChoices, useTypeLabels } from './itemTypes';
 	import { canWrite } from './model';
 	import FieldEditor from './FieldEditor.vue';
 
@@ -26,14 +28,35 @@
 	const { t } = i18n;
 	const items = useItemsStore();
 	const health = useHealthStore();
+	const data = useDataStore();
 
-	// A JSON round trip: plain objects, and no `undefined` values that wasm
-	// would read as null.
-	const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+	const copy = plain;
 	// `base` is the item as the editor opened: the common ancestor for a merge.
 	const base = copy(props.entry.item);
-	const baseJson = JSON.stringify(base);
 	const draft = ref<ItemJs>(copy(base));
+	// The draft as opened, for "anything changed?".
+	let startJson = JSON.stringify(base);
+	const { template, fromTemplate, fieldLabel, sectionLabel, typeName } =
+		useTypeLabels(
+			() => draft.value.type,
+			() => props.entry.vaultId
+		);
+	// With a readable template the editor starts from the item brought up to
+	// it; saving writes that.
+	const ready = ref(!template.value);
+	if (template.value)
+		void cryptoApi
+			.reconcileItem(copy(base), copy(template.value))
+			.then((item) => {
+				draft.value = item;
+				startJson = JSON.stringify(item);
+			})
+			.catch(() => {})
+			.finally(() => {
+				ready.value = true;
+			});
+	// Template fields left empty after a refused save.
+	const missing = ref<string[]>([]);
 
 	// The server refuses writes to a vault with `read`; the editor does not offer them.
 	const writable = computed(() =>
@@ -48,18 +71,29 @@
 		label: t(`editor.fieldTypes.${value}`),
 	}));
 
-	const fieldLabel = (f: FieldJs) => {
-		const key = `templates.${draft.value.type}.fields.${f.id}`;
-		return f.label ?? (i18n.te(key) ? t(key) : f.id);
-	};
-	const sectionLabel = (s: SectionJs) => {
-		const key = `templates.sections.${s.id}`;
-		return s.label ?? (i18n.te(key) ? t(key) : '');
-	};
-	const typeName = computed(() => {
-		const key = `templates.${draft.value.type}.name`;
-		return i18n.te(key) ? t(key) : draft.value.type;
-	});
+	const choices = useTypeChoices();
+	const changeTo = ref('');
+	const targets = computed(() =>
+		choices(props.entry.vaultId).filter((c) => c.value !== draft.value.type)
+	);
+	// Previews the draft as type `type`; only saving writes it.
+	async function changeType(type: string) {
+		changeTo.value = '';
+		if (!type) return;
+		error.value = '';
+		const def = data.templateFor(type, props.entry.vaultId);
+		try {
+			draft.value = await cryptoApi.changeItemType(
+				copy(draft.value),
+				def
+					? { templateId: type.slice(2), template: copy(def) }
+					: { builtin: type }
+			);
+			missing.value = [];
+		} catch (e) {
+			error.value = messageOf(e);
+		}
+	}
 
 	function addField(section: SectionJs, type: string, at?: number) {
 		const field: FieldJs = {
@@ -121,6 +155,15 @@
 		error.value = '';
 		try {
 			const item = copy(draft.value);
+			missing.value = template.value
+				? await cryptoApi.missingRequired(item, copy(template.value))
+				: [];
+			if (missing.value.length) {
+				error.value = t('editor.requiredMissing', {
+					fields: missing.value.map(nameOf).join(', '),
+				});
+				return;
+			}
 			// The core checks the limits first: nothing is sent for an item that
 			// is too large or invalid.
 			await cryptoApi.validateItem(item);
@@ -146,7 +189,7 @@
 	/// Whether the editor may be left: true if nothing changed or the user
 	/// agrees to discard the changes.
 	async function leave() {
-		if (JSON.stringify(draft.value) === baseJson) return true;
+		if (JSON.stringify(draft.value) === startJson) return true;
 		return confirm({
 			title: t('editor.discardTitle'),
 			description: t('editor.discardBody'),
@@ -163,9 +206,23 @@
 </script>
 
 <template>
-	<article data-testid="item-editor" class="flex flex-col gap-4 p-2">
+	<article
+		v-if="ready"
+		data-testid="item-editor"
+		class="flex flex-col gap-4 p-2"
+	>
 		<header class="flex flex-col gap-2">
-			<p class="text-sm">{{ typeName }}</p>
+			<div class="flex flex-wrap items-center gap-2">
+				<p class="text-sm">{{ typeName }}</p>
+				<NativeSelect
+					v-model="changeTo"
+					data-testid="change-type"
+					:items="targets"
+					:placeholder="t('editor.changeType')"
+					:aria-label="t('editor.changeType')"
+					@update:model-value="changeType"
+				/>
+			</div>
 			<Input
 				v-model="draft.title"
 				data-testid="title"
@@ -180,7 +237,7 @@
 			class="flex flex-col gap-3"
 		>
 			<Input
-				v-if="section.label !== null"
+				v-if="section.label !== null && !fromTemplate(section.id)"
 				v-model="section.label"
 				:data-testid="`section-label-${section.id}`"
 				:aria-label="t('editor.sectionName')"
@@ -188,14 +245,22 @@
 			<h3 v-else-if="sectionLabel(section)" class="font-semibold">
 				{{ sectionLabel(section) }}
 			</h3>
-			<FieldEditor
-				v-for="(field, index) in section.fields"
-				:key="field.id"
-				:model-value="field"
-				:label="fieldLabel(field)"
-				@update:model-value="section.fields[index] = $event"
-				@remove="removeField(section, field.id)"
-			/>
+			<template v-for="(field, index) in section.fields" :key="field.id">
+				<FieldEditor
+					:model-value="field"
+					:label="fieldLabel(field)"
+					:fixed="fromTemplate(field.id)"
+					@update:model-value="section.fields[index] = $event"
+					@remove="removeField(section, field.id)"
+				/>
+				<p
+					v-if="missing.includes(field.id)"
+					:data-testid="`missing-${field.id}`"
+					class="text-sm"
+				>
+					{{ t('editor.required') }}
+				</p>
+			</template>
 			<div class="flex gap-2">
 				<NativeSelect
 					v-model="newType"
