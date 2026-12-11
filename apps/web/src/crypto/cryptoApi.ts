@@ -1,7 +1,9 @@
 import type {
 	AccountSetupJs,
 	BreachQuery,
+	ChangeTypeTargetJs,
 	CsvMappingJs,
+	DataRecordJs,
 	ExportPayloadJs,
 	GeneratedJs,
 	ImportDetectedJs,
@@ -13,6 +15,7 @@ import type {
 	RecoveryCodeJs,
 	SshExportFormat,
 	SshKey,
+	TemplateDefJs,
 	TemplateJs,
 	TotpCodeJs,
 	WrapJs,
@@ -372,6 +375,33 @@ export function createCryptoApi(call: Call) {
 				itemKeyVersion,
 				schemaVersion
 			),
+		// The org assignment of an item (`ItemOrgMeta`), under its item key.
+		sealItemOrgMeta: (
+			itemKey: number,
+			itemId: string,
+			itemKeyVersion: number,
+			value: unknown
+		) =>
+			run<string>(
+				'sealItemOrgMeta',
+				itemKey,
+				itemId,
+				itemKeyVersion,
+				value
+			),
+		openItemOrgMeta: (
+			itemKey: number,
+			envelope: string,
+			itemId: string,
+			itemKeyVersion: number
+		) =>
+			run<unknown>(
+				'openItemOrgMeta',
+				itemKey,
+				envelope,
+				itemId,
+				itemKeyVersion
+			),
 		sealVaultName: (
 			vaultKey: number,
 			vaultId: string,
@@ -410,6 +440,19 @@ export function createCryptoApi(call: Call) {
 				mine,
 				theirs
 			),
+		// Data vault records (templates, collections) and custom item types.
+		parseDataRecord: (json: string) =>
+			run<DataRecordJs>('parseDataRecord', json),
+		dataRecordToJson: (record: DataRecordJs) =>
+			run<string>('dataRecordToJson', record),
+		newItemFromTemplate: (templateId: string, template: TemplateDefJs) =>
+			run<ItemJs>('newItemFromTemplate', templateId, template),
+		reconcileItem: (item: ItemJs, template: TemplateDefJs) =>
+			run<ItemJs>('reconcileItem', item, template),
+		changeItemType: (item: ItemJs, target: ChangeTypeTargetJs) =>
+			run<ItemJs>('changeItemType', item, target),
+		missingRequired: (item: ItemJs, template: TemplateDefJs) =>
+			run<string[]>('missingRequired', item, template),
 		totpCode: (input: string, unixSeconds: number) =>
 			run<TotpCodeJs>('totpCode', input, unixSeconds),
 		generatePassword: (options: PasswordOptionsJs) =>

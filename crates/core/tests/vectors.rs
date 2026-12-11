@@ -189,3 +189,14 @@ fn aad_new_domain_vectors() {
         assert_eq!(hex::encode(got), c["hex"].as_str().unwrap());
     }
 }
+
+#[test]
+fn item_org_meta_aad_vector() {
+    let v: Value = serde_json::from_str(include_str!("vectors/item-org-meta.json")).unwrap();
+    let c = &v["item_org_meta_aad"];
+    let got = aad::item_org_meta(
+        c["item_id"].as_str().unwrap(),
+        c["item_key_version"].as_u64().unwrap() as u32,
+    );
+    assert_eq!(hex::encode(got), c["hex"].as_str().unwrap());
+}

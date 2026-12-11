@@ -24,6 +24,14 @@ pub fn item_blob(item_id: &str, item_key_version: u32, schema_version: u32) -> V
     )
 }
 
+/// The org assignment of an item (`ItemOrgMeta`), sealed with its item key.
+pub fn item_org_meta(item_id: &str, item_key_version: u32) -> Vec<u8> {
+    encode(
+        "wirevault/item-org-meta/v1",
+        &[item_id.as_bytes(), &item_key_version.to_be_bytes()],
+    )
+}
+
 pub fn item_key(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
     encode(
         "wirevault/item-key/v1",

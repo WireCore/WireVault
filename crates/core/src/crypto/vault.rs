@@ -145,6 +145,33 @@ pub fn open_item_blob(
     )
 }
 
+/// The org assignment of an item (`ItemOrgMeta`), sealed with its item key.
+pub fn seal_item_org_meta(
+    item_key: &[u8; KEY_LEN],
+    item_id: &str,
+    item_key_version: u32,
+    plaintext: &[u8],
+) -> Result<String, CoreError> {
+    seal(
+        item_key,
+        plaintext,
+        &aad::item_org_meta(item_id, item_key_version),
+    )
+}
+
+pub fn open_item_org_meta(
+    item_key: &[u8; KEY_LEN],
+    envelope: &str,
+    item_id: &str,
+    item_key_version: u32,
+) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    open(
+        item_key,
+        envelope,
+        &aad::item_org_meta(item_id, item_key_version),
+    )
+}
+
 /// Moves a blob from the old item key to the new one; the plaintext only lives in `Zeroizing`.
 pub fn reseal_item_blob(
     old_key: &[u8; KEY_LEN],
@@ -269,6 +296,29 @@ mod tests {
         );
         assert_eq!(
             open_item_blob(&ik, &e, "i1", 1, 2).unwrap_err(),
+            CoreError::Decrypt
+        );
+    }
+
+    #[test]
+    fn item_org_meta_roundtrip_binding_and_domain() {
+        let ik = random_key().unwrap();
+        let e = seal_item_org_meta(&ik, "i1", 2, b"{}").unwrap();
+        assert_eq!(&*open_item_org_meta(&ik, &e, "i1", 2).unwrap(), b"{}");
+        for (id, v) in [("i2", 2), ("i1", 3)] {
+            assert_eq!(
+                open_item_org_meta(&ik, &e, id, v).unwrap_err(),
+                CoreError::Decrypt
+            );
+        }
+        // An item blob is no org meta and vice versa.
+        let blob = seal_item_blob(&ik, "i1", 2, b"{}").unwrap();
+        assert_eq!(
+            open_item_org_meta(&ik, &blob, "i1", 2).unwrap_err(),
+            CoreError::Decrypt
+        );
+        assert_eq!(
+            open_item_blob(&ik, &e, "i1", 2, ITEM_SCHEMA_VERSION).unwrap_err(),
             CoreError::Decrypt
         );
     }
