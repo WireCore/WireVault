@@ -238,6 +238,16 @@ test('org data vault: managers only, no org grant', async () => {
 		409,
 		'DV-EX',
 	]);
+	// Who may not create one learns nothing about whether it exists.
+	expect(codeOf(await createDataVault(bob, { orgId }))).toEqual([
+		403,
+		'A-NATR',
+	]);
+	const stranger = await account('stranger');
+	expect(codeOf(await createDataVault(stranger, { orgId }))).toEqual([
+		404,
+		'O-NF',
+	]);
 	// The owner's own private data vault is another one.
 	expect((await createDataVault(owner)).statusCode).toBe(201);
 });
@@ -479,15 +489,25 @@ test('service account does not see the org data vault', async () => {
 	});
 });
 
-test('vault rotation of an org data vault works for a plain member', async () => {
+test('only managers rotate an org data vault: a full pass by an admin, 403 DV-ROLE for a plain member on every rotation route', async () => {
 	const { admin, bob, orgId, adminId, allId, vaultId } = await sharedSetup();
 	const id = await createItem(admin, vaultId);
 	await prisma.vault.update({
 		where: { id: vaultId },
 		data: { keyStale: true },
 	});
+	const url = `/api/v1/vaults/${vaultId}/rotation`;
+	const refused = async (
+		method: 'GET' | 'POST' | 'PUT',
+		path: string,
+		body?: unknown
+	) =>
+		expect(codeOf(await api(method, `${url}${path}`, bob, body))).toEqual([
+			403,
+			'DV-ROLE',
+		]);
 
-	const info = await api('GET', `/api/v1/vaults/${vaultId}/rotation`, bob);
+	const info = await api('GET', url, admin);
 	expect(info.statusCode).toBe(200);
 	const { recipients } = info.json<{
 		recipients: {
@@ -502,52 +522,53 @@ test('vault rotation of an org data vault works for a plain member', async () =>
 			.map((r) => `${r.granteeType}:${r.granteeId}:${r.role}`)
 			.sort()
 	).toEqual([`member:${adminId}:manage`, `team:${allId}:manage`].sort());
+	const grants = recipients.map((r) => ({
+		granteeType: r.granteeType,
+		granteeId: r.granteeId,
+		role: r.role,
+		keyId: r.keyId,
+		envelope: REWRAP,
+	}));
+	const startBody = {
+		fromVersion: 1,
+		toVersion: 2,
+		name: RESEALED,
+		link: 'wv1.xc20p.EEEE.FFFF',
+		grants,
+	};
+	const items = {
+		items: [
+			{
+				id,
+				revision: 1,
+				itemKey: RESEALED,
+				itemKeyVersion: 2,
+				vaultKeyVersion: 2,
+				data: RESEALED,
+				history: [],
+			},
+		],
+	};
 
-	const started = await api(
-		'POST',
-		`/api/v1/vaults/${vaultId}/rotation`,
-		bob,
-		{
-			fromVersion: 1,
-			toVersion: 2,
-			name: RESEALED,
-			link: 'wv1.xc20p.EEEE.FFFF',
-			grants: recipients.map((r) => ({
-				granteeType: r.granteeType,
-				granteeId: r.granteeId,
-				role: r.role,
-				keyId: r.keyId,
-				envelope: REWRAP,
-			})),
-		}
+	await refused('GET', '');
+	await refused('POST', '', startBody);
+	expect((await api('POST', url, admin, startBody)).statusCode).toBe(204);
+	await refused('GET', '/items');
+	await refused('POST', '/items', items);
+	await refused('PUT', '/grants', { toVersion: 2, grants });
+	await refused('POST', '/complete', { toVersion: 2 });
+	// The member changed nothing.
+	expect(
+		await prisma.item.findUniqueOrThrow({ where: { id } })
+	).toMatchObject({ vaultKeyVersion: 1, data: SEALED });
+
+	expect((await api('POST', `${url}/items`, admin, items)).statusCode).toBe(
+		200
 	);
-	expect(started.statusCode).toBe(204);
-	const batch = await api(
-		'POST',
-		`/api/v1/vaults/${vaultId}/rotation/items`,
-		bob,
-		{
-			items: [
-				{
-					id,
-					revision: 1,
-					itemKey: RESEALED,
-					itemKeyVersion: 2,
-					vaultKeyVersion: 2,
-					data: RESEALED,
-					history: [],
-				},
-			],
-		}
-	);
-	expect(batch.statusCode).toBe(200);
-	const completed = await api(
-		'POST',
-		`/api/v1/vaults/${vaultId}/rotation/complete`,
-		bob,
-		{ toVersion: 2 }
-	);
-	expect(completed.statusCode).toBe(204);
+	expect(
+		(await api('POST', `${url}/complete`, admin, { toVersion: 2 }))
+			.statusCode
+	).toBe(204);
 	expect(
 		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
 	).toMatchObject({ keyVersion: 2, keyStale: false, dataFor: orgId });
