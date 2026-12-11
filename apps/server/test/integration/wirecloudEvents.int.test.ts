@@ -13,7 +13,9 @@ const fake = await vi.hoisted(async () => {
 });
 
 import { randomUUID } from 'node:crypto';
+import { makeSignature } from 'better-auth/crypto';
 import prisma from '../../src/database';
+import { auth } from '../../src/lib/auth';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
 import {
@@ -1057,12 +1059,80 @@ test('resume after booking end restores writing without new keys', async () => {
 
 	await deliver(event('org.resumed', { company: 'c1' }));
 
-	expect((await postItem(bob, vaultId)).statusCode).toBe(201);
+	// The resumption ended the session: a new sign-in, with the company.
+	expect((await postItem(bob, vaultId)).statusCode).toBe(401);
+	const again = await person('bob', co('c1', 'admin', [T1]));
+	expect((await postItem(again, vaultId)).statusCode).toBe(201);
 	expect(await wraps()).toEqual(before);
 	expect(await prisma.orgKeyGrant.count({ where: { memberId: bobId } })).toBe(
 		1
 	);
 	expect(await prisma.keyRequest.count({ where: { orgId } })).toBe(0);
+});
+
+test('org.resumed ends the sessions of active members', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const carol = await person('carol', co('c2'));
+	const orgId = await orgOf('c1');
+	const service = await prisma.user.create({
+		data: {
+			id: randomUUID(),
+			name: 'Provisioner',
+			email: 'provisioner@example.com',
+			serviceOrgId: orgId,
+		},
+	});
+	await prisma.member.create({
+		data: {
+			id: randomUUID(),
+			organizationId: orgId,
+			userId: service.id,
+			role: 'member',
+			createdAt: new Date(),
+		},
+	});
+	const ctx = await auth.$context;
+	const { token } = await ctx.internalAdapter.createSession(service.id);
+	const bearer = `Bearer ${token}.${await makeSignature(token, ctx.secret)}`;
+	const asService = () =>
+		call('GET', '/api/v1/sync', { headers: { authorization: bearer } });
+	expect((await asService()).statusCode).not.toBe(401);
+	await deliver(event('org.suspended', { company: 'c1' }));
+
+	const resumed = event('org.resumed', { company: 'c1' });
+	await deliver(resumed);
+
+	expect((await api('GET', '/api/v1/sync', alice)).statusCode).toBe(401);
+	expect(await prisma.session.count({ where: { userId: alice.id } })).toBe(0);
+	expect((await asService()).statusCode).not.toBe(401);
+	expect((await api('GET', '/api/v1/sync', carol)).statusCode).toBe(200);
+	const [audit] = await prisma.auditEvent.findMany({
+		where: { action: 'org.resume', targetId: orgId },
+	});
+	expect(audit.data).toEqual({
+		source: 'wirecloud',
+		eventId: resumed.id,
+		sessionsEnded: 1,
+	});
+});
+
+test('removed while the booking had ended: no access after the resumption', async () => {
+	const { bob, orgId, vaultId } = await bookedCompany();
+	await deliver(...bookingEnd(['bob']));
+	expect((await memberRow(orgId, bob)).dormantAt).toBeNull();
+
+	await deliver(event('org.resumed', { company: 'c1' }));
+	expect((await postItem(bob, vaultId)).statusCode).toBe(401);
+	// WireCloud no longer lists the company for him.
+	const again = await person('bob');
+
+	expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
+	const sync = await api('GET', '/api/v1/sync', again);
+	expect(sync.statusCode).toBe(200);
+	expect(
+		sync.json<{ orgs: { id: string }[] }>().orgs.map((o) => o.id)
+	).not.toContain(orgId);
+	expect((await postItem(again, vaultId)).statusCode).toBe(404);
 });
 
 test('duplicate suspended event wakes once', async () => {
