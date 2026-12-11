@@ -11,6 +11,8 @@
 		members: TeamMemberDto[];
 		candidates: MemberDto[];
 		editable: boolean;
+		// Member ids that may be removed; all when unset.
+		removable?: string[];
 		userId: string;
 		busy: boolean;
 	}>();
@@ -41,7 +43,11 @@
 					)
 				}}</span>
 				<Button
-					v-if="editable && m.userId !== userId"
+					v-if="
+						editable &&
+						m.userId !== userId &&
+						(!removable || removable.includes(m.memberId))
+					"
 					variant="secondary"
 					size="sm"
 					:disabled="busy"

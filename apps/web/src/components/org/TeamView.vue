@@ -10,6 +10,7 @@
 
 	// One team: members, and for org managers rename, delete, add and remove.
 	// Any member may leave a custom team. The all-members team is read-only.
+	// A team from WireCloud (`managed`) too, except for the provisioner.
 	const props = defineProps<{
 		team: TeamInfo;
 		manager: boolean;
@@ -26,9 +27,15 @@
 	const error = ref('');
 	const busy = ref(false);
 	const custom = computed(() => props.team.kind === 'custom');
+	const own = computed(() => custom.value && !props.team.managed);
+	const services = computed(() =>
+		props.members.filter((m) => m.service).map((m) => m.memberId)
+	);
 	const candidates = computed(() => {
 		const have = new Set(list.value.map((m) => m.memberId));
-		return props.members.filter((m) => !have.has(m.memberId));
+		return props.members.filter(
+			(m) => !have.has(m.memberId) && (!props.team.managed || m.service)
+		);
 	});
 
 	async function load() {
@@ -90,7 +97,7 @@
 			t('teams.allNote')
 		}}</Alert>
 		<form
-			v-if="manager && custom"
+			v-if="manager && own"
 			class="flex flex-wrap items-end gap-2"
 			data-testid="team-rename-form"
 			@submit.prevent="rename"
@@ -108,7 +115,7 @@
 			>
 		</form>
 		<Button
-			v-if="manager && custom"
+			v-if="manager && own"
 			type="button"
 			variant="secondary"
 			:disabled="busy"
@@ -117,7 +124,7 @@
 			>{{ t('teams.delete') }}</Button
 		>
 		<Button
-			v-if="custom && team.isMember"
+			v-if="own && team.isMember"
 			type="button"
 			variant="secondary"
 			:disabled="busy"
@@ -129,6 +136,7 @@
 			:members="list"
 			:candidates="candidates"
 			:editable="manager && custom"
+			:removable="team.managed ? services : undefined"
 			:user-id="userId"
 			:busy="busy"
 			@add="(id) => run(() => teams.addMember(team.id, id))"

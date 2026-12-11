@@ -38,3 +38,13 @@ export async function reauthenticateWithPasskey(userId: string) {
 		? true
 		: ('foreign' as const);
 }
+
+/// `wirecloud` mode: signs in at WireCloud, which comes back to `callbackURL`
+/// (a refusal to `/login?wc_error=…`). The browser leaves the app, so the
+/// vault is locked afterwards. Also the fresh-session step there.
+export const signInWithWireCloud = (callbackURL: string) =>
+	authClient.signIn.sso({
+		providerId: 'wirecloud',
+		callbackURL,
+		errorCallbackURL: '/login',
+	});

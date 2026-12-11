@@ -19,6 +19,8 @@
 		role: OrgRole;
 		members: MemberDto[];
 		userId: string;
+		// `wirecloud` mode: roles and memberships are WireCloud's.
+		managed?: boolean;
 	}>();
 	const emit = defineEmits<{ changed: [] }>();
 	const { t } = useI18n();
@@ -35,6 +37,7 @@
 	// An admin leaves owners alone; nobody edits themselves here (see leave).
 	const editable = (m: MemberDto) =>
 		manager.value &&
+		!props.managed &&
 		m.userId !== props.userId &&
 		(props.role === 'owner' || m.role !== 'owner');
 

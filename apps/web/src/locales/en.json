@@ -286,7 +286,11 @@
 		"DV-OP": "This is not possible for a data vault.",
 		"IOM-ORG": "Only items of the organisation's vaults go into its collections.",
 		"S-NF": "This session does not exist any more.",
-		"S-CUR": "You sign out of the current session with Sign out."
+		"S-CUR": "You sign out of the current session with Sign out.",
+		"A-OFF": "This instance signs in through WireCloud: manage this there.",
+		"WC-MG": "Members and teams of this organisation are managed in WireCloud.",
+		"WC-SUS": "WireCloud has suspended this area: you can read and export, but not change anything.",
+		"WC-LIM": "Your plan’s limit is reached."
 	},
 	"settings": {
 		"title": "Settings",
@@ -967,5 +971,40 @@
 		"name": "Name",
 		"save": "Save",
 		"deleteBody": "\"{name}\" goes to the trash. The items stay where they are."
+	},
+	"wirecloud": {
+		"signIn": "Sign in with WireCloud",
+		"loginSubtitle": "You sign in with your WireCloud account. Your master password is asked for afterwards to unlock the vault.",
+		"failed": "Signing in with WireCloud did not work. Please try again.",
+		"errors": {
+			"no_grant": "Your WireCloud account has no access to WireVault. Ask your administrator in WireCloud.",
+			"mfa_required": "WireCloud wants a second factor for this sign-in. Set it up in WireCloud, then sign in again.",
+			"account_suspended": "Your WireCloud account is suspended.",
+			"subscription_required": "There is no active WireVault subscription for your account in WireCloud.",
+			"app_not_available": "WireVault is not available for your account in WireCloud.",
+			"unknown_audience": "WireCloud does not know this WireVault instance. Ask your administrator.",
+			"email_conflict": "An account with your email address already exists here and is not linked to your WireCloud account. Ask your administrator.",
+			"unknown_role": "WireCloud gave you a role WireVault does not know. Ask your administrator in WireCloud.",
+			"invalid_contract": "WireCloud sent a sign-in WireVault cannot read. Please try again later or ask your administrator."
+		},
+		"reauthNote": "For this change, please sign in again. You will be sent to WireCloud and come back to this page; then unlock the vault and repeat the change.",
+		"reauth": "Continue to WireCloud",
+		"managedNote": "You manage members and teams in WireCloud.",
+		"open": "Open WireCloud",
+		"orgKeyUnheld": "Nobody in this organisation holds the key.",
+		"teamKeyUnheld": "Nobody in this team holds the key.",
+		"suspendedPrivate": "WireCloud has suspended your private area: you can read and export, but not change anything.",
+		"suspendedOrg": "WireCloud has suspended the organisation {name}: you can read and export, but not change anything.",
+		"refusedOrg": "No room in organisation {name}: its plan has no free seat for you.",
+		"suspendedWrite": {
+			"org": "WireCloud has suspended this organisation: you can read and export, but not change anything.",
+			"private": "WireCloud has suspended your private area: you can read and export, but not change anything."
+		},
+		"limit": "Your plan allows at most {max} {limit}.",
+		"limits": {
+			"vaults": "vaults",
+			"items": "items",
+			"members": "members"
+		}
 	}
 }

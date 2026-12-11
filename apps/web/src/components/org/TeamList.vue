@@ -1,8 +1,9 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, Input } from '@wirecore/wirelayer-vue';
 	import type { MemberDto } from '../../lib/orgApi';
+	import { listTeams } from '../../lib/teamApi';
 	import type { OrgRole } from '../../lib/vaultApi';
 	import { useTeamsStore } from '../../stores/teams';
 	import RotationStatus from '../vault/RotationStatus.vue';
@@ -16,6 +17,8 @@
 		role: OrgRole;
 		members: MemberDto[];
 		userId: string;
+		// An org from WireCloud: it creates and names the teams.
+		managed?: boolean;
 	}>();
 	const { t } = useI18n();
 	const errorText = useOrgErrorText();
@@ -30,6 +33,20 @@
 	const name = ref('');
 	const error = ref('');
 	const busy = ref(false);
+	// Managed org, owners and admins: teams whose key exists but no active
+	// member holds. Nobody here can set a new one (409 T-KE): only a hint.
+	const unheld = ref<string[]>([]);
+
+	onMounted(async () => {
+		if (!manager.value || !props.managed) return;
+		try {
+			unheld.value = (await listTeams(props.orgId))
+				.filter((x) => x.keyHeldByActive === false)
+				.map((x) => x.id);
+		} catch {
+			// Only a hint: without the list it stays away.
+		}
+	});
 
 	async function create() {
 		busy.value = true;
@@ -51,7 +68,7 @@
 			error
 		}}</Alert>
 		<form
-			v-if="manager"
+			v-if="manager && !managed"
 			class="flex flex-wrap items-end gap-2"
 			data-testid="team-create-form"
 			@submit.prevent="create"
@@ -93,6 +110,11 @@
 					>{{
 						team.kind === 'all' ? t('teams.allMembers') : team.name
 					}}</Button
+				>
+				<span
+					v-if="unheld.includes(team.id)"
+					data-testid="team-unheld"
+					>{{ t('wirecloud.teamKeyUnheld') }}</span
 				>
 			</li>
 		</ul>

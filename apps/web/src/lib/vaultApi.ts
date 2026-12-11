@@ -41,6 +41,8 @@ export type TeamDto = {
 	// `all`: the all-members team of the org.
 	kind: 'custom' | 'all';
 	isMember: boolean;
+	// `wirecloud` mode: WireCloud manages name and members (403 WC-MG).
+	managed?: boolean;
 	key: null | {
 		keyId: number;
 		publicKey: string;
@@ -83,6 +85,25 @@ export type OrgDto = {
 	};
 	teams: TeamDto[];
 	pendingKeyRequests: number;
+	// Owners and admins of an org from WireCloud: false while the org key
+	// exists but no active member holds it.
+	keyHeldByActive?: boolean;
+	// `wirecloud` mode, an org from WireCloud: writes refused while
+	// suspended (409 WC-SUS).
+	wirecloud?: { managed: true; suspended: boolean; limits: WireCloudLimits };
+};
+/// A plan's limits; a missing key has no limit.
+export type WireCloudLimits = {
+	vaults?: number;
+	items?: number;
+	members?: number;
+};
+/// `wirecloud` mode: the private area's suspension and limits, and the orgs
+/// whose `members` limit kept the user out.
+export type WireCloudState = {
+	privateSuspended: boolean;
+	privateLimits: WireCloudLimits;
+	refusedOrgs: { orgId: string; name: string }[];
 };
 export type VaultRole = 'read' | 'write' | 'manage';
 export type GrantDto =
@@ -136,6 +157,7 @@ export type SyncDto = {
 	metas: MetaDto[];
 	orgMetas: OrgMetaDto[];
 	orgs: OrgDto[];
+	wirecloud?: WireCloudState;
 };
 export type HistoryDto = {
 	revision: number;

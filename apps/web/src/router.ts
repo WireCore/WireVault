@@ -18,6 +18,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			{
 				path: '/setup',
 				name: 'setup',
+				meta: { local: true },
 				component: () => import('./views/SetupView.vue'),
 			},
 			{
@@ -29,7 +30,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			{
 				path: '/register',
 				name: 'register',
-				meta: { guest: true },
+				meta: { guest: true, local: true },
 				component: () => import('./views/RegisterView.vue'),
 			},
 			{
@@ -65,12 +66,13 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			{
 				path: '/reset-password/:token',
 				name: 'reset-password',
-				meta: { public: true },
+				meta: { public: true, local: true },
 				component: () => import('./views/ResetPasswordView.vue'),
 			},
 			{
 				path: '/two-factor-setup',
 				name: 'two-factor-setup',
+				meta: { local: true },
 				component: () => import('./views/TwoFactorSetupView.vue'),
 			},
 			{
@@ -81,7 +83,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			{
 				path: '/admin',
 				name: 'admin',
-				meta: { admin: true },
+				meta: { admin: true, local: true },
 				component: () => import('./views/AdminView.vue'),
 			},
 			{
@@ -108,7 +110,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				// Signed-out visitors sign in or register here first.
 				path: '/invite/org/:invitationId',
 				name: 'org-invite',
-				meta: { guestOk: true },
+				meta: { guestOk: true, local: true },
 				component: () => import('./views/OrgInviteView.vue'),
 			},
 			{ path: '/', name: 'home', component: vaultView },
@@ -138,7 +140,9 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 		if (session.instance?.registration === 'setup') {
 			return to.name === 'setup' ? true : { name: 'setup' };
 		}
-		if (to.name === 'setup')
+		// `wirecloud` mode: accounts, their second factor, invitations and the
+		// administration are WireCloud's (the server answers 403 A-OFF).
+		if (to.name === 'setup' || (session.wirecloud && to.meta.local))
 			return { name: session.user ? 'home' : 'login' };
 		if (to.meta.public) return true;
 		if (!session.user)

@@ -53,6 +53,13 @@ export const renameTeam = (teamId: string, name: string) =>
 export const deleteTeam = (teamId: string) =>
 	apiFetch<void>(team(teamId), { method: 'DELETE' });
 
+/// `keyHeldByActive` (owners and admins of an org from WireCloud): false
+/// while the team key exists but no active member holds it.
+export const listTeams = (orgId: string) =>
+	apiFetch<{ id: string; keyHeldByActive?: boolean }[]>(
+		`/api/v1/orgs/${enc(orgId)}/teams`
+	);
+
 export const listTeamMembers = (teamId: string) =>
 	apiFetch<TeamMemberDto[]>(`${team(teamId)}/members`);
 

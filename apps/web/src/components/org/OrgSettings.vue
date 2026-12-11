@@ -10,6 +10,7 @@
 	import { setPolicy } from '../../lib/orgApi';
 	import { useItemsStore } from '../../stores/items';
 	import { useOrgsStore, type OrgInfo } from '../../stores/orgs';
+	import { useSessionStore } from '../../stores/session';
 	import { useOrgErrorText } from './errorText';
 	import Fingerprint from './Fingerprint.vue';
 	import ProvisionerSettings from './ProvisionerSettings.vue';
@@ -22,6 +23,7 @@
 	const errorText = useOrgErrorText();
 	const items = useItemsStore();
 	const orgs = useOrgsStore();
+	const session = useSessionStore();
 
 	const error = ref('');
 	const busy = ref(false);
@@ -201,7 +203,8 @@
 			<p v-else>{{ t('orgs.noOrgKey') }}</p>
 		</div>
 
-		<div class="flex flex-wrap gap-2">
+		<!-- `wirecloud` mode: memberships and orgs are WireCloud's. -->
+		<div v-if="!session.wirecloud" class="flex flex-wrap gap-2">
 			<Button
 				variant="secondary"
 				:loading="busy"

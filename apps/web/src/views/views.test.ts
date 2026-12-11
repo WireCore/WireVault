@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
-import { createPinia } from 'pinia';
+import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import en from '../locales/en.json';
@@ -8,10 +8,14 @@ import de from '../locales/de.json';
 
 const signUp = vi.fn<(body: unknown) => Promise<unknown>>();
 const signIn = vi.fn<(body: unknown) => Promise<unknown>>();
+const sso = vi.fn<(body: unknown) => Promise<unknown>>();
 vi.mock('../lib/authClient', () => ({
 	authClient: {
 		signUp: { email: (body: unknown) => signUp(body) },
-		signIn: { email: (body: unknown) => signIn(body) },
+		signIn: {
+			email: (body: unknown) => signIn(body),
+			sso: (body: unknown) => sso(body),
+		},
 		getSession: () => Promise.resolve({ data: null }),
 	},
 }));
@@ -20,11 +24,13 @@ vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
 import RegisterView from './RegisterView.vue';
 import SetupView from './SetupView.vue';
 import LoginView from './LoginView.vue';
+import { useSessionStore, type Instance } from '../stores/session';
 
 async function mountView(
 	view: typeof RegisterView,
 	url: string,
-	locale = 'en'
+	locale = 'en',
+	instance?: Instance
 ) {
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -41,7 +47,10 @@ async function mountView(
 		fallbackLocale: 'en',
 		messages: { en, de },
 	});
-	return mount(view, { global: { plugins: [createPinia(), router, i18n] } });
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	if (instance) useSessionStore().instance = instance;
+	return mount(view, { global: { plugins: [pinia, router, i18n] } });
 }
 
 async function submit(wrapper: Awaited<ReturnType<typeof mountView>>) {
@@ -56,6 +65,7 @@ async function submit(wrapper: Awaited<ReturnType<typeof mountView>>) {
 beforeEach(() => {
 	signUp.mockReset();
 	signIn.mockReset();
+	sso.mockReset();
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(() =>
@@ -140,4 +150,79 @@ test('a sign-up that opens no session (SMTP) asks to confirm the mail', async ()
 	const wrapper = await mountView(RegisterView, '/register?invite=tok');
 	await submit(wrapper);
 	expect(wrapper.text()).toContain(en.auth.verifyMail);
+});
+
+const wirecloud: Instance = {
+	authMode: 'wirecloud',
+	wirecloudUrl: 'https://cloud.example.com',
+	registration: 'closed',
+	mail: false,
+	require2fa: false,
+};
+
+test('wirecloud mode: the login page has only the WireCloud button, which starts the sign-in there', async () => {
+	sso.mockResolvedValue({ data: {}, error: null });
+	const wrapper = await mountView(LoginView, '/login', 'en', wirecloud);
+	expect(wrapper.find('input').exists()).toBe(false);
+	const buttons = wrapper.findAll('button');
+	expect(buttons.map((b) => b.text())).toEqual([en.wirecloud.signIn]);
+	await buttons[0].trigger('click');
+	await flushPromises();
+	expect(sso).toHaveBeenCalledWith({
+		providerId: 'wirecloud',
+		callbackURL: '/',
+		errorCallbackURL: '/login',
+	});
+	expect(signIn).not.toHaveBeenCalled();
+});
+
+test('wirecloud mode: a refusal reason from WireCloud is shown in words, an unknown one generically', async () => {
+	const no = await mountView(
+		LoginView,
+		'/login?wc_error=no_grant',
+		'de',
+		wirecloud
+	);
+	expect(no.get('[role=alert]').text()).toBe(de.wirecloud.errors.no_grant);
+	for (const reason of Object.keys(en.wirecloud.errors)) {
+		const w = await mountView(
+			LoginView,
+			`/login?wc_error=${reason}`,
+			'en',
+			wirecloud
+		);
+		expect(w.get('[role=alert]').text()).toBe(
+			en.wirecloud.errors[reason as keyof typeof en.wirecloud.errors]
+		);
+	}
+	for (const url of [
+		'/login?wc_error=whatever',
+		'/login?error=invalid_state',
+	]) {
+		const w = await mountView(LoginView, url, 'en', wirecloud);
+		expect(w.get('[role=alert]').text()).toBe(en.wirecloud.failed);
+	}
+	expect(Object.keys(en.wirecloud.errors).sort()).toEqual(
+		[
+			'no_grant',
+			'mfa_required',
+			'account_suspended',
+			'subscription_required',
+			'app_not_available',
+			'unknown_audience',
+			'email_conflict',
+			'unknown_role',
+			'invalid_contract',
+		].sort()
+	);
+	expect(Object.keys(de.wirecloud.errors).sort()).toEqual(
+		Object.keys(en.wirecloud.errors).sort()
+	);
+});
+
+test('local mode: the login page has no WireCloud button and ignores wc_error', async () => {
+	const wrapper = await mountView(LoginView, '/login?wc_error=no_grant');
+	expect(wrapper.find('input[type=email]').exists()).toBe(true);
+	expect(wrapper.text()).not.toContain(en.wirecloud.signIn);
+	expect(wrapper.text()).not.toContain(en.wirecloud.errors.no_grant);
 });

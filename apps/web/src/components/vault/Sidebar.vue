@@ -203,7 +203,8 @@
 					v-if="
 						group.org &&
 						!waiting(group.org) &&
-						group.org.membership.key
+						group.org.membership.key &&
+						!group.org.wirecloud?.suspended
 					"
 					size="sm"
 					:data-testid="`vault-new-${group.id}`"

@@ -7,7 +7,7 @@ import en from '../../locales/en.json';
 import de from '../../locales/de.json';
 
 const authClient = vi.hoisted(() => ({
-	signIn: { email: vi.fn(), passkey: vi.fn() },
+	signIn: { email: vi.fn(), passkey: vi.fn(), sso: vi.fn() },
 	signUp: { email: vi.fn() },
 	signOut: vi.fn(),
 	getSession: vi.fn(),
@@ -308,4 +308,39 @@ test('recover: a rate-limited or failed re-sign-in is named, not silently stuck;
 	await submitLoginPassword(wrapper);
 	expect(recover).toHaveBeenCalledTimes(2);
 	expect(wrapper.text()).toContain(en.vault.recovered);
+});
+
+test('wirecloud mode: settings have no 2fa and no passkeys; the fresh-session step goes through WireCloud back to this page', async () => {
+	useSessionStore().instance = {
+		authMode: 'wirecloud',
+		wirecloudUrl: 'https://cloud.example.com',
+		registration: 'closed',
+		mail: false,
+		require2fa: false,
+	};
+	authClient.signIn.sso.mockResolvedValue(ok());
+	const { wrapper, change } = await settingsAtReauth();
+	expect(wrapper.find('[data-testid=two-factor]').exists()).toBe(false);
+	expect(wrapper.find('[data-testid=passkeys]').exists()).toBe(false);
+	const prompt = wrapper.get('[data-testid=reauth-wirecloud]');
+	expect(prompt.text()).toContain(en.wirecloud.reauthNote);
+	expect(prompt.find('input[type=password]').exists()).toBe(false);
+	await button(wrapper, en.wirecloud.reauth).trigger('click');
+	await flushPromises();
+	expect(authClient.signIn.sso).toHaveBeenCalledWith({
+		providerId: 'wirecloud',
+		// Back through the unlock to this page.
+		callbackURL: '/unlock?to=/home',
+		errorCallbackURL: '/login',
+	});
+	expect(authClient.signIn.email).not.toHaveBeenCalled();
+	expect(change).toHaveBeenCalledTimes(1);
+});
+
+test('local mode: settings keep 2fa and passkeys, the fresh-session step asks for the password', async () => {
+	const { wrapper } = await settingsAtReauth();
+	expect(wrapper.find('[data-testid=two-factor]').exists()).toBe(true);
+	expect(wrapper.find('[data-testid=passkeys]').exists()).toBe(true);
+	expect(wrapper.find('[data-testid=reauth-wirecloud]').exists()).toBe(false);
+	expect(wrapper.find('form[data-testid=reauth-form]').exists()).toBe(true);
 });

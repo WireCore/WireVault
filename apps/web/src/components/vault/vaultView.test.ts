@@ -25,6 +25,7 @@ vi.mock('../../lib/keysApi', () => ({}));
 
 import VaultView from '../../views/VaultView.vue';
 import { useItemsStore, type Meta } from '../../stores/items';
+import { useOrgsStore } from '../../stores/orgs';
 import { useSessionStore } from '../../stores/session';
 import { useVaultStore } from '../../stores/vault';
 
@@ -525,4 +526,70 @@ test('empty trash reports "1 of 3 not deleted" with a reload action', async () =
 	);
 	await wrapper.get('[data-testid=action-reload]').trigger('click');
 	expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('wirecloud: a banner per suspended org and for the private area, no writes there, and a note for a refused org', async () => {
+	const items = useItemsStore();
+	items.vaults[0].suspended = true;
+	items.wirecloud = {
+		privateSuspended: true,
+		privateLimits: {},
+		refusedOrgs: [{ orgId: 'o9', name: 'Globex' }],
+	};
+	Object.defineProperty(useOrgsStore(), 'orgs', {
+		value: [
+			{
+				id: 'o1',
+				name: 'Acme',
+				slug: 'acme',
+				role: 'owner',
+				policy: {
+					adminsSeeAllVaults: true,
+					recoveryEnabled: false,
+					exportAllowed: true,
+				},
+				orgKey: {
+					keyId: 1,
+					publicKey: 'AAAA',
+					stale: false,
+					grant: null,
+				},
+				membership: { memberId: 'm1', key: { keyId: 1 } },
+				teams: [],
+				pendingKeyRequests: 0,
+				status: 'ready',
+				wirecloud: { managed: true, suspended: true, limits: {} },
+			},
+		],
+	});
+	const id = put(item('login', 'Bank'));
+	const { wrapper } = await mountVault(`/items/${id}`);
+	expect(wrapper.get('[data-testid=suspended-private]').text()).toBe(
+		en.wirecloud.suspendedPrivate
+	);
+	expect(wrapper.get('[data-testid=suspended-o1]').text()).toBe(
+		en.wirecloud.suspendedOrg.replace('{name}', 'Acme')
+	);
+	expect(wrapper.get('[data-testid=refused-o9]').text()).toBe(
+		en.wirecloud.refusedOrg.replace('{name}', 'Globex')
+	);
+	expect(
+		wrapper.get('[data-testid=new-item]').attributes('disabled')
+	).toBeDefined();
+	expect(wrapper.find('[data-testid=item-detail]').exists()).toBe(true);
+	expect(wrapper.find('[data-testid=edit]').exists()).toBe(false);
+	expect(wrapper.find('[data-testid=trash]').exists()).toBe(false);
+	expect(wrapper.find('[data-testid=vault-new-o1]').exists()).toBe(false);
+});
+
+test('local mode: no WireCloud banners and the vault stays writable', async () => {
+	const id = put(item('login', 'Bank'));
+	const { wrapper } = await mountVault(`/items/${id}`);
+	expect(wrapper.find('[data-testid=suspended-private]').exists()).toBe(
+		false
+	);
+	expect(wrapper.find('[data-testid=edit]').exists()).toBe(true);
+	expect(
+		wrapper.get('[data-testid=new-item]').attributes('disabled')
+	).toBeUndefined();
 });

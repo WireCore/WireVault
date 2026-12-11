@@ -4,7 +4,11 @@ import { authClient } from '../lib/authClient';
 import { useVaultStore } from './vault';
 
 export type Instance = {
-	registration: 'setup' | 'invite' | 'open';
+	// `wirecloud`: accounts sign in through WireCloud (`wirecloudUrl`), and
+	// the local sign-in paths answer 403 A-OFF.
+	authMode?: 'local' | 'wirecloud';
+	wirecloudUrl?: string;
+	registration: 'setup' | 'invite' | 'open' | 'closed';
 	mail: boolean;
 	require2fa?: boolean;
 };
@@ -26,6 +30,8 @@ export const useSessionStore = defineStore('session', () => {
 	const hasSecondFactor = computed(
 		() => !!user.value?.twoFactorEnabled || passkeys.value.length > 0
 	);
+
+	const wirecloud = computed(() => instance.value?.authMode === 'wirecloud');
 
 	// A failed list is unknown, not "no passkey": the router then lets the
 	// user in and the server's 403 A-2FA stays the gate.
@@ -77,6 +83,7 @@ export const useSessionStore = defineStore('session', () => {
 		loaded,
 		passkeys,
 		hasSecondFactor,
+		wirecloud,
 		passkeysUnknown,
 		refreshPasskeys,
 		load,

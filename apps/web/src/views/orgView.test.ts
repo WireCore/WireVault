@@ -5,9 +5,16 @@ import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import en from '../locales/en.json';
 
-const orgApi = vi.hoisted(() => ({ listMembers: vi.fn() }));
+const orgApi = vi.hoisted(() => ({
+	listMembers: vi.fn(),
+	getProvisioner: vi.fn(),
+}));
 vi.mock('../lib/orgApi', () => orgApi);
-vi.mock('../lib/teamApi', () => ({ listTeamMembers: vi.fn() }));
+const teamApi = vi.hoisted(() => ({
+	listTeamMembers: vi.fn(),
+	listTeams: vi.fn(),
+}));
+vi.mock('../lib/teamApi', () => teamApi);
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
 vi.mock('../lib/keysApi', () => ({}));
 const recoveryApi = vi.hoisted(() => ({ listRequests: vi.fn() }));
@@ -35,10 +42,10 @@ const org = (role: string, stale = false) => ({
 	status: 'ready',
 });
 
-async function mountOrg(role: string, stale = false) {
+async function mountOrg(role: string, stale = false, extra: object = {}) {
 	useOrgsStore();
 	Object.defineProperty(useOrgsStore(), 'orgs', {
-		value: [org(role, stale)],
+		value: [{ ...org(role, stale), ...extra }],
 	});
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -124,5 +131,104 @@ test('recovery approval is offered only to managers with the opened org key', as
 	const w = await mountOrg('owner');
 	expect(shown()).toBe(true);
 	expect(recoveryApi.listRequests).toHaveBeenCalledWith('o1');
+	w.unmount();
+});
+
+const tabs = () =>
+	[...document.body.querySelectorAll('[role=tab]')].map((e) =>
+		e.textContent?.trim()
+	);
+async function openTab(label: string) {
+	(
+		[...document.body.querySelectorAll('[role=tab]')].find(
+			(e) => e.textContent?.trim() === label
+		) as HTMLElement
+	).click();
+	await flushPromises();
+}
+const has = (id: string) =>
+	!!document.body.querySelector(`[data-testid="${id}"]`);
+
+test('wirecloud mode: a managed org has no management buttons, points to WireCloud and keeps the provisioner', async () => {
+	useSessionStore().instance = {
+		authMode: 'wirecloud',
+		wirecloudUrl: 'https://cloud.example.com',
+		registration: 'closed',
+		mail: false,
+		require2fa: false,
+	};
+	orgApi.listMembers.mockResolvedValue([
+		{
+			memberId: 'm2',
+			userId: 'u2',
+			name: 'Bob',
+			email: 'bob@x.y',
+			role: 'member',
+			joinedAt: '',
+			key: { keyId: 1, publicKey: 'AAAA', stale: false },
+			orgKeyGranted: false,
+			recovery: false,
+			service: false,
+		},
+	]);
+	orgApi.getProvisioner.mockResolvedValue(null);
+	teamApi.listTeams.mockResolvedValue([{ id: 't1', keyHeldByActive: false }]);
+	useTeamsStore().teams = vi.fn(() => [
+		{
+			id: 't1',
+			name: 'Ops',
+			kind: 'custom',
+			isMember: true,
+			managed: true,
+			key: { keyId: 1, publicKey: 'AAAA', stale: false, grant: null },
+			orgId: 'o1',
+			status: 'waiting-team-key',
+		},
+	]) as never;
+	const w = await mountOrg('owner', false, {
+		wirecloud: { managed: true, suspended: false, limits: {} },
+		keyHeldByActive: false,
+	});
+	const note = document.body.querySelector('[data-testid="org-managed"]')!;
+	expect(note.textContent).toContain(en.wirecloud.managedNote);
+	expect(note.querySelector('a')?.getAttribute('href')).toBe(
+		'https://cloud.example.com'
+	);
+	expect(
+		document.body.querySelector('[data-testid="org-key-unheld"]')
+			?.textContent
+	).toContain(en.wirecloud.orgKeyUnheld);
+	expect(tabs()).not.toContain(en.orgs.tabInvitations);
+	// Members: no role change, no removal.
+	expect(document.body.textContent).toContain('bob@x.y');
+	expect(has('member-role')).toBe(false);
+	expect(has('member-remove')).toBe(false);
+	// Teams: no creation; the team without an active key holder says so.
+	await openTab(en.orgs.tabTeams);
+	expect(has('team-create-form')).toBe(false);
+	expect(
+		document.body.querySelector('[data-testid="team-unheld"]')?.textContent
+	).toContain(en.wirecloud.teamKeyUnheld);
+	expect(teamApi.listTeams).toHaveBeenCalledWith('o1');
+	// Settings: no leave, no delete, the provisioner stays.
+	await openTab(en.orgs.tabSettings);
+	expect(has('org-leave')).toBe(false);
+	expect(has('org-delete')).toBe(false);
+	expect(has('provisioner')).toBe(true);
+	w.unmount();
+});
+
+test('local mode: the owner keeps invitations, leave and delete, and sees no WireCloud note', async () => {
+	orgApi.getProvisioner.mockResolvedValue(null);
+	const w = await mountOrg('owner');
+	expect(has('org-managed')).toBe(false);
+	expect(has('org-key-unheld')).toBe(false);
+	expect(tabs()).toContain(en.orgs.tabInvitations);
+	await openTab(en.orgs.tabTeams);
+	expect(has('team-create-form')).toBe(true);
+	expect(teamApi.listTeams).not.toHaveBeenCalled();
+	await openTab(en.orgs.tabSettings);
+	expect(has('org-leave')).toBe(true);
+	expect(has('org-delete')).toBe(true);
 	w.unmount();
 });

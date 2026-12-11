@@ -52,12 +52,16 @@ export const useDataStore = defineStore('data', () => {
 		list(scope, 'collection');
 
 	/// The user writes the own data vault; an org's only its owners and
-	/// admins (the server answers DV-ROLE to members).
-	const canEdit = (scope: DataScope) =>
-		scope.kind === 'user' ||
-		['owner', 'admin'].includes(
-			useOrgsStore().orgs.find((o) => o.id === scope.orgId)?.role ?? ''
+	/// admins (the server answers DV-ROLE to members). Not while WireCloud
+	/// suspended the area (409 WC-SUS).
+	const canEdit = (scope: DataScope) => {
+		if (scope.kind === 'user') return !items.wirecloud?.privateSuspended;
+		const org = useOrgsStore().orgs.find((o) => o.id === scope.orgId);
+		return (
+			['owner', 'admin'].includes(org?.role ?? '') &&
+			!org?.wirecloud?.suspended
 		);
+	};
 
 	/// The template of item type `t:<id>`: an own one, or one of the org of
 	/// vault `vaultId`; null for a built-in type or one not readable here.
