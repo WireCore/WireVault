@@ -37,7 +37,7 @@ function assertKeyVersion(version: number, access: Access) {
 }
 
 /// A vault without grant looks like a missing item: 404 IT-NF.
-async function asItemNotFound<T>(run: () => Promise<T>) {
+export async function asItemNotFound<T>(run: () => Promise<T>) {
 	try {
 		return await run();
 	} catch (error) {
@@ -207,6 +207,8 @@ export async function purge(userId: string, id: string, revision: number) {
 			await tx.itemHistory.deleteMany({ where: { itemId: id } });
 			// Per-user metadata of a purged item is dead weight.
 			await tx.itemUserMeta.deleteMany({ where: { itemId: id } });
+			// Its org collection assignment too.
+			await tx.itemOrgMeta.deleteMany({ where: { itemId: id } });
 		}
 	);
 }

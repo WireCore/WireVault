@@ -47,6 +47,8 @@ export enum ErrorCodes {
 	DATA_VAULT_EXISTS = 'DV-EX',
 	DATA_VAULT_OP = 'DV-OP',
 	DATA_VAULT_ROLE = 'DV-ROLE',
+	// Org collection assignments of items
+	ITEM_ORG_META_NOT_ORG = 'IOM-ORG',
 	// Revisions
 	PRECONDITION_REQUIRED = 'S-PR',
 	CONFLICT = 'S-CF',

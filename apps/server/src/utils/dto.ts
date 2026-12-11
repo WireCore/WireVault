@@ -108,3 +108,15 @@ export const metaDto = (m: {
 	data: string;
 	revision: number;
 }) => ({ itemId: m.itemId, data: m.data, revision: m.revision });
+
+export const orgMetaDto = (m: {
+	itemId: string;
+	data: string;
+	itemKeyVersion: number;
+	revision: number;
+}) => ({
+	itemId: m.itemId,
+	data: m.data,
+	itemKeyVersion: m.itemKeyVersion,
+	revision: m.revision,
+});

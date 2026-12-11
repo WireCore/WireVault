@@ -268,6 +268,7 @@ test('sync returns tombstones without data and only the user’s own folders and
 			updatedAt: new Date(),
 		},
 	]);
+	prismaMock.itemOrgMeta.findMany.mockResolvedValue([]);
 	const response = await call('GET', '/api/v1/sync');
 	expect(response.statusCode).toBe(200);
 	const body = response.json();
@@ -282,6 +283,7 @@ test('sync returns tombstones without data and only the user’s own folders and
 		deletedAt: null,
 	});
 	expect(body.metas).toEqual([{ itemId: I, data: sym, revision: 2 }]);
+	expect(body.orgMetas).toEqual([]);
 	expect(body.orgs).toEqual([]);
 	expect(prismaMock.folder.findMany).toHaveBeenCalledWith({
 		where: { userId: 'user-1' },
