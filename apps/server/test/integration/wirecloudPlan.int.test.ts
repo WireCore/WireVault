@@ -665,7 +665,7 @@ test('sync reports wirecloud state', async () => {
 	const bob = await person(
 		'bob',
 		[
-			co('c1', 'owner', [], { vaults: 5 }),
+			co('c1', 'owner', [T1], { vaults: 5 }),
 			co('c2', 'member', [], { members: 1 }),
 		],
 		{ items: 7 }
@@ -678,11 +678,19 @@ test('sync reports wirecloud state', async () => {
 	const response = await api('GET', '/api/v1/sync', bob);
 	expect(response.statusCode).toBe(200);
 	const body = response.json<{
-		orgs: { id: string; wirecloud?: unknown }[];
+		orgs: {
+			id: string;
+			wirecloud?: unknown;
+			teams: { kind: string; managed?: boolean }[];
+		}[];
 		wirecloud?: unknown;
 	}>();
 	expect(body.orgs.map((o) => [o.id, o.wirecloud])).toEqual([
 		[c1, { managed: true, suspended: true, limits: { vaults: 5 } }],
+	]);
+	// T1 (no all-members team yet: the org has no keys).
+	expect(body.orgs[0].teams.map((t) => [t.kind, t.managed])).toEqual([
+		['custom', true],
 	]);
 	expect(body.wirecloud).toEqual({
 		privateSuspended: true,
@@ -722,7 +730,10 @@ test('local mode is unaffected', async () => {
 	const teams = await api('GET', `/api/v1/orgs/${orgId}/teams`, alice);
 	expect(teams.json<object[]>().every((t) => !('managed' in t))).toBe(true);
 	const sync = await api('GET', '/api/v1/sync', alice);
-	const body = sync.json<{ orgs: object[] }>();
+	const body = sync.json<{ orgs: { teams: object[] }[] }>();
 	expect('wirecloud' in body).toBe(false);
 	expect(body.orgs.every((o) => !('wirecloud' in o))).toBe(true);
+	const synced = body.orgs.flatMap((o) => o.teams);
+	expect(synced.length).toBeGreaterThan(0);
+	expect(synced.every((t) => !('managed' in t))).toBe(true);
 });
