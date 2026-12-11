@@ -301,6 +301,10 @@ export const auth = betterAuth({
 			'/two-factor/verify-backup-code': { window: 60, max: 5 },
 			// Sends a mail with a name the inviter chose.
 			'/organization/invite-member': { window: 60, max: 10 },
+			// Read on every page load: under steady traffic from one address
+			// (users behind one NAT) the default 100 per 10 s answers 429, and
+			// the web app takes that for signed out.
+			'/get-session': false,
 		},
 	},
 	hooks: {
