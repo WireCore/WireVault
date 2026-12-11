@@ -290,7 +290,7 @@
 		"A-OFF": "This instance signs in through WireCloud: manage this there.",
 		"WC-MG": "Members and teams of this organisation are managed in WireCloud.",
 		"WC-SUS": "WireCloud has suspended this area: you can read and export, but not change anything.",
-		"WC-LIM": "Your plan’s limit is reached."
+		"WC-LIM": "The plan’s limit is reached."
 	},
 	"settings": {
 		"title": "Settings",
@@ -1000,7 +1000,7 @@
 			"org": "WireCloud has suspended this organisation: you can read and export, but not change anything.",
 			"private": "WireCloud has suspended your private area: you can read and export, but not change anything."
 		},
-		"limit": "Your plan allows at most {max} {limit}.",
+		"limit": "This plan’s limit for {limit} is reached: {max}.",
 		"limits": {
 			"vaults": "vaults",
 			"items": "items",
