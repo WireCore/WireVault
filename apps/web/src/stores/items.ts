@@ -1134,24 +1134,20 @@ export const useItemsStore = defineStore('items', () => {
 		return save({ ...now, item: old.item }, now.item);
 	}
 
-	/// The live collection ids of the data vault of `orgId` (null: the own
-	/// one); undefined while it is not open here, so nothing is dropped.
-	function liveCollections(orgId: string | null) {
-		if (!dataVaults.value.some((v) => v.orgId === orgId)) return undefined;
-		const scope = orgId
-			? ({ kind: 'org', orgId } as const)
-			: ({ kind: 'user' } as const);
-		return new Set(
-			useDataStore()
-				.collections(scope)
-				.map((c) => c.id)
-		);
-	}
-	// Ids of deleted (or unknown) collections are dropped on every write.
-	const known = (list: string[], orgId: string | null) => {
-		const live = liveCollections(orgId);
-		return live ? list.filter((c) => live.has(c)) : list;
-	};
+	// Every write drops the ids known to be dead here: a trashed record, or
+	// one that is no collection of the data vault of `orgId` (null: the own
+	// one). An id not loaded here stays: it may be newer than this load.
+	const known = (list: string[], orgId: string | null) =>
+		list.filter((c) => {
+			const r = records.value.get(c);
+			return (
+				!r ||
+				(!r.deletedAt &&
+					r.record.kind === 'collection' &&
+					dataVaults.value.find((v) => v.id === r.vaultId)?.orgId ===
+						orgId)
+			);
+		});
 
 	// `patch` as a function: computed from the stored state, also after a 409.
 	type MetaPatch = Partial<Meta> | ((base: Meta) => Partial<Meta>);
@@ -1315,7 +1311,14 @@ export const useItemsStore = defineStore('items', () => {
 		const vaultId = current(id).vaultId;
 		if (vaults.value.find((v) => v.id === vaultId)?.orgId !== orgId)
 			throw new Error('IOM-ORG');
-		return queued(() => putOrgMetaNow(id, orgId, change));
+		return queued(() =>
+			putOrgMetaNow(id, orgId, change).catch(async (error: unknown) => {
+				// The item key moved on (a rotation): reload, then once more.
+				if (errorCode(error) !== 'RO-VER') throw error;
+				await load();
+				return putOrgMetaNow(id, orgId, change);
+			})
+		);
 	}
 
 	function sealFolder(id: string, name: string) {
