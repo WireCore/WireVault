@@ -278,10 +278,24 @@ than the suspension, or one more than 60 seconds before it, stays. The end of
 a private area (`org.suspended` with `account`) comes without revocations and
 changes no membership.
 
+While the booking has ended, WireCloud tells the instance nothing about the
+company: someone removed from it then keeps read access until the booking
+resumes. Deleting the company does not end it either, since WireCloud sends
+`org.deleted` only to the instances a company books.
+
+`org.resumed` for a company ends the sessions of all its active members
+(not those of the provisioner; audit `org.resume` with
+`data.sessionsEnded`). Everyone signs in once more ("Sign in with
+WireCloud", without typing anything while their WireCloud session lasts)
+and unlocks with the master password. That sign-in brings a fresh contract:
+someone removed in the meantime becomes dormant, everyone else goes on.
+
 The window has a cost: someone really removed less than 60 seconds before a
-booking end is woken too and can read the organisation again. After
-`org.resumed` such a person can even write again, until their next sign-in or
-the next daily target state makes the membership dormant once more.
+booking end is woken too and can read the organisation again while it is
+suspended. They cannot write again: `org.resumed` ends their session, and
+their next sign-in makes the membership dormant. WireCloud writes one event
+per person, so in a very large company the first revocation can lie more than
+60 seconds before the suspension; those people stay dormant.
 
 The revocations already marked the keys stale (see
 [Dormant memberships](#dormant-memberships)), and waking does not undo that:
