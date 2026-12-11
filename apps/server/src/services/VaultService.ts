@@ -324,6 +324,10 @@ export async function create(
 	if (await prisma.vault.findUnique({ where: { id: input.id } })) {
 		throw exists();
 	}
+	// Who may not create one learns nothing about whether it exists.
+	if (dataFor !== null && input.orgId) {
+		await requireMember(userId, input.orgId, true);
+	}
 	if (await dataExists()) {
 		throw new HttpError(409, ErrorCodes.DATA_VAULT_EXISTS);
 	}

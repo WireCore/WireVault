@@ -2,7 +2,12 @@ import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { assertRecipients } from 'services/TeamKeyService';
 import { lockProvenKey } from 'services/KeyService';
-import { lockOrg, requireAccess, type Role } from 'services/VaultService';
+import {
+	assertDataWriter,
+	lockOrg,
+	requireAccess,
+	type Role,
+} from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import type { Prisma, Vault } from '../generated/prisma/client';
@@ -50,7 +55,8 @@ const running = (v: Vault) =>
 /// and history (one item always fits alone, it is at most 3.5 MiB).
 const PAGE_BYTES = 3.75 * 1024 * 1024;
 
-/// `need` on the vault; a private one only for its owner (404 VA-NF).
+/// `need` on the vault; a private one only for its owner (404 VA-NF), an org
+/// data vault only for owners and admins (403 DV-ROLE).
 async function rotatable(
 	userId: string,
 	vaultId: string,
@@ -61,6 +67,7 @@ async function rotatable(
 	if (!access.orgId && access.vault.ownerUserId !== userId) {
 		throw new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
 	}
+	await assertDataWriter(userId, access, client);
 	return access;
 }
 
