@@ -898,6 +898,7 @@
 		"giveUpTitle": "Give up the old key?",
 		"giveUpBody": "Everything only the old key opens stays locked for good: organisations, folders and tags. An organisation listed here must recover your access, or you must leave it, before you can renew your account key. Do this only if you have neither the old master password nor an old recovery code.",
 		"giveUpVaults": "These locked private vaults are deleted with their items: {vaults}.",
+		"giveUpData": "Your own item types and personal collections are deleted too.",
 		"changed": "Your data changed in the meantime. Try again.",
 		"cancel": "Cancel"
 	},

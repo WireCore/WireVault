@@ -131,3 +131,35 @@ test('a restore that finds data changed on another device asks to try again', as
 	await flushPromises();
 	expect(wrapper.text()).toContain(en.locked.changed);
 });
+
+test('giving up the last key warns that own types and collections go too, also without another locked vault', async () => {
+	const drop = vi.spyOn(useVaultStore(), 'dropSealed').mockResolvedValue();
+	useItemsStore().locked = [{ id: 'd1', revision: 1, items: 2, data: true }];
+	const wrapper = mountIt();
+	// The data vault is not listed as a private vault.
+	expect(wrapper.find('[data-testid=locked-vault]').exists()).toBe(false);
+
+	ui.confirm.mockResolvedValueOnce(false);
+	await wrapper.find('[data-testid=locked-give-up]').trigger('click');
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenCalledWith(
+		expect.objectContaining({
+			description: `${en.locked.giveUpData} ${en.locked.giveUpBody}`,
+		})
+	);
+	expect(drop).not.toHaveBeenCalled();
+
+	// Next to a locked private vault, after the list of vaults.
+	useItemsStore().locked.push({ id: 'v1', revision: 2, items: 3 });
+	ui.confirm.mockResolvedValueOnce(false);
+	await wrapper.find('[data-testid=locked-give-up]').trigger('click');
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			description: `${en.locked.giveUpVaults.replace(
+				'{vaults}',
+				'Private vault (3 items)'
+			)} ${en.locked.giveUpData} ${en.locked.giveUpBody}`,
+		})
+	);
+});
