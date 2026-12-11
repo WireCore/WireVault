@@ -1,0 +1,329 @@
+import { beforeEach, expect, test } from 'vitest';
+import prisma from '../../src/database';
+import {
+	SEALED,
+	WRAP,
+	type Who,
+	account,
+	api,
+	createOrg,
+	createOrgVault,
+	join,
+	resetDatabase,
+	setKeys,
+	setMembershipKey,
+	pub,
+	uuid7,
+} from '../helpers/org';
+
+/// Org collection assignments (phase 2d, task 3): per item of an org vault,
+/// sealed by the client with the item key; the server stores ciphertext and
+/// checks rights, revisions and the item key version.
+
+const ITEM = {
+	itemKey: SEALED,
+	itemKeyVersion: 1,
+	vaultKeyVersion: 1,
+	schemaVersion: 1,
+	data: SEALED,
+};
+/// Sealed blobs of the new version, told apart from `SEALED`.
+const RESEALED = 'wv1.xc20p.CCCC.DDDD';
+const REWRAP = 'wv1.x25519-xc20p.AAAA.BBBB.DDDD';
+
+type OrgMeta = {
+	itemId: string;
+	data: string;
+	itemKeyVersion: number;
+	revision: number;
+};
+
+const codeOf = (response: {
+	statusCode: number;
+	json: () => { code?: string };
+}) => [response.statusCode, response.json().code];
+
+const ifMatch = (revision: number) => ({ 'if-match': `"${revision}"` });
+
+const putOrgMeta = (
+	who: Who,
+	itemId: string,
+	revision?: number,
+	body: { data?: string; itemKeyVersion?: number } = {}
+) =>
+	api(
+		'PUT',
+		`/api/v1/items/${itemId}/org-meta`,
+		who,
+		{ data: SEALED, itemKeyVersion: 1, ...body },
+		revision === undefined ? {} : ifMatch(revision)
+	);
+
+const orgMetas = async (who: Who) => {
+	const response = await api('GET', '/api/v1/sync', who);
+	expect(response.statusCode).toBe(200);
+	return response.json<{ orgMetas: OrgMeta[] }>().orgMetas;
+};
+
+async function createItem(who: Who, vaultId: string) {
+	const id = uuid7();
+	const response = await api('POST', `/api/v1/vaults/${vaultId}/items`, who, {
+		id,
+		...ITEM,
+	});
+	expect(response.statusCode).toBe(201);
+	return id;
+}
+
+beforeEach(async () => {
+	await resetDatabase();
+});
+
+/// An org vault of the owner with an item; bob may write it, carol only
+/// read it.
+async function setup() {
+	const owner = await account('owner');
+	const bob = await account('bob');
+	const carol = await account('carol');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const bobId = await join(owner, orgId, bob, 'member');
+	const carolId = await join(owner, orgId, carol, 'member');
+	await setMembershipKey(bob, orgId, pub(3));
+	await setMembershipKey(carol, orgId, pub(4));
+	const created = await createOrgVault(owner, orgId);
+	expect(created.statusCode).toBe(201);
+	const vaultId = created.json<{ id: string }>().id;
+	for (const [memberId, role] of [
+		[bobId, 'write'],
+		[carolId, 'read'],
+	]) {
+		const granted = await api(
+			'POST',
+			`/api/v1/vaults/${vaultId}/grants`,
+			owner,
+			{
+				memberId,
+				membershipKeyId: 1,
+				role,
+				keyVersion: 1,
+				envelope: WRAP,
+			}
+		);
+		expect(granted.statusCode).toBe(201);
+	}
+	const itemId = await createItem(owner, vaultId);
+	return { owner, bob, carol, orgId, vaultId, itemId };
+}
+
+test('writer sets org meta, reader sees it in sync', async () => {
+	const { bob, carol, itemId } = await setup();
+
+	const first = await putOrgMeta(bob, itemId);
+	expect(first.statusCode).toBe(200);
+	expect(first.json()).toEqual({ revision: 1 });
+	expect(first.headers.etag).toBe('"1"');
+
+	const second = await putOrgMeta(bob, itemId, 1, { data: RESEALED });
+	expect(second.statusCode).toBe(200);
+	expect(second.json()).toEqual({ revision: 2 });
+	expect(second.headers.etag).toBe('"2"');
+
+	expect(await orgMetas(carol)).toEqual([
+		{ itemId, data: RESEALED, itemKeyVersion: 1, revision: 2 },
+	]);
+	// Someone without access to the vault sees none.
+	expect(await orgMetas(await account('stranger'))).toEqual([]);
+
+	// Sealed under another item key version than the item's.
+	expect(
+		codeOf(await putOrgMeta(bob, itemId, 2, { itemKeyVersion: 2 }))
+	).toEqual([409, 'RO-VER']);
+});
+
+test('reader without write gets 403', async () => {
+	const { carol, itemId } = await setup();
+	expect(codeOf(await putOrgMeta(carol, itemId))).toEqual([403, 'A-NATR']);
+	// Without access the item does not exist.
+	const stranger = await account('stranger');
+	expect(codeOf(await putOrgMeta(stranger, itemId))).toEqual([404, 'IT-NF']);
+	expect(codeOf(await putOrgMeta(carol, uuid7()))).toEqual([404, 'IT-NF']);
+	expect(await prisma.itemOrgMeta.count()).toBe(0);
+});
+
+test('private vault item gets IOM-ORG', async () => {
+	const { owner, orgId, vaultId, itemId } = await setup();
+	const created = await api('POST', '/api/v1/vaults', owner, {
+		id: uuid7(),
+		name: SEALED,
+		keyVersion: 1,
+		grant: { envelope: WRAP },
+	});
+	expect(created.statusCode).toBe(201);
+	const own = await createItem(owner, created.json<{ id: string }>().id);
+	expect(codeOf(await putOrgMeta(owner, own))).toEqual([400, 'IOM-ORG']);
+
+	// Neither does an item of an org data vault qualify.
+	await prisma.vault.update({
+		where: { id: vaultId },
+		data: { dataFor: orgId },
+	});
+	expect(codeOf(await putOrgMeta(owner, itemId))).toEqual([400, 'IOM-ORG']);
+	expect(await prisma.itemOrgMeta.count()).toBe(0);
+});
+
+test('stale revision gets 409', async () => {
+	const { owner, bob, itemId } = await setup();
+	// No row yet: only without If-Match (revision 0).
+	const early = await putOrgMeta(bob, itemId, 1);
+	expect(codeOf(early)).toEqual([409, 'S-CF']);
+	expect(early.json()).toMatchObject({ current: null });
+
+	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);
+	for (const stale of [undefined, 0, 2]) {
+		const response = await putOrgMeta(owner, itemId, stale, {
+			data: RESEALED,
+		});
+		expect(codeOf(response)).toEqual([409, 'S-CF']);
+		expect(response.json()).toMatchObject({
+			current: { itemId, data: SEALED, itemKeyVersion: 1, revision: 1 },
+		});
+	}
+});
+
+test('rotation with a new item key must reseal org meta', async () => {
+	const { owner, bob, vaultId, itemId } = await setup();
+	const bare = await createItem(owner, vaultId);
+	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);
+	expect((await putOrgMeta(bob, itemId, 1)).statusCode).toBe(200);
+
+	const url = `/api/v1/vaults/${vaultId}/rotation`;
+	const info = await api('GET', url, owner);
+	expect(info.statusCode).toBe(200);
+	const grants = info
+		.json<{
+			recipients: {
+				granteeType: string;
+				granteeId: string;
+				role: string;
+				keyId: number;
+			}[];
+		}>()
+		.recipients.map((r) => ({
+			granteeType: r.granteeType,
+			granteeId: r.granteeId,
+			role: r.role,
+			keyId: r.keyId,
+			envelope: REWRAP,
+		}));
+	const started = await api('POST', url, owner, {
+		fromVersion: 1,
+		toVersion: 2,
+		name: RESEALED,
+		link: 'wv1.xc20p.EEEE.FFFF',
+		grants,
+	});
+	expect(started.statusCode).toBe(204);
+
+	const pending = await api('GET', `${url}/items`, bob);
+	expect(pending.statusCode).toBe(200);
+	const items = pending.json<{
+		items: { id: string; orgMeta: unknown }[];
+	}>().items;
+	expect(Object.fromEntries(items.map((i) => [i.id, i.orgMeta]))).toEqual({
+		[itemId]: { data: SEALED, itemKeyVersion: 1 },
+		[bare]: null,
+	});
+
+	const rotated = (id: string, orgMeta?: unknown) => ({
+		id,
+		revision: 1,
+		itemKey: RESEALED,
+		itemKeyVersion: 2,
+		vaultKeyVersion: 2,
+		data: RESEALED,
+		history: [],
+		...(orgMeta !== undefined && { orgMeta }),
+	});
+	const post = (...entries: unknown[]) =>
+		api('POST', `${url}/items`, bob, { items: entries });
+
+	for (const entries of [
+		// Missing, under the old item key, or for an item without one.
+		[rotated(itemId)],
+		[rotated(itemId, { data: RESEALED, itemKeyVersion: 1 })],
+		[
+			rotated(bare, { data: RESEALED, itemKeyVersion: 2 }),
+			rotated(itemId, { data: RESEALED, itemKeyVersion: 2 }),
+		],
+	]) {
+		expect(codeOf(await post(...entries))).toEqual([400, 'V-IP']);
+	}
+	expect(
+		await prisma.itemOrgMeta.findUniqueOrThrow({ where: { itemId } })
+	).toMatchObject({ data: SEALED, itemKeyVersion: 1, revision: 2 });
+
+	const done = await post(
+		rotated(itemId, { data: RESEALED, itemKeyVersion: 2 }),
+		rotated(bare)
+	);
+	expect(done.statusCode).toBe(200);
+	expect(done.json()).toEqual({ conflicts: [], remaining: 0 });
+	// A rotation is no change of content: the revision stays.
+	expect(
+		await prisma.itemOrgMeta.findUniqueOrThrow({ where: { itemId } })
+	).toMatchObject({ data: RESEALED, itemKeyVersion: 2, revision: 2 });
+	expect(await prisma.itemOrgMeta.count()).toBe(1);
+
+	// From now on only under the new item key.
+	expect(codeOf(await putOrgMeta(bob, itemId, 2))).toEqual([409, 'RO-VER']);
+	expect(
+		(await putOrgMeta(bob, itemId, 2, { itemKeyVersion: 2 })).statusCode
+	).toBe(200);
+});
+
+test('purge removes org meta', async () => {
+	const { owner, bob, itemId } = await setup();
+	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);
+	const trashed = await api(
+		'POST',
+		`/api/v1/items/${itemId}/trash`,
+		owner,
+		undefined,
+		ifMatch(1)
+	);
+	expect(trashed.statusCode).toBe(200);
+	// Still assignable in the trash.
+	expect((await putOrgMeta(bob, itemId, 1)).statusCode).toBe(200);
+	const purged = await api(
+		'DELETE',
+		`/api/v1/items/${itemId}`,
+		owner,
+		undefined,
+		ifMatch(2)
+	);
+	expect(purged.statusCode).toBe(204);
+	expect(await prisma.itemOrgMeta.count()).toBe(0);
+	expect(await orgMetas(owner)).toEqual([]);
+	expect(codeOf(await putOrgMeta(bob, itemId))).toEqual([404, 'IT-NF']);
+});
+
+test('org meta does not change the item revision', async () => {
+	const { owner, bob, itemId } = await setup();
+	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);
+	expect((await putOrgMeta(bob, itemId, 1)).statusCode).toBe(200);
+	expect(
+		await prisma.item.findUniqueOrThrow({ where: { id: itemId } })
+	).toMatchObject({ revision: 1 });
+	const put = await api(
+		'PUT',
+		`/api/v1/items/${itemId}`,
+		owner,
+		{ data: RESEALED, schemaVersion: 1 },
+		ifMatch(1)
+	);
+	expect(put.statusCode).toBe(200);
+	expect(
+		await prisma.itemOrgMeta.findUniqueOrThrow({ where: { itemId } })
+	).toMatchObject({ revision: 2 });
+});

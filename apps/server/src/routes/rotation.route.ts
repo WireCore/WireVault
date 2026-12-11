@@ -61,6 +61,8 @@ const item = objectOf(
 				itemKeyVersion: version,
 			}),
 		},
+		// The org collection assignment, under the new item key.
+		orgMeta: objectOf({ data: sealed(4096), itemKeyVersion: version }),
 	},
 	['id', 'revision', 'vaultKeyVersion']
 );

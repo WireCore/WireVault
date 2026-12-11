@@ -132,6 +132,9 @@ test('purge only from trash (IT-TR), clears data and itemKey, deletes history, k
 	expect(prismaMock.itemUserMeta.deleteMany).toHaveBeenCalledWith({
 		where: { itemId: 'i1' },
 	});
+	expect(prismaMock.itemOrgMeta.deleteMany).toHaveBeenCalledWith({
+		where: { itemId: 'i1' },
+	});
 	expect(prismaMock.item.delete).not.toHaveBeenCalled();
 });
 

@@ -11,6 +11,7 @@ import {
 	update,
 } from 'services/ItemService';
 import { putMeta } from 'services/FolderService';
+import { putOrgMeta } from 'services/ItemOrgMetaService';
 import { parseIfMatch } from 'utils/revision';
 import {
 	id,
@@ -269,6 +270,36 @@ export default (fastify: FastifyInstance) => {
 				request.params.id,
 				header === undefined ? 0 : parseIfMatch(header),
 				request.body.data
+			);
+			return withEtag(reply, result.revision).send(result);
+		}
+	);
+
+	fastify.put<{
+		Params: { id: string };
+		Body: { data: string; itemKeyVersion: number };
+	}>(
+		'/api/v1/items/:id/org-meta',
+		{
+			schema: {
+				params: idParams,
+				body: {
+					type: 'object',
+					required: ['data', 'itemKeyVersion'],
+					additionalProperties: false,
+					properties: { data: sealed(4096), itemKeyVersion: version },
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			// Without the header no org meta may exist yet (revision 0).
+			const header = request.headers['if-match'];
+			const result = await putOrgMeta(
+				userId,
+				request.params.id,
+				header === undefined ? 0 : parseIfMatch(header),
+				request.body
 			);
 			return withEtag(reply, result.revision).send(result);
 		}

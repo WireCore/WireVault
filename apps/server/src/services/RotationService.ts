@@ -33,6 +33,7 @@ export type RotationItem = {
 	vaultKeyVersion: number;
 	data?: string;
 	history?: { revision: number; data: string; itemKeyVersion: number }[];
+	orgMeta?: { data: string; itemKeyVersion: number };
 };
 
 const refused = (code: ErrorCodes, body?: object) =>
@@ -271,7 +272,8 @@ export function start(
 /// `conflicts`. A live item brings its new key, data and its whole history;
 /// a tombstone only moves to the new version. Content edits stay where they
 /// were (`editedAt`); the revision goes up. Only the rotating client's
-/// batches count as heartbeat.
+/// batches count as heartbeat. An org collection assignment (`orgMeta`)
+/// comes along under the new item key and keeps its revision.
 export function rotateItems(
 	userId: string,
 	provenKeyId: number,
@@ -288,7 +290,10 @@ export function rotateItems(
 		}
 		const items = await tx.item.findMany({
 			where: { vaultId, id: { in: entries.map((e) => e.id) } },
-			include: { history: { select: { revision: true } } },
+			include: {
+				history: { select: { revision: true } },
+				orgMeta: { select: { itemId: true } },
+			},
 		});
 		const byId = new Map(items.map((i) => [i.id, i]));
 		const conflicts: string[] = [];
@@ -299,7 +304,7 @@ export function rotateItems(
 				continue;
 			}
 			const live = !item.purgedAt;
-			if (live) assertComplete(e, item.history);
+			if (live) assertComplete(e, item.history, item.orgMeta !== null);
 			// Conditional again: the same id twice in one batch.
 			const { count } = await tx.item.updateMany({
 				where: { id: e.id, revision: e.revision },
@@ -325,6 +330,12 @@ export function rotateItems(
 					data: { data: h.data, itemKeyVersion: h.itemKeyVersion },
 				});
 			}
+			if (live && e.orgMeta) {
+				await tx.itemOrgMeta.update({
+					where: { itemId: e.id },
+					data: e.orgMeta,
+				});
+			}
 		}
 		if (vault.rotationBy === userId) {
 			await tx.vault.update({
@@ -339,9 +350,14 @@ export function rotateItems(
 	});
 }
 
-/// 400 V-IP unless a live item's entry has its key and data, and a history
-/// of exactly the stored revisions, all under the new item key.
-function assertComplete(e: RotationItem, stored: { revision: number }[]) {
+/// 400 V-IP unless a live item's entry has its key and data, a history of
+/// exactly the stored revisions and an org meta exactly if one is stored,
+/// all under the new item key.
+function assertComplete(
+	e: RotationItem,
+	stored: { revision: number }[],
+	hasOrgMeta: boolean
+) {
 	const given = new Set(e.history?.map((h) => h.revision));
 	if (
 		e.itemKey === undefined ||
@@ -351,7 +367,9 @@ function assertComplete(e: RotationItem, stored: { revision: number }[]) {
 		given.size !== e.history.length ||
 		given.size !== stored.length ||
 		!stored.every((h) => given.has(h.revision)) ||
-		e.history.some((h) => h.itemKeyVersion !== e.itemKeyVersion)
+		e.history.some((h) => h.itemKeyVersion !== e.itemKeyVersion) ||
+		hasOrgMeta !== (e.orgMeta !== undefined) ||
+		(e.orgMeta && e.orgMeta.itemKeyVersion !== e.itemKeyVersion)
 	) {
 		throw invalid(`rotation of ${e.id}`);
 	}
@@ -446,8 +464,9 @@ export function complete(
 
 /// The items still to rotate (`write`, like a batch), by id after `after`:
 /// on an older vault key, or with history on another item key. Each comes
-/// with its whole history; a page holds at most 50 items and `PAGE_BYTES`.
-/// `next` is the id to continue after, null on the last page.
+/// with its whole history and its org meta (or null); a page holds at most
+/// 50 items and `PAGE_BYTES`. `next` is the id to continue after, null on
+/// the last page.
 export async function pendingItems(
 	userId: string,
 	vaultId: string,
@@ -474,7 +493,7 @@ export async function pendingItems(
 	const items = await prisma.item.findMany({
 		where: { id: { in: page.map((r) => r.id) } },
 		orderBy: { id: 'asc' },
-		include: { history: { orderBy: { revision: 'asc' } } },
+		include: { history: { orderBy: { revision: 'asc' } }, orgMeta: true },
 	});
 	return {
 		items: items.map((i) => ({
@@ -491,6 +510,10 @@ export async function pendingItems(
 				schemaVersion: h.schemaVersion,
 				data: h.data,
 			})),
+			orgMeta: i.orgMeta && {
+				data: i.orgMeta.data,
+				itemKeyVersion: i.orgMeta.itemKeyVersion,
+			},
 		})),
 		next: page.length < rows.length ? page.at(-1)!.id : null,
 	};

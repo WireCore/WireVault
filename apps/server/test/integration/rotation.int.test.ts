@@ -1584,6 +1584,7 @@ test('GET rotation/items lists the pending live items with their history by id, 
 		history: [
 			{ revision: 1, itemKeyVersion: 1, schemaVersion: 1, data: SEALED },
 		],
+		orgMeta: null,
 	});
 	expect(body.next).toBe(ids[1]);
 	const second = (await page(bob, `?limit=2&after=${ids[1]}`)).json<Page>();
