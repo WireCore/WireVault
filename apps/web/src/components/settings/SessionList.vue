@@ -1,0 +1,92 @@
+<script setup lang="ts">
+	import { onMounted, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import {
+		describeAgent,
+		listSessions,
+		revokeOtherSessions,
+		revokeSession,
+		type SessionDto,
+	} from '../../lib/sessionApi';
+	import { useErrorText } from '../vault/errorText';
+
+	const { t } = useI18n();
+	const errorText = useErrorText();
+
+	const sessions = ref<SessionDto[]>([]);
+	const error = ref('');
+	const busy = ref(false);
+
+	async function guarded(action: () => Promise<unknown>) {
+		error.value = '';
+		busy.value = true;
+		try {
+			await action();
+			sessions.value = await listSessions();
+		} catch (e) {
+			error.value = errorText(e);
+		} finally {
+			busy.value = false;
+		}
+	}
+
+	onMounted(() => guarded(async () => {}));
+
+	const revoke = (id: string) => guarded(() => revokeSession(id));
+	const revokeOthers = () => guarded(revokeOtherSessions);
+</script>
+
+<template>
+	<section data-testid="sessions" class="flex flex-col gap-4">
+		<h2 class="text-lg font-semibold">{{ t('sessions.title') }}</h2>
+		<p>{{ t('sessions.hint') }}</p>
+		<Alert v-if="error" status="danger">{{ error }}</Alert>
+		<ul class="flex flex-col gap-2">
+			<li
+				v-for="item in sessions"
+				:key="item.id"
+				data-testid="session"
+				class="flex items-center justify-between gap-2"
+			>
+				<span class="flex flex-col">
+					<strong>
+						{{
+							describeAgent(item.userAgent) ||
+							t('sessions.unknown')
+						}}
+						<template v-if="item.current">
+							({{ t('sessions.current') }})
+						</template>
+					</strong>
+					<span>{{ item.ipAddress || '-' }}</span>
+					<span>{{
+						t('sessions.signedIn', {
+							date: new Date(item.createdAt).toLocaleString(),
+						})
+					}}</span>
+					<span>{{
+						t('sessions.lastActive', {
+							date: new Date(item.lastActiveAt).toLocaleString(),
+						})
+					}}</span>
+				</span>
+				<Button
+					v-if="!item.current"
+					variant="secondary"
+					:disabled="busy"
+					@click="revoke(item.id)"
+					>{{ t('sessions.revoke') }}</Button
+				>
+			</li>
+		</ul>
+		<div>
+			<Button
+				variant="secondary"
+				:disabled="busy || sessions.length < 2"
+				@click="revokeOthers"
+				>{{ t('sessions.revokeOthers') }}</Button
+			>
+		</div>
+	</section>
+</template>

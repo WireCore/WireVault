@@ -18,6 +18,10 @@ const resetPassword = vi.hoisted(() => vi.fn());
 vi.mock('../lib/adminApi', () => admin);
 vi.mock('../lib/reauth', () => ({ reauthenticate }));
 vi.mock('../lib/keysApi', () => ({}));
+vi.mock('../lib/sessionApi', () => ({
+	listSessions: vi.fn(async () => []),
+	describeAgent: vi.fn(() => ''),
+}));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
 vi.mock('../lib/authClient', () => ({
 	authClient: {

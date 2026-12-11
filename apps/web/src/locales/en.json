@@ -283,7 +283,9 @@
 		"DV-ROLE": "Only owners and admins change the templates and collections of the organisation.",
 		"DV-EX": "The data vault exists but cannot be opened on this device yet.",
 		"DV-OP": "This is not possible for a data vault.",
-		"IOM-ORG": "Only items of the organisation's vaults go into its collections."
+		"IOM-ORG": "Only items of the organisation's vaults go into its collections.",
+		"S-NF": "This session does not exist any more.",
+		"S-CUR": "You sign out of the current session with Sign out."
 	},
 	"settings": {
 		"title": "Settings",
@@ -893,6 +895,16 @@
 		"giveUpVaults": "These locked private vaults are deleted with their items: {vaults}.",
 		"changed": "Your data changed in the meantime. Try again.",
 		"cancel": "Cancel"
+	},
+	"sessions": {
+		"title": "Sessions",
+		"hint": "Where you are signed in. \"Last active\" can be up to a day off. Signing out a session ends it immediately.",
+		"current": "this session",
+		"unknown": "Unknown device",
+		"signedIn": "Signed in: {date}",
+		"lastActive": "Last active: {date}",
+		"revoke": "Sign out",
+		"revokeOthers": "Sign out all other sessions"
 	},
 	"types": {
 		"title": "Custom types",

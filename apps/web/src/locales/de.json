@@ -283,7 +283,9 @@
 		"DV-ROLE": "Nur Owner und Admins ändern die Vorlagen und Collections der Organisation.",
 		"DV-EX": "Das Datenvault gibt es, es lässt sich auf diesem Gerät aber noch nicht öffnen.",
 		"DV-OP": "Das geht bei einem Datenvault nicht.",
-		"IOM-ORG": "Nur Einträge aus Vaults der Organisation kommen in ihre Collections."
+		"IOM-ORG": "Nur Einträge aus Vaults der Organisation kommen in ihre Collections.",
+		"S-NF": "Diese Sitzung gibt es nicht mehr.",
+		"S-CUR": "Die aktuelle Sitzung beendest du über Abmelden."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -893,6 +895,16 @@
 		"giveUpVaults": "Diese gesperrten privaten Vaults werden samt Einträgen gelöscht: {vaults}.",
 		"changed": "Deine Daten haben sich zwischendurch geändert. Versuche es erneut.",
 		"cancel": "Abbrechen"
+	},
+	"sessions": {
+		"title": "Sitzungen",
+		"hint": "Hier bist du angemeldet. \"Zuletzt aktiv\" kann bis zu einen Tag ungenau sein. Eine Sitzung abzumelden beendet sie sofort.",
+		"current": "diese Sitzung",
+		"unknown": "Unbekanntes Gerät",
+		"signedIn": "Angemeldet: {date}",
+		"lastActive": "Zuletzt aktiv: {date}",
+		"revoke": "Abmelden",
+		"revokeOthers": "Alle anderen Sitzungen abmelden"
 	},
 	"types": {
 		"title": "Eigene Typen",
