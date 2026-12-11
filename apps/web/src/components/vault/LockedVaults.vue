@@ -78,19 +78,21 @@
 		});
 
 	async function giveUp(keyId: number) {
-		// Giving up the last sealed key deletes the locked private vaults.
-		const vaults =
-			vault.sealed.length === 1
-				? lockedVaults.value
-						.map((v) =>
-							t('locked.privateVault', { count: v.items })
-						)
-						.join(', ')
-				: '';
+		// Giving up the last sealed key deletes the locked private vaults,
+		// the own data vault (types and collections) among them.
+		const last = vault.sealed.length === 1;
+		const vaults = last
+			? lockedVaults.value
+					.map((v) => t('locked.privateVault', { count: v.items }))
+					.join(', ')
+			: '';
 		const sure = await confirm({
 			title: t('locked.giveUpTitle'),
 			description: [
 				vaults && t('locked.giveUpVaults', { vaults }),
+				last &&
+					items.locked.some((v) => v.data) &&
+					t('locked.giveUpData'),
 				t('locked.giveUpBody'),
 			]
 				.filter(Boolean)

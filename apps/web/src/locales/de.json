@@ -898,6 +898,7 @@
 		"giveUpTitle": "Alten Schlüssel aufgeben?",
 		"giveUpBody": "Alles, was nur der alte Schlüssel öffnet, bleibt für immer gesperrt: Organisationen, Ordner und Tags. Eine hier aufgeführte Organisation muss deinen Zugang wiederherstellen, oder du musst sie verlassen, bevor du deinen Kontoschlüssel erneuern kannst. Tu das nur, wenn du weder das alte Master-Passwort noch einen alten Recovery-Code hast.",
 		"giveUpVaults": "Diese gesperrten privaten Vaults werden samt Einträgen gelöscht: {vaults}.",
+		"giveUpData": "Deine eigenen Eintragstypen und persönlichen Collections werden ebenfalls gelöscht.",
 		"changed": "Deine Daten haben sich zwischendurch geändert. Versuche es erneut.",
 		"cancel": "Abbrechen"
 	},
