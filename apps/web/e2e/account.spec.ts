@@ -193,7 +193,10 @@ test('two-factor sign-in: set up with QR and secret, sign in with the code, turn
 	await expect(section.getByText('Two-factor sign-in is on.')).toBeVisible();
 
 	// Sign in again: password first, then the second step.
-	await page.getByRole('button', { name: 'Sign out' }).click();
+	await page
+		.locator('footer')
+		.getByRole('button', { name: 'Sign out' })
+		.click();
 	await expect(page).toHaveURL(/\/login$/);
 	await page.goto('/login');
 	await submitCredentials(page, ADMIN, 'Sign in');
@@ -243,7 +246,10 @@ test('passkey: add, sign in without a password, delete', async ({
 	await expect(section.getByText('E2E key')).toBeVisible();
 	await shot(page, 'passkeys');
 
-	await page.getByRole('button', { name: 'Sign out' }).click();
+	await page
+		.locator('footer')
+		.getByRole('button', { name: 'Sign out' })
+		.click();
 	await expect(page).toHaveURL(/\/login$/);
 	// With a passkey and without TOTP the password alone is refused (A-PK).
 	await submitCredentials(page, ADMIN, 'Sign in');
