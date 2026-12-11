@@ -6,12 +6,14 @@
 	import { useErrorText } from '../components/vault/errorText';
 	import { useItemsStore } from '../stores/items';
 	import { useOrgsStore } from '../stores/orgs';
+	import { useSessionStore } from '../stores/session';
 
 	const { t } = useI18n();
 	const router = useRouter();
 	const errorText = useErrorText();
 	const orgs = useOrgsStore();
 	const items = useItemsStore();
+	const session = useSessionStore();
 
 	const name = ref('');
 	const error = ref('');
@@ -59,7 +61,16 @@
 			</li>
 		</ul>
 
-		<form class="flex flex-col gap-2" @submit.prevent="create">
+		<!-- `wirecloud` mode: organisations come from WireCloud. -->
+		<Alert v-if="session.wirecloud" status="info" data-testid="orgs-managed"
+			>{{ t('wirecloud.managedNote') }}
+			<a
+				:href="session.instance?.wirecloudUrl"
+				class="text-primary underline"
+				>{{ t('wirecloud.open') }}</a
+			></Alert
+		>
+		<form v-else class="flex flex-col gap-2" @submit.prevent="create">
 			<h2 class="text-lg font-semibold">{{ t('orgs.create') }}</h2>
 			<Alert status="info">{{ t('orgs.nameNote') }}</Alert>
 			<label class="flex flex-col gap-1">

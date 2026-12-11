@@ -19,6 +19,7 @@
 	import { FIELD_TYPES, emptyValue } from './editorModel';
 	import { plain, useTypeChoices, useTypeLabels } from './itemTypes';
 	import { canWrite } from './model';
+	import { useErrorText } from './errorText';
 	import FieldEditor from './FieldEditor.vue';
 
 	// A draft (revision 0) or an item to edit.
@@ -26,6 +27,7 @@
 	const emit = defineEmits<{ saved: [entry: DecryptedItem]; cancel: [] }>();
 	const i18n = useI18n();
 	const { t } = i18n;
+	const errorText = useErrorText();
 	const items = useItemsStore();
 	const health = useHealthStore();
 	const data = useDataStore();
@@ -144,9 +146,7 @@
 		// RO-VER: the local key version is stale (see `errors`).
 		return i18n.te(`editor.errors.${code}`)
 			? t(`editor.errors.${code}`)
-			: i18n.te(`errors.${code}`)
-				? t(`errors.${code}`)
-				: t('errors.generic');
+			: errorText(e);
 	}
 
 	async function save() {

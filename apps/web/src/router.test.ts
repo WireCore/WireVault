@@ -185,3 +185,55 @@ test('the org invitation page is open to signed-out visitors and sends keyless u
 	expect(router.currentRoute.value.path).toBe('/master-password');
 	expect(router.currentRoute.value.query.to).toBe('/invite/org/inv1');
 });
+
+test('wirecloud mode: the local sign-up, setup, reset, 2fa, invitation and admin pages lead to /login or /', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() =>
+			Promise.resolve(
+				new Response(
+					JSON.stringify({
+						authMode: 'wirecloud',
+						wirecloudUrl: 'https://cloud.example.com',
+						registration: 'closed',
+						mail: false,
+						require2fa: false,
+					})
+				)
+			)
+		)
+	);
+	for (const path of [
+		'/register',
+		'/setup',
+		'/reset-password/TOK',
+		'/two-factor-setup',
+		'/invite/org/inv1',
+		'/admin',
+	])
+		expect(await go(path)).toBe('/login');
+	expect(await go('/login')).toBe('/login');
+
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c', instanceRole: 'admin' } },
+	});
+	const open = async (path: string) => {
+		setActivePinia(createPinia());
+		const vault = useVaultStore();
+		vault.checked = true;
+		vault.status = 'unlocked';
+		const router = createAppRouter(createMemoryHistory());
+		await router.push(path);
+		return router.currentRoute.value.path;
+	};
+	for (const path of [
+		'/register',
+		'/setup',
+		'/reset-password/TOK',
+		'/two-factor-setup',
+		'/invite/org/inv1',
+		'/admin',
+	])
+		expect(await open(path)).toBe('/');
+	expect(await open('/settings')).toBe('/settings');
+});

@@ -14,11 +14,12 @@ export type Filter =
 	| { kind: 'collection'; scope: DataScope; id: string };
 export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
 
-/// The roles only show what the server allows: it checks them again.
-export const canWrite = (vaults: VaultInfo[], vaultId: string) =>
-	['write', 'manage'].includes(
-		vaults.find((v) => v.id === vaultId)?.role ?? ''
-	);
+/// The roles only show what the server allows: it checks them again. A
+/// vault WireCloud suspended is read-only.
+export const canWrite = (vaults: VaultInfo[], vaultId: string) => {
+	const vault = vaults.find((v) => v.id === vaultId);
+	return ['write', 'manage'].includes(vault?.role ?? '') && !vault?.suspended;
+};
 
 /// The vault to write to: `preferred` if it allows writing, else the first
 /// private one that does, else any.

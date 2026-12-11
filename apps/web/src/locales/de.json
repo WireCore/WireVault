@@ -286,7 +286,11 @@
 		"DV-OP": "Das geht bei einem Datenvault nicht.",
 		"IOM-ORG": "Nur Einträge aus Vaults der Organisation kommen in ihre Collections.",
 		"S-NF": "Diese Sitzung gibt es nicht mehr.",
-		"S-CUR": "Die aktuelle Sitzung beendest du über Abmelden."
+		"S-CUR": "Die aktuelle Sitzung beendest du über Abmelden.",
+		"A-OFF": "Diese Instanz meldet über WireCloud an: Das verwaltest du dort.",
+		"WC-MG": "Mitglieder und Teams dieser Organisation verwaltest du in WireCloud.",
+		"WC-SUS": "WireCloud hat diesen Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
+		"WC-LIM": "Die Grenze deines Tarifs ist erreicht."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -967,5 +971,40 @@
 		"name": "Name",
 		"save": "Speichern",
 		"deleteBody": "„{name}“ kommt in den Papierkorb. Die Einträge bleiben, wo sie sind."
+	},
+	"wirecloud": {
+		"signIn": "Mit WireCloud anmelden",
+		"loginSubtitle": "Du meldest dich mit deinem WireCloud-Konto an. Danach fragen wir nach deinem Master-Passwort, um den Tresor zu entsperren.",
+		"failed": "Die Anmeldung mit WireCloud hat nicht geklappt. Bitte versuch es noch einmal.",
+		"errors": {
+			"no_grant": "Dein WireCloud-Konto hat keinen Zugang zu WireVault. Frag deine Administration in WireCloud.",
+			"mfa_required": "WireCloud verlangt für diese Anmeldung einen zweiten Faktor. Richte ihn in WireCloud ein und melde dich dann noch einmal an.",
+			"account_suspended": "Dein WireCloud-Konto ist gesperrt.",
+			"subscription_required": "Für dein Konto gibt es in WireCloud kein aktives WireVault-Abo.",
+			"app_not_available": "WireVault ist für dein Konto in WireCloud nicht verfügbar.",
+			"unknown_audience": "WireCloud kennt diese WireVault-Instanz nicht. Frag deine Administration.",
+			"email_conflict": "Hier gibt es schon ein Konto mit deiner E-Mail-Adresse, das nicht mit deinem WireCloud-Konto verbunden ist. Frag deine Administration.",
+			"unknown_role": "WireCloud hat dir eine Rolle gegeben, die WireVault nicht kennt. Frag deine Administration in WireCloud.",
+			"invalid_contract": "WireCloud hat eine Anmeldung geschickt, die WireVault nicht lesen kann. Versuch es später noch einmal oder frag deine Administration."
+		},
+		"reauthNote": "Für diese Änderung meldest du dich bitte noch einmal an. Du wirst dazu zu WireCloud weitergeleitet und kommst auf diese Seite zurück; entsperre dann den Tresor und wiederhole die Änderung.",
+		"reauth": "Weiter zu WireCloud",
+		"managedNote": "Mitglieder und Teams verwaltest du in WireCloud.",
+		"open": "WireCloud öffnen",
+		"orgKeyUnheld": "Niemand in dieser Organisation hat den Schlüssel.",
+		"teamKeyUnheld": "Niemand in diesem Team hat den Schlüssel.",
+		"suspendedPrivate": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
+		"suspendedOrg": "WireCloud hat die Organisation {name} gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
+		"refusedOrg": "Kein Platz in Organisation {name}: Ihr Tarif hat keinen freien Platz für dich.",
+		"suspendedWrite": {
+			"org": "WireCloud hat diese Organisation gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
+			"private": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern."
+		},
+		"limit": "Dein Tarif erlaubt höchstens {max} {limit}.",
+		"limits": {
+			"vaults": "Vaults",
+			"items": "Einträge",
+			"members": "Mitglieder"
+		}
 	}
 }

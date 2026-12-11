@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { useRouter } from 'vue-router';
+	import { useRoute, useRouter } from 'vue-router';
 	import {
 		Alert,
 		Button,
@@ -11,16 +11,20 @@
 	import {
 		reauthenticate,
 		reauthenticateWithPasskey,
+		signInWithWireCloud,
 	} from '../../lib/reauth';
 	import { useSessionStore } from '../../stores/session';
 	import TotpStep from './TotpStep.vue';
 
 	// The fresh-session step (403 A-RA): the login password, then the second
 	// step if the account has one, or a passkey instead. Emits `done` once the
-	// session is fresh.
+	// session is fresh. `wirecloud` mode: a new sign-in at WireCloud. The page
+	// is left, so the vault is locked afterwards: the way back unlocks it and
+	// returns to this page (`?to=`); the action is not repeated.
 	const emit = defineEmits<{ done: []; cancel: [] }>();
 
 	const { t } = useI18n();
+	const route = useRoute();
 	const router = useRouter();
 	const session = useSessionStore();
 	// Without WebAuthn in the browser there is no passkey button.
@@ -83,6 +87,17 @@
 		return true;
 	}
 
+	async function withWireCloud() {
+		error.value = '';
+		busy.value = true;
+		const result = await signInWithWireCloud(
+			router.resolve({ name: 'unlock', query: { to: route.fullPath } })
+				.fullPath
+		).catch(() => ({ error: true }));
+		busy.value = false;
+		if (result.error) error.value = t('wirecloud.failed');
+	}
+
 	async function cancel() {
 		if (!signedOut.value) return emit('cancel');
 		// Signing out must not fail for a session that is already gone.
@@ -92,7 +107,23 @@
 </script>
 
 <template>
-	<TotpStep v-if="secondStep" @done="emit('done')" @cancel="cancel" />
+	<div
+		v-if="session.wirecloud"
+		data-testid="reauth-wirecloud"
+		class="flex flex-col gap-4"
+	>
+		<Alert status="info">{{ t('wirecloud.reauthNote') }}</Alert>
+		<Alert v-if="error" status="danger">{{ error }}</Alert>
+		<div class="flex flex-wrap gap-2">
+			<Button :loading="busy" @click="withWireCloud">{{
+				t('wirecloud.reauth')
+			}}</Button>
+			<Button variant="secondary" @click="emit('cancel')">{{
+				t('twoFactor.cancel')
+			}}</Button>
+		</div>
+	</div>
+	<TotpStep v-else-if="secondStep" @done="emit('done')" @cancel="cancel" />
 	<form
 		v-else
 		data-testid="reauth-form"

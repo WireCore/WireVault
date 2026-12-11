@@ -6,7 +6,10 @@ import type { OrgRole } from '../../lib/vaultApi';
 import en from '../../locales/en.json';
 import de from '../../locales/de.json';
 
-const teamApi = vi.hoisted(() => ({ listTeamMembers: vi.fn() }));
+const teamApi = vi.hoisted(() => ({
+	listTeamMembers: vi.fn(),
+	listTeams: vi.fn(),
+}));
 const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
 vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
@@ -67,15 +70,22 @@ const apiError = (code: string, body: object = {}) =>
 let store: ReturnType<typeof useTeamsStore>;
 async function mountList(
 	role: OrgRole = 'admin',
-	teams: object[] = [team({})]
+	teams: object[] = [team({})],
+	extra: object = {}
 ) {
 	store.teams = vi.fn(() => teams) as never;
 	const wrapper = mount(TeamList, {
 		props: {
 			orgId: 'o1',
 			role,
-			members: [orgMember('me'), orgMember('bob'), orgMember('eve')],
+			members: [
+				orgMember('me'),
+				orgMember('bob'),
+				orgMember('eve'),
+				orgMember('svc', { service: true }),
+			],
 			userId: 'me',
+			...extra,
 		},
 		global: {
 			plugins: [
@@ -255,6 +265,78 @@ test('T-LK names the teams that would be left without a key holder', async () =>
 	const text = w.get('[data-testid="team-error"]').text();
 	expect(text).toContain('Ops');
 	expect(text).not.toBe(en.errors.generic);
+});
+
+test('a managed team: no create, rename, delete or leave; only the provisioner is added or removed', async () => {
+	teamApi.listTeams.mockResolvedValue([
+		{ id: 't1', keyHeldByActive: true },
+		{ id: 't2', keyHeldByActive: false },
+	]);
+	teamApi.listTeamMembers.mockResolvedValue([
+		teamMember('me'),
+		teamMember('bob'),
+		teamMember('svc'),
+	]);
+	const w = await mountList(
+		'owner',
+		[
+			team({ managed: true }),
+			team({ id: 't2', name: 'Dev', managed: true }),
+		],
+		{ managed: true }
+	);
+	expect(w.find('[data-testid="team-create-form"]').exists()).toBe(false);
+	// Only the team whose key no active member holds gets the hint.
+	expect(
+		w
+			.get('[data-testid="team-t2"]')
+			.get('[data-testid="team-unheld"]')
+			.text()
+	).toBe(en.wirecloud.teamKeyUnheld);
+	expect(
+		w
+			.get('[data-testid="team-t1"]')
+			.find('[data-testid="team-unheld"]')
+			.exists()
+	).toBe(false);
+	await open(w);
+	for (const id of ['team-rename', 'team-delete', 'team-leave'])
+		expect(w.find(`[data-testid="${id}"]`).exists()).toBe(false);
+	expect(
+		w
+			.get('[data-testid="tm-m-bob"]')
+			.find('[data-testid="tm-remove"]')
+			.exists()
+	).toBe(false);
+	expect(w.find('[data-testid="tm-add-m-eve"]').exists()).toBe(false);
+	await w
+		.get('[data-testid="tm-m-svc"]')
+		.get('[data-testid="tm-remove"]')
+		.trigger('click');
+	await flushPromises();
+	expect(store.removeMember).toHaveBeenCalledWith('t1', 'm-svc');
+});
+
+test('a managed team offers the provisioner to add', async () => {
+	teamApi.listTeams.mockResolvedValue([]);
+	const w = await mountList('admin', [team({ managed: true })], {
+		managed: true,
+	});
+	await open(w);
+	expect(w.find('[data-testid="tm-add-m-eve"]').exists()).toBe(false);
+	await w.get('[data-testid="tm-add-m-svc"]').trigger('click');
+	await flushPromises();
+	expect(store.addMember).toHaveBeenCalledWith('t1', 'm-svc');
+});
+
+test('a plain member of a managed org gets no key-holder hint and no team list call', async () => {
+	const w = await mountList('member', [team({ managed: true })], {
+		managed: true,
+	});
+	expect(teamApi.listTeams).not.toHaveBeenCalled();
+	expect(w.find('[data-testid="team-unheld"]').exists()).toBe(false);
+	await open(w);
+	expect(w.find('[data-testid="team-leave"]').exists()).toBe(false);
 });
 
 test('the new texts exist in en and de', () => {

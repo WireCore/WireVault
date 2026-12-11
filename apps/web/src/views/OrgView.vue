@@ -35,6 +35,8 @@
 	const orgId = computed(() => String(route.params.orgId));
 	const org = computed(() => orgs.orgs.find((o) => o.id === orgId.value));
 	const manager = computed(() => org.value && org.value.role !== 'member');
+	// `wirecloud` mode: members join through WireCloud, not by invitation.
+	const invites = computed(() => manager.value && !session.wirecloud);
 	const members = ref<MemberDto[]>([]);
 	const tab = ref('members');
 	const error = ref('');
@@ -84,6 +86,23 @@
 				data-testid="org-wait"
 				>{{ t(`orgs.wait.${org.status}`) }}</Alert
 			>
+			<Alert
+				v-if="org.wirecloud?.managed"
+				status="info"
+				data-testid="org-managed"
+				>{{ t('wirecloud.managedNote') }}
+				<a
+					:href="session.instance?.wirecloudUrl"
+					class="text-primary underline"
+					>{{ t('wirecloud.open') }}</a
+				></Alert
+			>
+			<Alert
+				v-if="org.keyHeldByActive === false"
+				status="warn"
+				data-testid="org-key-unheld"
+				>{{ t('wirecloud.orgKeyUnheld') }}</Alert
+			>
 			<RecoveryNotice :org="org" />
 			<RotationStatus
 				:id="org.id"
@@ -105,7 +124,7 @@
 					<TabsTrigger value="teams">{{
 						t('orgs.tabTeams')
 					}}</TabsTrigger>
-					<TabsTrigger v-if="manager" value="invitations">{{
+					<TabsTrigger v-if="invites" value="invitations">{{
 						t('orgs.tabInvitations')
 					}}</TabsTrigger>
 					<TabsTrigger value="settings">{{
@@ -121,6 +140,7 @@
 						:role="org.role"
 						:members="members"
 						:user-id="session.user!.id"
+						:managed="session.wirecloud"
 						@changed="refresh"
 					/>
 					<!-- Only with the org key this client opened. -->
@@ -139,9 +159,10 @@
 						:role="org.role"
 						:members="members"
 						:user-id="session.user!.id"
+						:managed="!!org.wirecloud?.managed"
 					/>
 				</TabsContent>
-				<TabsContent v-if="manager" value="invitations">
+				<TabsContent v-if="invites" value="invitations">
 					<InviteDialog
 						:org-id="org.id"
 						:mail="!!session.instance?.mail"

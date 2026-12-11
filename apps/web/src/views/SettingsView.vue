@@ -218,9 +218,12 @@
 			<TemplateList :scope="{ kind: 'user' }" />
 		</section>
 
-		<TwoFactorSettings />
+		<!-- `wirecloud` mode: the sign-in and its factors are WireCloud's. -->
+		<template v-if="!session.wirecloud">
+			<TwoFactorSettings />
 
-		<PasskeySettings />
+			<PasskeySettings />
+		</template>
 
 		<SessionList />
 

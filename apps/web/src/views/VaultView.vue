@@ -24,6 +24,7 @@
 	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import ShareDialog from '../components/vault/ShareDialog.vue';
 	import VaultDialog from '../components/vault/VaultDialog.vue';
+	import WireCloudNotices from '../components/vault/WireCloudNotices.vue';
 	import Sidebar from '../components/vault/Sidebar.vue';
 	import {
 		canWrite,
@@ -105,8 +106,11 @@
 	// New items go to the chosen vault if it allows writing.
 	const target = computed(() => targetVault(items.vaults, chosen.value?.id));
 	// Only org vaults are managed here; the private vault stays as it is.
+	// A suspended one only reads (409 WC-SUS).
 	const managed = computed(() =>
-		chosen.value?.orgId && chosen.value.role === 'manage'
+		chosen.value?.orgId &&
+		chosen.value.role === 'manage' &&
+		!chosen.value.suspended
 			? chosen.value
 			: undefined
 	);
@@ -371,7 +375,9 @@
 				:folders="items.folders"
 				:tags="tags"
 				:custom-types="customTypes"
-				:admin="session.user?.instanceRole === 'admin'"
+				:admin="
+					session.user?.instanceRole === 'admin' && !session.wirecloud
+				"
 				:vaults="items.vaults"
 				:orgs="orgs.orgs.filter((o) => !orgs.locked.includes(o.id))"
 				@select="choose"
@@ -408,6 +414,7 @@
 			>
 		</Alert>
 		<LockedVaults class="px-4 pt-4" />
+		<WireCloudNotices v-if="items.wirecloud" class="px-4 pt-4" />
 		<div class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 			<section class="flex flex-col gap-3">
 				<div

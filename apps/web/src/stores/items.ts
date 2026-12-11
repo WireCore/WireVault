@@ -14,6 +14,7 @@ import type {
 	OrgMetaDto,
 	VaultDto,
 	VaultRole,
+	WireCloudState,
 } from '../lib/vaultApi';
 import { useDataStore } from './data';
 import { useOrgsStore } from './orgs';
@@ -58,6 +59,9 @@ export type VaultInfo = {
 	exposedAt: string | null;
 	// A rotation to `keyVersion` runs (`by` is a user id).
 	rotating: VaultDto['rotating'];
+	// `wirecloud` mode: WireCloud suspended its org or the private area; it
+	// stays readable, writes get 409 WC-SUS.
+	suspended?: boolean;
 };
 /// An item that does not open: trash and purge need only its revision.
 export type UnreadableItem = { revision: number; deletedAt: string | null };
@@ -160,6 +164,8 @@ export const useItemsStore = defineStore('items', () => {
 	// sees them or their records.
 	const dataVaults = ref<VaultInfo[]>([]);
 	const records = ref(new Map<string, DataRecordEntry>());
+	// `wirecloud` mode: the private area's plan and refused orgs of the sync.
+	const wirecloud = ref<WireCloudState | null>(null);
 	// Internal: key handles (they live in the worker) and stored revisions.
 	let vaultKeys = new Map<string, StoredVaultKey>();
 	let itemKeys = new Map<string, ItemKeyRef>();
@@ -190,6 +196,7 @@ export const useItemsStore = defineStore('items', () => {
 		orgMetas.value = new Map();
 		dataVaults.value = [];
 		records.value = new Map();
+		wirecloud.value = null;
 		vaultKeys = new Map();
 		itemKeys = new Map();
 		metaRevisions = new Map();
@@ -614,6 +621,13 @@ export const useItemsStore = defineStore('items', () => {
 						keyStale: v.keyStale,
 						exposedAt: v.exposedAt,
 						rotating: v.rotating,
+						...(data.wirecloud && {
+							suspended: opened.key.orgId
+								? !!data.orgs.find(
+										(o) => o.id === opened.key.orgId
+									)?.wirecloud?.suspended
+								: data.wirecloud.privateSuspended,
+						}),
 					});
 				} catch {
 					next.vaultKeys.delete(v.id);
@@ -794,6 +808,7 @@ export const useItemsStore = defineStore('items', () => {
 		folders.value = next.folders;
 		metas.value = next.metas;
 		orgMetas.value = next.orgMetas;
+		wirecloud.value = data.wirecloud ?? null;
 		// Key creation and key requests need the vault keys just opened.
 		void orgs.afterSync();
 	}
@@ -1424,6 +1439,7 @@ export const useItemsStore = defineStore('items', () => {
 	return {
 		vaults,
 		dataVaults,
+		wirecloud,
 		records,
 		items,
 		unreadable,

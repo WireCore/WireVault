@@ -6,9 +6,11 @@
 	import AuthForm from '../components/AuthForm.vue';
 	import AuthLayout from '../components/AuthLayout.vue';
 	import { authClient } from '../lib/authClient';
+	import { signInWithWireCloud } from '../lib/reauth';
 	import { useSessionStore } from '../stores/session';
 
-	const { t } = useI18n();
+	const i18n = useI18n();
+	const { t } = i18n;
 	// The mailed verification link lands here with `?verified=1`, a cancelled
 	// fresh-session step with `?signedOut=1`.
 	const query = useRoute().query;
@@ -19,6 +21,25 @@
 	// Without WebAuthn in the browser there is no passkey button.
 	const webauthn = !!window.PublicKeyCredential;
 	const error = ref('');
+	// `wirecloud` mode: WireCloud refused the sign-in (`wc_error`), or the
+	// OIDC flow itself failed (`error`).
+	const refusal =
+		typeof query.wc_error === 'string' &&
+		i18n.te(`wirecloud.errors.${query.wc_error}`)
+			? t(`wirecloud.errors.${query.wc_error}`)
+			: query.wc_error || query.error
+				? t('wirecloud.failed')
+				: '';
+
+	async function wirecloud() {
+		error.value = '';
+		try {
+			const { error: e } = await signInWithWireCloud('/');
+			if (e) error.value = t('wirecloud.failed');
+		} catch {
+			error.value = t('wirecloud.failed');
+		}
+	}
 
 	async function passkey() {
 		error.value = '';
@@ -39,7 +60,11 @@
 <template>
 	<AuthLayout
 		:title="t('auth.loginTitle')"
-		:subtitle="t('auth.loginSubtitle')"
+		:subtitle="
+			session.wirecloud
+				? t('wirecloud.loginSubtitle')
+				: t('auth.loginSubtitle')
+		"
 	>
 		<Alert v-if="verified" status="success" class="mb-4">{{
 			t('auth.verified')
@@ -47,8 +72,16 @@
 		<Alert v-if="signedOut" status="info" class="mb-4">{{
 			t('auth.signedOut')
 		}}</Alert>
-		<AuthForm kind="login" />
-		<template v-if="webauthn">
+		<template v-if="session.wirecloud">
+			<Alert v-if="refusal || error" status="danger" class="mb-4">{{
+				error || refusal
+			}}</Alert>
+			<Button block @click="wirecloud">{{
+				t('wirecloud.signIn')
+			}}</Button>
+		</template>
+		<AuthForm v-else kind="login" />
+		<template v-if="webauthn && !session.wirecloud">
 			<Alert v-if="error" status="danger" class="mt-4">{{ error }}</Alert>
 			<Button variant="secondary" block class="mt-4" @click="passkey">{{
 				t('passkey.signIn')
