@@ -1,4 +1,5 @@
 import prisma from 'database';
+import { app } from 'index';
 import { ROLE_KEYS, parseLimits, type Plan } from 'lib/wirecloud';
 import { record } from 'services/AuditService';
 import { departTeams } from 'services/TeamService';
@@ -113,7 +114,11 @@ function wellFormed(event: Record<string, unknown>): boolean {
 			return isText(account);
 		case 'org.suspended':
 		case 'org.resumed':
-			return isText(company) !== isText(account);
+			// Exactly one of the two, as `scopeOf` and `apply` read it.
+			return (
+				(company === undefined) !== (account === undefined) &&
+				isText(company ?? account)
+			);
 		case 'membership.snapshot':
 			// One bad row rejects the whole snapshot: better change nothing
 			// than make the wrong people dormant.
@@ -511,7 +516,17 @@ export async function applyEvents(
 				// First, so that a concurrent delivery of the same event waits
 				// on this row and then fails.
 				await tx.wcEvent.create({ data: { id: event.id } });
-				if (!valid) return 'rejected';
+				if (!valid) {
+					app.log.warn(
+						{
+							code: 'WC-EV',
+							eventId: event.id,
+							type: String(raw.type).slice(0, 48),
+						},
+						'WireCloud event rejected: unknown type, a missing or malformed field, or an unknown role (in a snapshot: in any row)'
+					);
+					return 'rejected';
+				}
 				await tx.wcSequence.upsert({
 					where: { scope },
 					create: { scope, sequence },

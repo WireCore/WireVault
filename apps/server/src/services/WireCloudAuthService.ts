@@ -37,7 +37,7 @@ export const wirecloudProvider = () => ({
 /// Where a refused sign-in lands: the sign-in page with the reason.
 export const refusal = (reason: string) =>
 	new APIError('FOUND', undefined, {
-		Location: `${PUBLIC_URL}/login?wc_error=${encodeURIComponent(reason)}`,
+		Location: `${(PUBLIC_URL ?? '').replace(/\/+$/, '')}/login?wc_error=${encodeURIComponent(reason)}`,
 	});
 
 /// The claims of a JWT, unchecked: the plugin verified the ID token in the
@@ -81,8 +81,9 @@ async function deny(
 	throw refusal(reason);
 }
 
-/// `subscription_required` still lets in whoever has an active membership in
-/// a suspended org or a suspended private space: read-only.
+/// `subscription_required` or an empty contract still lets in whoever has an
+/// active membership in a suspended org or a suspended private space:
+/// read-only.
 const hasSuspended = async (userId: string) =>
 	(await prisma.wcPlan.count({
 		where: {
@@ -156,7 +157,11 @@ export async function provisionUser(data: {
 		) {
 			return deny(userId, contract.error, fresh);
 		}
-	} else if (contract.memberships.length === 0 && !contract.privateAccess) {
+	} else if (
+		contract.memberships.length === 0 &&
+		!contract.privateAccess &&
+		!(await hasSuspended(userId))
+	) {
 		return deny(
 			userId,
 			contract.unknownRoles.length > 0 ? 'unknown_role' : 'no_grant',

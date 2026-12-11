@@ -574,6 +574,47 @@ test('members limit refuses a new member and records a refusal; a seat freed lat
 	).toBe(0);
 });
 
+test('simultaneous first sign-ins before the org has keys take no seat past the limit', async () => {
+	const alice = await account('alice');
+	const c = randomUUID();
+	const plan = { key: 'duo', limits: { members: 2 } };
+	await apply(alice, contract([membership(c, 'owner', [], plan)]));
+	const others = await Promise.all(
+		['bob', 'carol', 'dave'].map((name) => account(name))
+	);
+
+	await Promise.all(
+		others.map((who) =>
+			apply(who, contract([membership(c, 'member', [], plan)]))
+		)
+	);
+
+	expect(
+		await prisma.member.count({
+			where: { organizationId: await orgOf(c), dormantAt: null },
+		})
+	).toBe(2);
+	expect(await prisma.wcSeatRefusal.count()).toBe(2);
+});
+
+test('a refusal goes once the contract no longer names its company', async () => {
+	const alice = await account('alice');
+	const bob = await account('bob');
+	const c = randomUUID();
+	const plan = { key: 'solo', limits: { members: 1 } };
+	await apply(alice, contract([membership(c, 'owner', [], plan)]));
+	await apply(bob, contract([membership(c, 'member', [], plan)]));
+	expect(
+		await prisma.wcSeatRefusal.count({ where: { userId: bob.id } })
+	).toBe(1);
+
+	await apply(bob, contract([]));
+
+	expect(
+		await prisma.wcSeatRefusal.count({ where: { userId: bob.id } })
+	).toBe(0);
+});
+
 test('unknown role skips only that company', async () => {
 	const alice = await account('alice');
 	const [c1, c2, c3] = [randomUUID(), randomUUID(), randomUUID()];

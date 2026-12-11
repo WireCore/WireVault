@@ -276,6 +276,31 @@ test('subscription_required with a suspended org signs in read-only', async () =
 	).toMatchObject({ role: 'owner', dormantAt: null });
 });
 
+test('an empty contract with a suspended org signs in read-only', async () => {
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const org = await orgOf('c1');
+	await prisma.wcPlan.upsert({
+		where: { orgId: org.id },
+		create: { orgId: org.id, suspendedAt: new Date() },
+		update: { suspendedAt: new Date() },
+	});
+
+	const signedIn = await signIn({ sub: 'ann', wc: contract() });
+	expect(signedIn.location).toBe('/');
+	expect(hasSession(signedIn.cookie)).toBe(true);
+	const user = await userBySub('ann');
+	expect(
+		await prisma.member.findUniqueOrThrow({
+			where: {
+				organizationId_userId: {
+					organizationId: org.id,
+					userId: user!.id,
+				},
+			},
+		})
+	).toMatchObject({ dormantAt: null });
+});
+
 test('subscription_required without anything suspended is refused', async () => {
 	await signIn({ sub: 'ann', wc: contract(company('c1')) });
 	const refused = await signIn({

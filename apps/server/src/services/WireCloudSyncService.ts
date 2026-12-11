@@ -331,6 +331,17 @@ async function alignTeams(
 	}
 }
 
+/// The org's seats taken: active members but service accounts. A locking
+/// read sees the members committed meanwhile, not the transaction's
+/// snapshot; call it under the locked plan row, which serializes it.
+async function seatsTaken(tx: Tx, orgId: string) {
+	const [row] = await tx.$queryRaw<{ n: bigint }[]>`
+		SELECT COUNT(*) AS n FROM Member m JOIN User u ON u.id = m.userId
+		WHERE m.organizationId = ${orgId} AND m.dormantAt IS NULL
+		AND u.serviceOrgId IS NULL LOCK IN SHARE MODE`;
+	return Number(row.n);
+}
+
 /// One company of the contract, under its org lock: organisation, plan,
 /// membership (a new or woken one only with a free seat of `members`, else a
 /// `WcSeatRefusal`; a dormant one only by a contract issued after it went
@@ -354,15 +365,11 @@ async function applyCompany(
 		return orgId;
 	}
 	if (!member || member.dormantAt) {
+		// lockOrg → WcPlan, as the snapshot: `lockOrg` locks nothing while the
+		// org has no keys, and two first sign-ins must not share the last seat.
+		await tx.$queryRaw`SELECT id FROM WcPlan WHERE orgId = ${orgId} FOR UPDATE`;
 		const { members: seats } = await limitsOf(tx, { orgId });
-		const taken = await tx.member.count({
-			where: {
-				organizationId: orgId,
-				dormantAt: null,
-				user: { serviceOrgId: null },
-			},
-		});
-		if (seats !== undefined && taken >= seats) {
+		if (seats !== undefined && (await seatsTaken(tx, orgId)) >= seats) {
 			await tx.wcSeatRefusal.upsert({
 				where: { userId_orgId: { userId, orgId } },
 				create: { userId, orgId },
@@ -445,6 +452,11 @@ export async function applyContract(input: {
 			)
 		);
 	}
+
+	// "No seat" holds only while the contract names the company.
+	await prisma.wcSeatRefusal.deleteMany({
+		where: { userId, orgId: { notIn: [...named] } },
+	});
 
 	const active = await prisma.member.findMany({
 		where: {
