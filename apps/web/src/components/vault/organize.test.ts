@@ -416,6 +416,49 @@ test('history diff marks changed, added and removed fields', async () => {
 	expect(body().textContent).toContain('OLD-SECRET');
 });
 
+test('history never shows the private key of a passkey, not even revealed', async () => {
+	const items = useItemsStore();
+	const passkey = (signCount: number) => ({
+		id: 'pk',
+		type: 'passkey',
+		value: {
+			credentialId: 'r_rOr1ZhafnZ93oCDhosMA',
+			rpId: 'bank.example',
+			userHandle: 'Wa7VB9QYujydXHnzj75MLQ',
+			userName: 'alice@bank.example',
+			userDisplayName: 'Alice',
+			privateKey: 'PRIVATE-KEY-MATERIAL',
+			algorithm: -7,
+			signCount,
+			createdAt: '2026-12-11T10:00:00Z',
+			discoverable: true,
+		},
+	});
+	const fields = (signCount: number) => [
+		{ id: 'password', type: 'concealed', value: `SECRET-${signCount}` },
+		passkey(signCount),
+	];
+	vi.spyOn(items, 'history').mockResolvedValue([
+		{
+			revision: 1,
+			createdAt: '2026-01-01T10:00:00Z',
+			item: item('login', 'Bank', fields(1)),
+		},
+	]);
+	const id = put(item('login', 'Bank', fields(2)));
+	await mountVault(`/items/${id}`);
+	await click('[data-testid=history]');
+	qa('[data-testid=history-version]')[0].click();
+	await flushPromises();
+	const row = q('[data-testid=diff-pk]') as HTMLElement;
+	expect(row.dataset.kind).toBe('changed');
+	expect(row.textContent).toContain('bank.example · alice@bank.example');
+	expect(row.querySelector('[data-testid=diff-reveal]')).toBeNull();
+	await click('[data-testid=diff-password] [data-testid=diff-reveal]');
+	expect(body().textContent).toContain('SECRET-1');
+	expect(body().innerHTML).not.toContain('PRIVATE-KEY-MATERIAL');
+});
+
 test('locking drops the decrypted history from the screen', async () => {
 	const items = useItemsStore();
 	vi.spyOn(items, 'history').mockResolvedValue(versions());

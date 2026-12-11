@@ -131,6 +131,29 @@ fn domain_ignores_a_lookup_that_is_not_a_suffix_of_the_host() {
 }
 
 #[test]
+fn domain_ignores_a_registrable_domain_without_a_dot() {
+    // A caller passing the public suffix itself (`com`) by mistake.
+    struct SuffixOnly;
+    impl PublicSuffix for SuffixOnly {
+        fn registrable_domain(&self, host: &str) -> Option<String> {
+            host.rsplit('.').next().map(str::to_owned)
+        }
+    }
+    assert!(!url_matches(
+        "https://bank.com",
+        Domain,
+        "https://evil.com/",
+        &SuffixOnly
+    ));
+    assert!(url_matches(
+        "https://bank.com",
+        Domain,
+        "https://bank.com/",
+        &SuffixOnly
+    ));
+}
+
+#[test]
 fn host_matches_exact_host_only() {
     assert!(m(
         "https://bank.example",

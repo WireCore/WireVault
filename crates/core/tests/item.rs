@@ -473,7 +473,6 @@ fn passkey_value_validation() {
         ("createdAt", json!("2026-12-11T10:00:00")),
         ("createdAt", json!("2026-02-30T10:00:00Z")),
         ("discoverable", json!("yes")),
-        ("extra", json!(1)),
     ];
     for k in [
         "credentialId",
@@ -506,6 +505,15 @@ fn passkey_value_validation() {
         parse(&passkeys(vec![json!("x")])),
         Err(CoreError::ItemInvalid)
     );
+    // Keys of later clients are kept, the required ones still checked.
+    let mut later = passkey();
+    later["backupEligible"] = json!(true);
+    later["transports"] = json!(["internal"]);
+    let input = passkeys(vec![later.clone()]);
+    let out: Value = serde_json::from_slice(&to_json(&parse(&input).unwrap()).unwrap()).unwrap();
+    assert_eq!(out["sections"][0]["fields"][0]["value"], later);
+    later.as_object_mut().unwrap().remove("rpId");
+    assert_eq!(parse(&passkeys(vec![later])), Err(CoreError::ItemInvalid));
     // At most 8 passkeys per item, across sections.
     assert!(parse(&passkeys(vec![passkey(); 8])).is_ok());
     assert_eq!(
