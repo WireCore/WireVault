@@ -187,15 +187,15 @@ fn valid_value(f: &Field) -> bool {
     }
 }
 
-/// A WebAuthn credential the extension created; ES256 only.
+/// A WebAuthn credential the extension created; ES256 only. Keys beyond the
+/// required ones (later WebAuthn fields) are allowed and kept.
 fn valid_passkey(o: &Map<String, Value>) -> bool {
     let s = |k: &str| o.get(k).and_then(Value::as_str);
     let id = |k: &str| s(k).is_some_and(|x| URL_SAFE_NO_PAD.decode(x).is_ok_and(|b| !b.is_empty()));
     let key = s("privateKey")
         .and_then(|k| STANDARD.decode(k).ok())
         .is_some_and(|der| p256::SecretKey::from_pkcs8_der(&der).is_ok());
-    o.len() == 10
-        && id("credentialId")
+    id("credentialId")
         && id("userHandle")
         && s("rpId").is_some_and(|x| !x.is_empty())
         && s("userName").is_some()

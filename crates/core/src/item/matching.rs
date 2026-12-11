@@ -61,8 +61,9 @@ fn registrable(psl: &dyn PublicSuffix, u: &Url) -> Option<String> {
     let h = host(u)?;
     let d = psl.registrable_domain(h)?.to_ascii_lowercase();
     let d = d.trim_end_matches('.');
-    // A lookup is only believed for a label-aligned suffix of the host.
-    (!d.is_empty() && (h == d || h.ends_with(&format!(".{d}")))).then(|| d.to_owned())
+    // A lookup is only believed for a label-aligned suffix of the host, and
+    // never for a bare suffix such as `com` (a caller's mistake).
+    (d.contains('.') && (h == d || h.ends_with(&format!(".{d}")))).then(|| d.to_owned())
 }
 
 /// Compiles a `regex` field value, anchored to the whole URL; `None` if too

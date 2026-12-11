@@ -98,11 +98,17 @@
 		if (diff.id === 'title') return t('editor.title');
 		return fieldLabel(diff.version ?? diff.current!);
 	};
-	// Secrets and structured values stay hidden until revealed.
+	// Secrets and structured values stay hidden until revealed; a passkey
+	// shows only who it is for, never its private key.
 	const secret = (f: FieldJs) =>
-		['concealed', 'totp', 'sshKey'].includes(f.type) ||
-		(typeof f.value === 'object' && f.value !== null);
+		f.type !== 'passkey' &&
+		(['concealed', 'totp', 'sshKey'].includes(f.type) ||
+			(typeof f.value === 'object' && f.value !== null));
 	const shown = (f: FieldJs, key: string) => {
+		if (f.type === 'passkey') {
+			const p = f.value as { rpId: string; userName: string };
+			return `${p.rpId} · ${p.userName}`;
+		}
 		if (secret(f) && !revealed.value.has(key)) return '••••••';
 		return typeof f.value === 'string' ? f.value : JSON.stringify(f.value);
 	};
