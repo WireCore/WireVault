@@ -3,6 +3,7 @@ import { authRequest, record } from 'services/AuditService';
 import { assertSet, lockProvenKey } from 'services/KeyService';
 import { requestOrgKey, requireMember } from 'services/OrgService';
 import { requestTeamKeysFor } from 'services/TeamKeyService';
+import { DORMANT_WRAP } from 'services/TeamService';
 import { lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { fromBase64, HttpError } from 'utils/http';
@@ -232,6 +233,11 @@ export async function rotate(
 			}
 			await tx.recoveryRequest.deleteMany({
 				where: { memberId: member.id },
+			});
+			// Dormant wraps stay wrapped to the old key, which nobody uses
+			// any more: they could never work again.
+			await tx.teamKeyGrant.deleteMany({
+				where: { granteeType: DORMANT_WRAP, granteeId: member.id },
 			});
 			await requestOrgKey(tx, orgId, member.id);
 			await requestTeamKeysFor(tx, member);

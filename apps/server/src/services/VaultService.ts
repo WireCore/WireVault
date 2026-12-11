@@ -49,7 +49,7 @@ async function reachable(
 	client: Tx = prisma
 ) {
 	const members = await client.member.findMany({
-		where: { userId },
+		where: { userId, dormantAt: null },
 		include: {
 			organization: { select: { orgKey: true } },
 			orgKeyGrants: true,
@@ -72,6 +72,7 @@ async function reachable(
 					organizationId: {
 						in: members.map((m) => m.organizationId),
 					},
+					dormantAt: null,
 					members: { some: { userId } },
 				},
 				include: {
@@ -515,7 +516,7 @@ function createOrgRows(
 /// 409 RO-ORD while it is stale).
 export async function teamGrantee(tx: Tx, orgId: string, teamId: string) {
 	const team = await tx.team.findFirst({
-		where: { id: teamId, organizationId: orgId },
+		where: { id: teamId, organizationId: orgId, dormantAt: null },
 		include: { key: true },
 	});
 	if (!team) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);

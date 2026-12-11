@@ -50,7 +50,11 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 	if (req.kind === 'org_key') {
 		if (!holdsOrgKey) return 'forbidden';
 		const member = await tx.member.findFirst({
-			where: { id: req.memberId, organizationId: req.orgId },
+			where: {
+				id: req.memberId,
+				organizationId: req.orgId,
+				dormantAt: null,
+			},
 			include: {
 				user: { select: { name: true } },
 				membershipKey: true,
@@ -106,7 +110,10 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 		// with their own wrap, or a manager with the org key through the
 		// org wrap while D36 is on.
 		const teamKey = await tx.teamKey.findFirst({
-			where: { teamId: req.teamId, team: { organizationId: req.orgId } },
+			where: {
+				teamId: req.teamId,
+				team: { organizationId: req.orgId, dormantAt: null },
+			},
 		});
 		if (!teamKey) return 'forbidden';
 		const wraps = await tx.teamKeyGrant.findMany({
@@ -135,7 +142,11 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 			return { kind: 'team_org' as const, orgKey, teamKey };
 		}
 		const member = await tx.member.findFirst({
-			where: { id: req.memberId, organizationId: req.orgId },
+			where: {
+				id: req.memberId,
+				organizationId: req.orgId,
+				dormantAt: null,
+			},
 			include: {
 				user: { select: { name: true } },
 				membershipKey: true,
@@ -173,7 +184,9 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 // shortcut: a few queries per open request; batch them if organisations grow
 // to hundreds of open requests.
 export async function listForUser(userId: string) {
-	const memberships = await prisma.member.findMany({ where: { userId } });
+	const memberships = await prisma.member.findMany({
+		where: { userId, dormantAt: null },
+	});
 	const result = [];
 	for (const caller of memberships) {
 		const requests = await prisma.keyRequest.findMany({
@@ -252,7 +265,7 @@ export async function fulfil(
 				organizationId_userId: { organizationId: req.orgId, userId },
 			},
 		});
-		if (!caller) return 'forbidden';
+		if (!caller || caller.dormantAt) return 'forbidden';
 		const found = await assess(tx, req, caller);
 		if (found === 'forbidden') return found;
 		if (found === 'wait')
@@ -376,7 +389,9 @@ async function mailAdmins(
 	if (!SMTP_HOST) return;
 	const org = await prisma.organization.findUnique({
 		where: { id: orgId },
-		include: { members: { include: { user: true } } },
+		include: {
+			members: { where: { dormantAt: null }, include: { user: true } },
+		},
 	});
 	// Deleted since the commit: the grant went with it, nobody to tell.
 	if (!org) return;

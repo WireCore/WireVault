@@ -1,7 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import prisma from 'database';
 import { authRequest, record, type AuditAction } from 'services/AuditService';
-import { isManager, keepingManagers, requireMember } from 'services/OrgService';
+import {
+	isManager,
+	keepingManagers,
+	managed,
+	requireMember,
+} from 'services/OrgService';
 import {
 	assertRecipients,
 	createTeamKey,
@@ -95,6 +100,7 @@ export async function ensureAllMembersTeam(
 	const members = await tx.$queryRaw<{ userId: string }[]>`
 		SELECT m.userId FROM Member m JOIN User u ON u.id = m.userId
 		WHERE m.organizationId = ${orgId} AND u.serviceOrgId IS NULL
+		AND m.dormantAt IS NULL
 		LOCK IN SHARE MODE`;
 	await insertMembers(
 		tx,
@@ -147,13 +153,16 @@ export async function deleteTeam(tx: Tx, team: Team, actorUserId: string) {
 	await audit(tx, team, actorUserId, 'team.delete');
 }
 
-/// Adds a member of the team's organisation (no-op if already in it); with a
-/// membership key they get a `team_key` request.
+/// Adds a member of the team's organisation (no-op if already in it); their
+/// dormant wraps of the team key work again (`retireWraps`), without one but
+/// with a membership key they get a `team_key` request. `data` goes into the
+/// audit event.
 export async function addMember(
 	tx: Tx,
 	team: { id: string; organizationId: string },
 	member: MemberRef,
-	actorUserId: string | null
+	actorUserId: string | null,
+	data: Record<string, unknown> = {}
 ) {
 	if (
 		await tx.teamMember.findFirst({
@@ -163,10 +172,82 @@ export async function addMember(
 		return;
 	}
 	await insertMembers(tx, team.id, [member.userId]);
+	await tx.teamKeyGrant.updateMany({
+		where: {
+			teamId: team.id,
+			granteeType: DORMANT_WRAP,
+			granteeId: member.id,
+		},
+		data: { granteeType: 'member' },
+	});
 	await requestTeamKey(tx, team, member.id);
 	await audit(tx, team, actorUserId, 'team.member.add', {
 		memberId: member.id,
+		...data,
 	});
+}
+
+/// The `granteeType` of a member wrap its member may no longer use (WireCloud
+/// took them out of the team, demoted or revoked them): kept, never
+/// delivered, counted nowhere; `addMember` turns it back into a member wrap,
+/// the team key's next rotation deletes it.
+export const DORMANT_WRAP = 'dormant';
+
+/// `leaveTeams` for WireCloud, which never deletes a wrap: the member's
+/// `team_key` requests and membership of `teamIds` go, their wraps become
+/// dormant (`retireWraps`). No O-LM or T-LK: WireCloud decides. Call it
+/// under the org lock.
+export async function departTeams(
+	tx: Tx,
+	member: MemberRef,
+	teamIds: string[]
+) {
+	if (teamIds.length === 0) return;
+	// Requests first, as in `leaveTeams`.
+	await tx.keyRequest.deleteMany({
+		where: {
+			kind: 'team_key',
+			memberId: member.id,
+			teamId: { in: teamIds },
+		},
+	});
+	await tx.teamMember.deleteMany({
+		where: { userId: member.userId, teamId: { in: teamIds } },
+	});
+	await recount(tx, teamIds);
+	await retireWraps(tx, member, teamIds);
+}
+
+/// What WireCloud does instead of `leaveTeams`' delete: the member's wraps of
+/// `teamIds` become dormant, and a team key they held becomes stale with its
+/// vaults (`teamKeysLost`).
+export async function retireWraps(
+	tx: Tx,
+	member: { id: string },
+	teamIds: string[]
+) {
+	if (teamIds.length === 0) return;
+	const held = await tx.teamKeyGrant.findMany({
+		where: {
+			granteeType: 'member',
+			granteeId: member.id,
+			teamId: { in: teamIds },
+		},
+		select: { teamId: true },
+		distinct: ['teamId'],
+	});
+	await tx.teamKeyGrant.updateMany({
+		where: {
+			granteeType: 'member',
+			granteeId: member.id,
+			teamId: { in: teamIds },
+		},
+		data: { granteeType: DORMANT_WRAP },
+	});
+	await teamKeysLost(
+		tx,
+		held.map((h) => h.teamId)
+	);
 }
 
 /// 409 T-LK: the member holds the only wrap of the current team key (an org
@@ -185,7 +266,9 @@ export async function assertNotSoleTeamKeyHolder(
 		where: {
 			teamId,
 			keyId: key.keyId,
-			...(!orgKey?.adminsSeeAllVaults && { granteeType: 'member' }),
+			granteeType: orgKey?.adminsSeeAllVaults
+				? { in: ['member', 'org'] }
+				: 'member',
 		},
 		select: { granteeType: true, granteeId: true },
 	});
@@ -298,7 +381,8 @@ export async function dropUnheldKeys(
 		const held = key.team.keyGrants.some(
 			(g) =>
 				g.keyId === key.keyId &&
-				(g.granteeType === 'member' || !!orgKey?.adminsSeeAllVaults)
+				(g.granteeType === 'member' ||
+					(g.granteeType === 'org' && !!orgKey?.adminsSeeAllVaults))
 		);
 		if (held) continue;
 		const team = { id: key.teamId, organizationId: orgId };
@@ -387,7 +471,7 @@ async function requireTeam(
 	client: Tx = prisma
 ) {
 	const team = await client.team.findUnique({ where: { id: teamId } });
-	if (!team) throw notFound();
+	if (!team || team.dormantAt) throw notFound();
 	const caller = await requireMember(
 		userId,
 		team.organizationId,
@@ -426,14 +510,30 @@ async function changeTeam<T>(
 	);
 }
 
+/// For owners and admins of an organisation from WireCloud also
+/// `keyHeldByActive`: false for a team key without any member wrap (only
+/// dormant ones are left, or the org wrap).
 export async function list(userId: string, orgId: string) {
-	await requireMember(userId, orgId);
+	const caller = await requireMember(userId, orgId);
+	const held = isManager(caller.role) && (await managed(orgId));
 	const teams = await prisma.team.findMany({
-		where: { organizationId: orgId },
-		include: teamInclude(userId),
+		where: { organizationId: orgId, dormantAt: null },
+		include: {
+			...teamInclude(userId),
+			keyGrants: {
+				where: { granteeType: 'member' },
+				select: { keyId: true },
+			},
+		},
 		orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
 	});
-	return teams.map(teamDto);
+	return teams.map((t) => ({
+		...teamDto(t),
+		...(held && {
+			keyHeldByActive:
+				!t.key || t.keyGrants.some((g) => g.keyId === t.key!.keyId),
+		}),
+	}));
 }
 
 export async function create(
@@ -483,7 +583,11 @@ export const addMemberById = (
 	changeTeam(userId, teamId, true, async (tx, { team }) => {
 		if (team.kind === 'all') throw allMembers();
 		const member = await tx.member.findFirst({
-			where: { id: memberId, organizationId: team.organizationId },
+			where: {
+				id: memberId,
+				organizationId: team.organizationId,
+				dormantAt: null,
+			},
 		});
 		if (!member) throw new HttpError(409, ErrorCodes.TEAM_NOT_ORG_MEMBER);
 		await addMember(tx, team, member, userId);
@@ -538,6 +642,7 @@ export async function listMembers(userId: string, teamId: string) {
 		where: {
 			organizationId: team.organizationId,
 			userId: { in: users.map((u) => u.userId) },
+			dormantAt: null,
 		},
 		include: {
 			user: { select: { name: true, email: true } },
@@ -627,6 +732,7 @@ async function teamRotation(
 		where: {
 			organizationId: orgId,
 			userId: { in: users.map((u) => u.userId) },
+			dormantAt: null,
 			membershipKey: { isNot: null },
 		},
 		include: { membershipKey: true },

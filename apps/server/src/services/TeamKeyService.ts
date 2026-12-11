@@ -151,6 +151,7 @@ export async function requestTeamKey(
 		where: {
 			organizationId: team.organizationId,
 			userId: { in: users.map((u) => u.userId) },
+			dormantAt: null,
 			membershipKey: { isNot: null },
 			id: {
 				...(memberId ? { equals: memberId } : {}),
@@ -180,6 +181,7 @@ export async function requestTeamKeysFor(
 	const teams = await tx.team.findMany({
 		where: {
 			organizationId: member.organizationId,
+			dormantAt: null,
 			members: { some: { userId: member.userId } },
 		},
 	});
@@ -190,7 +192,7 @@ export async function requestTeamKeysFor(
 /// wrap.
 export async function requestTeamOrg(tx: Tx, orgId: string) {
 	const keys = await tx.teamKey.findMany({
-		where: { team: { organizationId: orgId } },
+		where: { team: { organizationId: orgId, dormantAt: null } },
 		include: {
 			team: {
 				select: {

@@ -2,6 +2,7 @@ import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { lockProvenKey } from 'services/KeyService';
 import {
+	activeManager,
 	requestOrgKey,
 	requestVaultOrg,
 	requireMember,
@@ -157,12 +158,13 @@ async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
 	const holders = await tx.orgKeyGrant.findMany({
-		where: { orgId, keyId: orgKey.keyId },
+		where: { orgId, keyId: orgKey.keyId, member: activeManager },
 		select: { memberId: true },
 	});
 	const recipients = await tx.member.findMany({
 		where: {
 			organizationId: orgId,
+			dormantAt: null,
 			role: { in: ['owner', 'admin'] },
 			membershipKey: { is: { stale: false } },
 		},
@@ -321,8 +323,8 @@ export async function rekey(
 						(g) => g.keyId === k.keyId
 					);
 					return (
-						wraps.length > 0 &&
-						wraps.every((g) => g.granteeType === 'org') &&
+						wraps.some((g) => g.granteeType === 'org') &&
+						!wraps.some((g) => g.granteeType === 'member') &&
 						!teamIds.includes(k.teamId)
 					);
 				})

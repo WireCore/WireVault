@@ -1,0 +1,482 @@
+import { randomUUID } from 'node:crypto';
+import prisma from 'database';
+import app from 'index';
+import type { Contract, ContractMembership } from 'lib/wirecloud';
+import { record } from 'services/AuditService';
+import {
+	isManager,
+	join,
+	orgKeyLost,
+	requestOrgKey,
+} from 'services/OrgService';
+import {
+	addMember,
+	departTeams,
+	retireWraps,
+	wrapsOutsideTeams,
+} from 'services/TeamService';
+import { exposeVaults, lockOrg } from 'services/VaultService';
+import { limitsOf, setPlan } from 'services/WireCloudPlanService';
+import { Prisma } from '../generated/prisma/client';
+
+/// The WireCloud contract (VERTRAG.md 8.2): companies become organisations,
+/// tool roles member roles, WireCloud teams teams, each with an
+/// `ExternalRef`. What WireCloud takes away becomes dormant, never deleted
+/// (Global Constraints "Ruhend"): a dormant member counts as absent
+/// everywhere, but keeps their rows and wraps, so that a return finds them
+/// working. Wraps the member may no longer use become `DORMANT_WRAP`s. Every
+/// change is audited without an actor and with `source: 'wirecloud'`.
+
+type Tx = Prisma.TransactionClient;
+type MemberRef = { id: string; organizationId: string; userId: string };
+type Team = { id: string; organizationId: string };
+/// What caused a change: an event (with its id) or a sign-in.
+export type Source = { eventId?: string };
+
+const audited = (source: Source) => ({
+	source: 'wirecloud',
+	...(source.eventId && { eventId: source.eventId }),
+});
+
+const findRef = (
+	tx: Tx,
+	entityType: 'org' | 'team',
+	issuer: string,
+	externalId: string
+) =>
+	tx.externalRef.findUnique({
+		where: {
+			entityType_issuer_externalId: { entityType, issuer, externalId },
+		},
+	});
+
+/// The company's organisation, created (slug `wc-<company>`, with a suffix
+/// when taken) or renamed. A ref to a deleted organisation is dropped.
+async function ensureOrg(
+	tx: Tx,
+	issuer: string,
+	company: ContractMembership,
+	source: Source
+) {
+	const ref = await findRef(tx, 'org', issuer, company.company);
+	if (ref) {
+		const org = await tx.organization.findUnique({
+			where: { id: ref.localId },
+		});
+		if (org) {
+			if (org.name !== company.name) {
+				await tx.organization.update({
+					where: { id: org.id },
+					data: { name: company.name },
+				});
+				await record(tx, {
+					orgId: org.id,
+					actorUserId: null,
+					action: 'org.update',
+					targetType: 'org',
+					targetId: org.id,
+					data: audited(source),
+				});
+			}
+			return org.id;
+		}
+		await tx.externalRef.delete({ where: { id: ref.id } });
+	}
+	const base = `wc-${company.company
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-')
+		.replace(/^-|-$/g, '')}`;
+	const slug = (await tx.organization.findUnique({ where: { slug: base } }))
+		? `${base}-${randomUUID().slice(0, 8)}`
+		: base;
+	const org = await tx.organization.create({
+		data: {
+			id: randomUUID(),
+			name: company.name,
+			slug,
+			metadata: JSON.stringify({ kind: 'company' }),
+			createdAt: new Date(),
+		},
+	});
+	await tx.externalRef.create({
+		data: {
+			entityType: 'org',
+			localId: org.id,
+			issuer,
+			externalId: company.company,
+		},
+	});
+	await record(tx, {
+		orgId: org.id,
+		actorUserId: null,
+		action: 'org.create',
+		targetType: 'org',
+		targetId: org.id,
+		data: audited(source),
+	});
+	return org.id;
+}
+
+/// The WireCloud team in `orgId`, created (`custom`, without a key), woken
+/// or renamed.
+async function ensureTeam(
+	tx: Tx,
+	issuer: string,
+	orgId: string,
+	team: { id: string; name: string },
+	source: Source
+): Promise<Team> {
+	const audit = (id: string, action: 'team.create' | 'team.update') =>
+		record(tx, {
+			orgId,
+			actorUserId: null,
+			action,
+			targetType: 'team',
+			targetId: id,
+			data: { teamId: id, ...audited(source) },
+		});
+	const ref = await findRef(tx, 'team', issuer, team.id);
+	if (ref) {
+		const found = await tx.team.findUnique({ where: { id: ref.localId } });
+		if (found?.organizationId === orgId) {
+			if (found.name !== team.name || found.dormantAt) {
+				await tx.team.update({
+					where: { id: found.id },
+					data: {
+						name: team.name,
+						dormantAt: null,
+						updatedAt: new Date(),
+					},
+				});
+				await audit(found.id, 'team.update');
+			}
+			return found;
+		}
+		await tx.externalRef.delete({ where: { id: ref.id } });
+	}
+	const created = await tx.team.create({
+		data: {
+			id: randomUUID(),
+			name: team.name,
+			organizationId: orgId,
+			createdAt: new Date(),
+		},
+	});
+	await tx.externalRef.create({
+		data: {
+			entityType: 'team',
+			localId: created.id,
+			issuer,
+			externalId: team.id,
+		},
+	});
+	await audit(created.id, 'team.create');
+	return created;
+}
+
+/// Into the team, with a `team_key` request or the dormant wraps back.
+export const addToTeam = (
+	tx: Tx,
+	team: Team,
+	member: MemberRef,
+	source: Source
+) => addMember(tx, team, member, null, audited(source));
+
+/// Out of the team (no-op if not in it): the wraps stay, dormant, and the
+/// team key becomes stale. Call it under the org lock.
+export async function removeFromTeam(
+	tx: Tx,
+	team: Team,
+	member: MemberRef,
+	source: Source
+) {
+	if (
+		(await tx.teamMember.count({
+			where: { teamId: team.id, userId: member.userId },
+		})) === 0
+	) {
+		return;
+	}
+	await departTeams(tx, member, [team.id]);
+	await record(tx, {
+		orgId: team.organizationId,
+		actorUserId: null,
+		action: 'team.member.remove',
+		targetType: 'team',
+		targetId: team.id,
+		data: { teamId: team.id, memberId: member.id, ...audited(source) },
+	});
+}
+
+/// The role WireCloud gives, also for the last key holder. A demotion keeps
+/// what `demote` deletes, unusable: the org key grant (only managers use
+/// one) and the wraps of teams outside their own become dormant, and those
+/// keys stale. A promotion asks for the org key. Call it under the org lock.
+export async function alignRole(
+	tx: Tx,
+	member: MemberRef & { role: string },
+	role: string,
+	source: Source
+) {
+	if (member.role === role) return;
+	const orgId = member.organizationId;
+	await tx.member.update({ where: { id: member.id }, data: { role } });
+	if (isManager(member.role) && !isManager(role)) {
+		if (await tx.orgKeyGrant.count({ where: { memberId: member.id } })) {
+			await orgKeyLost(tx, orgId);
+		}
+		await retireWraps(tx, member, await wrapsOutsideTeams(tx, member));
+	} else if (!isManager(member.role) && isManager(role)) {
+		await requestOrgKey(tx, orgId, member.id);
+	}
+	await record(tx, {
+		orgId,
+		actorUserId: null,
+		action: 'member.role.update',
+		targetType: 'member',
+		targetId: member.id,
+		data: { from: member.role, to: role, ...audited(source) },
+	});
+}
+
+/// The membership becomes dormant (no-op if it is): its key and recovery
+/// requests go, it leaves every team of the organisation, and what it could
+/// open is stale (the org key if it ever held it, the team keys it holds
+/// wraps of, the vaults with a grant to it); grants and wraps stay. Call it
+/// under the org lock.
+export async function revokeMembership(
+	tx: Tx,
+	member: MemberRef & { dormantAt: Date | null },
+	source: Source
+) {
+	if (member.dormantAt) return;
+	const orgId = member.organizationId;
+	// Requests first, as in `revokeMember`.
+	await tx.keyRequest.deleteMany({ where: { orgId, memberId: member.id } });
+	await tx.recoveryRequest.deleteMany({ where: { memberId: member.id } });
+	await tx.member.update({
+		where: { id: member.id },
+		data: { dormantAt: new Date() },
+	});
+	const teams = await tx.team.findMany({
+		where: { organizationId: orgId },
+		select: { id: true },
+	});
+	await departTeams(
+		tx,
+		member,
+		teams.map((t) => t.id)
+	);
+	if (await tx.orgKeyGrant.count({ where: { memberId: member.id } })) {
+		await orgKeyLost(tx, orgId);
+	}
+	await exposeVaults(tx, {
+		grants: { some: { granteeType: 'member', granteeId: member.id } },
+	});
+	await record(tx, {
+		orgId,
+		actorUserId: null,
+		action: 'member.dormant',
+		targetType: 'member',
+		targetId: member.id,
+		data: audited(source),
+	});
+}
+
+/// The member's teams in line with the contract's: missing ones joined,
+/// managed ones not named left, unless the list was truncated. Teams without
+/// a ref (the all-members team) stay as they are.
+async function alignTeams(
+	tx: Tx,
+	issuer: string,
+	member: MemberRef,
+	teams: ContractMembership['teams'],
+	truncated: boolean,
+	source: Source
+) {
+	const named = new Set<string>();
+	for (const t of teams) {
+		const team = await ensureTeam(
+			tx,
+			issuer,
+			member.organizationId,
+			t,
+			source
+		);
+		named.add(team.id);
+		await addToTeam(tx, team, member, source);
+	}
+	if (truncated) return;
+	const mine = await tx.team.findMany({
+		where: {
+			organizationId: member.organizationId,
+			id: { notIn: [...named] },
+			members: { some: { userId: member.userId } },
+		},
+	});
+	const managed = new Set(
+		(
+			await tx.externalRef.findMany({
+				where: {
+					entityType: 'team',
+					issuer,
+					localId: { in: mine.map((t) => t.id) },
+				},
+				select: { localId: true },
+			})
+		).map((r) => r.localId)
+	);
+	for (const team of mine.filter((t) => managed.has(t.id))) {
+		await removeFromTeam(tx, team, member, source);
+	}
+}
+
+/// One company of the contract, under its org lock: organisation, plan,
+/// membership (a new or woken one only with a free seat of `members`, else a
+/// `WcSeatRefusal`; a dormant one only by a contract issued after it went
+/// dormant), role and teams. The organisation's id.
+async function applyCompany(
+	tx: Tx,
+	input: { userId: string; issuer: string; issuedAt: number },
+	company: ContractMembership,
+	truncated: boolean
+) {
+	const { userId, issuer, issuedAt } = input;
+	const source: Source = {};
+	const orgId = await ensureOrg(tx, issuer, company, source);
+	await lockOrg(tx, orgId);
+	await setPlan(tx, { orgId }, company.plan, issuedAt, audited(source));
+	let member = await tx.member.findUnique({
+		where: { organizationId_userId: { organizationId: orgId, userId } },
+	});
+	// A token from before the revocation must not undo it.
+	if (member?.dormantAt && issuedAt * 1000 <= member.dormantAt.getTime()) {
+		return orgId;
+	}
+	if (!member || member.dormantAt) {
+		const { members: seats } = await limitsOf(tx, { orgId });
+		const taken = await tx.member.count({
+			where: {
+				organizationId: orgId,
+				dormantAt: null,
+				user: { serviceOrgId: null },
+			},
+		});
+		if (seats !== undefined && taken >= seats) {
+			await tx.wcSeatRefusal.upsert({
+				where: { userId_orgId: { userId, orgId } },
+				create: { userId, orgId },
+				update: {},
+			});
+			return orgId;
+		}
+		member = member
+			? await tx.member.update({
+					where: { id: member.id },
+					data: { dormantAt: null },
+				})
+			: await tx.member.create({
+					data: {
+						id: randomUUID(),
+						organizationId: orgId,
+						userId,
+						role: company.toolRole,
+						createdAt: new Date(),
+					},
+				});
+		await tx.wcSeatRefusal.deleteMany({ where: { userId, orgId } });
+		await join(tx, member, null, audited(source));
+		await requestOrgKey(tx, orgId, member.id);
+	}
+	await alignRole(tx, member, company.toolRole, source);
+	await alignTeams(tx, issuer, member, company.teams, truncated, source);
+	return orgId;
+}
+
+/// Two first sign-ins of one company race for its organisation, teams or
+/// refs (unique, P2002): the loser runs once more and finds them.
+async function retried<T>(run: () => Promise<T>) {
+	try {
+		return await run();
+	} catch (error) {
+		if (
+			error instanceof Prisma.PrismaClientKnownRequestError &&
+			error.code === 'P2002'
+		) {
+			return run();
+		}
+		throw error;
+	}
+}
+
+/// Brings the user's own memberships in line with a contract issued at
+/// `issuedAt` (seconds), one transaction per company (VERTRAG.md 8.2: per
+/// user, every member reconciles at their own sign-in). Active memberships
+/// in organisations of `issuer` whose company the contract does not name (an
+/// unknown role included: no access there) become dormant, unless the
+/// organisation is suspended. The private plan comes from `privatePlan`. A
+/// service account belongs to the tool and is never touched.
+export async function applyContract(input: {
+	userId: string;
+	issuer: string;
+	issuedAt: number;
+	contract: Contract;
+}): Promise<void> {
+	const { userId, issuer, issuedAt, contract } = input;
+	const user = await prisma.user.findUnique({ where: { id: userId } });
+	if (!user || user.serviceOrgId !== null) return;
+	for (const company of contract.unknownRoles) {
+		app.log.warn({ code: 'WC-UR', company }, 'Unknown WireCloud tool role');
+	}
+	const named = new Set<string>();
+	for (const company of contract.memberships) {
+		named.add(
+			await retried(() =>
+				prisma.$transaction(
+					(tx) =>
+						applyCompany(
+							tx,
+							input,
+							company,
+							contract.teamsTruncated
+						),
+					{ timeout: 60_000 }
+				)
+			)
+		);
+	}
+
+	const active = await prisma.member.findMany({
+		where: {
+			userId,
+			dormantAt: null,
+			organizationId: { notIn: [...named] },
+		},
+		select: { organizationId: true },
+	});
+	const missing = await prisma.externalRef.findMany({
+		where: {
+			entityType: 'org',
+			issuer,
+			localId: { in: active.map((m) => m.organizationId) },
+		},
+	});
+	for (const { localId: orgId } of missing) {
+		await prisma.$transaction(async (tx) => {
+			await lockOrg(tx, orgId);
+			const member = await tx.member.findUnique({
+				where: {
+					organizationId_userId: { organizationId: orgId, userId },
+				},
+			});
+			const plan = await tx.wcPlan.findUnique({ where: { orgId } });
+			// Review Focus 1: a suspended company stays readable.
+			if (!member || plan?.suspendedAt) return;
+			await revokeMembership(tx, member, {});
+		});
+	}
+
+	await prisma.$transaction((tx) =>
+		setPlan(tx, { userId }, contract.privatePlan, issuedAt, audited({}))
+	);
+}
