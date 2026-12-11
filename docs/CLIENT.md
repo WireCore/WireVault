@@ -2189,6 +2189,7 @@ a client sees.
 
 `GET /api/v1/instance` always has `authMode: 'local' | 'wirecloud'`. In
 `wirecloud` mode it also has `wirecloudUrl` (where WireCloud is),
+`wirecloudAppUrl` (where WireCloud's app is, for links),
 `registration: 'closed'` and `require2fa: false`.
 
 A client in `wirecloud` mode:
@@ -2208,7 +2209,8 @@ callbackURL, errorCallbackURL }` answers `{ url, redirect }`, and the
 - gets a fresh session (for the changes that need one) by signing in at
   WireCloud again;
 - does not manage members, roles, invitations or teams of a managed
-  organisation (`403 A-OFF` or `403 WC-MG`); it may link to `wirecloudUrl`.
+  organisation (`403 A-OFF` or `403 WC-MG`); it may link to
+  `wirecloudAppUrl`.
 
 Only the web app signs in this way. Sign-in of the desktop app, the CLI and
 the extension through WireCloud is not built yet.
@@ -2267,7 +2269,7 @@ type OrgDto = {
 
 | `wc_error`              | Meaning                                                                                          |
 | ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `no_grant`              | The account has no access to this instance                                                       |
+| `no_grant`              | The account has no access to this instance (let in read-only as with `subscription_required`)    |
 | `mfa_required`          | WireCloud wants a second factor for this sign-in                                                 |
 | `account_suspended`     | The WireCloud account is suspended                                                               |
 | `subscription_required` | No active subscription (let in read-only while an organisation or the private area is suspended) |
@@ -2361,10 +2363,10 @@ rejected; a wrong type, a missing field or a value out of bounds is `400 V-IP`.
 
 ### Instance
 
-| Method | Path               | Auth | Answer                                                                                                                                                                                            |
-| ------ | ------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/instance` | none | `200 { authMode: "local" \| "wirecloud", registration: "setup" \| "invite" \| "open" \| "closed", mail: boolean, require2fa: boolean, wirecloudUrl? }` (2e: [WireCloud mode](#wirecloud-mode-2e)) |
-| GET    | `/health`          | none | `200 { status: "ok" }`                                                                                                                                                                            |
+| Method | Path               | Auth | Answer                                                                                                                                                                                                              |
+| ------ | ------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/instance` | none | `200 { authMode: "local" \| "wirecloud", registration: "setup" \| "invite" \| "open" \| "closed", mail: boolean, require2fa: boolean, wirecloudUrl?, wirecloudAppUrl? }` (2e: [WireCloud mode](#wirecloud-mode-2e)) |
+| GET    | `/health`          | none | `200 { status: "ok" }`                                                                                                                                                                                              |
 
 ### Account (better-auth, `/api/auth/*`)
 

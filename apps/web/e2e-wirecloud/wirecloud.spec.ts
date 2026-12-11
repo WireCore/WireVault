@@ -182,7 +182,11 @@ test('a member signs in and gets the key of "All members" while the admin client
 
 test('membership.revoked: after a reload the org is gone for the member', async () => {
 	await expect(group(b)).toBeVisible();
-	await deliver('membership.revoked', { account: 'bob' });
+	// Two minutes back: no booking end (60 s) may claim it later.
+	await deliver('membership.revoked', {
+		account: 'bob',
+		at: new Date(Date.now() - 120_000).toISOString(),
+	});
 	await b.reload();
 	await unlock(b, MASTER_PASSWORD);
 	// Enabled only once the sync (which also brings the orgs) has the vaults.
@@ -194,11 +198,18 @@ test('membership.revoked: after a reload the org is gone for the member', async 
 	await expect(b.getByTestId(`org-${orgId}`)).toHaveCount(0);
 });
 
-test('org.suspended: the banner shows, nothing can be saved, reading and export work', async () => {
+test('booking end: the banner shows, nothing can be saved, reading and export work', async () => {
+	// As WireCloud ends a booking: first everyone loses access, then the
+	// company is suspended. Alice stays, read-only.
+	await deliver('membership.revoked', { account: 'alice' });
 	await deliver('org.suspended', {});
 	await begin(a);
 	await expect(a.getByTestId(`suspended-${orgId}`)).toBeVisible();
 	await shot(a, 'wirecloud-suspended');
+	// Bob's revocation came earlier than the booking end: he stays out.
+	await begin(b);
+	await expect(b.getByTestId('new-item')).toBeEnabled();
+	await expect(group(b)).toHaveCount(0);
 
 	await vaultButton(a, VAULT_1).click();
 	// "New item" stays for the private vault; this one offers no change.

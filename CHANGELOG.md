@@ -66,6 +66,10 @@ All notable changes to WireVault are documented here. The format follows
   (`409 WC-LIM`). Local sign-in and registration are off in this mode. Set-up
   and behaviour in `docs/wirecloud.md`, protocol in `docs/CLIENT.md`.
   `docker-compose.prod.yml` passes the settings on.
+- WireCloud mode: when a company's booking ends, its organisation stays
+  readable for its members, who can still sign in to read and export. The
+  "Open WireCloud" link goes to `WIRECLOUD_APP_URL` (by default
+  `WIRECLOUD_URL`).
 
 ### Changed
 

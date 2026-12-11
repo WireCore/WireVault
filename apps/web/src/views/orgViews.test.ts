@@ -224,3 +224,18 @@ test('the org list shows roles and status; creating goes to the new org', async 
 	expect(orgs.createOrg).toHaveBeenCalledWith('New one');
 	expect(router.currentRoute.value.path).toBe('/orgs/o9');
 });
+
+test("wirecloud mode: the org list links to WireCloud's app, not its API", async () => {
+	useSessionStore().instance = {
+		authMode: 'wirecloud',
+		wirecloudUrl: 'https://cloud.example.com',
+		wirecloudAppUrl: 'https://app.cloud.example.com',
+		registration: 'closed',
+		mail: false,
+	};
+	const { wrapper } = await mountView(OrgsView, '/orgs');
+	const link = wrapper.get('[data-testid=orgs-managed] a');
+	expect(link.text()).toBe(en.wirecloud.open);
+	expect(link.attributes('href')).toBe('https://app.cloud.example.com');
+	expect(wrapper.find('[data-testid=org-name]').exists()).toBe(false);
+});

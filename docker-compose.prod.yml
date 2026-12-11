@@ -28,6 +28,7 @@ services:
             # WireCloud mode (docs/wirecloud.md); empty values count as unset.
             AUTH_MODE: ${AUTH_MODE:-local}
             WIRECLOUD_URL: ${WIRECLOUD_URL:-}
+            WIRECLOUD_APP_URL: ${WIRECLOUD_APP_URL:-}
             WIRECLOUD_ISSUER: ${WIRECLOUD_ISSUER:-}
             WIRECLOUD_JWKS_URL: ${WIRECLOUD_JWKS_URL:-}
             WIRECLOUD_AUDIENCE: ${WIRECLOUD_AUDIENCE:-}

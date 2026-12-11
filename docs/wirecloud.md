@@ -37,10 +37,11 @@ With `docker-compose.prod.yml` the values go into `.env` (commented block in
 by `WIRECLOUD_OIDC_CLIENT_SECRET_PATH`.
 
 `GET /api/v1/instance` answers `authMode: 'wirecloud'`, `wirecloudUrl`,
-`registration: 'closed'` and `require2fa: false` (WireCloud asks for the
-second factor). `GET /.well-known/wirecloud-tool.json` describes the tool to
-WireCloud: contract version 1, `tool: 'wirevault'`, the audience, the role
-keys `owner`, `admin` and `member`, `capabilities: { teams, events, limits }`,
+`wirecloudAppUrl`, `registration: 'closed'` and `require2fa: false`
+(WireCloud asks for the second factor).
+`GET /.well-known/wirecloud-tool.json` describes the tool to WireCloud:
+contract version 1, `tool: 'wirevault'`, the audience, the role keys `owner`,
+`admin` and `member`, `capabilities: { teams, events, limits }`,
 `project_shares: 'tool'`, `admin_api: '/wc/v1'` and the event types.
 
 ## Setting up WireCloud
@@ -59,7 +60,10 @@ WireCloud, see `WireCloud/backend/docs/BETRIEB.md` and its routes in
 2. **OIDC client**, `POST /v1/admin/oidc-clients` with a name and the redirect
    URI `<PUBLIC_URL>/api/auth/sso/callback/wirecloud`. The answer holds the
    client id and the secret, the secret only this once: they become
-   `WIRECLOUD_OIDC_CLIENT_ID` and `WIRECLOUD_OIDC_CLIENT_SECRET`.
+   `WIRECLOUD_OIDC_CLIENT_ID` and `WIRECLOUD_OIDC_CLIENT_SECRET`. A local
+   test instance under `http://localhost` or `http://127.0.0.1` needs
+   `"applicationType": "native"`: a `web` client (the default) accepts only
+   `https` redirect URIs on hosts other than loopback.
 3. **Link the client to the instance**, `PATCH /v1/admin/tool-instances/:id`
    with `{ "oidcClientId": "<client id>" }` ("Anmeldung (OIDC)" at the
    instance in the console). Only a linked client gets the `wc` claim in its
@@ -87,12 +91,12 @@ At every sign-in WireVault reads the `wc` claim of the verified ID token:
    is not bound to this `sub`, or a `sub` bound to another account, is refused
    (`email_conflict`). Accounts are never linked by email.
 3. `wc.error` refuses the sign-in with that reason, with one exception:
-   `subscription_required` and `no_grant` let in someone who still has an active membership
-   in a suspended organisation, or whose private area is suspended (read
-   only, see [Suspension](#suspension)).
-4. Without any company and without private access the sign-in is refused:
-   `unknown_role` if only companies with an unknown role were left out,
-   otherwise `no_grant`.
+   `subscription_required` and `no_grant` let in someone who still has an
+   active membership in a suspended organisation, or whose private area is
+   suspended (read only, see [Suspension](#suspension)).
+4. Without any company and without private access the sign-in is refused
+   (with the same exception): `unknown_role` if only companies with an
+   unknown role were left out, otherwise `no_grant`.
 5. Otherwise the contract is applied, one company at a time
    ([Reconciliation](#reconciliation-at-sign-in)).
 
@@ -172,17 +176,17 @@ alone.
   the events before it stay applied and are `ignored` when WireCloud
   delivers the batch again.
 
-| Event                                  | Fields                                           | Effect                                                                                           |
-| -------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `membership.revoked`                   | `company`, `account`                             | The membership becomes dormant                                                                   |
-| `membership.role_changed`              | `company`, `account`, `role`                     | The role changes (as at sign-in); a dormant membership gets it when it wakes                     |
-| `team.member_added`                    | `company`, `account`, `team`, `team_name`        | Into the team (created if needed); an active membership only, a dormant one is skipped           |
-| `team.member_removed`                  | `company`, `account`, `team`                     | Out of the team; the team key becomes stale if the person held a wrap of it                      |
-| `team.deleted`                         | `company`, `team`                                | The team becomes dormant and its members leave it                                                |
-| `org.deleted`                          | `company`                                        | Every membership of the organisation becomes dormant; the organisation and its data stay         |
-| `account.suspended`, `account.deleted` | `account`                                        | Every membership in managed organisations becomes dormant, every session ends; the account stays |
-| `org.suspended`, `org.resumed`         | `company` or `account`                           | Suspends or frees the organisation or the private area                                           |
-| `membership.snapshot`                  | `memberships`, `companies?`, `private_accounts?` | The target state, see below                                                                      |
+| Event                                  | Fields                                           | Effect                                                                                            |
+| -------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `membership.revoked`                   | `company`, `account`                             | The membership becomes dormant                                                                    |
+| `membership.role_changed`              | `company`, `account`, `role`                     | The role changes (as at sign-in); a dormant membership gets it when it wakes                      |
+| `team.member_added`                    | `company`, `account`, `team`, `team_name`        | Into the team (created if needed); an active membership only, a dormant one is skipped            |
+| `team.member_removed`                  | `company`, `account`, `team`                     | Out of the team; the team key becomes stale if the person held a wrap of it                       |
+| `team.deleted`                         | `company`, `team`                                | The team becomes dormant and its members leave it                                                 |
+| `org.deleted`                          | `company`                                        | Every membership of the organisation becomes dormant; the organisation and its data stay          |
+| `account.suspended`, `account.deleted` | `account`                                        | Every membership in managed organisations becomes dormant, every session ends; the account stays  |
+| `org.suspended`, `org.resumed`         | `company` or `account`                           | Suspends or frees the organisation or the private area; see [End of a booking](#end-of-a-booking) |
+| `membership.snapshot`                  | `memberships`, `companies?`, `private_accounts?` | The target state, see below                                                                       |
 
 Every change by an event or a sign-in is in the audit log with no actor and
 `data.source: 'wirecloud'`; events also carry `data.eventId`.
@@ -252,8 +256,40 @@ keep working. The web app shows a banner per suspended area and offers no
 change there.
 
 While an organisation is suspended, neither a sign-in nor the target state
-makes its members dormant, and a sign-in with `subscription_required` or `no_grant`
-still lets them in (read only).
+makes its members dormant, and a sign-in with `subscription_required` or
+`no_grant` (or without any company) still lets them in (read only).
+
+### End of a booking
+
+When a company's booking of the instance ends, WireCloud sends one
+`membership.revoked` for each person who loses access, then `org.suspended`
+for the company (`unbook()` in WireCloud's `SubscriptionService`). The next
+sign-in of these people carries `wc.error: 'no_grant'`.
+
+WireVault keeps the organisation readable for them: `membership.revoked`
+stores its `at` (`Member.revokedAt`) and the teams the person left
+(`Member.revokedTeams`). An `org.suspended` for the company wakes every
+membership made dormant by a revocation whose `at` lies at most **60
+seconds** before the suspension's `at`. The person gets the teams back, the
+audit log has `member.wake` with the event ids, and the organisation is
+suspended, so they read and export but change nothing. An event delivered
+twice (same `id`) wakes nobody a second time. A revocation with a later `at`
+than the suspension, or one more than 60 seconds before it, stays. The end of
+a private area (`org.suspended` with `account`) comes without revocations and
+changes no membership.
+
+The window has a cost: someone really removed less than 60 seconds before a
+booking end is woken too and can read the organisation again. After
+`org.resumed` such a person can even write again, until their next sign-in or
+the next daily target state makes the membership dormant once more.
+
+The revocations already marked the keys stale (see
+[Dormant memberships](#dormant-memberships)), and waking does not undo that:
+the org key, the team keys wrapped to it and the members' vaults show
+"Rotation recommended". Rotation is allowed in a suspended organisation, so
+the next unlocked client of an owner or admin rotates once. Until then new
+team grants wait (`409 RO-ORD`), and so does the organisation's data vault
+(its item types and collections).
 
 ## Limits
 
