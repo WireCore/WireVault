@@ -278,7 +278,11 @@
 		"K-SET": "Your access changed in the meantime. Try again.",
 		"ROTATE_UNKNOWN": "It is not certain whether your account key was renewed, so this device was locked. Unlock again with your master password, then create new recovery codes in Settings.",
 		"ROTATION_BUSY": "Keys are being rotated on this device right now. Try again in a moment.",
-		"ROTATE_UNREADABLE": "Some of your keys do not open with your account key. Nothing was changed."
+		"ROTATE_UNREADABLE": "Some of your keys do not open with your account key. Nothing was changed.",
+		"CONFLICT": "Someone changed this meanwhile. It was reloaded: try again.",
+		"DV-ROLE": "Only owners and admins change the templates and collections of the organisation.",
+		"DV-EX": "The data vault exists but cannot be opened on this device yet.",
+		"DV-OP": "This is not possible for a data vault."
 	},
 	"settings": {
 		"title": "Settings",
@@ -885,5 +889,49 @@
 		"giveUpVaults": "These locked private vaults are deleted with their items: {vaults}.",
 		"changed": "Your data changed in the meantime. Try again.",
 		"cancel": "Cancel"
+	},
+	"types": {
+		"title": "Custom types",
+		"orgTitle": "Templates",
+		"hint": "Your own item types: fields, labels and an icon. Only you see them.",
+		"orgHint": "Item types for the vaults of this organisation. Every member sees them.",
+		"readOnly": "Only owners and admins change these templates.",
+		"none": "No custom types yet.",
+		"new": "New type",
+		"edit": "Edit",
+		"delete": "Delete",
+		"deleteTitle": "Delete type?",
+		"deleteBody": "\"{name}\" goes to the trash. Items of this type keep their fields and labels.",
+		"name": "Name",
+		"icon": "Icon",
+		"icons": {
+			"key": "Key",
+			"lock": "Lock",
+			"server": "Server",
+			"database": "Database",
+			"globe": "Website",
+			"cloud": "Cloud",
+			"terminal": "Terminal",
+			"wifi": "Wi-Fi",
+			"mail": "Email",
+			"user": "Person",
+			"credit-card": "Card",
+			"file-text": "Document"
+		},
+		"fieldLabel": "Label",
+		"required": "Required",
+		"default": "Default value",
+		"role": {
+			"username": "Is the username",
+			"password": "Is the password"
+		},
+		"noSectionName": "No name",
+		"removeField": "Remove field",
+		"removeSection": "Remove section",
+		"nameInvalid": "Enter a name of 1 to 100 characters.",
+		"sectionInvalid": "A section name has at most 200 characters.",
+		"fieldInvalid": "Check this field: a label of 1 to 200 characters; a choice needs 1 to 50 options, and its default must be one of them.",
+		"invalid": "This type is too large: at most 20 sections and 100 fields.",
+		"conflict": "Someone changed this type meanwhile. It was reloaded: open it again."
 	}
 }

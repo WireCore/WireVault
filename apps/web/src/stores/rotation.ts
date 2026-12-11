@@ -1041,7 +1041,15 @@ export const useRotationStore = defineStore('rotation', () => {
 		// A private vault too (`orgId` null). One reload after all vaults: no
 		// vault step needs another's keys.
 		let rotated = false;
-		for (const v of items.vaults) {
+		const memberOf = (orgId: string | null) =>
+			orgs.orgs.find((o) => o.id === orgId)?.role === 'member';
+		// Members hold manage on their org's data vault (team grant), but only
+		// owners and admins may rotate it (403 DV-ROLE).
+		const due = [
+			...items.vaults,
+			...items.dataVaults.filter((v) => !memberOf(v.orgId)),
+		];
+		for (const v of due) {
 			if (stopped()) break;
 			if (v.role === 'manage' && (v.keyStale || v.rotating))
 				rotated =

@@ -993,9 +993,16 @@ test('giving up the last sealed key deletes the locked private vaults with their
 		server.grants = server.grants.filter((g) => g.vaultId !== id);
 	});
 	const { vault, load } = await unlockedWithSealed();
-	useItemsStore().locked = [{ id: 'v1', revision: 4, items: 2 }];
+	// The private data vault (templates, collections) goes with it.
+	useItemsStore().locked = [
+		{ id: 'v1', revision: 4, items: 2 },
+		{ id: 'd1', revision: 2, items: 1, data: true },
+	];
 	await vault.dropSealed(1);
-	expect(vaultApi.deleteVault).toHaveBeenCalledExactlyOnceWith('v1', 4, true);
+	expect(vaultApi.deleteVault.mock.calls).toEqual([
+		['v1', 4, true],
+		['d1', 2, true],
+	]);
 	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
 	expect(vaultApi.deleteVault.mock.invocationCallOrder[0]).toBeLessThan(
 		keys.deleteSealed.mock.invocationCallOrder[0]

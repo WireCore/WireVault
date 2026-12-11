@@ -278,7 +278,11 @@
 		"K-SET": "Deine Zugriffe haben sich zwischendurch geändert. Versuche es erneut.",
 		"ROTATE_UNKNOWN": "Es ist nicht sicher, ob dein Kontoschlüssel erneuert wurde, darum wurde dieses Gerät gesperrt. Entsperre erneut mit deinem Master-Passwort und erzeuge danach in den Einstellungen neue Recovery-Codes.",
 		"ROTATION_BUSY": "Auf diesem Gerät werden gerade Schlüssel rotiert. Versuche es gleich noch einmal.",
-		"ROTATE_UNREADABLE": "Einige deiner Schlüssel lassen sich mit deinem Kontoschlüssel nicht öffnen. Es wurde nichts geändert."
+		"ROTATE_UNREADABLE": "Einige deiner Schlüssel lassen sich mit deinem Kontoschlüssel nicht öffnen. Es wurde nichts geändert.",
+		"CONFLICT": "Jemand hat das inzwischen geändert. Es wurde neu geladen: versuche es noch einmal.",
+		"DV-ROLE": "Nur Owner und Admins ändern die Vorlagen und Collections der Organisation.",
+		"DV-EX": "Das Datenvault gibt es, es lässt sich auf diesem Gerät aber noch nicht öffnen.",
+		"DV-OP": "Das geht bei einem Datenvault nicht."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -885,5 +889,49 @@
 		"giveUpVaults": "Diese gesperrten privaten Vaults werden samt Einträgen gelöscht: {vaults}.",
 		"changed": "Deine Daten haben sich zwischendurch geändert. Versuche es erneut.",
 		"cancel": "Abbrechen"
+	},
+	"types": {
+		"title": "Eigene Typen",
+		"orgTitle": "Vorlagen",
+		"hint": "Deine eigenen Eintragstypen: Felder, Beschriftungen und ein Icon. Nur du siehst sie.",
+		"orgHint": "Eintragstypen für die Vaults dieser Organisation. Alle Mitglieder sehen sie.",
+		"readOnly": "Nur Owner und Admins ändern diese Vorlagen.",
+		"none": "Noch keine eigenen Typen.",
+		"new": "Neuer Typ",
+		"edit": "Bearbeiten",
+		"delete": "Löschen",
+		"deleteTitle": "Typ löschen?",
+		"deleteBody": "„{name}“ kommt in den Papierkorb. Einträge dieses Typs behalten ihre Felder und Beschriftungen.",
+		"name": "Name",
+		"icon": "Icon",
+		"icons": {
+			"key": "Schlüssel",
+			"lock": "Schloss",
+			"server": "Server",
+			"database": "Datenbank",
+			"globe": "Website",
+			"cloud": "Cloud",
+			"terminal": "Terminal",
+			"wifi": "WLAN",
+			"mail": "E-Mail",
+			"user": "Person",
+			"credit-card": "Karte",
+			"file-text": "Dokument"
+		},
+		"fieldLabel": "Beschriftung",
+		"required": "Pflichtfeld",
+		"default": "Standardwert",
+		"role": {
+			"username": "Ist der Benutzername",
+			"password": "Ist das Passwort"
+		},
+		"noSectionName": "Kein Name",
+		"removeField": "Feld entfernen",
+		"removeSection": "Abschnitt entfernen",
+		"nameInvalid": "Gib einen Namen mit 1 bis 100 Zeichen ein.",
+		"sectionInvalid": "Ein Abschnittsname hat höchstens 200 Zeichen.",
+		"fieldInvalid": "Prüfe dieses Feld: Beschriftung mit 1 bis 200 Zeichen; eine Auswahl braucht 1 bis 50 Optionen, und ihr Standardwert muss eine davon sein.",
+		"invalid": "Dieser Typ ist zu groß: höchstens 20 Abschnitte und 100 Felder.",
+		"conflict": "Jemand hat diesen Typ inzwischen geändert. Er wurde neu geladen: öffne ihn erneut."
 	}
 }

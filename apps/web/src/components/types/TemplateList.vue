@@ -1,0 +1,103 @@
+<script setup lang="ts">
+	import { computed, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
+	import type { TemplateDefJs } from '@wirevault/core-wasm';
+	import { useDataStore, type DataScope } from '../../stores/data';
+	import { useErrorText } from '../vault/errorText';
+	import { iconOf } from './templateIcons';
+	import TemplateEditor from './TemplateEditor.vue';
+
+	// The templates (custom item types) of the user or of an org; only those
+	// who may write the data vault change them, the others read them.
+	const props = defineProps<{ scope: DataScope }>();
+	const { t } = useI18n();
+	const errorText = useErrorText();
+	const data = useDataStore();
+
+	const list = computed(() => data.templates(props.scope));
+	const editable = computed(() => data.canEdit(props.scope));
+	// The template in the editor: `null` for a new one.
+	const editing = ref<
+		{ id: string; def: TemplateDefJs } | null | undefined
+	>();
+	const error = ref('');
+
+	async function remove(id: string, name: string) {
+		const sure = await confirm({
+			title: t('types.deleteTitle'),
+			description: t('types.deleteBody', { name }),
+			confirmLabel: t('types.delete'),
+			cancelLabel: t('editor.cancel'),
+			status: 'danger',
+		});
+		if (!sure) return;
+		error.value = '';
+		try {
+			await data.deleteTemplate(props.scope, id);
+		} catch (e) {
+			error.value =
+				(e as Error).message === 'CONFLICT'
+					? t('types.conflict')
+					: errorText(e);
+		}
+	}
+</script>
+
+<template>
+	<section data-testid="template-list" class="flex flex-col gap-3">
+		<TemplateEditor
+			v-if="editing !== undefined"
+			:scope="scope"
+			:template="editing"
+			@saved="editing = undefined"
+			@cancel="editing = undefined"
+		/>
+		<template v-else>
+			<p v-if="!editable" data-testid="templates-readonly">
+				{{ t('types.readOnly') }}
+			</p>
+			<p v-if="!list.length">{{ t('types.none') }}</p>
+			<ul class="flex flex-col gap-1">
+				<li
+					v-for="entry in list"
+					:key="entry.id"
+					:data-testid="`template-${entry.id}`"
+					class="flex items-center gap-2"
+				>
+					<component
+						:is="iconOf(entry.def.icon)"
+						class="size-4"
+						aria-hidden="true"
+					/>
+					<span class="grow">{{ entry.def.name }}</span>
+					<template v-if="editable">
+						<Button
+							variant="secondary"
+							size="sm"
+							:data-testid="`template-edit-${entry.id}`"
+							@click="editing = { id: entry.id, def: entry.def }"
+							>{{ t('types.edit') }}</Button
+						>
+						<Button
+							variant="secondary"
+							size="sm"
+							:data-testid="`template-delete-${entry.id}`"
+							@click="remove(entry.id, entry.def.name)"
+							>{{ t('types.delete') }}</Button
+						>
+					</template>
+				</li>
+			</ul>
+			<Alert v-if="error" status="danger">{{ error }}</Alert>
+			<div v-if="editable">
+				<Button
+					variant="secondary"
+					data-testid="template-new"
+					@click="editing = null"
+					>{{ t('types.new') }}</Button
+				>
+			</div>
+		</template>
+	</section>
+</template>

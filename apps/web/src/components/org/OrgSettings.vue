@@ -13,6 +13,7 @@
 	import { useOrgErrorText } from './errorText';
 	import Fingerprint from './Fingerprint.vue';
 	import ProvisionerSettings from './ProvisionerSettings.vue';
+	import TemplateList from '../types/TemplateList.vue';
 
 	const props = defineProps<{ org: OrgInfo }>();
 	const emit = defineEmits<{ changed: [] }>();
@@ -160,6 +161,12 @@
 			:org-id="org.id"
 			@changed="emit('changed')"
 		/>
+
+		<div class="flex flex-col gap-2">
+			<h3 class="font-semibold">{{ t('types.orgTitle') }}</h3>
+			<p>{{ t('types.orgHint') }}</p>
+			<TemplateList :scope="{ kind: 'org', orgId: org.id }" />
+		</div>
 
 		<div class="flex flex-col gap-2">
 			<h3 class="font-semibold">{{ t('orgs.orgKeyFingerprint') }}</h3>

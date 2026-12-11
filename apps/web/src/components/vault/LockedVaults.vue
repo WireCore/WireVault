@@ -34,6 +34,8 @@
 	const lockedOrgs = computed(() =>
 		orgs.orgs.filter((o) => orgs.locked.includes(o.id))
 	);
+	// The own data vault is not shown; giving up the last key deletes it too.
+	const lockedVaults = computed(() => items.locked.filter((v) => !v.data));
 
 	async function act(action: () => Promise<void>, retry = false) {
 		error.value = '';
@@ -79,7 +81,7 @@
 		// Giving up the last sealed key deletes the locked private vaults.
 		const vaults =
 			vault.sealed.length === 1
-				? items.locked
+				? lockedVaults.value
 						.map((v) =>
 							t('locked.privateVault', { count: v.items })
 						)
@@ -129,7 +131,7 @@
 		/>
 		<ul class="flex flex-col gap-1 text-sm">
 			<li
-				v-for="v in items.locked"
+				v-for="v in lockedVaults"
 				:key="v.id"
 				data-testid="locked-vault"
 				class="flex items-center justify-between gap-2"
