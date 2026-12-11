@@ -402,6 +402,54 @@ export function createCryptoApi(call: Call) {
 				itemId,
 				itemKeyVersion
 			),
+		// Re-encrypts an org meta from the old to the new item key inside the
+		// worker (rotation): the plaintext never reaches the page.
+		resealItemOrgMeta: (
+			oldItemKey: number,
+			newItemKey: number,
+			envelope: string,
+			itemId: string,
+			oldVersion: number,
+			newVersion: number
+		) =>
+			run<string>(
+				'resealItemOrgMeta',
+				oldItemKey,
+				newItemKey,
+				envelope,
+				itemId,
+				oldVersion,
+				newVersion
+			),
+		// Data vault records are sealed like items (item key, item blob AAD).
+		sealDataRecord: (
+			itemKey: number,
+			itemId: string,
+			itemKeyVersion: number,
+			record: DataRecordJs
+		) =>
+			run<string>(
+				'sealDataRecord',
+				itemKey,
+				itemId,
+				itemKeyVersion,
+				record
+			),
+		openDataRecord: (
+			itemKey: number,
+			envelope: string,
+			itemId: string,
+			itemKeyVersion: number,
+			schemaVersion: number
+		) =>
+			run<DataRecordJs>(
+				'openDataRecord',
+				itemKey,
+				envelope,
+				itemId,
+				itemKeyVersion,
+				schemaVersion
+			),
 		sealVaultName: (
 			vaultKey: number,
 			vaultId: string,

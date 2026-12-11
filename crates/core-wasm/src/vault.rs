@@ -336,6 +336,57 @@ pub fn open_item_org_meta(
     to_js_json(&value)
 }
 
+/// Moves an org meta to a new item key inside wasm (handles only): the
+/// plaintext never reaches JS.
+#[wasm_bindgen(js_name = resealItemOrgMeta)]
+pub fn reseal_item_org_meta(
+    old_item_key_handle: u32,
+    new_item_key_handle: u32,
+    envelope: &str,
+    item_id: &str,
+    old_version: u32,
+    new_version: u32,
+) -> Result<String, JsError> {
+    if !handles::contains(new_item_key_handle) {
+        return Err(unknown_handle());
+    }
+    with_key(old_item_key_handle, |old| {
+        handles::with(new_item_key_handle, |new| {
+            cv::reseal_item_org_meta(old, new, envelope, item_id, old_version, new_version)
+        })
+        .expect("checked above")
+    })
+}
+
+/// Seals a data vault record like an item (item key, item blob AAD).
+#[wasm_bindgen(js_name = sealDataRecord)]
+pub fn seal_data_record(
+    item_key_handle: u32,
+    item_id: &str,
+    item_key_version: u32,
+    #[wasm_bindgen(unchecked_param_type = "DataRecordJs")] record: JsValue,
+) -> Result<String, JsError> {
+    let record: item::DataRecord = from_js(record, CoreError::ItemInvalid)?;
+    let json = zeroize::Zeroizing::new(item::data_record_to_json(&record).map_err(core_err)?);
+    with_key(item_key_handle, |k| {
+        cv::seal_item_blob(k, item_id, item_key_version, &json)
+    })
+}
+
+#[wasm_bindgen(js_name = openDataRecord, unchecked_return_type = "DataRecordJs")]
+pub fn open_data_record(
+    item_key_handle: u32,
+    envelope: &str,
+    item_id: &str,
+    item_key_version: u32,
+    schema_version: u32,
+) -> Result<JsValue, JsError> {
+    let plain = with_key(item_key_handle, |k| {
+        cv::open_item_blob(k, envelope, item_id, item_key_version, schema_version)
+    })?;
+    to_js_json(&item::parse_data_record(&plain).map_err(core_err)?)
+}
+
 #[wasm_bindgen(js_name = sealVaultName)]
 pub fn seal_vault_name(
     vault_key_handle: u32,
