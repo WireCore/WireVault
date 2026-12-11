@@ -153,6 +153,7 @@ test('wirecloud mode: a managed org has no management buttons, points to WireClo
 	useSessionStore().instance = {
 		authMode: 'wirecloud',
 		wirecloudUrl: 'https://cloud.example.com',
+		wirecloudAppUrl: 'https://app.cloud.example.com',
 		registration: 'closed',
 		mail: false,
 		require2fa: false,
@@ -192,7 +193,7 @@ test('wirecloud mode: a managed org has no management buttons, points to WireClo
 	const note = document.body.querySelector('[data-testid="org-managed"]')!;
 	expect(note.textContent).toContain(en.wirecloud.managedNote);
 	expect(note.querySelector('a')?.getAttribute('href')).toBe(
-		'https://cloud.example.com'
+		'https://app.cloud.example.com'
 	);
 	expect(
 		document.body.querySelector('[data-testid="org-key-unheld"]')

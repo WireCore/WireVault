@@ -5,6 +5,7 @@ import {
 	AUTH_MODE,
 	REGISTRATION,
 	SMTP_HOST,
+	WIRECLOUD_APP_URL,
 	WIRECLOUD_URL,
 	isWireCloud,
 } from 'globals';
@@ -34,6 +35,7 @@ export async function describe() {
 		return {
 			authMode: AUTH_MODE,
 			wirecloudUrl: WIRECLOUD_URL,
+			wirecloudAppUrl: WIRECLOUD_APP_URL,
 			registration: 'closed' as const,
 			mail: Boolean(SMTP_HOST),
 			require2fa: false,

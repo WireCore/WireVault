@@ -81,7 +81,7 @@ async function deny(
 	throw refusal(reason);
 }
 
-/// `subscription_required` or an empty contract still lets in whoever has an
+/// `subscription_required`, `no_grant` or an empty contract still lets in whoever has an
 /// active membership in a suspended org or a suspended private space:
 /// read-only.
 const hasSuspended = async (userId: string) =>
@@ -152,7 +152,8 @@ export async function provisionUser(data: {
 	}
 	if (contract.error) {
 		if (
-			contract.error !== 'subscription_required' ||
+			(contract.error !== 'subscription_required' &&
+				contract.error !== 'no_grant') ||
 			!(await hasSuspended(userId))
 		) {
 			return deny(userId, contract.error, fresh);

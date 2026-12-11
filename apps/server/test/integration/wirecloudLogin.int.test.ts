@@ -301,6 +301,79 @@ test('an empty contract with a suspended org signs in read-only', async () => {
 	).toMatchObject({ dormantAt: null });
 });
 
+const suspend = async (orgId: string) =>
+	prisma.wcPlan.upsert({
+		where: { orgId },
+		create: { orgId, suspendedAt: new Date() },
+		update: { suspendedAt: new Date() },
+	});
+
+test('no_grant with a suspended org signs in read-only', async () => {
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const org = await orgOf('c1');
+	await suspend(org.id);
+
+	const signedIn = await signIn({
+		sub: 'ann',
+		wc: { ver: 1, error: 'no_grant' },
+	});
+	expect(signedIn.location).toBe('/');
+	expect(hasSession(signedIn.cookie)).toBe(true);
+	const user = await userBySub('ann');
+	expect(
+		await prisma.member.findUniqueOrThrow({
+			where: {
+				organizationId_userId: {
+					organizationId: org.id,
+					userId: user!.id,
+				},
+			},
+		})
+	).toMatchObject({ dormantAt: null });
+});
+
+test('no_grant after a real revocation is refused', async () => {
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const org = await orgOf('c1');
+	const user = await userBySub('ann');
+	const dormant = () =>
+		prisma.member.update({
+			where: {
+				organizationId_userId: {
+					organizationId: org.id,
+					userId: user!.id,
+				},
+			},
+			data: { dormantAt: new Date() },
+		});
+	await dormant();
+	// Org not suspended, then suspended but the person is dormant.
+	for (const suspended of [false, true]) {
+		if (suspended) await suspend(org.id);
+		const refused = await signIn({
+			sub: 'ann',
+			wc: { ver: 1, error: 'no_grant' },
+		});
+		expect(refused.location).toBe(
+			'https://vault.example.com/login?wc_error=no_grant'
+		);
+		expect(hasSession(refused.cookie)).toBe(false);
+	}
+});
+
+test('account_suspended is refused even with a suspended org', async () => {
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	await suspend((await orgOf('c1')).id);
+	const refused = await signIn({
+		sub: 'ann',
+		wc: { ver: 1, error: 'account_suspended' },
+	});
+	expect(refused.location).toBe(
+		'https://vault.example.com/login?wc_error=account_suspended'
+	);
+	expect(hasSession(refused.cookie)).toBe(false);
+});
+
 test('subscription_required without anything suspended is refused', async () => {
 	await signIn({ sub: 'ann', wc: contract(company('c1')) });
 	const refused = await signIn({

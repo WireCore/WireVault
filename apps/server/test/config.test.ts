@@ -87,6 +87,7 @@ describe('AUTH_MODE and WireCloud settings', () => {
 		for (const name of [
 			'AUTH_MODE',
 			'WIRECLOUD_URL',
+			'WIRECLOUD_APP_URL',
 			'WIRECLOUD_ISSUER',
 			'WIRECLOUD_JWKS_URL',
 			'WIRECLOUD_AUDIENCE',
@@ -144,6 +145,14 @@ describe('AUTH_MODE and WireCloud settings', () => {
 			'WIRECLOUD_OIDC_CLIENT_SECRET is missing (AUTH_MODE=wirecloud)',
 		]);
 	});
+	test('WIRECLOUD_APP_URL is used without a trailing slash', async () => {
+		const { globals } = await load({
+			...WIRECLOUD,
+			AUTH_MODE: 'wirecloud',
+			WIRECLOUD_APP_URL: 'https://app.cloud.example/',
+		});
+		expect(globals.WIRECLOUD_APP_URL).toBe('https://app.cloud.example');
+	});
 	test('wirecloud derives the other URLs, without trailing slashes', async () => {
 		vi.stubEnv('PUBLIC_URL', 'https://vault.example/');
 		const { globals, envProblems } = await load({
@@ -153,6 +162,7 @@ describe('AUTH_MODE and WireCloud settings', () => {
 		expect(envProblems).toEqual([]);
 		expect(globals.isWireCloud()).toBe(true);
 		expect(globals.WIRECLOUD_URL).toBe('https://cloud.example');
+		expect(globals.WIRECLOUD_APP_URL).toBe('https://cloud.example');
 		expect(globals.WIRECLOUD_ISSUER).toBe('https://cloud.example');
 		expect(globals.WIRECLOUD_JWKS_URL).toBe(
 			'https://cloud.example/.well-known/jwks.json'
