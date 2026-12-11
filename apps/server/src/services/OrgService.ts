@@ -232,6 +232,8 @@ export async function requestVaultOrg(tx: Tx, orgId: string, keyId: number) {
 	const vaults = await tx.vault.findMany({
 		where: {
 			ownerOrgId: orgId,
+			// A data vault never takes an org grant.
+			dataFor: null,
 			grants: { none: { granteeType: 'org', granteeId: orgId } },
 		},
 		select: { id: true },
@@ -551,13 +553,18 @@ export async function roleChanged(
 	if (refused) throw refused;
 }
 
-/// The organisation cannot be deleted while it owns vaults (409 O-VE): the
-/// plugin deletes members and invitations before the vault foreign key would
-/// stop it.
+/// The organisation cannot be deleted while it owns vaults other than its
+/// data vault (409 O-VE): the plugin deletes members and invitations before
+/// the vault foreign key would stop it. The data vault goes first.
 export async function assertNoVaults(orgId: string) {
-	if ((await prisma.vault.count({ where: { ownerOrgId: orgId } })) > 0) {
+	if (
+		(await prisma.vault.count({
+			where: { ownerOrgId: orgId, dataFor: null },
+		})) > 0
+	) {
 		throw new HttpError(409, ErrorCodes.ORG_HAS_VAULTS);
 	}
+	await prisma.vault.deleteMany({ where: { dataFor: orgId } });
 }
 
 export async function listMembers(userId: string, orgId: string) {

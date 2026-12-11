@@ -145,6 +145,7 @@ test('a member with a membership key creates an org vault; with D36 on the orgGr
 		teamId: null,
 		keyStale: false,
 		exposedAt: null,
+		data: false,
 		rotating: null,
 	});
 	expect(
@@ -361,7 +362,11 @@ test('sync lists the organisations: org key grant only for owners and admins hol
 			name: 'Acme',
 			slug: org.slug,
 			role: 'owner',
-			policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
+			policy: {
+				adminsSeeAllVaults: true,
+				recoveryEnabled: false,
+				exportAllowed: true,
+			},
 			orgKey: {
 				keyId: 1,
 				publicKey: pub(9),

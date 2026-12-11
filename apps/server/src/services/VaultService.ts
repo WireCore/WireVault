@@ -172,6 +172,27 @@ export async function requireAccess(
 	return access;
 }
 
+/// 403 DV-OP: not on a data vault.
+export function assertNotDataVault(vault: { dataFor: string | null }) {
+	if (vault.dataFor) {
+		throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
+	}
+}
+
+/// Only owners and admins write the items of an org data vault (403 DV-ROLE),
+/// whatever their grant. Pass the transaction after the org lock.
+export async function assertDataWriter(
+	userId: string,
+	access: Access,
+	client: Tx = prisma
+) {
+	if (!access.vault.dataFor || !access.orgId) return;
+	const member = await requireMember(userId, access.orgId, false, client);
+	if (!isManager(member.role)) {
+		throw new HttpError(403, ErrorCodes.DATA_VAULT_ROLE);
+	}
+}
+
 /// The org lock: the organisation's OrgKey row, as in `lastManagerViolations`.
 /// Policy changes, removals and grant changes wait for each other on it;
 /// take it first in the transaction. Undefined while the org has no keys.
@@ -249,6 +270,7 @@ export async function liveGrants(
 /// (`manage`): the vault no longer counts as exposed.
 export async function clearExposure(userId: string, id: string) {
 	const access = await requireAccess(userId, id, 'manage');
+	assertNotDataVault(access.vault);
 	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
 		await recheckLocked(tx, userId, access, 'manage');
@@ -276,6 +298,8 @@ type CreateInput = {
 	grant: { envelope: string };
 	orgId?: string;
 	orgGrant?: { envelope: string; orgKeyId: number };
+	/// The hidden data vault of the caller or, with `orgId`, of the org.
+	data?: boolean;
 };
 
 /// `provenKeyId`: the account key the session proved; a private vault's
@@ -293,26 +317,41 @@ export async function create(
 		);
 	}
 	const exists = () => new HttpError(409, ErrorCodes.VAULT_EXISTS);
+	const dataFor = input.data ? (input.orgId ?? userId) : null;
+	const dataExists = async () =>
+		dataFor !== null &&
+		(await prisma.vault.count({ where: { dataFor } })) > 0;
 	if (await prisma.vault.findUnique({ where: { id: input.id } })) {
 		throw exists();
 	}
+	if (await dataExists()) {
+		throw new HttpError(409, ErrorCodes.DATA_VAULT_EXISTS);
+	}
 	try {
 		return await (input.orgId
-			? createOrgRows(userId, input.orgId, input)
-			: createRows(userId, provenKeyId, input));
+			? createOrgRows(userId, input.orgId, input, dataFor)
+			: createRows(userId, provenKeyId, input, dataFor));
 	} catch (error) {
-		// A parallel create of the same id won the race.
+		// A parallel create of the same id or data vault won the race.
 		if (
 			error instanceof Prisma.PrismaClientKnownRequestError &&
 			error.code === 'P2002'
 		) {
+			if (await dataExists()) {
+				throw new HttpError(409, ErrorCodes.DATA_VAULT_EXISTS);
+			}
 			throw exists();
 		}
 		throw error;
 	}
 }
 
-function createRows(userId: string, provenKeyId: number, input: CreateInput) {
+function createRows(
+	userId: string,
+	provenKeyId: number,
+	input: CreateInput,
+	dataFor: string | null
+) {
 	return prisma.$transaction(async (tx) => {
 		await lockProvenKey(tx, userId, provenKeyId, false);
 		const vault = await tx.vault.create({
@@ -321,6 +360,7 @@ function createRows(userId: string, provenKeyId: number, input: CreateInput) {
 				ownerUserId: userId,
 				name: input.name,
 				keyVersion: input.keyVersion,
+				dataFor,
 			},
 		});
 		const grant = await tx.vaultGrant.create({
@@ -340,19 +380,32 @@ function createRows(userId: string, provenKeyId: number, input: CreateInput) {
 /// An organisation vault: `grant` is wrapped to the caller's membership key
 /// and becomes their member grant `manage`; `orgGrant` (wrapped to the
 /// current org key, 409 RO-VER for an older one) is required while D36 is on
-/// and refused while it is off.
-function createOrgRows(userId: string, orgId: string, input: CreateInput) {
+/// and refused while it is off. A data vault is only for owners and admins
+/// (403) and never takes an org grant (403 DV-OP): the all-members team
+/// grant shares it.
+function createOrgRows(
+	userId: string,
+	orgId: string,
+	input: CreateInput,
+	dataFor: string | null
+) {
 	const request = authRequest.getStore();
 	return prisma.$transaction(async (tx) => {
 		// The policy cannot change meanwhile.
 		const orgKey = await lockOrg(tx, orgId);
-		const member = await requireMember(userId, orgId, false, tx);
+		const member = await requireMember(userId, orgId, dataFor !== null, tx);
 		if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
 		const key = await tx.membershipKey.findUnique({
 			where: { memberId: member.id },
 		});
 		if (!key) throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
-		if (Boolean(orgKey.adminsSeeAllVaults) !== Boolean(input.orgGrant)) {
+		if (dataFor !== null) {
+			if (input.orgGrant) {
+				throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
+			}
+		} else if (
+			Boolean(orgKey.adminsSeeAllVaults) !== Boolean(input.orgGrant)
+		) {
 			throw new HttpError(
 				400,
 				ErrorCodes.INVALID_PAYLOAD,
@@ -370,6 +423,7 @@ function createOrgRows(userId: string, orgId: string, input: CreateInput) {
 				ownerOrgId: orgId,
 				name: input.name,
 				keyVersion: input.keyVersion,
+				dataFor,
 			},
 		});
 		const grant = await tx.vaultGrant.create({
@@ -441,6 +495,7 @@ export async function remove(
 	withItems = false
 ) {
 	const access = await requireAccess(userId, id, 'manage');
+	assertNotDataVault(access.vault);
 	const { orgId } = access;
 	const mustBeEmpty = !(withItems && access.vault.ownerUserId === userId);
 	const request = authRequest.getStore();

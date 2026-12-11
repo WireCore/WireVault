@@ -16,6 +16,7 @@ export const vaultDto = (
 		rotationBy: string | null;
 		rotationHeartbeatAt: Date | null;
 		rotationLink: string | null;
+		dataFor: string | null;
 	},
 	/// The caller's path to the vault: its role, the grant it came with and,
 	/// while a rotation runs, the grant of the same path to the old version.
@@ -40,6 +41,8 @@ export const vaultDto = (
 	teamId: a.via === 'team' ? a.grant.granteeId : null,
 	keyStale: v.keyStale,
 	exposedAt: v.exposedAt,
+	// A hidden data vault (templates, collections).
+	data: Boolean(v.dataFor),
 	// Items not rotated yet open with the old version's key (`fromGrant`).
 	rotating:
 		v.rotatingTo === null
