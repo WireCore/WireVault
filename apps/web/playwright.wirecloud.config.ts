@@ -3,9 +3,9 @@ import { assertE2eDatabase } from './e2e/database';
 
 // The WireCloud mode against the fake WireCloud, Chromium only:
 // docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test -c playwright.wirecloud.config.ts'
-// It resets the same e2e database and takes the same port 8080 as the main
-// suite, so the two never run at the same time (the second one fails on the
-// busy port).
+// Nothing guards against running it next to the main suite: each `run` gets
+// its own container (so the ports never collide), but both reset and use the
+// same e2e database and would break each other. Never start them together.
 
 // Before the web server resets the database.
 assertE2eDatabase();
