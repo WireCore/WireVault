@@ -220,6 +220,15 @@ const ORG_READS = new Set([
 	'/organization/set-active-team',
 ]);
 
+/// Sessions are listed and ended only through `/api/v1/sessions`: these hand
+/// out the session tokens and end sessions without proof or audit event.
+const SESSION_ROUTES = new Set([
+	'/list-sessions',
+	'/revoke-session',
+	'/revoke-sessions',
+	'/revoke-other-sessions',
+]);
+
 /// Teams change only through our routes (`routes/teams.route.ts`), in one
 /// transaction with their keys and audit events.
 const TEAM_WRITES = new Set([
@@ -362,10 +371,11 @@ export const auth = betterAuth({
 			}
 			// Both hand out with the password alone what needs the second
 			// factor: a new fresh session (revokeOtherSessions) or the TOTP
-			// secret. The web app uses neither.
+			// secret. The web app uses neither, nor the session routes.
 			if (
 				ctx.path === '/change-password' ||
-				ctx.path === '/two-factor/get-totp-uri'
+				ctx.path === '/two-factor/get-totp-uri' ||
+				SESSION_ROUTES.has(ctx.path)
 			) {
 				throw new APIError('FORBIDDEN', {
 					code: ErrorCodes.AUTH_ROUTE_DISABLED,

@@ -504,6 +504,17 @@ test('admin can export them', async () => {
 	]);
 });
 
+test('an org vault of an org not known here counts as blocked', async () => {
+	await loadVaults('owner', true);
+	// As if v2 belonged to an org this client has not loaded.
+	items.vaults.find((v) => v.id === 'v2')!.orgId = 'o2';
+	mountIt(ExportPanel);
+	expect(box('v2').disabled).toBe(true);
+	expect(box('v2').checked).toBe(false);
+	await startEncryptedExportOnMounted();
+	expect(titlesOf(importApi.sealExport.mock.calls[0][1])).toEqual(['Alpha']);
+});
+
 test('data vaults are never exported', async () => {
 	await loadVaults('owner', true);
 	mountIt(ExportPanel);
