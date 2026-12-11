@@ -172,6 +172,20 @@ pub fn open_item_org_meta(
     )
 }
 
+/// Moves an org meta from the old item key to the new one; the plaintext only
+/// lives in `Zeroizing`.
+pub fn reseal_item_org_meta(
+    old_key: &[u8; KEY_LEN],
+    new_key: &[u8; KEY_LEN],
+    envelope: &str,
+    item_id: &str,
+    old_item_key_version: u32,
+    new_item_key_version: u32,
+) -> Result<String, CoreError> {
+    let plain = open_item_org_meta(old_key, envelope, item_id, old_item_key_version)?;
+    seal_item_org_meta(new_key, item_id, new_item_key_version, &plain)
+}
+
 /// Moves a blob from the old item key to the new one; the plaintext only lives in `Zeroizing`.
 pub fn reseal_item_blob(
     old_key: &[u8; KEY_LEN],
@@ -296,6 +310,22 @@ mod tests {
         );
         assert_eq!(
             open_item_blob(&ik, &e, "i1", 1, 2).unwrap_err(),
+            CoreError::Decrypt
+        );
+    }
+
+    #[test]
+    fn item_org_meta_reseal_moves_to_the_new_key_and_version() {
+        let (old, new) = (random_key().unwrap(), random_key().unwrap());
+        let e = seal_item_org_meta(&old, "i1", 1, b"{}").unwrap();
+        let moved = reseal_item_org_meta(&old, &new, &e, "i1", 1, 2).unwrap();
+        assert_eq!(&*open_item_org_meta(&new, &moved, "i1", 2).unwrap(), b"{}");
+        assert_eq!(
+            open_item_org_meta(&new, &moved, "i1", 1).unwrap_err(),
+            CoreError::Decrypt
+        );
+        assert_eq!(
+            reseal_item_org_meta(&new, &old, &e, "i1", 1, 2).unwrap_err(),
             CoreError::Decrypt
         );
     }

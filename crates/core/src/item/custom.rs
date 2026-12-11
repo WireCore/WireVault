@@ -351,8 +351,9 @@ pub fn change_type(item: &Item, target: Target) -> Item {
     out
 }
 
-/// Ids of the required template fields whose value in the item is empty
-/// (missing, `null` or `""`; a boolean is never empty).
+/// Ids of the required template fields whose value in the item is empty:
+/// missing, `null`, `""`, an address whose parts are all `""` or an SSH key
+/// without public key. A boolean is never empty.
 pub fn missing_required(item: &Item, t: &TemplateDef) -> Vec<String> {
     let fields: Vec<&Field> = item.sections.iter().flat_map(|s| &s.fields).collect();
     t.sections
@@ -360,13 +361,17 @@ pub fn missing_required(item: &Item, t: &TemplateDef) -> Vec<String> {
         .flat_map(|s| &s.fields)
         .filter(|tf| tf.required)
         .filter(|tf| {
-            let value = fields
-                .iter()
-                .find(|f| f.id == tf.id)
-                .and_then(|f| f.value.as_ref());
-            match value {
-                None | Some(Value::Null) => true,
-                Some(Value::String(s)) => s.is_empty(),
+            let field = fields.iter().find(|f| f.id == tf.id);
+            match field.map(|f| (f.r#type.as_str(), f.value.as_ref())) {
+                None | Some((_, None | Some(Value::Null))) => true,
+                Some((_, Some(Value::String(s)))) => s.is_empty(),
+                Some(("address", Some(Value::Object(o)))) => {
+                    o.values().all(|v| v.as_str() == Some(""))
+                }
+                Some(("sshKey", Some(Value::Object(o)))) => o
+                    .get("publicKey")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty),
                 Some(_) => false,
             }
         })

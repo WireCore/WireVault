@@ -12,9 +12,13 @@ const {
 	newItem,
 	newItemFromTemplate,
 	newSymmetricKey,
+	openDataRecord,
+	openItem,
 	openItemOrgMeta,
 	parseDataRecord,
 	reconcileItem,
+	resealItemOrgMeta,
+	sealDataRecord,
 	sealItem,
 	sealItemOrgMeta,
 } = wasm;
@@ -146,4 +150,43 @@ test('item org meta seals and opens with the item key handle only', () => {
 	expect(() => sealItemOrgMeta(999999, 'i1', 2, meta)).toThrow(
 		'UNKNOWN_KEY_HANDLE'
 	);
+});
+
+test('item org meta reseals to a new item key inside wasm', () => {
+	const [oldKey, newKey] = [newSymmetricKey(), newSymmetricKey()];
+	const meta = { collections: ['c1'] };
+	const env = sealItemOrgMeta(oldKey, 'i1', 1, meta);
+	const moved = resealItemOrgMeta(oldKey, newKey, env, 'i1', 1, 2);
+	expect(openItemOrgMeta(newKey, moved, 'i1', 2)).toEqual(meta);
+	expect(() => openItemOrgMeta(newKey, moved, 'i1', 1)).toThrow(
+		'DECRYPT_FAILED'
+	);
+	expect(() => resealItemOrgMeta(newKey, oldKey, env, 'i1', 1, 2)).toThrow(
+		'DECRYPT_FAILED'
+	);
+	expect(() => resealItemOrgMeta(oldKey, 999999, env, 'i1', 1, 2)).toThrow(
+		'UNKNOWN_KEY_HANDLE'
+	);
+});
+
+test('data records seal like items and validate both ways', () => {
+	const key = newSymmetricKey();
+	const record = { kind: 'collection' as const, name: 'Kunde', later: 1 };
+	const env = sealDataRecord(key, 'r1', 1, record);
+	expect(openDataRecord(key, env, 'r1', 1, 1)).toEqual(record);
+	expect(() => openDataRecord(key, env, 'r2', 1, 1)).toThrow(
+		'DECRYPT_FAILED'
+	);
+	// Same blob AAD as items: an item blob opens, but is no record.
+	expect(() =>
+		openDataRecord(key, sealItem(key, 'r1', 1, newItem('note')), 'r1', 1, 1)
+	).toThrow('ITEM_INVALID');
+	expect(() => openItem(key, env, 'r1', 1, 1)).toThrow('ITEM_INVALID');
+	expect(() => sealDataRecord(key, 'r1', 1, { ...record, name: '' })).toThrow(
+		'ITEM_INVALID'
+	);
+	const t = template(2, [field('f1', 'text', 'Host')]);
+	expect(
+		openDataRecord(key, sealDataRecord(key, 'r3', 4, t), 'r3', 4, 1)
+	).toEqual(t);
 });

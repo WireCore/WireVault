@@ -397,3 +397,23 @@ fn missing_required_lists_empty_required_fields() {
     i.sections[0].fields.retain(|f| f.id != "e");
     assert_eq!(missing_required(&i, &t), ["a", "e"]);
 }
+
+#[test]
+fn missing_required_treats_blank_address_and_ssh_key_as_empty() {
+    let t = tpl(with_fields(
+        1,
+        vec![
+            fdef("addr", "address", "A", json!({"required": true})),
+            fdef("key", "sshKey", "K", json!({"required": true})),
+        ],
+    ));
+    let mut i = new_item_from_template("t", &t);
+    assert_eq!(missing_required(&i, &t), ["addr", "key"]);
+    i.sections[0].fields[0].value.as_mut().unwrap()["city"] = json!("Köln");
+    i.sections[0].fields[1].value.as_mut().unwrap()["publicKey"] = json!("ssh-ed25519 AAAA");
+    assert!(missing_required(&i, &t).is_empty());
+    // Only the public key decides for an SSH key.
+    i.sections[0].fields[1].value.as_mut().unwrap()["publicKey"] = json!("");
+    i.sections[0].fields[1].value.as_mut().unwrap()["comment"] = json!("c");
+    assert_eq!(missing_required(&i, &t), ["key"]);
+}
