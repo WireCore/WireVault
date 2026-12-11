@@ -176,6 +176,7 @@ beforeEach(async () => {
 			},
 		],
 		metas: [{ itemId: 'a', data: 'm', revision: 1 }],
+		orgMetas: [],
 		orgs: [],
 	});
 	items = useItemsStore();
@@ -835,6 +836,7 @@ test('the import goes to the chosen vault; only vaults with write are offered', 
 		items: [],
 		folders: [],
 		metas: [],
+		orgMetas: [],
 		orgs: [],
 	});
 	await items.load();

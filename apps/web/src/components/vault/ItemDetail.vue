@@ -12,6 +12,7 @@
 	import { cryptoApi } from '../../crypto/cryptoApi';
 	import { useHealthStore } from '../../stores/health';
 	import { useItemsStore, type DecryptedItem } from '../../stores/items';
+	import CollectionAssign from './CollectionAssign.vue';
 	import { useErrorText } from './errorText';
 	import FieldView from './FieldView.vue';
 	import HistoryDialog from './HistoryDialog.vue';
@@ -189,6 +190,7 @@
 				:aria-label="t('organize.tags')"
 				@update:model-value="(tags: string[]) => setMeta({ tags })"
 			/>
+			<CollectionAssign :entry="entry" />
 		</section>
 		<section
 			v-for="section in item.sections"

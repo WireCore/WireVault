@@ -13,6 +13,7 @@
 	import type { Filter } from './model';
 	import { BUILTIN_TYPES } from './itemTypes';
 	import RotationStatus from './RotationStatus.vue';
+	import { useDataStore, type DataScope } from '../../stores/data';
 	import { useRotationStore } from '../../stores/rotation';
 
 	// The file name is fixed by the plan; the rule wants two words.
@@ -32,9 +33,11 @@
 		select: [filter: Filter];
 		folder: [action: 'new' | 'rename' | 'move' | 'delete'];
 		createVault: [orgId: string];
+		collection: [action: 'new' | 'rename' | 'delete', scope: DataScope];
 	}>();
 	const { t } = useI18n();
 	const rotation = useRotationStore();
+	const data = useDataStore();
 	// A rotation of this vault runs, here or on another device.
 	const rotating = (v: VaultInfo) =>
 		!!v.rotating ||
@@ -116,6 +119,32 @@
 				? t('orgs.noOrgKey')
 				: null;
 
+	// Own collections, then per org its own: changed by owners and admins.
+	const collectionGroups = computed(() =>
+		[
+			{
+				id: 'user',
+				name: t('collections.personal'),
+				scope: { kind: 'user' } as DataScope,
+				ready: true,
+			},
+			...props.orgs.map((o) => ({
+				id: o.id,
+				name: o.name,
+				scope: { kind: 'org' as const, orgId: o.id },
+				ready: !waiting(o) && !!o.membership.key,
+			})),
+		]
+			.map((g) => ({
+				...g,
+				entries: data.collections(g.scope),
+				canEdit: g.ready && data.canEdit(g.scope),
+			}))
+			.filter((g) => g.entries.length || g.canEdit)
+	);
+	const isCollection = (id: string) =>
+		props.filter.kind === 'collection' && props.filter.id === id;
+
 	const pick = (item: SidebarNavItem, event: MouseEvent) => {
 		event.preventDefault();
 		const f = item.href && filters.get(item.href);
@@ -181,6 +210,56 @@
 					@click="emit('createVault', group.id)"
 					>{{ t('vault.newVault') }}</Button
 				>
+			</div>
+		</section>
+		<section class="flex flex-col gap-2 px-3">
+			<h2 class="text-sm font-semibold">
+				{{ t('collections.title') }}
+			</h2>
+			<div
+				v-for="group in collectionGroups"
+				:key="group.id"
+				:data-testid="`collections-${group.id}`"
+				class="flex flex-col gap-1"
+			>
+				<h3 class="text-sm">{{ group.name }}</h3>
+				<Button
+					v-for="c in group.entries"
+					:key="c.id"
+					size="sm"
+					variant="secondary"
+					:data-testid="`collection-${c.id}`"
+					:aria-pressed="isCollection(c.id)"
+					@click="
+						emit('select', {
+							kind: 'collection',
+							scope: group.scope,
+							id: c.id,
+						})
+					"
+					>{{ c.def.name }}</Button
+				>
+				<div v-if="group.canEdit" class="flex flex-wrap gap-1">
+					<Button
+						size="sm"
+						:data-testid="`collection-new-${group.id}`"
+						@click="emit('collection', 'new', group.scope)"
+						>{{ t('collections.new') }}</Button
+					>
+					<template
+						v-if="group.entries.some((c) => isCollection(c.id))"
+					>
+						<Button
+							v-for="action in ['rename', 'delete'] as const"
+							:key="action"
+							size="sm"
+							variant="secondary"
+							:data-testid="`collection-${action}`"
+							@click="emit('collection', action, group.scope)"
+							>{{ t(`collections.${action}`) }}</Button
+						>
+					</template>
+				</div>
 			</div>
 		</section>
 		<div>

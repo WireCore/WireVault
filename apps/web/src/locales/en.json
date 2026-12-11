@@ -282,7 +282,8 @@
 		"CONFLICT": "Someone changed this meanwhile. It was reloaded: try again.",
 		"DV-ROLE": "Only owners and admins change the templates and collections of the organisation.",
 		"DV-EX": "The data vault exists but cannot be opened on this device yet.",
-		"DV-OP": "This is not possible for a data vault."
+		"DV-OP": "This is not possible for a data vault.",
+		"IOM-ORG": "Only items of the organisation's vaults go into its collections."
 	},
 	"settings": {
 		"title": "Settings",
@@ -937,5 +938,15 @@
 		"invalid": "This type is too large: at most 20 sections and 100 fields.",
 		"conflict": "Someone changed this type meanwhile. It was reloaded: open it again.",
 		"unknown": "Unknown type"
+	},
+	"collections": {
+		"title": "Collections",
+		"personal": "Personal",
+		"new": "New collection",
+		"rename": "Rename collection",
+		"delete": "Delete collection",
+		"name": "Name",
+		"save": "Save",
+		"deleteBody": "\"{name}\" goes to the trash. The items stay where they are."
 	}
 }

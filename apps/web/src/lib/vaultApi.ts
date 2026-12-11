@@ -123,11 +123,14 @@ export type FolderDto = {
 	deletedAt: string | null;
 };
 export type MetaDto = { itemId: string; data: string; revision: number };
+/// An item's org assignment, sealed under its item key `itemKeyVersion`.
+export type OrgMetaDto = MetaDto & { itemKeyVersion: number };
 export type SyncDto = {
 	vaults: VaultDto[];
 	items: ItemDto[];
 	folders: FolderDto[];
 	metas: MetaDto[];
+	orgMetas: OrgMetaDto[];
 	orgs: OrgDto[];
 };
 export type HistoryDto = {
@@ -295,6 +298,19 @@ export const putMeta = (id: string, data: string, revision?: number) =>
 		method: 'PUT',
 		ifMatch: revision,
 		body: { data },
+	});
+
+/// The org assignment of an item of an org vault (write right). `revision`
+/// as `putMeta`.
+export const putOrgMeta = (
+	id: string,
+	body: { data: string; itemKeyVersion: number },
+	revision?: number
+) =>
+	apiFetch<Revision>(`/api/v1/items/${enc(id)}/org-meta`, {
+		method: 'PUT',
+		ifMatch: revision,
+		body,
 	});
 
 export const createFolder = (body: {
