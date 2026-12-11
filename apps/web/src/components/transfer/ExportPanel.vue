@@ -40,8 +40,11 @@
 			return {
 				id: v.id,
 				name: v.name,
+				// Fails closed: an org vault of an org not known here.
 				blocked:
-					!!org && !org.policy.exportAllowed && org.role === 'member',
+					!!v.orgId &&
+					(!org ||
+						(!org.policy.exportAllowed && org.role === 'member')),
 			};
 		})
 	);

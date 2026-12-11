@@ -2130,6 +2130,11 @@ userAgent, current }]`, newest first, only unexpired ones. `lastActiveAt` is
   user is `404 S-NF`.
 - `DELETE /sessions` ends all sessions but the current one (`204`).
 - Audit event `session.revoke` (no org), with `data.count`.
+- better-auth's own session routes (`GET /api/auth/list-sessions`,
+  `POST /api/auth/revoke-session`, `/revoke-sessions` and
+  `/revoke-other-sessions`) answer `403 A-OFF`: they hand out session tokens
+  and end sessions without the possession proof or an audit event. Signing
+  out (`POST /api/auth/sign-out`) works as before.
 
 A browser whose session was ended shows the sign-in page after its next page
 load.
@@ -2140,7 +2145,8 @@ load.
 `PATCH /orgs/:orgId/policy` `{ exportAllowed }` and returned as
 `orgs[].policy.exportAllowed` in `GET /sync`. When it is `false`, the web app
 does not let a **member** pick that org's vaults for the encrypted or CSV
-export; owners and admins always can. The export chooses vaults (all readable
+export; owners and admins always can. An org vault whose org is missing
+from the sync counts as blocked. The export chooses vaults (all readable
 ones by default) and takes only the folders its items use. The block works in
 the client only: the server cannot tell an export from reading.
 
@@ -2368,40 +2374,40 @@ requests per minute and user.
 
 ## Errors
 
-| Code                    | HTTP          | Meaning                                                                           |
-| ----------------------- | ------------- | --------------------------------------------------------------------------------- |
-| `NF`                    | 404           | Not found                                                                         |
-| `V-IP`                  | 400           | Invalid payload (schema, base64, KDF bounds); `detail` says what                  |
-| `RL`                    | 429           | Rate limited (`detail` says when to retry)                                        |
-| `A-NA`                  | 401           | Not signed in                                                                     |
-| `A-NATR`                | 403           | Signed in, but not allowed (not the instance admin)                               |
-| `A-RA`                  | 403           | Session too old for this change: ask for the login password, sign in again, retry |
-| `A-PK`                  | 403           | Password sign-in refused: this account signs in with a passkey (no session)       |
-| `A-OFF`                 | 403           | This better-auth route is switched off (`change-password`, `get-totp-uri`)        |
-| `A-2FA`                 | 403           | The instance requires a second factor and this account has none                   |
-| `A-2FS`                 | 409           | An admin without his own second factor cannot require it for everyone             |
-| `A-2FL`                 | 403           | The last second factor cannot be removed while it is required                     |
-| `K-NF`                  | 404           | No keys for this account yet / no such recovery wrap                              |
-| `K-EX`                  | 409           | Keys exist already                                                                |
-| `K-PR`                  | 403           | This session has not proven possession of the key yet                             |
-| `K-PF`                  | 403           | Proof failed: wrong tag, expired, used or foreign challenge                       |
-| `VA-NF`                 | 404           | No such vault, or no active grant on it                                           |
-| `VA-NE`                 | 409           | Vault is not empty (items that are not purged)                                    |
-| `VA-EX`                 | 409           | A vault with this id exists already                                               |
-| `IT-NF`                 | 404           | No such item (or purged), or no grant on its vault                                |
-| `IT-EX`                 | 409           | An item with this id exists already                                               |
-| `IT-TR`                 | 409           | Only an item in the trash can be deleted for good                                 |
-| `F-NF`                  | 404           | No such folder                                                                    |
-| `F-EX`                  | 409           | A folder with this id exists already                                              |
-| `F-CY`                  | 400           | The move would put a folder into itself or its own subfolders                     |
-| `S-PR`                  | 428           | `If-Match` header missing                                                         |
-| `S-CF`                  | 409           | Revision stale; the body carries `current`                                        |
-| `I-RQ`                  | 403           | Registration needs an invitation                                                  |
-| `I-IV`                  | 403           | Invitation invalid, expired or already used                                       |
-| `I-EM`                  | 403           | Invitation was issued for another email address                                   |
-| `R-BUSY`                | 503           | Registration is busy, retry shortly                                               |
-| `B-UP`, `B-OFF`, `B-NF` | 502, 503, 404 | Leak check: upstream failed, switched off, no such range                          |
-| `INTERNAL`              | 500           | Unexpected; no details on the wire                                                |
+| Code                    | HTTP          | Meaning                                                                                                                                   |
+| ----------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `NF`                    | 404           | Not found                                                                                                                                 |
+| `V-IP`                  | 400           | Invalid payload (schema, base64, KDF bounds); `detail` says what                                                                          |
+| `RL`                    | 429           | Rate limited (`detail` says when to retry)                                                                                                |
+| `A-NA`                  | 401           | Not signed in                                                                                                                             |
+| `A-NATR`                | 403           | Signed in, but not allowed (not the instance admin)                                                                                       |
+| `A-RA`                  | 403           | Session too old for this change: ask for the login password, sign in again, retry                                                         |
+| `A-PK`                  | 403           | Password sign-in refused: this account signs in with a passkey (no session)                                                               |
+| `A-OFF`                 | 403           | This better-auth route is switched off (`change-password`, `get-totp-uri`, `list-sessions`, `revoke-session(s)`, `revoke-other-sessions`) |
+| `A-2FA`                 | 403           | The instance requires a second factor and this account has none                                                                           |
+| `A-2FS`                 | 409           | An admin without his own second factor cannot require it for everyone                                                                     |
+| `A-2FL`                 | 403           | The last second factor cannot be removed while it is required                                                                             |
+| `K-NF`                  | 404           | No keys for this account yet / no such recovery wrap                                                                                      |
+| `K-EX`                  | 409           | Keys exist already                                                                                                                        |
+| `K-PR`                  | 403           | This session has not proven possession of the key yet                                                                                     |
+| `K-PF`                  | 403           | Proof failed: wrong tag, expired, used or foreign challenge                                                                               |
+| `VA-NF`                 | 404           | No such vault, or no active grant on it                                                                                                   |
+| `VA-NE`                 | 409           | Vault is not empty (items that are not purged)                                                                                            |
+| `VA-EX`                 | 409           | A vault with this id exists already                                                                                                       |
+| `IT-NF`                 | 404           | No such item (or purged), or no grant on its vault                                                                                        |
+| `IT-EX`                 | 409           | An item with this id exists already                                                                                                       |
+| `IT-TR`                 | 409           | Only an item in the trash can be deleted for good                                                                                         |
+| `F-NF`                  | 404           | No such folder                                                                                                                            |
+| `F-EX`                  | 409           | A folder with this id exists already                                                                                                      |
+| `F-CY`                  | 400           | The move would put a folder into itself or its own subfolders                                                                             |
+| `S-PR`                  | 428           | `If-Match` header missing                                                                                                                 |
+| `S-CF`                  | 409           | Revision stale; the body carries `current`                                                                                                |
+| `I-RQ`                  | 403           | Registration needs an invitation                                                                                                          |
+| `I-IV`                  | 403           | Invitation invalid, expired or already used                                                                                               |
+| `I-EM`                  | 403           | Invitation was issued for another email address                                                                                           |
+| `R-BUSY`                | 503           | Registration is busy, retry shortly                                                                                                       |
+| `B-UP`, `B-OFF`, `B-NF` | 502, 503, 404 | Leak check: upstream failed, switched off, no such range                                                                                  |
+| `INTERNAL`              | 500           | Unexpected; no details on the wire                                                                                                        |
 
 Client-side errors of the core, worth mapping to the user: `Decrypt` (wrong
 password, wrong code, or altered data: indistinguishable on purpose),

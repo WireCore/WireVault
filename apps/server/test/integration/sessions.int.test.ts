@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
-import { type Who, account, api, resetDatabase } from '../helpers/org';
+import { type Who, account, api, auth, resetDatabase } from '../helpers/org';
 
 /// Own sessions: list without tokens, revoke one, revoke all others.
 
@@ -166,4 +166,30 @@ test('service session gets 403 PV-SVC', async () => {
 		expect(refused.statusCode).toBe(403);
 		expect(refused.json().code).toBe('PV-SVC');
 	}
+});
+
+test("better-auth's own session routes are refused (403 A-OFF); signing out still works", async () => {
+	const second = await secondSession(alice);
+	const row = await prisma.session.findFirstOrThrow({
+		where: { userId: alice.id },
+		orderBy: { createdAt: 'desc' },
+	});
+	const listed = await api('GET', '/api/auth/list-sessions', alice);
+	expect([listed.statusCode, listed.json().code]).toEqual([403, 'A-OFF']);
+	expect(listed.body).not.toContain(row.token);
+	for (const [path, body] of [
+		['revoke-session', { token: row.token }],
+		['revoke-sessions', {}],
+		['revoke-other-sessions', {}],
+	] as const) {
+		const refused = await auth(path, alice, body);
+		expect([refused.statusCode, refused.json().code]).toEqual([
+			403,
+			'A-OFF',
+		]);
+	}
+	expect(await prisma.session.count({ where: { userId: alice.id } })).toBe(2);
+
+	expect((await auth('sign-out', second, {})).statusCode).toBe(200);
+	expect(await prisma.session.count({ where: { userId: alice.id } })).toBe(1);
 });
