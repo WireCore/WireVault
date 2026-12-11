@@ -513,7 +513,10 @@
 			"FILE_TOO_LARGE": "This file is too large.",
 			"FILE_INVALID_TYPE": "This file type is not accepted.",
 			"TOO_MANY_FILES": "Choose one file only."
-		}
+		},
+		"changeType": "Change type",
+		"required": "Required",
+		"requiredMissing": "Fill in the required fields: {fields}"
 	},
 	"twoFactor": {
 		"title": "Two-factor sign-in",
@@ -932,6 +935,7 @@
 		"sectionInvalid": "A section name has at most 200 characters.",
 		"fieldInvalid": "Check this field: a label of 1 to 200 characters; a choice needs 1 to 50 options, and its default must be one of them.",
 		"invalid": "This type is too large: at most 20 sections and 100 fields.",
-		"conflict": "Someone changed this type meanwhile. It was reloaded: open it again."
+		"conflict": "Someone changed this type meanwhile. It was reloaded: open it again.",
+		"unknown": "Unknown type"
 	}
 }

@@ -513,7 +513,10 @@
 			"FILE_TOO_LARGE": "Diese Datei ist zu groß.",
 			"FILE_INVALID_TYPE": "Dieser Dateityp wird nicht akzeptiert.",
 			"TOO_MANY_FILES": "Wähle nur eine Datei."
-		}
+		},
+		"changeType": "Typ ändern",
+		"required": "Pflichtfeld",
+		"requiredMissing": "Füll die Pflichtfelder aus: {fields}"
 	},
 	"twoFactor": {
 		"title": "Zwei-Faktor-Anmeldung",
@@ -932,6 +935,7 @@
 		"sectionInvalid": "Ein Abschnittsname hat höchstens 200 Zeichen.",
 		"fieldInvalid": "Prüfe dieses Feld: Beschriftung mit 1 bis 200 Zeichen; eine Auswahl braucht 1 bis 50 Optionen, und ihr Standardwert muss eine davon sein.",
 		"invalid": "Dieser Typ ist zu groß: höchstens 20 Abschnitte und 100 Felder.",
-		"conflict": "Jemand hat diesen Typ inzwischen geändert. Er wurde neu geladen: öffne ihn erneut."
+		"conflict": "Jemand hat diesen Typ inzwischen geändert. Er wurde neu geladen: öffne ihn erneut.",
+		"unknown": "Unbekannter Typ"
 	}
 }
