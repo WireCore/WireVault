@@ -25,10 +25,20 @@ services:
             SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_PATH:+/run/secrets/smtp_password}
             DATABASE_URL_FILE: /run/secrets/database_url
             BETTER_AUTH_SECRET_FILE: /run/secrets/auth_secret
+            # WireCloud mode (docs/wirecloud.md); empty values count as unset.
+            AUTH_MODE: ${AUTH_MODE:-local}
+            WIRECLOUD_URL: ${WIRECLOUD_URL:-}
+            WIRECLOUD_ISSUER: ${WIRECLOUD_ISSUER:-}
+            WIRECLOUD_JWKS_URL: ${WIRECLOUD_JWKS_URL:-}
+            WIRECLOUD_AUDIENCE: ${WIRECLOUD_AUDIENCE:-}
+            WIRECLOUD_OIDC_ISSUER: ${WIRECLOUD_OIDC_ISSUER:-}
+            WIRECLOUD_OIDC_CLIENT_ID: ${WIRECLOUD_OIDC_CLIENT_ID:-}
+            WIRECLOUD_OIDC_CLIENT_SECRET_FILE: ${WIRECLOUD_OIDC_CLIENT_SECRET_PATH:+/run/secrets/wirecloud_client_secret}
         secrets:
             - database_url
             - auth_secret
             - smtp_password
+            - wirecloud_client_secret
         volumes:
             - hibp-data:/data/hibp
 
@@ -83,6 +93,9 @@ secrets:
     # Optional: /dev/null unless SMTP_PASSWORD_PATH points at a file.
     smtp_password:
         file: ${SMTP_PASSWORD_PATH:-/dev/null}
+    # Optional: /dev/null unless WIRECLOUD_OIDC_CLIENT_SECRET_PATH is set.
+    wirecloud_client_secret:
+        file: ${WIRECLOUD_OIDC_CLIENT_SECRET_PATH:-/dev/null}
 
 volumes:
     mariadb-data:

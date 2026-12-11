@@ -5,7 +5,7 @@ later. Everything here is taken from the running code (Phase 1a: account,
 keys, recovery; 1b: vaults, items, folders, sync; 1c: second factor, vault
 health, export and import; 2a: organisations; 2b: teams and rotation; 2c:
 account recovery and key changes; 2c2: the provisioner; 2d: types,
-collections, sessions and export) and has been played
+collections, sessions and export; 2e: WireCloud mode) and has been played
 through in the browser; it is not a statement of intent. Sharing with other users happens only inside
 organisations (see [Organisations (2a)](#organisations-2a)).
 
@@ -38,6 +38,7 @@ core.
 - [Account recovery and key changes (2c)](#account-recovery-and-key-changes-2c)
 - [Provisioner (2c2)](#provisioner-2c2)
 - [Types, collections, sessions and export (2d)](#types-collections-sessions-and-export-2d)
+- [WireCloud mode (2e)](#wirecloud-mode-2e)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -2176,6 +2177,107 @@ None of the new routes is open to a provisioner's session (`403 PV-SVC`).
 | `S-NF`    | 404  | No such session, or it belongs to another user                                                                                       |
 | `S-CUR`   | 400  | The current session ends by signing out, not here                                                                                    |
 
+## WireCloud mode (2e)
+
+An instance with `AUTH_MODE=wirecloud` takes its accounts, organisations,
+roles and teams from WireCloud. Keys, vaults, items and every flow above stay
+the same. Set-up and the server's side (events, dormant memberships,
+suspension, limits) are in [wirecloud.md](wirecloud.md); this section is what
+a client sees.
+
+### `authMode`
+
+`GET /api/v1/instance` always has `authMode: 'local' | 'wirecloud'`. In
+`wirecloud` mode it also has `wirecloudUrl` (where WireCloud is),
+`registration: 'closed'` and `require2fa: false`.
+
+A client in `wirecloud` mode:
+
+- offers no registration, password, second factor or passkey (those routes
+  answer `403 A-OFF`), and only one sign-in:
+  `POST /api/auth/sign-in/sso` with `{ providerId: 'wirecloud',
+callbackURL, errorCallbackURL }` answers `{ url, redirect }`, and the
+  browser goes to `url`. WireCloud sends it back through
+  `/api/auth/sso/callback/wirecloud`, which sets the session cookie and
+  redirects to `callbackURL` (relative paths such as `/` work). A refusal
+  goes to `/login?wc_error=<reason>` (below);
+- after the first sign-in creates keys and recovery codes as after a
+  registration ([Create keys](#create-keys-first-start-after-registration)),
+  and unlocks after every later one;
+- treats `401 A-NA` as signed out: a sign-in counts for at most 12 hours;
+- gets a fresh session (for the changes that need one) by signing in at
+  WireCloud again;
+- does not manage members, roles, invitations or teams of a managed
+  organisation (`403 A-OFF` or `403 WC-MG`); it may link to `wirecloudUrl`.
+
+Only the web app signs in this way. Sign-in of the desktop app, the CLI and
+the extension through WireCloud is not built yet.
+
+### Sync fields (2e)
+
+Only in `wirecloud` mode:
+
+```ts
+type Limits = { vaults?: number; items?: number; members?: number };
+type SyncDto = {
+	/* as before */
+	wirecloud: {
+		privateSuspended: boolean; // the private area is read-only
+		privateLimits: Limits;
+		// Organisations whose `members` limit kept the user out.
+		refusedOrgs: { orgId: string; name: string }[];
+	};
+};
+type OrgDto = {
+	/* as before */
+	// Only for an organisation from WireCloud.
+	wirecloud?: { managed: true; suspended: boolean; limits: Limits };
+	// Only for owners and admins of an organisation from WireCloud: false
+	// while no active owner or admin holds the current org key.
+	keyHeldByActive?: boolean;
+	teams: (TeamDto & { managed: boolean })[]; // WireCloud owns the team
+};
+```
+
+- A missing limit key means no limit.
+- `GET /orgs/:orgId/teams` has `managed` on each team too, and for owners and
+  admins of an organisation from WireCloud `keyHeldByActive`: `false` when
+  no active member holds a wrap of the current team key. Such a key stays
+  until a holder returns; a client does not replace it.
+- A **dormant** membership is absent: its organisation is missing from
+  `orgs`, and vaults it reached only through that organisation are missing
+  from `vaults`. When WireCloud gives the access back, the old keys work
+  again.
+- A vault of a suspended area stays readable and exportable; a client offers
+  no change there.
+
+### Errors (2e)
+
+| Code     | HTTP | Meaning                                                                                                   |
+| -------- | ---- | --------------------------------------------------------------------------------------------------------- |
+| `A-OFF`  | 403  | A local way in (sign-up, password, second factor, passkey, `/api/auth/organization/*`, `/api/v1/admin/*`) |
+| `WC-MG`  | 403  | WireCloud manages the teams and their members in this organisation                                        |
+| `WC-SUS` | 409  | WireCloud has suspended the area; `details: { scope: 'org' \| 'private' }`                                |
+| `WC-LIM` | 409  | The plan's limit is reached; `details: { limit: 'vaults' \| 'items' \| 'members', max }`                  |
+| `A-NA`   | 401  | Not signed in; in `wirecloud` mode also a sign-in older than 12 hours (the session is deleted)            |
+
+### Sign-in refusals (`wc_error`)
+
+| `wc_error`              | Meaning                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------ |
+| `no_grant`              | The account has no access to this instance                                                       |
+| `mfa_required`          | WireCloud wants a second factor for this sign-in                                                 |
+| `account_suspended`     | The WireCloud account is suspended                                                               |
+| `subscription_required` | No active subscription (let in read-only while an organisation or the private area is suspended) |
+| `app_not_available`     | The instance is not available to this account                                                    |
+| `unknown_audience`      | WireCloud does not know this instance                                                            |
+| `email_conflict`        | An account here has the address but is not linked to this WireCloud account, or the reverse      |
+| `unknown_role`          | Only companies with a tool role WireVault does not know, and no private access                   |
+| `invalid_contract`      | The `wc` claim of the ID token could not be read                                                 |
+
+Other failures of the OIDC sign-in itself come back as
+`/login?error=<code>`. A refused sign-in ends every session of the account.
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -2257,10 +2359,10 @@ rejected; a wrong type, a missing field or a value out of bounds is `400 V-IP`.
 
 ### Instance
 
-| Method | Path               | Auth | Answer                                                                                    |
-| ------ | ------------------ | ---- | ----------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/instance` | none | `200 { registration: "setup" \| "invite" \| "open", mail: boolean, require2fa: boolean }` |
-| GET    | `/health`          | none | `200 { status: "ok" }`                                                                    |
+| Method | Path               | Auth | Answer                                                                                                                                                                                            |
+| ------ | ------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/instance` | none | `200 { authMode: "local" \| "wirecloud", registration: "setup" \| "invite" \| "open" \| "closed", mail: boolean, require2fa: boolean, wirecloudUrl? }` (2e: [WireCloud mode](#wirecloud-mode-2e)) |
+| GET    | `/health`          | none | `200 { status: "ok" }`                                                                                                                                                                            |
 
 ### Account (better-auth, `/api/auth/*`)
 
