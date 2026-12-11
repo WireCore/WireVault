@@ -31,6 +31,8 @@ export type VaultDto = {
 		fromGrant: null | { envelope: string; keyVersion: number };
 		link: string | null;
 	};
+	// A hidden data vault (templates, collections) of the user or of `orgId`.
+	data: boolean;
 };
 export type OrgRole = 'owner' | 'admin' | 'member';
 export type TeamDto = {
@@ -195,6 +197,8 @@ export const createVault = (body: {
 	// `orgGrant` (with D36 on) to the org key `orgKeyId`.
 	orgId?: string;
 	orgGrant?: { envelope: string; orgKeyId: number };
+	// A data vault: never with `orgGrant`.
+	data?: boolean;
 }) => apiFetch<VaultDto>('/api/v1/vaults', { method: 'POST', body });
 
 const grants = (vaultId: string) => `/api/v1/vaults/${enc(vaultId)}/grants`;

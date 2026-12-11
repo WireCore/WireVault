@@ -1,4 +1,4 @@
-import type { ItemJs } from '@wirevault/core-wasm';
+import type { DataRecordJs, ItemJs } from '@wirevault/core-wasm';
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
@@ -49,8 +49,22 @@ export type VaultInfo = {
 };
 /// An item that does not open: trash and purge need only its revision.
 export type UnreadableItem = { revision: number; deletedAt: string | null };
-/// A private vault whose grant only a sealed account key opens.
-export type LockedVault = { id: string; revision: number; items: number };
+/// A private vault whose grant only a sealed account key opens; `data`: the
+/// own data vault.
+export type LockedVault = {
+	id: string;
+	revision: number;
+	items: number;
+	data?: boolean;
+};
+/// A template or collection record of a data vault.
+export type DataRecordEntry = {
+	id: string;
+	vaultId: string;
+	revision: number;
+	deletedAt: string | null;
+	record: DataRecordJs;
+};
 export type Folder = {
 	id: string;
 	parentId: string | null;
@@ -122,6 +136,10 @@ export const useItemsStore = defineStore('items', () => {
 	const locked = ref<LockedVault[]>([]);
 	const folders = ref<Folder[]>([]);
 	const metas = ref(new Map<string, Meta>());
+	// Data vaults are kept apart: no list, search, health check or picker
+	// sees them or their records.
+	const dataVaults = ref<VaultInfo[]>([]);
+	const records = ref(new Map<string, DataRecordEntry>());
 	// Internal: key handles (they live in the worker) and stored revisions.
 	let vaultKeys = new Map<string, StoredVaultKey>();
 	let itemKeys = new Map<string, ItemKeyRef>();
@@ -148,6 +166,8 @@ export const useItemsStore = defineStore('items', () => {
 		lockedMetas = new Set();
 		folders.value = [];
 		metas.value = new Map();
+		dataVaults.value = [];
+		records.value = new Map();
 		vaultKeys = new Map();
 		itemKeys = new Map();
 		metaRevisions = new Map();
@@ -159,7 +179,8 @@ export const useItemsStore = defineStore('items', () => {
 	async function newVault(
 		name: string,
 		recipient: Uint8Array,
-		org?: { id: string; key?: { publicKey: Uint8Array; keyId: number } }
+		org?: { id: string; key?: { publicKey: Uint8Array; keyId: number } },
+		data = false
 	) {
 		const id = uuidv7();
 		const key = await crypto.newSymmetricKey();
@@ -179,6 +200,7 @@ export const useItemsStore = defineStore('items', () => {
 					keyVersion: FIRST_VERSION,
 					grant: await wrap(recipient),
 					...(org && { orgId: org.id }),
+					...(data && { data }),
 					...(org?.key && {
 						orgGrant: {
 							...(await wrap(org.key.publicKey)),
@@ -220,6 +242,25 @@ export const useItemsStore = defineStore('items', () => {
 		await load();
 	}
 
+	/// For the data store only: the data vault of the user or of `orgId`,
+	/// granted to the own account or membership key, never to the org key.
+	/// The caller reloads.
+	async function createDataVault(orgId?: string) {
+		let recipient = vault().unlockedKeys().publicKey;
+		if (orgId) {
+			const own = useOrgsStore().membershipHandle(orgId);
+			if (own === undefined) throw new Error('ORG_NOT_READY');
+			recipient = await crypto.publicKeyOf(own);
+		}
+		// The name means nothing: nobody sees it.
+		await newVault(
+			'data',
+			recipient,
+			orgId ? { id: orgId } : undefined,
+			true
+		);
+	}
+
 	/// The key a vault's writes are sealed under: during a rotation only the
 	/// one from the vault key link, never a grant the server could have made.
 	function writeKey(vaultId: string) {
@@ -233,7 +274,9 @@ export const useItemsStore = defineStore('items', () => {
 	/// team key the sync names (the server checks it is the current one), never
 	/// to a stale one.
 	async function grantTeam(vaultId: string, teamId: string, role: VaultRole) {
-		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId;
+		const orgId = [...vaults.value, ...dataVaults.value].find(
+			(v) => v.id === vaultId
+		)?.orgId;
 		if (!orgId) throw new Error('VAULT_NOT_FOUND');
 		const key = writeKey(vaultId);
 		const team = useTeamsStore()
@@ -457,7 +500,8 @@ export const useItemsStore = defineStore('items', () => {
 		let data = await proven(() => api.sync());
 		// Every user has a private vault. One the sync names counts even if it
 		// does not open: a second one must never be made for it.
-		const noPrivate = () => !data.vaults.some((v) => v.via === 'user');
+		const noPrivate = () =>
+			!data.vaults.some((v) => v.via === 'user' && !v.data);
 		if (noPrivate())
 			await withDefaultVaultLock(async () => {
 				// Another tab may have created it while this one waited.
@@ -476,9 +520,14 @@ export const useItemsStore = defineStore('items', () => {
 		const sealed = vault().sealed.length > 0;
 		// Vaults whose chain waits, or locked ones: neither shown nor unreadable.
 		const hidden = new Set<string>();
+		const isData = new Set(
+			data.vaults.filter((v) => v.data).map((v) => v.id)
+		);
 
 		const next = {
 			vaults: [] as VaultInfo[],
+			dataVaults: [] as VaultInfo[],
+			records: new Map<string, DataRecordEntry>(),
 			items: new Map<string, DecryptedItem>(),
 			unreadable: new Map<string, UnreadableItem>(),
 			locked: [] as LockedVault[],
@@ -506,7 +555,7 @@ export const useItemsStore = defineStore('items', () => {
 						writable: !v.rotating || opened.linked,
 					});
 					if (opened.old) oldKeys.set(v.id, opened.old);
-					next.vaults.push({
+					(v.data ? next.dataVaults : next.vaults).push({
 						id: v.id,
 						// A name that does not open must not lock out the items.
 						name: await crypto
@@ -530,6 +579,7 @@ export const useItemsStore = defineStore('items', () => {
 							items: data.items.filter(
 								(i) => i.vaultId === v.id && !i.purgedAt
 							).length,
+							data: v.data,
 						});
 					}
 					// Otherwise its items end up in `unreadable` below.
@@ -556,7 +606,10 @@ export const useItemsStore = defineStore('items', () => {
 							i.vaultId,
 							i.vaultKeyVersion
 						);
-						const item = await crypto.openItem(
+						const open = isData.has(i.vaultId)
+							? crypto.openDataRecord
+							: crypto.openItem;
+						const opened = await open(
 							ik,
 							i.data,
 							i.id,
@@ -568,13 +621,27 @@ export const useItemsStore = defineStore('items', () => {
 							version: i.itemKeyVersion,
 							vaultVersion: i.vaultKeyVersion,
 						});
-						next.items.set(i.id, toDecrypted(i, item));
+						if (isData.has(i.vaultId))
+							next.records.set(i.id, {
+								id: i.id,
+								vaultId: i.vaultId,
+								revision: i.revision,
+								deletedAt: i.deletedAt,
+								record: opened as DataRecordJs,
+							});
+						else
+							next.items.set(
+								i.id,
+								toDecrypted(i, opened as ItemJs)
+							);
 					} catch {
 						if (ik !== undefined) release(ik);
-						next.unreadable.set(i.id, {
-							revision: i.revision,
-							deletedAt: i.deletedAt,
-						});
+						// A record that does not open is left out.
+						if (!isData.has(i.vaultId))
+							next.unreadable.set(i.id, {
+								revision: i.revision,
+								deletedAt: i.deletedAt,
+							});
 					}
 				})
 		);
@@ -647,6 +714,8 @@ export const useItemsStore = defineStore('items', () => {
 		itemKeys = next.itemKeys;
 		metaRevisions = next.metaRevisions;
 		vaults.value = next.vaults;
+		dataVaults.value = next.dataVaults;
+		records.value = next.records;
 		items.value = next.items;
 		unreadable.value = next.unreadable;
 		locked.value = next.locked;
@@ -700,37 +769,81 @@ export const useItemsStore = defineStore('items', () => {
 		} satisfies DecryptedItem;
 	}
 
-	async function insert(draft: DecryptedItem, item: ItemJs) {
+	// A new item or record under a new item key; `seal` seals its data.
+	async function createSealed(
+		vaultId: string,
+		id: string,
+		seal: (itemKey: number) => Promise<string>
+	) {
 		const mine = epoch;
-		const vk = writeKey(draft.vaultId);
+		const vk = writeKey(vaultId);
 		const ik = await crypto.newSymmetricKey();
 		try {
 			const body = {
-				id: draft.id,
+				id,
 				itemKey: await crypto.sealItemKey(
 					vk.handle,
 					ik,
-					draft.vaultId,
+					vaultId,
 					vk.version
 				),
 				itemKeyVersion: FIRST_VERSION,
 				vaultKeyVersion: vk.version,
 				schemaVersion: SCHEMA_VERSION,
-				data: await crypto.sealItem(ik, draft.id, FIRST_VERSION, item),
+				data: await seal(ik),
 			};
-			await proven(() => api.createItem(draft.vaultId, body));
+			await proven(() => api.createItem(vaultId, body));
 		} catch (error) {
 			release(ik);
 			throw error;
 		}
 		if (mine === epoch)
-			itemKeys.set(draft.id, {
+			itemKeys.set(id, {
 				handle: ik,
 				version: FIRST_VERSION,
 				vaultVersion: vk.version,
 			});
 		else release(ik);
+	}
+
+	async function insert(draft: DecryptedItem, item: ItemJs) {
+		const mine = epoch;
+		await createSealed(draft.vaultId, draft.id, (ik) =>
+			crypto.sealItem(ik, draft.id, FIRST_VERSION, item)
+		);
 		return store({ ...draft, item, revision: 1 }, mine);
+	}
+
+	/// The item key to write item `id` at `revision` with. A rotation runs
+	/// and the item is still on the old vault key: it is rotated first, the
+	/// server takes a save only under the new one (`revision` follows).
+	async function currentKey(vaultId: string, id: string, revision: number) {
+		const mine = epoch;
+		let key = itemKeys.get(id);
+		if (!key) throw new Error('ITEM_UNREADABLE');
+		const keyVersion = [...vaults.value, ...dataVaults.value].find(
+			(v) => v.id === vaultId
+		)?.keyVersion;
+		if (
+			keyVersion !== undefined &&
+			key.vaultVersion !== undefined &&
+			key.vaultVersion < keyVersion
+		) {
+			const moved = await useRotationStore().rotateItem(vaultId, id);
+			if (mine !== epoch) {
+				release(moved.handle);
+				throw new Error('LOCKED');
+			}
+			release(key.handle);
+			key = {
+				handle: moved.handle,
+				version: moved.version,
+				vaultVersion: keyVersion,
+			};
+			itemKeys.set(id, key);
+			if (moved.from === revision) revision = moved.revision;
+		}
+		return { key, revision };
 	}
 
 	// Locked since `mine` was read: the result goes back to the caller only.
@@ -754,36 +867,11 @@ export const useItemsStore = defineStore('items', () => {
 		writeKey(draft.vaultId);
 		const item = clean(draft.item);
 		if (draft.revision === 0) return insert(draft, item);
-		let key = itemKeys.get(draft.id);
-		if (!key) throw new Error('ITEM_UNREADABLE');
-		let revision = draft.revision;
-		const keyVersion = vaults.value.find(
-			(v) => v.id === draft.vaultId
-		)?.keyVersion;
-		// A rotation runs and the item is still on the old vault key: rotate
-		// it first, the server takes a save only under the new one.
-		if (
-			keyVersion !== undefined &&
-			key.vaultVersion !== undefined &&
-			key.vaultVersion < keyVersion
-		) {
-			const moved = await useRotationStore().rotateItem(
-				draft.vaultId,
-				draft.id
-			);
-			if (mineEpoch !== epoch) {
-				release(moved.handle);
-				throw new Error('LOCKED');
-			}
-			release(key.handle);
-			key = {
-				handle: moved.handle,
-				version: moved.version,
-				vaultVersion: keyVersion,
-			};
-			itemKeys.set(draft.id, key);
-			if (moved.from === revision) revision = moved.revision;
-		}
+		const { key, revision } = await currentKey(
+			draft.vaultId,
+			draft.id,
+			draft.revision
+		);
 		const put = async (mine: ItemJs, revision: number) => {
 			const data = await crypto.sealItem(
 				key.handle,
@@ -851,6 +939,67 @@ export const useItemsStore = defineStore('items', () => {
 	const trash = (id: string) =>
 		move(id, api.trashItem, new Date().toISOString());
 	const restore = (id: string) => move(id, api.restoreItem, null);
+
+	/// For the data store only: seals `record` as item `id` of data vault
+	/// `vaultId`, new when `revision` is 0, else with If-Match `revision` (a
+	/// 409 S-CF goes to the caller). The worker checks the record first.
+	async function putRecord(
+		vaultId: string,
+		id: string,
+		revision: number,
+		record: DataRecordJs
+	) {
+		const mine = epoch;
+		writeKey(vaultId);
+		const plain = clean(record);
+		let saved = FIRST_VERSION;
+		if (!revision)
+			await createSealed(vaultId, id, (ik) =>
+				crypto.sealDataRecord(ik, id, FIRST_VERSION, plain)
+			);
+		else {
+			const at = await currentKey(vaultId, id, revision);
+			const data = await crypto.sealDataRecord(
+				at.key.handle,
+				id,
+				at.key.version,
+				plain
+			);
+			saved = (
+				await proven(() =>
+					api.updateItem(id, at.revision, {
+						data,
+						schemaVersion: SCHEMA_VERSION,
+					})
+				)
+			).revision;
+		}
+		const entry = {
+			id,
+			vaultId,
+			revision: saved,
+			deletedAt: null,
+			record: plain,
+		};
+		if (mine === epoch) records.value.set(id, entry);
+		return entry;
+	}
+
+	/// For the data store only: moves record `id` to the trash of its vault.
+	async function trashRecord(id: string) {
+		const mine = epoch;
+		const entry = records.value.get(id);
+		if (!entry) throw new Error('ITEM_NOT_FOUND');
+		const { revision } = await proven(() =>
+			api.trashItem(id, entry.revision)
+		);
+		if (mine === epoch)
+			records.value.set(id, {
+				...entry,
+				revision,
+				deletedAt: new Date().toISOString(),
+			});
+	}
 
 	async function purge(id: string) {
 		const revision = (unreadable.value.get(id) ?? current(id)).revision;
@@ -1072,6 +1221,8 @@ export const useItemsStore = defineStore('items', () => {
 
 	return {
 		vaults,
+		dataVaults,
+		records,
 		items,
 		unreadable,
 		locked,
@@ -1096,6 +1247,9 @@ export const useItemsStore = defineStore('items', () => {
 		vaultKey,
 		openVaultKeys,
 		createVault,
+		createDataVault,
+		putRecord,
+		trashRecord,
 		renameVault,
 		deleteVault,
 		deleteLockedVault,

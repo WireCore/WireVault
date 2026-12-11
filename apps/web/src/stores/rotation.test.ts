@@ -61,6 +61,7 @@ const orgApi = vi.hoisted(() => ({
 // one (wired up below), so the vault key link rules run for real.
 const items = vi.hoisted(() => ({
 	vaults: [] as object[],
+	dataVaults: [] as object[],
 	openVaultKeys: vi.fn(),
 	load: vi.fn(),
 }));
@@ -360,6 +361,7 @@ function fakeVault(
 				teamId: null,
 				exposedAt: null,
 				keyStale: server.keyStale,
+				data: false,
 				rotating: server.rotating && {
 					...server.rotating,
 					fromGrant: {
@@ -476,6 +478,7 @@ beforeEach(() => {
 		handles.delete(h);
 	});
 	items.vaults = [];
+	items.dataVaults = [];
 	items.load.mockResolvedValue(undefined);
 	rotationApi.rekey.mockResolvedValue(undefined);
 	rotationApi.rotateTeam.mockResolvedValue(undefined);
@@ -1342,6 +1345,7 @@ function emptyVaults(ids: string[]) {
 			exposedAt: null,
 			keyStale: true,
 			rotating: null,
+			data: false,
 		})),
 		items: [],
 		folders: [],
@@ -1452,6 +1456,7 @@ test('a team rotation re-wraps the new key of a rotating vault only when it came
 					via: 'member',
 					teamId: null,
 					exposedAt: null,
+					data: false,
 					rotating: {
 						by: 'u2',
 						heartbeatAt: new Date().toISOString(),
@@ -1970,4 +1975,34 @@ test('a keyStale private vault rotates with its new key wrapped only to the own 
 	items.vaults = [vaultInfo({ orgId: null })];
 	await useRotationStore().run();
 	expect(rotationApi.startRotation).not.toHaveBeenCalled();
+});
+
+test('data vaults rotate too, an org one only for its owners and admins (DV-ROLE for members)', async () => {
+	// A member holds manage on the org data vault through the team grant.
+	fakeVault(1, { history: 0 });
+	orgs.orgs = [org({ role: 'member' })];
+	items.dataVaults = [vaultInfo()];
+	await useRotationStore().run();
+	expect(rotationApi.getRotation).not.toHaveBeenCalled();
+	expect(rotationApi.startRotation).not.toHaveBeenCalled();
+
+	// An admin of the org rotates it.
+	freshPinia();
+	vi.clearAllMocks();
+	fakeVault(1, { history: 0 });
+	orgs.orgs = [org({ role: 'admin' })];
+	items.dataVaults = [vaultInfo()];
+	await useRotationStore().run();
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
+
+	// The own private data vault rotates whatever the org role.
+	freshPinia();
+	vi.clearAllMocks();
+	fakeVault(1, { history: 0, own: true });
+	orgs.orgs = [org({ role: 'member' })];
+	items.dataVaults = [vaultInfo({ orgId: null })];
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
 });

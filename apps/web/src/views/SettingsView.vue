@@ -12,6 +12,7 @@
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import LockedVaults from '../components/vault/LockedVaults.vue';
+	import TemplateList from '../components/types/TemplateList.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
 	import { useErrorText } from '../components/vault/errorText';
 	import { errorCode } from '../lib/errors';
@@ -209,6 +210,12 @@
 		</form>
 
 		<LockedVaults />
+
+		<section class="flex flex-col gap-4">
+			<h2 class="text-lg font-semibold">{{ t('types.title') }}</h2>
+			<p>{{ t('types.hint') }}</p>
+			<TemplateList :scope="{ kind: 'user' }" />
+		</section>
 
 		<TwoFactorSettings />
 
