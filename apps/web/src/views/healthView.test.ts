@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import en from '../locales/en.json';
+import { en } from '../locales';
 
 const run = vi.hoisted(() => vi.fn());
 const clearExposure = vi.hoisted(() => vi.fn());

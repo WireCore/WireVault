@@ -3,8 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import type { TemplateDefJs } from '@wirevault/core-wasm';
-import en from '../../locales/en.json';
-import de from '../../locales/de.json';
+import { de, en } from '../../locales';
 
 const crypto = vi.hoisted(() => ({ dataRecordToJson: vi.fn() }));
 // The data vaults as the items store holds them after a load.

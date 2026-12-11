@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
-import en from '../../locales/en.json';
+import { en } from '../../locales';
 
 const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
 vi.mock('@wirecore/wirelayer-vue', async (original) => ({

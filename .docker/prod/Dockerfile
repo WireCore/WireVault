@@ -35,6 +35,7 @@ COPY apps/server/prisma/ ./apps/server/prisma
 COPY apps/web/package.json ./apps/web/
 COPY packages/core-wasm/package.json ./packages/core-wasm/
 COPY packages/client/package.json ./packages/client/
+COPY packages/ui/package.json ./packages/ui/
 RUN npm ci
 
 COPY . .

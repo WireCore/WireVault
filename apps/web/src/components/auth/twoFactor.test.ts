@@ -3,8 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import en from '../../locales/en.json';
-import de from '../../locales/de.json';
+import { de, en } from '../../locales';
 
 const authClient = vi.hoisted(() => ({
 	signIn: { email: vi.fn() },

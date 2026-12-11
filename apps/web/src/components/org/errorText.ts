@@ -3,7 +3,7 @@ import { errorCode } from '@wirevault/client/lib/errors';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useTeamsStore } from '@wirevault/client/stores/teams';
-import { useErrorText } from '../vault/errorText';
+import { useErrorText } from '@wirevault/ui/errorText';
 
 /// Like `useErrorText`, but O-LM (the last manager of a vault) names the
 /// vaults and T-LK (the last holder of a team key) the teams, which come in

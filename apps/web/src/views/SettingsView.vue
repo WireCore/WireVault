@@ -15,7 +15,7 @@
 	import SessionList from '../components/settings/SessionList.vue';
 	import TemplateList from '../components/types/TemplateList.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
-	import { useErrorText } from '../components/vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
 	import { useSessionStore } from '@wirevault/client/stores/session';

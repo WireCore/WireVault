@@ -14,8 +14,8 @@
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
-	import { useErrorText } from './errorText';
-	import { useTypeLabels } from './itemTypes';
+	import { useErrorText } from '@wirevault/ui/errorText';
+	import { useTypeLabels } from '@wirevault/ui/itemTypes';
 	import { canWrite, diffItems } from './model';
 
 	type Version = { revision: number; createdAt: string; item: ItemJs };

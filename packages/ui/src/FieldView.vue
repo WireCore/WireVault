@@ -1,0 +1,194 @@
+<script setup lang="ts">
+	import { computed, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		CopyButton,
+		Markdown,
+	} from '@wirecore/wirelayer-vue';
+	import type { FieldJs } from '@wirevault/core-wasm';
+	import TotpCode from './TotpCode.vue';
+
+	type SshKey = {
+		privateKey: string | null;
+		publicKey: string;
+		fingerprint: string;
+		keyType: string;
+		comment?: string;
+	};
+
+	const props = defineProps<{
+		field: FieldJs;
+		label: string;
+		leak?: number;
+	}>();
+	// Fired when the user copies a value.
+	const emit = defineEmits<{ copied: [] }>();
+	// The SSH key export is the caller's (the web app downloads files).
+	defineSlots<{ 'ssh-export'?(props: { ssh: SshKey }): unknown }>();
+	const { t } = useI18n();
+
+	const revealed = ref(false);
+	const text = computed(() =>
+		typeof props.field.value === 'string' ? props.field.value : ''
+	);
+	// Only web links become links: no `javascript:` from a shared item.
+	const href = computed(() => {
+		try {
+			const url = new URL(text.value);
+			return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+		} catch {
+			return '';
+		}
+	});
+	const ssh = computed(() => props.field.value as SshKey);
+	const address = computed(() => {
+		const a = (props.field.value ?? {}) as Record<string, string>;
+		return [
+			a.street,
+			[a.postalCode, a.city].filter(Boolean).join(' '),
+			a.region,
+			a.country,
+		].filter(Boolean);
+	});
+	const SIMPLE = [
+		'text',
+		'email',
+		'phone',
+		'number',
+		'date',
+		'monthYear',
+		'select',
+		'reference',
+	];
+	const known = computed(() =>
+		[
+			...SIMPLE,
+			'concealed',
+			'url',
+			'multiline',
+			'totp',
+			'boolean',
+			'address',
+			'sshKey',
+		].includes(props.field.type)
+	);
+	const copyLabel = (what: string) => t('vault.copy', { label: what });
+</script>
+
+<template>
+	<div :data-testid="`field-${field.id}`" class="flex flex-col gap-1">
+		<span class="text-sm font-medium">{{ label }}</span>
+		<Alert v-if="leak" status="warn" data-testid="leak-notice">{{
+			t('health.leakNotice', { count: leak }, leak)
+		}}</Alert>
+		<p v-if="!known">{{ t('vault.unsupportedField') }}</p>
+
+		<template v-else-if="field.type === 'sshKey'">
+			<template v-if="ssh">
+				<span>{{ t('vault.sshType') }}: {{ ssh.keyType }}</span>
+				<span class="break-all"
+					>{{ t('vault.sshFingerprint') }}:
+					{{ ssh.fingerprint }}</span
+				>
+				<CopyButton
+					:value="ssh.publicKey"
+					show-value
+					:label="copyLabel(t('vault.sshPublic'))"
+					@click="emit('copied')"
+				/>
+				<slot name="ssh-export" :ssh="ssh" />
+				<div v-if="ssh.privateKey" class="flex flex-col gap-1">
+					<span class="text-sm">{{ t('vault.sshPrivate') }}</span>
+					<pre
+						v-if="revealed"
+						class="break-all whitespace-pre-wrap"
+						>{{ ssh.privateKey }}</pre>
+					<span v-else>••••••••</span>
+					<div class="flex gap-2">
+						<Button
+							variant="secondary"
+							@click="revealed = !revealed"
+							>{{
+								revealed ? t('vault.hide') : t('vault.show')
+							}}</Button
+						>
+						<CopyButton
+							:value="ssh.privateKey"
+							:label="copyLabel(t('vault.sshPrivate'))"
+							@click="emit('copied')"
+						/>
+					</div>
+				</div>
+			</template>
+		</template>
+
+		<template v-else-if="field.type === 'totp'">
+			<TotpCode :secret="text" :label="label" @copied="emit('copied')" />
+		</template>
+
+		<div
+			v-else-if="field.type === 'concealed'"
+			class="flex items-center gap-2"
+		>
+			<span class="font-mono break-all">{{
+				revealed ? text : '••••••••'
+			}}</span>
+			<Button variant="secondary" @click="revealed = !revealed">{{
+				revealed ? t('vault.hide') : t('vault.show')
+			}}</Button>
+			<CopyButton
+				:value="text"
+				:label="copyLabel(label)"
+				@click="emit('copied')"
+			/>
+		</div>
+
+		<div
+			v-else-if="field.type === 'multiline'"
+			class="flex items-start gap-2"
+		>
+			<Markdown :source="text" class="grow" />
+			<CopyButton
+				:value="text"
+				:label="copyLabel(label)"
+				@click="emit('copied')"
+			/>
+		</div>
+		<span v-else-if="field.type === 'boolean'">{{
+			field.value ? t('vault.yes') : t('vault.no')
+		}}</span>
+		<div
+			v-else-if="field.type === 'address'"
+			class="flex items-start gap-2"
+		>
+			<div class="grow">
+				<div v-for="line in address" :key="line">{{ line }}</div>
+			</div>
+			<CopyButton
+				:value="address.join('\n')"
+				:label="copyLabel(label)"
+				@click="emit('copied')"
+			/>
+		</div>
+
+		<div v-else class="flex items-center gap-2">
+			<a
+				v-if="field.type === 'url' && href"
+				:href="href"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="break-all underline"
+				>{{ text }}</a
+			>
+			<span v-else class="break-all">{{ text }}</span>
+			<CopyButton
+				v-if="text"
+				:value="text"
+				:label="copyLabel(label)"
+				@click="emit('copied')"
+			/>
+		</div>
+	</div>
+</template>

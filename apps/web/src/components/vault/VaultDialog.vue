@@ -12,7 +12,7 @@
 		useItemsStore,
 		type VaultInfo,
 	} from '@wirevault/client/stores/items';
-	import { useErrorText } from './errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 
 	// A new vault of the org `orgId`, or the new name of `vault`.
 	const props = defineProps<{

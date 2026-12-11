@@ -1,0 +1,203 @@
+{
+	"vault": {
+		"show": "Anzeigen",
+		"hide": "Verbergen",
+		"unsupportedField": "Dieses Feld wird von dieser Version nicht unterstützt.",
+		"totpRemaining": "noch {seconds} s",
+		"totpInvalid": "Das Geheimnis des Einmalpassworts ist ungültig.",
+		"copy": "{label} kopieren",
+		"yes": "Ja",
+		"no": "Nein",
+		"sshType": "Schlüsseltyp",
+		"sshFingerprint": "Fingerabdruck",
+		"sshPublic": "Öffentlicher Schlüssel",
+		"sshPrivate": "Privater Schlüssel"
+	},
+	"health": {
+		"leakNotice": "In {count} bekanntem Datenleck gefunden. Du solltest es ändern. | In {count} bekannten Datenlecks gefunden. Du solltest es ändern."
+	},
+	"errors": {
+		"generic": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
+		"I-RQ": "Für ein neues Konto ist eine Einladung nötig.",
+		"I-IV": "Diese Einladung ist ungültig, abgelaufen oder schon benutzt.",
+		"I-EM": "Diese Einladung wurde für eine andere E-Mail-Adresse ausgestellt.",
+		"R-BUSY": "Der Server ist ausgelastet. Bitte versuche es gleich noch einmal.",
+		"USER_ALREADY_EXISTS": "Mit dieser E-Mail-Adresse gibt es schon ein Konto.",
+		"INVALID_EMAIL_OR_PASSWORD": "E-Mail oder Login-Passwort ist falsch.",
+		"EMAIL_NOT_VERIFIED": "Bitte bestätige zuerst deine E-Mail-Adresse.",
+		"PASSWORD_TOO_SHORT": "Das Login-Passwort ist zu kurz.",
+		"PASSWORD_TOO_LONG": "Das Login-Passwort ist zu lang.",
+		"INVALID_TOKEN": "Dieser Reset-Link ist ungültig oder abgelaufen.",
+		"META_TOO_LARGE": "Zu viele oder zu lange Tags (höchstens 50 Tags mit je 64 Zeichen).",
+		"FOLDER_NAME_TOO_LONG": "Der Ordnername ist zu lang (höchstens 200 Zeichen).",
+		"F-CY": "Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner verschoben werden.",
+		"IT-TR": "Nur Einträge im Papierkorb können endgültig gelöscht werden.",
+		"S-CF": "Das wurde gerade woanders geändert. Bitte neu laden und erneut versuchen.",
+		"A-PK": "Dieses Konto meldet sich mit einem Passkey an.",
+		"O-NF": "Diese Organisation gibt es nicht, oder du bist kein Mitglied.",
+		"O-NK": "Die Organisation hat noch keine Schlüssel.",
+		"O-KE": "Die Organisationsschlüssel gibt es schon.",
+		"O-LM": "Danach hätte ein Vault niemanden mehr, der es verwaltet.",
+		"O-LK": "Niemand sonst hat den Organisationsschlüssel. Lass ihn zuerst einen anderen Admin erhalten.",
+		"K-PR": "Diese Änderung braucht deinen entsperrten Tresor. Entsperre ihn und versuche es erneut.",
+		"O-VE": "Die Organisation hat noch Vaults. Lösche sie zuerst.",
+		"M-NK": "Dieses Mitglied hat noch keinen Schlüssel. Versuch es später noch einmal.",
+		"M-VER": "Der Schlüssel dieses Mitglieds hat sich geändert. Versuch es noch einmal.",
+		"M-KE": "Dieses Mitglied hat schon einen Schlüssel.",
+		"G-EX": "Dieser Zugriff besteht schon.",
+		"G-NF": "Diesen Zugriff gibt es nicht.",
+		"KR-NF": "Diese Anfrage gibt es nicht.",
+		"KR-GONE": "Diese Anfrage ist nicht mehr gültig.",
+		"A-2FA": "Richte zuerst die Zwei-Faktor-Anmeldung ein.",
+		"RC-D36": "Account-Recovery braucht „Admins sehen alle Vaults“. Schalte zuerst Recovery aus oder lass diesen Schalter an.",
+		"RC-OFF": "Account-Recovery ist für diese Organisation aus.",
+		"PV-EX": "Diese Organisation hat schon einen Provisioner.",
+		"PV-NF": "Diese Organisation hat keinen Provisioner.",
+		"PV-ROLE": "Die Rolle des Provisioners lässt sich nicht ändern.",
+		"A-RA": "Bitte bestätige noch einmal dein Login-Passwort.",
+		"V-IP": "Dieser Wert ist nicht erlaubt.",
+		"T-NF": "Dieses Team gibt es nicht, oder du bist nicht darin.",
+		"T-ALL": "Das Team „Alle Mitglieder“ lässt sich nicht ändern: Es hat immer alle Mitglieder der Organisation.",
+		"T-VG": "Dieses Team hat noch Zugriff auf Tresore. Entziehe ihm zuerst den Zugriff auf diese Tresore.",
+		"T-LK": "Danach hätte ein Team niemanden mehr, der seinen Schlüssel öffnen kann.",
+		"T-MEM": "Nur Mitglieder der Organisation können in ein Team.",
+		"T-EX": "Ein Team mit diesem Namen gibt es schon.",
+		"T-NK": "Dieses Team hat noch keinen Schlüssel und kann keinen Zugriff bekommen.",
+		"RO-RUN": "Ein anderes Gerät rotiert diesen Tresor gerade. Versuche es in einigen Minuten erneut.",
+		"RO-INC": "Die Rotation ist noch nicht vollständig. Versuche es erneut.",
+		"RO-SET": "Wer Zugriff hat, hat sich während der Vorbereitung geändert. Versuche es erneut.",
+		"RO-ORD": "Zuerst muss der Organisationsschlüssel oder ein Team-Schlüssel rotiert werden. Das geschieht automatisch.",
+		"RO-VER": "Der Schlüssel dieses Tresors hat sich inzwischen geändert (Rotation). Lade die Seite neu, um zu synchronisieren, und versuche es dann erneut.",
+		"ROTATION_KEY_MISSING": "Dieses Gerät kann den Schlüssel, den es für die Rotation braucht, nicht öffnen. Wer während einer Rotation Zugriff bekommt, kann erst schreiben, wenn sie fertig ist. Lade neu oder versuche es später erneut.",
+		"ROTATION_KEY_MISMATCH": "Der neue Tresorschlüssel passt nicht zu dem, den der Server angekündigt hat. Es wurde nichts geändert. Frage einen Verwalter des Tresors.",
+		"ROTATION_NAME": "Der Name des Tresors ließ sich nicht auf den neuen Schlüssel umstellen.",
+		"ROTATION_ITEM": "Ein Eintrag lässt sich nicht auf den neuen Schlüssel umstellen.",
+		"ROTATION_CONFLICT": "Ein Eintrag hat sich während der Rotation immer wieder geändert. Versuche es erneut.",
+		"ROTATION_RECIPIENTS": "Die Liste, wer Zugriff hat, passt nicht zu dem, was dieses Gerät kennt. Es wurde nichts geändert. Lade neu und versuche es erneut.",
+		"RC-NW": "Account-Recovery ist für dich in dieser Organisation noch nicht eingerichtet.",
+		"RC-NF": "Diese Wiederherstellungsanfrage gibt es nicht.",
+		"RC-SELF": "Deine eigene Wiederherstellung kannst du nicht bestätigen.",
+		"RC-GONE": "Diese Wiederherstellungsanfrage gilt nicht mehr.",
+		"K-VER": "Dein Kontoschlüssel hat sich inzwischen geändert. Lade neu und versuche es erneut.",
+		"K-PEND": "Es wartet schon eine Wiederherstellung, oder keine mehr. Lade neu und versuche es erneut.",
+		"RL": "Zu viele Versuche. Bitte warte eine Minute und versuche es erneut.",
+		"RECOVERY_MISMATCH": "Die Daten passen nicht zusammen. Es wurde nichts bestätigt.",
+		"META_LOCKED": "Tags und Ordner dieses Eintrags sind gesperrt, bis du deinen alten Schlüssel zurückholst.",
+		"SEALED_KEY_INVALID": "Die Daten des Servers zum alten Schlüssel passen nicht. Es wurde nichts geändert.",
+		"K-SEAL": "Gesperrte Daten eines älteren Kontoschlüssels müssen zuerst zurückgeholt oder aufgegeben werden.",
+		"K-SET": "Deine Zugriffe haben sich zwischendurch geändert. Versuche es erneut.",
+		"ROTATE_UNKNOWN": "Es ist nicht sicher, ob dein Kontoschlüssel erneuert wurde, darum wurde dieses Gerät gesperrt. Entsperre erneut mit deinem Master-Passwort und erzeuge danach in den Einstellungen neue Recovery-Codes.",
+		"ROTATION_BUSY": "Auf diesem Gerät werden gerade Schlüssel rotiert. Versuche es gleich noch einmal.",
+		"ROTATE_UNREADABLE": "Einige deiner Schlüssel lassen sich mit deinem Kontoschlüssel nicht öffnen. Es wurde nichts geändert.",
+		"CONFLICT": "Jemand hat das inzwischen geändert. Es wurde neu geladen: versuche es noch einmal.",
+		"DV-ROLE": "Nur Owner und Admins ändern die Vorlagen und Collections der Organisation.",
+		"DV-EX": "Das Datenvault gibt es, es lässt sich auf diesem Gerät aber noch nicht öffnen.",
+		"TEAM_KEY_NOT_READY": "Die Eintragstypen und Collections der Organisation sind noch nicht verfügbar: Der Schlüssel des Teams „Alle Mitglieder“ ist auf diesem Gerät noch nicht bereit. Versuche es später noch einmal.",
+		"DV-OP": "Das geht bei einem Datenvault nicht.",
+		"IOM-ORG": "Nur Einträge aus Vaults der Organisation kommen in ihre Collections.",
+		"S-NF": "Diese Sitzung gibt es nicht mehr.",
+		"S-CUR": "Die aktuelle Sitzung beendest du über Abmelden.",
+		"A-OFF": "Diese Instanz meldet über WireCloud an: Das verwaltest du dort.",
+		"WC-MG": "Mitglieder und Teams dieser Organisation verwaltest du in WireCloud.",
+		"WC-SUS": "WireCloud hat diesen Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
+		"WC-LIM": "Die Grenze des Tarifs ist erreicht."
+	},
+	"templates": {
+		"login": {
+			"name": "Zugangsdaten",
+			"fields": {
+				"username": "Benutzername",
+				"password": "Passwort",
+				"url": "Webseite",
+				"totp": "Einmalpasswort",
+				"notes": "Notizen"
+			}
+		},
+		"note": {
+			"name": "Notiz",
+			"fields": {
+				"notes": "Notizen"
+			}
+		},
+		"card": {
+			"name": "Karte",
+			"fields": {
+				"cardholder": "Karteninhaber",
+				"number": "Kartennummer",
+				"expiry": "Ablaufdatum",
+				"cvv": "Sicherheitscode",
+				"pin": "PIN",
+				"notes": "Notizen"
+			}
+		},
+		"identity": {
+			"name": "Identität",
+			"fields": {
+				"firstName": "Vorname",
+				"lastName": "Nachname",
+				"email": "E-Mail",
+				"phone": "Telefon",
+				"address": "Adresse",
+				"birthDate": "Geburtsdatum",
+				"company": "Firma",
+				"notes": "Notizen"
+			}
+		},
+		"sshKey": {
+			"name": "SSH-Schlüssel",
+			"fields": {
+				"key": "Schlüssel",
+				"notes": "Notizen"
+			}
+		},
+		"apiCredential": {
+			"name": "API-Zugang",
+			"fields": {
+				"token": "Token",
+				"username": "Benutzername",
+				"url": "URL",
+				"expires": "Läuft ab",
+				"notes": "Notizen"
+			}
+		},
+		"sections": {
+			"env": "Umgebungsvariablen"
+		}
+	},
+	"editor": {
+		"generator": {
+			"title": "Passwort erzeugen",
+			"password": "Passwort",
+			"passphrase": "Passphrase",
+			"length": "Länge (4 bis 128)",
+			"lower": "Kleinbuchstaben",
+			"upper": "Großbuchstaben",
+			"digits": "Ziffern",
+			"symbols": "Sonderzeichen",
+			"avoidAmbiguous": "Ähnlich aussehende Zeichen vermeiden (0 O 1 l I)",
+			"words": "Wörter (3 bis 20)",
+			"separator": "Trenner",
+			"capitalize": "Wörter großschreiben",
+			"includeNumber": "Zahl anhängen",
+			"entropy": "Etwa {bits} Bit Entropie",
+			"invalid": "Diese Optionen sind nicht gültig.",
+			"again": "Neu erzeugen",
+			"apply": "Übernehmen"
+		}
+	},
+	"types": {
+		"unknown": "Unbekannter Typ"
+	},
+	"wirecloud": {
+		"suspendedWrite": {
+			"org": "WireCloud hat diese Organisation gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
+			"private": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern."
+		},
+		"limit": "Höchstzahl an {limit} in diesem Tarif erreicht: {max}.",
+		"limits": {
+			"vaults": "Vaults",
+			"items": "Einträge",
+			"members": "Mitglieder"
+		}
+	}
+}

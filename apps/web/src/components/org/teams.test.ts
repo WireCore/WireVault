@@ -3,8 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import type { OrgRole } from '@wirevault/client/lib/vaultApi';
-import en from '../../locales/en.json';
-import de from '../../locales/de.json';
+import { de, en } from '../../locales';
 
 const teamApi = vi.hoisted(() => ({
 	listTeamMembers: vi.fn(),

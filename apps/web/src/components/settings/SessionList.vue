@@ -9,7 +9,7 @@
 		revokeSession,
 		type SessionDto,
 	} from '@wirevault/client/lib/sessionApi';
-	import { useErrorText } from '../vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 
 	const { t } = useI18n();
 	const errorText = useErrorText();

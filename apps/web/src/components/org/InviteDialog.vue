@@ -14,7 +14,7 @@
 		listInvitations,
 		type InvitationDto,
 	} from '@wirevault/client/lib/orgApi';
-	import { useErrorText } from '../vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 
 	// Inline form and the list of invitations (not an overlay).
 	// Without SMTP (`mail` false) nobody gets a mail: the link is shown here.

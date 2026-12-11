@@ -16,7 +16,7 @@
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import { readQr } from '../../lib/qr';
 	import { isEditable } from './editorModel';
-	import GeneratorDialog from './GeneratorDialog.vue';
+	import GeneratorDialog from '@wirevault/ui/GeneratorDialog.vue';
 	import SshKeyField from './SshKeyField.vue';
 
 	// `fixed`: a field of the item's template, named by the template.

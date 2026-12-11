@@ -6,7 +6,7 @@
 	import AuthForm from '../components/AuthForm.vue';
 	import AuthLayout from '../components/AuthLayout.vue';
 	import Fingerprint from '../components/org/Fingerprint.vue';
-	import { useErrorText } from '../components/vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { authClient } from '../lib/authClient';
 	import { orgCall } from '@wirevault/client/lib/orgAuth';
 	import {

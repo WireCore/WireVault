@@ -1,0 +1,203 @@
+{
+	"vault": {
+		"show": "Show",
+		"hide": "Hide",
+		"unsupportedField": "This field is not supported by this version.",
+		"totpRemaining": "{seconds} s remaining",
+		"totpInvalid": "The one-time password secret is not valid.",
+		"copy": "Copy {label}",
+		"yes": "Yes",
+		"no": "No",
+		"sshType": "Key type",
+		"sshFingerprint": "Fingerprint",
+		"sshPublic": "Public key",
+		"sshPrivate": "Private key"
+	},
+	"health": {
+		"leakNotice": "Found in {count} known data breach. Consider changing it. | Found in {count} known data breaches. Consider changing it."
+	},
+	"errors": {
+		"generic": "Something went wrong. Please try again.",
+		"I-RQ": "An invitation is required to create an account.",
+		"I-IV": "This invitation is invalid, expired or already used.",
+		"I-EM": "This invitation was issued for a different email address.",
+		"R-BUSY": "The server is busy. Please try again in a moment.",
+		"USER_ALREADY_EXISTS": "An account with this email address already exists.",
+		"INVALID_EMAIL_OR_PASSWORD": "Email or login password is wrong.",
+		"EMAIL_NOT_VERIFIED": "Please confirm your email address first.",
+		"PASSWORD_TOO_SHORT": "The login password is too short.",
+		"PASSWORD_TOO_LONG": "The login password is too long.",
+		"INVALID_TOKEN": "This reset link is invalid or has expired.",
+		"META_TOO_LARGE": "Too many or too long tags (at most 50 tags of 64 characters).",
+		"FOLDER_NAME_TOO_LONG": "The folder name is too long (at most 200 characters).",
+		"F-CY": "A folder cannot be moved into itself or one of its subfolders.",
+		"IT-TR": "Only items in the trash can be deleted permanently.",
+		"S-CF": "This was just changed elsewhere. Please reload and try again.",
+		"A-PK": "This account signs in with a passkey.",
+		"O-NF": "This organisation does not exist or you are not a member.",
+		"O-NK": "The organisation has no keys yet.",
+		"O-KE": "The organisation keys exist already.",
+		"O-LM": "This would leave a vault without anyone who can manage it.",
+		"O-LK": "Nobody else holds the organisation key yet. First let another admin receive the organisation key.",
+		"K-PR": "This change needs your unlocked vault. Unlock it and try again.",
+		"O-VE": "The organisation still has vaults. Delete them first.",
+		"M-NK": "This member has no key yet. Try again later.",
+		"M-VER": "This member's key has changed. Try again.",
+		"M-KE": "This member has a key already.",
+		"G-EX": "This access exists already.",
+		"G-NF": "This access does not exist.",
+		"KR-NF": "This request does not exist.",
+		"KR-GONE": "This request is no longer valid.",
+		"A-2FA": "Set up two-factor sign-in first.",
+		"RC-D36": "Account recovery needs admins to see all vaults. Turn off recovery first, or leave that switch on.",
+		"RC-OFF": "Account recovery is off for this organisation.",
+		"PV-EX": "This organisation has a provisioner already.",
+		"PV-NF": "This organisation has no provisioner.",
+		"PV-ROLE": "The role of the provisioner cannot be changed.",
+		"A-RA": "Please confirm your login password again.",
+		"V-IP": "This value is not allowed.",
+		"T-NF": "This team does not exist or you are not in it.",
+		"T-ALL": "The all-members team cannot be changed: it always has every member of the organisation.",
+		"T-VG": "This team still has access to vaults. Remove its access from those vaults first.",
+		"T-LK": "This would leave a team without anyone who can open its key.",
+		"T-MEM": "Only members of the organisation can be in a team.",
+		"T-EX": "A team with this name exists already.",
+		"T-NK": "This team has no key yet and cannot be given access.",
+		"RO-RUN": "Another device is rotating this vault right now. Try again in a few minutes.",
+		"RO-INC": "The rotation is not complete yet. Try again.",
+		"RO-SET": "Who has access changed while the rotation was prepared. Try again.",
+		"RO-ORD": "The organisation key or a team key has to be rotated first. This happens automatically.",
+		"RO-VER": "The key of this vault changed in the meantime (rotation). Reload the page to sync, then try again.",
+		"ROTATION_KEY_MISSING": "This device cannot open the key it needs for the rotation. Members who got access during a rotation can only write once it is finished. Reload or try again later.",
+		"ROTATION_KEY_MISMATCH": "The new vault key does not match the one the server announced. Nothing was changed. Ask a manager of the vault.",
+		"ROTATION_NAME": "The vault name could not be moved to the new key.",
+		"ROTATION_ITEM": "An item cannot be moved to the new key.",
+		"ROTATION_CONFLICT": "An item kept changing during the rotation. Try again.",
+		"ROTATION_RECIPIENTS": "The list of who has access does not match what this device knows. Nothing was changed. Reload and try again.",
+		"RC-NW": "Account recovery is not set up yet for you in this organisation.",
+		"RC-NF": "This recovery request does not exist.",
+		"RC-SELF": "You cannot approve your own recovery.",
+		"RC-GONE": "This recovery request is no longer valid.",
+		"K-VER": "Your account key changed in the meantime. Reload and try again.",
+		"K-PEND": "A recovery is waiting already, or none is waiting any more. Reload and try again.",
+		"RL": "Too many attempts. Please wait a minute and try again.",
+		"RECOVERY_MISMATCH": "The data does not match. Nothing was approved.",
+		"META_LOCKED": "The tags and folder of this item are locked until you restore your old key.",
+		"SEALED_KEY_INVALID": "The server's data for the old key does not fit. Nothing was changed.",
+		"K-SEAL": "Locked data of an older account key must be restored or given up first.",
+		"K-SET": "Your access changed in the meantime. Try again.",
+		"ROTATE_UNKNOWN": "It is not certain whether your account key was renewed, so this device was locked. Unlock again with your master password, then create new recovery codes in Settings.",
+		"ROTATION_BUSY": "Keys are being rotated on this device right now. Try again in a moment.",
+		"ROTATE_UNREADABLE": "Some of your keys do not open with your account key. Nothing was changed.",
+		"CONFLICT": "Someone changed this meanwhile. It was reloaded: try again.",
+		"DV-ROLE": "Only owners and admins change the templates and collections of the organisation.",
+		"DV-EX": "The data vault exists but cannot be opened on this device yet.",
+		"TEAM_KEY_NOT_READY": "The organisation's item types and collections are not available yet: the key of the team “All members” is not ready on this device. Try again later.",
+		"DV-OP": "This is not possible for a data vault.",
+		"IOM-ORG": "Only items of the organisation's vaults go into its collections.",
+		"S-NF": "This session does not exist any more.",
+		"S-CUR": "You sign out of the current session with Sign out.",
+		"A-OFF": "This instance signs in through WireCloud: manage this there.",
+		"WC-MG": "Members and teams of this organisation are managed in WireCloud.",
+		"WC-SUS": "WireCloud has suspended this area: you can read and export, but not change anything.",
+		"WC-LIM": "The plan’s limit is reached."
+	},
+	"templates": {
+		"login": {
+			"name": "Login",
+			"fields": {
+				"username": "Username",
+				"password": "Password",
+				"url": "Website",
+				"totp": "One-time password",
+				"notes": "Notes"
+			}
+		},
+		"note": {
+			"name": "Note",
+			"fields": {
+				"notes": "Notes"
+			}
+		},
+		"card": {
+			"name": "Card",
+			"fields": {
+				"cardholder": "Cardholder",
+				"number": "Card number",
+				"expiry": "Expiry",
+				"cvv": "Security code",
+				"pin": "PIN",
+				"notes": "Notes"
+			}
+		},
+		"identity": {
+			"name": "Identity",
+			"fields": {
+				"firstName": "First name",
+				"lastName": "Last name",
+				"email": "Email",
+				"phone": "Phone",
+				"address": "Address",
+				"birthDate": "Date of birth",
+				"company": "Company",
+				"notes": "Notes"
+			}
+		},
+		"sshKey": {
+			"name": "SSH key",
+			"fields": {
+				"key": "Key",
+				"notes": "Notes"
+			}
+		},
+		"apiCredential": {
+			"name": "API credential",
+			"fields": {
+				"token": "Token",
+				"username": "Username",
+				"url": "URL",
+				"expires": "Expires",
+				"notes": "Notes"
+			}
+		},
+		"sections": {
+			"env": "Environment variables"
+		}
+	},
+	"editor": {
+		"generator": {
+			"title": "Generate a password",
+			"password": "Password",
+			"passphrase": "Passphrase",
+			"length": "Length (4 to 128)",
+			"lower": "Lowercase letters",
+			"upper": "Uppercase letters",
+			"digits": "Digits",
+			"symbols": "Symbols",
+			"avoidAmbiguous": "Avoid look-alike characters (0 O 1 l I)",
+			"words": "Words (3 to 20)",
+			"separator": "Separator",
+			"capitalize": "Capitalize words",
+			"includeNumber": "Add a number",
+			"entropy": "About {bits} bits of entropy",
+			"invalid": "These options are not valid.",
+			"again": "Generate again",
+			"apply": "Use this"
+		}
+	},
+	"types": {
+		"unknown": "Unknown type"
+	},
+	"wirecloud": {
+		"suspendedWrite": {
+			"org": "WireCloud has suspended this organisation: you can read and export, but not change anything.",
+			"private": "WireCloud has suspended your private area: you can read and export, but not change anything."
+		},
+		"limit": "This plan’s limit for {limit} is reached: {max}.",
+		"limits": {
+			"vaults": "vaults",
+			"items": "items",
+			"members": "members"
+		}
+	}
+}

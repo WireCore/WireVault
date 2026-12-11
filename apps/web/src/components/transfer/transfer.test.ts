@@ -9,8 +9,7 @@ import type {
 	HistoryEntryDto,
 	ImportItem,
 } from '@wirevault/client/lib/vaultApi';
-import en from '../../locales/en.json';
-import de from '../../locales/de.json';
+import { de, en } from '../../locales';
 
 const MIB = 1024 * 1024;
 const crypto = vi.hoisted(() => ({

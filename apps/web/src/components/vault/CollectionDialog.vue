@@ -14,7 +14,7 @@
 		type DataEntry,
 		type DataScope,
 	} from '@wirevault/client/stores/data';
-	import { useErrorText } from './errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 
 	const props = defineProps<{
 		mode: 'new' | 'rename' | 'delete';

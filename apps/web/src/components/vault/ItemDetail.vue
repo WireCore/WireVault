@@ -16,10 +16,10 @@
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import CollectionAssign from './CollectionAssign.vue';
-	import { useErrorText } from './errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldView from './FieldView.vue';
 	import HistoryDialog from './HistoryDialog.vue';
-	import { plain, useTypeLabels } from './itemTypes';
+	import { plain, useTypeLabels } from '@wirevault/ui/itemTypes';
 	import { NO_META, canWrite, folderOptions } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();

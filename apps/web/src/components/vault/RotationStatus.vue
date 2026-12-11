@@ -4,7 +4,7 @@
 	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useRotationStore } from '@wirevault/client/stores/rotation';
-	import { useErrorText } from './errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 
 	// The rotation of a vault, team, org or own membership key (`id`: the
 	// org for membership): running (with progress, when this device

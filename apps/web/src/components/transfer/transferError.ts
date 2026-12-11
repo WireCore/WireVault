@@ -1,7 +1,7 @@
 import { useI18n } from 'vue-i18n';
 import { errorCode } from '@wirevault/client/lib/errors';
 import { ImportBatchError } from '../../lib/transfer';
-import { useErrorText } from '../vault/errorText';
+import { useErrorText } from '@wirevault/ui/errorText';
 
 /// Text for a failed export or import: the core's stable codes (and the row
 /// of a format error) first, then the server's codes, else generic.

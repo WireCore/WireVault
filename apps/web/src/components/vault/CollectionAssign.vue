@@ -8,7 +8,7 @@
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
-	import { useErrorText } from './errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { canWrite } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();

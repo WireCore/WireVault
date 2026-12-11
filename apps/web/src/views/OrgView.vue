@@ -18,7 +18,7 @@
 	import RecoveryRequests from '../components/org/RecoveryRequests.vue';
 	import TeamList from '../components/org/TeamList.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
-	import { useErrorText } from '../components/vault/errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 	import { listMembers, type MemberDto } from '@wirevault/client/lib/orgApi';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';

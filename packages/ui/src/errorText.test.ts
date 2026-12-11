@@ -2,8 +2,8 @@ import { expect, test } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { ApiError } from '@wirevault/client/lib/errors';
-import en from '../../locales/en.json';
-import de from '../../locales/de.json';
+import en from './locales/en.json';
+import de from './locales/de.json';
 import { useErrorText } from './errorText';
 
 function texts(locale: 'en' | 'de', errors: unknown[]) {

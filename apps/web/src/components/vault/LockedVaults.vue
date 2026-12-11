@@ -17,7 +17,7 @@
 	} from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
-	import { useErrorText } from './errorText';
+	import { useErrorText } from '@wirevault/ui/errorText';
 
 	// Shown while an older account key is sealed (after an account recovery):
 	// what only it opens is listed here and can be restored or given up.

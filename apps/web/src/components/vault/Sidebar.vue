@@ -11,7 +11,7 @@
 	import type { Folder, VaultInfo } from '@wirevault/client/stores/items';
 	import type { OrgInfo } from '@wirevault/client/stores/orgs';
 	import type { Filter } from './model';
-	import { BUILTIN_TYPES } from './itemTypes';
+	import { BUILTIN_TYPES } from '@wirevault/ui/itemTypes';
 	import RotationStatus from './RotationStatus.vue';
 	import {
 		useDataStore,
