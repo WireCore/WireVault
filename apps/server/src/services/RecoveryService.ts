@@ -85,7 +85,7 @@ async function assertKeyHolder(
 /// own recovery wrap to the current org key; with the own open request.
 export async function recoveryOrgs(userId: string) {
 	const members = await prisma.member.findMany({
-		where: { userId },
+		where: { userId, dormantAt: null },
 		include: {
 			organization: { include: { orgKey: true } },
 			membershipKey: true,
@@ -195,6 +195,7 @@ async function mailKeyHolders(
 		where: { id: orgId },
 		include: {
 			members: {
+				where: { dormantAt: null },
 				include: { user: true, orgKeyGrants: { where: { keyId } } },
 			},
 		},
@@ -347,7 +348,7 @@ export async function approve(userId: string, id: string, privateWrap: string) {
 			},
 			include: { organization: true },
 		});
-		if (!caller) {
+		if (!caller || caller.dormantAt) {
 			throw new HttpError(404, ErrorCodes.RECOVERY_REQUEST_NOT_FOUND);
 		}
 		const orgKey = await tx.orgKey.findUnique({
@@ -431,7 +432,7 @@ export async function deleteRequest(
 					},
 				},
 			});
-			if (!caller) throw notFound();
+			if (!caller || caller.dormantAt) throw notFound();
 			const orgKey = await tx.orgKey.findUnique({
 				where: { orgId: found.orgId },
 			});

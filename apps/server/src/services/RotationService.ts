@@ -99,15 +99,38 @@ async function locked<T>(
 	);
 }
 
+/// The vault's active grants but those of dormant members.
+async function grantsToRotate(tx: Tx, vault: Vault) {
+	const dormant = vault.ownerOrgId
+		? await tx.member.findMany({
+				where: {
+					organizationId: vault.ownerOrgId,
+					dormantAt: { not: null },
+				},
+				select: { id: true },
+			})
+		: [];
+	return {
+		vaultId: vault.id,
+		state: 'active',
+		NOT: {
+			granteeType: 'member',
+			granteeId: { in: dormant.map((m) => m.id) },
+		},
+	} satisfies Prisma.VaultGrantWhereInput;
+}
+
 /// Everyone the new vault key goes to: each grantee of the vault once (any
 /// key version), with the role of its newest grant and its current key: a
 /// member's membership key, a team's team key, the org key, the owner's
 /// account key (private vault). A stale team or
 /// org key must be rotated first: 409 RO-ORD. A stale membership key is
-/// wrapped to as usual: its member's own rotation re-wraps the grant.
+/// wrapped to as usual: its member's own rotation re-wraps the grant. A
+/// dormant member gets nothing (`grantsToRotate`): their grants go with the
+/// old version.
 async function recipientsOf(tx: Tx, vault: Vault) {
 	const grants = await tx.vaultGrant.findMany({
-		where: { vaultId: vault.id, state: 'active' },
+		where: await grantsToRotate(tx, vault),
 		orderBy: [{ keyVersion: 'asc' }, { createdAt: 'asc' }],
 	});
 	// The newest grant of each grantee wins.
@@ -433,7 +456,7 @@ export function complete(
 			throw refused(ErrorCodes.ROTATION_INCOMPLETE, { remaining: left });
 		}
 		const grants = await tx.vaultGrant.findMany({
-			where: { vaultId, state: 'active' },
+			where: await grantsToRotate(tx, vault),
 		});
 		const key = (g: { granteeType: string; granteeId: string }) =>
 			`${g.granteeType}:${g.granteeId}`;

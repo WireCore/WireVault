@@ -187,7 +187,7 @@ async function memberGrantee(
 	membershipKeyId?: number
 ) {
 	const member = await tx.member.findFirst({
-		where: { id: memberId, organizationId: orgId },
+		where: { id: memberId, organizationId: orgId, dormantAt: null },
 		include: {
 			membershipKey: true,
 			user: { select: { name: true, email: true } },

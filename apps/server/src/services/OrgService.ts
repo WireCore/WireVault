@@ -26,8 +26,8 @@ export const invitationLink = (id: string) =>
 	`${(PUBLIC_URL ?? '').replace(/\/+$/, '')}/invite/org/${id}`;
 
 /// The caller's membership: 404 O-NF for everyone who is not a member (it
-/// tells nothing about the organisation), 403 A-NATR for a plain member where
-/// `managersOnly`.
+/// tells nothing about the organisation), a dormant member included, 403
+/// A-NATR for a plain member where `managersOnly`.
 export async function requireMember(
 	userId: string,
 	orgId: string,
@@ -37,7 +37,9 @@ export async function requireMember(
 	const member = await client.member.findUnique({
 		where: { organizationId_userId: { organizationId: orgId, userId } },
 	});
-	if (!member) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
+	if (!member || member.dormantAt) {
+		throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
+	}
 	if (managersOnly && !isManager(member.role)) {
 		throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
 	}
@@ -83,8 +85,15 @@ export async function lastManagerViolations(
 		...(opts.excludeMemberId ? [{ granteeId: opts.excludeMemberId }] : []),
 		...(grant ? [grant] : []),
 	];
+	// A dormant member manages nothing.
+	const dormant = (
+		await tx.member.findMany({
+			where: { organizationId: orgId, dormantAt: { not: null } },
+			select: { id: true },
+		})
+	).map((m) => m.id);
 	const teamKeys = await tx.teamKey.findMany({
-		where: { team: { organizationId: orgId } },
+		where: { team: { organizationId: orgId, dormantAt: null } },
 		include: { team: { select: { keyGrants: true } } },
 	});
 	const heldTeams = (without?: string) =>
@@ -93,9 +102,10 @@ export async function lastManagerViolations(
 				k.team.keyGrants.some(
 					(g) =>
 						g.keyId === k.keyId &&
-						(g.granteeType === 'member'
-							? g.granteeId !== without
-							: policyOn)
+						(g.granteeType === 'org'
+							? policyOn
+							: g.granteeType === 'member' &&
+								g.granteeId !== without)
 				)
 			)
 			.map((k) => k.teamId);
@@ -113,6 +123,9 @@ export async function lastManagerViolations(
 							granteeType: 'member',
 							role: 'manage',
 							state: 'active',
+							...(dormant.length > 0 && {
+								granteeId: { notIn: dormant },
+							}),
 							...(exclude.length > 0 ? { NOT: exclude } : {}),
 						},
 					},
@@ -213,6 +226,7 @@ export async function requestOrgKey(tx: Tx, orgId: string, memberId?: string) {
 		where: {
 			organizationId: orgId,
 			...(memberId ? { id: memberId } : {}),
+			dormantAt: null,
 			role: { in: ['owner', 'admin'] },
 			membershipKey: { isNot: null },
 			orgKeyGrants: { none: { keyId: orgKey.keyId } },
@@ -252,6 +266,21 @@ export async function requestVaultOrg(tx: Tx, orgId: string, keyId: number) {
 	});
 }
 
+/// The organisation comes from WireCloud (has an `ExternalRef`): only there
+/// can memberships and wraps be dormant.
+export const managed = async (orgId: string) =>
+	(await prisma.externalRef.count({
+		where: { entityType: 'org', localId: orgId },
+	})) > 0;
+
+/// Who may use an org key grant: an owner or admin who is not dormant (a
+/// WireCloud demotion or revocation keeps the grant, see
+/// `WireCloudSyncService`).
+export const activeManager = {
+	dormantAt: null,
+	role: { in: ['owner', 'admin'] },
+};
+
 /// 409 O-LK: the member holds the only grant of the current org key while
 /// others stay in the organisation, who could then never open it again.
 export async function assertNotSoleKeyHolder(
@@ -262,12 +291,17 @@ export async function assertNotSoleKeyHolder(
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) return;
 	const holders = await tx.orgKeyGrant.findMany({
-		where: { orgId, keyId: orgKey.keyId },
+		// Not by role: a demotion is checked again after the plugin wrote it.
+		where: { orgId, keyId: orgKey.keyId, member: { dormantAt: null } },
 		select: { memberId: true },
 	});
 	if (holders.length !== 1 || holders[0].memberId !== memberId) return;
 	const others = await tx.member.count({
-		where: { organizationId: orgId, id: { not: memberId } },
+		where: {
+			organizationId: orgId,
+			id: { not: memberId },
+			dormantAt: null,
+		},
 	});
 	if (others > 0) throw new HttpError(409, ErrorCodes.ORG_LAST_KEY_HOLDER);
 }
@@ -276,7 +310,7 @@ export async function assertNotSoleKeyHolder(
 /// every team key with an org wrap, while D36 is on every org vault with an
 /// org grant and every membership key ever wrapped to an org key (whatever
 /// the policy now: the holder could open the wrap while it existed).
-async function orgKeyLost(tx: Tx, orgId: string) {
+export async function orgKeyLost(tx: Tx, orgId: string) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) return;
 	await tx.orgKey.update({ where: { orgId }, data: { stale: true } });
@@ -416,29 +450,39 @@ async function releaseRest(member: MemberRef) {
 	});
 }
 
-/// After the plugin added the member: into the all-members team, in the
-/// transaction of its audit event. Never the provisioner: it gets only the
-/// teams an admin adds it to.
+/// After the plugin added the member: `join` under the org lock.
 export async function joined(member: MemberRef, actorUserId: string) {
-	const orgId = member.organizationId;
-	const request = authRequest.getStore();
 	await prisma.$transaction(async (tx) => {
-		await lockOrg(tx, orgId);
-		const all = await tx.team.findFirst({
-			where: { organizationId: orgId, kind: 'all' },
-		});
-		const service = await tx.user.count({
-			where: { id: member.userId, serviceOrgId: { not: null } },
-		});
-		if (all && !service) await addMember(tx, all, member, actorUserId);
-		await record(tx, {
-			orgId,
-			actorUserId,
-			action: 'member.join',
-			targetType: 'member',
-			targetId: member.id,
-			request,
-		});
+		await lockOrg(tx, member.organizationId);
+		await join(tx, member, actorUserId);
+	});
+}
+
+/// A new (or woken) member: into the all-members team, in the transaction of
+/// its audit event (with `data`). Never the provisioner: it gets only the
+/// teams an admin adds it to. Call it under the org lock.
+export async function join(
+	tx: Tx,
+	member: MemberRef,
+	actorUserId: string | null,
+	data?: Record<string, unknown>
+) {
+	const orgId = member.organizationId;
+	const all = await tx.team.findFirst({
+		where: { organizationId: orgId, kind: 'all' },
+	});
+	const service = await tx.user.count({
+		where: { id: member.userId, serviceOrgId: { not: null } },
+	});
+	if (all && !service) await addMember(tx, all, member, actorUserId, data);
+	await record(tx, {
+		orgId,
+		actorUserId,
+		action: 'member.join',
+		targetType: 'member',
+		targetId: member.id,
+		data,
+		request: authRequest.getStore(),
 	});
 }
 
@@ -576,7 +620,7 @@ export async function listMembers(userId: string, orgId: string) {
 	const caller = await requireMember(userId, orgId);
 	const orgKey = await prisma.orgKey.findUnique({ where: { orgId } });
 	const members = await prisma.member.findMany({
-		where: { organizationId: orgId },
+		where: { organizationId: orgId, dormantAt: null },
 		include: {
 			user: { select: { name: true, email: true, serviceOrgId: true } },
 			membershipKey: true,

@@ -1,5 +1,5 @@
 import prisma from 'database';
-import { isManager } from 'services/OrgService';
+import { activeManager, isManager, managed } from 'services/OrgService';
 import { ensureAllMembersTeam } from 'services/TeamService';
 import { folderDto, itemDto, metaDto, orgMetaDto } from 'utils/dto';
 import { toBase64 } from 'utils/http';
@@ -38,7 +38,7 @@ export async function sync(userId: string) {
 /// team at the first sync of an owner or admin.
 async function listOrgs(userId: string) {
 	const members = await prisma.member.findMany({
-		where: { userId },
+		where: { userId, dormantAt: null },
 		include: {
 			organization: { include: { orgKey: true } },
 			membershipKey: true,
@@ -110,6 +110,20 @@ async function listOrgs(userId: string) {
 					},
 				},
 				teams,
+				// For owners and admins of an organisation from WireCloud:
+				// false while nobody who may use it holds the current org key.
+				...(manager &&
+					(await managed(org.id)) && {
+						keyHeldByActive:
+							!key ||
+							(await prisma.orgKeyGrant.count({
+								where: {
+									orgId: org.id,
+									keyId: key.keyId,
+									member: activeManager,
+								},
+							})) > 0,
+					}),
 				pendingKeyRequests: await prisma.keyRequest.count({
 					where: {
 						orgId: org.id,
@@ -134,7 +148,7 @@ async function listTeams(
 	viaOrg: boolean
 ) {
 	const teams = await prisma.team.findMany({
-		where: { organizationId: orgId },
+		where: { organizationId: orgId, dormantAt: null },
 		include: {
 			key: true,
 			members: { where: { userId: m.userId }, select: { id: true } },
