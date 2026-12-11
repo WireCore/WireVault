@@ -85,6 +85,13 @@ docker compose cp wirevault_dev:/workspace/target/release/wirevault ./wirevault-
 gh release upload X.Y.Z ./wirevault-X.Y.Z-linux-x86_64
 ```
 
+The web E2E job in `ci.yml` does not build the CLI yet. Before the repository
+goes public (when the gated jobs start running), add a step
+`cargo build --release --locked -p wirevault-cli` to that job before
+`npx -w @wirevault/web playwright test`. Without it `provisioner.spec.ts`
+fails with `ENOENT`, and because `release.yml` runs `ci.yml` as its gate, the
+release fails too.
+
 ## First release: dry run, then final
 
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
