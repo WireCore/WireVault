@@ -524,9 +524,12 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 	server.orgMetas = [
 		{ itemId: 'i2', data: 'om-i2', itemKeyVersion: 1, revision: 4 },
 	];
-	crypto.openUserData.mockResolvedValue({ collections: ['c1', 'cx'] });
+	// `cnew`: made elsewhere after this load; unknown here, so it stays.
+	crypto.openUserData.mockResolvedValue({
+		collections: ['c1', 'cx', 'cnew'],
+	});
 	crypto.openItemOrgMeta.mockImplementation(async (_k, data: string) => ({
-		collections: data === 'om-i2' ? ['oc1', 'ox'] : ['ox', 'oc9'],
+		collections: data === 'om-i2' ? ['oc1', 'ox'] : ['ox', 'oc9', 'c1'],
 	}));
 	crypto.sealUserData.mockResolvedValue('wv1.xc20p.m.m');
 	crypto.sealItemOrgMeta.mockResolvedValue('wv1.xc20p.o.o');
@@ -536,7 +539,7 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 	const data = useDataStore();
 	await items.load();
 	// Kept as stored; a trashed collection is no collection any more.
-	expect(items.metas.get('i1')?.collections).toEqual(['c1', 'cx']);
+	expect(items.metas.get('i1')?.collections).toEqual(['c1', 'cx', 'cnew']);
 	expect(items.orgMetas.get('i2')?.collections).toEqual(['oc1', 'ox']);
 	expect(data.collections(user).map((c) => c.id)).toEqual(['c1', 'c2']);
 	expect(data.collections(org).map((c) => c.id)).toEqual(['oc1']);
@@ -545,16 +548,16 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 		.calls[0] as unknown[];
 	expect([envelope, itemId, version]).toEqual(['om-i2', 'i2', 1]);
 
-	// Any write of the own meta drops unknown ids.
+	// Any write of the own meta drops the ids of trashed collections only.
 	await items.setMeta('i1', { favorite: true });
 	expect(crypto.sealUserData.mock.lastCall?.[4]).toMatchObject({
 		favorite: true,
-		collections: ['c1'],
+		collections: ['c1', 'cnew'],
 	});
 	expect(api.putMeta).toHaveBeenLastCalledWith('i1', 'wv1.xc20p.m.m', 2);
 	await items.setCollection('i1', 'c2', true);
 	expect(crypto.sealUserData.mock.lastCall?.[4]).toMatchObject({
-		collections: ['c1', 'c2'],
+		collections: ['c1', 'cnew', 'c2'],
 	});
 	expect(api.putMeta).toHaveBeenLastCalledWith('i1', 'wv1.xc20p.m.m', 3);
 
@@ -568,8 +571,9 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 		{ data: 'wv1.xc20p.o.o', itemKeyVersion: 1 },
 		4
 	);
-	// Changed elsewhere meanwhile: the change goes on top of the stored one,
-	// whose unknown ids are dropped too.
+	// Changed elsewhere meanwhile: the change goes on top of the stored one.
+	// An id not loaded here yet (`oc9`) stays; a trashed one and one of
+	// another scope (the personal `c1`) go.
 	api.putOrgMeta.mockRejectedValueOnce(
 		apiError('S-CF', 409, {
 			current: {
@@ -583,16 +587,30 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 	api.putOrgMeta.mockResolvedValueOnce({ revision: 8 });
 	await items.setCollection('i2', 'oc1', true);
 	expect(crypto.sealItemOrgMeta).toHaveBeenLastCalledWith(itemKey, 'i2', 1, {
-		collections: ['oc1'],
+		collections: ['oc9', 'oc1'],
 	});
 	expect(api.putOrgMeta).toHaveBeenLastCalledWith(
 		'i2',
 		{ data: 'wv1.xc20p.o.o', itemKeyVersion: 1 },
 		7
 	);
-	expect(items.orgMetas.get('i2')?.collections).toEqual(['oc1']);
+	expect(items.orgMetas.get('i2')?.collections).toEqual(['oc9', 'oc1']);
 	// An org collection only for an item of that org's vaults.
 	await expect(items.setCollection('i1', 'oc1', true)).rejects.toThrow(
 		'IOM-ORG'
 	);
+
+	// The item key moved on elsewhere (RO-VER): one reload, one retry on
+	// the reloaded state.
+	const syncs = api.sync.mock.calls.length;
+	api.putOrgMeta.mockRejectedValueOnce(apiError('RO-VER', 409));
+	api.putOrgMeta.mockResolvedValueOnce({ revision: 5 });
+	await items.setCollection('i2', 'oc1', false);
+	expect(api.sync).toHaveBeenCalledTimes(syncs + 1);
+	expect(api.putOrgMeta).toHaveBeenLastCalledWith(
+		'i2',
+		{ data: 'wv1.xc20p.o.o', itemKeyVersion: 1 },
+		4
+	);
+	expect(items.orgMetas.get('i2')?.collections).toEqual([]);
 });
