@@ -344,7 +344,14 @@
 		},
 		"changeType": "Change type",
 		"required": "Required",
-		"requiredMissing": "Fill in the required fields: {fields}"
+		"requiredMissing": "Fill in the required fields: {fields}",
+		"match": "URL matching",
+		"matchModes": {
+			"domain": "Domain and subdomains",
+			"host": "This host only",
+			"regex": "Regular expression (whole URL)",
+			"never": "Never fill"
+		}
 	},
 	"twoFactor": {
 		"title": "Two-factor sign-in",

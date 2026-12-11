@@ -51,6 +51,7 @@ fn user_data_kind(kind: &str) -> Result<UserDataKind, JsError> {
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
+export type MatchMode = 'domain' | 'host' | 'regex' | 'never';
 export interface FieldJs {
     id: string;
     type: string;
@@ -58,6 +59,7 @@ export interface FieldJs {
     label: string | null;
     value?: unknown;
     options?: string[];
+    match?: MatchMode;
     [unknown: string]: unknown;
 }
 export interface SectionJs {

@@ -10,6 +10,7 @@ mod vault;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use wirevault_core::account::{self, SecretWrap, WrapKind};
+use wirevault_core::item::{self, MatchMode, PublicSuffix};
 use wirevault_core::{CoreError, breach, crypto, ssh};
 
 fn key32(key: &[u8]) -> Result<&[u8; 32], JsError> {
@@ -241,4 +242,40 @@ pub fn lock_all() {
 #[wasm_bindgen(js_name = hasKey)]
 pub fn has_key(handle: u32) -> bool {
     handles::contains(handle)
+}
+
+/// The registrable-domain lookup the caller passes in (the extension: `tldts`).
+struct JsSuffix<'a>(&'a js_sys::Function);
+
+impl PublicSuffix for JsSuffix<'_> {
+    fn registrable_domain(&self, host: &str) -> Option<String> {
+        // A throwing lookup counts as "none": exact-host matching.
+        self.0
+            .call1(&JsValue::NULL, &JsValue::from_str(host))
+            .ok()?
+            .as_string()
+    }
+}
+
+#[wasm_bindgen(js_name = urlMatches)]
+pub fn url_matches(
+    value: &str,
+    #[wasm_bindgen(unchecked_param_type = "MatchMode")] mode: JsValue,
+    page_url: &str,
+    #[wasm_bindgen(unchecked_param_type = "(host: string) => string | null")]
+    registrable_domain: &js_sys::Function,
+) -> Result<bool, JsError> {
+    let mode: MatchMode =
+        serde_wasm_bindgen::from_value(mode).map_err(|_| core_err(CoreError::ItemInvalid))?;
+    Ok(item::url_matches(
+        value,
+        mode,
+        page_url,
+        &JsSuffix(registrable_domain),
+    ))
+}
+
+#[wasm_bindgen(js_name = isHttpDowngrade)]
+pub fn is_http_downgrade(value: &str, page_url: &str) -> bool {
+    item::is_http_downgrade(value, page_url)
 }

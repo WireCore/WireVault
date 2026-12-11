@@ -1,7 +1,7 @@
 import type { FieldJs } from '@wirevault/core-wasm';
 
 /// The types a user can add to an item. `file` and `passkey` are left out:
-/// this client cannot edit them (it only keeps them).
+/// this client cannot create them (it keeps them; a passkey can be removed).
 export const FIELD_TYPES = [
 	'text',
 	'concealed',

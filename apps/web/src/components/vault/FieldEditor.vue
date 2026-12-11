@@ -38,6 +38,16 @@
 	// or removed. Unknown types stay as they are.
 	const custom = computed(() => !props.fixed && field.value.label !== null);
 	const known = computed(() => isEditable(field.value));
+	// Passkeys come from the extension: shown and removed here, never edited.
+	const passkey = computed(() =>
+		field.value.type === 'passkey'
+			? (field.value.value as {
+					rpId: string;
+					userName: string;
+					createdAt: string;
+				})
+			: null
+	);
 	const text = computed(() =>
 		typeof field.value.value === 'string' ? field.value.value : ''
 	);
@@ -64,8 +74,10 @@
 	const INPUT_TYPES: Record<string, string> = {
 		email: 'email',
 		phone: 'tel',
-		url: 'url',
 	};
+	const matchItems = (['domain', 'host', 'regex', 'never'] as const).map(
+		(value) => ({ value, label: t(`editor.matchModes.${value}`) })
+	);
 
 	const generating = ref(false);
 
@@ -154,7 +166,7 @@
 			/>
 			<span v-else class="text-sm font-medium">{{ label }}</span>
 			<Button
-				v-if="custom && known"
+				v-if="(custom && known) || passkey"
 				variant="secondary"
 				:data-testid="`remove-${field.id}`"
 				@click="emit('remove')"
@@ -162,7 +174,18 @@
 			>
 		</div>
 
-		<p v-if="!known" class="text-sm">{{ t('editor.unsupportedField') }}</p>
+		<template v-if="passkey">
+			<span>{{ t('vault.passkeyRp') }}: {{ passkey.rpId }}</span>
+			<span>{{ t('vault.passkeyUser') }}: {{ passkey.userName }}</span>
+			<span
+				>{{ t('vault.passkeyCreated') }}:
+				{{ new Date(passkey.createdAt).toLocaleDateString() }}</span
+			>
+		</template>
+
+		<p v-else-if="!known" class="text-sm">
+			{{ t('editor.unsupportedField') }}
+		</p>
 
 		<template v-else-if="field.type === 'concealed'">
 			<div class="flex gap-2">
@@ -294,6 +317,24 @@
 			:model-value="field.value as never"
 			@update:model-value="setValue"
 		/>
+
+		<div v-else-if="field.type === 'url'" class="flex gap-2">
+			<Input
+				:model-value="text"
+				:type="field.match === 'regex' ? 'text' : 'url'"
+				:data-testid="`value-${field.id}`"
+				:aria-label="label"
+				class="grow"
+				@update:model-value="setValue"
+			/>
+			<NativeSelect
+				:model-value="field.match ?? 'domain'"
+				:items="matchItems"
+				:data-testid="`match-${field.id}`"
+				:aria-label="t('editor.match')"
+				@update:model-value="set({ match: $event as FieldJs['match'] })"
+			/>
+		</div>
 
 		<Input
 			v-else

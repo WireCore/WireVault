@@ -1,0 +1,157 @@
+{
+	"item": {
+		"type": "login",
+		"templateVersion": 1,
+		"title": "Bank",
+		"sections": [
+			{
+				"id": "main",
+				"label": null,
+				"fields": [
+					{
+						"id": "url",
+						"type": "url",
+						"role": null,
+						"label": null,
+						"value": "https://bank.example/login"
+					},
+					{
+						"id": "u2",
+						"type": "url",
+						"role": null,
+						"label": "Admin",
+						"value": "https://admin.bank.example:8443",
+						"match": "host"
+					},
+					{
+						"id": "u3",
+						"type": "url",
+						"role": null,
+						"label": "Portal",
+						"value": "https://portal\\.bank\\.example/app/.*",
+						"match": "regex"
+					},
+					{
+						"id": "u4",
+						"type": "url",
+						"role": null,
+						"label": "Old",
+						"value": "https://old.bank.example",
+						"match": "never"
+					},
+					{
+						"id": "pk1",
+						"type": "passkey",
+						"role": null,
+						"label": null,
+						"value": {
+							"credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+							"rpId": "bank.example",
+							"userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+							"userName": "alice@bank.example",
+							"userDisplayName": "Alice",
+							"privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgta9Rh2CviZoqLFqOUVuQipRiHrbD+xtIS2JNx3sucHuhRANCAAQpTkC5Xpf1jhJ+7ovcGicMAujpw5caDXEA9escV54i17+v+PSmn0lRo3DL8mUj9PKUTfRlYqe2Jsn6ZVBbIsdZ",
+							"algorithm": -7,
+							"signCount": 0,
+							"createdAt": "2026-12-11T10:00:00Z",
+							"discoverable": true
+						}
+					}
+				]
+			}
+		]
+	},
+	"suffixes": ["example", "test", "io", "github.io", "co.uk"],
+	"matches": [
+		{
+			"value": "https://bank.example",
+			"mode": "domain",
+			"page": "https://login.bank.example/x",
+			"expected": true
+		},
+		{
+			"value": "bank.example",
+			"mode": "domain",
+			"page": "https://bank.example/",
+			"expected": true
+		},
+		{
+			"value": "https://bank.example",
+			"mode": "domain",
+			"page": "https://bank.example.evil.test/",
+			"expected": false
+		},
+		{
+			"value": "https://bank.example",
+			"mode": "domain",
+			"page": "https://bank-example.test/",
+			"expected": false
+		},
+		{
+			"value": "https://a.github.io",
+			"mode": "domain",
+			"page": "https://b.github.io/",
+			"expected": false
+		},
+		{
+			"value": "https://bank.example",
+			"mode": "domain",
+			"page": "https://bank.example@evil.test/",
+			"expected": false
+		},
+		{
+			"value": "http://localhost:3000",
+			"mode": "domain",
+			"page": "http://localhost:4000/",
+			"expected": true
+		},
+		{
+			"value": "https://192.168.0.1",
+			"mode": "domain",
+			"page": "https://192.168.0.2/",
+			"expected": false
+		},
+		{
+			"value": "https://admin.bank.example:8443",
+			"mode": "host",
+			"page": "https://admin.bank.example:8443/",
+			"expected": true
+		},
+		{
+			"value": "https://admin.bank.example:8443",
+			"mode": "host",
+			"page": "https://admin.bank.example/",
+			"expected": false
+		},
+		{
+			"value": "https://bank.example",
+			"mode": "host",
+			"page": "https://www.bank.example/",
+			"expected": false
+		},
+		{
+			"value": "https://portal\\.bank\\.example/app/.*",
+			"mode": "regex",
+			"page": "https://portal.bank.example/app/home",
+			"expected": true
+		},
+		{
+			"value": "https://portal\\.bank\\.example/app/.*",
+			"mode": "regex",
+			"page": "https://evil.test/?https://portal.bank.example/app/",
+			"expected": false
+		},
+		{
+			"value": "(",
+			"mode": "regex",
+			"page": "https://bank.example/",
+			"expected": false
+		},
+		{
+			"value": "https://bank.example",
+			"mode": "never",
+			"page": "https://bank.example/",
+			"expected": false
+		}
+	]
+}

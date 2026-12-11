@@ -141,6 +141,7 @@ pub(crate) fn custom_field(ids: &mut Ids, ty: &str, label: &str, value: Value) -
         label: Some(label.into()),
         value: Some(value),
         options: None,
+        r#match: None,
         extra: Map::new(),
     }
 }

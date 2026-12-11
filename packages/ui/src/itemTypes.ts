@@ -58,7 +58,9 @@ export function useTypeLabels(type: () => string, vaultId: () => string) {
 		fieldLabel: (f: FieldJs) =>
 			fieldOf(f.id)?.label ??
 			f.label ??
-			translated(`templates.${type()}.fields.${f.id}`, f.id),
+			(f.type === 'passkey'
+				? t('vault.passkey')
+				: translated(`templates.${type()}.fields.${f.id}`, f.id)),
 		sectionLabel: (s: SectionJs) =>
 			sectionOf(s.id)?.label ??
 			s.label ??

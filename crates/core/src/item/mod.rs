@@ -2,10 +2,14 @@
 //! custom templates and field-level three-way merge. Platform neutral, no crypto.
 
 mod custom;
+mod matching;
 mod merge;
 mod template;
 
 use crate::CoreError;
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use p256::pkcs8::DecodePrivateKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -15,6 +19,7 @@ pub use custom::{
     change_type, data_record_to_json, missing_required, new_item_from_template, parse_data_record,
     reconcile,
 };
+pub use matching::{MatchMode, PublicSuffix, is_http_downgrade, url_matches};
 pub use merge::{MergeResult, merge};
 pub use template::{Template, TemplateField, TemplateSection, new_item, templates};
 
@@ -23,6 +28,7 @@ const MAX_SECTIONS: usize = 50;
 const MAX_FIELDS: usize = 500;
 const MAX_TITLE_CHARS: usize = 1000;
 const MAX_VALUE_CHARS: usize = 65_536;
+const MAX_PASSKEYS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +69,9 @@ pub struct Field {
     pub value: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<String>>,
+    /// Only on `url` fields; absent means `domain`.
+    #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+    pub r#match: Option<MatchMode>,
     /// Unknown keys of later clients, preserved verbatim.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -110,7 +119,17 @@ fn validate(item: &Item) -> Result<(), CoreError> {
         return Err(CoreError::ItemTooLarge);
     }
     let fields: usize = item.sections.iter().map(|s| s.fields.len()).sum();
-    if item.r#type.is_empty() || item.sections.len() > MAX_SECTIONS || fields > MAX_FIELDS {
+    let passkeys = item
+        .sections
+        .iter()
+        .flat_map(|s| &s.fields)
+        .filter(|f| f.r#type == "passkey")
+        .count();
+    if item.r#type.is_empty()
+        || item.sections.len() > MAX_SECTIONS
+        || fields > MAX_FIELDS
+        || passkeys > MAX_PASSKEYS
+    {
         return Err(CoreError::ItemInvalid);
     }
     // Section and field ids share one namespace (`conflicts` mixes them).
@@ -130,6 +149,16 @@ fn validate(item: &Item) -> Result<(), CoreError> {
 
 fn valid_value(f: &Field) -> bool {
     let v = f.value.as_ref().unwrap_or(&Value::Null);
+    match f.r#match {
+        None => {}
+        Some(_) if f.r#type != "url" => return false,
+        Some(MatchMode::Regex) => {
+            return v
+                .as_str()
+                .is_some_and(|p| matching::compile_regex(p).is_some());
+        }
+        Some(_) => {}
+    }
     let str_of = |v: &Value| v.as_str().map(str::to_owned);
     match f.r#type.as_str() {
         "text" | "concealed" | "url" | "email" | "phone" | "number" | "multiline" | "totp"
@@ -153,8 +182,31 @@ fn valid_value(f: &Field) -> bool {
                     .iter()
                     .all(|k| o.get(*k).is_some_and(Value::is_string))
         }),
+        "passkey" => v.as_object().is_some_and(valid_passkey),
         _ => true, // unknown types are preserved, never rejected
     }
+}
+
+/// A WebAuthn credential the extension created; ES256 only.
+fn valid_passkey(o: &Map<String, Value>) -> bool {
+    let s = |k: &str| o.get(k).and_then(Value::as_str);
+    let id = |k: &str| s(k).is_some_and(|x| URL_SAFE_NO_PAD.decode(x).is_ok_and(|b| !b.is_empty()));
+    let key = s("privateKey")
+        .and_then(|k| STANDARD.decode(k).ok())
+        .is_some_and(|der| p256::SecretKey::from_pkcs8_der(&der).is_ok());
+    o.len() == 10
+        && id("credentialId")
+        && id("userHandle")
+        && s("rpId").is_some_and(|x| !x.is_empty())
+        && s("userName").is_some()
+        && s("userDisplayName").is_some()
+        && key
+        && o.get("algorithm").and_then(Value::as_i64) == Some(-7)
+        && o.get("signCount")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n <= u64::from(u32::MAX))
+        && s("createdAt").is_some_and(valid_timestamp)
+        && o.get("discoverable").is_some_and(Value::is_boolean)
 }
 
 fn digits(s: &str) -> Option<u32> {
@@ -185,4 +237,36 @@ fn valid_date(s: &str) -> bool {
         _ => 31,
     };
     digits(&s[8..]).is_some_and(|d| (1..=max).contains(&d))
+}
+
+/// RFC 3339 date-time: `2026-12-11T10:00:00(.123)?(Z|+01:00)`.
+fn valid_timestamp(s: &str) -> bool {
+    let b = s.as_bytes();
+    let num =
+        |t: &str, i: usize, max: u32| t.get(i..i + 2).and_then(digits).is_some_and(|n| n <= max);
+    let time = b.len() >= 20
+        && s.get(..10).is_some_and(valid_date)
+        && matches!(b[10], b'T' | b't')
+        && (b[13], b[16]) == (b':', b':')
+        && num(s, 11, 23)
+        && num(s, 14, 59)
+        && num(s, 17, 60);
+    if !time {
+        return false;
+    }
+    let mut zone = &s[19..];
+    if let Some(frac) = zone.strip_prefix('.') {
+        let n = frac.bytes().take_while(u8::is_ascii_digit).count();
+        if n == 0 {
+            return false;
+        }
+        zone = &frac[n..];
+    }
+    let z = zone.as_bytes();
+    matches!(zone, "Z" | "z")
+        || (z.len() == 6
+            && matches!(z[0], b'+' | b'-')
+            && z[3] == b':'
+            && num(zone, 1, 23)
+            && num(zone, 4, 59))
 }

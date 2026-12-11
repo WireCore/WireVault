@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 use wirevault_core::CoreError;
-use wirevault_core::item::{Field, Item, Section, merge, new_item, parse, templates, to_json};
+use wirevault_core::item::{
+    Field, Item, MatchMode, Section, merge, new_item, parse, templates, to_json,
+};
 
 fn item(fields: Vec<Field>) -> Item {
     Item {
@@ -25,6 +27,7 @@ fn text(id: &str, v: &str) -> Field {
         label: None,
         value: Some(json!(v)),
         options: None,
+        r#match: None,
         extra: Default::default(),
     }
 }
@@ -106,8 +109,10 @@ fn login_template_has_documented_field_ids_and_roles() {
 
 #[test]
 fn unknown_field_type_and_unknown_keys_survive_parse_and_to_json() {
-    let input = doc(json!([{"id":"p","type":"passkey","role":null,"label":null,
-        "value":{"cred":[1,2,3]},"x":1}]));
+    let input = doc(
+        json!([{"id":"p","type":"futureType","role":null,"label":null,
+        "value":{"cred":[1,2,3]},"x":1}]),
+    );
     let out = to_json(&parse(&input).unwrap()).unwrap();
     let a: Value = serde_json::from_slice(&input).unwrap();
     let b: Value = serde_json::from_slice(&out).unwrap();
@@ -244,7 +249,7 @@ fn merge_keeps_theirs_order_then_appends_new_fields_of_mine() {
 #[test]
 fn merge_keeps_unknown_field_types() {
     let input =
-        doc(json!([{"id":"p","type":"passkey","role":null,"label":null,"value":{"k":1},"x":1}]));
+        doc(json!([{"id":"p","type":"futureType","role":null,"label":null,"value":{"k":1},"x":1}]));
     let base = parse(&input).unwrap();
     let mut mine = base.clone();
     mine.title = "renamed".into();
@@ -365,4 +370,146 @@ fn merge_conflicts_are_sorted() {
     theirs.sections[0].fields[1].value = Some(json!("t"));
     let r = merged(&base, &mine, &theirs);
     assert_eq!(r.conflicts, ["a", "title", "z"]);
+}
+
+fn url_field(value: &str, mode: Value) -> Value {
+    json!({"id":"u","type":"url","role":null,"label":null,"value":value,"match":mode})
+}
+
+#[test]
+fn match_only_on_url_fields() {
+    for mode in ["domain", "host", "regex", "never"] {
+        let input = doc(json!([url_field("https://bank.example", json!(mode))]));
+        let out: Value =
+            serde_json::from_slice(&to_json(&parse(&input).unwrap()).unwrap()).unwrap();
+        assert_eq!(out["sections"][0]["fields"][0]["match"], mode);
+    }
+    for mode in [json!("exact"), json!(""), json!(1), json!("Domain")] {
+        let input = doc(json!([url_field("https://bank.example", mode)]));
+        assert_eq!(parse(&input), Err(CoreError::ItemInvalid));
+    }
+    let on_text = doc(json!([{"id":"a","type":"text","role":null,"label":null,
+        "value":"bank.example","match":"domain"}]));
+    assert_eq!(parse(&on_text), Err(CoreError::ItemInvalid));
+    // Regex: compilable and at most 500 characters.
+    let ok = doc(json!([url_field(&"a".repeat(500), json!("regex"))]));
+    assert!(parse(&ok).is_ok());
+    for bad in [
+        "(".to_string(),
+        "a".repeat(501),
+        r"\w{1000}{1000}".to_string(),
+    ] {
+        let input = doc(json!([url_field(&bad, json!("regex"))]));
+        assert_eq!(parse(&input), Err(CoreError::ItemInvalid), "{bad}");
+    }
+    // The same rules on the way out.
+    let mut i = item(vec![]);
+    i.sections[0].fields.push(Field {
+        r#type: "url".into(),
+        r#match: Some(MatchMode::Regex),
+        ..text("u", "(")
+    });
+    assert_eq!(to_json(&i), Err(CoreError::ItemInvalid));
+    i.sections[0].fields[0].r#type = "text".into();
+    i.sections[0].fields[0].value = Some(json!("x"));
+    assert_eq!(to_json(&i), Err(CoreError::ItemInvalid));
+}
+
+fn passkey() -> Value {
+    json!({
+        "credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+        "rpId": "bank.example",
+        "userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+        "userName": "alice@bank.example",
+        "userDisplayName": "Alice",
+        "privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgta9Rh2CviZoqLFqOUVuQipRiHrbD+xtIS2JNx3sucHuhRANCAAQpTkC5Xpf1jhJ+7ovcGicMAujpw5caDXEA9escV54i17+v+PSmn0lRo3DL8mUj9PKUTfRlYqe2Jsn6ZVBbIsdZ",
+        "algorithm": -7,
+        "signCount": 0,
+        "createdAt": "2026-12-11T10:00:00Z",
+        "discoverable": true
+    })
+}
+
+fn passkeys(values: Vec<Value>) -> Vec<u8> {
+    let fields: Vec<Value> = values
+        .into_iter()
+        .enumerate()
+        .map(|(n, v)| json!({"id":format!("p{n}"),"type":"passkey","role":null,"label":null,"value":v}))
+        .collect();
+    doc(json!(fields))
+}
+
+#[test]
+fn passkey_value_validation() {
+    assert!(parse(&passkeys(vec![passkey()])).is_ok());
+    for (k, v) in [
+        ("createdAt", json!("2026-12-11T10:00:00.123+01:00")),
+        ("createdAt", json!("2026-12-11t10:00:00z")),
+        ("signCount", json!(4_294_967_295u64)),
+        ("userName", json!("")),
+        ("discoverable", json!(false)),
+    ] {
+        let mut p = passkey();
+        p[k] = v.clone();
+        assert!(parse(&passkeys(vec![p])).is_ok(), "{k} {v}");
+    }
+    let mut bad: Vec<(&str, Value)> = vec![
+        ("algorithm", json!(-8)),
+        ("algorithm", json!(-257)),
+        ("algorithm", json!("-7")),
+        ("credentialId", json!("")),
+        ("credentialId", json!("not base64!")),
+        ("credentialId", json!("r_rOr1ZhafnZ93oCDhosMA==")),
+        ("userHandle", json!(null)),
+        ("rpId", json!("")),
+        ("userDisplayName", json!(1)),
+        ("privateKey", json!("")),
+        ("privateKey", json!("bm90IGEga2V5")),
+        ("signCount", json!(-1)),
+        ("signCount", json!(1.5)),
+        ("signCount", json!(4_294_967_296u64)),
+        ("createdAt", json!("2026-12-11")),
+        ("createdAt", json!("2026-12-11T25:00:00Z")),
+        ("createdAt", json!("2026-12-11T10:00:00")),
+        ("createdAt", json!("2026-02-30T10:00:00Z")),
+        ("discoverable", json!("yes")),
+        ("extra", json!(1)),
+    ];
+    for k in [
+        "credentialId",
+        "rpId",
+        "userHandle",
+        "userName",
+        "userDisplayName",
+        "privateKey",
+        "algorithm",
+        "signCount",
+        "createdAt",
+        "discoverable",
+    ] {
+        bad.push((k, Value::Null));
+    }
+    for (k, v) in bad {
+        let mut p = passkey();
+        if v.is_null() && k != "userHandle" {
+            p.as_object_mut().unwrap().remove(k);
+        } else {
+            p[k] = v.clone();
+        }
+        assert_eq!(
+            parse(&passkeys(vec![p])),
+            Err(CoreError::ItemInvalid),
+            "{k} {v}"
+        );
+    }
+    assert_eq!(
+        parse(&passkeys(vec![json!("x")])),
+        Err(CoreError::ItemInvalid)
+    );
+    // At most 8 passkeys per item, across sections.
+    assert!(parse(&passkeys(vec![passkey(); 8])).is_ok());
+    assert_eq!(
+        parse(&passkeys(vec![passkey(); 9])),
+        Err(CoreError::ItemInvalid)
+    );
 }

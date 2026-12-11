@@ -156,6 +156,7 @@ pub fn new_item(item_type: &str) -> Result<Item, CoreError> {
                         label: None,
                         value: Some(empty_value(tf.r#type)),
                         options: None,
+                        r#match: None,
                         extra: Map::new(),
                     })
                     .collect(),
