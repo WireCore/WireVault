@@ -2247,7 +2247,9 @@ type OrgDto = {
 - A **dormant** membership is absent: its organisation is missing from
   `orgs`, and vaults it reached only through that organisation are missing
   from `vaults`. When WireCloud gives the access back, the old keys work
-  again.
+  again unless a rotation replaced them in between; then the org key (owners
+  and admins) and the team keys come through key requests, and direct vault
+  grants have to be given again.
 - A vault of a suspended area stays readable and exportable; a client offers
   no change there.
 
