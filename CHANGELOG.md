@@ -37,6 +37,12 @@ All notable changes to WireVault are documented here. The format follows
 - Account key rotation in the settings, with new recovery codes; other devices
   must unlock again. Membership keys that someone who left could open are
   rotated automatically, and private vaults rotate too.
+- Provisioner: an organisation's service account that hands team keys to new
+  team members around the clock, run as `wirevault provision` (new CLI
+  `crates/cli`, image `wirecore/wirevault-cli`). Owners and admins create it
+  in the organisation settings; `wirevault provision init` turns the one-time
+  setup token into a key file, and its session may call only the routes it
+  needs. Protocol in `docs/CLIENT.md`, operation in `docs/self-hosting.md`.
 
 ### Changed
 

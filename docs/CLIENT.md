@@ -4,8 +4,8 @@ For the desktop app, the CLI and the browser extension, which build on this
 later. Everything here is taken from the running code (Phase 1a: account,
 keys, recovery; 1b: vaults, items, folders, sync; 1c: second factor, vault
 health, export and import; 2a: organisations; 2b: teams and rotation; 2c:
-account recovery and key changes) and has been played through in the browser;
-it is not a statement of intent. Sharing with other users happens only inside
+account recovery and key changes; 2c2: the provisioner) and has been played
+through in the browser; it is not a statement of intent. Sharing with other users happens only inside
 organisations (see [Organisations (2a)](#organisations-2a)).
 
 Sources: `crates/core` (formats and flows, the single implementation of every
@@ -35,6 +35,7 @@ core.
 - [Organisations (2a)](#organisations-2a)
 - [Teams and rotation (2b)](#teams-and-rotation-2b)
 - [Account recovery and key changes (2c)](#account-recovery-and-key-changes-2c)
+- [Provisioner (2c2)](#provisioner-2c2)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -1772,6 +1773,147 @@ one". Client-side errors of the web app: `RECOVERY_MISMATCH` (the request does
 not fit the members list or the opened key), `ROTATE_UNKNOWN` (the outcome of
 an account rotation could not be settled), `ROTATION_BUSY` (the rotation engine
 runs).
+
+### Provisioner (2c2)
+
+An org can run a **provisioner**: a service account that hands team keys to
+new team members around the clock, without an opened web client (D28, D37).
+It is the CLI `wirevault provision` from `crates/cli` (image
+`wirecore/wirevault-cli`); operating it is described in
+[self-hosting](self-hosting.md#11-provisioner). It confirms `team_key`
+requests only: no `org_key`, `vault_org` or `team_org` request, no rotation,
+no recovery.
+
+**Trust boundary (D38).** The provisioner holds a membership key like any
+member and opens every team key of the teams it is added to. Whoever has the
+host it runs on, or its key file, has those team keys and so the team vaults.
+Like a web client it wraps a team key to the membership public key that
+`GET /key-requests` names, i.e. to what the server says. It only wraps a team
+key it opened itself through its own chain (account key → membership key →
+its own team key wrap), never one handed to it otherwise.
+
+### Service account
+
+- `POST /orgs/:orgId/provisioner` (owner or admin; proof, fresh) creates a
+  user `Provisioner` with the address `provisioner-<userId>@service.invalid`,
+  verified, without an `Account` row (no password, passkey or mail sign-in),
+  `User.serviceOrgId` set to the org. It joins the org with role `member`
+  (`409 PV-ROLE` for a role change: it never holds the org key). One per org
+  (`409 PV-EX`). Mails to it are skipped.
+- The answer carries the **setup token** `wvsetup_` + 32 random bytes
+  (base64url), valid 24 h and once. The server stores only `SHA-256(token)`.
+- Removing the provisioner's member row (`remove-member`, like any member)
+  deletes the service account with its tokens and sessions. Deleting the org
+  deletes it too.
+
+### Setup (`wirevault provision init`)
+
+1. Creates the key file (mode 0600, never overwrites one) **before** the token
+   is spent, and a fresh X25519 account key pair.
+2. `POST /service/setup` `{ token, publicKey }` (no session; 5 per minute and
+   address) stores the public key as account key `keyId` 1 (no wraps, no
+   recovery codes) and deletes the setup token in the same transaction:
+   a second or parallel setup gets `401 PV-TOK`. Answer
+   `201 { userId, orgId, memberId, apiToken }`; `apiToken` is `wvapi_` + 32
+   random bytes (base64url), without expiry, stored as SHA-256 only.
+3. Writes the key file:
+
+    ```json
+    {
+    	"version": 1,
+    	"server": "https://vault.example",
+    	"userId": "…",
+    	"orgId": "…",
+    	"memberId": "…",
+    	"apiToken": "wvapi_…",
+    	"privateKey": "<base64, 32 bytes>"
+    }
+    ```
+
+4. Opens a session (below), creates the membership key (`keyId` 1, private
+   half wrapped to its own account public key, never to one from the server)
+   with `PUT /orgs/:orgId/membership-key` and prints its
+   [fingerprint](#fingerprint). The org settings show the same one, so the
+   admin compares both.
+
+### Session exchange
+
+`POST /service/session` `{ token: apiToken }` (no session; 10 per minute and
+address) answers `201 { sessionToken, userId, orgId, memberId, keyId }`, or
+`401 PV-TOK` for anything but a live API token (e.g. after removal). The CLI
+sends `Authorization: Bearer <sessionToken>` (better-auth `bearer` plugin) and
+proves the account key (`POST /keys/me/proof/challenge`, `POST /keys/me/proof`)
+right away. On `401 A-NA` or `403 K-PR` it exchanges and proves again once.
+`assertSecondFactor` (`A-2FA`) does not apply to service accounts.
+
+A service account's session may call only these routes (method and route
+pattern), everything else is `403 PV-SVC`:
+
+| Method | Path                          |
+| ------ | ----------------------------- |
+| GET    | `/keys/me`                    |
+| POST   | `/keys/me/proof/challenge`    |
+| POST   | `/keys/me/proof`              |
+| GET    | `/sync`                       |
+| PUT    | `/orgs/:orgId/membership-key` |
+| GET    | `/key-requests`               |
+| POST   | `/key-requests/:id`           |
+
+`/api/auth/*` with a bearer token is always `403 PV-SVC` (no leaving the org,
+no role change, no sign-out). A stolen API token so reaches the team keys the
+provisioner can open, nothing more.
+
+### The loop (`wirevault provision`)
+
+Every `--interval` seconds (`WIREVAULT_INTERVAL`, default 10, at least 2):
+
+1. `GET /key-requests`. If a `team_key` request names a team key the
+   provisioner has no own wrap of, or it has not opened its keys yet:
+   `GET /sync`, open the membership key (checked against its public key) and
+   the own team key wraps (`wirevault/team-key/v1` AAD as in
+   [2b](#key-chain-1)).
+2. For each `team_key` request whose team key (same `keyId` and public key as
+   the request names) it opened: wrap it to the request's
+   `member.key.publicKey` and `POST /key-requests/:id` `{ envelope }`. Log
+   `confirmed team_key team=<id> member=<id>`. `404`/`409` (`KR-NF`,
+   `KR-GONE`) are logged as skipped. A request whose team key it cannot open
+   (e.g. right after a rotation, while its own `team_key` request is open)
+   is skipped and tried again next round.
+3. The audit event is `keyrequest.fulfill` with the provisioner as actor.
+
+One log line per event on stdout, never a key, token or envelope. Network and
+server errors are logged (`error …`) and the next round tries again.
+
+**Exit codes:** `0` after SIGTERM or SIGINT, `2` for a configuration error
+(key file missing, malformed, readable by group or others, or not the
+account's key: `403 K-PF`), `3` for `401 PV-TOK` at the session exchange (the
+provisioner was removed). It ends then instead of trying again.
+
+**Audit:** `provisioner.create` (actor: the owner or admin),
+`provisioner.setup` (actor: the provisioner), its confirmations as above,
+`member.remove` for its removal.
+
+### Endpoints (2c2)
+
+| Method | Path                       | Who                        | Body                   | Success                                                    |
+| ------ | -------------------------- | -------------------------- | ---------------------- | ---------------------------------------------------------- |
+| POST   | `/orgs/:orgId/provisioner` | owner, admin; proof, fresh | none                   | `201 { memberId, setupToken }`                             |
+| GET    | `/orgs/:orgId/provisioner` | owner, admin; proof        | none                   | `200 { memberId, setUp, membershipPublicKey, lastSeenAt }` |
+| POST   | `/service/setup`           | no session (setup token)   | `{ token, publicKey }` | `201 { userId, orgId, memberId, apiToken }`                |
+| POST   | `/service/session`         | no session (API token)     | `{ token }`            | `201 { sessionToken, userId, orgId, memberId, keyId }`     |
+
+`GET /orgs/:orgId/members` marks the provisioner with `service: true`.
+`lastSeenAt` is the time of its newest session.
+
+### Errors (2c2)
+
+| Code      | HTTP | Meaning                                               |
+| --------- | ---- | ----------------------------------------------------- |
+| `PV-EX`   | 409  | The org has a provisioner already                     |
+| `PV-NF`   | 404  | The org has no provisioner                            |
+| `PV-TOK`  | 401  | The setup or API token is unknown, expired or used up |
+| `PV-SVC`  | 403  | The route is closed to service accounts               |
+| `PV-ROLE` | 409  | A provisioner's role cannot be changed                |
 
 ## Endpoints
 

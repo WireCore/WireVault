@@ -75,6 +75,8 @@ services:
             DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@wirevault_e2e_db:3306/wirevault_e2e
         volumes:
             - .:/workspace
+            # The CLI built in wirevault_dev, for provisioner.spec.ts.
+            - cargo_target:/workspace/target:ro
 
     # Database for the browser tests: throwaway (tmpfs), own credentials.
     wirevault_e2e_db:
