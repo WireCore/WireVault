@@ -10,6 +10,12 @@ sees a plaintext. The contract between the two is
 `AUTH_MODE=local` (the default) is not affected by anything here: the routes
 below do not exist there (404).
 
+`wirecloud` mode is for new instances. Switching an existing `local` instance
+to it is not supported, and nothing migrates: the local ways in are off, a
+WireCloud sign-in with the address of an existing local account is refused
+with `email_conflict` (accounts are never linked by email), and so the data
+of the local accounts cannot be reached.
+
 ## Settings
 
 | Name                           | Required | Default                                    | Meaning                                                                                        |
@@ -156,7 +162,8 @@ alone.
 
 - An event whose `id` was seen, or whose `sequence` is not above the last one
   of its scope (the company; for account events and `org.*` with `account`
-  the account), is `ignored`. So is an event whose company, account or team
+  the account; `membership.snapshot` has a scope `snapshot` of its own), is
+  `ignored`. So is an event whose company, account or team
   WireVault does not know.
 - A malformed event (unknown type, missing or wrong field, unknown role) is
   `rejected` and acknowledged, never retried.
@@ -168,8 +175,8 @@ alone.
 | -------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | `membership.revoked`                   | `company`, `account`                             | The membership becomes dormant                                                                   |
 | `membership.role_changed`              | `company`, `account`, `role`                     | The role changes (as at sign-in); a dormant membership gets it when it wakes                     |
-| `team.member_added`                    | `company`, `account`, `team`, `team_name`        | Into the team (created if needed); an existing membership only                                   |
-| `team.member_removed`                  | `company`, `account`, `team`                     | Out of the team: the team key becomes stale                                                      |
+| `team.member_added`                    | `company`, `account`, `team`, `team_name`        | Into the team (created if needed); an active membership only, a dormant one is skipped           |
+| `team.member_removed`                  | `company`, `account`, `team`                     | Out of the team; the team key becomes stale if the person held a wrap of it                      |
 | `team.deleted`                         | `company`, `team`                                | The team becomes dormant and its members leave it                                                |
 | `org.deleted`                          | `company`                                        | Every membership of the organisation becomes dormant; the organisation and its data stay         |
 | `account.suspended`, `account.deleted` | `account`                                        | Every membership in managed organisations becomes dormant, every session ends; the account stays |
@@ -199,12 +206,17 @@ stay. No route hands out a copy the person may no longer use. The keys the
 person could open become **stale**, so that the next unlocked client that
 may rotate them does so, as after a local removal (2b).
 
-When the person comes back with a newer sign-in, the membership wakes up,
-and the old wraps work again: no new keys are needed.
+When the person comes back with a newer sign-in, the membership wakes up.
+The old wraps work again only if no rotation replaced them in between. The
+stale marking usually has triggered one by then: the person's direct vault
+grants went with the old vault key version (those vaults need to be shared
+again), and the org key (owners and admins) and the team keys come back
+through key requests, as for a new member.
 
 A dormant team is hidden too. Its grants on vaults stay, and owners and
 admins keep reading those vaults through the org key (with "admins see all
-vaults" on).
+vaults" on). A vault rotation leaves a dormant team out: its grant goes with
+the old version, and its stale team key does not hold the rotation back.
 
 Owners and admins of a managed organisation see "Nobody in this
 organisation holds the key" or "Nobody in this team holds the key" when only
@@ -230,7 +242,7 @@ In a managed organisation WireCloud owns members, roles and teams:
 
 `org.suspended` with `company` suspends an organisation, with `account` the
 private area of an account (`WcPlan.suspendedAt`); `org.resumed` frees it.
-A suspended area stays **readable and exportable**. Every write answers
+A suspended area stays **readable and exportable**. These writes answer
 `409 WC-SUS` with `details.scope` `org` or `private`: creating, renaming
 and deleting vaults, creating, changing, trashing, restoring and purging
 items, imports, org collection assignments and vault grants. Key routes,
@@ -259,7 +271,7 @@ against the account's `private_plan`.
   [Reconciliation](#reconciliation-at-sign-in)).
 
 A lowered limit deletes nothing; only growth is refused. The web app names
-the limit ("Your plan allows at most 1 vaults.").
+the limit ("This plan’s limit for vaults is reached: 1.").
 
 ## Limits of revocation
 
