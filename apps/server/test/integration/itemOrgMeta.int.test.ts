@@ -232,7 +232,7 @@ test('rotation with a new item key must reseal org meta', async () => {
 		items: { id: string; orgMeta: unknown }[];
 	}>().items;
 	expect(Object.fromEntries(items.map((i) => [i.id, i.orgMeta]))).toEqual({
-		[itemId]: { data: SEALED, itemKeyVersion: 1 },
+		[itemId]: { data: SEALED, itemKeyVersion: 1, revision: 2 },
 		[bare]: null,
 		[other]: null,
 	});
@@ -253,7 +253,13 @@ test('rotation with a new item key must reseal org meta', async () => {
 	// Under the old item key is malformed.
 	expect(
 		codeOf(
-			await post(rotated(itemId, { data: RESEALED, itemKeyVersion: 1 }))
+			await post(
+				rotated(itemId, {
+					data: RESEALED,
+					itemKeyVersion: 1,
+					revision: 2,
+				})
+			)
 		)
 	).toEqual([400, 'V-IP']);
 
@@ -261,7 +267,7 @@ test('rotation with a new item key must reseal org meta', async () => {
 	// the page was read, a conflict; the rest of the batch is written.
 	const mismatch = await post(
 		rotated(itemId),
-		rotated(bare, { data: RESEALED, itemKeyVersion: 2 }),
+		rotated(bare, { data: RESEALED, itemKeyVersion: 2, revision: 1 }),
 		rotated(other)
 	);
 	expect(mismatch.statusCode).toBe(200);
@@ -283,8 +289,23 @@ test('rotation with a new item key must reseal org meta', async () => {
 		).toMatchObject({ itemKeyVersion: version, vaultKeyVersion: version });
 	}
 
+	// A writer changes it after the page was read: the engine's reseal of
+	// the old one is a conflict and does not overwrite the new one.
+	const CHANGED = 'wv1.xc20p.EEEE.FFFF';
+	expect(
+		(await putOrgMeta(bob, itemId, 2, { data: CHANGED })).statusCode
+	).toBe(200);
+	const stale = await post(
+		rotated(itemId, { data: RESEALED, itemKeyVersion: 2, revision: 2 })
+	);
+	expect(stale.statusCode).toBe(200);
+	expect(stale.json()).toEqual({ conflicts: [itemId], remaining: 2 });
+	expect(
+		await prisma.itemOrgMeta.findUniqueOrThrow({ where: { itemId } })
+	).toMatchObject({ data: CHANGED, itemKeyVersion: 1, revision: 3 });
+
 	const done = await post(
-		rotated(itemId, { data: RESEALED, itemKeyVersion: 2 }),
+		rotated(itemId, { data: RESEALED, itemKeyVersion: 2, revision: 3 }),
 		rotated(bare)
 	);
 	expect(done.statusCode).toBe(200);
@@ -292,13 +313,13 @@ test('rotation with a new item key must reseal org meta', async () => {
 	// A rotation is no change of content: the revision stays.
 	expect(
 		await prisma.itemOrgMeta.findUniqueOrThrow({ where: { itemId } })
-	).toMatchObject({ data: RESEALED, itemKeyVersion: 2, revision: 2 });
+	).toMatchObject({ data: RESEALED, itemKeyVersion: 2, revision: 3 });
 	expect(await prisma.itemOrgMeta.count()).toBe(1);
 
 	// From now on only under the new item key.
-	expect(codeOf(await putOrgMeta(bob, itemId, 2))).toEqual([409, 'RO-VER']);
+	expect(codeOf(await putOrgMeta(bob, itemId, 3))).toEqual([409, 'RO-VER']);
 	expect(
-		(await putOrgMeta(bob, itemId, 2, { itemKeyVersion: 2 })).statusCode
+		(await putOrgMeta(bob, itemId, 3, { itemKeyVersion: 2 })).statusCode
 	).toBe(200);
 });
 

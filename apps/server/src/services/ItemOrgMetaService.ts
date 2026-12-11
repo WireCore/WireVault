@@ -3,10 +3,8 @@ import { ErrorCodes } from 'utils/ErrorCodes';
 import { orgMetaDto } from 'utils/dto';
 import { HttpError } from 'utils/http';
 import { assertRevision } from 'utils/revision';
-import { asItemNotFound } from './ItemService';
+import { asItemNotFound, notFound } from './ItemService';
 import { recheckLocked, requireAccess } from './VaultService';
-
-const notFound = () => new HttpError(404, ErrorCodes.ITEM_NOT_FOUND);
 
 /// Sets which org collections an item of an org vault belongs to (`write`),
 /// sealed with the item key `itemKeyVersion` (409 RO-VER unless it is the

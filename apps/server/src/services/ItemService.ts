@@ -16,7 +16,7 @@ const HISTORY_MAX = 100;
 /// Data plus history of one item, in bytes (base64 text): any item fits alone
 /// in a 4 MiB rotation batch.
 const ITEM_BYTES_MAX = 3_670_016;
-const notFound = () => new HttpError(404, ErrorCodes.ITEM_NOT_FOUND);
+export const notFound = () => new HttpError(404, ErrorCodes.ITEM_NOT_FOUND);
 
 type ItemFields = {
 	itemKey: string;

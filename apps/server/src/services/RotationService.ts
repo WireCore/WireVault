@@ -33,7 +33,7 @@ export type RotationItem = {
 	vaultKeyVersion: number;
 	data?: string;
 	history?: { revision: number; data: string; itemKeyVersion: number }[];
-	orgMeta?: { data: string; itemKeyVersion: number };
+	orgMeta?: { data: string; itemKeyVersion: number; revision: number };
 };
 
 const refused = (code: ErrorCodes, body?: object) =>
@@ -274,7 +274,8 @@ export function start(
 /// were (`editedAt`); the revision goes up. Only the rotating client's
 /// batches count as heartbeat. A stored org collection assignment
 /// (`orgMeta`) comes along under the new item key and keeps its revision;
-/// one missing or sent without a stored one puts the item in `conflicts`.
+/// one missing, sent without a stored one or of another revision puts the
+/// item in `conflicts`.
 export function rotateItems(
 	userId: string,
 	provenKeyId: number,
@@ -293,7 +294,7 @@ export function rotateItems(
 			where: { vaultId, id: { in: entries.map((e) => e.id) } },
 			include: {
 				history: { select: { revision: true } },
-				orgMeta: { select: { itemId: true } },
+				orgMeta: { select: { revision: true } },
 			},
 		});
 		const byId = new Map(items.map((i) => [i.id, i]));
@@ -306,9 +307,13 @@ export function rotateItems(
 			}
 			const live = !item.purgedAt;
 			if (live) assertComplete(e, item.history);
-			// An org meta set or not seen since the client's page: as if the
-			// item had changed.
-			if (live && (item.orgMeta !== null) !== (e.orgMeta !== undefined)) {
+			// An org meta set, changed or removed since the client's page: as
+			// if the item had changed.
+			if (
+				live &&
+				(item.orgMeta?.revision ?? null) !==
+					(e.orgMeta?.revision ?? null)
+			) {
 				conflicts.push(e.id);
 				continue;
 			}
@@ -340,7 +345,10 @@ export function rotateItems(
 			if (live && e.orgMeta) {
 				await tx.itemOrgMeta.update({
 					where: { itemId: e.id },
-					data: e.orgMeta,
+					data: {
+						data: e.orgMeta.data,
+						itemKeyVersion: e.orgMeta.itemKeyVersion,
+					},
 				});
 			}
 		}
@@ -468,7 +476,8 @@ export function complete(
 /// on an older vault key, or with history on another item key. Each comes
 /// with its whole history and its org meta (or null); a page holds at most
 /// 50 items and `PAGE_BYTES`. `next` is the id to continue after, null on
-/// the last page.
+/// the last page. An org meta is always on its item's key version (both
+/// writes check it under the org lock), so it never makes an item pending.
 export async function pendingItems(
 	userId: string,
 	vaultId: string,
@@ -515,6 +524,7 @@ export async function pendingItems(
 			orgMeta: i.orgMeta && {
 				data: i.orgMeta.data,
 				itemKeyVersion: i.orgMeta.itemKeyVersion,
+				revision: i.orgMeta.revision,
 			},
 		})),
 		next: page.length < rows.length ? page.at(-1)!.id : null,
