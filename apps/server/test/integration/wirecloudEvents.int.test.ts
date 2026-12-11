@@ -655,6 +655,14 @@ test('malformed fields are rejected, the rest of the batch applies', async () =>
 	expect(await prisma.wcEvent.count()).toBe(1 + stored.length);
 });
 
+test('org.suspended with an account and a malformed company is rejected', async () => {
+	const alice = await person('alice');
+	const e = event('org.suspended', { company: 42, account: 'alice' });
+
+	expect(await deliver(e)).toEqual({ applied: 0, ignored: 0, rejected: 1 });
+	expect(await prisma.wcPlan.count({ where: { userId: alice.id } })).toBe(0);
+});
+
 test('unknown target is ignored, its id and sequence are kept', async () => {
 	const e = event('membership.revoked', {
 		company: 'elsewhere',
