@@ -97,4 +97,8 @@ export enum ErrorCodes {
 	// Sessions
 	SESSION_NOT_FOUND = 'S-NF',
 	SESSION_CURRENT = 'S-CUR',
+	// WireCloud mode
+	WIRECLOUD_MANAGED = 'WC-MG',
+	WIRECLOUD_SUSPENDED = 'WC-SUS',
+	WIRECLOUD_LIMIT = 'WC-LIM',
 }

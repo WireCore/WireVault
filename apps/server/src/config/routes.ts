@@ -15,6 +15,8 @@ import sessionRoutes from 'routes/sessions.route';
 import syncRoutes from 'routes/sync.route';
 import teamRoutes from 'routes/teams.route';
 import vaultRoutes from 'routes/vaults.route';
+import wirecloudRoutes from 'routes/wirecloud.route';
+import { isWireCloud } from 'globals';
 
 // `hide` is read by @fastify/swagger, which is not installed (yet); the route
 // already carries the flag for when the API documentation arrives.
@@ -47,4 +49,6 @@ export default (fastify: FastifyInstance) => {
 	rotationRoutes(fastify);
 	itemRoutes(fastify);
 	folderRoutes(fastify);
+	// Not there at all in `local` mode: a 404 like any unknown path.
+	if (isWireCloud()) wirecloudRoutes(fastify);
 };

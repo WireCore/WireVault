@@ -41,6 +41,14 @@ test('unknown /api route stays a JSON 404', async () => {
 	expect(r.json().code).toBe('NF');
 });
 
+test('WireCloud paths stay a JSON 404 in local mode', async () => {
+	for (const url of ['/.well-known/wirecloud-tool.json', '/wc/v1/events']) {
+		const r = await call('GET', url);
+		expect(r.statusCode).toBe(404);
+		expect(r.json().code).toBe('NF');
+	}
+});
+
 test('a POST to an unknown route is a JSON 404', async () => {
 	const r = await call('POST', '/vault/123');
 	expect(r.statusCode).toBe(404);
