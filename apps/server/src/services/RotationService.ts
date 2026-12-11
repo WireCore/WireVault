@@ -99,24 +99,32 @@ async function locked<T>(
 	);
 }
 
-/// The vault's active grants but those of dormant members.
+/// The vault's active grants but those of dormant members and teams.
 async function grantsToRotate(tx: Tx, vault: Vault) {
+	const where = {
+		organizationId: vault.ownerOrgId ?? '',
+		dormantAt: { not: null },
+	};
+	const select = { id: true };
 	const dormant = vault.ownerOrgId
-		? await tx.member.findMany({
-				where: {
-					organizationId: vault.ownerOrgId,
-					dormantAt: { not: null },
-				},
-				select: { id: true },
-			})
+		? await tx.member.findMany({ where, select })
+		: [];
+	const dormantTeams = vault.ownerOrgId
+		? await tx.team.findMany({ where, select })
 		: [];
 	return {
 		vaultId: vault.id,
 		state: 'active',
-		NOT: {
-			granteeType: 'member',
-			granteeId: { in: dormant.map((m) => m.id) },
-		},
+		NOT: [
+			{
+				granteeType: 'member',
+				granteeId: { in: dormant.map((m) => m.id) },
+			},
+			{
+				granteeType: 'team',
+				granteeId: { in: dormantTeams.map((t) => t.id) },
+			},
+		],
 	} satisfies Prisma.VaultGrantWhereInput;
 }
 
@@ -126,8 +134,8 @@ async function grantsToRotate(tx: Tx, vault: Vault) {
 /// account key (private vault). A stale team or
 /// org key must be rotated first: 409 RO-ORD. A stale membership key is
 /// wrapped to as usual: its member's own rotation re-wraps the grant. A
-/// dormant member gets nothing (`grantsToRotate`): their grants go with the
-/// old version.
+/// dormant member or team gets nothing (`grantsToRotate`): their grants go
+/// with the old version, so a dormant team's stale key never holds it back.
 async function recipientsOf(tx: Tx, vault: Vault) {
 	const grants = await tx.vaultGrant.findMany({
 		where: await grantsToRotate(tx, vault),

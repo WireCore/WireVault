@@ -17,6 +17,7 @@ import prisma from '../../src/database';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
 import {
+	SEALED,
 	WRAP,
 	type Who,
 	api,
@@ -250,6 +251,81 @@ test('team.deleted makes the team dormant: everyone leaves, grants stay', async 
 	expect(await auditsOf(e.id)).toContain('team.dormant');
 	const teams = await api('GET', `/api/v1/orgs/${orgId}/teams`, alice);
 	expect(teams.json<{ id: string }[]>().map((t) => t.id)).not.toContain(t1);
+});
+
+test('a vault shared with a deleted team rotates without it', async () => {
+	const alice = await person('alice', co('c1', 'owner', [T1]));
+	const orgId = await orgOf('c1');
+	const t1 = await teamOf(T1.id);
+	await setKeys(alice, orgId);
+	await setTeamKey(alice, orgId, t1);
+	const created = await createOrgVault(alice, orgId);
+	const vaultId = created.json<{ id: string }>().id;
+	// A `manage` grant of the team, whose key turns stale on deletion.
+	await prisma.vaultGrant.create({
+		data: {
+			vaultId,
+			granteeType: 'team',
+			granteeId: t1,
+			role: 'manage',
+			keyVersion: 1,
+			envelope: WRAP,
+		},
+	});
+	await deliver(event('team.deleted', { company: 'c1', team: T1.id }));
+	expect(
+		(await prisma.teamKey.findUniqueOrThrow({ where: { teamId: t1 } }))
+			.stale
+	).toBe(true);
+
+	const info = await api('GET', `/api/v1/vaults/${vaultId}/rotation`, alice);
+	expect(info.statusCode).toBe(200);
+	type Recipient = {
+		granteeType: string;
+		granteeId: string;
+		role: string;
+		keyId: number;
+	};
+	const recipients = info.json<{ recipients: Recipient[] }>().recipients;
+	expect(recipients.map((r) => r.granteeType).sort()).toEqual([
+		'member',
+		'org',
+	]);
+	const started = await api(
+		'POST',
+		`/api/v1/vaults/${vaultId}/rotation`,
+		alice,
+		{
+			fromVersion: 1,
+			toVersion: 2,
+			name: SEALED,
+			link: SEALED,
+			grants: recipients.map((r) => ({
+				granteeType: r.granteeType,
+				granteeId: r.granteeId,
+				role: r.role,
+				keyId: r.keyId,
+				envelope: WRAP,
+			})),
+		}
+	);
+	expect(started.statusCode).toBe(204);
+	const completed = await api(
+		'POST',
+		`/api/v1/vaults/${vaultId}/rotation/complete`,
+		alice,
+		{ toVersion: 2 }
+	);
+	expect(completed.statusCode).toBe(204);
+	expect(
+		await prisma.vaultGrant.count({
+			where: { granteeType: 'team', granteeId: t1 },
+		})
+	).toBe(0);
+	expect(
+		(await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } }))
+			.keyStale
+	).toBe(false);
 });
 
 test('team.member_added creates the team and adds an active member only', async () => {
