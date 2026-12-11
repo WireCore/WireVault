@@ -13,6 +13,7 @@ The design is in [BAUPLAN.md](BAUPLAN.md).
 - Organisations: invite people (also by registration link), vaults shared per member with read, write or manage rights, organisation key with fingerprints, admins see all vaults (switchable), audit log.
 - Teams and key rotation: teams of an organisation (managed by owners and admins), vaults shared with a team, new keys for vaults, teams and the organisation after someone leaves (done automatically by an open client), and a list of passwords to change after an exit.
 - Account recovery by organisation admins (switchable, needs "admins see all vaults"): a member who lost the master password and every recovery code asks the organisation, another owner or admin approves by hand after comparing a fingerprint; private vaults and other organisations come back with an old master password or recovery code. The account key can also be renewed in the settings.
+- Provisioner: an organisation can run `wirevault provision` (image `wirecore/wirevault-cli`) on its own infrastructure, which hands team keys to new team members while nobody has the web app open.
 - Two-factor sign-in (TOTP, backup codes, passkeys), optionally required for everyone.
 - Security report: leaked (online or offline leak check), weak and reused passwords.
 - Import (Bitwarden, Chrome, Edge, Firefox, generic CSV), encrypted and CSV export, SSH key export.
@@ -62,10 +63,11 @@ docker compose exec wirevault_dev sh -c 'cd /workspace && cargo test -p wirevaul
 
 The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev container already sets `DATABASE_URL`); `npm run dev -w @wirevault/server` reads them from `apps/server/.env`.
 
-Browser tests (build the web app, server and extension in the dev container first). The web tests run against their own throwaway database, `wirevault_e2e_db`, which Compose starts with the `e2e` profile. The run resets its database, so it refuses to start unless the name in `DATABASE_URL` ends in `_e2e` (never run it in the dev container). The recovery test reads its mails from maildev (`wirevault_maildev`), which the `wirevault_e2e` run starts as well:
+Browser tests (build the web app, server, extension and the CLI in the dev container first; the provisioner test runs the CLI from the `cargo_target` volume). The web tests run against their own throwaway database, `wirevault_e2e_db`, which Compose starts with the `e2e` profile. The run resets its database, so it refuses to start unless the name in `DATABASE_URL` ends in `_e2e` (never run it in the dev container). The recovery test reads its mails from maildev (`wirevault_maildev`), which the `wirevault_e2e` run starts as well:
 
 ```bash
 docker compose exec wirevault_dev sh -c 'cd /workspace && npm run build -w @wirevault/web && npm run build -w @wirevault/server && npm run build -w @wirevault/extension'
+docker compose exec wirevault_dev sh -c 'cd /workspace && cargo build --release -p wirevault-cli'
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test'
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/extension playwright test'
 ```
@@ -79,6 +81,12 @@ docker run --rm -e DATABASE_URL=... <image> sh -c 'cd apps/server && npx prisma 
 ```
 
 `scripts/smoke-image.sh <image>` starts the image against a throwaway MariaDB (the entrypoint migrates) and checks the running server.
+
+The provisioner's image `wirecore/wirevault-cli` (the `wirevault` CLI, non-root, `provision` by default) is built from `.docker/cli/Dockerfile`:
+
+```bash
+docker build -f .docker/cli/Dockerfile -t wirecore/wirevault-cli:dev .
+```
 
 ## Server environment
 

@@ -10,6 +10,7 @@ export const VERSION_FILES = [
 	'apps/server/package.json',
 	'apps/web/package.json',
 	'packages/core-wasm/package.json',
+	'crates/cli/Cargo.toml',
 	'crates/core/Cargo.toml',
 	'crates/core-wasm/Cargo.toml',
 ];

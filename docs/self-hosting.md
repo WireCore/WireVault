@@ -399,3 +399,96 @@ missing`, `DATABASE_URL_FILE ... cannot be read`). A failed migration
   `smtp_password` file, and read the log.
 - **Everyone is rate-limited together behind a host proxy**: see
   `TRUST_PROXY` in section 4.
+
+## 11. Provisioner
+
+New members of a team get the team key from an opened client of someone who
+has it. Without such a client they wait. An organisation can run a
+**provisioner** instead: a service account that confirms these requests around
+the clock. It runs `wirevault provision` from the image
+`wirecore/wirevault-cli` (same version as the server) and confirms team keys
+only (no org key, no rotation, no recovery). Protocol details:
+[CLIENT.md](CLIENT.md#provisioner-2c2).
+
+**Trust:** whoever runs the provisioner, or holds its key file, can open the
+vaults of every team it is in. Run it on infrastructure the organisation
+trusts, also when WireVault itself is hosted elsewhere, and add it only to the
+teams that need it.
+
+### Set up
+
+1. In the web app, as owner or admin: organisation, **Settings**,
+   **Provisioner**, **Create provisioner**. The page shows a command with a
+   one-time setup token, valid for 24 hours and shown only once.
+2. On the provisioner's host, create the key file with it (not tested). The
+   image runs as uid 10001, which must own the directory:
+
+    ```bash
+    mkdir -p secrets && sudo chown 10001 secrets
+    docker run --rm -v "$PWD/secrets:/secrets" wirecore/wirevault-cli:0.1 \
+        provision init --server https://vault.example.com --token wvsetup_... \
+        --key-file /secrets/wirevault-provisioner
+    ```
+
+    `init` writes `secrets/wirevault-provisioner` with mode 0600 (it never
+    overwrites an existing file) and prints the fingerprint of its membership
+    key. Compare it with the one in the member list (the provisioner is the
+    member marked **Service**).
+
+3. Add the provisioner to the teams it should serve (organisation, **Teams**).
+   The first opened client of a team member hands it the team key.
+4. Run it (not tested):
+
+    ```yaml
+    # docker-compose.yml on the provisioner's host
+    services:
+        provisioner:
+            image: wirecore/wirevault-cli:0.1
+            restart: unless-stopped
+            secrets:
+                - wirevault-provisioner
+    secrets:
+        wirevault-provisioner:
+            file: ./secrets/wirevault-provisioner
+    ```
+
+    ```bash
+    docker compose up -d
+    docker compose logs -f provisioner
+    ```
+
+    The key file is read from `/run/secrets/wirevault-provisioner`
+    (`WIREVAULT_KEY_FILE`); the interval is 10 seconds (`WIREVAULT_INTERVAL`,
+    at least 2). Each confirmation logs
+    `confirmed team_key team=<id> member=<id>`. The org settings show when the
+    provisioner was last seen.
+
+The key file holds the provisioner's private key and API token. It must be
+readable by its owner only: mode 0600 or 0400, otherwise the provisioner
+refuses to start. Compose file secrets keep the file's owner and mode. Docker
+Swarm secrets are mounted with mode 0444 by default: set `uid: '10001'` and
+`mode: 0400` in the long syntax of the service's `secrets` entry. The server's TLS certificate
+is checked against the image's system certificates (`ca-certificates`); for a
+private CA, build an image on top that adds it.
+
+**Exit codes:** 0 after `docker stop` (SIGTERM), 2 for a configuration error
+(key file missing, malformed, readable by others, or not the provisioner's
+key), 3 when the server no longer knows the provisioner (removed). Other
+errors are logged and retried in the next round.
+
+### Remove
+
+Remove the provisioner in the member list like any member. The server deletes
+its service account, API token and sessions at once; the running process ends
+with exit code 3. Stop the service and delete the key file, or `restart:
+unless-stopped` starts it again only to end with 3 again. Removing it marks
+the team keys it held as stale, and the next opened client rotates them, as
+for any member who leaves.
+
+### Lost key file
+
+The key file cannot be recovered and the server has no copy. Remove the
+provisioner, create a new one and set it up again with the new token (steps 1
+to 4). If the file was stolen rather than lost, do the same at once: removal
+ends every session of the old one, and the rotation that follows locks it out
+of later team keys.

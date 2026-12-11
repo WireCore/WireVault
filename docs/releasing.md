@@ -58,6 +58,33 @@ Tags that are pushed: a release candidate gets only its full tag
 and `0.1`). There is no `latest` and no floating major tag while the major
 version is 0.
 
+## CLI image and binary
+
+The provisioner's image `wirecore/wirevault-cli` (`.docker/cli/Dockerfile`)
+and the `wirevault` binary belong to every release, with the same version
+(`scripts/version.mjs` sets `crates/cli/Cargo.toml` too). `release.yml` does
+not build them yet, so until it does, the maintainer builds and checks them
+after the server image (not tested):
+
+```bash
+docker build -f .docker/cli/Dockerfile --build-arg VERSION=X.Y.Z \
+    --build-arg REVISION="$(git rev-parse HEAD)" \
+    -t wirecore/wirevault-cli:X.Y.Z -t wirecore/wirevault-cli:X.Y .
+docker run --rm wirecore/wirevault-cli:X.Y.Z --version
+docker run --rm --entrypoint id wirecore/wirevault-cli:X.Y.Z -u   # not 0
+```
+
+Push both tags to Docker Hub (repository `wirevault-cli`, created once like
+`wirevault`) and `ghcr.io/wirecore/wirevault-cli`, with the same tag rules as
+the server image. The binary (Linux x86_64, glibc) is built in the dev
+container and attached to the GitHub release:
+
+```bash
+docker compose exec wirevault_dev sh -c 'cd /workspace && cargo build --release --locked -p wirevault-cli'
+docker compose cp wirevault_dev:/workspace/target/release/wirevault ./wirevault-X.Y.Z-linux-x86_64
+gh release upload X.Y.Z ./wirevault-X.Y.Z-linux-x86_64
+```
+
 ## First release: dry run, then final
 
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
