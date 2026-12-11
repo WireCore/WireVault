@@ -15,6 +15,7 @@
 		NativeSelect,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
+	import CollectionDialog from '../components/vault/CollectionDialog.vue';
 	import FolderDialog from '../components/vault/FolderDialog.vue';
 	import ItemEditor from '../components/vault/ItemEditor.vue';
 	import ItemDetail from '../components/vault/ItemDetail.vue';
@@ -33,7 +34,7 @@
 	} from '../components/vault/model';
 	import { useErrorText } from '../components/vault/errorText';
 	import { useTypeChoices } from '../components/vault/itemTypes';
-	import { useDataStore } from '../stores/data';
+	import { useDataStore, type DataScope } from '../stores/data';
 	import { useItemsStore, type DecryptedItem } from '../stores/items';
 	import { useOrgsStore } from '../stores/orgs';
 	import { useSessionStore } from '../stores/session';
@@ -66,6 +67,11 @@
 		open: boolean;
 		orgId?: string;
 	}>({ mode: 'new', open: false });
+	const collectionDialog = ref<{
+		mode: 'new' | 'rename' | 'delete';
+		open: boolean;
+		scope: DataScope;
+	}>({ mode: 'new', open: false, scope: { kind: 'user' } });
 	const shareOpen = ref(false);
 	const navOpen = ref(false);
 	// The item in the editor: a new draft or the selected item.
@@ -112,7 +118,8 @@
 			items.folders,
 			filter.value,
 			query.value,
-			sort.value
+			sort.value,
+			items.orgMetas
 		)
 	);
 	// A broken item has no title to filter on: it shows with all items (or
@@ -224,6 +231,19 @@
 		editing.value = null;
 		await router.push({ name: 'item', params: { id: entry.id } });
 	}
+
+	// The collection of the filter, while it exists; one that went away
+	// (deleted here or elsewhere) ends the filter.
+	const collection = computed(() => {
+		const f = filter.value;
+		return f.kind === 'collection'
+			? data.collections(f.scope).find((c) => c.id === f.id)
+			: undefined;
+	});
+	watch(collection, (now) => {
+		if (!now && filter.value.kind === 'collection')
+			filter.value = { kind: 'all' };
+	});
 
 	const folder = computed(() =>
 		filter.value.kind === 'folder'
@@ -358,6 +378,10 @@
 				@folder="folderAction"
 				@create-vault="
 					vaultDialog = { mode: 'new', open: true, orgId: $event }
+				"
+				@collection="
+					(mode, scope) =>
+						(collectionDialog = { mode, open: true, scope })
 				"
 			/>
 		</template>
@@ -518,6 +542,12 @@
 			v-if="managed"
 			v-model:open="shareOpen"
 			:vault-id="managed.id"
+		/>
+		<CollectionDialog
+			v-model:open="collectionDialog.open"
+			:mode="collectionDialog.mode"
+			:scope="collectionDialog.scope"
+			:collection="collection"
 		/>
 		<FolderDialog
 			v-model:open="folderDialog.open"

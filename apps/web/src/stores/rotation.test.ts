@@ -36,6 +36,8 @@ const crypto = vi.hoisted(() => ({
 	openItemKey: vi.fn(),
 	sealItemKey: vi.fn(),
 	resealItemBlob: vi.fn(),
+	resealItemOrgMeta: vi.fn(),
+	openItemOrgMeta: vi.fn(),
 	openItem: vi.fn(),
 	releaseKey: vi.fn(),
 }));
@@ -222,7 +224,13 @@ function fakeVault(
 	const state = new Map(
 		Array.from({ length: count }, (_, n) => [
 			`i${String(n).padStart(4, '0')}`,
-			{ revision: 1, vaultKeyVersion: 1, itemKeyVersion: 1, history },
+			{
+				revision: 1,
+				vaultKeyVersion: 1,
+				itemKeyVersion: 1,
+				history,
+				orgMeta: null as PendingItem['orgMeta'],
+			},
 		])
 	);
 	const server = {
@@ -306,6 +314,7 @@ function fakeVault(
 						schemaVersion: 1,
 						data: `h${n}-${data(id)}`,
 					})),
+					orgMeta: i.orgMeta,
 				})),
 			next: null,
 		})
@@ -375,6 +384,7 @@ function fakeVault(
 		items: [],
 		folders: [],
 		metas: [],
+		orgMetas: [],
 		orgs: [],
 	}));
 	return server;
@@ -837,6 +847,47 @@ test('items are resealed in the worker: no plaintext item reaches JS during rota
 		1
 	);
 	expect(crypto.resealItemBlob).toHaveBeenCalledTimes(9);
+	expect(handles.size).toBe(0);
+});
+
+test('rotation reseals org meta with the new item key', async () => {
+	items.vaults = [vaultInfo()];
+	const server = fakeVault(2, { history: 0 });
+	server.state.get('i0000')!.orgMeta = {
+		data: 'om-i0000',
+		itemKeyVersion: 1,
+		revision: 3,
+	};
+	crypto.resealItemOrgMeta.mockImplementation(
+		async (_a, _b, data: string) => `re-${data}`
+	);
+	await useRotationStore().run();
+	const [, batch] = rotationApi.rotateItems.mock.calls[0] as [
+		string,
+		RotationItem[],
+	];
+	// Under the new item key version, with the revision as read.
+	expect(batch[0].orgMeta).toEqual({
+		data: 're-om-i0000',
+		itemKeyVersion: 2,
+		revision: 3,
+	});
+	// An item without one sends none.
+	expect(batch[1]).not.toHaveProperty('orgMeta');
+	// The org meta moves inside the worker, like the item blob: the old item
+	// key opens it, the new one seals it with the new AAD.
+	const oldItemKey = (await crypto.openItemKey.mock.results[0]
+		.value) as number;
+	const [, newItemKey] = crypto.sealItemKey.mock.calls[0] as unknown[];
+	expect(crypto.resealItemOrgMeta).toHaveBeenCalledExactlyOnceWith(
+		oldItemKey,
+		newItemKey,
+		'om-i0000',
+		'i0000',
+		1,
+		2
+	);
+	expect(crypto.openItemOrgMeta).not.toHaveBeenCalled();
 	expect(handles.size).toBe(0);
 });
 
@@ -1350,6 +1401,7 @@ function emptyVaults(ids: string[]) {
 		items: [],
 		folders: [],
 		metas: [],
+		orgMetas: [],
 		orgs: [],
 	}));
 	items.vaults = ids.map((id) => vaultInfo({ id }));
@@ -1468,6 +1520,7 @@ test('a team rotation re-wraps the new key of a rotating vault only when it came
 			items: [],
 			folders: [],
 			metas: [],
+			orgMetas: [],
 			orgs: [],
 		});
 	rotationApi.getTeamRotation.mockResolvedValue(teamInfo([2]));

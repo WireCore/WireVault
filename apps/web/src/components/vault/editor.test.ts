@@ -163,6 +163,7 @@ beforeEach(async () => {
 		items: [dto()],
 		folders: [],
 		metas: [],
+		orgMetas: [],
 		orgs: [],
 	});
 	items = useItemsStore();

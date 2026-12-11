@@ -73,6 +73,7 @@ function put(
 			tags: [],
 			favorite: false,
 			lastUsedAt: null,
+			collections: [],
 			...extra.meta,
 		});
 	return id;

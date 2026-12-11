@@ -17,6 +17,8 @@ const crypto = vi.hoisted(() => ({
 	sealItemKey: vi.fn(),
 	sealItem: vi.fn(),
 	resealItemBlob: vi.fn(),
+	resealItemOrgMeta: vi.fn(),
+	openItemOrgMeta: vi.fn(),
 	sealVaultKeyLink: vi.fn(),
 	openVaultKeyLink: vi.fn(),
 	mergeItems: vi.fn(),
@@ -118,6 +120,7 @@ const syncOf = (over: object = {}) => ({
 	items: [],
 	folders: [],
 	metas: [],
+	orgMetas: [],
 	orgs: [],
 	...over,
 });
@@ -1010,7 +1013,14 @@ test('saving an unrotated item during rotation writes it under the new version, 
 			},
 		],
 		items: [itemDto('a', { revision: 3 })],
+		// Its org meta moves along, resealed in the worker.
+		orgMetas: [
+			{ itemId: 'a', data: 'om-a', itemKeyVersion: 1, revision: 2 },
+		],
 	});
+	crypto.resealItemOrgMeta.mockImplementation(
+		async (_a, _b, data: string) => `re-${data}`
+	);
 	api.sync.mockResolvedValue(sync);
 	await items.load();
 	// Not rotated yet: it opens with the old vault key.
@@ -1049,6 +1059,7 @@ test('saving an unrotated item during rotation writes it under the new version, 
 		itemKeyVersion: 2,
 		data: 're-data-a',
 		history: [{ revision: 2, data: 're-h2', itemKeyVersion: 2 }],
+		orgMeta: { data: 're-om-a', itemKeyVersion: 2, revision: 2 },
 	});
 	// (63: the key from the link, not the grant's handle.)
 	expect(crypto.sealItemKey).toHaveBeenCalledWith(

@@ -29,8 +29,15 @@ export type RotationInfo = {
 export type RotationGrant = Omit<RotationRecipient, 'publicKey'> & {
 	envelope: string;
 };
+/// An item's org assignment: `revision` is the one read, it must still be
+/// stored (else the item comes back as a conflict).
+export type RotationOrgMeta = {
+	data: string;
+	itemKeyVersion: number;
+	revision: number;
+};
 /// A live item brings its new item key, data and every history entry, all
-/// on the new item key version.
+/// on the new item key version, and its stored org meta resealed.
 export type RotationItem = {
 	id: string;
 	revision: number;
@@ -39,6 +46,7 @@ export type RotationItem = {
 	itemKeyVersion: number;
 	data: string;
 	history: { revision: number; data: string; itemKeyVersion: number }[];
+	orgMeta?: RotationOrgMeta;
 };
 export type TeamRotationInfo = {
 	fromKeyId: number;
@@ -95,6 +103,7 @@ export type PendingItem = {
 		schemaVersion: number;
 		data: string;
 	}[];
+	orgMeta: RotationOrgMeta | null;
 };
 
 /// The items still to rotate by id after `after`: at most 50 and about

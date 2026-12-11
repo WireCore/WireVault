@@ -1,14 +1,17 @@
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
+import type { DataScope } from '../../stores/data';
 import type {
 	DecryptedItem,
 	Folder,
 	Meta,
+	OrgMeta,
 	VaultInfo,
 } from '../../stores/items';
 
 export type Filter =
 	| { kind: 'all' | 'favorites' | 'trash' }
-	| { kind: 'type' | 'folder' | 'tag' | 'vault'; value: string };
+	| { kind: 'type' | 'folder' | 'tag' | 'vault'; value: string }
+	| { kind: 'collection'; scope: DataScope; id: string };
 export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
 
 /// The roles only show what the server allows: it checks them again.
@@ -33,6 +36,7 @@ export const NO_META: Meta = {
 	tags: [],
 	favorite: false,
 	lastUsedAt: null,
+	collections: [],
 };
 
 /// Lowercase, no diacritics: "Café" and "cafe" meet.
@@ -119,7 +123,8 @@ export function visible(
 	folders: Folder[],
 	filter: Filter,
 	query: string,
-	sort: Sort
+	sort: Sort,
+	orgMetas = new Map<string, OrgMeta>()
 ) {
 	const meta = (e: DecryptedItem) => metas.get(e.id) ?? NO_META;
 	const subtree =
@@ -136,6 +141,16 @@ export function visible(
 		if (filter.kind === 'tag' && !m.tags.includes(filter.value))
 			return false;
 		if (subtree && !(m.folderId && subtree.has(m.folderId))) return false;
+		// Only items of the store: a collection has no items of its own (D31).
+		if (
+			filter.kind === 'collection' &&
+			!(
+				filter.scope.kind === 'user'
+					? m.collections
+					: (orgMetas.get(e.id)?.collections ?? [])
+			).includes(filter.id)
+		)
+			return false;
 		return !needle || haystack(e, m, folders).includes(needle);
 	});
 	const time = (e: DecryptedItem) =>

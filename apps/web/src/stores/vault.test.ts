@@ -756,6 +756,7 @@ function serverWith(over: Partial<Server> = {}) {
 			revision: 1,
 		})),
 		metas: server.metas.map((m) => ({ ...m, revision: 1 })),
+		orgMetas: [],
 	}));
 	// The server applies a batch like `mergeSealed`.
 	keys.mergeSealed.mockImplementation(

@@ -1,0 +1,309 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { createI18n } from 'vue-i18n';
+import { h } from 'vue';
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
+import type { ItemJs } from '@wirevault/core-wasm';
+import en from '../../locales/en.json';
+import de from '../../locales/de.json';
+
+const crypto = vi.hoisted(() => ({
+	lockAll: vi.fn().mockResolvedValue(undefined),
+	totpCode: vi.fn(),
+	newItem: vi.fn(),
+	validateItem: vi.fn(),
+}));
+const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock('@wirecore/wirelayer-vue', async (original) => ({
+	...(await original<object>()),
+	confirm: ui.confirm,
+}));
+vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('../../lib/authClient', () => ({ authClient: {} }));
+vi.mock('../../lib/keysApi', () => ({}));
+
+import VaultView from '../../views/VaultView.vue';
+import { useDataStore } from '../../stores/data';
+import { useItemsStore, type Meta, type VaultInfo } from '../../stores/items';
+import { useOrgsStore } from '../../stores/orgs';
+import { useSessionStore } from '../../stores/session';
+import { useVaultStore } from '../../stores/vault';
+
+const vaultInfo = (over: Partial<VaultInfo>): VaultInfo => ({
+	id: 'v1',
+	name: 'Private',
+	role: 'manage',
+	orgId: null,
+	revision: 1,
+	keyVersion: 1,
+	keyStale: false,
+	exposedAt: null,
+	rotating: null,
+	...over,
+});
+const orgInfo = (id: string, role: string) => ({
+	id,
+	name: `Org ${id}`,
+	slug: id,
+	role,
+	policy: { adminsSeeAllVaults: false },
+	orgKey: { keyId: 1, publicKey: 'AAAA', stale: false, grant: null },
+	membership: {
+		memberId: `m-${id}`,
+		key: { keyId: 1, publicKey: 'BBBB', privateWrap: 'w' },
+	},
+	pendingKeyRequests: 0,
+	status: 'ready',
+});
+const note = (title: string): ItemJs => ({
+	type: 'note',
+	templateVersion: 1,
+	title,
+	sections: [],
+});
+let n = 0;
+function put(
+	title: string,
+	vaultId = 'v1',
+	{
+		collections,
+		org,
+		deleted = false,
+	}: { collections?: string[]; org?: string[]; deleted?: boolean } = {}
+) {
+	const id = `00000000-0000-7000-8000-00000000${String(n++).padStart(4, '0')}`;
+	const items = useItemsStore();
+	items.items.set(id, {
+		id,
+		vaultId,
+		revision: 2,
+		item: note(title),
+		deletedAt: deleted ? '2026-01-02T00:00:00Z' : null,
+		updatedAt: '2026-01-01T00:00:00Z',
+	});
+	if (collections) items.metas.set(id, meta(collections));
+	if (org) items.orgMetas.set(id, { collections: org });
+	return id;
+}
+const meta = (collections: string[]): Meta => ({
+	folderId: null,
+	tags: [],
+	favorite: false,
+	lastUsedAt: null,
+	collections,
+});
+
+let mounted: ReturnType<typeof mount> | undefined;
+async function mountVault(url = '/') {
+	const stub = { template: '<div />' };
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'home', component: VaultView },
+			{ path: '/items/:id', name: 'item', component: VaultView },
+			...[
+				'settings',
+				'health',
+				'transfer',
+				'admin',
+				'login',
+				'unlock',
+			].map((name) => ({ path: `/${name}`, name, component: stub })),
+			{ path: '/orgs', component: stub },
+		],
+	});
+	await router.push(url);
+	mounted = mount(() => h(RouterView), {
+		attachTo: document.body,
+		global: {
+			plugins: [
+				router,
+				createI18n({
+					legacy: false,
+					locale: 'en',
+					messages: { en, de },
+				}),
+			],
+		},
+	});
+	await flushPromises();
+	return mounted;
+}
+const q = <T extends Element = HTMLElement>(sel: string) =>
+	document.body.querySelector<T>(sel);
+const click = async (sel: string) => {
+	q(sel)!.click();
+	await flushPromises();
+};
+const titles = () =>
+	[...document.body.querySelectorAll('[data-testid=item-title]')].map((e) =>
+		e.textContent.trim()
+	);
+
+beforeEach(() => {
+	n = 0;
+	setActivePinia(createPinia());
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	const items = useItemsStore();
+	items.vaults = [
+		vaultInfo({}),
+		vaultInfo({ id: 'v2', name: 'Shared', orgId: 'o1', role: 'write' }),
+		vaultInfo({ id: 'v3', name: 'Other', orgId: 'o2' }),
+		vaultInfo({ id: 'v4', name: 'Readers', orgId: 'o1', role: 'read' }),
+	];
+	items.dataVaults = [
+		vaultInfo({ id: 'd1' }),
+		vaultInfo({ id: 'd2', orgId: 'o1' }),
+		vaultInfo({ id: 'd3', orgId: 'o2' }),
+	];
+	const record = (id: string, vaultId: string, name: string) =>
+		items.records.set(id, {
+			id,
+			vaultId,
+			revision: 1,
+			deletedAt: null,
+			record: { kind: 'collection', name },
+		});
+	record('c1', 'd1', 'Clients');
+	record('oc1', 'd2', 'Network');
+	record('oc2', 'd3', 'Printers');
+	Object.defineProperty(useOrgsStore(), 'orgs', {
+		value: [orgInfo('o1', 'member'), orgInfo('o2', 'admin')],
+	});
+	useVaultStore().status = 'unlocked';
+	vi.resetAllMocks();
+	crypto.lockAll.mockResolvedValue(undefined);
+	ui.confirm.mockReset();
+});
+afterEach(() => {
+	mounted?.unmount();
+	document.body.innerHTML = '';
+});
+
+test('personal collection groups items across vaults', async () => {
+	put('Mail', 'v1', { collections: ['c1'] });
+	put('Router', 'v2', { collections: ['c1'] });
+	const other = put('Other', 'v1');
+	await mountVault();
+	// Personal first, then per org its collections.
+	expect(q('[data-testid=collections-user]')!.textContent).toContain(
+		'Clients'
+	);
+	expect(q('[data-testid=collections-o1]')!.textContent).toContain('Network');
+	expect(q('[data-testid=collections-o2]')!.textContent).toContain(
+		'Printers'
+	);
+	await click('[data-testid=collection-c1]');
+	expect(q('[data-testid=collection-c1]')!.ariaPressed).toBe('true');
+	expect(titles()).toEqual(['Mail', 'Router']);
+
+	// Assigning on the item: the own meta of any item.
+	const set = vi
+		.spyOn(useItemsStore(), 'setCollection')
+		.mockResolvedValue(undefined);
+	mounted?.unmount();
+	await mountVault(`/items/${other}`);
+	expect(q('[data-testid=assign-c1]')!.ariaPressed).toBe('false');
+	await click('[data-testid=assign-c1]');
+	expect(set).toHaveBeenCalledExactlyOnceWith(other, 'c1', true);
+});
+
+test('org collection assignment needs write', async () => {
+	const writable = put('Switch', 'v2');
+	const readOnly = put('Core', 'v4', { org: ['oc1'] });
+	const own = put('Mail', 'v1');
+	const set = vi
+		.spyOn(useItemsStore(), 'setCollection')
+		.mockResolvedValue(undefined);
+
+	// Write right on an o1 vault: the o1 collections, no other org's.
+	await mountVault(`/items/${writable}`);
+	expect(q('[data-testid=assign-c1]')).not.toBeNull();
+	expect(q('[data-testid=assign-oc2]')).toBeNull();
+	await click('[data-testid=assign-oc1]');
+	expect(set).toHaveBeenCalledExactlyOnceWith(writable, 'oc1', true);
+
+	// Read only: the assignment is shown, not changed; personal ones stay.
+	mounted?.unmount();
+	await mountVault(`/items/${readOnly}`);
+	expect(q('[data-testid=assign-oc1]')).toBeNull();
+	expect(q('[data-testid=assigned-oc1]')!.textContent).toContain('Network');
+	expect(q('[data-testid=assign-c1]')).not.toBeNull();
+
+	// A private item gets no org collections.
+	mounted?.unmount();
+	await mountVault(`/items/${own}`);
+	expect(q('[data-testid=assign-oc1]')).toBeNull();
+	expect(q('[data-testid=assigned-oc1]')).toBeNull();
+	expect(q('[data-testid=assign-oc2]')).toBeNull();
+});
+
+test('org collections are created, renamed and deleted by owners and admins only', async () => {
+	const data = useDataStore();
+	const save = vi.spyOn(data, 'saveCollection').mockResolvedValue('new');
+	const remove = vi.spyOn(data, 'deleteCollection').mockResolvedValue();
+	await mountVault();
+	// o1: member, o2: admin.
+	expect(q('[data-testid=collection-new-user]')).not.toBeNull();
+	expect(q('[data-testid=collection-new-o1]')).toBeNull();
+	expect(q('[data-testid=collection-new-o2]')).not.toBeNull();
+	await click('[data-testid=collection-oc1]');
+	expect(q('[data-testid=collection-rename]')).toBeNull();
+	expect(q('[data-testid=collection-delete]')).toBeNull();
+
+	await click('[data-testid=collection-new-user]');
+	const name = q<HTMLInputElement>('[data-testid=collection-name]')!;
+	name.value = 'Family';
+	name.dispatchEvent(new Event('input', { bubbles: true }));
+	await flushPromises();
+	await click('[data-testid=collection-submit]');
+	expect(save).toHaveBeenCalledExactlyOnceWith(
+		{ kind: 'user' },
+		null,
+		'Family'
+	);
+
+	await click('[data-testid=collection-oc2]');
+	await click('[data-testid=collection-rename]');
+	expect(q<HTMLInputElement>('[data-testid=collection-name]')!.value).toBe(
+		'Printers'
+	);
+	await click('[data-testid=collection-submit]');
+	expect(save).toHaveBeenLastCalledWith(
+		{ kind: 'org', orgId: 'o2' },
+		'oc2',
+		'Printers'
+	);
+
+	await click('[data-testid=collection-delete]');
+	await click('[data-testid=collection-submit]');
+	expect(remove).toHaveBeenCalledExactlyOnceWith(
+		{ kind: 'org', orgId: 'o2' },
+		'oc2'
+	);
+});
+
+test('collection filter never shows items outside the store', async () => {
+	const items = useItemsStore();
+	put('Mail', 'v1', { collections: ['c1'] });
+	put('Old', 'v1', { collections: ['c1'], deleted: true });
+	put('Switch', 'v2', { org: ['oc1'] });
+	// Metas of items this user does not have (D31) and an unreadable item.
+	items.metas.set('ghost', meta(['c1']));
+	items.orgMetas.set('ghost2', { collections: ['oc1'] });
+	items.unreadable.set('broken', { revision: 1, deletedAt: null });
+	items.metas.set('broken', meta(['c1']));
+	await mountVault();
+	await click('[data-testid=collection-c1]');
+	expect(titles()).toEqual(['Mail']);
+	expect(q('[data-testid=unreadable-row]')).toBeNull();
+	await click('[data-testid=collection-oc1]');
+	expect(titles()).toEqual(['Switch']);
+
+	// A collection that goes away (deleted elsewhere) ends its filter.
+	items.records.get('oc1')!.deletedAt = '2026-01-03T00:00:00Z';
+	await flushPromises();
+	expect(q('[data-testid=collection-oc1]')).toBeNull();
+	expect(titles()).toEqual(['Mail', 'Switch']);
+});

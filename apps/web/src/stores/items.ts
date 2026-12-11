@@ -8,7 +8,13 @@ import { uuidv7 } from '../lib/uuid';
 import * as api from '../lib/vaultApi';
 import * as orgApi from '../lib/orgApi';
 import { fromB64 } from '../lib/vaultApi';
-import type { ItemDto, MetaDto, VaultDto, VaultRole } from '../lib/vaultApi';
+import type {
+	ItemDto,
+	MetaDto,
+	OrgMetaDto,
+	VaultDto,
+	VaultRole,
+} from '../lib/vaultApi';
 import { useDataStore } from './data';
 import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
@@ -21,7 +27,12 @@ export type Meta = {
 	tags: string[];
 	favorite: boolean;
 	lastUsedAt: string | null;
+	// Ids of own collections (records of the own data vault).
+	collections: string[];
 };
+/// The org assignment of an item of an org vault, under its item key:
+/// collections of the vault's org.
+export type OrgMeta = { collections: string[] };
 export type DecryptedItem = {
 	id: string;
 	vaultId: string;
@@ -89,23 +100,30 @@ const NO_META: Meta = {
 	tags: [],
 	favorite: false,
 	lastUsedAt: null,
+	collections: [],
 };
 
 // A JSON round trip drops `undefined` (wasm would read it as null) and turns
 // reactive proxies into plain objects the worker can receive.
 const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+const strings = (list: unknown) =>
+	Array.isArray(list) ? list.filter((t) => typeof t === 'string') : [];
+
 const parseMeta = (value: unknown): Meta => {
 	const m = (value ?? {}) as Partial<Meta>;
 	return {
 		folderId: typeof m.folderId === 'string' ? m.folderId : null,
-		tags: Array.isArray(m.tags)
-			? m.tags.filter((t) => typeof t === 'string')
-			: [],
+		tags: strings(m.tags),
 		favorite: m.favorite === true,
 		lastUsedAt: typeof m.lastUsedAt === 'string' ? m.lastUsedAt : null,
+		collections: strings(m.collections),
 	};
 };
+
+const parseOrgMeta = (value: unknown): OrgMeta => ({
+	collections: strings((value as Partial<OrgMeta> | null)?.collections),
+});
 
 export type KeyRef = { handle: number; version: number };
 // `orgId`: the org whose membership, team or org key opened the vault key;
@@ -137,6 +155,7 @@ export const useItemsStore = defineStore('items', () => {
 	const locked = ref<LockedVault[]>([]);
 	const folders = ref<Folder[]>([]);
 	const metas = ref(new Map<string, Meta>());
+	const orgMetas = ref(new Map<string, OrgMeta>());
 	// Data vaults are kept apart: no list, search, health check or picker
 	// sees them or their records.
 	const dataVaults = ref<VaultInfo[]>([]);
@@ -145,6 +164,7 @@ export const useItemsStore = defineStore('items', () => {
 	let vaultKeys = new Map<string, StoredVaultKey>();
 	let itemKeys = new Map<string, ItemKeyRef>();
 	let metaRevisions = new Map<string, number>();
+	let orgMetaRevisions = new Map<string, number>();
 	let lockedMetas = new Set<string>();
 	let dataKey: number | undefined;
 	// Raised by `clear`: a load that was running meanwhile must not fill the
@@ -167,11 +187,13 @@ export const useItemsStore = defineStore('items', () => {
 		lockedMetas = new Set();
 		folders.value = [];
 		metas.value = new Map();
+		orgMetas.value = new Map();
 		dataVaults.value = [];
 		records.value = new Map();
 		vaultKeys = new Map();
 		itemKeys = new Map();
 		metaRevisions = new Map();
+		orgMetaRevisions = new Map();
 		dataKey = undefined;
 	}
 
@@ -535,9 +557,11 @@ export const useItemsStore = defineStore('items', () => {
 			lockedMetas: new Set<string>(),
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
+			orgMetas: new Map<string, OrgMeta>(),
 			vaultKeys: new Map<string, StoredVaultKey>(),
 			itemKeys: new Map<string, ItemKeyRef>(),
 			metaRevisions: new Map<string, number>(),
+			orgMetaRevisions: new Map<string, number>(),
 		};
 
 		// Old version keys of rotating vaults: only for the items below.
@@ -696,6 +720,30 @@ export const useItemsStore = defineStore('items', () => {
 			})
 		);
 
+		await Promise.all(
+			data.orgMetas.map(async (m: OrgMetaDto) => {
+				next.orgMetaRevisions.set(m.itemId, m.revision);
+				const ik = next.itemKeys.get(m.itemId);
+				try {
+					if (ik?.version !== m.itemKeyVersion)
+						throw new Error('UNREADABLE');
+					next.orgMetas.set(
+						m.itemId,
+						parseOrgMeta(
+							await crypto.openItemOrgMeta(
+								ik.handle,
+								m.data,
+								m.itemId,
+								m.itemKeyVersion
+							)
+						)
+					);
+				} catch {
+					// Counts as none.
+				}
+			})
+		);
+
 		if (mine !== epoch) {
 			// Locked while loading: free what this run opened and keep nothing.
 			for (const k of [
@@ -714,6 +762,7 @@ export const useItemsStore = defineStore('items', () => {
 		vaultKeys = next.vaultKeys;
 		itemKeys = next.itemKeys;
 		metaRevisions = next.metaRevisions;
+		orgMetaRevisions = next.orgMetaRevisions;
 		vaults.value = next.vaults;
 		dataVaults.value = next.dataVaults;
 		records.value = next.records;
@@ -723,6 +772,7 @@ export const useItemsStore = defineStore('items', () => {
 		lockedMetas = next.lockedMetas;
 		folders.value = next.folders;
 		metas.value = next.metas;
+		orgMetas.value = next.orgMetas;
 		// Key creation and key requests need the vault keys just opened.
 		void orgs.afterSync();
 	}
@@ -1020,6 +1070,8 @@ export const useItemsStore = defineStore('items', () => {
 		items.value.delete(id);
 		metas.value.delete(id);
 		metaRevisions.delete(id);
+		orgMetas.value.delete(id);
+		orgMetaRevisions.delete(id);
 	}
 
 	/// Purges every trashed item, readable or not. One failure does not stop
@@ -1082,7 +1134,29 @@ export const useItemsStore = defineStore('items', () => {
 		return save({ ...now, item: old.item }, now.item);
 	}
 
-	async function putMetaNow(id: string, patch: Partial<Meta>) {
+	/// The live collection ids of the data vault of `orgId` (null: the own
+	/// one); undefined while it is not open here, so nothing is dropped.
+	function liveCollections(orgId: string | null) {
+		if (!dataVaults.value.some((v) => v.orgId === orgId)) return undefined;
+		const scope = orgId
+			? ({ kind: 'org', orgId } as const)
+			: ({ kind: 'user' } as const);
+		return new Set(
+			useDataStore()
+				.collections(scope)
+				.map((c) => c.id)
+		);
+	}
+	// Ids of deleted (or unknown) collections are dropped on every write.
+	const known = (list: string[], orgId: string | null) => {
+		const live = liveCollections(orgId);
+		return live ? list.filter((c) => live.has(c)) : list;
+	};
+
+	// `patch` as a function: computed from the stored state, also after a 409.
+	type MetaPatch = Partial<Meta> | ((base: Meta) => Partial<Meta>);
+
+	async function putMetaNow(id: string, patch: MetaPatch) {
 		if (dataKey === undefined) throw new Error('NOT_LOADED');
 		if (lockedMetas.has(id)) throw new Error('META_LOCKED');
 		const mine = epoch;
@@ -1090,7 +1164,11 @@ export const useItemsStore = defineStore('items', () => {
 		const uid = userId();
 		const put = async (base: Meta, revision: number) => {
 			// A plain copy: the stored base is reactive and cannot go to the worker.
-			const next = clean({ ...base, ...patch });
+			const next = clean({
+				...base,
+				...(typeof patch === 'function' ? patch(base) : patch),
+			});
+			next.collections = known(next.collections, null);
 			if (
 				next.tags.length > MAX_TAGS ||
 				next.tags.some((t) => t.length > MAX_TAG_CHARS)
@@ -1140,13 +1218,104 @@ export const useItemsStore = defineStore('items', () => {
 		}
 	}
 
+	/// The org meta of item `id`, changed by `change` from the stored one,
+	/// sealed under the item key (the server checks the write right).
+	async function putOrgMetaNow(
+		id: string,
+		orgId: string,
+		change: (collections: string[]) => string[]
+	) {
+		const { vaultId } = current(id);
+		// As `save`: nothing under an item key a forged vault key opened.
+		writeKey(vaultId);
+		const key = itemKeys.get(id);
+		if (!key) throw new Error('ITEM_UNREADABLE');
+		const mine = epoch;
+		const put = async (base: string[], revision: number) => {
+			const next = { collections: known(change(base), orgId) };
+			const data = await crypto.sealItemOrgMeta(
+				key.handle,
+				id,
+				key.version,
+				next
+			);
+			if (data.length > MAX_SEALED_META)
+				throw new Error('META_TOO_LARGE');
+			const result = await proven(() =>
+				api.putOrgMeta(
+					id,
+					{ data, itemKeyVersion: key.version },
+					revision || undefined
+				)
+			);
+			if (mine !== epoch) return;
+			orgMetas.value.set(id, next);
+			orgMetaRevisions.set(id, result.revision);
+		};
+		try {
+			await put(
+				orgMetas.value.get(id)?.collections ?? [],
+				orgMetaRevisions.get(id) ?? 0
+			);
+		} catch (error) {
+			if (errorCode(error) !== 'S-CF') throw error;
+			// Changed elsewhere: apply the change on top of the stored state.
+			const row = (
+				(error as ApiError).body as {
+					current: OrgMetaDto | null;
+				} | null
+			)?.current;
+			await put(
+				row
+					? parseOrgMeta(
+							await crypto.openItemOrgMeta(
+								key.handle,
+								row.data,
+								id,
+								row.itemKeyVersion
+							)
+						).collections
+					: [],
+				row?.revision ?? 0
+			);
+		}
+	}
+
 	// One change at a time: two quick changes (folder, then favorite) would
 	// otherwise start from the same base and the later answer would win.
 	let metaQueue: Promise<unknown> = Promise.resolve();
-	function putMeta(id: string, patch: Partial<Meta>) {
-		const run = metaQueue.then(() => putMetaNow(id, patch));
+	function queued(action: () => Promise<void>) {
+		const run = metaQueue.then(action);
 		metaQueue = run.catch(() => {});
 		return run;
+	}
+	const putMeta = (id: string, patch: MetaPatch) =>
+		queued(() => putMetaNow(id, patch));
+
+	/// Puts item `id` into collection `collectionId` (`on`) or takes it out:
+	/// an own collection in the own meta, an org's in the item's org meta
+	/// (only for an item of that org's vaults).
+	async function setCollection(
+		id: string,
+		collectionId: string,
+		on: boolean
+	) {
+		const record = records.value.get(collectionId);
+		const orgId = dataVaults.value.find(
+			(v) => v.id === record?.vaultId
+		)?.orgId;
+		if (record?.record.kind !== 'collection' || orgId === undefined)
+			throw new Error('ITEM_NOT_FOUND');
+		const change = (list: string[]) =>
+			on
+				? [...new Set([...list, collectionId])]
+				: list.filter((c) => c !== collectionId);
+		if (!orgId)
+			return putMeta(id, (m) => ({ collections: change(m.collections) }));
+		const vaultId = current(id).vaultId;
+		if (vaults.value.find((v) => v.id === vaultId)?.orgId !== orgId)
+			throw new Error('IOM-ORG');
+		return queued(() => putOrgMetaNow(id, orgId, change));
 	}
 
 	function sealFolder(id: string, name: string) {
@@ -1237,6 +1406,7 @@ export const useItemsStore = defineStore('items', () => {
 		locked,
 		folders,
 		metas,
+		orgMetas,
 		load,
 		create,
 		save,
@@ -1247,6 +1417,7 @@ export const useItemsStore = defineStore('items', () => {
 		history,
 		restoreVersion,
 		setMeta: putMeta,
+		setCollection,
 		createFolder,
 		renameFolder,
 		moveFolder,

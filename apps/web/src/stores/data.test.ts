@@ -21,6 +21,9 @@ const crypto = vi.hoisted(() => ({
 	dataRecordToJson: vi.fn(),
 	sealItemKey: vi.fn(),
 	openUserData: vi.fn(),
+	sealUserData: vi.fn(),
+	openItemOrgMeta: vi.fn(),
+	sealItemOrgMeta: vi.fn(),
 	releaseKey: vi.fn(),
 	publicKeyOf: vi.fn(),
 }));
@@ -32,6 +35,8 @@ const api = vi.hoisted(() => ({
 	trashItem: vi.fn(),
 	listGrants: vi.fn(),
 	createGrant: vi.fn(),
+	putMeta: vi.fn(),
+	putOrgMeta: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/vaultApi', async (original) => ({
@@ -153,6 +158,13 @@ let server: {
 	vaults: ReturnType<typeof vaultDto>[];
 	items: ReturnType<typeof itemDto>[];
 	records: Map<string, unknown>;
+	metas: { itemId: string; data: string; revision: number }[];
+	orgMetas: {
+		itemId: string;
+		data: string;
+		itemKeyVersion: number;
+		revision: number;
+	}[];
 };
 const user = { kind: 'user' } as const;
 const org = { kind: 'org', orgId: 'o1' } as const;
@@ -162,13 +174,20 @@ beforeEach(() => {
 	keys.sealed = [];
 	setActivePinia(createPinia());
 	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
-	server = { vaults: [vaultDto()], items: [], records: new Map() };
+	server = {
+		vaults: [vaultDto()],
+		items: [],
+		records: new Map(),
+		metas: [],
+		orgMetas: [],
+	};
 	let handle = 100;
 	api.sync.mockImplementation(async () => ({
 		vaults: server.vaults.map((v) => ({ ...v })),
 		items: server.items.map((i) => ({ ...i })),
 		folders: [],
-		metas: [],
+		metas: server.metas,
+		orgMetas: server.orgMetas,
 		orgs: [],
 	}));
 	crypto.deriveUserDataKey.mockResolvedValue(50);
@@ -480,4 +499,100 @@ test('templateFor finds own templates and those of the vault org only', async ()
 	expect(data.templateFor('t:shared', 'v3')).toBeNull();
 	expect(data.templateFor('login', 'v1')).toBeNull();
 	expect(data.templateFor('t:gone', 'v1')).toBeNull();
+});
+
+test('deleted collection ids are ignored and dropped on next write', async () => {
+	server.vaults = [
+		vaultDto(),
+		vaultDto({ id: 'v2', orgId: 'o1', via: 'member', role: 'write' }),
+		vaultDto({ id: 'd1', data: true }),
+		vaultDto({ id: 'd2', data: true, orgId: 'o1', via: 'member' }),
+	];
+	const trashed = { deletedAt: '2026-01-02T00:00:00Z' };
+	server.items = [
+		itemDto('i1', 'v1'),
+		itemDto('i2', 'v2'),
+		itemDto('c1', 'd1'),
+		itemDto('c2', 'd1'),
+		itemDto('cx', 'd1', trashed),
+		itemDto('oc1', 'd2'),
+		itemDto('ox', 'd2', trashed),
+	];
+	for (const id of ['c1', 'c2', 'cx', 'oc1', 'ox'])
+		server.records.set(id, { kind: 'collection', name: id });
+	server.metas = [{ itemId: 'i1', data: 'm-i1', revision: 2 }];
+	server.orgMetas = [
+		{ itemId: 'i2', data: 'om-i2', itemKeyVersion: 1, revision: 4 },
+	];
+	crypto.openUserData.mockResolvedValue({ collections: ['c1', 'cx'] });
+	crypto.openItemOrgMeta.mockImplementation(async (_k, data: string) => ({
+		collections: data === 'om-i2' ? ['oc1', 'ox'] : ['ox', 'oc9'],
+	}));
+	crypto.sealUserData.mockResolvedValue('wv1.xc20p.m.m');
+	crypto.sealItemOrgMeta.mockResolvedValue('wv1.xc20p.o.o');
+	api.putMeta.mockResolvedValue({ revision: 3 });
+	api.putOrgMeta.mockResolvedValue({ revision: 5 });
+	const items = useItemsStore();
+	const data = useDataStore();
+	await items.load();
+	// Kept as stored; a trashed collection is no collection any more.
+	expect(items.metas.get('i1')?.collections).toEqual(['c1', 'cx']);
+	expect(items.orgMetas.get('i2')?.collections).toEqual(['oc1', 'ox']);
+	expect(data.collections(user).map((c) => c.id)).toEqual(['c1', 'c2']);
+	expect(data.collections(org).map((c) => c.id)).toEqual(['oc1']);
+	// The org meta opens with the item's own key and version.
+	const [itemKey, envelope, itemId, version] = crypto.openItemOrgMeta.mock
+		.calls[0] as unknown[];
+	expect([envelope, itemId, version]).toEqual(['om-i2', 'i2', 1]);
+
+	// Any write of the own meta drops unknown ids.
+	await items.setMeta('i1', { favorite: true });
+	expect(crypto.sealUserData.mock.lastCall?.[4]).toMatchObject({
+		favorite: true,
+		collections: ['c1'],
+	});
+	expect(api.putMeta).toHaveBeenLastCalledWith('i1', 'wv1.xc20p.m.m', 2);
+	await items.setCollection('i1', 'c2', true);
+	expect(crypto.sealUserData.mock.lastCall?.[4]).toMatchObject({
+		collections: ['c1', 'c2'],
+	});
+	expect(api.putMeta).toHaveBeenLastCalledWith('i1', 'wv1.xc20p.m.m', 3);
+
+	// The org meta: sealed under the item key, If-Match the stored revision.
+	await items.setCollection('i2', 'oc1', false);
+	expect(crypto.sealItemOrgMeta).toHaveBeenLastCalledWith(itemKey, 'i2', 1, {
+		collections: [],
+	});
+	expect(api.putOrgMeta).toHaveBeenLastCalledWith(
+		'i2',
+		{ data: 'wv1.xc20p.o.o', itemKeyVersion: 1 },
+		4
+	);
+	// Changed elsewhere meanwhile: the change goes on top of the stored one,
+	// whose unknown ids are dropped too.
+	api.putOrgMeta.mockRejectedValueOnce(
+		apiError('S-CF', 409, {
+			current: {
+				itemId: 'i2',
+				data: 'om-new',
+				itemKeyVersion: 1,
+				revision: 7,
+			},
+		})
+	);
+	api.putOrgMeta.mockResolvedValueOnce({ revision: 8 });
+	await items.setCollection('i2', 'oc1', true);
+	expect(crypto.sealItemOrgMeta).toHaveBeenLastCalledWith(itemKey, 'i2', 1, {
+		collections: ['oc1'],
+	});
+	expect(api.putOrgMeta).toHaveBeenLastCalledWith(
+		'i2',
+		{ data: 'wv1.xc20p.o.o', itemKeyVersion: 1 },
+		7
+	);
+	expect(items.orgMetas.get('i2')?.collections).toEqual(['oc1']);
+	// An org collection only for an item of that org's vaults.
+	await expect(items.setCollection('i1', 'oc1', true)).rejects.toThrow(
+		'IOM-ORG'
+	);
 });

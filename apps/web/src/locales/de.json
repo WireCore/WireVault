@@ -282,7 +282,8 @@
 		"CONFLICT": "Jemand hat das inzwischen geändert. Es wurde neu geladen: versuche es noch einmal.",
 		"DV-ROLE": "Nur Owner und Admins ändern die Vorlagen und Collections der Organisation.",
 		"DV-EX": "Das Datenvault gibt es, es lässt sich auf diesem Gerät aber noch nicht öffnen.",
-		"DV-OP": "Das geht bei einem Datenvault nicht."
+		"DV-OP": "Das geht bei einem Datenvault nicht.",
+		"IOM-ORG": "Nur Einträge aus Vaults der Organisation kommen in ihre Collections."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -937,5 +938,15 @@
 		"invalid": "Dieser Typ ist zu groß: höchstens 20 Abschnitte und 100 Felder.",
 		"conflict": "Jemand hat diesen Typ inzwischen geändert. Er wurde neu geladen: öffne ihn erneut.",
 		"unknown": "Unbekannter Typ"
+	},
+	"collections": {
+		"title": "Collections",
+		"personal": "Persönlich",
+		"new": "Neue Collection",
+		"rename": "Collection umbenennen",
+		"delete": "Collection löschen",
+		"name": "Name",
+		"save": "Speichern",
+		"deleteBody": "„{name}“ kommt in den Papierkorb. Die Einträge bleiben, wo sie sind."
 	}
 }

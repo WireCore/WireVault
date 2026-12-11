@@ -634,6 +634,24 @@ export const useRotationStore = defineStore('rotation', () => {
 					data: await blob(h.data, h.itemKeyVersion, h.schemaVersion),
 					itemKeyVersion: version,
 				});
+			// A stored org meta moves along, re-encrypted in the worker too.
+			if (item.orgMeta)
+				entry.orgMeta = {
+					data: await crypto
+						.resealItemOrgMeta(
+							from,
+							to,
+							item.orgMeta.data,
+							item.id,
+							item.orgMeta.itemKeyVersion,
+							version
+						)
+						.catch(() => {
+							throw itemError(item.id, vaultId);
+						}),
+					itemKeyVersion: version,
+					revision: item.orgMeta.revision,
+				};
 			return { entry, handle: to };
 		} catch (error) {
 			if (to !== undefined) release(to);
@@ -912,11 +930,13 @@ export const useRotationStore = defineStore('rotation', () => {
 						),
 					};
 				const history = await proven(() => api.itemHistory(itemId));
+				const orgMeta = data.orgMetas.find((m) => m.itemId === itemId);
 				const { entry, handle } = await reseal(vaultId, keys, {
 					...item,
 					itemKey: item.itemKey,
 					data: item.data,
 					history,
+					orgMeta: orgMeta ?? null,
 				});
 				const result = await proven(() =>
 					rotationApi.rotateItems(vaultId, [entry])
