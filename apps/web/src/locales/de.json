@@ -290,7 +290,7 @@
 		"A-OFF": "Diese Instanz meldet über WireCloud an: Das verwaltest du dort.",
 		"WC-MG": "Mitglieder und Teams dieser Organisation verwaltest du in WireCloud.",
 		"WC-SUS": "WireCloud hat diesen Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
-		"WC-LIM": "Die Grenze deines Tarifs ist erreicht."
+		"WC-LIM": "Die Grenze des Tarifs ist erreicht."
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -995,12 +995,12 @@
 		"teamKeyUnheld": "Niemand in diesem Team hat den Schlüssel.",
 		"suspendedPrivate": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
 		"suspendedOrg": "WireCloud hat die Organisation {name} gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
-		"refusedOrg": "Kein Platz in Organisation {name}: Ihr Tarif hat keinen freien Platz für dich.",
+		"refusedOrg": "Kein Platz in Organisation {name}: Der Tarif der Organisation hat keinen freien Platz für dich.",
 		"suspendedWrite": {
 			"org": "WireCloud hat diese Organisation gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
 			"private": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern."
 		},
-		"limit": "Dein Tarif erlaubt höchstens {max} {limit}.",
+		"limit": "Höchstzahl an {limit} in diesem Tarif erreicht: {max}.",
 		"limits": {
 			"vaults": "Vaults",
 			"items": "Einträge",

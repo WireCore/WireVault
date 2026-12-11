@@ -165,7 +165,7 @@ test('the plan allows one vault: the second is refused with a message', async ()
 	await a.getByTestId('vault-name').fill(VAULT_2);
 	await a.getByTestId('vault-submit').click();
 	await expect(a.getByTestId('vault-error')).toHaveText(
-		'Your plan allows at most 1 vaults.'
+		'This plan’s limit for vaults is reached: 1.'
 	);
 	await shot(a, 'wirecloud-limit');
 	await a.keyboard.press('Escape');
