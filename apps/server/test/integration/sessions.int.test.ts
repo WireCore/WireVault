@@ -1,0 +1,169 @@
+import { beforeEach, expect, test } from 'vitest';
+import prisma from '../../src/database';
+import { call } from '../helpers/app';
+import { cookies } from '../helpers/authFlow';
+import { type Who, account, api, resetDatabase } from '../helpers/org';
+
+/// Own sessions: list without tokens, revoke one, revoke all others.
+
+let alice: Who;
+let counter = 0;
+
+// `account` leaves the session of the sign-up next to the proven sign-in.
+async function user(name: string) {
+	const who = await account(name);
+	await prisma.session.deleteMany({
+		where: { userId: who.id, keyProof: null },
+	});
+	return who;
+}
+
+beforeEach(async () => {
+	await resetDatabase();
+	alice = await user('alice');
+});
+
+/// A second sign-in of the same account, with a possession proof.
+async function secondSession(who: Who, name = 'alice'): Promise<Who> {
+	const response = await call('POST', '/api/auth/sign-in/email', {
+		remoteAddress: `10.15.0.${++counter}`,
+		payload: { email: `${name}@example.com`, password: 'correct horse' },
+		headers: { 'user-agent': 'Second/1.0' },
+	});
+	expect(response.statusCode).toBe(200);
+	const row = await prisma.session.findFirstOrThrow({
+		where: { userId: who.id },
+		orderBy: { createdAt: 'desc' },
+	});
+	await prisma.sessionKeyProof.create({
+		data: { sessionId: row.id, verifiedAt: new Date() },
+	});
+	return { ...who, cookie: cookies(response) };
+}
+
+type Listed = {
+	id: string;
+	createdAt: string;
+	lastActiveAt: string;
+	ipAddress: string | null;
+	userAgent: string | null;
+	current: boolean;
+};
+
+const list = async (who: Who) => {
+	const response = await api('GET', '/api/v1/sessions', who);
+	expect(response.statusCode).toBe(200);
+	return response.json<Listed[]>();
+};
+
+test('lists own sessions without tokens and marks the current one', async () => {
+	const second = await secondSession(alice);
+	const bob = await user('bob');
+
+	const sessions = await list(second);
+	expect(sessions).toHaveLength(2);
+	expect(sessions.filter((s) => s.current)).toHaveLength(1);
+	expect(sessions[0].current).toBe(true);
+	expect(sessions[0].userAgent).toBe('Second/1.0');
+	expect(Object.keys(sessions[0]).sort()).toEqual([
+		'createdAt',
+		'current',
+		'id',
+		'ipAddress',
+		'lastActiveAt',
+		'userAgent',
+	]);
+	const raw = await api('GET', '/api/v1/sessions', second);
+	for (const row of await prisma.session.findMany()) {
+		expect(raw.body).not.toContain(row.token);
+	}
+	expect(await list(bob)).toHaveLength(1);
+});
+
+test('revokes another own session, the revoked cookie gets 401', async () => {
+	const second = await secondSession(alice);
+	const other = (await list(second)).find((s) => !s.current)!;
+
+	const revoked = await api('DELETE', `/api/v1/sessions/${other.id}`, second);
+	expect(revoked.statusCode).toBe(204);
+	expect((await api('GET', '/api/v1/sessions', alice)).statusCode).toBe(401);
+	expect(await list(second)).toHaveLength(1);
+	expect(
+		await prisma.auditEvent.count({
+			where: { action: 'session.revoke', actorUserId: alice.id },
+		})
+	).toBe(1);
+});
+
+test('cannot revoke a foreign session (S-NF) or the current one (S-CUR)', async () => {
+	const bob = await user('bob');
+	const [bobs] = await list(bob);
+
+	const foreign = await api('DELETE', `/api/v1/sessions/${bobs.id}`, alice);
+	expect(foreign.statusCode).toBe(404);
+	expect(foreign.json().code).toBe('S-NF');
+	const unknown = await api('DELETE', '/api/v1/sessions/nope', alice);
+	expect(unknown.json().code).toBe('S-NF');
+
+	const [mine] = await list(alice);
+	const own = await api('DELETE', `/api/v1/sessions/${mine.id}`, alice);
+	expect(own.statusCode).toBe(400);
+	expect(own.json().code).toBe('S-CUR');
+	expect(await list(bob)).toHaveLength(1);
+});
+
+test('revoke all others keeps the current session', async () => {
+	await secondSession(alice);
+	const third = await secondSession(alice);
+	const bob = await user('bob');
+
+	const response = await api('DELETE', '/api/v1/sessions', third);
+	expect(response.statusCode).toBe(204);
+	const left = await list(third);
+	expect(left).toHaveLength(1);
+	expect(left[0].current).toBe(true);
+	expect(await list(bob)).toHaveLength(1);
+	const event = await prisma.auditEvent.findFirstOrThrow({
+		where: { action: 'session.revoke' },
+	});
+	expect(event.data).toMatchObject({ count: 2 });
+});
+
+test('service session gets 403 PV-SVC', async () => {
+	const owner = alice;
+	const { randomUUID } = await import('node:crypto');
+	const org = await api('POST', '/api/auth/organization/create', owner, {
+		name: 'Acme',
+		slug: `acme-${randomUUID()}`,
+	});
+	const orgId = org.json<{ id: string }>().id;
+	const created = await api(
+		'POST',
+		`/api/v1/orgs/${orgId}/provisioner`,
+		owner
+	);
+	const { setupToken } = created.json<{ setupToken: string }>();
+	const setup = await call('POST', '/api/v1/service/setup', {
+		remoteAddress: '10.77.9.1',
+		payload: {
+			token: setupToken,
+			publicKey: Buffer.alloc(32, 5).toString('base64'),
+		},
+	});
+	const { apiToken } = setup.json<{ apiToken: string }>();
+	const opened = await call('POST', '/api/v1/service/session', {
+		remoteAddress: '10.79.9.1',
+		payload: { token: apiToken },
+	});
+	const { sessionToken } = opened.json<{ sessionToken: string }>();
+	const headers = { authorization: `Bearer ${sessionToken}` };
+	for (const [method, url] of [
+		['GET', '/api/v1/sessions'],
+		['DELETE', '/api/v1/sessions'],
+		['DELETE', '/api/v1/sessions/x'],
+	] as const) {
+		const refused = await call(method, url, { headers });
+		expect(refused.statusCode).toBe(403);
+		expect(refused.json().code).toBe('PV-SVC');
+	}
+});
