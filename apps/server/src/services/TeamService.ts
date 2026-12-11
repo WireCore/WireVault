@@ -67,8 +67,8 @@ const insertMembers = async (tx: Tx, teamId: string, userIds: string[]) => {
 	await recount(tx, [teamId]);
 };
 
-/// The one all-members team of the organisation, with every member, unless
-/// it exists. Call it under the org lock.
+/// The one all-members team of the organisation, with every member but the
+/// provisioner, unless it exists. Call it under the org lock.
 export async function ensureAllMembersTeam(
 	tx: Tx,
 	orgId: string,
@@ -93,7 +93,9 @@ export async function ensureAllMembersTeam(
 	// A locking read: a member who joined meanwhile is seen, and one joining
 	// now waits until the team exists (and is then added by `joined`).
 	const members = await tx.$queryRaw<{ userId: string }[]>`
-		SELECT userId FROM Member WHERE organizationId = ${orgId} LOCK IN SHARE MODE`;
+		SELECT m.userId FROM Member m JOIN User u ON u.id = m.userId
+		WHERE m.organizationId = ${orgId} AND u.serviceOrgId IS NULL
+		LOCK IN SHARE MODE`;
 	await insertMembers(
 		tx,
 		team.id,

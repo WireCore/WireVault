@@ -1,5 +1,11 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -66,6 +72,11 @@ async function newPage(browser: Browser) {
 
 test.beforeAll(async ({ browser }) => {
 	assertE2eDatabase();
+	if (!existsSync(BIN)) {
+		throw new Error(
+			`${BIN} is missing: build it in wirevault_dev first (cargo build --release --locked -p wirevault-cli).`
+		);
+	}
 	authTimes.push(Date.now(), Date.now());
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
@@ -188,6 +199,15 @@ test('init writes the key file and prints the fingerprint the member list shows'
 	await expect(provisionerRow(a).getByTestId('fingerprint')).toHaveText(
 		fingerprint
 	);
+	// Never in "All members": only in the teams the admin adds it to.
+	const inAll = await query(
+		`SELECT m.id FROM TeamMember tm JOIN Team t ON t.id = tm.teamId
+		JOIN Member m ON m.userId = tm.userId AND m.organizationId = t.organizationId
+		WHERE t.kind = 'all' AND t.organizationId = ?`,
+		[orgId]
+	);
+	expect(inAll).toHaveLength(1);
+	expect(inAll).not.toContainEqual({ id: provisionerMemberId });
 });
 
 test("the admin adds the provisioner to Ops and the admin's client hands it the team key", async () => {
@@ -293,9 +313,9 @@ test('with only the provisioner running, the member signs in and opens the Ops v
 	await row(m, ITEM).click();
 	await expect(m.getByTestId('item-detail')).toBeVisible();
 
-	expect(output).toContain(
-		`confirmed team_key team=${teamId} member=${memberId}`
-	);
+	await expect
+		.poll(() => output)
+		.toContain(`confirmed team_key team=${teamId} member=${memberId}`);
 	// The member's own client could not have done it: it has no team key.
 	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the test's own temp file
 	const { userId } = JSON.parse(readFileSync(keyFile, 'utf8')) as {

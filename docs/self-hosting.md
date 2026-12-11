@@ -413,7 +413,13 @@ only (no org key, no rotation, no recovery). Protocol details:
 **Trust:** whoever runs the provisioner, or holds its key file, can open the
 vaults of every team it is in. Run it on infrastructure the organisation
 trusts, also when WireVault itself is hosted elsewhere, and add it only to the
-teams that need it.
+teams that need it. It is only in the teams you add it to, never in "All
+members": new members still get the all-members key from an opened client of
+a member who holds it, as without a provisioner.
+
+A reverse proxy in front of WireVault must not inject an
+`Authorization: Bearer` header on `/api/auth`: such requests are refused with
+`403 PV-SVC` for every account, so nobody could sign in.
 
 ### Set up
 
@@ -472,7 +478,7 @@ is checked against the image's system certificates (`ca-certificates`); for a
 private CA, build an image on top that adds it.
 
 **Exit codes:** 0 after `docker stop` (SIGTERM), 2 for a configuration error
-(key file missing, malformed, readable by others, or not the provisioner's
+(key file missing, malformed, readable by group or others, or not the provisioner's
 key), 3 when the server no longer knows the provisioner (removed). Other
 errors are logged and retried in the next round.
 
@@ -484,6 +490,11 @@ with exit code 3. Stop the service and delete the key file, or `restart:
 unless-stopped` starts it again only to end with 3 again. Removing it marks
 the team keys it held as stale, and the next opened client rotates them, as
 for any member who leaves.
+
+While the provisioner holds the only key of a team that has other members
+(and "admins see all vaults" is off), removal is refused (`409 T-LK`): another
+member of that team must hold the key first, e.g. by opening their client
+while the provisioner still runs.
 
 ### Lost key file
 

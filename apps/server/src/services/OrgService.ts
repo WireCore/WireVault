@@ -412,7 +412,8 @@ async function releaseRest(member: MemberRef) {
 }
 
 /// After the plugin added the member: into the all-members team, in the
-/// transaction of its audit event.
+/// transaction of its audit event. Never the provisioner: it gets only the
+/// teams an admin adds it to.
 export async function joined(member: MemberRef, actorUserId: string) {
 	const orgId = member.organizationId;
 	const request = authRequest.getStore();
@@ -421,7 +422,10 @@ export async function joined(member: MemberRef, actorUserId: string) {
 		const all = await tx.team.findFirst({
 			where: { organizationId: orgId, kind: 'all' },
 		});
-		if (all) await addMember(tx, all, member, actorUserId);
+		const service = await tx.user.count({
+			where: { id: member.userId, serviceOrgId: { not: null } },
+		});
+		if (all && !service) await addMember(tx, all, member, actorUserId);
 		await record(tx, {
 			orgId,
 			actorUserId,

@@ -699,7 +699,7 @@
 		},
 		"provisioner": {
 			"title": "Provisioner",
-			"hint": "Wer den Provisioner betreibt, kann technisch auf die Vaults der Teams zugreifen, in die du ihn aufnimmst.",
+			"hint": "Wer den Provisioner betreibt, kann technisch auf die Vaults der Teams zugreifen, in die du ihn aufnimmst. Er ist nur in diesen Teams, nie in „Alle Mitglieder“.",
 			"create": "Provisioner anlegen",
 			"badge": "Service",
 			"waiting": "wartet auf Einrichtung",
@@ -802,7 +802,7 @@
 		"title": "Teams",
 		"empty": "Es gibt noch keine Teams.",
 		"allMembers": "Alle Mitglieder",
-		"allNote": "Dieses Team hat immer alle Mitglieder der Organisation. Es lässt sich nicht ändern.",
+		"allNote": "Dieses Team hat immer alle Mitglieder der Organisation außer dem Provisioner. Es lässt sich nicht ändern.",
 		"notMember": "kein Mitglied",
 		"status": {
 			"ready": "bereit",

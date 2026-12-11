@@ -1014,8 +1014,9 @@ team key       ──▶ opens vault keys of the vaults granted to the team
   key** (`granteeType 'team'`, `granteeId` the team id), AAD unchanged
   (`wirevault/vault-key/v1`).
 - Every org has an **all-members team** (`kind 'all'`, shown as "All members"):
-  every member is in it, it cannot be changed (`409 T-ALL`). Its first key
-  is made by the first owner or admin client that sees `key: null`.
+  every member is in it except the [provisioner](#provisioner-2c2), it cannot
+  be changed (`409 T-ALL`). Its first key is made by the first owner or admin
+  client that sees `key: null`.
 - A wrap to the org key carries the `orgKeyId` it was made for (`vault_org`,
   `team_org` fulfilment, vault and team creation, rekey grants): a mismatch
   with the current org key is `409 RO-VER`. The AAD does not bind the org key
@@ -1785,9 +1786,12 @@ requests only: no `org_key`, `vault_org` or `team_org` request, no rotation,
 no recovery.
 
 **Trust boundary (D38).** The provisioner holds a membership key like any
-member and opens every team key of the teams it is added to. Whoever has the
-host it runs on, or its key file, has those team keys and so the team vaults.
-Like a web client it wraps a team key to the membership public key that
+member and opens every team key of the teams it is added to. It is only in
+those teams, never in the all-members team (it does not join it, and adding
+it is `409 T-ALL` like any change to that team): new members get the
+all-members key from an opened client of a member who holds it, as before.
+Whoever has the host it runs on, or its key file, has those team keys and so
+the team vaults. Like a web client it wraps a team key to the membership public key that
 `GET /key-requests` names, i.e. to what the server says. It only wraps a team
 key it opened itself through its own chain (account key → membership key →
 its own team key wrap), never one handed to it otherwise.
