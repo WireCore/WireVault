@@ -1,0 +1,758 @@
+import { afterAll, beforeEach, expect, test, vi } from 'vitest';
+
+// WireCloud mode for this whole file: the fake runs before the app is loaded,
+// since `globals.ts` reads the settings once.
+const fake = await vi.hoisted(async () => {
+	const { start } = await import('../helpers/fakeWireCloud');
+	const started = await start();
+	process.env.AUTH_MODE = 'wirecloud';
+	process.env.WIRECLOUD_URL = started.url;
+	process.env.WIRECLOUD_OIDC_CLIENT_ID = 'wirevault';
+	process.env.WIRECLOUD_OIDC_CLIENT_SECRET = 'client-secret';
+	return started;
+});
+
+import { randomUUID } from 'node:crypto';
+import prisma from '../../src/database';
+import { call } from '../helpers/app';
+import { cookies } from '../helpers/authFlow';
+import {
+	WRAP,
+	type Who,
+	api,
+	createOrgVault,
+	memberId,
+	pub,
+	resetDatabase,
+	setKeys,
+} from '../helpers/org';
+
+/// Events from WireCloud (phase 2e, task 4): `POST /wc/v1/events` with an
+/// admin token from the fake, each event applied once and in order, and the
+/// daily membership snapshot.
+
+afterAll(() => fake.stop());
+
+beforeEach(async () => {
+	await resetDatabase();
+	await prisma.externalRef.deleteMany();
+	await prisma.wcEvent.deleteMany();
+	await prisma.wcSequence.deleteMany();
+});
+
+const T1 = { id: 'team-1', name: 'Ops' };
+
+let address = 0;
+// better-auth limits sign-ins per address: one address per call.
+const next = () =>
+	`10.83.${Math.floor(address / 250)}.${(address++ % 250) + 1}`;
+
+type Company = {
+	company: string;
+	name: string;
+	tool_role: string;
+	teams: { id: string; name: string }[];
+};
+const co = (
+	company: string,
+	role = 'member',
+	teams: Company['teams'] = []
+): Company => ({ company, name: `Company ${company}`, tool_role: role, teams });
+
+/// Signs `sub` in through the fake with these companies (and private
+/// access, so that none is fine too); a session that passed the proof.
+async function person(sub: string, ...memberships: Company[]): Promise<Who> {
+	fake.setNext({
+		sub,
+		email: `${sub}@example.com`,
+		name: sub,
+		wc: { ver: 1, memberships, private_access: true },
+	});
+	const started = await call('POST', '/api/auth/sign-in/sso', {
+		remoteAddress: next(),
+		payload: { providerId: 'wirecloud', callbackURL: '/' },
+	});
+	expect(started.statusCode).toBe(200);
+	const jar = cookies(started);
+	const authorized = await fetch(started.json<{ url: string }>().url, {
+		redirect: 'manual',
+	});
+	const back = new URL(authorized.headers.get('location')!);
+	const done = await call('GET', `${back.pathname}${back.search}`, {
+		remoteAddress: next(),
+		headers: { cookie: jar },
+	});
+	expect(done.headers.location).toBe('/');
+	const user = await userOf(sub);
+	const session = await prisma.session.findFirstOrThrow({
+		where: { userId: user.id },
+		orderBy: { createdAt: 'desc' },
+	});
+	await prisma.sessionKeyProof.create({
+		data: { sessionId: session.id, verifiedAt: new Date() },
+	});
+	return { id: user.id, cookie: cookies(done, jar), name: sub };
+}
+
+const refOf = async (entityType: 'user' | 'org' | 'team', externalId: string) =>
+	(
+		await prisma.externalRef.findUniqueOrThrow({
+			where: {
+				entityType_issuer_externalId: {
+					entityType,
+					issuer: fake.url,
+					externalId,
+				},
+			},
+		})
+	).localId;
+const userOf = async (sub: string) =>
+	prisma.user.findUniqueOrThrow({ where: { id: await refOf('user', sub) } });
+const orgOf = (company: string) => refOf('org', company);
+const teamOf = (team: string) => refOf('team', team);
+
+const memberRow = (orgId: string, who: { id: string }) =>
+	prisma.member.findUniqueOrThrow({
+		where: {
+			organizationId_userId: { organizationId: orgId, userId: who.id },
+		},
+	});
+const inTeam = async (teamId: string, who: { id: string }) =>
+	(await prisma.teamMember.count({ where: { teamId, userId: who.id } })) > 0;
+
+let sequence = 0;
+type Event = { id: string; type: string; sequence: number } & Record<
+	string,
+	unknown
+>;
+const event = (type: string, fields: Record<string, unknown> = {}): Event => ({
+	id: randomUUID(),
+	type,
+	sequence: ++sequence,
+	at: new Date().toISOString(),
+	...fields,
+});
+
+async function post(events: unknown[], token?: string) {
+	return call('POST', '/wc/v1/events', {
+		payload: { events },
+		headers: {
+			authorization: `Bearer ${token ?? (await fake.adminToken(['events:write']))}`,
+		},
+	});
+}
+async function deliver(...events: Event[]) {
+	const response = await post(events);
+	expect(response.statusCode).toBe(200);
+	return response.json<{
+		applied: number;
+		ignored: number;
+		rejected: number;
+	}>();
+}
+
+/// The audit actions of a WireCloud event, sorted: no actor, `source:
+/// 'wirecloud'`.
+async function auditsOf(eventId: string) {
+	const events = await prisma.auditEvent.findMany({
+		where: { data: { path: '$.eventId', equals: eventId } },
+	});
+	for (const e of events) {
+		expect(e.actorUserId).toBeNull();
+		expect(e.data).toMatchObject({ source: 'wirecloud', eventId });
+	}
+	return events.map((e) => e.action).sort();
+}
+
+/// The first key of a team, by `who`: their own wrap and the org wrap.
+async function setTeamKey(who: Who, orgId: string, teamId: string) {
+	const response = await api('PUT', `/api/v1/teams/${teamId}/keys`, who, {
+		keyId: 1,
+		publicKey: pub(7),
+		grants: [
+			{
+				granteeType: 'member',
+				granteeId: await memberId(orgId, who),
+				envelope: WRAP,
+			},
+			{
+				granteeType: 'org',
+				granteeId: orgId,
+				envelope: WRAP,
+				orgKeyId: 1,
+			},
+		],
+	});
+	expect(response.statusCode).toBe(201);
+}
+
+test('membership.revoked makes the membership dormant', async () => {
+	await person('alice', co('c1', 'owner'));
+	const bob = await person('bob', co('c1'));
+	const orgId = await orgOf('c1');
+
+	const e = event('membership.revoked', { company: 'c1', account: 'bob' });
+	expect(await deliver(e)).toEqual({ applied: 1, ignored: 0, rejected: 0 });
+
+	expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
+	expect(await auditsOf(e.id)).toContain('member.dormant');
+});
+
+test('membership.role_changed aligns the role, also of the last owner', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+
+	const e = event('membership.role_changed', {
+		company: 'c1',
+		account: 'alice',
+		role: 'member',
+	});
+	expect((await deliver(e)).applied).toBe(1);
+
+	expect((await memberRow(orgId, alice)).role).toBe('member');
+	expect(await auditsOf(e.id)).toEqual(['member.role.update']);
+});
+
+test('team.deleted makes the team dormant: everyone leaves, grants stay', async () => {
+	const alice = await person('alice', co('c1', 'owner', [T1]));
+	const bob = await person('bob', co('c1', 'member', [T1]));
+	const orgId = await orgOf('c1');
+	const t1 = await teamOf(T1.id);
+	await setKeys(alice, orgId);
+	await setTeamKey(alice, orgId, t1);
+	const created = await createOrgVault(alice, orgId);
+	expect(created.statusCode).toBe(201);
+	const vaultId = created.json<{ id: string }>().id;
+	await prisma.vaultGrant.create({
+		data: {
+			vaultId,
+			granteeType: 'team',
+			granteeId: t1,
+			role: 'read',
+			keyVersion: 1,
+			envelope: WRAP,
+		},
+	});
+
+	const e = event('team.deleted', { company: 'c1', team: T1.id });
+	expect((await deliver(e)).applied).toBe(1);
+
+	const team = await prisma.team.findUniqueOrThrow({ where: { id: t1 } });
+	expect(team.dormantAt).not.toBeNull();
+	expect(await inTeam(t1, alice)).toBe(false);
+	expect(await inTeam(t1, bob)).toBe(false);
+	expect(await prisma.teamKeyGrant.count({ where: { teamId: t1 } })).toBe(2);
+	expect(
+		await prisma.vaultGrant.count({
+			where: { granteeType: 'team', granteeId: t1 },
+		})
+	).toBe(1);
+	expect(await auditsOf(e.id)).toContain('team.dormant');
+	const teams = await api('GET', `/api/v1/orgs/${orgId}/teams`, alice);
+	expect(teams.json<{ id: string }[]>().map((t) => t.id)).not.toContain(t1);
+});
+
+test('team.member_added creates the team and adds an active member only', async () => {
+	await person('alice', co('c1', 'owner'));
+	const bob = await person('bob', co('c1'));
+	const carol = await person('carol', co('c1'));
+	await deliver(
+		event('membership.revoked', { company: 'c1', account: 'carol' })
+	);
+
+	const added = (account: string) =>
+		event('team.member_added', {
+			company: 'c1',
+			account,
+			team: 'team-9',
+			team_name: 'New',
+		});
+	const e = added('bob');
+	expect((await deliver(e, added('carol'))).applied).toBe(2);
+
+	const t9 = await teamOf('team-9');
+	expect(
+		await prisma.team.findUniqueOrThrow({ where: { id: t9 } })
+	).toMatchObject({ name: 'New', organizationId: await orgOf('c1') });
+	expect(await inTeam(t9, bob)).toBe(true);
+	expect(await inTeam(t9, carol)).toBe(false);
+	expect(await auditsOf(e.id)).toEqual(['team.create', 'team.member.add']);
+});
+
+test('team.member_removed takes the member out of the team', async () => {
+	await person('alice', co('c1', 'owner', [T1]));
+	const bob = await person('bob', co('c1', 'member', [T1]));
+	const t1 = await teamOf(T1.id);
+
+	const e = event('team.member_removed', {
+		company: 'c1',
+		account: 'bob',
+		team: T1.id,
+	});
+	expect((await deliver(e)).applied).toBe(1);
+
+	expect(await inTeam(t1, bob)).toBe(false);
+	expect(await auditsOf(e.id)).toEqual(['team.member.remove']);
+});
+
+test('org.deleted makes every membership dormant, the org stays', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const bob = await person('bob', co('c1'));
+	const orgId = await orgOf('c1');
+
+	const e = event('org.deleted', { company: 'c1' });
+	expect((await deliver(e)).applied).toBe(1);
+
+	expect((await memberRow(orgId, alice)).dormantAt).not.toBeNull();
+	expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
+	expect(await prisma.organization.count({ where: { id: orgId } })).toBe(1);
+	expect(await auditsOf(e.id)).toEqual(['member.dormant', 'member.dormant']);
+});
+
+test('account.suspended deletes sessions', async () => {
+	const bob = await person('bob', co('c1', 'owner'), co('c2'));
+	expect((await api('GET', '/api/v1/sync', bob)).statusCode).toBe(200);
+
+	const e = event('account.suspended', { account: 'bob' });
+	expect((await deliver(e)).applied).toBe(1);
+
+	expect(await prisma.session.count({ where: { userId: bob.id } })).toBe(0);
+	expect((await api('GET', '/api/v1/sync', bob)).statusCode).toBe(401);
+	for (const company of ['c1', 'c2']) {
+		expect(
+			(await memberRow(await orgOf(company), bob)).dormantAt
+		).not.toBeNull();
+	}
+	expect(await auditsOf(e.id)).toEqual([
+		'member.dormant',
+		'member.dormant',
+		'session.revoke',
+	]);
+});
+
+test('account.deleted keeps the account and memberships outside WireCloud', async () => {
+	const bob = await person('bob', co('c1'));
+	// An organisation WireCloud does not manage (no ref).
+	const local = await prisma.organization.create({
+		data: {
+			id: randomUUID(),
+			name: 'Local',
+			slug: `local-${randomUUID()}`,
+			createdAt: new Date(),
+		},
+	});
+	await prisma.member.create({
+		data: {
+			id: randomUUID(),
+			organizationId: local.id,
+			userId: bob.id,
+			role: 'owner',
+			createdAt: new Date(),
+		},
+	});
+
+	expect(
+		(await deliver(event('account.deleted', { account: 'bob' }))).applied
+	).toBe(1);
+
+	expect(await prisma.user.count({ where: { id: bob.id } })).toBe(1);
+	expect((await memberRow(await orgOf('c1'), bob)).dormantAt).not.toBeNull();
+	expect((await memberRow(local.id, bob)).dormantAt).toBeNull();
+	expect(await prisma.session.count({ where: { userId: bob.id } })).toBe(0);
+});
+
+test('org.suspended and org.resumed set and clear the suspension of an org or an account', async () => {
+	const bob = await person('bob', co('c1'));
+	const orgId = await orgOf('c1');
+	const suspended = async (where: { orgId: string } | { userId: string }) =>
+		(await prisma.wcPlan.findUnique({ where }))?.suspendedAt ?? null;
+
+	const org = event('org.suspended', { company: 'c1' });
+	const own = event('org.suspended', { account: 'bob' });
+	expect((await deliver(org, own)).applied).toBe(2);
+	expect(await suspended({ orgId })).not.toBeNull();
+	expect(await suspended({ userId: bob.id })).not.toBeNull();
+	expect(await auditsOf(org.id)).toEqual(['org.suspend']);
+	expect(await auditsOf(own.id)).toEqual(['account.suspend']);
+
+	const orgBack = event('org.resumed', { company: 'c1' });
+	const ownBack = event('org.resumed', { account: 'bob' });
+	expect((await deliver(orgBack, ownBack)).applied).toBe(2);
+	expect(await suspended({ orgId })).toBeNull();
+	expect(await suspended({ userId: bob.id })).toBeNull();
+	expect(await auditsOf(orgBack.id)).toEqual(['org.resume']);
+	expect(await auditsOf(ownBack.id)).toEqual(['account.resume']);
+});
+
+test('membership.snapshot makes unlisted members dormant, aligns roles and sets plans', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const bob = await person('bob', co('c1', 'admin'));
+	const carol = await person('carol', co('c1'));
+	const orgId = await orgOf('c1');
+
+	const e = event('membership.snapshot', {
+		memberships: [
+			{ company: 'c1', account: 'alice', role: 'owner' },
+			{ company: 'c1', account: 'bob', role: 'member' },
+			// Not here yet: not created.
+			{ company: 'c1', account: 'dave', role: 'member' },
+		],
+		companies: [
+			{ company: 'c1', plan: { key: 'pro', limits: { members: 9 } } },
+		],
+		private_accounts: ['carol'],
+	});
+	expect(await deliver(e)).toEqual({ applied: 1, ignored: 0, rejected: 0 });
+
+	expect(await memberRow(orgId, alice)).toMatchObject({
+		role: 'owner',
+		dormantAt: null,
+	});
+	expect(await memberRow(orgId, bob)).toMatchObject({
+		role: 'member',
+		dormantAt: null,
+	});
+	expect((await memberRow(orgId, carol)).dormantAt).not.toBeNull();
+	expect(await prisma.user.count()).toBe(3);
+	expect(
+		await prisma.wcPlan.findUniqueOrThrow({ where: { orgId } })
+	).toMatchObject({ planKey: 'pro', limits: { members: 9 } });
+	expect(await auditsOf(e.id)).toEqual([
+		'member.dormant',
+		'member.role.update',
+		'org.plan.update',
+	]);
+});
+
+test('snapshot skips suspended orgs and service accounts', async () => {
+	const alice = await person('alice', co('c1', 'owner'), co('c2', 'owner'));
+	const c1 = await orgOf('c1');
+	const c2 = await orgOf('c2');
+	await deliver(event('org.suspended', { company: 'c2' }));
+	const service = await prisma.user.create({
+		data: {
+			id: randomUUID(),
+			name: 'Provisioner',
+			email: 'provisioner@example.com',
+			serviceOrgId: c1,
+		},
+	});
+	await prisma.member.create({
+		data: {
+			id: randomUUID(),
+			organizationId: c1,
+			userId: service.id,
+			role: 'member',
+			createdAt: new Date(),
+		},
+	});
+
+	expect(
+		(
+			await deliver(
+				event('membership.snapshot', {
+					memberships: [
+						{ company: 'c1', account: 'alice', role: 'owner' },
+					],
+				})
+			)
+		).applied
+	).toBe(1);
+
+	expect((await memberRow(c1, alice)).dormantAt).toBeNull();
+	expect((await memberRow(c2, alice)).dormantAt).toBeNull();
+	expect((await memberRow(c1, service)).dormantAt).toBeNull();
+});
+
+test('same id twice is ignored', async () => {
+	await person('alice', co('c1', 'owner'));
+	await person('bob', co('c1'));
+	const e = event('membership.revoked', { company: 'c1', account: 'bob' });
+
+	expect(await deliver(e, e)).toEqual({
+		applied: 1,
+		ignored: 1,
+		rejected: 0,
+	});
+	expect(await deliver(e)).toEqual({ applied: 0, ignored: 1, rejected: 0 });
+	expect(await auditsOf(e.id)).toEqual(['member.dormant']);
+});
+
+test('lower sequence is ignored', async () => {
+	const alice = await person('alice', co('c1', 'owner'), co('c2', 'owner'));
+	const later = event('membership.role_changed', {
+		company: 'c1',
+		account: 'alice',
+		role: 'admin',
+		sequence: 10,
+	});
+	const earlier = event('membership.role_changed', {
+		company: 'c1',
+		account: 'alice',
+		role: 'member',
+		sequence: 9,
+	});
+	// Another company has its own sequence.
+	const other = event('membership.role_changed', {
+		company: 'c2',
+		account: 'alice',
+		role: 'member',
+		sequence: 3,
+	});
+
+	expect(await deliver(later, earlier, other)).toEqual({
+		applied: 2,
+		ignored: 1,
+		rejected: 0,
+	});
+	expect((await memberRow(await orgOf('c1'), alice)).role).toBe('admin');
+	expect((await memberRow(await orgOf('c2'), alice)).role).toBe('member');
+});
+
+test('unknown type and missing field are rejected and acknowledged', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const broken = [
+		event('membership.vanished', { company: 'c1', account: 'alice' }),
+		event('membership.revoked', { company: 'c1' }),
+		event('membership.role_changed', {
+			company: 'c1',
+			account: 'alice',
+			role: 'boss',
+		}),
+		event('membership.snapshot', {
+			memberships: [{ company: 'c1', account: 'alice', role: 'boss' }],
+		}),
+	];
+
+	expect(await deliver(...broken)).toEqual({
+		applied: 0,
+		ignored: 0,
+		rejected: 4,
+	});
+	expect(
+		await prisma.wcEvent.count({
+			where: { id: { in: broken.map((e) => e.id) } },
+		})
+	).toBe(4);
+	expect((await memberRow(await orgOf('c1'), alice)).dormantAt).toBeNull();
+	expect(await deliver(...broken)).toEqual({
+		applied: 0,
+		ignored: 4,
+		rejected: 0,
+	});
+});
+
+test('unknown target is ignored, its id and sequence are kept', async () => {
+	const e = event('membership.revoked', {
+		company: 'elsewhere',
+		account: 'nobody',
+	});
+	expect(await deliver(e)).toEqual({ applied: 0, ignored: 1, rejected: 0 });
+	expect(await prisma.wcEvent.count({ where: { id: e.id } })).toBe(1);
+	expect(
+		await prisma.wcSequence.findUnique({
+			where: { scope: 'company:elsewhere' },
+		})
+	).toEqual({ scope: 'company:elsewhere', sequence: BigInt(e.sequence) });
+});
+
+test('user token or wrong typ is 401, missing scope is 403', async () => {
+	const events = [event('org.deleted', { company: 'c1' })];
+	const unauthenticated = await call('POST', '/wc/v1/events', {
+		payload: { events },
+	});
+	expect(unauthenticated.statusCode).toBe(401);
+	// A user token has `typ: JWT`.
+	for (const token of [
+		await fake.adminToken(['events:write'], { typ: 'JWT' }),
+		await fake.adminToken(['events:write'], {
+			audience: 'https://other.example.com',
+		}),
+		'not-a-token',
+	]) {
+		expect((await post(events, token)).statusCode).toBe(401);
+	}
+	const unscoped = await post(events, await fake.adminToken(['orgs:write']));
+	expect(unscoped.statusCode).toBe(403);
+	expect(await prisma.wcEvent.count()).toBe(0);
+});
+
+test('revoked sole key holder: existing session loses access at once, wraps stay', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
+	const bob = await person('bob', co('c1', 'admin', [T1]));
+	const bobId = await memberId(orgId, bob);
+	const membershipKey = await api(
+		'PUT',
+		`/api/v1/orgs/${orgId}/membership-key`,
+		bob,
+		{ keyId: 1, publicKey: pub(4), privateWrap: WRAP }
+	);
+	expect(membershipKey.statusCode).toBe(201);
+	const t1 = await teamOf(T1.id);
+	// Bob sets the key of T1: his wrap and the org wrap, nobody else's.
+	await setTeamKey(bob, orgId, t1);
+	type Listed = { id: string; keyHeldByActive?: boolean };
+	const listed = async (who: Who) =>
+		(await api('GET', `/api/v1/orgs/${orgId}/teams`, who))
+			.json<Listed[]>()
+			.find((t) => t.id === t1);
+	expect((await listed(alice))?.keyHeldByActive).toBe(true);
+	const before = await api('GET', '/api/v1/sync', bob);
+	expect(
+		before.json<{ orgs: { id: string }[] }>().orgs.map((o) => o.id)
+	).toContain(orgId);
+
+	await deliver(
+		event('membership.revoked', { company: 'c1', account: 'bob' })
+	);
+
+	// The same session, at once.
+	const sync = await api('GET', '/api/v1/sync', bob);
+	expect(sync.statusCode).toBe(200);
+	expect(
+		sync.json<{ orgs: { id: string }[] }>().orgs.map((o) => o.id)
+	).not.toContain(orgId);
+	expect(
+		(await api('GET', `/api/v1/orgs/${orgId}/teams`, bob)).statusCode
+	).toBe(404);
+	expect(
+		(await api('GET', `/api/v1/teams/${t1}/members`, bob)).statusCode
+	).toBe(404);
+	expect((await api('GET', '/api/v1/key-requests', bob)).json()).toEqual([]);
+	// The wraps are still there, the org's managers see nobody holds it.
+	expect(
+		await prisma.teamKeyGrant.count({
+			where: { teamId: t1, granteeId: bobId },
+		})
+	).toBe(1);
+	expect((await listed(alice))?.keyHeldByActive).toBe(false);
+});
+
+test(
+	'snapshot with 5000 memberships finishes',
+	{ timeout: 600_000 },
+	async () => {
+		const alice = await person('alice', co('c1', 'owner'));
+		const orgId = await orgOf('c1');
+		const users = Array.from({ length: 5000 }, (_, i) => ({
+			id: randomUUID(),
+			sub: `u${i}`,
+		}));
+		await prisma.user.createMany({
+			data: users.map((u) => ({
+				id: u.id,
+				name: u.sub,
+				email: `${u.sub}@example.com`,
+			})),
+		});
+		await prisma.externalRef.createMany({
+			data: users.map((u) => ({
+				entityType: 'user',
+				localId: u.id,
+				issuer: fake.url,
+				externalId: u.sub,
+			})),
+		});
+		await prisma.member.createMany({
+			data: users.map((u) => ({
+				id: randomUUID(),
+				organizationId: orgId,
+				userId: u.id,
+				role: 'member',
+				createdAt: new Date(),
+			})),
+		});
+		// Every tenth is missing (dormant), every tenth plus one an admin; 500
+		// accounts not here yet make it 5000 rows plus alice.
+		const memberships = [
+			{ company: 'c1', account: 'alice', role: 'owner' },
+			...users.flatMap((u, i) =>
+				i % 10 === 0
+					? []
+					: [
+							{
+								company: 'c1',
+								account: u.sub,
+								role: i % 10 === 1 ? 'admin' : 'member',
+							},
+						]
+			),
+			...Array.from({ length: 500 }, (_, i) => ({
+				company: 'c1',
+				account: `new${i}`,
+				role: 'member',
+			})),
+		];
+
+		const started = performance.now();
+		const result = await deliver(
+			event('membership.snapshot', { memberships })
+		);
+		const seconds = (performance.now() - started) / 1000;
+		process.stdout.write(
+			`snapshot of ${memberships.length} rows: ${seconds.toFixed(1)} s\n`
+		);
+
+		expect(result.applied).toBe(1);
+		const count = (where: object) =>
+			prisma.member.count({ where: { organizationId: orgId, ...where } });
+		expect(await count({ dormantAt: { not: null } })).toBe(500);
+		expect(await count({ dormantAt: null, role: 'admin' })).toBe(500);
+		expect(await count({ dormantAt: null, role: 'member' })).toBe(4000);
+		expect((await memberRow(orgId, alice)).role).toBe('owner');
+		expect(await prisma.user.count()).toBe(5001);
+	}
+);
+
+test('failure mid-batch answers 500 and a retry applies the rest once', async () => {
+	await person('alice', co('c1', 'owner'));
+	const bob = await person('bob', co('c1'));
+	const carol = await person('carol', co('c1'));
+	const orgId = await orgOf('c1');
+	const batch = [
+		event('membership.revoked', { company: 'c1', account: 'bob' }),
+		event('membership.revoked', { company: 'c1', account: 'carol' }),
+		event('org.suspended', { company: 'c1' }),
+	];
+	// The second event fails after it applied everything: its transaction
+	// rolls back.
+	const transaction = prisma.$transaction.bind(prisma) as (
+		fn: (tx: unknown) => Promise<unknown>,
+		options?: unknown
+	) => Promise<unknown>;
+	const spy = vi
+		.spyOn(prisma, '$transaction')
+		.mockImplementationOnce(transaction as never)
+		.mockImplementationOnce(((
+			fn: (tx: unknown) => Promise<unknown>,
+			options?: unknown
+		) =>
+			transaction(async (tx) => {
+				await fn(tx);
+				throw new Error('boom');
+			}, options)) as never);
+	try {
+		expect((await post(batch)).statusCode).toBe(500);
+	} finally {
+		spy.mockRestore();
+	}
+	expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
+	expect((await memberRow(orgId, carol)).dormantAt).toBeNull();
+	expect(await prisma.wcEvent.count()).toBe(1);
+
+	expect(await deliver(...batch)).toEqual({
+		applied: 2,
+		ignored: 1,
+		rejected: 0,
+	});
+	expect((await memberRow(orgId, carol)).dormantAt).not.toBeNull();
+	expect(
+		(await prisma.wcPlan.findUniqueOrThrow({ where: { orgId } }))
+			.suspendedAt
+	).not.toBeNull();
+	for (const e of batch.slice(0, 2)) {
+		expect(await auditsOf(e.id)).toEqual(['member.dormant']);
+	}
+});
