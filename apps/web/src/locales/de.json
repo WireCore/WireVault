@@ -344,7 +344,14 @@
 		},
 		"changeType": "Typ ändern",
 		"required": "Pflichtfeld",
-		"requiredMissing": "Füll die Pflichtfelder aus: {fields}"
+		"requiredMissing": "Füll die Pflichtfelder aus: {fields}",
+		"match": "URL-Abgleich",
+		"matchModes": {
+			"domain": "Domain und Subdomains",
+			"host": "Nur dieser Host",
+			"regex": "Regulärer Ausdruck (ganze URL)",
+			"never": "Nie ausfüllen"
+		}
 	},
 	"twoFactor": {
 		"title": "Zwei-Faktor-Anmeldung",

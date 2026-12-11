@@ -56,6 +56,7 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 
 import { FileUpload } from '@wirecore/wirelayer-vue';
 import ItemEditor from './ItemEditor.vue';
+import FieldView from './FieldView.vue';
 import {
 	useItemsStore,
 	type DecryptedItem,
@@ -489,7 +490,12 @@ test('cancel with changes asks for confirmation', async () => {
 });
 
 test('fields of an unknown type stay untouched and read-only', async () => {
-	const unknown = field('f1', 'passkey', { credential: 1 }, { extra: 'x' });
+	const unknown = field(
+		'f1',
+		'futureType',
+		{ credential: 1 },
+		{ extra: 'x' }
+	);
 	crypto.openItem.mockResolvedValue({
 		...template('login'),
 		sections: [
@@ -543,7 +549,7 @@ test('ssh key file: imported, and dropped from the text box when the import fail
 });
 
 test('an unknown-type field keeps its custom label read-only', async () => {
-	const unknown = field('f1', 'passkey', { c: 1 }, { label: 'My passkey' });
+	const unknown = field('f1', 'futureType', { c: 1 }, { label: 'My field' });
 	crypto.openItem.mockResolvedValue({
 		...template('login'),
 		sections: [{ id: 'main', label: null, fields: [unknown] }],
@@ -552,7 +558,7 @@ test('an unknown-type field keeps its custom label read-only', async () => {
 	const w = existingEditor();
 	expect(has(w, 'label-f1')).toBe(false);
 	expect(has(w, 'remove-f1')).toBe(false);
-	expect(w.get('[data-testid="field-f1"]').text()).toContain('My passkey');
+	expect(w.get('[data-testid="field-f1"]').text()).toContain('My field');
 });
 
 test('editor shows the leak notice after saving a leaked password and still saves', async () => {
@@ -732,4 +738,88 @@ test('a successful key file import no longer counts as a file: later pasted text
 	expect((id(w, 'ssh-paste').element as HTMLTextAreaElement).value).toBe(
 		'pasted'
 	);
+});
+
+test('a URL field offers the match modes; the chosen one is saved', async () => {
+	const w = await newEditor();
+	const select = w.get('select[data-testid="match-url"]');
+	expect(select.findAll('option').map((o) => o.element.value)).toEqual([
+		'domain',
+		'host',
+		'regex',
+		'never',
+	]);
+	expect((select.element as HTMLSelectElement).value).toBe('domain');
+	await id(w, 'value-url').setValue('https://bank.example');
+	await select.setValue('host');
+	await click(w, 'save');
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	const url = sealed.sections[0].fields.find((f) => f.id === 'url')!;
+	expect(url).toMatchObject({ value: 'https://bank.example', match: 'host' });
+	// Untouched fields get no `match`; other types have no choice.
+	expect(sealed.sections[0].fields.filter((f) => 'match' in f)).toHaveLength(
+		1
+	);
+	expect(has(w, 'match-username')).toBe(false);
+});
+
+const passkey = {
+	credentialId: 'r_rOr1ZhafnZ93oCDhosMA',
+	rpId: 'bank.example',
+	userHandle: 'Wa7VB9QYujydXHnzj75MLQ',
+	userName: 'alice@bank.example',
+	userDisplayName: 'Alice',
+	privateKey: 'PRIVATE-KEY-MATERIAL',
+	algorithm: -7,
+	signCount: 3,
+	createdAt: '2026-12-11T10:00:00Z',
+	discoverable: true,
+};
+
+test('a passkey field is shown read-only, never its private key, and can be removed', async () => {
+	crypto.openItem.mockResolvedValue({
+		...template('login'),
+		sections: [
+			{
+				id: 'main',
+				label: null,
+				fields: [field('a', 'text'), field('pk', 'passkey', passkey)],
+			},
+		],
+	});
+	await items.load();
+	const w = existingEditor();
+	const shown = w.get('[data-testid="field-pk"]').text();
+	expect(shown).toContain('Passkey');
+	expect(shown).toContain('bank.example');
+	expect(shown).toContain('alice@bank.example');
+	expect(shown).toContain(new Date(passkey.createdAt).toLocaleDateString());
+	expect(w.html()).not.toContain('PRIVATE-KEY-MATERIAL');
+	expect(has(w, 'value-pk')).toBe(false);
+	expect(has(w, 'label-pk')).toBe(false);
+	await click(w, 'remove-pk');
+	await click(w, 'save');
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	expect(sealed.sections[0].fields.map((f) => f.id)).toEqual(['a']);
+});
+
+test('the item view shows a passkey without its private key', () => {
+	const w = mount(FieldView, {
+		props: { field: field('pk', 'passkey', passkey), label: 'Passkey' },
+		global: {
+			plugins: [
+				createI18n({
+					legacy: false,
+					locale: 'de',
+					messages: { en, de },
+				}),
+			],
+		},
+	});
+	const shown = w.text();
+	expect(shown).toContain(`${de.vault.passkeyRp}: bank.example`);
+	expect(shown).toContain(`${de.vault.passkeyUser}: alice@bank.example`);
+	expect(shown).toContain(de.vault.passkeyCreated);
+	expect(shown).not.toContain(de.vault.unsupportedField);
+	expect(w.html()).not.toContain('PRIVATE-KEY-MATERIAL');
 });

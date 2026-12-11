@@ -289,7 +289,7 @@ test('unknown field type renders the unsupported notice and no value', async () 
 		item('note', 'Future', [
 			{
 				id: 'p',
-				type: 'passkey',
+				type: 'futureType',
 				value: { secret: 'S3CR3T' },
 				label: 'Key',
 			},
@@ -304,7 +304,7 @@ test('unknown field type renders the unsupported notice and no value', async () 
 test('unknown type without a value still shows the notice; boolean false shows No', async () => {
 	const id = put(
 		item('note', 'Future', [
-			{ id: 'p', type: 'passkey', label: 'Key' },
+			{ id: 'p', type: 'futureType', label: 'Key' },
 			{ id: 'b', type: 'boolean', value: false, label: 'Flag' },
 			{ id: 'e', type: 'text', value: '', label: 'Empty' },
 		])

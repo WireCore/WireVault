@@ -43,6 +43,15 @@
 		}
 	});
 	const ssh = computed(() => props.field.value as SshKey);
+	// Never the private key.
+	const passkey = computed(
+		() =>
+			props.field.value as {
+				rpId: string;
+				userName: string;
+				createdAt: string;
+			}
+	);
 	const address = computed(() => {
 		const a = (props.field.value ?? {}) as Record<string, string>;
 		return [
@@ -72,6 +81,7 @@
 			'boolean',
 			'address',
 			'sshKey',
+			'passkey',
 		].includes(props.field.type)
 	);
 	const copyLabel = (what: string) => t('vault.copy', { label: what });
@@ -122,6 +132,15 @@
 					</div>
 				</div>
 			</template>
+		</template>
+
+		<template v-else-if="field.type === 'passkey'">
+			<span>{{ t('vault.passkeyRp') }}: {{ passkey.rpId }}</span>
+			<span>{{ t('vault.passkeyUser') }}: {{ passkey.userName }}</span>
+			<span
+				>{{ t('vault.passkeyCreated') }}:
+				{{ new Date(passkey.createdAt).toLocaleDateString() }}</span
+			>
 		</template>
 
 		<template v-else-if="field.type === 'totp'">

@@ -11,7 +11,11 @@
 		"sshType": "Schlüsseltyp",
 		"sshFingerprint": "Fingerabdruck",
 		"sshPublic": "Öffentlicher Schlüssel",
-		"sshPrivate": "Privater Schlüssel"
+		"sshPrivate": "Privater Schlüssel",
+		"passkey": "Passkey",
+		"passkeyRp": "Website",
+		"passkeyUser": "Benutzername",
+		"passkeyCreated": "Erstellt"
 	},
 	"health": {
 		"leakNotice": "In {count} bekanntem Datenleck gefunden. Du solltest es ändern. | In {count} bekannten Datenlecks gefunden. Du solltest es ändern."

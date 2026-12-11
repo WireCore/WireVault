@@ -658,6 +658,7 @@ fn bitwarden_csv_export_roundtrips_multiline_and_colon_values_via_notes() {
         label: Some("Recovery".into()),
         value: Some(json!("a\nb")),
         options: None,
+        r#match: None,
         extra: Default::default(),
     });
     i.sections[0].fields.push(item::Field {
@@ -667,6 +668,7 @@ fn bitwarden_csv_export_roundtrips_multiline_and_colon_values_via_notes() {
         label: Some("Q".into()),
         value: Some(json!("who: me")),
         options: None,
+        r#match: None,
         extra: Default::default(),
     });
     let csv = to_bitwarden_csv(&payload(vec![exp(i)]));

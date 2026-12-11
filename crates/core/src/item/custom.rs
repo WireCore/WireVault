@@ -191,6 +191,7 @@ fn field_from(tf: &TemplateDefField) -> Field {
                 .unwrap_or_else(|| empty_value(&tf.r#type)),
         ),
         options: tf.options.clone(),
+        r#match: None,
         extra: Map::new(),
     }
 }
