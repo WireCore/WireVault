@@ -7,11 +7,8 @@ import { defineStore } from 'pinia';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { errorCode } from '../lib/errors';
 import { uuidv7 } from '../lib/uuid';
-import * as api from '../lib/vaultApi';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
-import { useTeamsStore } from './teams';
-import { useVaultStore } from './vault';
 
 /// Whose data vault: the user's own or that of org `orgId`.
 export type DataScope = { kind: 'user' } | { kind: 'org'; orgId: string };
@@ -26,8 +23,6 @@ export type DataEntry<T> = { id: string; revision: number; def: T };
 /// by the items store with everything else.
 export const useDataStore = defineStore('data', () => {
 	const items = useItemsStore();
-	// Org data vaults whose all-members grant this client has checked.
-	const granted = new Set<string>();
 
 	const orgIdOf = (scope: DataScope) =>
 		scope.kind === 'org' ? scope.orgId : null;
@@ -83,9 +78,9 @@ export const useDataStore = defineStore('data', () => {
 			: null;
 	}
 
-	/// The data vault of `scope`, created on first use. An org's is shared
-	/// with the all-members team (role `manage`); a missing grant is added
-	/// by the next manager client that comes here.
+	/// The data vault of `scope`, created on first use. An org's is created
+	/// together with its all-members team grant (role `manage`), so only
+	/// while that team's key is ready here (TEAM_KEY_NOT_READY otherwise).
 	async function ensureDataVault(scope: DataScope): Promise<string> {
 		let found = vaultOf(scope);
 		if (!found) {
@@ -100,31 +95,7 @@ export const useDataStore = defineStore('data', () => {
 			// It exists, but does not open here (yet).
 			if (!found) throw new Error('DV-EX');
 		}
-		if (scope.kind === 'org') await ensureGrant(scope.orgId, found.id);
 		return found.id;
-	}
-
-	async function ensureGrant(orgId: string, vaultId: string) {
-		if (granted.has(vaultId)) return;
-		const all = useTeamsStore()
-			.teams(orgId)
-			.find((t) => t.kind === 'all');
-		if (!all) return;
-		try {
-			const grants = await useVaultStore().withProof(() =>
-				api.listGrants(vaultId)
-			);
-			if (
-				!grants.some(
-					(g) => g.granteeType === 'team' && g.teamId === all.id
-				)
-			)
-				await items.grantTeam(vaultId, all.id, 'manage');
-			granted.add(vaultId);
-		} catch {
-			// The write goes on: the grant is tried again next time (e.g. once
-			// the team key exists).
-		}
 	}
 
 	// A 409: changed elsewhere meanwhile. Nothing is merged or overwritten.

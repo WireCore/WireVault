@@ -39,6 +39,7 @@ export default (fastify: FastifyInstance) => {
 			orgId?: string;
 			orgGrant?: { envelope: string; orgKeyId: number };
 			data?: boolean;
+			teamGrant?: { teamId: string; keyId: number; envelope: string };
 		};
 	}>(
 		'/api/v1/vaults',
@@ -69,6 +70,18 @@ export default (fastify: FastifyInstance) => {
 						// The hidden data vault of the caller or, with
 						// `orgId`, of the organisation (one each).
 						data: { type: 'boolean' },
+						// An org data vault's grant `manage` to the all-members
+						// team, wrapped to its current team key `keyId`.
+						teamGrant: {
+							type: 'object',
+							required: ['teamId', 'keyId', 'envelope'],
+							additionalProperties: false,
+							properties: {
+								teamId: { type: 'string', maxLength: 64 },
+								keyId: version,
+								envelope: wrapped,
+							},
+						},
 					},
 				},
 			},

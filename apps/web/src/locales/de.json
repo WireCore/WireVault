@@ -282,6 +282,7 @@
 		"CONFLICT": "Jemand hat das inzwischen geändert. Es wurde neu geladen: versuche es noch einmal.",
 		"DV-ROLE": "Nur Owner und Admins ändern die Vorlagen und Collections der Organisation.",
 		"DV-EX": "Das Datenvault gibt es, es lässt sich auf diesem Gerät aber noch nicht öffnen.",
+		"TEAM_KEY_NOT_READY": "Die Eintragstypen und Collections der Organisation sind noch nicht verfügbar: Der Schlüssel des Teams „Alle Mitglieder“ ist auf diesem Gerät noch nicht bereit. Versuche es später noch einmal.",
 		"DV-OP": "Das geht bei einem Datenvault nicht.",
 		"IOM-ORG": "Nur Einträge aus Vaults der Organisation kommen in ihre Collections.",
 		"S-NF": "Diese Sitzung gibt es nicht mehr.",

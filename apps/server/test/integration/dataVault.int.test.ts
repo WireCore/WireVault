@@ -12,7 +12,9 @@ import {
 	join,
 	memberId,
 	pub,
+	removeMember,
 	resetDatabase,
+	setPolicy,
 	setKeys,
 	setMembershipKey,
 	uuid7,
@@ -50,8 +52,16 @@ const createDataVault = (who: Who, body: Record<string, unknown> = {}) =>
 		...body,
 	});
 
-async function orgDataVault(who: Who, orgId: string) {
-	const created = await createDataVault(who, { orgId });
+/// The grant to the all-members team an org data vault is created with.
+const teamGrant = (teamId: string, keyId = 1) => ({
+	teamGrant: { teamId, keyId, envelope: WRAP },
+});
+
+async function orgDataVault(who: Who, orgId: string, allId: string) {
+	const created = await createDataVault(who, {
+		orgId,
+		...teamGrant(allId),
+	});
 	expect(created.statusCode).toBe(201);
 	return created.json<{ id: string }>().id;
 }
@@ -157,11 +167,7 @@ async function setup() {
 /// The setup with the admin's org data vault shared with all members.
 async function sharedSetup() {
 	const s = await setup();
-	const vaultId = await orgDataVault(s.admin, s.orgId);
-	expect(
-		(await grantTo(s.admin, vaultId, { teamId: s.allId }, 'manage'))
-			.statusCode
-	).toBe(201);
+	const vaultId = await orgDataVault(s.admin, s.orgId, s.allId);
 	return { ...s, vaultId };
 }
 
@@ -204,23 +210,21 @@ test('user creates one private data vault', async () => {
 });
 
 test('org data vault: managers only, no org grant', async () => {
-	const { owner, admin, bob, orgId, adminId } = await setup();
+	const { owner, admin, bob, orgId, adminId, allId } = await setup();
+	const shared = { orgId, ...teamGrant(allId) };
 
 	expect(
 		codeOf(
 			await createDataVault(admin, {
-				orgId,
+				...shared,
 				orgGrant: { envelope: WRAP, orgKeyId: 1 },
 			})
 		)
 	).toEqual([403, 'DV-OP']);
-	expect(codeOf(await createDataVault(bob, { orgId }))).toEqual([
-		403,
-		'A-NATR',
-	]);
+	expect(codeOf(await createDataVault(bob, shared))).toEqual([403, 'A-NATR']);
 
 	// D36 is on, and still no org grant.
-	const created = await createDataVault(admin, { orgId });
+	const created = await createDataVault(admin, shared);
 	expect(created.statusCode).toBe(201);
 	const { id } = created.json<{ id: string }>();
 	expect(created.json()).toMatchObject({ data: true, orgId, via: 'member' });
@@ -231,20 +235,21 @@ test('org data vault: managers only, no org grant', async () => {
 		await prisma.vaultGrant.findMany({
 			where: { vaultId: id },
 			select: { granteeType: true, granteeId: true, role: true },
+			orderBy: { granteeType: 'asc' },
 		})
-	).toEqual([{ granteeType: 'member', granteeId: adminId, role: 'manage' }]);
+	).toEqual([
+		{ granteeType: 'member', granteeId: adminId, role: 'manage' },
+		{ granteeType: 'team', granteeId: allId, role: 'manage' },
+	]);
 
-	expect(codeOf(await createDataVault(owner, { orgId }))).toEqual([
+	expect(codeOf(await createDataVault(owner, shared))).toEqual([
 		409,
 		'DV-EX',
 	]);
 	// Who may not create one learns nothing about whether it exists.
-	expect(codeOf(await createDataVault(bob, { orgId }))).toEqual([
-		403,
-		'A-NATR',
-	]);
+	expect(codeOf(await createDataVault(bob, shared))).toEqual([403, 'A-NATR']);
 	const stranger = await account('stranger');
-	expect(codeOf(await createDataVault(stranger, { orgId }))).toEqual([
+	expect(codeOf(await createDataVault(stranger, shared))).toEqual([
 		404,
 		'O-NF',
 	]);
@@ -252,13 +257,55 @@ test('org data vault: managers only, no org grant', async () => {
 	expect((await createDataVault(owner)).statusCode).toBe(201);
 });
 
-test('org data vault accepts only the all-members team grant with manage', async () => {
+test('org data vault is created together with its all-members team grant, or not at all', async () => {
 	const { admin, orgId, ownerId, adminId, allId, teamId } = await setup();
-	const vaultId = await orgDataVault(admin, orgId);
+	const create = (body: Record<string, unknown>) =>
+		createDataVault(admin, { orgId, ...body });
+	const nothing = async () =>
+		expect(await prisma.vault.count({ where: { dataFor: orgId } })).toBe(0);
 
+	// Without the team grant, or with one where none belongs: 400.
+	expect(codeOf(await create({}))).toEqual([400, 'V-IP']);
+	expect(codeOf(await createDataVault(admin, teamGrant(allId)))).toEqual([
+		400,
+		'V-IP',
+	]);
+	expect(
+		codeOf(
+			await create({
+				data: false,
+				orgGrant: { envelope: WRAP, orgKeyId: 1 },
+				...teamGrant(allId),
+			})
+		)
+	).toEqual([400, 'V-IP']);
+	// Only the all-members team of this org, in its current key.
+	expect(codeOf(await create(teamGrant(teamId)))).toEqual([403, 'DV-OP']);
+	expect(codeOf(await create(teamGrant(uuid7())))).toEqual([404, 'O-NF']);
+	expect(codeOf(await create(teamGrant(allId, 2)))).toEqual([409, 'RO-VER']);
+	await prisma.teamKey.update({
+		where: { teamId: allId },
+		data: { stale: true },
+	});
+	expect(codeOf(await create(teamGrant(allId)))).toEqual([409, 'RO-ORD']);
+	const key = await prisma.teamKey.update({
+		where: { teamId: allId },
+		data: { stale: false },
+	});
+	await prisma.teamKey.delete({ where: { teamId: allId } });
+	expect(codeOf(await create(teamGrant(allId)))).toEqual([409, 'T-NK']);
+	await prisma.teamKey.create({ data: key });
+	await nothing();
+
+	const vaultId = await orgDataVault(admin, orgId, allId);
+	const [event] = await prisma.auditEvent.findMany({
+		where: { action: 'vault.grant', targetId: vaultId },
+	});
+	expect(event).toMatchObject({ orgId, actorUserId: admin.id });
+
+	// The grant route takes nothing more, not even the all-members team.
 	for (const [grantee, role] of [
-		[{ teamId: allId }, 'read'],
-		[{ teamId: allId }, 'write'],
+		[{ teamId: allId }, 'manage'],
 		[{ teamId }, 'manage'],
 		[{ memberId: ownerId }, 'manage'],
 	] as const) {
@@ -268,15 +315,12 @@ test('org data vault accepts only the all-members team grant with manage', async
 		]);
 	}
 
-	const shared = await grantTo(admin, vaultId, { teamId: allId }, 'manage');
-	expect(shared.statusCode).toBe(201);
-	const grantId = shared.json<{ id: string }>().id;
-
 	// No other change of its grants.
-	const own = await prisma.vaultGrant.findFirstOrThrow({
-		where: { vaultId, granteeType: 'member', granteeId: adminId },
-	});
-	for (const id of [grantId, own.id]) {
+	const grants = await prisma.vaultGrant.findMany({ where: { vaultId } });
+	expect(grants.map((g) => `${g.granteeType}:${g.granteeId}`).sort()).toEqual(
+		[`member:${adminId}`, `team:${allId}`].sort()
+	);
+	for (const { id } of grants) {
 		expect(
 			codeOf(
 				await api(
@@ -298,6 +342,76 @@ test('org data vault accepts only the all-members team grant with manage', async
 		).toEqual([403, 'DV-OP']);
 	}
 	expect(await prisma.vaultGrant.count({ where: { vaultId } })).toBe(2);
+});
+
+test('the creating admin of the org data vault can leave or be removed; the others still reach it through the team grant', async () => {
+	for (const how of ['leave', 'remove'] as const) {
+		await resetDatabase();
+		const { owner, admin, bob, orgId, adminId, vaultId } =
+			await sharedSetup();
+		const id = await createItem(admin, vaultId);
+		const gone =
+			how === 'leave'
+				? await auth('organization/leave', admin, {
+						organizationId: orgId,
+					})
+				: await removeMember(owner, orgId, adminId);
+		expect(gone.statusCode).toBe(200);
+		for (const who of [owner, bob]) {
+			const synced = await sync(who);
+			expect(synced.vaults.find((v) => v.id === vaultId)).toMatchObject({
+				data: true,
+				via: 'team',
+				role: 'manage',
+			});
+			expect(synced.items.map((i) => i.id)).toContain(id);
+		}
+		expect((await sync(admin)).vaults.map((v) => v.id)).not.toContain(
+			vaultId
+		);
+	}
+});
+
+test('a data vault never blocks a removal, even one left without its team grant', async () => {
+	const { owner, orgId, adminId, vaultId } = await sharedSetup();
+	// As a vault from before its creation took the team grant.
+	await prisma.vaultGrant.deleteMany({
+		where: { vaultId, granteeType: 'team' },
+	});
+	expect((await removeMember(owner, orgId, adminId)).statusCode).toBe(200);
+});
+
+test('turning D36 on asks for no org grant of the org data vault', async () => {
+	const { owner, admin, orgId, allId } = await setup();
+	expect((await setPolicy(owner, orgId, false)).statusCode).toBe(204);
+	const vaultId = await orgDataVault(admin, orgId, allId);
+	expect((await setPolicy(owner, orgId, true)).statusCode).toBe(204);
+	expect(await prisma.keyRequest.count({ where: { vaultId } })).toBe(0);
+	expect(
+		await prisma.vaultGrant.count({
+			where: { vaultId, granteeType: 'org' },
+		})
+	).toBe(0);
+
+	// A request made anyway is refused at fulfilment, and stays.
+	const orgKey = await prisma.orgKey.findUniqueOrThrow({ where: { orgId } });
+	const request = await prisma.keyRequest.create({
+		data: { orgId, kind: 'vault_org', vaultId, keyId: orgKey.keyId },
+	});
+	expect(
+		codeOf(
+			await api('POST', `/api/v1/key-requests/${request.id}`, owner, {
+				envelope: WRAP,
+				orgKeyId: orgKey.keyId,
+			})
+		)
+	).toEqual([403, 'DV-OP']);
+	expect(await prisma.keyRequest.count({ where: { vaultId } })).toBe(1);
+	expect(
+		await prisma.vaultGrant.count({
+			where: { vaultId, granteeType: 'org' },
+		})
+	).toBe(0);
 });
 
 test('only managers write org data records', async () => {

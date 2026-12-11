@@ -257,6 +257,14 @@ export async function fulfil(
 		if (found === 'forbidden') return found;
 		if (found === 'wait')
 			throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
+		// A data vault never takes an org grant.
+		if (
+			found !== 'gone' &&
+			found.kind === 'vault_org' &&
+			found.vault.dataFor
+		) {
+			throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
+		}
 		if (
 			found !== 'gone' &&
 			found.kind !== 'org_key' &&

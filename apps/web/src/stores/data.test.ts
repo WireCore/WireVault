@@ -33,7 +33,6 @@ const api = vi.hoisted(() => ({
 	createItem: vi.fn(),
 	updateItem: vi.fn(),
 	trashItem: vi.fn(),
-	listGrants: vi.fn(),
 	createGrant: vi.fn(),
 	putMeta: vi.fn(),
 	putOrgMeta: vi.fn(),
@@ -70,22 +69,17 @@ const orgs = vi.hoisted(() => ({
 	orgKeyHandle: vi.fn(),
 }));
 vi.mock('./orgs', () => ({ useOrgsStore: () => orgs }));
+// The teams of o1: the all-members team's key is open here unless a test
+// changes it.
+type FakeTeam = {
+	id: string;
+	kind: string;
+	status: string;
+	key: { keyId: number; publicKey: string; stale: boolean } | null;
+};
+const teams = vi.hoisted(() => ({ list: [] as FakeTeam[] }));
 vi.mock('./teams', () => ({
-	useTeamsStore: () => ({
-		teams: () => [
-			{
-				id: 'tall',
-				kind: 'all',
-				key: { keyId: 1, publicKey: b64(TEAM_PK), stale: false },
-			},
-			{
-				id: 't2',
-				kind: 'custom',
-				key: { keyId: 1, publicKey: b64(TEAM_PK), stale: false },
-			},
-		],
-		teamKey: () => undefined,
-	}),
+	useTeamsStore: () => ({ teams: () => teams.list }),
 }));
 
 import { useDataStore } from './data';
@@ -231,11 +225,15 @@ beforeEach(() => {
 			return dto;
 		}
 	);
-	api.listGrants.mockResolvedValue([]);
 	api.createGrant.mockResolvedValue({});
+	const key = { keyId: 2, publicKey: b64(TEAM_PK), stale: false };
+	teams.list = [
+		{ id: 'tall', kind: 'all', status: 'ready', key },
+		{ id: 't2', kind: 'custom', status: 'ready', key },
+	];
 });
 
-test('ensureDataVault creates once and adds the all-members grant', async () => {
+test('ensureDataVault creates once, an org one together with its all-members grant', async () => {
 	const data = useDataStore();
 	await useItemsStore().load();
 
@@ -243,20 +241,19 @@ test('ensureDataVault creates once and adds the all-members grant', async () => 
 	expect(api.createVault).toHaveBeenCalledOnce();
 	const body = api.createVault.mock.calls[0][0] as Record<string, unknown>;
 	expect(body).toMatchObject({ id, orgId: 'o1', data: true });
-	// Never an org key grant: only the own membership key.
+	// Never an org key grant: only the own membership key and the team key.
 	expect(body.orgGrant).toBeUndefined();
 	expect(body.grant).toEqual({ envelope: `wrapped-to-${MEMBER_PK[0]}` });
-	expect(api.createGrant).toHaveBeenCalledExactlyOnceWith(id, {
+	expect(body.teamGrant).toEqual({
 		teamId: 'tall',
-		role: 'manage',
-		keyVersion: 1,
+		keyId: 2,
 		envelope: `wrapped-to-${TEAM_PK[0]}`,
 	});
+	expect(api.createGrant).not.toHaveBeenCalled();
 
-	// Known now: neither a second vault nor a second grant.
+	// Known now: no second vault.
 	expect(await data.ensureDataVault(org)).toBe(id);
 	expect(api.createVault).toHaveBeenCalledOnce();
-	expect(api.createGrant).toHaveBeenCalledOnce();
 
 	// The private one: no org, no team grant.
 	const own = await data.ensureDataVault(user);
@@ -267,7 +264,7 @@ test('ensureDataVault creates once and adds the all-members grant', async () => 
 		grant: { envelope: `wrapped-to-${PUBLIC_KEY[0]}` },
 	});
 	expect(api.createVault.mock.calls[1][0]).not.toHaveProperty('orgId');
-	expect(api.createGrant).toHaveBeenCalledOnce();
+	expect(api.createVault.mock.calls[1][0]).not.toHaveProperty('teamGrant');
 
 	// Another tab was first (DV-EX): the reload finds its vault.
 	setActivePinia(createPinia());
@@ -281,32 +278,33 @@ test('ensureDataVault creates once and adds the all-members grant', async () => 
 	});
 	await useItemsStore().load();
 	expect(await useDataStore().ensureDataVault(org)).toBe('d-other');
+	expect(api.createGrant).not.toHaveBeenCalled();
+});
 
-	// An existing org data vault without the team grant: the next manager
-	// client adds it; a listed one is left alone.
-	setActivePinia(createPinia());
-	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
-	server.vaults = [
-		vaultDto(),
-		vaultDto({ id: 'd1', data: true, orgId: 'o1', via: 'member' }),
-	];
-	api.createVault.mockClear();
-	api.createGrant.mockClear();
-	api.listGrants.mockResolvedValueOnce([
-		{ id: 'g1', granteeType: 'member', memberId: 'm1', role: 'manage' },
-	]);
-	await useItemsStore().load();
-	expect(await useDataStore().ensureDataVault(org)).toBe('d1');
+test('no org data vault without a ready, current all-members team key', async () => {
+	const all = teams.list[0];
+	const key = all.key!;
+	for (const change of [
+		() => (all.status = 'waiting-team-key'),
+		() => (all.key = null),
+		() => (all.key = { ...key, stale: true }),
+		() => (teams.list = teams.list.slice(1)),
+	]) {
+		setActivePinia(createPinia());
+		useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+		teams.list = [all, ...teams.list.slice(1)];
+		all.status = 'ready';
+		all.key = key;
+		change();
+		await useItemsStore().load();
+		await expect(
+			useDataStore().saveTemplate(org, null, template())
+		).rejects.toThrow('TEAM_KEY_NOT_READY');
+	}
 	expect(api.createVault).not.toHaveBeenCalled();
-	expect(api.createGrant).toHaveBeenCalledOnce();
-	api.listGrants.mockResolvedValueOnce([
-		{ id: 'g2', granteeType: 'team', teamId: 'tall', role: 'manage' },
-	]);
-	setActivePinia(createPinia());
-	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
-	await useItemsStore().load();
-	await useDataStore().ensureDataVault(org);
-	expect(api.createGrant).toHaveBeenCalledOnce();
+	expect(api.createItem).not.toHaveBeenCalled();
+	expect(crypto.sealDataRecord).not.toHaveBeenCalled();
+	expect(crypto.wrapVaultKey).not.toHaveBeenCalled();
 });
 
 test('data vaults are hidden from vault list, search, health and move targets', async () => {
@@ -442,9 +440,6 @@ test('a 409 reloads and reports CONFLICT', async () => {
 	server.records.set('t1', template());
 	const data = useDataStore();
 	await useItemsStore().load();
-	api.listGrants.mockResolvedValue([
-		{ id: 'g', granteeType: 'team', teamId: 'tall', role: 'manage' },
-	]);
 	// Another admin saved version 4 meanwhile.
 	api.updateItem.mockImplementationOnce(async () => {
 		server.items = [itemDto('t1', 'd1', { revision: 6 })];

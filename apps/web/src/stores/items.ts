@@ -202,7 +202,11 @@ export const useItemsStore = defineStore('items', () => {
 	async function newVault(
 		name: string,
 		recipient: Uint8Array,
-		org?: { id: string; key?: { publicKey: Uint8Array; keyId: number } },
+		org?: {
+			id: string;
+			key?: { publicKey: Uint8Array; keyId: number };
+			team?: { id: string; publicKey: Uint8Array; keyId: number };
+		},
 		data = false
 	) {
 		const id = uuidv7();
@@ -228,6 +232,13 @@ export const useItemsStore = defineStore('items', () => {
 						orgGrant: {
 							...(await wrap(org.key.publicKey)),
 							orgKeyId: org.key.keyId,
+						},
+					}),
+					...(org?.team && {
+						teamGrant: {
+							...(await wrap(org.team.publicKey)),
+							teamId: org.team.id,
+							keyId: org.team.keyId,
 						},
 					}),
 				})
@@ -267,21 +278,33 @@ export const useItemsStore = defineStore('items', () => {
 
 	/// For the data store only: the data vault of the user or of `orgId`,
 	/// granted to the own account or membership key, never to the org key.
-	/// The caller reloads.
+	/// An org's is shared with the all-members team in the same request, so
+	/// only while that team's key is open here and not stale
+	/// (TEAM_KEY_NOT_READY otherwise). The caller reloads.
 	async function createDataVault(orgId?: string) {
 		let recipient = vault().unlockedKeys().publicKey;
+		let org: Parameters<typeof newVault>[2];
 		if (orgId) {
 			const own = useOrgsStore().membershipHandle(orgId);
 			if (own === undefined) throw new Error('ORG_NOT_READY');
+			const all = useTeamsStore()
+				.teams(orgId)
+				.find((t) => t.kind === 'all');
+			// Open here: the public key of the sync is verified.
+			if (all?.status !== 'ready' || !all.key || all.key.stale)
+				throw new Error('TEAM_KEY_NOT_READY');
 			recipient = await crypto.publicKeyOf(own);
+			org = {
+				id: orgId,
+				team: {
+					id: all.id,
+					publicKey: fromB64(all.key.publicKey),
+					keyId: all.key.keyId,
+				},
+			};
 		}
 		// The name means nothing: nobody sees it.
-		await newVault(
-			'data',
-			recipient,
-			orgId ? { id: orgId } : undefined,
-			true
-		);
+		await newVault('data', recipient, org, true);
 	}
 
 	/// The key a vault's writes are sealed under: during a rotation only the
@@ -297,9 +320,7 @@ export const useItemsStore = defineStore('items', () => {
 	/// team key the sync names (the server checks it is the current one), never
 	/// to a stale one.
 	async function grantTeam(vaultId: string, teamId: string, role: VaultRole) {
-		const orgId = [...vaults.value, ...dataVaults.value].find(
-			(v) => v.id === vaultId
-		)?.orgId;
+		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId;
 		if (!orgId) throw new Error('VAULT_NOT_FOUND');
 		const key = writeKey(vaultId);
 		const team = useTeamsStore()

@@ -1945,14 +1945,25 @@ after exit" lists and the export; their items are records, not items.
   (`403 A-NATR` for a member, checked before `DV-EX`, so a member learns
   nothing about its existence) and never gets an org grant (`orgGrant` is
   `403 DV-OP`, also with D36 on).
-- **Sharing:** the only grant a data vault takes is one for the org's
-  all-members team with role `manage` (`POST /vaults/:id/grants` with
-  `teamId`); everything else is `403 DV-OP`, as is changing or revoking a
-  grant. The web app adds that grant right after creating the org data vault,
-  and any owner or admin client adds it on its next write if it is missing
-  (for example because the all-members team key did not exist yet). Members
-  reach the org data vault through the all-members team key; the member grant
-  of the creating admin goes when that admin leaves.
+- **Sharing:** an org data vault is created together with its only shared
+  grant, one for the org's all-members team with role `manage`:
+  `POST /vaults` with `data: true` and `orgId` requires
+  `teamGrant: { teamId, keyId, envelope }`, the vault key wrapped to the
+  all-members team's current key `keyId` (`400 V-IP` without it, and with it
+  on any other vault). The server checks it like a team grant: another team
+  is `403 DV-OP`, an unknown one `404 O-NF`, a team without a key
+  `409 T-NK`, a stale key `409 RO-ORD`, another than the current key
+  `409 RO-VER`. Vault, member grant and team grant are written in one
+  transaction, so an org data vault never exists without the team grant. A
+  client therefore creates it only while the all-members team key is open
+  on it and not stale (the web app says the organisation's types and
+  collections are not available yet). `POST /vaults/:id/grants` takes no
+  grant for a data vault, and changing or revoking one is refused too
+  (`403 DV-OP`). Members reach the org data vault through the all-members
+  team key; the member grant of the creating admin goes when that admin
+  leaves. Data vaults never count as left without a manager, so they never
+  block a leave, a removal or a role change (`409 O-LM`), and a `vault_org`
+  key request is never made or fulfilled for them (`403 DV-OP`).
 - **Writing:** owners and admins write the items of an org data vault
   (create, change, trash, restore, purge, import); a member's write is
   `403 DV-ROLE`, whatever the grant says. The rotation routes of an org data
@@ -2137,7 +2148,7 @@ the client only: the server cannot tell an export from reading.
 
 | Method | Path                  | Who                     | Body                                    | Success                    |
 | ------ | --------------------- | ----------------------- | --------------------------------------- | -------------------------- |
-| POST   | `/vaults`             | as before               | plus `data?: boolean`                   | `201` vault (`data`)       |
+| POST   | `/vaults`             | as before               | plus `data?: boolean`, `teamGrant?`     | `201` vault (`data`)       |
 | PUT    | `/items/:id/org-meta` | `write` on an org vault | `{ data, itemKeyVersion }`, `If-Match?` | `200 { revision }`, `ETag` |
 | PATCH  | `/orgs/:orgId/policy` | owner, admin (fresh)    | plus `exportAllowed?`                   | `204`                      |
 | GET    | `/sessions`           | own                     | none                                    | `200` sessions             |
@@ -2150,14 +2161,14 @@ None of the new routes is open to a provisioner's session (`403 PV-SVC`).
 
 ### Errors (2d)
 
-| Code      | HTTP | Meaning                                                                                                    |
-| --------- | ---- | ---------------------------------------------------------------------------------------------------------- |
-| `DV-EX`   | 409  | The user or org has a data vault already                                                                   |
-| `DV-OP`   | 403  | Not allowed on a data vault (delete, rename, exposure, a grant other than the all-members team, org grant) |
-| `DV-ROLE` | 403  | Only owners and admins write or rotate the org data vault                                                  |
-| `IOM-ORG` | 400  | The item is not in an org vault                                                                            |
-| `S-NF`    | 404  | No such session, or it belongs to another user                                                             |
-| `S-CUR`   | 400  | The current session ends by signing out, not here                                                          |
+| Code      | HTTP | Meaning                                                                                                                              |
+| --------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `DV-EX`   | 409  | The user or org has a data vault already                                                                                             |
+| `DV-OP`   | 403  | Not allowed on a data vault (delete, rename, exposure, any grant change, org grant, a `teamGrant` for another team than all members) |
+| `DV-ROLE` | 403  | Only owners and admins write or rotate the org data vault                                                                            |
+| `IOM-ORG` | 400  | The item is not in an org vault                                                                                                      |
+| `S-NF`    | 404  | No such session, or it belongs to another user                                                                                       |
+| `S-CUR`   | 400  | The current session ends by signing out, not here                                                                                    |
 
 ## Endpoints
 
@@ -2563,10 +2574,10 @@ failing.
   an org vault can still copy its items (by hand, another client or the API).
 - **The server does not check required fields** or that an item matches its
   template; only clients do.
-- **Org templates and collections reach members through the all-members team
-  key.** If the org data vault was created while that team had no key, or
-  the grant failed, members see nothing until an owner or admin client writes
-  to it again and adds the grant.
+- **Org templates and collections need a ready all-members team key.** While
+  that key is missing or stale (as after every leave, until a holder rotates
+  it), no client creates the org data vault, so the first org template or
+  collection waits until the key is ready.
 - **An org data vault is rotated only by owners and admins.** After a member
   leaves it stays `keyStale` (new records stay under the key the leaver saw)
   until an owner's or admin's client runs.
