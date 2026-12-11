@@ -49,6 +49,9 @@ export type EventResult = {
 	rejected: number;
 };
 
+/// Rows of a snapshot (memberships, companies) at most.
+const MAX_SNAPSHOT = 200_000;
+
 const isRole = (value: unknown) =>
 	(ROLE_KEYS as readonly unknown[]).includes(value);
 const isText = (value: unknown, max = 191) =>
@@ -56,15 +59,37 @@ const isText = (value: unknown, max = 191) =>
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/// The scope of a well-formed event's sequence.
 function scopeOf(event: WireCloudEvent) {
-	if (event.type === 'membership.snapshot') return 'snapshot';
-	if (event.company) return `company:${event.company}`;
-	if (event.account) return `account:${event.account}`;
-	return undefined;
+	switch (event.type) {
+		case 'membership.snapshot':
+			return 'snapshot';
+		case 'account.suspended':
+		case 'account.deleted':
+			return `account:${event.account}`;
+		case 'org.suspended':
+		case 'org.resumed':
+			return event.company
+				? `company:${event.company}`
+				: `account:${event.account}`;
+		default:
+			return `company:${event.company}`;
+	}
 }
 
-function wellFormed(event: WireCloudEvent): boolean {
+/// Checks every field (the route only checks the envelope): whatever is
+/// wrong counts as `rejected`, never as a 400 for the whole batch, which
+/// WireCloud would deliver forever.
+function wellFormed(event: Record<string, unknown>): boolean {
 	const { company, account, team } = event;
+	if (
+		!isText(event.type, 48) ||
+		!Number.isSafeInteger(event.sequence) ||
+		(event.sequence as number) < 0 ||
+		(event.at !== undefined && !isText(event.at, 64))
+	) {
+		return false;
+	}
 	switch (event.type) {
 		case 'membership.revoked':
 			return isText(company) && isText(account);
@@ -94,6 +119,7 @@ function wellFormed(event: WireCloudEvent): boolean {
 			// than make the wrong people dormant.
 			return (
 				Array.isArray(event.memberships) &&
+				event.memberships.length <= MAX_SNAPSHOT &&
 				event.memberships.every(
 					(m) =>
 						isObject(m) &&
@@ -101,14 +127,18 @@ function wellFormed(event: WireCloudEvent): boolean {
 						isText(m.account) &&
 						isRole(m.role)
 				) &&
-				(event.companies ?? []).every(
-					(c) =>
-						isObject(c) &&
-						isText(c.company) &&
-						// Absent like in the sign-in contract: no plan.
-						(c.plan == null ||
-							(isObject(c.plan) && isText(c.plan.key, 64)))
-				)
+				(event.companies === undefined ||
+					(Array.isArray(event.companies) &&
+						event.companies.length <= MAX_SNAPSHOT &&
+						event.companies.every(
+							(c) =>
+								isObject(c) &&
+								isText(c.company) &&
+								// Absent like in the sign-in contract: no plan.
+								(c.plan == null ||
+									(isObject(c.plan) &&
+										isText(c.plan.key, 64)))
+						)))
 			);
 		default:
 			return false;
@@ -382,6 +412,9 @@ async function applySnapshot(
 			.map((r) => [r.externalId, r.localId])
 	);
 	const companyOf = new Map([...orgOf].map(([c, orgId]) => [orgId, c]));
+	// Every managed org first, sorted, as a sign-in does (lock, then plan):
+	// otherwise the two could deadlock on the org lock and the plan row.
+	for (const orgId of [...companyOf.keys()].sort()) await lockOrg(tx, orgId);
 
 	for (const entry of (event.companies ?? []) as {
 		company: string;
@@ -412,10 +445,9 @@ async function applySnapshot(
 			})
 		).map((p) => p.orgId)
 	);
-	const orgIds = [...companyOf.keys()]
-		.filter((orgId) => !suspended.has(orgId))
-		.sort();
-	for (const orgId of orgIds) await lockOrg(tx, orgId);
+	const orgIds = [...companyOf.keys()].filter(
+		(orgId) => !suspended.has(orgId)
+	);
 
 	const wanted = new Map(
 		(
@@ -453,26 +485,33 @@ async function applySnapshot(
 
 /// Applies `events` in the order delivered, each in its own transaction.
 export async function applyEvents(
-	events: WireCloudEvent[],
+	events: Record<string, unknown>[],
 	issuer: string
 ): Promise<EventResult> {
 	const result: EventResult = { applied: 0, ignored: 0, rejected: 0 };
-	for (const event of events) {
+	for (const raw of events) {
+		// Without a usable id it cannot be remembered.
+		if (!isText(raw.id)) {
+			result.rejected++;
+			continue;
+		}
+		const event = raw as WireCloudEvent;
 		const outcome = await prisma.$transaction(
 			async (tx): Promise<keyof EventResult> => {
 				if (await tx.wcEvent.findUnique({ where: { id: event.id } })) {
 					return 'ignored';
 				}
+				const valid = wellFormed(raw);
 				const scope = scopeOf(event);
-				const sequence = BigInt(event.sequence);
+				const sequence = valid ? BigInt(event.sequence) : 0n;
 				const last =
-					scope &&
+					valid &&
 					(await tx.wcSequence.findUnique({ where: { scope } }));
 				if (last && sequence <= last.sequence) return 'ignored';
 				// First, so that a concurrent delivery of the same event waits
 				// on this row and then fails.
 				await tx.wcEvent.create({ data: { id: event.id } });
-				if (!scope || !wellFormed(event)) return 'rejected';
+				if (!valid) return 'rejected';
 				await tx.wcSequence.upsert({
 					where: { scope },
 					create: { scope, sequence },

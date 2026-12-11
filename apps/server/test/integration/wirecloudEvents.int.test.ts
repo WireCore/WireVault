@@ -542,6 +542,43 @@ test('unknown type and missing field are rejected and acknowledged', async () =>
 	});
 });
 
+test('malformed fields are rejected, the rest of the batch applies', async () => {
+	await person('alice', co('c1', 'owner'));
+	const bob = await person('bob', co('c1'));
+	const valid = event('membership.revoked', {
+		company: 'c1',
+		account: 'bob',
+	});
+	const stored = [
+		event('membership.role_changed', {
+			company: 'c1',
+			account: 'alice',
+			role: 'x'.repeat(40),
+		}),
+		event('membership.revoked', { company: null, account: 'alice' }),
+		event('membership.revoked', {
+			company: 'c1',
+			account: 'alice',
+			sequence: -1,
+		}),
+		event('x'.repeat(60), { company: 'c1' }),
+		event('membership.snapshot', { memberships: null }),
+	];
+	// Without an id: counted, not stored.
+	const anonymous = { ...event('org.deleted', { company: 'c1' }), id: null };
+
+	expect(await deliver(valid, ...stored, anonymous as never)).toEqual({
+		applied: 1,
+		ignored: 0,
+		rejected: 6,
+	});
+	expect((await memberRow(await orgOf('c1'), bob)).dormantAt).not.toBeNull();
+	expect(
+		(await memberRow(await orgOf('c1'), await userOf('alice'))).dormantAt
+	).toBeNull();
+	expect(await prisma.wcEvent.count()).toBe(1 + stored.length);
+});
+
 test('unknown target is ignored, its id and sequence are kept', async () => {
 	const e = event('membership.revoked', {
 		company: 'elsewhere',

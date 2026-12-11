@@ -13,18 +13,14 @@ import {
 	TokenError,
 	createAdminVerifier,
 } from 'lib/wirecloud';
-import {
-	applyEvents,
-	type WireCloudEvent,
-} from 'services/WireCloudEventService';
+import { applyEvents } from 'services/WireCloudEventService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 
-// Bounds as in WireTerm's route; the snapshot rows are checked by the
-// service, so that a bad one is rejected, not answered with 400 (WireCloud
-// would deliver it forever).
-const wcId = { type: 'string', maxLength: 191 };
-const MAX_SNAPSHOT = 200_000;
+// Only the envelope: every field of an event, the size of the snapshot
+// arrays included, is checked by the service, so that a bad one is counted
+// `rejected` instead of failing the whole batch with 400, which WireCloud
+// would deliver forever.
 const eventsBody = {
 	type: 'object',
 	required: ['events'],
@@ -33,24 +29,7 @@ const eventsBody = {
 			type: 'array',
 			minItems: 1,
 			maxItems: 100,
-			items: {
-				type: 'object',
-				required: ['id', 'type', 'sequence'],
-				properties: {
-					id: { type: 'string', minLength: 1, maxLength: 191 },
-					type: { type: 'string', maxLength: 48 },
-					sequence: { type: 'integer', minimum: 0 },
-					at: { type: 'string', maxLength: 64 },
-					company: wcId,
-					account: wcId,
-					team: wcId,
-					team_name: { type: 'string', maxLength: 255 },
-					role: { type: 'string', maxLength: 32 },
-					memberships: { type: 'array', maxItems: MAX_SNAPSHOT },
-					companies: { type: 'array', maxItems: MAX_SNAPSHOT },
-					private_accounts: { type: 'array', maxItems: MAX_SNAPSHOT },
-				},
-			},
+			items: { type: 'object' },
 		},
 	},
 };
@@ -102,11 +81,12 @@ export default (fastify: FastifyInstance) => {
 
 	// Events and the daily snapshot (VERTRAG.md 7), at least once and in
 	// order. The token is checked before the body is read.
-	fastify.post<{ Body: { events: WireCloudEvent[] } }>(
+	fastify.post<{ Body: { events: Record<string, unknown>[] } }>(
 		'/wc/v1/events',
 		{
 			schema: { hide: true, body: eventsBody },
-			bodyLimit: 16 * 1024 * 1024,
+			// 200 000 snapshot rows with UUIDs are about 19 MB.
+			bodyLimit: 32 * 1024 * 1024,
 			onRequest: admin('events:write'),
 		},
 		async (request) => applyEvents(request.body.events, WIRECLOUD_ISSUER!)
