@@ -9,7 +9,7 @@
 		Input,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
-	import { useItemsStore, type Folder } from '../../stores/items';
+	import { useItemsStore, type Folder } from '@wirevault/client/stores/items';
 	import { useErrorText } from './errorText';
 	import { folderOptions } from './model';
 

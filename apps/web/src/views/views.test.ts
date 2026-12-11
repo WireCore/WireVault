@@ -19,12 +19,17 @@ vi.mock('../lib/authClient', () => ({
 		getSession: () => Promise.resolve({ data: null }),
 	},
 }));
-vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { lockAll: vi.fn() },
+}));
 
 import RegisterView from './RegisterView.vue';
 import SetupView from './SetupView.vue';
 import LoginView from './LoginView.vue';
-import { useSessionStore, type Instance } from '../stores/session';
+import {
+	useSessionStore,
+	type Instance,
+} from '@wirevault/client/stores/session';
 
 async function mountView(
 	view: typeof RegisterView,

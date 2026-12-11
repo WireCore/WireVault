@@ -3,7 +3,10 @@
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
 	import type { TemplateDefJs } from '@wirevault/core-wasm';
-	import { useDataStore, type DataScope } from '../../stores/data';
+	import {
+		useDataStore,
+		type DataScope,
+	} from '@wirevault/client/stores/data';
 	import { useErrorText } from '../vault/errorText';
 	import { iconOf } from './templateIcons';
 	import TemplateEditor from './TemplateEditor.vue';

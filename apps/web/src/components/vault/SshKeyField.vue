@@ -11,7 +11,7 @@
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
 	import type { SshKey } from '@wirevault/core-wasm';
-	import { cryptoApi } from '../../crypto/cryptoApi';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 
 	type Value = {
 		privateKey: string | null;

@@ -8,15 +8,15 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
-	import { errorCode } from '../../lib/errors';
-	import type { MemberDto } from '../../lib/orgApi';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import type { MemberDto } from '@wirevault/client/lib/orgApi';
 	import {
 		deleteRequest,
 		listRequests,
 		type RecoveryRequestDto,
-	} from '../../lib/recoveryApi';
-	import { useRecoveryStore } from '../../stores/recovery';
-	import { useVaultStore } from '../../stores/vault';
+	} from '@wirevault/client/lib/recoveryApi';
+	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useOrgErrorText } from './errorText';
 	import Fingerprint from './Fingerprint.vue';
 

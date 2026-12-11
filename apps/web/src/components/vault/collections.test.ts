@@ -19,16 +19,20 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
 	confirm: ui.confirm,
 }));
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../../lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import VaultView from '../../views/VaultView.vue';
-import { useDataStore } from '../../stores/data';
-import { useItemsStore, type Meta, type VaultInfo } from '../../stores/items';
-import { useOrgsStore } from '../../stores/orgs';
-import { useSessionStore } from '../../stores/session';
-import { useVaultStore } from '../../stores/vault';
+import { useDataStore } from '@wirevault/client/stores/data';
+import {
+	useItemsStore,
+	type Meta,
+	type VaultInfo,
+} from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const vaultInfo = (over: Partial<VaultInfo>): VaultInfo => ({
 	id: 'v1',

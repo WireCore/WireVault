@@ -1,5 +1,5 @@
 import { useI18n } from 'vue-i18n';
-import { errorCode } from '../../lib/errors';
+import { errorCode } from '@wirevault/client/lib/errors';
 import { ImportBatchError } from '../../lib/transfer';
 import { useErrorText } from '../vault/errorText';
 

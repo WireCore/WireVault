@@ -5,12 +5,12 @@
 	import { Alert, Button, Checkbox, confirm } from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
 	import { authClient } from '../../lib/authClient';
-	import { errorCode } from '../../lib/errors';
-	import { orgCall } from '../../lib/orgAuth';
-	import { setPolicy } from '../../lib/orgApi';
-	import { useItemsStore } from '../../stores/items';
-	import { useOrgsStore, type OrgInfo } from '../../stores/orgs';
-	import { useSessionStore } from '../../stores/session';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import { orgCall } from '@wirevault/client/lib/orgAuth';
+	import { setPolicy } from '@wirevault/client/lib/orgApi';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useOrgsStore, type OrgInfo } from '@wirevault/client/stores/orgs';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useOrgErrorText } from './errorText';
 	import Fingerprint from './Fingerprint.vue';
 	import ProvisionerSettings from './ProvisionerSettings.vue';

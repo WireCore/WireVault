@@ -13,10 +13,13 @@
 	import AuthLayout from '../components/AuthLayout.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import { useErrorText } from '../components/vault/errorText';
-	import { errorCode } from '../lib/errors';
-	import { recoveryOrgs, type RecoveryOrgDto } from '../lib/recoveryApi';
-	import { useRecoveryStore } from '../stores/recovery';
-	import { useVaultStore } from '../stores/vault';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import {
+		recoveryOrgs,
+		type RecoveryOrgDto,
+	} from '@wirevault/client/lib/recoveryApi';
+	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 
 	const { t } = useI18n();
 	const router = useRouter();

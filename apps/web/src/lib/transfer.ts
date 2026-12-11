@@ -11,14 +11,14 @@ import {
 	cryptoApi,
 	openImportSession,
 	type ImportApi,
-} from '../crypto/cryptoApi';
+} from '@wirevault/client/crypto/cryptoApi';
 import { i18n } from '../i18n';
 import { targetVault } from '../components/vault/model';
-import { useItemsStore } from '../stores/items';
-import { useVaultStore } from '../stores/vault';
-import { uuidv7 } from './uuid';
-import * as api from './vaultApi';
-import type { ImportItem } from './vaultApi';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useVaultStore } from '@wirevault/client/stores/vault';
+import { uuidv7 } from '@wirevault/client/lib/uuid';
+import * as api from '@wirevault/client/lib/vaultApi';
+import type { ImportItem } from '@wirevault/client/lib/vaultApi';
 
 const MIB = 1024 * 1024;
 export const MAX_IMPORT_FILE = 64 * MIB;

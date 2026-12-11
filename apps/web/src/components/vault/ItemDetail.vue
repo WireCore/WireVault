@@ -9,9 +9,12 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import type { ItemJs, SectionJs } from '@wirevault/core-wasm';
-	import { cryptoApi } from '../../crypto/cryptoApi';
-	import { useHealthStore } from '../../stores/health';
-	import { useItemsStore, type DecryptedItem } from '../../stores/items';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import { useHealthStore } from '@wirevault/client/stores/health';
+	import {
+		useItemsStore,
+		type DecryptedItem,
+	} from '@wirevault/client/stores/items';
 	import CollectionAssign from './CollectionAssign.vue';
 	import { useErrorText } from './errorText';
 	import FieldView from './FieldView.vue';

@@ -10,10 +10,13 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
-	import { errorCode } from '../../lib/errors';
-	import { useItemsStore, type LockedVault } from '../../stores/items';
-	import { useOrgsStore } from '../../stores/orgs';
-	import { useVaultStore } from '../../stores/vault';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import {
+		useItemsStore,
+		type LockedVault,
+	} from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useErrorText } from './errorText';
 
 	// Shown while an older account key is sealed (after an account recovery):

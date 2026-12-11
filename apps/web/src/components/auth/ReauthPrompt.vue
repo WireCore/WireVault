@@ -13,7 +13,7 @@
 		reauthenticateWithPasskey,
 		signInWithWireCloud,
 	} from '../../lib/reauth';
-	import { useSessionStore } from '../../stores/session';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 	import TotpStep from './TotpStep.vue';
 
 	// The fresh-session step (403 A-RA): the login password, then the second

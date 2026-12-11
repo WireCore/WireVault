@@ -26,14 +26,14 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
 	confirm: ui.confirm,
 }));
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
-vi.mock('../../lib/vaultApi', async (original) => ({
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('@wirevault/client/lib/vaultApi', async (original) => ({
 	...(await original<object>()),
 	...vaultApi,
 }));
-vi.mock('../../lib/orgApi', () => orgApi);
+vi.mock('@wirevault/client/lib/orgApi', () => orgApi);
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../../lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import VaultView from '../../views/VaultView.vue';
 import ItemEditor from './ItemEditor.vue';
@@ -42,12 +42,12 @@ import {
 	useItemsStore,
 	type DecryptedItem,
 	type VaultInfo,
-} from '../../stores/items';
-import { useOrgsStore } from '../../stores/orgs';
-import { useRotationStore } from '../../stores/rotation';
-import { useSessionStore } from '../../stores/session';
-import { useTeamsStore } from '../../stores/teams';
-import { useVaultStore } from '../../stores/vault';
+} from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
+import { useRotationStore } from '@wirevault/client/stores/rotation';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useTeamsStore } from '@wirevault/client/stores/teams';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const note = (title: string): ItemJs => ({
 	type: 'note',

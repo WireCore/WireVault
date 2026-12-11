@@ -1,12 +1,11 @@
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
-import type { DataScope } from '../../stores/data';
+import type { DataScope } from '@wirevault/client/stores/data';
 import type {
 	DecryptedItem,
 	Folder,
 	Meta,
 	OrgMeta,
-	VaultInfo,
-} from '../../stores/items';
+} from '@wirevault/client/stores/items';
 
 export type Filter =
 	| { kind: 'all' | 'favorites' | 'trash' }
@@ -14,23 +13,7 @@ export type Filter =
 	| { kind: 'collection'; scope: DataScope; id: string };
 export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
 
-/// The roles only show what the server allows: it checks them again. A
-/// vault WireCloud suspended is read-only.
-export const canWrite = (vaults: VaultInfo[], vaultId: string) => {
-	const vault = vaults.find((v) => v.id === vaultId);
-	return ['write', 'manage'].includes(vault?.role ?? '') && !vault?.suspended;
-};
-
-/// The vault to write to: `preferred` if it allows writing, else the first
-/// private one that does, else any.
-export const targetVault = (vaults: VaultInfo[], preferred?: string) => {
-	const ok = vaults.filter((v) => canWrite(vaults, v.id));
-	return (
-		ok.find((v) => v.id === preferred) ??
-		ok.find((v) => !v.orgId) ??
-		ok[0]
-	)?.id;
-};
+export { canWrite, targetVault } from '@wirevault/client/model';
 
 export const NO_META: Meta = {
 	folderId: null,

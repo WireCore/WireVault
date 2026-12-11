@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { createMemoryHistory } from 'vue-router';
 
 const crypto = vi.hoisted(() => ({
 	setupAccount: vi.fn(),
@@ -83,7 +82,6 @@ vi.mock('../lib/authClient', () => ({
 }));
 
 import { orgCall } from '../lib/orgAuth';
-import { createAppRouter } from '../router';
 import { useSessionStore } from './session';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
@@ -260,37 +258,6 @@ test('recover tries the label-matching wrap first, rewraps the password and mark
 		'DECRYPT_FAILED'
 	);
 	expect(crypto.unlockAccount).toHaveBeenCalledTimes(2);
-});
-
-test('auto-lock calls lockAll after the configured idle time and routes to /unlock', async () => {
-	vi.useFakeTimers();
-	vi.stubGlobal(
-		'fetch',
-		vi.fn(() =>
-			Promise.resolve(
-				new Response(
-					JSON.stringify({ registration: 'invite', mail: false })
-				)
-			)
-		)
-	);
-	const vault = store();
-	const router = createAppRouter(createMemoryHistory());
-	localStorage.setItem('wirevault.autoLockMinutes', '2');
-	await vault.setup(STRONG);
-	vault.acknowledgeCodes();
-	keys.getMyKeys.mockResolvedValue(stored([]));
-	await router.push('/');
-	vi.advanceTimersByTime(60_000);
-	document.dispatchEvent(new Event('pointerdown'));
-	vi.advanceTimersByTime(119_000);
-	expect(crypto.lockAll).not.toHaveBeenCalled();
-	vi.advanceTimersByTime(2_000);
-	expect(crypto.lockAll).toHaveBeenCalledOnce();
-	expect(vault.status).toBe('locked');
-	await vi.waitFor(() =>
-		expect(router.currentRoute.value.name).toBe('unlock')
-	);
 });
 
 test('fresh page load starts locked even if keys exist', async () => {

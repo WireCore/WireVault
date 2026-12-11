@@ -86,7 +86,7 @@ import { useDataStore } from './data';
 import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useSessionStore } from './session';
-import { canWrite, targetVault } from '../components/vault/model';
+import { canWrite, targetVault } from '../model';
 
 const apiError = (code: string, status: number, body: unknown = null) =>
 	Object.assign(new Error(code), { code, status, body });

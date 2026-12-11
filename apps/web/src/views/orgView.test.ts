@@ -9,25 +9,25 @@ const orgApi = vi.hoisted(() => ({
 	listMembers: vi.fn(),
 	getProvisioner: vi.fn(),
 }));
-vi.mock('../lib/orgApi', () => orgApi);
+vi.mock('@wirevault/client/lib/orgApi', () => orgApi);
 const teamApi = vi.hoisted(() => ({
 	listTeamMembers: vi.fn(),
 	listTeams: vi.fn(),
 }));
-vi.mock('../lib/teamApi', () => teamApi);
+vi.mock('@wirevault/client/lib/teamApi', () => teamApi);
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
-vi.mock('../lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 const recoveryApi = vi.hoisted(() => ({ listRequests: vi.fn() }));
-vi.mock('../lib/recoveryApi', () => recoveryApi);
-vi.mock('../crypto/cryptoApi', () => ({
+vi.mock('@wirevault/client/lib/recoveryApi', () => recoveryApi);
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: { lockAll: vi.fn(), fingerprint: vi.fn(async () => 'aa') },
 }));
 
 import OrgView from './OrgView.vue';
-import { useItemsStore } from '../stores/items';
-import { useOrgsStore } from '../stores/orgs';
-import { useSessionStore } from '../stores/session';
-import { useTeamsStore } from '../stores/teams';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useTeamsStore } from '@wirevault/client/stores/teams';
 
 const org = (role: string, stale = false) => ({
 	id: 'o1',

@@ -32,18 +32,23 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	prompt: ui.prompt,
 }));
 vi.mock('../../lib/authClient', () => ({ authClient }));
-vi.mock('../../lib/adminApi', () => admin);
+vi.mock('@wirevault/client/lib/adminApi', () => admin);
 vi.mock('../../lib/reauth', () => ({ reauthenticate }));
-vi.mock('../../lib/keysApi', () => ({}));
-vi.mock('../../crypto/cryptoApi', () => ({ cryptoApi: { lockAll: vi.fn() } }));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { lockAll: vi.fn() },
+}));
 
 import LoginView from '../../views/LoginView.vue';
 import AdminView from '../../views/AdminView.vue';
 import TwoFactorSetupView from '../../views/TwoFactorSetupView.vue';
 import PasskeySettings from './PasskeySettings.vue';
-import { apiFetch, setTwoFactorRequiredHandler } from '../../lib/http';
-import { ApiError } from '../../lib/errors';
-import { useSessionStore } from '../../stores/session';
+import {
+	apiFetch,
+	setTwoFactorRequiredHandler,
+} from '@wirevault/client/lib/http';
+import { ApiError } from '@wirevault/client/lib/errors';
+import { useSessionStore } from '@wirevault/client/stores/session';
 
 const pages = ['home', 'login', 'two-factor-setup', 'items'].map((name) => ({
 	path: `/${name}`,

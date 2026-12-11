@@ -5,7 +5,7 @@
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
-	import { useSessionStore } from '../stores/session';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const { t } = useI18n();
 	const route = useRoute();

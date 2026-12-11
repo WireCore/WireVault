@@ -1,7 +1,19 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { isReactive } from 'vue';
-import en from '../locales/en.json';
+import { setTranslate } from '../i18n';
+
+// The host's English texts (the web app passes its vue-i18n translation).
+const en = {
+	vault: { defaultName: 'Private', unreadableName: 'Unreadable vault name' },
+};
+setTranslate((key) =>
+	key === 'vault.defaultName'
+		? en.vault.defaultName
+		: key === 'vault.unreadableName'
+			? en.vault.unreadableName
+			: key
+);
 
 const PUBLIC_KEY = new Uint8Array(32).fill(7);
 const crypto = vi.hoisted(() => ({

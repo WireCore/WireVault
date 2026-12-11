@@ -13,7 +13,7 @@
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs } from '@wirevault/core-wasm';
-	import { cryptoApi } from '../../crypto/cryptoApi';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import { readQr } from '../../lib/qr';
 	import { isEditable } from './editorModel';
 	import GeneratorDialog from './GeneratorDialog.vue';

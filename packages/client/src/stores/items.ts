@@ -2,13 +2,13 @@ import type { DataRecordJs, ItemJs } from '@wirevault/core-wasm';
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
-import { i18n } from '../i18n';
+import { translate } from '../i18n';
 import { ApiError, errorCode } from '../lib/errors';
 import { uuidv7 } from '../lib/uuid';
 import * as api from '../lib/vaultApi';
 import * as orgApi from '../lib/orgApi';
 import { fromB64 } from '../lib/vaultApi';
-import { canWrite } from '../components/vault/model';
+import { canWrite } from '../model';
 import type {
 	ItemDto,
 	MetaDto,
@@ -258,7 +258,7 @@ export const useItemsStore = defineStore('items', () => {
 
 	// Only ever to the verified key, never one from the server.
 	const createPrivateVault = (publicKey: Uint8Array) =>
-		newVault(i18n.global.t('vault.defaultName'), publicKey);
+		newVault(translate('vault.defaultName'), publicKey);
 
 	/// A new vault, private or of `orgId`, then a reload. With D36 on, the org
 	/// key gets a grant too.
@@ -614,7 +614,7 @@ export const useItemsStore = defineStore('items', () => {
 						// A name that does not open must not lock out the items.
 						name: await crypto
 							.openVaultName(vk, v.id, v.keyVersion, v.name)
-							.catch(() => i18n.global.t('vault.unreadableName')),
+							.catch(() => translate('vault.unreadableName')),
 						role: v.role,
 						revision: v.revision,
 						keyVersion: v.keyVersion,

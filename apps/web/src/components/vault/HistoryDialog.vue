@@ -9,8 +9,11 @@
 		DialogContent,
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
-	import { useItemsStore, type DecryptedItem } from '../../stores/items';
-	import { useVaultStore } from '../../stores/vault';
+	import {
+		useItemsStore,
+		type DecryptedItem,
+	} from '@wirevault/client/stores/items';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useErrorText } from './errorText';
 	import { useTypeLabels } from './itemTypes';
 	import { canWrite, diffItems } from './model';

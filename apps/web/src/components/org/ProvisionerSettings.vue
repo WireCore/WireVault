@@ -3,13 +3,13 @@
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, CopyButton } from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
-	import { errorCode } from '../../lib/errors';
+	import { errorCode } from '@wirevault/client/lib/errors';
 	import {
 		createProvisioner,
 		getProvisioner,
 		type ProvisionerDto,
-	} from '../../lib/orgApi';
-	import { useVaultStore } from '../../stores/vault';
+	} from '@wirevault/client/lib/orgApi';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useOrgErrorText } from './errorText';
 	import Fingerprint from './Fingerprint.vue';
 

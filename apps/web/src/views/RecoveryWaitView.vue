@@ -7,11 +7,14 @@
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import Fingerprint from '../components/org/Fingerprint.vue';
 	import { useErrorText } from '../components/vault/errorText';
-	import { errorCode } from '../lib/errors';
-	import { getMyKeys, type PendingKey } from '../lib/keysApi';
-	import { recoveryOrgs, type RecoveryOrgDto } from '../lib/recoveryApi';
-	import { toB64 } from '../lib/vaultApi';
-	import { useRecoveryStore } from '../stores/recovery';
+	import { errorCode } from '@wirevault/client/lib/errors';
+	import { getMyKeys, type PendingKey } from '@wirevault/client/lib/keysApi';
+	import {
+		recoveryOrgs,
+		type RecoveryOrgDto,
+	} from '@wirevault/client/lib/recoveryApi';
+	import { toB64 } from '@wirevault/client/lib/vaultApi';
+	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
 
 	const POLL_MS = 30_000;
 

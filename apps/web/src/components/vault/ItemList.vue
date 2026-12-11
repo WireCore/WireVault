@@ -1,7 +1,10 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
 	import { Button } from '@wirecore/wirelayer-vue';
-	import { useItemsStore, type DecryptedItem } from '../../stores/items';
+	import {
+		useItemsStore,
+		type DecryptedItem,
+	} from '@wirevault/client/stores/items';
 	import { subtitle } from './model';
 
 	defineProps<{

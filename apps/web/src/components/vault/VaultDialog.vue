@@ -8,7 +8,10 @@
 		DialogContent,
 		Input,
 	} from '@wirecore/wirelayer-vue';
-	import { useItemsStore, type VaultInfo } from '../../stores/items';
+	import {
+		useItemsStore,
+		type VaultInfo,
+	} from '@wirevault/client/stores/items';
 	import { useErrorText } from './errorText';
 
 	// A new vault of the org `orgId`, or the new name of `vault`.

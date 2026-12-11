@@ -6,9 +6,11 @@ const store = vi.hoisted(() => ({
 	] as object[],
 	transferContext: vi.fn(),
 }));
-vi.mock('../stores/items', () => ({ useItemsStore: () => store }));
-vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: {} }));
-vi.mock('./vaultApi', () => ({}));
+vi.mock('@wirevault/client/stores/items', () => ({
+	useItemsStore: () => store,
+}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: {} }));
+vi.mock('@wirevault/client/lib/vaultApi', () => ({}));
 
 import { runImport } from './transfer';
 

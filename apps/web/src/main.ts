@@ -5,16 +5,43 @@ import { de } from '@wirecore/wirelayer-vue/locales/de';
 import App from './App.vue';
 import { i18n } from './i18n';
 import { createAppRouter } from './router';
-import {
-	setTwoFactorRequiredHandler,
-	setUnauthenticatedHandler,
-} from './lib/http';
-import { useSessionStore } from './stores/session';
-import { useVaultStore } from './stores/vault';
+import { createClient } from '@wirevault/client';
+import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
+import { authClient } from './lib/authClient';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 import './style.css';
 
 // WireLayer's own texts (Close, Loading …) in German.
 registerLocale('de', de);
+
+// Before any store runs. Same origin: the server serves the app and the API.
+createClient({
+	baseUrl: '',
+	auth: { kind: 'cookie' },
+	onUnauthenticated: () => void expire(),
+	// Any 403 A-2FA: set up a second factor, then go on to where the user was.
+	onTwoFactorRequired: () => {
+		const current = router.currentRoute.value;
+		if (current.name === 'two-factor-setup') return;
+		void router.push({
+			name: 'two-factor-setup',
+			query: { to: current.fullPath },
+		});
+	},
+	authClient,
+	translate: (key) => i18n.global.t(key),
+	createCryptoBackend: () =>
+		createWorkerClient(
+			new Worker(new URL('./crypto/crypto.worker.ts', import.meta.url), {
+				type: 'module',
+			})
+		),
+	createImportWorker: () =>
+		new Worker(new URL('./crypto/import.worker.ts', import.meta.url), {
+			type: 'module',
+		}),
+});
 
 const pinia = createPinia();
 // The router watches the vault store while it is created, before the app is.
@@ -32,16 +59,5 @@ async function expire() {
 		await router.push({ name: 'login' });
 	}
 }
-setUnauthenticatedHandler(() => void expire());
-
-// Any 403 A-2FA: set up a second factor, then go on to where the user was.
-setTwoFactorRequiredHandler(() => {
-	const current = router.currentRoute.value;
-	if (current.name === 'two-factor-setup') return;
-	void router.push({
-		name: 'two-factor-setup',
-		query: { to: current.fullPath },
-	});
-});
 
 createApp(App).use(pinia).use(i18n).use(router).mount('#app');

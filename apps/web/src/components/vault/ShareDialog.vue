@@ -9,19 +9,19 @@
 		NativeSelect,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
-	import { listMembers, type MemberDto } from '../../lib/orgApi';
+	import { listMembers, type MemberDto } from '@wirevault/client/lib/orgApi';
 	import {
 		listGrants,
 		revokeGrant,
 		updateGrant,
 		type GrantDto,
 		type VaultRole,
-	} from '../../lib/vaultApi';
-	import { useItemsStore } from '../../stores/items';
-	import { useOrgsStore } from '../../stores/orgs';
-	import { useSessionStore } from '../../stores/session';
-	import { useTeamsStore } from '../../stores/teams';
-	import { useVaultStore } from '../../stores/vault';
+	} from '@wirevault/client/lib/vaultApi';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useSessionStore } from '@wirevault/client/stores/session';
+	import { useTeamsStore } from '@wirevault/client/stores/teams';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useOrgErrorText } from '../org/errorText';
 	import Fingerprint from '../org/Fingerprint.vue';
 

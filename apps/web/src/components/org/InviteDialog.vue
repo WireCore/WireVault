@@ -9,8 +9,11 @@
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
 	import { authClient } from '../../lib/authClient';
-	import { orgCall } from '../../lib/orgAuth';
-	import { listInvitations, type InvitationDto } from '../../lib/orgApi';
+	import { orgCall } from '@wirevault/client/lib/orgAuth';
+	import {
+		listInvitations,
+		type InvitationDto,
+	} from '@wirevault/client/lib/orgApi';
 	import { useErrorText } from '../vault/errorText';
 
 	// Inline form and the list of invitations (not an overlay).

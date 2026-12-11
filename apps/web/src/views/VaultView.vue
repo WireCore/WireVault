@@ -35,11 +35,17 @@
 	} from '../components/vault/model';
 	import { useErrorText } from '../components/vault/errorText';
 	import { useTypeChoices } from '../components/vault/itemTypes';
-	import { useDataStore, type DataScope } from '../stores/data';
-	import { useItemsStore, type DecryptedItem } from '../stores/items';
-	import { useOrgsStore } from '../stores/orgs';
-	import { useSessionStore } from '../stores/session';
-	import { useVaultStore } from '../stores/vault';
+	import {
+		useDataStore,
+		type DataScope,
+	} from '@wirevault/client/stores/data';
+	import {
+		useItemsStore,
+		type DecryptedItem,
+	} from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useSessionStore } from '@wirevault/client/stores/session';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 
 	const { t } = useI18n();
 	const route = useRoute();

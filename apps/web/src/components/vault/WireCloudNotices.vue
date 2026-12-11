@@ -1,8 +1,8 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
 	import { Alert } from '@wirecore/wirelayer-vue';
-	import { useItemsStore } from '../../stores/items';
-	import { useOrgsStore } from '../../stores/orgs';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 
 	// `wirecloud` mode: what WireCloud suspended (readable, not writable) and
 	// the orgs whose `members` limit kept the user out.

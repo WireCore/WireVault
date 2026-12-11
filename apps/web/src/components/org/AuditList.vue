@@ -6,7 +6,7 @@
 		listAudit,
 		type AuditEventDto,
 		type MemberDto,
-	} from '../../lib/orgApi';
+	} from '@wirevault/client/lib/orgApi';
 	import { useErrorText } from '../vault/errorText';
 
 	const PAGE = 50;

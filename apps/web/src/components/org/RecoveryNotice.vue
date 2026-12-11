@@ -2,7 +2,7 @@
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert } from '@wirecore/wirelayer-vue';
-	import type { OrgInfo } from '../../stores/orgs';
+	import type { OrgInfo } from '@wirevault/client/stores/orgs';
 	import Fingerprint from './Fingerprint.vue';
 
 	const props = defineProps<{ org: OrgInfo }>();

@@ -14,10 +14,10 @@ const auth = vi.hoisted(() => ({
 	signOut: vi.fn(),
 	getSession: vi.fn(),
 }));
-vi.mock('../lib/orgApi', () => orgApi);
+vi.mock('@wirevault/client/lib/orgApi', () => orgApi);
 vi.mock('../lib/authClient', () => ({ authClient: auth }));
-vi.mock('../lib/keysApi', () => ({}));
-vi.mock('../crypto/cryptoApi', () => ({
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: {
 		lockAll: vi.fn(),
 		fingerprint: vi.fn(
@@ -28,9 +28,9 @@ vi.mock('../crypto/cryptoApi', () => ({
 
 import OrgInviteView from './OrgInviteView.vue';
 import OrgsView from './OrgsView.vue';
-import { useItemsStore } from '../stores/items';
-import { useOrgsStore } from '../stores/orgs';
-import { useSessionStore } from '../stores/session';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
+import { useSessionStore } from '@wirevault/client/stores/session';
 
 const pages = ['home', 'login'].map((name) => ({
 	path: `/${name}`,

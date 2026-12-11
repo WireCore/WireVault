@@ -4,7 +4,7 @@
 	import { Alert } from '@wirecore/wirelayer-vue';
 	import ExportPanel from '../components/transfer/ExportPanel.vue';
 	import ImportWizard from '../components/transfer/ImportWizard.vue';
-	import { useItemsStore } from '../stores/items';
+	import { useItemsStore } from '@wirevault/client/stores/items';
 
 	const { t } = useI18n();
 	const items = useItemsStore();

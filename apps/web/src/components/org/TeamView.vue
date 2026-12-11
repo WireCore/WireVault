@@ -2,9 +2,15 @@
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, Input, confirm } from '@wirecore/wirelayer-vue';
-	import type { MemberDto } from '../../lib/orgApi';
-	import { listTeamMembers, type TeamMemberDto } from '../../lib/teamApi';
-	import { useTeamsStore, type TeamInfo } from '../../stores/teams';
+	import type { MemberDto } from '@wirevault/client/lib/orgApi';
+	import {
+		listTeamMembers,
+		type TeamMemberDto,
+	} from '@wirevault/client/lib/teamApi';
+	import {
+		useTeamsStore,
+		type TeamInfo,
+	} from '@wirevault/client/stores/teams';
 	import { useOrgErrorText } from './errorText';
 	import TeamMembers from './TeamMembers.vue';
 

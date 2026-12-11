@@ -13,9 +13,9 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import type { SshExportFormat } from '@wirevault/core-wasm';
-	import { cryptoApi } from '../../crypto/cryptoApi';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import { download, fileName } from '../../lib/transfer';
-	import { useVaultStore } from '../../stores/vault';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useTransferError } from '../transfer/transferError';
 
 	const props = defineProps<{

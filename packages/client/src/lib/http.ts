@@ -1,5 +1,23 @@
 import { ApiError } from './errors';
 
+/// How requests sign in: the session cookie (the web app, same origin) or a
+/// bearer token (the extension, against the server the user entered).
+export type ClientAuth =
+	{ kind: 'cookie' } | { kind: 'bearer'; token: () => string | null };
+
+let baseUrl = '';
+let auth: ClientAuth = { kind: 'cookie' };
+
+/// Sets where the API is (origin without a trailing slash, '' for the same
+/// origin) and how requests sign in.
+export function setTransport(url: string, kind: ClientAuth) {
+	baseUrl = url;
+	auth = kind;
+}
+
+/// The full URL of an API path.
+export const apiUrl = (path: string) => baseUrl + path;
+
 let onUnauthenticated: () => void = () => {};
 
 /// Registers what happens on any 401: the app resets the session, locks the
@@ -31,7 +49,9 @@ export async function apiFetch<T>(
 	const headers: Record<string, string> = {};
 	if (body !== undefined) headers['content-type'] = 'application/json';
 	if (ifMatch !== undefined) headers['if-match'] = `"${ifMatch}"`;
-	const response = await fetch(path, {
+	const token = auth.kind === 'bearer' ? auth.token() : null;
+	if (token) headers.authorization = `Bearer ${token}`;
+	const response = await fetch(apiUrl(path), {
 		...rest,
 		headers,
 		body: body === undefined ? undefined : JSON.stringify(body),

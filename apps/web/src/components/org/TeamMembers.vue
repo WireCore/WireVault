@@ -1,8 +1,8 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
 	import { Button } from '@wirecore/wirelayer-vue';
-	import type { MemberDto } from '../../lib/orgApi';
-	import type { TeamMemberDto } from '../../lib/teamApi';
+	import type { MemberDto } from '@wirevault/client/lib/orgApi';
+	import type { TeamMemberDto } from '@wirevault/client/lib/teamApi';
 	import Fingerprint from './Fingerprint.vue';
 
 	// Members of one team and, for org managers of a custom team, the org

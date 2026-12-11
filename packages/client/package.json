@@ -1,0 +1,32 @@
+{
+	"name": "@wirevault/client",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Client logic of WireVault (API, crypto worker, sync, stores), shared by the web app and the extension.",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"test": "vitest run --maxWorkers=2",
+		"typecheck": "tsc --noEmit"
+	},
+	"author": "WireCore GmbH",
+	"license": "AGPL-3.0-only",
+	"dependencies": {
+		"@wirevault/core-wasm": "*",
+		"@zxcvbn-ts/core": "^4.3.0",
+		"@zxcvbn-ts/language-common": "^4.2.0",
+		"@zxcvbn-ts/language-de": "^4.1.2",
+		"@zxcvbn-ts/language-en": "^4.1.2",
+		"pinia": "^4.1.0",
+		"uuid": "^14.0.3",
+		"vue": "^3.5.47"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.11",
+		"jsdom": "^31.0.1",
+		"vitest": "^5.0.5"
+	}
+}
