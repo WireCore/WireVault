@@ -4,6 +4,7 @@ import { itemDto } from 'utils/dto';
 import { HttpError } from 'utils/http';
 import { assertRevision, conflict } from 'utils/revision';
 import {
+	assertDataWriter,
 	recheckLocked,
 	requireAccess,
 	type Access,
@@ -79,6 +80,7 @@ async function change(
 		const fresh = await asItemNotFound(() =>
 			recheckLocked(tx, userId, access, need)
 		);
+		await assertDataWriter(userId, fresh, tx);
 		const { count } = await tx.item.updateMany({
 			where: { id, revision: expected },
 			data: { ...data, revision: { increment: 1 } },
@@ -105,6 +107,7 @@ export async function create(
 	try {
 		return await prisma.$transaction(async (tx) => {
 			const fresh = await recheckLocked(tx, userId, access, 'write');
+			await assertDataWriter(userId, fresh, tx);
 			assertKeyVersion(input.vaultKeyVersion, fresh);
 			return tx.item.create({ data: input });
 		});
@@ -267,6 +270,7 @@ export async function importItems(
 		await prisma.$transaction(
 			async (tx) => {
 				const fresh = await recheckLocked(tx, userId, access, 'write');
+				await assertDataWriter(userId, fresh, tx);
 				for (const e of entries)
 					assertKeyVersion(e.vaultKeyVersion, fresh);
 				const ids = entries.map((e) => e.id);

@@ -2,6 +2,7 @@ import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { lastManagerViolations } from 'services/OrgService';
 import {
+	assertNotDataVault,
 	exposeVaults,
 	lockOrg,
 	requireAccess,
@@ -99,7 +100,8 @@ export async function list(userId: string, vaultId: string) {
 /// `teamId` (a team of that organisation, 404 O-NF, 409 T-NK, 409 RO-ORD
 /// while its key is stale). The org lock
 /// comes first, so that a removal either sees the new grant or is seen here;
-/// `keyVersion` is checked against the vault as read after it.
+/// `keyVersion` is checked against the vault as read after it. A data vault
+/// takes only the all-members team with `manage` (403 DV-OP).
 export async function create(
 	userId: string,
 	vaultId: string,
@@ -128,6 +130,16 @@ export async function create(
 					input.memberId ?? '',
 					input.membershipKeyId
 				);
+		if (
+			vault.dataFor &&
+			!(
+				grantee.type === 'team' &&
+				grantee.team.kind === 'all' &&
+				input.role === 'manage'
+			)
+		) {
+			throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
+		}
 		const exists = () => new HttpError(409, ErrorCodes.GRANT_EXISTS);
 		if (
 			await tx.vaultGrant.count({
@@ -268,7 +280,9 @@ export async function update(
 		const vaultIds = await lastManagerViolations(tx, orgId, {
 			excludeGrantId: grantId,
 		});
-		await managedOrgVault(userId, vaultId, tx);
+		const { vault } = await managedOrgVault(userId, vaultId, tx);
+		// The grants of a data vault change only when its members do.
+		assertNotDataVault(vault);
 		const grant = await memberGrant(tx, vaultId, grantId);
 		if (grant.role === role) return;
 		if (role !== 'manage') assertNotLast(vaultIds);
@@ -297,7 +311,9 @@ export async function revoke(userId: string, vaultId: string, grantId: string) {
 		const vaultIds = await lastManagerViolations(tx, orgId, {
 			excludeGrantId: grantId,
 		});
-		await managedOrgVault(userId, vaultId, tx);
+		const { vault } = await managedOrgVault(userId, vaultId, tx);
+		// The grants of a data vault change only when its members do.
+		assertNotDataVault(vault);
 		const grant = await memberGrant(tx, vaultId, grantId);
 		assertNotLast(vaultIds);
 		await tx.vaultGrant.deleteMany({ where: ofGrantee(grant) });

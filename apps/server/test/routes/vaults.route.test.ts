@@ -186,6 +186,7 @@ test('vault rename conflict returns a VaultDto', async () => {
 		teamId: null,
 		keyStale: false,
 		exposedAt: null,
+		data: false,
 		rotating: null,
 	});
 });

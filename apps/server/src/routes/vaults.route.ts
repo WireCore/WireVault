@@ -38,6 +38,7 @@ export default (fastify: FastifyInstance) => {
 			grant: { envelope: string };
 			orgId?: string;
 			orgGrant?: { envelope: string; orgKeyId: number };
+			data?: boolean;
 		};
 	}>(
 		'/api/v1/vaults',
@@ -65,6 +66,9 @@ export default (fastify: FastifyInstance) => {
 								orgKeyId: { type: 'integer', minimum: 1 },
 							},
 						},
+						// The hidden data vault of the caller or, with
+						// `orgId`, of the organisation (one each).
+						data: { type: 'boolean' },
 					},
 				},
 			},

@@ -43,6 +43,10 @@ export enum ErrorCodes {
 	FOLDER_NOT_FOUND = 'F-NF',
 	FOLDER_EXISTS = 'F-EX',
 	FOLDER_CYCLE = 'F-CY',
+	// Data vaults (templates, collections)
+	DATA_VAULT_EXISTS = 'DV-EX',
+	DATA_VAULT_OP = 'DV-OP',
+	DATA_VAULT_ROLE = 'DV-ROLE',
 	// Revisions
 	PRECONDITION_REQUIRED = 'S-PR',
 	CONFLICT = 'S-CF',

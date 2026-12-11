@@ -81,6 +81,7 @@ async function listOrgs(userId: string) {
 				policy: {
 					adminsSeeAllVaults: key?.adminsSeeAllVaults ?? true,
 					recoveryEnabled: key?.recoveryEnabled ?? false,
+					exportAllowed: key?.exportAllowed ?? true,
 				},
 				orgKey: key && {
 					keyId: key.keyId,

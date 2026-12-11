@@ -278,6 +278,10 @@ model Vault {
   rotationLink        String?       @db.VarChar(512)
   /// When the last rotation completed.
   rotatedAt           DateTime?
+  /// A hidden data vault (templates, collections): the user id of a private
+  /// one or the org id of an organisation's. One each; null for a normal
+  /// vault.
+  dataFor             String?       @unique @db.VarChar(64)
 
   @@index([ownerUserId])
   @@index([ownerOrgId])
@@ -321,6 +325,7 @@ model Item {
   editedAt        DateTime       @default(now())
   history         ItemHistory[]
   userMeta        ItemUserMeta[]
+  orgMeta         ItemOrgMeta?
 
   @@index([vaultId])
 }
@@ -366,6 +371,17 @@ model ItemUserMeta {
   updatedAt DateTime @updatedAt
 
   @@id([userId, itemId])
+}
+
+/// Organisation data about an item of an org vault (collections ...), sealed
+/// with its item key `itemKeyVersion` (`wirevault/item-org-meta/v1`).
+model ItemOrgMeta {
+  itemId         String   @id @db.Char(36)
+  item           Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  data           String   @db.Text
+  itemKeyVersion Int
+  revision       Int      @default(1)
+  updatedAt      DateTime @updatedAt
 }
 
 // The five models below are the tables of better-auth's `organization`
@@ -499,6 +515,8 @@ model OrgKey {
   adminsSeeAllVaults Boolean      @default(true)
   /// Account recovery by owners and admins (only with D36 on).
   recoveryEnabled    Boolean      @default(false)
+  /// Members may export the organisation's items.
+  exportAllowed      Boolean      @default(true)
   createdAt          DateTime     @default(now())
 }
 
