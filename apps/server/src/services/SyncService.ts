@@ -100,16 +100,17 @@ async function listOrgs(userId: string) {
 					await ensureAllMembersTeam(tx, org.id, userId);
 				});
 			}
+			const wirecloud = await orgState(org.id);
 			const teams = await listTeams(
 				org.id,
 				m,
 				manager,
-				Boolean(grant && key?.adminsSeeAllVaults)
+				Boolean(grant && key?.adminsSeeAllVaults),
+				isWireCloud() ? Boolean(wirecloud) : undefined
 			);
 			// What a plain member can fulfil: the requests of their teams
 			// whose key they hold.
 			const held = teams.filter((t) => t.key?.grant).map((t) => t.id);
-			const wirecloud = await orgState(org.id);
 			return {
 				id: org.id,
 				name: org.name,
@@ -175,12 +176,14 @@ async function listOrgs(userId: string) {
 
 /// The organisation's teams for the member `m`: their own wrap of each team
 /// key (only in their teams, or for a manager) and, for a manager with the org
-/// key under D36 (`viaOrg`), the org wrap.
+/// key under D36 (`viaOrg`), the org wrap. `wirecloud` mode: `managed`, whether
+/// WireCloud manages the teams (403 WC-MG).
 async function listTeams(
 	orgId: string,
 	m: { id: string; userId: string },
 	manager: boolean,
-	viaOrg: boolean
+	viaOrg: boolean,
+	fromWireCloud?: boolean
 ) {
 	const teams = await prisma.team.findMany({
 		where: { organizationId: orgId, dormantAt: null },
@@ -213,6 +216,7 @@ async function listTeams(
 			name: t.name,
 			kind: t.kind,
 			isMember,
+			...(fromWireCloud !== undefined && { managed: fromWireCloud }),
 			key: t.key && {
 				keyId: t.key.keyId,
 				publicKey: toBase64(t.key.publicKey),
