@@ -54,6 +54,7 @@ describe('wirecloud mode', () => {
 		expect(response.json()).toEqual({
 			authMode: 'wirecloud',
 			wirecloudUrl: 'https://cloud.example',
+			wirecloudAppUrl: 'https://cloud.example',
 			registration: 'closed',
 			mail: false,
 			require2fa: false,

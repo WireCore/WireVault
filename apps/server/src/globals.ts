@@ -89,6 +89,10 @@ const url = (value: string | undefined) =>
 	value?.replace(/\/+$/, '') || undefined;
 // Where WireCloud is, as browsers reach it.
 export const WIRECLOUD_URL = url(process.env.WIRECLOUD_URL);
+// Where WireCloud's app is, which the web app links to; the API's address if
+// the app has no address of its own.
+export const WIRECLOUD_APP_URL =
+	url(process.env.WIRECLOUD_APP_URL) ?? WIRECLOUD_URL;
 // The issuer of the admin tokens, and where the keys come from. Only differs
 // from WIRECLOUD_URL in development, where the server reaches WireCloud under
 // another name.

@@ -92,7 +92,7 @@
 				data-testid="org-managed"
 				>{{ t('wirecloud.managedNote') }}
 				<a
-					:href="session.instance?.wirecloudUrl"
+					:href="session.instance?.wirecloudAppUrl"
 					class="text-primary underline"
 					>{{ t('wirecloud.open') }}</a
 				></Alert

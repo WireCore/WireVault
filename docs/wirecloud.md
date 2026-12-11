@@ -22,6 +22,7 @@ of the local accounts cannot be reached.
 | ------------------------------ | -------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
 | `AUTH_MODE`                    | no       | `local`                                    | `local` or `wirecloud`; any other value stops the start                                        |
 | `WIRECLOUD_URL`                | yes      | –                                          | Where WireCloud is, as browsers reach it                                                       |
+| `WIRECLOUD_APP_URL`            | no       | `WIRECLOUD_URL`                            | Where WireCloud's app is; the web app links to it                                              |
 | `WIRECLOUD_ISSUER`             | no       | `WIRECLOUD_URL`                            | Issuer of the admin tokens; only differs where the server reaches WireCloud under another name |
 | `WIRECLOUD_JWKS_URL`           | no       | `<WIRECLOUD_ISSUER>/.well-known/jwks.json` | Keys of the admin tokens                                                                       |
 | `WIRECLOUD_AUDIENCE`           | no       | `PUBLIC_URL`                               | This instance's audience in WireCloud (`aud` of the admin tokens)                              |
@@ -86,7 +87,7 @@ At every sign-in WireVault reads the `wc` claim of the verified ID token:
    is not bound to this `sub`, or a `sub` bound to another account, is refused
    (`email_conflict`). Accounts are never linked by email.
 3. `wc.error` refuses the sign-in with that reason, with one exception:
-   `subscription_required` lets in someone who still has an active membership
+   `subscription_required` and `no_grant` let in someone who still has an active membership
    in a suspended organisation, or whose private area is suspended (read
    only, see [Suspension](#suspension)).
 4. Without any company and without private access the sign-in is refused:
@@ -251,8 +252,8 @@ keep working. The web app shows a banner per suspended area and offers no
 change there.
 
 While an organisation is suspended, neither a sign-in nor the target state
-makes its members dormant, and a sign-in with `subscription_required` still
-lets them in (read only).
+makes its members dormant, and a sign-in with `subscription_required` or `no_grant`
+still lets them in (read only).
 
 ## Limits
 

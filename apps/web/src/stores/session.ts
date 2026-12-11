@@ -8,6 +8,8 @@ export type Instance = {
 	// the local sign-in paths answer 403 A-OFF.
 	authMode?: 'local' | 'wirecloud';
 	wirecloudUrl?: string;
+	// Where WireCloud's app is, for links.
+	wirecloudAppUrl?: string;
 	registration: 'setup' | 'invite' | 'open' | 'closed';
 	mail: boolean;
 	require2fa?: boolean;
