@@ -75,7 +75,7 @@ docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx 
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/extension playwright test'
 ```
 
-The WireCloud mode has its own browser test against a fake WireCloud (Chromium only). It uses the same database and port as the main suite, so run it after that, never at the same time:
+The WireCloud mode has its own browser test against a fake WireCloud (Chromium only). It resets and uses the same database as the main suite, and nothing stops the two from running together: run it after that, never at the same time:
 
 ```bash
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test -c playwright.wirecloud.config.ts'

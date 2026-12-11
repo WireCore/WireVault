@@ -185,10 +185,13 @@ test('membership.revoked: after a reload the org is gone for the member', async 
 	await deliver('membership.revoked', { account: 'bob' });
 	await b.reload();
 	await unlock(b, MASTER_PASSWORD);
-	await expect(b.getByTestId('new-item')).toBeVisible();
+	// Enabled only once the sync (which also brings the orgs) has the vaults.
+	await expect(b.getByTestId('new-item')).toBeEnabled();
 	await expect(group(b)).toHaveCount(0);
+	// The orgs page starts from that sync's orgs and loads them once more.
 	await b.getByRole('link', { name: 'Organisations' }).click();
-	await expect(b.getByRole('link', { name: ORG })).toHaveCount(0);
+	await expect(b.getByTestId('orgs-managed')).toBeVisible();
+	await expect(b.getByTestId(`org-${orgId}`)).toHaveCount(0);
 });
 
 test('org.suspended: the banner shows, nothing can be saved, reading and export work', async () => {
