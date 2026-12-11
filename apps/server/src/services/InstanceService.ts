@@ -1,7 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import prisma from 'database';
 import type { Prisma } from '../generated/prisma/client';
-import { REGISTRATION, SMTP_HOST } from 'globals';
+import {
+	AUTH_MODE,
+	REGISTRATION,
+	SMTP_HOST,
+	WIRECLOUD_URL,
+	isWireCloud,
+} from 'globals';
 import { checkOrgInvitation, consume, hashToken } from 'services/InviteService';
 import { isRequired } from 'services/TwoFactorPolicyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -20,10 +26,22 @@ export type RegistrationScope = {
 
 export const registrationScope = new AsyncLocalStorage<RegistrationScope>();
 
-/// `GET /api/v1/instance`: `setup` while there is no account yet.
+/// `GET /api/v1/instance`: `setup` while there is no account yet. In
+/// `wirecloud` mode accounts come from WireCloud: no registration here, and
+/// the second factor is WireCloud's business.
 export async function describe() {
+	if (isWireCloud()) {
+		return {
+			authMode: AUTH_MODE,
+			wirecloudUrl: WIRECLOUD_URL,
+			registration: 'closed' as const,
+			mail: Boolean(SMTP_HOST),
+			require2fa: false,
+		};
+	}
 	const accounts = await prisma.user.count();
 	return {
+		authMode: AUTH_MODE,
 		registration: accounts === 0 ? ('setup' as const) : REGISTRATION,
 		mail: Boolean(SMTP_HOST),
 		require2fa: await isRequired(),

@@ -71,3 +71,51 @@ export const SMTP_USER = process.env.SMTP_USER;
 export const SMTP_PASSWORD = secret('SMTP_PASSWORD');
 // Sender address; required when `SMTP_HOST` is set (checked at start).
 export const SMTP_FROM = process.env.SMTP_FROM;
+// `local` (default): accounts, sign-in and organisations live here.
+// `wirecloud`: sign-in through WireCloud (OIDC), organisations, members and
+// teams come from there.
+const AUTH_MODES = ['local', 'wirecloud'] as const;
+const authMode = process.env.AUTH_MODE || 'local';
+if (!(AUTH_MODES as readonly string[]).includes(authMode)) {
+	envProblems.push(
+		`AUTH_MODE must be one of ${AUTH_MODES.join(', ')}, got "${authMode}"`
+	);
+}
+export const AUTH_MODE = authMode as (typeof AUTH_MODES)[number];
+export const isWireCloud = () => AUTH_MODE === 'wirecloud';
+// The WireCloud settings, all URLs without a trailing slash. Only used in
+// `wirecloud` mode.
+const url = (value: string | undefined) =>
+	value?.replace(/\/+$/, '') || undefined;
+// Where WireCloud is, as browsers reach it.
+export const WIRECLOUD_URL = url(process.env.WIRECLOUD_URL);
+// The issuer of the admin tokens, and where the keys come from. Only differs
+// from WIRECLOUD_URL in development, where the server reaches WireCloud under
+// another name.
+export const WIRECLOUD_ISSUER =
+	url(process.env.WIRECLOUD_ISSUER) ?? WIRECLOUD_URL;
+export const WIRECLOUD_JWKS_URL =
+	url(process.env.WIRECLOUD_JWKS_URL) ??
+	(WIRECLOUD_ISSUER && `${WIRECLOUD_ISSUER}/.well-known/jwks.json`);
+// This instance's identifier in WireCloud (`aud`).
+export const WIRECLOUD_AUDIENCE =
+	url(process.env.WIRECLOUD_AUDIENCE) ?? url(PUBLIC_URL);
+// The OIDC sign-in at WireCloud.
+export const WIRECLOUD_OIDC_ISSUER =
+	url(process.env.WIRECLOUD_OIDC_ISSUER) ??
+	(WIRECLOUD_URL && `${WIRECLOUD_URL}/api/auth`);
+export const WIRECLOUD_OIDC_CLIENT_ID =
+	process.env.WIRECLOUD_OIDC_CLIENT_ID || undefined;
+export const WIRECLOUD_OIDC_CLIENT_SECRET = secret(
+	'WIRECLOUD_OIDC_CLIENT_SECRET'
+);
+if (isWireCloud()) {
+	for (const [name, value] of [
+		['WIRECLOUD_URL', WIRECLOUD_URL],
+		['WIRECLOUD_OIDC_CLIENT_ID', WIRECLOUD_OIDC_CLIENT_ID],
+		['WIRECLOUD_OIDC_CLIENT_SECRET', WIRECLOUD_OIDC_CLIENT_SECRET],
+	]) {
+		if (!value)
+			envProblems.push(`${name} is missing (AUTH_MODE=wirecloud)`);
+	}
+}

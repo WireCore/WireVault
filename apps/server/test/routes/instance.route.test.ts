@@ -12,6 +12,7 @@ test('GET /api/v1/instance reports setup, invite and the mail flag', async () =>
 	let response = await call('GET', '/api/v1/instance');
 	expect(response.statusCode).toBe(200);
 	expect(response.json()).toEqual({
+		authMode: 'local',
 		registration: 'setup',
 		mail: false,
 		require2fa: false,
@@ -20,6 +21,7 @@ test('GET /api/v1/instance reports setup, invite and the mail flag', async () =>
 	prismaMock.user.count.mockResolvedValueOnce(3);
 	response = await call('GET', '/api/v1/instance');
 	expect(response.json()).toEqual({
+		authMode: 'local',
 		registration: 'invite',
 		mail: false,
 		require2fa: false,

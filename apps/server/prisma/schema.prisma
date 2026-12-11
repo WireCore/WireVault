@@ -53,6 +53,8 @@ model User {
   /// null for a normal account. At most one per organisation.
   serviceOrgId     String?           @unique
   serviceOrg       Organization?     @relation(fields: [serviceOrgId], references: [id], onDelete: Cascade)
+  wcPlan           WcPlan?
+  wcSeatRefusals   WcSeatRefusal[]
   serviceTokens    ServiceToken[]
 
   @@unique([email])
@@ -402,6 +404,8 @@ model Organization {
   teams            Team[]
   recoveryRequests RecoveryRequest[]
   provisioner      User?
+  wcPlan           WcPlan?
+  wcSeatRefusals   WcSeatRefusal[]
 
   @@unique([slug])
 }
@@ -418,6 +422,9 @@ model Member {
   membershipKey    MembershipKey?
   orgKeyGrants     OrgKeyGrant[]
   recoveryRequests RecoveryRequest[]
+  /// WireCloud mode: the membership was taken away; it counts as absent
+  /// everywhere, its rows and key copies stay.
+  dormantAt        DateTime?
 
   @@unique([organizationId, userId])
   @@index([organizationId])
@@ -460,6 +467,9 @@ model Team {
   members        TeamMember[]
   key            TeamKey?
   keyGrants      TeamKeyGrant[]
+  /// WireCloud mode: the team is gone there; hidden everywhere, its vault
+  /// grants stay.
+  dormantAt      DateTime?
 
   @@index([organizationId])
 }
@@ -624,4 +634,57 @@ model TeamKeyGrant {
 
   @@unique([teamId, granteeType, granteeId, keyId])
   @@index([granteeId])
+}
+
+/// WireCloud mode: a local user, org or team (`entityType` `user`, `org` or
+/// `team`) and its id at WireCloud. No foreign key (polymorphic): a reference
+/// to a deleted local row counts as absent and is deleted on the next hit.
+model ExternalRef {
+  id         Int      @id @default(autoincrement())
+  entityType String   @db.VarChar(8)
+  localId    String   @db.VarChar(64)
+  issuer     String   @db.VarChar(255)
+  externalId String   @db.VarChar(191)
+  createdAt  DateTime @default(now())
+
+  @@unique([entityType, issuer, externalId])
+  @@unique([entityType, localId])
+}
+
+/// WireCloud mode: an event already applied, by its id.
+model WcEvent {
+  id        String   @id @db.VarChar(191)
+  appliedAt DateTime @default(now())
+}
+
+/// WireCloud mode: the last applied event sequence per scope
+/// (`company:<id>`, `account:<sub>` or `snapshot`).
+model WcSequence {
+  scope    String @id @db.VarChar(200)
+  sequence BigInt
+}
+
+/// WireCloud mode: plan, limits and suspension of an org or of a person's
+/// private space. Exactly one of `orgId` and `userId` is set.
+model WcPlan {
+  id          Int           @id @default(autoincrement())
+  orgId       String?       @unique
+  org         Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId      String?       @unique
+  user        User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planKey     String?       @db.VarChar(64)
+  limits      Json?
+  suspendedAt DateTime?
+  updatedAt   DateTime      @updatedAt
+}
+
+/// WireCloud mode: the `members` limit kept this person out of the org.
+model WcSeatRefusal {
+  userId String
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orgId  String
+  org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  at     DateTime     @default(now())
+
+  @@id([userId, orgId])
 }

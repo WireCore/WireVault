@@ -75,6 +75,108 @@ describe('startup problems', () => {
 	});
 });
 
+describe('AUTH_MODE and WireCloud settings', () => {
+	const WIRECLOUD = {
+		WIRECLOUD_URL: 'https://cloud.example/',
+		WIRECLOUD_OIDC_CLIENT_ID: 'client',
+		WIRECLOUD_OIDC_CLIENT_SECRET: 'secret',
+	};
+	// Every WireCloud setting empty unless given: the host may have some set.
+	const load = async (env: Record<string, string>) => {
+		vi.resetModules();
+		for (const name of [
+			'AUTH_MODE',
+			'WIRECLOUD_URL',
+			'WIRECLOUD_ISSUER',
+			'WIRECLOUD_JWKS_URL',
+			'WIRECLOUD_AUDIENCE',
+			'WIRECLOUD_OIDC_ISSUER',
+			'WIRECLOUD_OIDC_CLIENT_ID',
+			'WIRECLOUD_OIDC_CLIENT_SECRET',
+			'WIRECLOUD_OIDC_CLIENT_SECRET_FILE',
+		]) {
+			vi.stubEnv(name, env[name] ?? '');
+		}
+		const globals = await import('../src/globals');
+		const { envProblems } = await import('../src/lib/env');
+		return { globals, envProblems };
+	};
+
+	test('local without any WIRECLOUD_* setting is fine', async () => {
+		const { globals, envProblems } = await load({});
+		expect(globals.AUTH_MODE).toBe('local');
+		expect(globals.isWireCloud()).toBe(false);
+		expect(envProblems).toEqual([]);
+	});
+	test('an unknown AUTH_MODE is a problem', async () => {
+		const { envProblems } = await load({ AUTH_MODE: 'foo' });
+		expect(envProblems).toEqual([
+			'AUTH_MODE must be one of local, wirecloud, got "foo"',
+		]);
+	});
+	test('wirecloud without WIRECLOUD_URL is a problem', async () => {
+		const { envProblems } = await load({
+			...WIRECLOUD,
+			AUTH_MODE: 'wirecloud',
+			WIRECLOUD_URL: '',
+		});
+		expect(envProblems).toEqual([
+			'WIRECLOUD_URL is missing (AUTH_MODE=wirecloud)',
+		]);
+	});
+	test('wirecloud without the client id is a problem', async () => {
+		const { envProblems } = await load({
+			...WIRECLOUD,
+			AUTH_MODE: 'wirecloud',
+			WIRECLOUD_OIDC_CLIENT_ID: '',
+		});
+		expect(envProblems).toEqual([
+			'WIRECLOUD_OIDC_CLIENT_ID is missing (AUTH_MODE=wirecloud)',
+		]);
+	});
+	test('wirecloud without the client secret is a problem', async () => {
+		const { envProblems } = await load({
+			...WIRECLOUD,
+			AUTH_MODE: 'wirecloud',
+			WIRECLOUD_OIDC_CLIENT_SECRET: '',
+		});
+		expect(envProblems).toEqual([
+			'WIRECLOUD_OIDC_CLIENT_SECRET is missing (AUTH_MODE=wirecloud)',
+		]);
+	});
+	test('wirecloud derives the other URLs, without trailing slashes', async () => {
+		vi.stubEnv('PUBLIC_URL', 'https://vault.example/');
+		const { globals, envProblems } = await load({
+			...WIRECLOUD,
+			AUTH_MODE: 'wirecloud',
+		});
+		expect(envProblems).toEqual([]);
+		expect(globals.isWireCloud()).toBe(true);
+		expect(globals.WIRECLOUD_URL).toBe('https://cloud.example');
+		expect(globals.WIRECLOUD_ISSUER).toBe('https://cloud.example');
+		expect(globals.WIRECLOUD_JWKS_URL).toBe(
+			'https://cloud.example/.well-known/jwks.json'
+		);
+		expect(globals.WIRECLOUD_AUDIENCE).toBe('https://vault.example');
+		expect(globals.WIRECLOUD_OIDC_ISSUER).toBe(
+			'https://cloud.example/api/auth'
+		);
+		expect(globals.WIRECLOUD_OIDC_CLIENT_SECRET).toBe('secret');
+	});
+	test('a separate issuer moves the JWKS with it', async () => {
+		const { globals } = await load({
+			...WIRECLOUD,
+			AUTH_MODE: 'wirecloud',
+			WIRECLOUD_ISSUER: 'http://wirecloud_backend:8080/',
+			WIRECLOUD_AUDIENCE: 'http://vault.internal',
+		});
+		expect(globals.WIRECLOUD_JWKS_URL).toBe(
+			'http://wirecloud_backend:8080/.well-known/jwks.json'
+		);
+		expect(globals.WIRECLOUD_AUDIENCE).toBe('http://vault.internal');
+	});
+});
+
 describe('_FILE secrets', () => {
 	const load = async () => {
 		vi.resetModules();
