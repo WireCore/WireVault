@@ -429,6 +429,7 @@ async function apply(
 				for (const member of revoked) {
 					const dormant = await tx.auditEvent.findFirst({
 						where: {
+							orgId: localId,
 							action: 'member.dormant',
 							targetId: member.id,
 						},
