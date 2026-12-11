@@ -103,6 +103,11 @@ pub fn aad_item_blob(item_id: &str, item_key_version: u32, schema_version: u32) 
     crypto::aad::item_blob(item_id, item_key_version, schema_version)
 }
 
+#[wasm_bindgen(js_name = aadItemOrgMeta)]
+pub fn aad_item_org_meta(item_id: &str, item_key_version: u32) -> Vec<u8> {
+    crypto::aad::item_org_meta(item_id, item_key_version)
+}
+
 #[wasm_bindgen(js_name = aadItemKey)]
 pub fn aad_item_key(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
     crypto::aad::item_key(vault_id, vault_key_version)

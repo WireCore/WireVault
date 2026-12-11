@@ -1,7 +1,7 @@
 //! Vault, item, TOTP, generator and SSH exports. Keys are opaque handles;
 //! envelopes are strings. No logic of its own, see `wirevault-core`.
 
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 use wirevault_core::crypto::vault::{self as cv, UserDataKind};
 use wirevault_core::{CoreError, crypto, generator, item, ssh, totp};
@@ -78,6 +78,38 @@ export interface TemplateJs {
     version: number;
     sections: { id: string; fields: { id: string; type: string; role: string | null }[] }[];
 }
+export interface TemplateDefFieldJs {
+    id: string;
+    type: string;
+    label: string;
+    role: string | null;
+    required: boolean;
+    default: string | boolean | null;
+    options: string[] | null;
+    [unknown: string]: unknown;
+}
+export interface TemplateDefJs {
+    kind: 'template';
+    name: string;
+    icon: string;
+    version: number;
+    sections: {
+        id: string;
+        label: string | null;
+        fields: TemplateDefFieldJs[];
+        [unknown: string]: unknown;
+    }[];
+    [unknown: string]: unknown;
+}
+export interface CollectionDefJs {
+    kind: 'collection';
+    name: string;
+    [unknown: string]: unknown;
+}
+export type DataRecordJs = TemplateDefJs | CollectionDefJs;
+export type ChangeTypeTargetJs =
+    | { builtin: string }
+    | { templateId: string; template: TemplateDefJs };
 export interface TotpCodeJs { code: string; remaining: number; period: number; digits: number }
 export interface GeneratedJs { value: string; entropyBits: number }
 export interface PasswordOptionsJs {
@@ -271,6 +303,39 @@ pub fn open_item(
     to_js_json(&item::parse(&plain).map_err(core_err)?)
 }
 
+/// Seals the org assignment of an item (`ItemOrgMeta`, any JSON value) with
+/// its item key.
+#[wasm_bindgen(js_name = sealItemOrgMeta)]
+pub fn seal_item_org_meta(
+    item_key_handle: u32,
+    item_id: &str,
+    item_key_version: u32,
+    #[wasm_bindgen(unchecked_param_type = "unknown")] value: JsValue,
+) -> Result<String, JsError> {
+    let value: serde_json::Value = from_js(value, CoreError::ItemInvalid)?;
+    let json = zeroize::Zeroizing::new(
+        serde_json::to_vec(&value).map_err(|_| core_err(CoreError::ItemInvalid))?,
+    );
+    with_key(item_key_handle, |k| {
+        cv::seal_item_org_meta(k, item_id, item_key_version, &json)
+    })
+}
+
+#[wasm_bindgen(js_name = openItemOrgMeta, unchecked_return_type = "unknown")]
+pub fn open_item_org_meta(
+    item_key_handle: u32,
+    envelope: &str,
+    item_id: &str,
+    item_key_version: u32,
+) -> Result<JsValue, JsError> {
+    let plain = with_key(item_key_handle, |k| {
+        cv::open_item_org_meta(k, envelope, item_id, item_key_version)
+    })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&plain).map_err(|_| core_err(CoreError::ItemInvalid))?;
+    to_js_json(&value)
+}
+
 #[wasm_bindgen(js_name = sealVaultName)]
 pub fn seal_vault_name(
     vault_key_handle: u32,
@@ -363,6 +428,99 @@ pub fn merge_items(
     let [base, mine, theirs] =
         [base, mine, theirs].map(|v| from_js::<item::Item>(v, CoreError::ItemInvalid));
     to_js_json(&item::merge(&base?, &mine?, &theirs?))
+}
+
+/// Parses and validates a data record from its JSON text.
+#[wasm_bindgen(js_name = parseDataRecord, unchecked_return_type = "DataRecordJs")]
+pub fn parse_data_record(json: &str) -> Result<JsValue, JsError> {
+    to_js_json(&item::parse_data_record(json.as_bytes()).map_err(core_err)?)
+}
+
+/// Validates a data record and returns its JSON text.
+#[wasm_bindgen(js_name = dataRecordToJson)]
+pub fn data_record_to_json(
+    #[wasm_bindgen(unchecked_param_type = "DataRecordJs")] record: JsValue,
+) -> Result<String, JsError> {
+    let r: item::DataRecord = from_js(record, CoreError::ItemInvalid)?;
+    let json = item::data_record_to_json(&r).map_err(core_err)?;
+    Ok(String::from_utf8(json).expect("serde_json writes UTF-8"))
+}
+
+/// A template record (`kind: 'template'`), else `ITEM_INVALID`.
+fn template(v: JsValue) -> Result<item::TemplateDef, JsError> {
+    match from_js(v, CoreError::ItemInvalid)? {
+        item::DataRecord::Template(t) => Ok(t),
+        item::DataRecord::Collection(_) => Err(core_err(CoreError::ItemInvalid)),
+    }
+}
+
+#[wasm_bindgen(js_name = newItemFromTemplate, unchecked_return_type = "ItemJs")]
+pub fn new_item_from_template(
+    template_id: &str,
+    #[wasm_bindgen(unchecked_param_type = "TemplateDefJs")] def: JsValue,
+) -> Result<JsValue, JsError> {
+    to_js_json(&item::new_item_from_template(template_id, &template(def)?))
+}
+
+#[wasm_bindgen(js_name = reconcileItem, unchecked_return_type = "ItemJs")]
+pub fn reconcile_item(
+    #[wasm_bindgen(unchecked_param_type = "ItemJs")] it: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "TemplateDefJs")] def: JsValue,
+) -> Result<JsValue, JsError> {
+    let it: item::Item = from_js(it, CoreError::ItemInvalid)?;
+    to_js_json(&item::reconcile(&it, &template(def)?))
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum JsTarget {
+    Builtin {
+        builtin: String,
+    },
+    Custom {
+        template_id: String,
+        template: item::DataRecord,
+    },
+}
+
+/// `target` is `{ builtin: 'login' }` or `{ templateId, template }` with a
+/// template record; an unknown built-in type is `ITEM_INVALID`.
+#[wasm_bindgen(js_name = changeItemType, unchecked_return_type = "ItemJs")]
+pub fn change_item_type(
+    #[wasm_bindgen(unchecked_param_type = "ItemJs")] it: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "ChangeTypeTargetJs")] target: JsValue,
+) -> Result<JsValue, JsError> {
+    let it: item::Item = from_js(it, CoreError::ItemInvalid)?;
+    let changed = match from_js(target, CoreError::ItemInvalid)? {
+        JsTarget::Builtin { builtin } => {
+            if !item::templates().iter().any(|t| t.r#type == builtin) {
+                return Err(core_err(CoreError::ItemInvalid));
+            }
+            item::change_type(&it, item::Target::Builtin(&builtin))
+        }
+        JsTarget::Custom {
+            template_id,
+            template: item::DataRecord::Template(def),
+        } => item::change_type(
+            &it,
+            item::Target::Custom {
+                id: &template_id,
+                def: &def,
+            },
+        ),
+        JsTarget::Custom { .. } => return Err(core_err(CoreError::ItemInvalid)),
+    };
+    to_js_json(&changed)
+}
+
+/// Ids of required template fields that are empty in the item.
+#[wasm_bindgen(js_name = missingRequired, unchecked_return_type = "string[]")]
+pub fn missing_required(
+    #[wasm_bindgen(unchecked_param_type = "ItemJs")] it: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "TemplateDefJs")] def: JsValue,
+) -> Result<JsValue, JsError> {
+    let it: item::Item = from_js(it, CoreError::ItemInvalid)?;
+    to_js_json(&item::missing_required(&it, &template(def)?))
 }
 
 #[derive(Serialize)]

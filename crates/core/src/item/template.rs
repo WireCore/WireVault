@@ -117,7 +117,7 @@ pub fn templates() -> &'static [Template] {
     &TEMPLATES
 }
 
-fn empty_value(field_type: &str) -> Value {
+pub(super) fn empty_value(field_type: &str) -> Value {
     match field_type {
         "boolean" => json!(false),
         "address" => json!({"street":"","city":"","postalCode":"","region":"","country":""}),

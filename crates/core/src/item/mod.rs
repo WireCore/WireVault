@@ -1,6 +1,7 @@
-//! Item model v1 (plaintext JSON inside the encrypted blob), built-in templates
-//! and field-level three-way merge. Platform neutral, no crypto.
+//! Item model v1 (plaintext JSON inside the encrypted blob), built-in templates,
+//! custom templates and field-level three-way merge. Platform neutral, no crypto.
 
+mod custom;
 mod merge;
 mod template;
 
@@ -9,6 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
+pub use custom::{
+    CollectionDef, DataRecord, Target, TemplateDef, TemplateDefField, TemplateDefSection,
+    change_type, data_record_to_json, missing_required, new_item_from_template, parse_data_record,
+    reconcile,
+};
 pub use merge::{MergeResult, merge};
 pub use template::{Template, TemplateField, TemplateSection, new_item, templates};
 
