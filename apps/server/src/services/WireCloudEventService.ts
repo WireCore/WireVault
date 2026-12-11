@@ -379,6 +379,25 @@ async function apply(
 				create: { ...scope, suspendedAt },
 				update: { suspendedAt },
 			});
+			let ended: { sessionsEnded: number } | undefined;
+			if (org && !suspend) {
+				// Removals while the booking had ended never arrived: the next
+				// sign-in brings a fresh contract.
+				const { count } = await tx.session.deleteMany({
+					where: {
+						user: {
+							serviceOrgId: null,
+							memberships: {
+								some: {
+									organizationId: localId,
+									dormantAt: null,
+								},
+							},
+						},
+					},
+				});
+				ended = { sessionsEnded: count };
+			}
 			await record(tx, {
 				orgId: org ? localId : null,
 				actorUserId: null,
@@ -391,7 +410,7 @@ async function apply(
 						: 'account.resume',
 				targetType: org ? 'org' : 'user',
 				targetId: localId,
-				data,
+				data: { ...data, ...ended },
 			});
 			const at = atOf(event);
 			if (org && suspend && at) {
