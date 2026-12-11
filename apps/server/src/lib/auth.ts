@@ -838,7 +838,8 @@ export const auth = betterAuth({
 			: []),
 	],
 	emailVerification: {
-		sendOnSignUp: Boolean(SMTP_HOST),
+		// WireCloud owns the address there: its accounts get no mail from here.
+		sendOnSignUp: Boolean(SMTP_HOST) && !isWireCloud(),
 		sendVerificationEmail: async ({ user, url }, request) => {
 			await sendVerificationMail(
 				user.email,

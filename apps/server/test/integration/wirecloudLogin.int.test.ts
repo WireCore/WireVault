@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, expect, test, vi } from 'vitest';
 
-// WireCloud mode for this whole file: the fake runs before the app is loaded,
-// since `globals.ts` reads the settings once.
+// WireCloud mode for this whole file, with SMTP (sendMail is mocked): the
+// fake runs before the app is loaded, since `globals.ts` reads the settings
+// once.
 const fake = await vi.hoisted(async () => {
 	const { start } = await import('../helpers/fakeWireCloud');
 	const started = await start();
@@ -9,11 +10,18 @@ const fake = await vi.hoisted(async () => {
 	process.env.WIRECLOUD_URL = started.url;
 	process.env.WIRECLOUD_OIDC_CLIENT_ID = 'wirevault';
 	process.env.WIRECLOUD_OIDC_CLIENT_SECRET = 'client-secret';
+	process.env.SMTP_HOST = 'smtp.example.com';
+	process.env.SMTP_FROM = 'vault@example.com';
 	return started;
 });
+vi.mock('lib/mailer', async (importOriginal) => ({
+	...(await importOriginal<typeof import('lib/mailer')>()),
+	sendMail: vi.fn(async () => undefined),
+}));
 
 import { randomUUID } from 'node:crypto';
 import prisma from '../../src/database';
+import { sendMail } from '../../src/lib/mailer';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
 import { proofUser } from '../helpers/proof';
@@ -156,6 +164,18 @@ test('first sign-in creates the account, ref, org and membership', async () => {
 		headers: { cookie: signedIn.cookie },
 	});
 	expect(session.json<{ user: { id: string } }>().user.id).toBe(user!.id);
+});
+
+test('a first sign-in sends no verification mail, accepted or refused', async () => {
+	vi.mocked(sendMail).mockClear();
+	const accepted = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	expect(hasSession(accepted.cookie)).toBe(true);
+	const refused = await signIn({
+		sub: 'bob',
+		wc: { ver: 1, error: 'no_grant' },
+	});
+	expect(refused.location).toContain('wc_error=no_grant');
+	expect(sendMail).not.toHaveBeenCalled();
 });
 
 test('next sign-in reconciles again', async () => {
