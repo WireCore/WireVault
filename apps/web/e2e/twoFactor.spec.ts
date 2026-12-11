@@ -68,9 +68,7 @@ async function enableTotp(page: Page, loginPassword: string) {
 }
 
 async function signOut(page: Page) {
-	const out = page
-		.locator('footer')
-		.getByRole('button', { name: 'Sign out' });
+	const out = page.getByRole('button', { name: 'Sign out' });
 	if (!(await out.isVisible()))
 		await page.getByRole('link', { name: 'Settings' }).click();
 	await out.click();

@@ -281,7 +281,7 @@ test('a new member joins and gets into Ops without a membership key, then the ad
 
 	await reopenHome(a);
 	await a.getByRole('link', { name: 'Settings' }).click();
-	await a.locator('footer').getByRole('button', { name: 'Sign out' }).click();
+	await a.getByRole('button', { name: 'Sign out' }).click();
 	await expect(a).toHaveURL(/\/login$/);
 });
 
