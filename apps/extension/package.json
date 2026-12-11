@@ -11,14 +11,19 @@
 		"dev:firefox": "wxt -b firefox --mv3",
 		"build": "wxt build",
 		"build:firefox": "wxt build -b firefox --mv3",
+		"build:e2e": "WIREVAULT_E2E_HOSTS=http://localhost/* wxt build",
 		"compile": "vue-tsc --noEmit",
 		"test": "vitest run --maxWorkers=2",
 		"postinstall": "wxt prepare"
 	},
 	"dependencies": {
 		"@tailwindcss/vite": "^4.3.5",
+		"@wirecore/wirelayer-recipes": "^0.18.0",
+		"@wirecore/wirelayer-vue": "^0.20.0",
+		"@wirevault/client": "*",
 		"tailwindcss": "^4.3.5",
-		"vue": "^3.5.47"
+		"vue": "^3.5.47",
+		"vue-i18n": "^11.4.27"
 	},
 	"devDependencies": {
 		"@playwright/test": "1.65.2",
@@ -26,6 +31,7 @@
 		"@simplewebauthn/server": "^14.2.0",
 		"@wxt-dev/module-vue": "^1.0.3",
 		"cbor-x": "^1.6.0",
+		"jsdom": "^31.0.1",
 		"vitest": "^5.0.5",
 		"vue-tsc": "^3.4.1",
 		"wxt": "^0.20.26"

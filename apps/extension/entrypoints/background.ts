@@ -7,6 +7,7 @@ import {
 	toB64url,
 	type StoredPasskey,
 } from '@@/utils/webauthn';
+import { receiveConnect } from '@@/utils/session';
 
 type Request =
 	| {
@@ -81,7 +82,16 @@ async function handle(req: Request) {
 }
 
 export default defineBackground(() => {
-	browser.runtime.onMessage.addListener((msg: Request, _sender, reply) => {
+	// Nothing in `storage.session` for content scripts (Firefox has no
+	// access levels).
+	void browser.storage.session
+		.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })
+		.catch(() => {});
+	browser.runtime.onMessage.addListener((msg: Request, sender, reply) => {
+		if ((msg as { type?: string }).type === 'wirevault:connect') {
+			void receiveConnect(msg, sender).then(reply);
+			return true;
+		}
 		void handle(msg)
 			.catch((e: unknown) => ({ error: String(e) }))
 			.then(reply);

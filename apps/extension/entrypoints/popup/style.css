@@ -1,1 +1,9 @@
 @import 'tailwindcss';
+@import '@wirecore/wirelayer-vue/theme.css';
+@import '@wirecore/wirelayer-vue/fonts.css';
+
+/* Unlayered: the browser's own body font on extension pages beats a layered
+   rule (spike Q2). */
+body {
+	font-family: var(--font-sans);
+}

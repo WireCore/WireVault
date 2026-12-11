@@ -4,6 +4,7 @@
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import {
 		describeAgent,
+		isExtensionAgent,
 		listSessions,
 		revokeOtherSessions,
 		revokeSession,
@@ -34,8 +35,12 @@
 	onMounted(() => guarded(async () => {}));
 
 	const revoke = (id: string) => guarded(() => revokeSession(id));
-	const device = (item: SessionDto) =>
-		describeAgent(item.userAgent) || t('sessions.unknown');
+	const device = (item: SessionDto) => {
+		const agent = describeAgent(item.userAgent) || t('sessions.unknown');
+		return isExtensionAgent(item.userAgent)
+			? t('sessions.extension', { device: agent })
+			: agent;
+	};
 	const signedIn = (item: SessionDto) =>
 		new Date(item.createdAt).toLocaleString();
 	const revokeOthers = () => guarded(revokeOtherSessions);

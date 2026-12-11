@@ -1,0 +1,13 @@
+{
+	"server": "Server address",
+	"serverHint": "The address of your WireVault, e.g. https://vault.example.com",
+	"connect": "Connect",
+	"connectHint": "A tab of your WireVault opens; confirm the connection there.",
+	"invalidServer": "Enter an https address (http only for localhost).",
+	"permissionDenied": "Without access to this server the extension cannot connect.",
+	"connected": "Connected to {server}",
+	"expired": "The session for {server} has ended.",
+	"reconnect": "Reconnect",
+	"disconnect": "Disconnect",
+	"failed": "That did not work. Please try again."
+}

@@ -1,0 +1,75 @@
+import { chromium, expect, test, type Page } from '@playwright/test';
+import { resolve } from 'node:path';
+import {
+	ADMIN,
+	MASTER_PASSWORD,
+	begin,
+	readCodesAndContinue,
+	setMasterPassword,
+	submitCredentials,
+} from '../../web/e2e/helpers';
+
+// Needs the e2e build (`npm run build:e2e`): headless Chromium cannot answer
+// the host permission prompt, so that build has the server's host granted.
+const SERVER = 'http://localhost:8080';
+const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
+
+test.setTimeout(120_000);
+
+async function toSessions(page: Page) {
+	await begin(page);
+	await page.getByRole('link', { name: 'Settings' }).click();
+	await expect(page.getByTestId('sessions')).toBeVisible();
+	return page
+		.getByTestId('sessions')
+		.getByTestId('session')
+		.filter({ hasText: 'WireVault extension' });
+}
+
+test('connects through the web app, shows up as a session and disconnects', async () => {
+	const context = await chromium.launchPersistentContext('', {
+		channel: 'chromium',
+		baseURL: SERVER,
+		args: [
+			`--disable-extensions-except=${extensionPath}`,
+			`--load-extension=${extensionPath}`,
+		],
+	});
+	try {
+		const worker =
+			context.serviceWorkers()[0] ??
+			(await context.waitForEvent('serviceworker'));
+		const popupUrl = `chrome-extension://${new URL(worker.url()).host}/popup.html`;
+
+		// A fresh account, signed in in this browser.
+		const web = await context.newPage();
+		await web.goto('/');
+		await expect(web).toHaveURL(/\/setup$/);
+		await submitCredentials(web, ADMIN, 'Create account');
+		await setMasterPassword(web, MASTER_PASSWORD);
+		await readCodesAndContinue(web);
+
+		const popup = await context.newPage();
+		await popup.goto(popupUrl);
+		await popup.getByLabel('Server address').fill(SERVER);
+		const [tab] = await Promise.all([
+			context.waitForEvent('page'),
+			popup.getByRole('button', { name: 'Connect', exact: true }).click(),
+		]);
+		await expect(tab).toHaveURL(`${SERVER}/connect-extension`);
+		await tab.getByTestId('connect-extension').click();
+		await expect(tab.getByTestId('connect-done')).toBeVisible();
+
+		await popup.reload();
+		await expect(popup.getByTestId('connected')).toHaveText(
+			'Connected to localhost:8080'
+		);
+		await expect(await toSessions(web)).toHaveCount(1);
+
+		await popup.getByTestId('disconnect').click();
+		await expect(popup.getByTestId('connect-form')).toBeVisible();
+		await expect(await toSessions(web)).toHaveCount(0);
+	} finally {
+		await context.close();
+	}
+});

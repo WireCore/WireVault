@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import adminRoutes from 'routes/admin.route';
 import authRoutes from 'routes/auth.route';
 import breachRoutes from 'routes/breach.route';
+import extensionRoutes from 'routes/extension.route';
 import folderRoutes from 'routes/folders.route';
 import instanceRoutes from 'routes/instance.route';
 import itemRoutes from 'routes/items.route';
@@ -36,6 +37,7 @@ export default (fastify: FastifyInstance) => {
 	adminRoutes(fastify);
 	authRoutes(fastify);
 	breachRoutes(fastify);
+	extensionRoutes(fastify);
 	instanceRoutes(fastify);
 	keysRoutes(fastify);
 	orgRoutes(fastify);

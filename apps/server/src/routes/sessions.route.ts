@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import prisma from 'database';
+import { isExtensionSession } from 'lib/extension';
 import { record } from 'services/AuditService';
 import { requireUnlockedUser, session } from 'services/AuthService';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -37,9 +38,17 @@ export default (fastify: FastifyInstance) => {
 			},
 		},
 		async (request, reply) => {
-			const userId = await requireUnlockedUser(request);
 			const { id } = request.params;
-			if (id === (await session(request)).session.id) {
+			const current = await session(request);
+			// The extension disconnects by ending its own session, which
+			// needs no possession proof; the web app signs out instead.
+			const ownExtension =
+				id === current.session.id &&
+				isExtensionSession(current.session);
+			const userId = ownExtension
+				? current.user.id
+				: await requireUnlockedUser(request);
+			if (!ownExtension && id === current.session.id) {
 				throw new HttpError(400, ErrorCodes.SESSION_CURRENT);
 			}
 			await prisma.$transaction(async (tx) => {

@@ -20,6 +20,18 @@ export const revokeSession = (id: string) =>
 export const revokeOtherSessions = () =>
 	apiFetch<void>('/api/v1/sessions', { method: 'DELETE' });
 
+/// A new session for the browser extension (needs a fresh sign-in, else 403
+/// A-RA). The token is in this answer only.
+export const createExtensionSession = () =>
+	apiFetch<{ token: string; sessionId: string }>(
+		'/api/v1/extension/sessions',
+		{ method: 'POST' }
+	);
+
+/// The browser extension's sessions start their user agent with this.
+export const isExtensionAgent = (userAgent: string | null) =>
+	userAgent?.startsWith('WireVault extension') ?? false;
+
 // shortcut: first match wins and versions are ignored, so a rare browser
 // shows as its engine's family; upgrade to a parser if that ever matters.
 const BROWSERS: [RegExp, string][] = [
