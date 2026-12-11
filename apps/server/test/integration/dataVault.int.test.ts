@@ -348,30 +348,52 @@ test('only managers write org data records', async () => {
 	).toMatchObject({ revision: 6, data: null });
 });
 
-test('data vault cannot be deleted or exposed', async () => {
-	const { owner, admin, vaultId } = await sharedSetup();
+test('data vault cannot be renamed, deleted or exposed; only its owner gives up a private one with its items', async () => {
+	const { owner, admin, bob, vaultId } = await sharedSetup();
 	const created = await createDataVault(owner);
 	const own = created.json<{ id: string }>().id;
+	await createItem(owner, own);
+	const remove = (who: Who, id: string, withItems = false) =>
+		api(
+			'DELETE',
+			`/api/v1/vaults/${id}${withItems ? '?withItems=1' : ''}`,
+			who,
+			undefined,
+			ifMatch(1)
+		);
 
 	for (const [who, id] of [
 		[admin, vaultId],
+		[bob, vaultId],
 		[owner, own],
 	] as const) {
-		for (const url of [
-			`/api/v1/vaults/${id}`,
-			`/api/v1/vaults/${id}?withItems=1`,
-		]) {
-			expect(
-				codeOf(await api('DELETE', url, who, undefined, ifMatch(1)))
-			).toEqual([403, 'DV-OP']);
-		}
+		expect(
+			codeOf(
+				await api(
+					'PATCH',
+					`/api/v1/vaults/${id}`,
+					who,
+					{ name: SEALED },
+					ifMatch(1)
+				)
+			)
+		).toEqual([403, 'DV-OP']);
+		expect(codeOf(await remove(who, id))).toEqual([403, 'DV-OP']);
 		expect(
 			codeOf(await api('DELETE', `/api/v1/vaults/${id}/exposure`, who))
 		).toEqual([403, 'DV-OP']);
 	}
+	// The org data vault stays, also with its items.
+	expect(codeOf(await remove(admin, vaultId, true))).toEqual([403, 'DV-OP']);
 	expect(
 		await prisma.vault.count({ where: { dataFor: { not: null } } })
 	).toBe(2);
+
+	// The owner gives up their private one (as after an account recovery
+	// left it locked) and can then create a new one.
+	expect((await remove(owner, own, true)).statusCode).toBe(204);
+	expect(await prisma.vault.count({ where: { id: own } })).toBe(0);
+	expect((await createDataVault(owner)).statusCode).toBe(201);
 });
 
 test('deleting an org removes its data vault', async () => {
