@@ -194,6 +194,7 @@ test('stale revision gets 409', async () => {
 test('rotation with a new item key must reseal org meta', async () => {
 	const { owner, bob, vaultId, itemId } = await setup();
 	const bare = await createItem(owner, vaultId);
+	const other = await createItem(owner, vaultId);
 	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);
 	expect((await putOrgMeta(bob, itemId, 1)).statusCode).toBe(200);
 
@@ -233,6 +234,7 @@ test('rotation with a new item key must reseal org meta', async () => {
 	expect(Object.fromEntries(items.map((i) => [i.id, i.orgMeta]))).toEqual({
 		[itemId]: { data: SEALED, itemKeyVersion: 1 },
 		[bare]: null,
+		[other]: null,
 	});
 
 	const rotated = (id: string, orgMeta?: unknown) => ({
@@ -248,20 +250,38 @@ test('rotation with a new item key must reseal org meta', async () => {
 	const post = (...entries: unknown[]) =>
 		api('POST', `${url}/items`, bob, { items: entries });
 
-	for (const entries of [
-		// Missing, under the old item key, or for an item without one.
-		[rotated(itemId)],
-		[rotated(itemId, { data: RESEALED, itemKeyVersion: 1 })],
-		[
-			rotated(bare, { data: RESEALED, itemKeyVersion: 2 }),
-			rotated(itemId, { data: RESEALED, itemKeyVersion: 2 }),
-		],
-	]) {
-		expect(codeOf(await post(...entries))).toEqual([400, 'V-IP']);
-	}
+	// Under the old item key is malformed.
+	expect(
+		codeOf(
+			await post(rotated(itemId, { data: RESEALED, itemKeyVersion: 1 }))
+		)
+	).toEqual([400, 'V-IP']);
+
+	// Missing, or sent for an item without one: as if set or removed since
+	// the page was read, a conflict; the rest of the batch is written.
+	const mismatch = await post(
+		rotated(itemId),
+		rotated(bare, { data: RESEALED, itemKeyVersion: 2 }),
+		rotated(other)
+	);
+	expect(mismatch.statusCode).toBe(200);
+	expect(mismatch.json()).toEqual({
+		conflicts: [itemId, bare],
+		remaining: 2,
+	});
 	expect(
 		await prisma.itemOrgMeta.findUniqueOrThrow({ where: { itemId } })
 	).toMatchObject({ data: SEALED, itemKeyVersion: 1, revision: 2 });
+	expect(await prisma.itemOrgMeta.count()).toBe(1);
+	for (const [id, version] of [
+		[itemId, 1],
+		[bare, 1],
+		[other, 2],
+	] as const) {
+		expect(
+			await prisma.item.findUniqueOrThrow({ where: { id } })
+		).toMatchObject({ itemKeyVersion: version, vaultKeyVersion: version });
+	}
 
 	const done = await post(
 		rotated(itemId, { data: RESEALED, itemKeyVersion: 2 }),
