@@ -333,7 +333,11 @@ const base = (over: Partial<OrgInfo> = {}) =>
 		name: 'Org',
 		slug: 'org',
 		role: 'owner',
-		policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
+		policy: {
+			adminsSeeAllVaults: true,
+			recoveryEnabled: false,
+			exportAllowed: true,
+		},
 		orgKey: {
 			keyId: 1,
 			publicKey: 'AAAA',
@@ -476,7 +480,11 @@ test('audit log pages with before, translates actions and shows ip only in the d
 
 test('the notice shows the org fingerprint and the state; the settings switch is disabled with D36 off and the D36 switch with recovery on', async () => {
 	const on = base({
-		policy: { adminsSeeAllVaults: true, recoveryEnabled: true },
+		policy: {
+			adminsSeeAllVaults: true,
+			recoveryEnabled: true,
+			exportAllowed: true,
+		},
 		membership: {
 			memberId: 'm1',
 			key: {
@@ -494,7 +502,11 @@ test('the notice shows the org fingerprint and the state; the settings switch is
 	expect(notice.wrapper.text()).toContain(en.orgs.recoveryReady);
 	const waiting = await mountIt(RecoveryNotice, {
 		org: base({
-			policy: { adminsSeeAllVaults: true, recoveryEnabled: true },
+			policy: {
+				adminsSeeAllVaults: true,
+				recoveryEnabled: true,
+				exportAllowed: true,
+			},
 		}),
 	});
 	expect(waiting.wrapper.text()).toContain(en.orgs.recoverySettingUp);
@@ -504,7 +516,11 @@ test('the notice shows the org fingerprint and the state; the settings switch is
 	);
 	const noSeeAll = await mountIt(OrgSettings, {
 		org: base({
-			policy: { adminsSeeAllVaults: false, recoveryEnabled: false },
+			policy: {
+				adminsSeeAllVaults: false,
+				recoveryEnabled: false,
+				exportAllowed: true,
+			},
 		}),
 	});
 	expect(

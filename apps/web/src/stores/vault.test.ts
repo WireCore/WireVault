@@ -623,7 +623,11 @@ test('lock releases membership, org and vault handles', async () => {
 			name: 'Acme',
 			slug: 'acme',
 			role: 'owner',
-			policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
+			policy: {
+				adminsSeeAllVaults: true,
+				recoveryEnabled: false,
+				exportAllowed: true,
+			},
 			orgKey: {
 				keyId: 1,
 				publicKey: b64(4),

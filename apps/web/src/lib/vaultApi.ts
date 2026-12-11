@@ -57,7 +57,11 @@ export type OrgDto = {
 	name: string;
 	slug: string;
 	role: OrgRole;
-	policy: { adminsSeeAllVaults: boolean; recoveryEnabled: boolean };
+	policy: {
+		adminsSeeAllVaults: boolean;
+		recoveryEnabled: boolean;
+		exportAllowed: boolean;
+	};
 	orgKey: null | {
 		keyId: number;
 		publicKey: string;

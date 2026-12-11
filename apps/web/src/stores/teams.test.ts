@@ -84,7 +84,11 @@ const orgDto = (over: Partial<OrgDto> = {}): OrgDto => ({
 	name: 'Acme',
 	slug: 'acme-x',
 	role: 'owner',
-	policy: { adminsSeeAllVaults: true, recoveryEnabled: false },
+	policy: {
+		adminsSeeAllVaults: true,
+		recoveryEnabled: false,
+		exportAllowed: true,
+	},
 	orgKey: {
 		keyId: 1,
 		publicKey: b64(ORG_PK),
@@ -284,7 +288,11 @@ test('createTeam wraps to the own verified membership key and, with D36 on, to t
 	// D36 off: no org wrap.
 	await orgs.openChain([
 		orgDto({
-			policy: { adminsSeeAllVaults: false, recoveryEnabled: false },
+			policy: {
+				adminsSeeAllVaults: false,
+				recoveryEnabled: false,
+				exportAllowed: true,
+			},
 		}),
 	]);
 	await teams.createTeam('o1', 'Dev');

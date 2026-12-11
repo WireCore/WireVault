@@ -95,7 +95,11 @@ export const listInvitations = (orgId: string) =>
 /// Needs a fresh session (403 A-RA otherwise).
 export const setPolicy = (
 	orgId: string,
-	policy: { adminsSeeAllVaults?: boolean; recoveryEnabled?: boolean }
+	policy: {
+		adminsSeeAllVaults?: boolean;
+		recoveryEnabled?: boolean;
+		exportAllowed?: boolean;
+	}
 ) => apiFetch<void>(`${org(orgId)}/policy`, { method: 'PATCH', body: policy });
 
 export type ProvisionerDto = {
