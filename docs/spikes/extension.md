@@ -114,6 +114,7 @@ What went wrong on the way, and why:
 **Decision for T6:**
 
 - Keep the unlocked state in `storage.session`; call `browser.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })` at background start (feature-detected for Firefox) and never let content scripts read keys; they ask the background for what they need.
+- If Firefox lets content scripts read `storage.session` (checklist item 8), do not store key material there in plain form on Firefox: wrap it with a non-extractable AES-GCM `CryptoKey` that is created on `runtime.onStartup` and kept in the extension origin's IndexedDB, which content scripts (running with the page's origin) cannot open. `storage.session` then holds only ciphertext that still disappears when the browser ends.
 - E2E tests reach the background through an extension page, not through Playwright's `Worker` handle.
 
 **Limits:** Chrome's own idle stop (about 30 s) was not waited for: with a debugger attached Chrome does not stop the worker, so the stop was forced. Whether Firefox exposes `storage.session` to content scripts is in the checklist.
@@ -186,8 +187,8 @@ No response carried `Access-Control-Allow-Origin`, all bodies were readable, and
 
 **Decision for T5:**
 
-- Register the connect script at runtime for exactly the entered server origin, after the host permission is granted; unregister it when the server changes.
-- The background checks again that `sender.origin` (Firefox 126+, Chrome 80+) equals the server origin and that the message's `server` field matches it; it does not trust the content script's check alone.
+- Register the connect script at runtime for the entered server's host, after the host permission is granted; unregister it when the server changes. Match patterns and host permissions ignore the port: the spike registered `http://localhost/*` and it ran on `localhost:5175`. The script therefore runs on every port of that host, and the registration cannot make the origin exact.
+- The content script's `event.origin` check is only a pre-filter. The exact check is in the background: `sender.origin` (Firefox 126+, Chrome 80+) must equal the stored server origin in full (scheme, host and port), and the message's `server` field must equal it too. Anything else is dropped.
 - Reply only with `targetOrigin = location.origin`, never `'*'`.
 
 **Limits:** `event.source === window` under Firefox's Xray wrappers is untested (checklist).
@@ -196,9 +197,9 @@ No response carried `Access-Control-Allow-Origin`, all bodies were readable, and
 
 - **T2 (`packages/client`):** the caller passes the URL of `core_bg.wasm`; no `?url` import inside the package.
 - **T4:** `urlMatches` in wasm takes a fourth argument, the registrable-domain lookup from JS; `null` falls back to exact-host matching; tests need `allowPrivateDomains` semantics (`a.github.io` ≠ `b.github.io`).
-- **T5:** connect script registered at runtime; `sender.origin` checked in the background; E2E builds put the test server into `host_permissions` because the permission prompt cannot be answered in headless Chromium.
+- **T5:** connect script registered at runtime (the match pattern ignores the port); the background compares `sender.origin` with the full server origin including the port; E2E builds put the test server into `host_permissions` because the permission prompt cannot be answered in headless Chromium.
 - **T5/T6 manifest:** `'wasm-unsafe-eval'` in `content_security_policy.extension_pages`; wasm as one plain file; popup `body` font set unlayered.
-- **T6:** `storage.session.setAccessLevel?.(…)` feature-detected; E2E talks to the background through an extension page.
+- **T6:** `storage.session.setAccessLevel?.(…)` feature-detected; if Firefox exposes `storage.session` to content scripts, key material there is wrapped with a non-extractable key from the extension's IndexedDB; E2E talks to the background through an extension page.
 - **T7–T10:** `createShadowRootUi` + build-time rem → px for content-script CSS; `data-mode` from `prefers-color-scheme`; host on `<body>`; closed shadow root in production, open in E2E builds; adopted style sheets as fallback for Firefox.
 - **T12:** `web-ext lint` warns about the missing `data_collection_permissions` (required for new Firefox add-ons) and about Vue's `innerHTML` assignments (`UNSAFE_VAR_ASSIGNMENT`, warnings, not errors); the store package should set `browser_specific_settings.gecko.data_collection_permissions`.
 
