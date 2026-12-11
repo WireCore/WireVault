@@ -20,8 +20,9 @@ test('ensureAllMembersTeam reads the members with a shared lock', async () => {
 	};
 	await ensureAllMembersTeam(tx as never, 'o1', 'u1');
 	const sql = (queryRaw.mock.calls[0] as unknown as [string[]])[0].join('?');
+	// Without service accounts: the provisioner never joins the team.
 	expect(sql).toMatch(
-		/FROM Member WHERE organizationId = \? LOCK IN SHARE MODE/
+		/FROM Member m JOIN User u ON u\.id = m\.userId\s+WHERE m\.organizationId = \? AND u\.serviceOrgId IS NULL\s+LOCK IN SHARE MODE/
 	);
 	expect(
 		(

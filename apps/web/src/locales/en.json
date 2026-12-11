@@ -699,7 +699,7 @@
 		},
 		"provisioner": {
 			"title": "Provisioner",
-			"hint": "Whoever runs the provisioner can technically access the vaults of the teams you add it to.",
+			"hint": "Whoever runs the provisioner can technically access the vaults of the teams you add it to. It is only in those teams, never in \"All members\".",
 			"create": "Create provisioner",
 			"badge": "Service",
 			"waiting": "waiting for setup",
@@ -802,7 +802,7 @@
 		"title": "Teams",
 		"empty": "There are no teams yet.",
 		"allMembers": "All members",
-		"allNote": "This team always has every member of the organisation. It cannot be changed.",
+		"allNote": "This team always has every member of the organisation except the provisioner. It cannot be changed.",
 		"notMember": "not a member",
 		"status": {
 			"ready": "ready",

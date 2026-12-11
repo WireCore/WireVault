@@ -470,6 +470,63 @@ test('member list flags the provisioner', async () => {
 	}
 });
 
+const allMembers = async (org: string) => {
+	const team = await prisma.team.findFirstOrThrow({
+		where: { organizationId: org, kind: 'all' },
+		include: { members: { select: { userId: true } } },
+	});
+	return { id: team.id, users: team.members.map((m) => m.userId) };
+};
+
+test('provisioner setup does not join all-members', async () => {
+	// Created before the all-members team exists: the team is made without it.
+	await createProvisioner();
+	await setKeys(owner, orgId);
+	expect((await allMembers(orgId)).users).toEqual([owner.id]);
+
+	// Created after: joined like any member, but not into the team.
+	const other = await createOrg(owner);
+	await setKeys(owner, other);
+	const created = await api(
+		'POST',
+		`/api/v1/orgs/${other}/provisioner`,
+		owner
+	);
+	expect(created.statusCode).toBe(201);
+	const { memberId: later } = created.json<{ memberId: string }>();
+	expect((await allMembers(other)).users).toEqual([owner.id]);
+	expect(
+		await prisma.auditEvent.count({
+			where: { orgId: other, action: 'member.join', targetId: later },
+		})
+	).toBe(1);
+});
+
+test('adding the provisioner to all-members is refused', async () => {
+	await setKeys(owner, orgId);
+	const provisioner = await createProvisioner();
+	const all = await allMembers(orgId);
+	const ours = await api('POST', `/api/v1/teams/${all.id}/members`, owner, {
+		memberId: provisioner.memberId,
+	});
+	expect([ours.statusCode, ours.json<{ code: string }>().code]).toEqual([
+		409,
+		'T-ALL',
+	]);
+	const user = await prisma.member.findUniqueOrThrow({
+		where: { id: provisioner.memberId },
+	});
+	const plugin = await auth('organization/add-team-member', owner, {
+		teamId: all.id,
+		userId: user.userId,
+	});
+	expect([plugin.statusCode, plugin.json<{ code: string }>().code]).toEqual([
+		403,
+		'A-OFF',
+	]);
+	expect((await allMembers(orgId)).users).toEqual([owner.id]);
+});
+
 test('an orphaned service user does not block the org', async () => {
 	// Left behind by a create that died between the user and the member row.
 	const orphan = await prisma.user.create({
