@@ -68,6 +68,14 @@ describe('local mode', () => {
 		expect(response.statusCode).toBe(404);
 	});
 
+	test('route is 404 in local mode', async () => {
+		const { call } = await appIn({ AUTH_MODE: 'local' });
+		const response = await call('POST', '/wc/v1/events', {
+			payload: { events: [] },
+		});
+		expect(response.statusCode).toBe(404);
+	});
+
 	test('the instance names the mode', async () => {
 		const { call } = await appIn({});
 		const body = (await call('GET', '/api/v1/instance')).json();

@@ -119,7 +119,7 @@ async function ensureOrg(
 
 /// The WireCloud team in `orgId`, created (`custom`, without a key), woken
 /// or renamed.
-async function ensureTeam(
+export async function ensureTeam(
 	tx: Tx,
 	issuer: string,
 	orgId: string,
