@@ -125,3 +125,113 @@ fn sigterm_ends_with_0_within_the_docker_grace_while_the_server_hangs() {
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("stopped"));
 }
+
+/// Answers one request per connection: the provisioner's first round against
+/// an org where it has no membership key yet. Sends the body of the
+/// membership key upload to `put`.
+fn fake_server(listener: std::net::TcpListener, put: std::sync::mpsc::Sender<String>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    const KEY: &str = "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=";
+    for stream in listener.incoming() {
+        let mut stream = stream.unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let mut parts = line.split_whitespace();
+        let route = (
+            parts.next().unwrap_or("").to_owned(),
+            parts.next().unwrap_or("").to_owned(),
+        );
+        let mut length = 0;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header).unwrap();
+            if header.trim().is_empty() {
+                break;
+            }
+            if let Some(v) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = v.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let (status, answer) = match (route.0.as_str(), route.1.as_str()) {
+            ("POST", "/api/v1/service/session") => {
+                ("201 Created", r#"{"sessionToken":"s"}"#.into())
+            }
+            ("POST", "/api/v1/keys/me/proof/challenge") => (
+                "201 Created",
+                format!(r#"{{"id":"c","serverPublicKey":"{KEY}","nonce":"{KEY}"}}"#),
+            ),
+            ("POST", "/api/v1/keys/me/proof") => ("204 No Content", String::new()),
+            ("GET", "/api/v1/key-requests") => ("200 OK", "[]".into()),
+            ("GET", "/api/v1/sync") => (
+                "200 OK",
+                r#"{"orgs":[{"id":"o","membership":{"memberId":"m","key":null},"teams":[]}]}"#
+                    .into(),
+            ),
+            ("PUT", "/api/v1/orgs/o/membership-key") => {
+                let _ = put.send(String::from_utf8(body).unwrap());
+                ("201 Created", "{}".into())
+            }
+            _ => ("404 Not Found", "{}".into()),
+        };
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+            answer.len()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn provision_prints_the_fingerprint_of_a_membership_key_it_creates() {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as B64;
+    use std::os::unix::fs::PermissionsExt;
+    use wirevault_core::crypto::org::fingerprint;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (put, uploaded) = std::sync::mpsc::channel();
+    std::thread::spawn(move || fake_server(listener, put));
+    let path = temp("creates-membership-key.json");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{"version":1,"server":"http://127.0.0.1:{port}","userId":"u","orgId":"o","memberId":"m","apiToken":"wvapi_x","privateKey":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_wirevault"))
+        .args(["provision", "--key-file", path.to_str().unwrap()])
+        .env_remove("WIREVAULT_KEY_FILE")
+        .env_remove("WIREVAULT_INTERVAL")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(&uploaded.recv_timeout(Duration::from_secs(20)).unwrap()).unwrap();
+    let public: [u8; 32] = B64
+        .decode(body["publicKey"].as_str().unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    // The line follows the answer to the upload.
+    std::thread::sleep(Duration::from_secs(1));
+    Command::new("sh")
+        .args(["-c", &format!("kill -TERM {}", child.id())])
+        .status()
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "membership key fingerprint {}",
+            fingerprint(&public)
+        )),
+        "{stdout}"
+    );
+}
