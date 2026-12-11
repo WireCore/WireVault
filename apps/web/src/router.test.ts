@@ -241,3 +241,12 @@ test('wirecloud mode: the local sign-up, setup, reset, 2fa, invitation and admin
 		expect(await open(path)).toBe('/');
 	expect(await open('/settings')).toBe('/settings');
 });
+
+test('the extension connect page needs a sign-in but no unlocked vault', async () => {
+	instance('invite');
+	expect(await go('/connect-extension')).toBe('/login');
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c' } },
+	});
+	expect(await go('/connect-extension')).toBe('/connect-extension');
+});

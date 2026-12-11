@@ -498,6 +498,32 @@ test('session older than 12 hours is refused and deleted', async () => {
 	expect(await prisma.session.count({ where: { id: session.id } })).toBe(0);
 });
 
+test('an extension session older than 12 hours is refused and deleted', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const opened = await call('POST', '/api/v1/extension/sessions', {
+		remoteAddress: next(),
+		headers: { cookie: signedIn.cookie },
+	});
+	expect(opened.statusCode).toBe(201);
+	const { token, sessionId } = opened.json<{
+		token: string;
+		sessionId: string;
+	}>();
+	const keys = () =>
+		call('GET', '/api/v1/keys/me', {
+			headers: { authorization: `Bearer ${token}` },
+		});
+	expect((await keys()).statusCode).toBe(404);
+
+	await prisma.session.update({
+		where: { id: sessionId },
+		data: { createdAt: new Date(Date.now() - 12 * 3600_000 - 60_000) },
+	});
+	const refused = await keys();
+	expect([refused.statusCode, refused.json().code]).toEqual([401, 'A-NA']);
+	expect(await prisma.session.count({ where: { id: sessionId } })).toBe(0);
+});
+
 test('2fa policy is not enforced in wirecloud mode', async () => {
 	await prisma.instanceSetting.create({
 		data: { key: 'require-2fa', value: 'true' },

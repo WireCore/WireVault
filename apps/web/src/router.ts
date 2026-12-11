@@ -113,6 +113,12 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				meta: { guestOk: true, local: true },
 				component: () => import('./views/OrgInviteView.vue'),
 			},
+			{
+				// Opened by the browser extension; hands it its own session.
+				path: '/connect-extension',
+				name: 'connect-extension',
+				component: () => import('./views/ConnectExtensionView.vue'),
+			},
 			{ path: '/', name: 'home', component: vaultView },
 			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },
@@ -162,7 +168,9 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 		if (to.meta.admin && session.user.instanceRole !== 'admin')
 			return { name: 'home' };
 
-		if (to.name === 'two-factor-setup') return true;
+		// The extension's session needs a fresh sign-in, not the vault keys.
+		if (to.name === 'two-factor-setup' || to.name === 'connect-extension')
+			return true;
 
 		const vault = useVaultStore();
 		if (!vault.checked) await vault.init();

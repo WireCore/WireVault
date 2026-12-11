@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { ApiError } from './errors';
-import { apiFetch, setUnauthenticatedHandler } from './http';
+import { apiFetch, setTransport, setUnauthenticatedHandler } from './http';
 
 const reply = (body: unknown, status: number) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -70,4 +70,43 @@ test('a 429 carries the seconds of Retry-After', async () => {
 		status: 429,
 		retryAfter: 7,
 	});
+});
+
+test('bearer: the token goes into Authorization, the path after the base URL', async () => {
+	let token: string | null = 'tok.sig';
+	setTransport('https://vault.example', {
+		kind: 'bearer',
+		token: () => token,
+	});
+	const fetchMock = vi.fn(() =>
+		Promise.resolve(new Response(null, { status: 204 }))
+	);
+	vi.stubGlobal('fetch', fetchMock);
+	try {
+		await apiFetch('/api/v1/sessions/s1', { method: 'DELETE' });
+		token = null;
+		await apiFetch('/api/v1/sync');
+	} finally {
+		setTransport('', { kind: 'cookie' });
+	}
+	const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+	expect(calls[0][0]).toBe('https://vault.example/api/v1/sessions/s1');
+	expect(calls[0][1].headers).toEqual({ authorization: 'Bearer tok.sig' });
+	// No token (not connected): no header at all.
+	expect(calls[1][0]).toBe('https://vault.example/api/v1/sync');
+	expect(calls[1][1].headers).toEqual({});
+});
+
+test('cookie: same origin, no Authorization header', async () => {
+	const fetchMock = vi.fn(() =>
+		Promise.resolve(new Response(null, { status: 204 }))
+	);
+	vi.stubGlobal('fetch', fetchMock);
+	await apiFetch('/api/v1/sync');
+	const [url, init] = fetchMock.mock.calls[0] as unknown as [
+		string,
+		RequestInit,
+	];
+	expect(url).toBe('/api/v1/sync');
+	expect(init.headers).toEqual({});
 });

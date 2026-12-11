@@ -30,6 +30,7 @@ import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { takeVerifyAttempt } from 'lib/verifyLimit';
 import { FRESH_MS, passkeyOptions } from 'lib/passkey';
+import { isExtensionSession } from 'lib/extension';
 import { hasSecondFactor, isRequired } from 'services/TwoFactorPolicyService';
 import { authRequest, record } from 'services/AuditService';
 import {
@@ -274,9 +275,10 @@ const offInWireCloud = (path: string) =>
 
 /// A service account gets nothing from /api/auth (PV-SVC): no leaving the
 /// org, no role change, no passkey or second factor. Bearer sessions go to
-/// service accounts only, and the plugin turns the header into the cookie
-/// after this hook, so the header itself is refused: otherwise the checks
-/// below would not see the session.
+/// service accounts and the browser extension only, and the plugin turns the
+/// header into the cookie after this hook, so the header itself is refused:
+/// otherwise the checks below would not see the session. The extension's
+/// token is refused as a cookie too: it is meant for /api/v1 only.
 async function refuseServiceSession(ctx: {
 	request?: Request;
 	context: AuthContext;
@@ -295,7 +297,8 @@ async function refuseServiceSession(ctx: {
 	if (
 		/^bearer /i.test(ctx.request?.headers.get('authorization') ?? '') ||
 		(found?.user as { serviceOrgId?: string | null } | undefined)
-			?.serviceOrgId
+			?.serviceOrgId ||
+		isExtensionSession(found?.session)
 	) {
 		throw new APIError('FORBIDDEN', {
 			code: ErrorCodes.PROVISIONER_ROUTE,

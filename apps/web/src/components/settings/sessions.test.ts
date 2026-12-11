@@ -95,6 +95,19 @@ test('end all other sessions', async () => {
 	expect(api.revokeOtherSessions).toHaveBeenCalled();
 });
 
+test('an extension session is named as such', async () => {
+	api.listSessions.mockResolvedValue([
+		row('a', true, FIREFOX),
+		row('b', false, `WireVault extension; ${FIREFOX}`),
+		row('c', false, 'WireVault extension'),
+	]);
+	const wrapper = await mountList();
+	const items = wrapper.findAll('[data-testid="session"]');
+	expect(items[0].text()).not.toContain('extension');
+	expect(items[1].text()).toContain('WireVault extension (Firefox, Linux)');
+	expect(items[2].text()).toContain('WireVault extension (Unknown device)');
+});
+
 test('user agent shows browser and system coarsely', () => {
 	expect(
 		describeAgent(

@@ -742,7 +742,8 @@
 		"lastActive": "Zuletzt aktiv: {date}",
 		"revoke": "Sitzung beenden",
 		"revokeNamed": "Sitzung beenden: {device}, angemeldet {date}",
-		"revokeOthers": "Alle anderen Sitzungen beenden"
+		"revokeOthers": "Alle anderen Sitzungen beenden",
+		"extension": "WireVault-Erweiterung ({device})"
 	},
 	"types": {
 		"title": "Eigene Typen",
@@ -822,5 +823,12 @@
 		"suspendedPrivate": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
 		"suspendedOrg": "WireCloud hat die Organisation {name} gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
 		"refusedOrg": "Kein Platz in Organisation {name}: Der Tarif der Organisation hat keinen freien Platz für dich."
+	},
+	"connectExtension": {
+		"title": "Browser-Erweiterung verbinden",
+		"hint": "Die WireVault-Erweiterung in diesem Browser bekommt eine eigene Sitzung für dieses Konto. Ohne dein Master-Passwort öffnet sie keine Daten.",
+		"connect": "Erweiterung verbinden",
+		"waiting": "Warte auf die Erweiterung. Lass diesen Tab offen; wenn nichts passiert, starte das Verbinden in der Erweiterung neu.",
+		"done": "Die Erweiterung ist verbunden. Du kannst diesen Tab schließen."
 	}
 }

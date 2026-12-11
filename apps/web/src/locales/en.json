@@ -742,7 +742,8 @@
 		"lastActive": "Last active: {date}",
 		"revoke": "End session",
 		"revokeNamed": "End session: {device}, signed in {date}",
-		"revokeOthers": "End all other sessions"
+		"revokeOthers": "End all other sessions",
+		"extension": "WireVault extension ({device})"
 	},
 	"types": {
 		"title": "Custom types",
@@ -822,5 +823,12 @@
 		"suspendedPrivate": "WireCloud has suspended your private area: you can read and export, but not change anything.",
 		"suspendedOrg": "WireCloud has suspended the organisation {name}: you can read and export, but not change anything.",
 		"refusedOrg": "No room in organisation {name}: its plan has no free seat for you."
+	},
+	"connectExtension": {
+		"title": "Connect the browser extension",
+		"hint": "The WireVault extension on this browser gets its own session for this account. It opens no data without your master password.",
+		"connect": "Connect extension",
+		"waiting": "Waiting for the extension. Keep this tab open; if nothing happens, start the connection again from the extension.",
+		"done": "The extension is connected. You can close this tab."
 	}
 }
