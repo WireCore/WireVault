@@ -63,22 +63,34 @@ test('session list renders and revokes', async () => {
 	expect(items[0].text()).toContain('10.0.0.1');
 	// The current session has no button of its own.
 	expect(items[0].find('button').exists()).toBe(false);
+	// Not "Sign out": that is the app's own. Its name says which session.
+	const button = items[1].find('button');
+	expect(button.text()).toBe('End session');
+	const date = new Date('2026-12-01T10:00:00.000Z').toLocaleString();
+	expect(button.attributes('aria-label')).toBe(
+		`End session: Unknown device, signed in ${date}`
+	);
 
-	await items[1].find('button').trigger('click');
+	await button.trigger('click');
 	await flushPromises();
 	expect(api.revokeSession).toHaveBeenCalledWith('b');
 	expect(wrapper.findAll('[data-testid="session"]')).toHaveLength(1);
 });
 
-test('sign out all other sessions', async () => {
+test('end all other sessions', async () => {
 	api.listSessions.mockResolvedValue([
 		row('a', true, FIREFOX),
-		row('b', false, null),
+		row('b', false, FIREFOX),
 	]);
 	const wrapper = await mountList();
+	expect(
+		wrapper
+			.findAll('[data-testid="session"] button')[0]
+			.attributes('aria-label')
+	).toContain('End session: Firefox, Linux, signed in');
 	const all = wrapper
 		.findAll('button')
-		.find((b) => b.text() === 'Sign out all other sessions')!;
+		.find((b) => b.text() === 'End all other sessions')!;
 	await all.trigger('click');
 	await flushPromises();
 	expect(api.revokeOtherSessions).toHaveBeenCalled();

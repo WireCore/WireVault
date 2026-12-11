@@ -34,6 +34,10 @@
 	onMounted(() => guarded(async () => {}));
 
 	const revoke = (id: string) => guarded(() => revokeSession(id));
+	const device = (item: SessionDto) =>
+		describeAgent(item.userAgent) || t('sessions.unknown');
+	const signedIn = (item: SessionDto) =>
+		new Date(item.createdAt).toLocaleString();
 	const revokeOthers = () => guarded(revokeOtherSessions);
 </script>
 
@@ -51,19 +55,14 @@
 			>
 				<span class="flex flex-col">
 					<strong>
-						{{
-							describeAgent(item.userAgent) ||
-							t('sessions.unknown')
-						}}
+						{{ device(item) }}
 						<template v-if="item.current">
 							({{ t('sessions.current') }})
 						</template>
 					</strong>
 					<span>{{ item.ipAddress || '-' }}</span>
 					<span>{{
-						t('sessions.signedIn', {
-							date: new Date(item.createdAt).toLocaleString(),
-						})
+						t('sessions.signedIn', { date: signedIn(item) })
 					}}</span>
 					<span>{{
 						t('sessions.lastActive', {
@@ -75,6 +74,12 @@
 					v-if="!item.current"
 					variant="secondary"
 					:disabled="busy"
+					:aria-label="
+						t('sessions.revokeNamed', {
+							device: device(item),
+							date: signedIn(item),
+						})
+					"
 					@click="revoke(item.id)"
 					>{{ t('sessions.revoke') }}</Button
 				>

@@ -904,13 +904,14 @@
 	},
 	"sessions": {
 		"title": "Sessions",
-		"hint": "Where you are signed in. \"Last active\" can be up to a day off. Signing out a session ends it immediately.",
+		"hint": "Where you are signed in. \"Last active\" can be up to a day off. Ending a session signs it out immediately.",
 		"current": "this session",
 		"unknown": "Unknown device",
 		"signedIn": "Signed in: {date}",
 		"lastActive": "Last active: {date}",
-		"revoke": "Sign out",
-		"revokeOthers": "Sign out all other sessions"
+		"revoke": "End session",
+		"revokeNamed": "End session: {device}, signed in {date}",
+		"revokeOthers": "End all other sessions"
 	},
 	"types": {
 		"title": "Custom types",

@@ -82,7 +82,7 @@ test('A signs B out: after a reload B is on the sign-in page', async () => {
 	await shot(a, 'sessions');
 	await sessions(a)
 		.filter({ hasNotText: 'this session' })
-		.getByRole('button', { name: 'Sign out' })
+		.getByRole('button', { name: 'End session' })
 		.click();
 	await expect(sessions(a)).toHaveCount(1);
 
@@ -93,14 +93,12 @@ test('A signs B out: after a reload B is on the sign-in page', async () => {
 	await expect(a).toHaveURL(/\/unlock$/);
 });
 
-test('"Sign out all other sessions" ends every session but the own one', async () => {
+test('"End all other sessions" ends every session but the own one', async () => {
 	await signInAndUnlock(b);
 	await signInAndUnlock(c);
 	await toSessions(a);
 	await expect(sessions(a)).toHaveCount(3);
-	await a
-		.getByRole('button', { name: 'Sign out all other sessions' })
-		.click();
+	await a.getByRole('button', { name: 'End all other sessions' }).click();
 	await expect(sessions(a)).toHaveCount(1);
 
 	for (const page of [b, c]) {

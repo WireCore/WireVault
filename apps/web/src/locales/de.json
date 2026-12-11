@@ -904,13 +904,14 @@
 	},
 	"sessions": {
 		"title": "Sitzungen",
-		"hint": "Hier bist du angemeldet. \"Zuletzt aktiv\" kann bis zu einen Tag ungenau sein. Eine Sitzung abzumelden beendet sie sofort.",
+		"hint": "Hier bist du angemeldet. \"Zuletzt aktiv\" kann bis zu einen Tag ungenau sein. Eine beendete Sitzung ist sofort abgemeldet.",
 		"current": "diese Sitzung",
 		"unknown": "Unbekanntes Gerät",
 		"signedIn": "Angemeldet: {date}",
 		"lastActive": "Zuletzt aktiv: {date}",
-		"revoke": "Abmelden",
-		"revokeOthers": "Alle anderen Sitzungen abmelden"
+		"revoke": "Sitzung beenden",
+		"revokeNamed": "Sitzung beenden: {device}, angemeldet {date}",
+		"revokeOthers": "Alle anderen Sitzungen beenden"
 	},
 	"types": {
 		"title": "Eigene Typen",
