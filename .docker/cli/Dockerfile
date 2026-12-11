@@ -33,7 +33,8 @@ RUN apt-get update \
 COPY --from=builder /app/target/release/wirevault /usr/local/bin/wirevault
 
 RUN useradd --uid 10001 --no-create-home wirevault
-USER wirevault
+# Numeric, so that runAsNonRoot (Kubernetes) can check it.
+USER 10001
 
 ENTRYPOINT ["wirevault"]
 CMD ["provision"]

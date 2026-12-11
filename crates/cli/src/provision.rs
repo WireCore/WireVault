@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use wirevault_core::crypto::org::{unwrap_membership_key, wrap_membership_key};
+use wirevault_core::crypto::org::{fingerprint, unwrap_membership_key, wrap_membership_key};
 use wirevault_core::crypto::team::{unwrap_team_key, wrap_team_key};
 use wirevault_core::crypto::{KeyPair, Secret32, generate_key_pair, public_key_of};
 
@@ -135,7 +135,8 @@ fn new_membership_key(file: &KeyFile) -> Result<(KeyPair, String), Error> {
 }
 
 /// Opens the own membership key from the sync, or creates it (`keyId` 1,
-/// wrapped to the own account public key) if the sync shows none.
+/// wrapped to the own account public key) if the sync shows none and prints
+/// its fingerprint, for the admin to compare with the org settings.
 pub fn ensure_membership_key(client: &mut Client, file: &KeyFile) -> Result<OwnKeys, Error> {
     let org = client
         .sync()?
@@ -151,6 +152,7 @@ pub fn ensure_membership_key(client: &mut Client, file: &KeyFile) -> Result<OwnK
             let (pair, wrap) = new_membership_key(file)?;
             client.put_membership_key(&file.org_id, 1, &B64.encode(pair.public), &wrap)?;
             println!("created membership key org={}", file.org_id);
+            println!("membership key fingerprint {}", fingerprint(&pair.public));
             pair.private
         }
     };

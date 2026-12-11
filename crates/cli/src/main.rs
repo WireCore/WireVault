@@ -15,8 +15,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use clap::{Args, Parser, Subcommand};
-use wirevault_core::crypto::org::fingerprint;
-use wirevault_core::crypto::{generate_key_pair, public_key_of};
+use wirevault_core::crypto::generate_key_pair;
 
 use api::{Client, Error, exit_code};
 use keyfile::KeyFile;
@@ -107,11 +106,8 @@ fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
         "set up provisioner org={} member={}",
         file.org_id, file.member_id
     );
-    let own = provision::ensure_membership_key(&mut Client::new(&file), &file)?;
-    println!(
-        "membership key fingerprint {}",
-        fingerprint(&public_key_of(&own.membership))
-    );
+    // Creates the membership key and prints its fingerprint.
+    provision::ensure_membership_key(&mut Client::new(&file), &file)?;
     Ok(())
 }
 
