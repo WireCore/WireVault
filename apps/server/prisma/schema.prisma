@@ -425,6 +425,11 @@ model Member {
   /// WireCloud mode: the membership was taken away; it counts as absent
   /// everywhere, its rows and key copies stay.
   dormantAt        DateTime?
+  /// The `at` of the `membership.revoked` that made it dormant (null when
+  /// anything else did), and the ids of the teams it left then: an
+  /// `org.suspended` up to 60 s later wakes it (the booking ended).
+  revokedAt        DateTime?
+  revokedTeams     Json?
 
   @@unique([organizationId, userId])
   @@index([organizationId])

@@ -12,6 +12,7 @@ import {
 	removeFromTeam,
 	revokeMembership,
 	type Source,
+	wakeMembership,
 } from 'services/WireCloudSyncService';
 import { Prisma } from '../generated/prisma/client';
 
@@ -59,6 +60,16 @@ const isText = (value: unknown, max = 191) =>
 	typeof value === 'string' && value.length > 0 && value.length <= max;
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/// How long before an `org.suspended` a `membership.revoked` (by their
+/// `at`) belongs to the same end of a booking.
+const BOOKING_END_MS = 60_000;
+
+/// The event's `at`, unless missing or not a time.
+function atOf(event: WireCloudEvent) {
+	const at = new Date(event.at ?? NaN);
+	return Number.isNaN(at.getTime()) ? undefined : at;
+}
 
 /// The scope of a well-formed event's sequence.
 function scopeOf(event: WireCloudEvent) {
@@ -209,7 +220,12 @@ async function apply(
 				event.account!
 			);
 			if (member === undefined) return false;
-			if (member) await revokeMembership(tx, member, source);
+			if (member) {
+				await revokeMembership(tx, member, {
+					...source,
+					at: atOf(event),
+				});
+			}
 			return true;
 		}
 		case 'membership.role_changed': {
@@ -352,6 +368,8 @@ async function apply(
 				: await localOf(tx, issuer, 'user', event.account!);
 			if (!localId) return false;
 			const scope = org ? { orgId: localId } : { userId: localId };
+			// lockOrg → WcPlan, as a sign-in.
+			if (org) await lockOrg(tx, localId);
 			const suspend = event.type === 'org.suspended';
 			const found = await tx.wcPlan.findUnique({ where: scope });
 			if (!!found?.suspendedAt === suspend) return true;
@@ -375,6 +393,36 @@ async function apply(
 				targetId: localId,
 				data,
 			});
+			const at = atOf(event);
+			if (org && suspend && at) {
+				// The end of a booking: WireCloud revoked everyone who lost
+				// access just before. They stay, read-only.
+				const revoked = await tx.member.findMany({
+					where: {
+						organizationId: localId,
+						dormantAt: { not: null },
+						revokedAt: {
+							gte: new Date(at.getTime() - BOOKING_END_MS),
+							lte: at,
+						},
+					},
+				});
+				for (const member of revoked) {
+					const dormant = await tx.auditEvent.findFirst({
+						where: {
+							action: 'member.dormant',
+							targetId: member.id,
+						},
+						orderBy: { createdAt: 'desc' },
+					});
+					const revokedBy = (dormant?.data as { eventId?: string })
+						?.eventId;
+					await wakeMembership(tx, member, {
+						eventId: event.id,
+						revokedBy,
+					});
+				}
+			}
 			return true;
 		}
 		case 'membership.snapshot':

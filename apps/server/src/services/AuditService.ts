@@ -22,6 +22,7 @@ export type AuditAction =
 	| 'member.remove'
 	| 'member.leave'
 	| 'member.dormant'
+	| 'member.wake'
 	| 'member.key.create'
 	| 'member.recovery.wrap'
 	| 'member.recovery.request'
