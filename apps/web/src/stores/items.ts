@@ -8,6 +8,7 @@ import { uuidv7 } from '../lib/uuid';
 import * as api from '../lib/vaultApi';
 import * as orgApi from '../lib/orgApi';
 import { fromB64 } from '../lib/vaultApi';
+import { canWrite } from '../components/vault/model';
 import type {
 	ItemDto,
 	MetaDto,
@@ -1113,14 +1114,10 @@ export const useItemsStore = defineStore('items', () => {
 	/// Purges every trashed item, readable or not. One failure does not stop
 	/// the rest; the caller gets how many of how many were not deleted.
 	async function emptyTrash() {
-		// Vaults with `read` are left alone: the server would refuse.
-		const writable = new Set(
-			vaults.value
-				.filter((v) => v.role === 'write' || v.role === 'manage')
-				.map((v) => v.id)
-		);
+		// Vaults with `read`, or suspended by WireCloud, are left alone: the
+		// server would refuse.
 		const ids = [...items.value.values()]
-			.filter((i) => i.deletedAt && writable.has(i.vaultId))
+			.filter((i) => i.deletedAt && canWrite(vaults.value, i.vaultId))
 			.map((i) => i.id);
 		for (const [id, u] of unreadable.value) if (u.deletedAt) ids.push(id);
 		let failed = 0;
