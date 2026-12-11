@@ -10,6 +10,7 @@ import {
 	type Access,
 	type Role,
 } from './VaultService';
+import { assertLimit, assertWritable, scopeOf } from './WireCloudPlanService';
 import { Prisma } from '../generated/prisma/client';
 
 const HISTORY_MAX = 100;
@@ -62,6 +63,7 @@ async function load(userId: string, id: string, need: Role) {
 
 /// Applies `data` if the item is still at `expected`; the conditional update
 /// is what stops a lost update. `inTx` runs in the same transaction.
+/// `restoring`: a trashed item counts against the items limit again.
 async function change(
 	userId: string,
 	id: string,
@@ -72,7 +74,8 @@ async function change(
 		tx: Tx,
 		item: Awaited<ReturnType<typeof load>>['item'],
 		access: Access
-	) => Promise<void>
+	) => Promise<void>,
+	restoring = false
 ) {
 	const { item, access } = await load(userId, id, need);
 	assertRevision(item.revision, expected, itemDto(item));
@@ -81,6 +84,11 @@ async function change(
 			recheckLocked(tx, userId, access, need)
 		);
 		await assertDataWriter(userId, fresh, tx);
+		const scope = scopeOf(fresh.vault);
+		await assertWritable(tx, scope);
+		if (restoring && item.deletedAt && !fresh.vault.dataFor) {
+			await assertLimit(tx, scope, 'items', 1);
+		}
 		const { count } = await tx.item.updateMany({
 			where: { id, revision: expected },
 			data: { ...data, revision: { increment: 1 } },
@@ -109,6 +117,9 @@ export async function create(
 			const fresh = await recheckLocked(tx, userId, access, 'write');
 			await assertDataWriter(userId, fresh, tx);
 			assertKeyVersion(input.vaultKeyVersion, fresh);
+			const scope = scopeOf(fresh.vault);
+			await assertWritable(tx, scope);
+			if (!fresh.vault.dataFor) await assertLimit(tx, scope, 'items', 1);
 			return tx.item.create({ data: input });
 		});
 	} catch (error) {
@@ -191,7 +202,7 @@ export const trash = (userId: string, id: string, revision: number) =>
 	change(userId, id, revision, 'write', { deletedAt: new Date() });
 
 export const restore = (userId: string, id: string, revision: number) =>
-	change(userId, id, revision, 'write', { deletedAt: null });
+	change(userId, id, revision, 'write', { deletedAt: null }, undefined, true);
 
 /// Only from the trash. Leaves a tombstone: no data, no key, no history.
 export async function purge(userId: string, id: string, revision: number) {
@@ -275,6 +286,17 @@ export async function importItems(
 				await assertDataWriter(userId, fresh, tx);
 				for (const e of entries)
 					assertKeyVersion(e.vaultKeyVersion, fresh);
+				// The whole batch or nothing; trashed entries do not count.
+				const scope = scopeOf(fresh.vault);
+				await assertWritable(tx, scope);
+				if (!fresh.vault.dataFor) {
+					await assertLimit(
+						tx,
+						scope,
+						'items',
+						entries.filter((e) => !e.trashed).length
+					);
+				}
 				const ids = entries.map((e) => e.id);
 				if (await tx.item.count({ where: { id: { in: ids } } })) {
 					throw new HttpError(409, ErrorCodes.ITEM_EXISTS);

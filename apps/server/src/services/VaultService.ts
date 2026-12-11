@@ -3,6 +3,11 @@ import { authRequest, record } from 'services/AuditService';
 import { lockProvenKey, lockUserKey } from 'services/KeyService';
 import { isManager, requireMember } from 'services/OrgService';
 import { assertOrgKeyId } from 'services/TeamKeyService';
+import {
+	assertLimit,
+	assertWritable,
+	scopeOf,
+} from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { vaultDto } from 'utils/dto';
@@ -369,6 +374,8 @@ function createRows(
 ) {
 	return prisma.$transaction(async (tx) => {
 		await lockProvenKey(tx, userId, provenKeyId, false);
+		await assertWritable(tx, { userId });
+		if (dataFor === null) await assertLimit(tx, { userId }, 'vaults', 1);
 		const vault = await tx.vault.create({
 			data: {
 				id: input.id,
@@ -416,6 +423,8 @@ function createOrgRows(
 			where: { memberId: member.id },
 		});
 		if (!key) throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
+		await assertWritable(tx, { orgId });
+		if (dataFor === null) await assertLimit(tx, { orgId }, 'vaults', 1);
 		if (dataFor !== null) {
 			if (input.orgGrant) {
 				throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
@@ -545,6 +554,7 @@ export async function rename(
 	assertNotDataVault(access.vault);
 	const { count } = await prisma.$transaction(async (tx) => {
 		await recheckLocked(tx, userId, access, 'manage');
+		await assertWritable(tx, scopeOf(access.vault));
 		return tx.vault.updateMany({
 			where: { id, revision },
 			data: { name, revision: { increment: 1 } },
@@ -578,6 +588,7 @@ export async function remove(
 		// vault the account key row, in the order of a key rotation.
 		if (!orgId) await lockUserKey(tx, userId, false);
 		await recheckLocked(tx, userId, access, 'manage');
+		await assertWritable(tx, scopeOf(access.vault));
 		// Before the vault row: a fulfilment locks the request, then the vault.
 		if (orgId) {
 			await tx.keyRequest.deleteMany({

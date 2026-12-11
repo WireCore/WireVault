@@ -1,10 +1,23 @@
+import { isWireCloud } from 'globals';
 import { parseLimits, type Limits, type Plan } from 'lib/wirecloud';
 import { record } from 'services/AuditService';
+import { ErrorCodes } from 'utils/ErrorCodes';
+import { HttpError } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
 
 type Tx = Prisma.TransactionClient;
 /// A `WcPlan` row belongs to exactly one of an organisation and an account.
-type Scope = { orgId: string } | { userId: string };
+export type Scope = { orgId: string } | { userId: string };
+
+/// The plan a vault counts against: its organisation, or for a private vault
+/// its owner.
+export const scopeOf = (vault: {
+	ownerOrgId: string | null;
+	ownerUserId: string | null;
+}): Scope =>
+	vault.ownerOrgId
+		? { orgId: vault.ownerOrgId }
+		: { userId: vault.ownerUserId! };
 
 /// The plan limits of an organisation or an account; none without a plan.
 export async function limitsOf(tx: Tx, scope: Scope): Promise<Limits> {
@@ -53,4 +66,56 @@ export async function setPlan(
 		targetId: org ? scope.orgId : scope.userId,
 		data: { planKey, limits: plan?.limits ?? null, ...data },
 	});
+}
+
+/// 409 WC-SUS while WireCloud has suspended the organisation or the private
+/// area: they stay readable. Only in `wirecloud` mode; elsewhere it touches
+/// no database.
+export async function assertWritable(tx: Tx, scope: Scope) {
+	if (!isWireCloud()) return;
+	const plan = await tx.wcPlan.findUnique({
+		where: scope,
+		select: { suspendedAt: true },
+	});
+	if (plan?.suspendedAt) {
+		throw new HttpError(409, ErrorCodes.WIRECLOUD_SUSPENDED, undefined, {
+			details: { scope: 'orgId' in scope ? 'org' : 'private' },
+		});
+	}
+}
+
+/// 409 WC-LIM if `adding` more would pass the plan's limit: `vaults` counts
+/// the vaults without data vaults, `items` the items outside the trash and
+/// outside data vaults. Usage above a lowered limit stays, only growth is
+/// refused. Only in `wirecloud` mode; elsewhere it touches no database.
+/// shortcut: a private area has no lock, so two parallel writes can pass the
+/// limit by one each; lock its WcPlan row if that ever matters.
+export async function assertLimit(
+	tx: Tx,
+	scope: Scope,
+	limit: 'vaults' | 'items',
+	adding: number
+) {
+	if (!isWireCloud() || adding <= 0) return;
+	const limits = await limitsOf(tx, scope);
+	const max = limit === 'vaults' ? limits.vaults : limits.items;
+	if (max === undefined) return;
+	const owner =
+		'orgId' in scope
+			? { ownerOrgId: scope.orgId }
+			: { ownerUserId: scope.userId };
+	const used =
+		limit === 'vaults'
+			? await tx.vault.count({ where: { ...owner, dataFor: null } })
+			: await tx.item.count({
+					where: {
+						deletedAt: null,
+						vault: { ...owner, dataFor: null },
+					},
+				});
+	if (used + adding > max) {
+		throw new HttpError(409, ErrorCodes.WIRECLOUD_LIMIT, undefined, {
+			details: { limit, max },
+		});
+	}
 }

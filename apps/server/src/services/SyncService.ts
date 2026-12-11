@@ -1,4 +1,6 @@
 import prisma from 'database';
+import { isWireCloud } from 'globals';
+import { parseLimits } from 'lib/wirecloud';
 import { activeManager, isManager, managed } from 'services/OrgService';
 import { ensureAllMembersTeam } from 'services/TeamService';
 import { folderDto, itemDto, metaDto, orgMetaDto } from 'utils/dto';
@@ -27,6 +29,37 @@ export async function sync(userId: string) {
 		metas: metas.map(metaDto),
 		orgMetas: orgMetas.map(orgMetaDto),
 		orgs,
+		...(isWireCloud() && { wirecloud: await wirecloudState(userId) }),
+	};
+}
+
+/// `wirecloud` mode: the suspension and limits of the private area, and the
+/// organisations whose `members` limit kept the user out.
+async function wirecloudState(userId: string) {
+	const [own, refused] = await Promise.all([
+		prisma.wcPlan.findUnique({ where: { userId } }),
+		prisma.wcSeatRefusal.findMany({
+			where: { userId },
+			include: { org: { select: { name: true } } },
+			orderBy: { at: 'asc' },
+		}),
+	]);
+	return {
+		privateSuspended: Boolean(own?.suspendedAt),
+		privateLimits: parseLimits(own?.limits),
+		refusedOrgs: refused.map((r) => ({ orgId: r.orgId, name: r.org.name })),
+	};
+}
+
+/// `wirecloud` mode: for an organisation from WireCloud its suspension and
+/// limits.
+async function orgState(orgId: string) {
+	if (!isWireCloud() || !(await managed(orgId))) return undefined;
+	const plan = await prisma.wcPlan.findUnique({ where: { orgId } });
+	return {
+		managed: true,
+		suspended: Boolean(plan?.suspendedAt),
+		limits: parseLimits(plan?.limits),
 	};
 }
 
@@ -76,6 +109,7 @@ async function listOrgs(userId: string) {
 			// What a plain member can fulfil: the requests of their teams
 			// whose key they hold.
 			const held = teams.filter((t) => t.key?.grant).map((t) => t.id);
+			const wirecloud = await orgState(org.id);
 			return {
 				id: org.id,
 				name: org.name,
@@ -124,6 +158,7 @@ async function listOrgs(userId: string) {
 								},
 							})) > 0,
 					}),
+				...(wirecloud && { wirecloud }),
 				pendingKeyRequests: await prisma.keyRequest.count({
 					where: {
 						orgId: org.id,
