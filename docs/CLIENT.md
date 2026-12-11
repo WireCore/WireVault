@@ -4,7 +4,8 @@ For the desktop app, the CLI and the browser extension, which build on this
 later. Everything here is taken from the running code (Phase 1a: account,
 keys, recovery; 1b: vaults, items, folders, sync; 1c: second factor, vault
 health, export and import; 2a: organisations; 2b: teams and rotation; 2c:
-account recovery and key changes; 2c2: the provisioner) and has been played
+account recovery and key changes; 2c2: the provisioner; 2d: types,
+collections, sessions and export) and has been played
 through in the browser; it is not a statement of intent. Sharing with other users happens only inside
 organisations (see [Organisations (2a)](#organisations-2a)).
 
@@ -36,6 +37,7 @@ core.
 - [Teams and rotation (2b)](#teams-and-rotation-2b)
 - [Account recovery and key changes (2c)](#account-recovery-and-key-changes-2c)
 - [Provisioner (2c2)](#provisioner-2c2)
+- [Types, collections, sessions and export (2d)](#types-collections-sessions-and-export-2d)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -351,8 +353,9 @@ keeps the data key by sealing it under the new key (`dataKeyWrap`, see
   keep their meta and show without a folder. A move into the folder itself or
   one of its subfolders is `400 F-CY`.
 - **`ItemUserMeta`**: per user and item, sealed JSON
-  `{ folderId, tags, favorite, lastUsedAt }` (at most 4096 characters sealed).
-  **Tags are plain strings in this meta** (there is no tag table); renaming a
+  `{ folderId, tags, favorite, lastUsedAt, collections }` (at most 4096
+  characters sealed; `collections` since 2d, see
+  [Collections](#collections)). **Tags are plain strings in this meta** (there is no tag table); renaming a
   tag rewrites the metas of the affected items. Other vault members see
   nothing of it, and the item's own revision does not change. `PUT
 /items/:id/meta` without `If-Match` creates the row (only while none exists),
@@ -1919,6 +1922,243 @@ provisioner was removed). It ends then instead of trying again.
 | `PV-SVC`  | 403  | The route is closed to service accounts               |
 | `PV-ROLE` | 409  | A provisioner's role cannot be changed                |
 
+## Types, collections, sessions and export (2d)
+
+Custom item types (**templates**) and **collections** are records in hidden
+**data vaults**: one per user and one per organisation. The server sees only
+vaults and sealed items, never a template, a collection name or an
+assignment. Collections group items across vaults; they carry no rights, and
+everyone sees only the items their vault grants let them read (D31).
+
+### Data vaults
+
+A data vault is an ordinary vault with `Vault.dataFor` set: the user id for
+the private data vault, the org id for the org data vault. `GET /sync` marks
+it with `vaults[].data: true`. A client hides data vaults from every vault
+list, the search, the security report, the "rotation recommended" and "change
+after exit" lists and the export; their items are records, not items.
+
+- **Create:** `POST /vaults` with `data: true` (default `false`), wrapped like
+  any vault: to the own account key, or with `orgId` to the own membership key.
+  Its name means nothing (the web app seals `data`). One per user or org:
+  `409 DV-EX`. An org data vault is created by owners and admins only
+  (`403 A-NATR` for a member, checked before `DV-EX`, so a member learns
+  nothing about its existence) and never gets an org grant (`orgGrant` is
+  `403 DV-OP`, also with D36 on).
+- **Sharing:** the only grant a data vault takes is one for the org's
+  all-members team with role `manage` (`POST /vaults/:id/grants` with
+  `teamId`); everything else is `403 DV-OP`, as is changing or revoking a
+  grant. The web app adds that grant right after creating the org data vault,
+  and any owner or admin client adds it on its next write if it is missing
+  (for example because the all-members team key did not exist yet). Members
+  reach the org data vault through the all-members team key; the member grant
+  of the creating admin goes when that admin leaves.
+- **Writing:** owners and admins write the items of an org data vault
+  (create, change, trash, restore, purge, import); a member's write is
+  `403 DV-ROLE`, whatever the grant says. The rotation routes of an org data
+  vault are open to owners and admins only too (`403 DV-ROLE`), so a member's
+  client skips it: an org data vault stays stale until an owner's or admin's
+  client runs the rotation.
+- **Not allowed** on any data vault (`403 DV-OP`): renaming it
+  (`PATCH /vaults/:id`), clearing its exposure (`DELETE /vaults/:id/exposure`)
+  and deleting it, with one exception: the user deletes the own private data
+  vault with `DELETE /vaults/:id?withItems=1` (the 2c path for a locked
+  private vault, which also removes own types and collections). Deleting an
+  organisation deletes its data vault with all records; it does not count
+  for `409 O-VE`.
+
+### Records
+
+A record is an item of a data vault. Its blob is the record as JSON, sealed
+like an item (`schemaVersion` 1, AAD `wirevault/item-blob/v1`, at most
+192 KiB). The core validates every record (`parseDataRecord`,
+`dataRecordToJson`); unknown keys of later clients are kept.
+
+```json
+{ "kind": "collection", "name": "Kunde Müller" }
+```
+
+```json
+{
+	"kind": "template",
+	"name": "Router",
+	"icon": "server",
+	"version": 3,
+	"sections": [
+		{
+			"id": "main",
+			"label": null,
+			"fields": [
+				{
+					"id": "f1",
+					"type": "text",
+					"label": "Host",
+					"role": null,
+					"required": true,
+					"default": null,
+					"options": null
+				}
+			]
+		}
+	]
+}
+```
+
+- `name` 1 to 100 characters; `icon` 1 to 32 characters of `[a-z0-9-]`; at
+  most 20 sections and 100 fields in all; a field `label` 1 to 200 characters,
+  a section `label` optional (`null`) or 1 to 200.
+- Section and field ids: 1 to 64 characters, unique across sections and
+  fields together (one namespace, as in an item).
+- `type`: one of the 15 field types of an item (`text`, `concealed`, `url`,
+  `email`, `phone`, `number`, `multiline`, `totp`, `reference`, `date`,
+  `monthYear`, `boolean`, `select`, `address`, `sshKey`).
+- `role`: `username` (only on `text` and `email`), `password` (only on
+  `concealed`) or `null`.
+- `options`: only on `select`, and required there: 1 to 50 entries of 1 to 200
+  characters.
+- `default`: a string on `text`, `url`, `email`, `phone`, `number`,
+  `multiline` and `select` (there one of the `options`), a boolean on
+  `boolean`, otherwise `null`.
+- `version` is at least 1 and goes up by one with every change of the
+  template. A client saves a template only from the version it read; a
+  different stored version or a `409` is a conflict, nothing is merged.
+- A record that breaks a limit is `ITEM_INVALID` (only the size is
+  `ITEM_TOO_LARGE`). A record that does not open is left out.
+- Deleting a template or a collection moves its record to the data vault's
+  trash.
+
+### Items of a custom type
+
+An item of a custom type has `type = "t:" + <item id of the template record>`
+and `templateVersion` = the template's `version`. The template is looked up
+among the own templates and those of the org the item's vault belongs to;
+otherwise the type is unknown and the item shows with its own labels.
+
+- **New item** (`newItemFromTemplate`): the template's sections and fields
+  with their ids and labels, each with its default or the empty value.
+- **Reconcile** (`reconcileItem`): when an item is opened, the client brings
+  it up to the current template. Missing template fields are added (empty or
+  with the default) right after their template predecessor; fields of the same
+  id and type take the template's label and options; nothing is removed or
+  retyped, so a field the template dropped or retyped stays as an own field
+  with its value. The detail view only shows the result; the editor starts
+  from it and saving writes it.
+- **Fixed fields:** in the web app the fields of the item's template cannot be
+  renamed or removed in the item (a reconcile would bring them back).
+- **Required fields** (`missingRequired`): the ids of required template fields
+  that are missing, `null`, `""`, an address whose parts are all `""`, or an
+  SSH key without a public key (a boolean is never empty). The editor refuses
+  to save while there are any. The server does not check this.
+- **Change type** (`changeItemType`, target a built-in type or a template):
+  the item becomes a new item of the target with the same title and unknown
+  keys; fields that match keep their values, the others move with their
+  values to a section `other` (`other-2`, … on a clash), keep their type and
+  lose their `role`. Saving writes the change.
+- The export holds such items with their fields and labels; templates and
+  collections are not exported.
+
+### Collections
+
+- **Personal collections:** records of the own data vault. An item's own
+  collections are the ids in `collections` of its `ItemUserMeta`
+  (`{ folderId, tags, favorite, lastUsedAt, collections }`). Any readable item
+  can go into one.
+- **Org collections:** records of the org data vault, created, renamed and
+  deleted by owners and admins. An item of one of the org's vaults belongs to
+  them through its **`ItemOrgMeta`**: one row per item, sealed JSON
+  `{ "collections": ["<record id>", …] }` (at most 4096 characters sealed),
+  readable by everyone who can read the item. Changing it needs `write` on the
+  item's vault.
+- A write keeps an id unless this client knows it is dead: a collection record
+  in the trash, or a record of another scope (another data vault, or not a
+  collection). Ids this client has not loaded are kept, since they may be
+  newer than its last sync.
+
+#### `ItemOrgMeta`
+
+Sealed with the **item key** (not with the all-members team key), so it moves
+with the item through every rotation:
+
+| Domain                       | Fields                                            | Used for      |
+| ---------------------------- | ------------------------------------------------- | ------------- |
+| `wirevault/item-org-meta/v1` | `item_id`, `item_key_version` (as `item-blob/v1`) | `ItemOrgMeta` |
+
+`aad_item_org_meta("i1", 2)` is
+`776972657661756c742f6974656d2d6f72672d6d6574612f7631000000000269310000000400000002`
+(vector in `crates/core/tests/vectors/item-org-meta.json`).
+
+- `PUT /items/:id/org-meta` `{ data, itemKeyVersion }` with `If-Match`
+  (without the header: no row may exist yet, revision 0, as for
+  `PUT /items/:id/meta`). `itemKeyVersion` must be the item's current one
+  (`409 RO-VER`, checked under the org lock; reload and try again). A stale
+  revision is `409 S-CF` with the stored row in `current`; the client applies
+  its change on top of it. An item outside an org vault, or in a data vault,
+  is `400 IOM-ORG`. The item's own revision does not change. Answer
+  `{ revision }` with `ETag`.
+- `GET /sync` returns `orgMetas: [{ itemId, data, itemKeyVersion, revision }]`
+  for the readable items.
+- **Rotation:** a vault rotation carries each item's org meta, opened with the
+  old item key and sealed with the new one, as `orgMeta: { data,
+itemKeyVersion, revision }` in `POST /vaults/:id/rotation/items` (pages of
+  `GET …/rotation/items` include it, or `null`). It keeps its revision. If the
+  stored org meta was set, changed or removed since the page was read (the
+  revision differs, or one is sent where none is stored), the item goes into
+  `conflicts`, like a changed item, and is retried after a sync. A wrong
+  `orgMeta.itemKeyVersion` is `400 V-IP`.
+
+### Sessions
+
+The account's sessions (better-auth `session` rows), without their tokens:
+
+- `GET /sessions` → `200 [{ id, createdAt, lastActiveAt, ipAddress,
+userAgent, current }]`, newest first, only unexpired ones. `lastActiveAt` is
+  the row's `updatedAt`, which better-auth refreshes about once a day, so it
+  can be up to a day behind.
+- `DELETE /sessions/:id` ends another session at once (`204`). The own current
+  session is `400 S-CUR` (sign out instead); an unknown id or one of another
+  user is `404 S-NF`.
+- `DELETE /sessions` ends all sessions but the current one (`204`).
+- Audit event `session.revoke` (no org), with `data.count`.
+
+A browser whose session was ended shows the sign-in page after its next page
+load.
+
+### Export policy
+
+`OrgKey.exportAllowed` (default `true`), set by owners and admins with
+`PATCH /orgs/:orgId/policy` `{ exportAllowed }` and returned as
+`orgs[].policy.exportAllowed` in `GET /sync`. When it is `false`, the web app
+does not let a **member** pick that org's vaults for the encrypted or CSV
+export; owners and admins always can. The export chooses vaults (all readable
+ones by default) and takes only the folders its items use. The block works in
+the client only: the server cannot tell an export from reading.
+
+### Endpoints (2d)
+
+| Method | Path                  | Who                     | Body                                    | Success                    |
+| ------ | --------------------- | ----------------------- | --------------------------------------- | -------------------------- |
+| POST   | `/vaults`             | as before               | plus `data?: boolean`                   | `201` vault (`data`)       |
+| PUT    | `/items/:id/org-meta` | `write` on an org vault | `{ data, itemKeyVersion }`, `If-Match?` | `200 { revision }`, `ETag` |
+| PATCH  | `/orgs/:orgId/policy` | owner, admin (fresh)    | plus `exportAllowed?`                   | `204`                      |
+| GET    | `/sessions`           | own                     | none                                    | `200` sessions             |
+| DELETE | `/sessions/:id`       | own                     | none                                    | `204`                      |
+| DELETE | `/sessions`           | own                     | none                                    | `204`                      |
+
+All need the [proof of possession](#proof-of-possession) (`403 K-PR`).
+`GET /sync` adds `vaults[].data`, `orgMetas` and `orgs[].policy.exportAllowed`.
+None of the new routes is open to a provisioner's session (`403 PV-SVC`).
+
+### Errors (2d)
+
+| Code      | HTTP | Meaning                                                                                                    |
+| --------- | ---- | ---------------------------------------------------------------------------------------------------------- |
+| `DV-EX`   | 409  | The user or org has a data vault already                                                                   |
+| `DV-OP`   | 403  | Not allowed on a data vault (delete, rename, exposure, a grant other than the all-members team, org grant) |
+| `DV-ROLE` | 403  | Only owners and admins write or rotate the org data vault                                                  |
+| `IOM-ORG` | 400  | The item is not in an org vault                                                                            |
+| `S-NF`    | 404  | No such session, or it belongs to another user                                                             |
+| `S-CUR`   | 400  | The current session ends by signing out, not here                                                          |
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -2316,3 +2556,23 @@ failing.
   membership key; more than 2000 own grants block an account rotation (`413`).
 - **Used recovery codes of a sealed key are not marked** during a restore; the
   sealed key and its wraps are deleted at its end.
+
+### Types, collections, sessions and export (2d)
+
+- **The export block is enforced by the web app only.** A member who can read
+  an org vault can still copy its items (by hand, another client or the API).
+- **The server does not check required fields** or that an item matches its
+  template; only clients do.
+- **Org templates and collections reach members through the all-members team
+  key.** If the org data vault was created while that team had no key, or
+  the grant failed, members see nothing until an owner or admin client writes
+  to it again and adds the grant.
+- **An org data vault is rotated only by owners and admins.** After a member
+  leaves it stays `keyStale` (new records stay under the key the leaver saw)
+  until an owner's or admin's client runs.
+- **Collection ids of records purged elsewhere stay** in metas: a client drops
+  only ids it knows to be dead. They are harmless, as nothing shows them.
+- **Deleted templates and collections stay in the data vault's trash**; the
+  web app does not empty it.
+- **"Last active" of a session can be up to a day behind**, as better-auth
+  refreshes the row about once a day.

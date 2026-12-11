@@ -10,13 +10,15 @@ The design is in [BAUPLAN.md](BAUPLAN.md).
 
 - Accounts with a master password and recovery codes; the first account is the instance admin, further people join by invitation.
 - Vault with items (login, note, card, identity, SSH key, API credential), folders, tags, search, trash and version history.
+- Custom item types (personal or for an organisation) with required fields and defaults, and collections that group items across vaults.
 - Organisations: invite people (also by registration link), vaults shared per member with read, write or manage rights, organisation key with fingerprints, admins see all vaults (switchable), audit log.
 - Teams and key rotation: teams of an organisation (managed by owners and admins), vaults shared with a team, new keys for vaults, teams and the organisation after someone leaves (done automatically by an open client), and a list of passwords to change after an exit.
 - Account recovery by organisation admins (switchable, needs "admins see all vaults"): a member who lost the master password and every recovery code asks the organisation, another owner or admin approves by hand after comparing a fingerprint; private vaults and other organisations come back with an old master password or recovery code. The account key can also be renewed in the settings.
 - Provisioner: an organisation can run `wirevault provision` (image `wirecore/wirevault-cli`) on its own infrastructure, which hands team keys to new team members while nobody has the web app open.
 - Two-factor sign-in (TOTP, backup codes, passkeys), optionally required for everyone.
 - Security report: leaked (online or offline leak check), weak and reused passwords.
-- Import (Bitwarden, Chrome, Edge, Firefox, generic CSV), encrypted and CSV export, SSH key export.
+- Import (Bitwarden, Chrome, Edge, Firefox, generic CSV), encrypted and CSV export of chosen vaults (an organisation can keep members from exporting its vaults), SSH key export.
+- Sessions: see where you are signed in and sign out other sessions.
 - Self-hosting with Docker Compose, MariaDB and optional Caddy for HTTPS.
 
 The protocol for clients (formats, KDF bounds, flows, endpoints) is in [docs/CLIENT.md](docs/CLIENT.md).

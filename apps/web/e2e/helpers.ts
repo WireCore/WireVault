@@ -155,3 +155,104 @@ export async function save(page: Page) {
 }
 export const link = (page: Page, name: string) =>
 	page.getByRole('link', { name, exact: true });
+
+// Organisation helpers for the specs with several accounts. The first
+// account creates the organisation and waits for its key.
+export async function createOrg(page: Page, name: string) {
+	await page.goto('/');
+	await expect(page).toHaveURL(/\/setup$/);
+	await submitCredentials(page, ADMIN, 'Create account');
+	await setMasterPassword(page, MASTER_PASSWORD);
+	await readCodesAndContinue(page);
+	await page.getByRole('link', { name: 'Organisations' }).click();
+	await page.getByTestId('org-name').fill(name);
+	await page.getByTestId('org-create').click();
+	await expect(page).toHaveURL(/\/orgs\/[^/]+$/);
+	await page.getByRole('tab', { name: 'Settings' }).click();
+	await expect(
+		page.locator('[data-testid=fingerprint]:visible').first()
+	).toHaveText(/^[0-9a-f ]{39}$/);
+	return page.url().split('/').pop()!;
+}
+
+// No SMTP on the e2e server: the invitation link is shown instead of mailed.
+export async function invite(page: Page, email: string) {
+	await page.getByRole('tab', { name: 'Invitations' }).click();
+	await page.getByTestId('invite-email').fill(email);
+	await page.getByTestId('invite-role').selectOption('member');
+	await page.getByTestId('invite-submit').click();
+	const text = await page.getByTestId(`invitation-${email}`).innerText();
+	return /\S*\/invite\/org\/\S+/.exec(text)![0];
+}
+
+// The invitee registers through the link, sets up keys and joins; the next
+// unlock's sync creates the membership key.
+export async function join(page: Page, inviteLink: string, email: string) {
+	await page.goto(inviteLink);
+	await expect(page.getByLabel('Email')).toHaveValue(email);
+	await pace();
+	await page
+		.getByLabel('Login password', { exact: true })
+		.fill(LOGIN_PASSWORD);
+	await page
+		.getByRole('button', { name: 'Create account', exact: true })
+		.click();
+	await expect(page).toHaveURL(/\/master-password\?to=/);
+	await page
+		.getByLabel('Master password', { exact: true })
+		.fill(MASTER_PASSWORD);
+	await page.getByLabel('Repeat master password').fill(MASTER_PASSWORD);
+	await page.getByRole('button', { name: 'Set master password' }).click();
+	await expect(page).toHaveURL(/\/recovery-codes/);
+	await page.getByText('I have stored the codes safely').click();
+	await page.getByRole('button', { name: 'Continue' }).click();
+	await expect(page).toHaveURL(/\/invite\/org\//);
+	await page.getByTestId('invite-join').click();
+	await expect(page).toHaveURL(/\/orgs\/[^/]+$/);
+	await begin(page);
+}
+
+export async function openOrg(page: Page, name: string, tab: string) {
+	await page.getByRole('link', { name: 'Organisations' }).click();
+	await page.getByRole('link', { name }).click();
+	await page.getByRole('tab', { name: tab }).click();
+}
+
+// The org data vault (templates, collections) reaches members through the
+// all-members team: wait until `page` holds its key. `manager`'s unlock
+// creates the key and fulfils the members' requests.
+export async function allMembersKey(
+	page: Page,
+	org: string,
+	manager: Page = page
+) {
+	await expect(async () => {
+		if (manager !== page) await begin(manager);
+		await begin(page);
+		await openOrg(page, org, 'Teams');
+		await expect(
+			page
+				.locator('li[data-testid^="team-"]')
+				.filter({
+					has: page.getByRole('button', { name: 'All members' }),
+				})
+				.getByTestId('team-status')
+		).toHaveText('ready', { timeout: 2_000 });
+	}).toPass({ timeout: 90_000 });
+	await begin(page);
+}
+
+// Gives `email` access to the open org vault with `role`.
+export async function share(page: Page, email: string, role: string) {
+	await page.getByTestId('vault-share').click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByTestId('share-role').selectOption(role);
+	await dialog
+		.locator('li', { hasText: email })
+		.getByRole('button', { name: 'Add' })
+		.click();
+	await expect(
+		dialog.locator('li', { hasText: email }).getByTestId('grant-role')
+	).toHaveValue(role);
+	await page.keyboard.press('Escape');
+}

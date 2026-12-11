@@ -43,6 +43,20 @@ All notable changes to WireVault are documented here. The format follows
   in the organisation settings; `wirevault provision init` turns the one-time
   setup token into a key file, and its session may call only the routes it
   needs. Protocol in `docs/CLIENT.md`, operation in `docs/self-hosting.md`.
+- Custom item types: templates with sections, fields (type, label, required,
+  default, options) and an icon, personal in the settings or for the whole
+  organisation (owners and admins). Items of a custom type take up new
+  template fields when opened and refuse to save with an empty required
+  field; any item can change its type. Kept in hidden, encrypted data vaults.
+- Collections: group items across vaults, personal or of the organisation
+  (org collections are created by owners and admins, assigned by anyone with
+  write access and seen by everyone who can read the item). The org
+  assignment is sealed with the item key and moves along with every
+  rotation.
+- Sessions in the settings: see where the account is signed in, sign out one
+  session or all others.
+- Export of chosen vaults; organisations can keep members from exporting
+  their vaults in the app (`exportAllowed`, enforced by the client only).
 
 ### Changed
 
