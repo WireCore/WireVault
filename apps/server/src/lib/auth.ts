@@ -9,6 +9,7 @@ import {
 } from 'better-auth/api';
 import { bearer, organization, twoFactor } from 'better-auth/plugins';
 import { passkey } from '@better-auth/passkey';
+import { sso } from '@better-auth/sso';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { deleteSessionCookie } from 'better-auth/cookies';
 import prisma from 'database';
@@ -18,13 +19,24 @@ import { provenKeyId } from 'services/KeyProofService';
 import { onResetPassword } from 'services/PasswordResetService';
 import { attachUser } from 'services/InviteService';
 import { decideRole, registrationScope } from 'services/InstanceService';
-import { BETTER_AUTH_SECRET, PUBLIC_URL, SMTP_HOST } from 'globals';
+import {
+	BETTER_AUTH_SECRET,
+	PUBLIC_URL,
+	SMTP_HOST,
+	WIRECLOUD_OIDC_ISSUER,
+	isWireCloud,
+} from 'globals';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { takeVerifyAttempt } from 'lib/verifyLimit';
 import { FRESH_MS, passkeyOptions } from 'lib/passkey';
 import { hasSecondFactor, isRequired } from 'services/TwoFactorPolicyService';
 import { authRequest, record } from 'services/AuditService';
+import {
+	provisionUser,
+	refusal,
+	wirecloudProvider,
+} from 'services/WireCloudAuthService';
 import {
 	assertNotSoleKeyHolder,
 	assertDemotionKeepsTeamKeys,
@@ -239,6 +251,27 @@ const TEAM_WRITES = new Set([
 	'/organization/remove-team-member',
 ]);
 
+/// In `wirecloud` mode accounts, passwords, second factors and organisations
+/// belong to WireCloud. Of the sign-in paths only `/sign-in/sso`,
+/// `/sso/callback/*`, `/get-session` and `/sign-out` stay; the other `/sso/*`
+/// paths would manage providers.
+const WIRECLOUD_OFF = [
+	'/sign-up/',
+	'/sign-in/email',
+	'/sign-in/passkey',
+	'/request-password-reset',
+	'/reset-password',
+	'/change-password',
+	'/change-email',
+	'/two-factor/',
+	'/passkey/',
+	'/organization/',
+	'/sso/',
+];
+const offInWireCloud = (path: string) =>
+	!path.startsWith('/sso/callback/') &&
+	WIRECLOUD_OFF.some((prefix) => path.startsWith(prefix));
+
 /// A service account gets nothing from /api/auth (PV-SVC): no leaving the
 /// org, no role change, no passkey or second factor. Bearer sessions go to
 /// service accounts only, and the plugin turns the header into the cookie
@@ -298,6 +331,11 @@ export const auth = betterAuth({
 	// environment, so that the secret can also come from a file (`_FILE`).
 	secret: BETTER_AUTH_SECRET,
 	baseURL: PUBLIC_URL,
+	// The sign-in fetches WireCloud's discovery, token, keys and userinfo;
+	// the plugin only fetches from trusted origins.
+	...(isWireCloud()
+		? { trustedOrigins: [new URL(WIRECLOUD_OIDC_ISSUER!).origin] }
+		: {}),
 	// Three attempts per ten seconds for sign-in and sign-up, three per minute
 	// for mails. Enabled regardless of `NODE_ENV`. `routes/auth.route.ts` sets
 	// the address from `request.ip`; the counter lives in memory.
@@ -321,7 +359,15 @@ export const auth = betterAuth({
 		before: createAuthMiddleware(async (ctx) => {
 			// Only requests through the route: our own `auth.api` calls (the
 			// session lookup of `AuthService`) have none.
-			if (ctx.request) await refuseServiceSession(ctx);
+			if (ctx.request) {
+				if (isWireCloud() && offInWireCloud(ctx.path)) {
+					throw new APIError('FORBIDDEN', {
+						code: ErrorCodes.AUTH_ROUTE_DISABLED,
+						message: ErrorCodes.AUTH_ROUTE_DISABLED,
+					});
+				}
+				await refuseServiceSession(ctx);
+			}
 			// The A-2FA rule of the API (`AuthService.session`) also covers
 			// the organisation endpoints; the rest of /api/auth stays open so
 			// that the second factor can be set up.
@@ -432,6 +478,26 @@ export const auth = betterAuth({
 		// only stops a password sign-in when TOTP is on: an account with a passkey
 		// and without TOTP signs in with the passkey only (A-PK).
 		after: createAuthMiddleware(async (ctx) => {
+			// The plugin sends an address taken by a local account back as
+			// `error=account not linked`; it is never linked by address.
+			if (ctx.path.startsWith('/sso/callback/')) {
+				const returned = ctx.context.returned;
+				const location = isAPIError(returned)
+					? new Headers(
+							returned.headers as ConstructorParameters<
+								typeof Headers
+							>[0]
+						).get('location')
+					: null;
+				if (
+					location &&
+					new URL(location, PUBLIC_URL).searchParams.get('error') ===
+						'account not linked'
+				) {
+					throw refusal('email_conflict');
+				}
+				return;
+			}
 			if (ctx.path === '/organization/leave') {
 				const left = ctx.context.returned as
 					| { id: string; organizationId: string; userId: string }
@@ -508,6 +574,17 @@ export const auth = betterAuth({
 				// `inRegistration`; without one nothing may create an account.
 				before: async (user) => {
 					const scope = registrationScope.getStore();
+					// `wirecloud` mode: accounts come from the sign-in through
+					// WireCloud only.
+					if (
+						!scope &&
+						isWireCloud() &&
+						tryGetCurrentAuthEndpointContext()?.path?.startsWith(
+							'/sso/callback/'
+						)
+					) {
+						return { data: user };
+					}
 					try {
 						if (!scope) {
 							throw new HttpError(
@@ -744,6 +821,21 @@ export const auth = betterAuth({
 					}),
 			},
 		}),
+		// Sign-in through WireCloud, only in that mode. Organisations come
+		// from the contract (`provisionUser`), never from the plugin; nobody
+		// registers a provider (`providersLimit: 0`); an account is never
+		// linked by its address (`trustEmailVerified` stays off).
+		...(isWireCloud()
+			? [
+					sso({
+						organizationProvisioning: { disabled: true },
+						providersLimit: 0,
+						provisionUserOnEveryLogin: true,
+						provisionUser,
+						defaultSSO: [wirecloudProvider()],
+					}),
+				]
+			: []),
 	],
 	emailVerification: {
 		sendOnSignUp: Boolean(SMTP_HOST),

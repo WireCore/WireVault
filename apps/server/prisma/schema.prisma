@@ -688,3 +688,18 @@ model WcSeatRefusal {
 
   @@id([userId, orgId])
 }
+
+/// The provider table of `@better-auth/sso` (`wirecloud` mode). better-auth
+/// insists on it, but it stays empty: the WireCloud provider comes from the
+/// settings (`defaultSSO`, `services/WireCloudAuthService.ts`), and nobody
+/// registers another one.
+model SsoProvider {
+  id             String  @id
+  issuer         String  @db.Text
+  oidcConfig     String? @db.Text
+  samlConfig     String? @db.Text
+  userId         String?
+  providerId     String  @unique @db.VarChar(191)
+  organizationId String?
+  domain         String  @db.Text
+}
