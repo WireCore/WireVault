@@ -57,6 +57,15 @@ All notable changes to WireVault are documented here. The format follows
   session or all others.
 - Export of chosen vaults; organisations can keep members from exporting
   their vaults in the app (`exportAllowed`, enforced by the client only).
+- WireCloud mode (`AUTH_MODE=wirecloud`): sign-in through WireCloud (OIDC)
+  with the contract checked and applied at every sign-in, companies as
+  managed organisations with WireCloud's roles and teams, events at
+  `POST /wc/v1/events` (revocation, roles, teams, suspension, the daily target
+  state) that take access but keep data (dormant memberships), a read-only
+  suspension (`409 WC-SUS`) and the plan's limits on vaults, items and members
+  (`409 WC-LIM`). Local sign-in and registration are off in this mode. Set-up
+  and behaviour in `docs/wirecloud.md`, protocol in `docs/CLIENT.md`.
+  `docker-compose.prod.yml` passes the settings on.
 
 ### Changed
 

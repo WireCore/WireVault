@@ -215,6 +215,7 @@ noted):
 | `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT` | `80`, `443`                    | Mode A: host ports of Caddy.                                                                                                |
 | `WIREVAULT_PORT`                      | `8080`                         | Mode B: port on `127.0.0.1`.                                                                                                |
 | `SMTP_PASSWORD_PATH`                  | none                           | Path of the file holding the SMTP password, e.g. `./secrets/smtp_password`.                                                 |
+| `WIRECLOUD_OIDC_CLIENT_SECRET_PATH`   | none                           | WireCloud mode: path of the file holding the OIDC client secret, e.g. `./secrets/wirecloud_client_secret`.                  |
 | `MIGRATE_ON_START`                    | `true`                         | Image entrypoint: `false` skips the migration at start (see below). Not passed by compose; add it to the service to use it. |
 
 The server itself reads these variables (`apps/server/src/globals.ts`). The
@@ -246,6 +247,7 @@ compose files pass through only those marked "compose"; for the others add an
 | `SMTP_USER`                    | empty        | Compose passes it on.                                                                                                                     |
 | `SMTP_PASSWORD` (`_FILE`)      | empty        | Compose: `SMTP_PASSWORD_FILE` is set when `SMTP_PASSWORD_PATH` is.                                                                        |
 | `SMTP_FROM`                    | empty        | Sender; required when `SMTP_HOST` is set. Compose passes it on.                                                                           |
+| `AUTH_MODE`, `WIRECLOUD_*`     | `local`      | `wirecloud`: sign-in through WireCloud, see [wirecloud.md](wirecloud.md). Compose passes them on (the secret by `_PATH`).                 |
 
 For secrets, `<NAME>_FILE` names a file whose trimmed content is the value; if
 both are set the file wins. An unreadable or empty file aborts the start, and

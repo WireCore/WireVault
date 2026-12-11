@@ -13,5 +13,11 @@
 		"skipLibCheck": true,
 		"noEmit": true
 	},
-	"include": ["env.d.ts", "src/**/*", "e2e/**/*", "*.ts"]
+	"include": [
+		"env.d.ts",
+		"src/**/*",
+		"e2e/**/*",
+		"e2e-wirecloud/**/*",
+		"*.ts"
+	]
 }

@@ -1,0 +1,231 @@
+import { randomUUID } from 'node:crypto';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { assertE2eDatabase } from '../e2e/database';
+import {
+	MASTER_PASSWORD,
+	allMembersKey,
+	begin,
+	link,
+	newItem,
+	pace,
+	readCodesAndContinue,
+	row,
+	save,
+	setMasterPassword,
+	shot,
+	test,
+	unlock,
+	watchCsp,
+} from '../e2e/helpers';
+
+// The WireCloud mode end to end: sign-in through the fake WireCloud
+// (playwright.wirecloud.config.ts), the company as a managed org, events
+// from WireCloud, the plan's vault limit and a refused sign-in.
+const FAKE = 'http://127.0.0.1:8090';
+const COMPANY = 'acme';
+const ORG = 'Acme-Cloud-Org';
+const VAULT_1 = 'Cloud-Vault-One';
+const VAULT_2 = 'Cloud-Vault-Two';
+const ITEM = 'Cloud-Item-Marker';
+
+test.describe.configure({ mode: 'serial' });
+test.setTimeout(180_000);
+
+let aContext: BrowserContext;
+let a: Page;
+let bContext: BrowserContext;
+let b: Page;
+let orgId = '';
+const csp: string[] = [];
+
+test.beforeAll(async ({ browser }) => {
+	assertE2eDatabase();
+	aContext = await browser.newContext();
+	a = await aContext.newPage();
+	bContext = await browser.newContext();
+	b = await bContext.newPage();
+	await watchCsp(a, csp);
+	await watchCsp(b, csp);
+});
+test.afterEach(() => {
+	expect(csp.splice(0)).toEqual([]);
+});
+test.afterAll(async () => {
+	await aContext.close();
+	await bContext.close();
+});
+
+async function fake(path: string, body: unknown) {
+	const response = await fetch(`${FAKE}${path}`, {
+		method: 'POST',
+		body: JSON.stringify(body),
+	});
+	expect(response.status).toBe(200);
+	return response.json() as Promise<{ token?: string }>;
+}
+
+// The account the fake signs in next; every sign-in carries the plan, as
+// WireCloud's contract does (one without it would remove the limit).
+function account(sub: string, role: string | null) {
+	return fake('/test/next', {
+		sub,
+		email: `${sub}@example.test`,
+		name: sub,
+		wc: {
+			ver: 1,
+			memberships: role
+				? [
+						{
+							company: COMPANY,
+							name: ORG,
+							tool_role: role,
+							teams: [],
+							plan: { key: 'team', limits: { vaults: 1 } },
+						},
+					]
+				: [],
+			private_access: role !== null,
+		},
+	});
+}
+
+async function signIn(page: Page) {
+	await pace();
+	await page.goto('/login');
+	await expect(page.getByLabel('Email')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Sign in with WireCloud' }).click();
+}
+
+let sequence = 0;
+// One event from WireCloud, with an admin token from the fake.
+async function deliver(type: string, fields: Record<string, string>) {
+	const { token } = await fake('/test/admin-token', {
+		scopes: ['events:write'],
+	});
+	const response = await fetch('http://localhost:8080/wc/v1/events', {
+		method: 'POST',
+		headers: {
+			authorization: `Bearer ${token}`,
+			'content-type': 'application/json',
+		},
+		body: JSON.stringify({
+			events: [
+				{
+					id: randomUUID(),
+					type,
+					sequence: ++sequence,
+					at: new Date().toISOString(),
+					company: COMPANY,
+					...fields,
+				},
+			],
+		}),
+	});
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ applied: 1 });
+}
+
+const group = (page: Page) => page.getByTestId(`group-${orgId}`);
+const vaultButton = (page: Page, name: string) =>
+	group(page).getByRole('button', { name });
+
+test('signing in through WireCloud creates the account; then the master password is set', async () => {
+	await account('alice', 'owner');
+	await signIn(a);
+	await setMasterPassword(a, MASTER_PASSWORD);
+	await readCodesAndContinue(a);
+	await shot(a, 'wirecloud-home');
+});
+
+test("the token's company is an org, and the admin client creates the org keys", async () => {
+	await a.getByRole('link', { name: 'Organisations' }).click();
+	await a.getByRole('link', { name: ORG }).click();
+	await expect(a.getByRole('heading', { name: ORG })).toBeVisible();
+	orgId = a.url().split('/').pop()!;
+	await expect(a.getByTestId('org-managed')).toBeVisible();
+	await a.getByRole('tab', { name: 'Settings' }).click();
+	await expect(
+		a.locator('[data-testid=fingerprint]:visible').first()
+	).toHaveText(/^[0-9a-f ]{39}$/);
+	await shot(a, 'wirecloud-org');
+});
+
+test('the plan allows one vault: the second is refused with a message', async () => {
+	await begin(a);
+	await a.getByTestId(`vault-new-${orgId}`).click();
+	await a.getByTestId('vault-name').fill(VAULT_1);
+	await a.getByTestId('vault-submit').click();
+	await vaultButton(a, VAULT_1).click();
+	await expect(a.getByTestId('vault-share')).toBeVisible();
+	await newItem(a, 'login', ITEM);
+	await save(a);
+	await expect(row(a, ITEM)).toBeVisible();
+
+	await a.getByTestId(`vault-new-${orgId}`).click();
+	await a.getByTestId('vault-name').fill(VAULT_2);
+	await a.getByTestId('vault-submit').click();
+	await expect(a.getByTestId('vault-error')).toHaveText(
+		'Your plan allows at most 1 vaults.'
+	);
+	await shot(a, 'wirecloud-limit');
+	await a.keyboard.press('Escape');
+	await expect(vaultButton(a, VAULT_2)).toHaveCount(0);
+});
+
+test('a member signs in and gets the key of "All members" while the admin client is open', async () => {
+	await account('bob', 'member');
+	await signIn(b);
+	await setMasterPassword(b, MASTER_PASSWORD);
+	await readCodesAndContinue(b);
+	await allMembersKey(b, ORG, a);
+});
+
+test('membership.revoked: after a reload the org is gone for the member', async () => {
+	await expect(group(b)).toBeVisible();
+	await deliver('membership.revoked', { account: 'bob' });
+	await b.reload();
+	await unlock(b, MASTER_PASSWORD);
+	await expect(b.getByTestId('new-item')).toBeVisible();
+	await expect(group(b)).toHaveCount(0);
+	await b.getByRole('link', { name: 'Organisations' }).click();
+	await expect(b.getByRole('link', { name: ORG })).toHaveCount(0);
+});
+
+test('org.suspended: the banner shows, nothing can be saved, reading and export work', async () => {
+	await deliver('org.suspended', {});
+	await begin(a);
+	await expect(a.getByTestId(`suspended-${orgId}`)).toBeVisible();
+	await shot(a, 'wirecloud-suspended');
+
+	await vaultButton(a, VAULT_1).click();
+	// "New item" stays for the private vault; this one offers no change.
+	await expect(a.getByTestId('vault-share')).toHaveCount(0);
+	await row(a, ITEM).click();
+	await expect(a.getByTestId('item-detail')).toBeVisible();
+	await expect(a.getByTestId('edit')).toHaveCount(0);
+	await expect(a.getByTestId('trash')).toHaveCount(0);
+
+	await link(a, 'Export and import').click();
+	await a.getByTestId('export-csv').click();
+	await a.getByText('I understand that the file is not encrypted').click();
+	const [file] = await Promise.all([
+		a.waitForEvent('download'),
+		a.getByTestId('csv-confirm').click(),
+	]);
+	const chunks: Buffer[] = [];
+	for await (const chunk of await file.createReadStream())
+		chunks.push(chunk as Buffer);
+	expect(Buffer.concat(chunks).toString('utf8')).toContain(ITEM);
+});
+
+test('a refused sign-in shows wc_error=no_grant on the login page', async ({
+	page,
+}) => {
+	await account('carol', null);
+	await signIn(page);
+	await expect(page).toHaveURL(/\/login\?wc_error=no_grant$/);
+	await expect(
+		page.getByText('Your WireCloud account has no access to WireVault.')
+	).toBeVisible();
+	await shot(page, 'wirecloud-no-grant');
+});
