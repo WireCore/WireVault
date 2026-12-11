@@ -5,6 +5,7 @@ import { HttpError } from 'utils/http';
 import { assertRevision } from 'utils/revision';
 import { asItemNotFound, notFound } from './ItemService';
 import { recheckLocked, requireAccess } from './VaultService';
+import { assertWritable } from './WireCloudPlanService';
 
 /// Sets which org collections an item of an org vault belongs to (`write`),
 /// sealed with the item key `itemKeyVersion` (409 RO-VER unless it is the
@@ -28,6 +29,7 @@ export async function putOrgMeta(
 	// checked here is still the item's when the row is written.
 	return prisma.$transaction(async (tx) => {
 		await asItemNotFound(() => recheckLocked(tx, userId, access, 'write'));
+		await assertWritable(tx, { orgId: access.orgId! });
 		const fresh = await tx.item.findUnique({ where: { id: itemId } });
 		if (!fresh || fresh.purgedAt) throw notFound();
 		if (fresh.itemKeyVersion !== input.itemKeyVersion) {

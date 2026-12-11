@@ -9,6 +9,7 @@ import {
 	teamGrantee,
 	type Role,
 } from 'services/VaultService';
+import { assertWritable } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
@@ -120,6 +121,7 @@ export async function create(
 	return prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
 		const { vault } = await managedOrgVault(userId, vaultId, tx);
+		await assertWritable(tx, { orgId });
 		if (vault.dataFor) throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
 		if (input.keyVersion !== vault.keyVersion) {
 			throw new HttpError(400, ErrorCodes.INVALID_PAYLOAD, 'keyVersion');
@@ -261,6 +263,7 @@ export async function update(
 			excludeGrantId: grantId,
 		});
 		const { vault } = await managedOrgVault(userId, vaultId, tx);
+		await assertWritable(tx, { orgId });
 		// The grants of a data vault change only when its members do.
 		assertNotDataVault(vault);
 		const grant = await memberGrant(tx, vaultId, grantId);
@@ -292,6 +295,7 @@ export async function revoke(userId: string, vaultId: string, grantId: string) {
 			excludeGrantId: grantId,
 		});
 		const { vault } = await managedOrgVault(userId, vaultId, tx);
+		await assertWritable(tx, { orgId });
 		// The grants of a data vault change only when its members do.
 		assertNotDataVault(vault);
 		const grant = await memberGrant(tx, vaultId, grantId);

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import prisma from 'database';
+import { isWireCloud } from 'globals';
 import { authRequest, record, type AuditAction } from 'services/AuditService';
 import {
 	isManager,
@@ -26,6 +27,14 @@ export const ALL_MEMBERS = 'All members';
 
 const notFound = () => new HttpError(404, ErrorCodes.TEAM_NOT_FOUND);
 const allMembers = () => new HttpError(409, ErrorCodes.TEAM_ALL_MEMBERS);
+
+/// 403 WC-MG: WireCloud manages the teams of its organisations, their names
+/// and members (`wirecloud` mode only).
+async function assertUnmanaged(orgId: string) {
+	if (isWireCloud() && (await managed(orgId))) {
+		throw new HttpError(403, ErrorCodes.WIRECLOUD_MANAGED);
+	}
+}
 
 /// What the plugin keeps in `membershipKey`, so that its own reads and
 /// uniqueness work on our rows too.
@@ -359,7 +368,8 @@ export async function leaveTeams(tx: Tx, member: MemberRef, teamIds: string[]) {
 
 /// The team keys of the organisation (only `teamIds`, if given) without a
 /// wrap of their current key that anyone could still open: no member wrap,
-/// and no org wrap or D36 off. Nobody can rotate them, so their vault grants
+/// no dormant wrap (WireCloud may bring its member back) and no org wrap or
+/// D36 off. Nobody can rotate them, so their vault grants
 /// (exposed already where a holder left) and the key with its wraps and
 /// requests go; a manager sets a new key with `PUT /teams/:id/keys`. Callers
 /// guard the vaults' last managers (O-LM).
@@ -382,6 +392,7 @@ export async function dropUnheldKeys(
 			(g) =>
 				g.keyId === key.keyId &&
 				(g.granteeType === 'member' ||
+					g.granteeType === DORMANT_WRAP ||
 					(g.granteeType === 'org' && !!orgKey?.adminsSeeAllVaults))
 		);
 		if (held) continue;
@@ -516,6 +527,7 @@ async function changeTeam<T>(
 export async function list(userId: string, orgId: string) {
 	const caller = await requireMember(userId, orgId);
 	const held = isManager(caller.role) && (await managed(orgId));
+	const fromWireCloud = isWireCloud() && (await managed(orgId));
 	const teams = await prisma.team.findMany({
 		where: { organizationId: orgId, dormantAt: null },
 		include: {
@@ -529,6 +541,8 @@ export async function list(userId: string, orgId: string) {
 	});
 	return teams.map((t) => ({
 		...teamDto(t),
+		// `wirecloud` mode: names and members are WireCloud's (403 WC-MG).
+		...(isWireCloud() && { managed: fromWireCloud }),
 		...(held && {
 			keyHeldByActive:
 				!t.key || t.keyGrants.some((g) => g.keyId === t.key!.keyId),
@@ -542,6 +556,7 @@ export async function create(
 	input: { id: string; name: string; key: TeamKeyInput }
 ) {
 	await requireMember(userId, orgId, true);
+	await assertUnmanaged(orgId);
 	return prisma.$transaction(async (tx) => {
 		await lockOrg(tx, orgId);
 		const caller = await requireMember(userId, orgId, true, tx);
@@ -558,6 +573,7 @@ export async function create(
 export const rename = (userId: string, teamId: string, name: string) =>
 	changeTeam(userId, teamId, true, async (tx, { team }) => {
 		if (team.kind === 'all') throw allMembers();
+		await assertUnmanaged(team.organizationId);
 		await tx.team.update({
 			where: { id: teamId },
 			data: { name, updatedAt: new Date() },
@@ -566,9 +582,10 @@ export const rename = (userId: string, teamId: string, name: string) =>
 	});
 
 export const remove = (userId: string, teamId: string) =>
-	changeTeam(userId, teamId, true, (tx, { team }) =>
-		deleteTeam(tx, team, userId)
-	);
+	changeTeam(userId, teamId, true, async (tx, { team }) => {
+		await assertUnmanaged(team.organizationId);
+		await deleteTeam(tx, team, userId);
+	});
 
 export const setKey = (userId: string, teamId: string, input: TeamKeyInput) =>
 	changeTeam(userId, teamId, true, (tx, { team, caller }) =>
@@ -588,8 +605,13 @@ export const addMemberById = (
 				organizationId: team.organizationId,
 				dormantAt: null,
 			},
+			include: { user: { select: { serviceOrgId: true } } },
 		});
 		if (!member) throw new HttpError(409, ErrorCodes.TEAM_NOT_ORG_MEMBER);
+		// The provisioner is WireVault's own: owners and admins place it.
+		if (!member.user.serviceOrgId) {
+			await assertUnmanaged(team.organizationId);
+		}
 		await addMember(tx, team, member, userId);
 	});
 
@@ -610,8 +632,12 @@ export const removeMemberById = (
 				organizationId: team.organizationId,
 				user: { teamMemberships: { some: { teamId } } },
 			},
+			include: { user: { select: { serviceOrgId: true } } },
 		});
 		if (!member) throw notFound();
+		if (!member.user.serviceOrgId) {
+			await assertUnmanaged(team.organizationId);
+		}
 		await removeMember(tx, team, member, userId);
 	});
 
