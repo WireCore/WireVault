@@ -515,8 +515,10 @@ async function apply(
 /// instance. In every managed organisation that is not suspended, an active
 /// membership the snapshot does not list becomes dormant (never a service
 /// account), a listed one gets its role. Nobody is created or woken: that
-/// comes with a sign-in. A membership that joined, woke or changed its role
-/// after the snapshot's `at` stays as it is: the snapshot could not know it.
+/// comes with a sign-in. A membership that joined or changed its role after
+/// the snapshot's `at` stays as it is: the snapshot could not know it. (A
+/// wake, `member.wake`, is not looked at: it happens only in a suspended
+/// organisation, which the snapshot skips.)
 /// `companies[].plan` sets the plans; `private_accounts` changes nothing.
 /// One transaction per organisation (`lockOrg` → `WcPlan` → members), so a
 /// big snapshot never holds them all.

@@ -197,7 +197,8 @@ export async function signIn(page: Page, email: string) {
 	await expect(page).toHaveURL(/\/unlock$/);
 }
 
-// Unlocks and waits on the vault view for its first load (`vaultLoaded`).
+// Unlocks and waits on the vault view for its first load (`vaultLoaded`);
+// an unlock that lands elsewhere (or stays) must use submitUnlock().
 export async function unlock(page: Page, password: string) {
 	await submitUnlock(page, password);
 	await vaultLoaded(page);
