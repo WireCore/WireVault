@@ -1,6 +1,8 @@
 import type { Answer } from '@@/utils/candidates';
 import { detectForms, type DetectedForm } from '@@/utils/forms/detect';
 import { fill, fillable, type Values } from '@@/utils/forms/fill';
+import { watchSubmit } from '@@/utils/forms/submit';
+import type { Offer } from '@@/utils/saving';
 import type { Menu } from './inline-menu.content';
 
 const name = (el?: HTMLInputElement) => (el ? el.id || el.name : undefined);
@@ -21,8 +23,9 @@ function focused() {
 // Registered at runtime on every page and frame once the user granted
 // `<all_urls>` (entrypoints/background.ts). Finds the sign-in forms, asks
 // the background which entries fit this frame and fills one after the user
-// picked it; it reads no storage, and the background takes the frame's
-// address from the browser, not from here.
+// picked it; after a sign-in, the top frame shows the question to save. It
+// reads no storage, and the background takes the frame's address from the
+// browser, not from here.
 export default defineContentScript({
 	registration: 'runtime',
 	main() {
@@ -35,6 +38,9 @@ export default defineContentScript({
 		let shown: Menu | undefined;
 		// The field the overlay belongs to.
 		let anchor: { form: DetectedForm; field: HTMLInputElement } | undefined;
+		// This page sent a sign-in form and stays (a script signs in): the
+		// question comes once the form is gone.
+		let sent = false;
 
 		// Never an error into the page (Review Focus 3).
 		const send = <T>(message: object) =>
@@ -59,6 +65,13 @@ export default defineContentScript({
 				shown = globalThis.wirevaultMenu?.({
 					icon: () => void open(),
 					pick: (id) => void pick(id),
+					save: (vault) =>
+						void respond({ type: 'wirevault:save', vault }),
+					never: () => void respond({ type: 'wirevault:never' }),
+					dismiss: () => {
+						shown?.offer(null);
+						void send({ type: 'wirevault:dismiss' });
+					},
 				});
 				// Not injected (the frame navigated): next time again.
 				if (!shown) menu = undefined;
@@ -113,6 +126,17 @@ export default defineContentScript({
 				shown?.hint(at.field);
 		}
 
+		// The question to save a login this tab sent (top frame only).
+		async function offer() {
+			const found = await send<Offer | null>({ type: 'wirevault:offer' });
+			if (found) (await loadMenu())?.offer(found);
+		}
+		// The user's answer; the background's reply: done (null) or the
+		// question again (changed meanwhile, refused).
+		async function respond(message: object) {
+			shown?.offer((await send<Offer | null>(message)) ?? null);
+		}
+
 		// Ctrl+Shift+L, in the frame with the focus: the only entry fills
 		// right away (unless it asks first), several open the list.
 		async function shortcut() {
@@ -165,6 +189,13 @@ export default defineContentScript({
 							})
 					);
 				}
+			if (
+				sent &&
+				!forms.some((f) => f.kind === 'login' || f.kind === 'register')
+			) {
+				sent = false;
+				void offer();
+			}
 			// A field focused before it was found (autofocus).
 			const active = focused();
 			if (formOf(active) && anchor?.field !== active)
@@ -180,6 +211,16 @@ export default defineContentScript({
 		}
 
 		scan();
+		watchSubmit(
+			document,
+			() => forms,
+			(found) => {
+				sent = window === window.top;
+				void send({ type: 'wirevault:submitted', ...found });
+			}
+		);
+		// After a sign-in that loaded this page.
+		if (window === window.top) void offer();
 		// Forms that scripts render later.
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		new MutationObserver(() => {

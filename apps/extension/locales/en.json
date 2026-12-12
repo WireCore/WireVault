@@ -31,6 +31,16 @@
 		"fillAnyway": "Fill in anyway",
 		"copied": "One-time code copied. It leaves the clipboard in 30 seconds."
 	},
+	"save": {
+		"save": "Save this login?",
+		"update": "Update the password?",
+		"saveButton": "Save",
+		"updateButton": "Update",
+		"never": "Never for this site",
+		"notNow": "Not now",
+		"vault": "Vault",
+		"changed": "The entry was changed meanwhile. Update it with this password anyway?"
+	},
 	"vault": {
 		"defaultName": "Private",
 		"unreadableName": "Unreadable vault name",

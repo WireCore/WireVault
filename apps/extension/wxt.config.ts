@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
-import { defineConfig } from 'wxt';
+import { defineConfig, type WxtUnimportOptions } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
 import { wirelayer } from '@wirecore/wirelayer-recipes/vite';
 
@@ -53,6 +53,13 @@ const remToPx = {
 
 export default defineConfig({
 	modules: ['@wxt-dev/module-vue'],
+	// No auto-imports into the shared packages: they import what they use,
+	// and a guess there (`status` of ApiError taken for utils/session.ts)
+	// pulls the extension's storage into content scripts. WXT hands these
+	// options to unimport's Vite plugin, whose `exclude` its type lacks.
+	imports: {
+		exclude: [/[\\/]node_modules[\\/]/, /[\\/]packages[\\/]/],
+	} as WxtUnimportOptions,
 	manifest: ({ browser }) => ({
 		name: 'WireVault',
 		description: 'Zero-knowledge password manager.',

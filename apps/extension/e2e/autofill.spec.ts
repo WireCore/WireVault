@@ -17,8 +17,10 @@ import { assertE2eDatabase } from '../../web/e2e/database';
 import {
 	ADMIN,
 	MASTER_PASSWORD,
+	begin,
 	newItem,
 	readCodesAndContinue,
+	row,
 	save,
 	setMasterPassword,
 	submitCredentials,
@@ -729,6 +731,176 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		).toBeVisible();
 		await expect(frame.locator('#user')).toHaveValue('');
 		await expect(frame.locator('#pass')).toHaveValue('');
+		expect(errors).toEqual([]);
+	} finally {
+		await context.close();
+		await fixtures.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('offers to save and update logins after sign-in, never for foreign frames, and writes only after a click', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'wv-extension-'));
+	const fixtures = await serveFixtures();
+	const { context, worker, popupUrl } = await launch(dir);
+	const at = (host: string, page: string) =>
+		`http://${host}:${fixtures.port}/${page}`;
+	const local = `http://localhost:${fixtures.port}`;
+	try {
+		const web = await context.newPage();
+		await web.goto('/');
+		await submitCredentials(web, ADMIN, 'Create account');
+		await setMasterPassword(web, MASTER_PASSWORD);
+		await readCodesAndContinue(web);
+		await login(web, 'Bank Ann', 'ann@bank.test', 'https://bank.example');
+		// Created before the extension connects (Task 8 regression).
+		await login(web, 'Local', 'local@test', local);
+		const popup = await connectExtension(context, popupUrl);
+		await popup.getByLabel('Master password').fill(MASTER_PASSWORD);
+		await popup.getByRole('button', { name: 'Unlock' }).click();
+		await expect(popup.getByTestId('vault')).toBeVisible();
+
+		const page = await context.newPage();
+		const errors: string[] = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		const dialog = (id = 'save-dialog') =>
+			page.locator(`wirevault-menu [data-testid="${id}"]`);
+		async function press(id: string) {
+			await dialog(id).waitFor();
+			await page.waitForTimeout(350);
+			await dialog(id).click();
+		}
+		// Signs in on the fixture page; the form loads the page again.
+		async function signIn(host: string, user: string, password: string) {
+			await page.goto(at(host, 'login.html'));
+			await page.locator('#user').fill(user);
+			await page.locator('#pass').fill(password);
+			await page.locator('#pass').press('Enter');
+			await page.waitForURL(/login\.html\?/);
+		}
+		// No question: the page's script has answered, and a while later
+		// still none.
+		async function noQuestion() {
+			await settled(worker, page, page.frames().length);
+			await page.waitForTimeout(1500);
+			await expect(dialog()).toHaveCount(0);
+		}
+
+		// The entry made before connecting is offered on its localhost page.
+		await page.goto(`${local}/login.html`);
+		expect(titles((await settled(worker, page))[0])).toEqual(['Local']);
+
+		// A new login: the question shows host and user, never the password;
+		// saving waits for the click, then the entry is offered at once.
+		await signIn('shop.test', 'cy@shop.test', 'Shop-pw-1');
+		await expect(dialog()).toBeVisible();
+		await expect(dialog('save-host')).toHaveText('shop.test');
+		await expect(dialog('save-user')).toHaveText('cy@shop.test');
+		await expect(dialog()).not.toContainText('Shop-pw-1');
+		await page.waitForTimeout(1000);
+		await page.goto(at('shop.test', 'login.html'));
+		expect(titles((await settled(worker, page))[0])).toEqual([]);
+		// Still asked within 2 minutes; a page's own click saves nothing.
+		await expect(dialog()).toBeVisible();
+		await page.waitForTimeout(350);
+		await dialog('save-confirm').dispatchEvent('click');
+		await page.waitForTimeout(500);
+		await expect(dialog()).toBeVisible();
+		await press('save-confirm');
+		await expect(dialog()).toHaveCount(0);
+		await page.reload();
+		expect(titles((await settled(worker, page))[0])).toEqual(['shop.test']);
+
+		// The password the entry has: no question.
+		await signIn(
+			'bank.example',
+			'ann@bank.test',
+			'Secret-of-ann@bank.test-9'
+		);
+		await noQuestion();
+
+		// A new password: update, after the entry changed in the web app
+		// meanwhile (409): read again and asked again.
+		await signIn('bank.example', 'ann@bank.test', 'New-ann-2');
+		await expect(dialog()).toBeVisible();
+		await expect(dialog()).toHaveAttribute(
+			'aria-label',
+			'Update the password?'
+		);
+		await begin(web);
+		await row(web, 'Bank Ann').click();
+		await web.getByTestId('edit').click();
+		await web.getByTestId('value-password').fill('Web-ann-3');
+		await save(web);
+		await page.bringToFront();
+		await press('save-confirm');
+		await expect(dialog('save-changed')).toBeVisible();
+		await press('save-confirm');
+		await expect(dialog()).toHaveCount(0);
+		await signIn('bank.example', 'ann@bank.test', 'New-ann-2');
+		await noQuestion();
+		// The version the update replaced is in the history.
+		await begin(web);
+		await row(web, 'Bank Ann').click();
+		await web.getByTestId('history').click();
+		await expect(
+			web.locator('[data-testid="history-version"][data-revision="2"]')
+		).toBeVisible();
+		await page.bringToFront();
+
+		// "Never for this site".
+		await signIn('never.test', 'dee@never.test', 'Never-1');
+		await press('save-never');
+		await expect(dialog()).toHaveCount(0);
+		await signIn('never.test', 'eve@never.test', 'Never-2');
+		await noQuestion();
+
+		// A foreign frame on the bank's page: no question.
+		await page.goto(at('bank.example', 'iframe.html'));
+		await settled(worker, page, 2);
+		const frame = page.frameLocator('#frame');
+		await frame.locator('#user').fill('ads@ads.test');
+		await frame.locator('#pass').fill('Ads-pw-1');
+		await frame.locator('#pass').press('Enter');
+		await expect
+			.poll(() => page.frames()[1]?.url())
+			.toMatch(/login\.html\?/);
+		// The top page asks when it loads: the background refuses.
+		await page.reload();
+		await noQuestion();
+		await expect(
+			frame.locator('wirevault-menu [data-testid="save-dialog"]')
+		).toHaveCount(0);
+
+		// WireCloud suspended the area (the server's answer, simulated in the
+		// service worker): said in the question, nothing written.
+		await worker.evaluate(() => {
+			const real = globalThis.fetch;
+			globalThis.fetch = (input, init) =>
+				(init?.method ?? 'GET') === 'GET'
+					? real(input, init)
+					: Promise.resolve(
+							new Response(
+								JSON.stringify({
+									code: 'WC-SUS',
+									details: { scope: 'org' },
+								}),
+								{
+									status: 409,
+									headers: {
+										'content-type': 'application/json',
+									},
+								}
+							)
+						);
+		});
+		await signIn('sus.test', 'fay@sus.test', 'Sus-pw-1');
+		await press('save-confirm');
+		await expect(dialog('save-error')).toHaveText(
+			'WireCloud has suspended this organisation: you can read and export, but not change anything.'
+		);
+		await page.reload();
+		expect(titles((await settled(worker, page))[0])).toEqual([]);
 		expect(errors).toEqual([]);
 	} finally {
 		await context.close();

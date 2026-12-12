@@ -326,6 +326,26 @@ test('a second 409 in a row is thrown, with no third request', async () => {
 	expect(api.updateItem).toHaveBeenCalledTimes(2);
 });
 
+test('save without merging reloads the newer server version and throws the 409', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	const mine = items.items.get('a')!;
+	const server = itemDto('a', { revision: 4, data: 'theirs' });
+	api.updateItem.mockRejectedValueOnce(
+		apiError('S-CF', 409, { current: server })
+	);
+	await expect(
+		items.save({ ...mine, item: loginItem('mine') }, mine.item, false)
+	).rejects.toMatchObject({ code: 'S-CF' });
+	expect(api.updateItem).toHaveBeenCalledTimes(1);
+	expect(crypto.mergeItems).not.toHaveBeenCalled();
+	expect(items.items.get('a')).toMatchObject({
+		revision: 4,
+		item: { title: 'theirs' },
+	});
+});
+
 test('trash and restore use the stored revision; purge forgets the item', async () => {
 	const items = useItemsStore();
 	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));

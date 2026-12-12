@@ -19,7 +19,7 @@ export type Candidate = {
 export type Answer =
 	{ state: 'locked' } | { state: 'unlocked'; candidates: Candidate[] };
 
-type Checks = {
+export type Checks = {
 	urlMatches: (
 		value: string,
 		mode: MatchMode,
@@ -127,10 +127,10 @@ const REMEMBER_MS = 5 * 60_000;
 // if that turns out to happen between the steps.
 const usernames = new Map<number, { user: string; at: number; site: string }>();
 
-// The top page's site: its registrable domain (private suffixes count, as in
-// matching), so a sign-in may move from accounts.x.test to login.x.test;
-// without one, the host.
-function siteOf(sender: Browser.runtime.MessageSender) {
+/// The top page's site: its registrable domain (private suffixes count, as
+/// in matching), so a sign-in may move from accounts.x.test to login.x.test;
+/// without one, the host.
+export function siteOf(sender: Browser.runtime.MessageSender) {
 	const pages = pagesOf(sender);
 	if (!pages.length) return undefined;
 	const { hostname } = new URL(pages[pages.length - 1]);

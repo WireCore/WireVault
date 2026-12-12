@@ -1,27 +1,34 @@
 import { createApp, reactive } from 'vue';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import type { Candidate } from '@@/utils/candidates';
+import type { Offer } from '@@/utils/saving';
 import { i18n } from '@@/utils/i18n';
 import InlineMenu from '@@/components/InlineMenu.vue';
 import css from './style.css?inline';
 
 /// The autofill script's overlay: the icon in a field, the list of entries,
-/// the hint after copying a code. The list holds titles and user names, so
+/// the hint after copying a code, the question to save a login. The list holds titles and user names, so
 /// it lives in a closed shadow root that page scripts cannot read (open in
 /// the e2e build only, for Playwright).
 
 /// What the overlay shows: the icon on `field`, the list (null: closed),
-/// the hint at a field.
+/// the hint at a field, the question to save (null: none).
 export type View = {
 	field: HTMLInputElement | null;
 	candidates: Candidate[] | null;
 	hint: HTMLInputElement | null;
+	offer: Offer | null;
 };
 export type MenuEvents = {
 	// A trusted click on the icon.
 	icon: () => void;
 	// A trusted click on an entry (after the question for a downgrade).
 	pick: (id: string) => void;
+	// Trusted clicks in the question to save: save (into `vault`), never
+	// for this site; and "not now".
+	save: (vault: string) => void;
+	never: () => void;
+	dismiss: () => void;
 };
 export type Menu = {
 	// The overlay's element in the page, once mounted.
@@ -30,6 +37,7 @@ export type Menu = {
 	list(candidates: Candidate[]): void;
 	hint(field: HTMLInputElement): void;
 	hide(): void;
+	offer(offer: Offer | null): void;
 };
 
 declare global {
@@ -48,6 +56,7 @@ export default defineContentScript({
 				field: null,
 				candidates: null,
 				hint: null,
+				offer: null,
 			});
 			let host: HTMLElement | undefined;
 			void createShadowRootUi(ctx, {
@@ -63,6 +72,9 @@ export default defineContentScript({
 						view,
 						onIcon: events.icon,
 						onPick: events.pick,
+						onSave: events.save,
+						onNever: events.never,
+						onDismiss: events.dismiss,
 						onClose: () => (view.candidates = null),
 					});
 					app.use(i18n).mount(container);
@@ -73,14 +85,17 @@ export default defineContentScript({
 				ui.mount();
 				host = ui.shadowHost;
 			});
+			// A page that rebuilt its body dropped the overlay.
+			const attach = () => {
+				if (host && !host.isConnected) document.body.append(host);
+			};
 			let hintTimer: ReturnType<typeof setTimeout> | undefined;
 			return {
 				get host() {
 					return host;
 				},
 				show(field) {
-					// A page that rebuilt its body dropped the overlay.
-					if (host && !host.isConnected) document.body.append(host);
+					attach();
 					if (view.field !== field) view.candidates = null;
 					view.field = field;
 				},
@@ -95,6 +110,10 @@ export default defineContentScript({
 				hide() {
 					view.field = null;
 					view.candidates = null;
+				},
+				offer(offer) {
+					attach();
+					view.offer = offer;
 				},
 			};
 		};

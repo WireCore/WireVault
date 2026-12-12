@@ -31,6 +31,18 @@ import {
 	copyText,
 } from '@@/utils/clipboard';
 import { extras } from '@@/utils/extras';
+import {
+	capture,
+	dismiss,
+	forgetCapture,
+	forgetCaptures,
+	neverHere,
+	offerFor,
+	pending,
+	write,
+	type Offer,
+	type Store,
+} from '@@/utils/saving';
 import { receiveConnect } from '@@/utils/session';
 import { watchKey } from '@@/utils/unlocked';
 import {
@@ -224,6 +236,21 @@ async function fillFrame(
 	}
 }
 
+// The question to save what the sender's tab sent at sign-in, for its top
+// frame, or after the user's click there the write (utils/saving.ts).
+// Locked or failing: no question.
+async function offerFrame(
+	sender: Browser.runtime.MessageSender,
+	ask: (store: Store) => Promise<Offer | null>
+): Promise<Offer | null> {
+	try {
+		if (!pending(sender) || !(await opened())) return null;
+		return await ask(useItemsStore());
+	} catch {
+		return null;
+	}
+}
+
 // The overlay (Vue, WireLayer) is large; only frames that show it load it.
 const MENU = '/content-scripts/inline-menu.js';
 function injectMenu(sender: Browser.runtime.MessageSender) {
@@ -293,7 +320,10 @@ export default defineBackground(() => {
 			void browser.alarms.create(SYNC, { periodInMinutes: 5 });
 			void syncNow();
 			notifyUnlocked();
-		} else void browser.alarms.clear(SYNC);
+		} else {
+			void browser.alarms.clear(SYNC);
+			forgetCaptures();
+		}
 	});
 	browser.alarms.onAlarm.addListener((alarm) => {
 		if (alarm.name === SYNC) void syncNow();
@@ -308,6 +338,7 @@ export default defineBackground(() => {
 	browser.permissions.onRemoved.addListener(autofill);
 	browser.tabs.onRemoved.addListener((tabId) => {
 		forget(tabId);
+		forgetCapture(tabId);
 		waiting.delete(tabId);
 	});
 	// The shortcut (`commands`, changeable in the browser): the frame with
@@ -341,6 +372,33 @@ export default defineBackground(() => {
 		}
 		if (type === 'wirevault:unlock') {
 			void openUnlock(sender).catch(() => {});
+			return false;
+		}
+		if (type === 'wirevault:submitted') {
+			capture(sender, msg);
+			return false;
+		}
+		if (type === 'wirevault:offer') {
+			void offerFrame(sender, (store) =>
+				offerFor(sender, store, checks)
+			).then(reply);
+			return true;
+		}
+		if (type === 'wirevault:save') {
+			const { vault } = msg as { vault?: unknown };
+			void offerFrame(sender, (store) =>
+				write(sender, vault, store, checks)
+			).then(reply);
+			return true;
+		}
+		if (type === 'wirevault:never') {
+			void neverHere(sender)
+				.catch(() => {})
+				.then(() => reply(null));
+			return true;
+		}
+		if (type === 'wirevault:dismiss') {
+			dismiss(sender);
 			return false;
 		}
 		if (type === 'wirevault:username') {
