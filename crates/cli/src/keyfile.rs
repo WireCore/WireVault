@@ -57,7 +57,7 @@ pub fn read(path: &Path) -> Result<KeyFile, ConfigError> {
         let mode = metadata.permissions().mode() & 0o777;
         if mode & 0o077 != 0 {
             return Err(ConfigError(format!(
-                "key file {name} must have mode 0600, has {mode:04o}"
+                "key file {name} must have mode 0600 or 0400, has {mode:04o}"
             )));
         }
     }
@@ -206,7 +206,7 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         let err = read(&path).err().unwrap();
-        assert!(err.0.contains("0600"), "{err}");
+        assert!(err.0.contains("0600 or 0400"), "{err}");
     }
 
     fn write_raw(name: &str, json: serde_json::Value) -> PathBuf {

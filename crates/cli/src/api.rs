@@ -2,6 +2,7 @@
 //! its session may call. No error message carries a key, token or envelope.
 
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -66,6 +67,15 @@ fn refused_proof(error: Error) -> Error {
         }
         other => other,
     }
+}
+
+/// A warning for a server URL that sends the token and keys unencrypted:
+/// `http://` is only for the local machine.
+pub fn insecure_server_warning(server: &str) -> Option<String> {
+    let uri: ureq::http::Uri = server.parse().ok()?;
+    let local = matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    (uri.scheme_str() == Some("http") && !local)
+        .then(|| format!("warning: {server} is not encrypted; use https"))
 }
 
 /// Standard base64 of exactly 32 bytes, as the server sends keys.
@@ -185,6 +195,9 @@ fn agent() -> Agent {
     Agent::config_builder()
         .tls_config(
             TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(Arc::new(
+                    rustls::crypto::aws_lc_rs::default_provider(),
+                ))
                 .root_certs(RootCerts::PlatformVerifier)
                 .build(),
         )
@@ -415,5 +428,27 @@ mod tests {
         ));
         assert_eq!(config.timeouts().global, Some(TIMEOUT));
         assert!(TIMEOUT < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn http_is_warned_about_except_for_this_machine() {
+        for url in [
+            "http://wirevault.example",
+            "http://10.0.0.5:3000/",
+            "http://localhost.evil.example",
+        ] {
+            assert!(
+                insecure_server_warning(url).is_some_and(|w| w.contains(url)),
+                "{url}"
+            );
+        }
+        for url in [
+            "https://wirevault.example",
+            "http://localhost:3000",
+            "http://127.0.0.1:9",
+            "http://[::1]:3000/",
+        ] {
+            assert_eq!(insecure_server_warning(url), None, "{url}");
+        }
     }
 }

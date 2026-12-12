@@ -1,6 +1,7 @@
 //! The `wirevault` binary: configuration errors end it with exit code 2
 //! before any request; a stop ends it with 0 even while the server hangs.
 
+use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -92,9 +93,13 @@ fn sigterm_ends_with_0_within_the_docker_grace_while_the_server_hangs() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     // Accepts every connection and never answers.
+    let (accepted, connected) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let held: Vec<_> = listener.incoming().collect();
-        drop(held);
+        let mut held = Vec::new();
+        for stream in listener.incoming() {
+            held.push(stream);
+            let _ = accepted.send(());
+        }
     });
     let path = temp("hanging.json");
     std::fs::write(
@@ -113,7 +118,8 @@ fn sigterm_ends_with_0_within_the_docker_grace_while_the_server_hangs() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_secs(1));
+    // The first request is in flight (the hanging server prints nothing).
+    connected.recv_timeout(Duration::from_secs(20)).unwrap();
     let start = Instant::now();
     let kill = Command::new("sh")
         .args(["-c", &format!("kill -TERM {}", child.id())])
@@ -204,7 +210,7 @@ fn provision_prints_the_fingerprint_of_a_membership_key_it_creates() {
     )
     .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_wirevault"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wirevault"))
         .args(["provision", "--key-file", path.to_str().unwrap()])
         .env_remove("WIREVAULT_KEY_FILE")
         .env_remove("WIREVAULT_INTERVAL")
@@ -219,19 +225,22 @@ fn provision_prints_the_fingerprint_of_a_membership_key_it_creates() {
         .unwrap()
         .try_into()
         .unwrap();
-    // The line follows the answer to the upload.
-    std::thread::sleep(Duration::from_secs(1));
+    // The line follows the answer to the upload: wait for it.
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let line = lines
+        .find(|l| {
+            l.as_ref()
+                .is_ok_and(|l| l.starts_with("membership key fingerprint"))
+        })
+        .unwrap()
+        .unwrap();
     Command::new("sh")
         .args(["-c", &format!("kill -TERM {}", child.id())])
         .status()
         .unwrap();
-    let out = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains(&format!(
-            "membership key fingerprint {}",
-            fingerprint(&public)
-        )),
-        "{stdout}"
+    child.wait().unwrap();
+    assert_eq!(
+        line,
+        format!("membership key fingerprint {}", fingerprint(&public))
     );
 }

@@ -2348,6 +2348,7 @@ dependencies = [
  "base64",
  "clap",
  "ctrlc",
+ "rustls",
  "serde",
  "serde_json",
  "ureq",
