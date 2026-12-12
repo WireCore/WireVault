@@ -15,6 +15,7 @@ import {
 	shot,
 	signIn,
 	submitCredentials,
+	submitUnlock,
 	test,
 	unlock,
 	watchCsp,
@@ -63,7 +64,7 @@ test('reload locks; unlock with master password works; wrong password shows an e
 }) => {
 	await signIn(page, ADMIN);
 	await shot(page, 'unlock');
-	await unlock(page, 'Wrong-Pw#1a2b3c4d5e6f');
+	await submitUnlock(page, 'Wrong-Pw#1a2b3c4d5e6f');
 	await expect(page.getByText('Wrong master password.')).toBeVisible();
 	await expect(page).toHaveURL(/\/unlock$/);
 	await unlock(page, MASTER_PASSWORD);

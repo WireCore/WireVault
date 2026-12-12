@@ -197,7 +197,13 @@ export async function signIn(page: Page, email: string) {
 	await expect(page).toHaveURL(/\/unlock$/);
 }
 
+// Unlocks and waits on the vault view for its first load (`vaultLoaded`).
 export async function unlock(page: Page, password: string) {
+	await submitUnlock(page, password);
+	await vaultLoaded(page);
+}
+// Only types the master password and submits it (a wrong one stays here).
+export async function submitUnlock(page: Page, password: string) {
 	await page.getByLabel('Master password', { exact: true }).fill(password);
 	await page.getByRole('button', { name: 'Unlock' }).click();
 }
@@ -219,14 +225,12 @@ export const row = (page: Page, title: string) =>
 export async function reopen(page: Page) {
 	await page.reload();
 	await unlock(page, MASTER_PASSWORD);
-	await vaultLoaded(page);
 }
 // A page load locks the vault; the session cookie stays. Unlocking syncs,
 // which also fulfils key requests and sets up recovery wraps.
 export async function begin(page: Page, password = MASTER_PASSWORD) {
 	await page.goto('/');
 	await unlock(page, password);
-	await vaultLoaded(page);
 }
 export async function newItem(page: Page, type: string, title: string) {
 	await page.getByTestId('new-item').selectOption(type);
