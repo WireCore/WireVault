@@ -1,6 +1,6 @@
 import type { Answer } from '@@/utils/candidates';
 import { detectForms, type DetectedForm } from '@@/utils/forms/detect';
-import { fill, type Values } from '@@/utils/forms/fill';
+import { fill, fillable, type Values } from '@@/utils/forms/fill';
 import type { Menu } from './inline-menu.content';
 
 const name = (el?: HTMLInputElement) => (el ? el.id || el.name : undefined);
@@ -119,13 +119,20 @@ export default defineContentScript({
 			const active = focused();
 			if (!document.hasFocus() || active instanceof HTMLIFrameElement)
 				return;
+			// Without a focused field: the first form shown in the window
+			// now (never scrolled to: that could bring a decoy into view).
+			const first = (f: DetectedForm) =>
+				(f.username ?? f.password ?? f.code)!;
 			const form =
-				formOf(active) ?? forms.find((f) => FILLED.has(f.kind));
+				formOf(active) ??
+				forms.find(
+					(f) => FILLED.has(f.kind) && fillable(first(f), shown?.host)
+				);
 			if (!form) return;
 			const field =
 				formOf(active) === form
 					? (active as HTMLInputElement)
-					: (form.username ?? form.password ?? form.code)!;
+					: first(form);
 			anchor = { form, field };
 			const reply = await send<Answer>({
 				type: 'wirevault:candidates',

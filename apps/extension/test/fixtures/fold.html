@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Sign in</title>
+	</head>
+	<body>
+		<!-- The first form in the page is far below the window; the second
+		     is in view (without `?only`). -->
+		<form action="fold.html" style="position: absolute; top: 3000px">
+			<input id="user-below" autocomplete="username" />
+			<input id="pass-below" type="password" />
+			<button>Sign in</button>
+		</form>
+		<form id="in-view" action="fold.html">
+			<input id="user" autocomplete="username" />
+			<input id="pass" type="password" />
+			<button>Sign in</button>
+		</form>
+		<script>
+			if (location.search === '?only')
+				document.getElementById('in-view').remove();
+		</script>
+	</body>
+</html>

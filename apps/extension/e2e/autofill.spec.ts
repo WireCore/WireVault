@@ -3,6 +3,7 @@ import {
 	expect,
 	test,
 	type BrowserContext,
+	type Locator,
 	type Page,
 	type Worker,
 } from '@playwright/test';
@@ -406,13 +407,36 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		const menu = (id: string) =>
 			page.locator(`wirevault-menu [data-testid="${id}"]`);
 		const items = menu('menu-item');
+		// The overlay ignores clicks in its first 300 ms (a page could lure
+		// them).
+		async function press(target: Locator) {
+			await target.waitFor();
+			await page.waitForTimeout(350);
+			await target.click();
+		}
 		// Picks an entry; on this http page every https entry asks first.
 		async function pick(title: string, confirm = true) {
-			await items.filter({ hasText: title }).click();
+			await press(items.filter({ hasText: title }));
 			if (!confirm) return;
 			await expect(menu('menu-downgrade')).toBeVisible();
-			await menu('menu-confirm').click();
+			await press(menu('menu-confirm'));
 		}
+		// Moves the overlay into a wrapper the page styles, as a page script
+		// could, or back (no style).
+		const wrap = (style: string) =>
+			page.evaluate((css) => {
+				const host = document.querySelector('wirevault-menu')!;
+				document.getElementById('wrap')?.remove();
+				if (!css) return void document.body.append(host);
+				const wrapper = document.createElement('div');
+				wrapper.id = 'wrap';
+				wrapper.setAttribute(
+					'style',
+					`position: fixed; inset: 0; ${css}`
+				);
+				document.body.append(wrapper);
+				wrapper.append(host);
+			}, style);
 
 		// Locked: the icon in the field opens the toolbar popup to unlock,
 		// the page gets nothing and no error (Review Focus 3); after
@@ -430,7 +454,7 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		await page.goto(at('bank.example', 'login.html'));
 		await page.locator('#user').click();
 		expect(await popups()).toBe(0);
-		await menu('menu-icon').click();
+		await press(menu('menu-icon'));
 		await expect.poll(popups).toBe(1);
 		await expect(items).toHaveCount(0);
 		expect(errors).toEqual([]);
@@ -447,10 +471,27 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		await expect(items).toHaveCount(1);
 		await menu('menu-search').fill('');
 
+		// A page cannot hide the overlay and lure clicks onto it: under a
+		// transparent or clipped ancestor, entry and question refuse them;
+		// back in plain view, the same clicks work.
+		for (const style of ['opacity: 0', 'clip-path: inset(0)']) {
+			await wrap(style);
+			await press(items.filter({ hasText: 'Bank Ann' }));
+			await expect(menu('menu-downgrade'), style).toHaveCount(0);
+		}
+		await wrap('');
+		await press(items.filter({ hasText: 'Bank Ann' }));
+		await expect(menu('menu-downgrade')).toBeVisible();
+		await wrap('opacity: 0');
+		await press(menu('menu-confirm'));
+		await page.waitForTimeout(500);
+		await expect(page.locator('#user')).toHaveValue('');
+		await wrap('');
+
 		// A whole period for the code that lands in the clipboard.
 		const left = 30_000 - (Date.now() % 30_000);
 		if (left < 8_000) await page.waitForTimeout(left + 100);
-		await pick('Bank Ann');
+		await press(menu('menu-confirm'));
 		await expect(page.locator('#user')).toHaveValue('ann@bank.test');
 		await expect(page.locator('#pass')).toHaveValue(
 			'Secret-of-ann@bank.test-9'
@@ -474,7 +515,7 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		// A framework's input that only listens to `input` events.
 		await page.goto(at('bank.example', 'react.html'));
 		await page.locator('#r-user').click();
-		await menu('menu-icon').click();
+		await press(menu('menu-icon'));
 		await pick('Bank Bob');
 		await expect(page.locator('#r-user')).toHaveAttribute(
 			'data-state',
@@ -501,6 +542,20 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		await expect(items).toHaveCount(2);
 		await expect(page.locator('#user')).toHaveValue('');
 
+		// Without a focused field the shortcut takes the first form in the
+		// window, not one below it; with none in the window it does nothing.
+		await page.goto(at('a.github.io', 'fold.html'));
+		await settled(worker, page);
+		await shortcut(worker, page.url());
+		await expect(page.locator('#user')).toHaveValue('a@pages.test');
+		await expect(page.locator('#user-below')).toHaveValue('');
+		await page.goto(at('bank.example', 'fold.html?only'));
+		await settled(worker, page);
+		await shortcut(worker, page.url());
+		await page.waitForTimeout(1000);
+		await expect(menu('menu-icon')).toHaveCount(0);
+		await expect(page.locator('#user-below')).toHaveValue('');
+
 		// Review Focus 1: a lookalike gets nothing, not by the shortcut either.
 		await page.goto(at('bank.example.evil.test', 'login.html'));
 		await settled(worker, page);
@@ -511,14 +566,14 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		// Multi-step: the user name, then on the next page only that entry.
 		await page.goto(at('bank.example', 'step1.html'));
 		await page.locator('#identifier').click();
-		await menu('menu-icon').click();
+		await press(menu('menu-icon'));
 		await pick('Bank Bob');
 		await expect(page.locator('#identifier')).toHaveValue('bob@bank.test');
 		await expect(page.locator('#hidden-pass')).toHaveValue('');
 		await page.locator('#identifier').press('Enter');
 		await page.waitForURL(/step2\.html/);
 		await page.locator('#pass').click();
-		await menu('menu-icon').click();
+		await press(menu('menu-icon'));
 		await expect(items).toHaveText([/Bank Bob/]);
 		await pick('Bank Bob');
 		await expect(page.locator('#pass')).toHaveValue(
@@ -528,7 +583,7 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		// A code field: the entries with a code, and the code goes in.
 		await page.goto(at('bank.example', 'code.html'));
 		await page.locator('#otp').click();
-		await menu('menu-icon').click();
+		await press(menu('menu-icon'));
 		await expect(items).toHaveText([/Bank Ann/]);
 		const before = 30_000 - (Date.now() % 30_000);
 		if (before < 8_000) await page.waitForTimeout(before + 100);
@@ -539,7 +594,7 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		// also those only the fill-time check sees (far right, clipped).
 		await page.goto(at('bank.example', 'honeypot.html'));
 		await page.locator('#user').click();
-		await menu('menu-icon').click();
+		await press(menu('menu-icon'));
 		await pick('Bank Bob');
 		await expect(page.locator('#user')).toHaveValue('bob@bank.test');
 		await expect(page.locator('#pass')).toHaveValue(
@@ -549,11 +604,11 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 			await expect(trap).toHaveValue('');
 		await page.goto(at('bank.example', 'decoy.html'));
 		await page.locator('#user').click();
-		await menu('menu-icon').click();
+		await press(menu('menu-icon'));
 		await pick('Bank Bob');
 		await expect(page.locator('#user')).toHaveValue('bob@bank.test');
 		await page.locator('#pass').click();
-		await menu('menu-icon').click();
+		await press(menu('menu-icon'));
 		await pick('Bank Bob');
 		await expect(page.locator('#pass')).toHaveValue(
 			'Secret-of-bob@bank.test-9'
@@ -582,9 +637,42 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 			'bank.example': {},
 			'ads.test': {},
 		});
+		// The spike's passkey relay (localhost, webauthn.io) passes only
+		// passkey requests: a page there reaches no autofill route.
+		await page.goto(`http://localhost:${fixtures.port}/login.html`);
+		await settled(worker, page);
+		expect(
+			await page.evaluate(async (id) => {
+				const got: unknown[] = [];
+				addEventListener('message', (e: MessageEvent) => {
+					const data = e.data as {
+						source?: string;
+						response?: unknown;
+					};
+					if (data?.source === 'wirevault-passkey-reply')
+						got.push(data.response ?? null);
+				});
+				for (const request of [
+					{ type: 'wirevault:candidates' },
+					{ type: 'wirevault:fill', id },
+					{ type: 'wirevault:fill', id, code: true },
+					{ type: 'wirevault:unlock' },
+					{ type: 'wirevault:menu' },
+				])
+					postMessage(
+						{ source: 'wirevault-passkey', id: 1, request },
+						location.origin
+					);
+				await new Promise((done) => setTimeout(done, 1500));
+				return got;
+			}, ads)
+		).toEqual([]);
+
+		await page.goto(at('bank.example', 'iframe.html'));
+		await settled(worker, page, 2);
 		const frame = page.frameLocator('#frame');
 		await frame.locator('#user').click();
-		await frame.locator('wirevault-menu [data-testid="menu-icon"]').click();
+		await press(frame.locator('wirevault-menu [data-testid="menu-icon"]'));
 		await expect(
 			frame.locator('wirevault-menu [data-testid="menu-empty"]')
 		).toBeVisible();
