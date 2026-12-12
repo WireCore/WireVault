@@ -126,7 +126,7 @@ local test package only). After the build it also checks both built manifests
 and scripts (`scripts/extension-check.mjs`): no `host_permissions`, no
 `localhost`, no `wirevault:forms` test route; it fails otherwise.
 
-The sources zip for Mozilla is made on the host, where git and node are, from a clean,
+The sources zip for Mozilla is made on the host, where git is, from a clean,
 committed checkout (it fails on uncommitted changes). It holds the tracked
 files of `HEAD` only (`git archive`), so untracked or ignored local files such
 as `secrets/` or `docker-compose.override.yml` can never be in it:
