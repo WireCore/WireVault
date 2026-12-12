@@ -17,11 +17,12 @@ The manual steps for Firefox and Edge are in [extension.md](extension.md#manual-
 ### How a call is answered
 
 - **Origin and relying party** come from the browser's `sender` (the frame's URL and the top page's), never from the page's message. The `rpId` must be the frame's host or a registrable suffix of it (by the public suffix list, never a public suffix itself). A foreign `rpId` goes to the browser without a question (it applies its own `rpId` and Related Origin Requests checks); WireVault signs nothing for it.
-- **Cross-origin frames**, `mediation: 'conditional'`, `pubKeyCredParams` without ES256 (`-7`), a locked vault, no matching passkey, passkeys switched off (globally or for the site, in the popup) and a declined question all go to the browser's own implementation, unchanged.
+- **Frames:** every frame from the calling one up to the top page must be of one origin (WireVault's answer says `crossOrigin: false`). The background compares the frame with the top page (from `sender`); the relay checks the frames between them, which its isolated world reads and page scripts cannot change (a frame of another origin cannot be read at all).
+- **Cross-origin frames**, requests over the relay's bounds (more than 64 credential ids, names over 256 characters and the like), `mediation: 'conditional'`, `pubKeyCredParams` without ES256 (`-7`), a locked vault, no matching passkey, passkeys switched off (globally or for the site, in the popup) and a declined question all go to the browser's own implementation, unchanged.
 - **The question** is shown in a closed shadow root. Nothing is created or signed before the user's trusted click there, through the same click gate as the autofill list (at least 300 ms visible and unstyled by the page).
 - **Create:** into an entry that fits the page (writable, fewer than 8 passkeys, not an `https` entry from an `http` page) or a new login entry in the default vault. "Never on this site" lets the browser answer there from then on.
 - **`excludeCredentials`:** if the vault holds one of them, the user is asked first; after the click the page gets `InvalidStateError`. Declined, the browser answers, as for any declined question, so a page cannot probe without the user.
-- **Abort:** an aborted `signal` gives `AbortError`, also while the question is open (it closes).
+- **Abort and timeout:** an aborted `signal` gives `AbortError`, also while the question is open (it closes). The page's `publicKey.timeout` (5 minutes without one) gives `NotAllowedError` and closes the question too, so an ignored question does not block the frame's next call. Aborted after the user's click, a passkey whose save has not begun is not saved.
 - **The answer:** attestation `none`; flags UP, UV, BE and BS (backup eligible and backed up, as the passkey syncs with the vault) and AT on creation; `authenticatorAttachment: 'platform'`, transports `['internal']`; `clientDataJSON` with `crossOrigin: false`; `toJSON()` and `getClientExtensionResults()` (`credProps` on request). The signature counter is always 0 and never written back, so a sign-in adds no version to the item's history.
 
 ### What the spike listed as must-fixes
@@ -41,8 +42,14 @@ The manual steps for Firefox and Edge are in [extension.md](extension.md#manual-
 ### Still open
 
 - Firefox and Edge are untested at runtime (checklist above): how the browser's own passkey UI (Firefox's sheet; Windows Hello and Microsoft account passkeys in Edge) interacts with the extension's question, and whether Firefox reports `sender.origin` for sandboxed frames (without it the background skips its sandbox check).
+
+Accepted, as they are:
+
 - The page gets a plain object, not a real `PublicKeyCredential` (`instanceof` is false).
-- The UV flag is always set, although the extension asks for no PIN or biometric at that moment.
+- The UV flag is always set, also for `userVerification: 'required'`, although the extension asks for no PIN or biometric at that moment: unlocking the vault with the master password counts as the verification.
+- A page can see the overlay's host element appear (not its closed shadow root), so a question on `get` tells it that the vault holds a passkey for its `rpId`; the browser's own sheet shows the same. The overlay is one host per frame, shared by the autofill script and the passkey relay.
+- Without a writable vault to save into, a `create` without an excluded credential goes to the browser at once, while one with an excluded credential in the vault shows the question first: the time to the answer differs. The question still needs the user's click before the page learns anything.
+- Passkeys saved with builds from before the Phase 3 final fixes may be refused by strict relying parties; only development data has them.
 - The signature counter is always 0 (as synced passkeys send), so a relying party cannot spot a cloned passkey by its counter.
 - No conditional UI (passkeys in the autofill list of a user name field).
 

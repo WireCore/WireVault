@@ -146,7 +146,7 @@ const header = async (rpId: string, flags: number) =>
 export function rawToDerSignature(raw: Uint8Array): Uint8Array {
 	const int = (b: Uint8Array): Uint8Array => {
 		let i = 0;
-		while (i < b.length - 1 && b[i] === 0) i++;
+		while (i < b.length - 1 && b.at(i) === 0) i++;
 		const v = b.slice(i);
 		const body = v[0] & 0x80 ? concat(Uint8Array.of(0), v) : v;
 		return concat(Uint8Array.of(0x02, body.length), body);

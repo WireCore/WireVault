@@ -39,6 +39,41 @@ test('the store build keeps the overlay in a closed shadow root, also on a page 
 	expect(menu.host!.shadowRoot).toBe(null);
 });
 
+test('one overlay per frame: the autofill script and the passkey relay share it, each with its own events', async () => {
+	document.body.innerHTML = '';
+	globalThis.wirevaultMenu = undefined;
+	// The closed shadow roots, for this test to look into.
+	const attach = vi.spyOn(Element.prototype, 'attachShadow');
+	const roots = () => attach.mock.results.map((r) => r.value as ShadowRoot);
+	inlineMenu.main({ onInvalidated: () => {}, options: {} } as never);
+	const autofill = { dismiss: vi.fn() };
+	const relay = { passkeyBrowser: vi.fn() };
+	const a = globalThis.wirevaultMenu!(autofill);
+	const b = globalThis.wirevaultMenu!(relay);
+	await vi.waitFor(() => expect(a.host?.isConnected).toBe(true));
+	expect(b.host).toBe(a.host);
+	expect(document.querySelectorAll('wirevault-menu')).toHaveLength(1);
+	expect(roots()).toHaveLength(1);
+
+	b.passkey({ kind: 'get', host: 'bank.example', passkeys: [] });
+	a.offer({
+		id: 'c1',
+		kind: 'save',
+		host: 'bank.example',
+		user: 'ann',
+		vaults: [{ id: 'p', name: 'Private' }],
+		vault: 'p',
+	});
+	await nextTick();
+	const button = (id: string) =>
+		roots()[0].querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+	button('passkey-browser').click();
+	button('save-dismiss').click();
+	expect(relay.passkeyBrowser).toHaveBeenCalledTimes(1);
+	expect(autofill.dismiss).toHaveBeenCalledTimes(1);
+	vi.restoreAllMocks();
+});
+
 const entry = (id: string, downgrade: Candidate['downgrade']): Candidate => ({
 	id,
 	title: `Title ${id}`,

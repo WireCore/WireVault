@@ -56,6 +56,6 @@ export function encodeCbor(value: CborValue): Uint8Array {
 }
 
 function compareBytes(a: Uint8Array, b: Uint8Array): number {
-	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
-	return 0;
+	const i = a.findIndex((x, j) => x !== b.at(j));
+	return i < 0 ? 0 : a.at(i)! - b.at(i)!;
 }

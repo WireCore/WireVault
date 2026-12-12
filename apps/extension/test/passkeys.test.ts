@@ -9,6 +9,7 @@ import { ApiError } from '@wirevault/client/lib/errors';
 import type { DecryptedItem, VaultInfo } from '@wirevault/client/stores/items';
 import { extras } from '../utils/extras';
 import {
+	abortPasskey,
 	askPasskey,
 	confirmPasskey,
 	passkeysOff,
@@ -352,6 +353,29 @@ test('create stores the key in the chosen entry or a new one before the page get
 	);
 	// Not offered: the browser.
 	expect(await confirm('ro')).toEqual({ browser: true });
+});
+
+test("create: aborted by the page after the click, nothing is saved (no orphan passkey); another frame's abort changes nothing", async () => {
+	const store = storeWith(entry('b', login('bob', BANK)));
+	const confirm = (choice: string, at = sender(BANK)) =>
+		confirmPasskey(at, createReq(), choice, open(store), check);
+
+	const aborted = confirm('b');
+	abortPasskey(sender(BANK));
+	expect(await aborted).toEqual({ error: 'NotAllowedError' });
+	const fresh = confirm('new');
+	abortPasskey(sender(BANK));
+	expect(await fresh).toEqual({ error: 'NotAllowedError' });
+	expect(store.save).not.toHaveBeenCalled();
+	expect(store.create).not.toHaveBeenCalled();
+
+	// Another frame's abort, or one after the call: the save goes on.
+	const other = confirm('b');
+	abortPasskey(sender('https://bank.example/frame', 3, BANK));
+	expect(await other).toEqual({ credential: expect.anything() });
+	abortPasskey(sender(BANK));
+	expect(await confirm('b')).toEqual({ credential: expect.anything() });
+	expect(store.save).toHaveBeenCalledTimes(2);
 });
 
 test('create: a refused save is said in the dialog, the page gets nothing', async () => {

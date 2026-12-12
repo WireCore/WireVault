@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, ref } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, NativeSelect } from '@wirecore/wirelayer-vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
@@ -60,11 +60,22 @@
 	);
 
 	const trusted = useClickGate(root, () => props.ask);
+	// After the first answer until the background's reply: a double click
+	// answers once. The question again (refused save) takes a click again.
+	const busy = ref(false);
+	watch(
+		() => props.ask,
+		() => (busy.value = false)
+	);
 	function pick(id: string, event: MouseEvent) {
-		if (trusted(event)) emit('pick', id);
+		if (busy.value || !trusted(event)) return;
+		busy.value = true;
+		emit('pick', id);
 	}
 	function off(event: MouseEvent) {
-		if (trusted(event)) emit('off');
+		if (busy.value || !trusted(event)) return;
+		busy.value = true;
+		emit('off');
 	}
 </script>
 

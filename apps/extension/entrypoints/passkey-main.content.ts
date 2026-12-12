@@ -16,16 +16,29 @@ export default defineContentScript({
 		const origGet = creds.get.bind(creds);
 		let next = 0;
 
+		// isView, not instanceof: an ArrayBuffer from another frame is of
+		// another realm.
 		const bytes = (b: BufferSource) =>
 			toB64url(
-				b instanceof ArrayBuffer
-					? new Uint8Array(b)
-					: new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
+				ArrayBuffer.isView(b)
+					? new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
+					: new Uint8Array(b)
 			);
+		// The page's timeout in ms, else 5 minutes (setTimeout's maximum at
+		// most).
+		const limit = (timeout: unknown) => {
+			const ms = Number(timeout);
+			return ms > 0 ? Math.min(ms, 2 ** 31 - 1) : 5 * 60_000;
+		};
 
 		// The relay's answer for `request`; an abort rejects with the
-		// signal's reason and closes the question.
-		const ask = (request: object, signal?: AbortSignal | null) =>
+		// signal's reason, the timeout with NotAllowedError (as the
+		// browser does), and both close the question.
+		const ask = (
+			request: object,
+			signal: AbortSignal | null | undefined,
+			timeout: number
+		) =>
 			new Promise<unknown>((resolve, reject) => {
 				const id = next++;
 				const post = (data: object) =>
@@ -34,8 +47,14 @@ export default defineContentScript({
 						'/'
 					);
 				const done = () => {
+					clearTimeout(timer);
 					window.removeEventListener('message', onReply);
 					signal?.removeEventListener('abort', onAbort);
+				};
+				const stop = (reason: Error) => {
+					done();
+					post({ abort: true });
+					reject(reason);
 				};
 				const onReply = (ev: MessageEvent) => {
 					const d = ev.data as
@@ -50,12 +69,18 @@ export default defineContentScript({
 					done();
 					resolve(d.response);
 				};
-				const onAbort = () => {
-					done();
-					post({ abort: true });
-					// As the browser does: the signal's reason, whatever it is.
-					reject(signal!.reason as Error);
-				};
+				// As the browser does: the signal's reason, whatever it is.
+				const onAbort = () => stop(signal!.reason as Error);
+				const timer = setTimeout(
+					() =>
+						stop(
+							new DOMException(
+								'The operation either timed out or was not allowed.',
+								'NotAllowedError'
+							)
+						),
+					timeout
+				);
 				window.addEventListener('message', onReply);
 				signal?.addEventListener('abort', onAbort);
 				post({ request });
@@ -74,10 +99,12 @@ export default defineContentScript({
 			const signal = options?.signal;
 			if (signal?.aborted) throw signal.reason;
 			let request: object;
+			let timeout: number;
 			try {
 				if (kind === 'create') {
 					const pk = (options as CredentialCreationOptions)
 						.publicKey!;
+					timeout = limit(pk.timeout);
 					request = {
 						type: 'create',
 						rpId: pk.rp.id ?? null,
@@ -96,6 +123,7 @@ export default defineContentScript({
 					};
 				} else {
 					const pk = (options as CredentialRequestOptions).publicKey!;
+					timeout = limit(pk.timeout);
 					request = {
 						type: 'get',
 						rpId: pk.rpId ?? null,
@@ -108,7 +136,10 @@ export default defineContentScript({
 			} catch {
 				return null;
 			}
-			const result = toCredential(await ask(request, signal), extensions);
+			const result = toCredential(
+				await ask(request, signal, timeout),
+				extensions
+			);
 			if (result instanceof DOMException) throw result;
 			return result;
 		}

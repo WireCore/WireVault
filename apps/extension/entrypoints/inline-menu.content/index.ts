@@ -65,9 +65,9 @@ export type Menu = {
 };
 
 declare global {
-	// From this script to the autofill script: the extension's content
-	// scripts share their world, the page has its own. Each caller gets its
-	// own overlay with the events it handles.
+	// From this script to the autofill script and the passkey relay: the
+	// extension's content scripts share their world, the page has its own.
+	// One overlay per frame; each caller adds the events it handles.
 	var wirevaultMenu: ((events: Partial<MenuEvents>) => Menu) | undefined;
 }
 
@@ -78,7 +78,13 @@ export default defineContentScript({
 		// Once per frame; a page element of that name (DOM clobbering) is
 		// not the overlay.
 		if (typeof globalThis.wirevaultMenu === 'function') return;
-		globalThis.wirevaultMenu = (events) => {
+		const events: Partial<MenuEvents> = {};
+		let menu: Menu | undefined;
+		globalThis.wirevaultMenu = (added) => {
+			Object.assign(events, added);
+			return (menu ??= create());
+		};
+		function create(): Menu {
 			const view = reactive<View>({
 				field: null,
 				candidates: null,
@@ -100,15 +106,16 @@ export default defineContentScript({
 				onMount(container) {
 					const app = createApp(InlineMenu, {
 						view,
-						onIcon: events.icon,
-						onPick: events.pick,
-						onGenerate: events.generate,
-						onSave: events.save,
-						onNever: events.never,
-						onDismiss: events.dismiss,
-						onPasskey: events.passkey,
-						onPasskeyOff: events.passkeyOff,
-						onPasskeyBrowser: events.passkeyBrowser,
+						// The caller's handler at the time of the event.
+						onIcon: () => events.icon?.(),
+						onPick: (id: string) => events.pick?.(id),
+						onGenerate: () => events.generate?.(),
+						onSave: (vault: string) => events.save?.(vault),
+						onNever: () => events.never?.(),
+						onDismiss: () => events.dismiss?.(),
+						onPasskey: (id: string) => events.passkey?.(id),
+						onPasskeyOff: () => events.passkeyOff?.(),
+						onPasskeyBrowser: () => events.passkeyBrowser?.(),
 						onClose: close,
 					});
 					app.use(i18n).mount(container);
@@ -169,6 +176,6 @@ export default defineContentScript({
 					view.passkey = ask;
 				},
 			};
-		};
+		}
 	},
 });
