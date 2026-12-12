@@ -151,6 +151,8 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await page.locator('#email').fill('dee@gen.test');
 		await icon('#new');
 		await press(overlay('menu-generate'));
+		// Filled once the background answered.
+		await expect(page.locator('#new')).toHaveValue(/^.{20}$/);
 		const made = await page.locator('#new').inputValue();
 		expect(made).toHaveLength(20);
 		await expect(page.locator('#repeat')).toHaveValue(made);

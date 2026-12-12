@@ -43,11 +43,22 @@
 
 	// A new question (after a 409) waits its 300 ms again.
 	const trusted = useClickGate(root, () => props.offer);
+	// After the first answer until the background's reply: a double click
+	// saves once. The question again (changed, refused) takes a click again.
+	const busy = ref(false);
+	watch(
+		() => props.offer,
+		() => (busy.value = false)
+	);
 	function confirm(event: MouseEvent) {
-		if (trusted(event)) emit('save', vault.value);
+		if (busy.value || !trusted(event)) return;
+		busy.value = true;
+		emit('save', vault.value);
 	}
 	function never(event: MouseEvent) {
-		if (trusted(event)) emit('never');
+		if (busy.value || !trusted(event)) return;
+		busy.value = true;
+		emit('never');
 	}
 </script>
 
@@ -81,12 +92,16 @@
 			data-testid="save-vault"
 		/>
 		<div class="flex flex-wrap gap-2">
-			<Button data-testid="save-confirm" @click="confirm">{{
-				t(`save.${offer.kind}Button`)
-			}}</Button>
+			<Button
+				data-testid="save-confirm"
+				:disabled="busy"
+				@click="confirm"
+				>{{ t(`save.${offer.kind}Button`) }}</Button
+			>
 			<Button
 				variant="secondary"
 				data-testid="save-never"
+				:disabled="busy"
 				@click="never"
 				>{{ t('save.never') }}</Button
 			>

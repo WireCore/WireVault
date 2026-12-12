@@ -17,7 +17,6 @@ import {
 	setPasskeysOn,
 	switchOff,
 	switchOn,
-	writeCounts,
 } from '../utils/passkeys';
 import type { Store } from '../utils/saving';
 import { createCredential, type PasskeyValue } from '../utils/webauthn';
@@ -197,30 +196,43 @@ const passkey = async (rpId = 'bank.example', name = 'ann@bank.example') =>
 		})
 	).value;
 
-test('a foreign rpId is refused before anything else; locked, switched off or not ES256 goes to the browser', async () => {
+test('a foreign rpId goes to the browser (its own rpId and Related Origin checks), never signed here; so do locked, switched off or not ES256', async () => {
 	const store = storeWith(entry('a', login('ann', BANK, [await passkey()])));
 	const ask = (url: string, request: object, vault = open(store)) =>
 		askPasskey(sender(url), request, vault, check);
 	const refused = { error: 'NotAllowedError' };
 	const browser = { browser: true };
 
-	expect(await ask('https://evil.test/', getReq())).toEqual(refused);
+	expect(await ask('https://evil.test/', getReq())).toEqual(browser);
 	expect(await ask('https://evil.test/', getReq(), open(null))).toEqual(
-		refused
+		browser
 	);
+	expect(await ask('https://evil.test/', createReq())).toEqual(browser);
 	// Only the typed request: its own origin claim is never read.
 	expect(
 		await ask('https://evil.test/', {
 			...getReq(),
 			origin: 'https://bank.example',
 		})
-	).toEqual(refused);
+	).toEqual(browser);
+	expect(
+		await confirmPasskey(
+			sender('https://evil.test/'),
+			getReq(),
+			(
+				store.items.get('a')!.item.sections[0].fields.at(-1)!
+					.value as PasskeyValue
+			).credentialId,
+			open(store),
+			check
+		)
+	).toEqual(browser);
 	expect(await ask(BANK, { type: 'fill', id: 'a' })).toEqual(refused);
 
 	expect(await ask(BANK, getReq(), open(null))).toEqual(browser);
 	expect(await ask(BANK, createReq({ algs: [-257] }))).toEqual(browser);
 	expect(await ask(BANK, getReq({ allow: ['AAAA'] }))).toEqual(browser);
-	expect(await ask(BANK, getReq({ rpId: 'other.example' }))).toEqual(refused);
+	expect(await ask(BANK, getReq({ rpId: 'other.example' }))).toEqual(browser);
 	expect(await ask('https://other.example/', getReq({ rpId: null }))).toEqual(
 		browser
 	);
@@ -355,7 +367,7 @@ test('create: a refused save is said in the dialog, the page gets nothing', asyn
 	).toEqual({ failed: { code: 'WC-SUS', details: { scope: 'org' } } });
 });
 
-test('get offers the passkeys of the rpId (and allowCredentials), signs with a counter that grows, also when saving fails', async () => {
+test('get offers the passkeys of the rpId (and allowCredentials), signs with counter 0 and writes nothing back', async () => {
 	const ann = await passkey();
 	const bob = await passkey('bank.example', 'bob');
 	const store = storeWith(
@@ -403,32 +415,20 @@ test('get offers the passkeys of the rpId (and allowCredentials), signs with a c
 				.value as PasskeyValue
 		).signCount;
 
-	expect(counter(await signIn())).toBe(1);
-	await writeCounts(store);
-	expect(stored()).toBe(1);
-
-	// WireCloud refuses the write: the sign-in still counts, the counter is
-	// kept (storage.session) and written on the next sync.
-	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-	store.save.mockRejectedValue(new ApiError('WC-SUS', 409));
-	const second = await signIn();
-	expect(counter(second)).toBe(2);
-	expect(JSON.stringify(second)).not.toContain(ann.privateKey);
-	await writeCounts(store);
-	expect(warn).toHaveBeenCalled();
-	expect(stored()).toBe(1);
-	expect(counter(await signIn())).toBe(3);
-	store.save.mockReset();
-	store.save.mockImplementation(async (draft: DecryptedItem) => {
-		store.items.set(draft.id, draft);
-		return draft;
-	});
-	await writeCounts(store);
-	expect(stored()).toBe(3);
-	// Nothing kept once written (a locked vault leaves storage.session empty).
+	// No counter (WebAuthn allows 0, as synced passkeys send): the entry is
+	// not written, so no version goes into its history, and nothing is kept
+	// in storage.session. The sign-in is a use: the auto-lock timer starts
+	// again.
+	const before = store.items.get('a');
+	const first = await signIn();
+	expect(counter(first)).toBe(0);
+	expect(JSON.stringify(first)).not.toContain(ann.privateKey);
+	expect(counter(await signIn())).toBe(0);
+	expect(store.save).not.toHaveBeenCalled();
+	expect(store.items.get('a')).toBe(before);
+	expect(stored()).toBe(0);
 	expect(await fakeBrowser.storage.session.get(null)).toEqual({});
-	expect(counter(await signIn())).toBe(4);
-	warn.mockRestore();
+	expect(await fakeBrowser.alarms.get('lock')).toBeDefined();
 
 	// Not one of the offered passkeys.
 	expect(

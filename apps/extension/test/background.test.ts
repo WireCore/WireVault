@@ -1,0 +1,207 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { initSync, type ItemJs } from '@wirevault/core-wasm';
+import { setCryptoBackend } from '@wirevault/client/crypto/cryptoApi';
+import { createInProcessBackend } from '@wirevault/client/crypto/inProcess';
+import type { DecryptedItem } from '@wirevault/client/stores/items';
+import background from '../entrypoints/background';
+import { server } from '../utils/session';
+import { resetIdb } from './idbMemory';
+
+// The background's routes as the browser calls them: an unlocked vault (the
+// background's own store) and the real core for matching.
+const store = vi.hoisted(() => {
+	const fake: {
+		items: Map<string, unknown>;
+		vaults: unknown[];
+		create?: unknown;
+		save?: unknown;
+	} = { items: new Map(), vaults: [] };
+	return fake;
+});
+vi.mock('@wirevault/client/stores/items', () => ({
+	useItemsStore: () => store,
+}));
+vi.mock('../utils/idb', () => import('./idbMemory'));
+vi.mock('../utils/vault', async () => {
+	const { extras } = await import('../utils/extras');
+	return {
+		opened: async () => true,
+		sync: async () => true,
+		startClient: () => {},
+		urlMatches: async (...args: Parameters<typeof extras.urlMatches>) =>
+			extras.urlMatches(...args),
+		isHttpDowngrade: async (value: string, page: string) =>
+			extras.isHttpDowngrade(value, page),
+	};
+});
+
+beforeAll(() => {
+	const wasm = readFileSync(
+		fileURLToPath(import.meta.resolve('@wirevault/core-wasm/core_bg.wasm'))
+	);
+	initSync({ module: wasm });
+	setCryptoBackend(() => createInProcessBackend(wasm));
+});
+
+const event = () => ({ addListener: () => {} });
+beforeEach(async () => {
+	resetIdb();
+	fakeBrowser.reset();
+	// What the fake browser lacks.
+	Object.assign(fakeBrowser.storage.session, {
+		setAccessLevel: async () => {},
+	});
+	Object.assign(fakeBrowser, {
+		idle: { onStateChanged: event() },
+		commands: { onCommand: event() },
+		permissions: {
+			contains: async () => false,
+			onAdded: event(),
+			onRemoved: event(),
+		},
+		scripting: {
+			getRegisteredContentScripts: async () => [],
+			executeScript: async () => [],
+		},
+	});
+	store.items = new Map(
+		[entry('bank', BANK), entry('web', SERVER)].map((e) => [e.id, e])
+	);
+	store.vaults = [{ id: 'p', name: '', role: 'manage', orgId: null }];
+	store.create = vi.fn(async () => entry('new', ''));
+	store.save = vi.fn(async (draft: DecryptedItem) => draft);
+	await server.setValue(SERVER);
+	background.main();
+});
+
+const BANK = 'https://bank.example';
+const SERVER = 'https://vault.example';
+
+const field = (id: string, type: string, role: string | null, value = '') => ({
+	id,
+	type,
+	role,
+	label: null,
+	value,
+});
+const login = (url: string): ItemJs => ({
+	type: 'login',
+	templateVersion: 1,
+	title: url,
+	sections: [
+		{
+			id: 'main',
+			label: null,
+			fields: [
+				field('username', 'text', 'username', 'ann'),
+				field('password', 'concealed', 'password', 'Secret-1'),
+				field('totp', 'totp', null, 'JBSWY3DPEHPK3PXP'),
+				field('url', 'url', null, url),
+			],
+		},
+	],
+});
+const entry = (id: string, url: string): DecryptedItem => ({
+	id,
+	vaultId: 'p',
+	revision: 1,
+	item: login(url),
+	deletedAt: null,
+	updatedAt: '2026-12-12T00:00:00Z',
+});
+const sender = (origin: string) =>
+	({
+		url: `${origin}/login`,
+		origin,
+		frameId: 0,
+		tab: { id: 7, url: `${origin}/login` },
+	}) as unknown as Browser.runtime.MessageSender;
+
+// A message from a content script; the route's answer, if it gives one.
+type Trigger = { trigger(...args: unknown[]): Promise<unknown[]> };
+const send = (message: object, from = sender(BANK)) =>
+	new Promise<unknown>((done) => {
+		void (fakeBrowser.runtime.onMessage as unknown as Trigger)
+			.trigger(message, from, done)
+			.then((answers) => {
+				if (!answers.includes(true)) done(undefined);
+			});
+	});
+// The route starts the timer without waiting for it.
+const lockTimer = async () => {
+	await new Promise((done) => setTimeout(done, 20));
+	return !!(await fakeBrowser.alarms.get('lock'));
+};
+
+test("the user's fill, code, generator, save and never restart the auto-lock timer; lookups do not", async () => {
+	expect(await send({ type: 'wirevault:candidates' })).toMatchObject({
+		state: 'unlocked',
+		candidates: [{ id: 'bank' }],
+	});
+	expect(await send({ type: 'wirevault:generator' })).toEqual({
+		state: 'unlocked',
+		offered: true,
+	});
+	expect(await send({ type: 'wirevault:offer' })).toBe(null);
+	// An id the frame is not offered fills nothing and is no use.
+	expect(await send({ type: 'wirevault:fill', id: 'web' })).toEqual({});
+	expect(await lockTimer()).toBe(false);
+
+	expect(
+		await send({ type: 'wirevault:fill', id: 'bank', code: true })
+	).toEqual({ code: expect.stringMatching(/^\d{6}$/) });
+	expect(await lockTimer()).toBe(true);
+
+	for (const action of [
+		{ type: 'wirevault:generate' },
+		{ type: 'wirevault:save' },
+		{ type: 'wirevault:never' },
+	]) {
+		await fakeBrowser.alarms.clearAll();
+		if (action.type !== 'wirevault:generate')
+			await send({
+				type: 'wirevault:submitted',
+				kind: 'login',
+				user: 'bob',
+				password: 'Secret-2',
+			});
+		expect(await send(action), action.type).not.toEqual({});
+		expect(await lockTimer(), action.type).toBe(true);
+	}
+	expect(store.create).toHaveBeenCalledOnce();
+});
+
+test('the connected WireVault web app itself gets no overlay, no entries, no generator and no save question', async () => {
+	const web = sender(SERVER);
+	expect(await send({ type: 'wirevault:menu' }, web)).toBe(false);
+	expect(await send({ type: 'wirevault:candidates' }, web)).toEqual({
+		state: 'unlocked',
+		candidates: [],
+	});
+	expect(await send({ type: 'wirevault:fill', id: 'web' }, web)).toEqual({});
+	expect(await send({ type: 'wirevault:generator' }, web)).toEqual({
+		state: 'unlocked',
+		offered: false,
+	});
+	expect(await send({ type: 'wirevault:generate' }, web)).toEqual({});
+	await send(
+		{
+			type: 'wirevault:submitted',
+			kind: 'register',
+			user: 'ann',
+			password: 'Master-1',
+		},
+		web
+	);
+	expect(await send({ type: 'wirevault:offer' }, web)).toBe(null);
+
+	// Any other site: as always.
+	expect(await send({ type: 'wirevault:menu' })).toBe(true);
+	expect(await send({ type: 'wirevault:fill', id: 'bank' })).toMatchObject({
+		user: 'ann',
+		password: 'Secret-1',
+	});
+});

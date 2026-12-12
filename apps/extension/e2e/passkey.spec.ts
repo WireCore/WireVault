@@ -165,7 +165,8 @@ test('saves a passkey in the vault and signs in with it; declined or locked goes
 		await expect(status).toHaveText('registered');
 		await expect(overlay(page)).toHaveCount(0);
 
-		// Sign in twice: the counter grows (the RP refuses one that does not).
+		// Sign in twice: counter 0 both times (no counter, which the RP
+		// accepts), nothing written back.
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await expect(overlay(page)).toHaveAttribute(
 			'aria-label',
@@ -173,19 +174,26 @@ test('saves a passkey in the vault and signs in with it; declined or locked goes
 		);
 		await press(page, 'passkey-confirm');
 		await expect(status).toHaveText('signed in');
-		const first = Number(await status.getAttribute('data-counter'));
-		expect(first).toBeGreaterThan(0);
+		await expect(status).toHaveAttribute('data-counter', '0');
+		await status.evaluate((el) => (el.textContent = 'idle'));
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await press(page, 'passkey-confirm');
-		await expect(status).toHaveAttribute('data-counter', String(first + 1));
 		await expect(status).toHaveText('signed in');
+		await expect(status).toHaveAttribute('data-counter', '0');
 		expect(await inBrowser()).toBe(0);
 
-		// In the vault (the web app shows it, never its key), not in
+		// In the vault (the web app shows it, never its key), unchanged by
+		// the sign-ins: no older version in its history. Not in
 		// storage.local.
 		await begin(web);
 		await row(web, 'localhost').click();
 		await expect(web.getByText('Website: localhost')).toBeVisible();
+		await web.getByTestId('history').click();
+		await expect(
+			web.getByText('There are no older versions.')
+		).toBeVisible();
+		await expect(web.getByTestId('history-version')).toHaveCount(0);
+		await web.keyboard.press('Escape');
 		const local = JSON.stringify(
 			await worker.evaluate(() => chrome.storage.local.get(null))
 		);
@@ -216,7 +224,7 @@ test('saves a passkey in the vault and signs in with it; declined or locked goes
 	}
 });
 
-test('refuses a foreign rpId without signing, an excluded credential only after a click, and an aborted call', async () => {
+test('hands a foreign rpId to the browser without signing, refuses an excluded credential only after a click, and an aborted call', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'wv-extension-'));
 	const fixtures = await serveFixtures();
 	const at = (host: string) => `http://${host}:${fixtures.port}`;
@@ -401,12 +409,15 @@ test('refuses a foreign rpId without signing, an excluded credential only after 
 			})
 		);
 
-		// Review Focus 5: evil.test asks for bank.example: refused, no
-		// question, nothing signed; a message that claims the bank's origin
-		// changes nothing (the background takes it from the browser).
+		// Review Focus 5: evil.test asks for bank.example: no question,
+		// nothing signed by WireVault; the browser answers by its own rpId
+		// checks and refuses too (its authenticator makes nothing). A
+		// message that claims the bank's origin changes nothing (the
+		// background takes it from the browser).
 		await page.goto(`${at('evil.test')}/noform.html`);
-		expect(await call('get')).toBe('NotAllowedError');
-		expect(await call('create')).toBe('NotAllowedError');
+		expect(await call('get')).toBe('SecurityError');
+		expect(await call('create')).toBe('SecurityError');
+		expect(await inBrowser()).toBe(1);
 		const forged = await page.evaluate(
 			(origin) =>
 				new Promise((done) => {
@@ -435,7 +446,7 @@ test('refuses a foreign rpId without signing, an excluded credential only after 
 				}),
 			at('bank.example')
 		);
-		expect(forged).toEqual({ error: 'NotAllowedError' });
+		expect(forged).toEqual({ browser: true });
 		await page.waitForTimeout(500);
 		await expect(overlay(page)).toHaveCount(0);
 		expect(errors).toEqual([]);

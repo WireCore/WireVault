@@ -6,23 +6,23 @@ Phase 0 showed in a spike that an extension can answer a page's WebAuthn calls i
 
 The extension wraps `navigator.credentials.create/get` in the page's own world (`passkey-main.content.ts`, registered at runtime with `world: 'MAIN'` at `document_start` in every frame) and relays the call through its isolated world (`passkey-relay.content.ts`) to the background (`utils/passkeys.ts`, `utils/webauthn.ts`), which makes and uses ES256 keys. Both scripts are registered only while the optional `<all_urls>` permission is granted; the popup asks for it ("Allow on all sites"). The private key is a `passkey` field of an encrypted vault item; keys are created and used in the background only, never in the page or in `storage.local`.
 
-| Browser                                 | Result                                                                                                                                                                                            |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Chromium (Playwright, headless)         | works: `apps/extension/e2e/passkey.spec.ts` and `flow.spec.ts` save, sign in (growing counter), fall back to the browser, refuse a foreign `rpId`, ask before `excludeCredentials`, honour aborts |
-| Firefox 140 or newer (Android 142), MV3 | pending, manual test                                                                                                                                                                              |
-| Edge                                    | pending, manual test                                                                                                                                                                              |
+| Browser                                 | Result                                                                                                                                                                                                                        |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chromium (Playwright, headless)         | works: `apps/extension/e2e/passkey.spec.ts` and `flow.spec.ts` save, sign in (counter 0, the entry unchanged), fall back to the browser, hand a foreign `rpId` to the browser, ask before `excludeCredentials`, honour aborts |
+| Firefox 140 or newer (Android 142), MV3 | pending, manual test                                                                                                                                                                                                          |
+| Edge                                    | pending, manual test                                                                                                                                                                                                          |
 
 The manual steps for Firefox and Edge are in [extension.md](extension.md#manual-test-checklist-firefox-and-edge) (steps 14 to 17, and 10 and 18 for the sandbox and storage checks).
 
 ### How a call is answered
 
-- **Origin and relying party** come from the browser's `sender` (the frame's URL and the top page's), never from the page's message. The `rpId` must be the frame's host or a registrable suffix of it (by the public suffix list, never a public suffix itself). A foreign `rpId` gets `NotAllowedError` without a question; nothing is signed.
+- **Origin and relying party** come from the browser's `sender` (the frame's URL and the top page's), never from the page's message. The `rpId` must be the frame's host or a registrable suffix of it (by the public suffix list, never a public suffix itself). A foreign `rpId` goes to the browser without a question (it applies its own `rpId` and Related Origin Requests checks); WireVault signs nothing for it.
 - **Cross-origin frames**, `mediation: 'conditional'`, `pubKeyCredParams` without ES256 (`-7`), a locked vault, no matching passkey, passkeys switched off (globally or for the site, in the popup) and a declined question all go to the browser's own implementation, unchanged.
 - **The question** is shown in a closed shadow root. Nothing is created or signed before the user's trusted click there, through the same click gate as the autofill list (at least 300 ms visible and unstyled by the page).
 - **Create:** into an entry that fits the page (writable, fewer than 8 passkeys, not an `https` entry from an `http` page) or a new login entry in the default vault. "Never on this site" lets the browser answer there from then on.
 - **`excludeCredentials`:** if the vault holds one of them, the user is asked first; after the click the page gets `InvalidStateError`. Declined, the browser answers, as for any declined question, so a page cannot probe without the user.
 - **Abort:** an aborted `signal` gives `AbortError`, also while the question is open (it closes).
-- **The answer:** attestation `none`; flags UP, UV, BE and BS (backup eligible and backed up, as the passkey syncs with the vault) and AT on creation; `authenticatorAttachment: 'platform'`, transports `['internal']`; `clientDataJSON` with `crossOrigin: false`; `toJSON()` and `getClientExtensionResults()` (`credProps` on request). The counter grows per signature; counts the vault is behind on are kept sealed in `storage.session` and written at the next sync.
+- **The answer:** attestation `none`; flags UP, UV, BE and BS (backup eligible and backed up, as the passkey syncs with the vault) and AT on creation; `authenticatorAttachment: 'platform'`, transports `['internal']`; `clientDataJSON` with `crossOrigin: false`; `toJSON()` and `getClientExtensionResults()` (`credProps` on request). The signature counter is always 0 and never written back, so a sign-in adds no version to the item's history.
 
 ### What the spike listed as must-fixes
 
@@ -43,8 +43,7 @@ The manual steps for Firefox and Edge are in [extension.md](extension.md#manual-
 - Firefox and Edge are untested at runtime (checklist above): how the browser's own passkey UI (Firefox's sheet; Windows Hello and Microsoft account passkeys in Edge) interacts with the extension's question, and whether Firefox reports `sender.origin` for sandboxed frames (without it the background skips its sandbox check).
 - The page gets a plain object, not a real `PublicKeyCredential` (`instanceof` is false).
 - The UV flag is always set, although the extension asks for no PIN or biometric at that moment.
-- Counters of one passkey used on several devices can collide (synced passkeys usually send 0); counts not yet synced are lost when the browser ends.
-- A foreign `rpId` is refused even with passkeys switched off, so Related Origin Requests do not reach the browser.
+- The signature counter is always 0 (as synced passkeys send), so a relying party cannot spot a cloned passkey by its counter.
 - No conditional UI (passkeys in the autofill list of a user name field).
 
 ## Phase 0 spike

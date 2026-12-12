@@ -2359,9 +2359,10 @@ in the history). An import never brings passkeys (`PASSKEY_NOT_IMPORTED`).
 
 What the extension answers a page: attestation `none`, flags UP, UV, BE and
 BS (backup eligible and backed up: the passkey syncs with the vault), AT on
-creation; `clientDataJSON` with `crossOrigin: false`. The counter grows by
-one per signature; the background keeps counts the vault is behind on in
-`storage.session` and writes them into the item at the next sync.
+creation; `clientDataJSON` with `crossOrigin: false`. The signature counter
+is always 0 (WebAuthn's "no counter", as synced passkeys send) and never
+written back: a sign-in changes nothing in the item and adds no history
+version.
 
 ### Extension session
 
@@ -2431,7 +2432,7 @@ session of its own through the web app:
   the page sent (from the user's trusted typing or the generated password,
   2 minutes from the last change) and the generated password of the tab
   (30 minutes from the last generation). Gone with the tab, at lock and once
-  used. Passkey counters not yet written to the vault are kept there too.
+  used.
 - **Settings** (`storage.local` or the extension's IndexedDB): server address,
   auto-lock minutes, the "never save on this site" hosts, passkeys on or off
   and the hosts where the browser answers passkey calls.
@@ -2474,10 +2475,15 @@ never as a page says.
   "Never on this site" is listed in the popup's settings and can be removed.
 - **Generator:** in registration and new-password fields of the page's own
   frames, 20 characters by the web app's defaults.
+- **The WireVault web app itself** (the connected server's origin, in the
+  frame or the top page): no overlay, no offers, no fill, no generator and
+  no save question there, so its master password never goes into the vault.
 - **Passkeys:** `navigator.credentials.create/get` are wrapped in the page's
   world. The relying party must be the frame's host or a registrable suffix
   of it (never a public suffix), checked against `sender`; a foreign `rpId`
-  is `NotAllowedError` without a question. Nothing is created or signed
+  goes to the browser without a question (it applies its own `rpId` and
+  Related Origin Requests checks), and WireVault never signs for it. Nothing
+  is created or signed
   before the user's trusted click in the question. Calls from cross-origin
   frames, `mediation: 'conditional'`, other algorithms than ES256, calls while
   locked, without a matching passkey, with passkeys switched off or declined go
@@ -2926,8 +2932,8 @@ failing.
   only after the user typed and sent).
 - **Passkeys:** the page gets a plain object, not a real
   `PublicKeyCredential` (`instanceof` is false); the UV flag is always set,
-  although the extension asks for no PIN or biometric at that moment; counters
-  of one passkey used on several devices can collide, and counts not yet
-  synced are lost when the browser ends.
+  although the extension asks for no PIN or biometric at that moment; the
+  signature counter is always 0 (as with synced passkeys), so a relying party
+  cannot spot a cloned passkey by its counter.
 - **`regex` entries on an `http` page** always ask before filling and are
   never updated from there.

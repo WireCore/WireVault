@@ -222,6 +222,27 @@ test('a 409 asks again with the reloaded entry, or not at all if it has the pass
 	expect(await write(sender(BANK), undefined, store, check)).toBe(null);
 });
 
+test('a second click while the first save runs saves nothing more', async () => {
+	const store = storeWith();
+	await sent('ann@bank.test', 'Secret-1');
+	let finish = () => {};
+	store.save.mockImplementationOnce(
+		(draft: DecryptedItem) =>
+			new Promise((done) => (finish = () => done(draft)))
+	);
+	const first = write(sender(BANK), 'p', store, check);
+	await vi.waitFor(() => expect(store.save).toHaveBeenCalledOnce());
+	expect(await write(sender(BANK), 'p', store, check)).toBe(null);
+	finish();
+	expect(await first).toBe(null);
+	expect(store.create).toHaveBeenCalledOnce();
+	expect(store.save).toHaveBeenCalledOnce();
+	// Another tab is not held up.
+	await sent('ann@bank.test', 'Secret-1', sender(BANK, 0, BANK, 8));
+	expect(await write(sender(BANK, 0, BANK, 8), 'p', store, check)).toBe(null);
+	expect(store.create).toHaveBeenCalledTimes(2);
+});
+
 test('a suspended area or a plan limit is said in the question; nothing is lost', async () => {
 	const store = storeWith();
 	await sent('ann@bank.test', 'Secret-1');

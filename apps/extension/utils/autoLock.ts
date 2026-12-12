@@ -11,8 +11,8 @@ export const autoLockMinutes = storage.defineItem<number>(
 
 const LOCK = 'lock';
 
-/// A use of the unlocked vault (popup, later autofill): the timer starts
-/// again. An alarm, so that it outlasts the service worker.
+/// A use of the unlocked vault (popup, fill, generator, save, passkey): the
+/// timer starts again. An alarm, so that it outlasts the service worker.
 export async function touch() {
 	const minutes = await autoLockMinutes.getValue();
 	if (!minutes) await browser.alarms.clear(LOCK);

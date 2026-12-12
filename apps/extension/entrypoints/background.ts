@@ -4,7 +4,7 @@ import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { createInProcessBackend } from '@wirevault/client/crypto/inProcess';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { fieldsOf, str } from '@wirevault/ui/itemText';
-import { onAlarm, onIdle } from '@@/utils/autoLock';
+import { onAlarm, onIdle, touch } from '@@/utils/autoLock';
 import {
 	candidates,
 	fillValues,
@@ -41,13 +41,8 @@ import {
 	type Offer,
 	type Store,
 } from '@@/utils/saving';
-import {
-	askPasskey,
-	confirmPasskey,
-	switchOff,
-	writeCounts,
-} from '@@/utils/passkeys';
-import { receiveConnect } from '@@/utils/session';
+import { askPasskey, confirmPasskey, switchOff } from '@@/utils/passkeys';
+import { onServer, receiveConnect } from '@@/utils/session';
 import { watchKey } from '@@/utils/unlocked';
 import {
 	isHttpDowngrade,
@@ -60,13 +55,11 @@ import {
 const SYNC = 'sync';
 
 // Syncing in the background (fulfils key requests, BAUPLAN 6.4); failures
-// (offline, a locked vault) wait for the next alarm. Passkey counters the
-// vault is behind on go with it.
+// (offline, a locked vault) wait for the next alarm.
 const syncNow = () =>
 	sync()
 		.then(async (open) => {
-			if (open) await writeCounts(useItemsStore());
-			else await browser.alarms.clear(SYNC);
+			if (!open) await browser.alarms.clear(SYNC);
 		})
 		.catch(() => {});
 
@@ -126,11 +119,14 @@ const hasCode = (item: ItemJs) =>
 // The entries a frame's sign-in form is offered, for the frame the browser
 // names as the sender; for a code field only those with a one-time code.
 // Locked, not connected or failing: nothing, and no error into the page.
+// None on the WireVault web app itself.
 async function answerFrame(
 	sender: Browser.runtime.MessageSender,
 	code: boolean
 ): Promise<Answer> {
 	try {
+		if (await onServer(sender))
+			return { state: 'unlocked', candidates: [] };
 		if (!(await opened())) return { state: 'locked' };
 		const found = await candidates(
 			[...useItemsStore().items.values()].filter(
@@ -165,6 +161,7 @@ async function fillFrame(
 	wantsCode: boolean
 ): Promise<Filled> {
 	try {
+		if (await onServer(sender)) return {};
 		if (!(await opened())) return { state: 'locked' };
 		const values = await fillValues(
 			useItemsStore().items,
@@ -173,6 +170,7 @@ async function fillFrame(
 			checks
 		);
 		if (!values) return {};
+		void touch();
 		const code = values.totp
 			? (
 					await cryptoApi
@@ -197,7 +195,8 @@ async function fillFrame(
 }
 
 // Whether the frame's registration or change form is offered the
-// generator: not in a foreign frame, where nothing could be saved.
+// generator: not in a foreign frame, where nothing could be saved, and not
+// on the WireVault web app itself (its master password).
 async function generatorFrame(
 	sender: Browser.runtime.MessageSender
 ): Promise<{ state: 'locked' } | { state: 'unlocked'; offered: boolean }> {
@@ -205,7 +204,9 @@ async function generatorFrame(
 		if (!(await opened())) return { state: 'locked' };
 		return {
 			state: 'unlocked',
-			offered: await ownFrame(pagesOf(sender), checks),
+			offered:
+				!(await onServer(sender)) &&
+				(await ownFrame(pagesOf(sender), checks)),
 		};
 	} catch {
 		return { state: 'locked' };
@@ -218,9 +219,12 @@ async function generateFrame(
 	sender: Browser.runtime.MessageSender
 ): Promise<{ password: string } | { state: 'locked' } | Record<string, never>> {
 	try {
+		if (await onServer(sender)) return {};
 		if (!(await opened())) return { state: 'locked' };
 		const password = await generate(sender, checks);
-		return password ? { password } : {};
+		if (!password) return {};
+		void touch();
+		return { password };
 	} catch {
 		return {};
 	}
@@ -377,10 +381,16 @@ export default defineBackground(() => {
 			void generateFrame(sender).then(reply);
 			return true;
 		}
+		// The answer: whether the autofill script may show it (not on the
+		// WireVault web app itself); the passkey relay uses it there too.
 		if (type === 'wirevault:menu') {
 			void injectMenu(sender)
 				.catch(() => {})
-				.then(() => reply(true));
+				.then(() => onServer(sender))
+				.then(
+					(own) => reply(!own),
+					() => reply(true)
+				);
 			return true;
 		}
 		if (type === 'wirevault:unlock') {
@@ -403,13 +413,18 @@ export default defineBackground(() => {
 		}
 		if (type === 'wirevault:save') {
 			const { vault } = msg as { vault?: unknown };
-			void offerFrame(sender, (store) =>
-				write(sender, vault, store, checks)
-			).then(reply);
+			void offerFrame(sender, (store) => {
+				void touch();
+				return write(sender, vault, store, checks);
+			}).then(reply);
 			return true;
 		}
 		if (type === 'wirevault:never') {
-			void neverHere(sender)
+			void pending(sender)
+				.then((kept) => {
+					if (kept) void touch();
+					return neverHere(sender);
+				})
 				.catch(() => {})
 				.then(() => reply(null));
 			return true;

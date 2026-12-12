@@ -268,6 +268,11 @@ happened instead), with the browser version and the date.
    the extension's details, "Site access") removes the scripts again (new
    page loads show no icon) and brings the action back. Result — Firefox: …
    Edge: …
+    - **Firefox closes the popup for the prompt:** Firefox may close the
+      popup while it shows the permission prompt. Check that granting still
+      registers the autofill script (a newly loaded fixture page shows the
+      icon) and that the connect tab of step 1 still opens. If either fails,
+      write down which. Result — Firefox, autofill script: … connect tab: …
 
 ### Fill (shadow DOM)
 
@@ -322,8 +327,8 @@ happened instead), with the browser version and the date.
 14. Registration: the script is registered with `world: 'MAIN'` at
     `document_start`. On `http://localhost:5174/`, "Register". Expected: the
     extension's question "Save the passkey in WireVault?"; after "Save" the
-    page shows `registered`; "Sign in" twice shows `signed in` with a growing
-    counter. Result — Firefox: … Edge: …
+    page shows `registered`; "Sign in" twice shows `signed in`, both times
+    with counter 0. Result — Firefox: … Edge: …
 15. Declined ("Not with WireVault") and locked: the browser's own passkey
     dialog answers. Write down whether the browser's dialog (Firefox's
     sheet; Edge's Windows Hello or Microsoft account passkeys) appears

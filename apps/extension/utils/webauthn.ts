@@ -134,15 +134,13 @@ const clientData = (type: string, challenge: string, origin: string) =>
 		JSON.stringify({ type, challenge, origin, crossOrigin: false })
 	);
 
-const header = async (rpId: string, flags: number, signCount: number) => {
-	const count = new Uint8Array(4);
-	new DataView(count.buffer).setUint32(0, signCount);
-	return concat(
+// The signature counter is always 0: WireVault keeps none.
+const header = async (rpId: string, flags: number) =>
+	concat(
 		await sha256(new TextEncoder().encode(rpId)),
 		Uint8Array.of(flags),
-		count
+		new Uint8Array(4)
 	);
-};
 
 /** WebCrypto gives raw r||s; WebAuthn wants an ASN.1 DER SEQUENCE of two INTEGERs. */
 export function rawToDerSignature(raw: Uint8Array): Uint8Array {
@@ -190,7 +188,7 @@ export async function createCredential(opts: {
 		])
 	);
 	const authData = concat(
-		await header(opts.rpId, UP | UV | BE | BS | AT, 0),
+		await header(opts.rpId, UP | UV | BE | BS | AT),
 		new Uint8Array(16),
 		Uint8Array.of(0, credentialId.length),
 		credentialId,
@@ -230,17 +228,15 @@ export async function createCredential(opts: {
 	};
 }
 
-/// Background: the assertion of `passkey` with counter `signCount`.
+/// Background: the assertion of `passkey`.
 export async function getAssertion(opts: {
 	origin: string;
 	challenge: string;
 	passkey: PasskeyValue;
-	signCount: number;
 }): Promise<SignedCredential> {
 	const authenticatorData = await header(
 		opts.passkey.rpId,
-		UP | UV | BE | BS,
-		opts.signCount
+		UP | UV | BE | BS
 	);
 	const clientDataJSON = clientData(
 		'webauthn.get',

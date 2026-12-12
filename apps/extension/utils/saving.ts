@@ -15,6 +15,7 @@ import {
 } from './candidates';
 import { forgetGenerated, wasGenerated } from './generator';
 import { idbItem } from './idb';
+import { onServer } from './session';
 import { tabSecrets } from './tabSecrets';
 
 /// Background: after a frame's sign-in, registration or change form was
@@ -79,7 +80,8 @@ const never = idbItem<string[]>('never');
 /// Keeps what a frame's form holds for its tab (the content script sends
 /// it when the user paused typing and when the form is sent), 2 minutes
 /// from the last time. A generated claim that no longer holds (the page
-/// changed the field) drops what was kept. Settles once done.
+/// changed the field) drops what was kept. Nothing on the WireVault web app
+/// itself. Settles once done.
 export function capture(
 	sender: Browser.runtime.MessageSender,
 	message: unknown
@@ -104,6 +106,7 @@ export function capture(
 	)
 		return capturing;
 	return queue(async () => {
+		if (await onServer(sender)) return;
 		// Not typed but filled: only the password generated for this tab
 		// and site.
 		if (
@@ -223,11 +226,29 @@ export const offerFor = async (
 	check: Checks
 ) => (await decide(sender, store, check))?.offer ?? null;
 
+// The tabs whose save runs.
+const writing = new Set<number>();
+
 /// After the user's trusted click: saves the kept login into `vault` (if
 /// offered, else the default) or updates the entry the background found
 /// (If-Match, the old version goes to the history). Null when done; else
-/// the question again, with what happened.
-export async function write(
+/// the question again, with what happened. A second click while the tab's
+/// save runs writes nothing more.
+export function write(
+	sender: Browser.runtime.MessageSender,
+	vault: unknown,
+	store: Store,
+	check: Checks
+): Promise<Offer | null> {
+	const tabId = sender.tab?.id;
+	if (tabId === undefined || writing.has(tabId)) return Promise.resolve(null);
+	writing.add(tabId);
+	return writeOnce(sender, vault, store, check).finally(() =>
+		writing.delete(tabId)
+	);
+}
+
+async function writeOnce(
 	sender: Browser.runtime.MessageSender,
 	vault: unknown,
 	store: Store,
