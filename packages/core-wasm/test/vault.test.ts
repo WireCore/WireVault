@@ -229,12 +229,14 @@ test('generatePassword respects options; generateSshKey(ed25519) has SHA256 fing
 	expect(() => generateSshKey('dsa', '')).toThrow();
 });
 
-test('no export returns raw secret key bytes except the unsafe* test helpers', () => {
+test('no export returns raw secret key bytes except the unsafe* helpers', () => {
 	const names = Object.keys(wasm);
 	expect(names).not.toContain('seal');
 	expect(names).not.toContain('wrapKey');
 	expect(names.filter((n) => n.startsWith('unsafe')).sort()).toEqual([
 		'unsafeDeriveKey',
+		// The extension's hand-over of the account key (handOver.test.ts).
+		'unsafeExportKey',
 		'unsafeGenerateKeyPair',
 		'unsafeKeyHandle',
 		'unsafeOpen',

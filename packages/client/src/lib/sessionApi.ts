@@ -23,7 +23,7 @@ export const revokeOtherSessions = () =>
 /// A new session for the browser extension (needs a fresh sign-in, else 403
 /// A-RA). The token is in this answer only.
 export const createExtensionSession = () =>
-	apiFetch<{ token: string; sessionId: string }>(
+	apiFetch<{ token: string; sessionId: string; userId: string }>(
 		'/api/v1/extension/sessions',
 		{ method: 'POST' }
 	);

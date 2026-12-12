@@ -31,6 +31,8 @@ export default defineConfig({
 				WEB_ROOT: 'apps/web/dist',
 				HIBP_MODE: 'offline',
 				HIBP_DATA_DIR: 'apps/web/e2e/fixtures/hibp',
+				// Several browsers share one address (vault.spec.ts).
+				RATE_LIMIT_MAX: '6000',
 				LOG_LEVEL: 'warn',
 				PUBLIC_URL: 'http://localhost:8080',
 				SERVER_PORT: '8080',

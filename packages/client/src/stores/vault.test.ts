@@ -81,6 +81,7 @@ vi.mock('../lib/authClient', () => ({
 	},
 }));
 
+import type { StoredKeys } from '../lib/keysApi';
 import { orgCall } from '../lib/orgAuth';
 import { useSessionStore } from './session';
 import { useItemsStore } from './items';
@@ -407,6 +408,50 @@ test('unlock runs the possession proof before loading items', async () => {
 		keyId: 1,
 		dataKeyWrap: null,
 	});
+});
+
+const adopted = (): StoredKeys => ({
+	...passwordWrap(),
+	wraps: [],
+	dataKeyWrap: null,
+	pending: null,
+	sealed: [],
+});
+
+test('adopt opens the vault with a key unlocked elsewhere: no proof, no page auto-lock, and a lock without a page', async () => {
+	vi.useFakeTimers();
+	const vault = store();
+	const listen = vi.spyOn(document, 'addEventListener');
+	await vault.adopt(3, { ...adopted(), dataKeyWrap: 'dk' });
+	expect(vault.status).toBe('unlocked');
+	expect(vault.unlockedKeys()).toEqual({
+		handle: 3,
+		publicKey: new Uint8Array(32).fill(7),
+		keyId: 1,
+		dataKeyWrap: 'dk',
+	});
+	// The session's proof comes with the first call that needs it.
+	expect(vaultApi.proofChallenge).not.toHaveBeenCalled();
+	expect(listen).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(60 * 60_000);
+	expect(crypto.lockAll).not.toHaveBeenCalled();
+	// The extension's service worker has no document.
+	vi.stubGlobal('document', undefined);
+	try {
+		await vault.lock();
+	} finally {
+		vi.unstubAllGlobals();
+	}
+	expect(vault.status).toBe('locked');
+	listen.mockRestore();
+});
+
+test('adopt refuses a key that is not the account key and frees its handle', async () => {
+	const vault = store();
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(8));
+	await expect(vault.adopt(4, adopted())).rejects.toThrow('KEY_MISMATCH');
+	expect(crypto.releaseKey).toHaveBeenCalledWith(4);
+	expect(vault.status).toBe('locked');
 });
 
 test('a failed proof releases the handle and leaves the vault locked', async () => {

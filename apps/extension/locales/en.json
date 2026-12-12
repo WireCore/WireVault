@@ -9,5 +9,23 @@
 	"expired": "The session for {server} has ended.",
 	"reconnect": "Reconnect",
 	"disconnect": "Disconnect",
-	"failed": "That did not work. Please try again."
+	"failed": "That did not work. Please try again.",
+	"masterPassword": "Master password",
+	"unlock": "Unlock",
+	"wrongPassword": "Wrong master password.",
+	"lock": "Lock",
+	"search": "Search",
+	"noItems": "No items found.",
+	"back": "Back",
+	"openWeb": "Open in WireVault",
+	"thisPage": "This page",
+	"offline": "Offline: you see the last synced state.",
+	"autoLock": "Lock after minutes without use",
+	"autoLockBrowser": "Only when the browser closes",
+	"items": "Items",
+	"vault": {
+		"defaultName": "Private",
+		"unreadableName": "Unreadable vault name",
+		"untitled": "(untitled)"
+	}
 }

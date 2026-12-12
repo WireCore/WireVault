@@ -154,7 +154,12 @@ export const useVaultStore = defineStore('vault', () => {
 	}
 
 	// `keys`: what the server said about the opened key (none after setup).
-	async function unlocked(handle: number, keys?: StoredKeys) {
+	// `autoLock`: the page's idle timer; the extension locks by itself.
+	async function unlocked(
+		handle: number,
+		keys?: StoredKeys,
+		autoLock = true
+	) {
 		let key: Uint8Array;
 		try {
 			key = await cryptoApi.publicKeyOf(handle);
@@ -174,8 +179,22 @@ export const useVaultStore = defineStore('vault', () => {
 		keyChanged.value = false;
 		rotateUnknown.value = false;
 		status.value = 'unlocked';
-		startAutoLock();
+		if (autoLock) startAutoLock();
 		useOrgsStore().start();
+	}
+
+	/// For the browser extension: opens the vault with the account key its
+	/// popup unlocked and handed over (`handle`, imported into this backend).
+	/// The session's proof comes with the first call that needs it
+	/// (`withProof`); the extension locks by itself (alarms, idle).
+	async function adopt(handle: number, keys: StoredKeys) {
+		const key = await cryptoApi.publicKeyOf(handle).catch(() => undefined);
+		if (!key || toB64(key) !== toB64(keys.publicKey)) {
+			await Promise.resolve(cryptoApi.releaseKey(handle)).catch(() => {});
+			throw new Error('KEY_MISMATCH');
+		}
+		await unlocked(handle, keys, false);
+		useRecoveryStore().pending = keys.pending;
 	}
 
 	// Email and name count as guessable input.
@@ -892,6 +911,8 @@ export const useVaultStore = defineStore('vault', () => {
 
 	function stopAutoLock() {
 		clearTimeout(idleTimer);
+		// The extension's service worker has no page (and no listeners).
+		if (typeof document === 'undefined') return;
 		document.removeEventListener('pointerdown', onActivity, true);
 		document.removeEventListener('keydown', onActivity, true);
 		document.removeEventListener('visibilitychange', onVisibility);
@@ -911,6 +932,7 @@ export const useVaultStore = defineStore('vault', () => {
 		reset,
 		setup,
 		unlock,
+		adopt,
 		recover,
 		changeMasterPassword,
 		regenerateRecoveryCodes,

@@ -1,17 +1,17 @@
 import { createApp } from 'vue';
-import { createI18n } from 'vue-i18n';
+import { createPinia } from 'pinia';
+import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
+import { i18n } from '@@/utils/i18n';
+import { startClient } from '@@/utils/vault';
 import './style.css';
 import App from './App.vue';
-import de from '@@/locales/de.json';
-import en from '@@/locales/en.json';
 
-createApp(App)
-	.use(
-		createI18n({
-			legacy: false,
-			locale: navigator.language.startsWith('de') ? 'de' : 'en',
-			fallbackLocale: 'en',
-			messages: { en, de },
+// The popup's crypto runs in a worker: unlocking is Argon2id.
+startClient(() =>
+	createWorkerClient(
+		new Worker(new URL('../../workers/crypto.worker.ts', import.meta.url), {
+			type: 'module',
 		})
 	)
-	.mount('#app');
+);
+createApp(App).use(createPinia()).use(i18n).mount('#app');

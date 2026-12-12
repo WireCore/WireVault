@@ -2,19 +2,63 @@
 	import { onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, Field, Input } from '@wirecore/wirelayer-vue';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
+	import { useErrorText } from '@wirevault/ui/errorText';
+	import { touch } from '@@/utils/autoLock';
 	import { hostPattern, serverOrigin } from '@@/utils/connect';
+	import { isOffline } from '@@/utils/offline';
 	import { connect, disconnect, status, type Status } from '@@/utils/session';
+	import { restore, unlock } from '@@/utils/vault';
+	import VaultView from './VaultView.vue';
 
-	// Connect, connected, disconnect. Unlocking comes with the vault (T6).
+	// Connect, unlock, then the vault.
 	const { t } = useI18n();
+	const errorText = useErrorText();
+	const vault = useVaultStore();
+	const items = useItemsStore();
 	const current = ref<Status | null>(null);
 	const address = ref('');
+	const password = ref('');
 	const error = ref('');
 	const busy = ref(false);
+	const offline = ref(false);
+
+	// Syncs (at most every 30 s, utils/offline.ts) and decrypts here.
+	async function load() {
+		await items.load();
+		offline.value = isOffline();
+	}
 
 	async function refresh() {
 		current.value = await status();
 		address.value = current.value.server ?? address.value;
+		if (current.value.state !== 'connected') return;
+		try {
+			if (await restore()) {
+				await touch();
+				await load();
+			}
+		} catch (e) {
+			error.value = errorText(e);
+		}
+	}
+
+	async function submit() {
+		error.value = '';
+		busy.value = true;
+		try {
+			await unlock(password.value);
+			password.value = '';
+			await load();
+		} catch (e) {
+			error.value =
+				(e as Error).message === 'DECRYPT_FAILED'
+					? t('wrongPassword')
+					: errorText(e);
+		} finally {
+			busy.value = false;
+		}
 	}
 
 	// The permission request must come straight from the click (Firefox),
@@ -58,16 +102,40 @@
 			error
 		}}</Alert>
 		<template v-if="current?.state === 'connected'">
-			<p data-testid="connected">
-				{{ t('connected', { server: host(current.server) }) }}
-			</p>
-			<Button
-				variant="secondary"
-				:loading="busy"
-				data-testid="disconnect"
-				@click="stop"
-				>{{ t('disconnect') }}</Button
-			>
+			<VaultView
+				v-if="vault.status === 'unlocked'"
+				:server="current.server ?? ''"
+				:offline="offline"
+			/>
+			<template v-else>
+				<p data-testid="connected">
+					{{ t('connected', { server: host(current.server) }) }}
+				</p>
+				<form
+					class="flex flex-col gap-4"
+					data-testid="unlock-form"
+					@submit.prevent="submit"
+				>
+					<Field :label="t('masterPassword')">
+						<Input
+							v-model="password"
+							type="password"
+							autocomplete="current-password"
+							required
+						/>
+					</Field>
+					<Button type="submit" :loading="busy">{{
+						t('unlock')
+					}}</Button>
+				</form>
+				<Button
+					variant="secondary"
+					:loading="busy"
+					data-testid="disconnect"
+					@click="stop"
+					>{{ t('disconnect') }}</Button
+				>
+			</template>
 		</template>
 		<template v-else-if="current?.state === 'expired'">
 			<Alert status="warn" data-testid="expired">{{

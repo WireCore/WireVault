@@ -26,11 +26,17 @@
 		reauth.value = false;
 		busy.value = true;
 		try {
-			const { token, sessionId } = await createExtensionSession();
+			const { token, sessionId, userId } = await createExtensionSession();
 			state.value = 'waiting';
 			const origin = window.location.origin;
 			window.postMessage(
-				{ type: 'wirevault:connect', token, sessionId, server: origin },
+				{
+					type: 'wirevault:connect',
+					token,
+					sessionId,
+					userId,
+					server: origin,
+				},
 				origin
 			);
 		} catch (e) {

@@ -2,13 +2,20 @@ import { storage } from 'wxt/utils/storage';
 import { apiFetch, setTransport } from '@wirevault/client/lib/http';
 import { revokeSession } from '@wirevault/client/lib/sessionApi';
 import { acceptConnect, hostPattern } from './connect';
+import { cache } from './offline';
+import { clearKey } from './unlocked';
 
 /// The extension's connection to a WireVault server: the server origin the
 /// user entered, and once the web app handed it over, the session. The token
 /// stays in `storage.local` so that syncing works after a browser restart;
 /// without the master password it opens no data.
 
-export type Connection = { server: string; token: string; sessionId: string };
+export type Connection = {
+	server: string;
+	token: string;
+	sessionId: string;
+	userId: string;
+};
 export type Status = {
 	server: string | null;
 	state: 'disconnected' | 'connected' | 'expired';
@@ -21,6 +28,10 @@ export const connection = storage.defineItem<Connection | null>(
 	'local:connection',
 	{ fallback: null }
 );
+// The origin of the connect in progress: only then is a token taken.
+const connecting = storage.defineItem<string | null>('session:connecting', {
+	fallback: null,
+});
 
 const SCRIPT_ID = 'connect';
 
@@ -47,7 +58,7 @@ async function unregisterConnectScript() {
 }
 
 /// API calls with the session's own token against its server.
-function use(current: Connection) {
+export function use(current: Connection) {
 	setTransport(current.server, {
 		kind: 'bearer',
 		token: () => current.token,
@@ -59,20 +70,23 @@ function use(current: Connection) {
 export async function connect(origin: string) {
 	await disconnect();
 	await server.setValue(origin);
+	await connecting.setValue(origin);
 	await registerConnectScript(origin);
 	await browser.tabs.create({ url: `${origin}/connect-extension` });
 }
 
-/// Background: the token the connect script passed on, kept only if it
-/// comes from the pending server's exact origin.
+/// Background: the token the connect script passed on, kept only while a
+/// connect is in progress and only if it comes from that server's exact
+/// origin.
 export async function receiveConnect(
 	message: unknown,
 	sender: Browser.runtime.MessageSender
 ) {
-	const origin = await server.getValue();
+	const origin = await connecting.getValue();
 	const accepted = acceptConnect(message, sender.origin, origin);
 	if (!origin || !accepted) return { ok: false };
 	await connection.setValue({ server: origin, ...accepted });
+	await connecting.removeValue();
 	await unregisterConnectScript();
 	return { ok: true };
 }
@@ -96,8 +110,10 @@ export async function status(): Promise<Status> {
 	return { server: origin, state: 'connected' };
 }
 
-/// Ends the session at the server and forgets everything local.
+/// Ends the session at the server and forgets everything local: locked, no
+/// offline copy.
 export async function disconnect() {
+	await clearKey();
 	const current = await connection.getValue();
 	if (current) {
 		use(current);
@@ -106,5 +122,7 @@ export async function disconnect() {
 	}
 	await connection.removeValue();
 	await server.removeValue();
+	await connecting.removeValue();
+	await cache.removeValue();
 	await unregisterConnectScript();
 }

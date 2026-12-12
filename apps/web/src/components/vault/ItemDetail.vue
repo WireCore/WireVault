@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref, watch } from 'vue';
+	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -8,8 +8,6 @@
 		TagsInput,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
-	import type { ItemJs, SectionJs } from '@wirevault/core-wasm';
-	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
 		useItemsStore,
@@ -19,7 +17,8 @@
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldView from './FieldView.vue';
 	import HistoryDialog from './HistoryDialog.vue';
-	import { plain, useTypeLabels } from '@wirevault/ui/itemTypes';
+	import ItemFields from '@wirevault/ui/ItemFields.vue';
+	import { useTypeLabels } from '@wirevault/ui/itemTypes';
 	import { NO_META, canWrite, folderOptions } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
@@ -70,49 +69,10 @@
 		if (sure) await run(() => items.purge(props.entry.id));
 	};
 
-	const { template, fieldLabel, sectionLabel, typeName } = useTypeLabels(
+	const { typeName } = useTypeLabels(
 		() => props.entry.item.type,
 		() => props.entry.vaultId
 	);
-	// The item as shown: brought up to its readable template (display only,
-	// nothing is saved).
-	const item = ref<ItemJs>(props.entry.item);
-	let reconciling = 0;
-	watch(
-		[() => props.entry.item, template],
-		async ([stored, def]) => {
-			const mine = ++reconciling;
-			item.value = stored;
-			if (!def) return;
-			const reconciled = await cryptoApi
-				.reconcileItem(plain(stored), plain(def))
-				.catch(() => stored);
-			if (mine === reconciling) item.value = reconciled;
-		},
-		{ immediate: true }
-	);
-	// Only empty values of known text-like types stay out; unknown types
-	// always show the notice and a boolean `false` shows as "No".
-	const TEXT_LIKE = [
-		'text',
-		'concealed',
-		'url',
-		'email',
-		'phone',
-		'number',
-		'multiline',
-		'totp',
-		'reference',
-		'date',
-		'monthYear',
-		'select',
-	];
-	const shown = (s: SectionJs) =>
-		s.fields.filter(
-			(f) =>
-				!TEXT_LIKE.includes(f.type) ||
-				(f.value !== '' && f.value !== null && f.value !== undefined)
-		);
 </script>
 
 <template>
@@ -195,24 +155,17 @@
 			/>
 			<CollectionAssign :entry="entry" />
 		</section>
-		<section
-			v-for="section in item.sections"
-			:key="section.id"
-			class="flex flex-col gap-3"
-		>
-			<h3 v-if="sectionLabel(section)" class="font-semibold">
-				{{ sectionLabel(section) }}
-			</h3>
-			<FieldView
-				v-for="field in shown(section)"
-				:key="field.id"
-				:field="field"
-				:label="fieldLabel(field)"
-				:title="entry.item.title"
-				:leak="health.notices.get(entry.id)?.get(field.id)"
-				@copied="emit('copied')"
-			/>
-		</section>
+		<ItemFields :entry="entry">
+			<template #field="{ field, label }">
+				<FieldView
+					:field="field"
+					:label="label"
+					:title="entry.item.title"
+					:leak="health.notices.get(entry.id)?.get(field.id)"
+					@copied="emit('copied')"
+				/>
+			</template>
+		</ItemFields>
 		<HistoryDialog
 			v-if="!entry.deletedAt"
 			v-model:open="historyOpen"

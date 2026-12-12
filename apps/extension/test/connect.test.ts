@@ -12,6 +12,7 @@ const message = {
 	type: 'wirevault:connect',
 	token: 'tok.sig',
 	sessionId: 's1',
+	userId: 'u1',
 	server: SERVER,
 };
 
@@ -68,6 +69,7 @@ test('the background accepts only the exact server origin, from the sender and t
 	expect(acceptConnect(ok, server, server)).toEqual({
 		token: 'tok.sig',
 		sessionId: 's1',
+		userId: 'u1',
 	});
 	// The match pattern ignores the port; this check does not.
 	expect(acceptConnect(ok, 'https://vault.example:8443', server)).toBeNull();
@@ -85,6 +87,7 @@ test('the background accepts only the exact server origin, from the sender and t
 	expect(acceptConnect({ ...ok, type: 'x' }, server, server)).toBeNull();
 	expect(acceptConnect({ ...ok, token: '' }, server, server)).toBeNull();
 	expect(acceptConnect({ ...ok, sessionId: 5 }, server, server)).toBeNull();
+	expect(acceptConnect({ ...ok, userId: '' }, server, server)).toBeNull();
 	expect(acceptConnect(null, server, server)).toBeNull();
 });
 

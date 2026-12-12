@@ -25,7 +25,7 @@ import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 import { useSessionStore } from '@wirevault/client/stores/session';
 
 const TOKEN = 'raw-token.signature';
-const created = { token: TOKEN, sessionId: 's1' };
+const created = { token: TOKEN, sessionId: 's1', userId: 'u1' };
 let posted: MockInstance;
 
 async function mountView() {
@@ -98,6 +98,7 @@ test('posts the token to its own origin only and shows success only after the ex
 			type: 'wirevault:connect',
 			token: TOKEN,
 			sessionId: 's1',
+			userId: 'u1',
 			server: window.location.origin,
 		},
 		window.location.origin

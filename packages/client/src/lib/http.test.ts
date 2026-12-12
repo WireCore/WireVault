@@ -1,6 +1,11 @@
 import { expect, test, vi } from 'vitest';
 import { ApiError } from './errors';
-import { apiFetch, setTransport, setUnauthenticatedHandler } from './http';
+import {
+	apiFetch,
+	setFetch,
+	setTransport,
+	setUnauthenticatedHandler,
+} from './http';
 
 const reply = (body: unknown, status: number) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -109,4 +114,18 @@ test('cookie: same origin, no Authorization header', async () => {
 	];
 	expect(url).toBe('/api/v1/sync');
 	expect(init.headers).toEqual({});
+});
+
+test('a host fetch (the offline cache of the extension) takes every API call', async () => {
+	const host = vi.fn(() => reply({ ok: 1 }, 200));
+	const global = vi.fn(() => reply({}, 500));
+	vi.stubGlobal('fetch', global);
+	setFetch(host);
+	try {
+		expect(await apiFetch('/api/v1/sync')).toEqual({ ok: 1 });
+	} finally {
+		setFetch(undefined);
+	}
+	expect(host).toHaveBeenCalledOnce();
+	expect(global).not.toHaveBeenCalled();
 });
