@@ -230,6 +230,22 @@ fn regex_matches_whole_url_and_invalid_never_matches() {
 }
 
 #[test]
+fn regex_results_stay_the_same_from_the_cache_and_past_its_size() {
+    // Asked again (cached), and after more patterns than the cache keeps.
+    for round in 0..2 {
+        for i in 0..300 {
+            let re = format!(r"https://bank\.example/{i}");
+            assert!(
+                m(&re, Regex, &format!("https://bank.example/{i}")),
+                "{round}"
+            );
+            assert!(!m(&re, Regex, "https://bank.example/x"), "{round}");
+        }
+        assert!(!m("(", Regex, "https://bank.example/"));
+    }
+}
+
+#[test]
 fn never_never_matches() {
     assert!(!m("https://bank.example", Never, "https://bank.example/"));
     assert!(!m(".*", Never, "https://bank.example/"));

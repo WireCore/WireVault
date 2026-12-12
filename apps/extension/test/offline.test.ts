@@ -1,6 +1,9 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { cache, cachedFetch, isOffline } from '../utils/offline';
+import { resetIdb } from './idbMemory';
+
+vi.mock('../utils/idb', () => import('./idbMemory'));
 
 const SYNC = 'http://localhost:8080/api/v1/sync';
 const KEYS = 'http://localhost:8080/api/v1/keys/me';
@@ -8,6 +11,7 @@ const body = (r: Response) => r.json() as Promise<unknown>;
 
 beforeEach(() => {
 	fakeBrowser.reset();
+	resetIdb();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
@@ -24,6 +28,8 @@ test('sync and keys answers are kept as the server sent them; offline they are r
 	expect((await cache.getValue())?.['/api/v1/sync']?.body).toBe(
 		'{"items":["wv1.sealed"]}'
 	);
+	// Not where content scripts can read it.
+	expect(await fakeBrowser.storage.local.get(null)).toEqual({});
 
 	vi.useFakeTimers({ now: Date.now() + 31_000 });
 	vi.stubGlobal(

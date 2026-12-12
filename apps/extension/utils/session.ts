@@ -2,13 +2,15 @@ import { storage } from 'wxt/utils/storage';
 import { apiFetch, setTransport } from '@wirevault/client/lib/http';
 import { revokeSession } from '@wirevault/client/lib/sessionApi';
 import { acceptConnect, hostPattern } from './connect';
+import { idbItem } from './idb';
 import { cache } from './offline';
 import { clearKey } from './unlocked';
 
 /// The extension's connection to a WireVault server: the server origin the
 /// user entered, and once the web app handed it over, the session. The token
-/// stays in `storage.local` so that syncing works after a browser restart;
-/// without the master password it opens no data.
+/// stays in the extension's IndexedDB (no content script reads it) so that
+/// syncing works after a browser restart; without the master password it
+/// opens no data.
 
 export type Connection = {
 	server: string;
@@ -24,10 +26,7 @@ export type Status = {
 export const server = storage.defineItem<string | null>('local:server', {
 	fallback: null,
 });
-export const connection = storage.defineItem<Connection | null>(
-	'local:connection',
-	{ fallback: null }
-);
+export const connection = idbItem<Connection>('connection');
 // The origin of the connect in progress: only then is a token taken.
 const connecting = storage.defineItem<string | null>('session:connecting', {
 	fallback: null,

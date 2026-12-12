@@ -823,3 +823,26 @@ test('the item view shows a passkey without its private key', () => {
 	expect(shown).not.toContain(de.vault.unsupportedField);
 	expect(w.html()).not.toContain('PRIVATE-KEY-MATERIAL');
 });
+
+test('a url field is a link unless its value is a regular expression', () => {
+	const view = (extra: object) =>
+		mount(FieldView, {
+			props: {
+				field: field('u', 'url', 'https://bank.example/', extra),
+				label: 'Website',
+			},
+			global: {
+				plugins: [
+					createI18n({
+						legacy: false,
+						locale: 'de',
+						messages: { en, de },
+					}),
+				],
+			},
+		});
+	expect(view({}).find('a').attributes('href')).toBe('https://bank.example/');
+	const regex = view({ match: 'regex' });
+	expect(regex.find('a').exists()).toBe(false);
+	expect(regex.text()).toContain('https://bank.example/');
+});

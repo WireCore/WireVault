@@ -9,12 +9,28 @@ import {
 } from '@@/utils/webauthn';
 import { createPinia, setActivePinia } from 'pinia';
 import { createInProcessBackend } from '@wirevault/client/crypto/inProcess';
+import { useItemsStore } from '@wirevault/client/stores/items';
 import { onAlarm, onIdle } from '@@/utils/autoLock';
+import {
+	candidates,
+	forget,
+	pagesOf,
+	preferUser,
+	recall,
+	remember,
+	type Answer,
+} from '@@/utils/candidates';
 import { CLIPBOARD, clearClipboard } from '@@/utils/clipboard';
 import { extras } from '@@/utils/extras';
 import { receiveConnect } from '@@/utils/session';
 import { watchKey } from '@@/utils/unlocked';
-import { startClient, sync } from '@@/utils/vault';
+import {
+	isHttpDowngrade,
+	opened,
+	startClient,
+	sync,
+	urlMatches,
+} from '@@/utils/vault';
 
 type Request =
 	| {
@@ -97,6 +113,53 @@ const syncNow = () =>
 		.then((open) => open || browser.alarms.clear(SYNC))
 		.catch(() => {});
 
+const AUTOFILL = 'autofill';
+
+// The autofill script runs on every page only once the user granted
+// `<all_urls>` (optional, asked on the first fill).
+async function registerAutofill() {
+	const granted = await browser.permissions.contains({
+		origins: ['<all_urls>'],
+	});
+	const registered = (
+		await browser.scripting.getRegisteredContentScripts({ ids: [AUTOFILL] })
+	).length;
+	if (granted && !registered)
+		await browser.scripting.registerContentScripts([
+			{
+				id: AUTOFILL,
+				matches: ['http://*/*', 'https://*/*'],
+				js: ['content-scripts/autofill.js'],
+				allFrames: true,
+				runAt: 'document_idle',
+			},
+		]);
+	else if (!granted && registered)
+		await browser.scripting.unregisterContentScripts({ ids: [AUTOFILL] });
+}
+
+// The entries a frame's sign-in form is offered, for the frame the browser
+// names as the sender. Locked, not connected or failing: nothing, and no
+// error into the page.
+async function answerFrame(
+	sender: Browser.runtime.MessageSender
+): Promise<Answer> {
+	try {
+		if (!(await opened())) return { state: 'locked' };
+		const found = await candidates(
+			useItemsStore().items.values(),
+			pagesOf(sender),
+			{ urlMatches, isHttpDowngrade }
+		);
+		return {
+			state: 'unlocked',
+			candidates: preferUser(found, recall(sender.tab?.id)),
+		};
+	} catch {
+		return { state: 'locked' };
+	}
+}
+
 export default defineBackground(() => {
 	// Nothing in `storage.session` for content scripts (Firefox has no
 	// access levels: utils/unlocked.ts seals the key there instead).
@@ -127,10 +190,24 @@ export default defineBackground(() => {
 		else void onAlarm(alarm);
 	});
 	browser.idle.onStateChanged.addListener((state) => void onIdle(state));
+	const autofill = () => void registerAutofill().catch(() => {});
+	autofill();
+	browser.permissions.onAdded.addListener(autofill);
+	browser.permissions.onRemoved.addListener(autofill);
+	browser.tabs.onRemoved.addListener(forget);
 	browser.runtime.onMessage.addListener((msg: Request, sender, reply) => {
-		if ((msg as { type?: string }).type === 'wirevault:connect') {
+		const type = (msg as { type?: string }).type;
+		if (type === 'wirevault:connect') {
 			void receiveConnect(msg, sender).then(reply);
 			return true;
+		}
+		if (type === 'wirevault:candidates') {
+			void answerFrame(sender).then(reply);
+			return true;
+		}
+		if (type === 'wirevault:username') {
+			remember(sender, (msg as { user?: unknown }).user);
+			return false;
 		}
 		void handle(msg)
 			.catch((e: unknown) => ({ error: String(e) }))

@@ -5,8 +5,8 @@ import tailwindcss from '@tailwindcss/vite';
 import { wirelayer } from '@wirecore/wirelayer-recipes/vite';
 
 // E2E builds only (`npm run build:e2e`): headless Chromium cannot answer the
-// permission prompt, so the test server's host is granted up front. Never set
-// for a store build.
+// permission prompt, so the test hosts (and `<all_urls>` for autofill) are
+// granted up front. Never set for a store build.
 const e2eHosts = process.env.WIREVAULT_E2E_HOSTS?.split(',') ?? [];
 
 // One `core_bg.wasm` in the extension's root, loaded by URL (spike Q3).

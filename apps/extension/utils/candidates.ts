@@ -1,0 +1,136 @@
+import type { FieldJs, MatchMode } from '@wirevault/core-wasm';
+import type { DecryptedItem } from '@wirevault/client/stores/items';
+import { fieldsOf, str, subtitle } from '@wirevault/ui/itemText';
+
+/// Background: which entries a frame's sign-in form is offered (global
+/// constraints, "Autofill-Regeln").
+
+/// What a page's content script learns of an entry: enough for a
+/// suggestion, never a password, code, passkey or note.
+export type Candidate = {
+	id: string;
+	title: string;
+	user: string;
+	// An https entry on an http page: filling asks first.
+	downgrade: boolean;
+};
+/// Locked or not connected: nothing.
+export type Answer =
+	{ state: 'locked' } | { state: 'unlocked'; candidates: Candidate[] };
+
+type Checks = {
+	urlMatches: (
+		value: string,
+		mode: MatchMode,
+		page: string
+	) => Promise<boolean>;
+	isHttpDowngrade: (value: string, page: string) => Promise<boolean>;
+};
+
+/// The pages a frame's entries must fit, as the browser reports the sender,
+/// never as a message says: the frame's URL and, in a sub frame, the top
+/// page's too. Empty for anything else.
+export function pagesOf(sender: Browser.runtime.MessageSender): string[] {
+	const frame = sender.url;
+	const top = sender.tab?.url;
+	if (!frame || !top || sender.tab?.id === undefined) return [];
+	try {
+		// A sandboxed frame's origin is opaque, whatever its URL says.
+		if (
+			sender.origin !== undefined &&
+			sender.origin !== new URL(frame).origin
+		)
+			return [];
+	} catch {
+		return [];
+	}
+	return sender.frameId === 0 ? [frame] : [frame, top];
+}
+
+/// The readable login entries that fit every page in `pages` (the frame's
+/// first).
+export async function candidates(
+	items: Iterable<DecryptedItem>,
+	pages: string[],
+	check: Checks
+): Promise<Candidate[]> {
+	const fit = (fields: FieldJs[], page: string, mode?: MatchMode) =>
+		Promise.all(
+			fields.map((f) =>
+				check.urlMatches(str(f), mode ?? f.match ?? 'domain', page)
+			)
+		);
+	const found = await Promise.all(
+		[...items].map(async (e): Promise<Candidate | null> => {
+			if (!pages.length || e.deletedAt || e.item.type !== 'login')
+				return null;
+			const urls = fieldsOf(e.item).filter(
+				(f) => f.type === 'url' && str(f)
+			);
+			const never = urls.filter((f) => f.match === 'never');
+			const offered = urls.filter((f) => f.match !== 'never');
+			const per = await Promise.all(
+				pages.map(async (page) => ({
+					// "Never" keeps the entry off its URL's host.
+					vetoed: (await fit(never, page, 'host')).some(Boolean),
+					fits: await fit(offered, page),
+				}))
+			);
+			if (per.some((p) => p.vetoed || !p.fits.some(Boolean))) return null;
+			// A regex names the http page itself: no question.
+			const downgrades = await Promise.all(
+				offered
+					.filter((_, i) => per[0].fits.at(i))
+					.map(
+						async (f) =>
+							f.match !== 'regex' &&
+							(await check.isHttpDowngrade(str(f), pages[0]))
+					)
+			);
+			return {
+				id: e.id,
+				title: e.item.title,
+				user: subtitle(e.item),
+				downgrade: downgrades.every(Boolean),
+			};
+		})
+	);
+	return found.filter((c) => c !== null);
+}
+
+const REMEMBER_MS = 5 * 60_000;
+// shortcut: in the background's memory only, so a stopped service worker
+// forgets it (the second step then offers every entry); use storage.session
+// if that turns out to happen between the steps.
+const usernames = new Map<number, { user: string; at: number }>();
+
+/// The user name a tab's first step took (multi-step sign-in), for 5
+/// minutes; only from a frame of the top page's origin (a foreign frame
+/// could steer the choice).
+export function remember(sender: Browser.runtime.MessageSender, user: unknown) {
+	const pages = pagesOf(sender);
+	const tabId = sender.tab?.id;
+	if (
+		tabId === undefined ||
+		!pages.length ||
+		new URL(pages[0]).origin !== new URL(pages[pages.length - 1]).origin ||
+		typeof user !== 'string' ||
+		!user.trim() ||
+		user.length > 256
+	)
+		return;
+	usernames.set(tabId, { user: user.trim(), at: Date.now() });
+}
+
+export function recall(tabId: number | undefined) {
+	const kept = tabId === undefined ? undefined : usernames.get(tabId);
+	return kept && Date.now() - kept.at < REMEMBER_MS ? kept.user : undefined;
+}
+
+export const forget = (tabId: number) => void usernames.delete(tabId);
+
+/// Only the entries of the remembered user name, if any has it.
+export function preferUser(list: Candidate[], user: string | undefined) {
+	const mine = list.filter((c) => c.user === user);
+	return mine.length ? mine : list;
+}

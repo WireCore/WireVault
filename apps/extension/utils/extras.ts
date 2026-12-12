@@ -1,5 +1,9 @@
 import { getDomain } from 'tldts';
-import { urlMatches, type MatchMode } from '@wirevault/core-wasm';
+import {
+	isHttpDowngrade,
+	urlMatches,
+	type MatchMode,
+} from '@wirevault/core-wasm';
 // The one place where the extension moves a secret key out of WASM and back
 // in: the popup unlocks (Argon2id in its worker) and exports the account
 // key into `storage.session` (utils/unlocked.ts); the background, and the
@@ -17,4 +21,5 @@ export const extras = {
 		urlMatches(value, mode, pageUrl, (host) =>
 			getDomain(host, { allowPrivateDomains: true })
 		),
+	isHttpDowngrade,
 };

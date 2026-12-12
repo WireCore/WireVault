@@ -133,8 +133,25 @@ export async function unlock(masterPassword: string) {
 export const urlMatches = (value: string, mode: MatchMode, page: string) =>
 	call<boolean>('urlMatches', value, mode, page);
 
+/// Whether an https entry (or one without a scheme) is offered on an http
+/// page: filling it then asks first.
+export const isHttpDowngrade = (value: string, page: string) =>
+	call<boolean>('isHttpDowngrade', value, page);
+
 /// Locks every context of the extension.
 export const lock = clearKey;
+
+let loading: Promise<void> | undefined;
+
+/// Background: opens the vault if it is unlocked, with its items loaded once
+/// (the sync alarm keeps them current). False while locked.
+export async function opened() {
+	if (!(await restore())) return false;
+	const items = useItemsStore();
+	if (!items.vaults.length)
+		await (loading ??= items.load().finally(() => (loading = undefined)));
+	return true;
+}
 
 /// Opens the vault if it is unlocked and syncs: key creation, key requests
 /// and rotations follow the sync, as in the web app. False while locked.

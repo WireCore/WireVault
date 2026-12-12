@@ -109,6 +109,29 @@ const dumpStorage = (page: Page) =>
 		])
 	);
 
+// The token and the offline copy (utils/idb.ts): the extension's IndexedDB,
+// which content scripts cannot open. With `changed`, those values are
+// written first.
+const ownValues = (page: Page, changed: Record<string, unknown> = {}) =>
+	page.evaluate(async (write) => {
+		const db = await new Promise<IDBDatabase>((done, fail) => {
+			const request = indexedDB.open('wirevault-local');
+			request.onsuccess = () => done(request.result);
+			request.onerror = () => fail(new Error('INDEXEDDB'));
+		});
+		const tx = db.transaction('values', 'readwrite');
+		const store = tx.objectStore('values');
+		for (const [k, v] of Object.entries(write)) store.put(v, k);
+		const cache = store.get('cache');
+		const connection = store.get('connection');
+		await new Promise((done) => (tx.oncomplete = done));
+		db.close();
+		return {
+			cache: cache.result as unknown,
+			connection: connection.result as unknown,
+		};
+	}, changed);
+
 test('unlocks with the master password, finds and shows an item, keeps nothing decrypted, outlasts a stopped service worker and locks', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'wv-extension-'));
 	let { context, popupUrl } = await launch(dir);
@@ -171,11 +194,18 @@ test('unlocks with the master password, finds and shows an item, keeps nothing d
 		await expect.poll(clipboard).toBe('');
 		await reader.close();
 
-		// The offline copy is there, sealed; nothing decrypted anywhere.
+		// The offline copy is there, sealed, out of the content scripts'
+		// reach with the token; nothing decrypted anywhere.
 		const stored = await dumpStorage(popup);
-		expect(stored).toContain('/api/v1/sync');
-		for (const plain of [TITLE, USER, SECRET, 'Shopping list'])
+		const own = JSON.stringify(await ownValues(popup));
+		expect(own).toContain('/api/v1/sync');
+		expect(own).toContain('"token"');
+		expect(stored).not.toContain('/api/v1/sync');
+		expect(stored).not.toContain('token');
+		for (const plain of [TITLE, USER, SECRET, 'Shopping list']) {
 			expect(stored).not.toContain(plain);
+			expect(own).not.toContain(plain);
+		}
 
 		// The browser stops the service worker: still unlocked (Review
 		// Focus 4; the background's part is in the key request test).
@@ -187,16 +217,15 @@ test('unlocks with the master password, finds and shows an item, keeps nothing d
 		// Offline, past the 30 s: the sealed copy is read back, with a hint.
 		// The server becomes unreachable (a closed port; the browser's
 		// network emulation hangs extension pages).
-		const offline = (port: string) =>
-			popup.evaluate(async (to) => {
-				const { cache, connection } = await chrome.storage.local.get<{
-					cache: Record<string, { at: number }>;
-					connection: { server: string };
-				}>(['cache', 'connection']);
-				for (const kept of Object.values(cache)) kept.at = 0;
-				connection.server = connection.server.replace(/:\d+$/, to);
-				await chrome.storage.local.set({ cache, connection });
-			}, port);
+		const offline = async (port: string) => {
+			const { cache, connection } = (await ownValues(popup)) as {
+				cache: Record<string, { at: number }>;
+				connection: { server: string };
+			};
+			for (const kept of Object.values(cache)) kept.at = 0;
+			connection.server = connection.server.replace(/:\d+$/, port);
+			await ownValues(popup, { cache, connection });
+		};
 		await offline(':9');
 		await popup.reload();
 		await expect(items).toHaveCount(2);

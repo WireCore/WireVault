@@ -33,8 +33,10 @@
 	const text = computed(() =>
 		typeof props.field.value === 'string' ? props.field.value : ''
 	);
-	// Only web links become links: no `javascript:` from a shared item.
+	// Only web links become links: no `javascript:` from a shared item, no
+	// regular expression (matching, global constraints).
 	const href = computed(() => {
+		if (props.field.match === 'regex') return '';
 		try {
 			const url = new URL(text.value);
 			return ['http:', 'https:'].includes(url.protocol) ? url.href : '';

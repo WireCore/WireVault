@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Shadow DOM</title>
+	</head>
+	<body>
+		<login-box></login-box>
+		<script>
+			// The page's own shadow DOM (open), as web components build it.
+			customElements.define(
+				'login-box',
+				class extends HTMLElement {
+					connectedCallback() {
+						this.attachShadow({ mode: 'open' }).innerHTML = `
+							<input id="sh-user" name="login" />
+							<input id="sh-pass" type="password" />
+							<button>Sign in</button>`;
+					}
+				}
+			);
+		</script>
+	</body>
+</html>
