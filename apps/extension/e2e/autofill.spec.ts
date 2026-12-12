@@ -472,6 +472,22 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		await menu('menu-search').fill('bob');
 		await expect(items).toHaveCount(1);
 		await menu('menu-search').fill('');
+		// From the keyboard in the field: Escape closes the list, arrow
+		// down opens it on its first entry, arrows move between entries,
+		// Escape there goes back to the field.
+		const user = page.locator('#user');
+		await user.press('Escape');
+		await expect(items).toHaveCount(0);
+		await user.press('ArrowDown');
+		await expect(items).toHaveCount(2);
+		await expect(items.first()).toBeFocused();
+		await page.keyboard.press('ArrowDown');
+		await expect(items.nth(1)).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(items).toHaveCount(0);
+		await expect(user).toBeFocused();
+		await user.press('ArrowDown');
+		await expect(items).toHaveCount(2);
 
 		// A page cannot hide the overlay and lure clicks onto it: under a
 		// transparent or clipped ancestor, entry and question refuse them;
@@ -480,6 +496,7 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 			await wrap(style);
 			await press(items.filter({ hasText: 'Bank Ann' }));
 			await expect(menu('menu-downgrade'), style).toHaveCount(0);
+			await expect(menu('menu-refused'), style).toBeVisible();
 		}
 		// Nor by showing it only at the pointer press, or moving it under
 		// the cursor just before the click: the overlay must have been in
@@ -525,6 +542,14 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		await press(ann);
 		await expect(menu('menu-downgrade'), 'slotted').toHaveCount(0);
 		await wrap('');
+		// A filter on the whole page (a dark mode) is no lure: it changes
+		// the page as much as the overlay.
+		await page.evaluate(
+			() => (document.body.style.filter = 'invert(1) hue-rotate(180deg)')
+		);
+		await press(ann);
+		await expect(menu('menu-downgrade'), 'dark mode').toBeVisible();
+		await page.evaluate(() => (document.body.style.filter = ''));
 
 		// From the keyboard: Enter on the entry asks, Enter on the question
 		// fills (but not while hidden).
@@ -681,7 +706,7 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 			'ads.test': {
 				user: 'ads@ads.test',
 				password: 'Secret-of-ads@ads.test-9',
-				copied: false,
+				hasCode: false,
 			},
 		});
 		await page.goto(at('bank.example', 'iframe.html'));

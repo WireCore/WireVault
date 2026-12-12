@@ -14,16 +14,21 @@ import css from './style.css?inline';
 /// it lives in a closed shadow root that page scripts cannot read (open in
 /// the e2e build only, for Playwright).
 
+/// After a fill: a field not shown stayed empty, the one-time code was
+/// copied.
+export type Hint = 'unseen' | 'copied';
 /// What the overlay shows: the icon on `field`, the list (null: closed) or
-/// the generator's offer, the hint at a field, the question to save and the
-/// passkey question (null: none).
+/// the generator's offer, the hints at a field, the question to save and
+/// the passkey question (null: none); `enter` counts the requests to move
+/// the focus into the list or the generator (keyboard).
 export type View = {
 	field: HTMLInputElement | null;
 	candidates: Candidate[] | null;
 	generate: boolean;
-	hint: HTMLInputElement | null;
+	hint: { field: HTMLInputElement; hints: readonly Hint[] } | null;
 	offer: Offer | null;
 	passkey: PasskeyAsk | null;
+	enter: number;
 };
 export type MenuEvents = {
 	// A trusted click on the icon.
@@ -50,7 +55,11 @@ export type Menu = {
 	show(field: HTMLInputElement): void;
 	list(candidates: Candidate[]): void;
 	generator(): void;
-	hint(field: HTMLInputElement): void;
+	// The focus into the list or the generator, once shown.
+	enter(): void;
+	hint(field: HTMLInputElement, hints: readonly Hint[]): void;
+	// The list or the generator closed, the icon stays.
+	close(): void;
 	hide(): void;
 	offer(offer: Offer | null): void;
 	passkey(ask: PasskeyAsk | null): void;
@@ -67,7 +76,9 @@ declare global {
 export default defineContentScript({
 	registration: 'runtime',
 	main(ctx) {
-		if (globalThis.wirevaultMenu) return;
+		// Once per frame; a page element of that name (DOM clobbering) is
+		// not the overlay.
+		if (typeof globalThis.wirevaultMenu === 'function') return;
 		globalThis.wirevaultMenu = (events) => {
 			const view = reactive<View>({
 				field: null,
@@ -76,6 +87,7 @@ export default defineContentScript({
 				hint: null,
 				offer: null,
 				passkey: null,
+				enter: 0,
 			});
 			let host: HTMLElement | undefined;
 			void createShadowRootUi(ctx, {
@@ -98,10 +110,7 @@ export default defineContentScript({
 						onPasskey: events.passkey,
 						onPasskeyOff: events.passkeyOff,
 						onPasskeyBrowser: events.passkeyBrowser,
-						onClose: () => {
-							view.candidates = null;
-							view.generate = false;
-						},
+						onClose: close,
 					});
 					app.use(i18n).mount(container);
 					return app;
@@ -116,6 +125,10 @@ export default defineContentScript({
 				if (host && !host.isConnected) document.body.append(host);
 			};
 			let hintTimer: ReturnType<typeof setTimeout> | undefined;
+			function close() {
+				view.candidates = null;
+				view.generate = false;
+			}
 			return {
 				get host() {
 					return host;
@@ -134,11 +147,15 @@ export default defineContentScript({
 				generator() {
 					view.generate = true;
 				},
-				hint(field) {
-					view.hint = field;
+				enter() {
+					view.enter++;
+				},
+				hint(field, hints) {
+					view.hint = { field, hints };
 					clearTimeout(hintTimer);
 					hintTimer = setTimeout(() => (view.hint = null), 5000);
 				},
+				close,
 				hide() {
 					view.field = null;
 					view.candidates = null;

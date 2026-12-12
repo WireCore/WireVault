@@ -92,12 +92,16 @@ export function visible(el: HTMLElement) {
 	);
 }
 
-function inputs(root: Document | ShadowRoot): HTMLInputElement[] {
-	const found: HTMLInputElement[] = [];
-	for (const el of root.querySelectorAll('*')) {
-		if (el.localName === 'input') found.push(el as HTMLInputElement);
-		if (el.shadowRoot) found.push(...inputs(el.shadowRoot));
-	}
+/// The open shadow roots in `node` (its own too), nested ones included.
+export function shadowRoots(node: ParentNode): ShadowRoot[] {
+	const found: ShadowRoot[] = [];
+	const visit = (el: Element) => {
+		if (!el.shadowRoot) return;
+		found.push(el.shadowRoot);
+		for (const inner of el.shadowRoot.querySelectorAll('*')) visit(inner);
+	};
+	if ((node as Node).nodeType === Node.ELEMENT_NODE) visit(node as Element);
+	for (const el of node.querySelectorAll('*')) visit(el);
 	return found;
 }
 
@@ -159,15 +163,35 @@ function classify(fields: HTMLInputElement[]): DetectedForm | null {
 	return { kind: username ? 'login' : 'password', username, password };
 }
 
-/// The forms of the page: visible, usable inputs grouped by their `<form>`,
-/// or by their document or shadow root without one.
-export function detectForms(doc: Document): DetectedForm[] {
+// Without a `<form>`: the smallest element around the input that holds
+// another of `loose`, so a sign-in and a registration side by side in one
+// app stay apart; else its document or shadow root.
+function nearest(el: HTMLInputElement, loose: HTMLInputElement[]) {
+	for (let at = el.parentElement; at; at = at.parentElement)
+		if (loose.some((other) => other !== el && at.contains(other)))
+			return at;
+	return el.getRootNode();
+}
+
+/// The forms in the page's `roots` (the document and its open shadow
+/// roots, see shadowRoots): visible, usable inputs grouped by their
+/// `<form>`, or by nearness without one.
+export function detectForms(
+	roots: Iterable<Document | ShadowRoot>
+): DetectedForm[] {
+	const usable = [...roots]
+		.flatMap((root) => [...root.querySelectorAll('input')])
+		.filter(
+			(el) =>
+				!el.disabled &&
+				!el.readOnly &&
+				(isPassword(el) || isText(el) || isCode(el)) &&
+				visible(el)
+		);
+	const loose = usable.filter((el) => !el.form);
 	const groups = new Map<Node, HTMLInputElement[]>();
-	for (const el of inputs(doc)) {
-		if (el.disabled || el.readOnly) continue;
-		if (!(isPassword(el) || isText(el) || isCode(el)) || !visible(el))
-			continue;
-		const group = el.form ?? el.getRootNode();
+	for (const el of usable) {
+		const group = el.form ?? nearest(el, loose);
 		groups.set(group, [...(groups.get(group) ?? []), el]);
 	}
 	return [...groups.values()]

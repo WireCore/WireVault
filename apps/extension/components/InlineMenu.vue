@@ -28,6 +28,8 @@
 	const query = ref('');
 	// The https entry picked on an http page, until the user confirms.
 	const asking = ref<Candidate | null>(null);
+	// A click refused because the page hides or alters the overlay.
+	const refused = ref(false);
 	const root = ref<HTMLElement | null>(null);
 	const field = ref<DOMRect | null>(null);
 	const hint = ref<DOMRect | null>(null);
@@ -43,7 +45,8 @@
 	});
 
 	function measure() {
-		const { field: at, hint: below } = props.view;
+		const at = props.view.field;
+		const below = props.view.hint?.field;
 		field.value = at?.isConnected ? at.getBoundingClientRect() : null;
 		hint.value = below?.isConnected ? below.getBoundingClientRect() : null;
 	}
@@ -51,13 +54,48 @@
 		immediate: true,
 	});
 	watch(
+		() => props.view.field,
+		() => (refused.value = false)
+	);
+	watch(
 		() => props.view.candidates,
 		() => {
 			query.value = '';
 			asking.value = null;
+			refused.value = false;
 			measure();
 		}
 	);
+	// From the keyboard (arrow down in the field): into the list, on its
+	// first entry, or onto the generator.
+	watch(
+		() => props.view.enter,
+		() => {
+			const first = (id: string) =>
+				root.value?.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+			(
+				first('menu-item') ??
+				first('menu-generate') ??
+				first('menu-search')
+			)?.focus();
+		},
+		{ flush: 'post' }
+	);
+	// Arrow keys between the entries.
+	function step(event: KeyboardEvent, by: number) {
+		const entries = [
+			...(root.value?.querySelectorAll<HTMLElement>(
+				'[data-testid="menu-item"]'
+			) ?? []),
+		];
+		const at = entries.indexOf(event.target as HTMLElement);
+		entries[at + by]?.focus();
+	}
+	// Escape: the list closes, the focus goes back to the field.
+	function close() {
+		emit('close');
+		props.view.field?.focus();
+	}
 	onMounted(() => {
 		addEventListener('scroll', measure, { capture: true, passive: true });
 		addEventListener('resize', measure, { passive: true });
@@ -69,7 +107,11 @@
 		media.removeEventListener('change', followMode);
 	});
 
-	const trusted = useClickGate(root, () => props.view.field);
+	const trusted = useClickGate(
+		root,
+		() => props.view.field,
+		() => (refused.value = true)
+	);
 	function icon(event: MouseEvent) {
 		if (trusted(event)) emit('icon');
 	}
@@ -131,7 +173,7 @@
 			class="fixed z-[2147483647] flex w-72 flex-col gap-2 rounded-md border border-line bg-card p-2 shadow-lg"
 			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
 			data-testid="menu-list"
-			@keydown.esc="emit('close')"
+			@keydown.esc="close"
 		>
 			<Input
 				v-model="query"
@@ -140,9 +182,17 @@
 				:placeholder="t('search')"
 				data-testid="menu-search"
 			/>
+			<p v-if="refused" role="status" data-testid="menu-refused">
+				{{ t('menu.refused') }}
+			</p>
 			<template v-if="asking">
 				<Alert status="warn" data-testid="menu-downgrade">{{
-					t('menu.downgrade', { title: asking.title })
+					t(
+						asking.downgrade === 'regex'
+							? 'menu.downgradeRegex'
+							: 'menu.downgrade',
+						{ title: asking.title }
+					)
 				}}</Alert>
 				<Button data-testid="menu-confirm" @click="confirm">{{
 					t('menu.fillAnyway')
@@ -155,6 +205,8 @@
 						class="flex w-full flex-col items-start rounded p-2 text-left hover:bg-bg-2"
 						data-testid="menu-item"
 						@click="choose(c, $event)"
+						@keydown.down.prevent="step($event, 1)"
+						@keydown.up.prevent="step($event, -1)"
 					>
 						<span class="font-medium">{{
 							c.title || t('vault.untitled')
@@ -173,21 +225,35 @@
 			:aria-label="t('menu.title')"
 			class="fixed z-[2147483647] flex w-72 flex-col gap-2 rounded-md border border-line bg-card p-2 shadow-lg"
 			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
-			@keydown.esc="emit('close')"
+			@keydown.esc="close"
 		>
+			<p v-if="refused" role="status" data-testid="menu-refused">
+				{{ t('menu.refused') }}
+			</p>
 			<Button data-testid="menu-generate" @click="generate">{{
 				t('menu.generate')
 			}}</Button>
 		</div>
 		<p
-			v-if="hint"
+			v-if="field && refused && !view.candidates && !view.generate"
 			role="status"
-			class="fixed z-[2147483647] rounded-md border border-line bg-card p-2 shadow-lg"
+			class="fixed z-[2147483647] w-72 rounded-md border border-line bg-card p-2 shadow-lg"
+			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
+			data-testid="menu-refused"
+		>
+			{{ t('menu.refused') }}
+		</p>
+		<div
+			v-if="hint && view.hint"
+			role="status"
+			class="fixed z-[2147483647] flex flex-col gap-1 rounded-md border border-line bg-card p-2 shadow-lg"
 			:style="{ left: px(hint.left), top: px(hint.bottom + 4) }"
 			data-testid="menu-hint"
 		>
-			{{ t('menu.copied') }}
-		</p>
+			<p v-for="h in view.hint.hints" :key="h">
+				{{ t(`menu.${h}`) }}
+			</p>
+		</div>
 		<SaveDialog
 			v-if="view.offer"
 			:offer="view.offer"

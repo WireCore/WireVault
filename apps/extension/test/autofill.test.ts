@@ -1,0 +1,196 @@
+// @vitest-environment jsdom
+import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import autofill from '../entrypoints/autofill.content';
+import type { Menu, MenuEvents } from '../entrypoints/inline-menu.content';
+
+// The autofill script in a page, the background's answers and the overlay
+// stubbed. jsdom has no layout: every element is 100×20 px at its `data-top`
+// in a 1024×768 window, and the topmost one at a point is the input there.
+const rect = (el: Element) => {
+	const top = Number((el as HTMLElement).dataset.top ?? 0);
+	return {
+		x: 0,
+		y: top,
+		left: 0,
+		top,
+		right: 100,
+		bottom: top + 20,
+		width: 100,
+		height: 20,
+	} as DOMRect;
+};
+beforeAll(() => {
+	Element.prototype.getBoundingClientRect = function (this: Element) {
+		return rect(this);
+	};
+	HTMLElement.prototype.checkVisibility = () => true;
+	Document.prototype.elementsFromPoint = function (
+		this: Document,
+		x: number,
+		y: number
+	) {
+		return [...this.querySelectorAll('input')].filter((el) => {
+			const r = rect(el);
+			return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+		});
+	};
+	autofill.main(undefined as never);
+});
+
+let sent: { type: string; [key: string]: unknown }[];
+let replies: Record<string, unknown>;
+let events: Partial<MenuEvents>;
+const menu = {
+	host: document.createElement('wirevault-menu'),
+	// The overlay puts itself back into a rebuilt page.
+	show: vi.fn(() => document.body.append(menu.host)),
+	list: vi.fn(),
+	generator: vi.fn(),
+	hint: vi.fn(),
+	hide: vi.fn(),
+	close: vi.fn(),
+	enter: vi.fn(),
+	offer: vi.fn(),
+	passkey: vi.fn(),
+};
+const overlay = (e: Partial<MenuEvents>) => {
+	events = e;
+	document.body.append(menu.host);
+	return menu as unknown as Menu;
+};
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	sent = [];
+	replies = {
+		'wirevault:menu': true,
+		'wirevault:candidates': {
+			state: 'unlocked',
+			candidates: [
+				{ id: 'bank', title: 'Bank', user: 'ann', downgrade: false },
+			],
+		},
+		'wirevault:fill': { user: 'ann', password: 'Secret-1', hasCode: true },
+		'wirevault:copy-code': true,
+	};
+	globalThis.wirevaultMenu = overlay;
+	fakeBrowser.runtime.sendMessage = (async (message: { type: string }) => {
+		sent.push(message);
+		return replies[message.type];
+	}) as typeof fakeBrowser.runtime.sendMessage;
+});
+
+const settle = () => new Promise((done) => setTimeout(done, 350));
+const flush = () => new Promise((done) => setTimeout(done, 10));
+async function page(html: string) {
+	document.body.innerHTML = html;
+	await settle();
+}
+const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+async function focus(id: string) {
+	input(id).focus();
+	await flush();
+}
+const types = () => sent.map((m) => m.type);
+
+const SPLIT = `<form>
+	<input id="user" autocomplete="username" data-top="100" />
+	<input id="pass" type="password" data-top="3000" />
+</form>`;
+
+// First: before any overlay was loaded.
+test('a page element named wirevaultMenu is no overlay (DOM clobbering)', async () => {
+	await page(SPLIT);
+	globalThis.wirevaultMenu = document.createElement(
+		'img'
+	) as unknown as typeof globalThis.wirevaultMenu;
+	await focus('user');
+	expect(menu.show).not.toHaveBeenCalled();
+	globalThis.wirevaultMenu = overlay;
+	await focus('pass');
+	expect(menu.show).toHaveBeenCalledWith(input('pass'));
+});
+
+test('a split form: the field below the window stays empty with a hint, the code is copied after the fill', async () => {
+	await page(SPLIT);
+	await focus('user');
+	events.pick!('bank');
+	await flush();
+	expect(input('user').value).toBe('ann');
+	expect(input('pass').value).toBe('');
+	expect(types()).toContain('wirevault:copy-code');
+	expect(menu.hint).toHaveBeenCalledWith(input('user'), ['unseen', 'copied']);
+});
+
+test('nothing filled: no code in the clipboard', async () => {
+	await page(SPLIT);
+	await focus('user');
+	input('user').disabled = true;
+	events.pick!('bank');
+	await flush();
+	expect(input('user').value).toBe('');
+	expect(types()).toContain('wirevault:fill');
+	expect(types()).not.toContain('wirevault:copy-code');
+	expect(menu.hint).toHaveBeenCalledWith(input('user'), ['unseen']);
+});
+
+test('a filled form with a code: only the copy hint', async () => {
+	await page(`<form>
+		<input id="user" autocomplete="username" data-top="100" />
+		<input id="pass" type="password" data-top="140" />
+	</form>`);
+	await focus('user');
+	events.pick!('bank');
+	await flush();
+	expect(input('pass').value).toBe('Secret-1');
+	expect(menu.hint).toHaveBeenCalledWith(input('user'), ['copied']);
+});
+
+test('the shortcut while locked fills nothing and asks to unlock', async () => {
+	await page(SPLIT);
+	replies['wirevault:candidates'] = { state: 'locked' };
+	input('user').focus();
+	await (
+		fakeBrowser.runtime.onMessage as unknown as {
+			trigger(...args: unknown[]): Promise<unknown>;
+		}
+	).trigger({ type: 'wirevault:shortcut' }, {}, () => {});
+	await flush();
+	expect(types()).toContain('wirevault:unlock');
+	expect(types()).not.toContain('wirevault:fill');
+	expect(input('user').value).toBe('');
+});
+
+// Real keys are left to the e2e specs (jsdom cannot make trusted ones).
+test('a synthetic arrow down on the field opens nothing', async () => {
+	await page(SPLIT);
+	await focus('user');
+	input('user').dispatchEvent(
+		new KeyboardEvent('keydown', {
+			key: 'ArrowDown',
+			bubbles: true,
+			composed: true,
+		})
+	);
+	await flush();
+	expect(types()).not.toContain('wirevault:candidates');
+	expect(menu.list).not.toHaveBeenCalled();
+});
+
+// Last: the script is cut off for good.
+test('after an extension update (context invalidated) the overlay goes away and stays away', async () => {
+	await page(SPLIT);
+	await focus('user');
+	expect(menu.host.isConnected).toBe(true);
+	fakeBrowser.runtime.sendMessage = () => {
+		throw new Error('Extension context invalidated.');
+	};
+	events.icon!();
+	await flush();
+	expect(menu.host.isConnected).toBe(false);
+	menu.show.mockClear();
+	await focus('pass');
+	expect(menu.show).not.toHaveBeenCalled();
+	expect(menu.host.isConnected).toBe(false);
+});

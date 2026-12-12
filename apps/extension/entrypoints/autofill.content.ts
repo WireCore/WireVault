@@ -1,5 +1,6 @@
 import type { Answer } from '@@/utils/candidates';
 import { detectForms, type DetectedForm } from '@@/utils/forms/detect';
+import { watchPage } from '@@/utils/forms/watch';
 import { fill, fillable, setValue, type Values } from '@@/utils/forms/fill';
 import { watchSubmit } from '@@/utils/forms/submit';
 import type { Offer } from '@@/utils/saving';
@@ -12,7 +13,8 @@ const name = (el?: HTMLInputElement) => (el ? el.id || el.name : undefined);
 const FILLED = new Set(['login', 'username', 'password', 'code']);
 const GENERATED = new Set(['register', 'change']);
 
-type Filled = { state: 'locked' } | (Values & { copied?: boolean }) | undefined;
+type Filled =
+	{ state: 'locked' } | (Values & { hasCode?: boolean }) | undefined;
 
 // The focused element, inside the page's open shadow roots too.
 function focused() {
@@ -42,13 +44,25 @@ export default defineContentScript({
 		// This page sent a sign-in form and stays (a script signs in): the
 		// question comes once the form is gone.
 		let sent = false;
+		// Cut off from the extension (send).
+		let gone = false;
 
-		// Never an error into the page (Review Focus 3).
-		const send = <T>(message: object) =>
-			browser.runtime
-				.sendMessage(message)
-				.then((reply) => reply as T | undefined)
-				.catch(() => undefined);
+		// Never an error into the page (Review Focus 3). After an update or
+		// removal of the extension this script is cut off (the browser
+		// throws right away): the overlay goes and does not come back.
+		const send = <T>(message: object): Promise<T | undefined> => {
+			try {
+				return browser.runtime
+					.sendMessage(message)
+					.then((reply) => reply as T | undefined)
+					.catch(() => undefined);
+			} catch {
+				gone = true;
+				shown?.host?.remove();
+				shown = undefined;
+				return Promise.resolve(undefined);
+			}
+		};
 		const code = (form: DetectedForm) =>
 			form.kind === 'code' ? { code: true } : {};
 
@@ -76,11 +90,18 @@ export default defineContentScript({
 		);
 
 		function loadMenu() {
+			if (gone) return Promise.resolve(undefined);
 			menu ??= send<boolean>({ type: 'wirevault:menu' }).then((ok) => {
 				// Not on the WireVault web app itself (the background says
 				// so); not asked again on this page.
-				if (ok === false) return undefined;
-				shown = globalThis.wirevaultMenu?.({
+				if (ok === false || gone) return undefined;
+				// Not injected (the frame navigated), or a page element of
+				// that name (DOM clobbering): next time again.
+				if (typeof globalThis.wirevaultMenu !== 'function') {
+					menu = undefined;
+					return undefined;
+				}
+				shown = globalThis.wirevaultMenu({
 					icon: () => void open(),
 					pick: (id) => void pick(id),
 					generate: () => void generate(),
@@ -92,8 +113,6 @@ export default defineContentScript({
 						void send({ type: 'wirevault:dismiss' });
 					},
 				});
-				// Not injected (the frame navigated): next time again.
-				if (!shown) menu = undefined;
 				return shown;
 			});
 			return menu;
@@ -109,10 +128,12 @@ export default defineContentScript({
 
 		// The list, asked for now (unless the caller just did): after
 		// unlocking, new entries or prerendering there is no stale answer.
-		async function open(known?: Answer) {
+		// From the keyboard (`enter`): the focus moves into it, and a locked
+		// vault opens no window.
+		async function open(known?: Answer, enter = false) {
 			const at = anchor;
 			if (!at) return;
-			if (GENERATED.has(at.form.kind)) return offerGenerator();
+			if (GENERATED.has(at.form.kind)) return offerGenerator(enter);
 			const reply =
 				known ??
 				(await send<Answer>({
@@ -120,24 +141,31 @@ export default defineContentScript({
 					...code(at.form),
 				}));
 			if (reply?.state !== 'unlocked') {
+				if (enter) return;
 				shown?.hide();
 				void send({ type: 'wirevault:unlock' });
 				return;
 			}
-			(await loadMenu())?.list(reply.candidates);
+			const m = await loadMenu();
+			m?.list(reply.candidates);
+			if (enter) m?.enter();
 		}
 
 		// The generator, where the background offers it (not in a foreign
 		// frame: nothing generated there could be saved).
-		async function offerGenerator() {
+		async function offerGenerator(enter: boolean) {
 			const reply = await send<
 				{ state: 'locked' } | { state: 'unlocked'; offered: boolean }
 			>({ type: 'wirevault:generator' });
 			if (reply?.state !== 'unlocked') {
+				if (enter) return;
 				shown?.hide();
 				void send({ type: 'wirevault:unlock' });
-			} else if (reply.offered) (await loadMenu())?.generator();
-			else shown?.hide();
+			} else if (reply.offered) {
+				const m = await loadMenu();
+				m?.generator();
+				if (enter) m?.enter();
+			} else shown?.hide();
 		}
 
 		// The user chose to generate (a trusted click): the background's
@@ -176,8 +204,18 @@ export default defineContentScript({
 				void send({ type: 'wirevault:unlock' });
 				return;
 			}
-			if (fill(at.form, values, shown?.host) && values.copied)
-				shown?.hint(at.field);
+			const { filled, missed } = fill(at.form, values, shown?.host);
+			// The code only for a login that went in.
+			const copied =
+				!!filled &&
+				!!values.hasCode &&
+				(await send<boolean>({ type: 'wirevault:copy-code', id })) ===
+					true;
+			const hints = [
+				...(missed ? (['unseen'] as const) : []),
+				...(copied ? (['copied'] as const) : []),
+			];
+			if (hints.length) shown?.hint(at.field, hints);
 		}
 
 		// The question to save a login this tab sent (top frame only).
@@ -224,9 +262,9 @@ export default defineContentScript({
 			await open(reply);
 		}
 
-		function scan() {
+		function scan(roots: (Document | ShadowRoot)[]) {
 			try {
-				forms = detectForms(document);
+				forms = detectForms(roots);
 			} catch {
 				forms = [];
 			}
@@ -272,18 +310,11 @@ export default defineContentScript({
 			);
 		}
 
-		scan();
+		// Now and for forms that scripts render later.
+		const rescan = watchPage(document, scan);
+		rescan();
 		// After a sign-in that loaded this page.
 		if (window === window.top) void offer();
-		// Forms that scripts render later.
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		new MutationObserver(() => {
-			clearTimeout(timer);
-			timer = setTimeout(scan, 300);
-		}).observe(document.documentElement, {
-			childList: true,
-			subtree: true,
-		});
 
 		// The icon follows the focus; anything else closes the overlay.
 		const inMenu = (event: Event) =>
@@ -293,8 +324,33 @@ export default defineContentScript({
 			(event) => {
 				const target = event.composedPath()[0];
 				if (inMenu(event)) return;
+				// A field in a shadow root no scan has seen yet.
+				if (target instanceof HTMLInputElement && !formOf(target))
+					rescan();
 				if (formOf(target)) attach(target as HTMLInputElement);
 				else shown?.hide();
+			},
+			true
+		);
+		// The keyboard on the field: arrow down opens the list and moves into
+		// it, Escape closes it. Only the user's keys (no page script).
+		document.addEventListener(
+			'keydown',
+			(event) => {
+				if (
+					!event.isTrusted ||
+					event.composedPath()[0] !== anchor?.field
+				)
+					return;
+				if (
+					event.key === 'ArrowDown' &&
+					!event.altKey &&
+					!event.ctrlKey &&
+					!event.metaKey &&
+					!event.shiftKey
+				)
+					void open(undefined, true);
+				else if (event.key === 'Escape') shown?.close();
 			},
 			true
 		);
