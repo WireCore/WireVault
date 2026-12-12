@@ -927,3 +927,166 @@ test('offers to save and update logins after sign-in, never for foreign frames, 
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test('generates passwords in registration and change forms and offers exactly them for saving', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'wv-extension-'));
+	const fixtures = await serveFixtures();
+	const { context, worker, popupUrl } = await launch(dir);
+	const at = (host: string, page: string) =>
+		`http://${host}:${fixtures.port}/${page}`;
+	try {
+		const web = await context.newPage();
+		await web.goto('/');
+		await submitCredentials(web, ADMIN, 'Create account');
+		await setMasterPassword(web, MASTER_PASSWORD);
+		await readCodesAndContinue(web);
+		await login(web, 'Bank Ann', 'ann@bank.test', 'http://bank.example');
+		await web.close();
+		const popup = await connectExtension(context, popupUrl);
+		await popup.getByLabel('Master password').fill(MASTER_PASSWORD);
+		await popup.getByRole('button', { name: 'Unlock' }).click();
+		await expect(popup.getByTestId('vault')).toBeVisible();
+
+		const page = await context.newPage();
+		const errors: string[] = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		const menu = (id: string) =>
+			page.locator(`wirevault-menu [data-testid="${id}"]`);
+		// The overlay ignores clicks in its first 300 ms.
+		async function press(target: Locator) {
+			await target.waitFor();
+			await page.waitForTimeout(350);
+			await target.click();
+		}
+		async function generate(field: string) {
+			await page.locator(field).click();
+			await press(menu('menu-icon'));
+			await press(menu('menu-generate'));
+		}
+		// Sends the form with Enter in `field`; the form loads the page.
+		async function send(field: string) {
+			await Promise.all([
+				page.waitForEvent('load'),
+				page.locator(field).press('Enter'),
+			]);
+		}
+		// What the entry `title` fills into the sign-in form of `host`.
+		async function stored(host: string, title: string) {
+			await page.goto(at(host, 'login.html'));
+			await settled(worker, page);
+			await page.locator('#user').click();
+			await press(menu('menu-icon'));
+			await press(menu('menu-item').filter({ hasText: title }));
+			return page.locator('#pass');
+		}
+		async function noQuestion() {
+			await settled(worker, page);
+			await page.waitForTimeout(1500);
+			await expect(menu('save-dialog')).toHaveCount(0);
+		}
+
+		// Registration: the generator fills both fields with the same 20
+		// characters; after sending, the question saves exactly that.
+		await page.goto(at('shop.test', 'register.html'));
+		await settled(worker, page);
+		await page.locator('#email').fill('cy@shop.test');
+		await generate('#repeat');
+		const made = await page.locator('#new').inputValue();
+		expect(made).toHaveLength(20);
+		await expect(page.locator('#repeat')).toHaveValue(made);
+		await send('#repeat');
+		await expect(menu('save-dialog')).toHaveAttribute(
+			'aria-label',
+			'Save this login?'
+		);
+		await expect(menu('save-user')).toHaveText('cy@shop.test');
+		await press(menu('save-confirm'));
+		await expect(menu('save-dialog')).toHaveCount(0);
+		await expect(await stored('shop.test', 'shop.test')).toHaveValue(made);
+
+		// The page changes the generated password before sending: not
+		// taken as generated, no question.
+		await page.goto(at('fake.test', 'register.html'));
+		await settled(worker, page);
+		await page.locator('#email').fill('dee@fake.test');
+		await generate('#new');
+		await expect(page.locator('#new')).not.toHaveValue('');
+		await page.evaluate(() => {
+			for (const id of ['new', 'repeat']) {
+				const field = document.getElementById(id) as HTMLInputElement;
+				field.value = 'Page-chosen-1';
+				field.dispatchEvent(new Event('input', { bubbles: true }));
+			}
+		});
+		await send('#repeat');
+		await noQuestion();
+
+		// Change form: only the new fields; the site's only entry (no user
+		// field) is updated with the generated password.
+		await page.goto(at('shop.test', 'change.html'));
+		await settled(worker, page);
+		await generate('#next');
+		const next = await page.locator('#next').inputValue();
+		expect(next).toHaveLength(20);
+		expect(next).not.toBe(made);
+		await expect(page.locator('#confirm')).toHaveValue(next);
+		await expect(page.locator('#current')).toHaveValue('');
+		await page.locator('#current').fill(made);
+		await send('#confirm');
+		await expect(menu('save-dialog')).toHaveAttribute(
+			'aria-label',
+			'Update the password?'
+		);
+		await expect(menu('save-user')).toHaveText('cy@shop.test');
+		await press(menu('save-confirm'));
+		await expect(menu('save-dialog')).toHaveCount(0);
+		await expect(await stored('shop.test', 'shop.test')).toHaveValue(next);
+
+		// Change form, new password typed by hand: the entry is updated,
+		// the current password is never saved.
+		await page.goto(at('bank.example', 'change.html'));
+		await settled(worker, page);
+		await page.locator('#current').fill('Secret-of-ann@bank.test-9');
+		await page.locator('#next').fill('Typed-new-2');
+		await page.locator('#confirm').fill('Typed-new-2');
+		await send('#confirm');
+		await expect(menu('save-dialog')).toHaveAttribute(
+			'aria-label',
+			'Update the password?'
+		);
+		await expect(menu('save-user')).toHaveText('ann@bank.test');
+		await press(menu('save-confirm'));
+		await expect(menu('save-dialog')).toHaveCount(0);
+		await expect(await stored('bank.example', 'Bank Ann')).toHaveValue(
+			'Typed-new-2'
+		);
+
+		// "Never for this site" shows in the popup's settings and can be
+		// taken off again.
+		await page.goto(at('never.test', 'register.html'));
+		await settled(worker, page);
+		await page.locator('#email').fill('eve@never.test');
+		await generate('#new');
+		await send('#repeat');
+		await press(menu('save-never'));
+		await expect(menu('save-dialog')).toHaveCount(0);
+		await popup.reload();
+		await expect(popup.getByTestId('never-host')).toHaveText([
+			'never.test',
+		]);
+		await popup.getByRole('button', { name: 'Remove never.test' }).click();
+		await expect(popup.getByTestId('never-host')).toHaveCount(0);
+		await page.bringToFront();
+		await page.goto(at('never.test', 'register.html'));
+		await settled(worker, page);
+		await page.locator('#email').fill('eve@never.test');
+		await generate('#new');
+		await send('#repeat');
+		await expect(menu('save-dialog')).toBeVisible();
+		expect(errors).toEqual([]);
+	} finally {
+		await context.close();
+		await fixtures.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

@@ -14,6 +14,7 @@
 	const emit = defineEmits<{
 		icon: [];
 		pick: [id: string];
+		generate: [];
 		close: [];
 		save: [vault: string];
 		never: [];
@@ -75,6 +76,9 @@
 	}
 	function confirm(event: MouseEvent) {
 		if (trusted(event) && asking.value) emit('pick', asking.value.id);
+	}
+	function generate(event: MouseEvent) {
+		if (trusted(event)) emit('generate');
 	}
 	const px = (n: number) => `${Math.round(n)}px`;
 </script>
@@ -158,6 +162,18 @@
 			<p v-if="!shown.length" class="p-2" data-testid="menu-empty">
 				{{ t('menu.none') }}
 			</p>
+		</div>
+		<div
+			v-if="field && view.generate"
+			role="dialog"
+			:aria-label="t('menu.title')"
+			class="fixed z-[2147483647] flex w-72 flex-col gap-2 rounded-md border border-line bg-card p-2 shadow-lg"
+			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
+			@keydown.esc="emit('close')"
+		>
+			<Button data-testid="menu-generate" @click="generate">{{
+				t('menu.generate')
+			}}</Button>
 		</div>
 		<p
 			v-if="hint"

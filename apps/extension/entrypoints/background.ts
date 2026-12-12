@@ -31,6 +31,7 @@ import {
 	copyText,
 } from '@@/utils/clipboard';
 import { extras } from '@@/utils/extras';
+import { forgetGenerated, generate } from '@@/utils/generator';
 import {
 	capture,
 	dismiss,
@@ -236,6 +237,20 @@ async function fillFrame(
 	}
 }
 
+// A new password for the frame's registration or change form, after the
+// user's click there (utils/generator.ts). Locked: nothing but the state.
+async function generateFrame(
+	sender: Browser.runtime.MessageSender
+): Promise<{ password: string } | { state: 'locked' } | Record<string, never>> {
+	try {
+		if (!(await opened())) return { state: 'locked' };
+		const password = await generate(sender);
+		return password ? { password } : {};
+	} catch {
+		return {};
+	}
+}
+
 // The question to save what the sender's tab sent at sign-in, for its top
 // frame, or after the user's click there the write (utils/saving.ts).
 // Locked or failing: no question.
@@ -323,6 +338,7 @@ export default defineBackground(() => {
 		} else {
 			void browser.alarms.clear(SYNC);
 			forgetCaptures();
+			forgetGenerated();
 		}
 	});
 	browser.alarms.onAlarm.addListener((alarm) => {
@@ -339,6 +355,7 @@ export default defineBackground(() => {
 	browser.tabs.onRemoved.addListener((tabId) => {
 		forget(tabId);
 		forgetCapture(tabId);
+		forgetGenerated(tabId);
 		waiting.delete(tabId);
 	});
 	// The shortcut (`commands`, changeable in the browser): the frame with
@@ -362,6 +379,10 @@ export default defineBackground(() => {
 		}
 		if (type === 'wirevault:fill') {
 			void fillFrame(sender, id, code === true).then(reply);
+			return true;
+		}
+		if (type === 'wirevault:generate') {
+			void generateFrame(sender).then(reply);
 			return true;
 		}
 		if (type === 'wirevault:menu') {

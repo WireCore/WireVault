@@ -2,15 +2,20 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { initSync, type ItemJs } from '@wirevault/core-wasm';
+import { setCryptoBackend } from '@wirevault/client/crypto/cryptoApi';
+import { createInProcessBackend } from '@wirevault/client/crypto/inProcess';
 import { ApiError } from '@wirevault/client/lib/errors';
 import type { DecryptedItem, VaultInfo } from '@wirevault/client/stores/items';
 import { extras } from '../utils/extras';
+import { forgetGenerated, generate } from '../utils/generator';
 import {
+	askAgain,
 	capture,
 	dismiss,
 	forgetCapture,
 	forgetCaptures,
 	neverHere,
+	neverHosts,
 	offerFor,
 	write,
 	type Store,
@@ -21,17 +26,16 @@ vi.mock('../utils/idb', () => import('./idbMemory'));
 
 // The real core and Public Suffix List, as in candidates.test.ts.
 beforeAll(() => {
-	initSync({
-		module: readFileSync(
-			fileURLToPath(
-				import.meta.resolve('@wirevault/core-wasm/core_bg.wasm')
-			)
-		),
-	});
+	const wasm = readFileSync(
+		fileURLToPath(import.meta.resolve('@wirevault/core-wasm/core_bg.wasm'))
+	);
+	initSync({ module: wasm });
+	setCryptoBackend(() => createInProcessBackend(wasm));
 });
 beforeEach(() => {
 	resetIdb();
 	forgetCaptures();
+	forgetGenerated();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -269,10 +273,10 @@ test('"never" keeps the host from asking again; "not now" and closing the tab fo
 	);
 });
 
-test('kept for 2 minutes; only what a sign-in or registration form sends', async () => {
+test('kept for 2 minutes; only what a sign-in, registration or change form sends', async () => {
 	vi.useFakeTimers();
 	const store = storeWith();
-	sent('ann@bank.test', 'Secret-1', sender(BANK), 'change');
+	sent('ann@bank.test', 'Secret-1', sender(BANK), 'code');
 	capture(sender(BANK), { kind: 'login', user: 'ann', password: 42 });
 	sent('ann@bank.test', '');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
@@ -305,4 +309,121 @@ test('from an http page, an https entry is neither updated nor a reason to stay 
 		false
 	);
 	expect(store.create).toHaveBeenCalledWith('login', 'p');
+});
+
+test('a change form updates the entry of its user, or without a user field the only entry of the site', async () => {
+	const ann = entry('e1', login('ann@bank.test', 'Old-1', 'bank.example'));
+	const store = storeWith(ann);
+	sent('', 'New-2', sender(BANK), 'change');
+	expect(await offerFor(sender(BANK), store, check)).toEqual({
+		kind: 'update',
+		host: 'bank.example',
+		user: 'ann@bank.test',
+	});
+	expect(await write(sender(BANK), undefined, store, check)).toBe(null);
+	expect(store.save).toHaveBeenCalledWith(
+		{ ...ann, item: login('ann@bank.test', 'New-2', 'bank.example') },
+		ann.item,
+		false
+	);
+	// Its own password: no question.
+	sent('', 'Old-1', sender(BANK), 'change');
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+
+	// Two entries and no user name: which one is unclear, so save.
+	const bob = entry('e2', login('bob@bank.test', 'Bob-1', 'bank.example'));
+	const both = storeWith(ann, bob);
+	sent('', 'New-3', sender(BANK), 'change');
+	expect(await offerFor(sender(BANK), both, check)).toMatchObject({
+		kind: 'save',
+		user: '',
+	});
+	sent('bob@bank.test', 'New-3', sender(BANK), 'change');
+	expect(await offerFor(sender(BANK), both, check)).toEqual({
+		kind: 'update',
+		host: 'bank.example',
+		user: 'bob@bank.test',
+	});
+});
+
+test('from an http page, a change form does not update the only https entry', async () => {
+	const secure = entry(
+		'e1',
+		login('ann@bank.test', 'Old-1', 'https://bank.example')
+	);
+	const store = storeWith(secure);
+	const http = sender('http://bank.example/settings');
+	sent('', 'New-2', http, 'change');
+	expect(await offerFor(http, store, check)).toMatchObject({
+		kind: 'save',
+	});
+});
+
+test('a generated password counts only if the background gave it to this tab and site', async () => {
+	vi.useFakeTimers();
+	const store = storeWith();
+	const made = await generate(sender(BANK));
+	// As the web app's generator opens: 20 characters.
+	expect(made).toHaveLength(20);
+	const claim = (password: string, from = sender(BANK)) =>
+		capture(from, {
+			kind: 'register',
+			user: 'ann@bank.test',
+			password,
+			generated: true,
+		});
+
+	// A value the page put in after the fill.
+	claim('Page-1');
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+	// Another tab, another site in the same tab.
+	const other = sender(BANK, 0, BANK, 8);
+	claim(made!, other);
+	expect(await offerFor(other, store, check)).toBe(null);
+	const evil = sender('https://evil.test/');
+	claim(made!, evil);
+	expect(await offerFor(evil, store, check)).toBe(null);
+
+	// A frame of the same site in that tab: the generated password.
+	claim(made!, sender('https://login.bank.example/', 3, BANK));
+	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+		kind: 'save',
+		host: 'login.bank.example',
+	});
+	claim(made!);
+	await write(sender(BANK), 'p', store, check);
+	const [draft] = store.save.mock.calls[0];
+	expect(draft.item).toEqual({
+		...login('ann@bank.test', made!, 'https://bank.example'),
+		title: 'bank.example',
+	});
+
+	// 2 minutes, like the capture; forgotten with the tab or the lock.
+	vi.advanceTimersByTime(121_000);
+	claim(made!);
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+	const again = await generate(sender(BANK));
+	forgetGenerated(7);
+	claim(again!);
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+	const third = await generate(sender(BANK));
+	forgetGenerated();
+	claim(third!);
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+});
+
+test('the never list shows its hosts; a host taken off asks again', async () => {
+	const store = storeWith();
+	expect(await neverHosts()).toEqual([]);
+	sent('ann@bank.test', 'Secret-1');
+	await neverHere(sender(BANK));
+	sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
+	await neverHere(sender('https://shop.test/'));
+	expect(await neverHosts()).toEqual(['bank.example', 'shop.test']);
+	await askAgain('bank.example');
+	expect(await neverHosts()).toEqual(['shop.test']);
+	sent('ann@bank.test', 'Secret-1');
+	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+		kind: 'save',
+	});
 });

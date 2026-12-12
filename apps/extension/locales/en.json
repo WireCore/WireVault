@@ -23,13 +23,17 @@
 	"autoLock": "Lock after minutes without use",
 	"autoLockBrowser": "Only when the browser closes",
 	"items": "Items",
+	"neverSave": "Never save for",
+	"neverRemove": "Remove {host}",
+	"remove": "Remove",
 	"menu": {
 		"open": "Fill in with WireVault",
 		"title": "WireVault entries",
 		"none": "No matching entries.",
 		"downgrade": "“{title}” is for https, but this page uses http. Fill it in anyway?",
 		"fillAnyway": "Fill in anyway",
-		"copied": "One-time code copied. It leaves the clipboard in 30 seconds."
+		"copied": "One-time code copied. It leaves the clipboard in 30 seconds.",
+		"generate": "Generate a secure password"
 	},
 	"save": {
 		"save": "Save this login?",

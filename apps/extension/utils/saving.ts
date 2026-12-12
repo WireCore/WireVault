@@ -7,10 +7,12 @@ import type {
 } from '@wirevault/client/stores/items';
 import { fieldsOf, str } from '@wirevault/ui/itemText';
 import { candidates, pagesOf, siteOf, type Checks } from './candidates';
+import { wasGenerated } from './generator';
 import { idbItem } from './idb';
 
-/// Background: after a frame's sign-in or registration form was sent, the
-/// question to save the login or to update the entry of that user name.
+/// Background: after a frame's sign-in, registration or change form was
+/// sent, the question to save the login or to update the entry of that user
+/// name.
 /// A page can bring up the question at most: only the user's trusted click
 /// in the overlay writes, and what is written comes from the background's
 /// memory and the sender the browser names, never from the page.
@@ -39,6 +41,7 @@ export type Store = Pick<
 >;
 
 type Capture = {
+	kind: 'login' | 'register' | 'change';
 	user: string;
 	password: string;
 	// The sending frame's pages (pagesOf), its own first.
@@ -61,22 +64,29 @@ export function capture(
 	sender: Browser.runtime.MessageSender,
 	message: unknown
 ) {
-	const { kind, user, password } = (message ?? {}) as Record<string, unknown>;
+	const { kind, user, password, generated } = (message ?? {}) as Record<
+		string,
+		unknown
+	>;
 	const tabId = sender.tab?.id;
 	const pages = pagesOf(sender);
 	const site = siteOf(sender);
 	if (
 		tabId === undefined ||
 		!site ||
-		(kind !== 'login' && kind !== 'register') ||
+		(kind !== 'login' && kind !== 'register' && kind !== 'change') ||
 		typeof user !== 'string' ||
 		typeof password !== 'string' ||
 		!password ||
 		user.length > 256 ||
-		password.length > 1024
+		password.length > 1024 ||
+		// Not typed but filled: only the password generated for this tab
+		// and site (a page may have changed the field since).
+		(generated !== undefined && !wasGenerated(sender, password))
 	)
 		return;
 	captures.set(tabId, {
+		kind,
 		user: user.trim(),
 		password,
 		pages,
@@ -122,7 +132,8 @@ type Decision = { found: Capture; offer: Offer; entry?: DecryptedItem };
 
 // The question for the sender's tab, from what it kept; drops what needs
 // none: "never" for the host, a frame the new entry would not fit by the
-// rules of filling (a foreign frame), an entry that has this password.
+// rules of filling (a foreign frame), an entry that has this password. A
+// change form without a user name updates the site's only entry.
 async function decide(
 	sender: Browser.runtime.MessageSender,
 	store: Store,
@@ -142,18 +153,23 @@ async function decide(
 	if (!fits.every(Boolean)) return drop();
 	// Not an https entry from an http page: there anyone on the network
 	// could send the form.
-	const same = (await candidates(store.items.values(), found.pages, check))
+	const fitting = (await candidates(store.items.values(), found.pages, check))
 		.filter((c) => !c.downgrade)
-		.map((c) => store.items.get(c.id)!)
-		.filter((e) => role(e.item, 'username') === found.user);
+		.map((c) => store.items.get(c.id)!);
+	const same =
+		found.kind === 'change' && !found.user
+			? fitting.length === 1
+				? fitting
+				: []
+			: fitting.filter((e) => role(e.item, 'username') === found.user);
 	if (same.some((e) => role(e.item, 'password') === found.password))
 		return drop();
 	const shown = { host: hostname, user: found.user };
 	if (same.length) {
 		const entry = same.find((e) => canWrite(store.vaults, e.vaultId));
-		return entry
-			? { found, entry, offer: { ...shown, kind: 'update' } }
-			: drop();
+		if (!entry) return drop();
+		const user = found.user || role(entry.item, 'username');
+		return { found, entry, offer: { ...shown, user, kind: 'update' } };
 	}
 	const vault = targetVault(store.vaults);
 	if (!vault) return drop();
@@ -224,6 +240,15 @@ export async function neverHere(sender: Browser.runtime.MessageSender) {
 	const host = new URL(found.pages[0]).hostname;
 	const hosts = (await never.getValue()) ?? [];
 	if (!hosts.includes(host)) await never.setValue([...hosts, host]);
+}
+
+/// The hosts that ask no more, for the popup's settings (the extension's
+/// pages share the background's IndexedDB).
+export const neverHosts = async () => (await never.getValue()) ?? [];
+
+/// Taken off the list: `host` asks again.
+export async function askAgain(host: string) {
+	await never.setValue((await neverHosts()).filter((h) => h !== host));
 }
 
 /// "Not now".

@@ -14,6 +14,7 @@
 	import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
 	import { autoLockMinutes, touch } from '@@/utils/autoLock';
 	import { clearClipboardLater } from '@@/utils/clipboard';
+	import { askAgain, neverHosts } from '@@/utils/saving';
 	import { lock, urlMatches } from '@@/utils/vault';
 
 	// The unlocked vault: search, the current page's items first, details.
@@ -26,6 +27,8 @@
 	const onPage = ref(new Set<string>());
 	const minutes = ref('15');
 	const browserOnly = ref(false);
+	// The sites where the user said "never" to saving.
+	const never = ref<string[]>([]);
 
 	const haystack = (e: DecryptedItem) =>
 		fold(
@@ -92,10 +95,16 @@
 		void touch();
 	}
 
+	async function allow(host: string) {
+		await askAgain(host);
+		never.value = await neverHosts();
+	}
+
 	onMounted(async () => {
 		const stored = await autoLockMinutes.getValue();
 		browserOnly.value = stored === 0;
 		minutes.value = String(stored || 15);
+		never.value = await neverHosts();
 	});
 	watch([minutes, browserOnly], async ([value, only]) => {
 		const n = Math.round(Number(value));
@@ -181,6 +190,25 @@
 			<Checkbox v-model:checked="browserOnly">{{
 				t('autoLockBrowser')
 			}}</Checkbox>
+			<section v-if="never.length" class="flex flex-col gap-1">
+				<h2 class="font-medium">{{ t('neverSave') }}</h2>
+				<ul class="flex flex-col gap-1">
+					<li
+						v-for="host in never"
+						:key="host"
+						class="flex items-center justify-between gap-2"
+					>
+						<span data-testid="never-host">{{ host }}</span>
+						<Button
+							variant="secondary"
+							:aria-label="t('neverRemove', { host })"
+							data-testid="never-remove"
+							@click="allow(host)"
+							>{{ t('remove') }}</Button
+						>
+					</li>
+				</ul>
+			</section>
 		</template>
 	</section>
 </template>
