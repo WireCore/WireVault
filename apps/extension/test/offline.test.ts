@@ -73,3 +73,61 @@ test('only good answers of the two reads are kept', async () => {
 	await cachedFetch('http://localhost:8080/api/v1/orgs/o1/members');
 	expect(await cache.getValue()).toBeNull();
 });
+
+test('a gateway error (502, 503, 504) counts as offline like a network error', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ items: [] }))
+	);
+	await cachedFetch(SYNC);
+	vi.useFakeTimers({ now: Date.now() + 31_000 });
+	for (const status of [502, 503, 504]) {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('Bad Gateway', { status }))
+		);
+		expect(await body(await cachedFetch(SYNC))).toEqual({ items: [] });
+		expect(isOffline()).toBe(true);
+	}
+	// Nothing kept: the answer goes to the caller.
+	expect((await cachedFetch(KEYS)).status).toBe(504);
+	// Any other error is the server's answer.
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ code: 'X' }, { status: 500 }))
+	);
+	expect((await cachedFetch(SYNC)).status).toBe(500);
+	expect(isOffline()).toBe(false);
+});
+
+test('a 401 (the session ended) drops the offline copy', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ items: [] }))
+	);
+	await cachedFetch(SYNC);
+	vi.useFakeTimers({ now: Date.now() + 31_000 });
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ code: 'A-NA' }, { status: 401 }))
+	);
+	expect((await cachedFetch(KEYS)).status).toBe(401);
+	expect(await cache.getValue()).toBeNull();
+});
+
+test("cache: 'no-store' asks the server even within 30 s; offline the copy answers", async () => {
+	const fetchMock = vi.fn(async () => Response.json({ n: 1 }));
+	vi.stubGlobal('fetch', fetchMock);
+	await cachedFetch(KEYS);
+	await cachedFetch(KEYS, { cache: 'no-store' });
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => {
+			throw new TypeError('Failed to fetch');
+		})
+	);
+	expect(await body(await cachedFetch(KEYS, { cache: 'no-store' }))).toEqual({
+		n: 1,
+	});
+});

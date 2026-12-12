@@ -61,7 +61,7 @@ docker compose exec wirevault_dev sh -c 'cd /workspace && npm install'
 # the core-wasm tests import packages/core-wasm/pkg, so build it first
 docker compose exec wirevault_dev sh -c 'cd /workspace && ./scripts/build-wasm.sh'
 docker compose exec wirevault_dev sh -c 'cd /workspace/apps/server && npx prisma migrate deploy'
-docker compose exec wirevault_dev sh -c 'cd /workspace && npm test && npm run test:int -w @wirevault/server && npm run lint && npm run format:check'
+docker compose exec wirevault_dev sh -c 'cd /workspace && npm test && npm run test:int -w @wirevault/server && npm run typecheck && npm run lint && npm run format:check'
 docker compose exec wirevault_dev sh -c 'cd /workspace && cargo test -p wirevault-core'
 ```
 

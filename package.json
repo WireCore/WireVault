@@ -14,6 +14,7 @@
 		"format": "prettier --write --no-error-on-unmatched-pattern apps packages scripts *.json *.js *.md",
 		"format:check": "prettier --check --no-error-on-unmatched-pattern apps packages scripts *.json *.js *.md",
 		"test": "npm test --workspaces --if-present",
+		"typecheck": "npm run typecheck --workspaces --if-present && npm run compile -w @wirevault/extension",
 		"version:check": "node scripts/version.mjs check",
 		"version:set": "node scripts/version.mjs set"
 	},

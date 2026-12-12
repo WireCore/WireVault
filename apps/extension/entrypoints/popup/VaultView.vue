@@ -87,9 +87,10 @@
 		);
 		if (mine === matching) onPage.value = found;
 	}
+	// The entries, not the map: a write changes the map in place.
 	watch(
-		() => items.items,
-		(all) => void pageMatches([...all.values()]).catch(() => {}),
+		() => [...items.items.values()],
+		(all) => void pageMatches(all).catch(() => {}),
 		{ immediate: true }
 	);
 

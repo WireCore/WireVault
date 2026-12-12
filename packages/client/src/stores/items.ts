@@ -554,7 +554,10 @@ export const useItemsStore = defineStore('items', () => {
 			? navigator.locks.request('wirevault-default-vault', action)
 			: action();
 
-	async function load() {
+	/// Syncs and opens everything. `afterSync: false` leaves the writes that
+	/// follow a sync (key creation, key requests, purging the trash) to
+	/// another context: the extension's popup leaves them to its background.
+	async function load({ afterSync = true } = {}) {
 		const mine = epoch;
 		const { handle, publicKey, keyId, dataKeyWrap } =
 			vault().unlockedKeys();
@@ -830,6 +833,7 @@ export const useItemsStore = defineStore('items', () => {
 		metas.value = next.metas;
 		orgMetas.value = next.orgMetas;
 		wirecloud.value = data.wirecloud ?? null;
+		if (!afterSync) return;
 		// Key creation and key requests need the vault keys just opened.
 		void orgs.afterSync();
 		if ([...records.value.values()].some((r) => r.deletedAt))

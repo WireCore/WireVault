@@ -25,10 +25,21 @@
 	const busy = ref(false);
 	const offline = ref(false);
 
-	// Syncs (at most every 30 s, utils/offline.ts) and decrypts here.
+	// Syncs (at most every 30 s, utils/offline.ts) and decrypts here; the
+	// writes that follow a sync are the background's (it syncs on unlock).
 	async function load() {
-		await items.load();
+		await items.load({ afterSync: false });
 		offline.value = isOffline();
+	}
+
+	// A 401: the session ended meanwhile (status() forgets it), so the popup
+	// offers to connect again instead of the error.
+	async function failed(e: unknown, text: string) {
+		if ((e as { status?: number }).status === 401) {
+			current.value = await status();
+			if (current.value.state !== 'connected') return;
+		}
+		error.value = text;
 	}
 
 	async function refresh() {
@@ -41,7 +52,7 @@
 				await load();
 			}
 		} catch (e) {
-			error.value = errorText(e);
+			await failed(e, errorText(e));
 		}
 	}
 
@@ -53,10 +64,12 @@
 			password.value = '';
 			await load();
 		} catch (e) {
-			error.value =
+			await failed(
+				e,
 				(e as Error).message === 'DECRYPT_FAILED'
 					? t('wrongPassword')
-					: errorText(e);
+					: errorText(e)
+			);
 		} finally {
 			busy.value = false;
 		}

@@ -8,6 +8,7 @@ import { useItemsStore } from '@wirevault/client/stores/items';
 import { i18n } from '../utils/i18n';
 import { passkeysOff, passkeysOn } from '../utils/passkeys';
 import { neverHosts } from '../utils/saving';
+import ItemFields from '@wirevault/ui/ItemFields.vue';
 import VaultView from '../entrypoints/popup/VaultView.vue';
 import { idbItem, resetIdb } from './idbMemory';
 
@@ -128,4 +129,46 @@ test('passkeys with WireVault: on by default, switched off here, and the sites s
 		false
 	);
 	expect(await passkeysOff()).toEqual([]);
+});
+
+test('a copy in the popup schedules emptying the clipboard in 30 s', async () => {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	useItemsStore().items = new Map([
+		['b', login('b', 'Bank', 'https://bank.example')],
+	]);
+	const wrapper = mount(VaultView, {
+		props: { server: 'http://localhost:8080', offline: false },
+		global: { plugins: [pinia, i18n], stubs: { ItemFields: true } },
+	});
+	await flushPromises();
+	await wrapper.find('[data-testid="item"]').trigger('click');
+	expect(await fakeBrowser.alarms.get('clipboard')).toBeUndefined();
+	wrapper.findComponent(ItemFields).vm.$emit('copied');
+	await flushPromises();
+	expect(
+		(await fakeBrowser.alarms.get('clipboard'))?.scheduledTime
+	).toBeCloseTo(Date.now() + 30_000, -3);
+});
+
+test('an item saved into the list later is matched against the page too', async () => {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const items = useItemsStore();
+	items.items = new Map([
+		['a', login('a', 'Alpha', 'https://alpha.example')],
+	]);
+	const wrapper = mount(VaultView, {
+		props: { server: 'http://localhost:8080', offline: false },
+		global: { plugins: [pinia, i18n] },
+	});
+	await flushPromises();
+	// A write changes the map in place (items.save).
+	items.items.set('b', login('b', 'Bank', 'https://bank.example'));
+	await vi.waitFor(async () => {
+		await flushPromises();
+		const rows = wrapper.findAll('[data-testid="item"]');
+		expect(rows[0].text()).toContain('Bank');
+		expect(rows[0].find('[data-testid="on-page"]').exists()).toBe(true);
+	});
 });

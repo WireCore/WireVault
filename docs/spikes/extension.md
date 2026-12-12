@@ -366,17 +366,24 @@ happened instead), with the browser version and the date.
     still connected. Result — Firefox: … Edge: …
 21. **Clipboard:** copy a password in the popup, close it, wait 35 s, paste
     somewhere. Expected: empty. Firefox does this from its background (event)
-    page, Edge from the offscreen document. Result — Firefox: … Edge: …
+    page, which it stops after about 30 s without events, so the alarm must
+    wake it; Edge from the offscreen document. Result — Firefox: … Edge: …
 22. **Idle "locked":** with auto-lock on (not 0), lock the screen of the
     operating system and unlock it. Expected: the extension is locked. Write
     down whether the browser reports the `locked` idle state at all.
     Result — Firefox: … Edge: …
 23. Auto-lock after the set minutes without use (set 1 minute in the popup).
     Result — Firefox: … Edge: …
+24. **Session ended:** unlocked, end the extension's session in the web
+    app's session list, then open the popup; again after letting the
+    5-minute background sync run first. Expected: the extension is locked,
+    the popup says the session ended and offers "Reconnect", which opens
+    the connect page; the extension's IndexedDB (`wirevault-local`) keeps no
+    `connection` and no `cache`. Result — Firefox: … Edge: …
 
 ### Rebuild of the Firefox package from the sources zip
 
-24. As a reviewer at Mozilla would: unpack `wirevault-extension-X.Y.Z-sources.zip`
+25. As a reviewer at Mozilla would: unpack `wirevault-extension-X.Y.Z-sources.zip`
     (from `scripts/extension-sources.sh`) into an empty directory in a
     container with Node 26, the Rust toolchain of `rust-toolchain.toml`
     (target `wasm32-unknown-unknown`) and `wasm-bindgen-cli` 0.2.130, then

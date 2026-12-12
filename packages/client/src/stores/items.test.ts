@@ -194,6 +194,17 @@ test('load creates the private vault when sync has none, wrapped to the verified
 	expect(items.vaults.map((v) => v.name)).toEqual(['Private']);
 });
 
+test('a load with afterSync false leaves key creation and key requests to another context', async () => {
+	const items = useItemsStore();
+	const afterSync = vi
+		.spyOn(useOrgsStore(), 'afterSync')
+		.mockResolvedValue(undefined);
+	await items.load({ afterSync: false });
+	expect(afterSync).not.toHaveBeenCalled();
+	await items.load();
+	expect(afterSync).toHaveBeenCalledOnce();
+});
+
 test('an item whose key fails to open lands in unreadable, others load', async () => {
 	const items = useItemsStore();
 	api.sync.mockResolvedValue(

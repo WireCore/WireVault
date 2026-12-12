@@ -109,16 +109,16 @@ export async function receiveConnect(
 	return { ok: true };
 }
 
-/// Whether the session still works: a 401 means it ended (revoked, expired,
-/// the WireCloud 12-hour limit), and it is forgotten. Offline counts as
-/// connected.
+/// Whether the session still works, asked at the server (not the offline
+/// copy): a 401 means it ended (revoked, expired, the WireCloud 12-hour
+/// limit), and it is forgotten. Offline counts as connected.
 export async function status(): Promise<Status> {
 	const origin = await server.getValue();
 	const current = await connection.getValue();
 	if (!current) return { server: origin, state: 'disconnected' };
 	use(current);
 	try {
-		await apiFetch('/api/v1/keys/me');
+		await apiFetch('/api/v1/keys/me', { cache: 'no-store' });
 	} catch (error) {
 		if ((error as { status?: number }).status === 401) {
 			await connection.removeValue();

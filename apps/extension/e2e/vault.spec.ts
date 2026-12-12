@@ -115,7 +115,10 @@ const dumpStorage = (page: Page) =>
 const ownValues = (page: Page, changed: Record<string, unknown> = {}) =>
 	page.evaluate(async (write) => {
 		const db = await new Promise<IDBDatabase>((done, fail) => {
-			const request = indexedDB.open('wirevault-local');
+			// As utils/idb.ts opens it: a first open creates the store.
+			const request = indexedDB.open('wirevault-local', 1);
+			request.onupgradeneeded = () =>
+				request.result.createObjectStore('values');
 			request.onsuccess = () => done(request.result);
 			request.onerror = () => fail(new Error('INDEXEDDB'));
 		});
