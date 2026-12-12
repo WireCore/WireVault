@@ -12,6 +12,7 @@ import {
 	wrapsOutsideTeams,
 } from 'services/TeamService';
 import { exposeVaults, lockOrg } from 'services/VaultService';
+import { assertNotExpired } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import type { Prisma } from '../generated/prisma/client';
@@ -28,7 +29,8 @@ export const invitationLink = (id: string) =>
 
 /// The caller's membership: 404 O-NF for everyone who is not a member (it
 /// tells nothing about the organisation), a dormant member included, 403
-/// A-NATR for a plain member where `managersOnly`.
+/// WC-END once WireCloud's read-only time has run out, 403 A-NATR for a
+/// plain member where `managersOnly`.
 export async function requireMember(
 	userId: string,
 	orgId: string,
@@ -41,6 +43,7 @@ export async function requireMember(
 	if (!member || member.dormantAt) {
 		throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
 	}
+	await assertNotExpired(client, orgId);
 	if (managersOnly && !isManager(member.role)) {
 		throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
 	}

@@ -104,7 +104,8 @@
 		"A-OFF": "Diese Instanz meldet über WireCloud an: Das verwaltest du dort.",
 		"WC-MG": "Mitglieder und Teams dieser Organisation verwaltest du in WireCloud.",
 		"WC-SUS": "WireCloud hat diesen Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
-		"WC-LIM": "Die Grenze des Tarifs ist erreicht."
+		"WC-LIM": "Die Grenze des Tarifs ist erreicht.",
+		"WC-END": "Diese Organisation ist nicht mehr lesbar: WireCloud hat sie vor mehr als 30 Tagen gesperrt. Mit einer neuen Buchung und einer neuen Anmeldung kommst du wieder hinein."
 	},
 	"templates": {
 		"login": {

@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { makeSignature } from 'better-auth/crypto';
 import prisma from '../../src/database';
 import { auth } from '../../src/lib/auth';
+import { expireReadOnly } from '../../src/services/WireCloudEventService';
 import { call } from '../helpers/app';
 import {
 	SEALED,
@@ -1401,5 +1402,250 @@ test('snapshot, events and sign-ins at the same time all go through', async () =
 		for (const orgId of [c1, c2]) {
 			expect((await memberRow(orgId, who)).dormantAt).toBeNull();
 		}
+	}
+});
+
+const DAY = 86_400_000;
+/// Moves the org's suspension `ms` into the past; its time.
+async function suspendedAgo(orgId: string, ms: number) {
+	const suspendedAt = new Date(Date.now() - ms);
+	await prisma.wcPlan.update({ where: { orgId }, data: { suspendedAt } });
+	return suspendedAt;
+}
+const expiries = (orgId: string) =>
+	prisma.auditEvent.findMany({
+		where: {
+			orgId,
+			action: 'member.dormant',
+			data: { path: '$.reason', equals: 'read-only-expired' },
+		},
+	});
+
+test('read-only ends after exactly 30 days, not after 29 days 23 hours', async () => {
+	const { alice, bob, orgId, t1 } = await bookedCompany();
+	await deliver(...bookingEnd(['alice', 'bob']));
+	const { suspendedAt } = await prisma.wcPlan.findUniqueOrThrow({
+		where: { orgId },
+	});
+	const until = suspendedAt!.getTime() + 30 * DAY;
+	const sync = await api('GET', '/api/v1/sync', alice);
+	expect(
+		sync.json<{ orgs: { id: string; readOnlyUntil?: string }[] }>().orgs
+	).toContainEqual(
+		expect.objectContaining({
+			id: orgId,
+			readOnlyUntil: new Date(until).toISOString(),
+		})
+	);
+
+	expect(await expireReadOnly(new Date(until - 3_600_000))).toBe(0);
+	expect((await memberRow(orgId, alice)).dormantAt).toBeNull();
+
+	// Both were woken by the booking end; that does not keep them.
+	expect(await expireReadOnly(new Date(until))).toBe(2);
+	for (const who of [alice, bob]) {
+		expect(await memberRow(orgId, who)).toMatchObject({
+			revokedAt: null,
+			revokedTeams: null,
+		});
+		expect((await memberRow(orgId, who)).dormantAt).not.toBeNull();
+		expect(await inTeam(t1, who)).toBe(false);
+	}
+	const audits = await expiries(orgId);
+	expect(audits).toHaveLength(2);
+	for (const audit of audits) {
+		expect(audit.actorUserId).toBeNull();
+		expect(audit.data).toEqual({
+			source: 'wirecloud',
+			reason: 'read-only-expired',
+		});
+	}
+	expect(
+		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })).stale
+	).toBe(true);
+
+	// A second run changes nothing and writes no audit.
+	expect(await expireReadOnly(new Date(until + DAY))).toBe(0);
+	expect(await expiries(orgId)).toHaveLength(2);
+});
+
+test('a suspension lifted before the 30 days makes nobody dormant', async () => {
+	const { alice, orgId } = await bookedCompany();
+	await deliver(...bookingEnd(['alice', 'bob']));
+	await suspendedAgo(orgId, 29 * DAY);
+	await deliver(event('org.resumed', { company: 'c1' }));
+
+	expect(await expireReadOnly(new Date(Date.now() + 365 * DAY))).toBe(0);
+	expect((await memberRow(orgId, alice)).dormantAt).toBeNull();
+});
+
+test('an expired org the check has not reached answers WC-END and is left out of the sync', async () => {
+	const { alice, orgId, vaultId } = await bookedCompany();
+	await deliver(...bookingEnd(['alice', 'bob']));
+	await suspendedAgo(orgId, 30 * DAY);
+
+	const members = await api('GET', `/api/v1/orgs/${orgId}/members`, alice);
+	expect([members.statusCode, members.json().code]).toEqual([403, 'WC-END']);
+	const sync = await api('GET', '/api/v1/sync', alice);
+	const body = sync.json<{
+		orgs: { id: string }[];
+		vaults: { id: string }[];
+	}>();
+	expect(body.orgs.map((o) => o.id)).not.toContain(orgId);
+	expect(body.vaults.map((v) => v.id)).not.toContain(vaultId);
+	// The read-only sign-in no longer counts it.
+	const refused = await signInThrough(fake, {
+		sub: 'alice',
+		email: 'alice@example.com',
+		name: 'alice',
+		wc: { ver: 1, error: 'no_grant' },
+	});
+	expect(refused.location).toContain('wc_error=no_grant');
+});
+
+test('after the read-only time a new booking and a sign-in bring the access back', async () => {
+	const { alice, bob, orgId, t1, vaultId } = await bookedCompany();
+	// Bob was removed before the booking end; he stays out.
+	await deliver(
+		event('membership.revoked', {
+			company: 'c1',
+			account: 'bob',
+			at: new Date(Date.now() - 120_000).toISOString(),
+		})
+	);
+	await deliver(...bookingEnd(['alice']));
+	await suspendedAgo(orgId, 31 * DAY);
+	expect(await expireReadOnly()).toBe(1);
+	expect((await memberRow(orgId, alice)).dormantAt).not.toBeNull();
+
+	const resumed = event('org.resumed', { company: 'c1' });
+	await deliver(resumed);
+
+	// The expiry made her dormant: she signs in fresh. Bob was not.
+	expect((await api('GET', '/api/v1/sync', alice)).statusCode).toBe(401);
+	expect((await api('GET', '/api/v1/sync', bob)).statusCode).toBe(200);
+	const [audit] = await prisma.auditEvent.findMany({
+		where: { action: 'org.resume', targetId: orgId },
+	});
+	expect(audit.data).toMatchObject({ sessionsEnded: 1 });
+	// A token issued after she went dormant (seconds).
+	await new Promise((resolve) => setTimeout(resolve, 1_100));
+	const again = await person('alice', co('c1', 'owner', [T1]));
+	expect(await memberRow(orgId, again)).toMatchObject({
+		dormantAt: null,
+		revokedAt: null,
+	});
+	expect(await inTeam(t1, again)).toBe(true);
+	const sync = await api('GET', '/api/v1/sync', again);
+	const org = sync
+		.json<{
+			orgs: {
+				id: string;
+				readOnlyUntil?: string;
+				wirecloud?: { suspended: boolean };
+			}[];
+		}>()
+		.orgs.find((o) => o.id === orgId);
+	expect(org?.wirecloud?.suspended).toBe(false);
+	expect(org?.readOnlyUntil).toBeUndefined();
+	expect((await postItem(again, vaultId)).statusCode).toBe(201);
+});
+
+test('a revoked member that WireCloud then suspended or whose company it deleted is never woken', async () => {
+	for (const type of ['account.suspended', 'org.deleted']) {
+		await resetDatabase();
+		await prisma.externalRef.deleteMany();
+		const { bob, orgId } = await bookedCompany();
+		const [revoked, suspended] = bookingEnd(['bob']);
+		await deliver(revoked);
+		await deliver(
+			event(
+				type,
+				type === 'org.deleted' ? { company: 'c1' } : { account: 'bob' }
+			)
+		);
+		expect(await memberRow(orgId, bob)).toMatchObject({
+			revokedAt: null,
+			revokedTeams: null,
+		});
+
+		await deliver({ ...suspended, sequence: ++sequence });
+
+		expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
+		expect(await wakes(await memberId(orgId, bob))).toEqual([]);
+	}
+});
+
+test('waking brings back only the teams it left that are still there, and audits only member.wake', async () => {
+	const { alice, bob, t1 } = await bookedCompany();
+	const T2 = { id: 'team-2', name: 'Dev' };
+	const T3 = { id: 'team-3', name: 'QA' };
+	for (const team of [T2, T3]) {
+		await deliver(
+			event('team.member_added', {
+				company: 'c1',
+				account: 'alice',
+				team: team.id,
+				team_name: team.name,
+			})
+		);
+	}
+	const [t2, t3] = [await teamOf(T2.id), await teamOf(T3.id)];
+	const [revokeAlice, revokeBob, suspension] = bookingEnd(['alice', 'bob']);
+	await deliver(revokeAlice, revokeBob);
+	await deliver(event('team.deleted', { company: 'c1', team: T3.id }));
+	await deliver({ ...suspension, sequence: ++sequence });
+
+	expect(await inTeam(t1, alice)).toBe(true);
+	expect(await inTeam(t2, alice)).toBe(true);
+	expect(await inTeam(t3, alice)).toBe(false);
+	expect(await inTeam(t1, bob)).toBe(true);
+	expect(await inTeam(t2, bob)).toBe(false);
+	expect(await auditsOf(suspension.id)).toEqual([
+		'member.wake',
+		'member.wake',
+		'org.suspend',
+	]);
+});
+
+test('a revocation exactly 60 s before the suspension is woken', async () => {
+	const { bob, orgId } = await bookedCompany();
+
+	await deliver(...bookingEnd(['bob'], 60_000));
+
+	expect((await memberRow(orgId, bob)).dormantAt).toBeNull();
+});
+
+test('a booking end whose transaction failed wakes once when delivered again', async () => {
+	const { alice, bob, orgId } = await bookedCompany();
+	const [revokeAlice, revokeBob, suspension] = bookingEnd(['alice', 'bob']);
+	await deliver(revokeAlice, revokeBob);
+	const transaction = prisma.$transaction.bind(prisma) as (
+		fn: (tx: unknown) => Promise<unknown>,
+		options?: unknown
+	) => Promise<unknown>;
+	const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce(((
+		fn: (tx: unknown) => Promise<unknown>,
+		options?: unknown
+	) =>
+		transaction(async (tx) => {
+			await fn(tx);
+			throw new Error('boom');
+		}, options)) as never);
+	try {
+		expect((await post([suspension])).statusCode).toBe(500);
+	} finally {
+		spy.mockRestore();
+	}
+	expect((await memberRow(orgId, alice)).dormantAt).not.toBeNull();
+
+	expect(await deliver(suspension)).toEqual({
+		applied: 1,
+		ignored: 0,
+		rejected: 0,
+	});
+	for (const who of [alice, bob]) {
+		expect((await memberRow(orgId, who)).dormantAt).toBeNull();
+		expect(await wakes(await memberId(orgId, who))).toHaveLength(1);
 	}
 });

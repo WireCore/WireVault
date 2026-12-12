@@ -2239,7 +2239,12 @@ callbackURL, errorCallbackURL }` answers `{ url, redirect }`, and the
   WireCloud again;
 - does not manage members, roles, invitations or teams of a managed
   organisation (`403 A-OFF` or `403 WC-MG`); it may link to
-  `wirecloudAppUrl`.
+  `wirecloudAppUrl`;
+- signs out at WireCloud too: before `POST /api/auth/sign-out` it asks
+  `GET /api/v1/wirecloud/end-session` (signed in) for `{ url: string | null }`
+  and, with a URL, sends the browser there afterwards (WireCloud's
+  `end_session_endpoint` with `id_token_hint` and `client_id`); with `null`
+  the sign-out stays local.
 
 Only the web app signs in this way. The browser extension gets its own
 session through the web app ([Browser extension (3)](#browser-extension-3));
@@ -2264,6 +2269,9 @@ type OrgDto = {
 	/* as before */
 	// Only for an organisation from WireCloud.
 	wirecloud?: { managed: true; suspended: boolean; limits: Limits };
+	// Only while suspended: the end of the read-only time (ISO time,
+	// suspension + 30 days). After it the organisation leaves the sync.
+	readOnlyUntil?: string;
 	// Only for owners and admins of an organisation from WireCloud: false
 	// while no active owner or admin holds the current org key.
 	keyHeldByActive?: boolean;
@@ -2295,6 +2303,7 @@ type OrgDto = {
 | `WC-MG`  | 403  | WireCloud manages the teams and their members in this organisation                                        |
 | `WC-SUS` | 409  | WireCloud has suspended the area; `details: { scope: 'org' \| 'private' }`                                |
 | `WC-LIM` | 409  | The plan's limit is reached; `details: { limit: 'vaults' \| 'items' \| 'members', max }`                  |
+| `WC-END` | 403  | The organisation was suspended 30 days ago or more: its read-only time has ended                          |
 | `A-NA`   | 401  | Not signed in; in `wirecloud` mode also a sign-in older than 12 hours (the session is deleted)            |
 
 ### Sign-in refusals (`wc_error`)

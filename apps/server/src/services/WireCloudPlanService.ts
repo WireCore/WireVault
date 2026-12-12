@@ -20,6 +20,51 @@ export const scopeOf = (vault: {
 		? { orgId: vault.ownerOrgId }
 		: { userId: vault.ownerUserId! };
 
+/// How many days an organisation WireCloud suspended stays readable; then
+/// `expireReadOnly` makes its members dormant.
+export const READ_ONLY_DAYS = 30;
+const READ_ONLY_MS = READ_ONLY_DAYS * 86_400_000;
+
+/// Until when an organisation suspended at `suspendedAt` stays readable.
+export const readOnlyUntil = (suspendedAt: Date) =>
+	new Date(suspendedAt.getTime() + READ_ONLY_MS);
+
+/// A suspension at or before this time has run out (exactly 30 days too).
+export const readOnlyCutoff = (now = new Date()) =>
+	new Date(now.getTime() - READ_ONLY_MS);
+
+/// `wirecloud` mode: memberships whose organisation's read-only time has not
+/// run out, for a `Member` filter; elsewhere no filter. (`not: null` keeps
+/// the negation true for a plan that is not suspended.)
+export const notExpired = (): Prisma.MemberWhereInput =>
+	isWireCloud()
+		? {
+				NOT: {
+					organization: {
+						wcPlan: {
+							is: {
+								suspendedAt: {
+									not: null,
+									lte: readOnlyCutoff(),
+								},
+							},
+						},
+					},
+				},
+			}
+		: {};
+
+/// 403 WC-END while the organisation's read-only time has run out and
+/// `expireReadOnly` has not made its members dormant yet. Only in
+/// `wirecloud` mode.
+export async function assertNotExpired(tx: Tx, orgId: string) {
+	if (!isWireCloud()) return;
+	const expired = await tx.wcPlan.count({
+		where: { orgId, suspendedAt: { lte: readOnlyCutoff() } },
+	});
+	if (expired) throw new HttpError(403, ErrorCodes.WIRECLOUD_ENDED);
+}
+
 /// The plan limits of an organisation or an account; none without a plan.
 export async function limitsOf(tx: Tx, scope: Scope): Promise<Limits> {
 	const plan = await tx.wcPlan.findUnique({ where: scope });

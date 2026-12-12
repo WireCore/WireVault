@@ -104,7 +104,8 @@
 		"A-OFF": "This instance signs in through WireCloud: manage this there.",
 		"WC-MG": "Members and teams of this organisation are managed in WireCloud.",
 		"WC-SUS": "WireCloud has suspended this area: you can read and export, but not change anything.",
-		"WC-LIM": "The plan’s limit is reached."
+		"WC-LIM": "The plan’s limit is reached.",
+		"WC-END": "This organisation is no longer readable: WireCloud suspended it more than 30 days ago. A new booking and a new sign-in let you back in."
 	},
 	"templates": {
 		"login": {

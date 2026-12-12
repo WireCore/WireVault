@@ -821,7 +821,7 @@
 		"orgKeyUnheld": "Niemand in dieser Organisation hat den Schlüssel.",
 		"teamKeyUnheld": "Niemand in diesem Team hat den Schlüssel.",
 		"suspendedPrivate": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
-		"suspendedOrg": "WireCloud hat die Organisation {name} gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
+		"suspendedOrg": "WireCloud hat die Organisation {name} gesperrt: Nur lesbar bis {date}. Du kannst lesen und exportieren, aber nichts ändern.",
 		"refusedOrg": "Kein Platz in Organisation {name}: Der Tarif der Organisation hat keinen freien Platz für dich."
 	},
 	"connectExtension": {

@@ -4,7 +4,7 @@ import { ROLE_KEYS, parseLimits, type Plan } from 'lib/wirecloud';
 import { record } from 'services/AuditService';
 import { departTeams } from 'services/TeamService';
 import { lockOrg } from 'services/VaultService';
-import { setPlan } from 'services/WireCloudPlanService';
+import { readOnlyCutoff, setPlan } from 'services/WireCloudPlanService';
 import {
 	addToTeam,
 	alignRole,
@@ -214,6 +214,17 @@ async function membershipOf(
 	});
 }
 
+/// `data.reason` of the `member.dormant` the end of the read-only time writes.
+const READ_ONLY_EXPIRED = 'read-only-expired';
+
+/// Dormant memberships `where` lose what a booking end would wake them by:
+/// WireCloud took the person or the company away for good since.
+const forgetRevocations = (tx: Tx, where: Prisma.MemberWhereInput) =>
+	tx.member.updateMany({
+		where: { ...where, revokedAt: { not: null } },
+		data: { revokedAt: null, revokedTeams: Prisma.DbNull },
+	});
+
 /// Applies a well-formed event; false when its target is unknown here.
 async function apply(
 	tx: Tx,
@@ -333,6 +344,7 @@ async function apply(
 			for (const member of members) {
 				await revokeMembership(tx, member, source);
 			}
+			await forgetRevocations(tx, { organizationId: orgId });
 			return true;
 		}
 		case 'account.suspended':
@@ -371,6 +383,10 @@ async function apply(
 					source
 				);
 			}
+			await forgetRevocations(tx, {
+				userId,
+				organizationId: { in: orgIds },
+			});
 			const { count } = await tx.session.deleteMany({
 				where: { userId },
 			});
@@ -408,7 +424,17 @@ async function apply(
 			let ended: { sessionsEnded: number } | undefined;
 			if (org && !suspend) {
 				// Removals while the booking had ended never arrived: the next
-				// sign-in brings a fresh contract.
+				// sign-in brings a fresh contract. It also wakes those the end
+				// of the read-only time made dormant.
+				const expired = await tx.auditEvent.findMany({
+					where: {
+						orgId: localId,
+						action: 'member.dormant',
+						createdAt: { gte: found!.suspendedAt! },
+						data: { path: '$.reason', equals: READ_ONLY_EXPIRED },
+					},
+					select: { targetId: true },
+				});
 				const { count } = await tx.session.deleteMany({
 					where: {
 						user: {
@@ -416,7 +442,17 @@ async function apply(
 							memberships: {
 								some: {
 									organizationId: localId,
-									dormantAt: null,
+									OR: [
+										{ dormantAt: null },
+										{
+											id: {
+												in: expired.map(
+													(e) => e.targetId!
+												),
+											},
+											dormantAt: { not: null },
+										},
+									],
 								},
 							},
 						},
@@ -581,6 +617,46 @@ async function applySnapshot(issuer: string, event: WireCloudEvent) {
 			{ ...committed, timeout: 600_000 }
 		);
 	}
+	await expireReadOnly();
+}
+
+/// The end of the read-only time (`READ_ONLY_DAYS`): in every organisation
+/// suspended at or before `now` minus 30 days the active members (never a
+/// service account) become dormant like after a revocation, without
+/// `revokedAt`, so that no booking end wakes them; a sign-in after a new
+/// booking does. Runs after every snapshot, at the start and daily. One
+/// transaction per organisation (`lockOrg` → `WcPlan` → members). The number
+/// of memberships it made dormant.
+export async function expireReadOnly(now = new Date()): Promise<number> {
+	const cutoff = readOnlyCutoff(now);
+	const plans = await prisma.wcPlan.findMany({
+		where: { orgId: { not: null }, suspendedAt: { lte: cutoff } },
+		select: { orgId: true },
+		orderBy: { orgId: 'asc' },
+	});
+	let count = 0;
+	for (const { orgId } of plans) {
+		count += await prisma.$transaction(async (tx) => {
+			await lockOrg(tx, orgId!);
+			const [plan] = await tx.$queryRaw<{ suspendedAt: Date | null }[]>`
+				SELECT suspendedAt FROM WcPlan WHERE orgId = ${orgId} FOR UPDATE`;
+			if (!plan?.suspendedAt || plan.suspendedAt > cutoff) return 0;
+			const members = await tx.member.findMany({
+				where: {
+					organizationId: orgId!,
+					dormantAt: null,
+					user: { serviceOrgId: null },
+				},
+			});
+			for (const member of members) {
+				await revokeMembership(tx, member, {
+					reason: READ_ONLY_EXPIRED,
+				});
+			}
+			return members.length;
+		}, committed);
+	}
+	return count;
 }
 
 /// Takes the event for this delivery, under its scope's `WcSequence` row: a

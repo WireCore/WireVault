@@ -31,12 +31,14 @@ type Tx = Prisma.TransactionClient;
 type MemberRef = { id: string; organizationId: string; userId: string };
 type Team = { id: string; organizationId: string };
 /// What caused a change: an event (with its id and, for
-/// `membership.revoked`, its `at`) or a sign-in.
-export type Source = { eventId?: string; at?: Date };
+/// `membership.revoked`, its `at`), a sign-in, or the end of the read-only
+/// time (`reason`).
+export type Source = { eventId?: string; at?: Date; reason?: string };
 
 const audited = (source: Source) => ({
 	source: 'wirecloud',
 	...(source.eventId && { eventId: source.eventId }),
+	...(source.reason && { reason: source.reason }),
 });
 
 /// Drops a ref whose local row is gone. Without `orgId`: the organisation
@@ -330,8 +332,8 @@ export async function revokeMembership(
 
 /// Wakes a membership the end of a booking made dormant: like a sign-in
 /// does, but without the `members` limit (it was a member already), with
-/// the teams it left back unless they are dormant now. Call it under the
-/// org lock.
+/// the all-members team and the teams it left back unless they are dormant
+/// now. Audited once, as `member.wake`. Call it under the org lock.
 export async function wakeMembership(
 	tx: Tx,
 	member: MemberRef & { revokedTeams: Prisma.JsonValue },
@@ -342,16 +344,20 @@ export async function wakeMembership(
 		where: { id: member.id },
 		data: { dormantAt: null, revokedAt: null, revokedTeams: Prisma.DbNull },
 	});
-	await join(tx, member, null, audited(source));
-	await requestOrgKey(tx, orgId, member.id);
 	const teams = await tx.team.findMany({
 		where: {
-			id: { in: (member.revokedTeams ?? []) as string[] },
 			organizationId: orgId,
 			dormantAt: null,
+			OR: [
+				{ kind: 'all' },
+				{ id: { in: (member.revokedTeams ?? []) as string[] } },
+			],
 		},
 	});
-	for (const team of teams) await addToTeam(tx, team, member, source);
+	for (const team of teams) {
+		await addMember(tx, team, member, null, {}, false);
+	}
+	await requestOrgKey(tx, orgId, member.id);
 	await record(tx, {
 		orgId,
 		actorUserId: null,

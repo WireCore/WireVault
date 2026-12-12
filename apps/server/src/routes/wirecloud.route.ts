@@ -13,6 +13,8 @@ import {
 	TokenError,
 	createAdminVerifier,
 } from 'lib/wirecloud';
+import { session } from 'services/AuthService';
+import { endSessionUrl } from 'services/WireCloudAuthService';
 import { applyEvents } from 'services/WireCloudEventService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
@@ -78,6 +80,18 @@ export default (fastify: FastifyInstance) => {
 			events: EVENT_TYPES,
 		})
 	);
+
+	// Signing out of the web app ends the WireCloud session too: the client
+	// asks for the address before it ends its own session. WireCloud being
+	// unreachable keeps the sign-out local.
+	fastify.get('/api/v1/wirecloud/end-session', async (request) => {
+		const { user } = await session(request);
+		const url = await endSessionUrl(user.id).catch((error: unknown) => {
+			request.log.warn(error, 'WireCloud end_session_endpoint unknown');
+			return null;
+		});
+		return { url };
+	});
 
 	// Events and the daily snapshot (VERTRAG.md 7), at least once and in
 	// order. The token is checked before the body is read.

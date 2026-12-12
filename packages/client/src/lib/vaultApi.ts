@@ -91,6 +91,8 @@ export type OrgDto = {
 	// `wirecloud` mode, an org from WireCloud: writes refused while
 	// suspended (409 WC-SUS).
 	wirecloud?: { managed: true; suspended: boolean; limits: WireCloudLimits };
+	// While suspended: until when it stays readable (ISO time).
+	readOnlyUntil?: string;
 };
 /// A plan's limits; a missing key has no limit.
 export type WireCloudLimits = {

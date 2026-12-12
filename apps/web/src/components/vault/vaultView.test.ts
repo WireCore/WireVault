@@ -558,6 +558,7 @@ test('wirecloud: a banner per suspended org and for the private area, no writes 
 				pendingKeyRequests: 0,
 				status: 'ready',
 				wirecloud: { managed: true, suspended: true, limits: {} },
+				readOnlyUntil: '2027-01-11T12:00:00.000Z',
 			},
 		],
 	});
@@ -567,8 +568,14 @@ test('wirecloud: a banner per suspended org and for the private area, no writes 
 		en.wirecloud.suspendedPrivate
 	);
 	expect(wrapper.get('[data-testid=suspended-o1]').text()).toBe(
-		en.wirecloud.suspendedOrg.replace('{name}', 'Acme')
+		en.wirecloud.suspendedOrg
+			.replace('{name}', 'Acme')
+			.replace(
+				'{date}',
+				new Date('2027-01-11T12:00:00.000Z').toLocaleDateString()
+			)
 	);
+	expect(en.wirecloud.suspendedOrg).toContain('read-only until {date}');
 	expect(wrapper.get('[data-testid=refused-o9]').text()).toBe(
 		en.wirecloud.refusedOrg.replace('{name}', 'Globex')
 	);

@@ -350,8 +350,10 @@
 	}
 
 	async function signOut() {
-		await session.signOut();
-		await router.push({ name: 'login' });
+		const end = await session.signOut();
+		// `wirecloud` mode: WireCloud ends its session too.
+		if (end) window.location.assign(end);
+		else await router.push({ name: 'login' });
 	}
 </script>
 
