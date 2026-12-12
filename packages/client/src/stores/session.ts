@@ -15,6 +15,8 @@ export type Instance = {
 	mail: boolean;
 	require2fa?: boolean;
 };
+/// The form that ends the WireCloud session (posted, see endSession).
+export type EndSession = { endpoint: string; params: Record<string, string> };
 export type Passkey = { id: string; name?: string | null };
 export type SessionUser = {
 	id: string;
@@ -69,22 +71,23 @@ export const useSessionStore = defineStore('session', () => {
 
 	/// `wirecloud` mode: where the browser ends the WireCloud session too, or
 	/// null (then the sign-out stays local). Asked while the session exists.
-	async function endSessionUrl() {
+	async function endSession(): Promise<EndSession | null> {
 		try {
 			const response = await fetch(
 				apiUrl('/api/v1/wirecloud/end-session')
 			);
 			if (!response.ok) return null;
-			return ((await response.json()) as { url: string | null }).url;
+			const end = (await response.json()) as Partial<EndSession>;
+			return end.endpoint ? (end as EndSession) : null;
 		} catch {
 			return null;
 		}
 	}
 
-	/// Locks and signs out; in `wirecloud` mode the address that ends the
-	/// WireCloud session too (the web app goes there), otherwise null.
-	async function signOut(): Promise<string | null> {
-		const end = wirecloud.value ? await endSessionUrl() : null;
+	/// Locks and signs out; in `wirecloud` mode the form that ends the
+	/// WireCloud session too (the web app posts it), otherwise null.
+	async function signOut(): Promise<EndSession | null> {
+		const end = wirecloud.value ? await endSession() : null;
 		const vault = useVaultStore();
 		// Signing out must not depend on the WASM worker.
 		try {

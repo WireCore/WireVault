@@ -759,29 +759,69 @@ test('an unexpected error in the sign-in leaves no session, new account or ref',
 	expect(await userBySub('ann')).not.toBeNull();
 });
 
-test('the end-session address carries the last ID token and the client id', async () => {
+test('the end-session form carries the last ID token and the client id', async () => {
 	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
 	const response = await call('GET', '/api/v1/wirecloud/end-session', {
 		headers: { cookie: signedIn.cookie },
 	});
 	expect(response.statusCode).toBe(200);
-	const url = new URL(response.json<{ url: string }>().url);
-	expect(`${url.origin}${url.pathname}`).toBe(
-		`${fake.oidcIssuer}/oauth2/end-session`
-	);
-	expect(url.searchParams.get('client_id')).toBe('wirevault');
 	const user = await userBySub('ann');
 	const account = await prisma.account.findFirstOrThrow({
 		where: { userId: user!.id, providerId: 'wirecloud' },
 	});
-	expect(url.searchParams.get('id_token_hint')).toBe(account.idToken);
-	expect(url.searchParams.has('post_logout_redirect_uri')).toBe(false);
+	const end = response.json<{
+		endpoint: string;
+		params: Record<string, string>;
+	}>();
+	expect(end).toEqual({
+		endpoint: `${fake.oidcIssuer}/oauth2/end-session`,
+		params: { id_token_hint: account.idToken, client_id: 'wirevault' },
+	});
 	// The fake ends the WireCloud session with it.
-	expect((await fetch(url)).status).toBe(200);
+	expect(
+		(
+			await fetch(end.endpoint, {
+				method: 'POST',
+				body: new URLSearchParams(end.params),
+			})
+		).status
+	).toBe(200);
 
 	expect(
 		(await call('GET', '/api/v1/wirecloud/end-session')).statusCode
 	).toBe(401);
+});
+
+test('an ID token with the images of the wc claim over 16 KB goes as a form POST, too long for a GET address', async () => {
+	const signedIn = await signIn({
+		sub: 'ann',
+		wc: {
+			...contract(company('c1')),
+			// WireCloud's thumbnails: base64 webp, up to 12 KB each.
+			images: {
+				account: 'A'.repeat(12_000),
+				orgs: { c1: 'B'.repeat(12_000) },
+			},
+		},
+	});
+	const end = (
+		await call('GET', '/api/v1/wirecloud/end-session', {
+			headers: { cookie: signedIn.cookie },
+		})
+	).json<{ endpoint: string; params: Record<string, string> }>();
+	expect(end.params.id_token_hint.length).toBeGreaterThan(16_384);
+	const get = new URL(end.endpoint);
+	for (const [key, value] of Object.entries(end.params))
+		get.searchParams.set(key, value);
+	expect((await fetch(get)).status).toBe(431);
+	expect(
+		(
+			await fetch(end.endpoint, {
+				method: 'POST',
+				body: new URLSearchParams(end.params),
+			})
+		).status
+	).toBe(200);
 });
 
 test('without sid in the ID token or an end_session_endpoint sign-out stays local', async () => {
@@ -792,7 +832,9 @@ test('without sid in the ID token or an end_session_endpoint sign-out stays loca
 	});
 	const ask = (cookie: string) =>
 		call('GET', '/api/v1/wirecloud/end-session', { headers: { cookie } });
-	expect((await ask(withoutSid.cookie)).json()).toEqual({ url: null });
+	expect((await ask(withoutSid.cookie)).json()).toEqual({
+		endpoint: null,
+	});
 
 	const signedIn = await signIn({ sub: 'bob', wc: contract(company('c1')) });
 	const original = globalThis.fetch;
@@ -804,7 +846,9 @@ test('without sid in the ID token or an end_session_endpoint sign-out stays loca
 				: original(input, init)
 		);
 	try {
-		expect((await ask(signedIn.cookie)).json()).toEqual({ url: null });
+		expect((await ask(signedIn.cookie)).json()).toEqual({
+			endpoint: null,
+		});
 	} finally {
 		spy.mockRestore();
 	}

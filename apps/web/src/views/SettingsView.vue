@@ -15,6 +15,7 @@
 	import SessionList from '../components/settings/SessionList.vue';
 	import TemplateList from '../components/types/TemplateList.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
+	import { postEndSession } from '../endSession';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
@@ -125,7 +126,7 @@
 	async function signOut() {
 		const end = await session.signOut();
 		// `wirecloud` mode: WireCloud ends its session too.
-		if (end) window.location.assign(end);
+		if (end) postEndSession(end);
 		else await router.push({ name: 'login' });
 	}
 </script>

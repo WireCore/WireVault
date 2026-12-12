@@ -200,12 +200,16 @@ async function provision(
 }
 
 /// Where the browser ends its WireCloud session after signing out here
-/// (RP-initiated logout): the discovery's `end_session_endpoint` with the
-/// account's newest ID token and the client id. Without a
+/// (RP-initiated logout): the discovery's `end_session_endpoint` and the
+/// form fields the web app posts there, the account's newest ID token and the
+/// client id. A form POST, not a GET address: the ID token carries the
+/// `wc` claim's images and can pass the 16 KiB header limit (431). Without a
 /// `post_logout_redirect_uri`: WireCloud takes only registered ones. Null
 /// without an endpoint on WireCloud's origin or without `sid` in the token
 /// (WireCloud's client lacks `enableEndSession` and would refuse).
-export async function endSessionUrl(userId: string): Promise<string | null> {
+export async function endSession(
+	userId: string
+): Promise<{ endpoint: string; params: Record<string, string> } | null> {
 	const account = await prisma.account.findFirst({
 		where: { userId, providerId: PROVIDER_ID },
 		select: { idToken: true },
@@ -221,9 +225,13 @@ export async function endSessionUrl(userId: string): Promise<string | null> {
 				.end_session_endpoint
 		: undefined;
 	if (typeof endpoint !== 'string' || !URL.canParse(endpoint)) return null;
-	const url = new URL(endpoint);
-	if (url.origin !== new URL(WIRECLOUD_OIDC_ISSUER!).origin) return null;
-	url.searchParams.set('id_token_hint', idToken!);
-	url.searchParams.set('client_id', WIRECLOUD_OIDC_CLIENT_ID!);
-	return url.toString();
+	if (new URL(endpoint).origin !== new URL(WIRECLOUD_OIDC_ISSUER!).origin)
+		return null;
+	return {
+		endpoint,
+		params: {
+			id_token_hint: idToken!,
+			client_id: WIRECLOUD_OIDC_CLIENT_ID!,
+		},
+	};
 }
