@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, ref, watch } from 'vue';
+	import { computed, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, NativeSelect } from '@wirecore/wirelayer-vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
@@ -59,6 +59,10 @@
 			})
 	);
 
+	// The focus goes to the dialog, never to an action: keys the user meant
+	// for the page answer nothing; the first action is one Tab away.
+	onMounted(() => root.value?.focus());
+
 	const trusted = useClickGate(root, () => props.ask);
 	// After the first answer until the background's reply: a double click
 	// answers once. The question again (refused save) takes a click again.
@@ -83,6 +87,7 @@
 	<div
 		ref="root"
 		role="dialog"
+		tabindex="-1"
 		:aria-label="title"
 		class="fixed top-4 right-4 z-[2147483647] flex w-80 flex-col gap-3 rounded-md border border-line bg-card p-3 shadow-lg"
 		data-testid="passkey-dialog"
