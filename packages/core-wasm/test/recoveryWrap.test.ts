@@ -7,6 +7,7 @@ const {
 	initSync,
 	lockAll,
 	newKeyPair,
+	publicKeyOf,
 	setupAccount,
 	unwrapMembershipKey,
 	unwrapMembershipRecovery,
@@ -42,6 +43,8 @@ test('org key -> recovery wrap -> membership key -> new account key', () => {
 	const fresh = setupAccount('u1', 2, 'new password new password');
 	const mw = wrapMembershipKey(recovered, fresh.publicKey, 'u1', 'o1', 2);
 	const again = unwrapMembershipKey(fresh.keyHandle, mw, 'u1', 'o1', 2);
+	// The chain ends at the very membership key it started from.
+	expect(publicKeyOf(again)).toEqual(membership.publicKey);
 	// same membership key: a recovery wrap made from the reopened handle opens identically
 	const rw2 = wrapMembershipRecovery(again, org.publicKey, 'o1', 1, 'm1', 2);
 	expect(
