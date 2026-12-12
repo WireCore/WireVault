@@ -4,16 +4,28 @@
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use url::{Host, Url};
 
 pub const MAX_REGEX_CHARS: usize = 500;
 const MAX_REGEX_BYTES: usize = 1 << 20;
-// Compiled `regex` values kept for the next page check, at most this many.
-const CACHED_REGEXES: usize = 256;
+// Compiled `regex` values kept for the next page check. `regex` cannot tell
+// what a compiled value takes, so each is charged its pattern's length times
+// this factor (a program is some hundred bytes per pattern byte; at most
+// 2 MiB with the limits above) against a total budget.
+const COST_PER_PATTERN_BYTE: usize = 256;
+const CACHE_BUDGET: usize = 16 << 20;
+
+#[derive(Default)]
+struct RegexCache {
+    compiled: HashMap<String, Option<Regex>>,
+    /// Patterns, oldest first.
+    order: VecDeque<String>,
+    cost: usize,
+}
 
 thread_local! {
-    static REGEXES: RefCell<HashMap<String, Option<Regex>>> = RefCell::new(HashMap::new());
+    static REGEXES: RefCell<RegexCache> = RefCell::new(RegexCache::default());
 }
 
 /// The `match` attribute of a `url` field; absent means `Domain`.
@@ -91,17 +103,25 @@ pub fn compile_regex(pattern: &str) -> Option<Regex> {
 }
 
 /// `compile_regex`, once per pattern: a page is checked against every entry.
+/// The oldest patterns go once the budget is used up.
 fn cached_regex(pattern: &str) -> Option<Regex> {
     REGEXES.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(found) = cache.get(pattern) {
+        if let Some(found) = cache.compiled.get(pattern) {
             return found.clone();
         }
-        if cache.len() >= CACHED_REGEXES {
-            cache.clear();
-        }
         let compiled = compile_regex(pattern);
-        cache.insert(pattern.to_owned(), compiled.clone());
+        let cost = pattern.len() * COST_PER_PATTERN_BYTE;
+        while cache.cost + cost > CACHE_BUDGET {
+            let Some(oldest) = cache.order.pop_front() else {
+                break;
+            };
+            cache.compiled.remove(&oldest);
+            cache.cost -= oldest.len() * COST_PER_PATTERN_BYTE;
+        }
+        cache.compiled.insert(pattern.to_owned(), compiled.clone());
+        cache.order.push_back(pattern.to_owned());
+        cache.cost += cost;
         compiled
     })
 }
@@ -137,8 +157,32 @@ pub fn url_matches(
 }
 
 /// An https entry (or one without a scheme) on an http page: the caller asks
-/// before filling.
+/// before filling. Meaningless for `regex` fields, whose value is no URL.
 pub fn is_http_downgrade(field_value: &str, page_url: &str) -> bool {
     entry_url(field_value).is_some_and(|e| e.scheme() == "https")
         && web_url(page_url).is_some_and(|p| p.scheme() == "http")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_regex_cache_drops_the_oldest_patterns_over_its_budget() {
+        // 500 chars each: 128 000 charged, 131 fit into the budget.
+        let pattern = |n: usize| format!("{n:0>5}{}", "a".repeat(495));
+        for n in 0..200 {
+            assert!(cached_regex(&pattern(n)).is_some());
+        }
+        REGEXES.with(|c| {
+            let c = c.borrow();
+            assert!(c.cost <= CACHE_BUDGET);
+            assert_eq!(c.compiled.len(), c.order.len());
+            assert!(c.compiled.len() < 200);
+            assert!(!c.compiled.contains_key(&pattern(0)));
+            assert!(c.compiled.contains_key(&pattern(199)));
+        });
+        // A dropped pattern compiles again.
+        assert!(cached_regex(&pattern(0)).is_some());
+    }
 }

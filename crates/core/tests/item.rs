@@ -388,6 +388,12 @@ fn match_only_on_url_fields() {
         let input = doc(json!([url_field("https://bank.example", mode)]));
         assert_eq!(parse(&input), Err(CoreError::ItemInvalid));
     }
+    // `null` is as good as absent: it reads as `domain` and is written without.
+    let input = doc(json!([url_field("https://bank.example", Value::Null)]));
+    let parsed = parse(&input).unwrap();
+    assert_eq!(parsed.sections[0].fields[0].r#match, None);
+    let out: Value = serde_json::from_slice(&to_json(&parsed).unwrap()).unwrap();
+    assert!(out["sections"][0]["fields"][0].get("match").is_none());
     let on_text = doc(json!([{"id":"a","type":"text","role":null,"label":null,
         "value":"bank.example","match":"domain"}]));
     assert_eq!(parse(&on_text), Err(CoreError::ItemInvalid));

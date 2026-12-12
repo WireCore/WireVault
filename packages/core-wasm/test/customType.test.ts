@@ -111,6 +111,21 @@ test('changeItemType takes a built-in type or a template', () => {
 	);
 });
 
+test('JS templates are validated like stored ones', () => {
+	const item = newItem('login');
+	const bad = { ...template(1, []), icon: 'Server!' };
+	expect(() => newItemFromTemplate('t', bad)).toThrow('ITEM_INVALID');
+	expect(() => reconcileItem(item, bad)).toThrow('ITEM_INVALID');
+	expect(() => missingRequired(item, bad)).toThrow('ITEM_INVALID');
+	expect(() =>
+		changeItemType(item, { templateId: 't', template: bad })
+	).toThrow('ITEM_INVALID');
+	const long = template(1, [
+		field('a', 'text', 'A', { default: 'x'.repeat(65_537) }),
+	]);
+	expect(() => newItemFromTemplate('t', long)).toThrow('ITEM_TOO_LARGE');
+});
+
 test('item org meta seals and opens with the item key handle only', () => {
 	const vector = (
 		JSON.parse(

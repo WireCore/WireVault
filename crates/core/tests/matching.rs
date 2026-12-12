@@ -95,6 +95,9 @@ fn domain_rejects_lookalikes() {
         "https://bank.example@evil.test/",
         "https://evil.test/bank.example",
         "https://evil.test/?u=https://bank.example",
+        // Cyrillic "а" (U+0430) for the Latin one: a different punycode host.
+        "https://b\u{430}nk.example/",
+        "https://bankexample.test/",
     ] {
         assert!(!m("https://bank.example", Domain, page), "{page}");
         assert!(!m("https://bank.example", Host, page), "{page}");

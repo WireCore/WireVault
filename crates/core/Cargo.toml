@@ -36,6 +36,8 @@ sha1 = "0.11"
 sha2 = { version = "0.11.3", features = ["zeroize"] }
 ssh-key = { version = "0.7.0", features = ["encryption", "ed25519", "p256", "p384", "p521", "rsa", "dsa", "alloc", "std"] }
 unicode-normalization = "0.1.26"
+# `idna_adapter =1.1.0` (no ICU4X) was tried: wasm 3,721,214 -> 3,733,782 bytes,
+# no gain, so `url` keeps its default adapter.
 url = "2.5.9"
 x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 zeroize = { version = "1.9.2", features = ["serde"] }

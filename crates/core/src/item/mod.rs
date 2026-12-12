@@ -1,5 +1,6 @@
 //! Item model v1 (plaintext JSON inside the encrypted blob), built-in templates,
-//! custom templates and field-level three-way merge. Platform neutral, no crypto.
+//! custom templates and field-level three-way merge. Platform neutral; the only
+//! crypto is the check that a passkey's private key parses.
 
 mod custom;
 mod matching;
@@ -13,11 +14,12 @@ use p256::pkcs8::DecodePrivateKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+use zeroize::Zeroizing;
 
 pub use custom::{
     CollectionDef, DataRecord, Target, TemplateDef, TemplateDefField, TemplateDefSection,
     change_type, data_record_to_json, missing_required, new_item_from_template, parse_data_record,
-    reconcile,
+    reconcile, validate_template,
 };
 pub use matching::{MatchMode, PublicSuffix, is_http_downgrade, url_matches};
 pub use merge::{MergeResult, merge};
@@ -27,7 +29,7 @@ pub const MAX_JSON_BYTES: usize = 196_608;
 const MAX_SECTIONS: usize = 50;
 const MAX_FIELDS: usize = 500;
 const MAX_TITLE_CHARS: usize = 1000;
-const MAX_VALUE_CHARS: usize = 65_536;
+pub(crate) const MAX_VALUE_CHARS: usize = 65_536;
 const MAX_PASSKEYS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -192,8 +194,10 @@ fn valid_value(f: &Field) -> bool {
 fn valid_passkey(o: &Map<String, Value>) -> bool {
     let s = |k: &str| o.get(k).and_then(Value::as_str);
     let id = |k: &str| s(k).is_some_and(|x| URL_SAFE_NO_PAD.decode(x).is_ok_and(|b| !b.is_empty()));
+    // The DER of the private key is wiped once checked.
     let key = s("privateKey")
         .and_then(|k| STANDARD.decode(k).ok())
+        .map(Zeroizing::new)
         .is_some_and(|der| p256::SecretKey::from_pkcs8_der(&der).is_ok());
     id("credentialId")
         && id("userHandle")

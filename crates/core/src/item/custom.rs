@@ -3,7 +3,7 @@
 //! type change and required fields.
 
 use super::template::empty_value;
-use super::{Field, Item, MAX_JSON_BYTES, Section, new_item};
+use super::{Field, Item, MAX_JSON_BYTES, MAX_VALUE_CHARS, Section, new_item};
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -116,11 +116,30 @@ fn chars(s: &str, max: usize) -> bool {
 }
 
 fn validate(r: &DataRecord) -> Result<(), CoreError> {
-    let ok = match r {
-        DataRecord::Collection(c) => chars(&c.name, 100),
-        DataRecord::Template(t) => valid_template(t),
-    };
-    ok.then_some(()).ok_or(CoreError::ItemInvalid)
+    match r {
+        DataRecord::Collection(c) => chars(&c.name, 100)
+            .then_some(())
+            .ok_or(CoreError::ItemInvalid),
+        DataRecord::Template(t) => validate_template(t),
+    }
+}
+
+/// The checks of a stored template, for callers that got a `TemplateDef` from
+/// elsewhere (the wasm binding): a default longer than a field value may be is
+/// `ItemTooLarge` (every new item would be), anything else `ItemInvalid`.
+pub fn validate_template(t: &TemplateDef) -> Result<(), CoreError> {
+    let too_long = t
+        .sections
+        .iter()
+        .flat_map(|s| &s.fields)
+        .filter_map(|f| f.default.as_ref()?.as_str())
+        .any(|d| d.chars().count() > MAX_VALUE_CHARS);
+    if too_long {
+        return Err(CoreError::ItemTooLarge);
+    }
+    valid_template(t)
+        .then_some(())
+        .ok_or(CoreError::ItemInvalid)
 }
 
 fn valid_template(t: &TemplateDef) -> bool {
@@ -295,13 +314,11 @@ fn unique_id(base: &str, taken: &mut HashSet<String>) -> String {
 
 /// The item as a new item of `target`, with the title, unknown keys and the
 /// values of matching fields; the other fields move to a section `other`.
-/// An unknown built-in type leaves the item unchanged.
-pub fn change_type(item: &Item, target: Target) -> Item {
+/// Unknown keys of a matched field and its `match` mode come along. An unknown
+/// built-in type is `ItemInvalid`.
+pub fn change_type(item: &Item, target: Target) -> Result<Item, CoreError> {
     let mut out = match target {
-        Target::Builtin(t) => match new_item(t) {
-            Ok(i) => i,
-            Err(_) => return item.clone(),
-        },
+        Target::Builtin(t) => new_item(t)?,
         Target::Custom { id, def } => new_item_from_template(id, def),
     };
     out.title = item.title.clone();
@@ -324,6 +341,8 @@ pub fn change_type(item: &Item, target: Target) -> Item {
             if let Some(i) = hit {
                 used[i] = true;
                 tf.value = source[i].value.clone();
+                tf.extra = source[i].extra.clone();
+                tf.r#match = source[i].r#match;
                 matched.insert(tf.id.clone());
             }
         }
@@ -349,18 +368,24 @@ pub fn change_type(item: &Item, target: Target) -> Item {
             extra: Map::new(),
         });
     }
-    out
+    Ok(out)
 }
 
 /// Ids of the required template fields whose value in the item is empty:
 /// missing, `null`, `""`, an address whose parts are all `""` or an SSH key
-/// without public key. A boolean is never empty.
+/// without public key. A boolean is never empty. Template fields `reconcile`
+/// could not add (their id, or their section's, is taken by the item) are
+/// skipped: the user cannot fill them.
 pub fn missing_required(item: &Item, t: &TemplateDef) -> Vec<String> {
     let fields: Vec<&Field> = item.sections.iter().flat_map(|s| &s.fields).collect();
+    let taken_by_field = |id: &str| fields.iter().any(|f| f.id == id);
+    let taken_by_section = |id: &str| item.sections.iter().any(|s| s.id == id);
     t.sections
         .iter()
+        .filter(|s| taken_by_section(&s.id) || !taken_by_field(&s.id))
         .flat_map(|s| &s.fields)
         .filter(|tf| tf.required)
+        .filter(|tf| taken_by_field(&tf.id) || !taken_by_section(&tf.id))
         .filter(|tf| {
             let field = fields.iter().find(|f| f.id == tf.id);
             match field.map(|f| (f.r#type.as_str(), f.value.as_ref())) {
