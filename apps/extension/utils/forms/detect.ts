@@ -19,6 +19,8 @@ export type DetectedForm = {
 	// The current password.
 	password?: HTMLInputElement;
 	newPassword?: HTMLInputElement;
+	// The new password again.
+	repeat?: HTMLInputElement;
 	code?: HTMLInputElement;
 };
 
@@ -134,19 +136,22 @@ function classify(fields: HTMLInputElement[]): DetectedForm | null {
 		(current.length && fresh.length)
 	) {
 		const password = current[0] ?? passwords[0];
+		const [newPassword, repeat] = passwords.filter((p) => p !== password);
 		return {
 			kind: 'change',
 			username: userBefore(password),
 			password,
-			newPassword: passwords.find((p) => p !== password),
+			newPassword,
+			repeat,
 		};
 	}
 	if (passwords.length === 2 || fresh.length) {
-		const newPassword = passwords[0];
+		const [newPassword, repeat] = passwords;
 		return {
 			kind: 'register',
 			username: userBefore(newPassword),
 			newPassword,
+			repeat,
 		};
 	}
 	const [password] = passwords;

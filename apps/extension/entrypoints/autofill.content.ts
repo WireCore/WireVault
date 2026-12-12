@@ -1,15 +1,16 @@
 import type { Answer } from '@@/utils/candidates';
 import { detectForms, type DetectedForm } from '@@/utils/forms/detect';
-import { fill, fillable, type Values } from '@@/utils/forms/fill';
+import { fill, fillable, setValue, type Values } from '@@/utils/forms/fill';
 import { watchSubmit } from '@@/utils/forms/submit';
 import type { Offer } from '@@/utils/saving';
 import type { Menu } from './inline-menu.content';
 
 const name = (el?: HTMLInputElement) => (el ? el.id || el.name : undefined);
 
-// The forms the overlay fills (registration and password change: the
-// generator, T10).
+// The forms the overlay fills from entries, and those it offers the
+// generator in (their new password fields).
 const FILLED = new Set(['login', 'username', 'password', 'code']);
+const GENERATED = new Set(['register', 'change']);
 
 type Filled = { state: 'locked' } | (Values & { copied?: boolean }) | undefined;
 
@@ -53,18 +54,32 @@ export default defineContentScript({
 
 		const formOf = (el: unknown) =>
 			el instanceof HTMLInputElement
-				? forms.find(
-						(f) =>
-							FILLED.has(f.kind) &&
-							[f.username, f.password, f.code].includes(el)
+				? forms.find((f) =>
+						(FILLED.has(f.kind)
+							? [f.username, f.password, f.code]
+							: GENERATED.has(f.kind)
+								? [f.newPassword, f.repeat]
+								: []
+						).includes(el)
 					)
 				: undefined;
+
+		// What the user sent; `mark` notes a field the generator filled.
+		const mark = watchSubmit(
+			document,
+			() => forms,
+			(found) => {
+				sent = window === window.top;
+				void send({ type: 'wirevault:submitted', ...found });
+			}
+		);
 
 		function loadMenu() {
 			menu ??= send({ type: 'wirevault:menu' }).then(() => {
 				shown = globalThis.wirevaultMenu?.({
 					icon: () => void open(),
 					pick: (id) => void pick(id),
+					generate: () => void generate(),
 					save: (vault) =>
 						void respond({ type: 'wirevault:save', vault }),
 					never: () => void respond({ type: 'wirevault:never' }),
@@ -104,7 +119,29 @@ export default defineContentScript({
 				void send({ type: 'wirevault:unlock' });
 				return;
 			}
-			(await loadMenu())?.list(reply.candidates);
+			if (GENERATED.has(at.form.kind)) (await loadMenu())?.generator();
+			else (await loadMenu())?.list(reply.candidates);
+		}
+
+		// The user chose to generate (a trusted click): the background's
+		// password into the new password fields, never the current one.
+		async function generate() {
+			const at = anchor;
+			if (!at) return;
+			const reply = await send<
+				| { password: string }
+				| { state: 'locked' }
+				| Record<string, never>
+			>({ type: 'wirevault:generate' });
+			shown?.hide();
+			if (reply && 'state' in reply)
+				void send({ type: 'wirevault:unlock' });
+			if (!reply || !('password' in reply)) return;
+			for (const field of [at.form.newPassword, at.form.repeat])
+				if (field && fillable(field, shown?.host)) {
+					setValue(field, reply.password);
+					mark(field);
+				}
 		}
 
 		// The user picked entry `id` (a trusted click or the shortcut).
@@ -147,8 +184,9 @@ export default defineContentScript({
 			// now (never scrolled to: that could bring a decoy into view).
 			const first = (f: DetectedForm) =>
 				(f.username ?? f.password ?? f.code)!;
+			const own = formOf(active);
 			const form =
-				formOf(active) ??
+				(own && FILLED.has(own.kind) ? own : undefined) ??
 				forms.find(
 					(f) => FILLED.has(f.kind) && fillable(first(f), shown?.host)
 				);
@@ -191,7 +229,7 @@ export default defineContentScript({
 				}
 			if (
 				sent &&
-				!forms.some((f) => f.kind === 'login' || f.kind === 'register')
+				!forms.some((f) => f.kind === 'login' || GENERATED.has(f.kind))
 			) {
 				sent = false;
 				void offer();
@@ -211,14 +249,6 @@ export default defineContentScript({
 		}
 
 		scan();
-		watchSubmit(
-			document,
-			() => forms,
-			(found) => {
-				sent = window === window.top;
-				void send({ type: 'wirevault:submitted', ...found });
-			}
-		);
 		// After a sign-in that loaded this page.
 		if (window === window.top) void offer();
 		// Forms that scripts render later.

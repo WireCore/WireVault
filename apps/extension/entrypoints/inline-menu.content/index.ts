@@ -6,16 +6,19 @@ import { i18n } from '@@/utils/i18n';
 import InlineMenu from '@@/components/InlineMenu.vue';
 import css from './style.css?inline';
 
-/// The autofill script's overlay: the icon in a field, the list of entries,
-/// the hint after copying a code, the question to save a login. The list holds titles and user names, so
+/// The autofill script's overlay: the icon in a field, the list of entries
+/// or the generator, the hint after copying a code, the question to save a
+/// login. The list holds titles and user names, so
 /// it lives in a closed shadow root that page scripts cannot read (open in
 /// the e2e build only, for Playwright).
 
-/// What the overlay shows: the icon on `field`, the list (null: closed),
-/// the hint at a field, the question to save (null: none).
+/// What the overlay shows: the icon on `field`, the list (null: closed) or
+/// the generator's offer, the hint at a field, the question to save (null:
+/// none).
 export type View = {
 	field: HTMLInputElement | null;
 	candidates: Candidate[] | null;
+	generate: boolean;
 	hint: HTMLInputElement | null;
 	offer: Offer | null;
 };
@@ -24,6 +27,8 @@ export type MenuEvents = {
 	icon: () => void;
 	// A trusted click on an entry (after the question for a downgrade).
 	pick: (id: string) => void;
+	// A trusted click on "generate a secure password".
+	generate: () => void;
 	// Trusted clicks in the question to save: save (into `vault`), never
 	// for this site; and "not now".
 	save: (vault: string) => void;
@@ -35,6 +40,7 @@ export type Menu = {
 	readonly host: HTMLElement | undefined;
 	show(field: HTMLInputElement): void;
 	list(candidates: Candidate[]): void;
+	generator(): void;
 	hint(field: HTMLInputElement): void;
 	hide(): void;
 	offer(offer: Offer | null): void;
@@ -55,6 +61,7 @@ export default defineContentScript({
 			const view = reactive<View>({
 				field: null,
 				candidates: null,
+				generate: false,
 				hint: null,
 				offer: null,
 			});
@@ -72,10 +79,14 @@ export default defineContentScript({
 						view,
 						onIcon: events.icon,
 						onPick: events.pick,
+						onGenerate: events.generate,
 						onSave: events.save,
 						onNever: events.never,
 						onDismiss: events.dismiss,
-						onClose: () => (view.candidates = null),
+						onClose: () => {
+							view.candidates = null;
+							view.generate = false;
+						},
 					});
 					app.use(i18n).mount(container);
 					return app;
@@ -96,11 +107,17 @@ export default defineContentScript({
 				},
 				show(field) {
 					attach();
-					if (view.field !== field) view.candidates = null;
+					if (view.field !== field) {
+						view.candidates = null;
+						view.generate = false;
+					}
 					view.field = field;
 				},
 				list(candidates) {
 					view.candidates = candidates;
+				},
+				generator() {
+					view.generate = true;
 				},
 				hint(field) {
 					view.hint = field;
@@ -110,6 +127,7 @@ export default defineContentScript({
 				hide() {
 					view.field = null;
 					view.candidates = null;
+					view.generate = false;
 				},
 				offer(offer) {
 					attach();

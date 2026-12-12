@@ -6,7 +6,11 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import type { DecryptedItem } from '@wirevault/client/stores/items';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { i18n } from '../utils/i18n';
+import { neverHosts } from '../utils/saving';
 import VaultView from '../entrypoints/popup/VaultView.vue';
+import { idbItem, resetIdb } from './idbMemory';
+
+vi.mock('../utils/idb', () => import('./idbMemory'));
 
 vi.mock('../utils/vault', () => ({
 	lock: vi.fn(),
@@ -45,6 +49,7 @@ const login = (id: string, title: string, url: string): DecryptedItem => ({
 
 beforeEach(() => {
 	fakeBrowser.reset();
+	resetIdb();
 	vi.spyOn(fakeBrowser.tabs, 'query').mockResolvedValue([
 		{ url: 'https://bank.example/login' } as Browser.tabs.Tab,
 	]);
@@ -72,4 +77,24 @@ test('items that arrive after the popup opened still put the current page first'
 		]);
 		expect(rows[0].find('[data-testid="on-page"]').exists()).toBe(true);
 	});
+});
+
+test('the sites that never ask to save are listed and can be taken off', async () => {
+	await idbItem<string[]>('never').setValue(['bank.example', 'shop.test']);
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const wrapper = mount(VaultView, {
+		props: { server: 'http://localhost:8080', offline: false },
+		global: { plugins: [pinia, i18n] },
+	});
+	const hosts = () =>
+		wrapper.findAll('[data-testid="never-host"]').map((h) => h.text());
+	await vi.waitFor(async () => {
+		await flushPromises();
+		expect(hosts()).toEqual(['bank.example', 'shop.test']);
+	});
+	await wrapper.find('[data-testid="never-remove"]').trigger('click');
+	await flushPromises();
+	expect(hosts()).toEqual(['shop.test']);
+	expect(await neverHosts()).toEqual(['shop.test']);
 });

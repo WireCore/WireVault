@@ -45,7 +45,7 @@ function page() {
 			return typeof value === 'function' ? value.bind(target) : value;
 		},
 	});
-	watchSubmit(
+	const mark = watchSubmit(
 		doc,
 		() => forms,
 		(s) => sent.push(s)
@@ -54,7 +54,7 @@ function page() {
 		$(id).value = value;
 		input({ isTrusted: true, composedPath: () => [$(id)] });
 	};
-	return { $, sent, type };
+	return { $, sent, type, mark };
 }
 
 test('a submitted sign-in form gives its user name and password', () => {
@@ -79,18 +79,42 @@ test('a click on a button of the form counts, one elsewhere does not', () => {
 	]);
 });
 
-test('a registration gives its new password; a change form and empty passwords give nothing', () => {
+test('a registration and a change form give their new password, never the current one; empty passwords give nothing', () => {
 	const { $, sent, type } = page();
 	$('register').dispatchEvent(new Event('submit'));
-	type('current', 'old');
-	type('next', 'new');
 	$('change').dispatchEvent(new Event('submit'));
 	expect(sent).toEqual([]);
 	type('email', 'bob@shop.test');
 	type('new', 'Fresh-2');
 	$('register').dispatchEvent(new Event('submit'));
+	type('current', 'Old-1');
+	type('next', 'Next-3');
+	$('change').dispatchEvent(new Event('submit'));
 	expect(sent).toEqual([
 		{ kind: 'register', user: 'bob@shop.test', password: 'Fresh-2' },
+		{ kind: 'change', user: '', password: 'Next-3' },
+	]);
+});
+
+test('a password the extension filled is sent as generated, for the background to compare', () => {
+	const { $, sent, type, mark } = page();
+	$('new').value = 'Gen-1';
+	mark($('new'));
+	$('register').dispatchEvent(new Event('submit'));
+	// The page changed it after the fill: still only a claim, which the
+	// background refuses (it compares with what it generated).
+	$('new').value = 'Page-2';
+	$('register').dispatchEvent(new Event('submit'));
+	// The user typed over it: typed.
+	type('new', 'Typed-3');
+	$('register').dispatchEvent(new Event('submit'));
+	// Unmarked fields set by a script: nothing.
+	$('next').value = 'Script-4';
+	$('change').dispatchEvent(new Event('submit'));
+	expect(sent).toEqual([
+		{ kind: 'register', user: '', password: 'Gen-1', generated: true },
+		{ kind: 'register', user: '', password: 'Page-2', generated: true },
+		{ kind: 'register', user: '', password: 'Typed-3' },
 	]);
 });
 

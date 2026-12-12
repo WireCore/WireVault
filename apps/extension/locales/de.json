@@ -23,13 +23,17 @@
 	"autoLock": "Sperren nach Minuten ohne Benutzung",
 	"autoLockBrowser": "Erst beim Schließen des Browsers",
 	"items": "Einträge",
+	"neverSave": "Nie speichern für",
+	"neverRemove": "{host} entfernen",
+	"remove": "Entfernen",
 	"menu": {
 		"open": "Mit WireVault ausfüllen",
 		"title": "WireVault-Einträge",
 		"none": "Keine passenden Einträge.",
 		"downgrade": "„{title}“ gehört zu https, diese Seite nutzt aber http. Trotzdem ausfüllen?",
 		"fillAnyway": "Trotzdem ausfüllen",
-		"copied": "Einmalcode kopiert. Er verschwindet in 30 Sekunden aus der Zwischenablage."
+		"copied": "Einmalcode kopiert. Er verschwindet in 30 Sekunden aus der Zwischenablage.",
+		"generate": "Sicheres Passwort erzeugen"
 	},
 	"save": {
 		"save": "Login speichern?",
