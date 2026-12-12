@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Two-factor authentication</title>
+	</head>
+	<body>
+		<!-- The step after the password: a code from the authenticator. -->
+		<form action="code.html">
+			<label for="otp">Code from your app</label>
+			<input id="otp" inputmode="numeric" autocomplete="one-time-code" />
+			<button>Verify</button>
+		</form>
+	</body>
+</html>

@@ -23,6 +23,14 @@
 	"autoLock": "Lock after minutes without use",
 	"autoLockBrowser": "Only when the browser closes",
 	"items": "Items",
+	"menu": {
+		"open": "Fill in with WireVault",
+		"title": "WireVault entries",
+		"none": "No matching entries.",
+		"downgrade": "“{title}” is for https, but this page uses http. Fill it in anyway?",
+		"fillAnyway": "Fill in anyway",
+		"copied": "One-time code copied. It leaves the clipboard in 30 seconds."
+	},
 	"vault": {
 		"defaultName": "Private",
 		"unreadableName": "Unreadable vault name",

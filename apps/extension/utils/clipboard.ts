@@ -1,26 +1,27 @@
 /// Copied secrets leave the clipboard after 30 s. The popup closes long
 /// before, so an alarm wakes the background, which empties it from a
 /// document: Firefox's background page, Chrome's offscreen document (a
-/// service worker has no clipboard).
+/// service worker has no clipboard). The background copies a one-time code
+/// after filling the same way.
 
 export const CLIPBOARD = 'clipboard';
-export const EMPTY_CLIPBOARD = 'wirevault:empty-clipboard';
+export const WRITE_CLIPBOARD = 'wirevault:write-clipboard';
 
-/// Popup: after a copy.
+/// Popup and background: after a copy.
 export const clearClipboardLater = () =>
 	browser.alarms.create(CLIPBOARD, { delayInMinutes: 0.5 });
 
-/// In a document of the extension. The clipboard is emptied whatever it
+/// In a document of the extension; '' empties the clipboard, whatever it
 /// holds now (reading it would need another permission).
-export async function emptyClipboard() {
+export async function writeClipboard(text: string) {
 	try {
-		await navigator.clipboard.writeText('');
+		await navigator.clipboard.writeText(text);
 		return;
 	} catch {
 		// Not focused (the offscreen document): the copy command instead.
 	}
 	const put = (event: ClipboardEvent) => {
-		event.clipboardData?.setData('text/plain', '');
+		event.clipboardData?.setData('text/plain', text);
 		event.preventDefault();
 	};
 	document.addEventListener('copy', put, { once: true });
@@ -28,20 +29,24 @@ export async function emptyClipboard() {
 	document.removeEventListener('copy', put);
 }
 
-/// Background: on the clipboard alarm.
-export async function clearClipboard() {
-	if (typeof document !== 'undefined') return emptyClipboard();
+/// Background: puts `text` into the clipboard.
+export async function copyText(text: string) {
+	if (typeof document !== 'undefined') return writeClipboard(text);
 	await browser.offscreen
 		.createDocument({
 			url: 'offscreen.html',
 			reasons: ['CLIPBOARD'],
-			justification: 'Empty the clipboard 30 s after copying a secret.',
+			justification:
+				'Copy a one-time code and empty the clipboard 30 s after copying a secret.',
 		})
 		// Open already.
 		.catch(() => {});
 	try {
-		await browser.runtime.sendMessage({ type: EMPTY_CLIPBOARD });
+		await browser.runtime.sendMessage({ type: WRITE_CLIPBOARD, text });
 	} finally {
 		await browser.offscreen.closeDocument().catch(() => {});
 	}
 }
+
+/// Background: on the clipboard alarm.
+export const clearClipboard = () => copyText('');

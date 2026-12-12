@@ -1,0 +1,5 @@
+/* The overlay's CSS, in its shadow root only. rem becomes px at build time
+   (wxt.config.ts): the page's font size must not scale it (spike Q1). */
+@import 'tailwindcss';
+@import '@wirecore/wirelayer-vue/theme.css';
+@import '@wirecore/wirelayer-vue/fonts.css';

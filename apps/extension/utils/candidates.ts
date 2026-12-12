@@ -78,14 +78,15 @@ export async function candidates(
 				}))
 			);
 			if (per.some((p) => p.vetoed || !p.fits.some(Boolean))) return null;
-			// A regex names the http page itself: no question.
+			// A regex does not say which scheme it means: on an http page
+			// it asks first too.
 			const downgrades = await Promise.all(
 				offered
 					.filter((_, i) => per[0].fits.at(i))
-					.map(
-						async (f) =>
-							f.match !== 'regex' &&
-							(await check.isHttpDowngrade(str(f), pages[0]))
+					.map(async (f) =>
+						f.match === 'regex'
+							? new URL(pages[0]).protocol === 'http:'
+							: await check.isHttpDowngrade(str(f), pages[0])
 					)
 			);
 			return {
@@ -97,6 +98,27 @@ export async function candidates(
 		})
 	);
 	return found.filter((c) => c !== null);
+}
+
+/// What filling entry `id` puts into a frame, only if it is one of the
+/// frame's candidates by the same rules: an id from the page alone gets
+/// nothing. `totp` is the secret, for the background's code only.
+export async function fillValues(
+	items: Map<string, DecryptedItem>,
+	id: unknown,
+	pages: string[],
+	check: Checks
+) {
+	const entry = typeof id === 'string' ? items.get(id) : undefined;
+	if (!entry || !(await candidates([entry], pages, check)).length)
+		return null;
+	const fields = fieldsOf(entry.item);
+	const role = (name: string) => str(fields.find((f) => f.role === name));
+	return {
+		user: role('username'),
+		password: role('password'),
+		totp: str(fields.find((f) => f.type === 'totp' && str(f))),
+	};
 }
 
 const REMEMBER_MS = 5 * 60_000;

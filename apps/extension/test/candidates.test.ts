@@ -5,6 +5,7 @@ import { initSync, type FieldJs } from '@wirevault/core-wasm';
 import type { DecryptedItem } from '@wirevault/client/stores/items';
 import {
 	candidates,
+	fillValues,
 	forget,
 	pagesOf,
 	preferUser,
@@ -174,6 +175,55 @@ test('a candidate carries id, title, user name and the downgrade flag, no secret
 	expect(
 		(await candidates(items, ['http://plain.test/'], check))[0].downgrade
 	).toBe(false);
+});
+
+test('a regex entry on an http page asks first: a regex does not say which scheme it means', async () => {
+	const regex = [
+		entry('re', [url('^https?://intranet\\.test/.*$', 'regex')]),
+	];
+	const downgrade = async (page: string) =>
+		(await candidates(regex, [page], check))[0].downgrade;
+	expect(await downgrade('http://intranet.test/app')).toBe(true);
+	expect(await downgrade('https://intranet.test/app')).toBe(false);
+});
+
+test('filling re-checks the entry against the asking frame: an id alone gets nothing', async () => {
+	const all = new Map(items.map((e) => [e.id, e]));
+	expect(
+		await fillValues(all, 'bank', ['https://bank.example/login'], check)
+	).toEqual({
+		user: 'bank@user.test',
+		password: 'secret-bank',
+		totp: 'JBSWY3DPEHPK3PXP',
+	});
+	// Phishing, a foreign frame on the bank's page, the bank in a foreign
+	// page, no pages at all.
+	for (const pages of [
+		['https://bank.example.evil.test/'],
+		['https://ads.test/login', 'https://bank.example/'],
+		['https://bank.example/login', 'https://ads.test/'],
+		[],
+	])
+		expect(await fillValues(all, 'bank', pages, check), pages.join()).toBe(
+			null
+		);
+	// The frame's own site's entry in a foreign frame, a "never" URL, the
+	// trash, a note, an unknown id, no string.
+	expect(
+		await fillValues(
+			all,
+			'ads',
+			['https://ads.test/', 'https://x.test/'],
+			check
+		)
+	).toBe(null);
+	expect(
+		await fillValues(all, 'shop', ['https://checkout.shop.test/'], check)
+	).toBe(null);
+	for (const id of ['trashed', 'note', 'nope', { id: 'bank' }, undefined])
+		expect(
+			await fillValues(all, id, ['https://bank.example/'], check)
+		).toBe(null);
 });
 
 const sender = (

@@ -23,6 +23,14 @@
 	"autoLock": "Sperren nach Minuten ohne Benutzung",
 	"autoLockBrowser": "Erst beim Schließen des Browsers",
 	"items": "Einträge",
+	"menu": {
+		"open": "Mit WireVault ausfüllen",
+		"title": "WireVault-Einträge",
+		"none": "Keine passenden Einträge.",
+		"downgrade": "„{title}“ gehört zu https, diese Seite nutzt aber http. Trotzdem ausfüllen?",
+		"fillAnyway": "Trotzdem ausfüllen",
+		"copied": "Einmalcode kopiert. Er verschwindet in 30 Sekunden aus der Zwischenablage."
+	},
 	"vault": {
 		"defaultName": "Privat",
 		"unreadableName": "Name nicht lesbar",

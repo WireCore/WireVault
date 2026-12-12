@@ -31,6 +31,26 @@ const wasmUrl: Plugin = {
 	},
 };
 
+// The overlay's CSS in px: in a page, rem follows the page's root font size
+// (spike Q1). Values only, never selectors or data URLs (fonts).
+const remToPx = {
+	postcssPlugin: 'wirevault-rem-to-px',
+	Declaration(decl: {
+		value: string;
+		source?: { input: { file?: string } };
+	}) {
+		if (
+			!decl.source?.input.file?.includes('inline-menu.content') ||
+			decl.value.includes('url(')
+		)
+			return;
+		decl.value = decl.value.replace(
+			/(\d*\.?\d+)rem\b/g,
+			(_, n: string) => `${Number(n) * 16}px`
+		);
+	},
+};
+
 export default defineConfig({
 	modules: ['@wxt-dev/module-vue'],
 	manifest: ({ browser }) => ({
@@ -74,6 +94,13 @@ export default defineConfig({
 			},
 		},
 		action: { default_title: 'WireVault' },
+		// Fills the sign-in form of the page (utils/forms/fill.ts).
+		commands: {
+			'fill-login': {
+				suggested_key: { default: 'Ctrl+Shift+L' },
+				description: 'Fill the sign-in form',
+			},
+		},
 	}),
 	hooks: {
 		'build:publicAssets': (_, files) => {
@@ -88,6 +115,13 @@ export default defineConfig({
 			tailwindcss(),
 			wasmUrl,
 		],
+		css: { postcss: { plugins: [remToPx] } },
+		// The overlay's shadow root is open for Playwright in the e2e build.
+		define: {
+			'import.meta.env.WIREVAULT_E2E': JSON.stringify(
+				e2eHosts.length > 0
+			),
+		},
 		// Fonts as files, not data: URIs.
 		build: { assetsInlineLimit: 0 },
 		// The popup's crypto worker, a module.
