@@ -48,6 +48,18 @@ export function pagesOf(sender: Browser.runtime.MessageSender): string[] {
 	return sender.frameId === 0 ? [frame] : [frame, top];
 }
 
+/// Whether an entry for the frame's own origin (`pages` from pagesOf) would
+/// be offered on every page of the frame: never in a foreign frame, so
+/// nothing is saved or generated there.
+export async function ownFrame(pages: string[], check: Checks) {
+	if (!pages.length) return false;
+	const { origin } = new URL(pages[0]);
+	const fits = await Promise.all(
+		pages.map((page) => check.urlMatches(origin, 'domain', page))
+	);
+	return fits.every(Boolean);
+}
+
 /// The readable login entries that fit every page in `pages` (the frame's
 /// first).
 export async function candidates(

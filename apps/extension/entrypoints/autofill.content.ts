@@ -108,6 +108,7 @@ export default defineContentScript({
 		async function open(known?: Answer) {
 			const at = anchor;
 			if (!at) return;
+			if (GENERATED.has(at.form.kind)) return offerGenerator();
 			const reply =
 				known ??
 				(await send<Answer>({
@@ -119,8 +120,20 @@ export default defineContentScript({
 				void send({ type: 'wirevault:unlock' });
 				return;
 			}
-			if (GENERATED.has(at.form.kind)) (await loadMenu())?.generator();
-			else (await loadMenu())?.list(reply.candidates);
+			(await loadMenu())?.list(reply.candidates);
+		}
+
+		// The generator, where the background offers it (not in a foreign
+		// frame: nothing generated there could be saved).
+		async function offerGenerator() {
+			const reply = await send<
+				{ state: 'locked' } | { state: 'unlocked'; offered: boolean }
+			>({ type: 'wirevault:generator' });
+			if (reply?.state !== 'unlocked') {
+				shown?.hide();
+				void send({ type: 'wirevault:unlock' });
+			} else if (reply.offered) (await loadMenu())?.generator();
+			else shown?.hide();
 		}
 
 		// The user chose to generate (a trusted click): the background's
