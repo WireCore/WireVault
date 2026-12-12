@@ -1649,3 +1649,84 @@ test('a booking end whose transaction failed wakes once when delivered again', a
 		expect(await wakes(await memberId(orgId, who))).toHaveLength(1);
 	}
 });
+
+test('an expired org the check has not reached lists and fulfils no key requests and approves no recovery', async () => {
+	const { alice, bob, orgId } = await bookedCompany();
+	// Carol joins T1 with a membership key: a team_key request waits.
+	const carol = await person('carol', co('c1', 'member', [T1]));
+	await setMembershipKey(carol, orgId);
+	await deliver(event('org.suspended', { company: 'c1' }));
+	// Bob could recover his account through the org, and asked to.
+	const orgKey = await prisma.orgKey.update({
+		where: { orgId },
+		data: { recoveryEnabled: true },
+	});
+	const bobId = await memberId(orgId, bob);
+	const bobKey = await prisma.membershipKey.update({
+		where: { memberId: bobId },
+		data: { recoveryWrap: WRAP, recoveryOrgKeyId: orgKey.keyId },
+	});
+	const recovery = await prisma.recoveryRequest.create({
+		data: {
+			orgId,
+			memberId: bobId,
+			userKeyId: 1,
+			membershipKeyId: bobKey.keyId,
+			recoveryOrgKeyId: orgKey.keyId,
+		},
+	});
+	const requests = async () =>
+		(await api('GET', '/api/v1/key-requests', alice))
+			.json<{ id: string; orgId: string }[]>()
+			.filter((r) => r.orgId === orgId);
+	const recoveryOrgs = async () =>
+		(await api('GET', '/api/v1/keys/me/recovery-orgs', bob))
+			.json<{ orgId: string }[]>()
+			.map((o) => o.orgId);
+	const [open] = await requests();
+	expect(open).toBeDefined();
+	expect(await recoveryOrgs()).toContain(orgId);
+
+	await suspendedAgo(orgId, 30 * DAY);
+
+	expect(await requests()).toEqual([]);
+	expect(await recoveryOrgs()).not.toContain(orgId);
+	const fulfil = await api('POST', `/api/v1/key-requests/${open.id}`, alice, {
+		envelope: WRAP,
+	});
+	expect([fulfil.statusCode, fulfil.json().code]).toEqual([403, 'WC-END']);
+	const approved = await api(
+		'POST',
+		`/api/v1/recovery-requests/${recovery.id}/approve`,
+		alice,
+		{ privateWrap: WRAP }
+	);
+	expect([approved.statusCode, approved.json().code]).toEqual([
+		403,
+		'WC-END',
+	]);
+});
+
+test('a failing read-only check does not fail the snapshot; the next run catches up', async () => {
+	const { orgId } = await bookedCompany();
+	await deliver(event('org.suspended', { company: 'c1' }));
+	await suspendedAgo(orgId, 30 * DAY);
+	const spy = vi
+		.spyOn(prisma.wcPlan, 'findMany')
+		.mockRejectedValueOnce(new Error('boom'));
+	const e = event('membership.snapshot', { memberships: [] });
+	try {
+		expect(await deliver(e)).toEqual({
+			applied: 1,
+			ignored: 0,
+			rejected: 0,
+		});
+		expect(spy).toHaveBeenCalled();
+	} finally {
+		spy.mockRestore();
+	}
+	expect(await prisma.wcEvent.count({ where: { id: e.id } })).toBe(1);
+	expect(await expiries(orgId)).toHaveLength(0);
+
+	expect(await expireReadOnly()).toBe(2);
+});

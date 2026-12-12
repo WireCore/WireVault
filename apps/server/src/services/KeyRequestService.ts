@@ -7,6 +7,7 @@ import { authRequest, record } from 'services/AuditService';
 import { isManager } from 'services/OrgService';
 import { assertOrgKeyId } from 'services/TeamKeyService';
 import { requireAccess } from 'services/VaultService';
+import { assertNotExpired, notExpired } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import type { Prisma } from '../generated/prisma/client';
@@ -185,7 +186,7 @@ async function assess(tx: Tx, req: Request, caller: Caller) {
 // to hundreds of open requests.
 export async function listForUser(userId: string) {
 	const memberships = await prisma.member.findMany({
-		where: { userId, dormantAt: null },
+		where: { userId, dormantAt: null, ...notExpired() },
 	});
 	const result = [];
 	for (const caller of memberships) {
@@ -266,6 +267,7 @@ export async function fulfil(
 			},
 		});
 		if (!caller || caller.dormantAt) return 'forbidden';
+		await assertNotExpired(tx, req.orgId);
 		const found = await assess(tx, req, caller);
 		if (found === 'forbidden') return found;
 		if (found === 'wait')

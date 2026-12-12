@@ -7,6 +7,7 @@ import { fingerprint } from 'services/KeyRequestService';
 import { lockUserKey } from 'services/KeyService';
 import { isManager, requireMember } from 'services/OrgService';
 import { lockOrg } from 'services/VaultService';
+import { assertNotExpired, notExpired } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import type { MembershipKey, OrgKey, Prisma } from '../generated/prisma/client';
@@ -85,7 +86,7 @@ async function assertKeyHolder(
 /// own recovery wrap to the current org key; with the own open request.
 export async function recoveryOrgs(userId: string) {
 	const members = await prisma.member.findMany({
-		where: { userId, dormantAt: null },
+		where: { userId, dormantAt: null, ...notExpired() },
 		include: {
 			organization: { include: { orgKey: true } },
 			membershipKey: true,
@@ -352,6 +353,7 @@ export async function approve(userId: string, id: string, privateWrap: string) {
 		if (!caller || caller.dormantAt) {
 			throw new HttpError(404, ErrorCodes.RECOVERY_REQUEST_NOT_FOUND);
 		}
+		await assertNotExpired(tx, found.orgId);
 		const orgKey = await tx.orgKey.findUnique({
 			where: { orgId: found.orgId },
 		});

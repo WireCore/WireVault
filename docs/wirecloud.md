@@ -326,12 +326,15 @@ become stale. The audit log has `member.dormant` without actor and with
 `data: { source: 'wirecloud', reason: 'read-only-expired' }`. `revokedAt`
 stays empty, so no later booking end wakes them. A provisioner is never
 touched. The check runs at the start of the server, once a day and after
-every target state; a second run changes nothing.
+every target state (once that is taken: a failing check does not fail it);
+a second run changes nothing.
 
 Between the end of the 30 days and the check, the organisation is gone for
-its members already: it is missing from the sync with its vaults, its
-`/api/v1/orgs/:orgId/*` routes answer `403 WC-END` (its vaults `404`, as for
-a dormant member), and the read-only sign-in no longer counts it. An
+its members already: it is missing from the sync with its vaults, from the
+key requests and from the recovery organisations; its
+`/api/v1/orgs/:orgId/*` routes, fulfilling its key requests and approving its
+recovery requests answer `403 WC-END` (its vaults `404`, as for a dormant
+member), and the read-only sign-in no longer counts it. An
 organisation freed by `org.resumed` before the 30 days changes nothing.
 
 A new booking brings the access back the usual way: WireCloud sends
