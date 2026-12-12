@@ -79,8 +79,8 @@ All notable changes to WireVault are documented here. The format follows
   two-step sign-ins and one-time codes), offers to save new and changed
   logins, generates passwords in registration and change forms, and saves and
   uses passkeys (ES256) in the vault; anything it does not take goes to the
-  browser. Page access (`<all_urls>`) is optional and granted by the user in
-  the browser's settings. Store packages are built by
+  browser. Page access (`<all_urls>`) is optional; the popup asks for it
+  ("Allow on all sites"). Store packages are built by
   `npm run zip -w @wirevault/extension`, uploading stays manual
   (`docs/releasing.md`). Protocol in `docs/CLIENT.md`; Firefox and Edge are
   tested by hand (`docs/spikes/extension.md`).

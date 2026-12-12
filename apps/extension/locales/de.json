@@ -64,5 +64,9 @@
 		"defaultName": "Privat",
 		"unreadableName": "Name nicht lesbar",
 		"untitled": "(ohne Titel)"
+	},
+	"siteAccess": {
+		"hint": "Erlaube WireVault alle Seiten, damit es Logins ausfüllen, neue speichern und Passkeys nutzen kann.",
+		"allow": "Auf allen Seiten erlauben"
 	}
 }
