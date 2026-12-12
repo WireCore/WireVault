@@ -235,9 +235,17 @@ export async function start(options: FakeOptions = {}): Promise<FakeWireCloud> {
 			// RP-initiated logout with a hint of this client (signature, `iss`,
 			// `aud` and `sid`, not `exp`, as WireCloud checks it): WireCloud
 			// ends its session and, without a registered
-			// `post_logout_redirect_uri`, shows that it did.
-			if (route === 'GET /api/auth/oauth2/end-session') {
-				const hint = at.searchParams.get('id_token_hint') ?? '';
+			// `post_logout_redirect_uri`, shows that it did. As there, by GET
+			// or a form POST; Node's 16 KiB header limit holds for both.
+			if (
+				route === 'GET /api/auth/oauth2/end-session' ||
+				route === 'POST /api/auth/oauth2/end-session'
+			) {
+				const form =
+					request.method === 'POST'
+						? new URLSearchParams(await body(request))
+						: at.searchParams;
+				const hint = form.get('id_token_hint') ?? '';
 				const verified = await compactVerify(
 					hint,
 					createLocalJWKSet(jwksOf(oidcKey))
@@ -252,7 +260,7 @@ export async function start(options: FakeOptions = {}): Promise<FakeWireCloud> {
 						})
 					: {};
 				if (
-					at.searchParams.get('client_id') !== clientId ||
+					form.get('client_id') !== clientId ||
 					payload.iss !== issuer ||
 					payload.aud !== clientId ||
 					typeof payload.sid !== 'string'

@@ -2254,10 +2254,11 @@ callbackURL, errorCallbackURL }` answers `{ url, redirect }`, and the
   organisation (`403 A-OFF` or `403 WC-MG`); it may link to
   `wirecloudAppUrl`;
 - signs out at WireCloud too: before `POST /api/auth/sign-out` it asks
-  `GET /api/v1/wirecloud/end-session` (signed in) for `{ url: string | null }`
-  and, with a URL, sends the browser there afterwards (WireCloud's
-  `end_session_endpoint` with `id_token_hint` and `client_id`); with `null`
-  the sign-out stays local.
+  `GET /api/v1/wirecloud/end-session` (signed in) for `{ endpoint, params }`
+  and, with an endpoint, posts `params` there afterwards as a form
+  (WireCloud's `end_session_endpoint` with `id_token_hint` and `client_id`;
+  a POST, as the ID token can be too long for an address); with
+  `{ endpoint: null }` the sign-out stays local.
 
 Only the web app signs in this way. The browser extension gets its own
 session through the web app ([Browser extension (3)](#browser-extension-3));

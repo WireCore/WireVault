@@ -69,6 +69,8 @@ WireCloud, see `WireCloud/backend/docs/BETRIEB.md` and its routes in
    set it yet; in WireCloud's database:
    `UPDATE oauth_client SET enableEndSession = 1 WHERE clientId = '<client id>';`
    Without it the ID token has no `sid`, and signing out stays local.
+   If WireVault and WireCloud share a site, add WireVault's origin to
+   WireCloud's `BETTER_AUTH_TRUSTED_ORIGINS` too (see [Signing out](#signing-out)).
 3. **Link the client to the instance**, `PATCH /v1/admin/tool-instances/:id`
    with `{ "oidcClientId": "<client id>" }` ("Anmeldung (OIDC)" at the
    instance in the console). Only a linked client gets the `wc` claim in its
@@ -121,15 +123,25 @@ the unlock page.
 
 Signing out of the web app ends the WireCloud session too (OIDC RP-initiated
 logout): before it ends its own session the web app asks
-`GET /api/v1/wirecloud/end-session` for the address, and then goes there.
-The address is the `end_session_endpoint` of WireCloud's discovery with
+`GET /api/v1/wirecloud/end-session` for `{ endpoint, params }`, and then
+posts `params` to `endpoint` as a hidden form. The endpoint is the
+`end_session_endpoint` of WireCloud's discovery, the fields are
 `id_token_hint` (the ID token of the account's newest sign-in) and
-`client_id`. WireCloud ends its session and shows that it did; there is no
+`client_id`. A POST and not a GET address: the ID token carries the `wc`
+claim's images (thumbnails up to 12 KB each), and with an account picture
+and a logo or two the address passes Node's 16 KiB header limit (`431`).
+WireCloud ends its session and shows that it did; there is no
 `post_logout_redirect_uri`, since WireCloud only follows one registered at
-the client. The answer is `{ url: null }`, and the sign-out stays local,
+the client. The answer is `{ endpoint: null }`, and the sign-out stays local,
 when the discovery names no endpoint (or one on another origin), when
 WireCloud cannot be reached, or when the ID token has no `sid` (the client
 lacks `enableEndSession`, see [Setting up WireCloud](#setting-up-wirecloud)).
+When WireVault and WireCloud share a site (subdomains of one domain, or both
+on `localhost`), the browser sends WireCloud's cookie with the form, and
+WireCloud checks the form's origin: WireVault's origin must then be in
+WireCloud's `BETTER_AUTH_TRUSTED_ORIGINS`, or it answers `403` and its
+session stays. Across sites the browser leaves the cookie out (`SameSite=Lax`)
+and WireCloud ends the session the token's `sid` names.
 If the person signed in at WireCloud again since, WireCloud asks before it
 ends that newer session. The browser extension never ends the WireCloud
 session.

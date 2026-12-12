@@ -26,6 +26,7 @@
 	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import WireCloudNotices from '../components/vault/WireCloudNotices.vue';
 	import Sidebar from '../components/vault/Sidebar.vue';
+	import { postEndSession } from '../endSession';
 	import {
 		canWrite,
 		targetVault,
@@ -358,7 +359,7 @@
 	async function signOut() {
 		const end = await session.signOut();
 		// `wirecloud` mode: WireCloud ends its session too.
-		if (end) window.location.assign(end);
+		if (end) postEndSession(end);
 		else await router.push({ name: 'login' });
 	}
 </script>
