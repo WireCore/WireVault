@@ -70,9 +70,29 @@ All notable changes to WireVault are documented here. The format follows
   readable for its members, who can still sign in to read and export. The
   "Open WireCloud" link goes to `WIRECLOUD_APP_URL` (by default
   `WIRECLOUD_URL`).
+- Browser extension for Chrome, Edge and Firefox 140 or newer
+  (`apps/extension`, Manifest V3): connects through the web app's page
+  `/connect-extension` (a session of its own, `POST /api/v1/extension/sessions`,
+  at most 10 per account, listed in the sessions), unlocks with the master
+  password, searches and copies, reads offline, locks automatically and with
+  the screen. On pages it fills logins after a click or Ctrl+Shift+L (also
+  two-step sign-ins and one-time codes), offers to save new and changed
+  logins, generates passwords in registration and change forms, and saves and
+  uses passkeys (ES256) in the vault; anything it does not take goes to the
+  browser. Page access (`<all_urls>`) is optional and granted by the user in
+  the browser's settings. Store packages are built by
+  `npm run zip -w @wirevault/extension`, uploading stays manual
+  (`docs/releasing.md`). Protocol in `docs/CLIENT.md`; Firefox and Edge are
+  tested by hand (`docs/spikes/extension.md`).
+- Items: `url` fields may carry `match` (`domain`, `host`, `regex`, `never`)
+  for which pages an entry is offered on, and the field type `passkey` holds
+  a passkey (at most 8 per item). The web app shows a passkey without its key.
 
 ### Changed
 
+- The web app's API calls, crypto, sync and stores moved into
+  `packages/client`, shared components into `packages/ui`; the web app works
+  as before.
 - Key proofs are bound to the account key: a key switch ends every proof, and
   a client still holding the old key locks with a hint.
 - Sharing a vault with a member names the member's membership key

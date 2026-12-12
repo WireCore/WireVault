@@ -114,7 +114,7 @@ What went wrong on the way, and why:
 **Decision for T6:**
 
 - Keep the unlocked state in `storage.session`; call `browser.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })` at background start (feature-detected for Firefox) and never let content scripts read keys; they ask the background for what they need.
-- If Firefox lets content scripts read `storage.session` (checklist item 8), do not store key material there in plain form on Firefox: wrap it with a non-extractable AES-GCM `CryptoKey` that is created on `runtime.onStartup` and kept in the extension origin's IndexedDB, which content scripts (running with the page's origin) cannot open. `storage.session` then holds only ciphertext that still disappears when the browser ends.
+- If Firefox lets content scripts read `storage.session` (checklist step 18), do not store key material there in plain form on Firefox: wrap it with a non-extractable AES-GCM `CryptoKey` that is created on `runtime.onStartup` and kept in the extension origin's IndexedDB, which content scripts (running with the page's origin) cannot open. `storage.session` then holds only ciphertext that still disappears when the browser ends.
 - E2E tests reach the background through an extension page, not through Playwright's `Worker` handle.
 
 **Limits:** Chrome's own idle stop (about 30 s) was not waited for: with a debugger attached Chrome does not stop the worker, so the stop was forced. Whether Firefox exposes `storage.session` to content scripts is in the checklist.
@@ -205,28 +205,182 @@ No response carried `Access-Control-Allow-Origin`, all bodies were readable, and
 
 ## Manual test checklist (Firefox and Edge)
 
-The agent has no GUI. Use a throwaway browser profile. Rebuild the spike from this document (it is not in the repository) or test the real extension once T5–T8 exist; the expected results are the Chromium results above.
+Playwright loads the extension into Chromium only, so the automatic tests
+(`apps/extension/e2e/`) do not cover Firefox and Edge. This checklist is for
+the extension as built in Phase 3 (not the spike above); do it before a store
+upload. The person testing fills in the result fields (`ok`, or what
+happened instead), with the browser version and the date.
 
-Load: Edge `edge://extensions` → developer mode → "Load unpacked" → `.output/chrome-mv3`. Firefox 128+ `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" → `.output/firefox-mv3/manifest.json`.
+| Browser | Version | Date | Tester |
+| ------- | ------- | ---- | ------ |
+| Firefox |         |      |        |
+| Edge    |         |      |        |
 
-Firefox:
+### Setup
 
-1. **Host permissions:** after installing, check in `about:addons` → Permissions whether the server origin is granted or must be switched on; check that `permissions.request` from the popup shows a prompt and the grant survives a restart (temporary add-ons do not survive; use a signed build for that step).
-2. **Shadow DOM on a strict-CSP page** (`default-src 'none'`): does the dialog have its styles and fonts, or does the console show `Content-Security-Policy: … style-src` violations for the injected `<style>` elements? If yes, try the adopted-style-sheet variant; watch for errors from assigning `adoptedStyleSheets` from the content script (Xray wrappers).
-3. **Aggressive page:** dialog size and font as in Chromium (14 px text, 40 px buttons).
-4. **Dark mode:** `data-mode` switch and following `prefers-color-scheme`.
-5. **Popup:** WireLayer renders, fonts loaded, no CSP errors in the popup console.
-6. **wasm in the background:** in the background console ("Inspect"), the item decrypts; with `'wasm-unsafe-eval'` removed it fails.
-7. **Argon2id in the popup worker:** note the unlock time.
-8. **`storage.session`:** values survive "Terminate background script" (`about:debugging`), are gone after a browser restart; a content script calling `browser.storage.session.get()` is denied (Firefox has no `setAccessLevel`; write down what it does).
-9. **Bearer fetch** from the background to the server with and without the host permission.
-10. **Connect page:** the page's `postMessage` is accepted (`event.source === window` true under Xray), the cross-origin iframe's message is rejected, `sender.origin` is set in the background.
+- Use a throwaway browser profile and a throwaway WireVault account.
+- Build in the dev container: `npm run build -w @wirevault/extension`
+  (Edge: `apps/extension/.output/chrome-mv3`) and
+  `npm run build:firefox -w @wirevault/extension` (Firefox:
+  `apps/extension/.output/firefox-mv3`). These are the store builds: no
+  host permission is granted up front, unlike the e2e build.
+- Load it. Edge: `edge://extensions`, developer mode, "Load unpacked",
+  `.output/chrome-mv3`. Firefox 140 or newer (Android 142):
+  `about:debugging#/runtime/this-firefox`, "Load Temporary Add-on…",
+  `.output/firefox-mv3/manifest.json`. A temporary add-on is gone after a
+  restart; for the restart steps install a signed (unlisted) build or skip
+  them and say so.
+- A server the browser can reach, for example the dev container's
+  `http://localhost:8080` (built web app and server). Test pages: serve
+  `apps/extension/test/fixtures/` on another port of `localhost` (any static
+  file server) and run the test relying party `node apps/extension/e2e/rp/server.ts`
+  (`http://localhost:5174/`, binds to `localhost`) where the browser can
+  reach them.
+- In the web app create logins for the fixture pages (`url` like
+  `http://localhost:<port>`), one with a TOTP secret.
+- Consoles: Edge, the service worker's "Inspect" in `edge://extensions`;
+  Firefox, "Inspect" in `about:debugging` (the background page). Watch them
+  and the page's console for errors throughout.
 
-Edge:
+### Connect and unlock
 
-1. Popup, shadow-DOM dialog on both hostile pages, wasm in the service worker, `storage.session` after "Stop" in `edge://serviceworker-internals` and after a restart, bearer fetch, connect page: expected as in Chromium.
-2. The permission prompt for the server origin from the popup.
-3. Edge's own autofill or password manager: does it put its own suggestions over the extension's shadow-DOM dialog on login fields?
+1. Popup: enter the server address, "Connect". Expected: the browser asks
+   for access to that server; the web app's `/connect-extension` page opens;
+   after signing in and confirming, the page shows success and the popup
+   "Connected to …". In Firefox this needs `sender.origin` in the background
+   (Firefox 126+) and `event.source === window` under Xray wrappers; if the
+   page stays at "waiting", write down what the background console says.
+   Result — Firefox: … Edge: …
+2. The web app's session list shows "WireVault extension". Unlock in the
+   popup with the master password. Expected: the popup renders with
+   WireLayer's styles and fonts, no CSP errors in the popup's console (the
+   core runs as WebAssembly in the background and in the popup's worker);
+   write down how long the unlock takes. Result — Firefox: … Edge: …
+3. Grant access to all sites. **The extension has no prompt for this**
+   (`<all_urls>` is optional and nothing in the extension requests it): grant
+   it in the browser (Firefox: `about:addons`, the add-on, "Permissions",
+   "Access your data for all websites"; Edge: the extension's details, "Site
+   access", if offered). Expected: right after granting, without a reload of
+   the extension, a newly loaded fixture page shows the extension's icon in
+   its sign-in field (the background registers the autofill and passkey
+   scripts on `permissions.onAdded`). Write down whether and where the
+   browser offers the switch. Revoking it removes the scripts again (new page
+   loads show no icon). Result — Firefox: … Edge: …
+
+### Fill (shadow DOM)
+
+4. `login.html`: click the user field, the icon, the entry. Expected: user
+   name and password filled; the list shows title and user name only.
+   Result — Firefox: … Edge: …
+5. The list's look: WireLayer styles and fonts, 14 px text, light and dark
+   (`prefers-color-scheme`), also on a page with `* { all: unset }` and a
+   page with `Content-Security-Policy: default-src 'none'` (the spike's
+   hostile pages). Watch for `style-src` CSP errors from the injected styles.
+   Result — Firefox: … Edge: …
+6. **Closed shadow root:** in the page console,
+   `document.querySelector('wirevault-menu').shadowRoot` is `null` while the
+   list is open. Result — Firefox: … Edge: …
+7. Click gate: a click within 300 ms after the list appears does nothing;
+   a later one works. Result — Firefox: … Edge: …
+8. Shortcut Ctrl+Shift+L in the user field fills (or opens the list when
+   several entries fit). The entry with TOTP: after filling, the code is in
+   the clipboard; `code.html` gets the code filled. Result — Firefox: …
+   Edge: …
+9. Not filled: `honeypot.html` (the hidden field stays empty), `fold.html`
+   (the form below the fold), `iframe.html` with a login only for the top
+   page (its frame is `ads.test` on the same port: map `ads.test` and the
+   page's host name to `127.0.0.1` in the hosts file). Edge only: does Edge's own password autofill put its
+   suggestions over the extension's list? Result — Firefox: … Edge: …
+10. **Sandboxed frame:** on the fixture `login.html` (an entry for its
+    origin exists), run in the page console
+    `const f = document.createElement('iframe'); f.sandbox = 'allow-scripts allow-forms'; f.src = 'login.html'; f.width = 400; f.height = 300; document.body.append(f);`
+    and focus the frame's user field. Expected: no entry is offered or
+    filled in the sandboxed frame (its origin is opaque). The background
+    skips this check when the browser gives no `sender.origin`; if Firefox
+    offers the entry here, that is the defect. Result — Firefox: … Edge: …
+
+### Save and generator
+
+11. `login.html` with a new user and password typed by hand, sent with
+    Enter. Expected: the question "Save this login?" with host and user, no
+    password; "Save" writes the entry (the web app shows it), "Never on
+    this site" lists the host in the popup's settings, where it can be
+    removed. Result — Firefox: … Edge: …
+12. `register.html`: the icon in the password field, "Generate". Expected:
+    20 characters in both fields; after sending, the question saves exactly
+    that password. `change.html` updates the entry. Result — Firefox: …
+    Edge: …
+13. Stop the background between typing and sending (Edge:
+    `edge://serviceworker-internals`, "Stop"; Firefox: "Terminate background
+    script" in `about:debugging`). Expected: the question still comes.
+    Result — Firefox: … Edge: …
+
+### Passkeys
+
+14. Registration: the script is registered with `world: 'MAIN'` at
+    `document_start`. On `http://localhost:5174/`, "Register". Expected: the
+    extension's question "Save the passkey in WireVault?"; after "Save" the
+    page shows `registered`; "Sign in" twice shows `signed in` with a growing
+    counter. Result — Firefox: … Edge: …
+15. Declined ("Not with WireVault") and locked: the browser's own passkey
+    dialog answers. Write down whether the browser's dialog (Firefox's
+    sheet; Edge's Windows Hello or Microsoft account passkeys) appears
+    before, after or instead of the extension's question, and whether the
+    call ever resolves twice or hangs. Result — Firefox: … Edge: …
+16. `https://webauthn.io`: register and sign in with the extension (a
+    different relying party, discoverable credentials). Focusing the user
+    name field (`mediation: 'conditional'`) goes to the browser only.
+    Result — Firefox: … Edge: …
+17. Sandboxed frame: as in step 10 on `http://localhost:5174/` after
+    registering, switch the console to the frame and run
+    `navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), rpId: 'localhost' } }).then(() => console.log('signed'), (e) => console.log(e.name))`.
+    Expected: no WireVault question and never `signed` (the browser refuses
+    in an opaque origin). If the question appears, the sandbox check was
+    skipped (missing `sender.origin`). Result — Firefox: … Edge: …
+
+### Storage, locking, clipboard
+
+18. **Session storage:** unlocked, after a generated password and a typed
+    but unsaved sign-in, run `await browser.storage.session.get(null)` in
+    the background console. Expected in Firefox (no access levels): the
+    `unlocked`, `generated:*` and `capture:*` values are sealed
+    `{ iv, data }`, never `{ key }` or plain text; the wrapping key is in
+    the extension's IndexedDB (`wirevault` database, store `keys`). In Edge
+    they are plain and content scripts are kept out
+    (`TRUSTED_CONTEXTS`). If the browser lets you run code in the
+    extension's content-script context on a page, write down what
+    `browser.storage.session.get(null)` does there. Result — Firefox: …
+    Edge: …
+19. `await browser.storage.local.get(null)` holds no token, no key, no
+    vault data (server address and settings only). Result — Firefox: …
+    Edge: …
+20. Background stopped (as in step 13): the popup is still unlocked and
+    filling works; after a browser restart the extension is locked and
+    still connected. Result — Firefox: … Edge: …
+21. **Clipboard:** copy a password in the popup, close it, wait 35 s, paste
+    somewhere. Expected: empty. Firefox does this from its background (event)
+    page, Edge from the offscreen document. Result — Firefox: … Edge: …
+22. **Idle "locked":** with auto-lock on (not 0), lock the screen of the
+    operating system and unlock it. Expected: the extension is locked. Write
+    down whether the browser reports the `locked` idle state at all.
+    Result — Firefox: … Edge: …
+23. Auto-lock after the set minutes without use (set 1 minute in the popup).
+    Result — Firefox: … Edge: …
+
+### Rebuild of the Firefox package from the sources zip
+
+24. As a reviewer at Mozilla would: unpack `wirevault-extension-X.Y.Z-sources.zip`
+    (from `scripts/extension-sources.sh`) into an empty directory in a
+    container with Node 26, the Rust toolchain of `rust-toolchain.toml`
+    (target `wasm32-unknown-unknown`) and `wasm-bindgen-cli` 0.2.130, then
+    run in this order: `npm ci` (its `postinstall` runs `wxt prepare` and
+    Prisma's generate, which needs network), `scripts/build-wasm.sh`,
+    `npm run build:firefox -w @wirevault/extension`. Expected: every step
+    succeeds in this order (write down any step that needs another order or
+    fails before the wasm package exists), and
+    `apps/extension/.output/firefox-mv3` has the same files and content as
+    the uploaded `-firefox.zip` (`diff -r` against the unpacked zip).
+    Result: …
 
 ## Evidence files
 

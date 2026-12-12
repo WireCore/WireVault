@@ -35,10 +35,6 @@ const FIXTURES = resolve(import.meta.dirname, '../test/fixtures');
 test.setTimeout(240_000);
 test.use({ actionTimeout: 20_000 });
 
-// The server's sign-up limit (3 per address) counts on while sign-ups come
-// less than 10 s apart (better-auth): the next spec signs up right away.
-test.afterAll(() => new Promise((done) => setTimeout(done, 10_500)));
-
 test.beforeEach(() => {
 	assertE2eDatabase();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {

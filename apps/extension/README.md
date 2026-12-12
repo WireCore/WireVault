@@ -13,8 +13,10 @@ asks. Your browser then opens the server's connect page; sign in there and
 confirm. The token is handed to the extension directly and never appears in a
 URL. Nothing is sent anywhere else.
 
-Access to other sites is asked for once, when you first fill a login or use a
-passkey on a page.
+Filling logins and using passkeys on pages needs access to all sites. The
+extension does not ask for it: grant it in your browser's settings for the
+extension (Firefox: Add-ons, WireVault, Permissions; Chrome and Edge: the
+extension's details, Site access, where the browser offers it).
 
 ## Development
 

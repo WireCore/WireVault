@@ -148,7 +148,7 @@ none in our code. `strict_min_version` is 140 (Android 142) because
 | `activeTab`                        | The current tab's address for the popup's list.                                    |
 | `clipboardWrite`                   | Copy password or code.                                                             |
 | `offscreen` (Chrome and Edge only) | The service worker has no clipboard.                                               |
-| optional `<all_urls>`              | Asked at runtime: the server address when connecting, the pages on first autofill. |
+| optional `<all_urls>`              | Server address: asked when connecting. All pages: granted in the browser.          |
 
 There is no `contextMenus` and no `host_permissions` in a store build. The
 extension's CSP adds `'wasm-unsafe-eval'` for the WebAssembly core (no remote

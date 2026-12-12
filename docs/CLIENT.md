@@ -1,11 +1,12 @@
 # WireVault protocol — what a client has to build
 
-For the desktop app, the CLI and the browser extension, which build on this
-later. Everything here is taken from the running code (Phase 1a: account,
+For the desktop app, the CLI and the browser extension, which build on this.
+Everything here is taken from the running code (Phase 1a: account,
 keys, recovery; 1b: vaults, items, folders, sync; 1c: second factor, vault
 health, export and import; 2a: organisations; 2b: teams and rotation; 2c:
 account recovery and key changes; 2c2: the provisioner; 2d: types,
-collections, sessions and export; 2e: WireCloud mode) and has been played
+collections, sessions and export; 2e: WireCloud mode; 3: the browser
+extension) and has been played
 through in the browser; it is not a statement of intent. Sharing with other users happens only inside
 organisations (see [Organisations (2a)](#organisations-2a)).
 
@@ -39,6 +40,7 @@ core.
 - [Provisioner (2c2)](#provisioner-2c2)
 - [Types, collections, sessions and export (2d)](#types-collections-sessions-and-export-2d)
 - [WireCloud mode (2e)](#wirecloud-mode-2e)
+- [Browser extension (3)](#browser-extension-3)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -273,10 +275,14 @@ The plaintext is JSON (camelCase), permanent format:
 | `select`                                                                                                      | string, plus `options: string[]` on the field                                                        |
 | `address`                                                                                                     | `{ street, city, postalCode, region, country }`                                                      |
 | `sshKey`                                                                                                      | `{ privateKey: string \| null, publicKey, fingerprint, keyType, comment }` (unencrypted OpenSSH PEM) |
-| `file`, `passkey`                                                                                             | reserved for later clients; kept, not editable in 1b                                                 |
+| `passkey`                                                                                                     | a WebAuthn credential of the extension, see [Field type `passkey`](#field-type-passkey)              |
+| `file`                                                                                                        | reserved for later clients; kept, not editable in 1b                                                 |
 
-**Unknown content is preserved.** An unknown field type (for example `file` or
-`passkey` written by a later client) is valid and stays unchanged on read,
+A `url` field may carry `match` (Phase 3), see
+[`url` field: `match`](#url-field-match).
+
+**Unknown content is preserved.** An unknown field type (for example `file`
+written by a later client) is valid and stays unchanged on read,
 edit and merge. It may lack `value` (absence is kept; an explicit `null` is
 kept, too). Unknown keys on the item, on a section and on a field are
 preserved as well. A client must never delete data it does not understand.
@@ -2212,8 +2218,9 @@ callbackURL, errorCallbackURL }` answers `{ url, redirect }`, and the
   organisation (`403 A-OFF` or `403 WC-MG`); it may link to
   `wirecloudAppUrl`.
 
-Only the web app signs in this way. Sign-in of the desktop app, the CLI and
-the extension through WireCloud is not built yet.
+Only the web app signs in this way. The browser extension gets its own
+session through the web app ([Browser extension (3)](#browser-extension-3));
+sign-in of the desktop app and the CLI through WireCloud is not built yet.
 
 ### Sync fields (2e)
 
@@ -2281,6 +2288,200 @@ type OrgDto = {
 
 Other failures of the OIDC sign-in itself come back as
 `/login?error=<code>`. A refused sign-in ends every session of the account.
+
+## Browser extension (3)
+
+The browser extension (`apps/extension`, WXT, Manifest V3; Chrome, Edge and
+Firefox 140 or newer) is a client like the web app: it links the core as
+WebAssembly and shares the API calls, the crypto backend, sync and stores
+(`packages/client`) and the item views (`packages/ui`) with the web app. This
+section is what it adds to the protocol and how it keeps what it holds.
+
+### `url` field: `match`
+
+A field of type `url` may carry `"match": "domain" | "host" | "regex" |
+"never"`; absent means `domain`. `match` on any other field type is
+`ITEM_INVALID`. Every client decides with the core:
+`url_matches(value, mode, pageUrl, psl)` (WebAssembly:
+`urlMatches(value, mode, pageUrl, registrableDomain)`) and
+`is_http_downgrade(value, pageUrl)` (`isHttpDowngrade`).
+
+- Only `http` and `https` pages match. A value without a scheme is read as
+  `https://`. Hosts are compared in lower case and punycode, without a
+  trailing dot.
+- `domain`: the same host, or the same registrable domain by the public
+  suffix list with its private part (`a.github.io` and `b.github.io` do not
+  match). Ports are ignored. IP addresses and hosts without a registrable
+  domain (single-label or internal names) match their exact host only. The
+  caller supplies the lookup, so the core stays platform neutral (the
+  extension: `tldts`, `getDomain(host, { allowPrivateDomains: true })`); a
+  lookup that throws, answers a bare suffix or a domain that is not a suffix
+  of the host counts as none.
+- `host`: the same host and the same port.
+- `regex`: the value is a regular expression (Rust `regex` syntax, at most
+  500 characters) matched against the whole page URL (anchored as
+  `^(?:…)$`). A value that does not compile is `ITEM_INVALID` when saving and
+  never matches.
+- `never`: the entry is never offered on that value's host and port, whatever
+  its other `url` fields say.
+- `is_http_downgrade`: the value is `https` (or has no scheme) and the page is
+  `http`. The extension then asks before filling and never saves or updates
+  such an entry from that page. A `regex` entry on an `http` page asks too,
+  as the expression does not say which scheme it means.
+
+### Field type `passkey`
+
+A WebAuthn credential the extension created; its value:
+
+```json
+{
+	"credentialId": "base64url",
+	"rpId": "bank.example",
+	"userHandle": "base64url",
+	"userName": "ann@bank.example",
+	"userDisplayName": "Ann",
+	"privateKey": "PKCS#8 DER, standard base64",
+	"algorithm": -7,
+	"signCount": 0,
+	"createdAt": "2026-12-11T10:00:00Z",
+	"discoverable": true
+}
+```
+
+The core checks: `credentialId` and `userHandle` are non-empty base64url
+without padding, `rpId` is not empty, `privateKey` is a P-256 key,
+`algorithm` is `-7` (ES256, the only one), `signCount` fits 32 bits,
+`createdAt` is RFC 3339, `discoverable` is a boolean. More keys are allowed
+and kept (later WebAuthn fields). At most 8 passkey fields per item; more is
+`ITEM_INVALID`, also when a merge would produce them. The web app shows the
+relying party, user name and creation date, never the private key (also not
+in the history). An import never brings passkeys (`PASSKEY_NOT_IMPORTED`).
+
+What the extension answers a page: attestation `none`, flags UP, UV, BE and
+BS (backup eligible and backed up: the passkey syncs with the vault), AT on
+creation; `clientDataJSON` with `crossOrigin: false`. The counter grows by
+one per signature; the background keeps counts the vault is behind on in
+`storage.session` and writes them into the item at the next sync.
+
+### Extension session
+
+The extension never signs in itself and never calls `/api/auth/*`. It gets a
+session of its own through the web app:
+
+- `POST /api/v1/extension/sessions` (no body) needs a cookie session signed
+  in at most 10 minutes ago, else `403 A-RA` (the web page then shows its
+  "sign in again" prompt and tries once more). At most 10 calls per minute.
+- `201 { token, sessionId, userId }`, once: `token` is
+  `<session token>.<signature>`, the form better-auth's `bearer` plugin
+  accepts in `Authorization: Bearer`. The session's user agent starts with
+  `WireVault extension` (then the browser's); this is how the server tells
+  extension sessions apart.
+- At most 10 extension sessions per account: a new one ends the oldest. Audit
+  event `session.extension.create` with `data.ended`.
+- The session is never fresh (`403 A-RA` wherever a fresh sign-in is needed,
+  so it cannot mint another one), and better-auth refuses it on `/api/auth/*`
+  as a bearer header and as a cookie (`403 PV-SVC`). The extension uses
+  `/api/v1` only. It unlocks with the master password and proves possession of
+  the account key for its own session, as the web app does.
+- It is listed in `GET /sessions` like any session and can be ended there.
+  The extension disconnects with `DELETE /sessions/:ownId`: for an extension
+  session ending itself this needs no possession proof and is not `S-CUR`.
+- In `wirecloud` mode the 12-hour limit applies from the extension session's
+  own creation: then `401 A-NA`, the session is deleted, and the extension
+  says so and connects again through the web app. Otherwise it lives as long
+  as any other session.
+
+### Handing the token over
+
+1. In the popup the user enters the server address (`https`, plain `http`
+   only for `localhost`). The extension asks for the host permission of that
+   origin, registers a content script for that host (at runtime, not
+   persisted, at `document_start`), notes the origin as "connecting" and
+   opens `<server>/connect-extension`.
+2. The page needs a signed-in browser (else the sign-in page). On the user's
+   click it creates the session and posts
+   `{ type: 'wirevault:connect', token, sessionId, userId, server }` with
+   `window.postMessage` to its own origin. The token is never in a URL, in
+   storage or in the page.
+3. The content script takes the message only if `event.origin` is the page's
+   origin and `event.source === window`, and passes it on. Match patterns
+   cannot name a port, so the background checks the rest: a connect to that
+   origin is in progress, and `sender.origin` (as the browser reports it) and
+   the message's `server` both equal it, scheme, host and port.
+4. The background keeps the session and removes the content script; the
+   content script answers the page `{ type: 'wirevault:connected' }`. Only
+   then does the page show success.
+
+### What the extension keeps where
+
+- **Bearer token and session id:** the extension's IndexedDB, which content
+  scripts (running with the page's origin) cannot open. Without the master
+  password it opens no data.
+- **Offline copy:** the server's answers to `GET /sync` and `GET /keys/me`
+  as sent (contents sealed; ids, times and org names plain, as on the server),
+  also in the extension's IndexedDB. The vault opens and reads from it when
+  the server cannot be reached; nothing is edited offline.
+- **Unlocked state:** the account key in `storage.session` (memory only,
+  gone when the browser ends, kept when the browser stops the service
+  worker). Chrome and Edge keep content scripts out of it
+  (`setAccessLevel('TRUSTED_CONTEXTS')`); Firefox has no access levels, so
+  there it is sealed with AES-GCM under a non-extractable key in the
+  extension's IndexedDB. Never in `storage.local`.
+- **Per-tab secrets** in `storage.session`, sealed the same way: a sign-in
+  the page sent (from the user's trusted typing or the generated password,
+  2 minutes from the last change) and the generated password of the tab
+  (30 minutes from the last generation). Gone with the tab, at lock and once
+  used. Passkey counters not yet written to the vault are kept there too.
+- **Settings** (`storage.local` or the extension's IndexedDB): server address,
+  auto-lock minutes, the "never save on this site" hosts, passkeys on or off
+  and the hosts where the browser answers passkey calls.
+- **Locking:** after 15 minutes without use (1 to 240, or only when the browser
+  ends), when the screen locks, from the popup. Copied secrets leave the
+  clipboard after 30 s. Sync: at unlock, every 5 minutes while unlocked, and
+  when the popup opens (at most every 30 s); open key requests are fulfilled
+  as in the web app.
+
+### Filling, saving and passkeys
+
+Content scripts on pages run only while the user has granted the optional
+`<all_urls>` permission; the extension does not ask for it itself, the user
+grants it in the browser's extension settings. Every decision is the
+background's, with the frame's address as the browser reports the sender,
+never as a page says.
+
+- **Offers:** the readable login entries whose `url` fields match the frame
+  and, in a sub frame, the top page too (a sandboxed frame gets nothing where
+  the browser reports the sender's origin). The
+  list shows title and user name only, in a closed shadow root.
+- **Fill:** only after the user's trusted click on an entry or the shortcut
+  (Ctrl+Shift+L), never on page load, never into hidden fields (`display`,
+  `visibility`, zero size, outside the window, `aria-hidden`, covered). The
+  background checks the entry against the asking frame again before it hands
+  out user name, password or one-time code. Clicks on the overlay count only
+  when they are trusted and the overlay has been visible and unstyled by the
+  page (opacity, filter, clip-path, mask, blend mode, hit test) for at least
+  300 ms, measured per frame. A one-time code is filled into a code field or
+  copied after filling (cleared after 30 s). A user name from the first step
+  of a two-step sign-in narrows the next step's list for 5 minutes, on the
+  same site only.
+- **Save and update:** after a sign-in, registration or password change form
+  was sent, the question to save the login or update the entry with that
+  user name. Only trusted typing or the background's own generated password
+  counts; a page can bring up the question but never write: the write needs
+  the user's trusted click, and what is written comes from the background.
+  "Never on this site" is listed in the popup's settings and can be removed.
+- **Generator:** in registration and new-password fields of the page's own
+  frames, 20 characters by the web app's defaults.
+- **Passkeys:** `navigator.credentials.create/get` are wrapped in the page's
+  world. The relying party must be the frame's host or a registrable suffix
+  of it (never a public suffix), checked against `sender`; a foreign `rpId`
+  is `NotAllowedError` without a question. Nothing is created or signed
+  before the user's trusted click in the question. Calls from cross-origin
+  frames, `mediation: 'conditional'`, other algorithms than ES256, calls while
+  locked, without a matching passkey, with passkeys switched off or declined go
+  to the browser's own implementation unchanged. An `excludeCredentials` hit
+  first asks the user, then answers `InvalidStateError`; declined, the browser
+  answers (as for any declined question). Aborts give `AbortError`.
 
 ## Endpoints
 
@@ -2699,3 +2900,32 @@ failing.
   web app does not empty it.
 - **"Last active" of a session can be up to a day behind**, as better-auth
   refreshes the row about once a day.
+
+### Browser extension (3)
+
+- **Firefox and Edge are tested by hand only** (checklist in
+  `docs/spikes/extension.md`); the automatic tests load the extension into
+  Chromium.
+- **A covering element can still lure a click.** The overlay's click gate
+  refuses an overlay the page has made transparent, filtered, clipped,
+  masked or blended, and one shown for less than 300 ms, but a page element
+  with `pointer-events: none` laid over it is not caught. It needs a script
+  on a matching site (XSS there); moving the list into an extension page in
+  an iframe would close it and is not built.
+- **A page sees that the overlay is there.** Its content is in a closed
+  shadow root, but the host element is in the page's DOM: a page learns that
+  the extension runs, and that a passkey or save question was shown.
+- **A page script can swap typed values.** The recorder of sign-ins listens
+  on the document; a page listener on the window's capture phase runs first
+  and can change the field on each trusted keystroke, so a value the page
+  chose may be offered for saving. It needs the user typing on that page.
+- **The save and update questions differ in size,** so a page that chose the
+  user name can tell whether an entry with that name exists for it (again
+  only after the user typed and sent).
+- **Passkeys:** the page gets a plain object, not a real
+  `PublicKeyCredential` (`instanceof` is false); the UV flag is always set,
+  although the extension asks for no PIN or biometric at that moment; counters
+  of one passkey used on several devices can collide, and counts not yet
+  synced are lost when the browser ends.
+- **`regex` entries on an `http` page** always ask before filling and are
+  never updated from there.
