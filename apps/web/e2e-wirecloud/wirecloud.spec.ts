@@ -232,6 +232,32 @@ test('booking end: the banner shows, nothing can be saved, reading and export wo
 	expect(Buffer.concat(chunks).toString('utf8')).toContain(ITEM);
 });
 
+test('signing out ends the WireCloud session; signed in again, the woken member reads with her team back', async () => {
+	await begin(a);
+	await expect(a.getByTestId(`suspended-${orgId}`)).toContainText(
+		'read-only until'
+	);
+	await a.getByRole('button', { name: 'Sign out' }).click();
+	await expect(a).toHaveURL(
+		new RegExp(`^${FAKE}/api/auth/oauth2/end-session\\?id_token_hint=`)
+	);
+	await expect(a.getByText('Signed out of WireCloud.')).toBeVisible();
+
+	// The booking has ended: WireCloud refuses with no_grant, WireVault lets
+	// her in to read.
+	await fake('/test/next', {
+		sub: 'alice',
+		email: 'alice@example.test',
+		name: 'alice',
+		wc: { ver: 1, error: 'no_grant' },
+	});
+	await signIn(a);
+	await unlock(a, MASTER_PASSWORD);
+	await expect(a.getByTestId(`suspended-${orgId}`)).toBeVisible();
+	await expect(vaultButton(a, VAULT_1)).toBeVisible();
+	await allMembersKey(a, ORG);
+});
+
 test('a refused sign-in shows wc_error=no_grant on the login page', async ({
 	page,
 }) => {

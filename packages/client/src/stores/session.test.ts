@@ -45,3 +45,38 @@ test('sign-out clears the local state even when the server sign-out fails, passk
 	expect(session.passkeys).toEqual([]);
 	expect(session.passkeysUnknown).toBe(false);
 });
+
+test('wirecloud: sign-out asks for the end-session address first and returns it; local mode does not ask', async () => {
+	const fetch = vi.fn(async () => {
+		order.push('ask');
+		return Response.json({ url: 'https://cloud.example/end?x=1' });
+	});
+	vi.stubGlobal('fetch', fetch);
+	try {
+		const session = useSessionStore();
+		session.user = { id: 'u', email: 'a@b.c' };
+		session.instance = {
+			authMode: 'wirecloud',
+			registration: 'closed',
+			mail: false,
+		};
+		expect(await session.signOut()).toBe('https://cloud.example/end?x=1');
+		expect(order).toEqual(['ask', 'lock', 'out']);
+		expect(fetch).toHaveBeenCalledWith('/api/v1/wirecloud/end-session');
+
+		// Unreachable: the sign-out stays local.
+		fetch.mockRejectedValueOnce(new Error('offline'));
+		expect(await session.signOut()).toBeNull();
+
+		fetch.mockClear();
+		session.instance = {
+			authMode: 'local',
+			registration: 'closed',
+			mail: false,
+		};
+		expect(await session.signOut()).toBeNull();
+		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});

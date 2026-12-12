@@ -1,5 +1,5 @@
 import app from './index';
-import { SERVER_HOST, SERVER_PORT } from 'globals';
+import { SERVER_HOST, SERVER_PORT, isWireCloud } from 'globals';
 import { assertConfig, ConfigError, startupLine } from 'lib/config';
 
 const start = async () => {
@@ -16,6 +16,19 @@ const start = async () => {
 	router(app);
 
 	await app.listen({ port: SERVER_PORT, host: SERVER_HOST });
+
+	// The end of WireCloud's read-only time: now and once a day (and after
+	// every snapshot).
+	if (isWireCloud()) {
+		const { expireReadOnly } =
+			await import('./services/WireCloudEventService');
+		const expire = () =>
+			void expireReadOnly().catch((error: unknown) =>
+				app.log.error(error, 'WireCloud read-only expiry failed')
+			);
+		expire();
+		setInterval(expire, 86_400_000).unref();
+	}
 };
 
 // A failing start (a port in use) ends the process with the reason in the log

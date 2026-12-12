@@ -10,6 +10,7 @@ import {
 	WIRECLOUD_OIDC_ISSUER,
 } from 'globals';
 import { parseContract } from 'lib/wirecloud';
+import { readOnlyCutoff } from 'services/WireCloudPlanService';
 import { applyContract, dropRef } from 'services/WireCloudSyncService';
 
 /// Sign-in through WireCloud (OIDC, `@better-auth/sso`): the provider and
@@ -84,16 +85,15 @@ async function deny(
 	throw refusal(reason);
 }
 
-/// `subscription_required`, `no_grant` or an empty contract still lets in whoever has an
-/// active membership in a suspended org or a suspended private space:
-/// read-only.
+/// Read-only access despite a refusal: a suspended private area, or an
+/// active membership in an org suspended less than 30 days ago.
 const hasSuspended = async (userId: string) =>
 	(await prisma.wcPlan.count({
 		where: {
-			suspendedAt: { not: null },
 			OR: [
-				{ userId },
+				{ userId, suspendedAt: { not: null } },
 				{
+					suspendedAt: { gt: readOnlyCutoff() },
 					org: {
 						members: { some: { userId, dormantAt: null } },
 					},
@@ -197,4 +197,33 @@ async function provision(
 		issuedAt: payload.iat as number,
 		contract,
 	});
+}
+
+/// Where the browser ends its WireCloud session after signing out here
+/// (RP-initiated logout): the discovery's `end_session_endpoint` with the
+/// account's newest ID token and the client id. Without a
+/// `post_logout_redirect_uri`: WireCloud takes only registered ones. Null
+/// without an endpoint on WireCloud's origin or without `sid` in the token
+/// (WireCloud's client lacks `enableEndSession` and would refuse).
+export async function endSessionUrl(userId: string): Promise<string | null> {
+	const account = await prisma.account.findFirst({
+		where: { userId, providerId: PROVIDER_ID },
+		select: { idToken: true },
+	});
+	const idToken = account?.idToken ?? undefined;
+	if (typeof jwtPayload(idToken).sid !== 'string') return null;
+	const discovery = await fetch(
+		`${WIRECLOUD_OIDC_ISSUER}/.well-known/openid-configuration`,
+		{ signal: AbortSignal.timeout(5_000) }
+	);
+	const endpoint: unknown = discovery.ok
+		? ((await discovery.json()) as { end_session_endpoint?: unknown })
+				.end_session_endpoint
+		: undefined;
+	if (typeof endpoint !== 'string' || !URL.canParse(endpoint)) return null;
+	const url = new URL(endpoint);
+	if (url.origin !== new URL(WIRECLOUD_OIDC_ISSUER!).origin) return null;
+	url.searchParams.set('id_token_hint', idToken!);
+	url.searchParams.set('client_id', WIRECLOUD_OIDC_CLIENT_ID!);
+	return url.toString();
 }

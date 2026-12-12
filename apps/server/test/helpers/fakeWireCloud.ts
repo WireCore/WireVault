@@ -6,14 +6,15 @@ import {
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { pathToFileURL } from 'node:url';
-import { SignJWT } from 'jose';
+import { SignJWT, compactVerify, createLocalJWKSet } from 'jose';
 import { jwksOf, makeKey, signAdminToken } from './wirecloud';
 
 /// A WireCloud without a user interface, for the integration tests (in
 /// process) and the E2E tests (own process, see the end of this file). It
 /// publishes what WireCloud's `oauthProvider` publishes under `/api/auth`
 /// (discovery, `/oauth2/authorize`, `/oauth2/token`, `/jwks`,
-/// `/oauth2/userinfo`) and the tool JWKS under `/.well-known/jwks.json`.
+/// `/oauth2/userinfo`, `/oauth2/end-session`) and the tool JWKS under
+/// `/.well-known/jwks.json`.
 /// `authorize` signs in the account set by `setNext` (or `POST /test/next`)
 /// at once. Like WireCloud for a client of a tool instance it needs no
 /// `nonce` (CAC-ANBINDUNG 13.10).
@@ -28,6 +29,9 @@ export type FakeAccount = {
 	wcInUserInfoOnly?: boolean;
 	/// `iat` of the ID token in seconds; default now.
 	iat?: number;
+	/// No `sid` in the ID token, as WireCloud for a client without
+	/// `enableEndSession`.
+	withoutSid?: boolean;
 };
 
 export type AdminTokenOptions = {
@@ -119,6 +123,7 @@ export async function start(options: FakeOptions = {}): Promise<FakeWireCloud> {
 					token_endpoint: `${issuer}/oauth2/token`,
 					jwks_uri: `${issuer}/jwks`,
 					userinfo_endpoint: `${issuer}/oauth2/userinfo`,
+					end_session_endpoint: `${issuer}/oauth2/end-session`,
 					scopes_supported: ['openid', 'email', 'profile'],
 					response_types_supported: ['code'],
 					response_modes_supported: ['query'],
@@ -196,7 +201,10 @@ export async function start(options: FakeOptions = {}): Promise<FakeWireCloud> {
 				}
 				const accessToken = randomBytes(24).toString('base64url');
 				accessTokens.set(accessToken, grant);
-				const idToken = await new SignJWT(claims(grant, true))
+				const idToken = await new SignJWT({
+					...claims(grant, true),
+					...(grant.account.withoutSid ? {} : { sid: randomUUID() }),
+				})
 					.setProtectedHeader({
 						alg: 'EdDSA',
 						kid: oidcKey.kid,
@@ -223,6 +231,36 @@ export async function start(options: FakeOptions = {}): Promise<FakeWireCloud> {
 				const grant = token ? accessTokens.get(token) : undefined;
 				if (!grant) return send(401, { error: 'invalid_token' });
 				return send(200, { sub: grant.account.sub, ...claims(grant) });
+			}
+			// RP-initiated logout with a hint of this client (signature, `iss`,
+			// `aud` and `sid`, not `exp`, as WireCloud checks it): WireCloud
+			// ends its session and, without a registered
+			// `post_logout_redirect_uri`, shows that it did.
+			if (route === 'GET /api/auth/oauth2/end-session') {
+				const hint = at.searchParams.get('id_token_hint') ?? '';
+				const verified = await compactVerify(
+					hint,
+					createLocalJWKSet(jwksOf(oidcKey))
+				).catch(() => undefined);
+				const payload = verified
+					? (JSON.parse(
+							new TextDecoder().decode(verified.payload)
+						) as {
+							iss?: unknown;
+							aud?: unknown;
+							sid?: unknown;
+						})
+					: {};
+				if (
+					at.searchParams.get('client_id') !== clientId ||
+					payload.iss !== issuer ||
+					payload.aud !== clientId ||
+					typeof payload.sid !== 'string'
+				) {
+					return send(400, { error: 'invalid_request' });
+				}
+				response.writeHead(200, { 'content-type': 'text/html' });
+				return response.end('<p>Signed out of WireCloud.</p>');
 			}
 			// Test control, for the E2E tests in their own process.
 			if (route === 'POST /test/next') {

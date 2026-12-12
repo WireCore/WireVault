@@ -55,7 +55,7 @@ const company = (id: string, role = 'owner', name = `Company ${id}`) => ({
 	company: id,
 	name,
 	tool_role: role,
-	teams: [],
+	teams: [] as { id: string; name: string }[],
 });
 const contract = (...memberships: ReturnType<typeof company>[]) => ({
 	ver: 1,
@@ -69,6 +69,7 @@ const signIn = (account: {
 	wc: unknown;
 	iat?: number;
 	wcInUserInfoOnly?: boolean;
+	withoutSid?: boolean;
 }) =>
 	signInThrough(fake, {
 		email: `${account.sub}@example.com`,
@@ -276,7 +277,10 @@ const suspend = async (orgId: string) =>
 	});
 
 test('no_grant with a suspended org signs in read-only', async () => {
-	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	await signIn({
+		sub: 'ann',
+		wc: contract({ ...company('c1'), teams: [{ id: 't1', name: 'Ops' }] }),
+	});
 	const org = await orgOf('c1');
 	await suspend(org.id);
 
@@ -297,6 +301,42 @@ test('no_grant with a suspended org signs in read-only', async () => {
 			},
 		})
 	).toMatchObject({ dormantAt: null });
+	const team = await prisma.externalRef.findUniqueOrThrow({
+		where: {
+			entityType_issuer_externalId: {
+				entityType: 'team',
+				issuer: fake.url,
+				externalId: 't1',
+			},
+		},
+	});
+	expect(
+		await prisma.teamMember.count({
+			where: { teamId: team.localId, userId: user!.id },
+		})
+	).toBe(1);
+});
+
+test('no_grant counts neither the suspension of an org the person is not in nor one past 30 days', async () => {
+	await signIn({ sub: 'bob', wc: contract(company('c2')) });
+	await suspend((await orgOf('c2')).id);
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const org = await orgOf('c1');
+	await prisma.wcPlan.create({
+		data: {
+			orgId: org.id,
+			suspendedAt: new Date(Date.now() - 30 * 86_400_000),
+		},
+	});
+
+	const refused = await signIn({
+		sub: 'ann',
+		wc: { ver: 1, error: 'no_grant' },
+	});
+	expect(refused.location).toBe(
+		'https://vault.example.com/login?wc_error=no_grant'
+	);
+	expect(hasSession(refused.cookie)).toBe(false);
 });
 
 test('no_grant after a real revocation is refused', async () => {
@@ -717,4 +757,55 @@ test('an unexpected error in the sign-in leaves no session, new account or ref',
 	).toBe(500);
 	expect(await prisma.session.count()).toBe(0);
 	expect(await userBySub('ann')).not.toBeNull();
+});
+
+test('the end-session address carries the last ID token and the client id', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const response = await call('GET', '/api/v1/wirecloud/end-session', {
+		headers: { cookie: signedIn.cookie },
+	});
+	expect(response.statusCode).toBe(200);
+	const url = new URL(response.json<{ url: string }>().url);
+	expect(`${url.origin}${url.pathname}`).toBe(
+		`${fake.oidcIssuer}/oauth2/end-session`
+	);
+	expect(url.searchParams.get('client_id')).toBe('wirevault');
+	const user = await userBySub('ann');
+	const account = await prisma.account.findFirstOrThrow({
+		where: { userId: user!.id, providerId: 'wirecloud' },
+	});
+	expect(url.searchParams.get('id_token_hint')).toBe(account.idToken);
+	expect(url.searchParams.has('post_logout_redirect_uri')).toBe(false);
+	// The fake ends the WireCloud session with it.
+	expect((await fetch(url)).status).toBe(200);
+
+	expect(
+		(await call('GET', '/api/v1/wirecloud/end-session')).statusCode
+	).toBe(401);
+});
+
+test('without sid in the ID token or an end_session_endpoint sign-out stays local', async () => {
+	const withoutSid = await signIn({
+		sub: 'ann',
+		wc: contract(company('c1')),
+		withoutSid: true,
+	});
+	const ask = (cookie: string) =>
+		call('GET', '/api/v1/wirecloud/end-session', { headers: { cookie } });
+	expect((await ask(withoutSid.cookie)).json()).toEqual({ url: null });
+
+	const signedIn = await signIn({ sub: 'bob', wc: contract(company('c1')) });
+	const original = globalThis.fetch;
+	const spy = vi
+		.spyOn(globalThis, 'fetch')
+		.mockImplementation(async (input, init) =>
+			input === `${fake.oidcIssuer}/.well-known/openid-configuration`
+				? Response.json({ issuer: fake.oidcIssuer })
+				: original(input, init)
+		);
+	try {
+		expect((await ask(signedIn.cookie)).json()).toEqual({ url: null });
+	} finally {
+		spy.mockRestore();
+	}
 });

@@ -3,6 +3,7 @@
 	import { Alert } from '@wirecore/wirelayer-vue';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import SuspendedOrgAlert from '../org/SuspendedOrgAlert.vue';
 
 	// `wirecloud` mode: what WireCloud suspended (readable, not writable) and
 	// the orgs whose `members` limit kept the user out.
@@ -20,12 +21,7 @@
 			>{{ t('wirecloud.suspendedPrivate') }}</Alert
 		>
 		<template v-for="o in orgs.orgs" :key="o.id">
-			<Alert
-				v-if="o.wirecloud?.suspended"
-				status="warn"
-				:data-testid="`suspended-${o.id}`"
-				>{{ t('wirecloud.suspendedOrg', { name: o.name }) }}</Alert
-			>
+			<SuspendedOrgAlert v-if="o.wirecloud?.suspended" :org="o" />
 		</template>
 		<Alert
 			v-for="r in items.wirecloud?.refusedOrgs ?? []"

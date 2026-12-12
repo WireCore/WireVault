@@ -64,6 +64,11 @@ WireCloud, see `WireCloud/backend/docs/BETRIEB.md` and its routes in
    test instance under `http://localhost` or `http://127.0.0.1` needs
    `"applicationType": "native"`: a `web` client (the default) accepts only
    `https` redirect URIs on hosts other than loopback.
+   For signing out at WireCloud too (see [Signing out](#signing-out)) the
+   client needs `enableEndSession`. WireCloud's console and admin API do not
+   set it yet; in WireCloud's database:
+   `UPDATE oauth_client SET enableEndSession = 1 WHERE clientId = '<client id>';`
+   Without it the ID token has no `sid`, and signing out stays local.
 3. **Link the client to the instance**, `PATCH /v1/admin/tool-instances/:id`
    with `{ "oidcClientId": "<client id>" }` ("Anmeldung (OIDC)" at the
    instance in the console). Only a linked client gets the `wc` claim in its
@@ -92,8 +97,9 @@ At every sign-in WireVault reads the `wc` claim of the verified ID token:
    (`email_conflict`). Accounts are never linked by email.
 3. `wc.error` refuses the sign-in with that reason, with one exception:
    `subscription_required` and `no_grant` let in someone who still has an
-   active membership in a suspended organisation, or whose private area is
-   suspended (read only, see [Suspension](#suspension)).
+   active membership in an organisation suspended less than 30 days ago, or
+   whose private area is suspended (read only, see
+   [Suspension](#suspension)).
 4. Without any company and without private access the sign-in is refused
    (with the same exception): `unknown_role` if only companies with an
    unknown role were left out, otherwise `no_grant`.
@@ -110,6 +116,23 @@ come back as `/login?error=<code>`.
 After the first sign-in the person sets a master password and stores the
 recovery codes, as after a local registration. Every later sign-in ends on
 the unlock page.
+
+### Signing out
+
+Signing out of the web app ends the WireCloud session too (OIDC RP-initiated
+logout): before it ends its own session the web app asks
+`GET /api/v1/wirecloud/end-session` for the address, and then goes there.
+The address is the `end_session_endpoint` of WireCloud's discovery with
+`id_token_hint` (the ID token of the account's newest sign-in) and
+`client_id`. WireCloud ends its session and shows that it did; there is no
+`post_logout_redirect_uri`, since WireCloud only follows one registered at
+the client. The answer is `{ url: null }`, and the sign-out stays local,
+when the discovery names no endpoint (or one on another origin), when
+WireCloud cannot be reached, or when the ID token has no `sid` (the client
+lacks `enableEndSession`, see [Setting up WireCloud](#setting-up-wirecloud)).
+If the person signed in at WireCloud again since, WireCloud asks before it
+ends that newer session. The browser extension never ends the WireCloud
+session.
 
 ### Good to know
 
@@ -289,7 +312,33 @@ change there.
 
 While an organisation is suspended, neither a sign-in nor the target state
 makes its members dormant, and a sign-in with `subscription_required` or
-`no_grant` (or without any company) still lets them in (read only).
+`no_grant` (or without any company) still lets them in (read only), for 30
+days. The sync names the end of that time (`readOnlyUntil`), and the web
+app's banner shows it ("read-only until …").
+
+### End of the read-only time
+
+An organisation stays readable for **30 days** (`READ_ONLY_DAYS`, no
+setting) after `org.suspended`. A check makes every active member of an
+organisation suspended at or before 30 days ago (exactly 30 days counts)
+dormant, like a revocation: they leave their teams, and the keys they held
+become stale. The audit log has `member.dormant` without actor and with
+`data: { source: 'wirecloud', reason: 'read-only-expired' }`. `revokedAt`
+stays empty, so no later booking end wakes them. A provisioner is never
+touched. The check runs at the start of the server, once a day and after
+every target state; a second run changes nothing.
+
+Between the end of the 30 days and the check, the organisation is gone for
+its members already: it is missing from the sync with its vaults, its
+`/api/v1/orgs/:orgId/*` routes answer `403 WC-END` (its vaults `404`, as for
+a dormant member), and the read-only sign-in no longer counts it. An
+organisation freed by `org.resumed` before the 30 days changes nothing.
+
+A new booking brings the access back the usual way: WireCloud sends
+`org.resumed` (it never reports gained access), which also ends the sessions
+of the members the check made dormant, and their next sign-in, whose contract
+names the company again, wakes them (with the `members` limit, like any
+returning member) and brings their teams back from the contract.
 
 ### End of a booking
 
@@ -304,8 +353,13 @@ stores its `at` (`Member.revokedAt`) and the teams the person left
 membership made dormant by a revocation whose `at` lies at most **60
 seconds** before the suspension's `at`. The person gets the teams back, the
 audit log has `member.wake` with the event ids, and the organisation is
-suspended, so they read and export but change nothing. An event delivered
-twice (same `id`) wakes nobody a second time. A revocation with a later `at`
+suspended, so they read and export but change nothing. Waking writes only
+`member.wake`, not `member.join` or `team.member.add`. An event delivered
+twice (same `id`) wakes nobody a second time. A membership that
+`account.suspended`, `account.deleted` or `org.deleted` reached after its
+revocation forgets the revocation and is never woken. Recovery requests the
+revocation deleted do not come back with the wake: the person asks again
+(accepted). A revocation with a later `at`
 than the suspension, or one more than 60 seconds before it, stays. The end of
 a private area (`org.suspended` with `account`) comes without revocations and
 changes no membership.
@@ -315,8 +369,9 @@ company: someone removed from it then keeps read access until the booking
 resumes. Deleting the company does not end it either, since WireCloud sends
 `org.deleted` only to the instances a company books.
 
-`org.resumed` for a company ends the sessions of all its active members
-(not those of the provisioner; audit `org.resume` with
+`org.resumed` for a company ends the sessions of all its active members and
+of those the [end of the read-only time](#end-of-the-read-only-time) made
+dormant (not those of the provisioner; audit `org.resume` with
 `data.sessionsEnded`). Everyone signs in once more ("Sign in with
 WireCloud", without typing anything while their WireCloud session lasts)
 and unlocks with the master password. That sign-in brings a fresh contract:

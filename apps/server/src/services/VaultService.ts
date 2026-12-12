@@ -6,6 +6,7 @@ import { assertOrgKeyId } from 'services/TeamKeyService';
 import {
 	assertLimit,
 	assertWritable,
+	notExpired,
 	scopeOf,
 } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -47,14 +48,15 @@ export type Access = {
 /// (`member`), a grant to a team they are in and hold the current team key of
 /// through their own wrap (`team`) or, for an owner or admin who holds the
 /// current org key while D36 is on, the organisation's grant (`org`). Best is
-/// the highest rank, then the newest key, then the order of `VIA`.
+/// the highest rank, then the newest key, then the order of `VIA`. A
+/// membership whose WireCloud read-only time has run out counts as dormant.
 async function reachable(
 	userId: string,
 	vaultId?: string,
 	client: Tx = prisma
 ) {
 	const members = await client.member.findMany({
-		where: { userId, dormantAt: null },
+		where: { userId, dormantAt: null, ...notExpired() },
 		include: {
 			organization: { select: { orgKey: true } },
 			orgKeyGrants: true,

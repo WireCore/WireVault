@@ -3,6 +3,7 @@ import { isWireCloud } from 'globals';
 import { parseLimits } from 'lib/wirecloud';
 import { activeManager, isManager, managed } from 'services/OrgService';
 import { ensureAllMembersTeam } from 'services/TeamService';
+import { notExpired, readOnlyUntil } from 'services/WireCloudPlanService';
 import { folderDto, itemDto, metaDto, orgMetaDto } from 'utils/dto';
 import { toBase64 } from 'utils/http';
 import { listForUser, lockOrg } from './VaultService';
@@ -52,14 +53,19 @@ async function wirecloudState(userId: string) {
 }
 
 /// `wirecloud` mode: for an organisation from WireCloud its suspension and
-/// limits.
+/// limits, and while suspended until when it stays readable.
 async function orgState(orgId: string) {
 	if (!isWireCloud() || !(await managed(orgId))) return undefined;
 	const plan = await prisma.wcPlan.findUnique({ where: { orgId } });
 	return {
-		managed: true,
-		suspended: Boolean(plan?.suspendedAt),
-		limits: parseLimits(plan?.limits),
+		wirecloud: {
+			managed: true as const,
+			suspended: Boolean(plan?.suspendedAt),
+			limits: parseLimits(plan?.limits),
+		},
+		...(plan?.suspendedAt && {
+			readOnlyUntil: readOnlyUntil(plan.suspendedAt).toISOString(),
+		}),
 	};
 }
 
@@ -71,7 +77,7 @@ async function orgState(orgId: string) {
 /// team at the first sync of an owner or admin.
 async function listOrgs(userId: string) {
 	const members = await prisma.member.findMany({
-		where: { userId, dormantAt: null },
+		where: { userId, dormantAt: null, ...notExpired() },
 		include: {
 			organization: { include: { orgKey: true } },
 			membershipKey: true,
@@ -100,7 +106,8 @@ async function listOrgs(userId: string) {
 					await ensureAllMembersTeam(tx, org.id, userId);
 				});
 			}
-			const wirecloud = await orgState(org.id);
+			const state = await orgState(org.id);
+			const wirecloud = state?.wirecloud;
 			const teams = await listTeams(
 				org.id,
 				m,
@@ -159,7 +166,7 @@ async function listOrgs(userId: string) {
 								},
 							})) > 0,
 					}),
-				...(wirecloud && { wirecloud }),
+				...state,
 				pendingKeyRequests: await prisma.keyRequest.count({
 					where: {
 						orgId: org.id,

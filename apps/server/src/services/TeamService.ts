@@ -165,13 +165,14 @@ export async function deleteTeam(tx: Tx, team: Team, actorUserId: string) {
 /// Adds a member of the team's organisation (no-op if already in it); their
 /// dormant wraps of the team key work again (`retireWraps`), without one but
 /// with a membership key they get a `team_key` request. `data` goes into the
-/// audit event.
+/// audit event; none with `audited` false (the caller audits the change).
 export async function addMember(
 	tx: Tx,
 	team: { id: string; organizationId: string },
 	member: MemberRef,
 	actorUserId: string | null,
-	data: Record<string, unknown> = {}
+	data: Record<string, unknown> = {},
+	audited = true
 ) {
 	if (
 		await tx.teamMember.findFirst({
@@ -190,6 +191,7 @@ export async function addMember(
 		data: { granteeType: 'member' },
 	});
 	await requestTeamKey(tx, team, member.id);
+	if (!audited) return;
 	await audit(tx, team, actorUserId, 'team.member.add', {
 		memberId: member.id,
 		...data,

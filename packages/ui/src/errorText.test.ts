@@ -62,3 +62,10 @@ test('WC-LIM names the limit and the number, WC-SUS the suspended area', () => {
 	const [bare] = texts('en', [new ApiError('WC-LIM', 409)]);
 	expect(bare).toBe(en.errors['WC-LIM']);
 });
+
+test('WC-END says that the read-only time of the organisation has ended', () => {
+	const error = new ApiError('WC-END', 403, { code: 'WC-END' });
+	expect(texts('en', [error])).toEqual([en.errors['WC-END']]);
+	expect(texts('de', [error])).toEqual([de.errors['WC-END']]);
+	expect(de.errors['WC-END']).toContain('30 Tage');
+});

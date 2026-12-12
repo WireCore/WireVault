@@ -821,7 +821,7 @@
 		"orgKeyUnheld": "Nobody in this organisation holds the key.",
 		"teamKeyUnheld": "Nobody in this team holds the key.",
 		"suspendedPrivate": "WireCloud has suspended your private area: you can read and export, but not change anything.",
-		"suspendedOrg": "WireCloud has suspended the organisation {name}: you can read and export, but not change anything.",
+		"suspendedOrg": "WireCloud has suspended the organisation {name}: read-only until {date}. You can read and export, but not change anything.",
 		"refusedOrg": "No room in organisation {name}: its plan has no free seat for you."
 	},
 	"connectExtension": {
