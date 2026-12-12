@@ -61,6 +61,7 @@ test('one overlay per frame: the autofill script and the passkey relay share it,
 		kind: 'save',
 		host: 'bank.example',
 		user: 'ann',
+		sent: 'ann',
 		vaults: [{ id: 'p', name: 'Private' }],
 		vault: 'p',
 	});

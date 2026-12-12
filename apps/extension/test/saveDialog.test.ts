@@ -13,6 +13,7 @@ const offer: Offer = {
 	kind: 'save',
 	host: 'bank.example',
 	user: 'ann',
+	sent: 'ann',
 	vaults: [{ id: 'p', name: 'Private' }],
 	vault: 'p',
 };
@@ -58,7 +59,13 @@ const boxes = (dialog: ReturnType<typeof mountWith>) =>
 		);
 
 test('save and update questions are the same size: whether an entry exists does not show', () => {
-	const update: Offer = { id: 'c2', kind: 'update', host: 'b', user: 'ann' };
+	const update: Offer = {
+		id: 'c2',
+		kind: 'update',
+		host: 'b',
+		user: 'ann',
+		sent: 'ann',
+	};
 	const two: Offer = {
 		...offer,
 		vaults: [
@@ -87,6 +94,7 @@ test('an update of a regex entry from an http page asks first, then updates on t
 		downgrade: 'regex',
 		host: 'bank.example',
 		user: 'ann',
+		sent: 'ann',
 	});
 	const confirm = () =>
 		dialog.find('[data-testid="save-confirm"]').trigger('click');
