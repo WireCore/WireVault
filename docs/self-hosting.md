@@ -493,8 +493,9 @@ unless-stopped` starts it again only to end with 3 again. Removing it marks
 the team keys it held as stale, and the next opened client rotates them, as
 for any member who leaves.
 
-While the provisioner holds the only key of a team that has other members
-(and "admins see all vaults" is off), removal is refused (`409 T-LK`): another
+While the provisioner holds the only wrap of a team's current key and the
+team has other members, removal is refused (`409 T-LK`). An org wrap of that
+key counts as another holder only while "admins see all vaults" is on. Another
 member of that team must hold the key first, e.g. by opening their client
 while the provisioner still runs.
 

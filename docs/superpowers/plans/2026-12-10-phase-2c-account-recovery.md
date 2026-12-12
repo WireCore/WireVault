@@ -30,6 +30,7 @@
     - **Zurückholen:** Der Client öffnet den alten Schlüssel mit dem alten Master-Passwort oder einem alten Code. Er wrappt neu, was nur der alte öffnet: eigene Vault-Grants, Membership Keys, Ordner und Item-Metadaten. Danach löscht er den alten Schlüssel.
     - Ein gesperrtes privates Vault lässt sich samt Einträgen löschen.
 - **Datenschlüssel als Wrap:**
+    - Hinweis (nachgetragen): Umgesetzt ist kein X25519-Wrap, sondern ein symmetrisches Siegel (`wv1.xc20p`) unter dem Kontoschlüssel. Es gilt `docs/CLIENT.md`, Abschnitt „Account recovery and key changes (2c)“ (Key chain, AAD domains).
     - `UserKeys.dataKeyWrap` ist der `user_data_key`, gewrappt an den Kontoschlüssel (AAD `wirevault/user-data-key/v1`).
     - `null` heißt wie bisher: Er wird aus dem privaten Schlüssel abgeleitet.
     - So muss eine Rotation des Kontoschlüssels Ordner und Metadaten nicht neu versiegeln.

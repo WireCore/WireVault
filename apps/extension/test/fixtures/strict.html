@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<!-- Nothing but the page itself: the overlay's styles must still apply. -->
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="default-src 'none'"
+		/>
+		<title>Sign in</title>
+	</head>
+	<body>
+		<form action="strict.html">
+			<label for="user">Username</label>
+			<input id="user" autocomplete="username" />
+			<label for="pass">Password</label>
+			<input id="pass" type="password" autocomplete="current-password" />
+			<button>Sign in</button>
+		</form>
+	</body>
+</html>

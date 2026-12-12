@@ -17,7 +17,7 @@ Nothing found blocks the plan. Several details change how Tasks 4 to 11 must bui
 | --- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
 | 1   | WireLayer dialog in a shadow DOM        | works on `* { all: unset }` + `html { font-size: 2px }` and on `default-src 'none'`, light and dark, fonts load, typing and Escape work; needs rem → px, `:host` reset, an inner `<html>`, document-level `@property`/`@font-face` | manual                   |
 | 2   | WireLayer in the popup                  | works under `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`, no CSP errors; the body font must be set explicitly                                                                                                         | manual                   |
-| 3   | `core-wasm` in the background, Argon2id | decrypts in the service worker (init 38 ms, `openItem` 3 ms); needs `'wasm-unsafe-eval'` explicitly; Argon2id unlock 175–194 ms in a popup worker                                                                                  | build ok, runtime manual |
+| 3   | `core-wasm` in the background, Argon2id | decrypts in the service worker (init 33 ms, `openItem` 3 ms); needs `'wasm-unsafe-eval'` explicitly; Argon2id unlock 180 ms in a popup worker                                                                                      | build ok, runtime manual |
 | 4   | `storage.session`                       | survives a stopped service worker, gone after the browser ends; content scripts denied by default                                                                                                                                  | no `setAccessLevel`      |
 | 5   | Bearer from the background              | no CORS needed with a host permission; without it `Failed to fetch`; `permissions.request` cannot be answered in headless tests                                                                                                    | manual                   |
 | 6   | Public suffix library                   | `tldts` 7.6.7 (MIT, 50 KB gzip, list current) with `allowPrivateDomains: true`; supplied by JS, not embedded in `core-wasm`                                                                                                        | same code                |
@@ -56,7 +56,8 @@ What went wrong on the way, and why:
 - **The `:host` reset needs an inner `<html>`.** `:host { all: initial !important }` is necessary (it beats the page's `* { all: unset !important }` on the host element), but it also wins over Tailwind preflight's `html, :host { font-family: … }`, so the text fell back to Times New Roman. With an inner `<html>` element as root (WXT does this) the preflight rules apply there.
 - **Fonts:** `@font-face` inside a shadow root is ignored, so it has to go to the document. WXT builds content scripts as a library and inlines the fonts as `data:` URLs into the content-script CSS (even with `assetsInlineLimit: 0`): 242 KB CSS for eight font faces. These loaded on the `default-src 'none'` page in Chromium, so `web_accessible_resources` for fonts was not needed. WXT adds the content-script CSS to `web_accessible_resources` itself (`use_dynamic_url: true`).
 - **Light and dark:** `data-mode="light|dark"` on a wrapper inside the shadow root switches the theme. Following the system setting without `data-mode` was not tested: the theme's `:root:not([data-mode])` selectors become `:host:not([data-mode])` after the `:root` → `:host` rewrite, and whether that still matches is doubtful, so the content script should set `data-mode` itself (from `prefers-color-scheme`).
-- **zag warning:** with the host appended to `document.documentElement`, zag's `ariaHidden` logged `target … not contained inside …` and did not hide the page from assistive technology behind the modal. Appended to `<body>` (WXT's default) there was no warning.
+- **zag warning:** with the host appended to `document.documentElement` (the spike's `adopted` runs), zag's `ariaHidden` logged `target … not contained inside …` and did not hide the page from assistive technology behind the modal. Appended to `<body>` (WXT's default) there was no warning.
+- **404 in the console:** the aggressive page and the connect page each logged one `Failed to load resource … 404`: the browser's request for `/favicon.ico`, which the throwaway test server did not serve. It is not from the extension.
 - **Size:** the spike content script was 413 KB JS (Vue + Dialog, Input, Listbox, Button) + 242 KB CSS.
 
 **Decision for T7, T8, T9, T10:**
@@ -64,7 +65,7 @@ What went wrong on the way, and why:
 - Use WXT's `createShadowRootUi` (`cssInjectionMode: 'ui'`, anchored to `<body>`), with a build-time PostCSS step that converts `rem` to `px` in the content-script CSS only (values only). The popup keeps `rem`.
 - Set `data-mode` on the root wrapper from `matchMedia('(prefers-color-scheme: dark)')` and follow its `change` event.
 - Use `mode: 'closed'` for production so page scripts cannot read suggestions (usernames) from the shadow tree; E2E builds need `open` because Playwright only pierces open shadow roots.
-- Keep the `adopted` variant as the fallback if Firefox applies the page CSP to the injected `<style>` elements (see checklist): constructed style sheets are not subject to `style-src`. It renders identically in Chromium.
+- Keep the `adopted` variant as the fallback if Firefox applies the page CSP to the injected `<style>` elements (see checklist): constructed style sheets are not subject to `style-src`. It renders identically in Chromium. Its host must hang on `<body>` as well, not on `document.documentElement` as in the spike (zag warning above).
 - Ship only the Latin and Latin Extended font subsets in content scripts if the CSS size matters.
 
 **Limits:** Chromium only; no page that removes foreign nodes or uses `MutationObserver` against injected elements; no right-to-left page; no page with its own `@property` rules of the same names (`--tw-*`), which would collide at document level.
@@ -85,10 +86,10 @@ What went wrong on the way, and why:
 
 **Evidence:**
 
-- A login item sealed in Node with `core-wasm` (`sealItem`, fixed 32-byte key via `unsafeKeyHandle`) was opened in the service worker with `openItem`: title `Spike login` back. `init` 38 ms, `openItem` 3 ms.
+- A login item sealed in Node with `core-wasm` (`sealItem`, fixed 32-byte key via `unsafeKeyHandle`) was opened in the service worker with `openItem`: title `Spike login` back. `init` 33 ms, `openItem` 3 ms.
 - Without `'wasm-unsafe-eval'` (`script-src 'self'; object-src 'self'`) and also with no `content_security_policy` key at all (Chrome's MV3 default), both the service worker and the popup worker fail: `CompileError: WebAssembly.instantiateStreaming(): … neither 'wasm-eval' nor 'unsafe-eval' is an allowed source of script …`.
 - Bundling: WXT builds the background and content scripts as a library, and Vite inlines assets there. Importing `core_bg.wasm?url` like the web app inlined the wasm as base64, and the glue's fallback `new URL('core_bg.wasm', import.meta.url)` inlined it a second time: `background.js` 7.87 MB, `init` 185–212 ms. With the wasm as a plain file (`public/core_bg.wasm`, loaded from `new URL('/core_bg.wasm', self.location.href)`) and the glue fallback replaced by `undefined` in a small Vite `transform` plugin, `background.js` was 25.7 KB and `init` 38 ms. The popup worker (normal Vite build) still emitted its own hashed copy of the wasm.
-- Argon2id in a module Web Worker started from the popup, parameters from `setupAccount`: `m = 65536` KiB, `t = 3`, `p = 1`. `unlockAccount` (one Argon2id plus unwrapping): 175, 178, 179, 194 ms over four runs; `setupAccount` (password plus recovery codes): 1.6–2.0 s. Headless Chromium in the container, so a desktop browser will differ.
+- Argon2id in a module Web Worker started from the popup, parameters from `setupAccount`: `m = 65536` KiB, `t = 3`, `p = 1`. `unlockAccount` (one Argon2id plus unwrapping): 180 ms; `setupAccount` (password plus recovery codes): 1.66 s. These are the kept runs; earlier runs, whose raw files were overwritten, gave 175–194 ms and 1.6–2.0 s. Headless Chromium in the container, so a desktop browser will differ.
 - Firefox: the build has `background.scripts` (event page, not a service worker) and the same CSP; `web-ext lint`: 0 errors.
 
 **Decision for T2 and T6:**
@@ -280,9 +281,10 @@ happened instead), with the browser version and the date.
    name and password filled; the list shows title and user name only.
    Result — Firefox: … Edge: …
 5. The list's look: WireLayer styles and fonts, 14 px text, light and dark
-   (`prefers-color-scheme`), also on a page with `* { all: unset }` and a
-   page with `Content-Security-Policy: default-src 'none'` (the spike's
-   hostile pages). Watch for `style-src` CSP errors from the injected styles.
+   (`prefers-color-scheme`), also on `hostile.html` (`* { all: unset }`,
+   `html { font-size: 2px }`) and `strict.html` (`default-src 'none'`), the
+   spike's hostile pages rebuilt as fixtures. Watch for `style-src` CSP errors
+   from the injected styles.
    Result — Firefox: … Edge: …
 6. **Closed shadow root:** in the page console,
    `document.querySelector('wirevault-menu').shadowRoot` is `null` while the
@@ -390,11 +392,11 @@ happened instead), with the browser version and the date.
     (from `scripts/extension-sources.sh`) into an empty directory in a
     container with Node 26, the Rust toolchain of `rust-toolchain.toml`
     (target `wasm32-unknown-unknown`) and `wasm-bindgen-cli` 0.2.130, then
-    run in this order: `npm ci` (its `postinstall` runs `wxt prepare` and
-    Prisma's generate, which needs network), `scripts/build-wasm.sh`,
-    `npm run build:firefox -w @wirevault/extension`. Expected: every step
-    succeeds in this order (write down any step that needs another order or
-    fails before the wasm package exists), and
+    run the steps of "Building from the sources zip" in `docs/releasing.md`
+    in their order (`npm ci --ignore-scripts`, `scripts/build-wasm.sh`, the
+    extension's `postinstall`, `npm run build:firefox -w @wirevault/extension`;
+    a plain `npm ci` fails before the wasm package exists). Expected: every
+    step succeeds, and
     `apps/extension/.output/firefox-mv3` has the same files and content as
     the uploaded `-firefox.zip` (`diff -r` against the unpacked zip).
     Result: …

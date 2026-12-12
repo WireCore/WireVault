@@ -2995,6 +2995,12 @@ failing.
   element with `pointer-events: none` laid over it is not caught. It needs a
   script on a matching site (XSS there); moving the list into an extension
   page in an iframe would close it and is not built.
+- **A script on the server's own origin can connect the extension.** The
+  checks of the handover (see "Handing the token over") keep out other
+  origins and frames, not a script running in the web app itself: with an XSS
+  there, it could post its own `wirevault:connect` while the user connects.
+  Such a script already acts as the signed-in user; the server's CSP
+  (`default-src 'self'`) is what keeps it out.
 - **A page sees that the overlay is there.** Its content is in a closed
   shadow root, but the host element is in the page's DOM: a page learns that
   the extension runs, and that a passkey or save question was shown.

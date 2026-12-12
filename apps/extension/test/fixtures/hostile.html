@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Sign in</title>
+		<!-- Shrinks rem and resets every style: the overlay must not follow. -->
+		<style>
+			html {
+				font-size: 2px !important;
+			}
+			* {
+				all: unset !important;
+			}
+			body {
+				font-family: serif !important;
+				color: red !important;
+			}
+		</style>
+	</head>
+	<body>
+		<form action="hostile.html">
+			<label for="user">Username</label>
+			<input id="user" autocomplete="username" />
+			<label for="pass">Password</label>
+			<input id="pass" type="password" autocomplete="current-password" />
+			<button>Sign in</button>
+		</form>
+	</body>
+</html>
