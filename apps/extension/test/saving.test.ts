@@ -13,19 +13,20 @@ import {
 	forgetGenerated,
 	generate,
 } from '../utils/generator';
+import { askAgain, neverHosts } from '../utils/never';
 import {
-	askAgain,
 	capture,
 	dismiss,
 	forgetCapture,
 	forgetCaptures,
 	neverHere,
-	neverHosts,
 	offerFor,
 	withdraw,
 	write,
+	type Offer,
 	type Store,
 } from '../utils/saving';
+import { firefoxSession } from './firefoxSession';
 import { resetIdb } from './idbMemory';
 
 vi.mock('../utils/idb', () => import('./idbMemory'));
@@ -38,8 +39,10 @@ beforeAll(() => {
 	initSync({ module: wasm });
 	setCryptoBackend(() => createInProcessBackend(wasm));
 });
+let unlocked = true;
 beforeEach(async () => {
 	resetIdb();
+	unlocked = true;
 	await forgetCaptures();
 	// Chrome: `storage.session` is kept from content scripts (no sealing).
 	fakeBrowser.reset();
@@ -115,12 +118,27 @@ function storeWith(...entries: DecryptedItem[]) {
 }
 
 const BANK = 'https://bank.example/login';
+// What a frame's form sent (`form`: the content script's name for it).
+const send = (from: Browser.runtime.MessageSender, message: object) =>
+	capture(from, message, check, async () => unlocked);
 const sent = (
 	user: string,
 	password: string,
 	from = sender(BANK),
-	kind = 'login'
-) => capture(from, { kind, user, password });
+	kind = 'login',
+	form = 'f1'
+) => send(from, { kind, user, password, form });
+// The user's click in the question the sender shows now.
+async function answer(
+	from: Browser.runtime.MessageSender,
+	vault: unknown,
+	store: Store
+) {
+	const shown = await offerFor(from, store, check);
+	return write(from, vault, shown?.id, store, check);
+}
+
+const ID = expect.any(String) as string;
 
 test('a new login is offered for saving in the writable vaults, the private one first', async () => {
 	const store = storeWith();
@@ -129,6 +147,7 @@ test('a new login is offered for saving in the writable vaults, the private one 
 	// Another page of the site, after the sign-in sent the form.
 	const next = sender('https://www.bank.example/home');
 	expect(await offerFor(next, store, check)).toEqual({
+		id: ID,
 		kind: 'save',
 		host: 'bank.example',
 		user: 'ann@bank.test',
@@ -147,7 +166,7 @@ test('a new login is offered for saving in the writable vaults, the private one 
 
 	// The chosen vault (one of the offered), the login from memory with the
 	// frame's origin as its address (default matching).
-	expect(await write(next, 'o', store, check)).toBe(null);
+	expect(await answer(next, 'o', store)).toBe(null);
 	expect(store.create).toHaveBeenCalledWith('login', 'o');
 	const [draft, base] = store.save.mock.calls[0] as unknown as [
 		DecryptedItem,
@@ -165,7 +184,7 @@ test('a new login is offered for saving in the writable vaults, the private one 
 test('a vault the page names that is not offered falls back to the default', async () => {
 	const store = storeWith();
 	await sent('ann@bank.test', 'Secret-1');
-	await write(sender(BANK), 'r', store, check);
+	await answer(sender(BANK), 'r', store);
 	expect(store.create).toHaveBeenCalledWith('login', 'p');
 });
 
@@ -178,11 +197,12 @@ test('the entry of the same user name is offered for an update; its own password
 
 	await sent('ann@bank.test', 'New-2');
 	expect(await offerFor(sender(BANK), store, check)).toEqual({
+		id: ID,
 		kind: 'update',
 		host: 'bank.example',
 		user: 'ann@bank.test',
 	});
-	expect(await write(sender(BANK), 'o', store, check)).toBe(null);
+	expect(await answer(sender(BANK), 'o', store)).toBe(null);
 	expect(store.create).not.toHaveBeenCalled();
 	// The entry as stored is the base; no merge: a 409 asks again.
 	expect(store.save).toHaveBeenCalledWith(
@@ -190,6 +210,17 @@ test('the entry of the same user name is offered for an update; its own password
 		old.item,
 		false
 	);
+});
+
+test('user names match whatever their case: no duplicate entry', async () => {
+	const ann = entry('e1', login('Ann@Bank.test', 'Old-1', 'bank.example'));
+	const store = storeWith(ann);
+	await sent('ann@bank.test', 'Old-1');
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+	await sent('ANN@bank.test', 'New-2');
+	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+		kind: 'update',
+	});
 });
 
 test('a 409 asks again with the reloaded entry, or not at all if it has the password now', async () => {
@@ -205,7 +236,8 @@ test('a 409 asks again with the reloaded entry, or not at all if it has the pass
 		});
 		throw new ApiError('S-CF', 409);
 	});
-	expect(await write(sender(BANK), undefined, store, check)).toEqual({
+	expect(await answer(sender(BANK), undefined, store)).toEqual({
+		id: ID,
 		kind: 'update',
 		host: 'bank.example',
 		user: 'ann@bank.test',
@@ -219,7 +251,24 @@ test('a 409 asks again with the reloaded entry, or not at all if it has the pass
 		});
 		throw new ApiError('S-CF', 409);
 	});
-	expect(await write(sender(BANK), undefined, store, check)).toBe(null);
+	expect(await answer(sender(BANK), undefined, store)).toBe(null);
+});
+
+test('a 409 whose reloaded entry has another user name asks to save, without the "changed" note', async () => {
+	const old = entry('e1', login('ann@bank.test', 'Old-1', 'bank.example'));
+	const store = storeWith(old);
+	await sent('ann@bank.test', 'New-2');
+	store.save.mockImplementationOnce(async () => {
+		store.items.set('e1', {
+			...old,
+			revision: 5,
+			item: login('bob@bank.test', 'Old-1', 'bank.example'),
+		});
+		throw new ApiError('S-CF', 409);
+	});
+	const again = await answer(sender(BANK), undefined, store);
+	expect(again).toMatchObject({ kind: 'save', user: 'ann@bank.test' });
+	expect(again).not.toHaveProperty('changed');
 });
 
 test('a second click while the first save runs saves nothing more', async () => {
@@ -230,17 +279,32 @@ test('a second click while the first save runs saves nothing more', async () => 
 		(draft: DecryptedItem) =>
 			new Promise((done) => (finish = () => done(draft)))
 	);
-	const first = write(sender(BANK), 'p', store, check);
+	const first = answer(sender(BANK), 'p', store);
 	await vi.waitFor(() => expect(store.save).toHaveBeenCalledOnce());
-	expect(await write(sender(BANK), 'p', store, check)).toBe(null);
+	expect(await answer(sender(BANK), 'p', store)).toBe(null);
 	finish();
 	expect(await first).toBe(null);
 	expect(store.create).toHaveBeenCalledOnce();
 	expect(store.save).toHaveBeenCalledOnce();
 	// Another tab is not held up.
 	await sent('ann@bank.test', 'Secret-1', sender(BANK, 0, BANK, 8));
-	expect(await write(sender(BANK, 0, BANK, 8), 'p', store, check)).toBe(null);
+	expect(await answer(sender(BANK, 0, BANK, 8), 'p', store)).toBe(null);
 	expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test('a save that hangs holds the tab for 30 seconds only', async () => {
+	vi.useFakeTimers();
+	const store = storeWith();
+	await sent('ann@bank.test', 'Secret-1');
+	store.save.mockImplementationOnce(() => new Promise(() => {}));
+	void answer(sender(BANK), 'p', store);
+	await vi.waitFor(() => expect(store.save).toHaveBeenCalledOnce());
+	await vi.advanceTimersByTimeAsync(29_000);
+	expect(await answer(sender(BANK), 'p', store)).toBe(null);
+	expect(store.save).toHaveBeenCalledOnce();
+	await vi.advanceTimersByTimeAsync(1_000);
+	expect(await answer(sender(BANK), 'p', store)).toBe(null);
+	expect(store.save).toHaveBeenCalledTimes(2);
 });
 
 test('a suspended area or a plan limit is said in the question; nothing is lost', async () => {
@@ -252,12 +316,12 @@ test('a suspended area or a plan limit is said in the question; nothing is lost'
 			details: { scope: 'org' },
 		})
 	);
-	expect(await write(sender(BANK), 'p', store, check)).toMatchObject({
+	expect(await answer(sender(BANK), 'p', store)).toMatchObject({
 		kind: 'save',
 		error: { code: 'WC-SUS', details: { scope: 'org' } },
 	});
 	store.save.mockRejectedValueOnce(new ApiError('WC-LIM', 409));
-	expect(await write(sender(BANK), 'p', store, check)).toMatchObject({
+	expect(await answer(sender(BANK), 'p', store)).toMatchObject({
 		error: { code: 'WC-LIM' },
 	});
 	// Still kept: the user may try again.
@@ -286,31 +350,67 @@ test('no question for a foreign frame; one for a frame of the same site', async 
 	});
 });
 
+test("a foreign frame neither replaces nor removes what the tab's own form sent", async () => {
+	const store = storeWith();
+	await sent('ann@bank.test', 'Secret-1');
+	const ads = sender('https://ads.test/login', 3, BANK);
+	await sent('ads@ads.test', 'Ads-1', ads, 'login', 'f1');
+	await withdraw(ads, { form: 'f1' });
+	await send(ads, {
+		kind: 'register',
+		user: 'ads@ads.test',
+		password: 'Not-generated',
+		generated: true,
+		form: 'f1',
+	});
+	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+		user: 'ann@bank.test',
+	});
+});
+
+test('nothing is kept while the vault is locked or for a host that asks no more', async () => {
+	const store = storeWith();
+	unlocked = false;
+	await sent('ann@bank.test', 'Secret-1');
+	unlocked = true;
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+
+	await sent('ann@bank.test', 'Secret-1');
+	await neverHere(
+		sender(BANK),
+		(await offerFor(sender(BANK), store, check))?.id
+	);
+	await sent('bob@bank.test', 'Secret-2');
+	expect(await fakeBrowser.storage.session.get(null)).toEqual({});
+	await askAgain('bank.example');
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+});
+
 test('"never" keeps the host from asking again; "not now" and closing the tab forget', async () => {
 	const store = storeWith();
 	await sent('ann@bank.test', 'Secret-1');
-	await neverHere(sender(BANK));
+	await neverHere(
+		sender(BANK),
+		(await offerFor(sender(BANK), store, check))?.id
+	);
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 	await sent('bob@bank.test', 'Secret-2');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 
-	await sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
-	await dismiss(sender('https://shop.test/'));
-	expect(await offerFor(sender('https://shop.test/'), store, check)).toBe(
-		null
-	);
-	await sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
+	const shop = sender('https://shop.test/');
+	await sent('cy@shop.test', 'Shop-1', shop);
+	await dismiss(shop, (await offerFor(shop, store, check))?.id);
+	expect(await offerFor(shop, store, check)).toBe(null);
+	await sent('cy@shop.test', 'Shop-1', shop);
 	await forgetCapture(7);
-	expect(await offerFor(sender('https://shop.test/'), store, check)).toBe(
-		null
-	);
+	expect(await offerFor(shop, store, check)).toBe(null);
 });
 
-test('kept for 2 minutes; only what a sign-in, registration or change form sends', async () => {
+test('kept for 2 minutes; only what a sign-in, registration or change form sends; expired ones leave storage.session when read', async () => {
 	vi.useFakeTimers();
 	const store = storeWith();
 	await sent('ann@bank.test', 'Secret-1', sender(BANK), 'code');
-	await capture(sender(BANK), { kind: 'login', user: 'ann', password: 42 });
+	await send(sender(BANK), { kind: 'login', user: 'ann', password: 42 });
 	await sent('ann@bank.test', '');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 	await sent('ann@bank.test', 'Fresh-1', sender(BANK), 'register');
@@ -319,10 +419,12 @@ test('kept for 2 minutes; only what a sign-in, registration or change form sends
 		kind: 'save',
 	});
 	vi.advanceTimersByTime(2_000);
+	expect(await fakeBrowser.storage.session.get(null)).not.toEqual({});
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+	expect(await fakeBrowser.storage.session.get(null)).toEqual({});
 });
 
-test('from an http page, an https entry is neither updated nor a reason to stay quiet', async () => {
+test('from an http page, an https entry of that user is neither updated nor copied; another user may save', async () => {
 	const secure = entry(
 		'e1',
 		login('ann@bank.test', 'Old-1', 'https://bank.example')
@@ -331,11 +433,14 @@ test('from an http page, an https entry is neither updated nor a reason to stay 
 	const http = sender('http://bank.example/login');
 	for (const password of ['New-2', 'Old-1']) {
 		await sent('ann@bank.test', password, http);
-		expect(await offerFor(http, store, check)).toMatchObject({
-			kind: 'save',
-		});
+		expect(await offerFor(http, store, check)).toBe(null);
 	}
-	await write(http, 'p', store, check);
+	await sent('bob@bank.test', 'Bob-1', http);
+	expect(await offerFor(http, store, check)).toMatchObject({
+		kind: 'save',
+		user: 'bob@bank.test',
+	});
+	await answer(http, 'p', store);
 	expect(store.save).not.toHaveBeenCalledWith(
 		expect.objectContaining({ id: 'e1' }),
 		expect.anything(),
@@ -344,16 +449,61 @@ test('from an http page, an https entry is neither updated nor a reason to stay 
 	expect(store.create).toHaveBeenCalledWith('login', 'p');
 });
 
+test('from an http page, a regex entry of that user is updated after asking, never saved anew', async () => {
+	const pattern = entry('e1', {
+		...login('ann@bank.test', 'Old-1'),
+		sections: [
+			{
+				id: 'main',
+				label: null,
+				fields: [
+					field('username', 'text', 'username', 'ann@bank.test'),
+					field('password', 'concealed', 'password', 'Old-1'),
+					{
+						...field(
+							'url',
+							'url',
+							null,
+							'^https?://bank\\.example/.*'
+						),
+						match: 'regex',
+					},
+				],
+			},
+		],
+	});
+	const store = storeWith(pattern);
+	const http = sender('http://bank.example/login');
+	await sent('ann@bank.test', 'Old-1', http);
+	expect(await offerFor(http, store, check)).toBe(null);
+	await sent('ann@bank.test', 'New-2', http);
+	expect(await offerFor(http, store, check)).toEqual({
+		id: ID,
+		kind: 'update',
+		downgrade: 'regex',
+		host: 'bank.example',
+		user: 'ann@bank.test',
+	});
+	expect(await answer(http, undefined, store)).toBe(null);
+	expect(store.create).not.toHaveBeenCalled();
+	expect(store.save).toHaveBeenCalledWith(
+		expect.objectContaining({ id: 'e1' }),
+		pattern.item,
+		false
+	);
+});
+
 test('a change form updates the entry of its user, or without a user field the only entry of the site', async () => {
 	const ann = entry('e1', login('ann@bank.test', 'Old-1', 'bank.example'));
 	const store = storeWith(ann);
 	await sent('', 'New-2', sender(BANK), 'change');
 	expect(await offerFor(sender(BANK), store, check)).toEqual({
+		id: ID,
 		kind: 'update',
 		host: 'bank.example',
 		user: 'ann@bank.test',
 	});
-	expect(await write(sender(BANK), undefined, store, check)).toBe(null);
+	expect(await answer(sender(BANK), undefined, store)).toBe(null);
 	expect(store.save).toHaveBeenCalledWith(
 		{ ...ann, item: login('ann@bank.test', 'New-2', 'bank.example') },
 		ann.item,
@@ -373,13 +523,36 @@ test('a change form updates the entry of its user, or without a user field the o
 	});
 	await sent('bob@bank.test', 'New-3', sender(BANK), 'change');
 	expect(await offerFor(sender(BANK), both, check)).toEqual({
+		id: ID,
 		kind: 'update',
 		host: 'bank.example',
 		user: 'bob@bank.test',
 	});
 });
 
-test('from an http page, a change form does not update the only https entry', async () => {
+test('without a user name and several entries, the entry without one is updated, not saved twice', async () => {
+	const ann = entry('e1', login('ann@bank.test', 'Ann-1', 'bank.example'));
+	const none = entry('e2', login('', 'Pin-1', 'bank.example'));
+	const store = storeWith(ann, none);
+	for (const kind of ['change', 'login']) {
+		await sent('', 'Pin-2', sender(BANK), kind);
+		expect(await offerFor(sender(BANK), store, check), kind).toEqual({
+			id: ID,
+			kind: 'update',
+			host: 'bank.example',
+			user: '',
+		});
+	}
+	expect(await answer(sender(BANK), undefined, store)).toBe(null);
+	expect(store.create).not.toHaveBeenCalled();
+	expect(store.save).toHaveBeenCalledWith(
+		{ ...none, item: login('', 'Pin-2', 'bank.example') },
+		none.item,
+		false
+	);
+});
+
+test('from an http page, a change form does not update the only https entry, nor save a copy', async () => {
 	const secure = entry(
 		'e1',
 		login('ann@bank.test', 'Old-1', 'https://bank.example')
@@ -387,9 +560,7 @@ test('from an http page, a change form does not update the only https entry', as
 	const store = storeWith(secure);
 	const http = sender('http://bank.example/settings');
 	await sent('', 'New-2', http, 'change');
-	expect(await offerFor(http, store, check)).toMatchObject({
-		kind: 'save',
-	});
+	expect(await offerFor(http, store, check)).toBe(null);
 });
 
 test('a generated password counts only if the background gave it to this tab and site', async () => {
@@ -399,7 +570,7 @@ test('a generated password counts only if the background gave it to this tab and
 	// As the web app's generator opens: 20 characters.
 	expect(made).toHaveLength(20);
 	const claim = (password: string, from = sender(BANK)) =>
-		capture(from, {
+		send(from, {
 			kind: 'register',
 			user: 'ann@bank.test',
 			password,
@@ -419,12 +590,14 @@ test('a generated password counts only if the background gave it to this tab and
 
 	// A frame of the same site in that tab: the generated password.
 	await claim(made!, sender('https://login.bank.example/', 3, BANK));
-	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+	const framed = await offerFor(sender(BANK), store, check);
+	expect(framed).toMatchObject({
 		kind: 'save',
 		host: 'login.bank.example',
 	});
+	await dismiss(sender(BANK), framed?.id);
 	await claim(made!);
-	await write(sender(BANK), 'p', store, check);
+	await answer(sender(BANK), 'p', store);
 	const [draft] = store.save.mock.calls[0];
 	expect(draft.item).toEqual({
 		...login('ann@bank.test', made!, 'https://bank.example'),
@@ -444,13 +617,35 @@ test('a generated password counts only if the background gave it to this tab and
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 });
 
+test('a save uses up only the generated password it saved, not a newer one', async () => {
+	const store = storeWith();
+	const claim = (password: string, form: string) =>
+		send(sender(BANK), {
+			kind: 'register',
+			user: 'ann@bank.test',
+			password,
+			generated: true,
+			form,
+		});
+	const first = (await generate(sender(BANK), check))!;
+	await claim(first, 'a');
+	const shown = await offerFor(sender(BANK), store, check);
+	// Generated again in another form before answering the first question.
+	const second = (await generate(sender(BANK), check))!;
+	expect(await write(sender(BANK), 'p', shown?.id, store, check)).toBe(null);
+	await claim(second, 'b');
+	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+		kind: 'save',
+	});
+});
+
 test('a foreign frame gets no password; the top site keeps its own', async () => {
 	const store = storeWith();
 	const made = await generate(sender(BANK), check);
 	expect(
 		await generate(sender('https://ads.test/signup', 3, BANK), check)
 	).toBe(null);
-	await capture(sender(BANK), {
+	await send(sender(BANK), {
 		kind: 'register',
 		user: 'ann@bank.test',
 		password: made,
@@ -463,11 +658,13 @@ test('a foreign frame gets no password; the top site keeps its own', async () =>
 
 test('the never list shows its hosts; a host taken off asks again', async () => {
 	const store = storeWith();
+	const never = async (from: Browser.runtime.MessageSender) =>
+		neverHere(from, (await offerFor(from, store, check))?.id);
 	expect(await neverHosts()).toEqual([]);
 	await sent('ann@bank.test', 'Secret-1');
-	await neverHere(sender(BANK));
+	await never(sender(BANK));
 	await sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
-	await neverHere(sender('https://shop.test/'));
+	await never(sender('https://shop.test/'));
 	expect(await neverHosts()).toEqual(['bank.example', 'shop.test']);
 	await askAgain('bank.example');
 	expect(await neverHosts()).toEqual(['shop.test']);
@@ -483,11 +680,9 @@ test('a capture outlasts a stopped service worker and is asked about on the next
 	vi.resetModules();
 	const restarted = await import('../utils/saving');
 	const next = sender('https://www.bank.example/home');
-	expect(await restarted.offerFor(next, storeWith(), check)).toMatchObject({
-		kind: 'save',
-		user: 'ann@bank.test',
-	});
-	await restarted.write(next, 'p', storeWith(), check);
+	const shown = await restarted.offerFor(next, storeWith(), check);
+	expect(shown).toMatchObject({ kind: 'save', user: 'ann@bank.test' });
+	await restarted.write(next, 'p', shown?.id, storeWith(), check);
 	expect(await restarted.offerFor(next, storeWith(), check)).toBe(null);
 });
 
@@ -503,21 +698,105 @@ test('the lock forgets every capture; nothing is in storage.session then', async
 	expect(await fakeBrowser.storage.session.get(null)).toEqual({});
 });
 
+test('a lock or a closed tab right after a capture or a generation still forgets it', async () => {
+	void sent('ann@bank.test', 'Secret-1');
+	void generate(sender(BANK), check);
+	await Promise.all([forgetCaptures(), forgetAllGenerated()]);
+	expect(await fakeBrowser.storage.session.get(null)).toEqual({});
+	void sent('ann@bank.test', 'Secret-1');
+	void generate(sender(BANK), check);
+	await Promise.all([forgetCapture(7), forgetGenerated(7)]);
+	expect(await fakeBrowser.storage.session.get(null)).toEqual({});
+});
+
 test('a capture the page changed afterwards is dropped, typed or generated', async () => {
 	const store = storeWith();
 	await sent('ann@bank.test', 'Typed-1');
-	await withdraw(sender(BANK));
+	await withdraw(sender(BANK), { form: 'f1' });
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 
 	const made = await generate(sender(BANK), check);
 	const claim = (password: string) =>
-		capture(sender(BANK), {
+		send(sender(BANK), {
 			kind: 'register',
 			user: 'ann@bank.test',
 			password,
 			generated: true,
+			form: 'f1',
 		});
 	await claim(made!);
 	await claim('Page-2');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+});
+
+test('one capture per frame and form: the newest is asked about, an answer removes only its own', async () => {
+	const store = storeWith();
+	const login = sender('https://login.bank.example/', 3, BANK);
+	await sent('ann@bank.test', 'Secret-1', sender(BANK), 'login', 'a');
+	await sent('bob@bank.test', 'Secret-2', login, 'login', 'b');
+	const bob = await offerFor(sender(BANK), store, check);
+	expect(bob).toMatchObject({ user: 'bob@bank.test' });
+	await dismiss(sender(BANK), bob?.id);
+	const ann = await offerFor(sender(BANK), store, check);
+	expect(ann).toMatchObject({ user: 'ann@bank.test' });
+	// Withdrawn by another form: still there.
+	await withdraw(sender(BANK), { form: 'other' });
+	expect(await offerFor(sender(BANK), store, check)).toEqual(ann);
+	expect(await answer(sender(BANK), 'p', store)).toBe(null);
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+});
+
+test('a click on a question writes only the capture it showed; a newer one is asked about first', async () => {
+	const store = storeWith();
+	await sent('ann@bank.test', 'Secret-1');
+	const shown: Offer | null = await offerFor(sender(BANK), store, check);
+	// Typing on the question's page replaced what was sent.
+	await sent('ann@bank.test', 'Secret-1-and-more');
+	const again = await write(sender(BANK), 'p', shown?.id, store, check);
+	expect(again).toMatchObject({ kind: 'save', user: 'ann@bank.test' });
+	expect(again?.id).not.toBe(shown?.id);
+	expect(store.save).not.toHaveBeenCalled();
+	// "Not now" for the old question removes nothing newer.
+	await dismiss(sender(BANK), shown?.id);
+	expect(await write(sender(BANK), 'p', again?.id, store, check)).toBe(null);
+	const [draft] = store.save.mock.calls[0];
+	expect(draft.item).toEqual({
+		...login('ann@bank.test', 'Secret-1-and-more', 'https://bank.example'),
+		title: 'bank.example',
+	});
+});
+
+test('Firefox: what a tab keeps is sealed in storage.session, the site and time too', async () => {
+	const restore = firefoxSession();
+	try {
+		const store = storeWith();
+		await sent('ann@bank.test', 'Secret-1');
+		const made = (await generate(sender(BANK), check))!;
+		const raw = JSON.stringify(await fakeBrowser.storage.session.get(null));
+		for (const plain of [
+			'bank.example',
+			'ann@bank.test',
+			'Secret-1',
+			made,
+			'"at"',
+		])
+			expect(raw).not.toContain(plain);
+		expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+			kind: 'save',
+			user: 'ann@bank.test',
+		});
+		await send(sender(BANK), {
+			kind: 'register',
+			user: 'ann@bank.test',
+			password: made,
+			generated: true,
+			form: 'g',
+		});
+		expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+			kind: 'save',
+			user: 'ann@bank.test',
+		});
+	} finally {
+		restore();
+	}
 });

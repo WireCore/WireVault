@@ -10,9 +10,8 @@ import css from './style.css?inline';
 /// The autofill script's overlay: the icon in a field, the list of entries
 /// or the generator, the hint after copying a code, the question to save a
 /// login; and the passkey relay's question. The list holds titles and user
-/// names, so
-/// it lives in a closed shadow root that page scripts cannot read (open in
-/// the e2e build only, for Playwright).
+/// names, so it lives in a closed shadow root that page scripts cannot read
+/// (open in the e2e build only, for Playwright).
 
 /// After a fill: a field not shown stayed empty, the one-time code was
 /// copied.

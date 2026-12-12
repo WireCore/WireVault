@@ -2510,7 +2510,9 @@ never as a page says.
 - **Offers:** the readable login entries whose `url` fields match the frame
   and, in a sub frame, the top page too (a sandboxed frame gets nothing where
   the browser reports the sender's origin). The
-  list shows title and user name only, in a closed shadow root.
+  list shows title and user name only, in a closed shadow root. A foreign
+  frame (one whose own site's entries would not fit the top page) shows no
+  icon.
 - **Fill:** only after the user's trusted click on an entry or the shortcut
   (Ctrl+Shift+L), never on page load, never into hidden fields (`display`,
   `visibility`, zero size, outside the window, `aria-hidden`, covered). The
@@ -2530,10 +2532,20 @@ never as a page says.
   same site only.
 - **Save and update:** after a sign-in, registration or password change form
   was sent, the question to save the login or update the entry with that
-  user name. Only trusted typing or the background's own generated password
-  counts; a page can bring up the question but never write: the write needs
-  the user's trusted click, and what is written comes from the background.
-  "Never on this site" is listed in the popup's settings and can be removed.
+  user name (in any case). Only trusted typing or the background's own
+  generated password counts; the input recorder listens on the window in the
+  capture phase from `document_start`, before any page script, so a page
+  that changes the field after a keystroke gets nothing out. Nothing is kept
+  while locked, from a foreign frame or for a "never" host; one capture per
+  frame and form, for 2 minutes, sealed in `storage.session`. A page can
+  bring up the question but never write: the write needs the user's trusted
+  click on the question for exactly that capture, and what is written comes
+  from the background. If the sign-in form comes back with the same user
+  name, the sign-in failed: no question. From an `http` page an `https`
+  entry of that user is neither updated nor copied (no question), and a
+  `regex` entry of that user is updated only after a second click. Save and
+  update questions are the same size. "Never on this site" is listed in the
+  popup's settings and can be removed.
 - **Generator:** in registration and new-password fields of the page's own
   frames, 20 characters by the web app's defaults.
 - **The WireVault web app itself** (the connected server's origin, in the
@@ -2986,17 +2998,10 @@ failing.
 - **A page sees that the overlay is there.** Its content is in a closed
   shadow root, but the host element is in the page's DOM: a page learns that
   the extension runs, and that a passkey or save question was shown.
-- **A page script can swap typed values.** The recorder of sign-ins listens
-  on the document; a page listener on the window's capture phase runs first
-  and can change the field on each trusted keystroke, so a value the page
-  chose may be offered for saving. It needs the user typing on that page.
-- **The save and update questions differ in size,** so a page that chose the
-  user name can tell whether an entry with that name exists for it (again
-  only after the user typed and sent).
 - **Passkeys:** the page gets a plain object, not a real
   `PublicKeyCredential` (`instanceof` is false); the UV flag is always set,
   although the extension asks for no PIN or biometric at that moment; the
   signature counter is always 0 (as with synced passkeys), so a relying party
   cannot spot a cloned passkey by its counter.
-- **`regex` entries on an `http` page** always ask before filling and are
-  never updated from there.
+- **`regex` entries on an `http` page** always ask before filling and before
+  an update from there.

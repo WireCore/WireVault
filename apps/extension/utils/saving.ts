@@ -14,7 +14,7 @@ import {
 	type Checks,
 } from './candidates';
 import { forgetGenerated, wasGenerated } from './generator';
-import { idbItem } from './idb';
+import { addNever, isNever } from './never';
 import { onServer } from './session';
 import { tabSecrets } from './tabSecrets';
 
@@ -33,8 +33,15 @@ export type Offer = (
 			vaults: { id: string; name: string }[];
 			vault: string;
 	  }
-	| { kind: 'update' }
+	| {
+			kind: 'update';
+			// A regex entry on an http page (it does not say its scheme):
+			// asks again before it updates.
+			downgrade?: 'regex';
+	  }
 ) & {
+	// The capture asked about: the answer acts on that one only.
+	id: string;
 	host: string;
 	user: string;
 	// The entry changed meanwhile (409): it was read again, asked again.
@@ -56,37 +63,58 @@ type Capture = {
 	pages: string[];
 	site: string;
 	at: number;
+	// New with every capture: what a question showed.
+	id: string;
+	// The frame and its form ("frameId:form"): one capture each.
+	slot: string;
 };
 
 // From the last update.
 const KEEP_MS = 2 * 60_000;
-// Per tab in `storage.session` (utils/tabSecrets.ts): what a page sent
-// before it was left is still there when the browser stopped the service
-// worker meanwhile.
-const captures = tabSecrets<Capture>('capture');
-// Changes in the order they came; readers wait for the last (a generated
-// password is checked in `storage.session` first).
-let capturing: Promise<void> = Promise.resolve();
-const queue = (change: () => Promise<unknown>) =>
-	(capturing = capturing.then(change).then(
-		() => {},
-		() => {}
-	));
+// Per tab in `storage.session` (utils/tabSecrets.ts), the newest last: what
+// a page sent before it was left is still there when the browser stopped
+// the service worker meanwhile.
+const captures = tabSecrets<Capture[]>('capture');
+// Reads and changes in the order they came: a lock or a closed tab forgets
+// what came before it; readers see what was sent before them.
+let last: Promise<unknown> = Promise.resolve();
+function queue<T>(job: () => Promise<T>): Promise<T | undefined> {
+	const run = last.then(job).catch(() => undefined);
+	last = run;
+	return run;
+}
 
-// The hosts the user said "never" for: the extension's IndexedDB, not
-// `storage.local` (content scripts could read that list of sites).
-const never = idbItem<string[]>('never');
+// The tab's captures within 2 minutes; expired ones leave storage.session.
+async function live(tabId: number) {
+	const all = (await captures.get(tabId).catch(() => null)) ?? [];
+	const kept = all.filter((c) => Date.now() - c.at < KEEP_MS);
+	if (kept.length < all.length) await persist(tabId, kept);
+	return kept;
+}
+const persist = (tabId: number, kept: Capture[]) =>
+	kept.length ? captures.set(tabId, kept) : captures.remove(tabId);
+// The capture of `slot` replaced (or removed: none), now the newest.
+async function put(tabId: number, slot: string, capture?: Capture) {
+	const others = (await live(tabId)).filter((c) => c.slot !== slot);
+	await persist(tabId, capture ? [...others, capture] : others);
+}
+const slotOf = (sender: Browser.runtime.MessageSender, form: unknown) =>
+	`${sender.frameId ?? 0}:${typeof form === 'string' ? form.slice(0, 64) : ''}`;
 
 /// Keeps what a frame's form holds for its tab (the content script sends
-/// it when the user paused typing and when the form is sent), 2 minutes
-/// from the last time. A generated claim that no longer holds (the page
-/// changed the field) drops what was kept. Nothing on the WireVault web app
-/// itself. Settles once done.
+/// it while the user types and when the form is sent), 2 minutes from the
+/// last time, one per frame and form. Nothing on the WireVault web app
+/// itself, nothing while locked, nothing from a foreign frame (the frame
+/// rule of filling: no entry would be saved there) and nothing for a host
+/// that asks no more. A generated claim that no longer holds (the page
+/// changed the field) drops what the form had sent. Settles once done.
 export function capture(
 	sender: Browser.runtime.MessageSender,
-	message: unknown
+	message: unknown,
+	check: Checks,
+	unlocked: () => Promise<boolean>
 ) {
-	const { kind, user, password, generated } = (message ?? {}) as Record<
+	const { kind, user, password, generated, form } = (message ?? {}) as Record<
 		string,
 		unknown
 	>;
@@ -104,33 +132,47 @@ export function capture(
 		user.length > 256 ||
 		password.length > 1024
 	)
-		return capturing;
+		return Promise.resolve();
+	const slot = slotOf(sender, form);
 	return queue(async () => {
-		if (await onServer(sender)) return;
+		if (
+			(await onServer(sender)) ||
+			!(await unlocked()) ||
+			!(await ownFrame(pages, check)) ||
+			(await isNever(new URL(pages[0]).hostname))
+		)
+			return;
 		// Not typed but filled: only the password generated for this tab
 		// and site.
 		if (
 			generated !== undefined &&
 			!(await wasGenerated(sender, password).catch(() => false))
 		)
-			return captures.remove(tabId);
-		await captures.set(tabId, {
+			return put(tabId, slot);
+		await put(tabId, slot, {
 			kind,
 			user: user.trim(),
 			password,
 			pages,
 			site,
 			at,
+			id: crypto.randomUUID(),
+			slot,
 		});
 	});
 }
 
-/// The page changed a typed password after it was sent: nothing is kept.
-export function withdraw(sender: Browser.runtime.MessageSender) {
+/// The page changed a typed password of that form after it was sent: what
+/// it sent is not kept.
+export function withdraw(
+	sender: Browser.runtime.MessageSender,
+	message: unknown
+) {
 	const tabId = sender.tab?.id;
+	const { form } = (message ?? {}) as { form?: unknown };
 	return tabId === undefined
-		? capturing
-		: queue(() => captures.remove(tabId));
+		? Promise.resolve()
+		: queue(() => put(tabId, slotOf(sender, form)));
 }
 
 /// The tab closed, or the vault locked.
@@ -138,19 +180,28 @@ export const forgetCapture = (tabId: number) =>
 	queue(() => captures.remove(tabId));
 export const forgetCaptures = () => queue(() => captures.clear());
 
-// What the tab kept, for its top frame on the same site.
-async function kept(sender: Browser.runtime.MessageSender) {
-	await capturing;
-	const tabId = sender.tab?.id;
-	const found =
-		tabId === undefined
-			? null
-			: await captures.get(tabId).catch(() => null);
-	if (!found || Date.now() - found.at >= KEEP_MS) return undefined;
-	return sender.frameId === 0 && found.site === siteOf(sender)
-		? found
-		: undefined;
-}
+// Removes capture `id`, not a newer one that replaced it.
+const forget = (tabId: number, id: string) =>
+	queue(async () => {
+		const all = await live(tabId);
+		if (all.some((c) => c.id === id))
+			await persist(
+				tabId,
+				all.filter((c) => c.id !== id)
+			);
+	});
+
+// What the tab kept for its top frame on the same site: capture `id`, or
+// without one the newest.
+const kept = (sender: Browser.runtime.MessageSender, id?: unknown) =>
+	queue(async () => {
+		const tabId = sender.tab?.id;
+		if (tabId === undefined || sender.frameId !== 0) return undefined;
+		const site = siteOf(sender);
+		return (await live(tabId))
+			.filter((c) => c.site === site && (id === undefined || c.id === id))
+			.at(-1);
+	});
 
 /// Whether the sender's tab kept something to ask about.
 export const pending = async (sender: Browser.runtime.MessageSender) =>
@@ -158,6 +209,8 @@ export const pending = async (sender: Browser.runtime.MessageSender) =>
 
 const role = (item: ItemJs, name: string) =>
 	str(fieldsOf(item).find((f) => f.role === name));
+// User names as people type them: in any case.
+const sameUser = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 // `values` by field role, or by type for fields without one (url).
 export const withValues = (item: ItemJs, values: Record<string, string>) => ({
@@ -173,43 +226,61 @@ export const withValues = (item: ItemJs, values: Record<string, string>) => ({
 
 type Decision = { found: Capture; offer: Offer; entry?: DecryptedItem };
 
-// The question for the sender's tab, from what it kept; drops what needs
-// none: "never" for the host, a frame the new entry would not fit by the
-// rules of filling (a foreign frame), an entry that has this password. A
-// change form without a user name updates the site's only entry.
+// The question about capture `id` (else the newest) of the sender's tab;
+// drops what needs none: "never" for the host, a frame the new entry would
+// not fit by the rules of filling (a foreign frame), an entry of that user
+// that has this password, or only https entries of that user on an http
+// page (no update over them, no http copy beside them). A change form
+// without a user name updates the site's only entry; without a user name
+// otherwise, the entry without one.
 async function decide(
 	sender: Browser.runtime.MessageSender,
 	store: Store,
-	check: Checks
+	check: Checks,
+	id?: unknown
 ): Promise<Decision | null> {
-	const found = await kept(sender);
+	const found = await kept(sender, id);
 	if (!found) return null;
 	const drop = () => {
-		void forgetCapture(sender.tab!.id!);
+		void forget(sender.tab!.id!, found.id);
 		return null;
 	};
 	const { hostname } = new URL(found.pages[0]);
-	if ((await never.getValue())?.includes(hostname)) return drop();
+	if (await isNever(hostname)) return drop();
 	if (!(await ownFrame(found.pages, check))) return drop();
-	// Not an https entry from an http page: there anyone on the network
-	// could send the form.
-	const fitting = (await candidates(store.items.values(), found.pages, check))
-		.filter((c) => !c.downgrade)
-		.map((c) => store.items.get(c.id)!);
+	const fitting = (
+		await candidates(store.items.values(), found.pages, check)
+	).map((c) => ({ c, e: store.items.get(c.id)! }));
 	const same =
-		found.kind === 'change' && !found.user
-			? fitting.length === 1
-				? fitting
-				: []
-			: fitting.filter((e) => role(e.item, 'username') === found.user);
-	if (same.some((e) => role(e.item, 'password') === found.password))
+		found.kind === 'change' && !found.user && fitting.length === 1
+			? fitting
+			: fitting.filter(({ e }) =>
+					sameUser(role(e.item, 'username'), found.user)
+				);
+	if (same.some(({ e }) => role(e.item, 'password') === found.password))
 		return drop();
-	const shown = { host: hostname, user: found.user };
+	const shown = { id: found.id, host: hostname, user: found.user };
 	if (same.length) {
-		const entry = same.find((e) => canWrite(store.vaults, e.vaultId));
-		if (!entry) return drop();
-		const user = found.user || role(entry.item, 'username');
-		return { found, entry, offer: { ...shown, user, kind: 'update' } };
+		// Never an https entry from an http page: there anyone on the
+		// network could send the form. A regex entry asks first.
+		const writable = same.filter(({ e }) =>
+			canWrite(store.vaults, e.vaultId)
+		);
+		const target =
+			writable.find(({ c }) => !c.downgrade) ??
+			writable.find(({ c }) => c.downgrade === 'regex');
+		if (!target) return drop();
+		const user = found.user || role(target.e.item, 'username');
+		return {
+			found,
+			entry: target.e,
+			offer: {
+				...shown,
+				user,
+				kind: 'update',
+				...(target.c.downgrade ? { downgrade: 'regex' as const } : {}),
+			},
+		};
 	}
 	const vault = targetVault(store.vaults);
 	if (!vault) return drop();
@@ -226,36 +297,48 @@ export const offerFor = async (
 	check: Checks
 ) => (await decide(sender, store, check))?.offer ?? null;
 
+// A save that hangs (no answer from the server) holds its tab so long.
+const WRITE_LIMIT_MS = 30_000;
 // The tabs whose save runs.
-const writing = new Set<number>();
+const writing = new Map<number, object>();
 
-/// After the user's trusted click: saves the kept login into `vault` (if
-/// offered, else the default) or updates the entry the background found
-/// (If-Match, the old version goes to the history). Null when done; else
-/// the question again, with what happened. A second click while the tab's
-/// save runs writes nothing more.
+/// After the user's trusted click on the question about capture `id`:
+/// saves it into `vault` (if offered, else the default) or updates the
+/// entry the background found (If-Match, the old version goes to the
+/// history). Null when done; else the question again, with what happened,
+/// or about a newer capture (nothing written then). A second click while
+/// the tab's save runs writes nothing more.
 export function write(
 	sender: Browser.runtime.MessageSender,
 	vault: unknown,
+	id: unknown,
 	store: Store,
 	check: Checks
 ): Promise<Offer | null> {
 	const tabId = sender.tab?.id;
 	if (tabId === undefined || writing.has(tabId)) return Promise.resolve(null);
-	writing.add(tabId);
-	return writeOnce(sender, vault, store, check).finally(() =>
-		writing.delete(tabId)
-	);
+	const mine = {};
+	writing.set(tabId, mine);
+	const release = () => {
+		if (writing.get(tabId) === mine) writing.delete(tabId);
+	};
+	const limit = setTimeout(release, WRITE_LIMIT_MS);
+	return writeOnce(sender, vault, id, store, check).finally(() => {
+		clearTimeout(limit);
+		release();
+	});
 }
 
 async function writeOnce(
 	sender: Browser.runtime.MessageSender,
 	vault: unknown,
+	id: unknown,
 	store: Store,
 	check: Checks
 ): Promise<Offer | null> {
-	const decided = await decide(sender, store, check);
-	if (!decided) return null;
+	const decided =
+		typeof id === 'string' ? await decide(sender, store, check, id) : null;
+	if (!decided) return offerFor(sender, store, check);
 	const { found, offer, entry } = decided;
 	try {
 		if (entry) {
@@ -280,38 +363,36 @@ async function writeOnce(
 		const code = errorCode(error) ?? 'generic';
 		if (code === 'S-CF') {
 			const again = await offerFor(sender, store, check);
-			return again && { ...again, changed: true };
+			return again?.kind === 'update'
+				? { ...again, changed: true }
+				: again;
 		}
 		const details = (error as { body?: { details?: unknown } }).body
 			?.details;
 		return { ...offer, error: { code, details } };
 	}
-	await forgetCapture(sender.tab!.id!);
+	await forget(sender.tab!.id!, found.id);
 	// Saved: the generated password is used up.
-	await forgetGenerated(sender.tab!.id!);
+	await forgetGenerated(sender.tab!.id!, found.password);
 	return null;
 }
 
-/// "Never for this site": the host of what the tab kept asks no more.
-export async function neverHere(sender: Browser.runtime.MessageSender) {
-	const found = await kept(sender);
+/// "Never for this site": the host of capture `id` asks no more.
+export async function neverHere(
+	sender: Browser.runtime.MessageSender,
+	id: unknown
+) {
+	const found = typeof id === 'string' && (await kept(sender, id));
 	if (!found) return;
-	void forgetCapture(sender.tab!.id!);
-	const host = new URL(found.pages[0]).hostname;
-	const hosts = (await never.getValue()) ?? [];
-	if (!hosts.includes(host)) await never.setValue([...hosts, host]);
+	void forget(sender.tab!.id!, found.id);
+	await addNever(new URL(found.pages[0]).hostname);
 }
 
-/// The hosts that ask no more, for the popup's settings (the extension's
-/// pages share the background's IndexedDB).
-export const neverHosts = async () => (await never.getValue()) ?? [];
-
-/// Taken off the list: `host` asks again.
-export async function askAgain(host: string) {
-	await never.setValue((await neverHosts()).filter((h) => h !== host));
-}
-
-/// "Not now".
-export async function dismiss(sender: Browser.runtime.MessageSender) {
-	if (await kept(sender)) await forgetCapture(sender.tab!.id!);
+/// "Not now" for capture `id`.
+export async function dismiss(
+	sender: Browser.runtime.MessageSender,
+	id: unknown
+) {
+	const found = typeof id === 'string' && (await kept(sender, id));
+	if (found) await forget(sender.tab!.id!, found.id);
 }

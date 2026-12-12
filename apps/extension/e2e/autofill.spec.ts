@@ -746,14 +746,15 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 			}, ads)
 		).toEqual([]);
 
+		// No icon in the foreign frame: nothing would be offered there.
 		await page.goto(at('bank.example', 'iframe.html'));
 		await settled(worker, page, 2);
 		const frame = page.frameLocator('#frame');
 		await frame.locator('#user').click();
-		await press(frame.locator('wirevault-menu [data-testid="menu-icon"]'));
+		await page.waitForTimeout(1000);
 		await expect(
-			frame.locator('wirevault-menu [data-testid="menu-empty"]')
-		).toBeVisible();
+			frame.locator('wirevault-menu [data-testid="menu-icon"]')
+		).toHaveCount(0);
 		await expect(frame.locator('#user')).toHaveValue('');
 		await expect(frame.locator('#pass')).toHaveValue('');
 		expect(errors).toEqual([]);

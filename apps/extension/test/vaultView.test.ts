@@ -7,7 +7,8 @@ import type { DecryptedItem } from '@wirevault/client/stores/items';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { i18n } from '../utils/i18n';
 import { passkeysOff, passkeysOn } from '../utils/passkeys';
-import { neverHosts } from '../utils/saving';
+import * as never from '../utils/never';
+import { neverHosts } from '../utils/never';
 import ItemFields from '@wirevault/ui/ItemFields.vue';
 import VaultView from '../entrypoints/popup/VaultView.vue';
 import { idbItem, resetIdb } from './idbMemory';
@@ -171,4 +172,49 @@ test('an item saved into the list later is matched against the page too', async 
 		expect(rows[0].text()).toContain('Bank');
 		expect(rows[0].find('[data-testid="on-page"]').exists()).toBe(true);
 	});
+});
+
+test('the never list says when it cannot be read or changed', async () => {
+	await idbItem<string[]>('never').setValue(['bank.example']);
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const wrapper = mount(VaultView, {
+		props: { server: 'http://localhost:8080', offline: false },
+		global: { plugins: [pinia, i18n] },
+	});
+	await vi.waitFor(async () => {
+		await flushPromises();
+		expect(wrapper.find('[data-testid="never-host"]').exists()).toBe(true);
+	});
+	const remove = vi
+		.spyOn(never, 'askAgain')
+		.mockRejectedValueOnce(new Error('IndexedDB'));
+	await wrapper.find('[data-testid="never-remove"]').trigger('click');
+	await flushPromises();
+	expect(remove).toHaveBeenCalledWith('bank.example');
+	expect(wrapper.find('[data-testid="never-error"]').text()).toContain(
+		'could not'
+	);
+	expect(wrapper.find('[data-testid="never-host"]').text()).toBe(
+		'bank.example'
+	);
+	remove.mockRestore();
+
+	const read = vi
+		.spyOn(never, 'neverHosts')
+		.mockRejectedValueOnce(new Error('IndexedDB'));
+	const again = mount(VaultView, {
+		props: { server: 'http://localhost:8080', offline: false },
+		global: { plugins: [pinia, i18n] },
+	});
+	await vi.waitFor(async () => {
+		await flushPromises();
+		expect(again.find('[data-testid="never-error"]').exists()).toBe(true);
+	});
+	// The rest of the settings still loads.
+	expect(
+		again.find<HTMLInputElement>('input[data-testid="passkeys-on"]').element
+			.checked
+	).toBe(true);
+	read.mockRestore();
 });

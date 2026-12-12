@@ -18,7 +18,9 @@ export type Submitted = {
 // script set could test guesses against the stored one (no question when
 // equal), and an autofilled one equals it anyway. Or the field was filled
 // by the generator, which the background checks. Only the values count:
-// a page may send the form by script (`requestSubmit`).
+// a page may send the form by script (`requestSubmit`). A page script that
+// changes the value after a keystroke changes it away from the typed one:
+// the recorder sees each keystroke first (watchSubmit).
 function submitted(
 	form: DetectedForm,
 	typed: WeakMap<HTMLInputElement, string>,
@@ -58,37 +60,61 @@ function formOf(forms: DetectedForm[], el: Node) {
 }
 
 /// Calls `send` with what a sign-in, registration or change form holds whose
-/// password the user typed (or the generator filled): 300 ms after the user
-/// paused typing or after a fill (`final` false: a page left while the
-/// browser stopped the service worker loses its last message), and when it
-/// is submitted, a button of it is clicked (forms that send by script) or
-/// the page is left (`final` true). With null once a password that went out
-/// is no longer the typed or filled one (the page changed it): the
-/// background drops it. Returns how to mark a field the generator filled.
+/// password the user typed (or the generator filled), with the form's name
+/// (the background keeps one per frame and form): at once on the first
+/// keystroke or fill, then at most every 300 ms while the typing goes on,
+/// its last value included (`final` false: a page left while the browser
+/// stopped the service worker loses its last message, a fast typist's
+/// first one starts the worker); and when it is submitted, a button of it
+/// is clicked (forms that send by script) or the page is left (`final`
+/// true). With null once a password that went out is no longer the typed or
+/// filled one (the page changed it): the background drops it. Listens on
+/// `win` in the capture phase, where the content script comes first
+/// (document_start, before any page script adds a listener there). Returns
+/// how to mark a field the generator filled.
 export function watchSubmit(
-	doc: Document,
+	win: Window,
 	forms: () => DetectedForm[],
-	send: (found: Submitted | null, final: boolean) => void
+	send: (found: Submitted | null, final: boolean, form: string) => void
 ) {
 	// Each field's value after the user's last own input (trusted events).
 	const typed = new WeakMap<HTMLInputElement, string>();
 	const filled = new WeakSet<HTMLInputElement>();
 	// The password fields whose value went out.
 	const out = new WeakSet<HTMLInputElement>();
+	// A name per password field (its form), unique across this page's loads.
+	const names = new WeakMap<HTMLInputElement, string>();
+	const page = Math.random().toString(36).slice(2, 10);
+	let count = 0;
+	const nameOf = (field: HTMLInputElement) => {
+		let name = names.get(field);
+		if (!name) names.set(field, (name = `${page}:${count++}`));
+		return name;
+	};
 	const take = (form: DetectedForm | undefined, final: boolean) => {
 		const field = form && passwordOf(form);
 		if (!form || !field) return;
 		const found = submitted(form, typed, filled);
 		if (found) out.add(field);
 		else if (!out.delete(field)) return;
-		send(found, final);
+		send(found, final, nameOf(field));
 	};
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const soon = () => {
-		clearTimeout(timer);
-		timer = setTimeout(() => forms().forEach((f) => take(f, false)), 300);
+	let more = false;
+	const now = () => forms().forEach((f) => take(f, false));
+	const tick = () => {
+		timer = more ? setTimeout(tick, 300) : undefined;
+		if (more) now();
+		more = false;
 	};
-	doc.addEventListener(
+	const soon = () => {
+		if (timer !== undefined) more = true;
+		else {
+			now();
+			timer = setTimeout(tick, 300);
+		}
+	};
+	win.addEventListener(
 		'input',
 		(event) => {
 			const field = event.composedPath()[0];
@@ -99,12 +125,12 @@ export function watchSubmit(
 		},
 		true
 	);
-	doc.addEventListener(
+	win.addEventListener(
 		'submit',
 		(event) => take(formOf(forms(), event.target as Node), true),
 		true
 	);
-	doc.addEventListener(
+	win.addEventListener(
 		'click',
 		(event) => {
 			const target = event.composedPath()[0];
@@ -117,7 +143,7 @@ export function watchSubmit(
 		},
 		true
 	);
-	doc.defaultView?.addEventListener('pagehide', () =>
+	win.addEventListener('pagehide', () =>
 		forms().forEach((f) => take(f, true))
 	);
 	return (field: HTMLInputElement) => {

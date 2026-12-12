@@ -8,7 +8,9 @@
 
 	// The question after a sign-in (utils/saving.ts), in the overlay's
 	// shadow root: save the login or update the entry's password. Only the
-	// user's own click (the overlay's click gate) saves.
+	// user's own click (the overlay's click gate) saves. Both questions are
+	// the same size (a page could probe where the dialog covers it, and
+	// learn whether an entry exists for a user name it chose).
 	const props = defineProps<{ offer: Offer }>();
 	const emit = defineEmits<{
 		save: [vault: string];
@@ -46,12 +48,21 @@
 	// After the first answer until the background's reply: a double click
 	// saves once. The question again (changed, refused) takes a click again.
 	const busy = ref(false);
+	// A regex entry on an http page: the first click asks, the next one
+	// (after the overlay settled again) updates.
+	const asking = ref(false);
 	watch(
 		() => props.offer,
-		() => (busy.value = false)
+		() => {
+			busy.value = false;
+			asking.value = false;
+		}
 	);
 	function confirm(event: MouseEvent) {
 		if (busy.value || !trusted(event)) return;
+		if (props.offer.kind === 'update' && props.offer.downgrade) {
+			if (!asking.value) return void (asking.value = true);
+		}
 		busy.value = true;
 		emit('save', vault.value);
 	}
@@ -81,17 +92,21 @@
 		<Alert v-if="offer.changed" status="warn" data-testid="save-changed">{{
 			t('save.changed')
 		}}</Alert>
+		<Alert v-if="asking" status="warn" data-testid="save-downgrade">{{
+			t('save.downgradeRegex')
+		}}</Alert>
 		<Alert v-if="error" status="danger" data-testid="save-error">{{
 			error
 		}}</Alert>
+		<!-- Its place kept where there is no choice: the same size. -->
 		<NativeSelect
-			v-if="vaults.length > 1"
 			v-model="vault"
 			:items="vaults"
 			:aria-label="t('save.vault')"
+			:class="{ invisible: vaults.length < 2 }"
 			data-testid="save-vault"
 		/>
-		<div class="flex flex-wrap gap-2">
+		<div class="flex flex-col gap-2">
 			<Button
 				data-testid="save-confirm"
 				:disabled="busy"

@@ -114,3 +114,13 @@ test('a click refused on a hidden overlay says so in the menu', async () => {
 	);
 	wrapper.unmount();
 });
+
+test('the generator has its own name, not the list of entries', async () => {
+	const { view, wrapper } = overlay(null);
+	view.generate = true;
+	await nextTick();
+	const dialog = wrapper.find('[role="dialog"]');
+	expect(dialog.attributes('aria-label')).toBe('Password generator');
+	expect(dialog.find('[data-testid="menu-generate"]').exists()).toBe(true);
+	wrapper.unmount();
+});

@@ -24,7 +24,9 @@ function focused() {
 }
 
 // Registered at runtime on every page and frame once the user granted
-// `<all_urls>` (entrypoints/background.ts). Finds the sign-in forms, asks
+// `<all_urls>` (entrypoints/background.ts), at document_start: the user's
+// typing is recorded before any page script can listen (utils/forms/
+// submit.ts); the rest starts with the DOM. Finds the sign-in forms, asks
 // the background which entries fit this frame and fills one after the user
 // picked it; after a sign-in, the top frame shows the question to save. It
 // reads no storage, and the background takes the frame's address from the
@@ -44,6 +46,8 @@ export default defineContentScript({
 		// This page sent a sign-in form and stays (a script signs in): the
 		// question comes once the form is gone.
 		let sent = false;
+		// The question shown; the answers name its capture.
+		let offered: Offer | null = null;
 		// Cut off from the extension (send).
 		let gone = false;
 
@@ -80,12 +84,13 @@ export default defineContentScript({
 
 		// What the user sent; `mark` notes a field the generator filled.
 		const mark = watchSubmit(
-			document,
+			window,
 			() => forms,
-			(found, final) => {
-				if (!found) return void send({ type: 'wirevault:withdraw' });
+			(found, final, form) => {
+				if (!found)
+					return void send({ type: 'wirevault:withdraw', form });
 				if (final) sent = window === window.top;
-				void send({ type: 'wirevault:submitted', ...found });
+				void send({ type: 'wirevault:submitted', ...found, form });
 			}
 		);
 
@@ -109,8 +114,9 @@ export default defineContentScript({
 						void respond({ type: 'wirevault:save', vault }),
 					never: () => void respond({ type: 'wirevault:never' }),
 					dismiss: () => {
-						shown?.offer(null);
-						void send({ type: 'wirevault:dismiss' });
+						const id = offered?.id;
+						void show(null);
+						void send({ type: 'wirevault:dismiss', id });
 					},
 				});
 				return shown;
@@ -218,15 +224,33 @@ export default defineContentScript({
 			if (hints.length) shown?.hint(at.field, hints);
 		}
 
+		// A sign-in form still shows that user name: the sign-in failed (the
+		// page came again, or rendered the form anew), so no question.
+		const failed = (user: string) =>
+			!!user &&
+			forms.some(
+				(f) =>
+					f.kind === 'login' &&
+					f.username?.value.trim().toLowerCase() ===
+						user.toLowerCase()
+			);
+		async function show(found: Offer | null) {
+			offered = found;
+			(found ? await loadMenu() : shown)?.offer(found);
+		}
 		// The question to save a login this tab sent (top frame only).
 		async function offer() {
 			const found = await send<Offer | null>({ type: 'wirevault:offer' });
-			if (found) (await loadMenu())?.offer(found);
+			if (found && !failed(found.user)) await show(found);
 		}
-		// The user's answer; the background's reply: done (null) or the
-		// question again (changed meanwhile, refused).
+		// The user's answer to the question shown; the background's reply:
+		// done (null) or the question again (changed meanwhile, refused, a
+		// newer capture).
 		async function respond(message: object) {
-			shown?.offer((await send<Offer | null>(message)) ?? null);
+			await show(
+				(await send<Offer | null>({ ...message, id: offered?.id })) ??
+					null
+			);
 		}
 
 		// Ctrl+Shift+L, in the frame with the focus: the only entry fills
@@ -289,6 +313,7 @@ export default defineContentScript({
 				sent = false;
 				void offer();
 			}
+			if (offered && failed(offered.user)) void show(null);
 			// A field focused before it was found (autofocus).
 			const active = focused();
 			if (formOf(active) && anchor?.field !== active)
@@ -310,86 +335,97 @@ export default defineContentScript({
 			);
 		}
 
-		// Now and for forms that scripts render later.
-		const rescan = watchPage(document, scan);
-		rescan();
-		// After a sign-in that loaded this page.
-		if (window === window.top) void offer();
+		// The rest once the DOM is there.
+		if (document.readyState === 'loading')
+			document.addEventListener('DOMContentLoaded', start, {
+				once: true,
+			});
+		else start();
+		function start() {
+			// Now and for forms that scripts render later.
+			const rescan = watchPage(document, scan);
+			rescan();
+			// After a sign-in that loaded this page.
+			if (window === window.top) void offer();
 
-		// The icon follows the focus; anything else closes the overlay.
-		const inMenu = (event: Event) =>
-			!!shown?.host && event.composedPath().includes(shown.host);
-		document.addEventListener(
-			'focusin',
-			(event) => {
-				const target = event.composedPath()[0];
-				if (inMenu(event)) return;
-				// A field in a shadow root no scan has seen yet.
-				if (target instanceof HTMLInputElement && !formOf(target))
-					rescan();
-				if (formOf(target)) attach(target as HTMLInputElement);
-				else shown?.hide();
-			},
-			true
-		);
-		// The keyboard on the field: arrow down opens the list and moves into
-		// it, Escape closes it. Only the user's keys (no page script).
-		document.addEventListener(
-			'keydown',
-			(event) => {
-				if (
-					!event.isTrusted ||
-					event.composedPath()[0] !== anchor?.field
-				)
-					return;
-				if (
-					event.key === 'ArrowDown' &&
-					!event.altKey &&
-					!event.ctrlKey &&
-					!event.metaKey &&
-					!event.shiftKey
-				)
-					void open(undefined, true);
-				else if (event.key === 'Escape') shown?.close();
-			},
-			true
-		);
-		document.addEventListener(
-			'pointerdown',
-			(event) => {
-				if (!inMenu(event) && event.composedPath()[0] !== anchor?.field)
-					shown?.hide();
-			},
-			true
-		);
+			// The icon follows the focus; anything else closes the overlay.
+			const inMenu = (event: Event) =>
+				!!shown?.host && event.composedPath().includes(shown.host);
+			document.addEventListener(
+				'focusin',
+				(event) => {
+					const target = event.composedPath()[0];
+					if (inMenu(event)) return;
+					// A field in a shadow root no scan has seen yet.
+					if (target instanceof HTMLInputElement && !formOf(target))
+						rescan();
+					if (formOf(target)) attach(target as HTMLInputElement);
+					else shown?.hide();
+				},
+				true
+			);
+			// The keyboard on the field: arrow down opens the list and moves into
+			// it, Escape closes it. Only the user's keys (no page script).
+			document.addEventListener(
+				'keydown',
+				(event) => {
+					if (
+						!event.isTrusted ||
+						event.composedPath()[0] !== anchor?.field
+					)
+						return;
+					if (
+						event.key === 'ArrowDown' &&
+						!event.altKey &&
+						!event.ctrlKey &&
+						!event.metaKey &&
+						!event.shiftKey
+					)
+						void open(undefined, true);
+					else if (event.key === 'Escape') shown?.close();
+				},
+				true
+			);
+			document.addEventListener(
+				'pointerdown',
+				(event) => {
+					if (
+						!inMenu(event) &&
+						event.composedPath()[0] !== anchor?.field
+					)
+						shown?.hide();
+				},
+				true
+			);
 
-		// The background passes on the shortcut and says when the vault was
-		// unlocked for this frame; the e2e specs ask what it found.
-		browser.runtime.onMessage.addListener(
-			(message: { type?: string }, _sender, reply) => {
-				if (message?.type === 'wirevault:shortcut')
-					void shortcut().catch(() => {});
-				if (message?.type === 'wirevault:unlocked' && anchor)
-					void loadMenu()
-						.then((m) => m?.show(anchor!.field))
-						.then(() => open())
-						.catch(() => {});
-				if (
-					!import.meta.env.WIREVAULT_E2E ||
-					message?.type !== 'wirevault:forms'
-				)
-					return;
-				reply({
-					forms: forms.map((f) => ({
-						kind: f.kind,
-						username: name(f.username),
-						password: name(f.password),
-						newPassword: name(f.newPassword),
-						code: name(f.code),
-					})),
-					answer,
-				});
-			}
-		);
+			// The background passes on the shortcut and says when the vault was
+			// unlocked for this frame; the e2e specs ask what it found.
+			browser.runtime.onMessage.addListener(
+				(message: { type?: string }, _sender, reply) => {
+					if (message?.type === 'wirevault:shortcut')
+						void shortcut().catch(() => {});
+					if (message?.type === 'wirevault:unlocked' && anchor)
+						void loadMenu()
+							.then((m) => m?.show(anchor!.field))
+							.then(() => open())
+							.catch(() => {});
+					if (
+						!import.meta.env.WIREVAULT_E2E ||
+						message?.type !== 'wirevault:forms'
+					)
+						return;
+					reply({
+						forms: forms.map((f) => ({
+							kind: f.kind,
+							username: name(f.username),
+							password: name(f.password),
+							newPassword: name(f.newPassword),
+							code: name(f.code),
+						})),
+						answer,
+					});
+				}
+			);
+		}
 	},
 });

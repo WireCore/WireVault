@@ -25,6 +25,7 @@
 	"items": "Items",
 	"neverSave": "Never save for",
 	"neverRemove": "Remove {host}",
+	"neverFailed": "The list could not be read or changed. Try again.",
 	"remove": "Remove",
 	"passkeysOn": "Passkeys with WireVault",
 	"passkeysOff": "No passkeys with WireVault on",
@@ -38,7 +39,8 @@
 		"copied": "One-time code copied. It leaves the clipboard in 30 seconds.",
 		"unseen": "A field is not in view right now and stayed empty. Scroll to it and pick the entry there again.",
 		"refused": "Click refused: the page hides or alters the WireVault menu.",
-		"generate": "Generate a secure password"
+		"generate": "Generate a secure password",
+		"generator": "Password generator"
 	},
 	"save": {
 		"save": "Save this login?",
@@ -48,7 +50,8 @@
 		"never": "Never for this site",
 		"notNow": "Not now",
 		"vault": "Vault",
-		"changed": "The entry was changed meanwhile. Update it with this password anyway?"
+		"changed": "The entry was changed meanwhile. Update it with this password anyway?",
+		"downgradeRegex": "The entry only matches this page by a pattern that does not require https, and this page uses http. Click again to update it anyway."
 	},
 	"passkey": {
 		"save": "Save the passkey in WireVault?",

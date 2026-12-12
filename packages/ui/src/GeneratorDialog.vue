@@ -10,18 +10,19 @@
 	} from '@wirecore/wirelayer-vue';
 	import type { GeneratedJs } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import { PASSWORD_DEFAULTS } from './generatorDefaults';
 
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ apply: [value: string] }>();
 	const { t } = useI18n();
 
 	const mode = ref<'password' | 'passphrase'>('password');
-	const length = ref('20');
-	const lower = ref(true);
-	const upper = ref(true);
-	const digits = ref(true);
-	const symbols = ref(true);
-	const avoidAmbiguous = ref(false);
+	const length = ref(String(PASSWORD_DEFAULTS.length));
+	const lower = ref(PASSWORD_DEFAULTS.lower);
+	const upper = ref(PASSWORD_DEFAULTS.upper);
+	const digits = ref(PASSWORD_DEFAULTS.digits);
+	const symbols = ref(PASSWORD_DEFAULTS.symbols);
+	const avoidAmbiguous = ref(PASSWORD_DEFAULTS.avoidAmbiguous);
 	const words = ref('5');
 	const separator = ref('-');
 	const capitalize = ref(false);
