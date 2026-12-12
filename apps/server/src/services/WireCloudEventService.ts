@@ -617,14 +617,14 @@ async function applySnapshot(issuer: string, event: WireCloudEvent) {
 			{ ...committed, timeout: 600_000 }
 		);
 	}
-	await expireReadOnly();
 }
 
 /// The end of the read-only time (`READ_ONLY_DAYS`): in every organisation
 /// suspended at or before `now` minus 30 days the active members (never a
 /// service account) become dormant like after a revocation, without
 /// `revokedAt`, so that no booking end wakes them; a sign-in after a new
-/// booking does. Runs after every snapshot, at the start and daily. One
+/// booking does. Runs after every snapshot (once it is taken), at the start
+/// and daily. One
 /// transaction per organisation (`lockOrg` → `WcPlan` → members). The number
 /// of memberships it made dormant.
 export async function expireReadOnly(now = new Date()): Promise<number> {
@@ -636,25 +636,30 @@ export async function expireReadOnly(now = new Date()): Promise<number> {
 	});
 	let count = 0;
 	for (const { orgId } of plans) {
-		count += await prisma.$transaction(async (tx) => {
-			await lockOrg(tx, orgId!);
-			const [plan] = await tx.$queryRaw<{ suspendedAt: Date | null }[]>`
+		count += await prisma.$transaction(
+			async (tx) => {
+				await lockOrg(tx, orgId!);
+				const [plan] = await tx.$queryRaw<
+					{ suspendedAt: Date | null }[]
+				>`
 				SELECT suspendedAt FROM WcPlan WHERE orgId = ${orgId} FOR UPDATE`;
-			if (!plan?.suspendedAt || plan.suspendedAt > cutoff) return 0;
-			const members = await tx.member.findMany({
-				where: {
-					organizationId: orgId!,
-					dormantAt: null,
-					user: { serviceOrgId: null },
-				},
-			});
-			for (const member of members) {
-				await revokeMembership(tx, member, {
-					reason: READ_ONLY_EXPIRED,
+				if (!plan?.suspendedAt || plan.suspendedAt > cutoff) return 0;
+				const members = await tx.member.findMany({
+					where: {
+						organizationId: orgId!,
+						dormantAt: null,
+						user: { serviceOrgId: null },
+					},
 				});
-			}
-			return members.length;
-		}, committed);
+				for (const member of members) {
+					await revokeMembership(tx, member, {
+						reason: READ_ONLY_EXPIRED,
+					});
+				}
+				return members.length;
+			},
+			{ ...committed, timeout: 600_000 }
+		);
 	}
 	return count;
 }
@@ -717,10 +722,16 @@ async function snapshot(
 		return 'ignored';
 	}
 	await applySnapshot(issuer, event);
-	return prisma.$transaction(
+	const outcome = await prisma.$transaction(
 		async (tx) => (await claim(tx, event, true)) ?? 'applied',
 		committed
 	);
+	// After it is taken: a failing check waits for its next run, it must not
+	// make WireCloud deliver the snapshot again.
+	await expireReadOnly().catch((error: unknown) =>
+		app.log.error(error, 'WireCloud read-only expiry failed')
+	);
+	return outcome;
 }
 
 /// Applies `events` in the order delivered, each in its own transaction.
