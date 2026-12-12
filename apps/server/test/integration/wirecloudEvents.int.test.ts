@@ -411,6 +411,36 @@ test('account.suspended deletes sessions', async () => {
 	]);
 });
 
+test('account.suspended decides on what committed while it waited for the org lock', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
+	const bob = await person('bob', co('c1', 'admin'));
+	await setMembershipKey(bob, orgId);
+	const bobId = await memberId(orgId, bob);
+	expect(await prisma.orgKeyGrant.count({ where: { memberId: bobId } })).toBe(
+		0
+	);
+
+	// Bob gets the org key while the event waits on the org lock.
+	let delivered: ReturnType<typeof deliver> | undefined;
+	await prisma.$transaction(async (tx) => {
+		await tx.$queryRaw`SELECT keyId FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
+		await tx.orgKeyGrant.create({
+			data: { orgId, memberId: bobId, keyId: 1, envelope: WRAP },
+		});
+		delivered = deliver(event('account.suspended', { account: 'bob' }));
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	});
+	expect((await delivered!).applied).toBe(1);
+
+	expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
+	// A key holder lost access: the org key must be replaced.
+	expect(
+		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })).stale
+	).toBe(true);
+});
+
 test('account.deleted keeps the account and memberships outside WireCloud', async () => {
 	const bob = await person('bob', co('c1'));
 	// An organisation WireCloud does not manage (no ref).
