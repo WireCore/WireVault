@@ -15,6 +15,7 @@ import {
 } from './candidates';
 import { forgetGenerated, wasGenerated } from './generator';
 import { idbItem } from './idb';
+import { tabSecrets } from './tabSecrets';
 
 /// Background: after a frame's sign-in, registration or change form was
 /// sent, the question to save the login or to update the entry of that user
@@ -56,20 +57,29 @@ type Capture = {
 	at: number;
 };
 
+// From the last update.
 const KEEP_MS = 2 * 60_000;
-// In the background's memory only, per tab (a stopped service worker
-// forgets them: no question then).
-const captures = new Map<number, Capture>();
-// The captures in the order they came; readers wait for the last (a
-// generated password is checked in `storage.session` first).
+// Per tab in `storage.session` (utils/tabSecrets.ts): what a page sent
+// before it was left is still there when the browser stopped the service
+// worker meanwhile.
+const captures = tabSecrets<Capture>('capture');
+// Changes in the order they came; readers wait for the last (a generated
+// password is checked in `storage.session` first).
 let capturing: Promise<void> = Promise.resolve();
+const queue = (change: () => Promise<unknown>) =>
+	(capturing = capturing.then(change).then(
+		() => {},
+		() => {}
+	));
 
 // The hosts the user said "never" for: the extension's IndexedDB, not
 // `storage.local` (content scripts could read that list of sites).
 const never = idbItem<string[]>('never');
 
-/// Keeps what a frame's form sent for its tab, 2 minutes. Settles once it
-/// is kept or refused.
+/// Keeps what a frame's form holds for its tab (the content script sends
+/// it when the user paused typing and when the form is sent), 2 minutes
+/// from the last time. A generated claim that no longer holds (the page
+/// changed the field) drops what was kept. Settles once done.
 export function capture(
 	sender: Browser.runtime.MessageSender,
 	message: unknown
@@ -81,6 +91,7 @@ export function capture(
 	const tabId = sender.tab?.id;
 	const pages = pagesOf(sender);
 	const site = siteOf(sender);
+	const at = Date.now();
 	if (
 		tabId === undefined ||
 		!site ||
@@ -92,34 +103,46 @@ export function capture(
 		password.length > 1024
 	)
 		return capturing;
-	capturing = capturing.then(async () => {
+	return queue(async () => {
 		// Not typed but filled: only the password generated for this tab
-		// and site (a page may have changed the field since).
+		// and site.
 		if (
 			generated !== undefined &&
 			!(await wasGenerated(sender, password).catch(() => false))
 		)
-			return;
-		captures.set(tabId, {
+			return captures.remove(tabId);
+		await captures.set(tabId, {
 			kind,
 			user: user.trim(),
 			password,
 			pages,
 			site,
-			at: Date.now(),
+			at,
 		});
 	});
-	return capturing;
+}
+
+/// The page changed a typed password after it was sent: nothing is kept.
+export function withdraw(sender: Browser.runtime.MessageSender) {
+	const tabId = sender.tab?.id;
+	return tabId === undefined
+		? capturing
+		: queue(() => captures.remove(tabId));
 }
 
 /// The tab closed, or the vault locked.
-export const forgetCapture = (tabId: number) => void captures.delete(tabId);
-export const forgetCaptures = () => captures.clear();
+export const forgetCapture = (tabId: number) =>
+	queue(() => captures.remove(tabId));
+export const forgetCaptures = () => queue(() => captures.clear());
 
 // What the tab kept, for its top frame on the same site.
-function kept(sender: Browser.runtime.MessageSender) {
+async function kept(sender: Browser.runtime.MessageSender) {
+	await capturing;
 	const tabId = sender.tab?.id;
-	const found = tabId === undefined ? undefined : captures.get(tabId);
+	const found =
+		tabId === undefined
+			? null
+			: await captures.get(tabId).catch(() => null);
 	if (!found || Date.now() - found.at >= KEEP_MS) return undefined;
 	return sender.frameId === 0 && found.site === siteOf(sender)
 		? found
@@ -127,10 +150,8 @@ function kept(sender: Browser.runtime.MessageSender) {
 }
 
 /// Whether the sender's tab kept something to ask about.
-export const pending = async (sender: Browser.runtime.MessageSender) => {
-	await capturing;
-	return !!kept(sender);
-};
+export const pending = async (sender: Browser.runtime.MessageSender) =>
+	!!(await kept(sender));
 
 const role = (item: ItemJs, name: string) =>
 	str(fieldsOf(item).find((f) => f.role === name));
@@ -158,11 +179,10 @@ async function decide(
 	store: Store,
 	check: Checks
 ): Promise<Decision | null> {
-	await capturing;
-	const found = kept(sender);
+	const found = await kept(sender);
 	if (!found) return null;
 	const drop = () => {
-		forgetCapture(sender.tab!.id!);
+		void forgetCapture(sender.tab!.id!);
 		return null;
 	};
 	const { hostname } = new URL(found.pages[0]);
@@ -245,7 +265,7 @@ export async function write(
 			?.details;
 		return { ...offer, error: { code, details } };
 	}
-	forgetCapture(sender.tab!.id!);
+	await forgetCapture(sender.tab!.id!);
 	// Saved: the generated password is used up.
 	await forgetGenerated(sender.tab!.id!);
 	return null;
@@ -253,10 +273,9 @@ export async function write(
 
 /// "Never for this site": the host of what the tab kept asks no more.
 export async function neverHere(sender: Browser.runtime.MessageSender) {
-	await capturing;
-	const found = kept(sender);
+	const found = await kept(sender);
 	if (!found) return;
-	forgetCapture(sender.tab!.id!);
+	void forgetCapture(sender.tab!.id!);
 	const host = new URL(found.pages[0]).hostname;
 	const hosts = (await never.getValue()) ?? [];
 	if (!hosts.includes(host)) await never.setValue([...hosts, host]);
@@ -273,6 +292,5 @@ export async function askAgain(host: string) {
 
 /// "Not now".
 export async function dismiss(sender: Browser.runtime.MessageSender) {
-	await capturing;
-	if (kept(sender)) forgetCapture(sender.tab!.id!);
+	if (await kept(sender)) await forgetCapture(sender.tab!.id!);
 }

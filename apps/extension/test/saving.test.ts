@@ -22,6 +22,7 @@ import {
 	neverHere,
 	neverHosts,
 	offerFor,
+	withdraw,
 	write,
 	type Store,
 } from '../utils/saving';
@@ -37,9 +38,9 @@ beforeAll(() => {
 	initSync({ module: wasm });
 	setCryptoBackend(() => createInProcessBackend(wasm));
 });
-beforeEach(() => {
+beforeEach(async () => {
 	resetIdb();
-	forgetCaptures();
+	await forgetCaptures();
 	// Chrome: `storage.session` is kept from content scripts (no sealing).
 	fakeBrowser.reset();
 	Object.assign(fakeBrowser.storage.session, { setAccessLevel: vi.fn() });
@@ -278,7 +279,7 @@ test('"never" keeps the host from asking again; "not now" and closing the tab fo
 		null
 	);
 	await sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
-	forgetCapture(7);
+	await forgetCapture(7);
 	expect(await offerFor(sender('https://shop.test/'), store, check)).toBe(
 		null
 	);
@@ -453,4 +454,49 @@ test('the never list shows its hosts; a host taken off asks again', async () => 
 	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
 		kind: 'save',
 	});
+});
+
+test('a capture outlasts a stopped service worker and is asked about on the next page', async () => {
+	await sent('ann@bank.test', 'Secret-1');
+	// The worker starts again: its modules fresh, storage.session kept.
+	vi.resetModules();
+	const restarted = await import('../utils/saving');
+	const next = sender('https://www.bank.example/home');
+	expect(await restarted.offerFor(next, storeWith(), check)).toMatchObject({
+		kind: 'save',
+		user: 'ann@bank.test',
+	});
+	await restarted.write(next, 'p', storeWith(), check);
+	expect(await restarted.offerFor(next, storeWith(), check)).toBe(null);
+});
+
+test('the lock forgets every capture; nothing is in storage.session then', async () => {
+	await sent('ann@bank.test', 'Secret-1');
+	await sent(
+		'bob@shop.test',
+		'Shop-1',
+		sender('https://shop.test/', 0, 'https://shop.test/', 8)
+	);
+	await forgetCaptures();
+	expect(await offerFor(sender(BANK), storeWith(), check)).toBe(null);
+	expect(await fakeBrowser.storage.session.get(null)).toEqual({});
+});
+
+test('a capture the page changed afterwards is dropped, typed or generated', async () => {
+	const store = storeWith();
+	await sent('ann@bank.test', 'Typed-1');
+	await withdraw(sender(BANK));
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+
+	const made = await generate(sender(BANK), check);
+	const claim = (password: string) =>
+		capture(sender(BANK), {
+			kind: 'register',
+			user: 'ann@bank.test',
+			password,
+			generated: true,
+		});
+	await claim(made!);
+	await claim('Page-2');
+	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 });
