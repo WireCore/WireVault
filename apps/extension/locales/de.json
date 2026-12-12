@@ -26,6 +26,8 @@
 	"neverSave": "Nie speichern für",
 	"neverRemove": "{host} entfernen",
 	"remove": "Entfernen",
+	"passkeysOn": "Passkeys mit WireVault",
+	"passkeysOff": "Keine Passkeys mit WireVault auf",
 	"menu": {
 		"open": "Mit WireVault ausfüllen",
 		"title": "WireVault-Einträge",
@@ -44,6 +46,17 @@
 		"notNow": "Nicht jetzt",
 		"vault": "Vault",
 		"changed": "Der Eintrag wurde inzwischen geändert. Trotzdem mit diesem Passwort aktualisieren?"
+	},
+	"passkey": {
+		"save": "Passkey in WireVault speichern?",
+		"signInAs": "Anmelden als {user}?",
+		"choose": "Mit Passkey anmelden",
+		"entry": "Eintrag",
+		"newEntry": "Neuer Eintrag",
+		"saveButton": "Speichern",
+		"signIn": "Anmelden",
+		"off": "Nie auf dieser Seite",
+		"browser": "Nicht mit WireVault"
 	},
 	"vault": {
 		"defaultName": "Privat",

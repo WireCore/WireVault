@@ -77,15 +77,8 @@ export default defineConfig({
 			// Chrome's service worker has no clipboard (utils/clipboard.ts).
 			...(browser === 'firefox' ? [] : ['offscreen']),
 		],
-		// Spike only: the local relying party and the manual-test site, never
-		// every website (the spike stores passkeys unencrypted).
-		host_permissions: [
-			...new Set([
-				'http://localhost/*',
-				'https://webauthn.io/*',
-				...e2eHosts,
-			]),
-		],
+		// None in a store build: the e2e build's test hosts only.
+		...(e2eHosts.length ? { host_permissions: e2eHosts } : {}),
 		// The server's host is asked for when the user enters it.
 		optional_host_permissions: ['<all_urls>'],
 		// The core runs as WebAssembly; MV3's default CSP forbids compiling it.

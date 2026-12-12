@@ -26,6 +26,8 @@
 	"neverSave": "Never save for",
 	"neverRemove": "Remove {host}",
 	"remove": "Remove",
+	"passkeysOn": "Passkeys with WireVault",
+	"passkeysOff": "No passkeys with WireVault on",
 	"menu": {
 		"open": "Fill in with WireVault",
 		"title": "WireVault entries",
@@ -44,6 +46,17 @@
 		"notNow": "Not now",
 		"vault": "Vault",
 		"changed": "The entry was changed meanwhile. Update it with this password anyway?"
+	},
+	"passkey": {
+		"save": "Save the passkey in WireVault?",
+		"signInAs": "Sign in as {user}?",
+		"choose": "Sign in with a passkey",
+		"entry": "Entry",
+		"newEntry": "New entry",
+		"saveButton": "Save",
+		"signIn": "Sign in",
+		"off": "Never on this site",
+		"browser": "Not with WireVault"
 	},
 	"vault": {
 		"defaultName": "Private",

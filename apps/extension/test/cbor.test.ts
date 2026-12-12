@@ -1,4 +1,3 @@
-// SPIKE (phase 0): throwaway passkey experiment, rebuilt in phase 3
 import { expect, test } from 'vitest';
 import { encodeCbor, type CborValue } from '../utils/cbor';
 

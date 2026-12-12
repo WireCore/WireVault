@@ -1,6 +1,7 @@
 import { createApp, reactive } from 'vue';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import type { Candidate } from '@@/utils/candidates';
+import type { PasskeyAsk } from '@@/utils/passkeys';
 import type { Offer } from '@@/utils/saving';
 import { i18n } from '@@/utils/i18n';
 import InlineMenu from '@@/components/InlineMenu.vue';
@@ -8,19 +9,21 @@ import css from './style.css?inline';
 
 /// The autofill script's overlay: the icon in a field, the list of entries
 /// or the generator, the hint after copying a code, the question to save a
-/// login. The list holds titles and user names, so
+/// login; and the passkey relay's question. The list holds titles and user
+/// names, so
 /// it lives in a closed shadow root that page scripts cannot read (open in
 /// the e2e build only, for Playwright).
 
 /// What the overlay shows: the icon on `field`, the list (null: closed) or
-/// the generator's offer, the hint at a field, the question to save (null:
-/// none).
+/// the generator's offer, the hint at a field, the question to save and the
+/// passkey question (null: none).
 export type View = {
 	field: HTMLInputElement | null;
 	candidates: Candidate[] | null;
 	generate: boolean;
 	hint: HTMLInputElement | null;
 	offer: Offer | null;
+	passkey: PasskeyAsk | null;
 };
 export type MenuEvents = {
 	// A trusted click on the icon.
@@ -34,6 +37,12 @@ export type MenuEvents = {
 	save: (vault: string) => void;
 	never: () => void;
 	dismiss: () => void;
+	// Trusted clicks in the passkey question: the entry (or "new") to save
+	// into, the passkey to sign in with; never on this site. And "not with
+	// WireVault".
+	passkey: (id: string) => void;
+	passkeyOff: () => void;
+	passkeyBrowser: () => void;
 };
 export type Menu = {
 	// The overlay's element in the page, once mounted.
@@ -44,12 +53,14 @@ export type Menu = {
 	hint(field: HTMLInputElement): void;
 	hide(): void;
 	offer(offer: Offer | null): void;
+	passkey(ask: PasskeyAsk | null): void;
 };
 
 declare global {
 	// From this script to the autofill script: the extension's content
-	// scripts share their world, the page has its own.
-	var wirevaultMenu: ((events: MenuEvents) => Menu) | undefined;
+	// scripts share their world, the page has its own. Each caller gets its
+	// own overlay with the events it handles.
+	var wirevaultMenu: ((events: Partial<MenuEvents>) => Menu) | undefined;
 }
 
 // Injected by the background on demand (entrypoints/background.ts).
@@ -64,6 +75,7 @@ export default defineContentScript({
 				generate: false,
 				hint: null,
 				offer: null,
+				passkey: null,
 			});
 			let host: HTMLElement | undefined;
 			void createShadowRootUi(ctx, {
@@ -83,6 +95,9 @@ export default defineContentScript({
 						onSave: events.save,
 						onNever: events.never,
 						onDismiss: events.dismiss,
+						onPasskey: events.passkey,
+						onPasskeyOff: events.passkeyOff,
+						onPasskeyBrowser: events.passkeyBrowser,
 						onClose: () => {
 							view.candidates = null;
 							view.generate = false;
@@ -132,6 +147,10 @@ export default defineContentScript({
 				offer(offer) {
 					attach();
 					view.offer = offer;
+				},
+				passkey(ask) {
+					attach();
+					view.passkey = ask;
 				},
 			};
 		};
