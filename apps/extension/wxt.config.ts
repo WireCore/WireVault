@@ -63,7 +63,6 @@ export default defineConfig({
 	manifest: ({ browser }) => ({
 		name: 'WireVault',
 		description: 'Zero-knowledge password manager.',
-		version: '0.0.0',
 		permissions: [
 			'storage',
 			'scripting',
@@ -91,6 +90,9 @@ export default defineConfig({
 			gecko: {
 				id: 'wirevault@wirecore.net',
 				strict_min_version: '128.0',
+				// Nothing leaves the device except to the user's own server;
+				// Firefox 140+ shows this at install, older ones ignore it.
+				data_collection_permissions: { required: ['none'] },
 			},
 		},
 		action: { default_title: 'WireVault' },
@@ -102,6 +104,23 @@ export default defineConfig({
 			},
 		},
 	}),
+	// Mozilla's reviewers rebuild the Firefox package from this zip: it needs
+	// the workspace packages and the Rust core, not just apps/extension.
+	zip: {
+		name: 'wirevault-extension',
+		sourcesRoot: '../..',
+		excludeSources: [
+			'target/**',
+			'db-data/**',
+			'**/dist/**',
+			'**/test-results/**',
+			'packages/core-wasm/pkg/**',
+			'docs/superpowers/**',
+			'WIRELAYER-LUECKEN.md',
+			'CLAUDE.md',
+			'BAUPLAN.md',
+		],
+	},
 	hooks: {
 		'build:publicAssets': (_, files) => {
 			files.push({ absoluteSrc: WASM, relativeDest: 'core_bg.wasm' });
