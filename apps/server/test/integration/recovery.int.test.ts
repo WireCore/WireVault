@@ -656,6 +656,73 @@ test('a second org approves onto the now active key without another key switch; 
 	).toMatchObject({ privateWrap: NEW_WRAP });
 });
 
+test('two approvals at the same time switch the key once: two managers on one request (one wins), two orgs on their requests (both win)', async () => {
+	const { owner, admin, member, orgId, memberId, keys } = await setup();
+	expect((await putPending(member)).statusCode).toBe(201);
+	const id = idOf(await requestRecovery(member, orgId));
+	const [win, lose] = (
+		await Promise.all([approve(owner, id), approve(admin, id)])
+	).sort((x, y) => x.statusCode - y.statusCode);
+	expect(win.statusCode).toBe(204);
+	// The loser finds the request deleted: before (RC-NF) or after (RC-GONE)
+	// its lock wait.
+	expect([
+		[404, 'RC-NF'],
+		[409, 'RC-GONE'],
+	]).toContainEqual(codeOf(lose));
+	expect(
+		(
+			await prisma.inactiveUserKey.findMany({
+				where: { userId: member.id },
+			})
+		).map((k) => [k.keyId, k.state, b64key(k.publicKey)])
+	).toEqual([[1, 'sealed', keys.userPublic.toString('base64')]]);
+	expect(
+		await prisma.membershipKey.findUniqueOrThrow({ where: { memberId } })
+	).toMatchObject({ privateWrap: NEW_WRAP });
+
+	// A new pending key, asked through two orgs, approved by both at once.
+	await unlocked(member, true);
+	const owner2 = await account('owner2');
+	const { orgId: second, ids } = await recoveryOrg(owner2, [member]);
+	expect((await putPending(member, 3, 8)).statusCode).toBe(201);
+	const first = idOf(await requestRecovery(member, orgId, 3));
+	const other = idOf(await requestRecovery(member, second, 3));
+	const wraps = await Promise.all([
+		approve(owner, first, 'wv1.x25519-xc20p.AAAA.BBBB.FFFF'),
+		approve(owner2, other, 'wv1.x25519-xc20p.AAAA.BBBB.GGGG'),
+	]);
+	expect(wraps.map((r) => r.statusCode)).toEqual([204, 204]);
+	expect(
+		await prisma.userKeys.findUniqueOrThrow({
+			where: { userId: member.id },
+		})
+	).toMatchObject({ keyId: 3 });
+	expect(
+		(
+			await prisma.inactiveUserKey.findMany({
+				where: { userId: member.id },
+				orderBy: { keyId: 'asc' },
+			})
+		).map((k) => [k.keyId, k.state])
+	).toEqual([
+		[1, 'sealed'],
+		[2, 'sealed'],
+	]);
+	expect(
+		(
+			await prisma.membershipKey.findMany({
+				where: { memberId: { in: [memberId, ids[0]] } },
+			})
+		)
+			.map((k) => k.privateWrap)
+			.sort()
+	).toEqual([
+		'wv1.x25519-xc20p.AAAA.BBBB.FFFF',
+		'wv1.x25519-xc20p.AAAA.BBBB.GGGG',
+	]);
+});
+
 test('a request becomes RC-GONE when the membership key or the recovery org key id changed or the target key is gone; RC-NF once the member left', async () => {
 	const { owner, member, orgId, memberId, adminId } = await setup();
 	expect((await putPending(member)).statusCode).toBe(201);
