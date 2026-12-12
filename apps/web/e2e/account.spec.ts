@@ -7,7 +7,7 @@ import {
 	LOGIN_PASSWORD,
 	MASTER_PASSWORD,
 	NEW_MASTER_PASSWORD,
-	authTimes,
+	quietStart,
 	freshTotp,
 	pace,
 	readCodesAndContinue,
@@ -30,7 +30,7 @@ let recoveryCodes: string[] = [];
 test.beforeAll(() => {
 	assertE2eDatabase();
 	// The other browser's worker may have signed in just before this one starts.
-	authTimes.push(Date.now(), Date.now());
+	quietStart();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
 		stdio: 'pipe',

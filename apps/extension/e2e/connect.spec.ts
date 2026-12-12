@@ -6,6 +6,7 @@ import {
 	ADMIN,
 	MASTER_PASSWORD,
 	begin,
+	quietStart,
 	readCodesAndContinue,
 	setMasterPassword,
 	submitCredentials,
@@ -21,6 +22,8 @@ const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
 
 test.setTimeout(120_000);
 
+// The spec starts with a quiet window for the sign-in limit (pace()).
+test.beforeAll(() => quietStart());
 // An empty database (the first account is the admin), whichever spec ran
 // before.
 test.beforeEach(() => {

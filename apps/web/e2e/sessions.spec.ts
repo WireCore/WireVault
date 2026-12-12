@@ -4,7 +4,7 @@ import { assertE2eDatabase } from './database';
 import {
 	ADMIN,
 	MASTER_PASSWORD,
-	authTimes,
+	quietStart,
 	begin,
 	readCodesAndContinue,
 	setMasterPassword,
@@ -29,7 +29,7 @@ const csp: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
 	assertE2eDatabase();
-	authTimes.push(Date.now(), Date.now());
+	quietStart();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
 		stdio: 'pipe',

@@ -47,7 +47,8 @@ export async function dumpAllRows(): Promise<string> {
 	}
 }
 
-async function connect() {
+/// A connection to the e2e database (any other is refused).
+export async function connect() {
 	assertE2eDatabase();
 	const { createConnection } = await import('mariadb');
 	const url = new URL(process.env.DATABASE_URL as string);

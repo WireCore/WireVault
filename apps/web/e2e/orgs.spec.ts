@@ -6,10 +6,13 @@ import {
 	GUEST,
 	LOGIN_PASSWORD,
 	MASTER_PASSWORD,
-	authTimes,
+	backToVault,
+	begin,
 	list,
 	newItem,
+	openOrg,
 	pace,
+	quietStart,
 	readCodesAndContinue,
 	row,
 	save,
@@ -40,7 +43,7 @@ const csp: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
 	assertE2eDatabase();
-	authTimes.push(Date.now(), Date.now());
+	quietStart();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
 		stdio: 'pipe',
@@ -66,23 +69,6 @@ const vaultButton = (page: Page, name: string) =>
 const memberRow = (page: Page) => page.getByTestId(`member-${GUEST}`);
 const fingerprint = (page: Page) =>
 	page.locator('[data-testid=fingerprint]:visible').first();
-
-// Reload locks the vault; unlocking syncs, which also fulfils key requests.
-async function reopenHome(page: Page) {
-	await page.goto('/');
-	await unlock(page, MASTER_PASSWORD);
-	await expect(page.getByTestId('new-item')).toBeVisible();
-}
-async function openOrg(page: Page) {
-	await page.getByRole('link', { name: 'Organisations' }).click();
-	await page.getByRole('link', { name: ORG }).click();
-	await expect(page.getByRole('heading', { name: ORG })).toBeVisible();
-}
-async function backToVault(page: Page) {
-	// Org page, then the org list, then the vault.
-	await page.getByRole('button', { name: 'Back', exact: true }).click();
-	await page.getByRole('button', { name: 'Back', exact: true }).click();
-}
 
 test('A creates an organisation and invites B without SMTP; B registers through the link, compares the fingerprint and joins', async () => {
 	await a.goto('/');
@@ -152,7 +138,7 @@ test('A creates an org vault with an item and gives B read; B sees the item and 
 	// A sees B with a membership key (the sync after B joined created it).
 	await a.reload();
 	await unlock(a, MASTER_PASSWORD);
-	await openOrg(a);
+	await openOrg(a, ORG);
 	await expect(memberRow(a).getByTestId('member-status')).toHaveText('ready');
 
 	await backToVault(a);
@@ -179,7 +165,7 @@ test('A creates an org vault with an item and gives B read; B sees the item and 
 	await shot(a, 'org-share');
 	await a.keyboard.press('Escape');
 
-	await reopenHome(b);
+	await begin(b);
 	await expect(vaultButton(b, VAULT_1)).toBeVisible();
 	await vaultButton(b, VAULT_1).click();
 	await row(b, ITEM).click();
@@ -196,10 +182,10 @@ test('A promotes B to admin: B waits until A syncs, then sees every org vault; t
 	await a.getByTestId('vault-name').fill(VAULT_2);
 	await a.getByTestId('vault-submit').click();
 	await expect(vaultButton(a, VAULT_2)).toBeVisible();
-	await reopenHome(b);
+	await begin(b);
 	await expect(vaultButton(b, VAULT_2)).toHaveCount(0);
 
-	await openOrg(a);
+	await openOrg(a, ORG);
 	// A online would answer the key request at once; hold it back, as if
 	// no admin were online, so the waiting state can be seen.
 	await a.route('**/api/v1/key-requests**', (route) => route.abort());
@@ -209,7 +195,7 @@ test('A promotes B to admin: B waits until A syncs, then sees every org vault; t
 	// B unlocks: promoted, but the org key is not theirs yet.
 	await b.reload();
 	await unlock(b, MASTER_PASSWORD);
-	await openOrg(b);
+	await openOrg(b, ORG);
 	await expect(b.getByTestId('org-wait')).toBeVisible();
 	await expect(vaultButton(b, VAULT_2)).toHaveCount(0);
 	await shot(b, 'org-waiting');
@@ -218,13 +204,13 @@ test('A promotes B to admin: B waits until A syncs, then sees every org vault; t
 	await a.unroute('**/api/v1/key-requests**');
 	await a.reload();
 	await unlock(a, MASTER_PASSWORD);
-	await openOrg(a);
+	await openOrg(a, ORG);
 	await expect(memberRow(a).getByTestId('member-status')).toHaveText('ready');
 	await a.getByRole('tab', { name: 'Audit log' }).click();
 	await expect(a.getByText('Organisation key shared').first()).toBeVisible();
 
 	// B's next unlock opens the org key: every org vault, through the org.
-	await reopenHome(b);
+	await begin(b);
 	await expect(vaultButton(b, VAULT_1)).toBeVisible();
 	await vaultButton(b, VAULT_2).click();
 	await expect(b.getByTestId('vault-share')).toBeVisible();
@@ -240,7 +226,7 @@ test("A removes B: B loses the org vaults after the next sync and A's client rot
 		.click();
 	await expect(memberRow(a)).toHaveCount(0);
 
-	await reopenHome(b);
+	await begin(b);
 	await expect(group(b)).toHaveCount(0);
 	await expect(list(b).getByRole('link', { name: ITEM })).toHaveCount(0);
 

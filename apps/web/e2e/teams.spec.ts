@@ -2,22 +2,21 @@ import { execFileSync } from 'node:child_process';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { assertE2eDatabase, grantVersions } from './database';
 import {
-	ADMIN,
 	GUEST,
-	LOGIN_PASSWORD,
-	MASTER_PASSWORD,
-	authTimes,
+	backToVault,
+	begin,
+	createOrg,
+	invite,
+	join,
 	link,
 	newItem,
-	pace,
-	readCodesAndContinue,
+	openOrg,
+	openTeam,
+	quietStart,
 	row,
 	save,
-	setMasterPassword,
 	shot,
-	submitCredentials,
 	test,
-	unlock,
 	watchCsp,
 } from './helpers';
 
@@ -48,7 +47,7 @@ const csp: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
 	assertE2eDatabase();
-	authTimes.push(Date.now(), Date.now());
+	quietStart();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
 		stdio: 'pipe',
@@ -95,24 +94,6 @@ const teamMember = (page: Page, email: string) =>
 		.filter({ has: page.getByTestId('tm-status') })
 		.filter({ hasText: email });
 
-// Reload locks the vault; unlocking syncs, which also fulfils key requests.
-async function reopenHome(page: Page) {
-	await page.goto('/');
-	await unlock(page, MASTER_PASSWORD);
-	await expect(page.getByTestId('new-item')).toBeVisible();
-}
-async function openTeam(page: Page) {
-	await page.getByRole('link', { name: 'Organisations' }).click();
-	await page.getByRole('link', { name: ORG }).click();
-	await page.getByRole('tab', { name: 'Teams' }).click();
-	await page.getByRole('button', { name: TEAM, exact: true }).click();
-	await expect(page.getByTestId('team-name')).toHaveText(TEAM);
-}
-async function backToVault(page: Page) {
-	// Org page, then the org list, then the vault.
-	await page.getByRole('button', { name: 'Back', exact: true }).click();
-	await page.getByRole('button', { name: 'Back', exact: true }).click();
-}
 async function addToTeam(page: Page, email: string) {
 	await page
 		.locator('li', { hasText: email })
@@ -121,72 +102,18 @@ async function addToTeam(page: Page, email: string) {
 	await expect(teamMember(page, email)).toBeVisible();
 }
 
-// The owner invites by link (no SMTP on the e2e server); the invitee
-// registers through it, sets up keys and joins.
-async function invite(page: Page, email: string) {
-	await page.getByTestId('invite-email').fill(email);
-	await page.getByTestId('invite-role').selectOption('member');
-	await page.getByTestId('invite-submit').click();
-	const text = await page.getByTestId(`invitation-${email}`).innerText();
-	return /\S*\/invite\/org\/\S+/.exec(text)![0];
-}
-async function join(page: Page, inviteLink: string, email: string) {
-	await page.goto(inviteLink);
-	await expect(page.getByTestId('invite-summary')).toContainText(ORG);
-	await expect(page.getByLabel('Email')).toHaveValue(email);
-	await pace();
-	await page
-		.getByLabel('Login password', { exact: true })
-		.fill(LOGIN_PASSWORD);
-	await page
-		.getByRole('button', { name: 'Create account', exact: true })
-		.click();
-	await expect(page).toHaveURL(/\/master-password\?to=/);
-	await page
-		.getByLabel('Master password', { exact: true })
-		.fill(MASTER_PASSWORD);
-	await page.getByLabel('Repeat master password').fill(MASTER_PASSWORD);
-	await page.getByRole('button', { name: 'Set master password' }).click();
-	await expect(page).toHaveURL(/\/recovery-codes/);
-	await page.getByText('I have stored the codes safely').click();
-	await page.getByRole('button', { name: 'Continue' }).click();
-	await expect(page).toHaveURL(/\/invite\/org\//);
-	await page.getByTestId('invite-join').click();
-	await expect(page).toHaveURL(`http://localhost:8080/orgs/${orgId}`);
-	// The next unlock's sync creates the membership key.
-	await reopenHome(page);
-}
-
 test('A creates the organisation and B and C join', async () => {
-	await a.goto('/');
-	await expect(a).toHaveURL(/\/setup$/);
-	await submitCredentials(a, ADMIN, 'Create account');
-	await setMasterPassword(a, MASTER_PASSWORD);
-	await readCodesAndContinue(a);
-
-	await a.getByRole('link', { name: 'Organisations' }).click();
-	await a.getByTestId('org-name').fill(ORG);
-	await a.getByTestId('org-create').click();
-	await expect(a).toHaveURL(/\/orgs\/[^/]+$/);
-	orgId = a.url().split('/').pop()!;
-
-	// The org key is made in the background; wait for it before inviting.
-	await a.getByRole('tab', { name: 'Settings' }).click();
-	await expect(
-		a.locator('[data-testid=fingerprint]:visible').first()
-	).toHaveText(/^[0-9a-f ]{39}$/);
-	await a.getByRole('tab', { name: 'Invitations' }).click();
+	// Waits for the org key, made in the background, before inviting.
+	orgId = await createOrg(a, ORG);
 	const linkB = await invite(a, GUEST);
-	await join(b, linkB, GUEST);
+	await join(b, linkB, GUEST, ORG);
 	const linkC = await invite(a, THIRD);
-	await join(c, linkC, THIRD);
+	await join(c, linkC, THIRD, ORG);
 });
 
 test('A creates a team with B and an org vault with an item and one changed version, and grants it to the team with manage', async () => {
-	await reopenHome(a);
-	await a.getByRole('link', { name: 'Organisations' }).click();
-	await a.getByRole('link', { name: ORG }).click();
-	await a.getByRole('tab', { name: 'Teams' }).click();
+	await begin(a);
+	await openOrg(a, ORG, 'Teams');
 	await a.getByTestId('team-create-name').fill(TEAM);
 	await a.getByTestId('team-create').click();
 	await expect(a.getByTestId('team-name')).toHaveText(TEAM);
@@ -219,12 +146,12 @@ test('A creates a team with B and an org vault with an item and one changed vers
 	await a.keyboard.press('Escape');
 
 	// A's next unlock hands B the team key; B then opens the vault.
-	await reopenHome(a);
-	await openTeam(a);
+	await begin(a);
+	await openTeam(a, ORG, TEAM);
 	await expect(teamMember(a, GUEST).getByTestId('tm-status')).toHaveText(
 		'ready'
 	);
-	await reopenHome(b);
+	await begin(b);
 	await vaultButton(b, VAULT).click();
 	await row(b, ITEM).click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
@@ -239,17 +166,17 @@ test('A creates a team with B and an org vault with an item and one changed vers
 test('A adds C while its client fulfils no requests: C gets the team key from B without a click and reads the item', async () => {
 	// A's client is away: it answers no key requests.
 	await a.route('**/api/v1/key-requests**', (route) => route.abort());
-	await reopenHome(a);
-	await openTeam(a);
+	await begin(a);
+	await openTeam(a, ORG, TEAM);
 	await addToTeam(a, THIRD);
 	await expect(teamMember(a, THIRD).getByTestId('tm-status')).toHaveText(
 		'waiting for the team key'
 	);
 
 	// B's unlock fulfils the request; C polls its way in by unlocking.
-	await reopenHome(b);
+	await begin(b);
 	await expect(async () => {
-		await reopenHome(c);
+		await begin(c);
 		await expect(vaultButton(c, VAULT)).toBeVisible({ timeout: 1_000 });
 	}).toPass({ timeout: 60_000 });
 	await vaultButton(c, VAULT).click();
@@ -268,7 +195,7 @@ test('A removes C from the team: C loses access at once, B rotates while A is bl
 	expect(
 		(await c.request.get(`/api/v1/vaults/${vaultId}/items`)).status()
 	).toBe(404);
-	await reopenHome(c);
+	await begin(c);
 	await expect(vaultButton(c, VAULT)).toHaveCount(0);
 
 	// Slow B's item batches down so the progress can be seen.
@@ -276,7 +203,7 @@ test('A removes C from the team: C loses access at once, B rotates while A is bl
 		await new Promise((r) => setTimeout(r, 1_500));
 		await route.continue();
 	});
-	await reopenHome(b);
+	await begin(b);
 	await expect(group(b).getByTestId('rotation-status')).toContainText(
 		'Rotation running',
 		{ timeout: 30_000 }
@@ -301,7 +228,7 @@ test('A removes C from the team: C loses access at once, B rotates while A is bl
 			return teams.find((t) => t.name === TEAM)?.key;
 		})
 		.toMatchObject({ keyId: 2, stale: false });
-	await reopenHome(a);
+	await begin(a);
 	await expect(
 		group(a).getByRole('button', { name: VAULT, exact: true })
 	).toBeVisible();
@@ -335,7 +262,7 @@ test('the report shows "Change after exit" with the item at A and B, and it disa
 	await a.unroute('**/api/v1/key-requests**');
 	const exposed = (page: Page) => page.getByTestId('list-exposed');
 	for (const page of [a, b]) {
-		await reopenHome(page);
+		await begin(page);
 		await link(page, 'Security report').click();
 		await expect(page.getByTestId('count-exposed')).toHaveText('1');
 		await expect(
@@ -345,14 +272,14 @@ test('the report shows "Change after exit" with the item at A and B, and it disa
 	await shot(b, 'exposed');
 
 	// B changes the password after the exit.
-	await reopenHome(b);
+	await begin(b);
 	await row(b, ITEM).click();
 	await b.getByTestId('edit').click();
 	await b.getByTestId('value-password').fill(PASSWORD_3);
 	await save(b);
 
 	for (const page of [b, a]) {
-		await reopenHome(page);
+		await begin(page);
 		await link(page, 'Security report').click();
 		await expect(page.getByTestId('health-summary')).toBeVisible();
 		await expect(page.getByTestId('count-exposed')).toHaveCount(0);

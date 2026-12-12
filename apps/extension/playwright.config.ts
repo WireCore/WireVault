@@ -18,9 +18,9 @@ export default defineConfig({
 		},
 		{
 			// The built server with the built web app on an empty e2e
-			// database, as in the web app's e2e run (connect.spec.ts).
-			command:
-				'sh -c "cd apps/server && npx prisma migrate reset --force && cd ../.. && node apps/server/dist/server.js"',
+			// database after the suite lock, as in the web app's e2e run
+			// (connect.spec.ts).
+			command: 'npx tsx apps/web/e2e/suiteServer.ts',
 			cwd: '../..',
 			url: 'http://localhost:8080/health',
 			timeout: 120_000,

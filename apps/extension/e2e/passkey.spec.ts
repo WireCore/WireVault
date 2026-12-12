@@ -1,40 +1,33 @@
-import {
-	chromium,
-	expect,
-	test,
-	type BrowserContext,
-	type Page,
-} from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { assertE2eDatabase } from '../../web/e2e/database';
 import {
 	ADMIN,
 	MASTER_PASSWORD,
 	begin,
+	quietStart,
 	readCodesAndContinue,
 	row,
 	setMasterPassword,
 	submitCredentials,
 } from '../../web/e2e/helpers';
+import { connectExtension, launch, serveFixtures } from './helpers';
 
 // What `evaluate` runs in the service worker has the `chrome` API.
 declare const chrome: typeof browser;
 
 // Needs the e2e build (`npm run build:e2e`, see connect.spec.ts): it grants
 // `<all_urls>`, which registers the passkey scripts on every page.
-const SERVER = 'http://localhost:8080';
 const RP = 'http://localhost:5174/';
-const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
-const FIXTURES = resolve(import.meta.dirname, '../test/fixtures');
 
 test.setTimeout(240_000);
 test.use({ actionTimeout: 20_000 });
 
+// The spec starts with a quiet window for the sign-in limit (pace()).
+test.beforeAll(() => quietStart());
 test.beforeEach(() => {
 	assertE2eDatabase();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
@@ -43,64 +36,21 @@ test.beforeEach(() => {
 	});
 });
 
-// The fixture pages under any host name (`--host-resolver-rules`).
-async function serveFixtures() {
-	const server = createServer((req, res) => {
-		const name = basename(new URL(req.url ?? '/', 'http://x').pathname);
-		if (!name.endsWith('.html')) return void res.writeHead(204).end();
-		try {
-			// eslint-disable-next-line security/detect-non-literal-fs-filename -- a basename inside the fixtures
-			const page = readFileSync(join(FIXTURES, name));
-			res.writeHead(200, { 'content-type': 'text/html' }).end(page);
-		} catch {
-			res.writeHead(404).end();
-		}
-	});
-	await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-	return {
-		port: (server.address() as AddressInfo).port,
-		close: () => new Promise((done) => server.close(done)),
-	};
-}
-
 // A new account, the extension connected and unlocked; `secure`: origins
 // Chromium treats as secure (WebAuthn exists only there).
 async function ready(dir: string, secure: string[] = []) {
-	const context = await chromium.launchPersistentContext(dir, {
-		channel: 'chromium',
-		baseURL: SERVER,
-		args: [
-			`--disable-extensions-except=${extensionPath}`,
-			`--load-extension=${extensionPath}`,
-			'--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE localhost',
-			...(secure.length
-				? [
-						`--unsafely-treat-insecure-origin-as-secure=${secure.join(',')}`,
-					]
-				: []),
-		],
-	});
-	const worker =
-		context.serviceWorkers()[0] ??
-		(await context.waitForEvent('serviceworker'));
+	const { context, worker, popupUrl } = await launch(
+		dir,
+		secure.length
+			? [`--unsafely-treat-insecure-origin-as-secure=${secure.join(',')}`]
+			: []
+	);
 	const web = await context.newPage();
 	await web.goto('/');
 	await submitCredentials(web, ADMIN, 'Create account');
 	await setMasterPassword(web, MASTER_PASSWORD);
 	await readCodesAndContinue(web);
-	const popup = await context.newPage();
-	await popup.goto(
-		`chrome-extension://${new URL(worker.url()).host}/popup.html`
-	);
-	await popup.getByLabel('Server address').fill(SERVER);
-	const [tab] = await Promise.all([
-		context.waitForEvent('page'),
-		popup.getByRole('button', { name: 'Connect', exact: true }).click(),
-	]);
-	await tab.getByTestId('connect-extension').click();
-	await expect(tab.getByTestId('connect-done')).toBeVisible();
-	await tab.close();
-	await popup.reload();
+	const popup = await connectExtension(context, popupUrl);
 	await popup.getByLabel('Master password').fill(MASTER_PASSWORD);
 	await popup.getByRole('button', { name: 'Unlock' }).click();
 	await expect(popup.getByTestId('vault')).toBeVisible();

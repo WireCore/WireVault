@@ -160,6 +160,9 @@ test('the plan allows one vault: the second is refused with a message', async ()
 	await newItem(a, 'login', ITEM);
 	await save(a);
 	await expect(row(a, ITEM)).toBeVisible();
+	// Before the booking end the item can be changed and trashed.
+	await expect(a.getByTestId('edit')).toBeVisible();
+	await expect(a.getByTestId('trash')).toBeVisible();
 
 	await a.getByTestId(`vault-new-${orgId}`).click();
 	await a.getByTestId('vault-name').fill(VAULT_2);

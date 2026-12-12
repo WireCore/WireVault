@@ -4,7 +4,7 @@ import { assertE2eDatabase, dumpAllRows } from './database';
 import {
 	GUEST,
 	allMembersKey,
-	authTimes,
+	quietStart,
 	begin,
 	createOrg,
 	invite,
@@ -43,7 +43,7 @@ const csp: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
 	assertE2eDatabase();
-	authTimes.push(Date.now(), Date.now());
+	quietStart();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
 		stdio: 'pipe',
