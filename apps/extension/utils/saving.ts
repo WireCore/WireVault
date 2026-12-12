@@ -6,8 +6,14 @@ import type {
 	useItemsStore,
 } from '@wirevault/client/stores/items';
 import { fieldsOf, str } from '@wirevault/ui/itemText';
-import { candidates, pagesOf, siteOf, type Checks } from './candidates';
-import { wasGenerated } from './generator';
+import {
+	candidates,
+	ownFrame,
+	pagesOf,
+	siteOf,
+	type Checks,
+} from './candidates';
+import { forgetGenerated, wasGenerated } from './generator';
 import { idbItem } from './idb';
 
 /// Background: after a frame's sign-in, registration or change form was
@@ -54,12 +60,16 @@ const KEEP_MS = 2 * 60_000;
 // In the background's memory only, per tab (a stopped service worker
 // forgets them: no question then).
 const captures = new Map<number, Capture>();
+// The captures in the order they came; readers wait for the last (a
+// generated password is checked in `storage.session` first).
+let capturing: Promise<void> = Promise.resolve();
 
 // The hosts the user said "never" for: the extension's IndexedDB, not
 // `storage.local` (content scripts could read that list of sites).
 const never = idbItem<string[]>('never');
 
-/// Keeps what a frame's form sent for its tab, 2 minutes.
+/// Keeps what a frame's form sent for its tab, 2 minutes. Settles once it
+/// is kept or refused.
 export function capture(
 	sender: Browser.runtime.MessageSender,
 	message: unknown
@@ -79,20 +89,27 @@ export function capture(
 		typeof password !== 'string' ||
 		!password ||
 		user.length > 256 ||
-		password.length > 1024 ||
+		password.length > 1024
+	)
+		return capturing;
+	capturing = capturing.then(async () => {
 		// Not typed but filled: only the password generated for this tab
 		// and site (a page may have changed the field since).
-		(generated !== undefined && !wasGenerated(sender, password))
-	)
-		return;
-	captures.set(tabId, {
-		kind,
-		user: user.trim(),
-		password,
-		pages,
-		site,
-		at: Date.now(),
+		if (
+			generated !== undefined &&
+			!(await wasGenerated(sender, password).catch(() => false))
+		)
+			return;
+		captures.set(tabId, {
+			kind,
+			user: user.trim(),
+			password,
+			pages,
+			site,
+			at: Date.now(),
+		});
 	});
+	return capturing;
 }
 
 /// The tab closed, or the vault locked.
@@ -110,8 +127,10 @@ function kept(sender: Browser.runtime.MessageSender) {
 }
 
 /// Whether the sender's tab kept something to ask about.
-export const pending = (sender: Browser.runtime.MessageSender) =>
-	!!kept(sender);
+export const pending = async (sender: Browser.runtime.MessageSender) => {
+	await capturing;
+	return !!kept(sender);
+};
 
 const role = (item: ItemJs, name: string) =>
 	str(fieldsOf(item).find((f) => f.role === name));
@@ -139,18 +158,16 @@ async function decide(
 	store: Store,
 	check: Checks
 ): Promise<Decision | null> {
+	await capturing;
 	const found = kept(sender);
 	if (!found) return null;
 	const drop = () => {
 		forgetCapture(sender.tab!.id!);
 		return null;
 	};
-	const { hostname, origin } = new URL(found.pages[0]);
+	const { hostname } = new URL(found.pages[0]);
 	if ((await never.getValue())?.includes(hostname)) return drop();
-	const fits = await Promise.all(
-		found.pages.map((page) => check.urlMatches(origin, 'domain', page))
-	);
-	if (!fits.every(Boolean)) return drop();
+	if (!(await ownFrame(found.pages, check))) return drop();
 	// Not an https entry from an http page: there anyone on the network
 	// could send the form.
 	const fitting = (await candidates(store.items.values(), found.pages, check))
@@ -229,11 +246,14 @@ export async function write(
 		return { ...offer, error: { code, details } };
 	}
 	forgetCapture(sender.tab!.id!);
+	// Saved: the generated password is used up.
+	await forgetGenerated(sender.tab!.id!);
 	return null;
 }
 
 /// "Never for this site": the host of what the tab kept asks no more.
 export async function neverHere(sender: Browser.runtime.MessageSender) {
+	await capturing;
 	const found = kept(sender);
 	if (!found) return;
 	forgetCapture(sender.tab!.id!);
@@ -252,6 +272,7 @@ export async function askAgain(host: string) {
 }
 
 /// "Not now".
-export function dismiss(sender: Browser.runtime.MessageSender) {
+export async function dismiss(sender: Browser.runtime.MessageSender) {
+	await capturing;
 	if (kept(sender)) forgetCapture(sender.tab!.id!);
 }

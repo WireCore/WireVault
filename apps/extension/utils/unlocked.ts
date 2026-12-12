@@ -7,7 +7,7 @@ import { storage } from 'wxt/utils/storage';
 /// removes it; every context of the extension that watches it locks too.
 /// Never in `storage.local`, never readable by content scripts.
 
-type Stored = { key: string } | { iv: string; data: string };
+export type Stored = { key: string } | { iv: string; data: string };
 
 const item = storage.defineItem<Stored | null>('session:unlocked', {
 	fallback: null,
@@ -96,14 +96,21 @@ async function wrappingKey(): Promise<CryptoKey | null> {
 	}
 }
 
+/// A secret for `storage.session`, protected like the account key (the
+/// generated password, utils/generator.ts too).
+export const sealSecret = async (secret: Uint8Array) =>
+	seal(secret, await wrappingKey());
+export const openSecret = async (stored: Stored) =>
+	open(stored, await wrappingKey());
+
 export async function saveKey(key: Uint8Array) {
-	await item.setValue(await seal(key, await wrappingKey()));
+	await item.setValue(await sealSecret(key));
 }
 
 /// The account key, or null while locked.
 export async function loadKey(): Promise<Uint8Array | null> {
 	const stored = await item.getValue();
-	return stored && open(stored, await wrappingKey());
+	return stored && openSecret(stored);
 }
 
 export const clearKey = () => item.removeValue();

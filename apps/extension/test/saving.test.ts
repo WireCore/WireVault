@@ -1,13 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { initSync, type ItemJs } from '@wirevault/core-wasm';
 import { setCryptoBackend } from '@wirevault/client/crypto/cryptoApi';
 import { createInProcessBackend } from '@wirevault/client/crypto/inProcess';
 import { ApiError } from '@wirevault/client/lib/errors';
 import type { DecryptedItem, VaultInfo } from '@wirevault/client/stores/items';
 import { extras } from '../utils/extras';
-import { forgetGenerated, generate } from '../utils/generator';
+import {
+	forgetAllGenerated,
+	forgetGenerated,
+	generate,
+} from '../utils/generator';
 import {
 	askAgain,
 	capture,
@@ -35,7 +40,9 @@ beforeAll(() => {
 beforeEach(() => {
 	resetIdb();
 	forgetCaptures();
-	forgetGenerated();
+	// Chrome: `storage.session` is kept from content scripts (no sealing).
+	fakeBrowser.reset();
+	Object.assign(fakeBrowser.storage.session, { setAccessLevel: vi.fn() });
 });
 afterEach(() => vi.useRealTimers());
 
@@ -117,7 +124,7 @@ const sent = (
 test('a new login is offered for saving in the writable vaults, the private one first', async () => {
 	const store = storeWith();
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
-	sent('ann@bank.test', 'Secret-1');
+	await sent('ann@bank.test', 'Secret-1');
 	// Another page of the site, after the sign-in sent the form.
 	const next = sender('https://www.bank.example/home');
 	expect(await offerFor(next, store, check)).toEqual({
@@ -156,7 +163,7 @@ test('a new login is offered for saving in the writable vaults, the private one 
 
 test('a vault the page names that is not offered falls back to the default', async () => {
 	const store = storeWith();
-	sent('ann@bank.test', 'Secret-1');
+	await sent('ann@bank.test', 'Secret-1');
 	await write(sender(BANK), 'r', store, check);
 	expect(store.create).toHaveBeenCalledWith('login', 'p');
 });
@@ -165,10 +172,10 @@ test('the entry of the same user name is offered for an update; its own password
 	const old = entry('e1', login('ann@bank.test', 'Old-1', 'bank.example'));
 	const other = entry('e2', login('bob@bank.test', 'Bob-1', 'bank.example'));
 	const store = storeWith(old, other);
-	sent('ann@bank.test', 'Old-1');
+	await sent('ann@bank.test', 'Old-1');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 
-	sent('ann@bank.test', 'New-2');
+	await sent('ann@bank.test', 'New-2');
 	expect(await offerFor(sender(BANK), store, check)).toEqual({
 		kind: 'update',
 		host: 'bank.example',
@@ -187,7 +194,7 @@ test('the entry of the same user name is offered for an update; its own password
 test('a 409 asks again with the reloaded entry, or not at all if it has the password now', async () => {
 	const old = entry('e1', login('ann@bank.test', 'Old-1', 'bank.example'));
 	const store = storeWith(old);
-	sent('ann@bank.test', 'New-2');
+	await sent('ann@bank.test', 'New-2');
 	// The store put the newer version in (items.ts, save without merge).
 	store.save.mockImplementationOnce(async () => {
 		store.items.set('e1', {
@@ -216,7 +223,7 @@ test('a 409 asks again with the reloaded entry, or not at all if it has the pass
 
 test('a suspended area or a plan limit is said in the question; nothing is lost', async () => {
 	const store = storeWith();
-	sent('ann@bank.test', 'Secret-1');
+	await sent('ann@bank.test', 'Secret-1');
 	store.save.mockRejectedValueOnce(
 		new ApiError('WC-SUS', 409, {
 			code: 'WC-SUS',
@@ -240,9 +247,13 @@ test('a suspended area or a plan limit is said in the question; nothing is lost'
 test('no question for a foreign frame; one for a frame of the same site', async () => {
 	const store = storeWith();
 	const top = 'https://bank.example/';
-	sent('ann@ads.test', 'Ads-1', sender('https://ads.test/login', 3, top));
+	await sent(
+		'ann@ads.test',
+		'Ads-1',
+		sender('https://ads.test/login', 3, top)
+	);
 	expect(await offerFor(sender(top), store, check)).toBe(null);
-	sent(
+	await sent(
 		'ann@bank.test',
 		'Secret-1',
 		sender('https://login.bank.example/', 3, top)
@@ -255,18 +266,18 @@ test('no question for a foreign frame; one for a frame of the same site', async 
 
 test('"never" keeps the host from asking again; "not now" and closing the tab forget', async () => {
 	const store = storeWith();
-	sent('ann@bank.test', 'Secret-1');
+	await sent('ann@bank.test', 'Secret-1');
 	await neverHere(sender(BANK));
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
-	sent('bob@bank.test', 'Secret-2');
+	await sent('bob@bank.test', 'Secret-2');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 
-	sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
-	dismiss(sender('https://shop.test/'));
+	await sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
+	await dismiss(sender('https://shop.test/'));
 	expect(await offerFor(sender('https://shop.test/'), store, check)).toBe(
 		null
 	);
-	sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
+	await sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
 	forgetCapture(7);
 	expect(await offerFor(sender('https://shop.test/'), store, check)).toBe(
 		null
@@ -276,11 +287,11 @@ test('"never" keeps the host from asking again; "not now" and closing the tab fo
 test('kept for 2 minutes; only what a sign-in, registration or change form sends', async () => {
 	vi.useFakeTimers();
 	const store = storeWith();
-	sent('ann@bank.test', 'Secret-1', sender(BANK), 'code');
-	capture(sender(BANK), { kind: 'login', user: 'ann', password: 42 });
-	sent('ann@bank.test', '');
+	await sent('ann@bank.test', 'Secret-1', sender(BANK), 'code');
+	await capture(sender(BANK), { kind: 'login', user: 'ann', password: 42 });
+	await sent('ann@bank.test', '');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
-	sent('ann@bank.test', 'Fresh-1', sender(BANK), 'register');
+	await sent('ann@bank.test', 'Fresh-1', sender(BANK), 'register');
 	vi.advanceTimersByTime(119_000);
 	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
 		kind: 'save',
@@ -297,7 +308,7 @@ test('from an http page, an https entry is neither updated nor a reason to stay 
 	const store = storeWith(secure);
 	const http = sender('http://bank.example/login');
 	for (const password of ['New-2', 'Old-1']) {
-		sent('ann@bank.test', password, http);
+		await sent('ann@bank.test', password, http);
 		expect(await offerFor(http, store, check)).toMatchObject({
 			kind: 'save',
 		});
@@ -314,7 +325,7 @@ test('from an http page, an https entry is neither updated nor a reason to stay 
 test('a change form updates the entry of its user, or without a user field the only entry of the site', async () => {
 	const ann = entry('e1', login('ann@bank.test', 'Old-1', 'bank.example'));
 	const store = storeWith(ann);
-	sent('', 'New-2', sender(BANK), 'change');
+	await sent('', 'New-2', sender(BANK), 'change');
 	expect(await offerFor(sender(BANK), store, check)).toEqual({
 		kind: 'update',
 		host: 'bank.example',
@@ -327,18 +338,18 @@ test('a change form updates the entry of its user, or without a user field the o
 		false
 	);
 	// Its own password: no question.
-	sent('', 'Old-1', sender(BANK), 'change');
+	await sent('', 'Old-1', sender(BANK), 'change');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 
 	// Two entries and no user name: which one is unclear, so save.
 	const bob = entry('e2', login('bob@bank.test', 'Bob-1', 'bank.example'));
 	const both = storeWith(ann, bob);
-	sent('', 'New-3', sender(BANK), 'change');
+	await sent('', 'New-3', sender(BANK), 'change');
 	expect(await offerFor(sender(BANK), both, check)).toMatchObject({
 		kind: 'save',
 		user: '',
 	});
-	sent('bob@bank.test', 'New-3', sender(BANK), 'change');
+	await sent('bob@bank.test', 'New-3', sender(BANK), 'change');
 	expect(await offerFor(sender(BANK), both, check)).toEqual({
 		kind: 'update',
 		host: 'bank.example',
@@ -353,7 +364,7 @@ test('from an http page, a change form does not update the only https entry', as
 	);
 	const store = storeWith(secure);
 	const http = sender('http://bank.example/settings');
-	sent('', 'New-2', http, 'change');
+	await sent('', 'New-2', http, 'change');
 	expect(await offerFor(http, store, check)).toMatchObject({
 		kind: 'save',
 	});
@@ -362,7 +373,7 @@ test('from an http page, a change form does not update the only https entry', as
 test('a generated password counts only if the background gave it to this tab and site', async () => {
 	vi.useFakeTimers();
 	const store = storeWith();
-	const made = await generate(sender(BANK));
+	const made = await generate(sender(BANK), check);
 	// As the web app's generator opens: 20 characters.
 	expect(made).toHaveLength(20);
 	const claim = (password: string, from = sender(BANK)) =>
@@ -374,23 +385,23 @@ test('a generated password counts only if the background gave it to this tab and
 		});
 
 	// A value the page put in after the fill.
-	claim('Page-1');
+	await claim('Page-1');
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 	// Another tab, another site in the same tab.
 	const other = sender(BANK, 0, BANK, 8);
-	claim(made!, other);
+	await claim(made!, other);
 	expect(await offerFor(other, store, check)).toBe(null);
 	const evil = sender('https://evil.test/');
-	claim(made!, evil);
+	await claim(made!, evil);
 	expect(await offerFor(evil, store, check)).toBe(null);
 
 	// A frame of the same site in that tab: the generated password.
-	claim(made!, sender('https://login.bank.example/', 3, BANK));
+	await claim(made!, sender('https://login.bank.example/', 3, BANK));
 	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
 		kind: 'save',
 		host: 'login.bank.example',
 	});
-	claim(made!);
+	await claim(made!);
 	await write(sender(BANK), 'p', store, check);
 	const [draft] = store.save.mock.calls[0];
 	expect(draft.item).toEqual({
@@ -398,31 +409,47 @@ test('a generated password counts only if the background gave it to this tab and
 		title: 'bank.example',
 	});
 
-	// 2 minutes, like the capture; forgotten with the tab or the lock.
-	vi.advanceTimersByTime(121_000);
-	claim(made!);
+	// Saved: used up. Forgotten with the tab or the lock.
+	await claim(made!);
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
-	const again = await generate(sender(BANK));
-	forgetGenerated(7);
-	claim(again!);
+	const again = await generate(sender(BANK), check);
+	await forgetGenerated(7);
+	await claim(again!);
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
-	const third = await generate(sender(BANK));
-	forgetGenerated();
-	claim(third!);
+	const third = await generate(sender(BANK), check);
+	await forgetAllGenerated();
+	await claim(third!);
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
+});
+
+test('a foreign frame gets no password; the top site keeps its own', async () => {
+	const store = storeWith();
+	const made = await generate(sender(BANK), check);
+	expect(
+		await generate(sender('https://ads.test/signup', 3, BANK), check)
+	).toBe(null);
+	await capture(sender(BANK), {
+		kind: 'register',
+		user: 'ann@bank.test',
+		password: made,
+		generated: true,
+	});
+	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+		kind: 'save',
+	});
 });
 
 test('the never list shows its hosts; a host taken off asks again', async () => {
 	const store = storeWith();
 	expect(await neverHosts()).toEqual([]);
-	sent('ann@bank.test', 'Secret-1');
+	await sent('ann@bank.test', 'Secret-1');
 	await neverHere(sender(BANK));
-	sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
+	await sent('cy@shop.test', 'Shop-1', sender('https://shop.test/'));
 	await neverHere(sender('https://shop.test/'));
 	expect(await neverHosts()).toEqual(['bank.example', 'shop.test']);
 	await askAgain('bank.example');
 	expect(await neverHosts()).toEqual(['shop.test']);
-	sent('ann@bank.test', 'Secret-1');
+	await sent('ann@bank.test', 'Secret-1');
 	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
 		kind: 'save',
 	});

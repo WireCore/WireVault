@@ -18,6 +18,7 @@ import {
 	candidates,
 	fillValues,
 	forget,
+	ownFrame,
 	pagesOf,
 	preferUser,
 	recall,
@@ -31,7 +32,11 @@ import {
 	copyText,
 } from '@@/utils/clipboard';
 import { extras } from '@@/utils/extras';
-import { forgetGenerated, generate } from '@@/utils/generator';
+import {
+	forgetAllGenerated,
+	forgetGenerated,
+	generate,
+} from '@@/utils/generator';
 import {
 	capture,
 	dismiss,
@@ -237,14 +242,30 @@ async function fillFrame(
 	}
 }
 
-// A new password for the frame's registration or change form, after the
-// user's click there (utils/generator.ts). Locked: nothing but the state.
+// Whether the frame's registration or change form is offered the
+// generator: not in a foreign frame, where nothing could be saved.
+async function generatorFrame(
+	sender: Browser.runtime.MessageSender
+): Promise<{ state: 'locked' } | { state: 'unlocked'; offered: boolean }> {
+	try {
+		if (!(await opened())) return { state: 'locked' };
+		return {
+			state: 'unlocked',
+			offered: await ownFrame(pagesOf(sender), checks),
+		};
+	} catch {
+		return { state: 'locked' };
+	}
+}
+
+// A new password for that form, after the user's click there
+// (utils/generator.ts). Locked: nothing but the state.
 async function generateFrame(
 	sender: Browser.runtime.MessageSender
 ): Promise<{ password: string } | { state: 'locked' } | Record<string, never>> {
 	try {
 		if (!(await opened())) return { state: 'locked' };
-		const password = await generate(sender);
+		const password = await generate(sender, checks);
 		return password ? { password } : {};
 	} catch {
 		return {};
@@ -259,7 +280,7 @@ async function offerFrame(
 	ask: (store: Store) => Promise<Offer | null>
 ): Promise<Offer | null> {
 	try {
-		if (!pending(sender) || !(await opened())) return null;
+		if (!(await pending(sender)) || !(await opened())) return null;
 		return await ask(useItemsStore());
 	} catch {
 		return null;
@@ -338,7 +359,7 @@ export default defineBackground(() => {
 		} else {
 			void browser.alarms.clear(SYNC);
 			forgetCaptures();
-			forgetGenerated();
+			void forgetAllGenerated().catch(() => {});
 		}
 	});
 	browser.alarms.onAlarm.addListener((alarm) => {
@@ -355,7 +376,7 @@ export default defineBackground(() => {
 	browser.tabs.onRemoved.addListener((tabId) => {
 		forget(tabId);
 		forgetCapture(tabId);
-		forgetGenerated(tabId);
+		void forgetGenerated(tabId).catch(() => {});
 		waiting.delete(tabId);
 	});
 	// The shortcut (`commands`, changeable in the browser): the frame with
@@ -381,6 +402,10 @@ export default defineBackground(() => {
 			void fillFrame(sender, id, code === true).then(reply);
 			return true;
 		}
+		if (type === 'wirevault:generator') {
+			void generatorFrame(sender).then(reply);
+			return true;
+		}
 		if (type === 'wirevault:generate') {
 			void generateFrame(sender).then(reply);
 			return true;
@@ -396,7 +421,7 @@ export default defineBackground(() => {
 			return false;
 		}
 		if (type === 'wirevault:submitted') {
-			capture(sender, msg);
+			void capture(sender, msg);
 			return false;
 		}
 		if (type === 'wirevault:offer') {
@@ -419,7 +444,7 @@ export default defineBackground(() => {
 			return true;
 		}
 		if (type === 'wirevault:dismiss') {
-			dismiss(sender);
+			void dismiss(sender);
 			return false;
 		}
 		if (type === 'wirevault:username') {

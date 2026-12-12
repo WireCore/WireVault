@@ -931,7 +931,9 @@ test('offers to save and update logins after sign-in, never for foreign frames, 
 test('generates passwords in registration and change forms and offers exactly them for saving', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'wv-extension-'));
 	const fixtures = await serveFixtures();
-	const { context, worker, popupUrl } = await launch(dir);
+	const launched = await launch(dir);
+	const { context, popupUrl } = launched;
+	let { worker } = launched;
 	const at = (host: string, page: string) =>
 		`http://${host}:${fixtures.port}/${page}`;
 	try {
@@ -1083,6 +1085,33 @@ test('generates passwords in registration and change forms and offers exactly th
 		await generate('#new');
 		await send('#repeat');
 		await expect(menu('save-dialog')).toBeVisible();
+
+		// The browser stops the service worker between generating and
+		// sending (as Chrome does after about 30 s): the generated password
+		// still reaches the question, and exactly it is saved.
+		await page.goto(at('later.test', 'register.html'));
+		await settled(worker, page);
+		await page.locator('#email').fill('fay@later.test');
+		await generate('#new');
+		const later = await page.locator('#new').inputValue();
+		const cdp = await context.newCDPSession(popup);
+		await cdp.send('ServiceWorker.enable');
+		await cdp.send('ServiceWorker.stopAllWorkers');
+		await cdp.detach();
+		// The worker starts again with the next message (the menu here). A
+		// form sent while it is stopped is not seen at all: the leaving
+		// page's message is lost, typed or generated (a Task 9 limit).
+		await page.locator('#repeat').click();
+		await press(menu('menu-icon'));
+		await expect(menu('menu-generate')).toBeVisible();
+		await page.locator('#email').click();
+		await send('#repeat');
+		await press(menu('save-confirm'));
+		await expect(menu('save-dialog')).toHaveCount(0);
+		worker = context.serviceWorkers().at(-1)!;
+		await expect(await stored('later.test', 'later.test')).toHaveValue(
+			later
+		);
 		expect(errors).toEqual([]);
 	} finally {
 		await context.close();
