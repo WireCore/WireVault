@@ -1,5 +1,7 @@
 import { chromium, expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { assertE2eDatabase } from '../../web/e2e/database';
 import {
 	ADMIN,
 	MASTER_PASSWORD,
@@ -15,6 +17,16 @@ const SERVER = 'http://localhost:8080';
 const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
 
 test.setTimeout(120_000);
+
+// An empty database (the first account is the admin), whichever spec ran
+// before.
+test.beforeEach(() => {
+	assertE2eDatabase();
+	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
+		cwd: '../server',
+		stdio: 'pipe',
+	});
+});
 
 async function toSessions(page: Page) {
 	await begin(page);

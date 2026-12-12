@@ -10,6 +10,9 @@ import {
 	status,
 } from '../utils/session';
 import { loadKey, saveKey } from '../utils/unlocked';
+import { resetIdb } from './idbMemory';
+
+vi.mock('../utils/idb', () => import('./idbMemory'));
 
 const SERVER = 'http://localhost:8080';
 const message = {
@@ -24,6 +27,7 @@ const sender = (origin: string) =>
 
 beforeEach(() => {
 	fakeBrowser.reset();
+	resetIdb();
 	vi.unstubAllGlobals();
 	// Chrome: the session area is closed to content scripts.
 	Object.assign(fakeBrowser.storage.session, { setAccessLevel: vi.fn() });
@@ -47,6 +51,11 @@ test('a token from the server origin is stored with server, session id and user 
 		await receiveConnect({ ...message, token: 'other.sig' }, sender(SERVER))
 	).toEqual({ ok: false });
 	expect((await connection.getValue())?.token).toBe('tok.sig');
+	// Not where content scripts can read it (Chrome lets them read
+	// `storage.local`).
+	expect(
+		JSON.stringify(await fakeBrowser.storage.local.get(null))
+	).not.toContain('tok.sig');
 });
 
 test('a connect message while no connect is in progress is dropped, even from the server', async () => {

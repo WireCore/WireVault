@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Sign in, step 1</title>
+	</head>
+	<body>
+		<!-- The first step of a multi-step sign-in: the user name only. The
+		     password field for password managers is hidden, as some sites do. -->
+		<form action="step2.html">
+			<input id="identifier" type="email" autocomplete="username" />
+			<input
+				id="hidden-pass"
+				type="password"
+				aria-hidden="true"
+				tabindex="-1"
+				style="position: absolute; left: -10000px"
+			/>
+			<button>Next</button>
+		</form>
+	</body>
+</html>

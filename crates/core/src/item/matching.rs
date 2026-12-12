@@ -3,10 +3,18 @@
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use url::{Host, Url};
 
 pub const MAX_REGEX_CHARS: usize = 500;
 const MAX_REGEX_BYTES: usize = 1 << 20;
+// Compiled `regex` values kept for the next page check, at most this many.
+const CACHED_REGEXES: usize = 256;
+
+thread_local! {
+    static REGEXES: RefCell<HashMap<String, Option<Regex>>> = RefCell::new(HashMap::new());
+}
 
 /// The `match` attribute of a `url` field; absent means `Domain`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -82,6 +90,22 @@ pub fn compile_regex(pattern: &str) -> Option<Regex> {
         .flatten()
 }
 
+/// `compile_regex`, once per pattern: a page is checked against every entry.
+fn cached_regex(pattern: &str) -> Option<Regex> {
+    REGEXES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(found) = cache.get(pattern) {
+            return found.clone();
+        }
+        if cache.len() >= CACHED_REGEXES {
+            cache.clear();
+        }
+        let compiled = compile_regex(pattern);
+        cache.insert(pattern.to_owned(), compiled.clone());
+        compiled
+    })
+}
+
 /// Whether the `url` field `field_value` with `mode` fits the page. `Domain`
 /// compares registrable domains (exact host without one) and ignores ports;
 /// `Host` compares host and port; `Regex` must match the whole page URL.
@@ -95,7 +119,7 @@ pub fn url_matches(
         return false;
     };
     if mode == MatchMode::Regex {
-        return compile_regex(field_value).is_some_and(|re| re.is_match(page.as_str()));
+        return cached_regex(field_value).is_some_and(|re| re.is_match(page.as_str()));
     }
     let Some(entry) = entry_url(field_value) else {
         return false;

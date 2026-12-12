@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Sign in</title>
+	</head>
+	<body>
+		<!-- Invisible decoys between the real fields: only the visible ones
+		     count, and the hidden passwords make it no registration. -->
+		<form action="honeypot.html">
+			<input id="user" name="username" />
+			<input id="trap-display" name="login" style="display: none" />
+			<input
+				id="trap-visibility"
+				name="user"
+				style="visibility: hidden"
+			/>
+			<input
+				id="trap-size"
+				name="email"
+				style="width: 0; height: 0; border: 0; padding: 0"
+			/>
+			<div aria-hidden="true">
+				<input id="trap-aria" name="account" />
+			</div>
+			<input
+				id="trap-offscreen"
+				type="password"
+				style="position: absolute; top: -9999px"
+			/>
+			<input id="trap-opacity" type="password" style="opacity: 0" />
+			<input id="pass" type="password" name="password" />
+			<button>Sign in</button>
+		</form>
+	</body>
+</html>

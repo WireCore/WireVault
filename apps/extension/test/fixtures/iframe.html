@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Bank with an embedded frame</title>
+	</head>
+	<body>
+		<p>An embedded frame from another site with a sign-in form:</p>
+		<iframe id="frame" width="400" height="300"></iframe>
+		<script>
+			document.getElementById('frame').src =
+				`http://ads.test:${location.port}/login.html`;
+		</script>
+	</body>
+</html>

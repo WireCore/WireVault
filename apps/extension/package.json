@@ -11,7 +11,7 @@
 		"dev:firefox": "wxt -b firefox --mv3",
 		"build": "wxt build",
 		"build:firefox": "wxt build -b firefox --mv3",
-		"build:e2e": "WIREVAULT_E2E_HOSTS=http://localhost/* wxt build",
+		"build:e2e": "WIREVAULT_E2E_HOSTS='http://localhost/*,<all_urls>' wxt build",
 		"compile": "vue-tsc --noEmit",
 		"test": "vitest run --maxWorkers=2",
 		"postinstall": "wxt prepare"

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>App</title>
+	</head>
+	<body>
+		<div id="root"></div>
+		<script>
+			// Rendered by script after the page loaded, as a framework does;
+			// the inputs live in a <div>, the values only in the script.
+			setTimeout(() => {
+				const root = document.getElementById('root');
+				root.innerHTML = `
+					<div role="form">
+						<label for="r-user">Benutzername</label>
+						<input id="r-user" name="r-user" />
+						<label for="r-pass">Kennwort</label>
+						<input id="r-pass" type="password" />
+					</div>`;
+				for (const input of root.querySelectorAll('input'))
+					input.addEventListener('input', () => {
+						input.dataset.state = input.value;
+					});
+			}, 500);
+		</script>
+	</body>
+</html>

@@ -1,10 +1,11 @@
-import { storage } from 'wxt/utils/storage';
+import { idbItem } from './idb';
 
 /// The extension's offline copy (BAUPLAN 8.8): the server's answers to the
-/// sync and the own keys, kept in `storage.local` exactly as sent. Item
-/// contents, names, folders and keys are sealed in them; what is plain there
-/// is plain on the server too (ids, times, org names). Offline, they are
-/// read back, so the vault opens and reads without the server.
+/// sync and the own keys, kept exactly as sent in the extension's IndexedDB
+/// (out of the content scripts' reach). Item contents, names, folders and
+/// keys are sealed in them; what is plain there is plain on the server too
+/// (ids, times, org names). Offline, they are read back, so the vault opens
+/// and reads without the server.
 
 const KEPT = ['/api/v1/sync', '/api/v1/keys/me'];
 // The popup syncs on opening, at most this often.
@@ -12,9 +13,7 @@ const FRESH_MS = 30_000;
 
 type Kept = Record<string, { at: number; body: string }>;
 
-export const cache = storage.defineItem<Kept | null>('local:cache', {
-	fallback: null,
-});
+export const cache = idbItem<Kept>('cache');
 
 let offline = false;
 
