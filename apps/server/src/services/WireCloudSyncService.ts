@@ -52,7 +52,8 @@ const findRef = (
 	});
 
 /// The company's organisation, created (slug `wc-<company>`, with a suffix
-/// when taken) or renamed. A ref to a deleted organisation is dropped.
+/// when taken) or renamed, under its org lock. A ref to a deleted
+/// organisation is dropped.
 async function ensureOrg(
 	tx: Tx,
 	issuer: string,
@@ -61,6 +62,10 @@ async function ensureOrg(
 ) {
 	const ref = await findRef(tx, 'org', issuer, company.company);
 	if (ref) {
+		// The lock before the rename: a holder of the lock may insert rows
+		// that point at the organisation, and they would wait for this row
+		// while we wait for the lock.
+		await lockOrg(tx, ref.localId);
 		const org = await tx.organization.findUnique({
 			where: { id: ref.localId },
 		});
@@ -338,14 +343,16 @@ export async function wakeMembership(
 }
 
 /// The member's teams in line with the contract's: missing ones joined,
-/// managed ones not named left, unless the list was truncated. Teams without
-/// a ref (the all-members team) stay as they are.
+/// managed ones not named left, unless the list was truncated or the member
+/// joined the team after the contract was issued (`issuedAt`, seconds). Teams
+/// without a ref (the all-members team) stay as they are.
 async function alignTeams(
 	tx: Tx,
 	issuer: string,
 	member: MemberRef,
 	teams: ContractMembership['teams'],
 	truncated: boolean,
+	issuedAt: number,
 	source: Source
 ) {
 	const named = new Set<string>();
@@ -365,7 +372,15 @@ async function alignTeams(
 		where: {
 			organizationId: member.organizationId,
 			id: { notIn: [...named] },
-			members: { some: { userId: member.userId } },
+			members: {
+				some: {
+					userId: member.userId,
+					OR: [
+						{ createdAt: null },
+						{ createdAt: { lte: new Date(issuedAt * 1000) } },
+					],
+				},
+			},
 		},
 	});
 	const managed = new Set(
@@ -408,8 +423,8 @@ async function applyCompany(
 ) {
 	const { userId, issuer, issuedAt } = input;
 	const source: Source = {};
+	// A new organisation has no keys yet: nothing to lock.
 	const orgId = await ensureOrg(tx, issuer, company, source);
-	await lockOrg(tx, orgId);
 	await setPlan(tx, { orgId }, company.plan, issuedAt, audited(source));
 	let member = await tx.member.findUnique({
 		where: { organizationId_userId: { organizationId: orgId, userId } },
@@ -419,8 +434,10 @@ async function applyCompany(
 		return orgId;
 	}
 	if (!member || member.dormantAt) {
-		// lockOrg → WcPlan, as the snapshot: `lockOrg` locks nothing while the
-		// org has no keys, and two first sign-ins must not share the last seat.
+		// lockOrg → WcPlan, the order of every writer of the plan row (the
+		// snapshot and the org events write it under the org lock, without
+		// locking it first): `lockOrg` locks nothing while the org has no
+		// keys, and two first sign-ins must not share the last seat.
 		await tx.$queryRaw`SELECT id FROM WcPlan WHERE orgId = ${orgId} FOR UPDATE`;
 		const { members: seats } = await limitsOf(tx, { orgId });
 		if (seats !== undefined && (await seatsTaken(tx, orgId)) >= seats) {
@@ -453,20 +470,31 @@ async function applyCompany(
 		await join(tx, member, null, audited(source));
 		await requestOrgKey(tx, orgId, member.id);
 	}
+	// Teams first: a demotion then retires only the wraps of teams the
+	// member is really out of.
+	await alignTeams(
+		tx,
+		issuer,
+		member,
+		company.teams,
+		truncated,
+		issuedAt,
+		source
+	);
 	await alignRole(tx, member, company.toolRole, source);
-	await alignTeams(tx, issuer, member, company.teams, truncated, source);
 	return orgId;
 }
 
-/// Two first sign-ins of one company race for its organisation, teams or
-/// refs (unique, P2002): the loser runs once more and finds them.
-async function retried<T>(run: () => Promise<T>) {
+/// Runs `run` once more after error `code`: two first sign-ins of one
+/// company race for its organisation, teams or refs (unique, P2002), and the
+/// loser finds them; a deadlock (P2034) with a concurrent snapshot or event.
+async function retried<T>(run: () => Promise<T>, code = 'P2002') {
 	try {
 		return await run();
 	} catch (error) {
 		if (
 			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === 'P2002'
+			error.code === code
 		) {
 			return run();
 		}
@@ -480,13 +508,20 @@ async function retried<T>(run: () => Promise<T>) {
 /// in organisations of `issuer` whose company the contract does not name (an
 /// unknown role included: no access there) become dormant, unless the
 /// organisation is suspended. The private plan comes from `privatePlan`. A
-/// service account belongs to the tool and is never touched.
-export async function applyContract(input: {
+/// service account belongs to the tool and is never touched. A deadlock
+/// (the seat count against a concurrent snapshot, say) runs it once more:
+/// it only brings things in line, so a second run changes nothing twice.
+export const applyContract = (input: ContractInput) =>
+	retried(() => reconcile(input), 'P2034');
+
+type ContractInput = {
 	userId: string;
 	issuer: string;
 	issuedAt: number;
 	contract: Contract;
-}): Promise<void> {
+};
+
+async function reconcile(input: ContractInput): Promise<void> {
 	const { userId, issuer, issuedAt, contract } = input;
 	const user = await prisma.user.findUnique({ where: { id: userId } });
 	if (!user || user.serviceOrgId !== null) return;

@@ -1,6 +1,7 @@
 import { isWireCloud } from 'globals';
 import { parseLimits, type Limits, type Plan } from 'lib/wirecloud';
 import { record } from 'services/AuditService';
+import { lockUserKey } from 'services/KeyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
@@ -70,9 +71,13 @@ export async function setPlan(
 
 /// 409 WC-SUS while WireCloud has suspended the organisation or the private
 /// area: they stay readable. Only in `wirecloud` mode; elsewhere it touches
-/// no database.
+/// no database. A private area has no org lock: it first locks the account
+/// key row (`lockUserKey`), so that parallel writes `assertLimit` counts wait
+/// for each other; call it before any other read of the transaction, which
+/// would fix the snapshot the counts see.
 export async function assertWritable(tx: Tx, scope: Scope) {
 	if (!isWireCloud()) return;
+	if ('userId' in scope) await lockUserKey(tx, scope.userId, false);
 	const plan = await tx.wcPlan.findUnique({
 		where: scope,
 		select: { suspendedAt: true },
@@ -87,9 +92,8 @@ export async function assertWritable(tx: Tx, scope: Scope) {
 /// 409 WC-LIM if `adding` more would pass the plan's limit: `vaults` counts
 /// the vaults without data vaults, `items` the items outside the trash and
 /// outside data vaults. Usage above a lowered limit stays, only growth is
-/// refused. Only in `wirecloud` mode; elsewhere it touches no database.
-/// shortcut: a private area has no lock, so two parallel writes can pass the
-/// limit by one each; lock its WcPlan row if that ever matters.
+/// refused. Only in `wirecloud` mode; elsewhere it touches no database. Call
+/// it after `assertWritable`, under the org lock or the account key row.
 export async function assertLimit(
 	tx: Tx,
 	scope: Scope,

@@ -686,13 +686,16 @@ model WcSequence {
 }
 
 /// WireCloud mode: plan, limits and suspension of an org or of a person's
-/// private space. Exactly one of `orgId` and `userId` is set.
+/// private space. Exactly one of `orgId` and `userId` is set (a CHECK
+/// constraint, in the migration `wcplan_scope_check`).
 model WcPlan {
   id          Int           @id @default(autoincrement())
   orgId       String?       @unique
-  org         Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  /// `onUpdate: Restrict`: MariaDB allows no CHECK on a column whose foreign
+  /// key cascades updates (ids never change anyway).
+  org         Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade, onUpdate: Restrict)
   userId      String?       @unique
-  user        User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User?         @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
   planKey     String?       @db.VarChar(64)
   limits      Json?
   suspendedAt DateTime?

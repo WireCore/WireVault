@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import prisma from '../../src/database';
+import { Prisma } from '../../src/generated/prisma/client';
 import type {
 	Contract,
 	ContractMembership,
@@ -9,7 +10,10 @@ import type {
 } from '../../src/lib/wirecloud';
 import { requestOrgKey } from '../../src/services/OrgService';
 import { requestTeamKey } from '../../src/services/TeamKeyService';
-import { applyContract } from '../../src/services/WireCloudSyncService';
+import {
+	addToTeam,
+	applyContract,
+} from '../../src/services/WireCloudSyncService';
 import {
 	WRAP,
 	type Who,
@@ -505,6 +509,69 @@ test('demotion via contract keeps foreign team wraps but stops delivering them',
 		stale: true,
 		grant: null,
 	});
+});
+
+test('demotion together with joining a team keeps that team key fresh', async () => {
+	const { alice, bob, c, orgId, bobId } = await company('admin', []);
+	await apply(alice, contract([membership(c, 'owner', [T1, T2])]));
+	const t2 = await teamOf(T2);
+	await setTeamKey(bob, orgId, t2);
+	// Without the org key, whose loss would make T2's key stale anyway.
+	await prisma.orgKeyGrant.deleteMany({ where: { memberId: bobId } });
+
+	await apply(bob, contract([membership(c, 'member', [T2])]));
+
+	expect(await inTeam(t2, bob)).toBe(true);
+	expect(
+		(await prisma.teamKey.findUniqueOrThrow({ where: { teamId: t2 } }))
+			.stale
+	).toBe(false);
+	expect(
+		await prisma.teamKeyGrant.count({
+			where: { teamId: t2, granteeType: 'member', granteeId: bobId },
+		})
+	).toBe(1);
+});
+
+test('an older contract keeps a team membership a later event added', async () => {
+	const { bob, c, orgId, bobId } = await company('member', []);
+	const t1 = await teamOf(T1);
+	const before = Math.floor(Date.now() / 1000) - 60;
+	await prisma.$transaction((tx) =>
+		addToTeam(
+			tx,
+			{ id: t1, organizationId: orgId },
+			{ id: bobId, organizationId: orgId, userId: bob.id },
+			{ eventId: randomUUID() }
+		)
+	);
+
+	await apply(bob, contract([membership(c, 'member', [])]), before);
+	expect(await inTeam(t1, bob)).toBe(true);
+
+	await apply(bob, contract([membership(c, 'member', [])]));
+	expect(await inTeam(t1, bob)).toBe(false);
+});
+
+test('a deadlock runs the sign-in once more', async () => {
+	const alice = await account('alice');
+	const c = randomUUID();
+	const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce(() =>
+		Promise.reject(
+			new Prisma.PrismaClientKnownRequestError('Deadlock found', {
+				code: 'P2034',
+				clientVersion: 'test',
+			})
+		)
+	);
+	try {
+		await apply(alice, contract([membership(c, 'owner', [T1])]));
+	} finally {
+		spy.mockRestore();
+	}
+
+	expect((await memberRow(await orgOf(c), alice))?.role).toBe('owner');
+	expect(await inTeam(await teamOf(T1), alice)).toBe(true);
 });
 
 test('teams_truncated never removes teams', async () => {
