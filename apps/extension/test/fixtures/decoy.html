@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Sign in</title>
+	</head>
+	<body>
+		<!-- Decoys the detection takes for real fields: a password field far
+		     to the right of the window and a user field clipped to nothing.
+		     Filling leaves both empty. -->
+		<form action="decoy.html">
+			<input id="user" name="username" autocomplete="username" />
+			<input
+				id="trap-right"
+				type="password"
+				style="position: absolute; left: 10000px"
+			/>
+			<button>Sign in</button>
+		</form>
+		<form action="decoy.html">
+			<input
+				id="trap-clip"
+				name="username"
+				style="position: absolute; clip-path: inset(50%)"
+			/>
+			<input id="pass" type="password" />
+			<button>Sign in</button>
+		</form>
+	</body>
+</html>

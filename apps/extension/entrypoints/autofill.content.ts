@@ -1,12 +1,28 @@
 import type { Answer } from '@@/utils/candidates';
 import { detectForms, type DetectedForm } from '@@/utils/forms/detect';
+import { fill, type Values } from '@@/utils/forms/fill';
+import type { Menu } from './inline-menu.content';
 
 const name = (el?: HTMLInputElement) => (el ? el.id || el.name : undefined);
 
+// The forms the overlay fills (registration and password change: the
+// generator, T10).
+const FILLED = new Set(['login', 'username', 'password', 'code']);
+
+type Filled = { state: 'locked' } | (Values & { copied?: boolean }) | undefined;
+
+// The focused element, inside the page's open shadow roots too.
+function focused() {
+	let at = document.activeElement;
+	while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+	return at;
+}
+
 // Registered at runtime on every page and frame once the user granted
-// `<all_urls>` (entrypoints/background.ts). Finds the sign-in forms and asks
-// the background which entries fit this frame; it reads no storage, and the
-// background takes the frame's address from the browser, not from here.
+// `<all_urls>` (entrypoints/background.ts). Finds the sign-in forms, asks
+// the background which entries fit this frame and fills one after the user
+// picked it; it reads no storage, and the background takes the frame's
+// address from the browser, not from here.
 export default defineContentScript({
 	registration: 'runtime',
 	main() {
@@ -14,8 +30,114 @@ export default defineContentScript({
 		let answer: Answer | null = null;
 		let asked = '';
 		const watched = new WeakSet<HTMLInputElement>();
+		// The overlay, loaded on first use (inline-menu.content.ts).
+		let menu: Promise<Menu | undefined> | undefined;
+		let shown: Menu | undefined;
+		// The field the overlay belongs to.
+		let anchor: { form: DetectedForm; field: HTMLInputElement } | undefined;
 
 		// Never an error into the page (Review Focus 3).
+		const send = <T>(message: object) =>
+			browser.runtime
+				.sendMessage(message)
+				.then((reply) => reply as T | undefined)
+				.catch(() => undefined);
+		const code = (form: DetectedForm) =>
+			form.kind === 'code' ? { code: true } : {};
+
+		const formOf = (el: unknown) =>
+			el instanceof HTMLInputElement
+				? forms.find(
+						(f) =>
+							FILLED.has(f.kind) &&
+							[f.username, f.password, f.code].includes(el)
+					)
+				: undefined;
+
+		function loadMenu() {
+			menu ??= send({ type: 'wirevault:menu' }).then(() => {
+				shown = globalThis.wirevaultMenu?.({
+					icon: () => void open(),
+					pick: (id) => void pick(id),
+				});
+				// Not injected (the frame navigated): next time again.
+				if (!shown) menu = undefined;
+				return shown;
+			});
+			return menu;
+		}
+
+		// The icon on the field.
+		function attach(field: HTMLInputElement) {
+			const form = formOf(field);
+			if (!form) return;
+			anchor = { form, field };
+			void loadMenu().then((m) => m?.show(field));
+		}
+
+		// The list, asked for now (unless the caller just did): after
+		// unlocking, new entries or prerendering there is no stale answer.
+		async function open(known?: Answer) {
+			const at = anchor;
+			if (!at) return;
+			const reply =
+				known ??
+				(await send<Answer>({
+					type: 'wirevault:candidates',
+					...code(at.form),
+				}));
+			if (reply?.state !== 'unlocked') {
+				shown?.hide();
+				void send({ type: 'wirevault:unlock' });
+				return;
+			}
+			(await loadMenu())?.list(reply.candidates);
+		}
+
+		// The user picked entry `id` (a trusted click or the shortcut).
+		async function pick(id: string) {
+			const at = anchor;
+			if (!at) return;
+			const values = await send<Filled>({
+				type: 'wirevault:fill',
+				id,
+				...code(at.form),
+			});
+			shown?.hide();
+			if (!values) return;
+			if ('state' in values) {
+				void send({ type: 'wirevault:unlock' });
+				return;
+			}
+			if (fill(at.form, values, shown?.host) && values.copied)
+				shown?.hint(at.field);
+		}
+
+		// Ctrl+Shift+L, in the frame with the focus: the only entry fills
+		// right away (unless it asks first), several open the list.
+		async function shortcut() {
+			const active = focused();
+			if (!document.hasFocus() || active instanceof HTMLIFrameElement)
+				return;
+			const form =
+				formOf(active) ?? forms.find((f) => FILLED.has(f.kind));
+			if (!form) return;
+			const field =
+				formOf(active) === form
+					? (active as HTMLInputElement)
+					: (form.username ?? form.password ?? form.code)!;
+			anchor = { form, field };
+			const reply = await send<Answer>({
+				type: 'wirevault:candidates',
+				...code(form),
+			});
+			const [only, ...more] =
+				reply?.state === 'unlocked' ? reply.candidates : [];
+			if (only && !only.downgrade && !more.length) return pick(only.id);
+			(await loadMenu())?.show(field);
+			await open(reply);
+		}
+
 		function scan() {
 			try {
 				forms = detectForms(document);
@@ -30,20 +152,24 @@ export default defineContentScript({
 					username.addEventListener(
 						'change',
 						() =>
-							void browser.runtime
-								.sendMessage({
-									type: 'wirevault:username',
-									user: username.value,
-								})
-								.catch(() => {})
+							void send({
+								type: 'wirevault:username',
+								user: username.value,
+							})
 					);
 				}
+			// A field focused before it was found (autofocus).
+			const active = focused();
+			if (formOf(active) && anchor?.field !== active)
+				attach(active as HTMLInputElement);
 			if (!forms.length || asked === location.href) return;
 			asked = location.href;
-			browser.runtime
-				.sendMessage({ type: 'wirevault:candidates' })
-				.then((reply: Answer | undefined) => (answer = reply ?? null))
-				.catch(() => (asked = ''));
+			void send<Answer>({ type: 'wirevault:candidates' }).then(
+				(reply) => {
+					if (reply) answer = reply;
+					else asked = '';
+				}
+			);
 		}
 
 		scan();
@@ -57,9 +183,39 @@ export default defineContentScript({
 			subtree: true,
 		});
 
-		// The background asks what this frame found.
+		// The icon follows the focus; anything else closes the overlay.
+		const inMenu = (event: Event) =>
+			!!shown?.host && event.composedPath().includes(shown.host);
+		document.addEventListener(
+			'focusin',
+			(event) => {
+				const target = event.composedPath()[0];
+				if (inMenu(event)) return;
+				if (formOf(target)) attach(target as HTMLInputElement);
+				else shown?.hide();
+			},
+			true
+		);
+		document.addEventListener(
+			'pointerdown',
+			(event) => {
+				if (!inMenu(event) && event.composedPath()[0] !== anchor?.field)
+					shown?.hide();
+			},
+			true
+		);
+
+		// The background asks what this frame found, passes on the shortcut
+		// and says when the vault was unlocked for this frame.
 		browser.runtime.onMessage.addListener(
 			(message: { type?: string }, _sender, reply) => {
+				if (message?.type === 'wirevault:shortcut')
+					void shortcut().catch(() => {});
+				if (message?.type === 'wirevault:unlocked' && anchor)
+					void loadMenu()
+						.then((m) => m?.show(anchor!.field))
+						.then(() => open())
+						.catch(() => {});
 				if (message?.type !== 'wirevault:forms') return;
 				reply({
 					forms: forms.map((f) => ({
@@ -67,6 +223,7 @@ export default defineContentScript({
 						username: name(f.username),
 						password: name(f.password),
 						newPassword: name(f.newPassword),
+						code: name(f.code),
 					})),
 					answer,
 				});

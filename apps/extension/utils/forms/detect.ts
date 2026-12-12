@@ -1,5 +1,6 @@
 /// The sign-in forms of a page, its open shadow roots included: which
-/// visible fields take the user name, the current and the new password.
+/// visible fields take the user name, the current and the new password, or
+/// a one-time code.
 
 export type FormKind =
 	// User name and password.
@@ -9,13 +10,16 @@ export type FormKind =
 	// Its second step.
 	| 'password'
 	| 'register'
-	| 'change';
+	| 'change'
+	// A one-time code (`autocomplete="one-time-code"`).
+	| 'code';
 export type DetectedForm = {
 	kind: FormKind;
 	username?: HTMLInputElement;
 	// The current password.
 	password?: HTMLInputElement;
 	newPassword?: HTMLInputElement;
+	code?: HTMLInputElement;
 };
 
 // Words of name, id, label and placeholder, English and German.
@@ -49,6 +53,7 @@ const isText = (el: HTMLInputElement) =>
 	!isPassword(el) &&
 	!autocomplete(el, 'one-time-code') &&
 	!SKIP.test(words(el));
+const isCode = (el: HTMLInputElement) => autocomplete(el, 'one-time-code');
 // Says it is the user name, not just some text.
 const named = (el: HTMLInputElement) =>
 	autocomplete(el, 'username') || USER.test(words(el));
@@ -107,6 +112,8 @@ function classify(fields: HTMLInputElement[]): DetectedForm | null {
 	};
 	if (!passwords.length) {
 		const texts = fields.filter(isText);
+		const code = fields.find(isCode);
+		if (code) return { kind: 'code', code };
 		return texts.length === 1 && named(texts[0])
 			? { kind: 'username', username: texts[0] }
 			: null;
@@ -153,7 +160,8 @@ export function detectForms(doc: Document): DetectedForm[] {
 	const groups = new Map<Node, HTMLInputElement[]>();
 	for (const el of inputs(doc)) {
 		if (el.disabled || el.readOnly) continue;
-		if (!(isPassword(el) || isText(el)) || !visible(el)) continue;
+		if (!(isPassword(el) || isText(el) || isCode(el)) || !visible(el))
+			continue;
 		const group = el.form ?? el.getRootNode();
 		groups.set(group, [...(groups.get(group) ?? []), el]);
 	}

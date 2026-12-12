@@ -21,6 +21,7 @@ import {
 	save,
 	setMasterPassword,
 	submitCredentials,
+	totp,
 } from '../../web/e2e/helpers';
 
 // What `evaluate` runs in the service worker has the `chrome` API.
@@ -33,6 +34,8 @@ const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
 const FIXTURES = resolve(import.meta.dirname, '../test/fixtures');
 
 test.setTimeout(240_000);
+// A missing overlay element fails its step, not the whole test's time.
+test.use({ actionTimeout: 20_000 });
 
 test.beforeEach(() => {
 	assertE2eDatabase();
@@ -172,11 +175,18 @@ async function connectExtension(context: BrowserContext, popupUrl: string) {
 	return popup;
 }
 
-async function login(page: Page, title: string, user: string, url: string) {
+async function login(
+	page: Page,
+	title: string,
+	user: string,
+	url: string,
+	secret = ''
+) {
 	await newItem(page, 'login', title);
 	await page.getByTestId('value-username').fill(user);
 	await page.getByTestId('value-password').fill(`Secret-of-${user}-9`);
 	await page.getByTestId('value-url').fill(url);
+	if (secret) await page.getByTestId('value-totp').fill(secret);
 	await save(page);
 }
 
@@ -317,6 +327,269 @@ test('detects login forms and offers only the entries of the frame and its page'
 		const [second] = await settled(worker, page);
 		expect(second.forms).toEqual([{ kind: 'password', password: 'pass' }]);
 		expect(titles(second)).toEqual(['Bank Bob']);
+		expect(errors).toEqual([]);
+	} finally {
+		await context.close();
+		await fixtures.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+const SECRET = 'JBSWY3DPEHPK3PXP';
+
+// What the background's command handler sends for the shortcut: the
+// browser's own key handling cannot be driven from a test.
+const shortcut = (worker: Worker, url: string) =>
+	worker.evaluate(async (shown) => {
+		const tab = (await chrome.tabs.query({})).find((t) => t.url === shown);
+		await chrome.tabs
+			.sendMessage(tab?.id ?? -1, { type: 'wirevault:shortcut' })
+			.catch(() => {});
+	}, url);
+
+// A fill request for `id` as the extension's script in each frame of the tab
+// would send it, by frame host.
+const forgedFill = (worker: Worker, url: string, id: string) =>
+	worker.evaluate(
+		async ([shown, item]) => {
+			const tab = (await chrome.tabs.query({})).find(
+				(t) => t.url === shown
+			);
+			const all = await chrome.scripting.executeScript({
+				target: { tabId: tab?.id ?? -1, allFrames: true },
+				func: async (wanted: string): Promise<[string, unknown]> => [
+					location.hostname,
+					await chrome.runtime.sendMessage({
+						type: 'wirevault:fill',
+						id: wanted,
+					}),
+				],
+				args: [item],
+			});
+			return Object.fromEntries(all.map((r) => r.result as never));
+		},
+		[url, id]
+	);
+
+test('fills after a click or the shortcut, one-time codes too, never into foreign frames or hidden fields', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'wv-extension-'));
+	const fixtures = await serveFixtures();
+	const { context, worker, popupUrl } = await launch(dir);
+	const at = (host: string, page: string) =>
+		`http://${host}:${fixtures.port}/${page}`;
+	try {
+		const web = await context.newPage();
+		await web.goto('/');
+		await submitCredentials(web, ADMIN, 'Create account');
+		await setMasterPassword(web, MASTER_PASSWORD);
+		await readCodesAndContinue(web);
+		await login(
+			web,
+			'Bank Ann',
+			'ann@bank.test',
+			'https://bank.example',
+			SECRET
+		);
+		await login(web, 'Bank Bob', 'bob@bank.test', 'bank.example/login');
+		await login(web, 'Pages A', 'a@pages.test', 'http://a.github.io');
+		await login(web, 'Ads', 'ads@ads.test', 'https://ads.test');
+		await web.close();
+		const popup = await connectExtension(context, popupUrl);
+
+		const page = await context.newPage();
+		const errors: string[] = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		page.on('console', (m) => {
+			if (m.type() === 'error') errors.push(m.text());
+		});
+		// The overlay's shadow root is open in the e2e build only.
+		const menu = (id: string) =>
+			page.locator(`wirevault-menu [data-testid="${id}"]`);
+		const items = menu('menu-item');
+		// Picks an entry; on this http page every https entry asks first.
+		async function pick(title: string, confirm = true) {
+			await items.filter({ hasText: title }).click();
+			if (!confirm) return;
+			await expect(menu('menu-downgrade')).toBeVisible();
+			await menu('menu-confirm').click();
+		}
+
+		// Locked: the icon in the field opens the toolbar popup to unlock,
+		// the page gets nothing and no error (Review Focus 3); after
+		// unlocking, the list appears without a reload. Playwright cannot
+		// drive the toolbar popup: the popup tab unlocks instead.
+		const popups = () =>
+			worker.evaluate(
+				async () =>
+					(
+						await chrome.runtime.getContexts({
+							contextTypes: ['POPUP'],
+						})
+					).length
+			);
+		await page.goto(at('bank.example', 'login.html'));
+		await page.locator('#user').click();
+		expect(await popups()).toBe(0);
+		await menu('menu-icon').click();
+		await expect.poll(popups).toBe(1);
+		await expect(items).toHaveCount(0);
+		expect(errors).toEqual([]);
+		await popup.getByLabel('Master password').fill(MASTER_PASSWORD);
+		await popup.getByRole('button', { name: 'Unlock' }).click();
+		await expect(popup.getByTestId('vault')).toBeVisible();
+		await page.bringToFront();
+		await expect(items).toHaveCount(2);
+		await expect(items.filter({ hasText: 'Bank Ann' })).toContainText(
+			'ann@bank.test'
+		);
+		// The list's search.
+		await menu('menu-search').fill('bob');
+		await expect(items).toHaveCount(1);
+		await menu('menu-search').fill('');
+
+		// A whole period for the code that lands in the clipboard.
+		const left = 30_000 - (Date.now() % 30_000);
+		if (left < 8_000) await page.waitForTimeout(left + 100);
+		await pick('Bank Ann');
+		await expect(page.locator('#user')).toHaveValue('ann@bank.test');
+		await expect(page.locator('#pass')).toHaveValue(
+			'Secret-of-ann@bank.test-9'
+		);
+		await expect(page.locator('#q')).toHaveValue('');
+		// The entry's code is in the clipboard, which empties 30 s later.
+		await expect(menu('menu-hint')).toBeVisible();
+		// Read on a secure page (the fixtures are http).
+		await context.grantPermissions(['clipboard-read'], { origin: SERVER });
+		const reader = await context.newPage();
+		await reader.goto('/health');
+		expect(
+			await reader.evaluate(() => navigator.clipboard.readText())
+		).toBe(totp(SECRET));
+		await reader.close();
+		await page.bringToFront();
+		expect(
+			await worker.evaluate(() => chrome.alarms.get('clipboard'))
+		).toBeTruthy();
+
+		// A framework's input that only listens to `input` events.
+		await page.goto(at('bank.example', 'react.html'));
+		await page.locator('#r-user').click();
+		await menu('menu-icon').click();
+		await pick('Bank Bob');
+		await expect(page.locator('#r-user')).toHaveAttribute(
+			'data-state',
+			'bob@bank.test'
+		);
+		await expect(page.locator('#r-pass')).toHaveAttribute(
+			'data-state',
+			'Secret-of-bob@bank.test-9'
+		);
+
+		// Before a user name is remembered for the bank (multi-step below):
+		// the shortcut fills the only entry right away (an http entry: no
+		// question) and opens the list for several.
+		await page.goto(at('a.github.io', 'login.html'));
+		await settled(worker, page);
+		await shortcut(worker, page.url());
+		await expect(page.locator('#user')).toHaveValue('a@pages.test');
+		await expect(page.locator('#pass')).toHaveValue(
+			'Secret-of-a@pages.test-9'
+		);
+		await page.goto(at('bank.example', 'login.html'));
+		await settled(worker, page);
+		await shortcut(worker, page.url());
+		await expect(items).toHaveCount(2);
+		await expect(page.locator('#user')).toHaveValue('');
+
+		// Review Focus 1: a lookalike gets nothing, not by the shortcut either.
+		await page.goto(at('bank.example.evil.test', 'login.html'));
+		await settled(worker, page);
+		await shortcut(worker, page.url());
+		await expect(menu('menu-empty')).toBeVisible();
+		await expect(page.locator('#user')).toHaveValue('');
+
+		// Multi-step: the user name, then on the next page only that entry.
+		await page.goto(at('bank.example', 'step1.html'));
+		await page.locator('#identifier').click();
+		await menu('menu-icon').click();
+		await pick('Bank Bob');
+		await expect(page.locator('#identifier')).toHaveValue('bob@bank.test');
+		await expect(page.locator('#hidden-pass')).toHaveValue('');
+		await page.locator('#identifier').press('Enter');
+		await page.waitForURL(/step2\.html/);
+		await page.locator('#pass').click();
+		await menu('menu-icon').click();
+		await expect(items).toHaveText([/Bank Bob/]);
+		await pick('Bank Bob');
+		await expect(page.locator('#pass')).toHaveValue(
+			'Secret-of-bob@bank.test-9'
+		);
+
+		// A code field: the entries with a code, and the code goes in.
+		await page.goto(at('bank.example', 'code.html'));
+		await page.locator('#otp').click();
+		await menu('menu-icon').click();
+		await expect(items).toHaveText([/Bank Ann/]);
+		const before = 30_000 - (Date.now() % 30_000);
+		if (before < 8_000) await page.waitForTimeout(before + 100);
+		await pick('Bank Ann');
+		await expect(page.locator('#otp')).toHaveValue(totp(SECRET));
+
+		// Review Focus 2: invisible decoys next to the real fields stay empty,
+		// also those only the fill-time check sees (far right, clipped).
+		await page.goto(at('bank.example', 'honeypot.html'));
+		await page.locator('#user').click();
+		await menu('menu-icon').click();
+		await pick('Bank Bob');
+		await expect(page.locator('#user')).toHaveValue('bob@bank.test');
+		await expect(page.locator('#pass')).toHaveValue(
+			'Secret-of-bob@bank.test-9'
+		);
+		for (const trap of await page.locator('[id^="trap-"]').all())
+			await expect(trap).toHaveValue('');
+		await page.goto(at('bank.example', 'decoy.html'));
+		await page.locator('#user').click();
+		await menu('menu-icon').click();
+		await pick('Bank Bob');
+		await expect(page.locator('#user')).toHaveValue('bob@bank.test');
+		await page.locator('#pass').click();
+		await menu('menu-icon').click();
+		await pick('Bank Bob');
+		await expect(page.locator('#pass')).toHaveValue(
+			'Secret-of-bob@bank.test-9'
+		);
+		await expect(page.locator('#trap-right')).toHaveValue('');
+		await expect(page.locator('#trap-clip')).toHaveValue('');
+
+		// Review Focus 2: the foreign frame on the bank's page is offered
+		// nothing and filled with nothing, even when its script asks for the
+		// frame's own site's entry; on that site's own page it would.
+		await page.goto(at('ads.test', 'login.html'));
+		const [own] = await settled(worker, page);
+		const ads =
+			own.answer?.state === 'unlocked' ? own.answer.candidates[0].id : '';
+		expect(ads).not.toBe('');
+		expect(await forgedFill(worker, page.url(), ads)).toEqual({
+			'ads.test': {
+				user: 'ads@ads.test',
+				password: 'Secret-of-ads@ads.test-9',
+				copied: false,
+			},
+		});
+		await page.goto(at('bank.example', 'iframe.html'));
+		await settled(worker, page, 2);
+		expect(await forgedFill(worker, page.url(), ads)).toEqual({
+			'bank.example': {},
+			'ads.test': {},
+		});
+		const frame = page.frameLocator('#frame');
+		await frame.locator('#user').click();
+		await frame.locator('wirevault-menu [data-testid="menu-icon"]').click();
+		await expect(
+			frame.locator('wirevault-menu [data-testid="menu-empty"]')
+		).toBeVisible();
+		await expect(frame.locator('#user')).toHaveValue('');
+		await expect(frame.locator('#pass')).toHaveValue('');
 		expect(errors).toEqual([]);
 	} finally {
 		await context.close();
