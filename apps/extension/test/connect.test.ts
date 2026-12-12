@@ -54,6 +54,29 @@ test('the content script relays the page message and answers only to its own ori
 	);
 });
 
+test('the content script relays the hello and answers ready only to its own origin', async () => {
+	const send = vi.fn(async () => true);
+	const posted = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+	relayConnect(
+		event({ type: 'wirevault:hello', token: 'x' }, SERVER, window),
+		send
+	);
+	await vi.waitFor(() => expect(posted).toHaveBeenCalled());
+	expect(send).toHaveBeenCalledWith({ type: 'wirevault:hello' });
+	expect(posted).toHaveBeenCalledWith({ type: 'wirevault:ready' }, SERVER);
+
+	// The same pre-filter as for the token.
+	send.mockClear();
+	relayConnect(
+		event({ type: 'wirevault:hello' }, 'https://evil.test', window),
+		send
+	);
+	relayConnect(event({ type: 'wirevault:hello' }, SERVER, null), send);
+	relayConnect(event({ type: 'wirevault:ready' }, SERVER, window), send);
+	await Promise.resolve();
+	expect(send).not.toHaveBeenCalled();
+});
+
 test('the content script stays silent when the background refuses', async () => {
 	const send = vi.fn(async () => false);
 	const posted = vi.spyOn(window, 'postMessage').mockImplementation(() => {});

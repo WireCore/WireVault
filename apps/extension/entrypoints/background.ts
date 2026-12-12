@@ -42,7 +42,7 @@ import {
 	type Store,
 } from '@@/utils/saving';
 import { askPasskey, confirmPasskey, switchOff } from '@@/utils/passkeys';
-import { onServer, receiveConnect } from '@@/utils/session';
+import { onServer, receiveConnect, receiveHello } from '@@/utils/session';
 import { watchKey } from '@@/utils/unlocked';
 import {
 	isHttpDowngrade,
@@ -360,6 +360,10 @@ export default defineBackground(() => {
 	browser.runtime.onMessage.addListener((msg: unknown, sender, reply) => {
 		if (typeof msg !== 'object' || msg === null) return false;
 		const type = (msg as { type?: string }).type;
+		if (type === 'wirevault:hello') {
+			void receiveHello(sender).then(reply);
+			return true;
+		}
 		if (type === 'wirevault:connect') {
 			void receiveConnect(msg, sender).then(reply);
 			return true;

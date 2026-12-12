@@ -2409,15 +2409,22 @@ session of its own through the web app:
    persisted, at `document_start`), notes the origin as "connecting" and
    opens `<server>/connect-extension`.
 2. The page needs a signed-in browser (else the sign-in page). On the user's
-   click it creates the session and posts
+   click it first posts `{ type: 'wirevault:hello' }` to its own origin and
+   waits up to 5 seconds for `{ type: 'wirevault:ready' }`: the content script
+   passes the hello on, and the background answers only while a connect to
+   `sender.origin` is in progress. Without that answer the page says the
+   extension was not found and creates no session. With it, the page creates
+   the session and posts
    `{ type: 'wirevault:connect', token, sessionId, userId, server }` with
    `window.postMessage` to its own origin. The token is never in a URL, in
    storage or in the page.
-3. The content script takes the message only if `event.origin` is the page's
+3. The content script takes a message only if `event.origin` is the page's
    origin and `event.source === window`, and passes it on. Match patterns
    cannot name a port, so the background checks the rest: a connect to that
    origin is in progress, and `sender.origin` (as the browser reports it) and
-   the message's `server` both equal it, scheme, host and port.
+   the message's `server` both equal it, scheme, host and port. The page takes
+   `wirevault:ready` and `wirevault:connected` only from its own origin and
+   window too.
 4. The background keeps the session and removes the content script; the
    content script answers the page `{ type: 'wirevault:connected' }`. Only
    then does the page show success.

@@ -829,6 +829,7 @@
 		"hint": "Die WireVault-Erweiterung in diesem Browser bekommt eine eigene Sitzung für dieses Konto. Ohne dein Master-Passwort öffnet sie keine Daten.",
 		"connect": "Erweiterung verbinden",
 		"waiting": "Warte auf die Erweiterung. Lass diesen Tab offen; wenn nichts passiert, starte das Verbinden in der Erweiterung neu.",
-		"done": "Die Erweiterung ist verbunden. Du kannst diesen Tab schließen."
+		"done": "Die Erweiterung ist verbunden. Du kannst diesen Tab schließen.",
+		"notFound": "Erweiterung nicht gefunden. Starte das Verbinden in der WireVault-Erweiterung dieses Browsers; sie öffnet diese Seite neu."
 	}
 }
