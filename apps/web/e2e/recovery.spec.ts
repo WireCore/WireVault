@@ -23,25 +23,30 @@ import {
 	LOGIN_PASSWORD,
 	MASTER_PASSWORD,
 	NEW_MASTER_PASSWORD,
-	authTimes,
+	begin,
+	createOrg,
+	invite,
+	join,
 	link,
 	newItem,
+	openOrg,
 	pace,
+	quietStart,
 	readCodesAndContinue,
 	row,
 	save,
-	setMasterPassword,
 	shot,
 	submitCredentials,
 	test,
 	unlock,
+	startMailServer,
 	watchCsp,
 } from './helpers';
 
 // Three accounts, one organisation with account recovery: A (owner), B (a
 // member who forgets the master password), C (an admin with the org key who
-// is removed). B asks through the twin server with mail (see
-// playwright.config.ts), so that the recovery mails reach maildev:
+// is removed). B asks through a twin server with mail (`startMailServer`,
+// started by this spec), so that the recovery mails reach maildev:
 // `wirevault_maildev` must run (`docker compose up -d` starts it, and so does
 // the `wirevault_e2e` run through `depends_on`).
 const THIRD = 'third@example.test';
@@ -51,6 +56,8 @@ const ORG_ITEM = 'Recovery-Org-Item';
 const PRIVATE_ITEM = 'Recovery-Private-Item';
 const FOLDER = 'Recovery-Folder';
 const MAIL_SERVER = 'http://localhost:8090';
+// For B's second recovery.
+const THIRD_MASTER_PASSWORD = 'Third-Pw%3jK8vLq5Wn0';
 const MAILDEV = 'http://wirevault_maildev:1080';
 
 // The core opens the wraps of the database rows here, as the clients do.
@@ -76,14 +83,16 @@ let fingerprintB = '';
 // The org key before C's removal, opened from A's rows.
 let oldOrgKey: { handle: number; keyId: number };
 const csp: string[] = [];
+let stopMailServer: (() => void) | undefined;
 
 test.beforeAll(async ({ browser }) => {
 	assertE2eDatabase();
-	authTimes.push(Date.now(), Date.now());
+	quietStart();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
 		stdio: 'pipe',
 	});
+	stopMailServer = await startMailServer();
 	const pages: Page[] = [];
 	for (let i = 0; i < 3; i++) {
 		const context = await browser.newContext();
@@ -101,6 +110,7 @@ test.afterAll(async () => {
 	for (const context of contexts) await context.close();
 	contexts = [];
 	lockAll();
+	stopMailServer?.();
 });
 
 const group = (page: Page) => page.getByTestId(`group-${orgId}`);
@@ -108,18 +118,6 @@ const vaultButton = (page: Page, name: string) =>
 	group(page).getByRole('button', { name });
 const codeList = (page: Page) => page.locator('ul.font-mono li').first();
 
-// Reload locks the vault; unlocking syncs, which also fulfils key requests
-// and sets up the recovery wrap.
-async function reopenHome(page: Page, password = MASTER_PASSWORD) {
-	await page.goto('/');
-	await unlock(page, password);
-	await expect(page.getByTestId('new-item')).toBeVisible();
-}
-async function openOrg(page: Page) {
-	await page.getByRole('link', { name: 'Organisations' }).click();
-	await page.getByRole('link', { name: ORG }).click();
-	await expect(page.getByRole('heading', { name: ORG })).toBeVisible();
-}
 // Some changes want a fresh session (403 A-RA): the login password once,
 // then the change runs again by itself.
 async function reauthIfAsked(page: Page, done: Locator) {
@@ -133,43 +131,6 @@ async function reauthIfAsked(page: Page, done: Locator) {
 			.click();
 	}
 	await expect(done).toBeVisible({ timeout: 60_000 });
-}
-
-// The owner invites by link (no SMTP on the main e2e server); the invitee
-// registers through it, sets up keys (codes kept) and joins.
-async function invite(email: string, role: 'admin' | 'member') {
-	await a.getByTestId('invite-email').fill(email);
-	await a.getByTestId('invite-role').selectOption(role);
-	await a.getByTestId('invite-submit').click();
-	const text = await a.getByTestId(`invitation-${email}`).innerText();
-	return /\S*\/invite\/org\/\S+/.exec(text)![0];
-}
-async function join(page: Page, inviteLink: string) {
-	await page.goto(inviteLink);
-	await expect(page.getByTestId('invite-summary')).toContainText(ORG);
-	await pace();
-	await page
-		.getByLabel('Login password', { exact: true })
-		.fill(LOGIN_PASSWORD);
-	await page
-		.getByRole('button', { name: 'Create account', exact: true })
-		.click();
-	await expect(page).toHaveURL(/\/master-password\?to=/);
-	await page
-		.getByLabel('Master password', { exact: true })
-		.fill(MASTER_PASSWORD);
-	await page.getByLabel('Repeat master password').fill(MASTER_PASSWORD);
-	await page.getByRole('button', { name: 'Set master password' }).click();
-	await expect(page).toHaveURL(/\/recovery-codes/);
-	const codes = await page.locator('ul.font-mono li').allInnerTexts();
-	await page.getByText('I have stored the codes safely').click();
-	await page.getByRole('button', { name: 'Continue' }).click();
-	await expect(page).toHaveURL(/\/invite\/org\//);
-	await page.getByTestId('invite-join').click();
-	await expect(page).toHaveURL(`http://localhost:8080/orgs/${orgId}`);
-	// The next unlock's sync creates the membership key.
-	await reopenHome(page);
-	return codes;
 }
 
 type MembershipRow = {
@@ -196,6 +157,19 @@ async function orgKeyRow() {
 		[orgId]
 	);
 	return key;
+}
+// The user's own vaults (not the data vault) and their key state.
+async function privateVaults(userId: string) {
+	return query<{
+		id: string;
+		keyVersion: number;
+		keyStale: number;
+		rotatingTo: number | null;
+	}>(
+		`SELECT id, keyVersion, keyStale, rotatingTo FROM Vault
+		WHERE ownerUserId = ? AND dataFor IS NULL`,
+		[userId]
+	);
 }
 async function userId(email: string) {
 	const [user] = await query<{ id: string }>(
@@ -307,30 +281,15 @@ async function newMails(seen: string[] = []) {
 }
 
 test('A creates the organisation with a shared org vault; B joins as member and C as admin with the org key', async () => {
-	await a.goto('/');
-	await expect(a).toHaveURL(/\/setup$/);
-	await submitCredentials(a, ADMIN, 'Create account');
-	await setMasterPassword(a, MASTER_PASSWORD);
-	await readCodesAndContinue(a);
-
-	await a.getByRole('link', { name: 'Organisations' }).click();
-	await a.getByTestId('org-name').fill(ORG);
-	await a.getByTestId('org-create').click();
-	await expect(a).toHaveURL(/\/orgs\/[^/]+$/);
-	orgId = a.url().split('/').pop()!;
-	// The org key is made in the background; wait for it before inviting.
-	await a.getByRole('tab', { name: 'Settings' }).click();
-	await expect(
-		a.locator('[data-testid=fingerprint]:visible').first()
-	).toHaveText(/^[0-9a-f ]{39}$/);
-	await a.getByRole('tab', { name: 'Invitations' }).click();
-	const linkB = await invite(GUEST, 'member');
-	const linkC = await invite(THIRD, 'admin');
-	codesB = await join(b, linkB);
-	await join(c, linkC);
+	// Waits for the org key, made in the background, before inviting.
+	orgId = await createOrg(a, ORG);
+	const linkB = await invite(a, GUEST, 'member');
+	const linkC = await invite(a, THIRD, 'admin');
+	codesB = await join(b, linkB, GUEST, ORG);
+	await join(c, linkC, THIRD, ORG);
 
 	// A's next unlock hands C the org key.
-	await reopenHome(a);
+	await begin(a);
 	await expect
 		.poll(
 			async () =>
@@ -366,20 +325,20 @@ test('A creates the organisation with a shared org vault; B joins as member and 
 			.getByTestId('grant-role')
 	).toHaveValue('read');
 	await a.keyboard.press('Escape');
-	await reopenHome(b);
+	await begin(b);
 	await expect(vaultButton(b, ORG_VAULT)).toBeVisible();
 });
 
 test('A turns recovery on; B sees the notice and its recovery wrap is in the database', async () => {
-	await openOrg(a);
+	await openOrg(a, ORG);
 	await a.getByRole('tab', { name: 'Settings' }).click();
 	await a.getByText('Account recovery', { exact: true }).click();
 	await reauthIfAsked(a, a.getByTestId('recovery-notice'));
 
 	// B's next unlock wraps its membership key to the org key.
 	await expect(async () => {
-		await reopenHome(b);
-		await openOrg(b);
+		await begin(b);
+		await openOrg(b, ORG);
 		await expect(b.getByTestId('recovery-notice')).toBeVisible();
 		await expect(b.getByTestId('recovery-state')).toHaveText('set up', {
 			timeout: 1_000,
@@ -393,7 +352,7 @@ test('A turns recovery on; B sees the notice and its recovery wrap is in the dat
 });
 
 test('B with a private item in a folder forgets the master password and asks the org; the mails reach B, A and C', async () => {
-	await reopenHome(b);
+	await begin(b);
 	await b.getByTestId('folder-new').click();
 	await b.getByTestId('folder-name').fill(FOLDER);
 	await b.getByTestId('folder-submit').click();
@@ -452,8 +411,8 @@ test('B with a private item in a folder forgets the master password and asks the
 });
 
 test('A approves after comparing the fingerprint; B unlocks with the new password, sees the org vault and the private vault as locked', async () => {
-	await reopenHome(a);
-	await openOrg(a);
+	await begin(a);
+	await openOrg(a, ORG);
 	const request = a.getByTestId('recovery-request');
 	await expect(request).toContainText(GUEST);
 	await expect(request.getByTestId('fingerprint')).toHaveText(fingerprintB);
@@ -468,7 +427,7 @@ test('A approves after comparing the fingerprint; B unlocks with the new passwor
 	// The wait view checks on load and sends B to the unlock page.
 	await b.reload();
 	await expect(b).toHaveURL(`${MAIL_SERVER}/unlock?recovered=1`);
-	await reopenHome(b, NEW_MASTER_PASSWORD);
+	await begin(b, NEW_MASTER_PASSWORD);
 	await vaultButton(b, ORG_VAULT).click();
 	await row(b, ORG_ITEM).click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
@@ -490,7 +449,7 @@ test('B restores with an old recovery code: the private vault, its item and the 
 	await expect(b.getByTestId('locked-vaults')).toHaveCount(0);
 
 	// Also after a new unlock, in its folder.
-	await reopenHome(b, NEW_MASTER_PASSWORD);
+	await begin(b, NEW_MASTER_PASSWORD);
 	await b.getByRole('treeitem', { name: FOLDER }).click();
 	await expect(row(b, PRIVATE_ITEM)).toBeVisible();
 	await expect(b.getByTestId('locked-vaults')).toHaveCount(0);
@@ -513,8 +472,8 @@ test('A removes C: after the next unlock of A and B the org key, the membership 
 		(await membershipKey(GUEST)).publicKey
 	);
 
-	await reopenHome(a);
-	await openOrg(a);
+	await begin(a);
+	await openOrg(a, ORG);
 	await a.getByTestId(`member-${THIRD}`).getByTestId('member-remove').click();
 	await a
 		.getByRole('alertdialog')
@@ -527,8 +486,8 @@ test('A removes C: after the next unlock of A and B the org key, the membership 
 	// stale, the wrap follows after the rekey). B's rotation may mark the
 	// vault once more (a second round): polled from both sides.
 	await expect(async () => {
-		await reopenHome(a);
-		await reopenHome(b, NEW_MASTER_PASSWORD);
+		await begin(a);
+		await begin(b, NEW_MASTER_PASSWORD);
 		expect(await orgKeyRow()).toEqual({ keyId: 2, stale: 0 });
 		for (const email of [ADMIN, GUEST]) {
 			const key = await membershipKey(email);
@@ -557,7 +516,7 @@ test('A removes C: after the next unlock of A and B the org key, the membership 
 	}
 
 	// B still reads the org vault.
-	await reopenHome(b, NEW_MASTER_PASSWORD);
+	await begin(b, NEW_MASTER_PASSWORD);
 	await vaultButton(b, ORG_VAULT).click();
 	await row(b, ORG_ITEM).click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
@@ -590,6 +549,9 @@ test('B renews the account key in the settings; a second session of B locks itse
 			)
 		)[0].keyId;
 	const before = await keyId();
+	const versions = new Map(
+		(await privateVaults(id)).map((v) => [v.id, v.keyVersion])
+	);
 	await b.getByRole('link', { name: 'Settings' }).click();
 	const form = b.getByTestId('account-key-form');
 	await form
@@ -611,4 +573,93 @@ test('B renews the account key in the settings; a second session of B locks itse
 	await expect(b2.getByTestId('new-item')).toBeVisible();
 	await expect(row(b2, 'Second-Session-Item')).toHaveCount(0);
 	await expect(row(b2, PRIVATE_ITEM)).toBeVisible();
+
+	// The renewal marked the private vaults stale; B's client rotated them.
+	await expect(async () => {
+		await begin(b, NEW_MASTER_PASSWORD);
+		const vaults = await privateVaults(id);
+		expect(vaults.length).toBeGreaterThan(0);
+		for (const v of vaults) {
+			expect(v.keyVersion).toBeGreaterThan(versions.get(v.id) ?? 0);
+			expect(v).toMatchObject({ keyStale: 0, rotatingTo: null });
+		}
+	}).toPass({ timeout: 60_000 });
+});
+
+test('B forgets the master password again and A approves through the server with mail: B gets the "account recovered" mail and gives up the old key, which deletes the locked private vault', async () => {
+	const id = await userId(GUEST);
+	const locked = (await privateVaults(id)).map((v) => v.id);
+	expect(locked.length).toBeGreaterThan(0);
+
+	// B asks through the server with mail, after a fresh sign-in (that server
+	// signs in verified addresses only).
+	await b.context().clearCookies();
+	await b.goto('/login');
+	await submitCredentials(b, GUEST, 'Sign in');
+	await expect(b).toHaveURL(/\/unlock$/);
+	await b.goto(`${MAIL_SERVER}/unlock`);
+	await b.getByRole('link', { name: /Use a recovery code/ }).click();
+	await b.getByRole('button', { name: 'Through an organisation' }).click();
+	await b.getByLabel('New master password').fill(THIRD_MASTER_PASSWORD);
+	await b.getByLabel('Repeat master password').fill(THIRD_MASTER_PASSWORD);
+	await b.getByRole('button', { name: 'Request recovery' }).click();
+	await expect(codeList(b)).toBeVisible();
+	await b.getByText('I have stored the codes safely').click();
+	await b.getByRole('button', { name: 'Continue' }).click();
+	await expect(b).toHaveURL(`${MAIL_SERVER}/recovery-wait`);
+	const fingerprint = (await b.getByTestId('fingerprint').innerText()).trim();
+
+	// A approves on the server with mail, signed in freshly on the main one.
+	await a.context().clearCookies();
+	await a.goto('/login');
+	await submitCredentials(a, ADMIN, 'Sign in');
+	await expect(a).toHaveURL(/\/unlock$/);
+	const seen = (await newMails()).map((m) => m.id);
+	await a.goto(`${MAIL_SERVER}/unlock`);
+	await unlock(a, MASTER_PASSWORD);
+	await expect(a.getByTestId('new-item')).toBeVisible();
+	await openOrg(a, ORG);
+	const request = a.getByTestId('recovery-request');
+	await expect(request.getByTestId('fingerprint')).toHaveText(fingerprint);
+	await request.getByRole('button', { name: 'Approve' }).click();
+	await a
+		.getByRole('alertdialog')
+		.getByRole('button', { name: 'Approve' })
+		.click();
+	await expect(a.getByText('No open requests.')).toBeVisible();
+	await expect
+		.poll(
+			async () =>
+				(await newMails(seen)).map(
+					(m) => `${m.to[0].address}: ${m.subject}`
+				),
+			{ timeout: 30_000 }
+		)
+		.toContain(`${GUEST}: Your account was recovered`);
+
+	// B is back with the new password; the private vaults are locked. B has
+	// neither the old password nor a code and gives the old key up.
+	await b.reload();
+	await expect(b).toHaveURL(`${MAIL_SERVER}/unlock?recovered=1`);
+	await begin(b, THIRD_MASTER_PASSWORD);
+	await expect(b.getByTestId('locked-vault').first()).toHaveText(
+		/Private vault \(\d+ items\)/
+	);
+	await b.getByTestId('locked-give-up').click();
+	await b
+		.getByRole('alertdialog')
+		.getByRole('button', { name: 'Give up the old key' })
+		.click();
+	await expect(b.getByTestId('locked-vaults')).toHaveCount(0);
+	expect(
+		await query('SELECT keyId FROM InactiveUserKey WHERE userId = ?', [id])
+	).toEqual([]);
+	for (const vaultId of locked)
+		expect(
+			await query('SELECT id FROM Vault WHERE id = ?', [vaultId])
+		).toEqual([]);
+	// The org vault still opens.
+	await vaultButton(b, ORG_VAULT).click();
+	await row(b, ORG_ITEM).click();
+	await expect(b.getByTestId('item-detail')).toBeVisible();
 });

@@ -1,14 +1,8 @@
-import {
-	chromium,
-	expect,
-	test,
-	type BrowserContext,
-	type Page,
-} from '@playwright/test';
+import { chromium, expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { assertE2eDatabase } from '../../web/e2e/database';
 import {
 	ADMIN,
@@ -20,24 +14,26 @@ import {
 	join as joinOrg,
 	newItem,
 	openOrg,
+	quietStart,
 	readCodesAndContinue,
 	save,
 	setMasterPassword,
 	submitCredentials,
 } from '../../web/e2e/helpers';
+import { SERVER, connectExtension, launch } from './helpers';
 
 // What `page.evaluate` runs on an extension page has the `chrome` API.
 declare const chrome: typeof browser;
 
 // Needs the e2e build (`npm run build:e2e`), see connect.spec.ts.
-const SERVER = 'http://localhost:8080';
-const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
 const TITLE = 'Bank of Testing';
 const USER = 'ann@bank.test';
 const SECRET = 'Only-in-the-vault-7Qx2';
 
 test.setTimeout(240_000);
 
+// The spec starts with a quiet window for the sign-in limit (pace()).
+test.beforeAll(() => quietStart());
 // Every test starts on an empty database (the first account is the admin).
 test.beforeEach(() => {
 	assertE2eDatabase();
@@ -46,40 +42,6 @@ test.beforeEach(() => {
 		stdio: 'pipe',
 	});
 });
-
-// A browser profile in `dir` (kept for a restart) with the extension.
-async function launch(dir: string) {
-	const context = await chromium.launchPersistentContext(dir, {
-		channel: 'chromium',
-		baseURL: SERVER,
-		args: [
-			`--disable-extensions-except=${extensionPath}`,
-			`--load-extension=${extensionPath}`,
-		],
-	});
-	const worker =
-		context.serviceWorkers()[0] ??
-		(await context.waitForEvent('serviceworker'));
-	const popupUrl = `chrome-extension://${new URL(worker.url()).host}/popup.html`;
-	return { context, popupUrl };
-}
-
-// Connects through the web app (signed in in this browser); the popup then
-// shows the unlock form.
-async function connectExtension(context: BrowserContext, popupUrl: string) {
-	const popup = await context.newPage();
-	await popup.goto(popupUrl);
-	await popup.getByLabel('Server address').fill(SERVER);
-	const [tab] = await Promise.all([
-		context.waitForEvent('page'),
-		popup.getByRole('button', { name: 'Connect', exact: true }).click(),
-	]);
-	await tab.getByTestId('connect-extension').click();
-	await expect(tab.getByTestId('connect-done')).toBeVisible();
-	await tab.close();
-	await popup.reload();
-	return popup;
-}
 
 async function unlock(popup: Page, password: string) {
 	await popup.getByLabel('Master password').fill(password);

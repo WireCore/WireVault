@@ -5,7 +5,7 @@ import { assertE2eDatabase, dumpAllRows } from './database';
 import {
 	GUEST,
 	allMembersKey,
-	authTimes,
+	quietStart,
 	begin,
 	createOrg,
 	invite,
@@ -48,7 +48,7 @@ const csp: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
 	assertE2eDatabase();
-	authTimes.push(Date.now(), Date.now());
+	quietStart();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
 		stdio: 'pipe',
@@ -165,9 +165,13 @@ test('after a rotation of the vault the assignment is still there', async () => 
 		.locator('li', { hasText: THIRD })
 		.getByTestId('grant-remove')
 		.click();
+	// C's row offers "Add" again once the grant is gone.
 	await expect(
-		a.getByRole('dialog').locator('li', { hasText: THIRD })
-	).not.toContainText('Remove');
+		a
+			.getByRole('dialog')
+			.locator('li', { hasText: THIRD })
+			.getByRole('button', { name: 'Add' })
+	).toBeVisible();
 	await a.keyboard.press('Escape');
 	await begin(a);
 	await expect

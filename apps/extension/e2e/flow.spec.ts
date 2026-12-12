@@ -1,35 +1,34 @@
-import { chromium, expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { assertE2eDatabase } from '../../web/e2e/database';
 import {
 	ADMIN,
 	MASTER_PASSWORD,
 	begin,
 	newItem,
+	quietStart,
 	readCodesAndContinue,
 	row,
 	save,
 	setMasterPassword,
 	submitCredentials,
 } from '../../web/e2e/helpers';
+import { connectExtension, launch, serveFixtures } from './helpers';
 
 // The whole way through in one browser, as a user goes it: connect through
 // the web app, unlock, fill, save, generate, a passkey, lock. The single
 // steps and their refusals are in the other specs. Needs the e2e build
 // (`npm run build:e2e`, see connect.spec.ts).
-const SERVER = 'http://localhost:8080';
 const RP = 'http://localhost:5174/';
-const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
-const FIXTURES = resolve(import.meta.dirname, '../test/fixtures');
 
 test.setTimeout(240_000);
 test.use({ actionTimeout: 20_000 });
 
+// The spec starts with a quiet window for the sign-in limit (pace()).
+test.beforeAll(() => quietStart());
 test.beforeEach(() => {
 	assertE2eDatabase();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
@@ -40,31 +39,11 @@ test.beforeEach(() => {
 
 test('connects, unlocks, fills, saves, generates, uses a passkey and locks', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'wv-extension-'));
-	// The fixture pages under every host name (`--host-resolver-rules`).
-	const fixtures = createServer((req, res) => {
-		const name = basename(new URL(req.url ?? '/', 'http://x').pathname);
-		if (!name.endsWith('.html')) return void res.writeHead(204).end();
-		// eslint-disable-next-line security/detect-non-literal-fs-filename -- a basename inside the fixtures
-		const page = readFileSync(join(FIXTURES, name));
-		res.writeHead(200, { 'content-type': 'text/html' }).end(page);
-	});
-	await new Promise<void>((done) => fixtures.listen(0, '127.0.0.1', done));
-	const port = (fixtures.address() as AddressInfo).port;
-	const at = (host: string, page: string) => `http://${host}:${port}/${page}`;
-	const context = await chromium.launchPersistentContext(dir, {
-		channel: 'chromium',
-		baseURL: SERVER,
-		args: [
-			`--disable-extensions-except=${extensionPath}`,
-			`--load-extension=${extensionPath}`,
-			'--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE localhost',
-		],
-	});
+	const fixtures = await serveFixtures();
+	const at = (host: string, page: string) =>
+		`http://${host}:${fixtures.port}/${page}`;
+	const { context, popupUrl } = await launch(dir);
 	try {
-		const worker =
-			context.serviceWorkers()[0] ??
-			(await context.waitForEvent('serviceworker'));
-
 		// An account with one login, made in the web app.
 		const web = await context.newPage();
 		await web.goto('/');
@@ -78,20 +57,7 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await save(web);
 
 		// Connect through the web app, then unlock in the popup.
-		const popup = await context.newPage();
-		await popup.goto(
-			`chrome-extension://${new URL(worker.url()).host}/popup.html`
-		);
-		await popup.getByLabel('Server address').fill(SERVER);
-		const [tab] = await Promise.all([
-			context.waitForEvent('page'),
-			popup.getByRole('button', { name: 'Connect', exact: true }).click(),
-		]);
-		await expect(tab).toHaveURL(`${SERVER}/connect-extension`);
-		await tab.getByTestId('connect-extension').click();
-		await expect(tab.getByTestId('connect-done')).toBeVisible();
-		await tab.close();
-		await popup.reload();
+		const popup = await connectExtension(context, popupUrl);
 		await popup.getByLabel('Master password').fill(MASTER_PASSWORD);
 		await popup.getByRole('button', { name: 'Unlock' }).click();
 		await expect(popup.getByTestId('vault')).toBeVisible();
@@ -189,20 +155,21 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await press(overlay('passkey-confirm'));
 		await expect(status).toHaveText('signed in');
 
-		// Lock: the list offers nothing, nothing is filled.
+		// Lock: the list offers nothing, nothing is filled. The locked answer
+		// takes the icon away (and asks for the unlock) instead of a list.
 		await popup.bringToFront();
 		await popup.getByTestId('lock').click();
 		await expect(popup.getByTestId('unlock-form')).toBeVisible();
 		await page.bringToFront();
 		await page.goto(at('bank.example', 'login.html'));
 		await icon('#user');
-		await page.waitForTimeout(500);
+		await expect(overlay('menu-icon')).toHaveCount(0);
 		await expect(overlay('menu-item')).toHaveCount(0);
 		await expect(page.locator('#pass')).toHaveValue('');
 		expect(errors).toEqual([]);
 	} finally {
 		await context.close();
-		await new Promise((done) => fixtures.close(done));
+		await fixtures.close();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

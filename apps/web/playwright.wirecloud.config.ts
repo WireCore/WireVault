@@ -3,9 +3,9 @@ import { assertE2eDatabase } from './e2e/database';
 
 // The WireCloud mode against the fake WireCloud, Chromium only:
 // docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test -c playwright.wirecloud.config.ts'
-// Nothing guards against running it next to the main suite: each `run` gets
-// its own container (so the ports never collide), but both reset and use the
-// same e2e database and would break each other. Never start them together.
+// Like every e2e suite here it takes the e2e database's suite lock before it
+// empties the database (e2e/suiteServer.ts): a second suite started next to
+// it stops with a message instead of breaking it.
 
 // Before the web server resets the database.
 assertE2eDatabase();
@@ -38,9 +38,9 @@ export default defineConfig({
 			},
 		},
 		{
-			// Empty database first (DATABASE_URL comes from Compose).
-			command:
-				'sh -c "cd apps/server && npx prisma migrate reset --force && cd ../.. && node apps/server/dist/server.js"',
+			// The suite lock, an empty database (DATABASE_URL comes from
+			// Compose), then the server.
+			command: 'npx tsx apps/web/e2e/suiteServer.ts',
 			cwd: '../..',
 			url: 'http://localhost:8080/health',
 			timeout: 120_000,

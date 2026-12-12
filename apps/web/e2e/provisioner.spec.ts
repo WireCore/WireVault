@@ -19,15 +19,16 @@ import {
 	ADMIN,
 	LOGIN_PASSWORD,
 	MASTER_PASSWORD,
-	authTimes,
+	begin,
+	createOrg,
 	newItem,
+	openOrg,
+	openTeam,
 	pace,
-	readCodesAndContinue,
+	quietStart,
 	row,
 	save,
-	setMasterPassword,
 	signIn,
-	submitCredentials,
 	test,
 	unlock,
 	watchCsp,
@@ -77,7 +78,7 @@ test.beforeAll(async ({ browser }) => {
 			`${BIN} is missing: build it in wirevault_dev first (cargo build --release --locked -p wirevault-cli).`
 		);
 	}
-	authTimes.push(Date.now(), Date.now());
+	quietStart();
 	execFileSync('npx', ['prisma', 'migrate', 'reset', '--force'], {
 		cwd: '../server',
 		stdio: 'pipe',
@@ -100,40 +101,8 @@ const group = (page: Page) => page.getByTestId(`group-${orgId}`);
 const provisionerRow = (page: Page) =>
 	page.locator('[data-testid^="member-provisioner-"]');
 
-async function reopenHome(page: Page) {
-	await page.goto('/');
-	await unlock(page, MASTER_PASSWORD);
-	await expect(page.getByTestId('new-item')).toBeVisible();
-}
-async function openOrg(page: Page) {
-	await page.getByRole('link', { name: 'Organisations' }).click();
-	await page.getByRole('link', { name: ORG }).click();
-	await expect(page.getByRole('heading', { name: ORG })).toBeVisible();
-}
-async function openTeam(page: Page) {
-	await openOrg(page);
-	await page.getByRole('tab', { name: 'Teams' }).click();
-	await page.getByRole('button', { name: TEAM, exact: true }).click();
-	await expect(page.getByTestId('team-name')).toHaveText(TEAM);
-}
-
 test('the admin creates the organisation, the team Ops with a vault, and the provisioner', async () => {
-	await a.goto('/');
-	await expect(a).toHaveURL(/\/setup$/);
-	await submitCredentials(a, ADMIN, 'Create account');
-	await setMasterPassword(a, MASTER_PASSWORD);
-	await readCodesAndContinue(a);
-
-	await a.getByRole('link', { name: 'Organisations' }).click();
-	await a.getByTestId('org-name').fill(ORG);
-	await a.getByTestId('org-create').click();
-	await expect(a).toHaveURL(/\/orgs\/[^/]+$/);
-	orgId = a.url().split('/').pop()!;
-	// The org key is made in the background.
-	await a.getByRole('tab', { name: 'Settings' }).click();
-	await expect(
-		a.locator('[data-testid=fingerprint]:visible').first()
-	).toHaveText(/^[0-9a-f ]{39}$/);
+	orgId = await createOrg(a, ORG);
 
 	await a.getByRole('tab', { name: 'Teams' }).click();
 	await a.getByTestId('team-create-name').fill(TEAM);
@@ -145,7 +114,7 @@ test('the admin creates the organisation, the team Ops with a vault, and the pro
 	teamId = teams.find((t) => t.name === TEAM)!.id;
 
 	// An org vault with one item, granted to Ops.
-	await reopenHome(a);
+	await begin(a);
 	await a.getByTestId(`vault-new-${orgId}`).click();
 	await a.getByTestId('vault-name').fill(VAULT);
 	await a.getByTestId('vault-submit').click();
@@ -161,7 +130,7 @@ test('the admin creates the organisation, the team Ops with a vault, and the pro
 	await expect(dialog.locator('[data-testid^="grant-team-"]')).toBeVisible();
 	await a.keyboard.press('Escape');
 
-	await openOrg(a);
+	await openOrg(a, ORG);
 	await a.getByRole('tab', { name: 'Settings' }).click();
 	await a.getByTestId('provisioner-create').click();
 	const command = await a.getByTestId('provisioner-command').innerText();
@@ -191,8 +160,8 @@ test('init writes the key file and prints the fingerprint the member list shows'
 	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the test's own temp file
 	expect(statSync(keyFile).mode & 0o777).toBe(0o600);
 
-	await reopenHome(a);
-	await openOrg(a);
+	await begin(a);
+	await openOrg(a, ORG);
 	await expect(provisionerRow(a).getByTestId('member-service')).toHaveText(
 		'Service'
 	);
@@ -211,13 +180,13 @@ test('init writes the key file and prints the fingerprint the member list shows'
 });
 
 test("the admin adds the provisioner to Ops and the admin's client hands it the team key", async () => {
-	await reopenHome(a);
-	await openTeam(a);
+	await begin(a);
+	await openTeam(a, ORG, TEAM);
 	await a.getByTestId(`tm-add-${provisionerMemberId}`).click();
 	await expect(a.getByTestId(`tm-${provisionerMemberId}`)).toBeVisible();
 	// The next unlock fulfils its team_key request.
-	await reopenHome(a);
-	await openTeam(a);
+	await begin(a);
+	await openTeam(a, ORG, TEAM);
 	await expect(
 		a.getByTestId(`tm-${provisionerMemberId}`).getByTestId('tm-status')
 	).toHaveText('ready');
@@ -226,8 +195,8 @@ test("the admin adds the provisioner to Ops and the admin's client hands it the 
 test('a new member joins and gets into Ops without a membership key, then the admin signs out', async ({
 	browser,
 }) => {
-	await reopenHome(a);
-	await openOrg(a);
+	await begin(a);
+	await openOrg(a, ORG);
 	await a.getByRole('tab', { name: 'Invitations' }).click();
 	await a.getByTestId('invite-email').fill(MEMBER);
 	await a.getByTestId('invite-role').selectOption('member');
@@ -279,7 +248,7 @@ test('a new member joins and gets into Ops without a membership key, then the ad
 		await query('SELECT id FROM KeyRequest WHERE memberId = ?', [memberId])
 	).toEqual([]);
 
-	await reopenHome(a);
+	await begin(a);
 	await a.getByRole('link', { name: 'Settings' }).click();
 	await a.getByRole('button', { name: 'Sign out' }).click();
 	await expect(a).toHaveURL(/\/login$/);
@@ -304,7 +273,7 @@ test('with only the provisioner running, the member signs in and opens the Ops v
 	await unlock(m, MASTER_PASSWORD);
 	await expect(m.getByTestId('new-item')).toBeVisible();
 	await expect(async () => {
-		await reopenHome(m);
+		await begin(m);
 		await expect(group(m).getByRole('button', { name: VAULT })).toBeVisible(
 			{ timeout: 1_000 }
 		);
@@ -335,7 +304,7 @@ test('the admin removes the provisioner and the running process ends with exit c
 	await signIn(a, ADMIN);
 	await unlock(a, MASTER_PASSWORD);
 	await expect(a.getByTestId('new-item')).toBeVisible();
-	await openOrg(a);
+	await openOrg(a, ORG);
 	await provisionerRow(a).getByTestId('member-remove').click();
 	await a
 		.getByRole('alertdialog')

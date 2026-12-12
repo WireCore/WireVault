@@ -1,4 +1,7 @@
+import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join as joinPath } from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
 
 // Strong enough for the strength check, different from each other.
@@ -7,6 +10,49 @@ export const MASTER_PASSWORD = 'Master-Pw#8kT3rNw5Yb1';
 export const NEW_MASTER_PASSWORD = 'Fresh-Pw$6hD9sJe2Uc7';
 export const ADMIN = 'admin@example.test';
 export const GUEST = 'guest@example.test';
+
+// The e2e server's settings (playwright.config.ts). Test values only.
+export const SERVER_ENV = {
+	BETTER_AUTH_SECRET: 'e2e-test-secret-0123456789abcdef0123456789',
+	WEB_ROOT: 'apps/web/dist',
+	HIBP_MODE: 'offline',
+	HIBP_DATA_DIR: 'apps/web/e2e/fixtures/hibp',
+	// Three browsers share one address and every load fetches the assets.
+	RATE_LIMIT_MAX: '6000',
+	LOG_LEVEL: 'warn',
+};
+
+// The same server on the same database with mail to maildev (of the dev
+// Compose project), on port 8090, for the specs that need mail
+// (recovery.spec.ts): with mail every sign-up waits for a verified address
+// and invitations are no longer shown as a link. Its mails stay in the
+// maildev inbox. Returns its stop.
+export async function startMailServer() {
+	const server = spawn('node', ['apps/server/dist/server.js'], {
+		cwd: '../..',
+		env: {
+			...process.env,
+			...SERVER_ENV,
+			PUBLIC_URL: 'http://localhost:8090',
+			SERVER_PORT: '8090',
+			SMTP_HOST: 'wirevault_maildev',
+			SMTP_PORT: '1025',
+			SMTP_FROM: 'wirevault@example.test',
+		},
+		stdio: 'inherit',
+	});
+	await expect
+		.poll(
+			() =>
+				fetch('http://localhost:8090/health').then(
+					(r) => r.ok,
+					() => false
+				),
+			{ timeout: 60_000 }
+		)
+		.toBe(true);
+	return () => void server.kill();
+}
 
 // Firefox rarely surfaces CSP reports as console events, so also collect the
 // DOM `securitypolicyviolation` events. The binding survives navigations
@@ -50,17 +96,39 @@ export async function shot(page: Page, name: string) {
 
 // The server limits sign-ins and sign-ups to three per address and path
 // (better-auth): its count starts again only after ten seconds without a
-// request, however far apart the requests before were. `authTimes` is the
+// request, however far apart the requests before were. The times are the
 // current run of requests; stay at two per run, which also covers the
-// window's edge. A spec pushes two times to start with a quiet window.
-export const authTimes: number[] = [];
+// window's edge. They live in a file of the run's output directory (emptied
+// when a run starts), so a worker that restarts after a failure goes on with
+// them.
+const paceFile = () => joinPath(test.info().project.outputDir, '.pace.json');
+function authTimes(): number[] {
+	try {
+		// eslint-disable-next-line security/detect-non-literal-fs-filename -- the run's output directory
+		return JSON.parse(readFileSync(paceFile(), 'utf8')) as number[];
+	} catch {
+		return [];
+	}
+}
+function saveAuthTimes(times: number[]) {
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the run's output directory
+	mkdirSync(dirname(paceFile()), { recursive: true });
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the run's output directory
+	writeFileSync(paceFile(), JSON.stringify(times));
+}
+// A spec starts with a quiet window: the next `pace()` waits it out.
+export function quietStart() {
+	saveAuthTimes([Date.now(), Date.now()]);
+}
 export async function pace() {
+	const times = authTimes();
 	const window = 10_500;
-	const quiet = (authTimes.at(-1) ?? 0) + window - Date.now();
-	if (quiet > 0 && authTimes.length >= 2)
+	const quiet = (times.at(-1) ?? 0) + window - Date.now();
+	if (quiet > 0 && times.length >= 2)
 		await new Promise((r) => setTimeout(r, quiet));
-	if (quiet <= 0 || authTimes.length >= 2) authTimes.length = 0;
-	authTimes.push(Date.now());
+	if (quiet <= 0 || times.length >= 2) times.length = 0;
+	times.push(Date.now());
+	saveAuthTimes(times);
 }
 
 // A code from just before a period boundary can expire in flight, and the
@@ -143,10 +211,11 @@ export async function reopen(page: Page) {
 	await unlock(page, MASTER_PASSWORD);
 	await expect(page.getByTestId('new-item')).toBeVisible();
 }
-// A page load locks the vault; the session cookie stays.
-export async function begin(page: Page) {
+// A page load locks the vault; the session cookie stays. Unlocking syncs,
+// which also fulfils key requests and sets up recovery wraps.
+export async function begin(page: Page, password = MASTER_PASSWORD) {
 	await page.goto('/');
-	await unlock(page, MASTER_PASSWORD);
+	await unlock(page, password);
 	await expect(page.getByTestId('new-item')).toBeVisible();
 }
 export async function newItem(page: Page, type: string, title: string) {
@@ -180,19 +249,31 @@ export async function createOrg(page: Page, name: string) {
 }
 
 // No SMTP on the e2e server: the invitation link is shown instead of mailed.
-export async function invite(page: Page, email: string) {
+export async function invite(
+	page: Page,
+	email: string,
+	role: 'admin' | 'member' = 'member'
+) {
 	await page.getByRole('tab', { name: 'Invitations' }).click();
 	await page.getByTestId('invite-email').fill(email);
-	await page.getByTestId('invite-role').selectOption('member');
+	await page.getByTestId('invite-role').selectOption(role);
 	await page.getByTestId('invite-submit').click();
 	const text = await page.getByTestId(`invitation-${email}`).innerText();
 	return /\S*\/invite\/org\/\S+/.exec(text)![0];
 }
 
-// The invitee registers through the link, sets up keys and joins; the next
-// unlock's sync creates the membership key.
-export async function join(page: Page, inviteLink: string, email: string) {
+// The invitee registers through the link (to `org`, if given), sets up keys
+// and joins; the next unlock's sync creates the membership key. Returns the
+// recovery codes.
+export async function join(
+	page: Page,
+	inviteLink: string,
+	email: string,
+	org?: string
+) {
 	await page.goto(inviteLink);
+	if (org)
+		await expect(page.getByTestId('invite-summary')).toContainText(org);
 	await expect(page.getByLabel('Email')).toHaveValue(email);
 	await pace();
 	await page
@@ -208,18 +289,32 @@ export async function join(page: Page, inviteLink: string, email: string) {
 	await page.getByLabel('Repeat master password').fill(MASTER_PASSWORD);
 	await page.getByRole('button', { name: 'Set master password' }).click();
 	await expect(page).toHaveURL(/\/recovery-codes/);
+	const codes = await page.locator('ul.font-mono li').allInnerTexts();
 	await page.getByText('I have stored the codes safely').click();
 	await page.getByRole('button', { name: 'Continue' }).click();
 	await expect(page).toHaveURL(/\/invite\/org\//);
 	await page.getByTestId('invite-join').click();
 	await expect(page).toHaveURL(/\/orgs\/[^/]+$/);
 	await begin(page);
+	return codes;
 }
 
-export async function openOrg(page: Page, name: string, tab: string) {
+// From the vault: the org's page, on `tab` if given.
+export async function openOrg(page: Page, name: string, tab?: string) {
 	await page.getByRole('link', { name: 'Organisations' }).click();
 	await page.getByRole('link', { name }).click();
-	await page.getByRole('tab', { name: tab }).click();
+	await expect(page.getByRole('heading', { name })).toBeVisible();
+	if (tab) await page.getByRole('tab', { name: tab }).click();
+}
+export async function openTeam(page: Page, org: string, team: string) {
+	await openOrg(page, org, 'Teams');
+	await page.getByRole('button', { name: team, exact: true }).click();
+	await expect(page.getByTestId('team-name')).toHaveText(team);
+}
+// Org page, then the org list, then the vault.
+export async function backToVault(page: Page) {
+	await page.getByRole('button', { name: 'Back', exact: true }).click();
+	await page.getByRole('button', { name: 'Back', exact: true }).click();
 }
 
 // The org data vault (templates, collections) reaches members through the
