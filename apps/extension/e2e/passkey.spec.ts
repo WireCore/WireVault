@@ -220,7 +220,7 @@ test('saves a passkey in the vault and signs in with it; declined or locked goes
 	}
 });
 
-test('refuses a foreign rpId without signing, an excluded credential and an aborted call', async () => {
+test('refuses a foreign rpId without signing, an excluded credential only after a click, and an aborted call', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'wv-extension-'));
 	const fixtures = await serveFixtures();
 	const at = (host: string) => `http://${host}:${fixtures.port}`;
@@ -229,6 +229,7 @@ test('refuses a foreign rpId without signing, an excluded credential and an abor
 		const page = await context.newPage();
 		const errors: string[] = [];
 		page.on('pageerror', (e) => errors.push(e.message));
+		const inBrowser = await browserAuthenticator(context, page);
 		// The call's credential (toJSON) or its error's name.
 		const call = (kind: 'create' | 'get', extra: object = {}) =>
 			page.evaluate(
@@ -292,17 +293,21 @@ test('refuses a foreign rpId without signing, an excluded credential and an abor
 		);
 		const id = (credential as { id: string }).id;
 
-		// excludeCredentials: it is in the vault already.
-		expect(
-			await page.evaluate(async (id) => {
+		// excludeCredentials: it is in the vault already. No answer before
+		// the user's click (a page could probe silently), a page's own click
+		// does not count; then InvalidStateError.
+		const excluded = (id: string) =>
+			page.evaluate((id) => {
 				const bytes = (n: number) =>
 					crypto.getRandomValues(new Uint8Array(n));
 				const raw = Uint8Array.from(
 					atob(id.replaceAll('-', '+').replaceAll('_', '/')),
 					(c) => c.charCodeAt(0)
 				);
-				try {
-					await navigator.credentials.create({
+				const w = window as unknown as { answer?: string };
+				w.answer = undefined;
+				void navigator.credentials
+					.create({
 						publicKey: {
 							rp: { id: 'bank.example', name: 'Bank' },
 							user: {
@@ -316,14 +321,35 @@ test('refuses a foreign rpId without signing, an excluded credential and an abor
 								{ type: 'public-key', id: raw },
 							],
 						},
-					});
-					return 'created';
-				} catch (e) {
-					return (e as DOMException).name;
-				}
-			}, id)
-		).toBe('InvalidStateError');
+					})
+					.then(
+						() => (w.answer = 'created'),
+						(e: DOMException) => (w.answer = e.name)
+					);
+			}, id);
+		const answer = () =>
+			page.evaluate(
+				() => (window as unknown as { answer?: string }).answer ?? null
+			);
+		await excluded(id);
+		await expect(overlay(page)).toHaveAttribute(
+			'aria-label',
+			'A passkey for this site is already saved in WireVault.'
+		);
+		await page.waitForTimeout(500);
+		expect(await answer()).toBeNull();
+		await overlay(page, 'passkey-confirm').dispatchEvent('click');
+		await page.waitForTimeout(500);
+		expect(await answer()).toBeNull();
+		await press(page, 'passkey-confirm');
+		await expect.poll(answer).toBe('InvalidStateError');
 		await expect(overlay(page)).toHaveCount(0);
+		// Declined: the browser's own authenticator answers, as for a
+		// declined question without a match.
+		await excluded(id);
+		await overlay(page, 'passkey-browser').click();
+		await expect.poll(answer).toBe('created');
+		expect(await inBrowser()).toBe(1);
 
 		// Aborted while asking, and before.
 		const aborted = page.evaluate(async () => {

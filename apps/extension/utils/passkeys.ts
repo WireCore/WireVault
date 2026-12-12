@@ -34,6 +34,9 @@ export type PasskeyAsk = (
 			kind: 'get';
 			passkeys: { id: string; user: string; title: string }[];
 	  }
+	// The vault holds one of the excluded credentials: said only after the
+	// user's click (no silent probe for a page).
+	| { kind: 'exists' }
 ) & {
 	host: string;
 	// Saving was refused (WC-SUS …): nothing was stored.
@@ -153,8 +156,10 @@ async function prepare(
 	if (
 		request.exclude.length &&
 		passkeysFor(store, rp.rpId, request.exclude).length
-	)
-		return { error: 'InvalidStateError' };
+	) {
+		const ask: PasskeyAsk = { kind: 'exists', host: rp.host };
+		return { request, rp, store, ask };
+	}
 	if (!targetVault(store.vaults)) return BROWSER;
 	// The entries that fit the page by the rules of filling (no https entry
 	// on an http page), writable, with room for one more passkey.
@@ -239,6 +244,7 @@ export async function confirmPasskey(
 		void writeCounts(store);
 		return { credential };
 	}
+	if (ask.kind === 'exists') return { error: 'InvalidStateError' };
 	const target =
 		ask.kind === 'create' && ask.targets.find((t) => t.id === choice);
 	if (!target && choice !== NEW_ENTRY) return BROWSER;
