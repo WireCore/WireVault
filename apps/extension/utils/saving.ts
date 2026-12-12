@@ -140,7 +140,10 @@ async function decide(
 		found.pages.map((page) => check.urlMatches(origin, 'domain', page))
 	);
 	if (!fits.every(Boolean)) return drop();
+	// Not an https entry from an http page: there anyone on the network
+	// could send the form.
 	const same = (await candidates(store.items.values(), found.pages, check))
+		.filter((c) => !c.downgrade)
 		.map((c) => store.items.get(c.id)!)
 		.filter((e) => role(e.item, 'username') === found.user);
 	if (same.some((e) => role(e.item, 'password') === found.password))
