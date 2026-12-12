@@ -901,7 +901,15 @@ test('an org meta that does not open is dropped and the rotation completes', asy
 		itemKeyVersion: 1,
 		revision: 3,
 	};
-	crypto.resealItemOrgMeta.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	// The core's codes for sealed data that does not open.
+	crypto.resealItemOrgMeta
+		.mockRejectedValueOnce(new Error('DECRYPT_FAILED'))
+		.mockRejectedValueOnce(new Error('INVALID_ENVELOPE'));
+	server.state.get('i0001')!.orgMeta = {
+		data: 'om-bad-envelope',
+		itemKeyVersion: 1,
+		revision: 5,
+	};
 	const rotation = useRotationStore();
 	await rotation.run();
 	const [, batch] = rotationApi.rotateItems.mock.calls[0] as [
@@ -910,9 +918,32 @@ test('an org meta that does not open is dropped and the rotation completes', asy
 	];
 	// At the revision as read, without data: the server removes it.
 	expect(batch[0].orgMeta).toEqual({ revision: 3, dropped: true });
+	expect(batch[1].orgMeta).toEqual({ revision: 5, dropped: true });
 	expect(batch[0].data).toBe('re-data-i0000');
 	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
 	expect(rotation.lastError).toBeNull();
+	expect(handles.size).toBe(0);
+});
+
+test('an org meta that fails to reseal for another reason is never dropped', async () => {
+	items.vaults = [vaultInfo()];
+	const server = fakeVault(2, { history: 0 });
+	server.state.get('i0000')!.orgMeta = {
+		data: 'om-i0000',
+		itemKeyVersion: 1,
+		revision: 3,
+	};
+	// A lock freed the handles, or the worker failed: the meta is readable.
+	crypto.resealItemOrgMeta.mockRejectedValue(new Error('UNKNOWN_KEY_HANDLE'));
+	const rotation = useRotationStore();
+	await rotation.run();
+	const sent = rotationApi.rotateItems.mock.calls.flatMap(
+		(c) => c[1] as RotationItem[]
+	);
+	expect(sent.some((e) => e.orgMeta && 'dropped' in e.orgMeta)).toBe(false);
+	expect(sent.map((e) => e.id)).not.toContain('i0000');
+	expect((rotation.lastError as Error | null)?.message).toBe('ROTATION_ITEM');
+	expect(rotationApi.completeRotation).not.toHaveBeenCalled();
 	expect(handles.size).toBe(0);
 });
 

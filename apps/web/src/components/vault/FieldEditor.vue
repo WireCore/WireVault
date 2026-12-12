@@ -267,6 +267,7 @@
 			v-else-if="field.type === 'date'"
 			:model-value="text"
 			:aria-label="label"
+			v-bind="required"
 			clearable
 			@update:model-value="setValue(($event as string | null) ?? '')"
 		/>
@@ -274,6 +275,7 @@
 			v-else-if="field.type === 'monthYear'"
 			:model-value="text"
 			:aria-label="label"
+			v-bind="required"
 			clearable
 			@update:model-value="setValue(($event as string | null) ?? '')"
 		/>
@@ -328,6 +330,7 @@
 		<SshKeyField
 			v-else-if="field.type === 'sshKey'"
 			:model-value="field.value as never"
+			:missing="missing"
 			@update:model-value="setValue"
 		/>
 

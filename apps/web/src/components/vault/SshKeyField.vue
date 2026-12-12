@@ -21,6 +21,8 @@
 		comment: string;
 	};
 	const model = defineModel<Value>({ required: true });
+	// The id of the "required" note while this required field is empty.
+	const props = defineProps<{ missing?: string }>();
 	const i18n = useI18n();
 	const { t } = i18n;
 
@@ -174,6 +176,8 @@
 					v-model="pasted"
 					data-testid="ssh-paste"
 					:aria-label="t('editor.sshPaste')"
+					:invalid="!!props.missing"
+					:aria-describedby="props.missing"
 					autocomplete="off"
 					spellcheck="false"
 				/>
