@@ -31,6 +31,16 @@
 		"fillAnyway": "Trotzdem ausfüllen",
 		"copied": "Einmalcode kopiert. Er verschwindet in 30 Sekunden aus der Zwischenablage."
 	},
+	"save": {
+		"save": "Login speichern?",
+		"update": "Passwort aktualisieren?",
+		"saveButton": "Speichern",
+		"updateButton": "Aktualisieren",
+		"never": "Nie für diese Seite",
+		"notNow": "Nicht jetzt",
+		"vault": "Vault",
+		"changed": "Der Eintrag wurde inzwischen geändert. Trotzdem mit diesem Passwort aktualisieren?"
+	},
 	"vault": {
 		"defaultName": "Privat",
 		"unreadableName": "Name nicht lesbar",

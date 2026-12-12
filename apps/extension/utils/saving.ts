@@ -1,0 +1,229 @@
+import type { ItemJs } from '@wirevault/core-wasm';
+import { errorCode } from '@wirevault/client/lib/errors';
+import { canWrite, targetVault } from '@wirevault/client/model';
+import type {
+	DecryptedItem,
+	useItemsStore,
+} from '@wirevault/client/stores/items';
+import { fieldsOf, str } from '@wirevault/ui/itemText';
+import { candidates, pagesOf, siteOf, type Checks } from './candidates';
+import { idbItem } from './idb';
+
+/// Background: after a frame's sign-in or registration form was sent, the
+/// question to save the login or to update the entry of that user name.
+/// A page can bring up the question at most: only the user's trusted click
+/// in the overlay writes, and what is written comes from the background's
+/// memory and the sender the browser names, never from the page.
+
+/// What the question shows: no password, no other entry content.
+export type Offer = (
+	| {
+			kind: 'save';
+			// The vaults the user can write to; `vault` is the default.
+			vaults: { id: string; name: string }[];
+			vault: string;
+	  }
+	| { kind: 'update' }
+) & {
+	host: string;
+	user: string;
+	// The entry changed meanwhile (409): it was read again, asked again.
+	changed?: boolean;
+	// Refused (WC-SUS, WC-LIM …): nothing was written.
+	error?: { code: string; details?: unknown };
+};
+
+export type Store = Pick<
+	ReturnType<typeof useItemsStore>,
+	'items' | 'vaults' | 'create' | 'save'
+>;
+
+type Capture = {
+	user: string;
+	password: string;
+	// The sending frame's pages (pagesOf), its own first.
+	pages: string[];
+	site: string;
+	at: number;
+};
+
+const KEEP_MS = 2 * 60_000;
+// In the background's memory only, per tab (a stopped service worker
+// forgets them: no question then).
+const captures = new Map<number, Capture>();
+
+// The hosts the user said "never" for: the extension's IndexedDB, not
+// `storage.local` (content scripts could read that list of sites).
+const never = idbItem<string[]>('never');
+
+/// Keeps what a frame's form sent for its tab, 2 minutes.
+export function capture(
+	sender: Browser.runtime.MessageSender,
+	message: unknown
+) {
+	const { kind, user, password } = (message ?? {}) as Record<string, unknown>;
+	const tabId = sender.tab?.id;
+	const pages = pagesOf(sender);
+	const site = siteOf(sender);
+	if (
+		tabId === undefined ||
+		!site ||
+		(kind !== 'login' && kind !== 'register') ||
+		typeof user !== 'string' ||
+		typeof password !== 'string' ||
+		!password ||
+		user.length > 256 ||
+		password.length > 1024
+	)
+		return;
+	captures.set(tabId, {
+		user: user.trim(),
+		password,
+		pages,
+		site,
+		at: Date.now(),
+	});
+}
+
+/// The tab closed, or the vault locked.
+export const forgetCapture = (tabId: number) => void captures.delete(tabId);
+export const forgetCaptures = () => captures.clear();
+
+// What the tab kept, for its top frame on the same site.
+function kept(sender: Browser.runtime.MessageSender) {
+	const tabId = sender.tab?.id;
+	const found = tabId === undefined ? undefined : captures.get(tabId);
+	if (!found || Date.now() - found.at >= KEEP_MS) return undefined;
+	return sender.frameId === 0 && found.site === siteOf(sender)
+		? found
+		: undefined;
+}
+
+/// Whether the sender's tab kept something to ask about.
+export const pending = (sender: Browser.runtime.MessageSender) =>
+	!!kept(sender);
+
+const role = (item: ItemJs, name: string) =>
+	str(fieldsOf(item).find((f) => f.role === name));
+
+// `values` by field role, or by type for fields without one (url).
+const withValues = (item: ItemJs, values: Record<string, string>) => ({
+	...item,
+	sections: item.sections.map((s) => ({
+		...s,
+		fields: s.fields.map((f) => {
+			const value = values[f.role ?? f.type];
+			return value === undefined ? f : { ...f, value };
+		}),
+	})),
+});
+
+type Decision = { found: Capture; offer: Offer; entry?: DecryptedItem };
+
+// The question for the sender's tab, from what it kept; drops what needs
+// none: "never" for the host, a frame the new entry would not fit by the
+// rules of filling (a foreign frame), an entry that has this password.
+async function decide(
+	sender: Browser.runtime.MessageSender,
+	store: Store,
+	check: Checks
+): Promise<Decision | null> {
+	const found = kept(sender);
+	if (!found) return null;
+	const drop = () => {
+		forgetCapture(sender.tab!.id!);
+		return null;
+	};
+	const { hostname, origin } = new URL(found.pages[0]);
+	if ((await never.getValue())?.includes(hostname)) return drop();
+	const fits = await Promise.all(
+		found.pages.map((page) => check.urlMatches(origin, 'domain', page))
+	);
+	if (!fits.every(Boolean)) return drop();
+	const same = (await candidates(store.items.values(), found.pages, check))
+		.map((c) => store.items.get(c.id)!)
+		.filter((e) => role(e.item, 'username') === found.user);
+	if (same.some((e) => role(e.item, 'password') === found.password))
+		return drop();
+	const shown = { host: hostname, user: found.user };
+	if (same.length) {
+		const entry = same.find((e) => canWrite(store.vaults, e.vaultId));
+		return entry
+			? { found, entry, offer: { ...shown, kind: 'update' } }
+			: drop();
+	}
+	const vault = targetVault(store.vaults);
+	if (!vault) return drop();
+	const vaults = store.vaults
+		.filter((v) => canWrite(store.vaults, v.id))
+		.map(({ id, name }) => ({ id, name }));
+	return { found, offer: { ...shown, kind: 'save', vaults, vault } };
+}
+
+/// The question for the sender (the tab's top frame), or null.
+export const offerFor = async (
+	sender: Browser.runtime.MessageSender,
+	store: Store,
+	check: Checks
+) => (await decide(sender, store, check))?.offer ?? null;
+
+/// After the user's trusted click: saves the kept login into `vault` (if
+/// offered, else the default) or updates the entry the background found
+/// (If-Match, the old version goes to the history). Null when done; else
+/// the question again, with what happened.
+export async function write(
+	sender: Browser.runtime.MessageSender,
+	vault: unknown,
+	store: Store,
+	check: Checks
+): Promise<Offer | null> {
+	const decided = await decide(sender, store, check);
+	if (!decided) return null;
+	const { found, offer, entry } = decided;
+	try {
+		if (entry) {
+			const item = withValues(entry.item, { password: found.password });
+			await store.save({ ...entry, item }, entry.item, false);
+		} else if (offer.kind === 'save') {
+			const draft = await store.create(
+				'login',
+				offer.vaults.find((v) => v.id === vault)?.id ?? offer.vault
+			);
+			const item = {
+				...withValues(draft.item, {
+					username: found.user,
+					password: found.password,
+					url: new URL(found.pages[0]).origin,
+				}),
+				title: offer.host,
+			};
+			await store.save({ ...draft, item }, item);
+		}
+	} catch (error) {
+		const code = errorCode(error) ?? 'generic';
+		if (code === 'S-CF') {
+			const again = await offerFor(sender, store, check);
+			return again && { ...again, changed: true };
+		}
+		const details = (error as { body?: { details?: unknown } }).body
+			?.details;
+		return { ...offer, error: { code, details } };
+	}
+	forgetCapture(sender.tab!.id!);
+	return null;
+}
+
+/// "Never for this site": the host of what the tab kept asks no more.
+export async function neverHere(sender: Browser.runtime.MessageSender) {
+	const found = kept(sender);
+	if (!found) return;
+	forgetCapture(sender.tab!.id!);
+	const host = new URL(found.pages[0]).hostname;
+	const hosts = (await never.getValue()) ?? [];
+	if (!hosts.includes(host)) await never.setValue([...hosts, host]);
+}
+
+/// "Not now".
+export function dismiss(sender: Browser.runtime.MessageSender) {
+	if (kept(sender)) forgetCapture(sender.tab!.id!);
+}

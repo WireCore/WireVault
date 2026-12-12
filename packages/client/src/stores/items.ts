@@ -952,10 +952,13 @@ export const useItemsStore = defineStore('items', () => {
 
 	/// Saves a draft or an edit. `base` is the item as the edit started from:
 	/// if the server has a newer one, the two are merged field by field and the
-	/// merge is saved. A second 409 in a row is thrown.
+	/// merge is saved. A second 409 in a row is thrown. Without `merge`, the
+	/// newer one replaces the stored item and the 409 is thrown (the caller
+	/// asks again).
 	async function save(
 		draft: DecryptedItem,
-		base: ItemJs
+		base: ItemJs,
+		merge = true
 	): Promise<SavedItem> {
 		const mineEpoch = epoch;
 		// An item key opened through an unverified vault key may be known to
@@ -1004,6 +1007,10 @@ export const useItemsStore = defineStore('items', () => {
 					server.schemaVersion
 				)
 			);
+			if (!merge) {
+				if (mineEpoch === epoch) items.value.set(theirs.id, theirs);
+				throw error;
+			}
 			const merged = await crypto.mergeItems(
 				clean(base),
 				item,

@@ -5,11 +5,20 @@
 	import { fold } from '@wirevault/ui/itemText';
 	import type { Candidate } from '@@/utils/candidates';
 	import type { View } from '@@/entrypoints/inline-menu.content';
+	import { useClickGate } from '@@/utils/clickGate';
+	import SaveDialog from './SaveDialog.vue';
 
 	// The overlay on a page's sign-in form, in the extension's shadow root
 	// (entrypoints/inline-menu.content): fixed to the field's place.
 	const props = defineProps<{ view: View }>();
-	const emit = defineEmits<{ icon: []; pick: [id: string]; close: [] }>();
+	const emit = defineEmits<{
+		icon: [];
+		pick: [id: string];
+		close: [];
+		save: [vault: string];
+		never: [];
+		dismiss: [];
+	}>();
 	const { t } = useI18n();
 	const query = ref('');
 	// The https entry picked on an http page, until the user confirms.
@@ -55,121 +64,7 @@
 		media.removeEventListener('change', followMode);
 	});
 
-	// Hides nothing of the overlay: the page can style the host element and
-	// its ancestors (or move it) to lure clicks onto an invisible overlay.
-	function plain(el: Element) {
-		const s = getComputedStyle(el);
-		return (
-			s.opacity === '1' &&
-			s.visibility === 'visible' &&
-			s.filter === 'none' &&
-			s.clipPath === 'none' &&
-			s.maskImage === 'none' &&
-			s.mixBlendMode === 'normal'
-		);
-	}
-	// A page element's shadow root, a closed one too (content scripts may
-	// see it: Chrome's `dom` API, Firefox's property).
-	function shadowOf(el: Element): ShadowRoot | null {
-		try {
-			return (
-				el.shadowRoot ??
-				browser.dom?.openOrClosedShadowRoot?.(el as HTMLElement) ??
-				(el as { openOrClosedShadowRoot?: ShadowRoot | null })
-					.openOrClosedShadowRoot ??
-				null
-			);
-		} catch {
-			return null;
-		}
-	}
-	// One step up the flat tree, as the overlay is drawn: into the slot of
-	// a page's shadow host, out of a shadow root to its host. Not slotted
-	// anywhere: not drawn (checkVisibility says so).
-	function up(el: Element): Element | null {
-		const parent = el.parentElement;
-		const shadow = parent && shadowOf(parent);
-		if (shadow)
-			return (
-				[...shadow.querySelectorAll('slot')].find((slot) =>
-					slot.assignedElements().includes(el)
-				) ?? null
-			);
-		return parent ?? (el.getRootNode() as Partial<ShadowRoot>).host ?? null;
-	}
-	const ownRoot = () => root.value?.getRootNode() as ShadowRoot | undefined;
-	function inPlainView(host: Element) {
-		if (
-			host.checkVisibility?.({
-				opacityProperty: true,
-				visibilityProperty: true,
-			}) === false
-		)
-			return false;
-		for (let at: Element | null = host; at; at = up(at))
-			if (!plain(at)) return false;
-		return true;
-	}
-
-	// Since when the overlay has been in plain view and unmoved: sampled
-	// every frame while it is shown, so a page cannot reveal it or move it
-	// under the cursor just before a click.
-	let since = 0;
-	let drawn = '';
-	let frame = 0;
-	const place = () =>
-		[...(root.value?.querySelectorAll('button') ?? [])]
-			.map((b) => {
-				const r = b.getBoundingClientRect();
-				return `${r.x},${r.y},${r.width},${r.height}`;
-			})
-			.join(';');
-	function sample() {
-		const host = ownRoot()?.host;
-		const now = place();
-		if (!host || !inPlainView(host) || now !== drawn)
-			since = performance.now();
-		drawn = now;
-		if (props.view.field) frame = requestAnimationFrame(sample);
-	}
-	watch(
-		() => props.view.field,
-		(shown) => {
-			cancelAnimationFrame(frame);
-			since = performance.now();
-			if (shown) frame = requestAnimationFrame(sample);
-		},
-		{ immediate: true }
-	);
-	onBeforeUnmount(() => cancelAnimationFrame(frame));
-
-	// Only the user's own clicks on the overlay as it is shown fill: a
-	// trusted event (page scripts cannot reach a closed shadow root, and
-	// synthetic events do not count either), after 300 ms in plain view at
-	// the same place, nothing that makes it transparent, and on top at the
-	// click; from the keyboard (Enter, Space: no pointer) at the button's
-	// middle, with the focus in the overlay.
-	// shortcut: an element with `pointer-events: none` over the overlay is
-	// not seen (accepted for Phase 3); an extension-origin iframe would be.
-	function trusted(event: MouseEvent) {
-		const host = ownRoot()?.host;
-		// Moved since the last frame: the click came first.
-		if (
-			!event.isTrusted ||
-			!host ||
-			performance.now() - since < 300 ||
-			place() !== drawn
-		)
-			return false;
-		if (!inPlainView(host)) return false;
-		const keyboard = event.detail === 0;
-		if (keyboard && !ownRoot()?.activeElement) return false;
-		const r = (event.currentTarget as Element).getBoundingClientRect();
-		const [x, y] = keyboard
-			? [r.left + r.width / 2, r.top + r.height / 2]
-			: [event.clientX, event.clientY];
-		return document.elementsFromPoint(x, y)[0] === host;
-	}
+	const trusted = useClickGate(root, () => props.view.field);
 	function icon(event: MouseEvent) {
 		if (trusted(event)) emit('icon');
 	}
@@ -273,5 +168,12 @@
 		>
 			{{ t('menu.copied') }}
 		</p>
+		<SaveDialog
+			v-if="view.offer"
+			:offer="view.offer"
+			@save="emit('save', $event)"
+			@never="emit('never')"
+			@dismiss="emit('dismiss')"
+		/>
 	</div>
 </template>
