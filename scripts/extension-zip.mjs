@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkBuildDir } from './extension-check.mjs';
 
 if (process.env.WIREVAULT_E2E_HOSTS)
 	throw new Error('WIREVAULT_E2E_HOSTS is set: not a store build');
@@ -27,3 +28,9 @@ if (
 
 for (const args of [['zip'], ['zip', '-b', 'firefox', '--mv3']])
 	execFileSync('npx', ['wxt', ...args], { cwd, stdio: 'inherit' });
+
+const problems = ['chrome-mv3', 'firefox-mv3'].flatMap((d) =>
+	checkBuildDir(join(cwd, '.output', d)).map((p) => `${d}: ${p}`)
+);
+if (problems.length)
+	throw new Error(`not a store build:\n${problems.join('\n')}`);

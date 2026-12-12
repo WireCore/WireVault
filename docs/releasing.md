@@ -85,12 +85,17 @@ docker compose cp wirevault_dev:/workspace/target/release/wirevault ./wirevault-
 gh release upload X.Y.Z ./wirevault-X.Y.Z-linux-x86_64
 ```
 
-The web E2E job in `ci.yml` does not build the CLI yet. Before the repository
-goes public (when the gated jobs start running), add a step
-`cargo build --release --locked -p wirevault-cli` to that job before
-`npx -w @wirevault/web playwright test`. Without it `provisioner.spec.ts`
-fails with `ENOENT`, and because `release.yml` runs `ci.yml` as its gate, the
-release fails too.
+The web E2E job in `ci.yml` builds the CLI itself
+(`cargo build --release --locked -p wirevault-cli`) before the Playwright
+run; `provisioner.spec.ts` needs the binary.
+
+Architectures: the image compiles the binary inside its build stage, so a
+plain `docker build` makes an image for the host's architecture only. For
+both architectures use
+`docker buildx build --platform linux/amd64,linux/arm64 --push ...` (the arm64
+half is compiled under emulation, slow; not tested). The standalone binary
+attached to the release is Linux x86_64 only, with glibc from the dev
+container: assume that on the download page.
 
 ## Browser extension
 
@@ -100,6 +105,12 @@ manifest, and an `-rc.N` becomes `version_name`). Nothing is published by a
 workflow; the maintainer builds the packages and uploads them by hand.
 
 ### Build and check
+
+The two store builds have the same manifest version, so a release candidate
+and the final release both say `0.1.0` (an `-rc.N` only adds `version_name`).
+The stores reject a second upload of the same version: upload the packages
+only for the final release, or bump the version for a new upload. This is
+accepted.
 
 Run in the dev container, with `WIREVAULT_E2E_HOSTS` unset (the script refuses
 otherwise; that variable adds the test hosts to the manifest):
@@ -111,9 +122,11 @@ docker compose exec -T wirevault_dev sh -c 'cd /workspace && npm run lint:firefo
 
 The script refuses while `apps/extension/public/icons/*.png` are still the
 generated placeholder padlocks (`WIREVAULT_ALLOW_PLACEHOLDER_ICONS=1` allows a
-local test package only).
+local test package only). After the build it also checks both built manifests
+and scripts (`scripts/extension-check.mjs`): no `host_permissions`, no
+`localhost`, no `wirevault:forms` test route; it fails otherwise.
 
-The sources zip for Mozilla is made on the host, where git is, from a clean,
+The sources zip for Mozilla is made on the host, where git and node are, from a clean,
 committed checkout (it fails on uncommitted changes). It holds the tracked
 files of `HEAD` only (`git archive`), so untracked or ignored local files such
 as `secrets/` or `docker-compose.override.yml` can never be in it:
@@ -124,12 +137,13 @@ scripts/extension-sources.sh
 
 `apps/extension/.output/` then holds `wirevault-extension-X.Y.Z-chrome.zip`
 (Chrome and Edge), `-firefox.zip` and `-sources.zip`. Before uploading, check
-both `manifest.json` files: no `host_permissions`, no `localhost`, no test
-host; only the permissions below.
+both `manifest.json` files: only the permissions below (the script already
+refuses `host_permissions`, `localhost` and the test route).
 
 Pre-upload checklist: real icons in place (the files in
-`apps/extension/public/icons/` are placeholders until replaced and the hash in
-`scripts/extension-zip.mjs` is updated or removed); manifests checked; lint
+`apps/extension/public/icons/` are placeholders until replaced; the hash in
+`scripts/extension-zip.mjs` stays as it is, the script only blocks the
+placeholder's hash, so the replacement unblocks it); manifests checked; lint
 has 0 errors; the privacy answers below match the code.
 
 `web-ext lint` must report 0 errors. Known warnings: four
@@ -225,16 +239,20 @@ storage) until the user confirms saving it, and is discarded otherwise.
 
 ### CI
 
-The workflows do not build the extension (the repository is private, CI jobs
-are off). When they start running, add `npm run zip -w @wirevault/extension`
-and `npm run lint:firefox -w @wirevault/extension` after the web build, and
-attach the three zips to the release.
+The `extension` job in `ci.yml` builds the zips (`npm run zip`, with
+`WIREVAULT_ALLOW_PLACEHOLDER_ICONS=1` while the icons are placeholders: remove
+that line when they are replaced). It does not lint with `web-ext` and
+`release.yml` does not attach the zips to the release; both are done by hand.
 
 ## First release: dry run, then final
 
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
 
 - Docker Hub and GHCR show the tags listed above.
+- The CLI image `wirecore/wirevault-cli` and the binary are built and pushed
+  by hand (see above), and `docker run --rm wirecore/wirevault-cli:<tag>
+  --version` prints the release version, and the architectures match what
+  you pushed (a plain `docker build` gives one).
 - `docker buildx imagetools inspect wirecore/wirevault:<tag>` lists both
   architectures.
 - The GitHub release page exists, is marked pre-release for an rc, and its

@@ -138,6 +138,8 @@ jobs:
             - run: npx playwright install --with-deps chromium firefox
             - run: npm run build -w @wirevault/web
             - run: npm run build -w @wirevault/server
+            # provisioner.spec.ts runs the CLI binary.
+            - run: cargo build --release --locked -p wirevault-cli
             - run: npx -w @wirevault/web playwright test
               env:
                   DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@127.0.0.1:3306/wirevault_e2e
@@ -169,6 +171,10 @@ jobs:
             - run: npm test -w @wirevault/extension
             - run: npm run build -w @wirevault/extension
             - run: npm run build:firefox -w @wirevault/extension
+            # Drop the override once the placeholder icons are replaced.
+            - run: npm run zip -w @wirevault/extension
+              env:
+                  WIREVAULT_ALLOW_PLACEHOLDER_ICONS: 1
 
     image:
         if: ${{ !github.event.repository.private }}
