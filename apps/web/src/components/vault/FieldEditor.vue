@@ -24,6 +24,8 @@
 		modelValue: FieldJs;
 		label: string;
 		fixed?: boolean;
+		// The id of the "required" note while this required field is empty.
+		missing?: string;
 	}>();
 	const emit = defineEmits<{
 		'update:modelValue': [field: FieldJs];
@@ -34,6 +36,12 @@
 	const te = (key: string) => i18n.te(key);
 
 	const field = computed(() => props.modelValue);
+	// On the value's input: marks it invalid and names the note.
+	const required = computed(() =>
+		props.missing
+			? { invalid: true, 'aria-describedby': props.missing }
+			: {}
+	);
 	// Template fields have no label of their own: only added fields are renamed
 	// or removed. Unknown types stay as they are.
 	const custom = computed(() => !props.fixed && field.value.label !== null);
@@ -193,6 +201,7 @@
 					:model-value="text"
 					:data-testid="`value-${field.id}`"
 					:aria-label="label"
+					v-bind="required"
 					autocomplete="off"
 					mono
 					class="grow"
@@ -213,6 +222,7 @@
 			:model-value="text"
 			:data-testid="`value-${field.id}`"
 			:aria-label="label"
+			v-bind="required"
 			auto-resize
 			@update:model-value="setValue"
 		/>
@@ -223,6 +233,7 @@
 				:data-testid="`value-${field.id}`"
 				:aria-label="label"
 				:invalid="totpInvalid"
+				v-bind="required"
 				autocomplete="off"
 				spellcheck="false"
 				@update:model-value="setValue"
@@ -290,6 +301,7 @@
 				:placeholder="t('editor.noChoice')"
 				:data-testid="`value-${field.id}`"
 				:aria-label="label"
+				v-bind="required"
 				@update:model-value="setValue"
 			/>
 		</template>
@@ -308,6 +320,7 @@
 				:data-testid="`value-${field.id}-${key}`"
 				:aria-label="t(`editor.address.${key}`)"
 				:placeholder="t(`editor.address.${key}`)"
+				v-bind="required"
 				@update:model-value="setAddress(key, $event ?? '')"
 			/>
 		</div>
@@ -324,6 +337,7 @@
 				:type="field.match === 'regex' ? 'text' : 'url'"
 				:data-testid="`value-${field.id}`"
 				:aria-label="label"
+				v-bind="required"
 				class="grow"
 				@update:model-value="setValue"
 			/>
@@ -343,6 +357,7 @@
 			:inputmode="field.type === 'number' ? 'decimal' : undefined"
 			:data-testid="`value-${field.id}`"
 			:aria-label="label"
+			v-bind="required"
 			@update:model-value="setValue"
 		/>
 	</div>

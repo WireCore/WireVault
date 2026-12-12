@@ -117,3 +117,69 @@ test('user agent shows browser and system coarsely', () => {
 	expect(describeAgent('curl/8')).toBe('');
 	expect(describeAgent(null)).toBe('');
 });
+
+test('loading shows until the list is there; "last active" is a date only', async () => {
+	let answer: (rows: unknown[]) => void = () => {};
+	api.listSessions.mockReturnValueOnce(
+		new Promise((done) => {
+			answer = done;
+		})
+	);
+	const wrapper = mount(SessionList, {
+		global: {
+			plugins: [
+				createI18n({
+					legacy: false,
+					locale: 'en',
+					messages: { en, de },
+				}),
+			],
+		},
+	});
+	await flushPromises();
+	expect(wrapper.find('[data-testid="sessions-loading"]').exists()).toBe(
+		true
+	);
+	expect(wrapper.find('ul').attributes('aria-busy')).toBe('true');
+	answer([row('a', true, FIREFOX)]);
+	await flushPromises();
+	expect(wrapper.find('[data-testid="sessions-loading"]').exists()).toBe(
+		false
+	);
+	expect(wrapper.find('ul').attributes('aria-busy')).toBe('false');
+	const last = new Date('2026-12-02T10:00:00.000Z');
+	const shown = wrapper.get('[data-testid="session"]').text();
+	expect(shown).toContain(`Last active: ${last.toLocaleDateString()}`);
+	expect(shown).not.toContain(last.toLocaleString());
+	expect(en.sessions.hint).toContain('only accurate to the day');
+});
+
+test('a failed load shows the error and no list', async () => {
+	api.listSessions.mockRejectedValueOnce(
+		Object.assign(new Error('RL'), { code: 'RL' })
+	);
+	const wrapper = await mountList();
+	expect(wrapper.get('[data-testid="sessions-error"]').text()).toBe(
+		en.errors.RL
+	);
+	expect(wrapper.find('[data-testid="sessions-loading"]').exists()).toBe(
+		false
+	);
+	expect(wrapper.findAll('[data-testid="session"]')).toHaveLength(0);
+	// Ending a session fails too: the error is shown, the list stays.
+	api.listSessions.mockResolvedValueOnce([
+		row('a', true, FIREFOX),
+		row('b', false, FIREFOX),
+	]);
+	const again = await mountList();
+	api.revokeSession.mockRejectedValueOnce(
+		Object.assign(new Error('S-NF'), { code: 'S-NF' })
+	);
+	await again
+		.findAll('[data-testid="session"]')[1]
+		.get('button')
+		.trigger('click');
+	await flushPromises();
+	expect(again.find('[data-testid="sessions-error"]').exists()).toBe(true);
+	expect(again.findAll('[data-testid="session"]')).toHaveLength(2);
+});

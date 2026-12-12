@@ -87,6 +87,10 @@ export const useDataStore = defineStore('data', () => {
 	/// while that team's key is ready here (TEAM_KEY_NOT_READY otherwise).
 	async function ensureDataVault(scope: DataScope): Promise<string> {
 		let found = vaultOf(scope);
+		// Only the old account key opens it (after a recovery): it is among
+		// the locked data, not missing.
+		if (!found && scope.kind === 'user' && items.locked.some((v) => v.data))
+			throw new Error('DATA_VAULT_LOCKED');
 		if (!found) {
 			await items
 				.createDataVault(orgIdOf(scope) ?? undefined)
@@ -123,6 +127,8 @@ export const useDataStore = defineStore('data', () => {
 	) {
 		if (!canEdit(scope)) throw new Error('DV-ROLE');
 		const current = id ? stored(scope, id) : undefined;
+		// Deleted meanwhile (elsewhere): deleting is final.
+		if (current?.deletedAt) throw new Error('ITEM_NOT_FOUND');
 		// A plain copy the worker can receive (editor drafts are reactive).
 		const record = JSON.parse(JSON.stringify(draft)) as DataRecordJs;
 		// Checked before anything is created, sealed or sent.
@@ -172,11 +178,31 @@ export const useDataStore = defineStore('data', () => {
 		return put(scope, id, { ...current, kind: 'collection', name });
 	}
 
-	/// Moves a record to the trash of its data vault.
-	async function remove(scope: DataScope, id: string) {
+	/// Deletes a template or collection for good: a data vault has no trash.
+	async function remove(
+		scope: DataScope,
+		id: string,
+		kind: DataRecordJs['kind']
+	) {
 		if (!canEdit(scope)) throw new Error('DV-ROLE');
-		stored(scope, id);
-		await items.trashRecord(id).catch(conflict);
+		if (stored(scope, id).record.kind !== kind)
+			throw new Error('ITEM_NOT_FOUND');
+		await items.purgeRecord(id).catch(conflict);
+	}
+
+	/// Records still in the trash (from before deleting was final, or a purge
+	/// that failed) go for good, in the data vaults this client may write.
+	async function purgeTrashed() {
+		for (const r of [...items.records.values()]) {
+			const orgId = items.dataVaults.find(
+				(v) => v.id === r.vaultId
+			)?.orgId;
+			if (!r.deletedAt || orgId === undefined) continue;
+			if (!canEdit(orgId ? { kind: 'org', orgId } : { kind: 'user' }))
+				continue;
+			// Another client may be first; the next sync tries again.
+			await items.purgeRecord(r.id).catch(() => {});
+		}
 	}
 
 	return {
@@ -186,8 +212,11 @@ export const useDataStore = defineStore('data', () => {
 		templateFor,
 		ensureDataVault,
 		saveTemplate,
-		deleteTemplate: remove,
+		deleteTemplate: (scope: DataScope, id: string) =>
+			remove(scope, id, 'template'),
 		saveCollection,
-		deleteCollection: remove,
+		deleteCollection: (scope: DataScope, id: string) =>
+			remove(scope, id, 'collection'),
+		purgeTrashed,
 	};
 });

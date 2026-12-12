@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n';
 import type { FieldJs, SectionJs } from '@wirevault/core-wasm';
 import { useDataStore } from '@wirevault/client/stores/data';
 import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
 
 export const BUILTIN_TYPES = [
 	'login',
@@ -14,22 +15,30 @@ export const BUILTIN_TYPES = [
 ];
 
 /// The types an item in vault `vaultId` can take: the built-in ones, the
-/// own templates, then those of the vault's org.
+/// own templates, then those of the vault's org (named with the org, so one
+/// of the same name as an own template is told apart).
 export function useTypeChoices() {
 	const { t } = useI18n();
 	const data = useDataStore();
 	const items = useItemsStore();
+	const orgs = useOrgsStore();
 	return (vaultId?: string) => {
 		const orgId = items.vaults.find((v) => v.id === vaultId)?.orgId;
+		const org = orgs.orgs.find((o) => o.id === orgId)?.name;
 		return [
 			...BUILTIN_TYPES.map((value) => ({
 				value,
 				label: t(`templates.${value}.name`),
 			})),
-			...[
-				...data.templates({ kind: 'user' }),
-				...(orgId ? data.templates({ kind: 'org', orgId }) : []),
-			].map((e) => ({ value: `t:${e.id}`, label: e.def.name })),
+			...data
+				.templates({ kind: 'user' })
+				.map((e) => ({ value: `t:${e.id}`, label: e.def.name })),
+			...(orgId ? data.templates({ kind: 'org', orgId }) : []).map(
+				(e) => ({
+					value: `t:${e.id}`,
+					label: org ? `${e.def.name} (${org})` : e.def.name,
+				})
+			),
 		];
 	};
 }

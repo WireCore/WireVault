@@ -14,7 +14,8 @@ import {
 } from '@wirevault/client/crypto/cryptoApi';
 import { i18n } from '../i18n';
 import { targetVault } from '../components/vault/model';
-import { useItemsStore } from '@wirevault/client/stores/items';
+import { useItemsStore, type VaultInfo } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import { uuidv7 } from '@wirevault/client/lib/uuid';
 import * as api from '@wirevault/client/lib/vaultApi';
@@ -112,8 +113,18 @@ function createdAt(id: string, fallback: string) {
 	).toISOString();
 }
 
+/// Whether the org of vault `v` forbids its members to export it. Fails
+/// closed: an org vault of an org not known here. Enforced by this client
+/// only.
+export function exportBlocked(v: VaultInfo) {
+	if (!v.orgId) return false;
+	const org = useOrgsStore().orgs.find((o) => o.id === v.orgId);
+	return !org || (!org.policy.exportAllowed && org.role === 'member');
+}
+
 /// All items of the chosen vaults as an export payload (data vaults are not
-/// in `store.vaults`, so they never get in). The history comes page by page
+/// in `store.vaults`, so they never get in). Nothing chosen is EXPORT_EMPTY,
+/// a vault whose org forbids it (meanwhile) EXPORT_BLOCKED. The history comes page by page
 /// from the server and is decrypted here; versions that do not open are left
 /// out. Folders: those an exported item sits in, plus their ancestors.
 export async function buildPayload(
@@ -124,6 +135,8 @@ export async function buildPayload(
 	const ctx = store.transferContext();
 	const guard = guardOf(ctx.alive, signal);
 	const chosen = store.vaults.filter((v) => options.vaultIds.includes(v.id));
+	if (!chosen.length) throw new Error('EXPORT_EMPTY');
+	if (chosen.some(exportBlocked)) throw new Error('EXPORT_BLOCKED');
 	const history = new Map<
 		string,
 		(ExportHistoryJs & { revision: number })[]
@@ -190,15 +203,23 @@ export async function buildPayload(
 	for (const { folderId } of items) {
 		let id = folderId;
 		while (id && !used.has(id)) {
+			const folder = store.folders.find((f) => f.id === id);
+			if (!folder) break;
 			used.add(id);
-			id = store.folders.find((f) => f.id === id)?.parentId ?? null;
+			id = folder.parentId;
 		}
 	}
 	return clean({
 		exportedAt: new Date().toISOString(),
 		folders: store.folders
 			.filter((f) => used.has(f.id))
-			.map((f) => ({ id: f.id, parentId: f.parentId, name: f.name })),
+			.map((f) => ({
+				id: f.id,
+				// A parent that is gone here would dangle in the file.
+				parentId:
+					f.parentId && used.has(f.parentId) ? f.parentId : null,
+				name: f.name,
+			})),
 		items,
 	});
 }

@@ -144,6 +144,11 @@
 			const f = s.fields.find((x) => x.id === id);
 			if (f) return fieldLabel(f);
 		}
+		// A template field the draft lacks (its reconcile failed).
+		for (const s of template.value?.sections ?? []) {
+			const f = s.fields.find((x) => x.id === id);
+			if (f) return f.label;
+		}
 		return id;
 	}
 
@@ -257,11 +262,17 @@
 					:model-value="field"
 					:label="fieldLabel(field)"
 					:fixed="fromTemplate(field.id)"
+					:missing="
+						missing.includes(field.id)
+							? `missing-${field.id}`
+							: undefined
+					"
 					@update:model-value="section.fields[index] = $event"
 					@remove="removeField(section, field.id)"
 				/>
 				<p
 					v-if="missing.includes(field.id)"
+					:id="`missing-${field.id}`"
 					:data-testid="`missing-${field.id}`"
 					class="text-sm"
 				>

@@ -893,6 +893,29 @@ test('rotation reseals org meta with the new item key', async () => {
 	expect(handles.size).toBe(0);
 });
 
+test('an org meta that does not open is dropped and the rotation completes', async () => {
+	items.vaults = [vaultInfo()];
+	const server = fakeVault(2, { history: 0 });
+	server.state.get('i0000')!.orgMeta = {
+		data: 'om-broken',
+		itemKeyVersion: 1,
+		revision: 3,
+	};
+	crypto.resealItemOrgMeta.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	const rotation = useRotationStore();
+	await rotation.run();
+	const [, batch] = rotationApi.rotateItems.mock.calls[0] as [
+		string,
+		RotationItem[],
+	];
+	// At the revision as read, without data: the server removes it.
+	expect(batch[0].orgMeta).toEqual({ revision: 3, dropped: true });
+	expect(batch[0].data).toBe('re-data-i0000');
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
+	expect(rotation.lastError).toBeNull();
+	expect(handles.size).toBe(0);
+});
+
 test('batches of 50 with a 250 ms pause between; progress counts; lock stops after the current batch and releases handles', async () => {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 	items.vaults = [vaultInfo()];

@@ -37,7 +37,8 @@ export type RotationOrgMeta = {
 	revision: number;
 };
 /// A live item brings its new item key, data and every history entry, all
-/// on the new item key version, and its stored org meta resealed.
+/// on the new item key version, and its stored org meta resealed, or
+/// `dropped` when it did not open (the server removes and audits it).
 export type RotationItem = {
 	id: string;
 	revision: number;
@@ -46,7 +47,7 @@ export type RotationItem = {
 	itemKeyVersion: number;
 	data: string;
 	history: { revision: number; data: string; itemKeyVersion: number }[];
-	orgMeta?: RotationOrgMeta;
+	orgMeta?: RotationOrgMeta | { revision: number; dropped: true };
 };
 export type TeamRotationInfo = {
 	fromKeyId: number;

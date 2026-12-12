@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import { Alert, Button, Spinner } from '@wirecore/wirelayer-vue';
 	import {
 		describeAgent,
 		isExtensionAgent,
@@ -18,6 +18,8 @@
 	const sessions = ref<SessionDto[]>([]);
 	const error = ref('');
 	const busy = ref(false);
+	// Until the first answer (or error).
+	const loading = ref(true);
 
 	async function guarded(action: () => Promise<unknown>) {
 		error.value = '';
@@ -29,6 +31,7 @@
 			error.value = errorText(e);
 		} finally {
 			busy.value = false;
+			loading.value = false;
 		}
 	}
 
@@ -43,6 +46,9 @@
 	};
 	const signedIn = (item: SessionDto) =>
 		new Date(item.createdAt).toLocaleString();
+	// The server knows it only to the day.
+	const lastActive = (item: SessionDto) =>
+		new Date(item.lastActiveAt).toLocaleDateString();
 	const revokeOthers = () => guarded(revokeOtherSessions);
 </script>
 
@@ -50,8 +56,15 @@
 	<section data-testid="sessions" class="flex flex-col gap-4">
 		<h2 class="text-lg font-semibold">{{ t('sessions.title') }}</h2>
 		<p>{{ t('sessions.hint') }}</p>
-		<Alert v-if="error" status="danger">{{ error }}</Alert>
-		<ul class="flex flex-col gap-2">
+		<Alert v-if="error" status="danger" data-testid="sessions-error">{{
+			error
+		}}</Alert>
+		<Spinner
+			v-if="loading"
+			:label="t('sessions.loading')"
+			data-testid="sessions-loading"
+		/>
+		<ul class="flex flex-col gap-2" :aria-busy="loading">
 			<li
 				v-for="item in sessions"
 				:key="item.id"
@@ -70,9 +83,7 @@
 						t('sessions.signedIn', { date: signedIn(item) })
 					}}</span>
 					<span>{{
-						t('sessions.lastActive', {
-							date: new Date(item.lastActiveAt).toLocaleString(),
-						})
+						t('sessions.lastActive', { date: lastActive(item) })
 					}}</span>
 				</span>
 				<Button

@@ -114,7 +114,8 @@ test('B creates an item of the org type: saving without the required field fails
 		.getByTestId(`group-${orgId}`)
 		.getByRole('button', { name: VAULT })
 		.click();
-	await newItem(b, TYPE, ITEM);
+	// An org type is offered with its org's name.
+	await newItem(b, `${TYPE} (${ORG})`, ITEM);
 	await b.getByTestId('save').click();
 	await expect(b.getByTestId('form-error')).toContainText(
 		'Fill in the required fields: Host'

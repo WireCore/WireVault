@@ -6,15 +6,21 @@ import type { TemplateDefJs } from '@wirevault/core-wasm';
 import { de, en } from '../../locales';
 
 const crypto = vi.hoisted(() => ({ dataRecordToJson: vi.fn() }));
+const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock('@wirecore/wirelayer-vue', async (original) => ({
+	...(await original<object>()),
+	confirm: ui.confirm,
+}));
 // The data vaults as the items store holds them after a load.
 const items = vi.hoisted(() => ({
 	vaults: [] as object[],
 	dataVaults: [] as object[],
 	records: new Map<string, object>(),
+	locked: [] as object[],
 	load: vi.fn(),
 	createDataVault: vi.fn(),
 	putRecord: vi.fn(),
-	trashRecord: vi.fn(),
+	purgeRecord: vi.fn(),
 	grantTeam: vi.fn(),
 }));
 const orgs = vi.hoisted(() => ({ orgs: [] as object[] }));
@@ -168,4 +174,176 @@ test('editor rejects an invalid template with the field error', async () => {
 		expect.objectContaining({ version: 3 })
 	);
 	expect(w.emitted('saved')).toHaveLength(1);
+});
+
+const mountEditor = (def: TemplateDefJs | null = template()) =>
+	mount(TemplateEditor, {
+		props: { scope: org, template: def && { id: 't1', def } },
+		global: { plugins: plugins() },
+		attachTo: document.body,
+	});
+const select = (over: object = {}) => ({
+	id: 'f2',
+	type: 'select',
+	label: 'Model',
+	role: null,
+	required: false,
+	default: null,
+	options: ['A'],
+	...over,
+});
+const withFields = (...fields: object[]) =>
+	template({
+		sections: [{ id: 'main', label: null, fields }],
+	} as Partial<TemplateDefJs>);
+
+test('options are taken as typed and tidied when the field is left', async () => {
+	orgs.orgs = [{ id: 'o1', role: 'owner' }];
+	items.putRecord.mockResolvedValue({});
+	const w = mountEditor(withFields(select()));
+	const box = w.get('[data-testid="field-options-f2"]');
+	// A new line stays while typing; nothing is tidied on each key.
+	await box.setValue('A\n');
+	expect((box.element as HTMLTextAreaElement).value).toBe('A\n');
+	await box.setValue('A\n  B \n\n');
+	expect((box.element as HTMLTextAreaElement).value).toBe('A\n  B \n\n');
+	await box.trigger('blur');
+	expect((box.element as HTMLTextAreaElement).value).toBe('A\nB');
+
+	// Saved without leaving the field: tidied too.
+	await box.setValue('A\nC\n');
+	await w.get('[data-testid="template-save"]').trigger('click');
+	await flushPromises();
+	const saved = items.putRecord.mock.calls[0][3] as TemplateDefJs;
+	expect(saved.sections[0].fields[0].options).toEqual(['A', 'C']);
+	w.unmount();
+});
+
+test('"too large" only for the size code; the first wrong field gets the focus', async () => {
+	orgs.orgs = [{ id: 'o1', role: 'owner' }];
+	// Too many parts: the core says ITEM_INVALID, no part is wrong alone.
+	crypto.dataRecordToJson.mockImplementation(
+		async (record: TemplateDefJs) => {
+			if (record.sections.length > 1) throw new Error('ITEM_INVALID');
+			return '{}';
+		}
+	);
+	const w = mountEditor();
+	await w.get('[data-testid="add-section"]').trigger('click');
+	await w.get('[data-testid="template-save"]').trigger('click');
+	await flushPromises();
+	expect(w.get('[data-testid="form-error"]').text()).toBe(en.types.invalid);
+	expect(w.get('[data-testid="form-error"]').text()).not.toContain('large');
+
+	// A default over the limit: ITEM_TOO_LARGE, and the field is marked.
+	crypto.dataRecordToJson.mockImplementation(
+		async (record: TemplateDefJs) => {
+			const long = record.sections.some((s) =>
+				s.fields.some(
+					(f) => typeof f.default === 'string' && f.default.length > 5
+				)
+			);
+			if (long) throw new Error('ITEM_TOO_LARGE');
+			return '{}';
+		}
+	);
+	const big = mountEditor(
+		withFields(
+			{ ...select(), id: 'f0', label: 'Fine' },
+			{
+				id: 'f1',
+				type: 'text',
+				label: 'Host',
+				role: null,
+				required: false,
+				default: 'far too long',
+				options: null,
+			}
+		)
+	);
+	await big.get('[data-testid="template-save"]').trigger('click');
+	await flushPromises();
+	expect(big.get('[data-testid="form-error"]').text()).toBe(
+		en.types.tooLarge
+	);
+	expect(has(big, 'field-error-f1')).toBe(true);
+	expect(has(big, 'field-error-f0')).toBe(false);
+	expect(document.activeElement).toBe(
+		big.get('[data-testid="field-label-f1"]').element
+	);
+	w.unmount();
+	big.unmount();
+});
+
+test('a field name used twice gets a hint, but saving is allowed', async () => {
+	orgs.orgs = [{ id: 'o1', role: 'owner' }];
+	items.putRecord.mockResolvedValue({});
+	const w = mountEditor();
+	await w.get('[data-testid="add-field-main"]').trigger('click');
+	const ids = w
+		.findAll('[data-testid^="template-field-"]')
+		.map((f) =>
+			f.attributes('data-testid')!.slice('template-field-'.length)
+		);
+	const second = ids.find((id) => id !== 'f1')!;
+	expect(w.text()).not.toContain(en.types.duplicateLabel);
+	await w.get(`[data-testid="field-label-${second}"]`).setValue(' host ');
+	expect(w.get('[data-testid="template-field-f1"]').text()).toContain(
+		en.types.duplicateLabel
+	);
+	expect(w.get(`[data-testid="template-field-${second}"]`).text()).toContain(
+		en.types.duplicateLabel
+	);
+	await w.get('[data-testid="template-save"]').trigger('click');
+	await flushPromises();
+	expect(items.putRecord).toHaveBeenCalledOnce();
+	w.unmount();
+});
+
+test('an admin creates an org template: version 1 in the org data vault', async () => {
+	orgs.orgs = [{ id: 'o1', role: 'admin' }];
+	items.putRecord.mockResolvedValue({ id: 'new' });
+	const w = mount(TemplateList, {
+		props: { scope: org },
+		global: { plugins: plugins() },
+	});
+	await w.get('[data-testid="template-new"]').trigger('click');
+	await w.get('[data-testid="template-name"]').setValue('Switch');
+	await w.get('[data-testid="add-field-main"]').trigger('click');
+	await w.get('[data-testid="template-save"]').trigger('click');
+	await flushPromises();
+	expect(items.createDataVault).not.toHaveBeenCalled();
+	const [vaultId, id, revision, record] = items.putRecord.mock.calls[0] as [
+		string,
+		string,
+		number,
+		TemplateDefJs,
+	];
+	expect([vaultId, revision]).toEqual(['d2', 0]);
+	expect(id).not.toBe('t1');
+	expect(record).toMatchObject({
+		kind: 'template',
+		name: 'Switch',
+		version: 1,
+	});
+	expect(record.sections[0].fields).toHaveLength(1);
+	// Back to the list.
+	expect(has(w, 'template-editor')).toBe(false);
+});
+
+test('deleting a template asks, says it is final and purges it', async () => {
+	orgs.orgs = [{ id: 'o1', role: 'owner' }];
+	ui.confirm.mockResolvedValue(true);
+	items.purgeRecord.mockResolvedValue(undefined);
+	const w = mount(TemplateList, {
+		props: { scope: org },
+		global: { plugins: plugins() },
+	});
+	await w.get('[data-testid="template-delete-t1"]').trigger('click');
+	await flushPromises();
+	expect(ui.confirm.mock.calls[0][0]).toMatchObject({
+		description: en.types.deleteBody.replace('{name}', 'Router'),
+	});
+	expect(en.types.deleteBody).not.toContain('trash');
+	expect(items.purgeRecord).toHaveBeenCalledExactlyOnceWith('t1');
 });

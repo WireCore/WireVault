@@ -400,6 +400,94 @@ test('rotation with a new item key must reseal org meta', async () => {
 	).toBe(200);
 });
 
+test('a rotation drops an org meta that did not open, with an audit event', async () => {
+	const { owner, bob, orgId, vaultId, itemId } = await setup();
+	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);
+	const url = `/api/v1/vaults/${vaultId}/rotation`;
+	const info = await api('GET', url, owner);
+	const grants = info
+		.json<{
+			recipients: {
+				granteeType: string;
+				granteeId: string;
+				role: string;
+				keyId: number;
+			}[];
+		}>()
+		.recipients.map((r) => ({
+			granteeType: r.granteeType,
+			granteeId: r.granteeId,
+			role: r.role,
+			keyId: r.keyId,
+			envelope: REWRAP,
+		}));
+	expect(
+		(
+			await api('POST', url, owner, {
+				fromVersion: 1,
+				toVersion: 2,
+				name: RESEALED,
+				link: 'wv1.xc20p.EEEE.FFFF',
+				grants,
+			})
+		).statusCode
+	).toBe(204);
+	const rotated = (orgMeta: unknown) => ({
+		id: itemId,
+		revision: 1,
+		itemKey: RESEALED,
+		itemKeyVersion: 2,
+		vaultKeyVersion: 2,
+		data: RESEALED,
+		history: [],
+		orgMeta,
+	});
+	const post = (orgMeta: unknown) =>
+		api('POST', `${url}/items`, bob, { items: [rotated(orgMeta)] });
+
+	// Dropped carries no data; without `dropped` the data is needed.
+	expect(
+		codeOf(
+			await post({
+				data: RESEALED,
+				itemKeyVersion: 2,
+				revision: 1,
+				dropped: true,
+			})
+		)
+	).toEqual([400, 'V-IP']);
+	expect(codeOf(await post({ revision: 1 }))).toEqual([400, 'V-IP']);
+	// Of another revision: a conflict, the row stays.
+	const stale = await post({ revision: 2, dropped: true });
+	expect(stale.json()).toEqual({ conflicts: [itemId], remaining: 1 });
+	expect(await prisma.itemOrgMeta.count()).toBe(1);
+
+	const done = await post({ revision: 1, dropped: true });
+	expect(done.statusCode).toBe(200);
+	expect(done.json()).toEqual({ conflicts: [], remaining: 0 });
+	expect(await prisma.itemOrgMeta.count()).toBe(0);
+	expect(
+		await prisma.auditEvent.findMany({
+			where: { action: 'item.orgmeta.drop' },
+			select: {
+				orgId: true,
+				actorUserId: true,
+				targetType: true,
+				targetId: true,
+				data: true,
+			},
+		})
+	).toEqual([
+		{
+			orgId,
+			actorUserId: bob.id,
+			targetType: 'item',
+			targetId: itemId,
+			data: { vaultId, reason: 'unreadable' },
+		},
+	]);
+});
+
 test('purge removes org meta', async () => {
 	const { owner, bob, itemId } = await setup();
 	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);

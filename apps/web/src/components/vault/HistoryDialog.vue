@@ -79,6 +79,12 @@
 	const version = computed(() =>
 		versions.value.find((v) => v.revision === chosen.value)
 	);
+	// A version is named by its own type: its template while that exists,
+	// otherwise its stored labels.
+	const { fieldLabel: versionLabel } = useTypeLabels(
+		() => version.value?.item.type ?? props.entry.item.type,
+		() => props.entry.vaultId
+	);
 	const diffs = computed(() =>
 		version.value ? diffItems(version.value.item, props.entry.item) : []
 	);
@@ -96,7 +102,9 @@
 		current?: FieldJs;
 	}) => {
 		if (diff.id === 'title') return t('editor.title');
-		return fieldLabel(diff.version ?? diff.current!);
+		return diff.version
+			? versionLabel(diff.version)
+			: fieldLabel(diff.current!);
 	};
 	// Secrets and structured values stay hidden until revealed; a passkey
 	// shows only who it is for, never its private key.

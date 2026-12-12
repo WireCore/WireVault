@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { ref } from 'vue';
+	import { computed, nextTick, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -56,6 +56,22 @@
 	const invalid = ref(new Set<string>());
 	const error = ref('');
 	const busy = ref(false);
+	const root = ref<HTMLElement>();
+	// The options as typed, per field id: normalised when the field is left.
+	const optionText = ref(new Map<string, string>());
+
+	// Labels used by more than one field: a hint, not an error.
+	const duplicates = computed(() => {
+		const seen = new Map<string, number>();
+		for (const s of draft.value.sections)
+			for (const f of s.fields) {
+				const key = f.label.trim().toLowerCase();
+				if (key) seen.set(key, (seen.get(key) ?? 0) + 1);
+			}
+		return new Set([...seen].filter(([, n]) => n > 1).map(([k]) => k));
+	});
+	const duplicate = (f: TemplateDefFieldJs) =>
+		duplicates.value.has(f.label.trim().toLowerCase());
 
 	const typeItems = FIELD_TYPES.map((value) => ({
 		value,
@@ -105,6 +121,7 @@
 	// Id, label and the required flag stay; role, default and options
 	// start over for the new type.
 	function setType(field: TemplateDefFieldJs, type: string) {
+		optionText.value.delete(field.id);
 		Object.assign(field, {
 			type,
 			role: null,
@@ -113,7 +130,10 @@
 		});
 	}
 
-	function setOptions(field: TemplateDefFieldJs, text = '') {
+	function setOptions(field: TemplateDefFieldJs) {
+		const text = optionText.value.get(field.id);
+		if (text === undefined) return;
+		optionText.value.delete(field.id);
 		field.options = text
 			.split('\n')
 			.map((o) => o.trim())
@@ -183,6 +203,8 @@
 		error.value = '';
 		invalid.value = new Set();
 		try {
+			for (const s of draft.value.sections)
+				for (const f of s.fields) setOptions(f);
 			const record = tidy(copy(draft.value));
 			// The core is the judge: nothing is saved that it refuses.
 			const refused = await cryptoApi.dataRecordToJson(record).then(
@@ -191,8 +213,15 @@
 			);
 			if (refused) {
 				invalid.value = await locate(record);
-				// Not one part on its own: too many fields or too large.
-				if (!invalid.value.size) error.value = t('types.invalid');
+				// Only the size code is "too large"; otherwise, with no part
+				// wrong on its own, there are too many parts.
+				if ((refused as Error).message === 'ITEM_TOO_LARGE')
+					error.value = t('types.tooLarge');
+				else if (!invalid.value.size) error.value = t('types.invalid');
+				await nextTick();
+				root.value
+					?.querySelector<HTMLElement>('[aria-invalid="true"]')
+					?.focus();
 				return;
 			}
 			emit(
@@ -215,7 +244,11 @@
 </script>
 
 <template>
-	<article data-testid="template-editor" class="flex flex-col gap-4">
+	<article
+		ref="root"
+		data-testid="template-editor"
+		class="flex flex-col gap-4"
+	>
 		<Field :label="t('types.name')" :invalid="invalid.has('name')">
 			<template v-if="invalid.has('name')" #error>
 				<span data-testid="name-error">{{
@@ -277,6 +310,11 @@
 					<Field
 						:label="t('types.fieldLabel')"
 						:invalid="invalid.has(field.id)"
+						:helper-text="
+							duplicate(field)
+								? t('types.duplicateLabel')
+								: undefined
+						"
 					>
 						<template v-if="invalid.has(field.id)" #error>
 							<span :data-testid="`field-error-${field.id}`">{{
@@ -322,11 +360,15 @@
 				</div>
 				<Textarea
 					v-if="field.type === 'select'"
-					:model-value="(field.options ?? []).join('\n')"
+					:model-value="
+						optionText.get(field.id) ??
+						(field.options ?? []).join('\n')
+					"
 					:data-testid="`field-options-${field.id}`"
 					:aria-label="t('editor.options')"
 					:placeholder="t('editor.options')"
-					@update:model-value="setOptions(field, $event)"
+					@update:model-value="optionText.set(field.id, $event ?? '')"
+					@blur="setOptions(field)"
 				/>
 				<NativeSelect
 					v-if="field.type === 'select'"

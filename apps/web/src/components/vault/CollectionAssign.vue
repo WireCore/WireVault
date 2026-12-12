@@ -70,6 +70,9 @@
 		<div
 			v-for="group in groups"
 			:key="group.id"
+			role="group"
+			:aria-label="group.name"
+			:data-testid="`item-collections-${group.id}`"
 			class="flex flex-wrap items-center gap-1"
 		>
 			<span class="text-sm">{{ group.name }}:</span>

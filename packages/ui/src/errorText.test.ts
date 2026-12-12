@@ -80,3 +80,30 @@ test('ROTATE_UNKNOWN keeps recovery codes that were just shown valid', () => {
 		'gerade neue Recovery-Codes angezeigt'
 	);
 });
+
+test('the data vault codes of the client read as text, never as the code', () => {
+	const errors = [
+		new Error('ITEM_NOT_FOUND'),
+		new Error('DATA_VAULT_LOCKED'),
+		new Error('ORG_META_UNREADABLE'),
+		new ApiError('DV-ROLE', 403),
+		new ApiError('DV-OP', 403),
+	];
+	for (const [locale, m] of [
+		['en', en.errors],
+		['de', de.errors],
+	] as const) {
+		const shown = texts(locale, errors);
+		expect(shown).toEqual([
+			m.ITEM_NOT_FOUND,
+			m.DATA_VAULT_LOCKED,
+			m.ORG_META_UNREADABLE,
+			m['DV-ROLE'],
+			m['DV-OP'],
+		]);
+		expect(shown).not.toContain(m.generic);
+		expect(shown.join(' ')).not.toMatch(/[A-Z]{2,}[_-][A-Z]/);
+	}
+	// A recovery locks the own types: the way back is named.
+	expect(de.errors.DATA_VAULT_LOCKED).toContain('Gesperrte Daten');
+});
