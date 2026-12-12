@@ -168,8 +168,8 @@ async function secondSession(who: Who) {
 type Merge = {
 	grants?: { vaultId: string; keyVersion: number; envelope: string }[];
 	membershipKeys?: { memberId: string; keyId: number; privateWrap: string }[];
-	folders?: { id: string; name: string }[];
-	metas?: { itemId: string; data: string }[];
+	folders?: { id: string; name: string; revision: number }[];
+	metas?: { itemId: string; data: string; revision: number }[];
 };
 const merge = (who: Who, keyId: number, body: Merge) =>
 	api('POST', `/api/v1/keys/me/sealed/${keyId}/merge`, who, {
@@ -345,17 +345,34 @@ test('merge re-wraps own user grants, membership keys, folders and metas of a se
 	expect(
 		codeOf(
 			await merge(me, keyId, {
-				folders: [{ id: foreignFolder, name: NEW_SEALED }],
+				folders: [{ id: foreignFolder, name: NEW_SEALED, revision: 1 }],
 			})
 		)
 	).toEqual([404, 'F-NF']);
 	expect(
 		codeOf(
 			await merge(me, keyId, {
-				metas: [{ itemId: foreignItem, data: NEW_SEALED }],
+				metas: [{ itemId: foreignItem, data: NEW_SEALED, revision: 1 }],
 			})
 		)
 	).toEqual([404, 'IT-NF']);
+	// Changed since the client read it (other revision): S-CF, nothing
+	// changes, the grant before it included.
+	for (const changed of [
+		{ folders: [{ id: folderId, name: NEW_SEALED, revision: 2 }] },
+		{ metas: [{ itemId, data: NEW_SEALED, revision: 2 }] },
+	]) {
+		expect(
+			codeOf(await merge(me, keyId, { grants: [grant], ...changed }))
+		).toEqual([409, 'S-CF']);
+	}
+	expect(
+		(await prisma.vaultGrant.findFirstOrThrow({ where: { vaultId } }))
+			.envelope
+	).toBe(WRAP);
+	expect(
+		await prisma.folder.findUniqueOrThrow({ where: { id: folderId } })
+	).toMatchObject({ revision: 1 });
 	// A failed batch changes nothing, a foreign entry after an own one included.
 	expect(
 		(
@@ -376,6 +393,7 @@ test('merge re-wraps own user grants, membership keys, folders and metas of a se
 				metas: Array.from({ length: 201 }, () => ({
 					itemId,
 					data: NEW_SEALED,
+					revision: 1,
 				})),
 			})
 		)
@@ -396,8 +414,8 @@ test('merge re-wraps own user grants, membership keys, folders and metas of a se
 	expect(
 		(
 			await merge(me, keyId, {
-				folders: [{ id: folderId, name: NEW_SEALED }],
-				metas: [{ itemId, data: NEW_SEALED }],
+				folders: [{ id: folderId, name: NEW_SEALED, revision: 1 }],
+				metas: [{ itemId, data: NEW_SEALED, revision: 1 }],
 			})
 		).statusCode
 	).toBe(204);
@@ -439,18 +457,17 @@ test('merge re-wraps own user grants, membership keys, folders and metas of a se
 	});
 });
 
-test('merge is idempotent: the same batch twice leaves the latest envelopes', async () => {
+test('merge is idempotent for wraps; a meta sent twice is a conflict the second time', async () => {
 	const me = await user('me');
 	const vaultId = await privateVault(me);
 	const itemId = await item(me, vaultId);
 	const keyId = await seal(me);
-	const batch = {
-		grants: [{ vaultId, keyVersion: 1, envelope: NEW_WRAP }],
-		metas: [{ itemId, data: NEW_SEALED }],
-	};
+	const grants = [{ vaultId, keyVersion: 1, envelope: NEW_WRAP }];
+	const metas = [{ itemId, data: NEW_SEALED, revision: 1 }];
 
-	expect((await merge(me, keyId, batch)).statusCode).toBe(204);
-	expect((await merge(me, keyId, batch)).statusCode).toBe(204);
+	expect((await merge(me, keyId, { grants, metas })).statusCode).toBe(204);
+	expect((await merge(me, keyId, { grants })).statusCode).toBe(204);
+	expect(codeOf(await merge(me, keyId, { metas }))).toEqual([409, 'S-CF']);
 
 	expect(
 		(await prisma.vaultGrant.findFirstOrThrow({ where: { vaultId } }))
@@ -460,7 +477,7 @@ test('merge is idempotent: the same batch twice leaves the latest envelopes', as
 		await prisma.itemUserMeta.findUniqueOrThrow({
 			where: { userId_itemId: { userId: me.id, itemId } },
 		})
-	).toMatchObject({ data: NEW_SEALED, revision: 3 });
+	).toMatchObject({ data: NEW_SEALED, revision: 2 });
 	expect(await audits('user.key.restore')).toHaveLength(1);
 });
 

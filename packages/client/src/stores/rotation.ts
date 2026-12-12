@@ -274,6 +274,7 @@ export const useRotationStore = defineStore('rotation', () => {
 			const grants = await Promise.all(
 				recipients.map(async ({ r, to }) => ({
 					memberId: r.granteeId,
+					keyId: r.keyId,
 					envelope: await crypto.wrapOrgKey(
 						pair.handle,
 						to,

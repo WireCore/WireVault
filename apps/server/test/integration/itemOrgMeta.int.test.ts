@@ -8,7 +8,9 @@ import {
 	api,
 	createOrg,
 	createOrgVault,
+	grantOrgKeys,
 	join,
+	memberId,
 	resetDatabase,
 	setKeys,
 	setMembershipKey,
@@ -141,6 +143,87 @@ test('writer sets org meta, reader sees it in sync', async () => {
 	).toEqual([409, 'RO-VER']);
 });
 
+test('org metas reach the sync through a team grant and through the org key', async () => {
+	const { owner, bob, orgId, vaultId, itemId } = await setup();
+	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);
+	const meta = { itemId, data: SEALED, itemKeyVersion: 1, revision: 1 };
+	const via = async (who: Who) => {
+		const response = await api('GET', '/api/v1/sync', who);
+		const body = response.json<{
+			vaults: { id: string; via: string }[];
+			orgMetas: OrgMeta[];
+		}>();
+		return [body.vaults.find((v) => v.id === vaultId)?.via, body.orgMetas];
+	};
+
+	// Dave reaches the vault only through a team grant.
+	const dave = await account('dave');
+	const daveId = await join(owner, orgId, dave, 'member');
+	await setMembershipKey(dave, orgId, pub(5));
+	const teamId = uuid7();
+	const team = await api('POST', `/api/v1/orgs/${orgId}/teams`, owner, {
+		id: teamId,
+		name: 'Ops',
+		key: {
+			keyId: 1,
+			publicKey: pub(7),
+			grants: [
+				{
+					granteeType: 'member',
+					granteeId: await memberId(orgId, owner),
+					envelope: WRAP,
+				},
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
+			],
+		},
+	});
+	expect(team.statusCode).toBe(201);
+	const added = await api('POST', `/api/v1/teams/${teamId}/members`, owner, {
+		memberId: daveId,
+	});
+	expect(added.statusCode).toBe(204);
+	const requests = await api('GET', '/api/v1/key-requests', owner);
+	for (const req of requests.json<{ id: string; kind: string }[]>()) {
+		if (req.kind !== 'team_key') continue;
+		const done = await api(
+			'POST',
+			`/api/v1/key-requests/${req.id}`,
+			owner,
+			{
+				envelope: WRAP,
+			}
+		);
+		expect(done.statusCode).toBe(204);
+	}
+	expect(await via(dave)).toEqual([undefined, []]);
+	const granted = await api(
+		'POST',
+		`/api/v1/vaults/${vaultId}/grants`,
+		owner,
+		{
+			teamId,
+			role: 'read',
+			keyVersion: 1,
+			envelope: WRAP,
+		}
+	);
+	expect(granted.statusCode).toBe(201);
+	expect(await via(dave)).toEqual(['team', [meta]]);
+
+	// Erin, an admin with the org key, through the org grant (D36 on).
+	const erin = await account('erin');
+	await join(owner, orgId, erin, 'admin');
+	await setMembershipKey(erin, orgId, pub(6));
+	expect(await via(erin)).toEqual([undefined, []]);
+	await grantOrgKeys(owner);
+	expect(await via(erin)).toEqual(['org', [meta]]);
+});
+
 test('reader without write gets 403', async () => {
 	const { carol, itemId } = await setup();
 	expect(codeOf(await putOrgMeta(carol, itemId))).toEqual([403, 'A-NATR']);
@@ -152,7 +235,7 @@ test('reader without write gets 403', async () => {
 });
 
 test('private vault item gets IOM-ORG', async () => {
-	const { owner, orgId, vaultId, itemId } = await setup();
+	const { owner } = await setup();
 	const created = await api('POST', '/api/v1/vaults', owner, {
 		id: uuid7(),
 		name: SEALED,
@@ -162,13 +245,7 @@ test('private vault item gets IOM-ORG', async () => {
 	expect(created.statusCode).toBe(201);
 	const own = await createItem(owner, created.json<{ id: string }>().id);
 	expect(codeOf(await putOrgMeta(owner, own))).toEqual([400, 'IOM-ORG']);
-
-	// Neither does an item of an org data vault qualify.
-	await prisma.vault.update({
-		where: { id: vaultId },
-		data: { dataFor: orgId },
-	});
-	expect(codeOf(await putOrgMeta(owner, itemId))).toEqual([400, 'IOM-ORG']);
+	// An item of an org data vault: `dataVault.int.test.ts`.
 	expect(await prisma.itemOrgMeta.count()).toBe(0);
 });
 
@@ -347,6 +424,38 @@ test('purge removes org meta', async () => {
 	expect(await prisma.itemOrgMeta.count()).toBe(0);
 	expect(await orgMetas(owner)).toEqual([]);
 	expect(codeOf(await putOrgMeta(bob, itemId))).toEqual([404, 'IT-NF']);
+});
+
+test('deleting a vault leaves no org meta behind', async () => {
+	const { owner, bob, vaultId, itemId } = await setup();
+	const other = await createItem(owner, vaultId);
+	for (const id of [itemId, other]) {
+		expect((await putOrgMeta(bob, id)).statusCode).toBe(200);
+		for (const [method, path, revision] of [
+			['POST', `/api/v1/items/${id}/trash`, 1],
+			['DELETE', `/api/v1/items/${id}`, 2],
+		] as const) {
+			const response = await api(
+				method,
+				path,
+				owner,
+				undefined,
+				ifMatch(revision)
+			);
+			expect(response.statusCode).toBeLessThan(300);
+		}
+	}
+	const deleted = await api(
+		'DELETE',
+		`/api/v1/vaults/${vaultId}`,
+		owner,
+		undefined,
+		ifMatch(1)
+	);
+	expect(deleted.statusCode).toBe(204);
+	expect(await prisma.item.count({ where: { vaultId } })).toBe(0);
+	expect(await prisma.itemOrgMeta.count()).toBe(0);
+	expect(await orgMetas(bob)).toEqual([]);
 });
 
 test('org meta does not change the item revision', async () => {

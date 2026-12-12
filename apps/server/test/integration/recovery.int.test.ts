@@ -698,6 +698,7 @@ test('a request becomes RC-GONE when the membership key or the recovery org key 
 				grants: [
 					{
 						memberId: await memberIdOf(orgId, owner),
+						keyId: 1,
 						envelope: WRAP,
 					},
 				],

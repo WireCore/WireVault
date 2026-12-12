@@ -594,7 +594,8 @@ test('order: stale org key before stale team keys before keyStale vaults; vaults
 	};
 	expect(rekeyBody).toMatchObject({
 		keyId: 2,
-		grants: [{ memberId: 'm1', envelope: `ow-${MEMBER_PK[0]}` }],
+		// Each names the membership key it is wrapped to.
+		grants: [{ memberId: 'm1', keyId: 1, envelope: `ow-${MEMBER_PK[0]}` }],
 		teamOrgGrants: [{ teamId: 't1' }],
 		vaultOrgGrants: [{ vaultId: 'v1', keyVersion: 1 }],
 	});

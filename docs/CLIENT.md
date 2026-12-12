@@ -1280,7 +1280,9 @@ would be left and D36 is off (nobody would get the new key).
 
 `GET /orgs/:orgId/keys/rekey` answers `{ fromKeyId, toKeyId, orphaned, stale,
 recipients, teams, vaults }`; `POST` takes `{ keyId, publicKey, grants,
-teamOrgGrants?, vaultOrgGrants? }` (`204`).
+teamOrgGrants?, vaultOrgGrants? }` (`204`), `grants` as
+`[{ memberId, keyId, envelope }]` with `keyId` the recipient's membership key
+from `recipients` (`409 RO-VER` once that member rotated it meanwhile).
 
 - `409 O-KE` when the key is neither **orphaned** (nobody holds a grant of
   the current key) nor stale. The engine rekeys an orphaned key automatically
@@ -1293,7 +1295,8 @@ teamOrgGrants?, vaultOrgGrants? }` (`204`).
   membership key that is not `stale` (a departed holder of the old org key
   could open a stale one, see [Membership key rotation](#membership-key-rotation)),
   `400 V-IP` for bad `teamOrgGrants`/`vaultOrgGrants`. The caller's own
-  membership key must not be stale (`409 RO-ORD`: rotate it first). A manager
+  membership key must not be stale (`409 RO-ORD`: rotate it first); a caller
+  without one gets `409 M-NK`, also for an orphaned key. A manager
   left out gets an `org_key` request; it is not listed and its fulfilment is
   `409 RO-ORD` until they rotated their membership key (which makes it anew).
 - `keyId` must be current + 1 (`409 RO-VER`). All org wraps of the old key
@@ -1670,16 +1673,19 @@ membershipKeys: [{ memberId, orgId, keyId, privateWrap }] }`, key proof),
    them with the active data key.
 4. `POST /api/v1/keys/me/sealed/:keyId/merge { grants: [{ vaultId,
 keyVersion, envelope }], membershipKeys: [{ memberId, keyId, privateWrap }],
-folders: [{ id, name }], metas: [{ itemId, data }] }` (key proof; all four
+folders: [{ id, name, revision }], metas: [{ itemId, data, revision }] }` (key proof; all four
    arrays required, exactly these fields: entries of `GET /keys/me/envelopes`
    carry `orgId` and must be reduced to `{ memberId, keyId, privateWrap }`,
    any other field is `400 V-IP`; at most 500 entries per batch together, `400 V-IP`
    beyond; `204`). An id that is not the caller's is `404` (`VA-NF`, `K-NF`,
    `F-NF`, `IT-NF`) and the batch changes nothing; a membership key that is no
-   longer at `keyId` (rotated meanwhile) is `409 K-SET`, also without a change;
+   longer at `keyId` (rotated meanwhile) is `409 K-SET`, a folder or meta no
+   longer at the `revision` of the sync it was read from (changed on another
+   device) `409 S-CF` (without `current`), both without a change;
    `404 K-NF` without such a sealed key. All of these mean the data changed
-   meanwhile: run the restore again. Folders and metas get a new revision. The first batch per key
-   is audited (`user.key.restore`).
+   meanwhile: run the restore again. The web app does that once by itself
+   after `S-CF` and reports a second one. Folders and metas get a new
+   revision. The first batch per key is audited (`user.key.restore`).
 5. `DELETE /api/v1/keys/me/sealed/:keyId` (fresh session, key proof; `204`,
    `404 K-NF`) and reload. Audit `user.key.sealed.delete`.
 
@@ -1955,7 +1961,7 @@ after exit" lists and the export; their items are records, not items.
   any vault: to the own account key, or with `orgId` to the own membership key.
   Its name means nothing (the web app seals `data`). One per user or org:
   `409 DV-EX`. An org data vault is created by owners and admins only
-  (`403 A-NATR` for a member, checked before `DV-EX`, so a member learns
+  (`403 DV-ROLE` for a member, checked before `DV-EX`, so a member learns
   nothing about its existence) and never gets an org grant (`orgGrant` is
   `403 DV-OP`, also with D36 on).
 - **Sharing:** an org data vault is created together with its only shared
@@ -1964,9 +1970,9 @@ after exit" lists and the export; their items are records, not items.
   `teamGrant: { teamId, keyId, envelope }`, the vault key wrapped to the
   all-members team's current key `keyId` (`400 V-IP` without it, and with it
   on any other vault). The server checks it like a team grant: another team
-  is `403 DV-OP`, an unknown one `404 O-NF`, a team without a key
-  `409 T-NK`, a stale key `409 RO-ORD`, another than the current key
-  `409 RO-VER`. Vault, member grant and team grant are written in one
+  is `403 DV-OP` (whatever the state of its key), an unknown one `404 O-NF`,
+  the all-members team without a key `409 T-NK`, with a stale key
+  `409 RO-ORD`, another than its current key `409 RO-VER`. Vault, member grant and team grant are written in one
   transaction, so an org data vault never exists without the team grant. A
   client therefore creates it only while the all-members team key is open
   on it and not stale (the web app says the organisation's types and
@@ -2186,7 +2192,7 @@ None of the new routes is open to a provisioner's session (`403 PV-SVC`).
 | --------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `DV-EX`   | 409  | The user or org has a data vault already                                                                                             |
 | `DV-OP`   | 403  | Not allowed on a data vault (delete, rename, exposure, any grant change, org grant, a `teamGrant` for another team than all members) |
-| `DV-ROLE` | 403  | Only owners and admins write or rotate the org data vault                                                                            |
+| `DV-ROLE` | 403  | Only owners and admins create, write or rotate the org data vault                                                                    |
 | `IOM-ORG` | 400  | The item is not in an org vault                                                                                                      |
 | `S-NF`    | 404  | No such session, or it belongs to another user                                                                                       |
 | `S-CUR`   | 400  | The current session ends by signing out, not here                                                                                    |

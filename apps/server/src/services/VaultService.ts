@@ -193,10 +193,21 @@ export async function assertDataWriter(
 	client: Tx = prisma
 ) {
 	if (!access.vault.dataFor || !access.orgId) return;
-	const member = await requireMember(userId, access.orgId, false, client);
+	await requireDataManager(userId, access.orgId, client);
+}
+
+/// An owner or admin of the org (404 O-NF for others, 403 DV-ROLE for a
+/// member): who creates, writes and rotates its data vault.
+async function requireDataManager(
+	userId: string,
+	orgId: string,
+	client: Tx = prisma
+) {
+	const member = await requireMember(userId, orgId, false, client);
 	if (!isManager(member.role)) {
 		throw new HttpError(403, ErrorCodes.DATA_VAULT_ROLE);
 	}
+	return member;
 }
 
 /// The org lock: the organisation's OrgKey row, as in `lastManagerViolations`.
@@ -342,7 +353,7 @@ export async function create(
 	}
 	// Who may not create one learns nothing about whether it exists.
 	if (dataFor !== null && input.orgId) {
-		await requireMember(userId, input.orgId, true);
+		await requireDataManager(userId, input.orgId);
 	}
 	if (await dataExists()) {
 		throw new HttpError(409, ErrorCodes.DATA_VAULT_EXISTS);
@@ -403,7 +414,7 @@ function createRows(
 /// and becomes their member grant `manage`; `orgGrant` (wrapped to the
 /// current org key, 409 RO-VER for an older one) is required while D36 is on
 /// and refused while it is off. A data vault is only for owners and admins
-/// (403) and never takes an org grant (403 DV-OP): it is shared with the
+/// (403 DV-ROLE) and never takes an org grant (403 DV-OP): it is shared with the
 /// all-members team in the same transaction (`teamGrant`, as checked by
 /// `teamGrantee`, 409 RO-VER for another than the current team key), so that
 /// it never exists without that grant.
@@ -417,7 +428,10 @@ function createOrgRows(
 	return prisma.$transaction(async (tx) => {
 		// The policy cannot change meanwhile.
 		const orgKey = await lockOrg(tx, orgId);
-		const member = await requireMember(userId, orgId, dataFor !== null, tx);
+		const member =
+			dataFor === null
+				? await requireMember(userId, orgId, false, tx)
+				: await requireDataManager(userId, orgId, tx);
 		if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
 		const key = await tx.membershipKey.findUnique({
 			where: { memberId: member.id },
@@ -445,14 +459,9 @@ function createOrgRows(
 		}
 		const team =
 			input.teamGrant &&
-			(await teamGrantee(tx, orgId, input.teamGrant.teamId)).team;
-		if (team) {
-			if (team.kind !== 'all') {
-				throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
-			}
-			if (team.key.keyId !== input.teamGrant?.keyId) {
-				throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
-			}
+			(await teamGrantee(tx, orgId, input.teamGrant.teamId, true)).team;
+		if (team && team.key.keyId !== input.teamGrant?.keyId) {
+			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
 		}
 		const vault = await tx.vault.create({
 			data: {
@@ -522,13 +531,23 @@ function createOrgRows(
 }
 
 /// Team `teamId` of `orgId` with its key (404 O-NF, 409 T-NK without a key,
-/// 409 RO-ORD while it is stale).
-export async function teamGrantee(tx: Tx, orgId: string, teamId: string) {
+/// 409 RO-ORD while it is stale); with `allOnly` any other team than the
+/// all-members one is 403 DV-OP first, whatever its key.
+export async function teamGrantee(
+	tx: Tx,
+	orgId: string,
+	teamId: string,
+	allOnly = false
+) {
 	const team = await tx.team.findFirst({
 		where: { id: teamId, organizationId: orgId, dormantAt: null },
 		include: { key: true },
 	});
 	if (!team) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
+	// An org data vault is shared with the all-members team only.
+	if (allOnly && team.kind !== 'all') {
+		throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
+	}
 	if (!team.key) throw new HttpError(409, ErrorCodes.TEAM_NO_KEY);
 	// A former holder could open a stale key: share only after it rotated.
 	if (team.key.stale) throw new HttpError(409, ErrorCodes.ROTATION_ORDER);

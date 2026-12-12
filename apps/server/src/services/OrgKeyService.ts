@@ -220,8 +220,9 @@ export async function rekeyInfo(userId: string, orgId: string) {
 /// A new org key pair `keyId + 1` (org managers only): when nobody holds the
 /// current one (`orphaned`, any manager) or when it is stale and the caller
 /// holds it. The caller's own membership key must not be stale (409
-/// RO-ORD). `grants` must be exactly the recipients of `rekeyInfo` (409
-/// RO-SET). The old grants go; the org wraps of team keys
+/// RO-ORD; M-NK without one). `grants` must be exactly the recipients of
+/// `rekeyInfo` (409 RO-SET), each naming the membership key `keyId` it is
+/// wrapped to (409 RO-VER for another than the current one). The old grants go; the org wraps of team keys
 /// move with it (`teamOrgGrants`) or become `team_org` requests. A team only
 /// the old org wrap holds must move (409 T-LK). The vault org grants were
 /// made for the old key: when stale, `vaultOrgGrants` must re-wrap exactly
@@ -235,7 +236,7 @@ export async function rekey(
 	input: {
 		keyId: number;
 		publicKey: string;
-		grants: { memberId: string; envelope: string }[];
+		grants: { memberId: string; keyId: number; envelope: string }[];
 		teamOrgGrants?: { teamId: string; envelope: string }[];
 		vaultOrgGrants?: {
 			vaultId: string;
@@ -268,9 +269,16 @@ export async function rekey(
 		if (!orphaned && !holds) {
 			throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
 		}
-		// The caller rotates a stale membership key first.
+		// The caller rotates a stale membership key first; without one there
+		// is nothing to wrap the new key to.
 		if (!recipients.some((r) => r.id === caller.id)) {
-			throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
+			const key = await tx.membershipKey.findUnique({
+				where: { memberId: caller.id },
+			});
+			throw new HttpError(
+				409,
+				key ? ErrorCodes.ROTATION_ORDER : ErrorCodes.MEMBER_NO_KEY
+			);
 		}
 		if (input.keyId !== orgKey.keyId + 1) {
 			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
@@ -282,6 +290,13 @@ export async function rekey(
 			!recipients.every((r) => given.has(r.id))
 		) {
 			throw new HttpError(409, ErrorCodes.ROTATION_SET);
+		}
+		// A recipient that rotated its membership key since `rekeyInfo`.
+		const keyIdOf = new Map(
+			recipients.map((r) => [r.id, r.membershipKey!.keyId])
+		);
+		if (input.grants.some((g) => keyIdOf.get(g.memberId) !== g.keyId)) {
+			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
 		}
 		const vaultGrants = input.vaultOrgGrants ?? [];
 		const givenVaults = new Set(

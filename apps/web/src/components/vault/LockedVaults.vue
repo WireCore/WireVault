@@ -66,7 +66,7 @@
 
 	// Something the restore re-wraps was deleted or rotated on another
 	// device meanwhile: a new run collects afresh.
-	const CHANGED = ['VA-NF', 'F-NF', 'IT-NF', 'K-NF', 'K-SET'];
+	const CHANGED = ['VA-NF', 'F-NF', 'IT-NF', 'K-NF', 'K-SET', 'S-CF'];
 
 	const restore = (keyId: number) =>
 		act(async () => {

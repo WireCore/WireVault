@@ -603,7 +603,7 @@ export async function roleChanged(
 /// The organisation cannot be deleted while it owns vaults other than its
 /// data vault (409 O-VE): the plugin deletes members and invitations before
 /// the vault foreign key would stop it. The data vault goes first.
-export async function assertNoVaults(orgId: string) {
+export async function prepareOrgDelete(orgId: string) {
 	if (
 		(await prisma.vault.count({
 			where: { ownerOrgId: orgId, dataFor: null },
