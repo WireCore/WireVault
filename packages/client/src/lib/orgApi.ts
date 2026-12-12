@@ -105,6 +105,8 @@ export const setPolicy = (
 export type ProvisionerDto = {
 	memberId: string;
 	setUp: boolean;
+	// Not set up and the setup token ran out: remove it and create it anew.
+	setupExpired: boolean;
 	// Base64; null until the CLI has set it up.
 	membershipPublicKey: string | null;
 	lastSeenAt: string | null;

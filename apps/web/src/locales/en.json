@@ -553,7 +553,10 @@
 			"lastSeen": "Last seen",
 			"never": "never",
 			"copyCommand": "Copy command",
-			"tokenHint": "The token is valid for 24 hours and is only shown now. Run this command on the machine of the provisioner:"
+			"tokenHint": "The token is valid for 24 hours and is only shown now. Run this command on the machine of the provisioner:",
+			"expired": "expired",
+			"expiredHint": "The setup token has expired. Remove the provisioner in the member list and create it again.",
+			"done": "Done"
 		},
 		"remove": "Remove",
 		"removeTitle": "Remove member?",
@@ -576,6 +579,7 @@
 		"recoveryNotice": "Admins of this organisation can restore your account if you lose your master password and recovery codes. They then see only data of this organisation.",
 		"recoveryReady": "set up",
 		"recoverySettingUp": "being set up",
+		"recoveryRenewing": "being renewed",
 		"recoverable": "recoverable",
 		"recoveryColumn": "Recovery",
 		"exportAllowed": "Members may export org vaults",
@@ -710,6 +714,7 @@
 		"approveBody": "Did you talk to {name} and compare the fingerprint?",
 		"keyMismatch": "The waiting key on the server does not match the one of this device. Do not read out any fingerprint to the admin, and contact them.",
 		"otherDevice": "This device does not know the new key. Compare the fingerprint on the device where you started the recovery.",
+		"keyNotStored": "This device could not store the new key (storage full or blocked), so you cannot read out the fingerprint here.",
 		"retry": "Request again"
 	},
 	"locked": {
@@ -822,6 +827,7 @@
 		"teamKeyUnheld": "Nobody in this team holds the key.",
 		"suspendedPrivate": "WireCloud has suspended your private area: you can read and export, but not change anything.",
 		"suspendedOrg": "WireCloud has suspended the organisation {name}: read-only until {date}. You can read and export, but not change anything.",
+		"suspendedOrgNoDate": "WireCloud has suspended the organisation {name}: you can read and export, but not change anything.",
 		"refusedOrg": "No room in organisation {name}: its plan has no free seat for you."
 	},
 	"connectExtension": {

@@ -69,3 +69,14 @@ test('WC-END says that the read-only time of the organisation has ended', () => 
 	expect(texts('de', [error])).toEqual([de.errors['WC-END']]);
 	expect(de.errors['WC-END']).toContain('30 Tage');
 });
+
+test('ROTATE_UNKNOWN keeps recovery codes that were just shown valid', () => {
+	const error = new Error('ROTATE_UNKNOWN');
+	expect(texts('en', [error])).toEqual([en.errors.ROTATE_UNKNOWN]);
+	expect(texts('de', [error])).toEqual([de.errors.ROTATE_UNKNOWN]);
+	// After a failed proof of the new key its codes were shown: they count.
+	expect(en.errors.ROTATE_UNKNOWN).toContain('just shown');
+	expect(de.errors.ROTATE_UNKNOWN).toContain(
+		'gerade neue Recovery-Codes angezeigt'
+	);
+});

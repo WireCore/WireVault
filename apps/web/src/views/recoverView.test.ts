@@ -220,6 +220,37 @@ test('without a stored key the wait view shows the hint to compare on the other 
 	wrapper.unmount();
 });
 
+test('a device that could not store its key says so instead of sending to another device', async () => {
+	keys.getMyKeys.mockResolvedValue(waiting());
+	api.recoveryOrgs.mockResolvedValue([]);
+	useRecoveryStore().keyNotStored = true;
+	const { wrapper } = await mountIt(RecoveryWaitView);
+	expect(wrapper.get('[data-testid=key-not-stored]').text()).toBe(
+		en.recovery.keyNotStored
+	);
+	expect(wrapper.text()).not.toContain(en.recovery.otherDevice);
+	wrapper.unmount();
+});
+
+test('a poll without keys keeps the last state and the own key, and shows an error', async () => {
+	vi.useFakeTimers();
+	ownKey();
+	keys.getMyKeys.mockResolvedValue(waiting());
+	api.recoveryOrgs.mockResolvedValue([]);
+	const { wrapper } = await mountIt(RecoveryWaitView);
+	expect(wrapper.find('[data-testid=fingerprint]').exists()).toBe(true);
+	keys.getMyKeys.mockResolvedValue(null);
+	await vi.advanceTimersByTimeAsync(30_000);
+	await flushPromises();
+	expect(wrapper.text()).toContain(en.errors.generic);
+	expect(wrapper.find('[data-testid=fingerprint]').exists()).toBe(true);
+	expect(useRecoveryStore().ownPendingKey()).toEqual({
+		keyId: 3,
+		publicKey: OWN,
+	});
+	wrapper.unmount();
+});
+
 test('a failed request shows its reason and can be asked again, with the login password on A-RA', async () => {
 	ownKey();
 	keys.getMyKeys.mockResolvedValue(waiting());

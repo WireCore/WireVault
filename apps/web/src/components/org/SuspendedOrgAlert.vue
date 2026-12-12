@@ -12,9 +12,11 @@
 
 <template>
 	<Alert status="warn" :data-testid="`suspended-${org.id}`">{{
-		t('wirecloud.suspendedOrg', {
-			name: org.name,
-			date: new Date(org.readOnlyUntil ?? '').toLocaleDateString(),
-		})
+		org.readOnlyUntil
+			? t('wirecloud.suspendedOrg', {
+					name: org.name,
+					date: new Date(org.readOnlyUntil).toLocaleDateString(),
+				})
+			: t('wirecloud.suspendedOrgNoDate', { name: org.name })
 	}}</Alert>
 </template>

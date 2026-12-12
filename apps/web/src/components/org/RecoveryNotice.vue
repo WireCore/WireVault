@@ -27,7 +27,13 @@
 			<Fingerprint :public-key="org.orgKey.publicKey" />
 		</template>
 		<p data-testid="recovery-state">
-			{{ ready ? t('orgs.recoveryReady') : t('orgs.recoverySettingUp') }}
+			{{
+				org.orgKey?.stale
+					? t('orgs.recoveryRenewing')
+					: ready
+						? t('orgs.recoveryReady')
+						: t('orgs.recoverySettingUp')
+			}}
 		</p>
 	</Alert>
 </template>

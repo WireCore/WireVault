@@ -219,6 +219,28 @@ test('wirecloud mode: a managed org has no management buttons, points to WireClo
 	w.unmount();
 });
 
+test('wirecloud mode: a suspended org shows the same banner as the vault view, with its read-only end', async () => {
+	orgApi.getProvisioner.mockResolvedValue(null);
+	const until = '2027-01-11T12:00:00.000Z';
+	const w = await mountOrg('member', false, {
+		wirecloud: { managed: true, suspended: true, limits: {} },
+		readOnlyUntil: until,
+	});
+	expect(
+		document.body.querySelector('[data-testid="suspended-o1"]')?.textContent
+	).toBe(
+		en.wirecloud.suspendedOrg
+			.replace('{name}', 'Acme')
+			.replace('{date}', new Date(until).toLocaleDateString())
+	);
+	w.unmount();
+	const active = await mountOrg('member', false, {
+		wirecloud: { managed: true, suspended: false, limits: {} },
+	});
+	expect(has('suspended-o1')).toBe(false);
+	active.unmount();
+});
+
 test('local mode: the owner keeps invitations, leave and delete, and sees no WireCloud note', async () => {
 	orgApi.getProvisioner.mockResolvedValue(null);
 	const w = await mountOrg('owner');

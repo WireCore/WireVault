@@ -20,7 +20,9 @@
 	// step if the account has one, or a passkey instead. Emits `done` once the
 	// session is fresh. `wirecloud` mode: a new sign-in at WireCloud. The page
 	// is left, so the vault is locked afterwards: the way back unlocks it and
-	// returns to this page (`?to=`); the action is not repeated.
+	// returns to this page (`?to=`); the action is not repeated. The recovery
+	// views need no unlock (there is no master password to give): straight
+	// back to them.
 	const emit = defineEmits<{ done: []; cancel: [] }>();
 
 	const { t } = useI18n();
@@ -90,10 +92,13 @@
 	async function withWireCloud() {
 		error.value = '';
 		busy.value = true;
-		const result = await signInWithWireCloud(
-			router.resolve({ name: 'unlock', query: { to: route.fullPath } })
-				.fullPath
-		).catch(() => ({ error: true }));
+		const back = ['recover', 'recovery-wait'].includes(String(route.name))
+			? route.fullPath
+			: router.resolve({ name: 'unlock', query: { to: route.fullPath } })
+					.fullPath;
+		const result = await signInWithWireCloud(back).catch(() => ({
+			error: true,
+		}));
 		busy.value = false;
 		if (result.error) error.value = t('wirecloud.failed');
 	}

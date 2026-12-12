@@ -338,6 +338,19 @@ test('a plain member of a managed org gets no key-holder hint and no team list c
 	expect(w.find('[data-testid="team-leave"]').exists()).toBe(false);
 });
 
+test('the key-holder hint is asked for again after each sync', async () => {
+	teamApi.listTeams
+		.mockResolvedValueOnce([{ id: 't1', keyHeldByActive: false }])
+		.mockResolvedValueOnce([{ id: 't1', keyHeldByActive: true }]);
+	const w = await mountList('admin', [team({})], { managed: true });
+	expect(w.find('[data-testid=team-unheld]').exists()).toBe(true);
+	// A sync gives the store a new team list.
+	store.teams = vi.fn(() => [team({})]) as never;
+	await flushPromises();
+	expect(teamApi.listTeams).toHaveBeenCalledTimes(2);
+	expect(w.find('[data-testid=team-unheld]').exists()).toBe(false);
+});
+
 test('the new texts exist in en and de', () => {
 	const codes = [
 		'T-LK',

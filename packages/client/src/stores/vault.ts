@@ -7,7 +7,6 @@ import * as keysApi from '../lib/keysApi';
 import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
 import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
-import { toB64 } from '../lib/vaultApi';
 import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
@@ -189,7 +188,7 @@ export const useVaultStore = defineStore('vault', () => {
 	/// (`withProof`); the extension locks by itself (alarms, idle).
 	async function adopt(handle: number, keys: StoredKeys) {
 		const key = await cryptoApi.publicKeyOf(handle).catch(() => undefined);
-		if (!key || toB64(key) !== toB64(keys.publicKey)) {
+		if (!key || vaultApi.toB64(key) !== vaultApi.toB64(keys.publicKey)) {
 			await Promise.resolve(cryptoApi.releaseKey(handle)).catch(() => {});
 			throw new Error('KEY_MISMATCH');
 		}
@@ -404,7 +403,8 @@ export const useVaultStore = defineStore('vault', () => {
 		list.filter(
 			(k) =>
 				k.keyId < keyId &&
-				(!publicKey || toB64(k.publicKey) !== toB64(publicKey))
+				(!publicKey ||
+					vaultApi.toB64(k.publicKey) !== vaultApi.toB64(publicKey))
 		);
 
 	/// Brings back what only sealed key `sealedKeyId` opens: own user grants
@@ -661,7 +661,10 @@ export const useVaultStore = defineStore('vault', () => {
 		for (const wait of CHECK_WAITS) {
 			await new Promise((resolve) => setTimeout(resolve, wait));
 			const now = await keysApi.getMyKeys().catch(() => null);
-			if (now?.keyId === id && toB64(now.publicKey) === toB64(key))
+			if (
+				now?.keyId === id &&
+				vaultApi.toB64(now.publicKey) === vaultApi.toB64(key)
+			)
 				return true;
 		}
 		return false;
@@ -680,7 +683,7 @@ export const useVaultStore = defineStore('vault', () => {
 		if (!keys) throw new Error('K-NF');
 		if (
 			keys.keyId !== keyId ||
-			toB64(keys.publicKey) !== toB64(activePublic)
+			vaultApi.toB64(keys.publicKey) !== vaultApi.toB64(activePublic)
 		)
 			throw new Error('K-VER');
 		if (keys.pending) throw new Error('K-PEND');

@@ -548,6 +548,86 @@ test('emptyTrash leaves a vault WireCloud suspended alone', async () => {
 	expect(api.purgeItem.mock.calls[0]?.[0]).toBe('b');
 });
 
+test('emptyTrash leaves unreadable items of a vault WireCloud suspended alone', async () => {
+	const items = useItemsStore();
+	const trashed = { deletedAt: '2026-01-02T00:00:00Z' };
+	api.sync.mockResolvedValue(
+		syncOf({
+			vaults: [vaultDto, { ...vaultDto, id: 'v2' }],
+			items: [
+				itemDto('a', trashed),
+				itemDto('b', { ...trashed, vaultId: 'v2' }),
+			],
+		})
+	);
+	crypto.openItemKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	await items.load();
+	expect([...items.unreadable.keys()]).toEqual(['a', 'b']);
+	items.vaults.find((v) => v.id === 'v1')!.suspended = true;
+	api.purgeItem.mockResolvedValue(undefined);
+	await expect(items.emptyTrash()).resolves.toEqual({ total: 1, failed: 0 });
+	expect(api.purgeItem.mock.calls.map((c) => c[0] as string)).toEqual(['b']);
+});
+
+test('wirecloud: a vault is suspended with its org, a private one with the private area; local mode knows no suspension', async () => {
+	const items = useItemsStore();
+	const b64 = (n: number) =>
+		btoa(String.fromCharCode(...new Uint8Array(32).fill(n)));
+	const org = (id: string, suspended: boolean) => ({
+		id,
+		name: id,
+		slug: id,
+		role: 'member',
+		policy: { adminsSeeAllVaults: false },
+		orgKey: { keyId: 1, publicKey: b64(4), stale: false, grant: null },
+		membership: {
+			memberId: `m-${id}`,
+			key: { keyId: 1, publicKey: b64(3), privateWrap: `mw-${id}` },
+		},
+		teams: [],
+		pendingKeyRequests: 0,
+		wirecloud: { managed: true, suspended, limits: {} },
+	});
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(3));
+	const vaults = [
+		vaultDto,
+		{ ...vaultDto, id: 'v2', orgId: 'o1', via: 'member' },
+		{ ...vaultDto, id: 'v3', orgId: 'o2', via: 'member' },
+	];
+	const suspension = () =>
+		Object.fromEntries(items.vaults.map((v) => [v.id, v.suspended]));
+	api.sync.mockResolvedValue(
+		syncOf({
+			vaults,
+			orgs: [org('o1', true), org('o2', false)],
+			wirecloud: { privateSuspended: true, refusedOrgs: [] },
+		})
+	);
+	await items.load();
+	expect(suspension()).toEqual({ v1: true, v2: true, v3: false });
+
+	api.sync.mockResolvedValue(
+		syncOf({
+			vaults,
+			orgs: [org('o1', false), org('o2', true)],
+			wirecloud: { privateSuspended: false, refusedOrgs: [] },
+		})
+	);
+	await items.load();
+	expect(suspension()).toEqual({ v1: false, v2: false, v3: true });
+
+	api.sync.mockResolvedValue(
+		syncOf({ vaults, orgs: [org('o1', true), org('o2', true)] })
+	);
+	await items.load();
+	expect(suspension()).toEqual({
+		v1: undefined,
+		v2: undefined,
+		v3: undefined,
+	});
+});
+
 test('unreadable items keep id, revision and trash state; trash and purge need no decryption', async () => {
 	const items = useItemsStore();
 	api.sync.mockResolvedValue(

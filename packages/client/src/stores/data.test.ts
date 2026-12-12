@@ -609,3 +609,37 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 	);
 	expect(items.orgMetas.get('i2')?.collections).toEqual([]);
 });
+
+test('canEdit: the own data vault and an org one for owners and admins, never while WireCloud suspended it', async () => {
+	const data = useDataStore();
+	const items = useItemsStore();
+	type FakeOrg = (typeof orgs.orgs)[number];
+	expect(data.canEdit(user)).toBe(true);
+	expect(data.canEdit(org)).toBe(true);
+	orgs.orgs = [{ id: 'o1', role: 'member' }];
+	expect(data.canEdit(org)).toBe(false);
+	orgs.orgs = [
+		{ id: 'o1', role: 'owner', wirecloud: { suspended: true } } as FakeOrg,
+	];
+	expect(data.canEdit(org)).toBe(false);
+	items.wirecloud = {
+		privateSuspended: true,
+		privateLimits: {},
+		refusedOrgs: [],
+	};
+	expect(data.canEdit(user)).toBe(false);
+});
+
+test('a lock forgets the templates and collections with the items store', async () => {
+	server.vaults = [vaultDto(), vaultDto({ id: 'd1', data: true })];
+	server.items = [itemDto('t1', 'd1')];
+	server.records.set('t1', template());
+	const data = useDataStore();
+	await useItemsStore().load();
+	expect(data.templates(user)).toHaveLength(1);
+	// What `vault.lock()` and the sign-out call.
+	useItemsStore().clear();
+	expect(data.templates(user)).toEqual([]);
+	expect(data.collections(user)).toEqual([]);
+	expect(data.templateFor('t:t1', 'v1')).toBeNull();
+});

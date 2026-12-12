@@ -116,14 +116,18 @@ export async function create(
 }
 
 /// The provisioner of the organisation (owners and admins only), 404 PV-NF
-/// without one. `setUp` once its key pair exists; `lastSeenAt` from its
-/// newest session.
+/// without one. `setUp` once its key pair exists; `setupExpired` while it is
+/// not and its setup token has run out; `lastSeenAt` from its newest session.
 export async function status(callerUserId: string, orgId: string) {
 	await requireMember(callerUserId, orgId, true);
 	const user = await prisma.user.findUnique({
 		where: { serviceOrgId: orgId },
 		select: {
 			keys: { select: { userId: true } },
+			serviceTokens: {
+				where: { kind: 'setup', expiresAt: { gt: new Date() } },
+				select: { id: true },
+			},
 			memberships: {
 				where: { organizationId: orgId },
 				include: { membershipKey: true },
@@ -142,6 +146,7 @@ export async function status(callerUserId: string, orgId: string) {
 	return {
 		memberId: member.id,
 		setUp: user.keys !== null,
+		setupExpired: user.keys === null && user.serviceTokens.length === 0,
 		membershipPublicKey: member.membershipKey
 			? toBase64(member.membershipKey.publicKey)
 			: null,

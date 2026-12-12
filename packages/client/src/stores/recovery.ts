@@ -27,6 +27,9 @@ export const useRecoveryStore = defineStore('recovery', () => {
 
 	// Why a request of the last run failed, by org id; gone after a reload.
 	const requestErrors = ref(new Map<string, unknown>());
+	// The last run could not store the generated key on this device: the
+	// wait view says so after the codes.
+	const keyNotStored = ref(false);
 
 	const vault = () => useVaultStore();
 	const userId = () => useSessionStore().user!.id;
@@ -70,15 +73,16 @@ export const useRecoveryStore = defineStore('recovery', () => {
 		}
 		// The fingerprint the member reads out comes from here, never from
 		// the server: a substituted pending key must not match. Storage
-		// full or blocked: the codes still show; the wait view then sends
-		// the member to compare on the starting device.
+		// full or blocked: the codes still show, then the wait view says that
+		// this device cannot compare the fingerprint.
 		try {
 			localStorage.setItem(
 				storageKey(uid),
 				JSON.stringify({ keyId, publicKey: toB64(account.publicKey) })
 			);
+			keyNotStored.value = false;
 		} catch {
-			// Nothing to keep the key in.
+			keyNotStored.value = true;
 		}
 		requestErrors.value = new Map();
 		for (const orgId of orgIds)
@@ -189,6 +193,7 @@ export const useRecoveryStore = defineStore('recovery', () => {
 	return {
 		pending,
 		requestErrors,
+		keyNotStored,
 		requestThroughOrgs,
 		retryRequest,
 		ownPendingKey,

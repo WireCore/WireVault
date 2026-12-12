@@ -90,7 +90,7 @@
 		"SEALED_KEY_INVALID": "The server's data for the old key does not fit. Nothing was changed.",
 		"K-SEAL": "Locked data of an older account key must be restored or given up first.",
 		"K-SET": "Your access changed in the meantime. Try again.",
-		"ROTATE_UNKNOWN": "It is not certain whether your account key was renewed, so this device was locked. Unlock again with your master password, then create new recovery codes in Settings.",
+		"ROTATE_UNKNOWN": "Your account key may have been renewed, so this device was locked. Unlock again with your master password. If new recovery codes were just shown to you, they are the valid ones; otherwise create new ones in Settings.",
 		"ROTATION_BUSY": "Keys are being rotated on this device right now. Try again in a moment.",
 		"ROTATE_UNREADABLE": "Some of your keys do not open with your account key. Nothing was changed.",
 		"CONFLICT": "Someone changed this meanwhile. It was reloaded: try again.",

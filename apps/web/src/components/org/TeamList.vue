@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, onMounted, ref } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, Input } from '@wirecore/wirelayer-vue';
 	import type { MemberDto } from '@wirevault/client/lib/orgApi';
@@ -34,19 +34,24 @@
 	const error = ref('');
 	const busy = ref(false);
 	// Managed org, owners and admins: teams whose key exists but no active
-	// member holds. Nobody here can set a new one (409 T-KE): only a hint.
+	// member holds. Nobody here can set a new one (409 T-KE): only a hint,
+	// asked for again with each sync (a new team list).
 	const unheld = ref<string[]>([]);
 
-	onMounted(async () => {
-		if (!manager.value || !props.managed) return;
-		try {
-			unheld.value = (await listTeams(props.orgId))
-				.filter((x) => x.keyHeldByActive === false)
-				.map((x) => x.id);
-		} catch {
-			// Only a hint: without the list it stays away.
-		}
-	});
+	watch(
+		list,
+		async () => {
+			if (!manager.value || !props.managed) return;
+			try {
+				unheld.value = (await listTeams(props.orgId))
+					.filter((x) => x.keyHeldByActive === false)
+					.map((x) => x.id);
+			} catch {
+				// Only a hint: without the list it stays away.
+			}
+		},
+		{ immediate: true }
+	);
 
 	async function create() {
 		busy.value = true;

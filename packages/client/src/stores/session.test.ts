@@ -4,9 +4,13 @@ import { createPinia, setActivePinia } from 'pinia';
 const order: string[] = [];
 const lockAll = vi.hoisted(() => vi.fn());
 const signOut = vi.hoisted(() => vi.fn());
+const getSession = vi.hoisted(() => vi.fn());
+const listUserPasskeys = vi.hoisted(() => vi.fn());
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: { lockAll } }));
 vi.mock('../lib/keysApi', () => ({}));
-vi.mock('../lib/authClient', () => ({ authClient: { signOut } }));
+vi.mock('../lib/authClient', () => ({
+	authClient: { signOut, getSession, passkey: { listUserPasskeys } },
+}));
 
 import { useSessionStore } from './session';
 
@@ -76,6 +80,34 @@ test('wirecloud: sign-out asks for the end-session address first and returns it;
 		};
 		expect(await session.signOut()).toBeNull();
 		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+test('load lists the passkeys for the 2fa setup only in local mode (WireCloud owns the factors there)', async () => {
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c', twoFactorEnabled: false } },
+	});
+	listUserPasskeys.mockResolvedValue({ data: [], error: null });
+	let authMode = 'wirecloud';
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () =>
+			Response.json({
+				authMode,
+				registration: 'closed',
+				mail: false,
+				require2fa: true,
+			})
+		)
+	);
+	try {
+		await useSessionStore().load();
+		expect(listUserPasskeys).not.toHaveBeenCalled();
+		authMode = 'local';
+		await useSessionStore().load();
+		expect(listUserPasskeys).toHaveBeenCalledOnce();
 	} finally {
 		vi.unstubAllGlobals();
 	}

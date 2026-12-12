@@ -344,6 +344,26 @@ test('afterSync creates the all-members team key once for a manager; 409 T-KE co
 	expect(teamApi.putTeamKeys).toHaveBeenCalledOnce();
 });
 
+test('two syncs at once create a missing team key once: the second waits for the first', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([orgDto({ teams: [team('t4', null, 'all')] })]);
+	let done!: () => void;
+	teamApi.putTeamKeys.mockReturnValue(
+		new Promise<void>((resolve) => (done = resolve))
+	);
+	const teams = useTeamsStore();
+	const first = teams.createMissingKeys();
+	const second = teams.createMissingKeys();
+	await vi.waitFor(() => expect(teamApi.putTeamKeys).toHaveBeenCalled());
+	done();
+	expect(await Promise.all([first, second])).toEqual([
+		{ changed: true, failure: null },
+		{ changed: true, failure: null },
+	]);
+	expect(teamApi.putTeamKeys).toHaveBeenCalledOnce();
+	expect(crypto.newKeyPair).toHaveBeenCalledOnce();
+});
+
 test('team_key is fulfilled only with a team key opened through this org and matching keyId/publicKey; a forged request for another org or a private vault is skipped without POST', async () => {
 	const orgs = useOrgsStore();
 	await orgs.openChain([

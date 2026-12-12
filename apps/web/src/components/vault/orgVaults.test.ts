@@ -201,8 +201,24 @@ test('the sidebar groups readable vaults by organisation; waiting orgs show thei
 	expect(q('[data-testid=group-o4]')!.textContent).toContain(
 		en.orgs.wait['needs-membership-key']
 	);
-	for (const id of ['o2', 'o3', 'o4'])
+	// The server lets any member with a membership key create an org vault
+	// once the org has keys: also an admin still waiting for the org key.
+	expect(q('[data-testid=vault-new-o2]')).not.toBeNull();
+	for (const id of ['o3', 'o4'])
 		expect(q(`[data-testid=vault-new-${id}]`)).toBeNull();
+});
+
+test('"create vault" shows exactly when the server allows it: any role of a managed org, not while suspended', async () => {
+	const managed = (suspended: boolean) => ({
+		wirecloud: { managed: true, suspended, limits: {} },
+	});
+	setOrgs([
+		orgInfo('o1', { role: 'member', ...managed(false) }),
+		orgInfo('o2', { role: 'owner', ...managed(true) }),
+	]);
+	await mountVault();
+	expect(q('[data-testid=vault-new-o1]')).not.toBeNull();
+	expect(q('[data-testid=vault-new-o2]')).toBeNull();
 });
 
 test('choosing a vault shows only its items; "create vault" makes an org vault', async () => {
@@ -385,6 +401,7 @@ async function mountShare(policy = false) {
 		vaultInfo({ id: 'v3', name: 'Other', orgId: 'o1' }),
 	];
 	setOrgs([orgInfo('o1', { policy: { adminsSeeAllVaults: policy } })]);
+	vi.spyOn(useItemsStore(), 'load').mockResolvedValue();
 	mounted = mount(ShareDialog, {
 		attachTo: document.body,
 		props: { vaultId: 'v2', open: true },
@@ -473,6 +490,20 @@ test('changing a role and removing a grant re-read the list', async () => {
 	await click('[data-testid=grant-m1] [data-testid=grant-remove]');
 	expect(vaultApi.revokeGrant).toHaveBeenCalledWith('v2', 'g-m1');
 	expect(vaultApi.listGrants).toHaveBeenCalledTimes(3);
+});
+
+test('removing a grant syncs afterwards, so the stale vault key starts its rotation', async () => {
+	vaultApi.listGrants.mockResolvedValue([grantOf('m1', 'read')]);
+	orgApi.listMembers.mockResolvedValue([member('m1', true)]);
+	vaultApi.revokeGrant.mockResolvedValue(undefined);
+	await mountShare();
+	const load = vi.mocked(useItemsStore().load);
+	expect(load).not.toHaveBeenCalled();
+	await click('[data-testid=grant-m1] [data-testid=grant-remove]');
+	expect(load).toHaveBeenCalledOnce();
+	expect(vaultApi.revokeGrant.mock.invocationCallOrder[0]).toBeLessThan(
+		load.mock.invocationCallOrder[0]
+	);
 });
 
 test('O-LM on removing the last manager names the vault', async () => {

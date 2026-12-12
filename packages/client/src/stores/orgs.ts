@@ -6,6 +6,7 @@ import { errorCode } from '../lib/errors';
 import { orgCall } from '../lib/orgAuth';
 import * as orgApi from '../lib/orgApi';
 import type { KeyRequestDto, MemberDto } from '../lib/orgApi';
+import { singleFlight } from '../lib/singleFlight';
 import * as api from '../lib/vaultApi';
 import { fromB64, toB64, type OrgDto } from '../lib/vaultApi';
 import { useItemsStore } from './items';
@@ -261,6 +262,10 @@ export const useOrgsStore = defineStore('orgs', () => {
 		await openChain(data.orgs);
 	}
 
+	// The afterSync of a second load waits for a key creation still running
+	// for the same org instead of sending it again (409).
+	const creating = singleFlight();
+
 	/// After each load: creates missing membership keys and, for owners and
 	/// admins, the keys of an org without any; then fulfils key requests.
 	async function afterSync() {
@@ -276,11 +281,13 @@ export const useOrgsStore = defineStore('orgs', () => {
 			// The org key goes only to the own membership key as opened.
 			if (key && !own) continue;
 			try {
-				await createKeys(
-					org.id,
-					org.membership.memberId,
-					withOrgKeys,
-					own && (await crypto.publicKeyOf(own.handle))
+				await creating(org.id, async () =>
+					createKeys(
+						org.id,
+						org.membership.memberId,
+						withOrgKeys,
+						own && (await crypto.publicKeyOf(own.handle))
+					)
 				);
 				changed = true;
 			} catch (error) {

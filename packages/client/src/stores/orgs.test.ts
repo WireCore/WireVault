@@ -225,6 +225,24 @@ test('afterSync creates org keys once for an owner of a keyless org; 409 O-KE tr
 	expect(orgApi.putOrgKeys).toHaveBeenCalledOnce();
 });
 
+test('two syncs at once create the org keys once: the second waits for the first', async () => {
+	const orgs = useOrgsStore();
+	await orgs.openChain([orgDto({ orgKey: null })]);
+	let done!: () => void;
+	orgApi.putOrgKeys.mockReturnValue(
+		new Promise<void>((resolve) => (done = resolve))
+	);
+	api.sync.mockResolvedValue({ orgs: [orgDto({ orgKey: orgKey(false) })] });
+	const first = orgs.afterSync();
+	const second = orgs.afterSync();
+	await vi.waitFor(() => expect(orgApi.putOrgKeys).toHaveBeenCalled());
+	done();
+	await Promise.all([first, second]);
+	expect(orgApi.putOrgKeys).toHaveBeenCalledOnce();
+	expect(crypto.newKeyPair).toHaveBeenCalledOnce();
+	expect(orgs.lastError).toBeNull();
+});
+
 test('an owner without a membership key sends it along with the org keys', async () => {
 	const orgs = useOrgsStore();
 	await orgs.openChain([

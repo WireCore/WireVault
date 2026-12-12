@@ -253,11 +253,15 @@ test('setup consumes the token once', async () => {
 	).toBe(1);
 });
 
-test('expired setup token is refused', async () => {
+test('expired setup token is refused, and the status says it expired', async () => {
 	const created = await createProvisioner();
 	await prisma.serviceToken.updateMany({
 		where: { kind: 'setup' },
 		data: { expiresAt: new Date(Date.now() - 1000) },
+	});
+	expect((await status()).json()).toMatchObject({
+		setUp: false,
+		setupExpired: true,
 	});
 	const response = await setup({
 		token: created.setupToken,
@@ -283,6 +287,7 @@ test('status reports setup and membership key', async () => {
 	expect(before.json()).toEqual({
 		memberId: created.memberId,
 		setUp: false,
+		setupExpired: false,
 		membershipPublicKey: null,
 		lastSeenAt: null,
 	});
@@ -314,6 +319,7 @@ test('status reports setup and membership key', async () => {
 	expect(after.json()).toEqual({
 		memberId: created.memberId,
 		setUp: true,
+		setupExpired: false,
 		membershipPublicKey: pub(8),
 		lastSeenAt: seen.toISOString(),
 	});
