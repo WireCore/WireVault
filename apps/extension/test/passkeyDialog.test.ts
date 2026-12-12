@@ -65,3 +65,32 @@ test('a sign-in from the list and "never on this site" answer once too', async (
 	expect(off.emitted('pick')).toBeUndefined();
 	off.unmount();
 });
+
+test('the dialog takes the focus itself, not an action: Space or Enter there answers nothing', async () => {
+	for (const ask of [
+		create,
+		{
+			kind: 'get',
+			host: 'bank.example',
+			passkeys: [{ id: 'a', user: 'ann', title: 'Bank' }],
+		} satisfies PasskeyAsk,
+	]) {
+		const dialog = mount(PasskeyDialog, {
+			props: { ask },
+			global: { plugins: [i18n] },
+			attachTo: document.body,
+		});
+		const box = dialog.find('[data-testid="passkey-dialog"]');
+		expect(document.activeElement).toBe(box.element);
+		expect(box.attributes('role')).toBe('dialog');
+		expect(box.attributes('aria-label')).toBeTruthy();
+		for (const key of [' ', 'Enter']) {
+			await box.trigger('keydown', { key });
+			await box.trigger('keyup', { key });
+		}
+		expect(dialog.emitted('pick')).toBeUndefined();
+		expect(dialog.emitted('off')).toBeUndefined();
+		expect(dialog.emitted('browser')).toBeUndefined();
+		dialog.unmount();
+	}
+});
