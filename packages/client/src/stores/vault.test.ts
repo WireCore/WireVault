@@ -81,6 +81,7 @@ vi.mock('../lib/authClient', () => ({
 	},
 }));
 
+import { ApiError } from '../lib/errors';
 import type { StoredKeys } from '../lib/keysApi';
 import { orgCall } from '../lib/orgAuth';
 import { useSessionStore } from './session';
@@ -842,8 +843,8 @@ async function unlockedWithSealed() {
 const restoredBatch = {
 	grants: [{ vaultId: 'v1', keyVersion: 1, envelope: 'new.v1' }],
 	membershipKeys: [{ memberId: 'm1', keyId: 1, privateWrap: 'new.m1' }],
-	folders: [{ id: 'f1', name: 'new.f1' }],
-	metas: [{ itemId: 'i1', data: 'new.i1' }],
+	folders: [{ id: 'f1', name: 'new.f1', revision: 1 }],
+	metas: [{ itemId: 'i1', data: 'new.i1', revision: 1 }],
 };
 
 test('restore with an old recovery code re-wraps grants and membership keys, reseals folders and metas, then deletes the sealed key', async () => {
@@ -941,6 +942,39 @@ test('restore with the old master password works the same; a wrong secret change
 	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
 	expect(crypto.releaseKey).toHaveBeenCalledWith(4);
 	expect(vault.sealed).toEqual([]);
+});
+
+test('a restore that meets a change made meanwhile (S-CF) collects once more; a second one is reported', async () => {
+	oldAndNew();
+	const server = serverWith();
+	crypto.openSealedAccount.mockResolvedValue(4);
+	const conflict = new ApiError('S-CF', 409);
+	// Another device renamed the folder after this one read it.
+	keys.mergeSealed.mockImplementationOnce(async () => {
+		server.folders[0].name = 'new.f1-other';
+		throw conflict;
+	});
+	const { vault } = await unlockedWithSealed();
+
+	await vault.restoreSealed(1, 'old password');
+	expect(keys.getEnvelopes).toHaveBeenCalledTimes(2);
+	expect(vaultApi.sync).toHaveBeenCalledTimes(2);
+	// The second run leaves the folder the active key opens alone.
+	expect(keys.mergeSealed).toHaveBeenLastCalledWith(1, {
+		...restoredBatch,
+		folders: [],
+	});
+	expect(server.folders[0].name).toBe('new.f1-other');
+	expect(keys.deleteSealed).toHaveBeenCalledWith(1);
+
+	// Two conflicts in a row: reported, the sealed key stays.
+	server.sealed = [sealedKey];
+	keys.mergeSealed.mockReset().mockRejectedValue(conflict);
+	keys.deleteSealed.mockClear();
+	server.grants[0].envelope = 'old.v1';
+	await expect(vault.restoreSealed(1, 'old password')).rejects.toBe(conflict);
+	expect(keys.mergeSealed).toHaveBeenCalledTimes(2);
+	expect(keys.deleteSealed).not.toHaveBeenCalled();
 });
 
 test('an interrupted restore resumes and only sends what is still locked', async () => {

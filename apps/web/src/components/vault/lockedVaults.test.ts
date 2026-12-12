@@ -118,7 +118,7 @@ test('restore shows a wrong secret only for the sealed key itself; giving up war
 test('a restore that finds data changed on another device asks to try again', async () => {
 	const restore = vi.spyOn(useVaultStore(), 'restoreSealed');
 	const wrapper = mountIt();
-	for (const code of ['VA-NF', 'F-NF', 'IT-NF', 'K-NF', 'K-SET']) {
+	for (const code of ['VA-NF', 'F-NF', 'IT-NF', 'K-NF', 'K-SET', 'S-CF']) {
 		restore.mockRejectedValueOnce(apiError(code, 404));
 		await wrapper.find('input').setValue('old secret');
 		await wrapper.find('[data-testid=locked-restore]').trigger('submit');

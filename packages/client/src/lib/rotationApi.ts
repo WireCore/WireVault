@@ -168,7 +168,8 @@ export const rekey = (
 	body: {
 		keyId: number;
 		publicKey: string;
-		grants: { memberId: string; envelope: string }[];
+		// `keyId`: the recipient's membership key the grant is wrapped to.
+		grants: { memberId: string; keyId: number; envelope: string }[];
 		teamOrgGrants: { teamId: string; envelope: string }[];
 		vaultOrgGrants: {
 			vaultId: string;

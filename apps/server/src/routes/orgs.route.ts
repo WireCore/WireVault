@@ -117,7 +117,7 @@ export default (fastify: FastifyInstance) => {
 			Body: {
 				keyId: number;
 				publicKey: string;
-				grants: { memberId: string; envelope: string }[];
+				grants: { memberId: string; keyId: number; envelope: string }[];
 				teamOrgGrants?: { teamId: string; envelope: string }[];
 				vaultOrgGrants?: {
 					vaultId: string;
@@ -141,17 +141,18 @@ export default (fastify: FastifyInstance) => {
 					properties: {
 						keyId: { type: 'integer', minimum: 2 },
 						publicKey,
-						// Wrapped to each recipient's membership key.
+						// Wrapped to each recipient's membership key `keyId`.
 						grants: {
 							type: 'array',
 							minItems: 1,
 							maxItems: 1000,
 							items: {
 								type: 'object',
-								required: ['memberId', 'envelope'],
+								required: ['memberId', 'keyId', 'envelope'],
 								additionalProperties: false,
 								properties: {
 									memberId: { type: 'string', maxLength: 64 },
+									keyId: version,
 									envelope: wrapped,
 								},
 							},

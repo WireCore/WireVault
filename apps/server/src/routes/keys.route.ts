@@ -76,6 +76,7 @@ const arrayOf = (properties: Record<string, unknown>, maxItems?: number) => ({
 		properties,
 	},
 });
+const revision = { type: 'integer', minimum: 1 };
 const grants = (maxItems?: number) =>
 	arrayOf({ vaultId: id, keyVersion: version, envelope: wrapped }, maxItems);
 // With the id of the membership key each wrap holds.
@@ -231,9 +232,13 @@ export default (fastify: FastifyInstance) => {
 					properties: {
 						grants: grants(MERGE_MAX),
 						membershipKeys: membershipKeys(MERGE_MAX),
-						folders: arrayOf({ id, name: sealed(4096) }, MERGE_MAX),
+						// `revision`: as read; another one is 409 S-CF.
+						folders: arrayOf(
+							{ id, name: sealed(4096), revision },
+							MERGE_MAX
+						),
 						metas: arrayOf(
-							{ itemId: id, data: sealed(4096) },
+							{ itemId: id, data: sealed(4096), revision },
 							MERGE_MAX
 						),
 					},

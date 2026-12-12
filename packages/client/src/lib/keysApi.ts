@@ -181,8 +181,9 @@ export const mergeSealed = (
 			keyId: number;
 			privateWrap: string;
 		}[];
-		folders: { id: string; name: string }[];
-		metas: { itemId: string; data: string }[];
+		// `revision`: as read (409 S-CF once changed).
+		folders: { id: string; name: string; revision: number }[];
+		metas: { itemId: string; data: string; revision: number }[];
 	}
 ) => call('POST', `/sealed/${keyId}/merge`, batch);
 

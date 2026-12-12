@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import prisma from '../../src/database';
 import { call } from '../helpers/app';
 import {
@@ -198,14 +198,21 @@ test('user creates one private data vault', async () => {
 
 	expect(codeOf(await createDataVault(alice))).toEqual([409, 'DV-EX']);
 
-	// Two at once: the unique index lets exactly one through.
+	// Two at once: the second create commits after the first one's check
+	// and before its write; the unique index lets exactly one through.
 	const carol = await account('carol');
-	const both = await Promise.all([
-		createDataVault(carol),
-		createDataVault(carol),
-	]);
-	expect(both.map((r) => r.statusCode).sort()).toEqual([201, 409]);
-	expect(both.find((r) => r.statusCode === 409)!.json().code).toBe('DV-EX');
+	let winner: Awaited<ReturnType<typeof createDataVault>> | undefined;
+	const transaction = prisma.$transaction.bind(prisma);
+	const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (
+		...args: unknown[]
+	) => {
+		winner = await createDataVault(carol);
+		return (transaction as (...a: unknown[]) => unknown)(...args);
+	}) as typeof prisma.$transaction);
+	const loser = await createDataVault(carol);
+	spy.mockRestore();
+	expect(winner?.statusCode).toBe(201);
+	expect(codeOf(loser)).toEqual([409, 'DV-EX']);
 	expect(await prisma.vault.count({ where: { dataFor: carol.id } })).toBe(1);
 });
 
@@ -221,7 +228,10 @@ test('org data vault: managers only, no org grant', async () => {
 			})
 		)
 	).toEqual([403, 'DV-OP']);
-	expect(codeOf(await createDataVault(bob, shared))).toEqual([403, 'A-NATR']);
+	expect(codeOf(await createDataVault(bob, shared))).toEqual([
+		403,
+		'DV-ROLE',
+	]);
 
 	// D36 is on, and still no org grant.
 	const created = await createDataVault(admin, shared);
@@ -247,7 +257,10 @@ test('org data vault: managers only, no org grant', async () => {
 		'DV-EX',
 	]);
 	// Who may not create one learns nothing about whether it exists.
-	expect(codeOf(await createDataVault(bob, shared))).toEqual([403, 'A-NATR']);
+	expect(codeOf(await createDataVault(bob, shared))).toEqual([
+		403,
+		'DV-ROLE',
+	]);
 	const stranger = await account('stranger');
 	expect(codeOf(await createDataVault(stranger, shared))).toEqual([
 		404,
@@ -281,6 +294,15 @@ test('org data vault is created together with its all-members team grant, or not
 	).toEqual([400, 'V-IP']);
 	// Only the all-members team of this org, in its current key.
 	expect(codeOf(await create(teamGrant(teamId)))).toEqual([403, 'DV-OP']);
+	// Another team stays refused whatever the state of its key.
+	const custom = await prisma.teamKey.update({
+		where: { teamId },
+		data: { stale: true },
+	});
+	expect(codeOf(await create(teamGrant(teamId)))).toEqual([403, 'DV-OP']);
+	await prisma.teamKey.delete({ where: { teamId } });
+	expect(codeOf(await create(teamGrant(teamId)))).toEqual([403, 'DV-OP']);
+	await prisma.teamKey.create({ data: { ...custom, stale: false } });
 	expect(codeOf(await create(teamGrant(uuid7())))).toEqual([404, 'O-NF']);
 	expect(codeOf(await create(teamGrant(allId, 2)))).toEqual([409, 'RO-VER']);
 	await prisma.teamKey.update({
@@ -406,12 +428,41 @@ test('turning D36 on asks for no org grant of the org data vault', async () => {
 			})
 		)
 	).toEqual([403, 'DV-OP']);
+	// Also for a wrap to another org key, and while the org key is stale.
+	expect(
+		codeOf(
+			await api('POST', `/api/v1/key-requests/${request.id}`, owner, {
+				envelope: WRAP,
+				orgKeyId: orgKey.keyId + 1,
+			})
+		)
+	).toEqual([403, 'DV-OP']);
+	await prisma.orgKey.update({ where: { orgId }, data: { stale: true } });
+	expect(
+		codeOf(
+			await api('POST', `/api/v1/key-requests/${request.id}`, owner, {
+				envelope: WRAP,
+				orgKeyId: orgKey.keyId,
+			})
+		)
+	).toEqual([403, 'DV-OP']);
 	expect(await prisma.keyRequest.count({ where: { vaultId } })).toBe(1);
 	expect(
 		await prisma.vaultGrant.count({
 			where: { vaultId, granteeType: 'org' },
 		})
 	).toBe(0);
+});
+
+test('an item of an org data vault takes no org meta', async () => {
+	const { admin, vaultId } = await sharedSetup();
+	const id = await createItem(admin, vaultId);
+	const put = await api('PUT', `/api/v1/items/${id}/org-meta`, admin, {
+		data: SEALED,
+		itemKeyVersion: 1,
+	});
+	expect(codeOf(put)).toEqual([400, 'IOM-ORG']);
+	expect(await prisma.itemOrgMeta.count()).toBe(0);
 });
 
 test('only managers write org data records', async () => {

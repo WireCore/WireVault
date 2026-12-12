@@ -41,10 +41,10 @@ import {
 import {
 	assertNotSoleKeyHolder,
 	assertDemotionKeepsTeamKeys,
-	assertNoVaults,
 	invitationLink,
 	isManager,
 	joined,
+	prepareOrgDelete,
 	release,
 	releaseAfter,
 	roleChanged,
@@ -826,7 +826,7 @@ export const auth = betterAuth({
 				// Mandatory: the plugin deletes members and invitations before
 				// the vault foreign key would stop it, without a transaction.
 				beforeDeleteOrganization: async ({ organization: org }) =>
-					asApiError(() => assertNoVaults(org.id)),
+					asApiError(() => prepareOrgDelete(org.id)),
 				// Without `orgId`, so that the event outlives the organisation.
 				afterDeleteOrganization: async ({ organization: org, user }) =>
 					record(prisma, {

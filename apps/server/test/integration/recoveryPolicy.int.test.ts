@@ -66,7 +66,7 @@ const rekey = (who: Who, orgId: string, members: string[], keyId = 2) =>
 	api('POST', `/api/v1/orgs/${orgId}/keys/rekey`, who, {
 		keyId,
 		publicKey: pub(11),
-		grants: members.map((m) => ({ memberId: m, envelope: WRAP })),
+		grants: members.map((m) => ({ memberId: m, keyId: 1, envelope: WRAP })),
 	});
 
 type SyncOrg = {

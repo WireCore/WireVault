@@ -42,6 +42,7 @@ const rekey = (
 	members: string[],
 	opts: {
 		keyId?: number;
+		memberKeyId?: number;
 		teams?: string[];
 		vaults?: { id: string; keyVersion: number }[];
 	} = {}
@@ -49,7 +50,11 @@ const rekey = (
 	api('POST', `/api/v1/orgs/${orgId}/keys/rekey`, who, {
 		keyId: opts.keyId ?? 2,
 		publicKey: pub(11),
-		grants: members.map((m) => ({ memberId: m, envelope: WRAP })),
+		grants: members.map((m) => ({
+			memberId: m,
+			keyId: opts.memberKeyId ?? 1,
+			envelope: WRAP,
+		})),
 		...(opts.teams && {
 			teamOrgGrants: opts.teams.map((teamId) => ({
 				teamId,
@@ -174,6 +179,14 @@ test('rekey of an orphaned org key: any org manager may; grants must equal the m
 			code,
 		]);
 	}
+	// A manager without a membership key has nothing to get it with.
+	const keyless = await rekey(noKey, orgId, [ownerId, adminId]);
+	expect([keyless.statusCode, keyless.json().code]).toEqual([409, 'M-NK']);
+	// Each grant names the membership key it is wrapped to.
+	const old = await rekey(admin, orgId, [ownerId, adminId], {
+		memberKeyId: 2,
+	});
+	expect([old.statusCode, old.json().code]).toEqual([409, 'RO-VER']);
 	expect(await holders(orgId)).toEqual([]);
 
 	const done = await rekey(admin, orgId, [ownerId, adminId]);

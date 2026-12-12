@@ -198,9 +198,13 @@ async function rekey(
 ) {
 	const { owner, orgId, ownerId } = ctx;
 	const info = await api('GET', `/api/v1/orgs/${orgId}/keys/rekey`, owner);
-	const { vaults } = info.json<{
+	const { vaults, recipients } = info.json<{
 		vaults: { id: string; keyVersion: number }[];
+		recipients: { memberId: string; keyId: number }[];
 	}>();
+	// Each grant names the membership key it is wrapped to.
+	const keyIdOf = (memberId: string) =>
+		recipients.find((r) => r.memberId === memberId)?.keyId ?? 1;
 	const rekeyed = await api(
 		'POST',
 		`/api/v1/orgs/${orgId}/keys/rekey`,
@@ -208,7 +212,9 @@ async function rekey(
 		{
 			keyId: 2,
 			publicKey: b64(o2.publicKey),
-			grants: [{ memberId: ownerId, envelope: WRAP }, ...more],
+			grants: [{ memberId: ownerId, envelope: WRAP }, ...more].map(
+				(g) => ({ ...g, keyId: keyIdOf(g.memberId) })
+			),
 			teamOrgGrants,
 			vaultOrgGrants: vaults.map((v) => ({
 				vaultId: v.id,
@@ -713,13 +719,21 @@ test('departed admin: the org rekey and the team rotation skip a stale membershi
 
 	// Ada is offline: the rekey goes to the owner (fresh key) only.
 	const info = await api('GET', `/api/v1/orgs/${orgId}/keys/rekey`, owner);
-	expect(
-		info.json<{ recipients: { memberId: string }[] }>().recipients
-	).toEqual([expect.objectContaining({ memberId: ownerId })]);
+	const listedRecipients = info.json<{
+		recipients: { memberId: string; keyId: number }[];
+	}>().recipients;
+	expect(listedRecipients).toEqual([
+		expect.objectContaining({ memberId: ownerId }),
+	]);
 	const rekeyBody = (grants: { memberId: string; envelope: string }[]) => ({
 		keyId: 2,
 		publicKey: pub(30),
-		grants,
+		grants: grants.map((g) => ({
+			...g,
+			keyId:
+				listedRecipients.find((r) => r.memberId === g.memberId)
+					?.keyId ?? 1,
+		})),
 		teamOrgGrants: [{ teamId, envelope: WRAP }],
 		vaultOrgGrants: [{ vaultId, keyVersion: 1, envelope: WRAP }],
 	});

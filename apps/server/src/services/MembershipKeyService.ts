@@ -62,23 +62,25 @@ export async function setRecoveryWrap(
 /// grants and org key grants. Exactly what `rotate` re-wraps.
 export async function getEnvelopes(userId: string, orgId: string) {
 	const member = await requireMember(userId, orgId);
-	const [vaultGrants, teamKeyGrants, orgKeyGrants] = await Promise.all([
-		prisma.vaultGrant.findMany({
-			where: { granteeType: 'member', granteeId: member.id },
-			select: { vaultId: true, keyVersion: true, envelope: true },
-			orderBy: [{ vaultId: 'asc' }, { keyVersion: 'asc' }],
-		}),
-		prisma.teamKeyGrant.findMany({
-			where: { granteeType: 'member', granteeId: member.id },
-			select: { teamId: true, keyId: true, envelope: true },
-			orderBy: [{ teamId: 'asc' }, { keyId: 'asc' }],
-		}),
-		prisma.orgKeyGrant.findMany({
-			where: { memberId: member.id },
-			select: { keyId: true, envelope: true },
-			orderBy: { keyId: 'asc' },
-		}),
-	]);
+	// One read transaction: one snapshot of all three.
+	const [vaultGrants, teamKeyGrants, orgKeyGrants] =
+		await prisma.$transaction([
+			prisma.vaultGrant.findMany({
+				where: { granteeType: 'member', granteeId: member.id },
+				select: { vaultId: true, keyVersion: true, envelope: true },
+				orderBy: [{ vaultId: 'asc' }, { keyVersion: 'asc' }],
+			}),
+			prisma.teamKeyGrant.findMany({
+				where: { granteeType: 'member', granteeId: member.id },
+				select: { teamId: true, keyId: true, envelope: true },
+				orderBy: [{ teamId: 'asc' }, { keyId: 'asc' }],
+			}),
+			prisma.orgKeyGrant.findMany({
+				where: { memberId: member.id },
+				select: { keyId: true, envelope: true },
+				orderBy: { keyId: 'asc' },
+			}),
+		]);
 	return { vaultGrants, teamKeyGrants, orgKeyGrants };
 }
 

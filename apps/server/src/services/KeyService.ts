@@ -261,7 +261,8 @@ type MembershipKeyWrap = {
 /// Every own user grant (all key versions, also while a vault rotates) and
 /// every own membership key: what a rotation or a restore re-wraps.
 export async function getEnvelopes(userId: string) {
-	const [grants, membershipKeys] = await Promise.all([
+	// One read transaction: one snapshot of both.
+	const [grants, membershipKeys] = await prisma.$transaction([
 		prisma.vaultGrant.findMany({
 			where: { granteeType: 'user', granteeId: userId },
 			select: { vaultId: true, keyVersion: true, envelope: true },
@@ -302,9 +303,10 @@ export async function lockProvenKey(
 /// One batch of restoring what sealed key `keyId` opened (404 K-NF without
 /// it): own user grants and membership keys re-wrapped (a membership key
 /// names its `keyId`, 409 K-SET once rotated), own folders and metas
-/// sealed with the active data key; anything else is 404 and the batch
-/// changes nothing. Folders and metas get a new revision, so other devices
-/// reload them. Idempotent; the first batch per key is audited.
+/// sealed with the active data key at the `revision` the client read (409
+/// S-CF once changed); anything else is 404 and the batch changes nothing.
+/// Folders and metas get a new revision, so other devices reload them. The
+/// wraps are idempotent; the first batch per key is audited.
 export async function mergeSealed(
 	userId: string,
 	provenKeyId: number,
@@ -312,8 +314,8 @@ export async function mergeSealed(
 	input: {
 		grants: GrantWrap[];
 		membershipKeys: MembershipKeyWrap[];
-		folders: { id: string; name: string }[];
-		metas: { itemId: string; data: string }[];
+		folders: { id: string; name: string; revision: number }[];
+		metas: { itemId: string; data: string; revision: number }[];
 	}
 ) {
 	const request = authRequest.getStore();
@@ -356,18 +358,30 @@ export async function mergeSealed(
 				}
 				updated(count, ErrorCodes.KEY_NOT_FOUND);
 			}
-			for (const { id, name } of input.folders) {
+			// Changed on another device since the client read it.
+			const conflict = () => new HttpError(409, ErrorCodes.CONFLICT);
+			for (const { id, name, revision } of input.folders) {
 				const { count } = await tx.folder.updateMany({
-					where: { id, userId },
+					where: { id, userId, revision },
 					data: { name, revision: { increment: 1 } },
 				});
+				if (
+					count === 0 &&
+					(await tx.folder.count({ where: { id, userId } }))
+				)
+					throw conflict();
 				updated(count, ErrorCodes.FOLDER_NOT_FOUND);
 			}
-			for (const { itemId, data } of input.metas) {
+			for (const { itemId, data, revision } of input.metas) {
 				const { count } = await tx.itemUserMeta.updateMany({
-					where: { itemId, userId },
+					where: { itemId, userId, revision },
 					data: { data, revision: { increment: 1 } },
 				});
+				if (
+					count === 0 &&
+					(await tx.itemUserMeta.count({ where: { itemId, userId } }))
+				)
+					throw conflict();
 				updated(count, ErrorCodes.ITEM_NOT_FOUND);
 			}
 			// The key row lock keeps two first batches from both recording.

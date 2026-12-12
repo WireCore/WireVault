@@ -411,7 +411,8 @@ export const useVaultStore = defineStore('vault', () => {
 	/// and membership keys re-wrapped to the active key, folders and metas
 	/// sealed with the active data key, in batches; then the sealed key is
 	/// deleted. Only what the active key does not open yet is collected, so a
-	/// failed run is simply started again. Used codes of the sealed key are
+	/// failed run is simply started again; after a folder or meta changed on
+	/// another device (409 S-CF) once right away. Used codes of the sealed key are
 	/// not marked: the server marks only the active key's, and the sealed key
 	/// goes with its wraps at the end.
 	async function restoreSealed(sealedKeyId: number, secret: string) {
@@ -479,111 +480,142 @@ export const useVaultStore = defineStore('vault', () => {
 				);
 			const oldData = await dataKeyOf(oldKey, old.dataKeyWrap, old.keyId);
 			const newData = await dataKeyOf(active, activeWrap, activeKeyId);
-			const envelopes = await withProof(() => keysApi.getEnvelopes());
-			const found: Parameters<typeof keysApi.mergeSealed>[1] = {
-				grants: [],
-				membershipKeys: [],
-				folders: [],
-				metas: [],
-			};
-			for (const g of envelopes.grants) {
-				const envelope = await rewrap(
-					(account) =>
-						cryptoApi.unwrapVaultKey(
-							account,
-							g.envelope,
-							g.vaultId,
-							g.keyVersion
-						),
-					// Only to the verified public key of the open account key.
-					(key) =>
-						cryptoApi.wrapVaultKey(key, to, g.vaultId, g.keyVersion)
-				);
-				if (envelope)
-					found.grants.push({
-						vaultId: g.vaultId,
-						keyVersion: g.keyVersion,
-						envelope,
-					});
-			}
-			for (const m of envelopes.membershipKeys) {
-				const privateWrap = await rewrap(
-					(account) =>
-						cryptoApi.unwrapMembershipKey(
-							account,
-							m.privateWrap,
-							uid,
-							m.orgId,
-							m.keyId
-						),
-					(key) =>
-						cryptoApi.wrapMembershipKey(
-							key,
-							to,
-							uid,
-							m.orgId,
-							m.keyId
-						)
-				);
-				if (privateWrap)
-					found.membershipKeys.push({
-						memberId: m.memberId,
-						keyId: m.keyId,
-						privateWrap,
-					});
-			}
-			const data = await withProof(() => vaultApi.sync());
-			// Sealed again with the active data key if only the old one opens it.
-			const reseal = async (
-				kind: 'folder' | 'item-meta',
-				id: string,
-				envelope: string
-			) => {
-				const open = (key: number) =>
-					tryOpen(
-						cryptoApi
-							.openUserData(key, kind, uid, id, envelope)
-							// Opened, whatever the value (JSON null included).
-							.then((value) => ({ value }))
+			// Collects what only the old key opens and merges it in batches.
+			const mergeAll = async () => {
+				const envelopes = await withProof(() => keysApi.getEnvelopes());
+				const found: Parameters<typeof keysApi.mergeSealed>[1] = {
+					grants: [],
+					membershipKeys: [],
+					folders: [],
+					metas: [],
+				};
+				for (const g of envelopes.grants) {
+					const envelope = await rewrap(
+						(account) =>
+							cryptoApi.unwrapVaultKey(
+								account,
+								g.envelope,
+								g.vaultId,
+								g.keyVersion
+							),
+						// Only to the verified public key of the open account key.
+						(key) =>
+							cryptoApi.wrapVaultKey(
+								key,
+								to,
+								g.vaultId,
+								g.keyVersion
+							)
 					);
-				if (await open(newData)) return;
-				const opened = await open(oldData);
-				return opened
-					? cryptoApi.sealUserData(
-							newData,
-							kind,
-							uid,
-							id,
-							opened.value
-						)
-					: undefined;
+					if (envelope)
+						found.grants.push({
+							vaultId: g.vaultId,
+							keyVersion: g.keyVersion,
+							envelope,
+						});
+				}
+				for (const m of envelopes.membershipKeys) {
+					const privateWrap = await rewrap(
+						(account) =>
+							cryptoApi.unwrapMembershipKey(
+								account,
+								m.privateWrap,
+								uid,
+								m.orgId,
+								m.keyId
+							),
+						(key) =>
+							cryptoApi.wrapMembershipKey(
+								key,
+								to,
+								uid,
+								m.orgId,
+								m.keyId
+							)
+					);
+					if (privateWrap)
+						found.membershipKeys.push({
+							memberId: m.memberId,
+							keyId: m.keyId,
+							privateWrap,
+						});
+				}
+				const data = await withProof(() => vaultApi.sync());
+				// Sealed again with the active data key if only the old one opens it.
+				const reseal = async (
+					kind: 'folder' | 'item-meta',
+					id: string,
+					envelope: string
+				) => {
+					const open = (key: number) =>
+						tryOpen(
+							cryptoApi
+								.openUserData(key, kind, uid, id, envelope)
+								// Opened, whatever the value (JSON null included).
+								.then((value) => ({ value }))
+						);
+					if (await open(newData)) return;
+					const opened = await open(oldData);
+					return opened
+						? cryptoApi.sealUserData(
+								newData,
+								kind,
+								uid,
+								id,
+								opened.value
+							)
+						: undefined;
+				};
+				for (const f of data.folders.filter((f) => !f.deletedAt)) {
+					const name = await reseal('folder', f.id, f.name);
+					if (name)
+						found.folders.push({
+							id: f.id,
+							name,
+							revision: f.revision,
+						});
+				}
+				for (const m of data.metas) {
+					const sealedMeta = await reseal(
+						'item-meta',
+						m.itemId,
+						m.data
+					);
+					if (sealedMeta)
+						found.metas.push({
+							itemId: m.itemId,
+							data: sealedMeta,
+							revision: m.revision,
+						});
+				}
+				// Batches of at most MERGE_BATCH entries in all.
+				const lists = Object.values(found) as unknown[][];
+				while (lists.some((list) => list.length)) {
+					let room = MERGE_BATCH;
+					const take = <T>(list: T[]) => {
+						const part = list.splice(0, room);
+						room -= part.length;
+						return part;
+					};
+					const batch = {
+						grants: take(found.grants),
+						membershipKeys: take(found.membershipKeys),
+						folders: take(found.folders),
+						metas: take(found.metas),
+					};
+					alive();
+					await withProof(() =>
+						keysApi.mergeSealed(old.keyId, batch)
+					);
+				}
 			};
-			for (const f of data.folders.filter((f) => !f.deletedAt)) {
-				const name = await reseal('folder', f.id, f.name);
-				if (name) found.folders.push({ id: f.id, name });
-			}
-			for (const m of data.metas) {
-				const sealedMeta = await reseal('item-meta', m.itemId, m.data);
-				if (sealedMeta)
-					found.metas.push({ itemId: m.itemId, data: sealedMeta });
-			}
-			// Batches of at most MERGE_BATCH entries in all.
-			const lists = Object.values(found) as unknown[][];
-			while (lists.some((list) => list.length)) {
-				let room = MERGE_BATCH;
-				const take = <T>(list: T[]) => {
-					const part = list.splice(0, room);
-					room -= part.length;
-					return part;
-				};
-				const batch = {
-					grants: take(found.grants),
-					membershipKeys: take(found.membershipKeys),
-					folders: take(found.folders),
-					metas: take(found.metas),
-				};
-				alive();
-				await withProof(() => keysApi.mergeSealed(old.keyId, batch));
+			try {
+				await mergeAll();
+			} catch (error) {
+				// A folder or meta changed on another device after it was read:
+				// collect once more; a second conflict is reported.
+				if (errorCode(error) !== 'S-CF') throw error;
+				await mergeAll();
 			}
 			alive();
 			await withProof(() => keysApi.deleteSealed(old.keyId));
