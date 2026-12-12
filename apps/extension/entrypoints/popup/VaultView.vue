@@ -51,27 +51,35 @@
 		selected.value ? items.items.get(selected.value) : undefined
 	);
 
-	// With `activeTab`, the tab the popup was opened on.
-	async function pageMatches() {
-		const [tab] = await browser.tabs.query({
-			active: true,
-			currentWindow: true,
-		});
-		const page = tab?.url ?? '';
-		if (!/^https?:/.test(page)) return;
+	// With `activeTab`, the tab the popup was opened on; its matches follow
+	// the items, which the sync may bring after the view opened.
+	const page = browser.tabs
+		.query({ active: true, currentWindow: true })
+		.then(([tab]) => tab?.url ?? '')
+		.catch(() => '');
+	let matching = 0;
+	async function pageMatches(all: DecryptedItem[]) {
+		const mine = ++matching;
+		const url = await page;
+		if (!/^https?:/.test(url)) return;
 		const found = new Set<string>();
 		await Promise.all(
-			[...items.items.values()].flatMap((e) =>
+			all.flatMap((e) =>
 				fieldsOf(e.item)
 					.filter((f) => f.type === 'url' && str(f))
 					.map(async (f) => {
-						if (await urlMatches(str(f), f.match ?? 'domain', page))
+						if (await urlMatches(str(f), f.match ?? 'domain', url))
 							found.add(e.id);
 					})
 			)
 		);
-		onPage.value = found;
+		if (mine === matching) onPage.value = found;
 	}
+	watch(
+		() => items.items,
+		(all) => void pageMatches([...all.values()]).catch(() => {}),
+		{ immediate: true }
+	);
 
 	const openWeb = (path: string) =>
 		void browser.tabs.create({ url: props.server + path });
@@ -88,7 +96,6 @@
 		const stored = await autoLockMinutes.getValue();
 		browserOnly.value = stored === 0;
 		minutes.value = String(stored || 15);
-		await pageMatches().catch(() => {});
 	});
 	watch([minutes, browserOnly], async ([value, only]) => {
 		const n = Math.round(Number(value));
