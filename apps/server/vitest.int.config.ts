@@ -1,4 +1,8 @@
 import { defineConfig } from 'vitest/config';
+import { assertTestDatabase } from './test/helpers/testDatabase';
+
+// The tests empty tables: never against the dev or any other database.
+assertTestDatabase(process.env.DATABASE_URL);
 
 // Integration tests: the real database (`wirevault_test`, reset by
 // `npm run test:int`) and the real better-auth, no mocks.

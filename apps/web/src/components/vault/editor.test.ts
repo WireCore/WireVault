@@ -846,3 +846,50 @@ test('a url field is a link unless its value is a regular expression', () => {
 	expect(regex.find('a').exists()).toBe(false);
 	expect(regex.text()).toContain('https://bank.example/');
 });
+
+test('an empty required date, month or ssh key field is marked invalid', async () => {
+	const FieldEditor = (await import('./FieldEditor.vue')).default;
+	const ssh = {
+		privateKey: null,
+		publicKey: '',
+		fingerprint: '',
+		keyType: '',
+		comment: '',
+	};
+	const at = (type: string, value: unknown, missing?: string) =>
+		mount(FieldEditor, {
+			props: {
+				modelValue: field('f', type, value),
+				label: 'When',
+				missing,
+			},
+			global: {
+				plugins: [
+					createI18n({
+						legacy: false,
+						locale: 'en',
+						messages: { en, de },
+					}),
+				],
+			},
+		});
+	// The pickers mark their date segments; they take no aria-describedby
+	// (WireLayer gap, WIRELAYER-LUECKEN.md).
+	for (const type of ['date', 'monthYear']) {
+		const segments = (missing?: string) =>
+			at(type, '', missing).findAll('[role=spinbutton]');
+		const marked = segments('missing-f');
+		expect(marked.length, type).toBeGreaterThan(0);
+		for (const e of marked)
+			expect(e.attributes('aria-invalid'), type).toBe('true');
+		for (const e of segments())
+			expect(e.attributes('aria-invalid'), type).toBeUndefined();
+	}
+	// The ssh key: its paste box, marked and naming the note.
+	const paste = (missing?: string) =>
+		at('sshKey', ssh, missing).get('textarea[data-testid=ssh-paste]');
+	expect(paste('missing-f').attributes('aria-invalid')).toBe('true');
+	expect(paste('missing-f').attributes('aria-describedby')).toBe('missing-f');
+	expect(paste().attributes('aria-invalid')).toBeUndefined();
+	expect(paste().attributes('aria-describedby')).toBeUndefined();
+});

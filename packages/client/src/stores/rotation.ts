@@ -61,6 +61,8 @@ function backoffOf(error: unknown) {
 	const seconds = (error as ApiError).retryAfter;
 	return seconds ? seconds * 1000 : RATE_LIMIT_MS;
 }
+// What the core says when sealed data itself does not open.
+const UNREADABLE = ['DECRYPT_FAILED', 'INVALID_ENVELOPE'];
 // An item that cannot move: the UI offers to purge it, in its own vault.
 const itemError = (itemId: string, vaultId: string) =>
 	Object.assign(new Error('ROTATION_ITEM'), { itemId, vaultId });
@@ -652,7 +654,8 @@ export const useRotationStore = defineStore('rotation', () => {
 				});
 			// A stored org meta moves along, re-encrypted in the worker too.
 			// One that does not open is unreadable anyway: it goes, so it
-			// does not hold up the rotation.
+			// does not hold up the rotation. Any other failure (a freed
+			// handle, the worker) fails the item: the meta may be fine.
 			if (item.orgMeta) {
 				const { revision } = item.orgMeta;
 				const data = await crypto
@@ -664,7 +667,11 @@ export const useRotationStore = defineStore('rotation', () => {
 						item.orgMeta.itemKeyVersion,
 						version
 					)
-					.catch(() => null);
+					.catch((error: unknown) => {
+						if (UNREADABLE.includes((error as Error)?.message))
+							return null;
+						throw itemError(item.id, vaultId);
+					});
 				entry.orgMeta =
 					data === null
 						? { revision, dropped: true }

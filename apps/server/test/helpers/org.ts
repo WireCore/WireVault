@@ -5,6 +5,7 @@ import { auth as betterAuth } from '../../src/lib/auth';
 import { create as createInvite } from '../../src/services/InviteService';
 import { call } from './app';
 import { cookies } from './authFlow';
+import { assertTestDatabase } from './testDatabase';
 
 /// Organisation flows through the real better-auth plugin and the /api/v1
 /// routes, for the integration tests of organisation vaults.
@@ -54,6 +55,7 @@ export async function sessionReads(run: () => Promise<unknown>) {
 
 /// Everything the organisation tests create.
 export async function resetDatabase() {
+	assertTestDatabase(process.env.DATABASE_URL);
 	await prisma.auditEvent.deleteMany();
 	await prisma.keyRequest.deleteMany();
 	await prisma.vault.deleteMany();
