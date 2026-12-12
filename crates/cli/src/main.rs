@@ -82,12 +82,20 @@ fn main() -> ExitCode {
     }
 }
 
+/// On stderr: stdout is the event log.
+fn warn_insecure(server: &str) {
+    if let Some(warning) = api::insecure_server_warning(server) {
+        eprintln!("{warning}");
+    }
+}
+
 fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
     let pair =
         generate_key_pair().map_err(|_| Error::Other("cannot create the account key".into()))?;
     // Before the token is spent (it works only once): the file must be ours.
     let out = keyfile::create_new(path)?;
     let server = server.trim_end_matches('/');
+    warn_insecure(server);
     let done = Client::setup(server, token, &B64.encode(pair.public)).inspect_err(|_| {
         // Still empty: a retry must not find it.
         let _ = std::fs::remove_file(path);
@@ -115,6 +123,7 @@ fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
 /// error with an exit code.
 fn run(path: &Path, interval: Duration) -> Result<(), Error> {
     let file = keyfile::read(path)?;
+    warn_insecure(&file.server);
     let (stop, stopped) = mpsc::channel();
     ctrlc::set_handler(move || {
         api::STOP.store(true, Ordering::Relaxed);
