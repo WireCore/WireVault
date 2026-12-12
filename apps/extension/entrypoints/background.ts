@@ -1,12 +1,3 @@
-// SPIKE (phase 0): throwaway passkey experiment, rebuilt in phase 3
-import { storage } from 'wxt/utils/storage';
-import {
-	createCredential,
-	getAssertion,
-	fromB64url,
-	toB64url,
-	type StoredPasskey,
-} from '@@/utils/webauthn';
 import { createPinia, setActivePinia } from 'pinia';
 import type { ItemJs } from '@wirevault/core-wasm';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
@@ -50,6 +41,12 @@ import {
 	type Offer,
 	type Store,
 } from '@@/utils/saving';
+import {
+	askPasskey,
+	confirmPasskey,
+	switchOff,
+	writeCounts,
+} from '@@/utils/passkeys';
 import { receiveConnect } from '@@/utils/session';
 import { watchKey } from '@@/utils/unlocked';
 import {
@@ -60,110 +57,66 @@ import {
 	urlMatches,
 } from '@@/utils/vault';
 
-type Request =
-	| {
-			type: 'create';
-			rpId: string;
-			origin: string;
-			challenge: string;
-			userId: string;
-			userName: string;
-	  }
-	| {
-			type: 'get';
-			rpId: string;
-			origin: string;
-			challenge: string;
-			allowIds: string[];
-	  };
-
-const passkeys = storage.defineItem<StoredPasskey[]>('local:passkeys', {
-	fallback: [],
-});
-
-async function handle(req: Request) {
-	if (req.type === 'create') {
-		const r = await createCredential({
-			rpId: req.rpId,
-			origin: req.origin,
-			challenge: fromB64url(req.challenge),
-			userId: fromB64url(req.userId),
-			userName: req.userName,
-		});
-		await passkeys.setValue([...(await passkeys.getValue()), r.stored]);
-		const { x, y } = r.stored.privateKeyJwk;
-		const pub = await crypto.subtle.importKey(
-			'jwk',
-			{ kty: 'EC', crv: 'P-256', x, y },
-			{ name: 'ECDSA', namedCurve: 'P-256' },
-			true,
-			['verify']
-		);
-		return {
-			credentialId: r.stored.credentialId,
-			clientDataJSON: toB64url(r.clientDataJSON),
-			attestationObject: toB64url(r.attestationObject),
-			authenticatorData: toB64url(r.authData),
-			publicKeySpki: toB64url(
-				new Uint8Array(await crypto.subtle.exportKey('spki', pub))
-			),
-		};
-	}
-	const all = await passkeys.getValue();
-	const stored = all.find(
-		(p) =>
-			p.rpId === req.rpId &&
-			(!req.allowIds.length || req.allowIds.includes(p.credentialId))
-	);
-	if (!stored) return { notFound: true };
-	const r = await getAssertion({
-		rpId: req.rpId,
-		origin: req.origin,
-		challenge: fromB64url(req.challenge),
-		stored,
-	});
-	await passkeys.setValue(all);
-	return {
-		credentialId: stored.credentialId,
-		clientDataJSON: toB64url(r.clientDataJSON),
-		authenticatorData: toB64url(r.authenticatorData),
-		signature: toB64url(r.signature),
-		userHandle: toB64url(r.userHandle),
-	};
-}
-
 const SYNC = 'sync';
 
 // Syncing in the background (fulfils key requests, BAUPLAN 6.4); failures
-// (offline, a locked vault) wait for the next alarm.
+// (offline, a locked vault) wait for the next alarm. Passkey counters the
+// vault is behind on go with it.
 const syncNow = () =>
 	sync()
-		.then((open) => open || browser.alarms.clear(SYNC))
+		.then(async (open) => {
+			if (open) await writeCounts(useItemsStore());
+			else await browser.alarms.clear(SYNC);
+		})
 		.catch(() => {});
 
-const AUTOFILL = 'autofill';
+// The autofill and passkey scripts run on every page only once the user
+// granted `<all_urls>` (optional, asked on the first fill). The passkey
+// scripts come first, before the page's own scripts can keep the browser's
+// WebAuthn calls.
+const SCRIPTS = (
+	[
+		{
+			id: 'autofill',
+			js: ['content-scripts/autofill.js'],
+			runAt: 'document_idle',
+		},
+		{
+			id: 'passkey-main',
+			js: ['content-scripts/passkey-main.js'],
+			runAt: 'document_start',
+			world: 'MAIN',
+		},
+		{
+			id: 'passkey-relay',
+			js: ['content-scripts/passkey-relay.js'],
+			runAt: 'document_start',
+		},
+	] as const
+).map((script) => ({
+	...script,
+	js: [...script.js],
+	matches: ['http://*/*', 'https://*/*'],
+	allFrames: true,
+}));
 
-// The autofill script runs on every page only once the user granted
-// `<all_urls>` (optional, asked on the first fill).
-async function registerAutofill() {
+async function registerScripts() {
 	const granted = await browser.permissions.contains({
 		origins: ['<all_urls>'],
 	});
-	const registered = (
-		await browser.scripting.getRegisteredContentScripts({ ids: [AUTOFILL] })
-	).length;
-	if (granted && !registered)
-		await browser.scripting.registerContentScripts([
-			{
-				id: AUTOFILL,
-				matches: ['http://*/*', 'https://*/*'],
-				js: ['content-scripts/autofill.js'],
-				allFrames: true,
-				runAt: 'document_idle',
-			},
-		]);
-	else if (!granted && registered)
-		await browser.scripting.unregisterContentScripts({ ids: [AUTOFILL] });
+	const ids = SCRIPTS.map((s) => s.id);
+	const registered = new Set(
+		(await browser.scripting.getRegisteredContentScripts({ ids })).map(
+			(s) => s.id
+		)
+	);
+	const missing = SCRIPTS.filter((s) => !registered.has(s.id));
+	if (granted && missing.length)
+		await browser.scripting.registerContentScripts(missing);
+	else if (!granted && registered.size)
+		await browser.scripting.unregisterContentScripts({
+			ids: [...registered],
+		});
 }
 
 const checks = { urlMatches, isHttpDowngrade };
@@ -273,6 +226,14 @@ async function generateFrame(
 	}
 }
 
+// The vault for a passkey call: null while locked (the browser answers).
+const unlockedStore = async () => ((await opened()) ? useItemsStore() : null);
+
+// A page's WebAuthn call (utils/passkeys.ts); anything failing goes to the
+// browser.
+const passkeyFrame = <T>(run: () => Promise<T>) =>
+	run().catch(() => ({ browser: true }) as const);
+
 // The question to save what the sender's tab sent at sign-in, for its top
 // frame, or after the user's click there the write (utils/saving.ts).
 // Locked or failing: no question.
@@ -342,6 +303,9 @@ export default defineBackground(() => {
 		.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })
 		.catch(() => {});
 
+	// The phase 0 spike kept plain passkeys there.
+	void browser.storage.local.remove('passkeys').catch(() => {});
+
 	// The vault opens here from `storage.session` when needed, also after
 	// the browser stopped this service worker.
 	setActivePinia(createPinia());
@@ -370,10 +334,10 @@ export default defineBackground(() => {
 		else void onAlarm(alarm);
 	});
 	browser.idle.onStateChanged.addListener((state) => void onIdle(state));
-	const autofill = () => void registerAutofill().catch(() => {});
-	autofill();
-	browser.permissions.onAdded.addListener(autofill);
-	browser.permissions.onRemoved.addListener(autofill);
+	const scripts = () => void registerScripts().catch(() => {});
+	scripts();
+	browser.permissions.onAdded.addListener(scripts);
+	browser.permissions.onRemoved.addListener(scripts);
 	browser.tabs.onRemoved.addListener((tabId) => {
 		forget(tabId);
 		void forgetCapture(tabId);
@@ -388,7 +352,9 @@ export default defineBackground(() => {
 				.sendMessage(tab.id, { type: 'wirevault:shortcut' })
 				.catch(() => {});
 	});
-	browser.runtime.onMessage.addListener((msg: Request, sender, reply) => {
+	// Each type has its route; anything else gets no answer.
+	browser.runtime.onMessage.addListener((msg: unknown, sender, reply) => {
+		if (typeof msg !== 'object' || msg === null) return false;
 		const type = (msg as { type?: string }).type;
 		if (type === 'wirevault:connect') {
 			void receiveConnect(msg, sender).then(reply);
@@ -456,9 +422,28 @@ export default defineBackground(() => {
 			remember(sender, (msg as { user?: unknown }).user);
 			return false;
 		}
-		void handle(msg)
-			.catch((e: unknown) => ({ error: String(e) }))
-			.then(reply);
-		return true; // answer asynchronously (works in Chrome and Firefox)
+		const { request, choice } = msg as {
+			request?: unknown;
+			choice?: unknown;
+		};
+		if (type === 'wirevault:passkey') {
+			void passkeyFrame(() =>
+				askPasskey(sender, request, unlockedStore, checks)
+			).then(reply);
+			return true;
+		}
+		if (type === 'wirevault:passkey-confirm') {
+			void passkeyFrame(() =>
+				confirmPasskey(sender, request, choice, unlockedStore, checks)
+			).then(reply);
+			return true;
+		}
+		if (type === 'wirevault:passkey-off') {
+			void switchOff(sender)
+				.catch(() => {})
+				.then(() => reply(null));
+			return true;
+		}
+		return false;
 	});
 });

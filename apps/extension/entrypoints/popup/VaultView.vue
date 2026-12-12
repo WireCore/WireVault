@@ -14,6 +14,12 @@
 	import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
 	import { autoLockMinutes, touch } from '@@/utils/autoLock';
 	import { clearClipboardLater } from '@@/utils/clipboard';
+	import {
+		passkeysOff,
+		passkeysOn,
+		setPasskeysOn,
+		switchOn,
+	} from '@@/utils/passkeys';
 	import { askAgain, neverHosts } from '@@/utils/saving';
 	import { lock, urlMatches } from '@@/utils/vault';
 
@@ -29,6 +35,9 @@
 	const browserOnly = ref(false);
 	// The sites where the user said "never" to saving.
 	const never = ref<string[]>([]);
+	// "Passkeys with WireVault", and the sites where the browser answers.
+	const passkeys = ref(true);
+	const passkeysNot = ref<string[]>([]);
 
 	const haystack = (e: DecryptedItem) =>
 		fold(
@@ -99,13 +108,20 @@
 		await askAgain(host);
 		never.value = await neverHosts();
 	}
+	async function passkeysAgain(host: string) {
+		await switchOn(host);
+		passkeysNot.value = await passkeysOff();
+	}
 
 	onMounted(async () => {
 		const stored = await autoLockMinutes.getValue();
 		browserOnly.value = stored === 0;
 		minutes.value = String(stored || 15);
 		never.value = await neverHosts();
+		passkeys.value = await passkeysOn();
+		passkeysNot.value = await passkeysOff();
 	});
+	watch(passkeys, (on) => void setPasskeysOn(on));
 	watch([minutes, browserOnly], async ([value, only]) => {
 		const n = Math.round(Number(value));
 		if (!only && !(n >= 1 && n <= 240)) return;
@@ -204,6 +220,28 @@
 							:aria-label="t('neverRemove', { host })"
 							data-testid="never-remove"
 							@click="allow(host)"
+							>{{ t('remove') }}</Button
+						>
+					</li>
+				</ul>
+			</section>
+			<Checkbox v-model:checked="passkeys" data-testid="passkeys-on">{{
+				t('passkeysOn')
+			}}</Checkbox>
+			<section v-if="passkeysNot.length" class="flex flex-col gap-1">
+				<h2 class="font-medium">{{ t('passkeysOff') }}</h2>
+				<ul class="flex flex-col gap-1">
+					<li
+						v-for="host in passkeysNot"
+						:key="host"
+						class="flex items-center justify-between gap-2"
+					>
+						<span data-testid="passkeys-off-host">{{ host }}</span>
+						<Button
+							variant="secondary"
+							:aria-label="t('neverRemove', { host })"
+							data-testid="passkeys-off-remove"
+							@click="passkeysAgain(host)"
 							>{{ t('remove') }}</Button
 						>
 					</li>

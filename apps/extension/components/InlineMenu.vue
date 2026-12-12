@@ -6,6 +6,7 @@
 	import type { Candidate } from '@@/utils/candidates';
 	import type { View } from '@@/entrypoints/inline-menu.content';
 	import { useClickGate } from '@@/utils/clickGate';
+	import PasskeyDialog from './PasskeyDialog.vue';
 	import SaveDialog from './SaveDialog.vue';
 
 	// The overlay on a page's sign-in form, in the extension's shadow root
@@ -19,6 +20,9 @@
 		save: [vault: string];
 		never: [];
 		dismiss: [];
+		passkey: [id: string];
+		passkeyOff: [];
+		passkeyBrowser: [];
 	}>();
 	const { t } = useI18n();
 	const query = ref('');
@@ -190,6 +194,13 @@
 			@save="emit('save', $event)"
 			@never="emit('never')"
 			@dismiss="emit('dismiss')"
+		/>
+		<PasskeyDialog
+			v-if="view.passkey"
+			:ask="view.passkey"
+			@pick="emit('passkey', $event)"
+			@off="emit('passkeyOff')"
+			@browser="emit('passkeyBrowser')"
 		/>
 	</div>
 </template>

@@ -1,4 +1,3 @@
-// SPIKE (phase 0): throwaway passkey experiment, rebuilt in phase 3
 export type CborValue =
 	| number
 	| boolean
@@ -11,7 +10,7 @@ function head(major: number, n: number): number[] {
 	if (n < 24) return [(major << 5) | n];
 	if (n < 256) return [(major << 5) | 24, n];
 	if (n < 65536) return [(major << 5) | 25, n >> 8, n & 0xff];
-	// shortcut: no 32-bit lengths, nothing in the spike is that large
+	// shortcut: no 32-bit lengths, no attestation here is that large
 	throw new Error('CBOR value too large');
 }
 

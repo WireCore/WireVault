@@ -6,6 +6,7 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import type { DecryptedItem } from '@wirevault/client/stores/items';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { i18n } from '../utils/i18n';
+import { passkeysOff, passkeysOn } from '../utils/passkeys';
 import { neverHosts } from '../utils/saving';
 import VaultView from '../entrypoints/popup/VaultView.vue';
 import { idbItem, resetIdb } from './idbMemory';
@@ -97,4 +98,34 @@ test('the sites that never ask to save are listed and can be taken off', async (
 	await flushPromises();
 	expect(hosts()).toEqual(['shop.test']);
 	expect(await neverHosts()).toEqual(['shop.test']);
+});
+
+test('passkeys with WireVault: on by default, switched off here, and the sites switched off are listed', async () => {
+	await idbItem<string[]>('passkeysOff').setValue(['bank.example']);
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const wrapper = mount(VaultView, {
+		props: { server: 'http://localhost:8080', offline: false },
+		global: { plugins: [pinia, i18n] },
+	});
+	const input = () =>
+		wrapper.find<HTMLInputElement>('input[data-testid="passkeys-on"]');
+	await vi.waitFor(async () => {
+		await flushPromises();
+		expect(wrapper.find('[data-testid="passkeys-off-host"]').text()).toBe(
+			'bank.example'
+		);
+	});
+	expect(input().element.checked).toBe(true);
+	await input().trigger('click');
+	await vi.waitFor(async () => {
+		await flushPromises();
+		expect(await passkeysOn()).toBe(false);
+	});
+	await wrapper.find('[data-testid="passkeys-off-remove"]').trigger('click');
+	await flushPromises();
+	expect(wrapper.find('[data-testid="passkeys-off-host"]').exists()).toBe(
+		false
+	);
+	expect(await passkeysOff()).toEqual([]);
 });

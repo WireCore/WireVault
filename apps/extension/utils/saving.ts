@@ -157,7 +157,7 @@ const role = (item: ItemJs, name: string) =>
 	str(fieldsOf(item).find((f) => f.role === name));
 
 // `values` by field role, or by type for fields without one (url).
-const withValues = (item: ItemJs, values: Record<string, string>) => ({
+export const withValues = (item: ItemJs, values: Record<string, string>) => ({
 	...item,
 	sections: item.sections.map((s) => ({
 		...s,
