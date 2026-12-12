@@ -109,16 +109,33 @@ docker compose exec -T wirevault_dev sh -c 'cd /workspace && npm run zip -w @wir
 docker compose exec -T wirevault_dev sh -c 'cd /workspace && npm run lint:firefox -w @wirevault/extension'
 ```
 
+The script refuses while `apps/extension/public/icons/*.png` are still the
+generated placeholder padlocks (`WIREVAULT_ALLOW_PLACEHOLDER_ICONS=1` allows a
+local test package only).
+
+The sources zip for Mozilla is made on the host, where git is, from a clean,
+committed checkout (it fails on uncommitted changes). It holds the tracked
+files of `HEAD` only (`git archive`), so untracked or ignored local files such
+as `secrets/` or `docker-compose.override.yml` can never be in it:
+
+```bash
+scripts/extension-sources.sh
+```
+
 `apps/extension/.output/` then holds `wirevault-extension-X.Y.Z-chrome.zip`
 (Chrome and Edge), `-firefox.zip` and `-sources.zip`. Before uploading, check
 both `manifest.json` files: no `host_permissions`, no `localhost`, no test
 host; only the permissions below.
 
-`web-ext lint` must report 0 errors. Known warnings: two
-`KEY_FIREFOX_(ANDROID_)UNSUPPORTED_BY_MIN_VERSION` for
-`data_collection_permissions` (Firefox before 140 ignores the key; the
-extension keeps working from 128) and four `UNSAFE_VAR_ASSIGNMENT` for
-`innerHTML`, all inside the bundled Vue runtime, none in our code.
+Pre-upload checklist: real icons in place (the files in
+`apps/extension/public/icons/` are placeholders until replaced and the hash in
+`scripts/extension-zip.mjs` is updated or removed); manifests checked; lint
+has 0 errors; the privacy answers below match the code.
+
+`web-ext lint` must report 0 errors. Known warnings: four
+`UNSAFE_VAR_ASSIGNMENT` for `innerHTML`, all inside the bundled Vue runtime,
+none in our code. `strict_min_version` is 140 (Android 142) because
+`data_collection_permissions` needs Firefox's built-in consent step.
 
 ### Permissions
 
@@ -142,13 +159,17 @@ code).
 1. Developer dashboard, new item (later: the item's Package tab), upload
    `wirevault-extension-X.Y.Z-chrome.zip`.
 2. Store listing: use the texts below, screenshots of the popup (1280x800), the
-   128 px icon from `apps/extension/public/icons/`.
+   128 px icon (the final one, not the placeholder).
 3. Privacy tab: single purpose "Fill and save passwords from the user's own
    WireVault server". Permission justifications: the table above. Remote code:
-   no. Data use: tick "Authentication information" and "Website content" and
-   confirm the three limited-use statements, because the extension reads
-   the page's sign-in form and the user's passwords; both stay between the
-   browser and the user's own server.
+   no. Data use: tick "Authentication information" (passwords and passkeys,
+   sent end-to-end encrypted to the connected server) and "Website content"
+   (sign-in forms are read on pages the user granted access to; kept on the
+   device until the user saves). Confirm the limited-use statements: no sale,
+   no use outside the password manager, no advertising, no human reading.
+   Chrome's policy text does not say whether end-to-end encrypted data sent to
+   the user's server counts as collected and treats transmission as handling,
+   so the conservative answer is to declare it.
 4. Submit for review.
 
 ### Edge Add-ons
@@ -166,32 +187,41 @@ Availability, listing and privacy texts as above. Submit.
    `rust-toolchain.toml` and `wasm-bindgen-cli` 0.2.130), then
    `npm run build:firefox -w @wirevault/extension`. The output in
    `apps/extension/.output/firefox-mv3` equals the uploaded package.
-3. Data collection: the manifest declares `required: ["none"]`, so the form
-   shows "no data collected". That is true for the developer: nothing is sent
-   to WireCore.
+3. Data collection: the manifest declares
+   `required: ["authenticationInfo"]`. Mozilla's page defines the data
+   transmitted "outside the add-on or the local browser" and does not exempt
+   end-to-end encrypted data or the user's own server; in WireCloud mode the
+   server is WireCore's. So `none` would not be safe, and only the category
+   that clearly applies is declared (vault contents, URLs and notes are
+   ciphertext to the server). If AMO review asks for more, add it to
+   `wxt.config.ts`.
 4. Listing and privacy texts as below. Submit.
 
 ### Store texts
 
-Short description (max 132 characters): "Password manager for your own
-WireVault server: fill logins, save new ones, use passkeys. End-to-end
-encrypted."
+Short description (max 132 characters): "Password manager for WireVault
+(self-hosted or WireCloud): fill logins, save new ones, use passkeys.
+End-to-end encrypted."
 
-Description: WireVault is a zero-knowledge password manager you host yourself.
-The extension fills sign-in forms after you click a suggestion or press
-Ctrl+Shift+L, offers to save new logins, generates passwords and stores
-passkeys. Your vault is encrypted on your device; the server only ever sees
-ciphertext. You need a WireVault server (see the self-hosting guide); enter its
-address once when you connect the extension.
+Description: WireVault is a zero-knowledge password manager. The extension
+fills sign-in forms after you click a suggestion or press Ctrl+Shift+L, offers
+to save new logins, generates passwords and stores passkeys. Your vault is
+encrypted on your device; the server only ever sees ciphertext. You need a
+WireVault server, either one you host yourself (see the self-hosting guide) or
+the one WireCore operates as WireCloud; enter its address once when you
+connect the extension.
 
-Privacy statement: The extension sends data only to the WireVault server
-address the user enters, over the user's own account (encrypted vault items,
-sync metadata). Vault contents are encrypted on the device before they leave
-it. The developer receives no data: no analytics, no telemetry, no
-advertising, no third-party requests. The extension loads and runs no remote
-code. It reads the sign-in form of a page only to fill or save a login after
-the user asks for it, and it requests access to other sites only when the user
-grants it.
+Privacy statement: The extension sends data only to the WireVault server the
+user connects it to: a server the user runs, or WireCloud, which WireCore
+operates. What it sends is the vault in end-to-end encrypted form (items,
+passkeys, sync state) and the session token; the server also holds the
+account's metadata (e.g. sign-in sessions, item counts and timestamps). The
+keys never leave the device, so neither a self-hosting operator nor WireCore
+can read vault contents. The extension has no analytics, no telemetry, no
+advertising and makes no requests to third parties. It loads and runs no
+remote code. On pages where the user granted access it reads sign-in forms to
+offer filling and saving; a captured sign-in stays in the extension (session
+storage) until the user confirms saving it, and is discarded otherwise.
 
 ### CI
 

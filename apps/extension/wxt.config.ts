@@ -85,15 +85,19 @@ export default defineConfig({
 			extension_pages:
 				"script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
 		},
-		// MAIN-world content scripts need Firefox 128+ (MV3).
+		// Firefox 140 (Android 142) is the first with the built-in data
+		// consent step that `data_collection_permissions` needs.
 		browser_specific_settings: {
 			gecko: {
 				id: 'wirevault@wirecore.net',
-				strict_min_version: '128.0',
-				// Nothing leaves the device except to the user's own server;
-				// Firefox 140+ shows this at install, older ones ignore it.
-				data_collection_permissions: { required: ['none'] },
+				strict_min_version: '140.0',
+				// Vault data leaves the device end-to-end encrypted, for
+				// WireCloud to WireCore's server: declared conservatively.
+				data_collection_permissions: {
+					required: ['authenticationInfo'],
+				},
 			},
+			gecko_android: { strict_min_version: '142.0' },
 		},
 		action: { default_title: 'WireVault' },
 		// Fills the sign-in form of the page (utils/forms/fill.ts).
@@ -104,23 +108,9 @@ export default defineConfig({
 			},
 		},
 	}),
-	// Mozilla's reviewers rebuild the Firefox package from this zip: it needs
-	// the workspace packages and the Rust core, not just apps/extension.
-	zip: {
-		name: 'wirevault-extension',
-		sourcesRoot: '../..',
-		excludeSources: [
-			'target/**',
-			'db-data/**',
-			'**/dist/**',
-			'**/test-results/**',
-			'packages/core-wasm/pkg/**',
-			'docs/superpowers/**',
-			'WIRELAYER-LUECKEN.md',
-			'CLAUDE.md',
-			'BAUPLAN.md',
-		],
-	},
+	// The sources zip for Mozilla is made by scripts/extension-sources.sh from
+	// git, never from the working directory (untracked secrets).
+	zip: { name: 'wirevault-extension', zipSources: false },
 	hooks: {
 		'build:publicAssets': (_, files) => {
 			files.push({ absoluteSrc: WASM, relativeDest: 'core_bg.wasm' });
