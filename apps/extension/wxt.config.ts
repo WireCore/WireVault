@@ -31,6 +31,37 @@ const wasmUrl: Plugin = {
 	},
 };
 
+// The background never scores a password: zxcvbn and its dictionaries
+// (2.5 MB) stay out of the service worker, which the browser parses on every
+// start (the popup keeps them in chunks loaded on use). WXT builds each
+// entrypoint on its own, with `import.meta.env.ENTRYPOINT` defined.
+const noStrengthInBackground = (): Plugin => {
+	let background = false;
+	let stubbed = false;
+	return {
+		name: 'wirevault-no-strength-in-background',
+		enforce: 'pre',
+		configResolved(config) {
+			background =
+				config.define?.['import.meta.env.ENTRYPOINT'] ===
+				'"background"';
+		},
+		load(id) {
+			if (
+				background &&
+				id.endsWith('/client/src/lib/passwordStrength.ts')
+			) {
+				stubbed = true;
+				return "export const score = () => Promise.reject(new Error('passwordStrength: not in the background'));";
+			}
+		},
+		buildEnd() {
+			if (background && !stubbed)
+				throw new Error('background: passwordStrength.ts moved');
+		},
+	};
+};
+
 // The overlay's CSS in px: in a page, rem follows the page's root font size
 // (spike Q1). Values only, never selectors or data URLs (fonts).
 const remToPx = {
@@ -123,6 +154,7 @@ export default defineConfig({
 			wirelayer({ include: ['.', '../../packages/ui/src'] }),
 			tailwindcss(),
 			wasmUrl,
+			noStrengthInBackground(),
 		],
 		css: { postcss: { plugins: [remToPx] } },
 		// The overlay's shadow root is open for Playwright in the e2e build.

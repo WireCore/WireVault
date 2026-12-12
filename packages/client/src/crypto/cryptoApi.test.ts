@@ -1,5 +1,10 @@
 import { expect, test, vi } from 'vitest';
-import { createCryptoApi, cryptoApi } from './cryptoApi';
+import {
+	createCryptoApi,
+	cryptoApi,
+	setCryptoBackend,
+	type CryptoBackend,
+} from './cryptoApi';
 
 test('cryptoApi never returns a private key field', async () => {
 	// The worker answers with what the WASM export gives: a handle, no key.
@@ -22,11 +27,17 @@ test('cryptoApi never returns a private key field', async () => {
 	]);
 });
 
-test('lockAll does not start the worker when it was never started', async () => {
-	const worker = vi.fn();
-	vi.stubGlobal('Worker', worker);
+test('lockAll does not start the crypto backend when it was never started', async () => {
+	const backend = vi.fn(async () => undefined);
+	const start = vi.fn(() => backend as CryptoBackend);
+	setCryptoBackend(start);
 	await cryptoApi.lockAll();
-	expect(worker).not.toHaveBeenCalled();
+	expect(start).not.toHaveBeenCalled();
+	// Once started, lockAll reaches it.
+	await cryptoApi.releaseKey(1);
+	await cryptoApi.lockAll();
+	expect(start).toHaveBeenCalledOnce();
+	expect(backend).toHaveBeenLastCalledWith({ type: 'lockAll', args: [] });
 });
 
 test('the organisation key calls reach the worker as handles and envelopes only', async () => {

@@ -68,10 +68,10 @@ let opening: Promise<boolean> | undefined;
 /// if it is open.
 export function restore(): Promise<boolean> {
 	if (useVaultStore().status === 'unlocked') return Promise.resolve(true);
-	return (opening ??= open().finally(() => (opening = undefined)));
+	return (opening ??= openUnlocked().finally(() => (opening = undefined)));
 }
 
-async function open() {
+async function openUnlocked() {
 	const [current, key] = await Promise.all([
 		connection.getValue(),
 		loadKey(),
@@ -80,7 +80,10 @@ async function open() {
 	signedIn(current);
 	const keys = await getMyKeys();
 	if (!keys) throw new Error('K-NF');
-	const handle = await call<number>('importKey', key);
+	// The backend holds its own copy (WASM memory, or the worker's clone).
+	const handle = await call<number>('importKey', key).finally(() =>
+		key.fill(0)
+	);
 	try {
 		// KEY_MISMATCH: the account key changed meanwhile (recovery,
 		// rotation): unlock again.

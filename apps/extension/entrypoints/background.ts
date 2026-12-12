@@ -307,8 +307,12 @@ export default defineBackground(() => {
 		.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })
 		.catch(() => {});
 
-	// The phase 0 spike kept plain passkeys there.
-	void browser.storage.local.remove('passkeys').catch(() => {});
+	// Content scripts can read `storage.local`: the phase 0 spike kept plain
+	// passkeys there, versions before the move to IndexedDB (utils/idb.ts)
+	// the token and the offline copy.
+	void browser.storage.local
+		.remove(['passkeys', 'connection', 'cache'])
+		.catch(() => {});
 
 	// The vault opens here from `storage.session` when needed, also after
 	// the browser stopped this service worker.

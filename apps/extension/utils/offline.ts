@@ -24,8 +24,22 @@ export const isOffline = () => offline;
 const answer = (body: string) =>
 	new Response(body, { headers: { 'content-type': 'application/json' } });
 
+// A gateway's answer for a server that is not there counts as offline.
+const GATEWAY = [502, 503, 504];
+
 /// `fetch` for every API call of the client (`createClient({ fetch })`).
+/// `cache: 'no-store'` asks the server even while the copy is fresh.
 export async function cachedFetch(
+	input: RequestInfo | URL,
+	init?: RequestInit
+): Promise<Response> {
+	const response = await viaCopy(input, init);
+	// The session ended: its copy (with the password wrap) goes too.
+	if (response.status === 401) await cache.removeValue();
+	return response;
+}
+
+async function viaCopy(
 	input: RequestInfo | URL,
 	init?: RequestInit
 ): Promise<Response> {
@@ -45,12 +59,17 @@ export async function cachedFetch(
 	const copy = new Map(Object.entries((await cache.getValue()) ?? {})).get(
 		path
 	);
-	if (copy && Date.now() - copy.at < FRESH_MS) return answer(copy.body);
+	if (copy && init?.cache !== 'no-store' && Date.now() - copy.at < FRESH_MS)
+		return answer(copy.body);
 	let response: Response;
 	try {
 		response = await fetch(input, init);
 	} catch (error) {
 		if (!copy) throw error;
+		offline = true;
+		return answer(copy.body);
+	}
+	if (copy && GATEWAY.includes(response.status)) {
 		offline = true;
 		return answer(copy.body);
 	}

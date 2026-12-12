@@ -205,3 +205,43 @@ test('the connected WireVault web app itself gets no overlay, no entries, no gen
 		password: 'Secret-1',
 	});
 });
+
+test('filling a login with a one-time code copies the code and schedules emptying the clipboard in 30 s', async () => {
+	const written: unknown[] = [];
+	Object.assign(fakeBrowser, {
+		offscreen: {
+			createDocument: async () => {},
+			closeDocument: async () => {},
+		},
+	});
+	vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockImplementation(
+		async (message: unknown) => void written.push(message)
+	);
+	expect(await send({ type: 'wirevault:fill', id: 'bank' })).toMatchObject({
+		user: 'ann',
+		copied: true,
+	});
+	expect(written).toEqual([
+		{
+			type: 'wirevault:write-clipboard',
+			text: expect.stringMatching(/^\d{6}$/),
+		},
+	]);
+	expect(
+		(await fakeBrowser.alarms.get('clipboard'))?.scheduledTime
+	).toBeCloseTo(Date.now() + 30_000, -3);
+});
+
+test('the start removes what older versions kept in storage.local: token, offline copy, spike passkeys', async () => {
+	await fakeBrowser.storage.local.set({
+		connection: { token: 'tok.sig' },
+		cache: { '/api/v1/sync': { at: 1, body: '{}' } },
+		passkeys: [],
+	});
+	background.main();
+	await vi.waitFor(async () =>
+		expect(await fakeBrowser.storage.local.get(null)).toEqual({
+			server: SERVER,
+		})
+	);
+});

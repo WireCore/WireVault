@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { cache } from '../utils/offline';
+import { setFetch } from '@wirevault/client/lib/http';
+import { cache, cachedFetch } from '../utils/offline';
 import {
 	connect,
 	connection,
@@ -125,6 +126,34 @@ test('status: a refused token (401) means the session expired; the server stays 
 	expect(await connection.getValue()).toBeNull();
 	expect(await server.getValue()).toBe(SERVER);
 	expect(await status()).toEqual({ server: SERVER, state: 'disconnected' });
+});
+
+test('status asks the server even with a fresh offline copy; a 401 forgets the copy too', async () => {
+	await server.setValue(SERVER);
+	await connection.setValue({
+		server: SERVER,
+		token: 't',
+		sessionId: 's1',
+		userId: 'u1',
+	});
+	setFetch(cachedFetch);
+	try {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Response.json({ keyId: 1 }))
+		);
+		expect(await status()).toEqual({ server: SERVER, state: 'connected' });
+		expect(await cache.getValue()).not.toBeNull();
+		// Revoked meanwhile, within the 30 s of the copy.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Response.json({ code: 'A-NA' }, { status: 401 }))
+		);
+		expect(await status()).toEqual({ server: SERVER, state: 'expired' });
+		expect(await cache.getValue()).toBeNull();
+	} finally {
+		setFetch(undefined);
+	}
 });
 
 test('disconnect ends the session at the server with its own token and forgets everything', async () => {

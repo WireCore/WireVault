@@ -13,8 +13,17 @@ function run<T>(
 		request.onerror = () => reject(request.error ?? new Error('INDEXEDDB'));
 		request.onsuccess = () => {
 			const db = request.result;
-			const tx = db.transaction('values', mode);
-			const result = op(tx.objectStore('values'));
+			let tx: IDBTransaction;
+			let result: IDBRequest;
+			try {
+				tx = db.transaction('values', mode);
+				result = op(tx.objectStore('values'));
+			} catch (error) {
+				// No such store (the database was made elsewhere): fail, not hang.
+				db.close();
+				reject(error instanceof Error ? error : new Error('INDEXEDDB'));
+				return;
+			}
 			// Committed, so the next read sees it.
 			tx.oncomplete = () => {
 				db.close();
