@@ -197,10 +197,8 @@ Availability, listing and privacy texts as above. Submit.
    `wirevault-extension-X.Y.Z-firefox.zip`.
 2. Answer "Do you need to submit source code" with yes and upload
    `-sources.zip`. Build instructions for the review notes:
-   `npm ci`, `scripts/build-wasm.sh` (needs the Rust toolchain from
-   `rust-toolchain.toml` and `wasm-bindgen-cli` 0.2.130), then
-   `npm run build:firefox -w @wirevault/extension`. The output in
-   `apps/extension/.output/firefox-mv3` equals the uploaded package.
+   the steps under "Building from the sources zip" below. The output in
+   `apps/extension/.output/firefox-mv3` equals the uploaded package, except for build paths inside `core_bg.wasm`.
 3. Data collection: the manifest declares
    `required: ["authenticationInfo"]`. Mozilla's page defines the data
    transmitted "outside the add-on or the local browser" and does not exempt
@@ -210,6 +208,32 @@ Availability, listing and privacy texts as above. Submit.
    ciphertext to the server). If AMO review asks for more, add it to
    `wxt.config.ts`.
 4. Listing and privacy texts as below. Submit.
+
+### Building from the sources zip
+
+Tested once in the dev container (Debian bookworm, Rust 1.96 with the
+`wasm32-unknown-unknown` target from `rust-toolchain.toml`,
+`wasm-bindgen-cli` 0.2.130, Node 26; the container has no `unzip`, so the zip
+was unpacked on the host). In an empty directory:
+
+```bash
+unzip wirevault-extension-X.Y.Z-sources.zip
+npm ci --ignore-scripts
+scripts/build-wasm.sh
+npm run postinstall -w @wirevault/extension
+npm run build:firefox -w @wirevault/extension
+```
+
+The order matters. A plain `npm ci` fails: its `postinstall` runs
+`wxt prepare`, and `wxt.config.ts` resolves
+`@wirevault/core-wasm/core_bg.wasm`, which exists only after
+`scripts/build-wasm.sh`. `--ignore-scripts` also skips the server's Prisma
+`postinstall`, which downloads engines (network) and which the extension does
+not need. `build-wasm.sh` needs network once for the Cargo crates, and `npm
+ci` for the npm packages. Result: every file of `.output/firefox-mv3` is
+identical to the uploaded package except `core_bg.wasm`, which differs
+(build paths are embedded in it); the Rust build is not byte-reproducible
+across directories.
 
 ### Store texts
 
@@ -251,7 +275,7 @@ Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
 - Docker Hub and GHCR show the tags listed above.
 - The CLI image `wirecore/wirevault-cli` and the binary are built and pushed
   by hand (see above), and `docker run --rm wirecore/wirevault-cli:<tag>
-  --version` prints the release version, and the architectures match what
+--version` prints the release version, and the architectures match what
   you pushed (a plain `docker build` gives one).
 - `docker buildx imagetools inspect wirecore/wirevault:<tag>` lists both
   architectures.
