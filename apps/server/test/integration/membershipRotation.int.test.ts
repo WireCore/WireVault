@@ -22,6 +22,7 @@ import {
 	account,
 	api,
 	createOrg,
+	createOrgVault,
 	grantOrgKeys,
 	join,
 	memberId,
@@ -370,6 +371,51 @@ test('an incomplete set is K-SET, a wrong key id M-VER, a stale org key RO-ORD, 
 	}
 	expect(await snapshot()).toEqual(before);
 	expect(before.events).toHaveLength(0);
+});
+
+test('a rotation too large for one request sends vault grants ahead in pages; only those for its own new key count', async () => {
+	const ctx = await setup();
+	const { ada, orgId, adaId } = ctx;
+	const second = await createOrgVault(ada, orgId);
+	expect(second.statusCode).toBe(201);
+	await loseHolder(ctx);
+	await rekey(ctx);
+	const envs = await envelopesOf(ada, orgId);
+	expect(envs.vaultGrants).toHaveLength(2);
+	const rewrap = (grants: Envelopes['vaultGrants']) =>
+		grants.map((g) => ({ ...g, envelope: NEW }));
+	const [ahead, rest] = [
+		rewrap(envs.vaultGrants.slice(0, 1)),
+		rewrap(envs.vaultGrants.slice(1)),
+	];
+	const stage = (publicKey: string, vaultGrants: unknown[], keyId = 2) =>
+		api(
+			'POST',
+			`/api/v1/orgs/${orgId}/membership-key/rotate/vault-grants`,
+			ada,
+			{ keyId, publicKey, vaultGrants }
+		);
+
+	// Not the next key id; a grant that is not hers.
+	expect(codeOf(await stage(pub(20), ahead, 3))).toEqual([409, 'M-VER']);
+	expect(
+		codeOf(await stage(pub(20), [{ ...ahead[0], vaultId: uuid7() }]))
+	).toEqual([409, 'K-SET']);
+	// Sent ahead for another new key (an earlier try): it does not count.
+	expect((await stage(pub(21), ahead)).statusCode).toBe(204);
+	const body = bodyFor(envs, { vaultGrants: rest });
+	expect(codeOf(await rotate(ada, orgId, body))).toEqual([409, 'K-SET']);
+	expect((await keyOf(adaId)).keyId).toBe(1);
+
+	// Sent ahead for this key: the rotation takes the page and its own rest.
+	expect((await stage(pub(20), ahead)).statusCode).toBe(204);
+	expect(await prisma.membershipRewrap.count()).toBe(1);
+	expect((await rotate(ada, orgId, body)).statusCode).toBe(204);
+	expect(
+		(await envelopesOf(ada, orgId)).vaultGrants.map((g) => g.envelope)
+	).toEqual([NEW, NEW]);
+	expect(await keyOf(adaId)).toMatchObject({ keyId: 2, stale: false });
+	expect(await prisma.membershipRewrap.count()).toBe(0);
 });
 
 test('after org key rotation and membership rotation the old org key opens neither the new recovery wrap nor anything wrapped to the new membership key', async () => {

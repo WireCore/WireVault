@@ -203,12 +203,12 @@ test('user creates one private data vault', async () => {
 	const carol = await account('carol');
 	let winner: Awaited<ReturnType<typeof createDataVault>> | undefined;
 	const transaction = prisma.$transaction.bind(prisma);
-	const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (
-		...args: unknown[]
-	) => {
-		winner = await createDataVault(carol);
-		return (transaction as (...a: unknown[]) => unknown)(...args);
-	}) as typeof prisma.$transaction);
+	const spy = vi
+		.spyOn(prisma, '$transaction')
+		.mockImplementationOnce(async (...args: unknown[]) => {
+			winner = await createDataVault(carol);
+			return (transaction as (...a: unknown[]) => unknown)(...args);
+		});
 	const loser = await createDataVault(carol);
 	spy.mockRestore();
 	expect(winner?.statusCode).toBe(201);

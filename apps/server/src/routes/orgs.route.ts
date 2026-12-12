@@ -9,6 +9,7 @@ import {
 	getEnvelopes,
 	rotate,
 	setRecoveryWrap,
+	stageVaultGrants,
 } from 'services/MembershipKeyService';
 import {
 	createOrgKeys,
@@ -33,6 +34,21 @@ const params = {
 	properties: { orgId: { type: 'string', maxLength: 64 } },
 };
 const publicKey = { type: 'string', maxLength: 64 };
+/// Member vault grants of a membership key rotation, re-wrapped.
+const vaultGrantsSchema = {
+	type: 'array',
+	maxItems: 5000,
+	items: {
+		type: 'object',
+		required: ['vaultId', 'keyVersion', 'envelope'],
+		additionalProperties: false,
+		properties: {
+			vaultId: { type: 'string', maxLength: 64 },
+			keyVersion: version,
+			envelope: wrapped,
+		},
+	},
+};
 const keyId = { type: 'integer', enum: [1] };
 const membership = {
 	type: 'object',
@@ -263,6 +279,51 @@ export default (fastify: FastifyInstance) => {
 			)
 	);
 
+	// Vault grants of a membership key rotation, sent ahead in pages.
+	fastify.post<
+		Params & {
+			Body: {
+				keyId: number;
+				publicKey: string;
+				vaultGrants: {
+					vaultId: string;
+					keyVersion: number;
+					envelope: string;
+				}[];
+			};
+		}
+	>(
+		'/api/v1/orgs/:orgId/membership-key/rotate/vault-grants',
+		{
+			bodyLimit: 4 * 1024 * 1024,
+			schema: {
+				params,
+				body: {
+					type: 'object',
+					required: ['keyId', 'publicKey', 'vaultGrants'],
+					additionalProperties: false,
+					properties: {
+						keyId: version,
+						publicKey,
+						vaultGrants: vaultGrantsSchema,
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const { userId, keyId } = await requireUnlocked(request);
+			await authRequest.run(request, () =>
+				stageVaultGrants(
+					userId,
+					keyId,
+					request.params.orgId,
+					request.body
+				)
+			);
+			return reply.status(204).send();
+		}
+	);
+
 	fastify.post<
 		Params & {
 			Body: {
@@ -286,9 +347,8 @@ export default (fastify: FastifyInstance) => {
 	>(
 		'/api/v1/orgs/:orgId/membership-key/rotate',
 		{
-			// shortcut: one request re-wraps every grant of the member (at most
-			// 5000 vault grants, about 600 bytes each); batch it if members
-			// grow past that.
+			// At most 5000 vault grants, about 600 bytes each; more are sent
+			// ahead in pages (`…/rotate/vault-grants`).
 			bodyLimit: 4 * 1024 * 1024,
 			schema: {
 				params,
@@ -318,20 +378,7 @@ export default (fastify: FastifyInstance) => {
 								envelope: wrapped,
 							},
 						},
-						vaultGrants: {
-							type: 'array',
-							maxItems: 5000,
-							items: {
-								type: 'object',
-								required: ['vaultId', 'keyVersion', 'envelope'],
-								additionalProperties: false,
-								properties: {
-									vaultId: { type: 'string', maxLength: 64 },
-									keyVersion: version,
-									envelope: wrapped,
-								},
-							},
-						},
+						vaultGrants: vaultGrantsSchema,
 						teamKeyGrants: {
 							type: 'array',
 							maxItems: 1000,

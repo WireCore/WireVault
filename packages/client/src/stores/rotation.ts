@@ -38,6 +38,9 @@ const WAIT = ['RO-RUN', 'RO-ORD'];
 // A membership rotation against a sync that was behind (an envelope came or
 // went, another device rotated, the policy changed): reload, try once more.
 const RELOAD = ['K-SET', 'M-VER', 'RO-VER', 'RC-OFF'];
+// Vault grants per request of a membership rotation (the server takes
+// 5000, about 600 bytes each); more go ahead in pages.
+const MEMBERSHIP_PAGE = 2000;
 
 type Recipient = {
 	granteeType: string;
@@ -474,11 +477,23 @@ export const useRotationStore = defineStore('rotation', () => {
 				orgId,
 				keyId
 			);
+			const publicKey = toB64(pair.publicKey);
+			while (vaultGrants.length > MEMBERSHIP_PAGE) {
+				const page = vaultGrants.splice(0, MEMBERSHIP_PAGE);
+				alive(mine);
+				await proven(() =>
+					orgApi.stageMembershipVaultGrants(orgId, {
+						keyId,
+						publicKey,
+						vaultGrants: page,
+					})
+				);
+			}
 			alive(mine);
 			await proven(() =>
 				orgApi.rotateMembershipKey(orgId, {
 					keyId,
-					publicKey: toB64(pair.publicKey),
+					publicKey,
 					privateWrap,
 					recovery,
 					vaultGrants,

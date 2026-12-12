@@ -151,6 +151,18 @@ export const membershipEnvelopes = (orgId: string) =>
 		orgKeyGrants: OrgWrap[];
 	}>(`${org(orgId)}/membership-key/envelopes`);
 
+/// Vault grants of a membership rotation too large for one request, wrapped
+/// to the new key `publicKey` (`keyId`: current + 1) and sent ahead in pages;
+/// `rotateMembershipKey` to that key then sends the rest.
+export const stageMembershipVaultGrants = (
+	orgId: string,
+	body: { keyId: number; publicKey: string; vaultGrants: VaultWrap[] }
+) =>
+	apiFetch<void>(`${org(orgId)}/membership-key/rotate/vault-grants`, {
+		method: 'POST',
+		body,
+	});
+
 /// A new own membership key (`keyId`: current + 1, 409 M-VER) with exactly
 /// every envelope of `membershipEnvelopes` re-wrapped (409 K-SET); `recovery`
 /// while recovery is on. 409 RO-ORD while the org key is stale.

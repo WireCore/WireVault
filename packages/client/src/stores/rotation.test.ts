@@ -58,6 +58,7 @@ const orgApi = vi.hoisted(() => ({
 	listMembers: vi.fn(),
 	membershipEnvelopes: vi.fn(),
 	rotateMembershipKey: vi.fn(),
+	stageMembershipVaultGrants: vi.fn(),
 }));
 // The stores the engine reads, as plain fakes; `openVaultKeys` is the real
 // one (wired up below), so the vault key link rules run for real.
@@ -1763,6 +1764,49 @@ test('departed admin: the engine rotates the own stale membership key first (no 
 			'ROTATION_RECIPIENTS'
 		);
 	}
+});
+
+test('membership rotation sends vault grants beyond one request ahead in pages of 2000 to the same new key', async () => {
+	staleMembership();
+	const grants = Array.from({ length: 4500 }, (_, i) => ({
+		vaultId: `v${i}`,
+		keyVersion: 1,
+		envelope: 'K1',
+	}));
+	orgApi.membershipEnvelopes.mockResolvedValue({
+		vaultGrants: grants,
+		teamKeyGrants: [],
+		orgKeyGrants: [],
+	});
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	const pages = orgApi.stageMembershipVaultGrants.mock.calls as [
+		string,
+		{
+			keyId: number;
+			publicKey: string;
+			vaultGrants: { vaultId: string }[];
+		},
+	][];
+	const [[, body]] = orgApi.rotateMembershipKey.mock.calls as [
+		string,
+		{ publicKey: string; vaultGrants: { vaultId: string }[] },
+	][];
+	expect(
+		pages.map(([orgId, p]) => [orgId, p.keyId, p.vaultGrants.length])
+	).toEqual([
+		['o1', 2, 2000],
+		['o1', 2, 2000],
+	]);
+	expect(pages.every(([, p]) => p.publicKey === body.publicKey)).toBe(true);
+	expect(body.vaultGrants).toHaveLength(500);
+	expect(
+		[...pages.flatMap(([, p]) => p.vaultGrants), ...body.vaultGrants].map(
+			(g) => g.vaultId
+		)
+	).toEqual(grants.map((g) => g.vaultId));
+	expect(handles.size).toBe(0);
 });
 
 test('membership rotation re-wraps vault, team and org key envelopes and adds a recovery wrap to the current org key; K-SET reloads and retries', async () => {
