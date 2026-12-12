@@ -215,18 +215,44 @@ test('the user name of a first step narrows the second step for 5 minutes, per t
 		{ id: '2', title: 'B', user: 'bob', downgrade: false },
 	];
 	const top = 'https://bank.example/step1';
+	const step2 = sender(
+		'https://bank.example/step2',
+		0,
+		'https://bank.example/step2'
+	);
 	// A foreign frame names no user.
 	remember(sender('https://ads.test/', 3, top), 'ann');
-	expect(recall(7)).toBeUndefined();
+	expect(recall(step2)).toBeUndefined();
 	remember(sender(top, 0, top), ' bob ');
-	expect(preferUser(list, recall(7)).map((c) => c.id)).toEqual(['2']);
-	expect(recall(8)).toBeUndefined();
+	expect(preferUser(list, recall(step2)).map((c) => c.id)).toEqual(['2']);
+	expect(
+		recall({ ...step2, tab: { id: 8, url: step2.url } } as typeof step2)
+	).toBeUndefined();
 	// A name no entry has narrows nothing.
 	expect(preferUser(list, 'eve')).toEqual(list);
 	vi.setSystemTime(1_000_000 + 5 * 60_000 + 1);
-	expect(recall(7)).toBeUndefined();
+	expect(recall(step2)).toBeUndefined();
 	remember(sender(top, 0, top), 'ann');
-	expect(recall(7)).toBe('ann');
+	expect(recall(step2)).toBe('ann');
 	forget(7);
-	expect(recall(7)).toBeUndefined();
+	expect(recall(step2)).toBeUndefined();
+});
+
+test('the remembered user name stays with its site: another site in the tab is not narrowed', () => {
+	const at = (url: string) => sender(url, 0, url);
+	remember(at('https://a.test/login'), 'me@mail.test');
+	expect(recall(at('https://b.test/login'))).toBeUndefined();
+	// A lookalike or another site under a public suffix is another site.
+	expect(recall(at('https://a.test.evil.test/'))).toBeUndefined();
+	remember(at('https://x.github.io/'), 'me');
+	expect(recall(at('https://y.github.io/'))).toBeUndefined();
+	// The second step on the same site, also on another host of it.
+	remember(at('https://accounts.a.test/step1'), 'me@mail.test');
+	expect(recall(at('https://accounts.a.test/step2'))).toBe('me@mail.test');
+	expect(recall(at('https://login.a.test/password'))).toBe('me@mail.test');
+	// Its frames ask with the top page's site.
+	expect(recall(sender('https://login.a.test/f', 2, 'https://a.test/'))).toBe(
+		'me@mail.test'
+	);
+	forget(7);
 });
