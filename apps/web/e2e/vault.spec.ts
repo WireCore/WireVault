@@ -4,10 +4,10 @@ import { dumpAllRows, assertE2eDatabase } from './database';
 import {
 	ADMIN,
 	MASTER_PASSWORD,
-	quietStart,
 	begin,
 	link,
 	newItem,
+	quietStart,
 	readCodesAndContinue,
 	reopen,
 	row,
@@ -17,6 +17,7 @@ import {
 	submitCredentials,
 	test,
 	unlock,
+	vaultLoaded,
 	watchCsp,
 } from './helpers';
 
@@ -256,7 +257,7 @@ test('lock clears the DOM: no item title or field value remains', async () => {
 
 	// Lock from the detail view, too.
 	await unlock(page, MASTER_PASSWORD);
-	await expect(page.getByTestId('new-item')).toBeVisible();
+	await vaultLoaded(page);
 	await row(page, TITLE).click();
 	await page.getByRole('button', { name: 'Lock' }).click();
 	await expect(page).toHaveURL(/\/unlock$/);

@@ -4,8 +4,8 @@ import { assertE2eDatabase } from './database';
 import {
 	ADMIN,
 	MASTER_PASSWORD,
-	quietStart,
 	begin,
+	quietStart,
 	readCodesAndContinue,
 	setMasterPassword,
 	shot,
@@ -13,6 +13,7 @@ import {
 	submitCredentials,
 	test,
 	unlock,
+	vaultLoaded,
 	watchCsp,
 } from './helpers';
 
@@ -58,7 +59,7 @@ const sessions = (page: Page) =>
 async function signInAndUnlock(page: Page) {
 	await signIn(page, ADMIN);
 	await unlock(page, MASTER_PASSWORD);
-	await expect(page.getByTestId('new-item')).toBeVisible();
+	await vaultLoaded(page);
 }
 async function toSessions(page: Page) {
 	await begin(page);

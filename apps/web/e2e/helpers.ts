@@ -187,11 +187,7 @@ export async function readCodesAndContinue(page: Page) {
 	await page.getByText('I have stored the codes safely').click();
 	await page.getByRole('button', { name: 'Continue' }).click();
 	await expect(page).toHaveURL(/\/$/);
-	// The first unlock's sync creates the private vault, and the sidebar grows
-	// above its links and buttons. Firefox can split a click across that
-	// re-render (pressed on one element, released on another, so nothing
-	// happens): wait until the vault is there (it enables "New item").
-	await expect(page.getByTestId('new-item')).toBeEnabled();
+	await vaultLoaded(page);
 	return codes;
 }
 
@@ -206,6 +202,15 @@ export async function unlock(page: Page, password: string) {
 	await page.getByRole('button', { name: 'Unlock' }).click();
 }
 
+// The vault view's first load is done. Until then the sidebar's vault list
+// (empty at mount; the first unlock even creates the private vault) grows
+// above its links and buttons, and Firefox can split a click across that
+// re-render: pressed on one element, released on another, so nothing
+// happens. Wait for this before the first click after landing in the vault.
+export async function vaultLoaded(page: Page) {
+	await expect(page.locator('[data-loaded="true"]')).toBeVisible();
+}
+
 // Vault view helpers shared by the vault and transfer specs.
 export const list = (page: Page) => page.getByRole('list', { name: 'Items' });
 export const row = (page: Page, title: string) =>
@@ -214,14 +219,14 @@ export const row = (page: Page, title: string) =>
 export async function reopen(page: Page) {
 	await page.reload();
 	await unlock(page, MASTER_PASSWORD);
-	await expect(page.getByTestId('new-item')).toBeVisible();
+	await vaultLoaded(page);
 }
 // A page load locks the vault; the session cookie stays. Unlocking syncs,
 // which also fulfils key requests and sets up recovery wraps.
 export async function begin(page: Page, password = MASTER_PASSWORD) {
 	await page.goto('/');
 	await unlock(page, password);
-	await expect(page.getByTestId('new-item')).toBeVisible();
+	await vaultLoaded(page);
 }
 export async function newItem(page: Page, type: string, title: string) {
 	await page.getByTestId('new-item').selectOption(type);

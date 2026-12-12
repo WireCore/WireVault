@@ -31,6 +31,7 @@ import {
 	signIn,
 	test,
 	unlock,
+	vaultLoaded,
 	watchCsp,
 } from './helpers';
 
@@ -271,7 +272,7 @@ test('with only the provisioner running, the member signs in and opens the Ops v
 	const m = await newPage(browser);
 	await signIn(m, MEMBER);
 	await unlock(m, MASTER_PASSWORD);
-	await expect(m.getByTestId('new-item')).toBeVisible();
+	await vaultLoaded(m);
 	await expect(async () => {
 		await begin(m);
 		await expect(group(m).getByRole('button', { name: VAULT })).toBeVisible(
@@ -303,7 +304,7 @@ test('with only the provisioner running, the member signs in and opens the Ops v
 test('the admin removes the provisioner and the running process ends with exit code 3', async () => {
 	await signIn(a, ADMIN);
 	await unlock(a, MASTER_PASSWORD);
-	await expect(a.getByTestId('new-item')).toBeVisible();
+	await vaultLoaded(a);
 	await openOrg(a, ORG);
 	await provisionerRow(a).getByTestId('member-remove').click();
 	await a
