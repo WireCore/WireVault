@@ -1,0 +1,179 @@
+<script lang="ts" setup>
+	import { computed, onMounted, ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Checkbox,
+		Field,
+		Input,
+	} from '@wirecore/wirelayer-vue';
+	import type { DecryptedItem } from '@wirevault/client/stores/items';
+	import { useItemsStore } from '@wirevault/client/stores/items';
+	import ItemFields from '@wirevault/ui/ItemFields.vue';
+	import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
+	import { autoLockMinutes, touch } from '@@/utils/autoLock';
+	import { clearClipboardLater } from '@@/utils/clipboard';
+	import { lock, urlMatches } from '@@/utils/vault';
+
+	// The unlocked vault: search, the current page's items first, details.
+	const props = defineProps<{ server: string; offline: boolean }>();
+	const { t } = useI18n();
+	const items = useItemsStore();
+	const query = ref('');
+	const selected = ref<string | null>(null);
+	// Items whose URL fits the current tab.
+	const onPage = ref(new Set<string>());
+	const minutes = ref('15');
+	const browserOnly = ref(false);
+
+	const haystack = (e: DecryptedItem) =>
+		fold(
+			[
+				e.item.title,
+				...fieldsOf(e.item)
+					.filter((f) => ['text', 'url', 'email'].includes(f.type))
+					.map((f) => str(f)),
+			].join('\n')
+		);
+	const list = computed(() => {
+		const needle = fold(query.value.trim());
+		const first = (e: DecryptedItem) => Number(onPage.value.has(e.id));
+		return [...items.items.values()]
+			.filter((e) => !e.deletedAt && haystack(e).includes(needle))
+			.sort(
+				(a, b) =>
+					first(b) - first(a) ||
+					a.item.title.localeCompare(b.item.title)
+			);
+	});
+	const entry = computed(() =>
+		selected.value ? items.items.get(selected.value) : undefined
+	);
+
+	// With `activeTab`, the tab the popup was opened on.
+	async function pageMatches() {
+		const [tab] = await browser.tabs.query({
+			active: true,
+			currentWindow: true,
+		});
+		const page = tab?.url ?? '';
+		if (!/^https?:/.test(page)) return;
+		const found = new Set<string>();
+		await Promise.all(
+			[...items.items.values()].flatMap((e) =>
+				fieldsOf(e.item)
+					.filter((f) => f.type === 'url' && str(f))
+					.map(async (f) => {
+						if (await urlMatches(str(f), f.match ?? 'domain', page))
+							found.add(e.id);
+					})
+			)
+		);
+		onPage.value = found;
+	}
+
+	const openWeb = (path: string) =>
+		void browser.tabs.create({ url: props.server + path });
+	function show(id: string) {
+		selected.value = id;
+		void touch();
+	}
+	function copied() {
+		void clearClipboardLater();
+		void touch();
+	}
+
+	onMounted(async () => {
+		const stored = await autoLockMinutes.getValue();
+		browserOnly.value = stored === 0;
+		minutes.value = String(stored || 15);
+		await pageMatches().catch(() => {});
+	});
+	watch([minutes, browserOnly], async ([value, only]) => {
+		const n = Math.round(Number(value));
+		if (!only && !(n >= 1 && n <= 240)) return;
+		await autoLockMinutes.setValue(only ? 0 : n);
+		await touch();
+	});
+</script>
+
+<template>
+	<section class="flex flex-col gap-3" data-testid="vault">
+		<div class="flex gap-2">
+			<Button variant="secondary" data-testid="lock" @click="lock()">{{
+				t('lock')
+			}}</Button>
+			<Button variant="secondary" @click="openWeb('/')">{{
+				t('openWeb')
+			}}</Button>
+		</div>
+		<Alert v-if="offline" status="warn" data-testid="offline">{{
+			t('offline')
+		}}</Alert>
+
+		<article
+			v-if="entry"
+			class="flex flex-col gap-4"
+			data-testid="item-detail"
+		>
+			<Button variant="secondary" @click="selected = null">{{
+				t('back')
+			}}</Button>
+			<h2 class="text-lg font-semibold">
+				{{ entry.item.title || t('vault.untitled') }}
+			</h2>
+			<ItemFields :entry="entry" @copied="copied" />
+			<Button
+				variant="secondary"
+				@click="openWeb(`/items/${entry.id}`)"
+				>{{ t('openWeb') }}</Button
+			>
+		</article>
+
+		<template v-else>
+			<Input
+				v-model="query"
+				type="search"
+				:aria-label="t('search')"
+				:placeholder="t('search')"
+				data-testid="search"
+			/>
+			<ul :aria-label="t('items')" class="flex flex-col gap-1">
+				<li v-for="e in list" :key="e.id">
+					<button
+						type="button"
+						class="flex w-full flex-col items-start rounded p-2 text-left"
+						data-testid="item"
+						@click="show(e.id)"
+					>
+						<span class="font-medium"
+							>{{ e.item.title || t('vault.untitled') }}
+							<span
+								v-if="onPage.has(e.id)"
+								class="text-xs"
+								data-testid="on-page"
+								>· {{ t('thisPage') }}</span
+							></span
+						>
+						<span class="text-sm">{{ subtitle(e.item) }}</span>
+					</button>
+				</li>
+			</ul>
+			<p v-if="!list.length" data-testid="no-items">{{ t('noItems') }}</p>
+			<Field :label="t('autoLock')">
+				<Input
+					v-model="minutes"
+					type="number"
+					min="1"
+					max="240"
+					:disabled="browserOnly"
+					data-testid="auto-lock"
+				/>
+			</Field>
+			<Checkbox v-model:checked="browserOnly">{{
+				t('autoLockBrowser')
+			}}</Checkbox>
+		</template>
+	</section>
+</template>

@@ -10,7 +10,8 @@ const MAX_SESSIONS = 10;
 
 /// A new session of the user for the browser extension, used as bearer token
 /// on /api/v1. The token (in the signed form the `bearer` plugin accepts) is
-/// in this answer only.
+/// in this answer only; the user id binds the extension's master password
+/// unlock to the account (`getSession` refuses bearer tokens).
 export async function createExtensionSession(
 	userId: string,
 	request: FastifyRequest
@@ -52,5 +53,6 @@ export async function createExtensionSession(
 	return {
 		token: `${created.token}.${await makeSignature(created.token, ctx.secret)}`,
 		sessionId: created.id,
+		userId,
 	};
 }

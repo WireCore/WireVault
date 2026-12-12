@@ -7,7 +7,14 @@ import {
 	toB64url,
 	type StoredPasskey,
 } from '@@/utils/webauthn';
+import { createPinia, setActivePinia } from 'pinia';
+import { createInProcessBackend } from '@wirevault/client/crypto/inProcess';
+import { onAlarm, onIdle } from '@@/utils/autoLock';
+import { CLIPBOARD, clearClipboard } from '@@/utils/clipboard';
+import { extras } from '@@/utils/extras';
 import { receiveConnect } from '@@/utils/session';
+import { watchKey } from '@@/utils/unlocked';
+import { startClient, sync } from '@@/utils/vault';
 
 type Request =
 	| {
@@ -81,12 +88,45 @@ async function handle(req: Request) {
 	};
 }
 
+const SYNC = 'sync';
+
+// Syncing in the background (fulfils key requests, BAUPLAN 6.4); failures
+// (offline, a locked vault) wait for the next alarm.
+const syncNow = () =>
+	sync()
+		.then((open) => open || browser.alarms.clear(SYNC))
+		.catch(() => {});
+
 export default defineBackground(() => {
 	// Nothing in `storage.session` for content scripts (Firefox has no
-	// access levels).
+	// access levels: utils/unlocked.ts seals the key there instead).
 	void browser.storage.session
 		.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })
 		.catch(() => {});
+
+	// The vault opens here from `storage.session` when needed, also after
+	// the browser stopped this service worker.
+	setActivePinia(createPinia());
+	startClient(() =>
+		createInProcessBackend(
+			new URL('/core_bg.wasm', self.location.href).href,
+			extras
+		)
+	);
+	watchKey((unlocked) => {
+		if (unlocked) {
+			// Every 5 minutes while unlocked, and now.
+			void browser.alarms.create(SYNC, { periodInMinutes: 5 });
+			void syncNow();
+		} else void browser.alarms.clear(SYNC);
+	});
+	browser.alarms.onAlarm.addListener((alarm) => {
+		if (alarm.name === SYNC) void syncNow();
+		else if (alarm.name === CLIPBOARD)
+			void clearClipboard().catch(() => {});
+		else void onAlarm(alarm);
+	});
+	browser.idle.onStateChanged.addListener((state) => void onIdle(state));
 	browser.runtime.onMessage.addListener((msg: Request, sender, reply) => {
 		if ((msg as { type?: string }).type === 'wirevault:connect') {
 			void receiveConnect(msg, sender).then(reply);

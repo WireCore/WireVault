@@ -18,7 +18,7 @@ beforeEach(async () => {
 	alice = await account('alice');
 });
 
-type Created = { token: string; sessionId: string };
+type Created = { token: string; sessionId: string; userId: string };
 
 const connect = (who: Who) =>
 	api('POST', '/api/v1/extension/sessions', who, undefined, {
@@ -55,7 +55,13 @@ test('a fresh cookie session opens an extension session; its token works as bear
 	const response = await connect(alice);
 	expect(response.statusCode).toBe(201);
 	const created = response.json<Created>();
-	expect(Object.keys(created).sort()).toEqual(['sessionId', 'token']);
+	expect(Object.keys(created).sort()).toEqual([
+		'sessionId',
+		'token',
+		'userId',
+	]);
+	// The extension binds the master password unlock to the account.
+	expect(created.userId).toBe(alice.id);
 
 	const row = await prisma.session.findUniqueOrThrow({
 		where: { id: created.sessionId },

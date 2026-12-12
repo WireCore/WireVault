@@ -75,6 +75,10 @@ function keep(handle: number): number {
 	return handle;
 }
 
+export type Handler = (...args: never[]) => unknown;
+
+// What the worker answers; `answerer` gives the in-process backend
+// (`inProcess.ts`) the same table.
 const handlers = {
 	setupAccount: (...args: Parameters<typeof setupAccount>) => {
 		const result: AccountSetupJs = setupAccount(...args);
@@ -151,12 +155,26 @@ const handlers = {
 	importSshKey,
 	// Import parsing and the export files run in import.worker.ts.
 	exportSshKey,
-} as Record<string, (...args: never[]) => unknown>;
+} as Record<string, Handler>;
+
+/// Answers `type` with `args` from the handler table plus the host's `extra`.
+export function answerer(extra: Record<string, Handler> = {}) {
+	const table = new Map(Object.entries({ ...handlers, ...extra }));
+	return (type: string, args: unknown[]) => {
+		const handler = table.get(type);
+		if (!handler) throw new Error('unknown request ' + type);
+		return handler(...(args as never[]));
+	};
+}
 
 /// Runs this worker's message loop. The host's worker entry passes the URL of
-/// `core_bg.wasm`, which it bundles itself.
-export function startCryptoWorker(wasmUrl: string) {
+/// `core_bg.wasm`, which it bundles itself, and any requests of its own.
+export function startCryptoWorker(
+	wasmUrl: string,
+	extra: Record<string, Handler> = {}
+) {
 	const ready = init(wasmUrl);
+	const answer = answerer(extra);
 
 	self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 		const message = event.data;
@@ -167,11 +185,7 @@ export function startCryptoWorker(wasmUrl: string) {
 			});
 		try {
 			await ready;
-			const handler = Object.hasOwn(handlers, message.type)
-				? handlers[message.type]
-				: undefined;
-			if (!handler) throw new Error('unknown request ' + message.type);
-			reply({ result: handler(...(message.args as never[])) });
+			reply({ result: answer(message.type, message.args) });
 		} catch (error) {
 			reply({
 				error: error instanceof Error ? error.message : String(error),

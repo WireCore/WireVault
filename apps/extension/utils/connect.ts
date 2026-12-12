@@ -5,6 +5,7 @@ export type ConnectMessage = {
 	type: 'wirevault:connect';
 	token: string;
 	sessionId: string;
+	userId: string;
 	server: string;
 };
 
@@ -48,26 +49,30 @@ export function relayConnect(
 		return;
 	const data = event.data as Partial<ConnectMessage> | null;
 	if (data?.type !== 'wirevault:connect') return;
-	const { type, token, sessionId, server } = data;
-	void send({ type, token, sessionId, server } as ConnectMessage).then(
-		(kept) => {
-			if (kept)
-				window.postMessage(
-					{ type: 'wirevault:connected' },
-					window.location.origin
-				);
-		}
-	);
+	const { type, token, sessionId, userId, server } = data;
+	void send({
+		type,
+		token,
+		sessionId,
+		userId,
+		server,
+	} as ConnectMessage).then((kept) => {
+		if (kept)
+			window.postMessage(
+				{ type: 'wirevault:connected' },
+				window.location.origin
+			);
+	});
 }
 
-/// Background: the token and session id if the message comes from the
-/// stored server origin in full (scheme, host and port), as the browser
+/// Background: the token, session id and user id if the message comes from
+/// the pending server origin in full (scheme, host and port), as the browser
 /// reports the sender and as the message says; null otherwise.
 export function acceptConnect(
 	message: unknown,
 	senderOrigin: string | undefined,
 	server: string | null
-): { token: string; sessionId: string } | null {
+): { token: string; sessionId: string; userId: string } | null {
 	const data = message as Partial<ConnectMessage> | null;
 	if (
 		!server ||
@@ -76,9 +81,15 @@ export function acceptConnect(
 		data.server !== server ||
 		typeof data.token !== 'string' ||
 		typeof data.sessionId !== 'string' ||
+		typeof data.userId !== 'string' ||
 		!data.token ||
-		!data.sessionId
+		!data.sessionId ||
+		!data.userId
 	)
 		return null;
-	return { token: data.token, sessionId: data.sessionId };
+	return {
+		token: data.token,
+		sessionId: data.sessionId,
+		userId: data.userId,
+	};
 }

@@ -15,6 +15,14 @@ export function setTransport(url: string, kind: ClientAuth) {
 	auth = kind;
 }
 
+let fetcher: typeof fetch | undefined;
+
+/// The host's own `fetch` for every API call (the extension's offline
+/// cache); `undefined`: the global one.
+export function setFetch(host: typeof fetch | undefined) {
+	fetcher = host;
+}
+
 /// The full URL of an API path.
 export const apiUrl = (path: string) => baseUrl + path;
 
@@ -51,7 +59,7 @@ export async function apiFetch<T>(
 	if (ifMatch !== undefined) headers['if-match'] = `"${ifMatch}"`;
 	const token = auth.kind === 'bearer' ? auth.token() : null;
 	if (token) headers.authorization = `Bearer ${token}`;
-	const response = await fetch(apiUrl(path), {
+	const response = await (fetcher ?? fetch)(apiUrl(path), {
 		...rest,
 		headers,
 		body: body === undefined ? undefined : JSON.stringify(body),

@@ -130,10 +130,20 @@ export interface PassphraseOptionsJs {
 }
 "#;
 
-/// Test helper: puts known key bytes behind a handle (for the vector tests).
+/// Puts known key bytes behind a handle: the vector tests, and the browser
+/// extension taking over the account key that its popup unlocked.
 #[wasm_bindgen(js_name = unsafeKeyHandle)]
 pub fn key_handle(key: &[u8]) -> Result<u32, JsError> {
     Ok(handles::insert(zeroize::Zeroizing::new(*key32(key)?)))
+}
+
+/// The bytes behind a handle. Only for the browser extension: its popup
+/// unlocks (Argon2id in a worker) and hands the account key to the
+/// background, which keeps it in `storage.session` (a service worker loses
+/// its WASM memory when the browser stops it).
+#[wasm_bindgen(js_name = unsafeExportKey)]
+pub fn export_key(handle: u32) -> Result<Vec<u8>, JsError> {
+    with_key(handle, |k| Ok(k.to_vec()))
 }
 
 #[wasm_bindgen(js_name = newSymmetricKey)]

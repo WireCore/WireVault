@@ -1,18 +1,22 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { cache } from '../utils/offline';
 import {
+	connect,
 	connection,
 	disconnect,
 	receiveConnect,
 	server,
 	status,
 } from '../utils/session';
+import { loadKey, saveKey } from '../utils/unlocked';
 
 const SERVER = 'http://localhost:8080';
 const message = {
 	type: 'wirevault:connect',
 	token: 'tok.sig',
 	sessionId: 's1',
+	userId: 'u1',
 	server: SERVER,
 };
 const sender = (origin: string) =>
@@ -21,23 +25,43 @@ const sender = (origin: string) =>
 beforeEach(() => {
 	fakeBrowser.reset();
 	vi.unstubAllGlobals();
+	// Chrome: the session area is closed to content scripts.
+	Object.assign(fakeBrowser.storage.session, { setAccessLevel: vi.fn() });
+	fakeBrowser.scripting.registerContentScripts = vi.fn();
+	fakeBrowser.scripting.unregisterContentScripts = vi.fn();
+	vi.spyOn(fakeBrowser.tabs, 'create').mockResolvedValue({} as never);
 });
 
-test('a token from the server origin is stored with server and session id', async () => {
-	await server.setValue(SERVER);
+test('a token from the server origin is stored with server, session id and user id, once', async () => {
+	await connect(SERVER);
 	expect(await receiveConnect(message, sender(SERVER))).toEqual({ ok: true });
 	expect(await connection.getValue()).toEqual({
 		server: SERVER,
 		token: 'tok.sig',
 		sessionId: 's1',
+		userId: 'u1',
 	});
+	// The connect is over: a second message (any script on the server's
+	// host) changes nothing.
+	expect(
+		await receiveConnect({ ...message, token: 'other.sig' }, sender(SERVER))
+	).toEqual({ ok: false });
+	expect((await connection.getValue())?.token).toBe('tok.sig');
+});
+
+test('a connect message while no connect is in progress is dropped, even from the server', async () => {
+	await server.setValue(SERVER);
+	expect(await receiveConnect(message, sender(SERVER))).toEqual({
+		ok: false,
+	});
+	expect(await connection.getValue()).toBeNull();
 });
 
 test('a token from another port, another origin or without a pending connect is dropped', async () => {
 	expect(await receiveConnect(message, sender(SERVER))).toEqual({
 		ok: false,
 	});
-	await server.setValue(SERVER);
+	await connect(SERVER);
 	expect(
 		await receiveConnect(message, sender('http://localhost:5174'))
 	).toEqual({ ok: false });
@@ -52,7 +76,12 @@ test('a token from another port, another origin or without a pending connect is 
 
 test('status: a refused token (401) means the session expired; the server stays for reconnecting', async () => {
 	await server.setValue(SERVER);
-	await connection.setValue({ server: SERVER, token: 't', sessionId: 's1' });
+	await connection.setValue({
+		server: SERVER,
+		token: 't',
+		sessionId: 's1',
+		userId: 'u1',
+	});
 	const fetchMock = vi.fn(async () =>
 		Response.json({ code: 'K-NF' }, { status: 404 })
 	);
@@ -75,10 +104,20 @@ test('status: a refused token (401) means the session expired; the server stays 
 
 test('disconnect ends the session at the server with its own token and forgets everything', async () => {
 	await server.setValue(SERVER);
-	await connection.setValue({ server: SERVER, token: 't', sessionId: 's1' });
+	await connection.setValue({
+		server: SERVER,
+		token: 't',
+		sessionId: 's1',
+		userId: 'u1',
+	});
 	const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
 	vi.stubGlobal('fetch', fetchMock);
+	await cache.setValue({ '/api/v1/sync': { at: 1, body: '{}' } });
+	await saveKey(new Uint8Array(32).fill(1));
 	await disconnect();
+	// Locked, and the synced state of this account is gone.
+	expect(await loadKey()).toBeNull();
+	expect(await cache.getValue()).toBeNull();
 	expect(fetchMock).toHaveBeenCalledWith(
 		`${SERVER}/api/v1/sessions/s1`,
 		expect.objectContaining({
@@ -92,7 +131,12 @@ test('disconnect ends the session at the server with its own token and forgets e
 
 test('disconnect forgets everything also when the server cannot be reached', async () => {
 	await server.setValue(SERVER);
-	await connection.setValue({ server: SERVER, token: 't', sessionId: 's1' });
+	await connection.setValue({
+		server: SERVER,
+		token: 't',
+		sessionId: 's1',
+		userId: 'u1',
+	});
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async () => {
