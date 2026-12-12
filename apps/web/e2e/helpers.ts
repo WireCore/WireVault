@@ -187,6 +187,11 @@ export async function readCodesAndContinue(page: Page) {
 	await page.getByText('I have stored the codes safely').click();
 	await page.getByRole('button', { name: 'Continue' }).click();
 	await expect(page).toHaveURL(/\/$/);
+	// The first unlock's sync creates the private vault, and the sidebar grows
+	// above its links and buttons. Firefox can split a click across that
+	// re-render (pressed on one element, released on another, so nothing
+	// happens): wait until the vault is there (it enables "New item").
+	await expect(page.getByTestId('new-item')).toBeEnabled();
 	return codes;
 }
 
