@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
 	createItem: vi.fn(),
 	updateItem: vi.fn(),
 	trashItem: vi.fn(),
+	purgeItem: vi.fn(),
 	createGrant: vi.fn(),
 	putMeta: vi.fn(),
 	putOrgMeta: vi.fn(),
@@ -82,12 +83,20 @@ vi.mock('./teams', () => ({
 	useTeamsStore: () => ({ teams: () => teams.list }),
 }));
 
+const health = vi.hoisted(() => ({ leakCheck: vi.fn() }));
+vi.mock('../lib/health', async (original) => ({
+	...(await original<object>()),
+	leakCheck: health.leakCheck,
+}));
+
 import { useDataStore } from './data';
 import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useSessionStore } from './session';
 import { canWrite, targetVault } from '../model';
 
+// The cleanup after a sync runs in the background.
+const flushPromises = () => new Promise((done) => setTimeout(done));
 const apiError = (code: string, status: number, body: unknown = null) =>
 	Object.assign(new Error(code), { code, status, body });
 const vaultDto = (over: object = {}) => ({
@@ -424,11 +433,210 @@ test('saving a template bumps version and sends If-Match', async () => {
 	expect(api.createVault).not.toHaveBeenCalled();
 	expect(crypto.sealDataRecord).not.toHaveBeenCalled();
 
-	// Deleting moves the record to the trash of the data vault.
+	// Deleting is final: to the trash (the server purges only from there),
+	// then purged.
 	api.trashItem.mockResolvedValue({ revision: 7 });
+	api.purgeItem.mockResolvedValue({ revision: 8 });
 	await data.deleteTemplate(user, 't1');
 	expect(api.trashItem).toHaveBeenCalledWith('t1', 6);
+	expect(api.purgeItem).toHaveBeenCalledExactlyOnceWith('t1', 7);
 	expect(data.templates(user).map((t) => t.id)).toEqual([id]);
+	expect(useItemsStore().records.has('t1')).toBe(false);
+});
+
+test('deleting checks the kind, and a deleted record is not saved again', async () => {
+	server.vaults = [vaultDto(), vaultDto({ id: 'd1', data: true })];
+	const trashed = { deletedAt: '2026-01-02T00:00:00Z' };
+	server.items = [
+		itemDto('t1', 'd1'),
+		itemDto('c1', 'd1'),
+		itemDto('tx', 'd1', trashed),
+	];
+	server.records.set('t1', template());
+	server.records.set('c1', { kind: 'collection', name: 'Work' });
+	server.records.set('tx', template({ name: 'Gone' }));
+	// This test is about saving: the cleanup on sync fails here.
+	api.purgeItem.mockRejectedValue(new Error('offline'));
+	const data = useDataStore();
+	await useItemsStore().load();
+	await flushPromises();
+	api.purgeItem.mockReset();
+
+	// A template is no collection and the other way round.
+	await expect(data.deleteCollection(user, 't1')).rejects.toThrow(
+		'ITEM_NOT_FOUND'
+	);
+	await expect(data.deleteTemplate(user, 'c1')).rejects.toThrow(
+		'ITEM_NOT_FOUND'
+	);
+	expect(api.trashItem).not.toHaveBeenCalled();
+	expect(api.purgeItem).not.toHaveBeenCalled();
+
+	// Deleted meanwhile: refused, nothing sealed or sent.
+	await expect(
+		data.saveTemplate(user, 'tx', template({ name: 'Back' }))
+	).rejects.toThrow('ITEM_NOT_FOUND');
+	expect(crypto.sealDataRecord).not.toHaveBeenCalled();
+	expect(api.updateItem).not.toHaveBeenCalled();
+
+	// A record already in the trash is only purged.
+	api.purgeItem.mockResolvedValue({ revision: 2 });
+	await data.deleteTemplate(user, 'tx');
+	expect(api.trashItem).not.toHaveBeenCalled();
+	expect(api.purgeItem).toHaveBeenCalledExactlyOnceWith('tx', 1);
+});
+
+test('records left in the trash go on the sync of an owner or admin, never of a member', async () => {
+	server.vaults = [
+		vaultDto(),
+		vaultDto({ id: 'd1', data: true }),
+		vaultDto({ id: 'd2', data: true, orgId: 'o1', via: 'member' }),
+	];
+	const trashed = { deletedAt: '2026-01-02T00:00:00Z', revision: 3 };
+	server.items = [
+		itemDto('own', 'd1', trashed),
+		itemDto('org', 'd2', trashed),
+		itemDto('live', 'd2'),
+	];
+	for (const id of ['own', 'org', 'live'])
+		server.records.set(id, { kind: 'collection', name: id });
+	api.purgeItem.mockResolvedValue({ revision: 4 });
+	orgs.orgs = [{ id: 'o1', role: 'member' }];
+	await useItemsStore().load();
+	await flushPromises();
+	// A member purges only the own data vault's.
+	expect(api.purgeItem).toHaveBeenCalledExactlyOnceWith('own', 3);
+	expect(useItemsStore().records.has('own')).toBe(false);
+	expect(useItemsStore().records.has('org')).toBe(true);
+
+	api.purgeItem.mockClear();
+	orgs.orgs = [{ id: 'o1', role: 'admin' }];
+	await useItemsStore().load();
+	await flushPromises();
+	expect(api.purgeItem.mock.calls.map((c) => c[0] as string).sort()).toEqual([
+		'org',
+		'own',
+	]);
+	expect(api.trashItem).not.toHaveBeenCalled();
+	expect(
+		useDataStore()
+			.collections(org)
+			.map((c) => c.id)
+	).toEqual(['live']);
+
+	// Ids of purged records are dead: the next write of a meta drops them,
+	// those purged here and the tombstones of the sync.
+	server.items.push(
+		itemDto('i1', 'v1'),
+		itemDto('old', 'd1', { purgedAt: '2026-01-03T00:00:00Z' })
+	);
+	server.metas = [{ itemId: 'i1', data: 'm-i1', revision: 1 }];
+	crypto.openUserData.mockResolvedValue({
+		collections: ['own', 'old', 'cnew'],
+	});
+	crypto.sealUserData.mockResolvedValue('wv1.xc20p.m.m');
+	api.putMeta.mockResolvedValue({ revision: 2 });
+	const items = useItemsStore();
+	await items.load();
+	await flushPromises();
+	await items.setMeta('i1', { favorite: true });
+	expect(crypto.sealUserData.mock.lastCall?.[4]).toMatchObject({
+		collections: ['cnew'],
+	});
+});
+
+test('after a recovery the own data vault is locked, not missing', async () => {
+	keys.sealed = [{ keyId: 1 }];
+	server.vaults = [vaultDto(), vaultDto({ id: 'd1', data: true })];
+	crypto.unwrapVaultKey.mockImplementation(async (_h, _e, id: string) => {
+		if (id === 'd1') throw new Error('DECRYPT_FAILED');
+		return 60;
+	});
+	await useItemsStore().load();
+	await expect(
+		useDataStore().saveTemplate(user, null, template())
+	).rejects.toThrow('DATA_VAULT_LOCKED');
+	await expect(
+		useDataStore().saveCollection(user, null, 'Work')
+	).rejects.toThrow('DATA_VAULT_LOCKED');
+	expect(api.createVault).not.toHaveBeenCalled();
+	expect(api.createItem).not.toHaveBeenCalled();
+});
+
+test('an org meta that does not open here is never overwritten', async () => {
+	server.vaults = [
+		vaultDto(),
+		vaultDto({ id: 'v2', orgId: 'o1', via: 'member' }),
+		vaultDto({ id: 'd2', data: true, orgId: 'o1', via: 'member' }),
+	];
+	server.items = [itemDto('i2', 'v2'), itemDto('oc1', 'd2')];
+	server.records.set('oc1', { kind: 'collection', name: 'Work' });
+	server.orgMetas = [
+		{ itemId: 'i2', data: 'om-broken', itemKeyVersion: 1, revision: 4 },
+	];
+	crypto.openItemOrgMeta.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	const items = useItemsStore();
+	await items.load();
+	expect(items.orgMetas.has('i2')).toBe(false);
+	await expect(items.setCollection('i2', 'oc1', true)).rejects.toThrow(
+		'ORG_META_UNREADABLE'
+	);
+	expect(crypto.sealItemOrgMeta).not.toHaveBeenCalled();
+	expect(api.putOrgMeta).not.toHaveBeenCalled();
+});
+
+test('the health check never looks at the records of data vaults', async () => {
+	server.vaults = [vaultDto(), vaultDto({ id: 'd1', data: true })];
+	server.items = [itemDto('i1', 'v1'), itemDto('t1', 'd1')];
+	// A template whose default looks like a weak password.
+	server.records.set(
+		't1',
+		template({
+			sections: [
+				{
+					id: 'main',
+					label: null,
+					fields: [
+						{
+							id: 'pw',
+							type: 'text',
+							label: 'Password',
+							role: null,
+							required: false,
+							default: 'hunter2',
+							options: null,
+						},
+					],
+				},
+			],
+		})
+	);
+	crypto.openItem.mockResolvedValue({
+		type: 'login',
+		templateVersion: 1,
+		title: 'Mail',
+		sections: [
+			{
+				id: 'main',
+				label: null,
+				fields: [
+					{
+						id: 'password',
+						type: 'concealed',
+						role: 'password',
+						label: null,
+						value: 'pw',
+					},
+				],
+			},
+		],
+	});
+	await useItemsStore().load();
+	health.leakCheck.mockResolvedValue(new Map());
+	const store = useHealthStore();
+	await store.run();
+	expect(store.results?.weak).toEqual(['i1']);
+	expect(health.leakCheck.mock.calls[0][0]).toEqual(['pw']);
 });
 
 test('a 409 reloads and reports CONFLICT', async () => {

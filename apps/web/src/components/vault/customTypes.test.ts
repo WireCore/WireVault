@@ -278,19 +278,32 @@ test('new item from a personal template', async () => {
 	expect(q('[data-testid=remove-host]')).toBeNull();
 });
 
-test("org templates are offered only for that org's vaults", async () => {
+test("org templates are offered only for that org's vaults, named with the org", async () => {
 	await mountVault();
 	await click('[data-testid=vault-v2]');
 	expect(options('[data-testid=new-item]').slice(-3)).toEqual([
 		'API credential',
 		'Router',
-		'Switch',
+		'Switch (Org o1)',
 	]);
 	await click('[data-testid=vault-v3]');
 	expect(options('[data-testid=new-item]').slice(-3)).toEqual([
 		'API credential',
 		'Router',
-		'Printer',
+		'Printer (Org o2)',
+	]);
+	// An org template of the same name as an own one is told apart.
+	useItemsStore().records.set('org1', {
+		id: 'org1',
+		vaultId: 'd2',
+		revision: 1,
+		deletedAt: null,
+		record: template('Router', [tfield('ports', 'Ports')]),
+	});
+	await click('[data-testid=vault-v2]');
+	expect(options('[data-testid=new-item]').slice(-2)).toEqual([
+		'Router',
+		'Router (Org o1)',
 	]);
 	await click('[data-testid=vault-v1]');
 	expect(options('[data-testid=new-item]')).not.toContain('Switch');
@@ -385,14 +398,103 @@ test('save is refused while a required field is empty', async () => {
 	expect(save).not.toHaveBeenCalled();
 	expect(q('[data-testid=missing-host]')).not.toBeNull();
 	expect(q('[data-testid=form-error]')!.textContent).toContain('Host');
+	// The note belongs to the input: marked and described by it.
+	const input = q<HTMLInputElement>('input[data-testid=value-host]')!;
+	expect(input.getAttribute('aria-invalid')).toBe('true');
+	expect(input.getAttribute('aria-describedby')).toBe('missing-host');
+	expect(q('#missing-host')!.textContent).toContain('Required');
+	// Not on the fields that are fine.
+	expect(
+		q('input[data-testid=value-port]')!.getAttribute('aria-invalid')
+	).toBeNull();
 
-	// Filled in: the reconciled item is saved.
+	// Filled in: the core finds nothing missing and the item with the value
+	// is saved.
+	input.value = 'gw.local';
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	await flushPromises();
 	await click('[data-testid=save]');
+	const [checked] = crypto.missingRequired.mock.lastCall as [ItemJs];
+	expect(checked.sections[0].fields.find((f) => f.id === 'host')?.value).toBe(
+		'gw.local'
+	);
 	expect(save).toHaveBeenCalledOnce();
 	expect(save.mock.calls[0][0].item).toMatchObject({
 		type: 't:own',
 		templateVersion: 2,
 	});
+	expect(q('[data-testid=missing-host]')).toBeNull();
+	expect(input.getAttribute('aria-invalid')).toBeNull();
+});
+
+test('without a reconcile the editor shows the stored item and names missing fields by their label', async () => {
+	// Stored without the template's fields; bringing it up to the template
+	// fails.
+	const stored = custom('t:own', [field('serial', 'Serial', 'X1')]);
+	const id = put(stored);
+	crypto.reconcileItem.mockRejectedValue(new Error('ITEM_INVALID'));
+	crypto.missingRequired.mockResolvedValueOnce(['host']);
+	const save = vi.spyOn(useItemsStore(), 'save');
+	await mountVault(`/items/${id}`);
+	await click('[data-testid=edit]');
+	// The stored item as it is: editable, nothing lost.
+	expect(
+		qa('[data-testid=item-editor] [data-testid^=field-]').map(
+			(e) => e.dataset.testid
+		)
+	).toEqual(['field-serial']);
+	await click('[data-testid=save]');
+	expect(save).not.toHaveBeenCalled();
+	const error = q('[data-testid=form-error]')!.textContent;
+	expect(error).toContain('Host');
+	expect(error).not.toContain('host');
+});
+
+test('after a type change the required check follows the new type', async () => {
+	const id = put({
+		type: 'note',
+		templateVersion: 1,
+		title: 'Edge',
+		sections: [{ id: 'main', label: null, fields: [] }],
+	});
+	crypto.changeItemType.mockResolvedValue(
+		custom('t:own', [field('host', 'Host'), field('port', 'Port', '22')])
+	);
+	crypto.missingRequired.mockResolvedValueOnce(['host']);
+	const save = vi.spyOn(useItemsStore(), 'save');
+	await mountVault(`/items/${id}`);
+	await click('[data-testid=edit]');
+	await choose('[data-testid=change-type]', 't:own');
+	await click('[data-testid=save]');
+	expect(crypto.missingRequired).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ type: 't:own' }),
+		ROUTER
+	);
+	expect(save).not.toHaveBeenCalled();
+	expect(q('[data-testid=missing-host]')).not.toBeNull();
+});
+
+test('the search never finds templates or collections', async () => {
+	put(custom('t:own', [field('host', 'Host', 'gw.local')]));
+	useItemsStore().records.set('c1', {
+		id: 'c1',
+		vaultId: 'd1',
+		revision: 1,
+		deletedAt: null,
+		record: { kind: 'collection', name: 'Switchboard' },
+	});
+	await mountVault();
+	const search = async (value: string) => {
+		const input = q<HTMLInputElement>('input[type=search]')!;
+		input.value = value;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await flushPromises();
+		return qa('[data-testid=item-title]').map((e) => e.textContent.trim());
+	};
+	expect(await search('gw.local')).toEqual(['Edge']);
+	// Template names (Router, Switch, Printer) and a collection name.
+	for (const name of ['Router', 'Switch', 'Printer', 'Switchboard'])
+		expect(await search(name)).toEqual([]);
 });
 
 test('change type keeps unmatched fields under other', async () => {
@@ -478,4 +580,36 @@ test('history dialog labels custom fields', async () => {
 	expect(row.dataset.kind).toBe('changed');
 	expect(row.textContent).toContain('Host');
 	expect(row.textContent).not.toContain('Hostname');
+});
+
+test('history labels a version by its own type, not the current one', async () => {
+	// Now a note; the versions were a Router and an item of a deleted type.
+	const current: ItemJs = {
+		type: 'note',
+		templateVersion: 1,
+		title: 'Edge',
+		sections: [{ id: 'main', label: null, fields: [] }],
+	};
+	const id = put(current);
+	vi.spyOn(useItemsStore(), 'history').mockResolvedValue([
+		{
+			revision: 2,
+			createdAt: '2026-01-02T00:00:00Z',
+			item: custom('t:own', [field('host', 'Hostname', 'gw1')]),
+		},
+		{
+			revision: 1,
+			createdAt: '2026-01-01T00:00:00Z',
+			item: custom('t:gone', [field('serial', 'Serial no.', 'X1')]),
+		},
+	]);
+	await mountVault(`/items/${id}`);
+	await click('[data-testid=history]');
+	await click('[data-testid=history-version][data-revision="2"]');
+	// Its template still exists: the template's label.
+	expect(q('[data-testid=diff-host]')!.textContent).toContain('Host');
+	expect(q('[data-testid=diff-host]')!.textContent).not.toContain('Hostname');
+	await click('[data-testid=history-version][data-revision="1"]');
+	// Its template is gone: the stored label.
+	expect(q('[data-testid=diff-serial]')!.textContent).toContain('Serial no.');
 });

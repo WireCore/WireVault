@@ -2064,8 +2064,14 @@ like an item (`schemaVersion` 1, AAD `wirevault/item-blob/v1`, at most
   different stored version or a `409` is a conflict, nothing is merged.
 - A record that breaks a limit is `ITEM_INVALID` (only the size is
   `ITEM_TOO_LARGE`). A record that does not open is left out.
-- Deleting a template or a collection moves its record to the data vault's
-  trash.
+- Deleting a template or a collection is final: a data vault has no trash.
+  The client moves the record to the trash and purges it right away
+  (`DELETE /items/:id` purges only from the trash). Records still in a data
+  vault's trash (from older clients, or a purge that failed) are purged by the
+  next client that may write that data vault (the owner for the private one,
+  an owner or admin for an org's) after its sync. A record in the trash is
+  never saved again. The ids of purged records are dead: the next write of a
+  meta or org meta drops them.
 
 ### Items of a custom type
 
@@ -2144,7 +2150,13 @@ itemKeyVersion, revision }` in `POST /vaults/:id/rotation/items` (pages of
   stored org meta was set, changed or removed since the page was read (the
   revision differs, or one is sent where none is stored), the item goes into
   `conflicts`, like a changed item, and is retried after a sync. A wrong
-  `orgMeta.itemKeyVersion` is `400 V-IP`.
+  `orgMeta.itemKeyVersion` is `400 V-IP`. An org meta that does not open
+  (unreadable for everyone anyway) does not hold up the rotation: the client
+  sends `orgMeta: { revision, dropped: true }` (no `data`, `400 V-IP` with
+  it), the server removes the row and records the audit event
+  `item.orgmeta.drop` (target the item, `data: { vaultId, reason:
+"unreadable" }`). A client never writes over an org meta it cannot open: it
+  refuses to change that item's org collections (`ORG_META_UNREADABLE`).
 
 ### Sessions
 

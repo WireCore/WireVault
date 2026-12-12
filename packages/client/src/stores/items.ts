@@ -177,6 +177,10 @@ export const useItemsStore = defineStore('items', () => {
 	let metaRevisions = new Map<string, number>();
 	let orgMetaRevisions = new Map<string, number>();
 	let lockedMetas = new Set<string>();
+	// Org metas that do not open here: a write would overwrite them.
+	let unreadableOrgMetas = new Set<string>();
+	// Purged records of the data vaults: their ids are dead in every meta.
+	let goneRecords = new Set<string>();
 	let dataKey: number | undefined;
 	// Raised by `clear`: a load that was running meanwhile must not fill the
 	// store again after the vault was locked.
@@ -196,6 +200,8 @@ export const useItemsStore = defineStore('items', () => {
 		unreadable.value = new Map();
 		locked.value = [];
 		lockedMetas = new Set();
+		unreadableOrgMetas = new Set();
+		goneRecords = new Set();
 		folders.value = [];
 		metas.value = new Map();
 		orgMetas.value = new Map();
@@ -588,6 +594,12 @@ export const useItemsStore = defineStore('items', () => {
 			unreadable: new Map<string, UnreadableItem>(),
 			locked: [] as LockedVault[],
 			lockedMetas: new Set<string>(),
+			unreadableOrgMetas: new Set<string>(),
+			goneRecords: new Set(
+				data.items
+					.filter((i) => i.purgedAt && isData.has(i.vaultId))
+					.map((i) => i.id)
+			),
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
 			orgMetas: new Map<string, OrgMeta>(),
@@ -780,7 +792,8 @@ export const useItemsStore = defineStore('items', () => {
 						)
 					);
 				} catch {
-					// Counts as none.
+					// Counts as none, but is not overwritten (setCollection).
+					next.unreadableOrgMetas.add(m.itemId);
 				}
 			})
 		);
@@ -811,12 +824,16 @@ export const useItemsStore = defineStore('items', () => {
 		unreadable.value = next.unreadable;
 		locked.value = next.locked;
 		lockedMetas = next.lockedMetas;
+		unreadableOrgMetas = next.unreadableOrgMetas;
+		goneRecords = next.goneRecords;
 		folders.value = next.folders;
 		metas.value = next.metas;
 		orgMetas.value = next.orgMetas;
 		wirecloud.value = data.wirecloud ?? null;
 		// Key creation and key requests need the vault keys just opened.
 		void orgs.afterSync();
+		if ([...records.value.values()].some((r) => r.deletedAt))
+			void useDataStore().purgeTrashed();
 	}
 
 	function toDecrypted(
@@ -1094,20 +1111,27 @@ export const useItemsStore = defineStore('items', () => {
 		return entry;
 	}
 
-	/// For the data store only: moves record `id` to the trash of its vault.
-	async function trashRecord(id: string) {
+	/// For the data store only: deletes record `id` for good. The server
+	/// purges only from the trash, so a live one goes there first.
+	async function purgeRecord(id: string) {
 		const mine = epoch;
-		const entry = records.value.get(id);
+		let entry = records.value.get(id);
 		if (!entry) throw new Error('ITEM_NOT_FOUND');
-		const { revision } = await proven(() =>
-			api.trashItem(id, entry.revision)
-		);
-		if (mine === epoch)
-			records.value.set(id, {
-				...entry,
-				revision,
-				deletedAt: new Date().toISOString(),
-			});
+		if (!entry.deletedAt) {
+			const { revision } = await proven(() =>
+				api.trashItem(id, entry!.revision)
+			);
+			entry = { ...entry, revision, deletedAt: new Date().toISOString() };
+			if (mine === epoch) records.value.set(id, entry);
+		}
+		const { revision } = entry;
+		await proven(() => api.purgeItem(id, revision));
+		if (mine !== epoch) return;
+		records.value.delete(id);
+		goneRecords.add(id);
+		const key = itemKeys.get(id);
+		if (key) release(key.handle);
+		itemKeys.delete(id);
 	}
 
 	async function purge(id: string) {
@@ -1186,12 +1210,14 @@ export const useItemsStore = defineStore('items', () => {
 		return save({ ...now, item: old.item }, now.item);
 	}
 
-	// Every write drops the ids known to be dead here: a trashed record, or
-	// one that is no collection of the data vault of `orgId` (null: the own
-	// one). An id not loaded here stays: it may be newer than this load.
+	// Every write drops the ids known to be dead here: a trashed or purged
+	// record, or one that is no collection of the data vault of `orgId`
+	// (null: the own one). An id not loaded here stays: it may be newer than
+	// this load.
 	const known = (list: string[], orgId: string | null) =>
 		list.filter((c) => {
 			const r = records.value.get(c);
+			if (goneRecords.has(c)) return false;
 			return (
 				!r ||
 				(!r.deletedAt &&
@@ -1363,6 +1389,8 @@ export const useItemsStore = defineStore('items', () => {
 		const vaultId = current(id).vaultId;
 		if (vaults.value.find((v) => v.id === vaultId)?.orgId !== orgId)
 			throw new Error('IOM-ORG');
+		// Its stored assignment does not open here: never overwrite it.
+		if (unreadableOrgMetas.has(id)) throw new Error('ORG_META_UNREADABLE');
 		return queued(() =>
 			putOrgMetaNow(id, orgId, change).catch(async (error: unknown) => {
 				// The item key moved on (a rotation): reload, then once more.
@@ -1485,7 +1513,7 @@ export const useItemsStore = defineStore('items', () => {
 		createVault,
 		createDataVault,
 		putRecord,
-		trashRecord,
+		purgeRecord,
 		renameVault,
 		deleteVault,
 		deleteLockedVault,

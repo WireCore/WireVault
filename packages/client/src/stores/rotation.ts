@@ -651,23 +651,25 @@ export const useRotationStore = defineStore('rotation', () => {
 					itemKeyVersion: version,
 				});
 			// A stored org meta moves along, re-encrypted in the worker too.
-			if (item.orgMeta)
-				entry.orgMeta = {
-					data: await crypto
-						.resealItemOrgMeta(
-							from,
-							to,
-							item.orgMeta.data,
-							item.id,
-							item.orgMeta.itemKeyVersion,
-							version
-						)
-						.catch(() => {
-							throw itemError(item.id, vaultId);
-						}),
-					itemKeyVersion: version,
-					revision: item.orgMeta.revision,
-				};
+			// One that does not open is unreadable anyway: it goes, so it
+			// does not hold up the rotation.
+			if (item.orgMeta) {
+				const { revision } = item.orgMeta;
+				const data = await crypto
+					.resealItemOrgMeta(
+						from,
+						to,
+						item.orgMeta.data,
+						item.id,
+						item.orgMeta.itemKeyVersion,
+						version
+					)
+					.catch(() => null);
+				entry.orgMeta =
+					data === null
+						? { revision, dropped: true }
+						: { data, itemKeyVersion: version, revision };
+			}
 			return { entry, handle: to };
 		} catch (error) {
 			if (to !== undefined) release(to);

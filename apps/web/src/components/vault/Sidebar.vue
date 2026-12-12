@@ -226,6 +226,8 @@
 				v-for="group in collectionGroups"
 				:key="group.id"
 				:data-testid="`collections-${group.id}`"
+				role="group"
+				:aria-label="group.name"
 				class="flex flex-col gap-1"
 			>
 				<h3 class="text-sm">{{ group.name }}</h3>

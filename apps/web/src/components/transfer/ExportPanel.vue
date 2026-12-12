@@ -12,12 +12,12 @@
 	} from '@wirecore/wirelayer-vue';
 	import { score } from '@wirevault/client/lib/passwordStrength';
 	import {
+		exportBlocked,
 		exportCsvFile,
 		exportEncrypted,
 		useTransferJob,
 	} from '../../lib/transfer';
 	import { useItemsStore } from '@wirevault/client/stores/items';
-	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useTransferError } from './transferError';
 
@@ -29,24 +29,16 @@
 	const errorText = useTransferError();
 	const session = useSessionStore();
 	const store = useItemsStore();
-	const orgs = useOrgsStore();
 
 	// Every readable vault is chosen unless unchecked here. The org's block is
 	// only enforced by this client.
 	const unchecked = ref(new Set<string>());
 	const vaults = computed(() =>
-		store.vaults.map((v) => {
-			const org = orgs.orgs.find((o) => o.id === v.orgId);
-			return {
-				id: v.id,
-				name: v.name,
-				// Fails closed: an org vault of an org not known here.
-				blocked:
-					!!v.orgId &&
-					(!org ||
-						(!org.policy.exportAllowed && org.role === 'member')),
-			};
-		})
+		store.vaults.map((v) => ({
+			id: v.id,
+			name: v.name,
+			blocked: exportBlocked(v),
+		}))
 	);
 	const chosen = computed(() =>
 		vaults.value

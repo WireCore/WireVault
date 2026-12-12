@@ -95,6 +95,7 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 
 import { FileUpload } from '@wirecore/wirelayer-vue';
 import ExportPanel from './ExportPanel.vue';
+import { exportCsvFile, exportEncrypted } from '../../lib/transfer';
 import ImportWizard from './ImportWizard.vue';
 import FieldView from '../vault/FieldView.vue';
 import { useItemsStore } from '@wirevault/client/stores/items';
@@ -524,6 +525,80 @@ test('data vaults are never exported', async () => {
 	const titles = titlesOf(importApi.sealExport.mock.calls[0][1]);
 	expect(titles).not.toContain('data-d');
 	expect(titles).toEqual(['Alpha', 'data-c']);
+});
+
+async function confirmCsv() {
+	await click('[data-testid=export-csv]');
+	await click('[role=dialog] input[type=checkbox]');
+	await click('[data-testid=csv-confirm]');
+}
+
+test('a blocked org vault never gets into a csv file either', async () => {
+	await loadVaults('member', false);
+	mountIt(ExportPanel);
+	await confirmCsv();
+	expect(titlesOf(importApi.exportCsv.mock.calls[0][0])).toEqual(['Alpha']);
+});
+
+test('the policy changes while the csv dialog is open: the vault is left out', async () => {
+	await loadVaults('member', true);
+	mountIt(ExportPanel);
+	expect(box('v2').checked).toBe(true);
+	await click('[data-testid=export-csv]');
+	await click('[role=dialog] input[type=checkbox]');
+	// A sync meanwhile brings the block.
+	await loadVaults('member', false);
+	await flushPromises();
+	await click('[data-testid=csv-confirm]');
+	expect(titlesOf(importApi.exportCsv.mock.calls[0][0])).toEqual(['Alpha']);
+	expect(box('v2').disabled).toBe(true);
+});
+
+test('the export itself refuses a blocked vault and an empty choice', async () => {
+	await loadVaults('member', false);
+	const signal = new AbortController().signal;
+	await expect(exportCsvFile(signal, ['v1', 'v2'])).rejects.toThrow(
+		'EXPORT_BLOCKED'
+	);
+	await expect(exportEncrypted(STRONG, signal, ['v2'])).rejects.toThrow(
+		'EXPORT_BLOCKED'
+	);
+	await expect(exportCsvFile(signal, [])).rejects.toThrow('EXPORT_EMPTY');
+	// A vault not here any more counts as not chosen.
+	await expect(exportCsvFile(signal, ['gone'])).rejects.toThrow(
+		'EXPORT_EMPTY'
+	);
+	expect(importApi.exportCsv).not.toHaveBeenCalled();
+	expect(importApi.sealExport).not.toHaveBeenCalled();
+	expect(downloads).toEqual([]);
+
+	// In the panel: nothing chosen and Enter in the password field.
+	mountIt(ExportPanel);
+	box('v1').click();
+	await flushPromises();
+	await type('[data-testid=export-password]', STRONG);
+	await type('[data-testid=export-password2]', STRONG);
+	q('[data-testid=export-panel] form')!.dispatchEvent(
+		new Event('submit', { bubbles: true, cancelable: true })
+	);
+	await vi.waitFor(() =>
+		expect(text('[data-testid=export-error]')).toBe(
+			en.transfer.errors.EXPORT_EMPTY
+		)
+	);
+	expect(importApi.sealExport).not.toHaveBeenCalled();
+});
+
+test('a folder whose parent is gone is exported at the top', async () => {
+	await loadVaults('owner', true);
+	// f0 is gone here (deleted elsewhere, not synced yet as a subtree).
+	items.folders = items.folders.filter((f) => f.id !== 'f0');
+	mountIt(ExportPanel);
+	await confirmCsv();
+	const payload = importApi.exportCsv.mock.calls[0][0];
+	expect(payload.folders).toEqual([
+		{ id: 'f1', parentId: null, name: 'Work' },
+	]);
 });
 
 async function startEncryptedExportOnMounted() {

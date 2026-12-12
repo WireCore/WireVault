@@ -33,7 +33,12 @@ export type RotationItem = {
 	vaultKeyVersion: number;
 	data?: string;
 	history?: { revision: number; data: string; itemKeyVersion: number }[];
-	orgMeta?: { data: string; itemKeyVersion: number; revision: number };
+	orgMeta?: {
+		data?: string;
+		itemKeyVersion?: number;
+		revision: number;
+		dropped?: true;
+	};
 };
 
 const refused = (code: ErrorCodes, body?: object) =>
@@ -304,15 +309,16 @@ export function start(
 /// a tombstone only moves to the new version. Content edits stay where they
 /// were (`editedAt`); the revision goes up. Only the rotating client's
 /// batches count as heartbeat. A stored org collection assignment
-/// (`orgMeta`) comes along under the new item key and keeps its revision;
-/// one missing, sent without a stored one or of another revision puts the
-/// item in `conflicts`.
+/// (`orgMeta`) comes along under the new item key and keeps its revision,
+/// or goes with `dropped` (it did not open; audited); one missing, sent
+/// without a stored one or of another revision puts the item in `conflicts`.
 export function rotateItems(
 	userId: string,
 	provenKeyId: number,
 	vaultId: string,
 	entries: RotationItem[]
 ) {
+	const request = authRequest.getStore();
 	return locked(userId, provenKeyId, vaultId, 'write', async (tx, vault) => {
 		const toVersion = vault.rotatingTo;
 		if (
@@ -373,7 +379,18 @@ export function rotateItems(
 					data: { data: h.data, itemKeyVersion: h.itemKeyVersion },
 				});
 			}
-			if (live && e.orgMeta) {
+			if (live && e.orgMeta?.dropped) {
+				await tx.itemOrgMeta.delete({ where: { itemId: e.id } });
+				await record(tx, {
+					orgId: vault.ownerOrgId,
+					actorUserId: userId,
+					action: 'item.orgmeta.drop',
+					targetType: 'item',
+					targetId: e.id,
+					data: { vaultId, reason: 'unreadable' },
+					request,
+				});
+			} else if (live && e.orgMeta) {
 				await tx.itemOrgMeta.update({
 					where: { itemId: e.id },
 					data: {
@@ -397,8 +414,8 @@ export function rotateItems(
 }
 
 /// 400 V-IP unless a live item's entry has its key and data, and a history
-/// of exactly the stored revisions, all (and its org meta) under the new item
-/// key.
+/// of exactly the stored revisions, all (and its org meta, unless dropped)
+/// under the new item key.
 function assertComplete(e: RotationItem, stored: { revision: number }[]) {
 	const given = new Set(e.history?.map((h) => h.revision));
 	if (
@@ -410,7 +427,11 @@ function assertComplete(e: RotationItem, stored: { revision: number }[]) {
 		given.size !== stored.length ||
 		!stored.every((h) => given.has(h.revision)) ||
 		e.history.some((h) => h.itemKeyVersion !== e.itemKeyVersion) ||
-		(e.orgMeta && e.orgMeta.itemKeyVersion !== e.itemKeyVersion)
+		(e.orgMeta &&
+			(e.orgMeta.dropped
+				? e.orgMeta.data !== undefined
+				: e.orgMeta.data === undefined ||
+					e.orgMeta.itemKeyVersion !== e.itemKeyVersion))
 	) {
 		throw invalid(`rotation of ${e.id}`);
 	}

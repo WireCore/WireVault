@@ -486,6 +486,8 @@
 			"KDF_FAILED": "The key could not be derived from the password.",
 			"DECRYPT_FAILED": "Wrong password, or the file is damaged.",
 			"EXPORT_INVALID": "The export file is damaged.",
+			"EXPORT_BLOCKED": "Your organisation does not allow members to export a chosen vault. Nothing was exported.",
+			"EXPORT_EMPTY": "Choose at least one vault.",
 			"SSH_EXPORT": "This key cannot be exported in the chosen format.",
 			"LOCKED": "The vault was locked."
 		},
@@ -627,6 +629,7 @@
 			"vault_grant": "Vault access granted",
 			"vault_grant_update": "Vault access changed",
 			"vault_grant_revoke": "Vault access withdrawn",
+			"item_orgmeta_drop": "Unreadable collection assignment removed",
 			"keyrequest_fulfill": "Key request fulfilled"
 		},
 		"joinTitle": "Join an organisation",
@@ -740,7 +743,8 @@
 	},
 	"sessions": {
 		"title": "Sessions",
-		"hint": "Where you are signed in. \"Last active\" can be up to a day off. Ending a session signs it out immediately.",
+		"hint": "Where you are signed in. \"Last active\" is only accurate to the day. Ending a session signs it out immediately.",
+		"loading": "Loading sessions …",
 		"current": "this session",
 		"unknown": "Unknown device",
 		"signedIn": "Signed in: {date}",
@@ -761,7 +765,7 @@
 		"edit": "Edit",
 		"delete": "Delete",
 		"deleteTitle": "Delete type?",
-		"deleteBody": "\"{name}\" goes to the trash. Items of this type keep their fields and labels.",
+		"deleteBody": "\"{name}\" is deleted for good. Items of this type keep their fields and labels.",
 		"name": "Name",
 		"icon": "Icon",
 		"icons": {
@@ -790,8 +794,10 @@
 		"removeSection": "Remove section",
 		"nameInvalid": "Enter a name of 1 to 100 characters.",
 		"sectionInvalid": "A section name has at most 200 characters.",
-		"fieldInvalid": "Check this field: a label of 1 to 200 characters; a choice needs 1 to 50 options, and its default must be one of them.",
-		"invalid": "This type is too large: at most 20 sections and 100 fields.",
+		"fieldInvalid": "Check this field: a label of 1 to 200 characters; a choice needs 1 to 50 options, and its default must be one of them; a default has at most 65,536 characters.",
+		"duplicateLabel": "Another field has the same name.",
+		"invalid": "This type has too many parts: at most 20 sections and 100 fields.",
+		"tooLarge": "This type is too large: a default has at most 65,536 characters, the whole type at most 192 KiB.",
 		"conflict": "Someone changed this type meanwhile. It was reloaded: open it again."
 	},
 	"collections": {
@@ -802,7 +808,7 @@
 		"delete": "Delete collection",
 		"name": "Name",
 		"save": "Save",
-		"deleteBody": "\"{name}\" goes to the trash. The items stay where they are."
+		"deleteBody": "\"{name}\" is deleted for good. The items stay where they are."
 	},
 	"wirecloud": {
 		"signIn": "Sign in with WireCloud",
