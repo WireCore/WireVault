@@ -559,6 +559,77 @@ test('same id twice is ignored', async () => {
 	expect(await auditsOf(e.id)).toEqual(['member.dormant']);
 });
 
+test('a concurrent redelivery of the same event is ignored', async () => {
+	await person('alice', co('c1', 'owner'));
+	await person('bob', co('c1'));
+	const e = event('membership.revoked', { company: 'c1', account: 'bob' });
+	const bad = event('membership.revoked', { company: 'c1' });
+
+	const responses = await Promise.all(
+		Array.from({ length: 3 }, () => post([e, bad]))
+	);
+
+	expect(responses.map((r) => r.statusCode)).toEqual([200, 200, 200]);
+	const total = (key: 'applied' | 'ignored' | 'rejected') =>
+		responses.reduce(
+			(n, r) => n + r.json<Record<string, number>>()[key],
+			0
+		);
+	expect([total('applied'), total('ignored'), total('rejected')]).toEqual([
+		1, 4, 1,
+	]);
+	expect(await auditsOf(e.id)).toEqual(['member.dormant']);
+});
+
+test('account and snapshot scopes keep their own sequence', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const bob = await person('bob', co('c1'));
+	const orgId = await orgOf('c1');
+	const sequenceOf = async (scope: string) =>
+		(await prisma.wcSequence.findUniqueOrThrow({ where: { scope } }))
+			.sequence;
+
+	// `org.suspended` of an account shares the scope with `account.*`.
+	const own = event('org.suspended', { account: 'bob', sequence: 20 });
+	const older = event('account.suspended', { account: 'bob', sequence: 19 });
+	// A company's scope counts on its own.
+	const company = event('membership.role_changed', {
+		company: 'c1',
+		account: 'alice',
+		role: 'admin',
+		sequence: 2,
+	});
+	expect(await deliver(own, older, company)).toEqual({
+		applied: 2,
+		ignored: 1,
+		rejected: 0,
+	});
+	expect(await sequenceOf('account:bob')).toBe(20n);
+	expect(await sequenceOf('company:c1')).toBe(2n);
+	expect(await prisma.session.count({ where: { userId: bob.id } })).toBe(1);
+
+	const snapshot = event('membership.snapshot', {
+		sequence: 5,
+		memberships: [
+			{ company: 'c1', account: 'alice', role: 'admin' },
+			{ company: 'c1', account: 'bob', role: 'member' },
+		],
+	});
+	const stale = event('membership.snapshot', {
+		sequence: 4,
+		memberships: [{ company: 'c1', account: 'alice', role: 'admin' }],
+	});
+	expect(await deliver(snapshot, stale)).toEqual({
+		applied: 1,
+		ignored: 1,
+		rejected: 0,
+	});
+	expect(await sequenceOf('snapshot')).toBe(5n);
+	expect((await memberRow(orgId, bob)).dormantAt).toBeNull();
+	expect((await memberRow(orgId, alice)).role).toBe('admin');
+	expect(await prisma.wcEvent.count({ where: { id: stale.id } })).toBe(0);
+});
+
 test('lower sequence is ignored', async () => {
 	const alice = await person('alice', co('c1', 'owner'), co('c2', 'owner'));
 	const later = event('membership.role_changed', {
@@ -817,9 +888,11 @@ test(
 			event('membership.snapshot', { memberships })
 		);
 		const seconds = (performance.now() - started) / 1000;
-		process.stdout.write(
-			`snapshot of ${memberships.length} rows: ${seconds.toFixed(1)} s\n`
-		);
+		if (process.env.DEBUG) {
+			process.stdout.write(
+				`snapshot of ${memberships.length} rows: ${seconds.toFixed(1)} s\n`
+			);
+		}
 
 		expect(result.applied).toBe(1);
 		const count = (where: object) =>
@@ -1161,4 +1234,131 @@ test('a membership made dormant by a sign-in contract is never woken by a suspen
 	const row = await memberRow(orgId, bob);
 	expect(row.dormantAt).not.toBeNull();
 	expect(await wakes(row.id)).toEqual([]);
+});
+
+test('snapshot leaves memberships that joined or changed after its at', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const carol = await person('carol', co('c1'));
+	const orgId = await orgOf('c1');
+	const at = new Date();
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	// After the snapshot was taken: bob joins, alice becomes an admin.
+	const bob = await person('bob', co('c1'));
+	await person('alice', co('c1', 'admin'));
+
+	const e = event('membership.snapshot', {
+		at: at.toISOString(),
+		memberships: [{ company: 'c1', account: 'alice', role: 'owner' }],
+	});
+	expect((await deliver(e)).applied).toBe(1);
+
+	expect(await memberRow(orgId, alice)).toMatchObject({
+		role: 'admin',
+		dormantAt: null,
+	});
+	expect((await memberRow(orgId, bob)).dormantAt).toBeNull();
+	expect((await memberRow(orgId, carol)).dormantAt).not.toBeNull();
+});
+
+test('snapshot runs one transaction per organisation and is recorded last', async () => {
+	await person('alice', co('c1', 'owner'), co('c2', 'owner'));
+	const carol = await person('carol', co('c1'), co('c2'));
+	const orgs = [await orgOf('c1'), await orgOf('c2')];
+	const e = event('membership.snapshot', {
+		memberships: [
+			{ company: 'c1', account: 'alice', role: 'owner' },
+			{ company: 'c2', account: 'alice', role: 'owner' },
+		],
+	});
+	const carolDormant = async () =>
+		Promise.all(
+			orgs.map(
+				async (orgId) => !!(await memberRow(orgId, carol)).dormantAt
+			)
+		);
+	// The second organisation fails after it applied everything.
+	const transaction = prisma.$transaction.bind(prisma) as (
+		fn: (tx: unknown) => Promise<unknown>,
+		options?: unknown
+	) => Promise<unknown>;
+	const spy = vi
+		.spyOn(prisma, '$transaction')
+		.mockImplementationOnce(transaction as never)
+		.mockImplementationOnce(((
+			fn: (tx: unknown) => Promise<unknown>,
+			options?: unknown
+		) =>
+			transaction(async (tx) => {
+				await fn(tx);
+				throw new Error('boom');
+			}, options)) as never);
+	try {
+		expect((await post([e])).statusCode).toBe(500);
+	} finally {
+		spy.mockRestore();
+	}
+	expect((await carolDormant()).sort()).toEqual([false, true]);
+	expect(await prisma.wcEvent.count({ where: { id: e.id } })).toBe(0);
+
+	expect(await deliver(e)).toEqual({ applied: 1, ignored: 0, rejected: 0 });
+	expect(await carolDormant()).toEqual([true, true]);
+	expect(await deliver(e)).toEqual({ applied: 0, ignored: 1, rejected: 0 });
+});
+
+test('snapshot, events and sign-ins at the same time all go through', async () => {
+	const alice = await person('alice', co('c1', 'owner'), co('c2', 'owner'));
+	const c1 = await orgOf('c1');
+	const c2 = await orgOf('c2');
+	// c1 has keys (its org lock is a row), c2 none but a members limit (the
+	// sign-in counts seats under its plan row).
+	await setKeys(alice, c1);
+	await person('bob', co('c1'), co('c2'));
+	const everyone = (subs: string[]) =>
+		subs.flatMap((account) =>
+			['c1', 'c2'].map((company) => ({
+				company,
+				account,
+				role: account === 'alice' ? 'owner' : 'member',
+			}))
+		);
+	const subs = ['alice', 'bob'];
+	for (let round = 0; round < 4; round++) {
+		const sub = `p${round}`;
+		const [snapshot, roles] = await Promise.all([
+			post([
+				event('membership.snapshot', {
+					memberships: everyone([...subs, sub]),
+					companies: [
+						{
+							company: 'c2',
+							plan: { key: 'p', limits: { members: 50 } },
+						},
+					],
+				}),
+			]),
+			post([
+				event('membership.role_changed', {
+					company: 'c1',
+					account: 'bob',
+					role: round % 2 ? 'member' : 'admin',
+				}),
+				event('team.member_added', {
+					company: 'c2',
+					account: 'bob',
+					team: `t${round}`,
+					team_name: `T${round}`,
+				}),
+			]),
+			person(sub, co('c1'), co('c2')),
+		]);
+		expect(snapshot.statusCode).toBe(200);
+		expect(roles.statusCode).toBe(200);
+		subs.push(sub);
+	}
+	for (const sub of subs) {
+		const who = await userOf(sub);
+		for (const orgId of [c1, c2]) {
+			expect((await memberRow(orgId, who)).dormantAt).toBeNull();
+		}
+	}
 });

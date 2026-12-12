@@ -439,6 +439,34 @@ test('items limit: import of 15 at 30 of 40 is refused as a whole', async () => 
 	expect(await itemCount(vaultId)).toBe(40);
 });
 
+test('parallel creates pass no private items limit', async () => {
+	const alice = await person('alice', [], { items: 3 });
+	const own = await created(await privateVault(alice));
+	// The account key row the private area locks.
+	await prisma.userKeys.create({
+		data: { userId: alice.id, publicKey: Buffer.alloc(32, 3) },
+	});
+
+	const responses = await Promise.all(
+		Array.from({ length: 6 }, () => postItem(alice, own))
+	);
+
+	expect(responses.filter((r) => r.statusCode === 201)).toHaveLength(3);
+	expect(await itemCount(own)).toBe(3);
+});
+
+test('a plan row belongs to exactly one of an organisation and an account', async () => {
+	const alice = await person('alice', [co('c1', 'owner')]);
+	const orgId = await orgOf('c1');
+	expect(await prisma.wcPlan.count()).toBe(0);
+
+	await expect(
+		prisma.wcPlan.create({ data: { orgId, userId: alice.id } })
+	).rejects.toThrow();
+	await expect(prisma.wcPlan.create({ data: {} })).rejects.toThrow();
+	expect(await prisma.wcPlan.count()).toBe(0);
+});
+
 test('move from private into an org counts against the org', async () => {
 	const { alice, vaultId: orgVault } = await orgSetup({ items: 1 });
 	const own = await created(await privateVault(alice));

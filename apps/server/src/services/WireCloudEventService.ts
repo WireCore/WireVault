@@ -21,8 +21,12 @@ import { Prisma } from '../generated/prisma/client';
 /// stale; the account and the organisation stay. Delivery is at least once
 /// and in order, so an event whose `id` was seen, or whose `sequence` is not
 /// above the last one of its scope, is skipped. Each event runs in its own
-/// transaction: a failure leaves the earlier ones applied, and the retried
-/// batch skips them.
+/// transaction (a snapshot in one per organisation): a failure leaves the
+/// earlier ones applied, and the retried batch skips them.
+///
+/// Lock order, as everywhere: the scope's `WcSequence` row, then `lockOrg`
+/// (several in ascending id), then the `WcPlan` row, then members and the
+/// rest.
 
 type Tx = Prisma.TransactionClient;
 
@@ -333,17 +337,33 @@ async function apply(
 				where: { entityType: 'org', issuer },
 				select: { localId: true },
 			});
-			const members = await tx.member.findMany({
-				where: {
-					userId,
-					dormantAt: null,
-					organizationId: { in: managed.map((r) => r.localId) },
-				},
-				orderBy: { organizationId: 'asc' },
-			});
+			// The locks first, in ascending order, then the active memberships
+			// as they are now (a locking read, past the transaction's snapshot).
+			const orgIds = (
+				await tx.member.findMany({
+					where: {
+						userId,
+						organizationId: { in: managed.map((r) => r.localId) },
+					},
+					select: { organizationId: true },
+					orderBy: { organizationId: 'asc' },
+				})
+			).map((m) => m.organizationId);
+			for (const orgId of orgIds) await lockOrg(tx, orgId);
+			const members = orgIds.length
+				? await tx.$queryRaw<
+						{ id: string; organizationId: string; userId: string }[]
+					>`
+					SELECT id, organizationId, userId FROM Member
+					WHERE userId = ${userId} AND dormantAt IS NULL
+					AND organizationId IN (${Prisma.join(orgIds)}) FOR UPDATE`
+				: [];
 			for (const member of members) {
-				await lockOrg(tx, member.organizationId);
-				await revokeMembership(tx, member, source);
+				await revokeMembership(
+					tx,
+					{ ...member, dormantAt: null },
+					source
+				);
 			}
 			const { count } = await tx.session.deleteMany({
 				where: { userId },
@@ -445,9 +465,6 @@ async function apply(
 			}
 			return true;
 		}
-		case 'membership.snapshot':
-			await applySnapshot(tx, issuer, event, source);
-			return true;
 	}
 	return false;
 }
@@ -456,72 +473,41 @@ async function apply(
 /// instance. In every managed organisation that is not suspended, an active
 /// membership the snapshot does not list becomes dormant (never a service
 /// account), a listed one gets its role. Nobody is created or woken: that
-/// comes with a sign-in. `companies[].plan` sets the plans;
-/// `private_accounts` changes nothing.
-async function applySnapshot(
-	tx: Tx,
-	issuer: string,
-	event: WireCloudEvent,
-	source: Source
-) {
-	const issuedAt =
-		Math.floor(Date.parse(event.at ?? '') / 1000) ||
-		Math.floor(Date.now() / 1000);
-	const refs = await tx.externalRef.findMany({
+/// comes with a sign-in. A membership that joined, woke or changed its role
+/// after the snapshot's `at` stays as it is: the snapshot could not know it.
+/// `companies[].plan` sets the plans; `private_accounts` changes nothing.
+/// One transaction per organisation (`lockOrg` → `WcPlan` → members), so a
+/// big snapshot never holds them all.
+async function applySnapshot(issuer: string, event: WireCloudEvent) {
+	const source: Source = { eventId: event.id };
+	const at = atOf(event);
+	const issuedAt = Math.floor((at?.getTime() ?? Date.now()) / 1000);
+	const refs = await prisma.externalRef.findMany({
 		where: { entityType: 'org', issuer },
 		select: { localId: true, externalId: true },
+		orderBy: { localId: 'asc' },
 	});
 	const existing = new Set(
 		(
-			await tx.organization.findMany({
+			await prisma.organization.findMany({
 				where: { id: { in: refs.map((r) => r.localId) } },
 				select: { id: true },
 			})
 		).map((o) => o.id)
 	);
-	const orgOf = new Map(
-		refs
-			.filter((r) => existing.has(r.localId))
-			.map((r) => [r.externalId, r.localId])
-	);
-	const companyOf = new Map([...orgOf].map(([c, orgId]) => [orgId, c]));
-	// Every managed org first, sorted, as a sign-in does (lock, then plan):
-	// otherwise the two could deadlock on the org lock and the plan row.
-	for (const orgId of [...companyOf.keys()].sort()) await lockOrg(tx, orgId);
-
-	for (const entry of (event.companies ?? []) as {
-		company: string;
-		plan?: { key: string; limits?: unknown } | null;
-	}[]) {
-		const orgId = orgOf.get(entry.company);
-		if (!orgId) continue;
-		const plan: Plan | null = entry.plan
-			? {
-					key: entry.plan.key,
-					limits: parseLimits(entry.plan.limits),
-				}
-			: null;
-		await setPlan(tx, { orgId }, plan, issuedAt, {
-			source: 'wirecloud',
-			eventId: event.id,
-		});
-	}
-
-	const suspended = new Set(
+	const plans = new Map(
 		(
-			await tx.wcPlan.findMany({
-				where: {
-					orgId: { in: [...companyOf.keys()] },
-					suspendedAt: { not: null },
-				},
-				select: { orgId: true },
-			})
-		).map((p) => p.orgId)
+			(event.companies ?? []) as {
+				company: string;
+				plan?: { key: string; limits?: unknown } | null;
+			}[]
+		).map((c): [string, Plan | null] => [
+			c.company,
+			c.plan
+				? { key: c.plan.key, limits: parseLimits(c.plan.limits) }
+				: null,
+		])
 	);
-	const orgIds = [...companyOf.keys()].filter(
-		(orgId) => !suspended.has(orgId)
-	);
-
 	const wanted = new Map(
 		(
 			event.memberships as {
@@ -533,27 +519,125 @@ async function applySnapshot(
 	);
 	const subOf = new Map(
 		(
-			await tx.externalRef.findMany({
+			await prisma.externalRef.findMany({
 				where: { entityType: 'user', issuer },
 				select: { localId: true, externalId: true },
 			})
 		).map((r) => [r.localId, r.externalId])
 	);
-	const members = await tx.member.findMany({
-		where: {
-			organizationId: { in: orgIds },
-			dormantAt: null,
-			user: { serviceOrgId: null },
-		},
-	});
-	for (const member of members) {
-		const sub = subOf.get(member.userId);
-		const role =
-			sub &&
-			wanted.get(`${companyOf.get(member.organizationId)}\n${sub}`);
-		if (role) await alignRole(tx, member, role, source);
-		else await revokeMembership(tx, member, source);
+
+	for (const { localId: orgId, externalId: company } of refs) {
+		if (!existing.has(orgId)) continue;
+		await prisma.$transaction(
+			async (tx) => {
+				await lockOrg(tx, orgId);
+				if (plans.has(company)) {
+					await setPlan(
+						tx,
+						{ orgId },
+						plans.get(company) ?? null,
+						issuedAt,
+						{
+							source: 'wirecloud',
+							eventId: event.id,
+						}
+					);
+				}
+				const plan = await tx.wcPlan.findUnique({ where: { orgId } });
+				if (plan?.suspendedAt) return;
+				const recent = at
+					? await tx.auditEvent.findMany({
+							where: {
+								orgId,
+								action: {
+									in: ['member.join', 'member.role.update'],
+								},
+								createdAt: { gt: at },
+							},
+							select: { targetId: true },
+						})
+					: [];
+				const members = await tx.member.findMany({
+					where: {
+						organizationId: orgId,
+						dormantAt: null,
+						user: { serviceOrgId: null },
+						id: { notIn: recent.map((e) => e.targetId!) },
+					},
+				});
+				for (const member of members) {
+					const sub = subOf.get(member.userId);
+					const role = sub && wanted.get(`${company}\n${sub}`);
+					if (role) await alignRole(tx, member, role, source);
+					else await revokeMembership(tx, member, source);
+				}
+			},
+			{ timeout: 600_000 }
+		);
 	}
+}
+
+/// Takes the event for this delivery, under its scope's `WcSequence` row: a
+/// concurrent delivery of the same event waits on that row (or on the id)
+/// and then finds it taken. Undefined when it is to be applied; otherwise
+/// seen before or superseded (`ignored`), or not well-formed (`rejected`).
+async function claim(
+	tx: Tx,
+	event: WireCloudEvent,
+	valid: boolean
+): Promise<'ignored' | 'rejected' | undefined> {
+	if (await tx.wcEvent.findUnique({ where: { id: event.id } })) {
+		return 'ignored';
+	}
+	if (valid) {
+		const scope = scopeOf(event);
+		const sequence = BigInt(event.sequence);
+		// Created if missing: a locking read of a missing row takes only a gap
+		// lock, which two first events of a scope would share, then deadlock.
+		await tx.$executeRaw`
+			INSERT INTO WcSequence (scope, sequence) VALUES (${scope}, -1)
+			ON DUPLICATE KEY UPDATE sequence = sequence`;
+		const [last] = await tx.$queryRaw<{ sequence: bigint }[]>`
+			SELECT sequence FROM WcSequence WHERE scope = ${scope} FOR UPDATE`;
+		if (sequence <= BigInt(last.sequence)) return 'ignored';
+		await tx.wcSequence.updateMany({
+			where: { scope },
+			data: { sequence },
+		});
+	}
+	await tx.wcEvent.create({ data: { id: event.id } });
+	if (valid) return undefined;
+	app.log.warn(
+		{
+			code: 'WC-EV',
+			eventId: event.id,
+			type: String(event.type).slice(0, 48),
+		},
+		'WireCloud event rejected: unknown type, a missing or malformed field, or an unknown role (in a snapshot: in any row)'
+	);
+	return 'rejected';
+}
+
+/// A snapshot: checked, applied (one transaction per organisation), then
+/// taken. A failure leaves it untaken, and the retry applies it again; that
+/// changes nothing twice.
+async function snapshot(
+	issuer: string,
+	event: WireCloudEvent
+): Promise<keyof EventResult> {
+	const last = await prisma.wcSequence.findUnique({
+		where: { scope: 'snapshot' },
+	});
+	if (
+		(await prisma.wcEvent.findUnique({ where: { id: event.id } })) ||
+		(last && BigInt(event.sequence) <= last.sequence)
+	) {
+		return 'ignored';
+	}
+	await applySnapshot(issuer, event);
+	return prisma.$transaction(
+		async (tx) => (await claim(tx, event, true)) ?? 'applied'
+	);
 }
 
 /// Applies `events` in the order delivered, each in its own transaction.
@@ -569,41 +653,32 @@ export async function applyEvents(
 			continue;
 		}
 		const event = raw as WireCloudEvent;
-		const outcome = await prisma.$transaction(
-			async (tx): Promise<keyof EventResult> => {
-				if (await tx.wcEvent.findUnique({ where: { id: event.id } })) {
-					return 'ignored';
-				}
-				const valid = wellFormed(raw);
-				const scope = scopeOf(event);
-				const sequence = valid ? BigInt(event.sequence) : 0n;
-				const last =
-					valid &&
-					(await tx.wcSequence.findUnique({ where: { scope } }));
-				if (last && sequence <= last.sequence) return 'ignored';
-				// First, so that a concurrent delivery of the same event waits
-				// on this row and then fails.
-				await tx.wcEvent.create({ data: { id: event.id } });
-				if (!valid) {
-					app.log.warn(
-						{
-							code: 'WC-EV',
-							eventId: event.id,
-							type: String(raw.type).slice(0, 48),
-						},
-						'WireCloud event rejected: unknown type, a missing or malformed field, or an unknown role (in a snapshot: in any row)'
-					);
-					return 'rejected';
-				}
-				await tx.wcSequence.upsert({
-					where: { scope },
-					create: { scope, sequence },
-					update: { sequence },
-				});
-				return (await apply(tx, issuer, event)) ? 'applied' : 'ignored';
-			},
-			{ timeout: 600_000 }
-		);
+		const valid = wellFormed(raw);
+		let outcome: keyof EventResult;
+		try {
+			outcome =
+				valid && event.type === 'membership.snapshot'
+					? await snapshot(issuer, event)
+					: await prisma.$transaction(
+							async (tx): Promise<keyof EventResult> =>
+								(await claim(tx, event, valid)) ??
+								((await apply(tx, issuer, event))
+									? 'applied'
+									: 'ignored'),
+							{ timeout: 600_000 }
+						);
+		} catch (error) {
+			// A concurrent delivery of the same event took its id first.
+			if (
+				error instanceof Prisma.PrismaClientKnownRequestError &&
+				error.code === 'P2002' &&
+				(await prisma.wcEvent.findUnique({ where: { id: event.id } }))
+			) {
+				outcome = 'ignored';
+			} else {
+				throw error;
+			}
+		}
 		// `outcome` is one of the three keys of `result`.
 		// eslint-disable-next-line security/detect-object-injection
 		result[outcome]++;
