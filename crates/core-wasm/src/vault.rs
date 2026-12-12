@@ -509,12 +509,18 @@ pub fn data_record_to_json(
     Ok(String::from_utf8(json).expect("serde_json writes UTF-8"))
 }
 
-/// A template record (`kind: 'template'`), else `ITEM_INVALID`.
+/// A template record (`kind: 'template'`) that passes the core's checks, else
+/// `ITEM_INVALID` (`ITEM_TOO_LARGE` for a default over the value limit).
 fn template(v: JsValue) -> Result<item::TemplateDef, JsError> {
     match from_js(v, CoreError::ItemInvalid)? {
-        item::DataRecord::Template(t) => Ok(t),
+        item::DataRecord::Template(t) => valid_template(t),
         item::DataRecord::Collection(_) => Err(core_err(CoreError::ItemInvalid)),
     }
+}
+
+fn valid_template(t: item::TemplateDef) -> Result<item::TemplateDef, JsError> {
+    item::validate_template(&t).map_err(core_err)?;
+    Ok(t)
 }
 
 #[wasm_bindgen(js_name = newItemFromTemplate, unchecked_return_type = "ItemJs")]
@@ -547,7 +553,8 @@ enum JsTarget {
 }
 
 /// `target` is `{ builtin: 'login' }` or `{ templateId, template }` with a
-/// template record; an unknown built-in type is `ITEM_INVALID`.
+/// template record; an unknown built-in type or an invalid template is
+/// `ITEM_INVALID`.
 #[wasm_bindgen(js_name = changeItemType, unchecked_return_type = "ItemJs")]
 pub fn change_item_type(
     #[wasm_bindgen(unchecked_param_type = "ItemJs")] it: JsValue,
@@ -555,12 +562,7 @@ pub fn change_item_type(
 ) -> Result<JsValue, JsError> {
     let it: item::Item = from_js(it, CoreError::ItemInvalid)?;
     let changed = match from_js(target, CoreError::ItemInvalid)? {
-        JsTarget::Builtin { builtin } => {
-            if !item::templates().iter().any(|t| t.r#type == builtin) {
-                return Err(core_err(CoreError::ItemInvalid));
-            }
-            item::change_type(&it, item::Target::Builtin(&builtin))
-        }
+        JsTarget::Builtin { builtin } => item::change_type(&it, item::Target::Builtin(&builtin)),
         JsTarget::Custom {
             template_id,
             template: item::DataRecord::Template(def),
@@ -568,11 +570,12 @@ pub fn change_item_type(
             &it,
             item::Target::Custom {
                 id: &template_id,
-                def: &def,
+                def: &valid_template(def)?,
             },
         ),
         JsTarget::Custom { .. } => return Err(core_err(CoreError::ItemInvalid)),
-    };
+    }
+    .map_err(core_err)?;
     to_js_json(&changed)
 }
 

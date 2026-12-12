@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 use wirevault_core::CoreError;
 use wirevault_core::item::{
-    DataRecord, Item, Target, TemplateDef, change_type, data_record_to_json, missing_required,
-    new_item, new_item_from_template, parse, parse_data_record, reconcile, to_json,
+    DataRecord, Field, Item, MatchMode, Section, Target, TemplateDef, change_type,
+    data_record_to_json, missing_required, new_item, new_item_from_template, parse,
+    parse_data_record, reconcile, to_json, validate_template,
 };
 
 fn router() -> Value {
@@ -140,11 +141,66 @@ fn template_limits() {
     cases.push(t);
 
     for (n, c) in cases.iter().enumerate() {
-        assert!(
-            parse_data_record(c.to_string().as_bytes()).is_err(),
-            "case {n} parsed"
+        assert_eq!(
+            parse_data_record(c.to_string().as_bytes()).unwrap_err(),
+            CoreError::ItemInvalid,
+            "case {n}"
         );
     }
+    // More than 192 KiB: too large, not invalid.
+    let big = with_fields(
+        1,
+        (0..100)
+            .map(|i| {
+                fdef(
+                    &format!("f{i}"),
+                    "text",
+                    "L",
+                    json!({"default": "x".repeat(2000)}),
+                )
+            })
+            .collect(),
+    );
+    assert_eq!(
+        parse_data_record(big.to_string().as_bytes()).unwrap_err(),
+        CoreError::ItemTooLarge
+    );
+    // A default over the value limit would make every new item too large:
+    // refused when the template is stored, and by `validate_template`.
+    let long = with_fields(
+        1,
+        vec![fdef(
+            "a",
+            "text",
+            "L",
+            json!({"default": "x".repeat(65_537)}),
+        )],
+    );
+    assert_eq!(
+        parse_data_record(long.to_string().as_bytes()).unwrap_err(),
+        CoreError::ItemTooLarge
+    );
+    let mut t = tpl(router());
+    t.sections[0].fields[0].default = Some(json!("x".repeat(65_537)));
+    assert_eq!(validate_template(&t), Err(CoreError::ItemTooLarge));
+    assert_eq!(
+        data_record_to_json(&DataRecord::Template(t)).unwrap_err(),
+        CoreError::ItemTooLarge
+    );
+    let mut t = tpl(router());
+    t.name = String::new();
+    assert_eq!(validate_template(&t), Err(CoreError::ItemInvalid));
+    // Exactly at the value limit is fine.
+    let at = with_fields(
+        1,
+        vec![fdef(
+            "a",
+            "text",
+            "L",
+            json!({"default": "x".repeat(65_536)}),
+        )],
+    );
+    parse_data_record(at.to_string().as_bytes()).unwrap();
     // The same limits hold on the way out.
     let mut t = tpl(router());
     t.name = String::new();
@@ -326,7 +382,7 @@ fn change_type_maps_by_id_role_label_and_keeps_rest_in_other() {
             fdef("x", "text", "URL", json!({})),
         ],
     ));
-    let r = change_type(&login, Target::Custom { id: "t9", def: &t });
+    let r = change_type(&login, Target::Custom { id: "t9", def: &t }).unwrap();
     assert_eq!(r.r#type, "t:t9");
     assert_eq!(r.title, "Router");
     assert_eq!(r.extra["later"], json!(1));
@@ -350,7 +406,7 @@ fn change_type_maps_by_id_role_label_and_keeps_rest_in_other() {
     custom.sections[0].fields[3].r#type = "url".into();
     custom.sections[0].fields[3].value = Some(json!("https://x"));
     custom.sections.retain(|s| s.id != "other");
-    let back = change_type(&custom, Target::Builtin("login"));
+    let back = change_type(&custom, Target::Builtin("login")).unwrap();
     assert_eq!(back.r#type, "login");
     assert_eq!(field(&back, "username").value, Some(json!("admin")));
     assert_eq!(field(&back, "password").value, Some(json!("geheim")));
@@ -371,7 +427,7 @@ fn change_type_renames_colliding_ids_in_other() {
             fdef("url-2", "text", "T", json!({})),
         ],
     ));
-    let r = change_type(&src, Target::Custom { id: "t", def: &t });
+    let r = change_type(&src, Target::Custom { id: "t", def: &t }).unwrap();
     // url (type url) does not match url (type text); nothing else matches.
     assert_eq!(
         ids(&r, "other"),
@@ -416,4 +472,114 @@ fn missing_required_treats_blank_address_and_ssh_key_as_empty() {
     i.sections[0].fields[1].value.as_mut().unwrap()["publicKey"] = json!("");
     i.sections[0].fields[1].value.as_mut().unwrap()["comment"] = json!("c");
     assert_eq!(missing_required(&i, &t), ["key"]);
+}
+
+#[test]
+fn change_type_to_an_unknown_builtin_type_is_an_error() {
+    let item = new_item("login").unwrap();
+    assert_eq!(
+        change_type(&item, Target::Builtin("nope")).unwrap_err(),
+        CoreError::ItemInvalid
+    );
+}
+
+#[test]
+fn change_type_keeps_unknown_keys_and_match_of_matched_fields() {
+    let mut login = new_item("login").unwrap();
+    let url = login.sections[0]
+        .fields
+        .iter_mut()
+        .find(|f| f.id == "url")
+        .unwrap();
+    url.value = Some(json!("https://portal\\.example/.*"));
+    url.r#match = Some(MatchMode::Regex);
+    url.extra.insert("later".into(), json!({"x": 1}));
+    let t = tpl(with_fields(1, vec![fdef("u", "url", "URL", json!({}))]));
+    // Matched by label: the extra keys and the mode come along.
+    let r = change_type(&login, Target::Custom { id: "t", def: &t }).unwrap();
+    assert_eq!(field(&r, "u").r#match, Some(MatchMode::Regex));
+    assert_eq!(field(&r, "u").extra["later"], json!({"x": 1}));
+    valid(&r);
+    // And into a built-in type, by id.
+    let back = change_type(&login, Target::Builtin("apiCredential")).unwrap();
+    assert_eq!(field(&back, "url").r#match, Some(MatchMode::Regex));
+    assert_eq!(field(&back, "url").extra["later"], json!({"x": 1}));
+}
+
+#[test]
+fn change_type_matches_only_fields_of_the_same_type() {
+    // Same id, same label (the built-in label is its id), another type: no match.
+    let mut login = new_item("login").unwrap();
+    login.sections[0].fields[2].value = Some(json!("https://x.example"));
+    let t = tpl(with_fields(
+        1,
+        vec![
+            fdef("url", "text", "Not a url", json!({})),
+            fdef("w", "text", "URL", json!({})),
+        ],
+    ));
+    let r = change_type(&login, Target::Custom { id: "t", def: &t }).unwrap();
+    assert_eq!(field(&r, "url").value, Some(json!("")));
+    assert_eq!(field(&r, "w").value, Some(json!("")));
+    assert_eq!(field(&r, "url-2").value, Some(json!("https://x.example")));
+}
+
+#[test]
+fn change_type_renames_the_other_section_when_the_target_has_one() {
+    let src = new_item("login").unwrap();
+    let mut v = with_fields(1, vec![fdef("a", "text", "A", json!({}))]);
+    v["sections"][0]["id"] = json!("other");
+    let r = change_type(
+        &src,
+        Target::Custom {
+            id: "t",
+            def: &tpl(v),
+        },
+    )
+    .unwrap();
+    assert_eq!(r.sections[0].id, "other");
+    assert_eq!(r.sections[1].id, "other-2");
+    valid(&r);
+}
+
+#[test]
+fn missing_required_skips_fields_reconcile_could_not_add() {
+    let v1 = tpl(with_fields(1, vec![fdef("a", "text", "A", json!({}))]));
+    let mut item = new_item_from_template("t", &v1);
+    // The item has a section `s` and a field `f`; the new template wants a
+    // field `s` (id taken by the section) and a section `f` (taken by a field).
+    item.sections.push(Section {
+        id: "s".into(),
+        label: None,
+        fields: vec![],
+        extra: Default::default(),
+    });
+    let extra_field = Field {
+        id: "f".into(),
+        ..item.sections[0].fields[0].clone()
+    };
+    item.sections[0].fields.push(extra_field);
+    let mut v2 = with_fields(
+        2,
+        vec![
+            fdef("a", "text", "A", json!({})),
+            fdef("s", "text", "S", json!({"required": true})),
+            fdef("n", "text", "N", json!({"required": true})),
+        ],
+    );
+    v2["sections"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "f", "label": null,
+        "fields": [fdef("m", "text", "M", json!({"required": true}))]}));
+    let v2 = tpl(v2);
+    let r = reconcile(&item, &v2);
+    valid(&r);
+    assert!(
+        r.sections
+            .iter()
+            .flat_map(|s| &s.fields)
+            .all(|f| f.id != "s" && f.id != "m")
+    );
+    assert_eq!(missing_required(&r, &v2), ["n"]);
 }
