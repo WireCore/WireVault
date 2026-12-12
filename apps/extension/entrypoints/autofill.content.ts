@@ -241,7 +241,7 @@ export default defineContentScript({
 		// The question to save a login this tab sent (top frame only).
 		async function offer() {
 			const found = await send<Offer | null>({ type: 'wirevault:offer' });
-			if (found && !failed(found.user)) await show(found);
+			if (found && !failed(found.sent)) await show(found);
 		}
 		// The user's answer to the question shown; the background's reply:
 		// done (null) or the question again (changed meanwhile, refused, a
@@ -313,7 +313,7 @@ export default defineContentScript({
 				sent = false;
 				void offer();
 			}
-			if (offered && failed(offered.user)) void show(null);
+			if (offered && failed(offered.sent)) void show(null);
 			// A field focused before it was found (autofocus).
 			const active = focused();
 			if (formOf(active) && anchor?.field !== active)

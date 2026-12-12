@@ -29,9 +29,11 @@ const OFFER: Offer = {
 	kind: 'save',
 	host: 'bank.example',
 	user: 'Ann@bank.test',
+	sent: 'Ann@bank.test',
 	vaults: [{ id: 'p', name: 'Private' }],
 	vault: 'p',
 };
+let offer: Offer;
 let sent: { type: string; [key: string]: unknown }[];
 let events: Partial<MenuEvents>;
 const menu = {
@@ -48,6 +50,7 @@ const menu = {
 };
 beforeEach(() => {
 	vi.clearAllMocks();
+	offer = OFFER;
 	sent = [];
 	globalThis.wirevaultMenu = (e) => {
 		events = e;
@@ -62,7 +65,7 @@ beforeEach(() => {
 				message.type
 			)
 		)
-			return OFFER;
+			return offer;
 		return null;
 	}) as typeof fakeBrowser.runtime.sendMessage;
 });
@@ -112,4 +115,21 @@ test('the sign-in form with that user name rendered later takes the question bac
 		timeout: 2000,
 	});
 	expect(sent.map((m) => m.type)).not.toContain('wirevault:dismiss');
+});
+
+test("a change form sent without a user name: a page showing the entry's name keeps the question (no oracle for the stored name)", async () => {
+	// The question names the entry's user, the form sent none.
+	offer = {
+		id: 'c2',
+		kind: 'update',
+		host: 'bank.example',
+		user: 'ann@bank.test',
+		sent: '',
+	};
+	await load(LOGIN('ann@bank.test'));
+	expect(menu.offer).toHaveBeenCalledWith(offer);
+	// A page script tries the name in a sign-in form: the rescan keeps it.
+	document.body.innerHTML = `<p>Guess</p>${LOGIN('ann@bank.test')}`;
+	await new Promise((done) => setTimeout(done, 600));
+	expect(menu.offer).toHaveBeenCalledTimes(1);
 });

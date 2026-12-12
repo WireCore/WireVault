@@ -325,6 +325,13 @@ test('a foreign frame gets no overlay and no generator; a frame of the same site
 	expect(await send({ type: 'wirevault:generate' }, ads)).toEqual({});
 	const own = sender('https://login.bank.example', BANK);
 	expect(await send({ type: 'wirevault:menu' }, own)).toBe(true);
+	// The check fails: no overlay either.
+	const failing = vi
+		.spyOn(server, 'getValue')
+		.mockRejectedValue(new Error('storage'));
+	expect(await send({ type: 'wirevault:menu' }, own)).toBe(false);
+	failing.mockRestore();
+	expect(await send({ type: 'wirevault:menu' }, own)).toBe(true);
 	expect(await send({ type: 'wirevault:generator' }, own)).toEqual({
 		state: 'unlocked',
 		offered: true,

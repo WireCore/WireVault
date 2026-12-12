@@ -151,6 +151,7 @@ test('a new login is offered for saving in the writable vaults, the private one 
 		kind: 'save',
 		host: 'bank.example',
 		user: 'ann@bank.test',
+		sent: 'ann@bank.test',
 		vaults: [
 			{ id: 'p', name: 'Vault p' },
 			{ id: 'o', name: 'Vault o' },
@@ -201,6 +202,7 @@ test('the entry of the same user name is offered for an update; its own password
 		kind: 'update',
 		host: 'bank.example',
 		user: 'ann@bank.test',
+		sent: 'ann@bank.test',
 	});
 	expect(await answer(sender(BANK), 'o', store)).toBe(null);
 	expect(store.create).not.toHaveBeenCalled();
@@ -241,6 +243,7 @@ test('a 409 asks again with the reloaded entry, or not at all if it has the pass
 		kind: 'update',
 		host: 'bank.example',
 		user: 'ann@bank.test',
+		sent: 'ann@bank.test',
 		changed: true,
 	});
 	store.save.mockImplementationOnce(async () => {
@@ -483,6 +486,7 @@ test('from an http page, a regex entry of that user is updated after asking, nev
 		downgrade: 'regex',
 		host: 'bank.example',
 		user: 'ann@bank.test',
+		sent: 'ann@bank.test',
 	});
 	expect(await answer(http, undefined, store)).toBe(null);
 	expect(store.create).not.toHaveBeenCalled();
@@ -502,6 +506,7 @@ test('a change form updates the entry of its user, or without a user field the o
 		kind: 'update',
 		host: 'bank.example',
 		user: 'ann@bank.test',
+		sent: '',
 	});
 	expect(await answer(sender(BANK), undefined, store)).toBe(null);
 	expect(store.save).toHaveBeenCalledWith(
@@ -527,6 +532,7 @@ test('a change form updates the entry of its user, or without a user field the o
 		kind: 'update',
 		host: 'bank.example',
 		user: 'bob@bank.test',
+		sent: 'bob@bank.test',
 	});
 });
 
@@ -541,6 +547,7 @@ test('without a user name and several entries, the entry without one is updated,
 			kind: 'update',
 			host: 'bank.example',
 			user: '',
+			sent: '',
 		});
 	}
 	expect(await answer(sender(BANK), undefined, store)).toBe(null);

@@ -262,13 +262,13 @@ export default defineBackground(() => {
 			void generateFrame(sender).then(reply);
 			return true;
 		}
-		// The answer: whether the autofill script may show it (menuFrame);
-		// the passkey relay uses it everywhere.
+		// The answer: whether the autofill script may show it (menuFrame,
+		// not when that fails); the passkey relay uses it everywhere.
 		if (type === 'wirevault:menu') {
 			void injectMenu(sender)
 				.catch(() => {})
 				.then(() => menuFrame(sender))
-				.then(reply, () => reply(true));
+				.then(reply, () => reply(false));
 			return true;
 		}
 		if (type === 'wirevault:unlock') {

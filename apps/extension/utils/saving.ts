@@ -44,6 +44,10 @@ export type Offer = (
 	id: string;
 	host: string;
 	user: string;
+	// The user name the form sent (may be empty, then `user` is the entry's):
+	// only this one may tell a failed sign-in, or a page could guess the
+	// entry's name from the question going away.
+	sent: string;
 	// The entry changed meanwhile (409): it was read again, asked again.
 	changed?: boolean;
 	// Refused (WC-SUS, WC-LIM …): nothing was written.
@@ -259,7 +263,12 @@ async function decide(
 				);
 	if (same.some(({ e }) => role(e.item, 'password') === found.password))
 		return drop();
-	const shown = { id: found.id, host: hostname, user: found.user };
+	const shown = {
+		id: found.id,
+		host: hostname,
+		user: found.user,
+		sent: found.user,
+	};
 	if (same.length) {
 		// Never an https entry from an http page: there anyone on the
 		// network could send the form. A regex entry asks first.
