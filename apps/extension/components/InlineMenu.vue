@@ -36,13 +36,6 @@
 	watch(() => [props.view.field, props.view.hint], measure, {
 		immediate: true,
 	});
-	// When the icon, the list or the question last appeared.
-	let since = 0;
-	watch(
-		() => [props.view.field, props.view.candidates, asking.value],
-		() => (since = performance.now()),
-		{ immediate: true }
-	);
 	watch(
 		() => props.view.candidates,
 		() => {
@@ -75,17 +68,37 @@
 			s.mixBlendMode === 'normal'
 		);
 	}
-	// Only the user's own clicks on the overlay as it is shown fill: a
-	// trusted event (page scripts cannot reach a closed shadow root, and
-	// synthetic events do not count either), at least 300 ms after it
-	// appeared, on top at the click and nothing that makes it transparent.
-	// shortcut: an element with `pointer-events: none` over the overlay is
-	// not seen (accepted for Phase 3); an extension-origin iframe would be.
-	function trusted(event: MouseEvent) {
-		const host = (root.value?.getRootNode() as ShadowRoot | undefined)
-			?.host;
-		if (!event.isTrusted || !host || performance.now() - since < 300)
-			return false;
+	// A page element's shadow root, a closed one too (content scripts may
+	// see it: Chrome's `dom` API, Firefox's property).
+	function shadowOf(el: Element): ShadowRoot | null {
+		try {
+			return (
+				el.shadowRoot ??
+				browser.dom?.openOrClosedShadowRoot?.(el as HTMLElement) ??
+				(el as { openOrClosedShadowRoot?: ShadowRoot | null })
+					.openOrClosedShadowRoot ??
+				null
+			);
+		} catch {
+			return null;
+		}
+	}
+	// One step up the flat tree, as the overlay is drawn: into the slot of
+	// a page's shadow host, out of a shadow root to its host. Not slotted
+	// anywhere: not drawn (checkVisibility says so).
+	function up(el: Element): Element | null {
+		const parent = el.parentElement;
+		const shadow = parent && shadowOf(parent);
+		if (shadow)
+			return (
+				[...shadow.querySelectorAll('slot')].find((slot) =>
+					slot.assignedElements().includes(el)
+				) ?? null
+			);
+		return parent ?? (el.getRootNode() as Partial<ShadowRoot>).host ?? null;
+	}
+	const ownRoot = () => root.value?.getRootNode() as ShadowRoot | undefined;
+	function inPlainView(host: Element) {
 		if (
 			host.checkVisibility?.({
 				opacityProperty: true,
@@ -93,11 +106,69 @@
 			}) === false
 		)
 			return false;
-		for (let at: Element | null = host; at; at = at.parentElement)
+		for (let at: Element | null = host; at; at = up(at))
 			if (!plain(at)) return false;
-		return (
-			document.elementsFromPoint(event.clientX, event.clientY)[0] === host
-		);
+		return true;
+	}
+
+	// Since when the overlay has been in plain view and unmoved: sampled
+	// every frame while it is shown, so a page cannot reveal it or move it
+	// under the cursor just before a click.
+	let since = 0;
+	let drawn = '';
+	let frame = 0;
+	const place = () =>
+		[...(root.value?.querySelectorAll('button') ?? [])]
+			.map((b) => {
+				const r = b.getBoundingClientRect();
+				return `${r.x},${r.y},${r.width},${r.height}`;
+			})
+			.join(';');
+	function sample() {
+		const host = ownRoot()?.host;
+		const now = place();
+		if (!host || !inPlainView(host) || now !== drawn)
+			since = performance.now();
+		drawn = now;
+		if (props.view.field) frame = requestAnimationFrame(sample);
+	}
+	watch(
+		() => props.view.field,
+		(shown) => {
+			cancelAnimationFrame(frame);
+			since = performance.now();
+			if (shown) frame = requestAnimationFrame(sample);
+		},
+		{ immediate: true }
+	);
+	onBeforeUnmount(() => cancelAnimationFrame(frame));
+
+	// Only the user's own clicks on the overlay as it is shown fill: a
+	// trusted event (page scripts cannot reach a closed shadow root, and
+	// synthetic events do not count either), after 300 ms in plain view at
+	// the same place, nothing that makes it transparent, and on top at the
+	// click; from the keyboard (Enter, Space: no pointer) at the button's
+	// middle, with the focus in the overlay.
+	// shortcut: an element with `pointer-events: none` over the overlay is
+	// not seen (accepted for Phase 3); an extension-origin iframe would be.
+	function trusted(event: MouseEvent) {
+		const host = ownRoot()?.host;
+		// Moved since the last frame: the click came first.
+		if (
+			!event.isTrusted ||
+			!host ||
+			performance.now() - since < 300 ||
+			place() !== drawn
+		)
+			return false;
+		if (!inPlainView(host)) return false;
+		const keyboard = event.detail === 0;
+		if (keyboard && !ownRoot()?.activeElement) return false;
+		const r = (event.currentTarget as Element).getBoundingClientRect();
+		const [x, y] = keyboard
+			? [r.left + r.width / 2, r.top + r.height / 2]
+			: [event.clientX, event.clientY];
+		return document.elementsFromPoint(x, y)[0] === host;
 	}
 	function icon(event: MouseEvent) {
 		if (trusted(event)) emit('icon');

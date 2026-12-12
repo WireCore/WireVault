@@ -479,8 +479,59 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 			await press(items.filter({ hasText: 'Bank Ann' }));
 			await expect(menu('menu-downgrade'), style).toHaveCount(0);
 		}
+		// Nor by showing it only at the pointer press, or moving it under
+		// the cursor just before the click: the overlay must have been in
+		// plain view, unmoved, for 300 ms.
+		const ann = items.filter({ hasText: 'Bank Ann' });
+		await wrap('opacity: 0');
+		await page.waitForTimeout(500);
+		await page.evaluate(() =>
+			addEventListener(
+				'pointerdown',
+				() => (document.getElementById('wrap')!.style.opacity = '1'),
+				{ capture: true, once: true }
+			)
+		);
+		await ann.click();
+		await expect(menu('menu-downgrade'), 'revealed').toHaveCount(0);
 		await wrap('');
-		await press(items.filter({ hasText: 'Bank Ann' }));
+		await page.waitForTimeout(400);
+		const box = (await ann.boundingBox())!;
+		await wrap('transform: translateY(400px)');
+		await page.waitForTimeout(500);
+		await page.evaluate(() =>
+			addEventListener(
+				'mousemove',
+				() =>
+					(document.getElementById('wrap')!.style.transform = 'none'),
+				{ capture: true, once: true }
+			)
+		);
+		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+		await expect(menu('menu-downgrade'), 'moved').toHaveCount(0);
+		// Nor through a faint element in the page's own (closed) shadow root
+		// that the overlay is slotted into.
+		await wrap('');
+		await page.evaluate(() => {
+			const outer = document.createElement('div');
+			outer.id = 'wrap';
+			outer.attachShadow({ mode: 'closed' }).innerHTML =
+				'<span style="opacity: 0.01"><slot></slot></span>';
+			document.body.append(outer);
+			outer.append(document.querySelector('wirevault-menu')!);
+		});
+		await press(ann);
+		await expect(menu('menu-downgrade'), 'slotted').toHaveCount(0);
+		await wrap('');
+
+		// From the keyboard: Enter on the entry asks, Enter on the question
+		// fills (but not while hidden).
+		const enter = async (target: Locator) => {
+			await target.focus();
+			await page.waitForTimeout(350);
+			await page.keyboard.press('Enter');
+		};
+		await enter(ann);
 		await expect(menu('menu-downgrade')).toBeVisible();
 		await wrap('opacity: 0');
 		await press(menu('menu-confirm'));
@@ -491,7 +542,7 @@ test('fills after a click or the shortcut, one-time codes too, never into foreig
 		// A whole period for the code that lands in the clipboard.
 		const left = 30_000 - (Date.now() % 30_000);
 		if (left < 8_000) await page.waitForTimeout(left + 100);
-		await press(menu('menu-confirm'));
+		await enter(menu('menu-confirm'));
 		await expect(page.locator('#user')).toHaveValue('ann@bank.test');
 		await expect(page.locator('#pass')).toHaveValue(
 			'Secret-of-ann@bank.test-9'
