@@ -30,7 +30,7 @@ function submitted(
 		form.kind !== 'change'
 	)
 		return null;
-	const field = form.kind === 'login' ? form.password : form.newPassword;
+	const field = passwordOf(form);
 	const password = field?.value ?? '';
 	if (!field || !password) return null;
 	const own = typed.get(field) === password;
@@ -43,6 +43,10 @@ function submitted(
 	};
 }
 
+// The password a form sends: a change form's new one.
+const passwordOf = (form: DetectedForm) =>
+	form.kind === 'login' ? form.password : form.newPassword;
+
 // The form `el` (a sent `<form>` or a clicked button) belongs to: its
 // `<form>`, or the document or shadow root of a form without one.
 function formOf(forms: DetectedForm[], el: Node) {
@@ -53,34 +57,51 @@ function formOf(forms: DetectedForm[], el: Node) {
 	});
 }
 
-/// Calls `send` when a sign-in, registration or change form whose password
-/// the user typed (or the generator filled) is submitted, a button of it is
-/// clicked (forms that send by script) or the page is left after typing.
-/// Returns how to mark a field the generator filled.
+/// Calls `send` with what a sign-in, registration or change form holds whose
+/// password the user typed (or the generator filled): 300 ms after the user
+/// paused typing or after a fill (`final` false: a page left while the
+/// browser stopped the service worker loses its last message), and when it
+/// is submitted, a button of it is clicked (forms that send by script) or
+/// the page is left (`final` true). With null once a password that went out
+/// is no longer the typed or filled one (the page changed it): the
+/// background drops it. Returns how to mark a field the generator filled.
 export function watchSubmit(
 	doc: Document,
 	forms: () => DetectedForm[],
-	send: (found: Submitted) => void
+	send: (found: Submitted | null, final: boolean) => void
 ) {
 	// Each field's value after the user's last own input (trusted events).
 	const typed = new WeakMap<HTMLInputElement, string>();
 	const filled = new WeakSet<HTMLInputElement>();
+	// The password fields whose value went out.
+	const out = new WeakSet<HTMLInputElement>();
+	const take = (form: DetectedForm | undefined, final: boolean) => {
+		const field = form && passwordOf(form);
+		if (!form || !field) return;
+		const found = submitted(form, typed, filled);
+		if (found) out.add(field);
+		else if (!out.delete(field)) return;
+		send(found, final);
+	};
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const soon = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => forms().forEach((f) => take(f, false)), 300);
+	};
 	doc.addEventListener(
 		'input',
 		(event) => {
 			const field = event.composedPath()[0];
-			if (event.isTrusted && field instanceof HTMLInputElement)
+			if (event.isTrusted && field instanceof HTMLInputElement) {
 				typed.set(field, field.value);
+				soon();
+			}
 		},
 		true
 	);
-	const take = (form?: DetectedForm) => {
-		const found = form && submitted(form, typed, filled);
-		if (found) send(found);
-	};
 	doc.addEventListener(
 		'submit',
-		(event) => take(formOf(forms(), event.target as Node)),
+		(event) => take(formOf(forms(), event.target as Node), true),
 		true
 	);
 	doc.addEventListener(
@@ -92,10 +113,15 @@ export function watchSubmit(
 				target.closest(
 					'button, input[type="submit"], input[type="button"], [role="button"]'
 				);
-			if (button) take(formOf(forms(), button));
+			if (button) take(formOf(forms(), button), true);
 		},
 		true
 	);
-	doc.defaultView?.addEventListener('pagehide', () => forms().forEach(take));
-	return (field: HTMLInputElement) => void filled.add(field);
+	doc.defaultView?.addEventListener('pagehide', () =>
+		forms().forEach((f) => take(f, true))
+	);
+	return (field: HTMLInputElement) => {
+		filled.add(field);
+		soon();
+	};
 }

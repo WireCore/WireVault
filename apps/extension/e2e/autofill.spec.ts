@@ -1086,32 +1086,36 @@ test('generates passwords in registration and change forms and offers exactly th
 		await send('#repeat');
 		await expect(menu('save-dialog')).toBeVisible();
 
-		// The browser stops the service worker between generating and
-		// sending (as Chrome does after about 30 s): the generated password
-		// still reaches the question, and exactly it is saved.
-		await page.goto(at('later.test', 'register.html'));
-		await settled(worker, page);
-		await page.locator('#email').fill('fay@later.test');
-		await generate('#new');
-		const later = await page.locator('#new').inputValue();
-		const cdp = await context.newCDPSession(popup);
-		await cdp.send('ServiceWorker.enable');
-		await cdp.send('ServiceWorker.stopAllWorkers');
-		await cdp.detach();
-		// The worker starts again with the next message (the menu here). A
-		// form sent while it is stopped is not seen at all: the leaving
-		// page's message is lost, typed or generated (a Task 9 limit).
-		await page.locator('#repeat').click();
-		await press(menu('menu-icon'));
-		await expect(menu('menu-generate')).toBeVisible();
-		await page.locator('#email').click();
-		await send('#repeat');
-		await press(menu('save-confirm'));
-		await expect(menu('save-dialog')).toHaveCount(0);
-		worker = context.serviceWorkers().at(-1)!;
-		await expect(await stored('later.test', 'later.test')).toHaveValue(
-			later
-		);
+		// The browser stops the service worker right before the form is
+		// sent (as Chrome does after about 30 s without events): the
+		// leaving page's message is lost, but what the page sent after the
+		// typing paused or the generator filled reaches the question.
+		async function stopWorker() {
+			// The capture goes out 300 ms after the last typing or fill.
+			await page.waitForTimeout(800);
+			const cdp = await context.newCDPSession(popup);
+			await cdp.send('ServiceWorker.enable');
+			await cdp.send('ServiceWorker.stopAllWorkers');
+			await cdp.detach();
+		}
+		for (const how of ['typed', 'generated']) {
+			const host = `${how}.test`;
+			await page.goto(at(host, 'register.html'));
+			await settled(worker, page);
+			await page.locator('#email').fill(`fay@${host}`);
+			if (how === 'typed') {
+				await page.locator('#new').fill('Typed-later-3');
+				await page.locator('#repeat').fill('Typed-later-3');
+			} else await generate('#new');
+			const value = await page.locator('#new').inputValue();
+			await stopWorker();
+			await send('#repeat');
+			await expect(menu('save-user')).toHaveText(`fay@${host}`);
+			await press(menu('save-confirm'));
+			await expect(menu('save-dialog')).toHaveCount(0);
+			worker = context.serviceWorkers().at(-1)!;
+			await expect(await stored(host, host)).toHaveValue(value);
+		}
 		expect(errors).toEqual([]);
 	} finally {
 		await context.close();

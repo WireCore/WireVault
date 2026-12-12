@@ -45,6 +45,7 @@ import {
 	neverHere,
 	offerFor,
 	pending,
+	withdraw,
 	write,
 	type Offer,
 	type Store,
@@ -358,7 +359,7 @@ export default defineBackground(() => {
 			notifyUnlocked();
 		} else {
 			void browser.alarms.clear(SYNC);
-			forgetCaptures();
+			void forgetCaptures();
 			void forgetAllGenerated().catch(() => {});
 		}
 	});
@@ -375,7 +376,7 @@ export default defineBackground(() => {
 	browser.permissions.onRemoved.addListener(autofill);
 	browser.tabs.onRemoved.addListener((tabId) => {
 		forget(tabId);
-		forgetCapture(tabId);
+		void forgetCapture(tabId);
 		void forgetGenerated(tabId).catch(() => {});
 		waiting.delete(tabId);
 	});
@@ -422,6 +423,10 @@ export default defineBackground(() => {
 		}
 		if (type === 'wirevault:submitted') {
 			void capture(sender, msg);
+			return false;
+		}
+		if (type === 'wirevault:withdraw') {
+			void withdraw(sender);
 			return false;
 		}
 		if (type === 'wirevault:offer') {

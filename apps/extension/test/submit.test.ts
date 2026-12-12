@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { DetectedForm } from '../utils/forms/detect';
 import { watchSubmit, type Submitted } from '../utils/forms/submit';
 
@@ -26,7 +26,11 @@ function page() {
 		{ kind: 'register', username: $('email'), newPassword: $('new') },
 		{ kind: 'change', password: $('current'), newPassword: $('next') },
 	];
+	// Sent at submit or when leaving; before (300 ms after the last typing
+	// or a fill); withdrawn (null: the page changed what was sent).
 	const sent: Submitted[] = [];
+	const early: Submitted[] = [];
+	const withdrawn: boolean[] = [];
 	// jsdom has no trusted events: the watcher's input listener is kept and
 	// called as the browser would for the user's typing.
 	let input: (event: object) => void = () => {};
@@ -48,14 +52,21 @@ function page() {
 	const mark = watchSubmit(
 		doc,
 		() => forms,
-		(s) => sent.push(s)
+		(s, final) => {
+			if (!s) withdrawn.push(final);
+			else (final ? sent : early).push(s);
+		}
 	);
 	const type = (id: string, value: string) => {
 		$(id).value = value;
 		input({ isTrusted: true, composedPath: () => [$(id)] });
 	};
-	return { $, sent, type, mark };
+	return { $, sent, early, withdrawn, type, mark };
 }
+
+// The capture before sending waits for the typing to pause.
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
 
 test('a submitted sign-in form gives its user name and password', () => {
 	const { $, sent, type } = page();
@@ -146,4 +157,47 @@ test('values a page script set give nothing, however the form is sent', () => {
 	$('pass').value = 'Guess-2';
 	$('login').dispatchEvent(new Event('submit'));
 	expect(sent).toEqual([]);
+});
+
+test('the capture goes out 300 ms after the last typing, before the form is sent, and again when it is', () => {
+	const { $, sent, early, type } = page();
+	type('user', 'ann@bank.test');
+	type('pass', 'Secret');
+	vi.advanceTimersByTime(200);
+	type('pass', 'Secret-1');
+	vi.advanceTimersByTime(299);
+	expect(early).toEqual([]);
+	vi.advanceTimersByTime(1);
+	const found = {
+		kind: 'login',
+		user: 'ann@bank.test',
+		password: 'Secret-1',
+	};
+	expect(early).toEqual([found]);
+	$('login').dispatchEvent(new Event('submit'));
+	expect(sent).toEqual([found]);
+});
+
+test('right after a generator fill too, without typing', () => {
+	const { $, early, mark } = page();
+	$('new').value = 'Gen-1';
+	mark($('new'));
+	vi.advanceTimersByTime(300);
+	expect(early).toEqual([
+		{ kind: 'register', user: '', password: 'Gen-1', generated: true },
+	]);
+});
+
+test('a typed password the page changed after it went out is withdrawn, not kept', () => {
+	const { $, sent, early, withdrawn, type } = page();
+	type('pass', 'Typed-1');
+	vi.advanceTimersByTime(300);
+	expect(early).toHaveLength(1);
+	$('pass').value = 'Page-2';
+	$('login').dispatchEvent(new Event('submit'));
+	expect(sent).toEqual([]);
+	expect(withdrawn).toEqual([true]);
+	// Once: nothing more to withdraw.
+	$('login').dispatchEvent(new Event('submit'));
+	expect(withdrawn).toEqual([true]);
 });

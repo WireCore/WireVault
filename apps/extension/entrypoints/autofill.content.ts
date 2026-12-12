@@ -68,8 +68,9 @@ export default defineContentScript({
 		const mark = watchSubmit(
 			document,
 			() => forms,
-			(found) => {
-				sent = window === window.top;
+			(found, final) => {
+				if (!found) return void send({ type: 'wirevault:withdraw' });
+				if (final) sent = window === window.top;
 				void send({ type: 'wirevault:submitted', ...found });
 			}
 		);
