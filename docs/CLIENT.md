@@ -1525,7 +1525,15 @@ vault key the departed holder could open is replaced once more.
 3. `POST /orgs/:orgId/membership-key/rotate` with `{ keyId, publicKey,
 privateWrap, recovery: null | { orgKeyId, envelope }, vaultGrants,
 teamKeyGrants, orgKeyGrants }` (key proof; body up to 4 MiB, at most 5000
-   vault grants, 1000 team key grants, 10 org key grants; `204`).
+   vault grants, 1000 team key grants, 10 org key grants; `204`). More vault
+   grants go ahead in pages: `POST
+/orgs/:orgId/membership-key/rotate/vault-grants` with `{ keyId, publicKey,
+vaultGrants }` (key proof; the same `keyId` and `publicKey` as the rotation,
+   at most 5000 per page, the web app sends 2000; `204`). Each must be one of
+   the member's vault grants, once (`409 K-SET`); `keyId` is checked as below.
+   Pages sent for another `publicKey` (an earlier try) are dropped; sending a
+   page again is harmless. The rotation counts the pages of its `publicKey`
+   together with its own `vaultGrants` and drops all pages of the member.
 
 The server checks `keyId` = current + 1 (`409 M-VER`, `M-NK` without a key),
 `recovery` for the current org key while recovery is on and the org key is
@@ -1752,24 +1760,25 @@ not run in the same tab during an account rotation.
 
 ### Endpoints (2c)
 
-| Method | Path                                    | Who                                                    | Body                                                                               | Success                          |
-| ------ | --------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------- | -------------------------------- |
-| PATCH  | `/orgs/:orgId/policy`                   | owner, admin; proof, fresh                             | `{ adminsSeeAllVaults?, recoveryEnabled? }`                                        | `204`                            |
-| PUT    | `/orgs/:orgId/membership-key/recovery`  | any member (own key); proof                            | `{ orgKeyId, envelope }`                                                           | `204`                            |
-| GET    | `/orgs/:orgId/membership-key/envelopes` | any member (own key); proof                            | none                                                                               | `200` see above                  |
-| POST   | `/orgs/:orgId/membership-key/rotate`    | any member (own key); proof                            | see above                                                                          | `204`                            |
-| GET    | `/keys/me/recovery-orgs`                | user (no proof)                                        | none                                                                               | `200` see above                  |
-| PUT    | `/keys/me/pending`                      | user, fresh, no proof                                  | `{ keyId, publicKey, password, recovery[8], dataKeyWrap }`                         | `201`                            |
-| DELETE | `/keys/me/pending`                      | proof of the active key                                | none                                                                               | `204`                            |
-| POST   | `/orgs/:orgId/recovery-requests`        | member, fresh, no proof                                | `{ userKeyId }`                                                                    | `201 { id }`                     |
-| GET    | `/orgs/:orgId/recovery-requests`        | owner, admin with the org key; proof                   | none                                                                               | `200` see above                  |
-| POST   | `/recovery-requests/:id/approve`        | owner, admin with the org key; proof, fresh            | `{ privateWrap }`                                                                  | `204`                            |
-| DELETE | `/recovery-requests/:id`                | the member (no proof); a holder of the org key (proof) | none                                                                               | `204`                            |
-| GET    | `/keys/me/envelopes`                    | proof                                                  | none                                                                               | `200 { grants, membershipKeys }` |
-| POST   | `/keys/me/sealed/:keyId/merge`          | proof                                                  | `{ grants, membershipKeys, folders, metas }`                                       | `204`                            |
-| DELETE | `/keys/me/sealed/:keyId`                | proof, fresh                                           | none                                                                               | `204`                            |
-| POST   | `/keys/me/rotate`                       | proof, fresh                                           | `{ keyId, publicKey, password, recovery[8], dataKeyWrap, grants, membershipKeys }` | `204`                            |
-| DELETE | `/vaults/:id?withItems=1`               | owner of a private vault; proof                        | none (`If-Match`)                                                                  | `204`                            |
+| Method | Path                                              | Who                                                    | Body                                                                               | Success                          |
+| ------ | ------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------- | -------------------------------- |
+| PATCH  | `/orgs/:orgId/policy`                             | owner, admin; proof, fresh                             | `{ adminsSeeAllVaults?, recoveryEnabled? }`                                        | `204`                            |
+| PUT    | `/orgs/:orgId/membership-key/recovery`            | any member (own key); proof                            | `{ orgKeyId, envelope }`                                                           | `204`                            |
+| GET    | `/orgs/:orgId/membership-key/envelopes`           | any member (own key); proof                            | none                                                                               | `200` see above                  |
+| POST   | `/orgs/:orgId/membership-key/rotate`              | any member (own key); proof                            | see above                                                                          | `204`                            |
+| POST   | `/orgs/:orgId/membership-key/rotate/vault-grants` | any member (own key); proof                            | `{ keyId, publicKey, vaultGrants }`                                                | `204`                            |
+| GET    | `/keys/me/recovery-orgs`                          | user (no proof)                                        | none                                                                               | `200` see above                  |
+| PUT    | `/keys/me/pending`                                | user, fresh, no proof                                  | `{ keyId, publicKey, password, recovery[8], dataKeyWrap }`                         | `201`                            |
+| DELETE | `/keys/me/pending`                                | proof of the active key                                | none                                                                               | `204`                            |
+| POST   | `/orgs/:orgId/recovery-requests`                  | member, fresh, no proof                                | `{ userKeyId }`                                                                    | `201 { id }`                     |
+| GET    | `/orgs/:orgId/recovery-requests`                  | owner, admin with the org key; proof                   | none                                                                               | `200` see above                  |
+| POST   | `/recovery-requests/:id/approve`                  | owner, admin with the org key; proof, fresh            | `{ privateWrap }`                                                                  | `204`                            |
+| DELETE | `/recovery-requests/:id`                          | the member (no proof); a holder of the org key (proof) | none                                                                               | `204`                            |
+| GET    | `/keys/me/envelopes`                              | proof                                                  | none                                                                               | `200 { grants, membershipKeys }` |
+| POST   | `/keys/me/sealed/:keyId/merge`                    | proof                                                  | `{ grants, membershipKeys, folders, metas }`                                       | `204`                            |
+| DELETE | `/keys/me/sealed/:keyId`                          | proof, fresh                                           | none                                                                               | `204`                            |
+| POST   | `/keys/me/rotate`                                 | proof, fresh                                           | `{ keyId, publicKey, password, recovery[8], dataKeyWrap, grants, membershipKeys }` | `204`                            |
+| DELETE | `/vaults/:id?withItems=1`                         | owner of a private vault; proof                        | none (`If-Match`)                                                                  | `204`                            |
 
 All paths are under `/api/v1`. "Proof" is the key proof of the active key
 (`403 K-PR`); "fresh" a session at most 10 minutes old (`403 A-RA`).
@@ -2902,12 +2911,10 @@ failing.
   the org and rotate through `stale` (when a holder of the org key leaves).
   Under suspicion of a compromised account key, org data stays readable with
   it until then.
-- **Org rekey grants and the own wraps of a new team or org vault carry no
-  membership `keyId` check.** Rekey grants go only to managers whose
-  membership key is not stale, and an own wrap only races with the own second
-  device.
-- **Size limits:** a member with more than 5000 vault grants cannot rotate the
-  membership key; more than 2000 own grants block an account rotation (`413`).
+- **The own wraps of a new team or org vault carry no membership `keyId`
+  check.** An own wrap only races with the own second device.
+- **Size limits:** more than 2000 own grants block an account rotation
+  (`413`).
 - **Used recovery codes of a sealed key are not marked** during a restore; the
   sealed key and its wraps are deleted at its end.
 
@@ -2928,6 +2935,10 @@ failing.
   only ids it knows to be dead. They are harmless, as nothing shows them.
 - **Deleted templates and collections stay in the data vault's trash**; the
   web app does not empty it.
+- **An org data vault created by a development build before it came with
+  its all-members team grant** (before 08e9a1b) has no team grant, and the
+  API cannot add one (`403 DV-OP`). No release had that build, so no
+  installation has such a vault.
 - **"Last active" of a session can be up to a day behind**, as better-auth
   refreshes the row about once a day.
 

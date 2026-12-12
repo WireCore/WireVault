@@ -84,10 +84,75 @@ export async function getEnvelopes(userId: string, orgId: string) {
 	return { vaultGrants, teamKeyGrants, orgKeyGrants };
 }
 
+/// Vault grants of a rotation too large for one request, re-wrapped to the
+/// new public key `publicKey` of the next membership key `keyId` (409 M-VER;
+/// M-NK without one) and sent ahead of it in pages: each must be one of the
+/// caller's member grants, once (409 K-SET). Rows sent ahead for another new
+/// key (an earlier try) go; `rotate` to this key counts the rest.
+export async function stageVaultGrants(
+	userId: string,
+	provenKeyId: number,
+	orgId: string,
+	input: { keyId: number; publicKey: string; vaultGrants: VaultWrap[] }
+) {
+	const publicKey = fromBase64(input.publicKey, 'publicKey', 32);
+	await prisma.$transaction(
+		async (tx) => {
+			await lockProvenKey(tx, userId, provenKeyId, false);
+			await lockOrg(tx, orgId);
+			const member = await requireMember(userId, orgId, false, tx);
+			const key = await tx.membershipKey.findUnique({
+				where: { memberId: member.id },
+			});
+			if (!key) throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
+			if (input.keyId !== key.keyId + 1) {
+				throw new HttpError(409, ErrorCodes.MEMBER_KEY_VERSION);
+			}
+			const grantKey = (g: { vaultId: string; keyVersion: number }) =>
+				`${g.vaultId}:${g.keyVersion}`;
+			const own = new Set(
+				(
+					await tx.vaultGrant.findMany({
+						where: {
+							granteeType: 'member',
+							granteeId: member.id,
+							vaultId: {
+								in: input.vaultGrants.map((g) => g.vaultId),
+							},
+						},
+						select: { vaultId: true, keyVersion: true },
+					})
+				).map(grantKey)
+			);
+			const given = input.vaultGrants.map(grantKey);
+			if (
+				new Set(given).size !== given.length ||
+				given.some((k) => !own.has(k))
+			) {
+				throw new HttpError(409, ErrorCodes.KEY_SET);
+			}
+			await tx.membershipRewrap.deleteMany({
+				where: { memberId: member.id, NOT: { publicKey } },
+			});
+			// The same page again (a lost answer) is the same rewrap.
+			await tx.membershipRewrap.createMany({
+				data: input.vaultGrants.map((g) => ({
+					memberId: member.id,
+					publicKey,
+					...g,
+				})),
+				skipDuplicates: true,
+			});
+		},
+		{ timeout: 60_000 }
+	);
+}
+
 /// A new membership key `keyId` (the current one + 1, 409 M-VER; M-NK
 /// without one) with its private half wrapped to the proven account key (403
 /// K-PR) and every envelope of `getEnvelopes` re-wrapped (409 K-SET unless
-/// exactly all). With recovery on, `recovery` must wrap it to the current
+/// exactly all, together with what `stageVaultGrants` sent ahead for
+/// `publicKey`). With recovery on, `recovery` must wrap it to the current
 /// org key (409 RO-VER); while that is stale there is none (409 RO-ORD: a
 /// departed holder could open it; the client wraps it after the rekey), with
 /// recovery off neither (409 RC-OFF). Rotating a stale key marks every vault
@@ -164,10 +229,14 @@ export async function rotate(
 				`${g.vaultId}:${g.keyVersion}`;
 			const teamKey = (g: { teamId: string; keyId: number }) =>
 				`${g.teamId}:${g.keyId}`;
-			assertSet(
-				vaultGrants.map(vaultKey),
-				input.vaultGrants.map(vaultKey)
-			);
+			const rewraps = [
+				...(await tx.membershipRewrap.findMany({
+					where: { memberId: member.id, publicKey },
+					select: { vaultId: true, keyVersion: true, envelope: true },
+				})),
+				...input.vaultGrants,
+			];
+			assertSet(vaultGrants.map(vaultKey), rewraps.map(vaultKey));
 			assertSet(
 				teamKeyGrants.map(teamKey),
 				input.teamKeyGrants.map(teamKey)
@@ -205,7 +274,7 @@ export async function rotate(
 					data: { keyStale: true },
 				});
 			}
-			for (const g of input.vaultGrants) {
+			for (const g of rewraps) {
 				await tx.vaultGrant.updateMany({
 					where: {
 						vaultId: g.vaultId,
@@ -233,6 +302,9 @@ export async function rotate(
 					data: { envelope: g.envelope },
 				});
 			}
+			await tx.membershipRewrap.deleteMany({
+				where: { memberId: member.id },
+			});
 			await tx.recoveryRequest.deleteMany({
 				where: { memberId: member.id },
 			});

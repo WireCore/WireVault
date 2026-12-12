@@ -411,15 +411,16 @@ model Organization {
 }
 
 model Member {
-  id               String            @id
+  id               String             @id
   organizationId   String
-  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userId           String
-  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// `owner`, `admin` or `member`.
-  role             String            @db.VarChar(64)
+  role             String             @db.VarChar(64)
   createdAt        DateTime
   membershipKey    MembershipKey?
+  rewraps          MembershipRewrap[]
   orgKeyGrants     OrgKeyGrant[]
   recoveryRequests RecoveryRequest[]
   /// WireCloud mode: the membership was taken away; it counts as absent
@@ -516,6 +517,21 @@ model MembershipKey {
 
   @@index([orgId])
   @@index([userId])
+}
+
+/// A member grant re-wrapped ahead of a membership key rotation too large
+/// for one request: to the new public key `publicKey`. The rotation to that
+/// key takes these rows along with its own body; it deletes all of the
+/// member's rows.
+model MembershipRewrap {
+  memberId   String
+  member     Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  vaultId    String @db.Char(36)
+  keyVersion Int
+  publicKey  Bytes  @db.Binary(32)
+  envelope   String @db.Text
+
+  @@id([memberId, vaultId, keyVersion])
 }
 
 /// The public org key and the organisation's settings about it.
