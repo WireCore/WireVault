@@ -11,6 +11,9 @@ import {
 	submitCredentials,
 } from '../../web/e2e/helpers';
 
+// What `evaluate` runs in an extension page has the `chrome` API.
+declare const chrome: typeof browser;
+
 // Needs the e2e build (`npm run build:e2e`): headless Chromium cannot answer
 // the host permission prompt, so that build has the server's host granted.
 const SERVER = 'http://localhost:8080';
@@ -77,6 +80,15 @@ test('connects through the web app, shows up as a session and disconnects', asyn
 			'Connected to localhost:8080'
 		);
 		await expect(await toSessions(web)).toHaveCount(1);
+		// The e2e build holds page access already: the popup does not ask
+		// for it (a store build shows the action; see test/siteAccess.test.ts).
+		expect(
+			await popup.evaluate(() =>
+				chrome.permissions.contains({ origins: ['<all_urls>'] })
+			)
+		).toBe(true);
+		await popup.waitForTimeout(500);
+		await expect(popup.getByTestId('site-access')).toHaveCount(0);
 
 		await popup.getByTestId('disconnect').click();
 		await expect(popup.getByTestId('connect-form')).toBeVisible();

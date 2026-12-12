@@ -4,7 +4,7 @@ Phase 0 showed in a spike that an extension can answer a page's WebAuthn calls i
 
 ## State after Phase 3
 
-The extension wraps `navigator.credentials.create/get` in the page's own world (`passkey-main.content.ts`, registered at runtime with `world: 'MAIN'` at `document_start` in every frame) and relays the call through its isolated world (`passkey-relay.content.ts`) to the background (`utils/passkeys.ts`, `utils/webauthn.ts`), which makes and uses ES256 keys. Both scripts are registered only while the optional `<all_urls>` permission is granted. The private key is a `passkey` field of an encrypted vault item; keys are created and used in the background only, never in the page or in `storage.local`.
+The extension wraps `navigator.credentials.create/get` in the page's own world (`passkey-main.content.ts`, registered at runtime with `world: 'MAIN'` at `document_start` in every frame) and relays the call through its isolated world (`passkey-relay.content.ts`) to the background (`utils/passkeys.ts`, `utils/webauthn.ts`), which makes and uses ES256 keys. Both scripts are registered only while the optional `<all_urls>` permission is granted; the popup asks for it ("Allow on all sites"). The private key is a `passkey` field of an encrypted vault item; keys are created and used in the background only, never in the page or in `storage.local`.
 
 | Browser                                 | Result                                                                                                                                                                                            |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -41,7 +41,6 @@ The manual steps for Firefox and Edge are in [extension.md](extension.md#manual-
 ### Still open
 
 - Firefox and Edge are untested at runtime (checklist above): how the browser's own passkey UI (Firefox's sheet; Windows Hello and Microsoft account passkeys in Edge) interacts with the extension's question, and whether Firefox reports `sender.origin` for sandboxed frames (without it the background skips its sandbox check).
-- The extension does not ask for `<all_urls>` itself; the user grants it in the browser's extension settings.
 - The page gets a plain object, not a real `PublicKeyCredential` (`instanceof` is false).
 - The UV flag is always set, although the extension asks for no PIN or biometric at that moment.
 - Counters of one passkey used on several devices can collide (synced passkeys usually send 0); counts not yet synced are lost when the browser ends.

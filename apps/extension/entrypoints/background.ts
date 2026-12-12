@@ -70,8 +70,8 @@ const syncNow = () =>
 		})
 		.catch(() => {});
 
-// The autofill and passkey scripts run on every page only once the user
-// granted `<all_urls>` (optional, asked on the first fill). The passkey
+// The autofill and passkey scripts run on every page only while the user
+// has granted `<all_urls>` (optional, asked in the popup). The passkey
 // scripts come first, before the page's own scripts can keep the browser's
 // WebAuthn calls.
 const SCRIPTS = (

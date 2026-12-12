@@ -256,16 +256,18 @@ happened instead), with the browser version and the date.
    WireLayer's styles and fonts, no CSP errors in the popup's console (the
    core runs as WebAssembly in the background and in the popup's worker);
    write down how long the unlock takes. Result — Firefox: … Edge: …
-3. Grant access to all sites. **The extension has no prompt for this**
-   (`<all_urls>` is optional and nothing in the extension requests it): grant
-   it in the browser (Firefox: `about:addons`, the add-on, "Permissions",
-   "Access your data for all websites"; Edge: the extension's details, "Site
-   access", if offered). Expected: right after granting, without a reload of
-   the extension, a newly loaded fixture page shows the extension's icon in
-   its sign-in field (the background registers the autofill and passkey
-   scripts on `permissions.onAdded`). Write down whether and where the
-   browser offers the switch. Revoking it removes the scripts again (new page
-   loads show no icon). Result — Firefox: … Edge: …
+3. Page access. Expected: while access to all sites (`<all_urls>`,
+   optional) is missing, the connected popup shows "Allow on all sites".
+   Click it: the browser asks; accept. The action disappears, and right
+   after granting, without a reload of the extension, a newly loaded fixture
+   page shows the extension's icon in its sign-in field (the background
+   registers the autofill and passkey scripts on `permissions.onAdded`).
+   Declining keeps the action and breaks nothing else (Firefox may close the
+   popup for its prompt: open it again and check the state). Revoking access
+   in the browser (Firefox: `about:addons`, the add-on, "Permissions"; Edge:
+   the extension's details, "Site access") removes the scripts again (new
+   page loads show no icon) and brings the action back. Result — Firefox: …
+   Edge: …
 
 ### Fill (shadow DOM)
 

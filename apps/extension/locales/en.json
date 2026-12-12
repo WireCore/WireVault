@@ -64,5 +64,9 @@
 		"defaultName": "Private",
 		"unreadableName": "Unreadable vault name",
 		"untitled": "(untitled)"
+	},
+	"siteAccess": {
+		"hint": "Allow WireVault on all sites so it can fill in logins, save new ones and use passkeys.",
+		"allow": "Allow on all sites"
 	}
 }

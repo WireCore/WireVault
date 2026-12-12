@@ -10,6 +10,7 @@
 	import { isOffline } from '@@/utils/offline';
 	import { connect, disconnect, status, type Status } from '@@/utils/session';
 	import { restore, unlock } from '@@/utils/vault';
+	import SiteAccess from './SiteAccess.vue';
 	import VaultView from './VaultView.vue';
 
 	// Connect, unlock, then the vault.
@@ -102,6 +103,7 @@
 			error
 		}}</Alert>
 		<template v-if="current?.state === 'connected'">
+			<SiteAccess />
 			<VaultView
 				v-if="vault.status === 'unlocked'"
 				:server="current.server ?? ''"

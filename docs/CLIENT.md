@@ -2444,8 +2444,10 @@ session of its own through the web app:
 ### Filling, saving and passkeys
 
 Content scripts on pages run only while the user has granted the optional
-`<all_urls>` permission; the extension does not ask for it itself, the user
-grants it in the browser's extension settings. Every decision is the
+`<all_urls>` permission. While it is missing, the connected popup shows
+"Allow on all sites", which asks the browser from the user's click
+(`permissions.request`); the background registers the scripts when it is
+granted and removes them when it is taken back. Every decision is the
 background's, with the frame's address as the browser reports the sender,
 never as a page says.
 
