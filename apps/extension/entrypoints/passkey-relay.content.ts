@@ -6,8 +6,15 @@ export default defineContentScript({
 	main() {
 		window.addEventListener('message', (ev: MessageEvent) => {
 			const d = ev.data as
-				{ source?: string; id?: number; request?: object } | undefined;
-			if (ev.source !== window || d?.source !== 'wirevault-passkey')
+				| { source?: string; id?: number; request?: { type?: unknown } }
+				| undefined;
+			// Only the passkey requests: the page must never reach the
+			// autofill routes (candidates, fill, unlock, menu).
+			if (
+				ev.source !== window ||
+				d?.source !== 'wirevault-passkey' ||
+				!['create', 'get'].includes(String(d.request?.type))
+			)
 				return;
 			void browser.runtime
 				.sendMessage(d.request)

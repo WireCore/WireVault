@@ -14,6 +14,7 @@
 	const query = ref('');
 	// The https entry picked on an http page, until the user confirms.
 	const asking = ref<Candidate | null>(null);
+	const root = ref<HTMLElement | null>(null);
 	const field = ref<DOMRect | null>(null);
 	const hint = ref<DOMRect | null>(null);
 	const media = matchMedia('(prefers-color-scheme: dark)');
@@ -35,6 +36,13 @@
 	watch(() => [props.view.field, props.view.hint], measure, {
 		immediate: true,
 	});
+	// When the icon, the list or the question last appeared.
+	let since = 0;
+	watch(
+		() => [props.view.field, props.view.candidates, asking.value],
+		() => (since = performance.now()),
+		{ immediate: true }
+	);
 	watch(
 		() => props.view.candidates,
 		() => {
@@ -54,24 +62,63 @@
 		media.removeEventListener('change', followMode);
 	});
 
-	// Only the user's own clicks fill (page scripts cannot reach a closed
-	// shadow root, and synthetic events do not count either).
+	// Hides nothing of the overlay: the page can style the host element and
+	// its ancestors (or move it) to lure clicks onto an invisible overlay.
+	function plain(el: Element) {
+		const s = getComputedStyle(el);
+		return (
+			s.opacity === '1' &&
+			s.visibility === 'visible' &&
+			s.filter === 'none' &&
+			s.clipPath === 'none' &&
+			s.maskImage === 'none' &&
+			s.mixBlendMode === 'normal'
+		);
+	}
+	// Only the user's own clicks on the overlay as it is shown fill: a
+	// trusted event (page scripts cannot reach a closed shadow root, and
+	// synthetic events do not count either), at least 300 ms after it
+	// appeared, on top at the click and nothing that makes it transparent.
+	// shortcut: an element with `pointer-events: none` over the overlay is
+	// not seen (accepted for Phase 3); an extension-origin iframe would be.
+	function trusted(event: MouseEvent) {
+		const host = (root.value?.getRootNode() as ShadowRoot | undefined)
+			?.host;
+		if (!event.isTrusted || !host || performance.now() - since < 300)
+			return false;
+		if (
+			host.checkVisibility?.({
+				opacityProperty: true,
+				visibilityProperty: true,
+			}) === false
+		)
+			return false;
+		for (let at: Element | null = host; at; at = at.parentElement)
+			if (!plain(at)) return false;
+		return (
+			document.elementsFromPoint(event.clientX, event.clientY)[0] === host
+		);
+	}
 	function icon(event: MouseEvent) {
-		if (event.isTrusted) emit('icon');
+		if (trusted(event)) emit('icon');
 	}
 	function choose(entry: Candidate, event: MouseEvent) {
-		if (!event.isTrusted) return;
+		if (!trusted(event)) return;
 		if (entry.downgrade) asking.value = entry;
 		else emit('pick', entry.id);
 	}
 	function confirm(event: MouseEvent) {
-		if (event.isTrusted && asking.value) emit('pick', asking.value.id);
+		if (trusted(event) && asking.value) emit('pick', asking.value.id);
 	}
 	const px = (n: number) => `${Math.round(n)}px`;
 </script>
 
 <template>
-	<div :data-mode="dark ? 'dark' : 'light'" class="font-sans text-sm text-fg">
+	<div
+		ref="root"
+		:data-mode="dark ? 'dark' : 'light'"
+		class="font-sans text-sm text-fg"
+	>
 		<button
 			v-if="field"
 			type="button"
