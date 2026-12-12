@@ -25,10 +25,11 @@ vi.mock('@wirevault/client/stores/items', () => ({
 	useItemsStore: () => store,
 }));
 vi.mock('../utils/idb', () => import('./idbMemory'));
+const vault = vi.hoisted(() => ({ open: true }));
 vi.mock('../utils/vault', async () => {
 	const { extras } = await import('../utils/extras');
 	return {
-		opened: async () => true,
+		opened: async () => vault.open,
 		sync: async () => true,
 		startClient: () => {},
 		urlMatches: async (...args: Parameters<typeof extras.urlMatches>) =>
@@ -49,6 +50,7 @@ beforeAll(() => {
 const event = () => ({ addListener: () => {} });
 beforeEach(async () => {
 	resetIdb();
+	vault.open = true;
 	fakeBrowser.reset();
 	// What the fake browser lacks.
 	Object.assign(fakeBrowser.storage.session, {
@@ -112,12 +114,12 @@ const entry = (id: string, url: string): DecryptedItem => ({
 	deletedAt: null,
 	updatedAt: '2026-12-12T00:00:00Z',
 });
-const sender = (origin: string) =>
+const sender = (origin: string, top = origin) =>
 	({
 		url: `${origin}/login`,
 		origin,
-		frameId: 0,
-		tab: { id: 7, url: `${origin}/login` },
+		frameId: origin === top ? 0 : 3,
+		tab: { id: 7, url: `${top}/login` },
 	}) as unknown as Browser.runtime.MessageSender;
 
 // A message from a content script; the route's answer, if it gives one.
@@ -168,7 +170,10 @@ test("the user's fill, code, generator, save and never restart the auto-lock tim
 				user: 'bob',
 				password: 'Secret-2',
 			});
-		expect(await send(action), action.type).not.toEqual({});
+		const { id } = ((await send({ type: 'wirevault:offer' })) ?? {}) as {
+			id?: string;
+		};
+		expect(await send({ ...action, id }), action.type).not.toEqual({});
 		expect(await lockTimer(), action.type).toBe(true);
 	}
 	expect(store.create).toHaveBeenCalledOnce();
@@ -308,4 +313,70 @@ test('revoking access to all sites unregisters the autofill and passkey scripts'
 			ids: ['autofill', 'passkey-main', 'passkey-relay'],
 		})
 	);
+});
+
+test('a foreign frame gets no overlay and no generator; a frame of the same site does', async () => {
+	const ads = sender('https://ads.test', BANK);
+	expect(await send({ type: 'wirevault:menu' }, ads)).toBe(false);
+	expect(await send({ type: 'wirevault:generator' }, ads)).toEqual({
+		state: 'unlocked',
+		offered: false,
+	});
+	expect(await send({ type: 'wirevault:generate' }, ads)).toEqual({});
+	const own = sender('https://login.bank.example', BANK);
+	expect(await send({ type: 'wirevault:menu' }, own)).toBe(true);
+	expect(await send({ type: 'wirevault:generator' }, own)).toEqual({
+		state: 'unlocked',
+		offered: true,
+	});
+	vault.open = false;
+	expect(await send({ type: 'wirevault:generator' }, own)).toEqual({
+		state: 'locked',
+	});
+	expect(await send({ type: 'wirevault:generate' }, own)).toEqual({
+		state: 'locked',
+	});
+});
+
+test('the autofill script starts with the page (its input recorder comes before any page script); an older registration is updated', async () => {
+	const register = vi.fn(async () => {});
+	const update = vi.fn(async () => {});
+	let registered: { id: string; runAt: string }[] = [];
+	Object.assign(fakeBrowser, {
+		permissions: {
+			contains: async () => true,
+			onAdded: event(),
+			onRemoved: event(),
+		},
+		scripting: {
+			getRegisteredContentScripts: async () => registered,
+			registerContentScripts: register,
+			updateContentScripts: update,
+			unregisterContentScripts: vi.fn(),
+		},
+	});
+	background.main();
+	await vi.waitFor(() => expect(register).toHaveBeenCalledOnce());
+	expect(register.mock.calls[0]).toEqual([
+		expect.arrayContaining([
+			expect.objectContaining({
+				id: 'autofill',
+				runAt: 'document_start',
+				allFrames: true,
+			}),
+		]),
+	]);
+	expect(update).not.toHaveBeenCalled();
+	registered = [
+		{ id: 'autofill', runAt: 'document_idle' },
+		{ id: 'passkey-main', runAt: 'document_start' },
+		{ id: 'passkey-relay', runAt: 'document_start' },
+	];
+	register.mockClear();
+	background.main();
+	await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+	expect(update).toHaveBeenCalledWith([
+		expect.objectContaining({ id: 'autofill', runAt: 'document_start' }),
+	]);
+	expect(register).not.toHaveBeenCalled();
 });

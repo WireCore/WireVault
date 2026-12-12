@@ -222,7 +222,7 @@
 		<div
 			v-if="field && view.generate"
 			role="dialog"
-			:aria-label="t('menu.title')"
+			:aria-label="t('menu.generator')"
 			class="fixed z-[2147483647] flex w-72 flex-col gap-2 rounded-md border border-line bg-card p-2 shadow-lg"
 			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
 			@keydown.esc="close"

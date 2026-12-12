@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import autofill from '../entrypoints/autofill.content';
 import type { Menu, MenuEvents } from '../entrypoints/inline-menu.content';
+import { dispatchTrusted } from './trusted';
 
 // The autofill script in a page, the background's answers and the overlay
 // stubbed. jsdom has no layout: every element is 100×20 px at its `data-top`
@@ -176,6 +177,79 @@ test('a synthetic arrow down on the field opens nothing', async () => {
 	await flush();
 	expect(types()).not.toContain('wirevault:candidates');
 	expect(menu.list).not.toHaveBeenCalled();
+});
+
+const trigger = (message: object) =>
+	(
+		fakeBrowser.runtime.onMessage as unknown as {
+			trigger(...args: unknown[]): Promise<unknown>;
+		}
+	).trigger(message, {}, () => {});
+
+test("a page's input listener on window (capture) cannot swap the typed password for a guess", async () => {
+	await page(`<form id="login">
+		<input id="user" autocomplete="username" data-top="100" />
+		<input id="pass" type="password" data-top="140" />
+	</form>`);
+	// The page's script runs after the extension's (document_start).
+	const swap = () => (input('pass').value = 'Guess-1');
+	addEventListener('input', swap, true);
+	try {
+		input('pass').value = 'Secret-1';
+		dispatchTrusted(
+			input('pass'),
+			new InputEvent('input', { bubbles: true, composed: true })
+		);
+		document
+			.getElementById('login')!
+			.dispatchEvent(new Event('submit', { cancelable: true }));
+		await flush();
+	} finally {
+		removeEventListener('input', swap, true);
+	}
+	// What the user typed went out, the guess never: the page changed the
+	// typed value, so it is withdrawn.
+	expect(JSON.stringify(sent)).not.toContain('Guess-1');
+	expect(sent.filter((m) => m.type === 'wirevault:submitted')).toMatchObject([
+		{ password: 'Secret-1' },
+	]);
+	expect(sent.at(-1)).toMatchObject({ type: 'wirevault:withdraw' });
+});
+
+test('a click on the icon while locked unlocks, and then the list opens', async () => {
+	await page(SPLIT);
+	await focus('user');
+	replies['wirevault:candidates'] = { state: 'locked' };
+	events.icon!();
+	await flush();
+	expect(types()).toContain('wirevault:unlock');
+	expect(menu.list).not.toHaveBeenCalled();
+	replies['wirevault:candidates'] = {
+		state: 'unlocked',
+		candidates: [
+			{ id: 'bank', title: 'Bank', user: 'ann', downgrade: false },
+		],
+	};
+	await trigger({ type: 'wirevault:unlocked' });
+	await flush();
+	expect(menu.list).toHaveBeenCalledWith([
+		{ id: 'bank', title: 'Bank', user: 'ann', downgrade: false },
+	]);
+});
+
+test('a registration form the background offers no generator gets none, and the overlay goes', async () => {
+	await page(`<form>
+		<input id="email" autocomplete="email" data-top="100" />
+		<input id="new" type="password" autocomplete="new-password" data-top="140" />
+	</form>`);
+	replies['wirevault:generator'] = { state: 'unlocked', offered: false };
+	await focus('new');
+	menu.hide.mockClear();
+	events.icon!();
+	await flush();
+	expect(types()).toContain('wirevault:generator');
+	expect(menu.generator).not.toHaveBeenCalled();
+	expect(menu.hide).toHaveBeenCalled();
 });
 
 // Last: the script is cut off for good.

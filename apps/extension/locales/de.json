@@ -25,6 +25,7 @@
 	"items": "Einträge",
 	"neverSave": "Nie speichern für",
 	"neverRemove": "{host} entfernen",
+	"neverFailed": "Die Liste konnte nicht gelesen oder geändert werden. Versuch es noch einmal.",
 	"remove": "Entfernen",
 	"passkeysOn": "Passkeys mit WireVault",
 	"passkeysOff": "Keine Passkeys mit WireVault auf",
@@ -38,7 +39,8 @@
 		"copied": "Einmalcode kopiert. Er verschwindet in 30 Sekunden aus der Zwischenablage.",
 		"unseen": "Ein Feld ist gerade nicht zu sehen und blieb leer. Scrolle dorthin und wähle den Eintrag dort noch einmal.",
 		"refused": "Klick abgelehnt: Die Seite verdeckt oder verändert das WireVault-Menü.",
-		"generate": "Sicheres Passwort erzeugen"
+		"generate": "Sicheres Passwort erzeugen",
+		"generator": "Passwort-Generator"
 	},
 	"save": {
 		"save": "Login speichern?",
@@ -48,7 +50,8 @@
 		"never": "Nie für diese Seite",
 		"notNow": "Nicht jetzt",
 		"vault": "Vault",
-		"changed": "Der Eintrag wurde inzwischen geändert. Trotzdem mit diesem Passwort aktualisieren?"
+		"changed": "Der Eintrag wurde inzwischen geändert. Trotzdem mit diesem Passwort aktualisieren?",
+		"downgradeRegex": "Der Eintrag passt nur über ein Muster, das kein https verlangt, und diese Seite nutzt http. Klick noch einmal, um ihn trotzdem zu aktualisieren."
 	},
 	"passkey": {
 		"save": "Passkey in WireVault speichern?",

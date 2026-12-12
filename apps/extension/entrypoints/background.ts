@@ -43,15 +43,16 @@ const syncNow = () =>
 		.catch(() => {});
 
 // The autofill and passkey scripts run on every page only while the user
-// has granted `<all_urls>` (optional, asked in the popup). The passkey
-// scripts come first, before the page's own scripts can keep the browser's
-// WebAuthn calls.
+// has granted `<all_urls>` (optional, asked in the popup). All come first,
+// before the page's own scripts: the passkey scripts before they can keep
+// the browser's WebAuthn calls, the autofill script's input recorder before
+// they can listen to the user's typing (utils/forms/submit.ts).
 const SCRIPTS = (
 	[
 		{
 			id: 'autofill',
 			js: ['content-scripts/autofill.js'],
-			runAt: 'document_idle',
+			runAt: 'document_start',
 		},
 		{
 			id: 'passkey-main',
@@ -77,19 +78,32 @@ async function registerScripts() {
 		origins: ['<all_urls>'],
 	});
 	const ids = SCRIPTS.map((s) => s.id);
-	const registered = new Set(
+	const registered = new Map(
 		(await browser.scripting.getRegisteredContentScripts({ ids })).map(
-			(s) => s.id
+			(s) => [s.id, s.runAt]
 		)
 	);
 	const missing = SCRIPTS.filter((s) => !registered.has(s.id));
-	if (granted && missing.length)
-		await browser.scripting.registerContentScripts(missing);
-	else if (!granted && registered.size)
+	// Registered by an older version at another time (registrations
+	// outlast updates).
+	const stale = SCRIPTS.filter(
+		(s) => registered.has(s.id) && registered.get(s.id) !== s.runAt
+	);
+	if (granted) {
+		if (missing.length)
+			await browser.scripting.registerContentScripts(missing);
+		if (stale.length) await browser.scripting.updateContentScripts(stale);
+	} else if (registered.size)
 		await browser.scripting.unregisterContentScripts({
-			ids: [...registered],
+			ids: [...registered.keys()],
 		});
 }
+
+// Whether the autofill script shows its overlay in the sender's frame: not
+// on the WireVault web app itself, and not in a foreign frame, where
+// nothing is offered, generated or saved.
+const menuFrame = async (sender: Browser.runtime.MessageSender) =>
+	!(await onServer(sender)) && (await ownFrame(pagesOf(sender), checks));
 
 // Whether the frame's registration or change form is offered the
 // generator: not in a foreign frame, where nothing could be saved, and not
@@ -243,16 +257,13 @@ export default defineBackground(() => {
 			void generateFrame(sender).then(reply);
 			return true;
 		}
-		// The answer: whether the autofill script may show it (not on the
-		// WireVault web app itself); the passkey relay uses it there too.
+		// The answer: whether the autofill script may show it (menuFrame);
+		// the passkey relay uses it everywhere.
 		if (type === 'wirevault:menu') {
 			void injectMenu(sender)
 				.catch(() => {})
-				.then(() => onServer(sender))
-				.then(
-					(own) => reply(!own),
-					() => reply(true)
-				);
+				.then(() => menuFrame(sender))
+				.then(reply, () => reply(true));
 			return true;
 		}
 		if (type === 'wirevault:unlock') {
@@ -260,11 +271,11 @@ export default defineBackground(() => {
 			return false;
 		}
 		if (type === 'wirevault:submitted') {
-			void capture(sender, msg);
+			void capture(sender, msg, checks, opened);
 			return false;
 		}
 		if (type === 'wirevault:withdraw') {
-			void withdraw(sender);
+			void withdraw(sender, msg);
 			return false;
 		}
 		if (type === 'wirevault:offer') {
@@ -277,7 +288,7 @@ export default defineBackground(() => {
 			const { vault } = msg as { vault?: unknown };
 			void offerFrame(sender, (store) => {
 				void touch();
-				return write(sender, vault, store, checks);
+				return write(sender, vault, id, store, checks);
 			}).then(reply);
 			return true;
 		}
@@ -285,14 +296,14 @@ export default defineBackground(() => {
 			void pending(sender)
 				.then((kept) => {
 					if (kept) void touch();
-					return neverHere(sender);
+					return neverHere(sender, id);
 				})
 				.catch(() => {})
 				.then(() => reply(null));
 			return true;
 		}
 		if (type === 'wirevault:dismiss') {
-			void dismiss(sender);
+			void dismiss(sender, id);
 			return false;
 		}
 		if (type === 'wirevault:username') {

@@ -5,6 +5,7 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { initSync } from '@wirevault/core-wasm';
 import { createInProcessBackend } from '@wirevault/client/crypto/inProcess';
 import { extras } from '../utils/extras';
+import { firefoxSession } from './firefoxSession';
 
 const wasm = readFileSync(
 	fileURLToPath(import.meta.resolve('@wirevault/core-wasm/core_bg.wasm'))
@@ -78,4 +79,30 @@ test('per tab and site, forgotten with the tab and on lock', async () => {
 	expect(await fakeBrowser.storage.session.get(null)).toEqual({
 		unlocked: { key: 'x' },
 	});
+});
+
+test('an expired password leaves storage.session when it is read', async () => {
+	vi.useFakeTimers();
+	const worker = await startWorker();
+	const made = (await worker.generate(sender(BANK), check))!;
+	vi.advanceTimersByTime(30 * 60_000);
+	expect(await fakeBrowser.storage.session.get(null)).not.toEqual({});
+	expect(await worker.wasGenerated(sender(BANK), made)).toBe(false);
+	expect(await fakeBrowser.storage.session.get(null)).toEqual({});
+});
+
+test('Firefox: sealed in storage.session, site and time too, and known after the worker restarts', async () => {
+	const restore = firefoxSession();
+	try {
+		let worker = await startWorker();
+		const made = (await worker.generate(sender(BANK), check))!;
+		const raw = JSON.stringify(await fakeBrowser.storage.session.get(null));
+		for (const plain of [made, 'bank.example', '"site"', '"at"'])
+			expect(raw).not.toContain(plain);
+		worker = await startWorker();
+		expect(await worker.wasGenerated(sender(BANK), made)).toBe(true);
+		expect(await worker.wasGenerated(sender(BANK), 'Other-1')).toBe(false);
+	} finally {
+		restore();
+	}
 });

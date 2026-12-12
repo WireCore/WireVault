@@ -9,6 +9,7 @@ import SaveDialog from '../components/SaveDialog.vue';
 vi.mock('../utils/clickGate', () => ({ useClickGate: () => () => true }));
 
 const offer: Offer = {
+	id: 'c1',
 	kind: 'save',
 	host: 'bank.example',
 	user: 'ann',
@@ -34,4 +35,67 @@ test('a double click saves once; the question again (refused, changed) takes a c
 	});
 	await click('save-confirm');
 	expect(dialog.emitted('save')).toHaveLength(2);
+});
+
+const mountWith = (shown: Offer) =>
+	mount(SaveDialog, {
+		props: { offer: shown },
+		global: { plugins: [i18n] },
+	});
+// What a page could measure of the dialog (it cannot read the closed shadow
+// root, but it can probe where the dialog covers the page): its boxes.
+const boxes = (dialog: ReturnType<typeof mountWith>) =>
+	dialog
+		.findAll('*')
+		// A closed select draws none of its options.
+		.filter((e) => e.element.tagName !== 'OPTION')
+		.map(
+			(e) =>
+				`${e.element.tagName}.${e
+					.classes()
+					.filter((c) => c !== 'invisible')
+					.join('.')}`
+		);
+
+test('save and update questions are the same size: whether an entry exists does not show', () => {
+	const update: Offer = { id: 'c2', kind: 'update', host: 'b', user: 'ann' };
+	const two: Offer = {
+		...offer,
+		vaults: [
+			...(offer.kind === 'save' ? offer.vaults : []),
+			{ id: 'o', name: 'Org' },
+		],
+	};
+	const shapes = [offer, two, update, { ...update, downgrade: 'regex' }].map(
+		(o) => boxes(mountWith(o as Offer))
+	);
+	for (const shape of shapes.slice(1)) expect(shape).toEqual(shapes[0]);
+	// The vault choice only where there is one.
+	const hidden = (o: Offer) =>
+		!!mountWith(o)
+			.find('[data-testid="save-vault"]')
+			.element.closest('.invisible');
+	expect(hidden(two)).toBe(false);
+	expect(hidden(offer)).toBe(true);
+	expect(hidden(update)).toBe(true);
+});
+
+test('an update of a regex entry from an http page asks first, then updates on the next click', async () => {
+	const dialog = mountWith({
+		id: 'c3',
+		kind: 'update',
+		downgrade: 'regex',
+		host: 'bank.example',
+		user: 'ann',
+	});
+	const confirm = () =>
+		dialog.find('[data-testid="save-confirm"]').trigger('click');
+	expect(dialog.find('[data-testid="save-downgrade"]').exists()).toBe(false);
+	await confirm();
+	expect(dialog.emitted('save')).toBeUndefined();
+	expect(dialog.find('[data-testid="save-downgrade"]').text()).toContain(
+		'pattern'
+	);
+	await confirm();
+	expect(dialog.emitted('save')).toEqual([['']]);
 });

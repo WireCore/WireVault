@@ -20,7 +20,7 @@
 		setPasskeysOn,
 		switchOn,
 	} from '@@/utils/passkeys';
-	import { askAgain, neverHosts } from '@@/utils/saving';
+	import { askAgain, neverHosts } from '@@/utils/never';
 	import { lock, urlMatches } from '@@/utils/vault';
 
 	// The unlocked vault: search, the current page's items first, details.
@@ -33,8 +33,10 @@
 	const onPage = ref(new Set<string>());
 	const minutes = ref('15');
 	const browserOnly = ref(false);
-	// The sites where the user said "never" to saving.
+	// The sites where the user said "never" to saving; whether reading or
+	// changing that list failed.
 	const never = ref<string[]>([]);
+	const neverFailed = ref(false);
 	// "Passkeys with WireVault", and the sites where the browser answers.
 	const passkeys = ref(true);
 	const passkeysNot = ref<string[]>([]);
@@ -105,9 +107,22 @@
 		void touch();
 	}
 
+	async function loadNever() {
+		try {
+			never.value = await neverHosts();
+			neverFailed.value = false;
+		} catch {
+			neverFailed.value = true;
+		}
+	}
 	async function allow(host: string) {
-		await askAgain(host);
-		never.value = await neverHosts();
+		try {
+			await askAgain(host);
+		} catch {
+			neverFailed.value = true;
+			return;
+		}
+		await loadNever();
 	}
 	async function passkeysAgain(host: string) {
 		await switchOn(host);
@@ -118,7 +133,7 @@
 		const stored = await autoLockMinutes.getValue();
 		browserOnly.value = stored === 0;
 		minutes.value = String(stored || 15);
-		never.value = await neverHosts();
+		await loadNever();
 		passkeys.value = await passkeysOn();
 		passkeysNot.value = await passkeysOff();
 	});
@@ -207,8 +222,17 @@
 			<Checkbox v-model:checked="browserOnly">{{
 				t('autoLockBrowser')
 			}}</Checkbox>
-			<section v-if="never.length" class="flex flex-col gap-1">
+			<section
+				v-if="never.length || neverFailed"
+				class="flex flex-col gap-1"
+			>
 				<h2 class="font-medium">{{ t('neverSave') }}</h2>
+				<Alert
+					v-if="neverFailed"
+					status="danger"
+					data-testid="never-error"
+					>{{ t('neverFailed') }}</Alert
+				>
 				<ul class="flex flex-col gap-1">
 					<li
 						v-for="host in never"

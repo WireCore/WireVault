@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import type { Plugin } from 'vite';
+import { normalizePath, type Plugin } from 'vite';
+import type { UnimportPluginOptions } from 'unimport/unplugin';
 import { defineConfig, type WxtUnimportOptions } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
 import { wirelayer } from '@wirecore/wirelayer-recipes/vite';
@@ -62,6 +63,36 @@ const noStrengthInBackground = (): Plugin => {
 	};
 };
 
+// The shared packages of this repository (packages/*) and the extension's
+// own code, as Vite names their modules.
+const here = (path: string) =>
+	normalizePath(fileURLToPath(new URL(path, import.meta.url)));
+const PACKAGES = here('../../packages/');
+const EXTENSION = here('./');
+
+// No auto-imports into the shared packages: they import what they use, and
+// a guess there (`status` of ApiError taken for utils/session.ts) pulls the
+// extension's storage into content scripts. WXT hands these options to
+// unimport's Vite plugin, whose `exclude` its type lacks.
+const imports: WxtUnimportOptions & Pick<UnimportPluginOptions, 'exclude'> = {
+	exclude: [/[\\/]node_modules[\\/]/, `${PACKAGES}**`],
+};
+
+// The build fails if a module of the shared packages imports the
+// extension's code or WXT anyway (an auto-import that slipped through).
+const sharedStaysShared: Plugin = {
+	name: 'wirevault-shared-stays-shared',
+	moduleParsed(info) {
+		if (!info.id.startsWith(PACKAGES)) return;
+		const own = [...info.importedIds, ...info.dynamicallyImportedIds].find(
+			(id) =>
+				(id.startsWith(EXTENSION) && !id.includes('/node_modules/')) ||
+				id.includes('/node_modules/wxt/')
+		);
+		if (own) throw new Error(`${info.id} imports ${own}`);
+	},
+};
+
 // The overlay's CSS in px: in a page, rem follows the page's root font size
 // (spike Q1). Values only, never selectors or data URLs (fonts).
 const remToPx = {
@@ -84,13 +115,7 @@ const remToPx = {
 
 export default defineConfig({
 	modules: ['@wxt-dev/module-vue'],
-	// No auto-imports into the shared packages: they import what they use,
-	// and a guess there (`status` of ApiError taken for utils/session.ts)
-	// pulls the extension's storage into content scripts. WXT hands these
-	// options to unimport's Vite plugin, whose `exclude` its type lacks.
-	imports: {
-		exclude: [/[\\/]node_modules[\\/]/, /[\\/]packages[\\/]/],
-	} as WxtUnimportOptions,
+	imports,
 	manifest: ({ browser }) => ({
 		name: 'WireVault',
 		description: 'Zero-knowledge password manager.',
@@ -155,6 +180,7 @@ export default defineConfig({
 			tailwindcss(),
 			wasmUrl,
 			noStrengthInBackground(),
+			sharedStaysShared,
 		],
 		css: { postcss: { plugins: [remToPx] } },
 		// The overlay's shadow root is open for Playwright in the e2e build.
