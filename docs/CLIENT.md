@@ -2957,7 +2957,9 @@ failing.
 - **The own wraps of a new team or org vault carry no membership `keyId`
   check.** An own wrap only races with the own second device.
 - **Size limits:** more than 2000 own grants block an account rotation
-  (`413`).
+  (`413`). A membership key rotation sends its vault grants in pages, but
+  writes them all in one transaction of at most 60 s: a member with very
+  many vault grants (not measured) may not be able to rotate.
 - **Used recovery codes of a sealed key are not marked** during a restore; the
   sealed key and its wraps are deleted at its end.
 
@@ -3005,6 +3007,12 @@ failing.
 - **A page sees that the overlay is there.** Its content is in a closed
   shadow root, but the host element is in the page's DOM: a page learns that
   the extension runs, and that a passkey or save question was shown.
+- **A page script can still test one password guess per keystroke.** A
+  `keydown` or `beforeinput` listener can set the field just before the
+  browser inserts the typed character; the recorder then takes the page's
+  value plus that character as typed. If the page sends it, no question
+  means the entry has that password. It needs a script on the entry's site
+  while the user types there.
 - **Passkeys:** the page gets a plain object, not a real
   `PublicKeyCredential` (`instanceof` is false); the UV flag is always set,
   although the extension asks for no PIN or biometric at that moment; the
