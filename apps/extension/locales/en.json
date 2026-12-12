@@ -51,10 +51,12 @@
 		"save": "Save the passkey in WireVault?",
 		"signInAs": "Sign in as {user}?",
 		"choose": "Sign in with a passkey",
+		"exists": "A passkey for this site is already saved in WireVault.",
 		"entry": "Entry",
 		"newEntry": "New entry",
 		"saveButton": "Save",
 		"signIn": "Sign in",
+		"ok": "OK",
 		"off": "Never on this site",
 		"browser": "Not with WireVault"
 	},

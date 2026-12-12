@@ -270,9 +270,18 @@ test('create offers the fitting writable entries with fewer than 8 passkeys, and
 	expect(await ask(createReq(), 'http://bank.example/')).toEqual(
 		expect.objectContaining({ targets: [] })
 	);
-	expect(await ask(createReq({ exclude: [own.credentialId] }))).toEqual({
-		error: 'InvalidStateError',
+	// An excluded credential in the vault: no answer without the user's
+	// consent (a page could probe silently), only a question; after the
+	// click InvalidStateError, and nothing is saved.
+	const excluded = createReq({ exclude: ['AAAA', own.credentialId] });
+	expect(await ask(excluded)).toEqual({
+		kind: 'exists',
+		host: 'bank.example',
 	});
+	expect(
+		await confirmPasskey(sender(BANK), excluded, 'ok', open(store), check)
+	).toEqual({ error: 'InvalidStateError' });
+	expect(store.save).not.toHaveBeenCalled();
 	// Another site's credential id excludes nothing.
 	expect(await ask(createReq({ exclude: [full[0].credentialId] }))).toEqual(
 		expect.objectContaining({ kind: 'create' })

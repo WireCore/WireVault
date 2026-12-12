@@ -42,9 +42,13 @@
 	const title = computed(() =>
 		props.ask.kind === 'create'
 			? t('passkey.save')
-			: props.ask.passkeys.length === 1
-				? t('passkey.signInAs', { user: props.ask.passkeys[0].user })
-				: t('passkey.choose')
+			: props.ask.kind === 'exists'
+				? t('passkey.exists')
+				: props.ask.passkeys.length === 1
+					? t('passkey.signInAs', {
+							user: props.ask.passkeys[0].user,
+						})
+					: t('passkey.choose')
 	);
 	const error = computed(
 		() =>
@@ -96,6 +100,12 @@
 				>{{ t('passkey.saveButton') }}</Button
 			>
 		</template>
+		<Button
+			v-else-if="ask.kind === 'exists'"
+			data-testid="passkey-confirm"
+			@click="pick('ok', $event)"
+			>{{ t('passkey.ok') }}</Button
+		>
 		<Button
 			v-else-if="ask.passkeys.length === 1"
 			data-testid="passkey-confirm"
