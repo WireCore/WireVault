@@ -1,71 +1,72 @@
-# Passkey spike results
+# Passkeys in the browser extension
 
-The spike extension (`apps/extension`, WXT 0.20, MV3) overrides `navigator.credentials.create/get` in the page's MAIN world (`passkey-main.content.ts`), relays to the background (`passkey-relay.content.ts`, `background.ts`) and keeps ES256 credentials in `storage.local`. Attestation is `none`, flags are UP|UV(|AT), transports `['internal']`.
+Phase 0 showed in a spike that an extension can answer a page's WebAuthn calls in Chromium (results below). Phase 3 built it into the extension. This page records the shipped state and what is still open; the protocol (the `passkey` field) is in [CLIENT.md](../CLIENT.md#field-type-passkey).
 
-## Result per browser
+## State after Phase 3
 
-| Browser                             | Result                                                                      |
-| ----------------------------------- | --------------------------------------------------------------------------- |
-| Chromium 159 (Playwright, headless) | works: register and sign in against a real relying party, `signCount` grows |
-| Firefox 128+ (MV3 build)            | pending, manual test (see checklist)                                        |
-| Edge                                | pending, manual test (see checklist)                                        |
+The extension wraps `navigator.credentials.create/get` in the page's own world (`passkey-main.content.ts`, registered at runtime with `world: 'MAIN'` at `document_start` in every frame) and relays the call through its isolated world (`passkey-relay.content.ts`) to the background (`utils/passkeys.ts`, `utils/webauthn.ts`), which makes and uses ES256 keys. Both scripts are registered only while the optional `<all_urls>` permission is granted. The private key is a `passkey` field of an encrypted vault item; keys are created and used in the background only, never in the page or in `storage.local`.
+
+| Browser                                 | Result                                                                                                                                                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chromium (Playwright, headless)         | works: `apps/extension/e2e/passkey.spec.ts` and `flow.spec.ts` save, sign in (growing counter), fall back to the browser, refuse a foreign `rpId`, ask before `excludeCredentials`, honour aborts |
+| Firefox 140 or newer (Android 142), MV3 | pending, manual test                                                                                                                                                                              |
+| Edge                                    | pending, manual test                                                                                                                                                                              |
+
+The manual steps for Firefox and Edge are in [extension.md](extension.md#manual-test-checklist-firefox-and-edge) (steps 14 to 17, and 10 and 18 for the sandbox and storage checks).
+
+### How a call is answered
+
+- **Origin and relying party** come from the browser's `sender` (the frame's URL and the top page's), never from the page's message. The `rpId` must be the frame's host or a registrable suffix of it (by the public suffix list, never a public suffix itself). A foreign `rpId` gets `NotAllowedError` without a question; nothing is signed.
+- **Cross-origin frames**, `mediation: 'conditional'`, `pubKeyCredParams` without ES256 (`-7`), a locked vault, no matching passkey, passkeys switched off (globally or for the site, in the popup) and a declined question all go to the browser's own implementation, unchanged.
+- **The question** is shown in a closed shadow root. Nothing is created or signed before the user's trusted click there, through the same click gate as the autofill list (at least 300 ms visible and unstyled by the page).
+- **Create:** into an entry that fits the page (writable, fewer than 8 passkeys, not an `https` entry from an `http` page) or a new login entry in the default vault. "Never on this site" lets the browser answer there from then on.
+- **`excludeCredentials`:** if the vault holds one of them, the user is asked first; after the click the page gets `InvalidStateError`. Declined, the browser answers, as for any declined question, so a page cannot probe without the user.
+- **Abort:** an aborted `signal` gives `AbortError`, also while the question is open (it closes).
+- **The answer:** attestation `none`; flags UP, UV, BE and BS (backup eligible and backed up, as the passkey syncs with the vault) and AT on creation; `authenticatorAttachment: 'platform'`, transports `['internal']`; `clientDataJSON` with `crossOrigin: false`; `toJSON()` and `getClientExtensionResults()` (`credProps` on request). The counter grows per signature; counts the vault is behind on are kept sealed in `storage.session` and written at the next sync.
+
+### What the spike listed as must-fixes
+
+| Spike limit                                                  | Now                                                                          |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Origin and `rpId` trusted from the page's `postMessage`      | from `sender`, `rpId` checked against the frame's host                       |
+| The relay's `runtime.sendMessage` without `catch`            | any failure goes to the browser's implementation                             |
+| Generic `DOMException`                                       | `NotAllowedError`, `InvalidStateError`, `AbortError` as in the specification |
+| `pubKeyCredParams`, `excludeCredentials`, `signal` unhandled | handled as above                                                             |
+| `mediation: 'conditional'`, iframes                          | go to the browser (conditional UI is not offered)                            |
+| `toJSON()`, `getClientExtensionResults()` missing            | present                                                                      |
+| Private key unencrypted in `storage.local`                   | in the encrypted vault item; the spike's key is removed at start             |
+| `host_permissions: <all_urls>`                               | optional `<all_urls>`, no `host_permissions` in a store build                |
+| Firefox warning about `data_collection_permissions`          | declared (`authenticationInfo`), `strict_min_version` 140                    |
+
+### Still open
+
+- Firefox and Edge are untested at runtime (checklist above): how the browser's own passkey UI (Firefox's sheet; Windows Hello and Microsoft account passkeys in Edge) interacts with the extension's question, and whether Firefox reports `sender.origin` for sandboxed frames (without it the background skips its sandbox check).
+- The extension does not ask for `<all_urls>` itself; the user grants it in the browser's extension settings.
+- The page gets a plain object, not a real `PublicKeyCredential` (`instanceof` is false).
+- The UV flag is always set, although the extension asks for no PIN or biometric at that moment.
+- Counters of one passkey used on several devices can collide (synced passkeys usually send 0); counts not yet synced are lost when the browser ends.
+- A foreign `rpId` is refused even with passkeys switched off, so Related Origin Requests do not reach the browser.
+- No conditional UI (passkeys in the autofill list of a user name field).
+
+## Phase 0 spike
+
+The spike extension (WXT 0.20, MV3) overrode `navigator.credentials.create/get` in the page's MAIN world, relayed to the background and kept ES256 credentials in `storage.local`, with host permissions for `http://localhost/*` and `https://webauthn.io/*` only. Attestation was `none`, flags UP|UV(|AT), transports `['internal']`.
 
 ### Chromium
 
-Test: `apps/extension/e2e/passkey.spec.ts`, relying party `apps/extension/e2e/rp/` (`@simplewebauthn/server` 14, `@simplewebauthn/browser` 14, `rpID: 'localhost'`, origin `http://localhost:5174`, `requireUserVerification: true`, in-memory store). No virtual authenticator is attached, so only the extension can answer.
+Test: `apps/extension/e2e/passkey.spec.ts` (since rewritten for Phase 3), relying party `apps/extension/e2e/rp/` (`@simplewebauthn/server` 14, `@simplewebauthn/browser` 14, `rpID: 'localhost'`, origin `http://localhost:5174`, `requireUserVerification: true`, in-memory store). No virtual authenticator was attached, so only the extension could answer.
 
 - Without the extension the page stays at `idle`: the browser opens its own passkey UI, which nobody answers in headless mode, so there is neither a result nor an error (red run).
 - With the extension: `registered`, then `signed in`; the RP verifies the attestation (`none`), the ES256 signature and the counter. A second sign-in is verified with `newCounter` one higher (the RP rejects counters that do not grow).
 - The extension loads in headless Chromium without a display: `chromium.launchPersistentContext('', { channel: 'chromium', args: ['--disable-extensions-except=…', '--load-extension=…'] })` (new headless mode). No `xvfb-run` is needed in the `wirevault_e2e` image.
-- The test runs in about 2 s. It uses an empty profile directory, so a run never sees another run's stored passkeys.
 
 ### What the Chromium result implies for Edge
 
 Edge is Chromium-based and shares the extension API and `navigator.credentials`, so the same override should work. Still to check by hand: Edge's own passkey UI (Windows Hello, Microsoft account passkeys) may open in addition to or before the extension answers, and Edge's autofill for passkeys (conditional UI) is its own code path.
 
-## Manual test checklist (Firefox and Edge)
+### Risks the spike named
 
-Both are marked "pending, manual test": the agent has no GUI.
-
-Use a fresh or throwaway browser profile, never your everyday one: the spike registers passkeys on webauthn.io and stores their private keys unencrypted in the extension's `storage.local`, so they are lost with the extension. It only runs on `http://localhost/*` and `https://webauthn.io/*`.
-
-Build and load:
-
-1. `npm run build -w @wirevault/extension` (Chromium/Edge: `apps/extension/.output/chrome-mv3`) and `npm run build:firefox -w @wirevault/extension` (Firefox: `apps/extension/.output/firefox-mv3`).
-2. Edge: `edge://extensions`, switch on developer mode, "Load unpacked", pick `.output/chrome-mv3`.
-3. Firefox (128 or newer): `about:debugging#/runtime/this-firefox`, "Load Temporary Add-on…", pick `.output/firefox-mv3/manifest.json`. The add-on is gone after a restart. If the page was open before loading, reload it so the content scripts are injected.
-
-Pages:
-
-- Local RP: `cd apps/extension && node e2e/rp/server.ts`, open `http://localhost:5174/`. Press "Register", then "Sign in" twice. Stop the server afterwards.
-- `https://webauthn.io`: register a username, sign out, sign in again. It uses a different `rpId` and discoverable credentials.
-
-Observe and write down, per browser and page:
-
-1. Does the browser's own passkey dialog (Windows Hello, Firefox/Edge sheet) appear anyway, before, after or instead of the extension's answer? Does the call resolve without any dialog?
-2. `mediation: 'conditional'`: on webauthn.io, focus the username field and see whether a passkey suggestion appears in the autofill list and whether the extension is asked. (Expected: the spike does not handle it and falls through to the browser.)
-3. `allowCredentials` with foreign IDs: in the page console run `navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), rpId: location.hostname, allowCredentials: [{ type: 'public-key', id: new Uint8Array(16) }] } })`. Expected: the call goes to the browser (prompt for a security key or "no passkeys"), not to the extension; check it does not hang and that no extension credential is offered.
-4. Does the extension's stored credential survive a browser restart (Edge: yes, `storage.local`; Firefox: only if installed permanently or signed)?
-5. Console errors of the extension (background service worker in `edge://extensions`, "Inspect"; Firefox: "Inspect" in `about:debugging`).
-
-## Known limits of the spike (Phase 3 must-fixes)
-
-- The background trusts `origin` and `rpId` from the page's `postMessage`. Any page can ask for an assertion for another `rpId`. Phase 3 must take the origin from `sender.origin`/`sender.url` and check that `rpId` is a registrable suffix of it.
-- The relay's `runtime.sendMessage` has no `catch`: an error in the background leaves the page's promise pending forever.
-- Errors are a generic `DOMException`; the spec wants `NotAllowedError`, `InvalidStateError`, `NotSupportedError` as appropriate.
-- Not handled: `pubKeyCredParams` (ES256 is assumed), `excludeCredentials`, `signal` (abort), `mediation: 'conditional'`, iframes (cross-origin `crossOrigin`/`topOrigin`), `toJSON()` on the credential, `getClientExtensionResults`.
-- The private key is stored unencrypted in `storage.local` (Phase 3 puts it in the vault).
-- `host_permissions: <all_urls>` is for the spike only.
-- The Firefox build warns about `data_collection_permissions`.
-
-## Risks for Phase 3
-
-- Conflict with the built-in passkey managers: the page may see two prompts, or the browser's prompt may win. The extension must decide per request whether to answer or to fall back, and the fallback to the original API must stay intact.
-- Sites with a strict CSP: the MAIN-world script is injected by the extension, so page CSP does not block it in Chromium or Firefox MV3, but this was only tested against a page without CSP.
-- Timing: `document_start` in the MAIN world must run before the site's own scripts, otherwise sites that cache `navigator.credentials.create` first bypass the extension.
-- Iframes and origin checks (embedded login forms, `all_frames`).
-- Firefox needs 128+ for MAIN-world content scripts; older versions are out.
-
-## Recommendation for Phase 3
-
-Passkeys through an extension are feasible in Chromium as planned. Build Phase 3 on this approach, but fix the must-fixes above first, then test Firefox and Edge by hand (checklist above) before any promise is made about them. Treat the conditional-UI case as optional until its behaviour is known.
+- Conflict with the built-in passkey managers: the page may see two prompts, or the browser's prompt may win. The extension decides per request whether to answer or to fall back, and the fallback to the original API stays intact (manual check for Firefox and Edge).
+- Sites with a strict CSP: the MAIN-world script is injected by the extension, so page CSP does not block it in Chromium or Firefox MV3; tested only against pages without a CSP.
+- Timing: the MAIN-world script must run before the site's own scripts, otherwise sites that keep `navigator.credentials.create` first bypass the extension (`document_start`).
+- MAIN-world content scripts registered at runtime need Firefox 128 or newer; the extension requires 140 anyway (for `data_collection_permissions`).

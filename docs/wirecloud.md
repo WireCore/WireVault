@@ -129,6 +129,27 @@ the unlock page.
   (`/api/auth/organization/*`), the SSO provider management, and the instance
   administration (`/api/v1/admin/*`).
 
+### Browser extension
+
+The extension needs nothing from WireCloud (no client of its own there). It
+connects through the web app: the user enters the instance's address in the
+popup, the extension opens the web app's page `/connect-extension`, the
+person signs in there with "Sign in with WireCloud" as usual (no input while
+the WireCloud session runs) and confirms; the web app then creates a session
+for the extension and hands its token over (protocol in
+[CLIENT.md](CLIENT.md#browser-extension-3)). The master password is entered
+in the extension.
+
+- **The 12-hour limit applies to the extension's session too,** counted from
+  when it was connected. After that the popup says the connection has ended
+  and offers "Connect again", which goes through the web app once more
+  (usually without input, through WireCloud's sign-in).
+- Everything that ends an account's sessions ends the extension's too: a
+  refused sign-in, `org.resumed` (see [End of a booking](#end-of-a-booking)),
+  or ending it in the web app's session list.
+- The extension's session is never fresh: changes that need a fresh sign-in
+  are made in the web app.
+
 ## Reconciliation at sign-in
 
 For each company in the contract, under the organisation's lock:

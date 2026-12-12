@@ -19,6 +19,7 @@ The design is in [BAUPLAN.md](BAUPLAN.md).
 - Security report: leaked (online or offline leak check), weak and reused passwords.
 - Import (Bitwarden, Chrome, Edge, Firefox, generic CSV), encrypted and CSV export of chosen vaults (an organisation can keep members from exporting its vaults), SSH key export.
 - Sessions: see where you are signed in and sign out other sessions.
+- Browser extension for Chrome, Edge and Firefox: connects through the web app, fills logins after a click or shortcut, saves new and changed logins, generates passwords and stores passkeys in the vault. See [apps/extension/README.md](apps/extension/README.md).
 - WireCloud mode (`AUTH_MODE=wirecloud`): sign-in through WireCloud, companies as managed organisations with their roles and teams, revocations and suspensions from WireCloud's events (access is taken, data stays), and the plan's limits on vaults, items and members. Set-up in [docs/wirecloud.md](docs/wirecloud.md).
 - Self-hosting with Docker Compose, MariaDB and optional Caddy for HTTPS.
 
@@ -69,17 +70,20 @@ The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev 
 Browser tests (build the web app, server, extension and the CLI in the dev container first; the provisioner test runs the CLI from the `cargo_target` volume). The web tests run against their own throwaway database, `wirevault_e2e_db`, which Compose starts with the `e2e` profile. The run resets its database, so it refuses to start unless the name in `DATABASE_URL` ends in `_e2e` (never run it in the dev container). The recovery test reads its mails from maildev (`wirevault_maildev`), which the `wirevault_e2e` run starts as well:
 
 ```bash
-docker compose exec wirevault_dev sh -c 'cd /workspace && npm run build -w @wirevault/web && npm run build -w @wirevault/server && npm run build -w @wirevault/extension'
+docker compose exec wirevault_dev sh -c 'cd /workspace && npm run build -w @wirevault/web && npm run build -w @wirevault/server && npm run build:e2e -w @wirevault/extension'
 docker compose exec wirevault_dev sh -c 'cd /workspace && cargo build --release -p wirevault-cli'
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test'
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/extension playwright test'
 ```
 
-The WireCloud mode has its own browser test against a fake WireCloud (Chromium only). It resets and uses the same database as the main suite, and nothing stops the two from running together: run it after that, never at the same time:
+The WireCloud mode has its own browser tests against a fake WireCloud (Chromium only), for the web app and for the extension. They reset and use the same database as the main suites, and nothing stops them from running together: run them after those, one at a time:
 
 ```bash
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test -c playwright.wirecloud.config.ts'
+docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/extension playwright test -c playwright.wirecloud.config.ts'
 ```
+
+The extension's browser tests need its e2e build (`build:e2e`: test hosts and page access granted up front, as headless Chromium cannot answer permission prompts; never a store build). Firefox and Edge cannot load the extension under Playwright; their manual checklist is in [docs/spikes/extension.md](docs/spikes/extension.md).
 
 ## Production image
 

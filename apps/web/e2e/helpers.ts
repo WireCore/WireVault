@@ -48,14 +48,18 @@ export async function shot(page: Page, name: string) {
 	});
 }
 
-// The server limits sign-ins and sign-ups to three per ten seconds and
-// address; stay at two per window, which also covers its window edges.
+// The server limits sign-ins and sign-ups to three per address and path
+// (better-auth): its count starts again only after ten seconds without a
+// request, however far apart the requests before were. `authTimes` is the
+// current run of requests; stay at two per run, which also covers the
+// window's edge. A spec pushes two times to start with a quiet window.
 export const authTimes: number[] = [];
 export async function pace() {
 	const window = 10_500;
-	while (authTimes.filter((t) => Date.now() - t < window).length >= 2) {
-		await new Promise((r) => setTimeout(r, 250));
-	}
+	const quiet = (authTimes.at(-1) ?? 0) + window - Date.now();
+	if (quiet > 0 && authTimes.length >= 2)
+		await new Promise((r) => setTimeout(r, quiet));
+	if (quiet <= 0 || authTimes.length >= 2) authTimes.length = 0;
 	authTimes.push(Date.now());
 }
 
