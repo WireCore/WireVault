@@ -26,9 +26,15 @@ import { Prisma } from '../generated/prisma/client';
 ///
 /// Lock order, as everywhere: the scope's `WcSequence` row, then `lockOrg`
 /// (several in ascending id), then the `WcPlan` row, then members and the
-/// rest.
+/// rest. The transactions read committed (`committed`): an event reads
+/// before it locks (its id, the refs), and under repeatable read every
+/// decision after the locks would see the state from before the wait.
 
 type Tx = Prisma.TransactionClient;
+
+const committed = {
+	isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+};
 
 export type WireCloudEvent = {
 	id: string;
@@ -337,8 +343,7 @@ async function apply(
 				where: { entityType: 'org', issuer },
 				select: { localId: true },
 			});
-			// The locks first, in ascending order, then the active memberships
-			// as they are now (a locking read, past the transaction's snapshot).
+			// The locks first, in ascending order, then the active memberships.
 			const orgIds = (
 				await tx.member.findMany({
 					where: {
@@ -572,7 +577,7 @@ async function applySnapshot(issuer: string, event: WireCloudEvent) {
 					else await revokeMembership(tx, member, source);
 				}
 			},
-			{ timeout: 600_000 }
+			{ ...committed, timeout: 600_000 }
 		);
 	}
 }
@@ -636,7 +641,8 @@ async function snapshot(
 	}
 	await applySnapshot(issuer, event);
 	return prisma.$transaction(
-		async (tx) => (await claim(tx, event, true)) ?? 'applied'
+		async (tx) => (await claim(tx, event, true)) ?? 'applied',
+		committed
 	);
 }
 
@@ -665,7 +671,7 @@ export async function applyEvents(
 								((await apply(tx, issuer, event))
 									? 'applied'
 									: 'ignored'),
-							{ timeout: 600_000 }
+							{ ...committed, timeout: 600_000 }
 						);
 		} catch (error) {
 			// A concurrent delivery of the same event took its id first.
