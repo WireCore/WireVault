@@ -409,6 +409,45 @@ test('hands a foreign rpId to the browser without signing, refuses an excluded c
 			})
 		);
 
+		// Review Focus 4: the bank's page in a frame of evil.test in the
+		// bank's page. The frame and the top page agree, but the frame
+		// between them is foreign: no question, the browser answers (and
+		// refuses: no permissions policy lets the frame use WebAuthn).
+		const inner = `${at('bank.example')}/noform.html`;
+		const middle = `${at('evil.test')}/chain.html?next=${encodeURIComponent(inner)}`;
+		await page.goto(
+			`${at('bank.example')}/chain.html?next=${encodeURIComponent(middle)}`
+		);
+		await expect
+			.poll(() => page.frames().map((f) => f.url()))
+			.toContain(inner);
+		const nested = page.frames().find((f) => f.url() === inner)!;
+		const nestedCall = nested
+			.evaluate(async () => {
+				try {
+					const credential = (await navigator.credentials.get({
+						publicKey: {
+							rpId: 'bank.example',
+							challenge: new Uint8Array(32),
+						},
+					})) as PublicKeyCredential;
+					return credential.id;
+				} catch (e) {
+					return (e as DOMException).name;
+				}
+			})
+			.catch(() => 'closed');
+		// A question would wait for the user (5 minutes).
+		expect(
+			await Promise.race([
+				nestedCall,
+				page.waitForTimeout(5000).then(() => 'asked'),
+			])
+		).toBe('NotAllowedError');
+		await expect(
+			nested.locator('wirevault-menu [data-testid="passkey-dialog"]')
+		).toHaveCount(0);
+
 		// Review Focus 5: evil.test asks for bank.example: no question,
 		// nothing signed by WireVault; the browser answers by its own rpId
 		// checks and refuses too (its authenticator makes nothing). A

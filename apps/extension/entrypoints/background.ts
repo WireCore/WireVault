@@ -25,7 +25,12 @@ import {
 	type Offer,
 	type Store,
 } from '@@/utils/saving';
-import { askPasskey, confirmPasskey, switchOff } from '@@/utils/passkeys';
+import {
+	abortPasskey,
+	askPasskey,
+	confirmPasskey,
+	switchOff,
+} from '@@/utils/passkeys';
 import { onServer, receiveConnect, receiveHello } from '@@/utils/session';
 import { forgetWaiting, notifyUnlocked, openUnlock } from '@@/utils/unlockFlow';
 import { watchKey } from '@@/utils/unlocked';
@@ -325,6 +330,10 @@ export default defineBackground(() => {
 				confirmPasskey(sender, request, choice, unlockedStore, checks)
 			).then(reply);
 			return true;
+		}
+		if (type === 'wirevault:passkey-abort') {
+			abortPasskey(sender);
+			return false;
 		}
 		if (type === 'wirevault:passkey-off') {
 			void switchOff(sender)

@@ -32,6 +32,22 @@ export default defineContentScript({
 		};
 		let current: Call | undefined;
 
+		// Every frame above is of this frame's origin. The background sees
+		// only the frame and the top page; WireVault's answer says
+		// `crossOrigin: false`. A frame of another origin cannot be read
+		// (it throws) or shows its origin; page scripts cannot change what
+		// this world sees.
+		const ownChain = () => {
+			try {
+				for (let w: Window = window; w.parent !== w; w = w.parent)
+					if (w.parent.location.origin !== location.origin)
+						return false;
+				return true;
+			} catch {
+				return false;
+			}
+		};
+
 		let menu: Promise<Menu | undefined> | undefined;
 		const loadMenu = () =>
 			(menu ??= send({ type: 'wirevault:menu' }).then(() => {
@@ -103,11 +119,13 @@ export default defineContentScript({
 			)
 				return;
 			const id = d.id;
-			// The page's signal: the question goes away.
+			// The page's signal or timeout: the question goes away, and
+			// the background saves nothing it has not begun to save.
 			if (d.abort) {
 				if (current?.id === id) {
 					current.aborted = true;
 					current.choose?.('browser');
+					void send({ type: 'wirevault:passkey-abort' });
 				}
 				return;
 			}
@@ -119,8 +137,11 @@ export default defineContentScript({
 			// Only the passkey calls: the page never reaches the other routes.
 			const { type } = (d.request ?? {}) as { type?: unknown };
 			if (type !== 'create' && type !== 'get') return;
+			// Over the relay's bounds, or in a frame below another origin:
+			// the browser, as for any call WireVault does not take.
 			const request = readRequest(d.request);
-			if (!request || current) return reply(REFUSED);
+			if (!request || !ownChain()) return reply(BROWSER);
+			if (current) return reply(REFUSED);
 			const call: Call = (current = { id });
 			void run(call, request)
 				.catch(() => BROWSER)

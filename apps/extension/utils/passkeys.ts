@@ -218,6 +218,15 @@ const withPasskey = (item: ItemJs, value: PasskeyValue): ItemJs => ({
 	),
 });
 
+// The confirmations in progress, by frame (the relay runs one call at a
+// time): the page's abort stops a save that has not begun.
+const confirming = new Map<string, AbortController>();
+const frameOf = (sender: Browser.runtime.MessageSender) =>
+	`${sender.tab?.id}:${sender.frameId}`;
+/// The page aborted its call (signal or timeout) in the sender's frame.
+export const abortPasskey = (sender: Browser.runtime.MessageSender) =>
+	confirming.get(frameOf(sender))?.abort();
+
 /// After the user's trusted click on `choice` (an entry or NEW_ENTRY for
 /// create, a credential id for get): the request is checked again, then
 /// the key is made and saved, or used. A choice not offered: the browser.
@@ -227,6 +236,24 @@ export async function confirmPasskey(
 	choice: unknown,
 	vault: OpenVault,
 	check: Checks
+): Promise<PasskeyDone> {
+	const frame = frameOf(sender);
+	const call = new AbortController();
+	confirming.set(frame, call);
+	try {
+		return await confirm(sender, raw, choice, vault, check, call.signal);
+	} finally {
+		if (confirming.get(frame) === call) confirming.delete(frame);
+	}
+}
+
+async function confirm(
+	sender: Browser.runtime.MessageSender,
+	raw: unknown,
+	choice: unknown,
+	vault: OpenVault,
+	check: Checks,
+	aborted: AbortSignal
 ): Promise<PasskeyDone> {
 	const ready = await prepare(sender, raw, vault, check);
 	if (!('ask' in ready)) return ready;
@@ -259,7 +286,9 @@ export async function confirmPasskey(
 		challenge: request.challenge,
 		user: request.user,
 	});
-	// Stored before the page gets the answer.
+	// Stored before the page gets the answer; not at all once the page gave
+	// up (no passkey it never learnt of).
+	if (aborted.aborted) return REFUSED;
 	try {
 		if (target) {
 			const entry = store.items.get(target.id)!;
