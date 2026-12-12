@@ -6,6 +6,7 @@ import {
 	connection,
 	disconnect,
 	receiveConnect,
+	receiveHello,
 	server,
 	status,
 } from '../utils/session';
@@ -56,6 +57,21 @@ test('a token from the server origin is stored with server, session id and user 
 	expect(
 		JSON.stringify(await fakeBrowser.storage.local.get(null))
 	).not.toContain('tok.sig');
+});
+
+test('the hello is answered only while a connect to the exact origin is in progress', async () => {
+	expect(await receiveHello(sender(SERVER))).toEqual({ ok: false });
+	await connect(SERVER);
+	expect(await receiveHello(sender(SERVER))).toEqual({ ok: true });
+	expect(await receiveHello(sender('http://localhost:5174'))).toEqual({
+		ok: false,
+	});
+	expect(await receiveHello({})).toEqual({
+		ok: false,
+	});
+	// Once the token is kept, the connect is over.
+	await receiveConnect(message, sender(SERVER));
+	expect(await receiveHello(sender(SERVER))).toEqual({ ok: false });
 });
 
 test('a connect message while no connect is in progress is dropped, even from the server', async () => {

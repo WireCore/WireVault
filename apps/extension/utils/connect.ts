@@ -8,6 +8,14 @@ export type ConnectMessage = {
 	userId: string;
 	server: string;
 };
+/// The page asks first whether the extension waits for a connect, and
+/// creates the session only on `wirevault:ready`.
+export type HelloMessage = { type: 'wirevault:hello' };
+
+const ANSWERS = {
+	'wirevault:hello': 'wirevault:ready',
+	'wirevault:connect': 'wirevault:connected',
+} as const;
 
 /// The server's origin from what the user typed (`https://` if no scheme is
 /// given), or null. Plain http only on this machine: the web app needs a
@@ -43,23 +51,21 @@ export function hostPattern(origin: string) {
 /// keeps it, answers the page on its own origin.
 export function relayConnect(
 	event: MessageEvent,
-	send: (message: ConnectMessage) => Promise<boolean>
+	send: (message: ConnectMessage | HelloMessage) => Promise<boolean>
 ) {
 	if (event.origin !== window.location.origin || event.source !== window)
 		return;
-	const data = event.data as Partial<ConnectMessage> | null;
-	if (data?.type !== 'wirevault:connect') return;
-	const { type, token, sessionId, userId, server } = data;
-	void send({
-		type,
-		token,
-		sessionId,
-		userId,
-		server,
-	} as ConnectMessage).then((kept) => {
+	const data = event.data as Partial<ConnectMessage | HelloMessage> | null;
+	let message: ConnectMessage | HelloMessage;
+	if (data?.type === 'wirevault:hello') message = { type: data.type };
+	else if (data?.type === 'wirevault:connect') {
+		const { type, token, sessionId, userId, server } = data;
+		message = { type, token, sessionId, userId, server } as ConnectMessage;
+	} else return;
+	void send(message).then((kept) => {
 		if (kept)
 			window.postMessage(
-				{ type: 'wirevault:connected' },
+				{ type: ANSWERS[message.type] },
 				window.location.origin
 			);
 	});

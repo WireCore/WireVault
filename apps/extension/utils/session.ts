@@ -86,6 +86,13 @@ export async function connect(origin: string) {
 	await browser.tabs.create({ url: `${origin}/connect-extension` });
 }
 
+/// Background: whether a connect to the sender's exact origin (scheme, host
+/// and port) is in progress; only then does the page create the session.
+export async function receiveHello(sender: Browser.runtime.MessageSender) {
+	const origin = await connecting.getValue();
+	return { ok: !!origin && sender.origin === origin };
+}
+
 /// Background: the token the connect script passed on, kept only while a
 /// connect is in progress and only if it comes from that server's exact
 /// origin.

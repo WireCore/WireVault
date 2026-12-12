@@ -70,6 +70,21 @@ async function answer(data: unknown, origin: string, source: unknown) {
 	await flushPromises();
 }
 
+/// What the page posted of `type`.
+const sent = (type: string) =>
+	posted.mock.calls.filter(([m]) => (m as { type?: string }).type === type);
+
+/// The extension's answer to the hello, from this window.
+const ready = () =>
+	answer({ type: 'wirevault:ready' }, window.location.origin, window);
+
+/// Clicks and lets the extension answer the hello.
+async function clickConnect(wrapper: ReturnType<typeof mount>) {
+	await connectButton(wrapper).trigger('click');
+	await flushPromises();
+	await ready();
+}
+
 beforeEach(() => {
 	vi.resetAllMocks();
 	setActivePinia(createPinia());
@@ -80,11 +95,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
 });
 
-test('posts the token to its own origin only and shows success only after the extension answers', async () => {
+test('creates the session only after the extension answers the hello, posts the token to its own origin only and shows success only after the extension confirms', async () => {
 	api.createExtensionSession.mockResolvedValue(created);
 	const { router, wrapper } = await mountView();
 	// Nothing happens without the click.
@@ -92,8 +108,24 @@ test('posts the token to its own origin only and shows success only after the ex
 
 	await connectButton(wrapper).trigger('click');
 	await flushPromises();
-	expect(posted).toHaveBeenCalledOnce();
-	expect(posted).toHaveBeenCalledWith(
+	expect(posted).toHaveBeenCalledExactlyOnceWith(
+		{ type: 'wirevault:hello' },
+		window.location.origin
+	);
+	// Other origins, other windows and other types are no answer.
+	await answer({ type: 'wirevault:ready' }, 'https://evil.test', window);
+	await answer({ type: 'wirevault:ready' }, window.location.origin, null);
+	await answer(
+		{ type: 'wirevault:connected' },
+		window.location.origin,
+		window
+	);
+	expect(api.createExtensionSession).not.toHaveBeenCalled();
+
+	await ready();
+	expect(api.createExtensionSession).toHaveBeenCalledOnce();
+	expect(sent('wirevault:connect')).toHaveLength(1);
+	expect(posted).toHaveBeenLastCalledWith(
 		{
 			type: 'wirevault:connect',
 			token: TOKEN,
@@ -133,24 +165,45 @@ test('an old sign-in asks for a fresh one first, then connects', async () => {
 		.mockRejectedValueOnce(new ApiError('A-RA', 403))
 		.mockResolvedValueOnce(created);
 	const { wrapper } = await mountView();
-	await connectButton(wrapper).trigger('click');
-	await flushPromises();
-	expect(posted).not.toHaveBeenCalled();
+	await clickConnect(wrapper);
+	expect(sent('wirevault:connect')).toHaveLength(0);
 	const prompt = wrapper.findComponent(ReauthPrompt);
 	expect(prompt.exists()).toBe(true);
 
 	prompt.vm.$emit('done');
 	await flushPromises();
+	await ready();
 	expect(api.createExtensionSession).toHaveBeenCalledTimes(2);
-	expect(posted).toHaveBeenCalledOnce();
+	expect(sent('wirevault:connect')).toHaveLength(1);
 	expect(wrapper.findComponent(ReauthPrompt).exists()).toBe(false);
 });
 
 test('other failures are shown and post nothing', async () => {
 	api.createExtensionSession.mockRejectedValue(new ApiError('RL', 429));
 	const { wrapper } = await mountView();
+	await clickConnect(wrapper);
+	expect(sent('wirevault:connect')).toHaveLength(0);
+	expect(wrapper.find('[data-testid="connect-error"]').exists()).toBe(true);
+});
+
+test('without an extension that answers, no session is created and the page says so', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	const { wrapper } = await mountView();
 	await connectButton(wrapper).trigger('click');
 	await flushPromises();
-	expect(posted).not.toHaveBeenCalled();
-	expect(wrapper.find('[data-testid="connect-error"]').exists()).toBe(true);
+	vi.advanceTimersByTime(4999);
+	await flushPromises();
+	expect(wrapper.find('[data-testid="connect-error"]').exists()).toBe(false);
+
+	vi.advanceTimersByTime(1);
+	await flushPromises();
+	expect(api.createExtensionSession).not.toHaveBeenCalled();
+	expect(sent('wirevault:connect')).toHaveLength(0);
+	expect(wrapper.find('[data-testid="connect-error"]').text()).toBe(
+		en.connectExtension.notFound
+	);
+	// A late answer changes nothing.
+	await ready();
+	expect(api.createExtensionSession).not.toHaveBeenCalled();
+	expect(connectButton(wrapper).exists()).toBe(true);
 });

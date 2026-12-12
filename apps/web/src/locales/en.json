@@ -829,6 +829,7 @@
 		"hint": "The WireVault extension on this browser gets its own session for this account. It opens no data without your master password.",
 		"connect": "Connect extension",
 		"waiting": "Waiting for the extension. Keep this tab open; if nothing happens, start the connection again from the extension.",
-		"done": "The extension is connected. You can close this tab."
+		"done": "The extension is connected. You can close this tab.",
+		"notFound": "Extension not found. Start connecting from the WireVault extension in this browser; it opens this page again."
 	}
 }
