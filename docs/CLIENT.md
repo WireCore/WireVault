@@ -2272,7 +2272,9 @@ type OrgDto = {
 ```
 
 - A missing limit key means no limit.
-- `GET /orgs/:orgId/teams` has `managed` on each team too, and for owners and
+- `GET /orgs/:orgId/teams` has `managed` on each team too (and
+  `POST /orgs/:orgId/teams` on the new one: always `false`, since a managed
+  organisation answers `403 WC-MG`), and for owners and
   admins of an organisation from WireCloud `keyHeldByActive`: `false` when
   no active member holds a wrap of the current team key. Such a key stays
   until a holder returns; a client does not replace it.

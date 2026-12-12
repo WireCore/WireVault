@@ -437,8 +437,6 @@ function createOrgRows(
 			where: { memberId: member.id },
 		});
 		if (!key) throw new HttpError(409, ErrorCodes.MEMBER_NO_KEY);
-		await assertWritable(tx, { orgId });
-		if (dataFor === null) await assertLimit(tx, { orgId }, 'vaults', 1);
 		if (dataFor !== null) {
 			if (input.orgGrant) {
 				throw new HttpError(403, ErrorCodes.DATA_VAULT_OP);
@@ -463,6 +461,9 @@ function createOrgRows(
 		if (team && team.key.keyId !== input.teamGrant?.keyId) {
 			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
 		}
+		// After the request's own checks: a malformed one is 400 either way.
+		await assertWritable(tx, { orgId });
+		if (dataFor === null) await assertLimit(tx, { orgId }, 'vaults', 1);
 		const vault = await tx.vault.create({
 			data: {
 				id: input.id,

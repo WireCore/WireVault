@@ -117,15 +117,16 @@ the unlock page.
   one. An account that this very sign-in created is deleted again, unless it
   already has keys or a membership.
 - **A sign-in counts for at most 12 hours** (from `session.createdAt`). After
-  that the API answers `401` and deletes the session; the person signs in
-  again. Sessions of a provisioner are exempt.
+  that the API answers `401` and deletes the session, `/api/auth/get-session`
+  answers `null` (signed out), and the other `/api/auth` routes find no
+  session; the person signs in again. Sessions of a provisioner are exempt.
 - **WireVault sends no verification mail** to accounts from WireCloud;
   WireCloud has checked the address.
 - A change that needs a fresh sign-in (the "sign in again" prompt) sends the
   person to WireCloud and back to the unlock page.
 - The local ways in are off and answer `403 A-OFF`: sign-up, sign-in with
   email or passkey, password reset and change, email change, two-factor and
-  passkey setup, better-auth's organisation routes
+  passkey setup, verification mails, better-auth's organisation routes
   (`/api/auth/organization/*`), the SSO provider management, and the instance
   administration (`/api/v1/admin/*`).
 
@@ -210,7 +211,11 @@ alone.
 | `membership.snapshot`                  | `memberships`, `companies?`, `private_accounts?` | The target state, see below                                                                       |
 
 Every change by an event or a sign-in is in the audit log with no actor and
-`data.source: 'wirecloud'`; events also carry `data.eventId`.
+`data.source: 'wirecloud'`; events also carry `data.eventId`. A sign-in
+refused for lack of a seat records `seat.refusal.create` once (target the
+account), and `seat.refusal.delete` when the refusal goes. A ref to a deleted
+account, organisation or team is dropped with `wirecloud.ref.drop` (without
+organisation, target the deleted row, `data.externalId`).
 
 ### Target state (`membership.snapshot`)
 
@@ -238,6 +243,12 @@ stale marking usually has triggered one by then: the person's direct vault
 grants went with the old vault key version (those vaults need to be shared
 again), and the org key (owners and admins) and the team keys come back
 through key requests, as for a new member.
+
+An owner or admin may hold wraps of team keys of teams they are not in (a
+manager who set a team's key). A revocation or a demotion makes those dormant
+too, and a return as owner or admin does not wake them: they work again only
+when the person joins the team, and the next rotation of the team key deletes
+them. Accepted: the team's members and the org wrap still hold the key.
 
 A dormant team is hidden too. Its grants on vaults stay, and owners and
 admins keep reading those vaults through the org key (with "admins see all

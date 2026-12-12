@@ -17,7 +17,6 @@ import { makeSignature } from 'better-auth/crypto';
 import prisma from '../../src/database';
 import { auth } from '../../src/lib/auth';
 import { call } from '../helpers/app';
-import { cookies } from '../helpers/authFlow';
 import {
 	SEALED,
 	WRAP,
@@ -32,6 +31,7 @@ import {
 	setMembershipKey,
 	uuid7,
 } from '../helpers/org';
+import { proven, signInThrough } from '../helpers/wirecloudSignIn';
 
 /// Events from WireCloud (phase 2e, task 4): `POST /wc/v1/events` with an
 /// admin token from the fake, each event applied once and in order, and the
@@ -48,11 +48,6 @@ beforeEach(async () => {
 
 const T1 = { id: 'team-1', name: 'Ops' };
 
-let address = 0;
-// better-auth limits sign-ins per address: one address per call.
-const next = () =>
-	`10.83.${Math.floor(address / 250)}.${(address++ % 250) + 1}`;
-
 type Company = {
 	company: string;
 	name: string;
@@ -68,36 +63,16 @@ const co = (
 /// Signs `sub` in through the fake with these companies (and private
 /// access, so that none is fine too); a session that passed the proof.
 async function person(sub: string, ...memberships: Company[]): Promise<Who> {
-	fake.setNext({
+	const signedIn = await signInThrough(fake, {
 		sub,
 		email: `${sub}@example.com`,
 		name: sub,
 		wc: { ver: 1, memberships, private_access: true },
 	});
-	const started = await call('POST', '/api/auth/sign-in/sso', {
-		remoteAddress: next(),
-		payload: { providerId: 'wirecloud', callbackURL: '/' },
-	});
-	expect(started.statusCode).toBe(200);
-	const jar = cookies(started);
-	const authorized = await fetch(started.json<{ url: string }>().url, {
-		redirect: 'manual',
-	});
-	const back = new URL(authorized.headers.get('location')!);
-	const done = await call('GET', `${back.pathname}${back.search}`, {
-		remoteAddress: next(),
-		headers: { cookie: jar },
-	});
-	expect(done.headers.location).toBe('/');
+	expect(signedIn.location).toBe('/');
 	const user = await userOf(sub);
-	const session = await prisma.session.findFirstOrThrow({
-		where: { userId: user.id },
-		orderBy: { createdAt: 'desc' },
-	});
-	await prisma.sessionKeyProof.create({
-		data: { sessionId: session.id, verifiedAt: new Date() },
-	});
-	return { id: user.id, cookie: cookies(done, jar), name: sub };
+	await proven(user.id);
+	return { id: user.id, cookie: signedIn.cookie, name: sub };
 }
 
 const refOf = async (entityType: 'user' | 'org' | 'team', externalId: string) =>
@@ -855,6 +830,42 @@ test('revoked sole key holder: existing session loses access at once, wraps stay
 		})
 	).toBe(1);
 	expect((await listed(alice))?.keyHeldByActive).toBe(false);
+});
+
+test('a dormant member cannot fulfil the key request of another', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
+	const bob = await person('bob', co('c1', 'admin'));
+	await setMembershipKey(bob, orgId, pub(4));
+	await grantOrgKeys(alice);
+	await deliver(
+		event('membership.revoked', { company: 'c1', account: 'bob' })
+	);
+	const carol = await person('carol', co('c1', 'admin'));
+	await setMembershipKey(carol, orgId, pub(5));
+	const request = await prisma.keyRequest.findFirstOrThrow({
+		where: { orgId, memberId: await memberId(orgId, carol) },
+	});
+
+	const fulfilled = await api(
+		'POST',
+		`/api/v1/key-requests/${request.id}`,
+		bob,
+		{ envelope: WRAP }
+	);
+	expect([fulfilled.statusCode, fulfilled.json().code]).toEqual([
+		404,
+		'KR-NF',
+	]);
+	expect(await prisma.keyRequest.count({ where: { id: request.id } })).toBe(
+		1
+	);
+	expect(
+		await prisma.orgKeyGrant.count({
+			where: { memberId: await memberId(orgId, carol) },
+		})
+	).toBe(0);
 });
 
 test(

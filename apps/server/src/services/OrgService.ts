@@ -4,6 +4,7 @@ import { authRequest, record } from 'services/AuditService';
 import { requestTeamOrg } from 'services/TeamKeyService';
 import {
 	addMember,
+	DORMANT_WRAP,
 	assertNotSoleTeamKeyHolder,
 	dropUnheldKeys,
 	heldOnlyByOrg,
@@ -348,8 +349,8 @@ async function assertNoSoleTeamKey(tx: Tx, member: MemberRef) {
 }
 
 /// Deletes the member's requests (key and recovery), vault grants, team
-/// memberships and wraps, org key grant and membership key, and marks what
-/// they could read as stale.
+/// memberships and wraps (dormant ones too), org key grant and membership
+/// key, and marks what they could read as stale.
 async function revokeMember(tx: Tx, member: MemberRef) {
 	const { id: memberId, organizationId: orgId } = member;
 	// Requests first: a fulfilment holding the lock on one commits
@@ -374,6 +375,23 @@ async function revokeMember(tx: Tx, member: MemberRef) {
 		member,
 		teams.map((t) => t.id)
 	);
+	// Dormant wraps (WireCloud) wait for a return that cannot come now; a
+	// team key only they held goes as in `leaveTeams`.
+	const dormant = await tx.teamKeyGrant.findMany({
+		where: { granteeType: DORMANT_WRAP, granteeId: memberId },
+		select: { teamId: true },
+		distinct: ['teamId'],
+	});
+	if (dormant.length > 0) {
+		await tx.teamKeyGrant.deleteMany({
+			where: { granteeType: DORMANT_WRAP, granteeId: memberId },
+		});
+		await dropUnheldKeys(
+			tx,
+			orgId,
+			dormant.map((d) => d.teamId)
+		);
+	}
 	const revoked = await tx.orgKeyGrant.deleteMany({ where: { memberId } });
 	if (revoked.count > 0) await orgKeyLost(tx, orgId);
 	await tx.membershipKey.deleteMany({ where: { memberId } });

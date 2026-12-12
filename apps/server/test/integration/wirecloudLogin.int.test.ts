@@ -18,14 +18,26 @@ vi.mock('lib/mailer', async (importOriginal) => ({
 	...(await importOriginal<typeof import('lib/mailer')>()),
 	sendMail: vi.fn(async () => undefined),
 }));
+// Passes through; a test makes it fail once.
+vi.mock('services/WireCloudSyncService', async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import('services/WireCloudSyncService')>();
+	return { ...actual, applyContract: vi.fn(actual.applyContract) };
+});
 
 import { randomUUID } from 'node:crypto';
 import prisma from '../../src/database';
+import { auth } from '../../src/lib/auth';
 import { sendMail } from '../../src/lib/mailer';
+import { applyContract } from '../../src/services/WireCloudSyncService';
 import { call } from '../helpers/app';
-import { cookies } from '../helpers/authFlow';
 import { proofUser } from '../helpers/proof';
 import { WRAP, pub, resetDatabase } from '../helpers/org';
+import {
+	nextAddress as next,
+	proven,
+	signInThrough,
+} from '../helpers/wirecloudSignIn';
 
 /// Sign-in through WireCloud (phase 2e, task 3): OIDC against the fake, the
 /// contract applied on every sign-in, refusals, the local sign-in paths
@@ -39,11 +51,6 @@ beforeEach(async () => {
 	await prisma.instanceSetting.deleteMany({ where: { key: 'require-2fa' } });
 });
 
-let address = 0;
-// better-auth limits sign-ins per address: one address per call.
-const next = () =>
-	`10.81.${Math.floor(address / 250)}.${(address++ % 250) + 1}`;
-
 const company = (id: string, role = 'owner', name = `Company ${id}`) => ({
 	company: id,
 	name,
@@ -55,47 +62,19 @@ const contract = (...memberships: ReturnType<typeof company>[]) => ({
 	memberships,
 });
 
-type SignedIn = { status: number; location: string; cookie: string };
-
-/// The browser's way: start at WireVault, follow WireCloud's redirect by
-/// hand, come back to the callback with the cookies of the start.
-async function signIn(account: {
+/// Signs `sub` in through the fake (address `<sub>@example.com`).
+const signIn = (account: {
 	sub: string;
 	email?: string;
 	wc: unknown;
 	iat?: number;
-}): Promise<SignedIn> {
-	fake.setNext({
+	wcInUserInfoOnly?: boolean;
+}) =>
+	signInThrough(fake, {
 		email: `${account.sub}@example.com`,
 		name: account.sub,
 		...account,
 	});
-	const started = await call('POST', '/api/auth/sign-in/sso', {
-		remoteAddress: next(),
-		payload: {
-			providerId: 'wirecloud',
-			callbackURL: '/',
-			errorCallbackURL: '/login',
-		},
-	});
-	expect(started.statusCode).toBe(200);
-	const jar = cookies(started);
-	const authorized = await fetch(started.json<{ url: string }>().url, {
-		redirect: 'manual',
-	});
-	expect(authorized.status).toBe(302);
-	const back = new URL(authorized.headers.get('location')!);
-	expect(back.origin).toBe('https://vault.example.com');
-	const done = await call('GET', `${back.pathname}${back.search}`, {
-		remoteAddress: next(),
-		headers: { cookie: jar },
-	});
-	return {
-		status: done.statusCode,
-		location: String(done.headers.location),
-		cookie: cookies(done, jar),
-	};
-}
 
 const hasSession = (cookie: string) => /session_token=/.test(cookie);
 
@@ -126,18 +105,6 @@ const orgOf = async (companyId: string) => {
 		where: { id: ref.localId },
 	});
 };
-
-/// The session of the cookie has passed the possession proof.
-async function proven(userId: string) {
-	const session = await prisma.session.findFirstOrThrow({
-		where: { userId },
-		orderBy: { createdAt: 'desc' },
-	});
-	await prisma.sessionKeyProof.create({
-		data: { sessionId: session.id, verifiedAt: new Date() },
-	});
-	return session;
-}
 
 test('first sign-in creates the account, ref, org and membership', async () => {
 	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
@@ -448,6 +415,9 @@ test('local sign-in, sign-up, password reset, 2fa and organization routes answer
 		newPassword: 'b',
 	});
 	await off('POST', '/api/auth/change-email', { newEmail: 'y@example.com' });
+	await off('POST', '/api/auth/send-verification-email', {
+		email: 'ann@example.com',
+	});
 	await off('POST', '/api/auth/two-factor/enable', { password: 'x' });
 	await off('GET', '/api/auth/passkey/generate-register-options');
 	await off('GET', '/api/auth/organization/list');
@@ -630,4 +600,121 @@ test('provisioner session works in wirecloud mode', async () => {
 		{ envelope: WRAP }
 	);
 	expect([401, 403]).not.toContain(fulfil.statusCode);
+});
+
+test('an ID token without wc is refused even when the userinfo has it', async () => {
+	const refused = await signIn({
+		sub: 'ann',
+		wc: contract(company('c1')),
+		wcInUserInfoOnly: true,
+	});
+	expect(refused.location).toBe(
+		'https://vault.example.com/login?wc_error=invalid_contract'
+	);
+	expect(hasSession(refused.cookie)).toBe(false);
+	expect(await prisma.user.count()).toBe(0);
+});
+
+test('every passkey and two-factor endpoint answers 403 A-OFF', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const endpoints = Object.values(auth.api)
+		.map((endpoint) => endpoint as { path?: string; options?: object })
+		.filter(
+			({ path }) =>
+				path?.startsWith('/passkey/') ||
+				path?.startsWith('/two-factor/') ||
+				path === '/sign-in/passkey'
+		);
+	expect(endpoints.length).toBeGreaterThan(10);
+	for (const { path, options } of endpoints) {
+		const method = [(options as { method: string | string[] }).method]
+			.flat()
+			.includes('GET')
+			? 'GET'
+			: 'POST';
+		const response = await call(method, `/api/auth${path}`, {
+			remoteAddress: next(),
+			payload: method === 'POST' ? {} : undefined,
+			headers: { cookie: signedIn.cookie },
+		});
+		expect([response.statusCode, response.json().code], path).toEqual([
+			403,
+			'A-OFF',
+		]);
+	}
+});
+
+test('/get-session and the other /api/auth paths end a session older than 12 hours', async () => {
+	const old = new Date(Date.now() - 12 * 3600_000 - 60_000);
+	const first = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	await prisma.session.updateMany({ data: { createdAt: old } });
+	const session = await call('GET', '/api/auth/get-session', {
+		headers: { cookie: first.cookie },
+	});
+	expect(session.statusCode).toBe(200);
+	expect(session.json()).toBeNull();
+	expect(await prisma.session.count()).toBe(0);
+
+	const second = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	await prisma.session.updateMany({ data: { createdAt: old } });
+	const accounts = await call('GET', '/api/auth/list-accounts', {
+		remoteAddress: next(),
+		headers: { cookie: second.cookie },
+	});
+	expect(accounts.statusCode).toBe(401);
+	expect(await prisma.session.count()).toBe(0);
+
+	// A new sign-in with the old cookie still in the browser works.
+	const third = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	expect(hasSession(third.cookie)).toBe(true);
+	const fresh = await call('GET', '/api/auth/get-session', {
+		headers: { cookie: third.cookie },
+	});
+	expect(fresh.json<{ user: { email: string } }>().user.email).toBe(
+		'ann@example.com'
+	);
+});
+
+test('the WireCloud origin is not trusted for requests from the browser', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	// better-auth skips the origin check under test.
+	const context = await auth.$context;
+	context.skipOriginCheck = false;
+	try {
+		const signOut = (origin: string) =>
+			call('POST', '/api/auth/sign-out', {
+				remoteAddress: next(),
+				headers: { cookie: signedIn.cookie, origin },
+			});
+		expect((await signOut(fake.url)).statusCode).toBe(403);
+		expect(await prisma.session.count()).toBe(1);
+		expect((await signOut('https://vault.example.com')).statusCode).toBe(
+			200
+		);
+		expect(await prisma.session.count()).toBe(0);
+		// The sign-in itself still fetches from WireCloud.
+		const again = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+		expect(hasSession(again.cookie)).toBe(true);
+	} finally {
+		context.skipOriginCheck = true;
+	}
+});
+
+test('an unexpected error in the sign-in leaves no session, new account or ref', async () => {
+	vi.mocked(applyContract).mockRejectedValueOnce(new Error('boom'));
+	const failed = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	expect(failed.status).toBe(500);
+	expect(hasSession(failed.cookie)).toBe(false);
+	expect(await prisma.session.count()).toBe(0);
+	expect(await prisma.user.count()).toBe(0);
+	expect(await prisma.externalRef.count()).toBe(0);
+
+	// An existing account stays, without a session.
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	vi.mocked(applyContract).mockRejectedValueOnce(new Error('boom'));
+	expect(
+		(await signIn({ sub: 'ann', wc: contract(company('c1')) })).status
+	).toBe(500);
+	expect(await prisma.session.count()).toBe(0);
+	expect(await userBySub('ann')).not.toBeNull();
 });

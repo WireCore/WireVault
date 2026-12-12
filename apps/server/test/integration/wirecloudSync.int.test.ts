@@ -19,6 +19,7 @@ import {
 	type Who,
 	account,
 	api,
+	auth,
 	createOrgVault,
 	grantOrgKeys,
 	memberId,
@@ -93,6 +94,18 @@ const memberRow = (orgId: string, who: { id: string }) =>
 			organizationId_userId: { organizationId: orgId, userId: who.id },
 		},
 	});
+/// The seat refusal events of `who` in `orgId`, oldest first.
+const seatAudits = async (orgId: string, who: { id: string }) =>
+	(
+		await prisma.auditEvent.findMany({
+			where: {
+				orgId,
+				targetId: who.id,
+				action: { startsWith: 'seat.refusal.' },
+			},
+			orderBy: { createdAt: 'asc' },
+		})
+	).map((e) => e.action);
 const inTeam = async (teamId: string, who: { id: string }) =>
 	(await prisma.teamMember.count({ where: { teamId, userId: who.id } })) > 0;
 
@@ -627,6 +640,9 @@ test('members limit refuses a new member and records a refusal; a seat freed lat
 	expect(
 		await prisma.wcSeatRefusal.count({ where: { userId: bob.id, orgId } })
 	).toBe(1);
+	// Recorded once, also when the next sign-in is refused again.
+	await apply(bob, contract([membership(c, 'member', [T1], plan)]));
+	expect(await seatAudits(orgId, bob)).toEqual(['seat.refusal.create']);
 	// Only that company: the other one admitted bob.
 	expect(await memberRow(await orgOf(other), bob)).not.toBeNull();
 
@@ -639,6 +655,10 @@ test('members limit refuses a new member and records a refusal; a seat freed lat
 	expect(
 		await prisma.wcSeatRefusal.count({ where: { userId: bob.id } })
 	).toBe(0);
+	expect(await seatAudits(orgId, bob)).toEqual([
+		'seat.refusal.create',
+		'seat.refusal.delete',
+	]);
 });
 
 test('simultaneous first sign-ins before the org has keys take no seat past the limit', async () => {
@@ -679,6 +699,77 @@ test('a refusal goes once the contract no longer names its company', async () =>
 
 	expect(
 		await prisma.wcSeatRefusal.count({ where: { userId: bob.id } })
+	).toBe(0);
+	expect(await seatAudits(await orgOf(c), bob)).toEqual([
+		'seat.refusal.create',
+		'seat.refusal.delete',
+	]);
+});
+
+test('a ref to a deleted organisation or team is dropped, with an audit event', async () => {
+	const alice = await account('alice');
+	const c = randomUUID();
+	await apply(alice, contract([membership(c, 'owner', [T1])]));
+	const oldOrg = await orgOf(c);
+	const oldTeam = await teamOf(T1);
+	await prisma.team.delete({ where: { id: oldTeam } });
+	await apply(alice, contract([membership(c, 'owner', [T1])]));
+	const nextTeam = await teamOf(T1);
+	// Takes the new team with it.
+	await prisma.organization.delete({ where: { id: oldOrg } });
+	await apply(alice, contract([membership(c, 'owner', [T1])]));
+
+	expect(await orgOf(c)).not.toBe(oldOrg);
+	const drops = await prisma.auditEvent.findMany({
+		where: { action: 'wirecloud.ref.drop' },
+		select: {
+			orgId: true,
+			actorUserId: true,
+			targetType: true,
+			targetId: true,
+			data: true,
+		},
+	});
+	const drop = (
+		targetType: string,
+		targetId: string,
+		externalId: string
+	) => ({
+		orgId: null,
+		actorUserId: null,
+		targetType,
+		targetId,
+		data: { externalId, source: 'wirecloud' },
+	});
+	// The last two come from one transaction: their order is not known.
+	expect(drops).toHaveLength(3);
+	expect(drops).toEqual(
+		expect.arrayContaining([
+			drop('team', oldTeam, T1.id),
+			drop('org', oldOrg, c),
+			drop('team', nextTeam, T1.id),
+		])
+	);
+});
+
+test('removing a member deletes their dormant wraps too', async () => {
+	const { c, alice, bob, orgId, bobId, t1 } = await companyWithTeamKey();
+	// Out of T1 through WireCloud: the wrap becomes dormant.
+	await apply(bob, contract([membership(c, 'admin', [])]));
+	expect(
+		await prisma.teamKeyGrant.findMany({
+			where: { teamId: t1, granteeId: bobId },
+			select: { granteeType: true },
+		})
+	).toEqual([{ granteeType: 'dormant' }]);
+
+	const removed = await auth('organization/remove-member', alice, {
+		memberIdOrEmail: bobId,
+		organizationId: orgId,
+	});
+	expect(removed.statusCode).toBe(200);
+	expect(
+		await prisma.teamKeyGrant.count({ where: { granteeId: bobId } })
 	).toBe(0);
 });
 

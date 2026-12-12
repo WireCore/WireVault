@@ -8,6 +8,7 @@ import { setPlan } from 'services/WireCloudPlanService';
 import {
 	addToTeam,
 	alignRole,
+	dropRef,
 	ensureTeam,
 	removeFromTeam,
 	revokeMembership,
@@ -192,7 +193,7 @@ async function localOf(
 				? await tx.organization.count(where)
 				: await tx.team.count(where);
 	if (exists) return ref.localId;
-	await tx.externalRef.delete({ where: { id: ref.id } });
+	await dropRef(tx, ref, {});
 	return undefined;
 }
 

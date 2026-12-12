@@ -102,7 +102,7 @@ app.setNotFoundHandler((request, reply) => {
 		!url.startsWith('/api/') &&
 		// WireCloud's paths, which `local` mode does not have.
 		!url.startsWith('/wc/') &&
-		!url.startsWith('/.well-known/')
+		url.split('?')[0] !== '/.well-known/wirecloud-tool.json'
 	) {
 		return reply.sendFile('index.html');
 	}
