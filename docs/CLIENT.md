@@ -1581,7 +1581,9 @@ recovery[8], dataKeyWrap }`: fresh session (`403 A-RA`), no proof, 5 per
 A request **holds** while recovery is on, the member is still in the org, the
 membership key and its `recoveryOrgKeyId` are those at the time of the request
 (the request keeps a snapshot of both), and the target key still waits or is
-active. Otherwise it is `RC-GONE`.
+active. Otherwise it is `RC-GONE`. A request that was deleted (the member
+left, recovery switched off, a new or cancelled pending key) is unknown:
+`RC-NF`.
 
 **Cancelling.** The real owner of the account gets the mail and unlocks with
 the **old** master password; the web app then shows a banner with "Cancel":
@@ -1620,7 +1622,9 @@ publicKey }, recovery: { orgKeyId, envelope } }]`.
 
 The server checks the caller holds the current org key (`403 A-NATR`), is in
 the request's org (`404 RC-NF`) and is not the member (`403 RC-SELF`). An
-unknown request or one that no longer holds is `409 RC-GONE` (and deleted).
+unknown request is `404 RC-NF` as well, so nobody outside the org learns
+whether an id exists; one that no longer holds is `409 RC-GONE` (and
+deleted).
 Then, in one transaction: if the target key is pending, it becomes the active
 key (the old active key and its wraps become `sealed`, the pending wraps
 `active`; every proof and challenge of the account goes), the membership key
@@ -1628,7 +1632,8 @@ gets `privateWrap`, the request is deleted. Audit `member.recovery.approve`
 (`userKeyId`, `keySwitched`); the member gets the mail `account-recovered`
 (org and approver). Rejecting is `DELETE /api/v1/recovery-requests/:id` by a
 holder of the org key (key proof; audit `member.recovery.reject`, `404 RC-NF`
-for an unknown request or a caller outside the org).
+for an unknown request or a caller outside the org; without the proof both
+are `403 K-PR`).
 
 ### Unlock with a sealed key
 
@@ -1765,19 +1770,19 @@ All paths are under `/api/v1`. "Proof" is the key proof of the active key
 
 ### Errors (2c)
 
-| Code      | HTTP | Meaning                                                                                                   |
-| --------- | ---- | --------------------------------------------------------------------------------------------------------- |
-| `RC-OFF`  | 409  | Recovery is off in this org (or a recovery wrap was sent while it is off)                                 |
-| `RC-D36`  | 409  | Recovery needs D36: recovery on with D36 off, or D36 off with recovery on                                 |
-| `RC-NW`   | 409  | The member has no recovery wrap to the current org key                                                    |
-| `RC-NF`   | 404  | No such recovery request, or the caller is not in its org                                                 |
-| `RC-SELF` | 403  | Nobody approves their own recovery                                                                        |
-| `RC-GONE` | 409  | The request no longer holds (member, membership key, org key, target key or policy changed) or is unknown |
-| `K-VER`   | 409  | The account key id is not the expected one (active + 1, or the target of a request)                       |
-| `K-PEND`  | 409  | A pending key exists (rotate), or there is none to cancel                                                 |
-| `K-SEAL`  | 409  | A sealed key exists (rotate)                                                                              |
-| `K-SET`   | 409  | The wraps sent are not exactly all of the key's (rotate of the account or a membership key)               |
-| `M-VER`   | 409  | The membership key id is not the current one (+ 1 for a rotation)                                         |
+| Code      | HTTP | Meaning                                                                                            |
+| --------- | ---- | -------------------------------------------------------------------------------------------------- |
+| `RC-OFF`  | 409  | Recovery is off in this org (or a recovery wrap was sent while it is off)                          |
+| `RC-D36`  | 409  | Recovery needs D36: recovery on with D36 off, or D36 off with recovery on                          |
+| `RC-NW`   | 409  | The member has no recovery wrap to the current org key                                             |
+| `RC-NF`   | 404  | No such recovery request (any more), or the caller is not in its org                               |
+| `RC-SELF` | 403  | Nobody approves their own recovery                                                                 |
+| `RC-GONE` | 409  | The request no longer holds (membership key, org key, target key or policy changed); it is deleted |
+| `K-VER`   | 409  | The account key id is not the expected one (active + 1, or the target of a request)                |
+| `K-PEND`  | 409  | A pending key exists (rotate), or there is none to cancel                                          |
+| `K-SEAL`  | 409  | A sealed key exists (rotate)                                                                       |
+| `K-SET`   | 409  | The wraps sent are not exactly all of the key's (rotate of the account or a membership key)        |
+| `M-VER`   | 409  | The membership key id is not the current one (+ 1 for a rotation)                                  |
 
 `K-PR` also means "the key proven by this session is no longer the active
 one". Client-side errors of the web app: `RECOVERY_MISMATCH` (the request does
@@ -1917,7 +1922,8 @@ provisioner was removed). It ends then instead of trying again.
 | POST   | `/service/session`         | no session (API token)     | `{ token }`            | `201 { sessionToken, userId, orgId, memberId, keyId }`     |
 
 `GET /orgs/:orgId/members` marks the provisioner with `service: true`.
-`lastSeenAt` is the time of its newest session.
+`lastSeenAt` is the `updatedAt` of its newest session; better-auth refreshes
+it about once a day, so it can be up to a day behind.
 
 ### Errors (2c2)
 
@@ -2136,7 +2142,9 @@ userAgent, current }]`, newest first, only unexpired ones. `lastActiveAt` is
   session is `400 S-CUR` (sign out instead); an unknown id or one of another
   user is `404 S-NF`.
 - `DELETE /sessions` ends all sessions but the current one (`204`).
-- Audit event `session.revoke` (no org), with `data.count`.
+- Audit event `session.revoke` (no org), with `data.count`: the sessions it
+  ended. Expired sessions are signed out already and are not counted (nor
+  touched).
 - better-auth's own session routes (`GET /api/auth/list-sessions`,
   `POST /api/auth/revoke-session`, `/revoke-sessions` and
   `/revoke-other-sessions`) answer `403 A-OFF`: they hand out session tokens
@@ -2386,7 +2394,8 @@ session of its own through the web app:
   the account key for its own session, as the web app does.
 - It is listed in `GET /sessions` like any session and can be ended there.
   The extension disconnects with `DELETE /sessions/:ownId`: for an extension
-  session ending itself this needs no possession proof and is not `S-CUR`.
+  session ending itself this needs no possession proof and no second factor
+  (also under `require-2fa`), and is not `S-CUR`.
 - In `wirecloud` mode the 12-hour limit applies from the extension session's
   own creation: then `401 A-NA`, the session is deleted, and the extension
   says so and connects again through the web app. Otherwise it lives as long
@@ -2692,7 +2701,7 @@ requests per minute and user.
 | Code                    | HTTP          | Meaning                                                                                                                                   |
 | ----------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `NF`                    | 404           | Not found                                                                                                                                 |
-| `V-IP`                  | 400           | Invalid payload (schema, base64, KDF bounds); `detail` says what                                                                          |
+| `V-IP`                  | 400, 413, 415 | Invalid payload (schema, base64, KDF bounds; `detail` says what), a body too large (413) or of a type the server does not take (415)      |
 | `RL`                    | 429           | Rate limited (`detail` says when to retry)                                                                                                |
 | `A-NA`                  | 401           | Not signed in                                                                                                                             |
 | `A-NATR`                | 403           | Signed in, but not allowed (not the instance admin)                                                                                       |

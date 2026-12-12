@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import prismaMock, { grantAs } from '../helpers/prisma';
+import prismaMock, { grantAs, proofAs } from '../helpers/prisma';
 import { call } from '../helpers/app';
 import { loginAs } from '../helpers/auth';
 
@@ -21,9 +21,7 @@ const entry = (n: number, extra: object = {}) => ({
 beforeEach(() => {
 	vi.resetAllMocks();
 	loginAs('user-1');
-	prismaMock.sessionKeyProof.findUnique.mockResolvedValue({
-		sessionId: 'session-1',
-	});
+	proofAs(1);
 	grantAs({ role: 'write' });
 	prismaMock.item.count.mockResolvedValue(0);
 	prismaMock.$transaction.mockImplementation(async (a: unknown) =>
@@ -116,7 +114,7 @@ test('import without write grant → 403 A-NATR / without grant → 404; without
 	response = await call('POST', url, { payload });
 	expect(response.statusCode).toBe(404);
 
-	prismaMock.sessionKeyProof.findUnique.mockResolvedValue(null);
+	proofAs(null);
 	response = await call('POST', url, { payload });
 	expect(response.statusCode).toBe(403);
 	expect(response.json().code).toBe('K-PR');
@@ -174,7 +172,7 @@ test('history export pages with after/limit and returns only the vault’s live 
 		expect(bad.statusCode).toBe(400);
 		expect(bad.json().code).toBe('V-IP');
 	}
-	prismaMock.sessionKeyProof.findUnique.mockResolvedValue(null);
+	proofAs(null);
 	const noProof = await call('GET', `/api/v1/vaults/${V}/history`);
 	expect(noProof.json().code).toBe('K-PR');
 });

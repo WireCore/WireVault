@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import prisma from '../../src/database';
+import { auth as betterAuth } from '../../src/lib/auth';
 import { create as createInvite } from '../../src/services/InviteService';
 import { call } from './app';
 import { cookies } from './authFlow';
@@ -38,6 +39,18 @@ export const api = (
 		payload,
 		headers: { cookie: who.cookie, ...headers },
 	});
+
+/// How often `run` reads a session from the database.
+export async function sessionReads(run: () => Promise<unknown>) {
+	const { internalAdapter } = await betterAuth.$context;
+	const findSession = vi.spyOn(internalAdapter, 'findSession');
+	try {
+		await run();
+		return findSession.mock.calls.length;
+	} finally {
+		findSession.mockRestore();
+	}
+}
 
 /// Everything the organisation tests create.
 export async function resetDatabase() {

@@ -519,6 +519,29 @@ test('the policy change writes org.policy.update with recoveryEnabled; the wrap 
 	expect(JSON.stringify(events)).not.toContain(RECOVERY);
 });
 
+test('only the fields that change land in the audit event; no change writes none', async () => {
+	const { owner, orgId } = await setup();
+	const events = () =>
+		prisma.auditEvent.findMany({
+			where: { orgId, action: 'org.policy.update' },
+			orderBy: { createdAt: 'asc' },
+		});
+	const before = (await events()).length;
+	// D36 and export are on already; only recovery changes.
+	const all = { adminsSeeAllVaults: true, exportAllowed: true };
+	expect(
+		(await policy(owner, orgId, { ...all, recoveryEnabled: true }))
+			.statusCode
+	).toBe(204);
+	expect(
+		(await policy(owner, orgId, { ...all, recoveryEnabled: true }))
+			.statusCode
+	).toBe(204);
+	const after = await events();
+	expect(after).toHaveLength(before + 1);
+	expect(after.at(-1)!.data).toEqual({ recoveryEnabled: true });
+});
+
 test('policy accepts exportAllowed and sync reports it', async () => {
 	const { owner, admin, orgId } = await setup();
 	expect((await syncOrg(owner, orgId)).policy.exportAllowed).toBe(true);

@@ -273,37 +273,40 @@ const offInWireCloud = (path: string) =>
 	!path.startsWith('/sso/callback/') &&
 	WIRECLOUD_OFF.some((prefix) => path.startsWith(prefix));
 
+const serviceRefusal = () =>
+	new APIError('FORBIDDEN', {
+		code: ErrorCodes.PROVISIONER_ROUTE,
+		message: ErrorCodes.PROVISIONER_ROUTE,
+	});
+
+const isServiceSession = (
+	found: { session: object; user: object } | null | undefined
+) =>
+	Boolean(
+		(found?.user as { serviceOrgId?: string | null } | undefined)
+			?.serviceOrgId
+	) || isExtensionSession(found?.session);
+
 /// A service account gets nothing from /api/auth (PV-SVC): no leaving the
 /// org, no role change, no passkey or second factor. Bearer sessions go to
 /// service accounts and the browser extension only, and the plugin turns the
 /// header into the cookie after this hook, so the header itself is refused:
 /// otherwise the checks below would not see the session. The extension's
-/// token is refused as a cookie too: it is meant for /api/v1 only.
+/// token is refused as a cookie too: it is meant for /api/v1 only. The
+/// session is read once per request: `getSessionFromCtx` keeps it for
+/// the endpoint and the checks below. `/get-session` reads it anew, so its
+/// answer is checked instead (`after`).
 async function refuseServiceSession(ctx: {
+	path: string;
 	request?: Request;
 	context: AuthContext;
-	getSignedCookie: (
-		name: string,
-		secret: string
-	) => Promise<string | false | null>;
 }): Promise<void> {
-	const token = await ctx.getSignedCookie(
-		ctx.context.authCookies.sessionToken.name,
-		ctx.context.secret
-	);
-	const found = token
-		? await ctx.context.internalAdapter.findSession(token)
-		: null;
-	if (
-		/^bearer /i.test(ctx.request?.headers.get('authorization') ?? '') ||
-		(found?.user as { serviceOrgId?: string | null } | undefined)
-			?.serviceOrgId ||
-		isExtensionSession(found?.session)
-	) {
-		throw new APIError('FORBIDDEN', {
-			code: ErrorCodes.PROVISIONER_ROUTE,
-			message: ErrorCodes.PROVISIONER_ROUTE,
-		});
+	if (/^bearer /i.test(ctx.request?.headers.get('authorization') ?? '')) {
+		throw serviceRefusal();
+	}
+	if (ctx.path === '/get-session') return;
+	if (isServiceSession(await getSessionFromCtx(ctx as never))) {
+		throw serviceRefusal();
 	}
 }
 
@@ -481,6 +484,18 @@ export const auth = betterAuth({
 		// only stops a password sign-in when TOTP is on: an account with a passkey
 		// and without TOTP signs in with the passkey only (A-PK).
 		after: createAuthMiddleware(async (ctx) => {
+			if (ctx.request && ctx.path === '/get-session') {
+				const returned = ctx.context.returned;
+				if (
+					!isAPIError(returned) &&
+					isServiceSession(
+						returned as { session: object; user: object } | null
+					)
+				) {
+					throw serviceRefusal();
+				}
+				return;
+			}
 			// The plugin sends an address taken by a local account back as
 			// `error=account not linked`; it is never linked by address.
 			if (ctx.path.startsWith('/sso/callback/')) {

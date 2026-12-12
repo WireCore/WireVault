@@ -8,7 +8,8 @@ import {
 	requireUser,
 } from '../../src/services/AuthService';
 
-const request = { headers: {} } as never;
+// A new request each time: the session is looked up once per request.
+const request = () => ({ headers: {} }) as never;
 
 beforeEach(() => {
 	logout();
@@ -18,19 +19,19 @@ beforeEach(() => {
 });
 
 test('requireUser: no session is A-NA, a session gives the user id', async () => {
-	await expect(requireUser(request)).rejects.toMatchObject({
+	await expect(requireUser(request())).rejects.toMatchObject({
 		status: 401,
 		code: 'A-NA',
 	});
 	loginAs('u1');
-	expect(await requireUser(request)).toBe('u1');
+	expect(await requireUser(request())).toBe('u1');
 });
 
 test('requireFreshUser: 10 minutes pass, 11 do not (A-RA)', async () => {
 	loginAs('u1', { sessionAgeMs: 9 * 60_000 });
-	expect(await requireFreshUser(request)).toBe('u1');
+	expect(await requireFreshUser(request())).toBe('u1');
 	loginAs('u1', { sessionAgeMs: 11 * 60_000 });
-	await expect(requireFreshUser(request)).rejects.toMatchObject({
+	await expect(requireFreshUser(request())).rejects.toMatchObject({
 		status: 403,
 		code: 'A-RA',
 	});
@@ -38,12 +39,12 @@ test('requireFreshUser: 10 minutes pass, 11 do not (A-RA)', async () => {
 
 test('requireAdmin: only instanceRole admin (A-NATR)', async () => {
 	loginAs('u1', { role: 'user' });
-	await expect(requireAdmin(request)).rejects.toMatchObject({
+	await expect(requireAdmin(request())).rejects.toMatchObject({
 		status: 403,
 		code: 'A-NATR',
 	});
 	loginAs('a1', { role: 'admin' });
-	expect(await requireAdmin(request)).toBe('a1');
+	expect(await requireAdmin(request())).toBe('a1');
 });
 
 test('/api/auth/* passes through to better-auth', async () => {

@@ -25,13 +25,30 @@ const SERVICE_ROUTES = new Set([
 /// WireCloud is asked again, so that a withdrawal does not linger.
 const WIRECLOUD_SESSION_MS = 12 * 60 * 60 * 1000;
 
-export async function session(request: FastifyRequest) {
+/// One lookup per request, however many checks and rate limit keys ask.
+function perRequest<T>(load: (request: FastifyRequest) => Promise<T>) {
+	const loaded = new WeakMap<FastifyRequest, Promise<T>>();
+	return (request: FastifyRequest) => {
+		let found = loaded.get(request);
+		if (!found) loaded.set(request, (found = load(request)));
+		return found;
+	};
+}
+
+/// The session from the cookie or the bearer header, before any rule; 401
+/// A-NA without one.
+export const signedIn = perRequest(async (request) => {
 	const found = await auth.api.getSession({
 		headers: new Headers(request.headers as Record<string, string>),
 	});
 	if (!found?.user?.id) {
 		throw new HttpError(401, ErrorCodes.AUTH_NOT_AUTHENTICATED);
 	}
+	return found;
+});
+
+export const session = perRequest(async (request) => {
+	const found = await signedIn(request);
 	if (found.user.serviceOrgId) {
 		if (
 			!SERVICE_ROUTES.has(`${request.method} ${request.routeOptions.url}`)
@@ -58,7 +75,7 @@ export async function session(request: FastifyRequest) {
 	// not, which keeps the 2fa setup reachable.
 	await assertSecondFactor(found.user.id);
 	return found;
-}
+});
 
 /// Who is making the request: the session from the cookie or the bearer
 /// header.

@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import prismaMock, { grantAs } from '../helpers/prisma';
+import prismaMock, { grantAs, proofAs } from '../helpers/prisma';
 import { call } from '../helpers/app';
 import { loginAs } from '../helpers/auth';
 
@@ -89,9 +89,7 @@ const routes: Route[] = [
 beforeEach(() => {
 	vi.resetAllMocks();
 	loginAs('user-1');
-	prismaMock.sessionKeyProof.findUnique.mockResolvedValue({
-		sessionId: 'session-1',
-	});
+	proofAs(1);
 	prismaMock.$transaction.mockImplementation(async (a: unknown) =>
 		typeof a === 'function'
 			? (a as (t: unknown) => unknown)(prismaMock)
@@ -102,7 +100,7 @@ beforeEach(() => {
 test.each(routes)(
 	'%s without proof → 403 K-PR',
 	async (_name, method, url, payload) => {
-		prismaMock.sessionKeyProof.findUnique.mockResolvedValue(null);
+		proofAs(null);
 		const response = await call(method, url, {
 			payload,
 			headers: ifMatch,

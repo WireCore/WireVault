@@ -73,5 +73,23 @@ export function grantAs(grant: object | null) {
 	);
 }
 
+/// The session's possession proof as `provenKeyId` reads it (one raw
+/// statement): of `keyId` while `activeKeyId` is the active key (null: no
+/// keys), or none with null. Every other raw query answers `rest`.
+export function proofAs(
+	keyId: number | null,
+	rest?: unknown,
+	activeKeyId: number | null = null
+) {
+	prismaMock.$queryRaw.mockImplementation(
+		async (sql: TemplateStringsArray) =>
+			sql.join('').includes('SessionKeyProof')
+				? keyId === null
+					? []
+					: [{ keyId, activeKeyId }]
+				: rest
+	);
+}
+
 export default prismaMock;
 export { prismaMock };

@@ -25,6 +25,7 @@ import {
 	memberId as memberIdOf,
 	pub,
 	resetDatabase,
+	sessionReads,
 	setKeys,
 	setMembershipKey,
 } from '../helpers/org';
@@ -248,7 +249,7 @@ test('a second PUT pending replaces the first key, its wraps and the requests th
 	expect(await prisma.recoveryRequest.count()).toBe(0);
 });
 
-test('the member cancels the pending key with a proof of the active key; every request aimed at it becomes RC-GONE', async () => {
+test('the member cancels the pending key with a proof of the active key; every request aimed at it is gone (RC-NF)', async () => {
 	const { owner, member, orgId } = await setup();
 	expect((await putPending(member)).statusCode).toBe(201);
 	const id = idOf(await requestRecovery(member, orgId));
@@ -266,7 +267,8 @@ test('the member cancels the pending key with a proof of the active key; every r
 	expect(await prisma.userKeyWrap.count({ where: { state: 'active' } })).toBe(
 		9
 	);
-	expect(codeOf(await approve(owner, id))).toEqual([409, 'RC-GONE']);
+	// Deleted, so unknown: like a request of another org.
+	expect(codeOf(await approve(owner, id))).toEqual([404, 'RC-NF']);
 	expect(
 		await prisma.auditEvent.findFirst({
 			where: { action: 'user.key.pending.cancel' },
@@ -425,6 +427,17 @@ test('only a manager holding the current org key lists and approves; the member 
 	}
 	expect(codeOf(await listRequests(stranger, orgId))).toEqual([404, 'O-NF']);
 	expect(codeOf(await approve(stranger, id))).toEqual([404, 'RC-NF']);
+	// An unknown id answers alike: nobody outside learns which ids exist.
+	const unknown = '00000000-0000-4000-8000-000000000000';
+	expect(codeOf(await approve(stranger, unknown))).toEqual([404, 'RC-NF']);
+	expect(codeOf(await dropRequest(stranger, id))).toEqual([404, 'RC-NF']);
+	expect(codeOf(await dropRequest(stranger, unknown))).toEqual([
+		404,
+		'RC-NF',
+	]);
+	await unlocked(stranger, false);
+	expect(codeOf(await dropRequest(stranger, id))).toEqual([403, 'K-PR']);
+	expect(codeOf(await dropRequest(stranger, unknown))).toEqual([403, 'K-PR']);
 	expect(codeOf(await approve(admin, id))).toEqual([403, 'RC-SELF']);
 
 	await unlocked(owner, false);
@@ -643,7 +656,7 @@ test('a second org approves onto the now active key without another key switch; 
 	).toMatchObject({ privateWrap: NEW_WRAP });
 });
 
-test('a request becomes RC-GONE when the member left, the membership key or the recovery org key id changed, or the target key is gone', async () => {
+test('a request becomes RC-GONE when the membership key or the recovery org key id changed or the target key is gone; RC-NF once the member left', async () => {
 	const { owner, member, orgId, memberId, adminId } = await setup();
 	expect((await putPending(member)).statusCode).toBe(201);
 	const gone = async (id: string) => {
@@ -711,7 +724,11 @@ test('a request becomes RC-GONE when the member left, the membership key or the 
 		(await auth('organization/leave', member, { organizationId: orgId }))
 			.statusCode
 	).toBe(200);
-	await gone(id);
+	// The request went with the member row: unknown now.
+	expect(codeOf(await approve(owner, id))).toEqual([404, 'RC-NF']);
+	expect(
+		await prisma.recoveryRequest.findUnique({ where: { id } })
+	).toBeNull();
 });
 
 test('approve writes member.recovery.approve and mails the member; reject and cancel write their actions', async () => {
@@ -733,7 +750,12 @@ test('approve writes member.recovery.approve and mails the member; reject and ca
 
 	id = idOf(await requestRecovery(member, orgId));
 	vi.mocked(sendMail).mockClear();
-	expect((await approve(owner, id)).statusCode).toBe(204);
+	// Rate limit key, fresh sign-in and proof share one session lookup.
+	expect(
+		await sessionReads(async () =>
+			expect((await approve(owner, id)).statusCode).toBe(204)
+		)
+	).toBe(1);
 	expect(mailsTo()).toEqual(['member@example.com']);
 	const [, subject, html] = vi.mocked(sendMail).mock.calls[0];
 	expect(subject).toBe('Your account was recovered');

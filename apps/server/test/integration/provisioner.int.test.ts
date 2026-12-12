@@ -547,6 +547,33 @@ test('an orphaned service user does not block the org', async () => {
 	);
 });
 
+test('a create that loses to a parallel one gets 409 PV-EX, not 400 or 500', async () => {
+	const { auth: betterAuth } = await import('../../src/lib/auth');
+	const addMember = betterAuth.api.addMember;
+	let winner: Awaited<ReturnType<typeof api>> | undefined;
+	// The second create runs while the first has its service user but no
+	// member row yet: it takes that user for an orphan and deletes it.
+	const spy = vi
+		.spyOn(betterAuth.api, 'addMember')
+		.mockImplementationOnce(async (input) => {
+			winner = await api(
+				'POST',
+				`/api/v1/orgs/${orgId}/provisioner`,
+				owner
+			);
+			return addMember(input);
+		});
+	const loser = await api('POST', `/api/v1/orgs/${orgId}/provisioner`, owner);
+	spy.mockRestore();
+
+	expect(winner?.statusCode).toBe(201);
+	expect([loser.statusCode, loser.json().code]).toEqual([409, 'PV-EX']);
+	expect(await prisma.user.count({ where: { serviceOrgId: orgId } })).toBe(1);
+	expect((await status()).json<{ memberId: string }>().memberId).toBe(
+		winner!.json<{ memberId: string }>().memberId
+	);
+});
+
 test('api token yields a bearer session', async () => {
 	await setKeys(owner, orgId);
 	const keys = proofUser();
@@ -804,6 +831,25 @@ test('unknown or removed api token is refused', async () => {
 	expect(
 		(await asService(sessionToken, 'GET', '/api/v1/keys/me')).statusCode
 	).toBe(401);
+});
+
+test('the session route allows 10 calls per minute and address', async () => {
+	const from = (n: number) =>
+		call('POST', '/api/v1/service/session', {
+			remoteAddress: '10.82.0.1',
+			payload: { token: `wvapi_nope${n}` },
+		});
+	for (let i = 0; i < 10; i++) {
+		expect([i, (await from(i)).statusCode]).toEqual([i, 401]);
+	}
+	const limited = await from(10);
+	expect([limited.statusCode, limited.json().code]).toEqual([429, 'RL']);
+	// Another address is not affected.
+	const other = await call('POST', '/api/v1/service/session', {
+		remoteAddress: '10.82.0.2',
+		payload: { token: 'wvapi_nope' },
+	});
+	expect(other.statusCode).toBe(401);
 });
 
 test('human sessions are unaffected', async () => {

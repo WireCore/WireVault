@@ -325,7 +325,8 @@ async function activatePending(tx: Tx, userId: string, keyId: number) {
 /// outside the org) approves another member's request (403 RC-SELF):
 /// `privateWrap` is the membership key wrapped to the target account key. A
 /// pending target becomes the active key. 409 RC-GONE for a request that no
-/// longer holds (it is deleted) or no longer exists.
+/// longer holds (it is deleted). An unknown id is 404 RC-NF, like a request
+/// of another org: nobody outside learns whether an id exists.
 export async function approve(userId: string, id: string, privateWrap: string) {
 	const request = authRequest.getStore();
 	const found = await prisma.recoveryRequest.findUnique({
@@ -333,7 +334,7 @@ export async function approve(userId: string, id: string, privateWrap: string) {
 		include: { member: true },
 	});
 	// Deleted by a cancel, a new pending key, a leave or recovery off.
-	if (!found) throw new HttpError(409, ErrorCodes.RECOVERY_REQUEST_GONE);
+	if (!found) throw new HttpError(404, ErrorCodes.RECOVERY_REQUEST_NOT_FOUND);
 	const outcome = await prisma.$transaction(async (tx) => {
 		// The target's account key row before the org lock, as everywhere.
 		// It keeps a second org's approval from switching the key again.
@@ -418,9 +419,11 @@ export async function deleteRequest(
 		where: { id },
 		include: { member: true },
 	});
-	if (!found) throw notFound();
-	const own = found.member.userId === userId;
+	// The proof check comes first, so that an unknown id and a request of
+	// another org answer alike.
+	const own = found?.member.userId === userId;
 	if (!own) await assertUnlocked();
+	if (!found) throw notFound();
 	await prisma.$transaction(async (tx) => {
 		await lockOrg(tx, found.orgId);
 		if (!own) {

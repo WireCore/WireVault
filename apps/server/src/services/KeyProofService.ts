@@ -123,18 +123,22 @@ export async function verifyProof(
 
 /// The account key id the session has proven, while it is still the active
 /// key, else null. An account without keys has none to prove (and cannot get
-/// a proof): its proof counts as it is.
+/// a proof): its proof counts as it is. One statement, so that the proof and
+/// the active key come from the same snapshot.
 export async function provenKeyId(
 	userId: string,
 	sessionId: string
 ): Promise<number | null> {
-	const [proof, key] = await Promise.all([
-		prisma.sessionKeyProof.findUnique({ where: { sessionId } }),
-		prisma.userKeys.findUnique({
-			where: { userId },
-			select: { keyId: true },
-		}),
-	]);
-	if (!proof || (key && proof.keyId !== key.keyId)) return null;
+	const [proof] = await prisma.$queryRaw<
+		{ keyId: number; activeKeyId: number | null }[]
+	>`
+		SELECT p.keyId, k.keyId AS activeKeyId FROM SessionKeyProof p
+		LEFT JOIN UserKeys k ON k.userId = ${userId}
+		WHERE p.sessionId = ${sessionId}`;
+	if (
+		!proof ||
+		(proof.activeKeyId !== null && proof.keyId !== proof.activeKeyId)
+	)
+		return null;
 	return proof.keyId;
 }
