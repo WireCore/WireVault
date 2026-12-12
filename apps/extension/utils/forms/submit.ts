@@ -10,11 +10,18 @@ export type Submitted = {
 	password: string;
 };
 
-function submitted(form: DetectedForm): Submitted | null {
+// The password only if the user typed it (pasted, dropped): a value a page
+// script set could test guesses against the stored one (no question when
+// equal), and an autofilled one equals it anyway. Only the values count:
+// a page may send the form by script (`requestSubmit`).
+function submitted(
+	form: DetectedForm,
+	typed: WeakMap<HTMLInputElement, string>
+): Submitted | null {
 	if (form.kind !== 'login' && form.kind !== 'register') return null;
-	const password =
-		(form.kind === 'login' ? form.password : form.newPassword)?.value ?? '';
-	if (!password) return null;
+	const field = form.kind === 'login' ? form.password : form.newPassword;
+	const password = field?.value ?? '';
+	if (!password || typed.get(field!) !== password) return null;
 	return {
 		kind: form.kind,
 		user: form.username?.value.trim() ?? '',
@@ -32,16 +39,27 @@ function formOf(forms: DetectedForm[], el: Node) {
 	});
 }
 
-/// Calls `send` when a sign-in or registration form is submitted, a button
-/// of it is clicked (forms that send by script) or the page is left after
-/// typing.
+/// Calls `send` when a sign-in or registration form whose password the
+/// user typed is submitted, a button of it is clicked (forms that send by
+/// script) or the page is left after typing.
 export function watchSubmit(
 	doc: Document,
 	forms: () => DetectedForm[],
 	send: (found: Submitted) => void
 ) {
+	// Each field's value after the user's last own input (trusted events).
+	const typed = new WeakMap<HTMLInputElement, string>();
+	doc.addEventListener(
+		'input',
+		(event) => {
+			const field = event.composedPath()[0];
+			if (event.isTrusted && field instanceof HTMLInputElement)
+				typed.set(field, field.value);
+		},
+		true
+	);
 	const take = (form?: DetectedForm) => {
-		const found = form && submitted(form);
+		const found = form && submitted(form, typed);
 		if (found) send(found);
 	};
 	doc.addEventListener(

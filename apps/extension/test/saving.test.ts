@@ -284,3 +284,25 @@ test('kept for 2 minutes; only what a sign-in or registration form sends', async
 	vi.advanceTimersByTime(2_000);
 	expect(await offerFor(sender(BANK), store, check)).toBe(null);
 });
+
+test('from an http page, an https entry is neither updated nor a reason to stay quiet', async () => {
+	const secure = entry(
+		'e1',
+		login('ann@bank.test', 'Old-1', 'https://bank.example')
+	);
+	const store = storeWith(secure);
+	const http = sender('http://bank.example/login');
+	for (const password of ['New-2', 'Old-1']) {
+		sent('ann@bank.test', password, http);
+		expect(await offerFor(http, store, check)).toMatchObject({
+			kind: 'save',
+		});
+	}
+	await write(http, 'p', store, check);
+	expect(store.save).not.toHaveBeenCalledWith(
+		expect.objectContaining({ id: 'e1' }),
+		expect.anything(),
+		false
+	);
+	expect(store.create).toHaveBeenCalledWith('login', 'p');
+});

@@ -752,7 +752,9 @@ test('offers to save and update logins after sign-in, never for foreign frames, 
 		await submitCredentials(web, ADMIN, 'Create account');
 		await setMasterPassword(web, MASTER_PASSWORD);
 		await readCodesAndContinue(web);
-		await login(web, 'Bank Ann', 'ann@bank.test', 'https://bank.example');
+		// http like the fixture pages: from an http page an https entry is
+		// never updated.
+		await login(web, 'Bank Ann', 'ann@bank.test', 'http://bank.example');
 		// Created before the extension connects (Task 8 regression).
 		await login(web, 'Local', 'local@test', local);
 		const popup = await connectExtension(context, popupUrl);
@@ -810,6 +812,23 @@ test('offers to save and update logins after sign-in, never for foreign frames, 
 		await expect(dialog()).toHaveCount(0);
 		await page.reload();
 		expect(titles((await settled(worker, page))[0])).toEqual(['shop.test']);
+
+		// A page script that fills a guess and sends the form gets no
+		// question either way (no oracle): nothing typed, nothing kept.
+		await page.goto(at('bank.example', 'login.html'));
+		await settled(worker, page);
+		await page.evaluate(() => {
+			const set = (id: string, value: string) => {
+				const field = document.getElementById(id) as HTMLInputElement;
+				field.value = value;
+				field.dispatchEvent(new Event('input', { bubbles: true }));
+			};
+			set('user', 'ann@bank.test');
+			set('pass', 'Guess-1');
+			document.querySelector('form')!.requestSubmit();
+		});
+		await page.waitForURL(/login\.html\?/);
+		await noQuestion();
 
 		// The password the entry has: no question.
 		await signIn(
