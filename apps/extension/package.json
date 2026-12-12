@@ -11,6 +11,8 @@
 		"dev:firefox": "wxt -b firefox --mv3",
 		"build": "wxt build",
 		"build:firefox": "wxt build -b firefox --mv3",
+		"zip": "node ../../scripts/extension-zip.mjs",
+		"lint:firefox": "web-ext lint --source-dir .output/firefox-mv3",
 		"build:e2e": "WIREVAULT_E2E_HOSTS='http://localhost/*,<all_urls>' wxt build",
 		"compile": "vue-tsc --noEmit",
 		"test": "vitest run --maxWorkers=2",
@@ -40,6 +42,7 @@
 		"jsdom": "^31.0.1",
 		"vitest": "^5.0.5",
 		"vue-tsc": "^3.4.1",
+		"web-ext": "10.10.0",
 		"wxt": "^0.20.26"
 	}
 }

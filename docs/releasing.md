@@ -92,6 +92,114 @@ goes public (when the gated jobs start running), add a step
 fails with `ENOENT`, and because `release.yml` runs `ci.yml` as its gate, the
 release fails too.
 
+## Browser extension
+
+The extension (`apps/extension`) has the same version as everything else
+(`scripts/version.mjs` sets its `package.json`; WXT writes it into the
+manifest, and an `-rc.N` becomes `version_name`). Nothing is published by a
+workflow; the maintainer builds the packages and uploads them by hand.
+
+### Build and check
+
+Run in the dev container, with `WIREVAULT_E2E_HOSTS` unset (the script refuses
+otherwise; that variable adds the test hosts to the manifest):
+
+```bash
+docker compose exec -T wirevault_dev sh -c 'cd /workspace && npm run zip -w @wirevault/extension'
+docker compose exec -T wirevault_dev sh -c 'cd /workspace && npm run lint:firefox -w @wirevault/extension'
+```
+
+`apps/extension/.output/` then holds `wirevault-extension-X.Y.Z-chrome.zip`
+(Chrome and Edge), `-firefox.zip` and `-sources.zip`. Before uploading, check
+both `manifest.json` files: no `host_permissions`, no `localhost`, no test
+host; only the permissions below.
+
+`web-ext lint` must report 0 errors. Known warnings: two
+`KEY_FIREFOX_(ANDROID_)UNSUPPORTED_BY_MIN_VERSION` for
+`data_collection_permissions` (Firefox before 140 ignores the key; the
+extension keeps working from 128) and four `UNSAFE_VAR_ASSIGNMENT` for
+`innerHTML`, all inside the bundled Vue runtime, none in our code.
+
+### Permissions
+
+| Permission                         | Why                                                                                |
+| ---------------------------------- | ---------------------------------------------------------------------------------- |
+| `storage`                          | Server address, session token, settings; the session store for the unlocked state. |
+| `scripting`                        | Registers and injects the autofill and passkey content scripts.                    |
+| `alarms`                           | Auto-lock, background sync, emptying the clipboard.                                |
+| `idle`                             | Locks with the screen.                                                             |
+| `activeTab`                        | The current tab's address for the popup's list.                                    |
+| `clipboardWrite`                   | Copy password or code.                                                             |
+| `offscreen` (Chrome and Edge only) | The service worker has no clipboard.                                               |
+| optional `<all_urls>`              | Asked at runtime: the server address when connecting, the pages on first autofill. |
+
+There is no `contextMenus` and no `host_permissions` in a store build. The
+extension's CSP adds `'wasm-unsafe-eval'` for the WebAssembly core (no remote
+code).
+
+### Chrome Web Store
+
+1. Developer dashboard, new item (later: the item's Package tab), upload
+   `wirevault-extension-X.Y.Z-chrome.zip`.
+2. Store listing: use the texts below, screenshots of the popup (1280x800), the
+   128 px icon from `apps/extension/public/icons/`.
+3. Privacy tab: single purpose "Fill and save passwords from the user's own
+   WireVault server". Permission justifications: the table above. Remote code:
+   no. Data use: tick "Authentication information" and "Website content" and
+   confirm the three limited-use statements, because the extension reads
+   the page's sign-in form and the user's passwords; both stay between the
+   browser and the user's own server.
+4. Submit for review.
+
+### Edge Add-ons
+
+Partner Center, Edge Add-ons, new extension, upload the same Chrome zip.
+Availability, listing and privacy texts as above. Submit.
+
+### Firefox Add-ons (AMO)
+
+1. Developer Hub, submit a new add-on (listed), upload
+   `wirevault-extension-X.Y.Z-firefox.zip`.
+2. Answer "Do you need to submit source code" with yes and upload
+   `-sources.zip`. Build instructions for the review notes:
+   `npm ci`, `scripts/build-wasm.sh` (needs the Rust toolchain from
+   `rust-toolchain.toml` and `wasm-bindgen-cli` 0.2.130), then
+   `npm run build:firefox -w @wirevault/extension`. The output in
+   `apps/extension/.output/firefox-mv3` equals the uploaded package.
+3. Data collection: the manifest declares `required: ["none"]`, so the form
+   shows "no data collected". That is true for the developer: nothing is sent
+   to WireCore.
+4. Listing and privacy texts as below. Submit.
+
+### Store texts
+
+Short description (max 132 characters): "Password manager for your own
+WireVault server: fill logins, save new ones, use passkeys. End-to-end
+encrypted."
+
+Description: WireVault is a zero-knowledge password manager you host yourself.
+The extension fills sign-in forms after you click a suggestion or press
+Ctrl+Shift+L, offers to save new logins, generates passwords and stores
+passkeys. Your vault is encrypted on your device; the server only ever sees
+ciphertext. You need a WireVault server (see the self-hosting guide); enter its
+address once when you connect the extension.
+
+Privacy statement: The extension sends data only to the WireVault server
+address the user enters, over the user's own account (encrypted vault items,
+sync metadata). Vault contents are encrypted on the device before they leave
+it. The developer receives no data: no analytics, no telemetry, no
+advertising, no third-party requests. The extension loads and runs no remote
+code. It reads the sign-in form of a page only to fill or save a login after
+the user asks for it, and it requests access to other sites only when the user
+grants it.
+
+### CI
+
+The workflows do not build the extension (the repository is private, CI jobs
+are off). When they start running, add `npm run zip -w @wirevault/extension`
+and `npm run lint:firefox -w @wirevault/extension` after the web build, and
+attach the three zips to the release.
+
 ## First release: dry run, then final
 
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
