@@ -1,3 +1,4 @@
+import { getDomain } from 'tldts';
 import type { FieldJs, MatchMode } from '@wirevault/core-wasm';
 import type { DecryptedItem } from '@wirevault/client/stores/items';
 import { fieldsOf, str, subtitle } from '@wirevault/ui/itemText';
@@ -102,29 +103,46 @@ const REMEMBER_MS = 5 * 60_000;
 // shortcut: in the background's memory only, so a stopped service worker
 // forgets it (the second step then offers every entry); use storage.session
 // if that turns out to happen between the steps.
-const usernames = new Map<number, { user: string; at: number }>();
+const usernames = new Map<number, { user: string; at: number; site: string }>();
+
+// The top page's site: its registrable domain (private suffixes count, as in
+// matching), so a sign-in may move from accounts.x.test to login.x.test;
+// without one, the host.
+function siteOf(sender: Browser.runtime.MessageSender) {
+	const pages = pagesOf(sender);
+	if (!pages.length) return undefined;
+	const { hostname } = new URL(pages[pages.length - 1]);
+	return getDomain(hostname, { allowPrivateDomains: true }) ?? hostname;
+}
 
 /// The user name a tab's first step took (multi-step sign-in), for 5
-/// minutes; only from a frame of the top page's origin (a foreign frame
-/// could steer the choice).
+/// minutes and that site only; only from a frame of the top page's origin
+/// (a foreign frame could steer the choice).
 export function remember(sender: Browser.runtime.MessageSender, user: unknown) {
 	const pages = pagesOf(sender);
 	const tabId = sender.tab?.id;
+	const site = siteOf(sender);
 	if (
 		tabId === undefined ||
-		!pages.length ||
+		!site ||
 		new URL(pages[0]).origin !== new URL(pages[pages.length - 1]).origin ||
 		typeof user !== 'string' ||
 		!user.trim() ||
 		user.length > 256
 	)
 		return;
-	usernames.set(tabId, { user: user.trim(), at: Date.now() });
+	usernames.set(tabId, { user: user.trim(), at: Date.now(), site });
 }
 
-export function recall(tabId: number | undefined) {
+/// The name for a frame of the same tab whose top page is on that site.
+export function recall(sender: Browser.runtime.MessageSender) {
+	const tabId = sender.tab?.id;
 	const kept = tabId === undefined ? undefined : usernames.get(tabId);
-	return kept && Date.now() - kept.at < REMEMBER_MS ? kept.user : undefined;
+	return kept &&
+		Date.now() - kept.at < REMEMBER_MS &&
+		kept.site === siteOf(sender)
+		? kept.user
+		: undefined;
 }
 
 export const forget = (tabId: number) => void usernames.delete(tabId);

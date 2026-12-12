@@ -153,7 +153,7 @@ async function answerFrame(
 		);
 		return {
 			state: 'unlocked',
-			candidates: preferUser(found, recall(sender.tab?.id)),
+			candidates: preferUser(found, recall(sender)),
 		};
 	} catch {
 		return { state: 'locked' };
