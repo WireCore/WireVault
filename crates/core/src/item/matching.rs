@@ -15,6 +15,8 @@ const MAX_REGEX_BYTES: usize = 1 << 20;
 // 2 MiB with the limits above) against a total budget.
 const COST_PER_PATTERN_BYTE: usize = 256;
 const CACHE_BUDGET: usize = 16 << 20;
+// Also at most this many, however short the patterns are.
+const CACHED_REGEXES: usize = 256;
 
 #[derive(Default)]
 struct RegexCache {
@@ -112,7 +114,7 @@ fn cached_regex(pattern: &str) -> Option<Regex> {
         }
         let compiled = compile_regex(pattern);
         let cost = pattern.len() * COST_PER_PATTERN_BYTE;
-        while cache.cost + cost > CACHE_BUDGET {
+        while cache.cost + cost > CACHE_BUDGET || cache.order.len() >= CACHED_REGEXES {
             let Some(oldest) = cache.order.pop_front() else {
                 break;
             };
@@ -181,6 +183,17 @@ mod tests {
             assert!(c.compiled.len() < 200);
             assert!(!c.compiled.contains_key(&pattern(0)));
             assert!(c.compiled.contains_key(&pattern(199)));
+        });
+        // Short patterns stay under the entry cap.
+        for n in 0..1000 {
+            assert!(cached_regex(&format!("short{n}")).is_some());
+        }
+        REGEXES.with(|c| {
+            let c = c.borrow();
+            assert!(c.compiled.len() <= CACHED_REGEXES);
+            assert_eq!(c.compiled.len(), c.order.len());
+            assert!(c.compiled.contains_key("short999"));
+            assert!(!c.compiled.contains_key("short0"));
         });
         // A dropped pattern compiles again.
         assert!(cached_regex(&pattern(0)).is_some());
