@@ -2517,9 +2517,15 @@ never as a page says.
   background checks the entry against the asking frame again before it hands
   out user name, password or one-time code. Clicks on the overlay count only
   when they are trusted and the overlay has been visible and unstyled by the
-  page (opacity, filter, clip-path, mask, blend mode, hit test) for at least
-  300 ms, measured per frame. A one-time code is filled into a code field or
-  copied after filling (cleared after 30 s). A user name from the first step
+  page (opacity, filter, clip-path, mask, blend mode, a transform, `scale` or
+  `zoom` below 1, hit test) for at least 300 ms, measured per frame; a filter
+  that keeps the opacity on `html` or `body` (a dark mode, grayscale) counts
+  as unstyled, and a click refused that way says so in the list. From the
+  keyboard: arrow down in the field opens the list on its first entry,
+  Escape closes it, Enter counts on the focused entry only. A field not in
+  the window (below it, say) stays empty with a hint to scroll there and
+  pick again. A one-time code is filled into a code field or copied once
+  the login went in (cleared after 30 s). A user name from the first step
   of a two-step sign-in narrows the next step's list for 5 minutes, on the
   same site only.
 - **Save and update:** after a sign-in, registration or password change form
@@ -2973,10 +2979,10 @@ failing.
   Chromium.
 - **A covering element can still lure a click.** The overlay's click gate
   refuses an overlay the page has made transparent, filtered, clipped,
-  masked or blended, and one shown for less than 300 ms, but a page element
-  with `pointer-events: none` laid over it is not caught. It needs a script
-  on a matching site (XSS there); moving the list into an extension page in
-  an iframe would close it and is not built.
+  masked, blended or shrunk, and one shown for less than 300 ms, but a page
+  element with `pointer-events: none` laid over it is not caught. It needs a
+  script on a matching site (XSS there); moving the list into an extension
+  page in an iframe would close it and is not built.
 - **A page sees that the overlay is there.** Its content is in a closed
   shadow root, but the host element is in the page's DOM: a page learns that
   the extension runs, and that a passkey or save question was shown.

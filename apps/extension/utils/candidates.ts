@@ -12,8 +12,9 @@ export type Candidate = {
 	id: string;
 	title: string;
 	user: string;
-	// An https entry on an http page: filling asks first.
-	downgrade: boolean;
+	// On an http page, filling asks first: for an https entry (true) or for
+	// a regex entry, which does not say its scheme ('regex').
+	downgrade: boolean | 'regex';
 };
 /// Locked or not connected: nothing.
 export type Answer =
@@ -97,7 +98,7 @@ export async function candidates(
 					.filter((_, i) => per[0].fits.at(i))
 					.map(async (f) =>
 						f.match === 'regex'
-							? new URL(pages[0]).protocol === 'http:'
+							? new URL(pages[0]).protocol === 'http:' && 'regex'
 							: await check.isHttpDowngrade(str(f), pages[0])
 					)
 			);
@@ -105,7 +106,9 @@ export async function candidates(
 				id: e.id,
 				title: e.item.title,
 				user: subtitle(e.item),
-				downgrade: downgrades.every(Boolean),
+				downgrade:
+					downgrades.every(Boolean) &&
+					(downgrades.includes(true) || 'regex'),
 			};
 		})
 	);

@@ -33,8 +33,11 @@
 		"title": "WireVault-Einträge",
 		"none": "Keine passenden Einträge.",
 		"downgrade": "„{title}“ gehört zu https, diese Seite nutzt aber http. Trotzdem ausfüllen?",
+		"downgradeRegex": "„{title}“ passt nur über ein Muster, das kein https verlangt, und diese Seite nutzt http. Trotzdem ausfüllen?",
 		"fillAnyway": "Trotzdem ausfüllen",
 		"copied": "Einmalcode kopiert. Er verschwindet in 30 Sekunden aus der Zwischenablage.",
+		"unseen": "Ein Feld ist gerade nicht zu sehen und blieb leer. Scrolle dorthin und wähle den Eintrag dort noch einmal.",
+		"refused": "Klick abgelehnt: Die Seite verdeckt oder verändert das WireVault-Menü.",
 		"generate": "Sicheres Passwort erzeugen"
 	},
 	"save": {

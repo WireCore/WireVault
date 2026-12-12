@@ -141,6 +141,11 @@ test('regex entries match the whole URL; "never" keeps an entry off its URL', as
 	expect(await ids('https://intranet.test/other')).toEqual([]);
 	expect(await ids('https://shop.test/')).toEqual(['shop']);
 	expect(await ids('https://checkout.shop.test/pay')).toEqual([]);
+	// "Never" means that host and port only: another port or a host below
+	// it still gets the entry.
+	expect(await ids('https://checkout.shop.test:8443/pay')).toEqual(['shop']);
+	expect(await ids('https://eu.checkout.shop.test/pay')).toEqual(['shop']);
+	expect(await ids('https://www.shop.test/')).toEqual(['shop']);
 });
 
 test('a sub frame gets only entries that fit its own origin and the top page', async () => {
@@ -183,8 +188,20 @@ test('a regex entry on an http page asks first: a regex does not say which schem
 	];
 	const downgrade = async (page: string) =>
 		(await candidates(regex, [page], check))[0].downgrade;
-	expect(await downgrade('http://intranet.test/app')).toBe(true);
+	// Its own question: the entry does not say https.
+	expect(await downgrade('http://intranet.test/app')).toBe('regex');
 	expect(await downgrade('https://intranet.test/app')).toBe(false);
+	// With an https URL beside it, the https question.
+	const both = [
+		entry('both', [
+			url('^https?://intranet\\.test/.*$', 'regex'),
+			url('https://intranet.test'),
+		]),
+	];
+	expect(
+		(await candidates(both, ['http://intranet.test/app'], check))[0]
+			.downgrade
+	).toBe(true);
 });
 
 test('filling re-checks the entry against the asking frame: an id alone gets nothing', async () => {
@@ -253,6 +270,13 @@ test('the pages come from the sender the browser reports', () => {
 		)
 	).toEqual([]);
 	expect(pagesOf({ url: 'https://bank.example/', frameId: 0 })).toEqual([]);
+	// Firefox reports no origin: the URLs alone.
+	const firefox = sender('https://ads.test/f', 3, 'https://bank.example/');
+	delete (firefox as { origin?: string }).origin;
+	expect(pagesOf(firefox)).toEqual([
+		'https://ads.test/f',
+		'https://bank.example/',
+	]);
 	expect(
 		pagesOf({ tab: { id: 1, url: 'https://x.test/' } } as never)
 	).toEqual([]);

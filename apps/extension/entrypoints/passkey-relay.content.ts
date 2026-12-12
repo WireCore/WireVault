@@ -35,11 +35,17 @@ export default defineContentScript({
 		let menu: Promise<Menu | undefined> | undefined;
 		const loadMenu = () =>
 			(menu ??= send({ type: 'wirevault:menu' }).then(() => {
-				const shown = globalThis.wirevaultMenu?.({
-					passkey: (id) => current?.choose?.({ pick: id }),
-					passkeyOff: () => current?.choose?.('off'),
-					passkeyBrowser: () => current?.choose?.('browser'),
-				});
+				// A page element of that name (DOM clobbering) is none.
+				const shown =
+					typeof globalThis.wirevaultMenu === 'function'
+						? globalThis.wirevaultMenu({
+								passkey: (id) =>
+									current?.choose?.({ pick: id }),
+								passkeyOff: () => current?.choose?.('off'),
+								passkeyBrowser: () =>
+									current?.choose?.('browser'),
+							})
+						: undefined;
 				// Not injected (the frame navigated): next time again.
 				if (!shown) menu = undefined;
 				return shown;

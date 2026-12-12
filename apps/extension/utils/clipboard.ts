@@ -29,8 +29,18 @@ export async function writeClipboard(text: string) {
 	document.removeEventListener('copy', put);
 }
 
-/// Background: puts `text` into the clipboard.
-export async function copyText(text: string) {
+// The copies in flight: Chrome has one offscreen document, which one copy
+// would close under the next.
+let queue: Promise<unknown> = Promise.resolve();
+
+/// Background: puts `text` into the clipboard, after the copies before.
+export function copyText(text: string) {
+	const copy = queue.then(() => copyNow(text));
+	queue = copy.catch(() => {});
+	return copy;
+}
+
+async function copyNow(text: string) {
 	if (typeof document !== 'undefined') return writeClipboard(text);
 	await browser.offscreen
 		.createDocument({

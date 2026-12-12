@@ -40,8 +40,9 @@ export function fillable(field: HTMLInputElement, own?: Element) {
 
 export type Values = { user?: string; password?: string; code?: string };
 
-/// Fills the form's fields that the values have; the number of fields
-/// filled.
+/// Fills the form's fields that the values have; how many were filled and
+/// how many stayed empty because they are not shown now (below the window,
+/// say).
 export function fill(form: DetectedForm, values: Values, own?: Element) {
 	const pairs: [HTMLInputElement | undefined, string | undefined][] = [
 		[form.username, values.user],
@@ -49,10 +50,11 @@ export function fill(form: DetectedForm, values: Values, own?: Element) {
 		[form.code, values.code],
 	];
 	let filled = 0;
+	let missed = 0;
 	for (const [field, value] of pairs)
 		if (field && value && fillable(field, own)) {
 			setValue(field, value);
 			filled++;
-		}
-	return filled;
+		} else if (field && value) missed++;
+	return { filled, missed };
 }

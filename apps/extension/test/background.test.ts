@@ -206,7 +206,7 @@ test('the connected WireVault web app itself gets no overlay, no entries, no gen
 	});
 });
 
-test('filling a login with a one-time code copies the code and schedules emptying the clipboard in 30 s', async () => {
+test('a login with a one-time code: filling copies nothing, the copy after a fill schedules emptying the clipboard in 30 s', async () => {
 	const written: unknown[] = [];
 	Object.assign(fakeBrowser, {
 		offscreen: {
@@ -217,10 +217,15 @@ test('filling a login with a one-time code copies the code and schedules emptyin
 	vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockImplementation(
 		async (message: unknown) => void written.push(message)
 	);
-	expect(await send({ type: 'wirevault:fill', id: 'bank' })).toMatchObject({
+	expect(await send({ type: 'wirevault:fill', id: 'bank' })).toEqual({
 		user: 'ann',
-		copied: true,
+		password: 'Secret-1',
+		hasCode: true,
 	});
+	// Only once the frame filled something (it may find its fields gone).
+	expect(written).toEqual([]);
+	expect(await fakeBrowser.alarms.get('clipboard')).toBeFalsy();
+	expect(await send({ type: 'wirevault:copy-code', id: 'bank' })).toBe(true);
 	expect(written).toEqual([
 		{
 			type: 'wirevault:write-clipboard',
@@ -230,6 +235,9 @@ test('filling a login with a one-time code copies the code and schedules emptyin
 	expect(
 		(await fakeBrowser.alarms.get('clipboard'))?.scheduledTime
 	).toBeCloseTo(Date.now() + 30_000, -3);
+	// By the same rules as the fill: not for another frame's entry.
+	expect(await send({ type: 'wirevault:copy-code', id: 'web' })).toBe(false);
+	expect(written).toHaveLength(1);
 });
 
 test('the start removes what older versions kept in storage.local: token, offline copy, spike passkeys', async () => {
@@ -242,6 +250,62 @@ test('the start removes what older versions kept in storage.local: token, offlin
 	await vi.waitFor(async () =>
 		expect(await fakeBrowser.storage.local.get(null)).toEqual({
 			server: SERVER,
+		})
+	);
+});
+
+test('a locked icon clicked again focuses the one unlock window instead of opening another', async () => {
+	const create = vi.fn(async () => ({ id: 41 }));
+	const update = vi.fn(async () => ({ id: 41 }));
+	Object.assign(fakeBrowser, {
+		action: {
+			openPopup: async () => {
+				throw new Error('no focused window');
+			},
+		},
+	});
+	Object.assign(fakeBrowser.windows, { create, update });
+	await send({ type: 'wirevault:unlock' });
+	await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+	await send({ type: 'wirevault:unlock' });
+	await vi.waitFor(() =>
+		expect(update).toHaveBeenCalledWith(41, { focused: true })
+	);
+	expect(create).toHaveBeenCalledOnce();
+	// Closed meanwhile: a new one.
+	update.mockRejectedValueOnce(new Error('no window'));
+	await send({ type: 'wirevault:unlock' });
+	await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+});
+
+test('revoking access to all sites unregisters the autofill and passkey scripts', async () => {
+	const listeners: (() => void)[] = [];
+	let granted = true;
+	let registered = ['autofill', 'passkey-main', 'passkey-relay'];
+	const unregister = vi.fn(async ({ ids }: { ids: string[] }) => {
+		registered = registered.filter((id) => !ids.includes(id));
+	});
+	Object.assign(fakeBrowser, {
+		permissions: {
+			contains: async () => granted,
+			onAdded: event(),
+			onRemoved: { addListener: (f: () => void) => listeners.push(f) },
+		},
+		scripting: {
+			getRegisteredContentScripts: async () =>
+				registered.map((id) => ({ id })),
+			registerContentScripts: vi.fn(),
+			unregisterContentScripts: unregister,
+		},
+	});
+	background.main();
+	await new Promise((done) => setTimeout(done, 20));
+	expect(unregister).not.toHaveBeenCalled();
+	granted = false;
+	for (const listener of listeners) listener();
+	await vi.waitFor(() =>
+		expect(unregister).toHaveBeenCalledWith({
+			ids: ['autofill', 'passkey-main', 'passkey-relay'],
 		})
 	);
 });

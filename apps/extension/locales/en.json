@@ -33,8 +33,11 @@
 		"title": "WireVault entries",
 		"none": "No matching entries.",
 		"downgrade": "“{title}” is for https, but this page uses http. Fill it in anyway?",
+		"downgradeRegex": "“{title}” only matches this page by a pattern that does not require https, and this page uses http. Fill it in anyway?",
 		"fillAnyway": "Fill in anyway",
 		"copied": "One-time code copied. It leaves the clipboard in 30 seconds.",
+		"unseen": "A field is not in view right now and stayed empty. Scroll to it and pick the entry there again.",
+		"refused": "Click refused: the page hides or alters the WireVault menu.",
 		"generate": "Generate a secure password"
 	},
 	"save": {
