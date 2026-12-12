@@ -25,6 +25,7 @@ import {
 	SMTP_HOST,
 	WIRECLOUD_OIDC_ISSUER,
 	isWireCloud,
+	pastWireCloudCap,
 } from 'globals';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
@@ -255,7 +256,8 @@ const TEAM_WRITES = new Set([
 /// In `wirecloud` mode accounts, passwords, second factors and organisations
 /// belong to WireCloud. Of the sign-in paths only `/sign-in/sso`,
 /// `/sso/callback/*`, `/get-session` and `/sign-out` stay; the other `/sso/*`
-/// paths would manage providers.
+/// paths would manage providers. WireCloud has checked the address: no
+/// verification mail.
 const WIRECLOUD_OFF = [
 	'/sign-up/',
 	'/sign-in/email',
@@ -264,6 +266,7 @@ const WIRECLOUD_OFF = [
 	'/reset-password',
 	'/change-password',
 	'/change-email',
+	'/send-verification-email',
 	'/two-factor/',
 	'/passkey/',
 	'/organization/',
@@ -295,20 +298,43 @@ const isServiceSession = (
 /// token is refused as a cookie too: it is meant for /api/v1 only. The
 /// session is read once per request: `getSessionFromCtx` keeps it for
 /// the endpoint and the checks below. `/get-session` reads it anew, so its
-/// answer is checked instead (`after`).
+/// answer is checked instead (`after`). The session, if read.
 async function refuseServiceSession(ctx: {
 	path: string;
 	request?: Request;
 	context: AuthContext;
-}): Promise<void> {
+}) {
 	if (/^bearer /i.test(ctx.request?.headers.get('authorization') ?? '')) {
 		throw serviceRefusal();
 	}
-	if (ctx.path === '/get-session') return;
-	if (isServiceSession(await getSessionFromCtx(ctx as never))) {
-		throw serviceRefusal();
-	}
+	if (ctx.path === '/get-session') return null;
+	const found = await getSessionFromCtx(ctx as never);
+	if (isServiceSession(found)) throw serviceRefusal();
+	return found;
 }
+
+/// `wirecloud` mode: the session `found` (by `refuseServiceSession`) past
+/// the 12 hours (`pastWireCloudCap`) ends on /api/auth too, not only at the
+/// next /api/v1 call, and the endpoint then finds none. `/get-session` is
+/// checked on its answer (`after`).
+async function endPastCap(
+	ctx: { context: AuthContext },
+	found: { session: { id: string; createdAt: Date } } | null
+): Promise<void> {
+	if (!found || !pastWireCloudCap(found.session)) return;
+	await prisma.session.deleteMany({ where: { id: found.session.id } });
+	ctx.context.session = null;
+}
+
+/// The requests that fetch from WireCloud (discovery, token, keys,
+/// userinfo): the start of the sign-in and its callback.
+const fetchesFromWireCloud = (request?: Request) => {
+	const path = request ? new URL(request.url).pathname : '';
+	return (
+		path === '/api/auth/sign-in/sso' ||
+		path.startsWith('/api/auth/sso/callback/')
+	);
+};
 
 /// `/organization/leave` runs none of the plugin's member hooks (1.7.30), so
 /// this does what `beforeRemoveMember` does, unless the plugin is about to
@@ -337,10 +363,18 @@ export const auth = betterAuth({
 	// environment, so that the secret can also come from a file (`_FILE`).
 	secret: BETTER_AUTH_SECRET,
 	baseURL: PUBLIC_URL,
-	// The sign-in fetches WireCloud's discovery, token, keys and userinfo;
-	// the plugin only fetches from trusted origins.
+	// The sso plugin takes the discovery document, and the endpoints it
+	// names, from trusted origins only (endpoints configured directly may be
+	// on any public host). A trusted origin also passes the CSRF and redirect
+	// checks of every request, so WireCloud's is trusted only for the
+	// requests that fetch from it.
 	...(isWireCloud()
-		? { trustedOrigins: [new URL(WIRECLOUD_OIDC_ISSUER!).origin] }
+		? {
+				trustedOrigins: (request?: Request) =>
+					fetchesFromWireCloud(request)
+						? [new URL(WIRECLOUD_OIDC_ISSUER!).origin]
+						: [],
+			}
 		: {}),
 	// Three attempts per ten seconds for sign-in and sign-up, three per minute
 	// for mails. Enabled regardless of `NODE_ENV`. `routes/auth.route.ts` sets
@@ -372,7 +406,8 @@ export const auth = betterAuth({
 						message: ErrorCodes.AUTH_ROUTE_DISABLED,
 					});
 				}
-				await refuseServiceSession(ctx);
+				const found = await refuseServiceSession(ctx);
+				if (isWireCloud()) await endPastCap(ctx, found);
 			}
 			// The A-2FA rule of the API (`AuthService.session`) also covers
 			// the organisation endpoints; the rest of /api/auth stays open so
@@ -486,13 +521,19 @@ export const auth = betterAuth({
 		after: createAuthMiddleware(async (ctx) => {
 			if (ctx.request && ctx.path === '/get-session') {
 				const returned = ctx.context.returned;
-				if (
-					!isAPIError(returned) &&
-					isServiceSession(
-						returned as { session: object; user: object } | null
-					)
-				) {
-					throw serviceRefusal();
+				if (isAPIError(returned)) return;
+				const found = returned as {
+					session: { id: string; createdAt: Date };
+					user: object;
+				} | null;
+				if (isServiceSession(found)) throw serviceRefusal();
+				// As `endPastCap`: signed out.
+				if (isWireCloud() && found && pastWireCloudCap(found.session)) {
+					await prisma.session.deleteMany({
+						where: { id: found.session.id },
+					});
+					deleteSessionCookie(ctx);
+					return null;
 				}
 				return;
 			}

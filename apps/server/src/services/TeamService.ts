@@ -561,12 +561,16 @@ export async function create(
 		await lockOrg(tx, orgId);
 		const caller = await requireMember(userId, orgId, true, tx);
 		const team = await createTeam(tx, caller, input);
-		return teamDto(
-			await tx.team.findUniqueOrThrow({
-				where: { id: team.id },
-				include: teamInclude(userId),
-			})
-		);
+		return {
+			...teamDto(
+				await tx.team.findUniqueOrThrow({
+					where: { id: team.id },
+					include: teamInclude(userId),
+				})
+			),
+			// As in `list`; a managed organisation got 403 WC-MG above.
+			...(isWireCloud() && { managed: false }),
+		};
 	});
 }
 

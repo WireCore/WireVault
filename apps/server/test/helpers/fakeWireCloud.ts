@@ -24,6 +24,8 @@ export type FakeAccount = {
 	name: string;
 	/// The `wc` claim; `undefined` leaves it out.
 	wc: unknown;
+	/// `wc` only in the userinfo answer, not in the ID token.
+	wcInUserInfoOnly?: boolean;
 	/// `iat` of the ID token in seconds; default now.
 	iat?: number;
 };
@@ -86,14 +88,17 @@ export async function start(options: FakeOptions = {}): Promise<FakeWireCloud> {
 	let url = '';
 	let issuer = '';
 
-	const claims = (grant: Grant) => ({
+	const claims = (grant: Grant, idToken = false) => ({
 		...(grant.scopes.includes('email')
 			? { email: grant.account.email, email_verified: true }
 			: {}),
 		...(grant.scopes.includes('profile')
 			? { name: grant.account.name }
 			: {}),
-		...(grant.account.wc === undefined ? {} : { wc: grant.account.wc }),
+		...(grant.account.wc === undefined ||
+		(idToken && grant.account.wcInUserInfoOnly)
+			? {}
+			: { wc: grant.account.wc }),
 	});
 
 	const handle = async (
@@ -191,7 +196,7 @@ export async function start(options: FakeOptions = {}): Promise<FakeWireCloud> {
 				}
 				const accessToken = randomBytes(24).toString('base64url');
 				accessTokens.set(accessToken, grant);
-				const idToken = await new SignJWT(claims(grant))
+				const idToken = await new SignJWT(claims(grant, true))
 					.setProtectedHeader({
 						alg: 'EdDSA',
 						kid: oidcKey.kid,

@@ -39,6 +39,29 @@ const audited = (source: Source) => ({
 	...(source.eventId && { eventId: source.eventId }),
 });
 
+/// Drops a ref whose local row is gone. Without `orgId`: the organisation
+/// may be the row that is gone.
+export async function dropRef(
+	tx: Tx,
+	ref: {
+		id: number;
+		entityType: string;
+		localId: string;
+		externalId: string;
+	},
+	source: Source
+) {
+	await tx.externalRef.delete({ where: { id: ref.id } });
+	await record(tx, {
+		orgId: null,
+		actorUserId: null,
+		action: 'wirecloud.ref.drop',
+		targetType: ref.entityType,
+		targetId: ref.localId,
+		data: { externalId: ref.externalId, ...audited(source) },
+	});
+}
+
 const findRef = (
 	tx: Tx,
 	entityType: 'org' | 'team',
@@ -86,7 +109,7 @@ async function ensureOrg(
 			}
 			return org.id;
 		}
-		await tx.externalRef.delete({ where: { id: ref.id } });
+		await dropRef(tx, ref, source);
 	}
 	const base = `wc-${company.company
 		.toLowerCase()
@@ -158,7 +181,7 @@ export async function ensureTeam(
 			}
 			return found;
 		}
-		await tx.externalRef.delete({ where: { id: ref.id } });
+		await dropRef(tx, ref, source);
 	}
 	const created = await tx.team.create({
 		data: {
@@ -411,6 +434,22 @@ async function seatsTaken(tx: Tx, orgId: string) {
 	return Number(row.n);
 }
 
+/// The `WcSeatRefusal` of `userId` in `orgId` was created or deleted.
+const seatAudit = (
+	tx: Tx,
+	action: 'seat.refusal.create' | 'seat.refusal.delete',
+	userId: string,
+	orgId: string
+) =>
+	record(tx, {
+		orgId,
+		actorUserId: null,
+		action,
+		targetType: 'user',
+		targetId: userId,
+		data: audited({}),
+	});
+
 /// One company of the contract, under its org lock: organisation, plan,
 /// membership (a new or woken one only with a free seat of `members`, else a
 /// `WcSeatRefusal`; a dormant one only by a contract issued after it went
@@ -441,11 +480,13 @@ async function applyCompany(
 		await tx.$queryRaw`SELECT id FROM WcPlan WHERE orgId = ${orgId} FOR UPDATE`;
 		const { members: seats } = await limitsOf(tx, { orgId });
 		if (seats !== undefined && (await seatsTaken(tx, orgId)) >= seats) {
-			await tx.wcSeatRefusal.upsert({
-				where: { userId_orgId: { userId, orgId } },
-				create: { userId, orgId },
-				update: {},
+			const { count } = await tx.wcSeatRefusal.createMany({
+				data: [{ userId, orgId }],
+				skipDuplicates: true,
 			});
+			if (count > 0) {
+				await seatAudit(tx, 'seat.refusal.create', userId, orgId);
+			}
 			return orgId;
 		}
 		member = member
@@ -466,7 +507,12 @@ async function applyCompany(
 						createdAt: new Date(),
 					},
 				});
-		await tx.wcSeatRefusal.deleteMany({ where: { userId, orgId } });
+		const { count } = await tx.wcSeatRefusal.deleteMany({
+			where: { userId, orgId },
+		});
+		if (count > 0) {
+			await seatAudit(tx, 'seat.refusal.delete', userId, orgId);
+		}
 		await join(tx, member, null, audited(source));
 		await requestOrgKey(tx, orgId, member.id);
 	}
@@ -547,9 +593,19 @@ async function reconcile(input: ContractInput): Promise<void> {
 	}
 
 	// "No seat" holds only while the contract names the company.
-	await prisma.wcSeatRefusal.deleteMany({
+	const refused = await prisma.wcSeatRefusal.findMany({
 		where: { userId, orgId: { notIn: [...named] } },
 	});
+	for (const { orgId } of refused) {
+		await prisma.$transaction(async (tx) => {
+			const { count } = await tx.wcSeatRefusal.deleteMany({
+				where: { userId, orgId },
+			});
+			if (count > 0) {
+				await seatAudit(tx, 'seat.refusal.delete', userId, orgId);
+			}
+		});
+	}
 
 	const active = await prisma.member.findMany({
 		where: {

@@ -22,7 +22,6 @@ vi.mock('../../src/globals', async (importOriginal) => {
 import { randomUUID } from 'node:crypto';
 import prisma from '../../src/database';
 import { call } from '../helpers/app';
-import { cookies } from '../helpers/authFlow';
 import {
 	SEALED,
 	WRAP,
@@ -36,6 +35,7 @@ import {
 	setPolicy,
 	uuid7,
 } from '../helpers/org';
+import { proven, signInThrough } from '../helpers/wirecloudSignIn';
 
 /// Read-only suspension, plan limits and managed teams (phase 2e, task 5):
 /// writes to a suspended organisation or private area are 409 WC-SUS,
@@ -70,11 +70,6 @@ const ITEM = {
 	data: SEALED,
 };
 
-let address = 0;
-// better-auth limits sign-ins per address: one address per call.
-const next = () =>
-	`10.85.${Math.floor(address / 250)}.${(address++ % 250) + 1}`;
-
 type Limits = { vaults?: number; items?: number; members?: number };
 type Company = {
 	company: string;
@@ -103,7 +98,7 @@ async function person(
 	memberships: Company[],
 	privateLimits?: Limits
 ): Promise<Who> {
-	fake.setNext({
+	const signedIn = await signInThrough(fake, {
 		sub,
 		email: `${sub}@example.com`,
 		name: sub,
@@ -116,32 +111,10 @@ async function person(
 			}),
 		},
 	});
-	const started = await call('POST', '/api/auth/sign-in/sso', {
-		remoteAddress: next(),
-		payload: { providerId: 'wirecloud', callbackURL: '/' },
-	});
-	expect(started.statusCode).toBe(200);
-	const jar = cookies(started);
-	const authorized = await fetch(started.json<{ url: string }>().url, {
-		redirect: 'manual',
-	});
-	const back = new URL(authorized.headers.get('location')!);
-	const done = await call('GET', `${back.pathname}${back.search}`, {
-		remoteAddress: next(),
-		headers: { cookie: jar },
-	});
-	expect(done.headers.location).toBe('/');
-	const user = await prisma.user.findUniqueOrThrow({
-		where: { id: await refOf('user', sub) },
-	});
-	const session = await prisma.session.findFirstOrThrow({
-		where: { userId: user.id },
-		orderBy: { createdAt: 'desc' },
-	});
-	await prisma.sessionKeyProof.create({
-		data: { sessionId: session.id, verifiedAt: new Date() },
-	});
-	return { id: user.id, cookie: cookies(done, jar), name: sub };
+	expect(signedIn.location).toBe('/');
+	const id = await refOf('user', sub);
+	await proven(id);
+	return { id, cookie: signedIn.cookie, name: sub };
 }
 
 const refOf = async (entityType: 'user' | 'org' | 'team', externalId: string) =>
@@ -247,64 +220,74 @@ test('suspended org: read and export work, every listed write is 409 WC-SUS, rot
 	).toBe(200);
 
 	const writes = {
-		'vault create': createOrgVault(alice, orgId),
-		'vault rename': api(
-			'PATCH',
-			`/api/v1/vaults/${vaultId}`,
-			alice,
-			{ name: RESEALED },
-			ifMatch(1)
-		),
-		'vault delete': api(
-			'DELETE',
-			`/api/v1/vaults/${vaultId}`,
-			alice,
-			undefined,
-			ifMatch(1)
-		),
-		'item create': postItem(alice, vaultId),
-		'item update': api(
-			'PUT',
-			`/api/v1/items/${itemId}`,
-			alice,
-			{ data: RESEALED, schemaVersion: 1 },
-			ifMatch(1)
-		),
-		'item trash': trash(alice, itemId),
-		'item restore': restore(alice, trashedId),
-		'item purge': api(
-			'DELETE',
-			`/api/v1/items/${trashedId}`,
-			alice,
-			undefined,
-			ifMatch(2)
-		),
-		import: importItems(alice, vaultId, 1),
-		'grant create': api('POST', `/api/v1/vaults/${vaultId}/grants`, alice, {
-			memberId: ownGrant.granteeId,
-			membershipKeyId: 1,
-			role: 'read',
-			keyVersion: 1,
-			envelope: WRAP,
-		}),
-		'grant update': api(
-			'PATCH',
-			`/api/v1/vaults/${vaultId}/grants/${ownGrant.id}`,
-			alice,
-			{ role: 'read' }
-		),
-		'grant revoke': api(
-			'DELETE',
-			`/api/v1/vaults/${vaultId}/grants/${ownGrant.id}`,
-			alice
-		),
-		'org meta': api('PUT', `/api/v1/items/${itemId}/org-meta`, alice, {
-			data: SEALED,
-			itemKeyVersion: 1,
-		}),
+		'vault create': () => createOrgVault(alice, orgId),
+		'vault rename': () =>
+			api(
+				'PATCH',
+				`/api/v1/vaults/${vaultId}`,
+				alice,
+				{ name: RESEALED },
+				ifMatch(1)
+			),
+		'vault delete': () =>
+			api(
+				'DELETE',
+				`/api/v1/vaults/${vaultId}`,
+				alice,
+				undefined,
+				ifMatch(1)
+			),
+		'item create': () => postItem(alice, vaultId),
+		'item update': () =>
+			api(
+				'PUT',
+				`/api/v1/items/${itemId}`,
+				alice,
+				{ data: RESEALED, schemaVersion: 1 },
+				ifMatch(1)
+			),
+		'item trash': () => trash(alice, itemId),
+		'item restore': () => restore(alice, trashedId),
+		'item purge': () =>
+			api(
+				'DELETE',
+				`/api/v1/items/${trashedId}`,
+				alice,
+				undefined,
+				ifMatch(2)
+			),
+		import: () => importItems(alice, vaultId, 1),
+		'grant create': () =>
+			api('POST', `/api/v1/vaults/${vaultId}/grants`, alice, {
+				memberId: ownGrant.granteeId,
+				membershipKeyId: 1,
+				role: 'read',
+				keyVersion: 1,
+				envelope: WRAP,
+			}),
+		'grant update': () =>
+			api(
+				'PATCH',
+				`/api/v1/vaults/${vaultId}/grants/${ownGrant.id}`,
+				alice,
+				{ role: 'read' }
+			),
+		'grant revoke': () =>
+			api(
+				'DELETE',
+				`/api/v1/vaults/${vaultId}/grants/${ownGrant.id}`,
+				alice
+			),
+		'org meta': () =>
+			api('PUT', `/api/v1/items/${itemId}/org-meta`, alice, {
+				data: SEALED,
+				itemKeyVersion: 1,
+			}),
 	};
-	for (const [name, response] of Object.entries(writes)) {
-		expect([name, ...codeOf(await response)]).toEqual([
+	// One after another: each must meet the suspension, not a lock of the
+	// one before.
+	for (const [name, write] of Object.entries(writes)) {
+		expect([name, ...codeOf(await write())]).toEqual([
 			name,
 			...suspended('org'),
 		]);
@@ -386,6 +369,22 @@ test('suspended org: read and export work, every listed write is 409 WC-SUS, rot
 		(await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } }))
 			.keyVersion
 	).toBe(2);
+});
+
+test('a malformed org vault create is 400 before WC-SUS or WC-LIM', async () => {
+	const { alice, orgId } = await orgSetup({ vaults: 1 });
+	// D36 is on: the org grant is required.
+	const withoutOrgGrant = () =>
+		createOrgVault(alice, orgId, { orgGrant: false });
+	expect(codeOf(await createOrgVault(alice, orgId))).toEqual(
+		limited('vaults', 1)
+	);
+	expect((await withoutOrgGrant()).statusCode).toBe(400);
+	await plan({ orgId }, { suspendedAt: new Date() });
+	expect(codeOf(await createOrgVault(alice, orgId))).toEqual(
+		suspended('org')
+	);
+	expect((await withoutOrgGrant()).statusCode).toBe(400);
 });
 
 test('suspended private: private writes 409, org writes fine', async () => {
@@ -631,6 +630,44 @@ test('managed team changes are 403 WC-MG, provisioner may join and leave', async
 	expect(
 		listed.json<{ id: string; managed: boolean }[]>().map((t) => t.managed)
 	).toEqual([true, true]);
+});
+
+test('teams of an organisation not from WireCloud are managed: false', async () => {
+	const alice = await person('alice', [co('c1', 'owner')]);
+	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
+	// Without its ref the organisation is WireVault's own.
+	await prisma.externalRef.deleteMany({
+		where: { entityType: 'org', localId: orgId },
+	});
+
+	const created = await api('POST', `/api/v1/orgs/${orgId}/teams`, alice, {
+		id: uuid7(),
+		name: 'Own',
+		key: {
+			keyId: 1,
+			publicKey: pub(3),
+			grants: [
+				{
+					granteeType: 'member',
+					granteeId: await memberId(orgId, alice),
+					envelope: WRAP,
+				},
+				{
+					granteeType: 'org',
+					granteeId: orgId,
+					envelope: WRAP,
+					orgKeyId: 1,
+				},
+			],
+		},
+	});
+	expect(created.statusCode).toBe(201);
+	expect(created.json()).toMatchObject({ name: 'Own', managed: false });
+	const listed = await api('GET', `/api/v1/orgs/${orgId}/teams`, alice);
+	expect(listed.json<{ managed: boolean }[]>().map((t) => t.managed)).toEqual(
+		[false, false]
+	);
 });
 
 test('switching D36 off keeps a team key whose only holder is dormant', async () => {

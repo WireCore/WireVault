@@ -83,6 +83,11 @@ if (!(AUTH_MODES as readonly string[]).includes(authMode)) {
 }
 export const AUTH_MODE = authMode as (typeof AUTH_MODES)[number];
 export const isWireCloud = () => AUTH_MODE === 'wirecloud';
+// `wirecloud` mode: a sign-in counts for 12 hours (like the CAC), then
+// WireCloud is asked again, so that a withdrawal does not linger. On /api/v1
+// (`AuthService`) and /api/auth (`lib/auth.ts`).
+export const pastWireCloudCap = (session: { createdAt: Date | string }) =>
+	Date.now() - new Date(session.createdAt).getTime() > 12 * 60 * 60 * 1000;
 // The WireCloud settings, all URLs without a trailing slash. Only used in
 // `wirecloud` mode.
 const url = (value: string | undefined) =>

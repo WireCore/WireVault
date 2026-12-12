@@ -1,6 +1,6 @@
 import { FastifyRequest } from 'fastify';
 import prisma from 'database';
-import { isWireCloud } from 'globals';
+import { isWireCloud, pastWireCloudCap } from 'globals';
 import { auth } from 'lib/auth';
 import { isExtensionSession } from 'lib/extension';
 import { provenKeyId } from 'services/KeyProofService';
@@ -20,10 +20,6 @@ const SERVICE_ROUTES = new Set([
 	'GET /api/v1/key-requests',
 	'POST /api/v1/key-requests/:id',
 ]);
-
-/// `wirecloud` mode: a sign-in counts for 12 hours (like the CAC), then
-/// WireCloud is asked again, so that a withdrawal does not linger.
-const WIRECLOUD_SESSION_MS = 12 * 60 * 60 * 1000;
 
 /// One lookup per request, however many checks and rate limit keys ask.
 function perRequest<T>(load: (request: FastifyRequest) => Promise<T>) {
@@ -60,10 +56,7 @@ export const session = perRequest(async (request) => {
 	}
 	// The second factor is WireCloud's business there.
 	if (isWireCloud()) {
-		if (
-			Date.now() - new Date(found.session.createdAt).getTime() >
-			WIRECLOUD_SESSION_MS
-		) {
+		if (pastWireCloudCap(found.session)) {
 			await prisma.session.deleteMany({
 				where: { id: found.session.id },
 			});

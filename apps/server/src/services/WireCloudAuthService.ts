@@ -1,4 +1,5 @@
 import { APIError } from 'better-auth/api';
+import { decodeJwt } from 'jose';
 import prisma from 'database';
 import { app } from 'index';
 import {
@@ -9,7 +10,7 @@ import {
 	WIRECLOUD_OIDC_ISSUER,
 } from 'globals';
 import { parseContract } from 'lib/wirecloud';
-import { applyContract } from 'services/WireCloudSyncService';
+import { applyContract, dropRef } from 'services/WireCloudSyncService';
 
 /// Sign-in through WireCloud (OIDC, `@better-auth/sso`): the provider and
 /// the plugin's `provisionUser`, which applies the `wc` claim of the ID token
@@ -43,25 +44,18 @@ export const refusal = (reason: string) =>
 /// The claims of a JWT, unchecked: the plugin verified the ID token in the
 /// same request (signature, issuer, audience) before `provisionUser`.
 function jwtPayload(token: string | undefined): Record<string, unknown> {
-	const part = token?.split('.')[1];
-	if (!part) return {};
 	try {
-		return JSON.parse(
-			Buffer.from(part, 'base64url').toString('utf8')
-		) as Record<string, unknown>;
+		return token ? decodeJwt(token) : {};
 	} catch {
 		return {};
 	}
 }
 
-/// No session (the plugin created it before this hook: every session of the
-/// account goes, as with `account.suspended`), and an account made by this
-/// sign-in that holds nothing goes too.
-async function deny(
-	userId: string,
-	reason: string,
-	fresh: boolean
-): Promise<never> {
+/// What a sign-in leaves when it does not go through: every session of the
+/// account (the plugin created one before this hook; all go, as with
+/// `account.suspended`), and an account made by this sign-in that holds
+/// nothing, with its ref.
+async function clear(userId: string, fresh: boolean): Promise<void> {
 	await prisma.session.deleteMany({ where: { userId } });
 	if (
 		fresh &&
@@ -77,6 +71,15 @@ async function deny(
 			where: { entityType: 'user', localId: userId },
 		});
 	}
+}
+
+/// A refused sign-in: nothing left (`clear`), back to the sign-in page.
+async function deny(
+	userId: string,
+	reason: string,
+	fresh: boolean
+): Promise<never> {
+	await clear(userId, fresh);
 	app.log.info({ userId, reason }, 'wirecloud sign-in refused');
 	throw refusal(reason);
 }
@@ -123,22 +126,41 @@ async function bindAccount(userId: string, sub: string): Promise<boolean> {
 			return false;
 		}
 		// Points to a deleted account.
-		await prisma.externalRef.delete({ where: { id: bySub.id } });
+		await prisma.$transaction((tx) => dropRef(tx, bySub, {}));
 	}
 	await prisma.externalRef.create({ data: { ...key, localId: userId } });
 	return true;
 }
 
-/// The plugin's `provisionUser`, on every sign-in through WireCloud.
+/// The plugin's `provisionUser`, on every sign-in through WireCloud. An
+/// unexpected error leaves nothing behind either (`clear`).
 export async function provisionUser(data: {
 	user: { id: string };
 	token?: { idToken?: string };
 }): Promise<void> {
 	const userId = data.user.id;
-	const payload = jwtPayload(data.token?.idToken);
 	const fresh = !(await prisma.externalRef.count({
 		where: { entityType: 'user', localId: userId },
 	}));
+	try {
+		await provision(userId, jwtPayload(data.token?.idToken), fresh);
+	} catch (error) {
+		// A refusal has cleared up already. A failing clean-up must not
+		// hide the error.
+		if (!(error instanceof APIError)) {
+			await clear(userId, fresh).catch((cleanup: unknown) =>
+				app.log.error(cleanup, 'wirecloud sign-in clean-up failed')
+			);
+		}
+		throw error;
+	}
+}
+
+async function provision(
+	userId: string,
+	payload: Record<string, unknown>,
+	fresh: boolean
+): Promise<void> {
 	const contract = parseContract(payload.wc);
 	if (!contract || typeof payload.sub !== 'string') {
 		return deny(userId, 'invalid_contract', fresh);
