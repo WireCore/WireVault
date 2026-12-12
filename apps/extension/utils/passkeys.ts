@@ -4,10 +4,10 @@ import { errorCode } from '@wirevault/client/lib/errors';
 import { uuidv7 } from '@wirevault/client/lib/uuid';
 import { canWrite, targetVault } from '@wirevault/client/model';
 import { fieldsOf } from '@wirevault/ui/itemText';
+import { touch } from './autoLock';
 import { candidates, pagesOf, type Checks } from './candidates';
 import { idbItem } from './idb';
 import { withValues, type Store } from './saving';
-import { tabSecrets } from './tabSecrets';
 import {
 	createCredential,
 	getAssertion,
@@ -58,7 +58,7 @@ const NEW_ENTRY: NewEntry = 'new';
 /// The frame's origin and the request's rpId, if WireVault may answer:
 /// 'browser' for a frame not of its top page's origin (or opaque),
 /// 'refused' for an rpId that is neither the frame's host nor a registrable
-/// suffix of it (never a public suffix).
+/// suffix of it (never a public suffix): WireVault never signs for it.
 export function relyingParty(
 	sender: Browser.runtime.MessageSender,
 	rpId: string | null
@@ -127,9 +127,10 @@ async function prepare(
 	const request = readRequest(raw);
 	if (!request) return REFUSED;
 	const rp = relyingParty(sender, request.rpId);
-	if (rp === 'refused') return REFUSED;
+	// A foreign rpId: the browser checks it itself (Related Origin Requests).
 	if (
 		rp === 'browser' ||
+		rp === 'refused' ||
 		!(await passkeysOn()) ||
 		(await passkeysOff()).includes(rp.host) ||
 		(request.type === 'create' &&
@@ -235,19 +236,23 @@ export async function confirmPasskey(
 			(p) => p.value.credentialId === choice
 		);
 		if (!chosen) return BROWSER;
+		void touch();
+		// Counter 0, never written back: no history version per sign-in.
 		const credential = await getAssertion({
 			origin: rp.origin,
 			challenge: request.challenge,
 			passkey: chosen.value,
-			signCount: await nextCount(chosen.value),
 		});
-		void writeCounts(store);
 		return { credential };
 	}
-	if (ask.kind === 'exists') return { error: 'InvalidStateError' };
+	if (ask.kind === 'exists') {
+		void touch();
+		return { error: 'InvalidStateError' };
+	}
 	const target =
 		ask.kind === 'create' && ask.targets.find((t) => t.id === choice);
 	if (!target && choice !== NEW_ENTRY) return BROWSER;
+	void touch();
 	const { value, response } = await createCredential({
 		rpId: rp.rpId,
 		origin: rp.origin,
@@ -285,78 +290,4 @@ export async function confirmPasskey(
 		return { failed: { code: errorCode(error) ?? 'generic', details } };
 	}
 	return { credential: response };
-}
-
-// signCount per credential id, ahead of the vault until saved: in
-// `storage.session` (sealed like the account key), so a stopped service
-// worker or a refused save (WC-SUS) does not count backwards.
-const counts = tabSecrets<[string, number][]>('signCounts');
-const ALL = 'all';
-let counting: Promise<unknown> = Promise.resolve();
-function serial<T>(change: () => Promise<T>) {
-	const run = counting.then(change);
-	counting = run.catch(() => {});
-	return run;
-}
-const readCounts = async () =>
-	new Map((await counts.get(ALL).catch(() => null)) ?? []);
-const keepCounts = (all: Map<string, number>) => counts.set(ALL, [...all]);
-
-const nextCount = (value: PasskeyValue) =>
-	serial(async () => {
-		const all = await readCounts();
-		const next =
-			Math.max(value.signCount, all.get(value.credentialId) ?? 0) + 1;
-		await keepCounts(all.set(value.credentialId, next));
-		return next;
-	});
-
-/// Writes the counters the vault is behind on (after a sign-in, and on each
-/// sync); a refused save keeps them for the next sync.
-export async function writeCounts(store: Store) {
-	const all = await serial(readCounts);
-	if (!all.size) return;
-	const ahead = (f: FieldJs) =>
-		f.type === 'passkey' &&
-		(all.get(valueOf(f).credentialId) ?? 0) > valueOf(f).signCount;
-	const counted = (f: FieldJs) => ({
-		...f,
-		value: { ...valueOf(f), signCount: all.get(valueOf(f).credentialId) },
-	});
-	const done = new Map<string, number>();
-	for (const entry of store.items.values()) {
-		const ids = passkeysIn(entry.item)
-			.map((f) => valueOf(f).credentialId)
-			.filter((id) => all.has(id));
-		try {
-			if (!entry.deletedAt && fieldsOf(entry.item).some(ahead))
-				await store.save(
-					{
-						...entry,
-						item: {
-							...entry.item,
-							sections: entry.item.sections.map((s) => ({
-								...s,
-								fields: s.fields.map((f) =>
-									ahead(f) ? counted(f) : f
-								),
-							})),
-						},
-					},
-					entry.item
-				);
-			for (const id of ids) done.set(id, all.get(id)!);
-		} catch (error) {
-			// The brief's hint in the extension's log (its service worker).
-			// eslint-disable-next-line no-console
-			console.warn(
-				`WireVault: a passkey's signCount is not saved (${errorCode(error) ?? String(error)}); it stays in this browser session and is saved with the next sync.`
-			);
-		}
-	}
-	await serial(async () => {
-		const now = await readCounts();
-		for (const [id, n] of done) if ((now.get(id) ?? 0) <= n) now.delete(id);
-		await (now.size ? keepCounts(now) : counts.remove(ALL));
-	});
 }

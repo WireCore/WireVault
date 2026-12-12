@@ -31,7 +31,7 @@ import {
 declare const chrome: typeof browser;
 
 // Needs the e2e build (`npm run build:e2e`), see connect.spec.ts; it grants
-// `<all_urls>`, which a user grants on the first fill.
+// `<all_urls>`, which a user grants with "Allow on all sites" in the popup.
 const SERVER = 'http://localhost:8080';
 const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
 const FIXTURES = resolve(import.meta.dirname, '../test/fixtures');
@@ -964,6 +964,8 @@ test('generates passwords in registration and change forms and offers exactly th
 			await page.locator(field).click();
 			await press(menu('menu-icon'));
 			await press(menu('menu-generate'));
+			// Filled once the background answered.
+			await expect(page.locator(field)).toHaveValue(/^.{20}$/);
 		}
 		// Sends the form with Enter in `field`; the form loads the page.
 		async function send(field: string) {

@@ -1,6 +1,7 @@
 import { storage } from 'wxt/utils/storage';
 import { apiFetch, setTransport } from '@wirevault/client/lib/http';
 import { revokeSession } from '@wirevault/client/lib/sessionApi';
+import { pagesOf } from './candidates';
 import { acceptConnect, hostPattern } from './connect';
 import { idbItem } from './idb';
 import { cache } from './offline';
@@ -33,6 +34,17 @@ const connecting = storage.defineItem<string | null>('session:connecting', {
 });
 
 const SCRIPT_ID = 'connect';
+
+/// Whether the sender's frame or its top page is the connected server's own
+/// web app: no autofill, generator or save question there (its master
+/// password never goes into the vault).
+export async function onServer(sender: Browser.runtime.MessageSender) {
+	const origin = await server.getValue();
+	return (
+		!!origin &&
+		pagesOf(sender).some((page) => new URL(page).origin === origin)
+	);
+}
 
 /// Runs the connect script on the server's host while a connect is pending.
 async function registerConnectScript(origin: string) {

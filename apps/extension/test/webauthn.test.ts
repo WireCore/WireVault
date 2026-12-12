@@ -133,14 +133,14 @@ test('the assertion verifies over authData || sha256(clientDataJSON)', async () 
 		origin: base.origin,
 		challenge,
 		passkey: value,
-		signCount: 7,
 	});
 	expect(g.credentialId).toBe(value.credentialId);
 	expect(g.userHandle).toBe(user.id);
 	const authData = fromB64url(g.authenticatorData);
 	expect(authData.slice(0, 32)).toEqual(await sha256('localhost'));
 	expect(authData[32]).toBe(0x1d);
-	expect(new DataView(authData.buffer).getUint32(33)).toBe(7);
+	// No counter: always 0 (WireVault writes none back).
+	expect(new DataView(authData.buffer).getUint32(33)).toBe(0);
 	expect(JSON.parse(utf8(g.clientDataJSON))).toEqual({
 		type: 'webauthn.get',
 		challenge,

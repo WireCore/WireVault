@@ -76,7 +76,10 @@ export default defineContentScript({
 		);
 
 		function loadMenu() {
-			menu ??= send({ type: 'wirevault:menu' }).then(() => {
+			menu ??= send<boolean>({ type: 'wirevault:menu' }).then((ok) => {
+				// Not on the WireVault web app itself (the background says
+				// so); not asked again on this page.
+				if (ok === false) return undefined;
 				shown = globalThis.wirevaultMenu?.({
 					icon: () => void open(),
 					pick: (id) => void pick(id),
@@ -252,7 +255,14 @@ export default defineContentScript({
 			const active = focused();
 			if (formOf(active) && anchor?.field !== active)
 				attach(active as HTMLInputElement);
-			if (!forms.length || asked === location.href) return;
+			// The e2e build only: what the frame is offered, read by the
+			// specs (`wirevault:forms`); a store build asks on the click.
+			if (
+				!import.meta.env.WIREVAULT_E2E ||
+				!forms.length ||
+				asked === location.href
+			)
+				return;
 			asked = location.href;
 			void send<Answer>({ type: 'wirevault:candidates' }).then(
 				(reply) => {
@@ -297,8 +307,8 @@ export default defineContentScript({
 			true
 		);
 
-		// The background asks what this frame found, passes on the shortcut
-		// and says when the vault was unlocked for this frame.
+		// The background passes on the shortcut and says when the vault was
+		// unlocked for this frame; the e2e specs ask what it found.
 		browser.runtime.onMessage.addListener(
 			(message: { type?: string }, _sender, reply) => {
 				if (message?.type === 'wirevault:shortcut')
@@ -308,7 +318,11 @@ export default defineContentScript({
 						.then((m) => m?.show(anchor!.field))
 						.then(() => open())
 						.catch(() => {});
-				if (message?.type !== 'wirevault:forms') return;
+				if (
+					!import.meta.env.WIREVAULT_E2E ||
+					message?.type !== 'wirevault:forms'
+				)
+					return;
 				reply({
 					forms: forms.map((f) => ({
 						kind: f.kind,
