@@ -13,7 +13,6 @@ import {
 	submitCredentials,
 	test,
 	unlock,
-	vaultLoaded,
 	watchCsp,
 } from './helpers';
 
@@ -59,7 +58,6 @@ const sessions = (page: Page) =>
 async function signInAndUnlock(page: Page) {
 	await signIn(page, ADMIN);
 	await unlock(page, MASTER_PASSWORD);
-	await vaultLoaded(page);
 }
 async function toSessions(page: Page) {
 	await begin(page);

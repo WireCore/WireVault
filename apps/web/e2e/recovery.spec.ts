@@ -40,7 +40,6 @@ import {
 	submitCredentials,
 	test,
 	unlock,
-	vaultLoaded,
 	watchCsp,
 } from './helpers';
 
@@ -531,7 +530,6 @@ test('B renews the account key in the settings; a second session of B locks itse
 	await b.goto('/login');
 	await submitCredentials(b, GUEST, 'Sign in');
 	await unlock(b, NEW_MASTER_PASSWORD);
-	await vaultLoaded(b);
 	const context = await browser.newContext();
 	contexts.push(context);
 	const b2 = await context.newPage();
@@ -539,7 +537,6 @@ test('B renews the account key in the settings; a second session of B locks itse
 	await b2.goto('/login');
 	await submitCredentials(b2, GUEST, 'Sign in');
 	await unlock(b2, NEW_MASTER_PASSWORD);
-	await vaultLoaded(b2);
 
 	const id = await userId(GUEST);
 	const keyId = async () =>
@@ -571,7 +568,6 @@ test('B renews the account key in the settings; a second session of B locks itse
 	await expect(b2.getByTestId('key-changed')).toBeVisible();
 	await shot(b2, 'key-changed');
 	await unlock(b2, NEW_MASTER_PASSWORD);
-	await vaultLoaded(b2);
 	await expect(row(b2, 'Second-Session-Item')).toHaveCount(0);
 	await expect(row(b2, PRIVATE_ITEM)).toBeVisible();
 
@@ -618,7 +614,6 @@ test('B forgets the master password again and A approves through the server with
 	const seen = (await newMails()).map((m) => m.id);
 	await a.goto(`${MAIL_SERVER}/unlock`);
 	await unlock(a, MASTER_PASSWORD);
-	await vaultLoaded(a);
 	await openOrg(a, ORG);
 	const request = a.getByTestId('recovery-request');
 	await expect(request.getByTestId('fingerprint')).toHaveText(fingerprint);
