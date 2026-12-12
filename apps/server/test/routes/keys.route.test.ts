@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'vitest';
-import prismaMock from '../helpers/prisma';
+import prismaMock, { proofAs } from '../helpers/prisma';
 import { call } from '../helpers/app';
 import { loginAs, logout } from '../helpers/auth';
 import { proofUser } from '../helpers/proof';
@@ -30,15 +30,10 @@ beforeEach(() => {
 	prismaMock.userKeyWrap.findMany.mockReset();
 	prismaMock.inactiveUserKey.findMany.mockReset();
 	prismaMock.inactiveUserKey.findMany.mockResolvedValue([]);
-	// Wrap changes need the proof; the proof tests below start without it.
-	prismaMock.sessionKeyProof.findUnique.mockReset();
-	prismaMock.sessionKeyProof.findUnique.mockResolvedValue({
-		sessionId: 'session-1',
-		keyId: 1,
-	});
-	// The locked key row (`lockUserKey`).
+	// Wrap changes need the proof (of key 1); the proof tests below start
+	// without it. Other raw queries are the locked key row (`lockUserKey`).
 	prismaMock.$queryRaw.mockReset();
-	prismaMock.$queryRaw.mockResolvedValue([{ keyId: 1 }]);
+	proofAs(1, [{ keyId: 1 }]);
 });
 
 test('GET keys/me without keys → 404 K-NF', async () => {
@@ -291,9 +286,14 @@ function fakeProofStore() {
 			return { count };
 		}
 	);
-	prismaMock.sessionKeyProof.findUnique.mockImplementation(
-		async ({ where }: { where: { sessionId: string } }) =>
-			proofs.get(where.sessionId) ?? null
+	prismaMock.$queryRaw.mockImplementation(
+		async (sql: TemplateStringsArray, ...values: unknown[]) => {
+			if (!sql.join('').includes('SessionKeyProof'))
+				return [{ keyId: 1 }];
+			const proof = proofs.get(values[1] as string) as
+				{ keyId: number } | undefined;
+			return proof ? [{ keyId: proof.keyId, activeKeyId: 1 }] : [];
+		}
 	);
 	prismaMock.sessionKeyProof.upsert.mockImplementation(
 		async ({ create }: { create: { sessionId: string } }) => {
@@ -342,8 +342,7 @@ test('correct tag → 204, then PUT keys/me/password with fresh session → 204'
 
 test('PUT password after a key switch since the proof → 403 K-PR, nothing replaced', async () => {
 	// The proof is of key 1, the locked key row already says 2.
-	prismaMock.userKeys.findUnique.mockResolvedValue({ keyId: 1 });
-	prismaMock.$queryRaw.mockResolvedValue([{ keyId: 2 }]);
+	proofAs(1, [{ keyId: 2 }], 1);
 	const response = await call('PUT', '/api/v1/keys/me/password', {
 		payload: { password: wrap() },
 	});
@@ -354,7 +353,7 @@ test('PUT password after a key switch since the proof → 403 K-PR, nothing repl
 });
 
 test('a proof of an older key id no longer counts → 403 K-PR', async () => {
-	prismaMock.userKeys.findUnique.mockResolvedValue({ keyId: 2 });
+	proofAs(1, [{ keyId: 2 }], 2);
 	const response = await call('PUT', '/api/v1/keys/me/password', {
 		payload: { password: wrap() },
 	});
@@ -363,7 +362,7 @@ test('a proof of an older key id no longer counts → 403 K-PR', async () => {
 });
 
 test('PUT password / PUT recovery / POST used without proof → 403 K-PR', async () => {
-	prismaMock.sessionKeyProof.findUnique.mockResolvedValue(null);
+	proofAs(null);
 	for (const [method, url, payload] of [
 		['PUT', '/api/v1/keys/me/password', { password: wrap() }],
 		['PUT', '/api/v1/keys/me/recovery', { recovery: body().recovery }],

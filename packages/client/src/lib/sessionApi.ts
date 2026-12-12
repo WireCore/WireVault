@@ -28,9 +28,12 @@ export const createExtensionSession = () =>
 		{ method: 'POST' }
 	);
 
-/// The browser extension's sessions start their user agent with this.
+/// The browser extension's sessions start their user agent with this (the
+/// server's `EXTENSION_AGENT`, `apps/server/src/lib/extension.ts`).
+export const EXTENSION_AGENT = 'WireVault extension';
+
 export const isExtensionAgent = (userAgent: string | null) =>
-	userAgent?.startsWith('WireVault extension') ?? false;
+	userAgent?.startsWith(EXTENSION_AGENT) ?? false;
 
 // shortcut: first match wins and versions are ignored, so a rare browser
 // shows as its engine's family; upgrade to a parser if that ever matters.

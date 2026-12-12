@@ -79,7 +79,7 @@
 		"ROTATION_CONFLICT": "An item kept changing during the rotation. Try again.",
 		"ROTATION_RECIPIENTS": "The list of who has access does not match what this device knows. Nothing was changed. Reload and try again.",
 		"RC-NW": "Account recovery is not set up yet for you in this organisation.",
-		"RC-NF": "This recovery request does not exist.",
+		"RC-NF": "This recovery request does not exist (any more).",
 		"RC-SELF": "You cannot approve your own recovery.",
 		"RC-GONE": "This recovery request is no longer valid.",
 		"K-VER": "Your account key changed in the meantime. Reload and try again.",

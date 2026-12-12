@@ -79,7 +79,7 @@
 		"ROTATION_CONFLICT": "Ein Eintrag hat sich während der Rotation immer wieder geändert. Versuche es erneut.",
 		"ROTATION_RECIPIENTS": "Die Liste, wer Zugriff hat, passt nicht zu dem, was dieses Gerät kennt. Es wurde nichts geändert. Lade neu und versuche es erneut.",
 		"RC-NW": "Account-Recovery ist für dich in dieser Organisation noch nicht eingerichtet.",
-		"RC-NF": "Diese Wiederherstellungsanfrage gibt es nicht.",
+		"RC-NF": "Diese Wiederherstellungsanfrage gibt es nicht (mehr).",
 		"RC-SELF": "Deine eigene Wiederherstellung kannst du nicht bestätigen.",
 		"RC-GONE": "Diese Wiederherstellungsanfrage gilt nicht mehr.",
 		"K-VER": "Dein Kontoschlüssel hat sich inzwischen geändert. Lade neu und versuche es erneut.",

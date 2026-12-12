@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import prisma from 'database';
 import { isExtensionSession } from 'lib/extension';
 import { record } from 'services/AuditService';
-import { requireUnlockedUser, session } from 'services/AuthService';
+import { requireUnlockedUser, session, signedIn } from 'services/AuthService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 
@@ -39,9 +39,11 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const { id } = request.params;
-			const current = await session(request);
+			const current = await signedIn(request);
 			// The extension disconnects by ending its own session, which
-			// needs no possession proof; the web app signs out instead.
+			// needs no possession proof and no second factor (an account
+			// under `require-2fa` without one could not disconnect); the web
+			// app signs out instead.
 			const ownExtension =
 				id === current.session.id &&
 				isExtensionSession(current.session);
@@ -76,8 +78,13 @@ export default (fastify: FastifyInstance) => {
 		const userId = await requireUnlockedUser(request);
 		const currentId = (await session(request)).session.id;
 		await prisma.$transaction(async (tx) => {
+			// Expired sessions are signed out already: they do not count.
 			const { count } = await tx.session.deleteMany({
-				where: { userId, id: { not: currentId } },
+				where: {
+					userId,
+					id: { not: currentId },
+					expiresAt: { gt: new Date() },
+				},
 			});
 			await record(tx, {
 				orgId: null,

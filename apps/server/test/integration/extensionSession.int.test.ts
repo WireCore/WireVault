@@ -1,4 +1,19 @@
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
+
+// Lets a test make the audit write (inside the connect transaction) fail.
+const audit = vi.hoisted(() => ({ fail: false }));
+vi.mock('services/AuditService', async (importOriginal) => {
+	const original =
+		await importOriginal<typeof import('services/AuditService')>();
+	return {
+		...original,
+		record: (...args: Parameters<typeof original.record>) =>
+			audit.fail
+				? Promise.reject(new Error('audit failed'))
+				: original.record(...args),
+	};
+});
+
 import prisma from '../../src/database';
 import { call } from '../helpers/app';
 import { type Who, account, api, resetDatabase } from '../helpers/org';
@@ -14,6 +29,7 @@ const BROWSER =
 	'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0 Safari/537.36';
 
 beforeEach(async () => {
+	audit.fail = false;
 	await resetDatabase();
 	alice = await account('alice');
 });
@@ -195,4 +211,46 @@ test('DELETE /api/v1/sessions/:id ends it, from the web or from the extension it
 		third.token
 	);
 	expect([refused.statusCode, refused.json().code]).toEqual([403, 'K-PR']);
+});
+
+test('a connect whose transaction fails leaves no session behind', async () => {
+	const before = await prisma.session.count();
+	audit.fail = true;
+	const response = await connect(alice);
+	audit.fail = false;
+	expect(response.statusCode).toBe(500);
+	expect(await prisma.session.count()).toBe(before);
+	expect(
+		await prisma.session.count({
+			where: { userAgent: { startsWith: 'WireVault extension' } },
+		})
+	).toBe(0);
+});
+
+test('under require-2fa an account without a second factor still disconnects its extension', async () => {
+	const own = await connected(alice);
+	await prisma.instanceSetting.create({
+		data: { key: 'require-2fa', value: 'true' },
+	});
+	try {
+		// Everything else is refused for it.
+		const keys = await bearer('GET', '/api/v1/keys/me', own.token);
+		expect([keys.statusCode, keys.json().code]).toEqual([403, 'A-2FA']);
+		const again = await connect(alice);
+		expect([again.statusCode, again.json().code]).toEqual([403, 'A-2FA']);
+
+		const ended = await bearer(
+			'DELETE',
+			`/api/v1/sessions/${own.sessionId}`,
+			own.token
+		);
+		expect(ended.statusCode).toBe(204);
+		expect(
+			await prisma.session.count({ where: { id: own.sessionId } })
+		).toBe(0);
+	} finally {
+		await prisma.instanceSetting.deleteMany({
+			where: { key: 'require-2fa' },
+		});
+	}
 });

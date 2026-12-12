@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'vitest';
-import prismaMock from '../helpers/prisma';
+import prismaMock, { proofAs } from '../helpers/prisma';
 import { call } from '../helpers/app';
 import { loginAs, logout } from '../helpers/auth';
 
@@ -13,9 +13,7 @@ const keys = (overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
 	loginAs('user-1');
-	prismaMock.sessionKeyProof.findUnique.mockResolvedValue({
-		sessionId: 'session-1',
-	});
+	proofAs(1);
 	prismaMock.member.findUnique.mockResolvedValue({
 		id: 'm1',
 		organizationId: 'org-1',
@@ -39,7 +37,7 @@ test('without a session every org route is 401 A-NA', async () => {
 });
 
 test('without the possession proof: 403 K-PR', async () => {
-	prismaMock.sessionKeyProof.findUnique.mockResolvedValue(null);
+	proofAs(null);
 	const response = await call('GET', '/api/v1/orgs/org-1/members');
 	expect([response.statusCode, response.json().code]).toEqual([403, 'K-PR']);
 });

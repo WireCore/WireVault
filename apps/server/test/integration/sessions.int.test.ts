@@ -2,7 +2,14 @@ import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
-import { type Who, account, api, auth, resetDatabase } from '../helpers/org';
+import {
+	type Who,
+	account,
+	api,
+	auth,
+	resetDatabase,
+	sessionReads,
+} from '../helpers/org';
 
 /// Own sessions: list without tokens, revoke one, revoke all others.
 
@@ -89,10 +96,17 @@ test('revokes another own session, the revoked cookie gets 401', async () => {
 	expect((await api('GET', '/api/v1/sessions', alice)).statusCode).toBe(401);
 	expect(await list(second)).toHaveLength(1);
 	expect(
-		await prisma.auditEvent.count({
+		await prisma.auditEvent.findMany({
 			where: { action: 'session.revoke', actorUserId: alice.id },
 		})
-	).toBe(1);
+	).toMatchObject([
+		{
+			orgId: null,
+			targetType: 'session',
+			targetId: other.id,
+			data: { count: 1 },
+		},
+	]);
 });
 
 test('cannot revoke a foreign session (S-NF) or the current one (S-CUR)', async () => {
@@ -126,7 +140,30 @@ test('revoke all others keeps the current session', async () => {
 	const event = await prisma.auditEvent.findFirstOrThrow({
 		where: { action: 'session.revoke' },
 	});
-	expect(event.data).toMatchObject({ count: 2 });
+	expect(event).toMatchObject({
+		orgId: null,
+		actorUserId: alice.id,
+		targetType: 'user',
+		targetId: alice.id,
+		data: { count: 2 },
+	});
+});
+
+test('revoke all others counts only the sessions it ended, not expired ones', async () => {
+	await secondSession(alice);
+	await prisma.session.updateMany({
+		where: { userId: alice.id, userAgent: 'Second/1.0' },
+		data: { expiresAt: new Date(Date.now() - 60_000) },
+	});
+	await secondSession(alice);
+
+	expect((await api('DELETE', '/api/v1/sessions', alice)).statusCode).toBe(
+		204
+	);
+	const event = await prisma.auditEvent.findFirstOrThrow({
+		where: { action: 'session.revoke' },
+	});
+	expect(event.data).toEqual({ count: 1 });
 });
 
 test('service session gets 403 PV-SVC', async () => {
@@ -192,4 +229,24 @@ test("better-auth's own session routes are refused (403 A-OFF); signing out stil
 
 	expect((await auth('sign-out', second, {})).statusCode).toBe(200);
 	expect(await prisma.session.count({ where: { userId: alice.id } })).toBe(1);
+});
+
+test('a request reads its session once, also on /api/auth', async () => {
+	expect(await sessionReads(() => list(alice))).toBe(1);
+	expect(
+		await sessionReads(async () => {
+			const response = await api('DELETE', '/api/v1/sessions', alice);
+			expect(response.statusCode).toBe(204);
+		})
+	).toBe(1);
+	const get = (path: string) => async () => {
+		const response = await call('GET', `/api/auth/${path}`, {
+			headers: { cookie: alice.cookie },
+		});
+		expect(response.statusCode).toBe(200);
+	};
+	// The hook's check shares the read with the endpoint.
+	expect(await sessionReads(get('get-session'))).toBe(1);
+	expect(await sessionReads(get('organization/list'))).toBe(1);
+	expect(await sessionReads(get('passkey/list-user-passkeys'))).toBe(1);
 });

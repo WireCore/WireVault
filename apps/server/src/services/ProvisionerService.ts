@@ -101,11 +101,16 @@ export async function create(
 		});
 		return { memberId: member.id, setupToken: token };
 	} catch (error) {
-		// Takes the member row with it. Gone already or failing, it must not
-		// hide `error`; an orphan left behind is dropped by the next create.
-		await prisma.user
+		// Takes the member row with it. Failing, it must not hide `error`; an
+		// orphan left behind is dropped by the next create.
+		const removed = await prisma.user
 			.deleteMany({ where: { id: userId } })
-			.catch(() => undefined);
+			.catch(() => null);
+		// Already gone: a parallel create took this service user for an orphan
+		// before its member row existed, and made its own provisioner.
+		if (removed?.count === 0) {
+			throw new HttpError(409, ErrorCodes.PROVISIONER_EXISTS);
+		}
 		throw error;
 	}
 }

@@ -22,34 +22,44 @@ export async function createExtensionSession(
 		userAgent: browser ? `${EXTENSION_AGENT}; ${browser}` : EXTENSION_AGENT,
 		ipAddress: request.ip,
 	});
-	await prisma.$transaction(async (tx) => {
-		// Parallel connects of one account trim one after the other.
-		await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
-		const older = await tx.session.findMany({
-			where: {
-				userId,
-				id: { not: created.id },
-				userAgent: { startsWith: EXTENSION_AGENT },
-			},
-			orderBy: { createdAt: 'desc' },
-			skip: MAX_SESSIONS - 1,
-			select: { id: true },
-		});
-		if (older.length) {
-			await tx.session.deleteMany({
-				where: { id: { in: older.map((s) => s.id) } },
+	// better-auth creates the session outside this transaction: if the
+	// transaction fails, the session goes too, so no token nobody got lives on.
+	await prisma
+		.$transaction(async (tx) => {
+			// Parallel connects of one account trim one after the other.
+			await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
+			const older = await tx.session.findMany({
+				where: {
+					userId,
+					id: { not: created.id },
+					userAgent: { startsWith: EXTENSION_AGENT },
+				},
+				orderBy: { createdAt: 'desc' },
+				skip: MAX_SESSIONS - 1,
+				select: { id: true },
 			});
-		}
-		await record(tx, {
-			orgId: null,
-			actorUserId: userId,
-			action: 'session.extension.create',
-			targetType: 'session',
-			targetId: created.id,
-			data: { ended: older.length },
-			request,
+			if (older.length) {
+				await tx.session.deleteMany({
+					where: { id: { in: older.map((s) => s.id) } },
+				});
+			}
+			await record(tx, {
+				orgId: null,
+				actorUserId: userId,
+				action: 'session.extension.create',
+				targetType: 'session',
+				targetId: created.id,
+				data: { ended: older.length },
+				request,
+			});
+		})
+		.catch(async (error: unknown) => {
+			// Failing too, it must not hide `error`.
+			await prisma.session
+				.deleteMany({ where: { id: created.id } })
+				.catch(() => undefined);
+			throw error;
 		});
-	});
 	return {
 		token: `${created.token}.${await makeSignature(created.token, ctx.secret)}`,
 		sessionId: created.id,

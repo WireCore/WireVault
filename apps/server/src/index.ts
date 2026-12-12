@@ -84,9 +84,10 @@ app.setErrorHandler((error, _request, reply) => {
 			detail: (error as Error).message,
 		});
 	}
-	// A body over the route's `bodyLimit`.
-	if ((error as { statusCode?: number }).statusCode === 413) {
-		return reply.status(413).send({ code: ErrorCodes.INVALID_PAYLOAD });
+	// A body over the route's `bodyLimit`, or of a type no parser takes.
+	const status = (error as { statusCode?: number }).statusCode;
+	if (status === 413 || status === 415) {
+		return reply.status(status).send({ code: ErrorCodes.INVALID_PAYLOAD });
 	}
 	return sendError(reply, error);
 });
