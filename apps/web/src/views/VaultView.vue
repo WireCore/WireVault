@@ -89,17 +89,23 @@
 	const typeItems = computed(() => choices(target.value));
 	const data = useDataStore();
 
+	// The first load is done (`data-loaded`): the sidebar's vault list, above
+	// its links, no longer grows (e2e tests wait for it before clicking).
+	const loaded = ref(false);
 	async function load() {
 		error.value = false;
 		try {
 			await items.load();
 		} catch {
 			error.value = true;
+		} finally {
+			loaded.value = true;
 		}
 	}
 	// Coming back from Settings: the data is still here.
 	onMounted(() => {
 		if (!items.vaults.length) void load();
+		else loaded.value = true;
 	});
 
 	const chosen = computed(() =>
@@ -423,7 +429,10 @@
 		</Alert>
 		<LockedVaults class="px-4 pt-4" />
 		<WireCloudNotices v-if="items.wirecloud" class="px-4 pt-4" />
-		<div class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+		<div
+			class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+			:data-loaded="loaded"
+		>
 			<section class="flex flex-col gap-3">
 				<div
 					v-if="chosen"
