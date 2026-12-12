@@ -16,6 +16,7 @@
 	import OrgSettings from '../components/org/OrgSettings.vue';
 	import RecoveryNotice from '../components/org/RecoveryNotice.vue';
 	import RecoveryRequests from '../components/org/RecoveryRequests.vue';
+	import SuspendedOrgAlert from '../components/org/SuspendedOrgAlert.vue';
 	import TeamList from '../components/org/TeamList.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
@@ -97,6 +98,7 @@
 					>{{ t('wirecloud.open') }}</a
 				></Alert
 			>
+			<SuspendedOrgAlert v-if="org.wirecloud?.suspended" :org="org" />
 			<Alert
 				v-if="org.keyHeldByActive === false"
 				status="warn"

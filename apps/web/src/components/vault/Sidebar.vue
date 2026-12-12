@@ -202,10 +202,12 @@
 						({{ t('vault.rotationRecommended') }})</template
 					></Button
 				>
+				<!-- As the server allows it: any member with a membership key,
+				once the org has keys, and not while WireCloud suspended it. -->
 				<Button
 					v-if="
 						group.org &&
-						!waiting(group.org) &&
+						group.org.orgKey &&
 						group.org.membership.key &&
 						!group.org.wirecloud?.suspended
 					"

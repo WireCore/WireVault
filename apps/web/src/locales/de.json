@@ -553,7 +553,10 @@
 			"lastSeen": "Zuletzt gesehen",
 			"never": "nie",
 			"copyCommand": "Befehl kopieren",
-			"tokenHint": "Das Token gilt 24 Stunden und ist nur jetzt sichtbar. Führe diesen Befehl auf dem Rechner des Provisioners aus:"
+			"tokenHint": "Das Token gilt 24 Stunden und ist nur jetzt sichtbar. Führe diesen Befehl auf dem Rechner des Provisioners aus:",
+			"expired": "abgelaufen",
+			"expiredHint": "Das Einrichtungs-Token ist abgelaufen. Entferne den Provisioner in der Mitgliederliste und lege ihn neu an.",
+			"done": "Fertig"
 		},
 		"remove": "Entfernen",
 		"removeTitle": "Mitglied entfernen?",
@@ -576,6 +579,7 @@
 		"recoveryNotice": "Admins dieser Organisation können dein Konto wiederherstellen, wenn du Master-Passwort und Recovery-Codes verlierst. Sie sehen dabei nur Daten dieser Organisation.",
 		"recoveryReady": "eingerichtet",
 		"recoverySettingUp": "wird eingerichtet",
+		"recoveryRenewing": "wird erneuert",
 		"recoverable": "wiederherstellbar",
 		"recoveryColumn": "Recovery",
 		"exportAllowed": "Mitglieder dürfen Org-Vaults exportieren",
@@ -710,6 +714,7 @@
 		"approveBody": "Hast du mit {name} gesprochen und den Fingerprint verglichen?",
 		"keyMismatch": "Der wartende Schlüssel auf dem Server stimmt nicht mit dem dieses Geräts überein. Gib dem Admin keinen Fingerprint durch und wende dich an ihn.",
 		"otherDevice": "Dieses Gerät kennt den neuen Schlüssel nicht. Vergleiche den Fingerprint auf dem Gerät, auf dem du die Wiederherstellung begonnen hast.",
+		"keyNotStored": "Dieses Gerät konnte den neuen Schlüssel nicht speichern (Speicher voll oder gesperrt). Darum kannst du den Fingerprint hier nicht vorlesen.",
 		"retry": "Erneut anfragen"
 	},
 	"locked": {
@@ -822,6 +827,7 @@
 		"teamKeyUnheld": "Niemand in diesem Team hat den Schlüssel.",
 		"suspendedPrivate": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
 		"suspendedOrg": "WireCloud hat die Organisation {name} gesperrt: Nur lesbar bis {date}. Du kannst lesen und exportieren, aber nichts ändern.",
+		"suspendedOrgNoDate": "WireCloud hat die Organisation {name} gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
 		"refusedOrg": "Kein Platz in Organisation {name}: Der Tarif der Organisation hat keinen freien Platz für dich."
 	},
 	"connectExtension": {

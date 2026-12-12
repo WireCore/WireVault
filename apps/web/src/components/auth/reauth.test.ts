@@ -26,12 +26,20 @@ vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 import LoginView from '../../views/LoginView.vue';
 import RecoverView from '../../views/RecoverView.vue';
 import SettingsView from '../../views/SettingsView.vue';
+import ReauthPrompt from './ReauthPrompt.vue';
 import TwoFactorSettings from './TwoFactorSettings.vue';
 import { reauthenticate, reauthenticateWithPasskey } from '../../lib/reauth';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 
-const pages = ['home', 'login', 'unlock', 'recovery-codes'].map((name) => ({
+const pages = [
+	'home',
+	'login',
+	'unlock',
+	'recovery-codes',
+	'recover',
+	'recovery-wait',
+].map((name) => ({
 	path: `/${name}`,
 	name,
 	component: { template: '<div />' },
@@ -336,6 +344,25 @@ test('wirecloud mode: settings have no 2fa and no passkeys; the fresh-session st
 	});
 	expect(authClient.signIn.email).not.toHaveBeenCalled();
 	expect(change).toHaveBeenCalledTimes(1);
+});
+
+test('wirecloud mode: from the recovery views (no master password there) the new sign-in comes straight back', async () => {
+	useSessionStore().instance = {
+		authMode: 'wirecloud',
+		wirecloudUrl: 'https://cloud.example.com',
+		registration: 'closed',
+		mail: false,
+	};
+	authClient.signIn.sso.mockResolvedValue(ok());
+	for (const url of ['/recover', '/recovery-wait']) {
+		const { wrapper } = await mountView(ReauthPrompt, url);
+		await button(wrapper, en.wirecloud.reauth).trigger('click');
+		await flushPromises();
+		expect(authClient.signIn.sso).toHaveBeenLastCalledWith(
+			expect.objectContaining({ callbackURL: url })
+		);
+		wrapper.unmount();
+	}
 });
 
 test('local mode: settings keep 2fa and passkeys, the fresh-session step asks for the password', async () => {

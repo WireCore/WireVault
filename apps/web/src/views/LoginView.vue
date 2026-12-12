@@ -31,14 +31,20 @@
 				? t('wirecloud.failed')
 				: '';
 
+	// Stays busy after a start: the browser is on its way to WireCloud.
+	const busy = ref(false);
 	async function wirecloud() {
+		if (busy.value) return;
 		error.value = '';
+		busy.value = true;
 		try {
 			const { error: e } = await signInWithWireCloud('/');
-			if (e) error.value = t('wirecloud.failed');
+			if (!e) return;
 		} catch {
-			error.value = t('wirecloud.failed');
+			// Failed like a refusal.
 		}
+		error.value = t('wirecloud.failed');
+		busy.value = false;
 	}
 
 	async function passkey() {
@@ -76,7 +82,7 @@
 			<Alert v-if="refusal || error" status="danger" class="mb-4">{{
 				error || refusal
 			}}</Alert>
-			<Button block @click="wirecloud">{{
+			<Button block :loading="busy" @click="wirecloud">{{
 				t('wirecloud.signIn')
 			}}</Button>
 		</template>

@@ -51,15 +51,18 @@
 				getMyKeys(),
 				recoveryOrgs(),
 			]);
+			// Keys gone for a moment (404): no reason to forget the own key;
+			// the last state stays, with the error.
+			if (!keys) throw new Error('K-NF');
 			error.value = '';
 			orgs.value = list;
-			pending.value = keys?.pending ?? null;
+			pending.value = keys.pending ?? null;
 			if (pending.value) {
 				waitFor ??= pending.value.keyId;
 				substituted.value = !!own && !verified.value;
 				return;
 			}
-			if (keys && waitFor !== undefined && keys.keyId === waitFor) {
+			if (waitFor !== undefined && keys.keyId === waitFor) {
 				// Approved, but for another key than this device's: warn.
 				substituted.value =
 					!!own && toB64(keys.publicKey) !== own.publicKey;
@@ -122,6 +125,12 @@
 					<p>{{ t('recovery.readFingerprint') }}</p>
 					<Fingerprint :public-key="own!.publicKey" />
 				</template>
+				<Alert
+					v-else-if="recovery.keyNotStored"
+					status="warn"
+					data-testid="key-not-stored"
+					>{{ t('recovery.keyNotStored') }}</Alert
+				>
 				<Alert v-else status="info" data-testid="other-device">{{
 					t('recovery.otherDevice')
 				}}</Alert>

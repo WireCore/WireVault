@@ -136,7 +136,11 @@ test('a blocking item is named and a manager can delete it permanently', async (
 test('an item that does not open is named by id; non-managers cannot delete it', async () => {
 	const items = useItemsStore();
 	items.vaults = [{ id: 'v1', role: 'write' }] as never;
-	items.unreadable.set('i9', { revision: 1, deletedAt: '2026-01-01' });
+	items.unreadable.set('i9', {
+		vaultId: 'v1',
+		revision: 1,
+		deletedAt: '2026-01-01',
+	});
 	fail(itemError('i9'));
 	const w = await mountIt({ kind: 'vault', id: 'v1', showError: true });
 	expect(w.get('[data-testid="rotation-error"]').text()).toContain('i9');

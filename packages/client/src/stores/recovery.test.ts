@@ -198,6 +198,10 @@ test('storage that refuses the pending key still sends the requests and shows th
 	}
 	expect(api.requestRecovery).toHaveBeenCalledOnce();
 	expect(vault.recoveryCodes).toHaveLength(8);
+	// The wait view says so after the codes.
+	expect(recovery.keyNotStored).toBe(true);
+	await recovery.requestThroughOrgs(STRONG, ['o1']);
+	expect(recovery.keyNotStored).toBe(false);
 });
 
 test('unlocking with the old password while a key is pending shows the banner; cancel deletes the pending key', async () => {

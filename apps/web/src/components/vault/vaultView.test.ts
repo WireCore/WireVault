@@ -23,6 +23,8 @@ vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import VaultView from '../../views/VaultView.vue';
+import SuspendedOrgAlert from '../org/SuspendedOrgAlert.vue';
+import WireCloudNotices from './WireCloudNotices.vue';
 import { useItemsStore, type Meta } from '@wirevault/client/stores/items';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useSessionStore } from '@wirevault/client/stores/session';
@@ -320,7 +322,7 @@ test('unknown type without a value still shows the notice; boolean false shows N
 
 test('unreadable item shows the notice and opens no detail', async () => {
 	useItemsStore().unreadable = new Map([
-		['broken', { revision: 1, deletedAt: null }],
+		['broken', { vaultId: 'v1', revision: 1, deletedAt: null }],
 	]);
 	put(item('note', 'Fine'));
 	const { wrapper } = await mountVault();
@@ -479,8 +481,11 @@ test('a load error offers "try again" and a second attempt fills the view', asyn
 test('unreadable items can be moved to the trash and, there, deleted permanently', async () => {
 	const items = useItemsStore();
 	items.unreadable = new Map([
-		['live', { revision: 1, deletedAt: null }],
-		['dead', { revision: 2, deletedAt: '2026-02-01T00:00:00Z' }],
+		['live', { vaultId: 'v1', revision: 1, deletedAt: null }],
+		[
+			'dead',
+			{ vaultId: 'v1', revision: 2, deletedAt: '2026-02-01T00:00:00Z' },
+		],
 	]);
 	const trash = vi.spyOn(items, 'trash').mockResolvedValue(undefined);
 	const purge = vi.spyOn(items, 'purge').mockResolvedValue(undefined);
@@ -586,6 +591,32 @@ test('wirecloud: a banner per suspended org and for the private area, no writes 
 	expect(wrapper.find('[data-testid=edit]').exists()).toBe(false);
 	expect(wrapper.find('[data-testid=trash]').exists()).toBe(false);
 	expect(wrapper.find('[data-testid=vault-new-o1]').exists()).toBe(false);
+});
+
+test('wirecloud: without anything to say the notices take no space', async () => {
+	useItemsStore().wirecloud = {
+		privateSuspended: false,
+		privateLimits: {},
+		refusedOrgs: [],
+	};
+	const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } });
+	const notices = mount(WireCloudNotices, { global: { plugins: [i18n] } });
+	expect(notices.find('div').exists()).toBe(false);
+	useItemsStore().wirecloud!.refusedOrgs = [{ orgId: 'o9', name: 'Globex' }];
+	await flushPromises();
+	expect(notices.find('[data-testid=refused-o9]').exists()).toBe(true);
+});
+
+test('a suspended org without its read-only end says so without a date', () => {
+	const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } });
+	const alert = mount(SuspendedOrgAlert, {
+		props: { org: { id: 'o1', name: 'Acme' } },
+		global: { plugins: [i18n] },
+	});
+	expect(alert.text()).toBe(
+		en.wirecloud.suspendedOrgNoDate.replace('{name}', 'Acme')
+	);
+	expect(alert.text()).not.toContain('Invalid Date');
 });
 
 test('local mode: no WireCloud banners and the vault stays writable', async () => {

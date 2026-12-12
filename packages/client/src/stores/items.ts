@@ -65,7 +65,11 @@ export type VaultInfo = {
 	suspended?: boolean;
 };
 /// An item that does not open: trash and purge need only its revision.
-export type UnreadableItem = { revision: number; deletedAt: string | null };
+export type UnreadableItem = {
+	vaultId: string;
+	revision: number;
+	deletedAt: string | null;
+};
 /// A private vault whose grant only a sealed account key opens; `data`: the
 /// own data vault.
 export type LockedVault = {
@@ -700,6 +704,7 @@ export const useItemsStore = defineStore('items', () => {
 						// A record that does not open is left out.
 						if (!isData.has(i.vaultId))
 							next.unreadable.set(i.id, {
+								vaultId: i.vaultId,
 								revision: i.revision,
 								deletedAt: i.deletedAt,
 							});
@@ -1035,7 +1040,8 @@ export const useItemsStore = defineStore('items', () => {
 			call(id, (broken ?? item!).revision)
 		);
 		if (mine !== epoch) return;
-		if (broken) unreadable.value.set(id, { revision, deletedAt });
+		if (broken)
+			unreadable.value.set(id, { ...broken, revision, deletedAt });
 		else items.value.set(id, { ...item!, revision, deletedAt });
 	}
 
@@ -1126,7 +1132,13 @@ export const useItemsStore = defineStore('items', () => {
 		const ids = [...items.value.values()]
 			.filter((i) => i.deletedAt && canWrite(vaults.value, i.vaultId))
 			.map((i) => i.id);
-		for (const [id, u] of unreadable.value) if (u.deletedAt) ids.push(id);
+		// Unreadable ones too, but not in a suspended vault (409 WC-SUS).
+		for (const [id, u] of unreadable.value)
+			if (
+				u.deletedAt &&
+				!vaults.value.find((v) => v.id === u.vaultId)?.suspended
+			)
+				ids.push(id);
 		let failed = 0;
 		for (const id of ids)
 			try {

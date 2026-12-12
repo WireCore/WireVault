@@ -1,7 +1,13 @@
 <script setup lang="ts">
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, CopyButton } from '@wirecore/wirelayer-vue';
+	import {
+		Alert,
+		Button,
+		CopyButton,
+		Dialog,
+		DialogContent,
+	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import {
@@ -20,7 +26,8 @@
 	const vault = useVaultStore();
 
 	const provisioner = ref<ProvisionerDto | null>(null);
-	// Shown once, right after creating.
+	// Shown once, right after creating, in a dialog that keeps it (in memory
+	// only) until it is closed.
 	const token = ref('');
 	const error = ref('');
 	const busy = ref(false);
@@ -63,12 +70,12 @@
 				);
 				token.value = created.setupToken;
 			} catch (e) {
-				// PV-EX: someone else created it meanwhile; show it and refresh.
-				if (errorCode(e) === 'PV-EX') {
-					await load();
-					emit('changed');
-				}
-				throw e;
+				// PV-EX: someone else created it meanwhile; the refreshed
+				// status shows it, no message beside it.
+				if (errorCode(e) !== 'PV-EX') throw e;
+				await load();
+				emit('changed');
+				return;
 			}
 			await load();
 			emit('changed');
@@ -89,14 +96,23 @@
 			@cancel="pending = null"
 		/>
 
-		<template v-if="token">
-			<p>{{ t('orgs.provisioner.tokenHint') }}</p>
-			<code data-testid="provisioner-command">{{ command }}</code>
-			<CopyButton
-				:value="command"
-				:label="t('orgs.provisioner.copyCommand')"
-			/>
-		</template>
+		<Dialog :open="!!token" @update:open="$event || (token = '')">
+			<DialogContent :title="t('orgs.provisioner.title')">
+				<div class="flex flex-col gap-2">
+					<p>{{ t('orgs.provisioner.tokenHint') }}</p>
+					<code data-testid="provisioner-command">{{ command }}</code>
+					<CopyButton
+						:value="command"
+						:label="t('orgs.provisioner.copyCommand')"
+					/>
+				</div>
+				<template #footer>
+					<Button @click="token = ''">{{
+						t('orgs.provisioner.done')
+					}}</Button>
+				</template>
+			</DialogContent>
+		</Dialog>
 
 		<template v-if="provisioner">
 			<p data-testid="provisioner-status">
@@ -104,9 +120,17 @@
 				{{
 					provisioner.setUp
 						? t('orgs.provisioner.setUp')
-						: t('orgs.provisioner.waiting')
+						: provisioner.setupExpired
+							? t('orgs.provisioner.expired')
+							: t('orgs.provisioner.waiting')
 				}}
 			</p>
+			<Alert
+				v-if="provisioner.setupExpired"
+				status="warn"
+				data-testid="provisioner-expired"
+				>{{ t('orgs.provisioner.expiredHint') }}</Alert
+			>
 			<p>
 				{{ t('orgs.provisioner.fingerprint') }}:
 				<Fingerprint :public-key="provisioner.membershipPublicKey" />

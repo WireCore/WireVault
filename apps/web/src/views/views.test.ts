@@ -181,6 +181,17 @@ test('wirecloud mode: the login page has only the WireCloud button, which starts
 	expect(signIn).not.toHaveBeenCalled();
 });
 
+test('wirecloud mode: the sign-in button is busy while the sign-in starts, a second click sends nothing', async () => {
+	sso.mockReturnValue(new Promise(() => {}));
+	const wrapper = await mountView(LoginView, '/login', 'en', wirecloud);
+	const button = wrapper.get('button');
+	await button.trigger('click');
+	await button.trigger('click');
+	await flushPromises();
+	expect(sso).toHaveBeenCalledOnce();
+	expect(button.attributes('aria-busy')).toBe('true');
+});
+
 test('wirecloud mode: a refusal reason from WireCloud is shown in words, an unknown one generically', async () => {
 	const no = await mountView(
 		LoginView,

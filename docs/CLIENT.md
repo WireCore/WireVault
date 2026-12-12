@@ -1929,15 +1929,16 @@ provisioner was removed). It ends then instead of trying again.
 
 ### Endpoints (2c2)
 
-| Method | Path                       | Who                        | Body                   | Success                                                    |
-| ------ | -------------------------- | -------------------------- | ---------------------- | ---------------------------------------------------------- |
-| POST   | `/orgs/:orgId/provisioner` | owner, admin; proof, fresh | none                   | `201 { memberId, setupToken }`                             |
-| GET    | `/orgs/:orgId/provisioner` | owner, admin; proof        | none                   | `200 { memberId, setUp, membershipPublicKey, lastSeenAt }` |
-| POST   | `/service/setup`           | no session (setup token)   | `{ token, publicKey }` | `201 { userId, orgId, memberId, apiToken }`                |
-| POST   | `/service/session`         | no session (API token)     | `{ token }`            | `201 { sessionToken, userId, orgId, memberId, keyId }`     |
+| Method | Path                       | Who                        | Body                   | Success                                                                  |
+| ------ | -------------------------- | -------------------------- | ---------------------- | ------------------------------------------------------------------------ |
+| POST   | `/orgs/:orgId/provisioner` | owner, admin; proof, fresh | none                   | `201 { memberId, setupToken }`                                           |
+| GET    | `/orgs/:orgId/provisioner` | owner, admin; proof        | none                   | `200 { memberId, setUp, setupExpired, membershipPublicKey, lastSeenAt }` |
+| POST   | `/service/setup`           | no session (setup token)   | `{ token, publicKey }` | `201 { userId, orgId, memberId, apiToken }`                              |
+| POST   | `/service/session`         | no session (API token)     | `{ token }`            | `201 { sessionToken, userId, orgId, memberId, keyId }`                   |
 
 `GET /orgs/:orgId/members` marks the provisioner with `service: true`.
-`lastSeenAt` is the `updatedAt` of its newest session; better-auth refreshes
+`setupExpired` is true while it is not set up and its setup token has run
+out (24 h): remove it and create it again. `lastSeenAt` is the `updatedAt` of its newest session; better-auth refreshes
 it about once a day, so it can be up to a day behind.
 
 ### Errors (2c2)

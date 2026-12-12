@@ -90,7 +90,7 @@
 		"SEALED_KEY_INVALID": "Die Daten des Servers zum alten Schlüssel passen nicht. Es wurde nichts geändert.",
 		"K-SEAL": "Gesperrte Daten eines älteren Kontoschlüssels müssen zuerst zurückgeholt oder aufgegeben werden.",
 		"K-SET": "Deine Zugriffe haben sich zwischendurch geändert. Versuche es erneut.",
-		"ROTATE_UNKNOWN": "Es ist nicht sicher, ob dein Kontoschlüssel erneuert wurde, darum wurde dieses Gerät gesperrt. Entsperre erneut mit deinem Master-Passwort und erzeuge danach in den Einstellungen neue Recovery-Codes.",
+		"ROTATE_UNKNOWN": "Dein Kontoschlüssel wurde vielleicht erneuert, darum wurde dieses Gerät gesperrt. Entsperre erneut mit deinem Master-Passwort. Wurden dir gerade neue Recovery-Codes angezeigt, gelten diese; sonst erzeuge in den Einstellungen neue.",
 		"ROTATION_BUSY": "Auf diesem Gerät werden gerade Schlüssel rotiert. Versuche es gleich noch einmal.",
 		"ROTATE_UNREADABLE": "Einige deiner Schlüssel lassen sich mit deinem Kontoschlüssel nicht öffnen. Es wurde nichts geändert.",
 		"CONFLICT": "Jemand hat das inzwischen geändert. Es wurde neu geladen: versuche es noch einmal.",

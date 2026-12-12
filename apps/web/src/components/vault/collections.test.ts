@@ -295,7 +295,11 @@ test('collection filter never shows items outside the store', async () => {
 	// Metas of items this user does not have (D31) and an unreadable item.
 	items.metas.set('ghost', meta(['c1']));
 	items.orgMetas.set('ghost2', { collections: ['oc1'] });
-	items.unreadable.set('broken', { revision: 1, deletedAt: null });
+	items.unreadable.set('broken', {
+		vaultId: 'v1',
+		revision: 1,
+		deletedAt: null,
+	});
 	items.metas.set('broken', meta(['c1']));
 	await mountVault();
 	await click('[data-testid=collection-c1]');

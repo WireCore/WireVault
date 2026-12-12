@@ -509,6 +509,12 @@ test('the notice shows the org fingerprint and the state; the settings switch is
 		}),
 	});
 	expect(waiting.wrapper.text()).toContain(en.orgs.recoverySettingUp);
+	// A stale org key is being renewed, not set up.
+	const renewing = await mountIt(RecoveryNotice, {
+		org: { ...on, orgKey: { ...on.orgKey!, stale: true } },
+	});
+	expect(renewing.wrapper.text()).toContain(en.orgs.recoveryRenewing);
+	expect(de.orgs.recoveryRenewing).toBe('wird erneuert');
 	const off = await mountIt(RecoveryNotice, { org: base() });
 	expect(off.wrapper.find('[data-testid=recovery-notice]').exists()).toBe(
 		false
@@ -590,15 +596,30 @@ test('creating shows the setup command once', async () => {
 	await wrapper.find('[data-testid=provisioner-create]').trigger('click');
 	await flushPromises();
 	expect(org.createProvisioner).toHaveBeenCalledWith('o1');
-	expect(wrapper.find('[data-testid=provisioner-command]').text()).toBe(
+	// In a dialog, which keeps it (in memory only) until it is closed.
+	const dialog = document.querySelector('[role=dialog]')!;
+	expect(
+		dialog.querySelector('[data-testid=provisioner-command]')!.textContent
+	).toBe(
 		`wirevault provision init --server ${window.location.origin} --token tok123`
 	);
-	expect(wrapper.text()).toContain(en.orgs.provisioner.tokenHint);
+	expect(dialog.textContent).toContain(en.orgs.provisioner.tokenHint);
 	expect(wrapper.text()).toContain(en.orgs.provisioner.waiting);
 	expect(wrapper.emitted('changed')).toHaveLength(1);
-	expect(wrapper.find('button[aria-label]').attributes('aria-label')).toBe(
-		en.orgs.provisioner.copyCommand
-	);
+	expect(
+		dialog.querySelector(
+			`button[aria-label="${en.orgs.provisioner.copyCommand}"]`
+		)
+	).not.toBeNull();
+	expect(
+		JSON.stringify({ ...localStorage, ...sessionStorage })
+	).not.toContain('tok123');
+	[...dialog.querySelectorAll('button')]
+		.find((b) => b.textContent.trim() === en.orgs.provisioner.done)!
+		.click();
+	await flushPromises();
+	expect(document.body.textContent).not.toContain('tok123');
+	wrapper.unmount();
 	// Once: a fresh panel (reload of the status) does not know the token.
 	org.getProvisioner.mockResolvedValue({
 		memberId: 'p',
@@ -630,6 +651,26 @@ test('PV-EX on creating shows the existing provisioner and refreshes', async () 
 	expect(wrapper.find('[data-testid=provisioner-status]').exists()).toBe(
 		true
 	);
+	// The refreshed status says it all: no PV-EX message beside it.
+	expect(wrapper.find('[data-testid=provisioner-error]').exists()).toBe(
+		false
+	);
+});
+
+test('an expired setup token shows as expired, with the way out', async () => {
+	org.getProvisioner.mockResolvedValue({
+		memberId: 'p',
+		setUp: false,
+		setupExpired: true,
+		membershipPublicKey: null,
+		lastSeenAt: null,
+	});
+	const { wrapper } = await mountIt(ProvisionerSettings, { orgId: 'o1' });
+	expect(wrapper.find('[data-testid=provisioner-status]').text()).toContain(
+		en.orgs.provisioner.expired
+	);
+	expect(wrapper.text()).toContain(en.orgs.provisioner.expiredHint);
+	expect(de.orgs.provisioner.expiredHint).toContain('neu an');
 });
 
 test('an existing provisioner shows status, fingerprint and last seen', async () => {

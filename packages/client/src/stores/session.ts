@@ -55,8 +55,10 @@ export const useSessionStore = defineStore('session', () => {
 		instance.value = response.ok
 			? ((await response.json()) as Instance)
 			: null;
-		// Only needed to tell whether the router must send the user to the setup.
+		// Only needed to tell whether the router must send the user to the
+		// setup; `wirecloud` mode has no local factors (403).
 		if (
+			!wirecloud.value &&
 			user.value &&
 			instance.value?.require2fa &&
 			!user.value.twoFactorEnabled

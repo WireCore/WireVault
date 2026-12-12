@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { errorCode } from '../lib/errors';
+import { singleFlight } from '../lib/singleFlight';
 import * as teamApi from '../lib/teamApi';
 import type { TeamGrantBody, TeamKeyBody } from '../lib/teamApi';
 import { uuidv7 } from '../lib/uuid';
@@ -218,6 +219,10 @@ export const useTeamsStore = defineStore('teams', () => {
 		return id;
 	}
 
+	// A second sync waits for a key creation still running for the same team
+	// instead of sending it again (409).
+	const creating = singleFlight();
+
 	/// For `orgs.afterSync`: an owner or admin creates the key of a team
 	/// without one. 409 T-KE means another client was first.
 	async function createMissingKeys() {
@@ -226,8 +231,10 @@ export const useTeamsStore = defineStore('teams', () => {
 		for (const team of list.value) {
 			if (team.status !== 'needs-team-key') continue;
 			try {
-				await withNewKey(team.id, team.orgId, (key) =>
-					proven(() => teamApi.putTeamKeys(team.id, key))
+				await creating(team.id, () =>
+					withNewKey(team.id, team.orgId, (key) =>
+						proven(() => teamApi.putTeamKeys(team.id, key))
+					)
 				);
 				changed = true;
 			} catch (error) {

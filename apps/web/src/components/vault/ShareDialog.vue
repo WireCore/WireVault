@@ -136,9 +136,13 @@
 		run(() =>
 			proven(() => updateGrant(props.vaultId, g.id, next as VaultRole))
 		);
+	// Then a sync: the vault key is stale now, and the rotation starts there.
 	const remove = async (g: MemberGrant | TeamGrant) =>
 		(await sure(g, 'vault.share.selfRemove')) &&
-		run(() => proven(() => revokeGrant(props.vaultId, g.id)));
+		run(async () => {
+			await proven(() => revokeGrant(props.vaultId, g.id));
+			await items.load();
+		});
 </script>
 
 <template>
