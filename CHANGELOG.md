@@ -98,6 +98,19 @@ All notable changes to WireVault are documented here. The format follows
 - Sharing a vault with a member names the member's membership key
   (`membershipKeyId` in `POST /api/v1/vaults/:id/grants`).
 
+### Fixed
+
+- Cleanup after Phase 3 ("Aufräumen nach Phase 3"): about 260 small points
+  parked from 2c to 3 are fixed, found already done, or documented as
+  accepted. Visible changes: a suspended WireCloud organisation stays readable
+  for at most 30 days, then its members become dormant (`403 WC-END` until
+  then, `readOnlyUntil` in the sync and a "read only until" banner); signing
+  out in WireCloud mode also ends the WireCloud session; a request with an
+  unsupported content type answers `415 V-IP` instead of 500; an unknown
+  recovery request is `404 RC-NF`; a membership key rotation sends the vault
+  grants in pages; the CI builds the CLI and the extension packages; the e2e
+  suites refuse to run at the same time on their shared database.
+
 ## [0.1.0] - 2026-12-09
 
 First release: web client and server.
