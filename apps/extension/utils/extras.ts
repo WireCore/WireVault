@@ -1,6 +1,8 @@
 import { getDomain } from 'tldts';
 import {
 	isHttpDowngrade,
+	pairingCode,
+	unwrapExtensionUnlock,
 	urlMatches,
 	type MatchMode,
 } from '@wirevault/core-wasm';
@@ -22,4 +24,7 @@ export const extras = {
 			getDomain(host, { allowPrivateDomains: true })
 		),
 	isHttpDowngrade,
+	// Pairing with and unlocking through the desktop app (utils/desktop.ts).
+	pairingCode,
+	unwrapExtensionUnlock,
 };

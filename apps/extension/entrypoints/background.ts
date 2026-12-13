@@ -31,12 +31,30 @@ import {
 	confirmPasskey,
 	switchOff,
 } from '@@/utils/passkeys';
-import { onServer, receiveConnect, receiveHello } from '@@/utils/session';
+import { viaDesktop, watchLock } from '@@/utils/desktop';
+import {
+	connection,
+	onServer,
+	receiveConnect,
+	receiveHello,
+} from '@@/utils/session';
 import { forgetWaiting, notifyUnlocked, openUnlock } from '@@/utils/unlockFlow';
-import { watchKey } from '@@/utils/unlocked';
-import { opened, startClient, sync } from '@@/utils/vault';
+import { isUnlocked, watchKey } from '@@/utils/unlocked';
+import { lock, opened, startClient, sync } from '@@/utils/vault';
 
 const SYNC = 'sync';
+
+// While unlocked through the desktop app: its lock locks here too. A
+// stopped service worker loses the port; the next start opens it again.
+let stopWatching = () => {};
+async function watchDesktop(unlocked: boolean) {
+	stopWatching();
+	stopWatching = () => {};
+	if (!unlocked) return void (await viaDesktop.removeValue());
+	const current = await connection.getValue();
+	if (!current || !(await viaDesktop.getValue())) return;
+	stopWatching = await watchLock(current, () => void lock());
+}
 
 // Syncing in the background (fulfils key requests, BAUPLAN 6.4); failures
 // (offline, a locked vault) wait for the next alarm.
@@ -192,7 +210,11 @@ export default defineBackground(() => {
 			extras
 		)
 	);
+	void isUnlocked()
+		.then(watchDesktop)
+		.catch(() => {});
 	watchKey((unlocked) => {
+		void watchDesktop(unlocked).catch(() => {});
 		if (unlocked) {
 			// Every 5 minutes while unlocked, and now.
 			void browser.alarms.create(SYNC, { periodInMinutes: 5 });

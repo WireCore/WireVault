@@ -25,10 +25,11 @@ vi.mock('@wirevault/client/stores/items', () => ({
 	useItemsStore: () => store,
 }));
 vi.mock('../utils/idb', () => import('./idbMemory'));
-const vault = vi.hoisted(() => ({ open: true }));
+const vault = vi.hoisted(() => ({ open: true, lock: vi.fn() }));
 vi.mock('../utils/vault', async () => {
 	const { extras } = await import('../utils/extras');
 	return {
+		lock: vault.lock,
 		opened: async () => vault.open,
 		sync: async () => true,
 		startClient: () => {},
@@ -386,4 +387,49 @@ test('the autofill script starts with the page (its input recorder comes before 
 		expect.objectContaining({ id: 'autofill', runAt: 'document_start' }),
 	]);
 	expect(register).not.toHaveBeenCalled();
+});
+
+test('unlocked through the desktop app, the background locks when the app locks', async () => {
+	const posted: unknown[] = [];
+	let answer: (message: { id: number }) => void = () => {};
+	Object.assign(fakeBrowser.permissions, { contains: async () => true });
+	Object.assign(fakeBrowser.tabs, { sendMessage: async () => {} });
+	Object.assign(fakeBrowser.runtime, {
+		connectNative: () => ({
+			onMessage: {
+				addListener: (f: (m: object) => void) =>
+					(answer = (m) =>
+						f({ v: 1, id: m.id, ok: true, locked: true })),
+			},
+			onDisconnect: { addListener: () => {} },
+			postMessage: (m: { id: number }) => posted.push(m),
+			disconnect: () => {},
+		}),
+	});
+	const { connection } = await import('../utils/session');
+	const { viaDesktop } = await import('../utils/desktop');
+	const { saveKey } = await import('../utils/unlocked');
+	await connection.setValue({
+		server: SERVER,
+		token: 't',
+		sessionId: 's1',
+		userId: 'u1',
+	});
+	// Unlocked with the password: no port.
+	await saveKey(new Uint8Array(32).fill(1));
+	await new Promise((done) => setTimeout(done, 10));
+	expect(posted).toEqual([]);
+	await fakeBrowser.storage.session.remove('unlocked');
+	await new Promise((done) => setTimeout(done, 10));
+	// Through the app.
+	await viaDesktop.setValue(true);
+	await saveKey(new Uint8Array(32).fill(1));
+	await vi.waitFor(() =>
+		expect(posted).toMatchObject([
+			{ op: 'extension.lock', server: SERVER, userId: 'u1' },
+		])
+	);
+	expect(vault.lock).not.toHaveBeenCalled();
+	answer(posted[0] as { id: number });
+	await vi.waitFor(() => expect(vault.lock).toHaveBeenCalled());
 });

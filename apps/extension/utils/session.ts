@@ -4,6 +4,7 @@ import { revokeSession } from '@wirevault/client/lib/sessionApi';
 import { pagesOf } from './candidates';
 import { acceptConnect, hostPattern } from './connect';
 import { idbItem } from './idb';
+import { unpair } from './desktop';
 import { cache } from './offline';
 import { clearKey } from './unlocked';
 
@@ -134,6 +135,8 @@ export async function disconnect() {
 	await clearKey();
 	const current = await connection.getValue();
 	if (current) {
+		// The pairing belongs to the account.
+		await unpair(current).catch(() => {});
 		use(current);
 		// Already ended or unreachable: forget it locally all the same.
 		await revokeSession(current.sessionId).catch(() => {});

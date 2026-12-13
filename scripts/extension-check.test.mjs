@@ -17,3 +17,9 @@ test('host_permissions, localhost and the test route are found', () => {
 		1
 	);
 });
+
+test('the development key is found', () => {
+	assert.deepEqual(storeProblems(JSON.stringify({ key: 'MIIB' }), []), [
+		'manifest has key',
+	]);
+});

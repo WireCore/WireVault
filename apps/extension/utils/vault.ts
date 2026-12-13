@@ -10,6 +10,7 @@ import { useItemsStore } from '@wirevault/client/stores/items';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import { touch } from './autoLock';
+import { keyFromDesktop, viaDesktop } from './desktop';
 import { i18n } from './i18n';
 import { cachedFetch } from './offline';
 import { connection, use, type Connection } from './session';
@@ -24,6 +25,8 @@ let backend: CryptoBackend | undefined;
 let startBackend: () => CryptoBackend;
 const call = <T>(type: string, ...args: unknown[]) =>
 	(backend ??= startBackend())<T>({ type, args });
+/// A request to this context's crypto backend (utils/desktop.ts).
+export const core = call;
 
 // The extension calls /api/v1 only: /api/auth refuses bearer tokens (PV-SVC).
 const refused = () =>
@@ -46,6 +49,8 @@ export function startClient(createBackend: () => CryptoBackend) {
 		onUnauthenticated: () => void clearKey(),
 		authClient: noAuth,
 		translate: (key) => i18n.global.t(key),
+		// The extension locks by itself (alarms, idle), not the page.
+		autoLock: false,
 		createCryptoBackend: () => (backend ??= startBackend()),
 		fetch: cachedFetch,
 	});
@@ -127,6 +132,29 @@ export async function unlock(masterPassword: string) {
 		void Promise.resolve(cryptoApi.releaseKey(handle)).catch(() => {});
 		await clearKey();
 		throw error;
+	}
+	await touch();
+}
+
+/// Popup: opens the vault with the account key the desktop app hands over
+/// (utils/desktop.ts), proves it for this session like `unlock`, and hands
+/// it to the other contexts. DESKTOP_*: the app refused or is not there.
+export async function unlockWithDesktop() {
+	const current = await connection.getValue();
+	if (!current) throw new Error('A-NA');
+	signedIn(current);
+	const key = await keyFromDesktop(current);
+	try {
+		await useVaultStore().unlockWithKey(key);
+		// Before the key: the background starts watching the app's lock.
+		await viaDesktop.setValue(true);
+		await saveKey(key);
+	} catch (error) {
+		await viaDesktop.removeValue();
+		await clearKey();
+		throw error;
+	} finally {
+		key.fill(0);
 	}
 	await touch();
 }

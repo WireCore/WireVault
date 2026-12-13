@@ -22,6 +22,7 @@
 	} from '@@/utils/passkeys';
 	import { askAgain, neverHosts } from '@@/utils/never';
 	import { lock, urlMatches } from '@@/utils/vault';
+	import DesktopPairing from './DesktopPairing.vue';
 
 	// The unlocked vault: search, the current page's items first, details.
 	const props = defineProps<{ server: string; offline: boolean }>();
@@ -250,6 +251,7 @@
 					</li>
 				</ul>
 			</section>
+			<DesktopPairing />
 			<Checkbox v-model:checked="passkeys" data-testid="passkeys-on">{{
 				t('passkeysOn')
 			}}</Checkbox>
