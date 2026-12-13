@@ -72,9 +72,22 @@
 				"failed": "The desktop integration could not start ({address})."
 			}
 		},
+		"extension": {
+			"title": "Browser extension",
+			"text": "While the app is unlocked, the WireVault extension in your browser unlocks through it, without the master password. Pair the extension with the app once: start pairing in the extension, both show the same six-digit code, and you confirm it here. When you lock the app, an extension unlocked this way locks too.",
+			"enable": "Work with the browser extension",
+			"noKeystore": "This system has no keyring. Without one the app cannot store its pairing key safely, so you cannot pair the extension.",
+			"mode": "Unlocking the extension",
+			"ask": "Ask every time",
+			"trust": "Trust the paired extension",
+			"trustNote": "With “Trust the paired extension” a paired extension unlocks without asking while the app is unlocked. The setting and the pairings apply only on this device and for this account.",
+			"paired": "Paired extensions",
+			"none": "None yet.",
+			"unpair": "Unpair"
+		},
 		"tray": {
 			"title": "Close to tray",
-			"text": "When you close the window, WireVault keeps running in the tray while the SSH agent or the desktop integration is on. Otherwise the app quits. In the tray you open, lock or quit it."
+			"text": "When you close the window, WireVault keeps running in the tray while the SSH agent, the desktop integration or the work with the browser extension is on. Otherwise the app quits. In the tray you open, lock or quit it."
 		},
 		"updates": {
 			"title": "Updates",
@@ -137,6 +150,14 @@
 		"item": "Item",
 		"field": "Field",
 		"untilLockList": "“Until locked” covers lists by this program until the vault locks.",
-		"untilLockRead": "“Until locked” covers fields of this item that this program reads, until the vault locks. Other items ask again."
+		"untilLockRead": "“Until locked” covers fields of this item that this program reads, until the vault locks. Other items ask again.",
+		"browser": "Browser",
+		"code": "Code",
+		"pairTitle": "Pair the browser extension?",
+		"pairText": "Compare the code with the one the extension shows. Only pair if both are the same and you just started pairing yourself.",
+		"pair": "Pair",
+		"unlockTitle": "Unlock the browser extension?",
+		"unlockText": "Your paired extension wants to unlock with your account key. Only allow it if you just started this yourself.",
+		"unlock": "Unlock"
 	}
 }

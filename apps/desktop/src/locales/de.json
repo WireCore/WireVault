@@ -72,9 +72,22 @@
 				"failed": "Die Desktop-Integration ließ sich nicht starten ({address})."
 			}
 		},
+		"extension": {
+			"title": "Browser-Extension",
+			"text": "Ist die App entsperrt, entsperrt sich die WireVault-Extension in deinem Browser über sie, ohne Master-Passwort. Dafür koppelst du die Extension einmal mit der App: Du startest die Kopplung in der Extension, beide zeigen denselben sechsstelligen Code, und du bestätigst ihn hier. Sperrst du die App, sperrt sich eine so entsperrte Extension mit.",
+			"enable": "Mit der Browser-Extension zusammenarbeiten",
+			"noKeystore": "Auf diesem System gibt es keinen Schlüsselspeicher. Ohne ihn kann die App ihren Kopplungsschlüssel nicht sicher ablegen, deshalb kannst du die Extension nicht koppeln.",
+			"mode": "Entsperren der Extension",
+			"ask": "Jedes Mal fragen",
+			"trust": "Gekoppelter Extension vertrauen",
+			"trustNote": "Mit „Gekoppelter Extension vertrauen“ entsperrt sich eine gekoppelte Extension ohne Rückfrage, solange die App entsperrt ist. Die Einstellung und die Kopplungen gelten nur auf diesem Gerät und für dieses Konto.",
+			"paired": "Gekoppelte Extensions",
+			"none": "Noch keine.",
+			"unpair": "Entkoppeln"
+		},
 		"tray": {
 			"title": "Schließen ins Tray",
-			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent oder die Desktop-Integration an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
+			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder die Zusammenarbeit mit der Browser-Extension an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
 		},
 		"updates": {
 			"title": "Updates",
@@ -137,6 +150,14 @@
 		"item": "Eintrag",
 		"field": "Feld",
 		"untilLockList": "„Bis zum Sperren“ gilt für Listen dieses Programms, bis der Tresor sperrt.",
-		"untilLockRead": "„Bis zum Sperren“ gilt für Felder dieses Eintrags, die dieses Programm liest, bis der Tresor sperrt. Andere Einträge fragen wieder."
+		"untilLockRead": "„Bis zum Sperren“ gilt für Felder dieses Eintrags, die dieses Programm liest, bis der Tresor sperrt. Andere Einträge fragen wieder.",
+		"browser": "Browser",
+		"code": "Code",
+		"pairTitle": "Browser-Extension koppeln?",
+		"pairText": "Vergleich den Code mit dem, den die Extension zeigt. Koppel nur, wenn beide gleich sind und du die Kopplung gerade selbst gestartet hast.",
+		"pair": "Koppeln",
+		"unlockTitle": "Browser-Extension entsperren?",
+		"unlockText": "Deine gekoppelte Extension möchte sich mit deinem Kontoschlüssel entsperren. Gib das nur frei, wenn du es gerade selbst ausgelöst hast.",
+		"unlock": "Entsperren"
 	}
 }

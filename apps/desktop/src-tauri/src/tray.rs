@@ -10,7 +10,8 @@ use crate::EVENT_LOCK;
 use crate::idle::AutoLock;
 
 /// What keeps running with the window closed: the SSH agent sets its flag
-/// (`agent_enable`), the local socket the other (`ipc_enable`).
+/// (`agent_enable`), the local socket the other (`ipc_enable`,
+/// `ipc_extension`).
 #[derive(Default)]
 pub struct Background {
     pub ssh_agent: AtomicBool,

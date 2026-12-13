@@ -19,10 +19,15 @@ import {
 	type Decision,
 	type IpcRequest,
 } from './ipcStore';
-import { resetForTests, session } from '../session';
+import { disconnect, resetForTests, session } from '../session';
+import { extension, setTrust } from './extension';
 
+const exported = vi.hoisted(() => ({ bytes: new Uint8Array(0) }));
 vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
-	cryptoApi: { lockAll: vi.fn(async () => {}) },
+	cryptoApi: {
+		lockAll: vi.fn(async () => {}),
+		exportKey: vi.fn(async () => exported.bytes),
+	},
 }));
 
 const field = (
@@ -373,4 +378,146 @@ test('the switch is per device: on starts the socket, off stops it, and a start 
 	});
 	await setIpcEnabled(false);
 	expect(ipc.status).toMatchObject({ running: false });
+});
+
+// ---- The browser extension's ops.
+
+const PUBLIC = 'ZXh0ZW5zaW9uLWtleQ';
+const pair = (over: Partial<IpcRequest> = {}): IpcRequest =>
+	list({
+		op: 'extension.pair',
+		publicKey: PUBLIC,
+		label: 'Firefox',
+		code: '042137',
+		...over,
+	});
+const unlockRequest = (over: Partial<IpcRequest> = {}): IpcRequest =>
+	list({ op: 'extension.unlock', publicKey: PUBLIC, ...over });
+
+function openKey() {
+	unlock();
+	exported.bytes = new Uint8Array(32).fill(0xfb);
+	vi.spyOn(useVaultStore(), 'unlockedKeys').mockReturnValue({
+		handle: 3,
+		publicKey: new Uint8Array(32),
+		keyId: 1,
+		dataKeyWrap: null,
+	});
+}
+
+test('pairing shows the code and adds the extension only when confirmed', async () => {
+	unlock();
+	await shown(pair());
+	expect(ipc.request?.code).toBe('042137');
+	await answer('deny');
+	expect(answers().at(-1)!.answer).toEqual({ error: 'denied' });
+	expect(extension.settings.pairings).toEqual([]);
+	await shown(pair());
+	await answer('once');
+	expect(answers().at(-1)!.answer).toEqual({ paired: true });
+	expect(extension.settings.pairings).toMatchObject([
+		{ publicKey: PUBLIC, label: 'Firefox' },
+	]);
+	// Per account, in this device's storage.
+	expect(
+		JSON.parse(localStorage.getItem(`wirevault:extension:${a.server}|A`)!)
+	).toMatchObject({ pairings: [{ publicKey: PUBLIC }] });
+	// Paired again: one entry.
+	await shown(pair({ label: 'Firefox 2' }));
+	await answer('once');
+	expect(extension.settings.pairings).toMatchObject([{ label: 'Firefox 2' }]);
+});
+
+test('unlock asks every time by default and hands the account key to Rust, wiped here', async () => {
+	openKey();
+	extension.settings.pairings = [
+		{ id: 'p1', publicKey: PUBLIC, label: 'Firefox', pairedAt: '' },
+	];
+	const bytes = exported.bytes;
+	await shown(unlockRequest());
+	// No "Bis zum Sperren" for the extension.
+	await answer('untilLock');
+	expect(answers().at(-1)!.answer).toEqual({
+		accountKey: Buffer.from(new Uint8Array(32).fill(0xfb)).toString(
+			'base64url'
+		),
+	});
+	expect(bytes.every((b) => b === 0)).toBe(true);
+	await shown(unlockRequest());
+	await answer('deny');
+	expect(answers().at(-1)!.answer).toEqual({ error: 'denied' });
+});
+
+test('"Gekoppelter Extension vertrauen" unlocks a paired extension without a dialog, only while unlocked', async () => {
+	openKey();
+	extension.settings.pairings = [
+		{ id: 'p1', publicKey: PUBLIC, label: 'Firefox', pairedAt: '' },
+	];
+	setTrust(true);
+	expect(
+		Object.keys((await direct(unlockRequest())).answer as object)
+	).toEqual(['accountKey']);
+	// Not paired, or another key: not_found, no dialog either way.
+	expect(
+		(await direct(unlockRequest({ publicKey: 'other' }))).answer
+	).toEqual({ error: 'not_found' });
+	setTrust(false);
+	expect(
+		(await direct(unlockRequest({ publicKey: 'other' }))).answer
+	).toEqual({ error: 'not_found' });
+	setTrust(true);
+	useVaultStore().status = 'locked';
+	await nextTick();
+	expect((await direct(unlockRequest())).answer).toEqual({ error: 'locked' });
+});
+
+test('pairings and the mode are per account and go with its disconnect', async () => {
+	unlock();
+	await shown(pair());
+	await answer('once');
+	setTrust(true);
+	Object.assign(session, b);
+	await nextTick();
+	expect(extension.settings).toEqual({ trust: false, pairings: [] });
+	Object.assign(session, a);
+	await nextTick();
+	expect(extension.settings.trust).toBe(true);
+	expect(extension.settings.pairings).toHaveLength(1);
+});
+
+test('disconnecting deletes the pairings, the mode and the pairing key in the keyring', async () => {
+	unlock();
+	await shown(pair());
+	await answer('once');
+	const stored = `wirevault:extension:${a.server}|${a.userId}`;
+	expect(localStorage.getItem(stored)).toContain(PUBLIC);
+	localStorage.setItem(
+		'wirevault:connection',
+		JSON.stringify({ ...a, sessionId: 's1' })
+	);
+	await disconnect();
+	expect(localStorage.getItem(stored)).toBeNull();
+	expect(calls.find((c) => c.cmd === 'extension_forget')?.args).toEqual(a);
+	expect(session.leftovers).toEqual([]);
+});
+
+test('the extension switch is per device and runs the socket for its ops only', async () => {
+	expect(calls.find((c) => c.cmd === 'ipc_extension')?.args).toEqual({
+		on: false,
+	});
+	const { setExtensionEnabled } = await import('./extension');
+	await setExtensionEnabled(true);
+	expect(extension.enabled).toBe(true);
+	expect(ipc.enabled).toBe(false);
+	expect(localStorage.getItem('wirevault:extension:enabled')).toBe('1');
+	scope.stop();
+	calls = [];
+	scope = effectScope();
+	await scope.run(() => startIpc());
+	expect(calls.find((c) => c.cmd === 'ipc_extension')?.args).toEqual({
+		on: true,
+	});
+	expect(calls.find((c) => c.cmd === 'ipc_enable')?.args).toEqual({
+		on: false,
+	});
 });

@@ -22,6 +22,7 @@ beforeEach(() => {
 		return status(on);
 	});
 	ipc.status = status(false);
+	ipc.enabled = false;
 });
 afterEach(() => {
 	clearMocks();
@@ -66,6 +67,7 @@ test('a running app or a file in the way is reported with the address', async ()
 			error: on ? error : null,
 		});
 		ipc.status = status(false);
+		ipc.enabled = false;
 		const page = await mountSection();
 		await page.get('[data-testid="ipc-enabled"]').trigger('click');
 		await flushPromises();

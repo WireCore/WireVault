@@ -2,8 +2,16 @@
 //! Secret Service): service `com.wirecore.wirevault`, account
 //! `session:<server origin>`. Never on disk otherwise. Without a keyring
 //! nothing is stored and the app connects again on every start.
+//!
+//! Beside it, per account, the app's X25519 pairing key for the browser
+//! extension (`extension-pair:<server origin>:<userId>`, base64url). Without
+//! a keyring there is none, and the extension cannot pair.
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use keyring::{Entry, Error};
+use wirevault_core::crypto::{Secret32, generate_key_pair};
+use zeroize::Zeroizing;
 
 const SERVICE: &str = "com.wirecore.wirevault";
 
@@ -35,10 +43,38 @@ pub fn store(server: &str, token: &str) -> Result<(), String> {
 }
 
 pub fn forget(server: &str) -> Result<(), String> {
-    match entry(server)?.delete_credential() {
+    delete(entry(server)?)
+}
+
+fn delete(entry: Entry) -> Result<(), String> {
+    match entry.delete_credential() {
         Ok(()) | Err(Error::NoEntry) => Ok(()),
         Err(error) => Err(unavailable(error)),
     }
+}
+
+fn pairing_entry(server: &str, user_id: &str) -> Result<Entry, String> {
+    Entry::new(SERVICE, &format!("extension-pair:{server}:{user_id}")).map_err(unavailable)
+}
+
+/// The account's pairing key, made and stored on first use.
+pub fn pairing_key(server: &str, user_id: &str) -> Result<Secret32, String> {
+    let entry = pairing_entry(server, user_id)?;
+    if let Some(stored) = lookup(entry.get_password())? {
+        let stored = Zeroizing::new(stored);
+        let bytes = Zeroizing::new(B64.decode(stored.as_bytes()).map_err(|_| "broken")?);
+        let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| "broken")?;
+        return Ok(key.into());
+    }
+    let key = generate_key_pair().map_err(|_| "random")?.private;
+    entry
+        .set_password(&Zeroizing::new(B64.encode(*key)))
+        .map_err(unavailable)?;
+    Ok(key)
+}
+
+pub fn forget_pairing_key(server: &str, user_id: &str) -> Result<(), String> {
+    delete(pairing_entry(server, user_id)?)
 }
 
 #[cfg(test)]
@@ -77,5 +113,14 @@ mod tests {
         forget(a).unwrap();
         assert_eq!(load(a), Ok(None));
         forget(a).unwrap();
+        // The pairing key: per account, the same on the next use, gone when
+        // forgotten.
+        let key = pairing_key(a, "u1").unwrap();
+        assert_eq!(*pairing_key(a, "u1").unwrap(), *key);
+        assert_ne!(*pairing_key(a, "u2").unwrap(), *key);
+        forget_pairing_key(a, "u1").unwrap();
+        forget_pairing_key(a, "u2").unwrap();
+        assert_ne!(*pairing_key(a, "u1").unwrap(), *key);
+        forget_pairing_key(a, "u1").unwrap();
     }
 }

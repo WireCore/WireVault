@@ -15,17 +15,28 @@
 //!   `{ value }` for `read`, or `{ error }`. The value is wiped once written.
 //! - `ipc_enable(on) -> { running, address, error }`; `ipc_show()` brings
 //!   the window forward for a dialog.
+//!
+//! The browser extension (through the native messaging host, `extension.*`
+//! ops, `extension.rs`) has a switch of its own: `ipc_extension(on)` runs the
+//! same listener, but `list` and `read` stay `denied` unless `ipc_enable`
+//! switched them on too. `extension.pair` and `extension.unlock` reach the
+//! frontend as `ipc://request` with `publicKey`, and for pairing `label` and
+//! `code`; it answers `{ paired: true }` or `{ accountKey }` (base64url),
+//! which Rust wraps to the extension and wipes. `extension_forget(server,
+//! userId)` deletes the account's pairing key from the keyring.
 
 mod approvals;
-mod listener;
+mod extension;
+pub(crate) mod listener;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use desktop_ipc::{ErrorCode, MAX_LINE, Ref, Rejected, Reply, Request as Line, Response};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use wirevault_core::crypto::Secret32;
 use zeroize::Zeroizing;
 
 pub use approvals::Frontend;
@@ -45,7 +56,7 @@ pub struct Account {
 }
 
 /// `ipc://request`.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     request_id: u64,
@@ -53,22 +64,40 @@ pub struct Request {
     item_id: Option<String>,
     field_id: Option<String>,
     process: Peer,
+    /// The extension's public key (base64url), for `extension.*`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public_key: Option<String>,
+    /// What the extension calls itself (its own claim), for pairing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    /// The pairing code the extension shows too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
 }
 
 /// The frontend's answer to one request.
 #[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Answer {
     error: Option<ErrorCode>,
     items: Option<Vec<Ref>>,
     value: Option<Zeroizing<String>>,
+    paired: Option<bool>,
+    account_key: Option<Zeroizing<String>>,
 }
 
 #[derive(Default)]
 pub struct Ipc {
     account: Mutex<Option<Account>>,
+    /// Every change of the account (lock, unlock, another account).
+    changed: tokio::sync::Notify,
     queue: Queue,
     pending: Pending<Answer>,
     running: Mutex<Option<listen::Running>>,
+    /// `list` and `read` (the settings' "Desktop-Integration").
+    generic: AtomicBool,
+    /// `extension.*` ("Mit der Browser-Extension zusammenarbeiten").
+    extension: AtomicBool,
 }
 
 impl Ipc {
@@ -85,6 +114,32 @@ impl Ipc {
             self.pending.clear();
         }
         *current = account;
+        self.changed.notify_waiters();
+    }
+
+    /// Unlocked with this account: else `locked`, or `not_found` for
+    /// another account.
+    fn serves(&self, server: &str, user_id: &str) -> Result<(), ErrorCode> {
+        match &*self.account() {
+            Some(a) if !a.unlocked => Err(ErrorCode::Locked),
+            Some(a) if a.server == server && a.user_id == user_id => Ok(()),
+            Some(_) => Err(ErrorCode::NotFound),
+            None => Err(ErrorCode::Locked),
+        }
+    }
+
+    /// Returns once the vault locks or this account is no longer the one
+    /// connected (at once if it is not now).
+    async fn until_locked(&self, server: &str, user_id: &str) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.serves(server, user_id).is_err() {
+                return;
+            }
+            changed.await;
+        }
     }
 
     pub fn answer(&self, request_id: u64, answer: Answer) {
@@ -122,6 +177,8 @@ async fn serve(
     frontend: Arc<dyn Frontend>,
 ) {
     let mut stream = BufReader::new(stream);
+    // A pairing started on this connection (`extension.pair`).
+    let mut pairing = None;
     loop {
         let mut buf = Vec::new();
         let read = async {
@@ -136,7 +193,8 @@ async fn serve(
             Err(_) => (bad_request(), true),
             Ok(Some(line)) => match Line::decode(&line) {
                 Ok(Line { id, op }) => {
-                    let result = approvals::handle(&ipc, &*frontend, &process, op).await;
+                    let result =
+                        approvals::handle(&ipc, &*frontend, &process, op, &mut pairing).await;
                     let id = Some(id);
                     (Response { id, result }, false)
                 }
@@ -161,6 +219,10 @@ impl Frontend for AppHandle {
     fn ask(&self, request: &Request) {
         let _ = self.emit(EVENT_REQUEST, request);
     }
+
+    fn pairing_key(&self, server: &str, user_id: &str) -> Option<Secret32> {
+        crate::secrets::pairing_key(server, user_id).ok()
+    }
 }
 
 #[tauri::command]
@@ -178,17 +240,42 @@ pub fn ipc_show(app: AppHandle) {
     tray::show_main(&app);
 }
 
-/// Starts or stops the socket (async: binding needs the runtime). While it
+/// Switches `list` and `read` on or off; the socket runs while they or the
+/// extension's ops are on (async: binding needs the runtime). While it
 /// runs, closing the window hides it into the tray.
 #[tauri::command]
 pub async fn ipc_enable(app: AppHandle, on: bool) -> Status {
     let ipc = app.state::<Arc<Ipc>>().inner().clone();
+    ipc.generic.store(on, Ordering::Relaxed);
+    apply(&app, &ipc)
+}
+
+/// Switches the browser extension's ops on or off; on, it also writes the
+/// native messaging host manifests for this binary.
+#[tauri::command]
+pub async fn ipc_extension(app: AppHandle, on: bool) -> Status {
+    let ipc = app.state::<Arc<Ipc>>().inner().clone();
+    ipc.extension.store(on, Ordering::Relaxed);
+    if on && let Err(error) = crate::native_messaging::manifests::install() {
+        eprintln!("native messaging: manifests not written: {error}");
+    }
+    apply(&app, &ipc)
+}
+
+fn apply(app: &AppHandle, ipc: &Arc<Ipc>) -> Status {
+    let on = ipc.generic.load(Ordering::Relaxed) || ipc.extension.load(Ordering::Relaxed);
     let frontend: Arc<dyn Frontend> = Arc::new(app.clone());
-    let status = listener::enable(&ipc, frontend, on);
+    let status = listener::enable(ipc, frontend, on);
     app.state::<Background>()
         .socket
         .store(status.running, Ordering::Relaxed);
     status
+}
+
+/// The disconnect hook: the account's pairing key leaves the keyring.
+#[tauri::command]
+pub fn extension_forget(server: String, user_id: String) -> Result<(), String> {
+    crate::secrets::forget_pairing_key(&server, &user_id)
 }
 
 #[cfg(test)]
@@ -245,7 +332,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn hello_needs_no_approval_and_works_while_locked() {
-        let (ipc, fake) = (Arc::new(Ipc::default()), Arc::new(Fake::default()));
+        let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
         let mut client = connect(&ipc, &fake);
         assert_eq!(
             roundtrip(&mut client, HELLO).await,
@@ -263,7 +350,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn list_and_read_while_locked_are_locked_at_once() {
-        let (ipc, fake) = (Arc::new(Ipc::default()), Arc::new(Fake::default()));
+        let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
         let mut client = connect(&ipc, &fake);
         for account in [None, account("u1", false)] {
             ipc.set_account(account);
@@ -281,7 +368,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn list_asks_the_frontend_and_never_carries_a_value() {
-        let (ipc, fake) = (Arc::new(Ipc::default()), Arc::new(Fake::default()));
+        let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
         ipc.set_account(account("u1", true));
         let mut client = connect(&ipc, &fake);
         send(&mut client, LIST).await;
@@ -315,7 +402,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn read_hands_on_the_one_value_or_the_frontends_error() {
-        let (ipc, fake) = (Arc::new(Ipc::default()), Arc::new(Fake::default()));
+        let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
         ipc.set_account(account("u1", true));
         let mut client = connect(&ipc, &fake);
         send(&mut client, READ).await;
@@ -356,7 +443,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn bad_lines_get_their_error_and_the_connection_goes_on() {
-        let (ipc, fake) = (Arc::new(Ipc::default()), Arc::new(Fake::default()));
+        let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
         let mut client = connect(&ipc, &fake);
         for (line, want) in [
             (
@@ -383,7 +470,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_line_over_64_kib_is_a_bad_request_and_ends_the_connection() {
-        let (ipc, fake) = (Arc::new(Ipc::default()), Arc::new(Fake::default()));
+        let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
         let mut client = connect(&ipc, &fake);
         // A line of exactly 64 KiB is read (and is no JSON).
         send(&mut client, &" ".repeat(MAX_LINE)).await;
@@ -400,8 +487,54 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_extensions_ops_over_the_line_pairing_per_connection_and_the_lock() {
+        use base64::Engine;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+        use sha2::{Digest, Sha256};
+        let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
+        ipc.set_account(account("u1", true));
+        let nonce = [4u8; 32];
+        let pair = json!({
+            "v": 1, "id": 1, "op": "extension.pair",
+            "publicKey": B64.encode([5u8; 32]),
+            "commitment": B64.encode(Sha256::digest(nonce)),
+            "label": "Firefox", "server": "https://vault.example", "userId": "u1",
+        });
+        let paired =
+            json!({ "v": 1, "id": 2, "op": "extension.paired", "nonce": B64.encode(nonce) });
+        let mut client = connect(&ipc, &fake);
+        assert_eq!(roundtrip(&mut client, &pair.to_string()).await["ok"], true);
+        // The second step on another connection knows no pairing.
+        let mut other = connect(&ipc, &fake);
+        assert_eq!(
+            roundtrip(&mut other, &paired.to_string()).await["error"],
+            "bad_request"
+        );
+        send(&mut client, &paired.to_string()).await;
+        let request = asked(&fake, 0).await;
+        assert_eq!(request.op, "extension.pair");
+        ipc.answer(
+            request.request_id,
+            serde_json::from_value(json!({ "paired": true })).unwrap(),
+        );
+        assert_eq!(
+            answer(&mut client).await,
+            json!({ "v": 1, "id": 2, "ok": true, "paired": true })
+        );
+        // The lock: waits beyond the idle limit, answered when the app locks.
+        let lock = json!({ "v": 1, "id": 3, "op": "extension.lock", "server": "https://vault.example", "userId": "u1" });
+        send(&mut client, &lock.to_string()).await;
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        ipc.set_account(account("u1", false));
+        assert_eq!(
+            answer(&mut client).await,
+            json!({ "v": 1, "id": 3, "ok": true, "locked": true })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_client_silent_for_60_s_is_closed() {
-        let (ipc, fake) = (Arc::new(Ipc::default()), Arc::new(Fake::default()));
+        let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
         let mut client = connect(&ipc, &fake);
         tokio::time::sleep(Duration::from_secs(59)).await;
         assert_eq!(roundtrip(&mut client, HELLO).await["ok"], true);
