@@ -1,0 +1,247 @@
+//! One `list` or `read`: refused at once while locked, else asked of the
+//! frontend in turn.
+//!
+//! - Locked (or no account): `locked` at once, without a dialog and without
+//!   bringing the window forward (unlike the agent): integration clients
+//!   poll and tell the user to unlock.
+//! - Dialogs come one after another in arrival order ([`Queue`]). A request
+//!   that did not get its turn within [`WAIT`] of arriving, or that finds
+//!   [`crate::listen::MAX_QUEUED`] others waiting, is `denied`.
+//! - The frontend decides and answers: it keeps the grants ("Bis zum
+//!   Sperren" per program and op, for `read` per item), shows the dialog,
+//!   and hands over the refs or the one value, or an error (`not_found`,
+//!   `unsupported`, `denied`, `locked`). No answer within [`WAIT`] is
+//!   `denied`; a lock or another account meanwhile is `locked` or `denied`.
+
+use std::time::Duration;
+
+use desktop_ipc::{ErrorCode, Op, Reply};
+use tokio::time::{Instant, timeout};
+
+use super::{Answer, Ipc, Request};
+use crate::listen::Peer;
+
+pub const WAIT: Duration = Duration::from_secs(60);
+
+/// What the socket needs of the app's window.
+pub trait Frontend: Send + Sync + 'static {
+    /// Sends `ipc://request`.
+    fn ask(&self, request: &Request);
+}
+
+pub async fn handle(
+    ipc: &Ipc,
+    frontend: &dyn Frontend,
+    process: &Peer,
+    op: Op,
+) -> Result<Reply, ErrorCode> {
+    let (item_id, field_id) = match op {
+        Op::Hello { .. } => return Ok(ipc.hello()),
+        Op::List => (None, None),
+        Op::Read { item_id, field_id } => (Some(item_id), Some(field_id)),
+    };
+    ipc.unlocked()?;
+    let deadline = Instant::now() + WAIT;
+    let _turn = ipc.queue.turn(deadline).await.ok_or(ErrorCode::Denied)?;
+    if Instant::now() >= deadline {
+        return Err(ErrorCode::Denied);
+    }
+    // Locked while it waited.
+    ipc.unlocked()?;
+    let read = item_id.is_some();
+    let (request_id, mut answer) = ipc.pending.register();
+    frontend.ask(&Request {
+        request_id,
+        op: if read { "read" } else { "list" },
+        item_id,
+        field_id,
+        process: process.clone(),
+    });
+    let answer = match timeout(WAIT, &mut answer.0).await {
+        Ok(Ok(answer)) => answer,
+        Err(_) => return Err(ErrorCode::Denied),
+        // Dropped: a lock or another account.
+        Ok(Err(_)) => return ipc.unlocked().and(Err(ErrorCode::Denied)),
+    };
+    match answer {
+        Answer {
+            error: Some(error), ..
+        } => Err(error),
+        Answer {
+            items: Some(items), ..
+        } if !read => Ok(Reply::List { items }),
+        Answer {
+            value: Some(value), ..
+        } if read => Ok(Reply::Read { value }),
+        _ => Err(ErrorCode::Denied),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::ipc::Account;
+    use crate::listen::MAX_QUEUED;
+    use std::sync::{Arc, Mutex};
+
+    /// Records what the socket asks; answers only when told.
+    #[derive(Default)]
+    pub struct Fake {
+        pub asked: Mutex<Vec<Request>>,
+    }
+
+    impl Frontend for Fake {
+        fn ask(&self, request: &Request) {
+            self.asked.lock().unwrap().push(request.clone());
+        }
+    }
+
+    impl Fake {
+        pub fn asked(&self) -> Vec<Request> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    pub fn account(user: &str, unlocked: bool) -> Option<Account> {
+        Some(Account {
+            server: "https://vault.example".into(),
+            user_id: user.into(),
+            unlocked,
+        })
+    }
+
+    pub fn value(text: &str) -> Answer {
+        Answer {
+            value: Some(text.to_string().into()),
+            ..Answer::default()
+        }
+    }
+
+    pub fn error(error: ErrorCode) -> Answer {
+        Answer {
+            error: Some(error),
+            ..Answer::default()
+        }
+    }
+
+    type Task = tokio::task::JoinHandle<Result<Reply, ErrorCode>>;
+
+    fn read(ipc: &Arc<Ipc>, fake: &Arc<Fake>, item: &str) -> Task {
+        let (ipc, fake) = (ipc.clone(), fake.clone());
+        let op = Op::Read {
+            item_id: item.into(),
+            field_id: "password".into(),
+        };
+        tokio::spawn(async move { handle(&ipc, &*fake, &Peer::default(), op).await })
+    }
+
+    async fn settle() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    fn unlocked() -> Arc<Ipc> {
+        let ipc = Arc::new(Ipc::default());
+        ipc.set_account(account("u1", true));
+        ipc
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn requests_get_one_dialog_after_another_and_60_s_each() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        let tasks: Vec<Task> = (0..3)
+            .map(|i| read(&ipc, &fake, &format!("i{i}")))
+            .collect();
+        for i in 0..3 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let asked = fake.asked();
+            assert_eq!(asked.len(), i + 1, "one dialog at a time");
+            assert_eq!(asked[i].item_id.as_deref(), Some(&*format!("i{i}")));
+            ipc.answer(asked[i].request_id, value(&format!("v{i}")));
+            settle().await;
+        }
+        for (i, task) in tasks.into_iter().enumerate() {
+            assert_eq!(
+                task.await.unwrap(),
+                Ok(Reply::Read {
+                    value: format!("v{i}").into()
+                })
+            );
+        }
+        // Unanswered: denied after 60 s; the next one in the queue never
+        // shows (its own 60 s ran out too).
+        let tasks: Vec<Task> = (0..2).map(|_| read(&ipc, &fake, "i")).collect();
+        tokio::time::sleep(Duration::from_secs(59)).await;
+        assert!(tasks.iter().all(|t| !t.is_finished()));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+        }
+        assert_eq!(fake.asked().len(), 4);
+        assert!(ipc.pending.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn more_than_16_waiting_requests_are_denied_at_once() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        let tasks: Vec<Task> = (0..=MAX_QUEUED).map(|_| read(&ipc, &fake, "i")).collect();
+        settle().await;
+        let refused = read(&ipc, &fake, "i");
+        settle().await;
+        assert!(refused.is_finished());
+        assert_eq!(refused.await.unwrap(), Err(ErrorCode::Denied));
+        assert_eq!(fake.asked().len(), 1);
+        for i in 0..=MAX_QUEUED {
+            ipc.answer(fake.asked()[i].request_id, value("v"));
+            settle().await;
+        }
+        for task in tasks {
+            assert!(task.await.unwrap().is_ok());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lock_or_another_account_ends_the_open_dialog_and_the_queue() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        let tasks: Vec<Task> = (0..2).map(|_| read(&ipc, &fake, "i")).collect();
+        settle().await;
+        ipc.set_account(account("u1", false));
+        settle().await;
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), Err(ErrorCode::Locked));
+        }
+        assert_eq!(fake.asked().len(), 1);
+        // The old answer is useless after the lock.
+        ipc.set_account(account("u1", true));
+        ipc.answer(fake.asked()[0].request_id, value("late"));
+        assert!(ipc.pending.is_empty());
+
+        // Another account, unlocked: the request of the old one is denied.
+        let task = read(&ipc, &fake, "i");
+        settle().await;
+        ipc.set_account(account("u2", true));
+        assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+        // The same account again (a sync): nothing ends.
+        let task = read(&ipc, &fake, "i");
+        settle().await;
+        ipc.set_account(account("u2", true));
+        ipc.answer(fake.asked().last().unwrap().request_id, value("v"));
+        assert!(task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_frontends_answer_must_fit_the_op() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        let task = read(&ipc, &fake, "i");
+        settle().await;
+        let items = Answer {
+            items: Some(vec![]),
+            ..Answer::default()
+        };
+        ipc.answer(fake.asked()[0].request_id, items);
+        assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+        let task = read(&ipc, &fake, "i");
+        settle().await;
+        ipc.answer(fake.asked()[1].request_id, Answer::default());
+        assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+    }
+}

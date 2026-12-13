@@ -1,0 +1,16 @@
+[package]
+name = "desktop-ipc"
+version = "0.1.0"
+description = "Messages and framing of the WireVault desktop app's local socket."
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish = false
+
+# Platform neutral: no sockets, no paths. Framing works over any Read/Write;
+# the app reads asynchronously and uses the same limit and decoding.
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# A value read from the vault is wiped once written out.
+zeroize = { version = "1.9.2", features = ["serde"] }

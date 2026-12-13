@@ -8,6 +8,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import RecoveryBanner from '@web/components/vault/RecoveryBanner.vue';
 	import AgentApproval from './agent/AgentApproval.vue';
+	import IpcApproval from './ipc/IpcApproval.vue';
 	import PendingChanges from './PendingChanges.vue';
 	import ConnectView from './views/ConnectView.vue';
 	import { offline } from './offline';
@@ -39,6 +40,7 @@
 			<RouterView />
 		</template>
 		<AgentApproval />
+		<IpcApproval />
 		<ConfirmDialog />
 		<Toaster />
 	</LocaleProvider>

@@ -1197,6 +1197,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6706,6 +6715,7 @@ name = "wirevault-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "desktop-ipc",
  "futures-util",
  "getrandom 0.4.4",
  "keyring",

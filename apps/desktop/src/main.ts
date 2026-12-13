@@ -6,6 +6,7 @@ import CryptoWorker from '@web/crypto/crypto.worker.ts?worker';
 import ImportWorker from '@web/crypto/import.worker.ts?worker';
 import { startAgent } from './agent/agentStore';
 import { createDesktopApp } from './app';
+import { startIpc } from './ipc/ipcStore';
 import { startAutoLock } from './autoLock';
 import { copyThroughRust } from './clipboard';
 import { startClient } from './client';
@@ -33,5 +34,6 @@ void restore().finally(() => {
 	void onTrayLock();
 	startAutoLock();
 	void startAgent();
+	void startIpc();
 	void checkForUpdates();
 });
