@@ -1,5 +1,6 @@
 //! SSH key import: detects the format, decrypts if needed and normalises to OpenSSH.
 
+mod agent;
 mod detect;
 mod export;
 mod fingerprint;
@@ -13,6 +14,7 @@ use serde::Serialize;
 use ssh_key::{Algorithm, LineEnding, PrivateKey, PublicKey, public::KeyData};
 use zeroize::Zeroizing;
 
+pub use agent::{agent_public_blob, agent_sign, host_key_fingerprint};
 use detect::Detected;
 pub use export::{SshExportFormat, export};
 pub use generate::{SshGenerateKind, generate};
