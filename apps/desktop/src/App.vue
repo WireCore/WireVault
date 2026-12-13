@@ -1,15 +1,17 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
 	import {
+		Alert,
 		ConfirmDialog,
 		LocaleProvider,
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
 	import RecoveryBanner from '@web/components/vault/RecoveryBanner.vue';
 	import ConnectView from './views/ConnectView.vue';
+	import { offline } from './offline';
 	import { session } from './session';
 
-	const { locale } = useI18n();
+	const { locale, t } = useI18n();
 </script>
 
 <template>
@@ -17,6 +19,9 @@
 		<ConnectView v-if="session.state !== 'connected'" />
 		<template v-else>
 			<RecoveryBanner />
+			<Alert v-if="offline" status="warn" data-testid="offline">{{
+				t('desktop.offline')
+			}}</Alert>
 			<RouterView />
 		</template>
 		<ConfirmDialog />

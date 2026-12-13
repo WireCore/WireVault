@@ -88,6 +88,7 @@ import { useSessionStore } from './session';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
 import { useRotationStore } from './rotation';
+import { setOfflineUnlock } from '../lib/offlineCache';
 import { useVaultStore } from './vault';
 
 const STRONG = 'correct horse battery staple 42!';
@@ -464,6 +465,32 @@ test('a failed proof releases the handle and leaves the vault locked', async () 
 	expect(crypto.releaseKey).toHaveBeenCalledWith(3);
 	expect(vault.status).toBe('locked');
 	expect(() => vault.unlockedKeys()).toThrow('LOCKED');
+});
+
+test("offline (the desktop app's copy answered the keys) unlocking skips the proof only where the host allows it", async () => {
+	keys.getMyKeys.mockResolvedValue(passwordWrap());
+	crypto.unlockAccount.mockResolvedValue(3);
+	vaultApi.proofChallenge.mockRejectedValue(new TypeError('offline'));
+	// The web app: a lost answer is an error as before.
+	const web = store();
+	await expect(web.unlock('x')).rejects.toThrow('offline');
+	expect(crypto.releaseKey).toHaveBeenCalledWith(3);
+	expect(web.status).toBe('locked');
+
+	setOfflineUnlock(true);
+	try {
+		const desktop = store();
+		await desktop.unlock('x');
+		expect(desktop.status).toBe('unlocked');
+		expect(desktop.unlockedKeys().handle).toBe(3);
+		// Any other failure still locks.
+		const other = store();
+		vaultApi.proofChallenge.mockRejectedValue(apiError('K-PF', 403));
+		await expect(other.unlock('x')).rejects.toMatchObject({ code: 'K-PF' });
+		expect(other.status).toBe('locked');
+	} finally {
+		setOfflineUnlock(false);
+	}
 });
 
 test('recover proves possession before replacing the password wrap', async () => {

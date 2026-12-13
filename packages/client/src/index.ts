@@ -8,6 +8,7 @@ import {
 	setUnauthenticatedHandler,
 	type ClientAuth,
 } from './lib/http';
+import { setOfflineUnlock } from './lib/offlineCache';
 
 export type { AuthClient, ClientAuth, CryptoBackend };
 
@@ -27,15 +28,19 @@ export type ClientConfig = {
 	createCryptoBackend: () => CryptoBackend;
 	// Starts a disposable worker for the import and export files.
 	createImportWorker?: () => Worker;
-	// Takes every API call instead of the global `fetch` (the extension's
-	// offline cache).
+	// Takes every API call instead of the global `fetch` (the offline copy,
+	// `lib/offlineCache.ts`).
 	fetch?: typeof fetch;
+	// The desktop app: unlocking works with the offline copy's keys while the
+	// server is unreachable.
+	offlineUnlock?: boolean;
 };
 
 /// Configures the client once, before the stores are used.
 export function createClient(config: ClientConfig) {
 	setTransport(config.baseUrl, config.auth);
 	setFetch(config.fetch);
+	setOfflineUnlock(!!config.offlineUnlock);
 	setUnauthenticatedHandler(config.onUnauthenticated);
 	if (config.onTwoFactorRequired)
 		setTwoFactorRequiredHandler(config.onTwoFactorRequired);

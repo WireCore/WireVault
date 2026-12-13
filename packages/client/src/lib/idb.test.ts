@@ -1,5 +1,7 @@
+// @vitest-environment node
+// jsdom's DOMException is no `Error`; Node's and a browser's are.
 import { afterEach, expect, test, vi } from 'vitest';
-import { idbItem } from '../utils/idb';
+import { idbItem } from './idb';
 
 afterEach(() => vi.unstubAllGlobals());
 
