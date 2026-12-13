@@ -70,8 +70,11 @@
 			{{ t('desktopSettings.agent.title') }}
 		</h2>
 		<p>{{ t('desktopSettings.agent.text') }}</p>
+		<!-- On while running and after a failed start (with the error), like
+			the socket's switch: a switch that stayed off after the failed click
+			would ignore the next one (its input stays checked). -->
 		<Switch
-			:checked="agent.status?.running ?? false"
+			:checked="!!(agent.status?.running || agent.status?.error)"
 			data-testid="agent-enabled"
 			@update:checked="setAgentEnabled"
 			>{{ t('desktopSettings.agent.enable') }}</Switch
