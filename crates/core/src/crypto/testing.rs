@@ -15,6 +15,25 @@ pub fn wrap_with(
         .expect("fixed vector inputs are valid")
 }
 
+pub fn wrap_from_with(
+    key: &[u8; 32],
+    sender_private: &[u8; 32],
+    recipient_public: &[u8; 32],
+    ephemeral_private: &[u8; 32],
+    nonce: &[u8; 24],
+    aad: &[u8],
+) -> String {
+    super::wrap::wrap_from_with(
+        key,
+        sender_private,
+        recipient_public,
+        ephemeral_private,
+        nonce,
+        aad,
+    )
+    .expect("fixed vector inputs are valid")
+}
+
 /// Deterministic user data key wrap: fixed nonce.
 pub fn user_data_key_wrap_with(
     data_key: &[u8; 32],

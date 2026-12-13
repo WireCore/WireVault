@@ -145,6 +145,15 @@ pub fn team_key(team_id: &str, key_id: u32, grantee_type: &str, grantee_id: &str
     )
 }
 
+/// The account key the desktop app hands a paired browser extension: bound
+/// to the server origin, the account and the extension's fresh request nonce.
+pub fn extension_unlock(origin: &str, user_id: &str, nonce: &[u8]) -> Vec<u8> {
+    encode(
+        "wirevault/extension-unlock/v1",
+        &[origin.as_bytes(), user_id.as_bytes(), nonce],
+    )
+}
+
 pub fn export(version: u32) -> Vec<u8> {
     encode("wirevault/export/v1", &[&version.to_be_bytes()])
 }

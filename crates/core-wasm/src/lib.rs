@@ -1,6 +1,7 @@
 //! Thin wasm-bindgen wrapper around `wirevault-core`; no logic of its own.
 //! Errors are thrown as JS `Error`s whose message is the stable error code.
 
+mod extension;
 mod handles;
 mod org;
 mod team;
