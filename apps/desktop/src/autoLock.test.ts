@@ -1,10 +1,14 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { createPinia, setActivePinia } from 'pinia';
 import { effectScope, nextTick, type EffectScope } from 'vue';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import { setAutoLockMinutes, startAutoLock } from './autoLock';
 import { session } from './session';
+
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { lockAll: vi.fn(async () => {}) },
+}));
 
 let calls: { cmd: string; args: unknown }[];
 let scope: EffectScope;
@@ -70,4 +74,27 @@ test('every use of the app reaches Rust (the measure where the system tells no i
 		await nextTick();
 		expect(used().length).toBeGreaterThan(0);
 	}
+});
+
+test('a lock Rust still holds is taken at start (a reload) and when the window shows again', async () => {
+	let pending = true;
+	mockIPC((cmd, args) => {
+		calls.push({ cmd, args });
+		return cmd === 'auto_lock_pending' ? pending : undefined;
+	});
+	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+	const vault = useVaultStore();
+	vault.status = 'unlocked';
+	scope.run(() => startAutoLock());
+	await vi.waitFor(() => expect(vault.status).toBe('locked'));
+
+	vault.status = 'unlocked';
+	document.dispatchEvent(new Event('visibilitychange'));
+	await vi.waitFor(() => expect(vault.status).toBe('locked'));
+
+	pending = false;
+	vault.status = 'unlocked';
+	document.dispatchEvent(new Event('visibilitychange'));
+	await new Promise((done) => setTimeout(done, 50));
+	expect(vault.status).toBe('unlocked');
 });

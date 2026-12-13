@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { useVaultStore } from '@wirevault/client/stores/vault';
+import { lockFromRust } from './host';
 import { session, type Account } from './session';
 
 /// The auto-lock setting, per account: minutes without use (1 to 240), or 0
@@ -36,6 +37,7 @@ export function setAutoLockMinutes(account: Account, minutes: number) {
 /// connected account's minutes while the vault is unlocked and 0 (never)
 /// otherwise, at once on unlock, on a change and on an account switch, and
 /// every use of the app, which counts where the system tells no idle time.
+/// A lock Rust still holds is taken at start and when the window shows.
 export function startAutoLock() {
 	const vault = useVaultStore();
 	watch(
@@ -52,4 +54,13 @@ export function startAutoLock() {
 	const used = () => void invoke('auto_lock_activity').catch(() => {});
 	document.addEventListener('pointerdown', used, true);
 	document.addEventListener('keydown', used, true);
+	// A lock sent while the page was gone (a reload) or hidden.
+	const pending = () =>
+		void invoke<boolean>('auto_lock_pending')
+			.then((lock) => (lock ? lockFromRust() : undefined))
+			.catch(() => {});
+	pending();
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState === 'visible') pending();
+	});
 }

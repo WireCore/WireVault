@@ -7,6 +7,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 
 use crate::EVENT_LOCK;
+use crate::idle::AutoLock;
 
 /// What keeps running with the window closed. The SSH agent (T12) and the
 /// local socket (T13) set these; until then both stay off.
@@ -48,6 +49,8 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
         "open" => show_main(app),
         "lock" => {
+            // Sent again on every tick until the frontend confirms (idle.rs).
+            app.state::<AutoLock>().request();
             let _ = app.emit(EVENT_LOCK, ());
         }
         "quit" => app.exit(0),

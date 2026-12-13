@@ -4,7 +4,10 @@
 //! unlocked and 0 otherwise (`auto_lock`), and every use of the app
 //! (`auto_lock_activity`). A tick compares the idle time with the minutes
 //! and sends `vault://lock`; so does a system lock or suspend
-//! (`lockwatch.rs`), unless the setting is "only when the app quits".
+//! (`lockwatch.rs`), unless the setting is "only when the app quits", and the
+//! tray's "Sperren". A lock stays pending, and every tick sends it again,
+//! until the frontend confirms it with `auto_lock(0)`: a missed event (a
+//! reload, a suspended renderer) cannot leave the vault open.
 //!
 //! What counts is the time nobody was at the computer, not the time the app
 //! had nothing to do (as WireTerm's `cloud/idle.rs`). Windows answers that
@@ -28,6 +31,8 @@ pub struct AutoLock(Mutex<Limit>);
 struct Limit {
     after: Option<Duration>,
     used: SystemTime,
+    // A lock was sent and the frontend has not confirmed it yet.
+    pending: bool,
 }
 
 impl Default for AutoLock {
@@ -35,27 +40,33 @@ impl Default for AutoLock {
         Self(Mutex::new(Limit {
             after: None,
             used: SystemTime::now(),
+            pending: false,
         }))
     }
 }
 
 impl AutoLock {
-    /// `minutes` 0: never. Counts as use (unlocking).
+    /// `minutes` 0: never, and confirms a pending lock (the frontend is
+    /// locked). Counts as use (unlocking).
     pub fn set(&self, minutes: u32, now: SystemTime) {
         let mut limit = self.limit();
         limit.after = (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60));
         limit.used = now;
+        limit.pending &= minutes > 0;
     }
 
     pub fn used(&self, now: SystemTime) {
         self.limit().used = now;
     }
 
-    /// Whether to lock now. `system_idle`: the time since the last input on
-    /// the computer, `None` where the platform does not say. Says yes once,
-    /// then nothing until the frontend sends the minutes again.
-    pub fn idle_due(&self, now: SystemTime, system_idle: Option<Duration>) -> bool {
+    /// Whether to send the lock now (every tick). `system_idle`: the time
+    /// since the last input on the computer, `None` where the platform does
+    /// not say. Yes while a lock is pending.
+    pub fn due(&self, now: SystemTime, system_idle: Option<Duration>) -> bool {
         let mut limit = self.limit();
+        if limit.pending {
+            return true;
+        }
         let Some(after) = limit.after else {
             return false;
         };
@@ -65,12 +76,28 @@ impl AutoLock {
             return false;
         }
         limit.after = None;
+        limit.pending = true;
         true
     }
 
-    /// The system locks or suspends: whether to lock (once).
+    /// The system locks or suspends: whether to send the lock at once (not
+    /// with "only when the app quits", locked, or pending already).
     pub fn system_locked(&self) -> bool {
-        self.limit().after.take().is_some()
+        let mut limit = self.limit();
+        let lock = limit.after.take().is_some();
+        limit.pending |= lock;
+        lock
+    }
+
+    /// The tray's "Sperren": always, pending until confirmed.
+    pub fn request(&self) {
+        let mut limit = self.limit();
+        limit.after = None;
+        limit.pending = true;
+    }
+
+    pub fn pending(&self) -> bool {
+        self.limit().pending
     }
 
     fn limit(&self) -> MutexGuard<'_, Limit> {
@@ -81,6 +108,12 @@ impl AutoLock {
 #[tauri::command]
 pub fn auto_lock(auto_lock: State<'_, AutoLock>, minutes: u32) {
     auto_lock.set(minutes, SystemTime::now());
+}
+
+/// Whether a lock waits for the frontend (asked when the window shows).
+#[tauri::command]
+pub fn auto_lock_pending(auto_lock: State<'_, AutoLock>) -> bool {
+    auto_lock.pending()
 }
 
 #[tauri::command]
@@ -97,7 +130,7 @@ pub fn start(app: &AppHandle) {
             tick.tick().await;
             let due = ticking
                 .state::<AutoLock>()
-                .idle_due(SystemTime::now(), since_last_input());
+                .due(SystemTime::now(), since_last_input());
             if due {
                 let _ = ticking.emit(EVENT_LOCK, ());
             }
@@ -155,41 +188,69 @@ mod tests {
     }
 
     #[test]
-    fn system_idle_over_the_limit_locks_once() {
+    fn system_idle_over_the_limit_locks_until_the_frontend_confirms() {
         let (auto_lock, start) = unlocked(5);
         // The app was not used for an hour, but the computer was.
-        assert!(!auto_lock.idle_due(start + 60 * MIN, Some(4 * MIN)));
-        assert!(auto_lock.idle_due(start + 60 * MIN, Some(5 * MIN)));
-        // Locked: quiet until the frontend sends the minutes again.
-        assert!(!auto_lock.idle_due(start + 61 * MIN, Some(60 * MIN)));
-        auto_lock.set(5, start + 62 * MIN);
-        assert!(!auto_lock.idle_due(start + 63 * MIN, Some(60 * MIN)));
-        assert!(auto_lock.idle_due(start + 67 * MIN, Some(60 * MIN)));
+        assert!(!auto_lock.due(start + 60 * MIN, Some(4 * MIN)));
+        assert!(auto_lock.due(start + 60 * MIN, Some(5 * MIN)));
+        // Not confirmed (the event was missed): every tick says it again.
+        assert!(auto_lock.due(start + 61 * MIN, Some(Duration::ZERO)));
+        assert!(auto_lock.pending());
+        // The frontend locked: quiet until it sends the minutes again.
+        auto_lock.set(0, start + 62 * MIN);
+        assert!(!auto_lock.pending());
+        assert!(!auto_lock.due(start + 63 * MIN, Some(60 * MIN)));
+        auto_lock.set(5, start + 64 * MIN);
+        assert!(!auto_lock.due(start + 65 * MIN, Some(60 * MIN)));
+        assert!(auto_lock.due(start + 69 * MIN, Some(60 * MIN)));
+    }
+
+    #[test]
+    fn only_0_confirms_new_minutes_do_not() {
+        // A settings change from a frontend that missed the event.
+        let (auto_lock, start) = unlocked(5);
+        assert!(auto_lock.due(start + 5 * MIN, None));
+        auto_lock.set(30, start + 6 * MIN);
+        assert!(auto_lock.due(start + 6 * MIN, None));
     }
 
     #[test]
     fn without_a_system_source_the_app_activity_counts() {
         let (auto_lock, start) = unlocked(5);
-        assert!(!auto_lock.idle_due(start + 4 * MIN, None));
+        assert!(!auto_lock.due(start + 4 * MIN, None));
         auto_lock.used(start + 4 * MIN);
-        assert!(!auto_lock.idle_due(start + 8 * MIN, None));
-        assert!(auto_lock.idle_due(start + 9 * MIN, None));
+        assert!(!auto_lock.due(start + 8 * MIN, None));
+        assert!(auto_lock.due(start + 9 * MIN, None));
     }
 
     #[test]
     fn unlocking_counts_as_use_even_if_the_computer_was_idle() {
         let (auto_lock, start) = unlocked(5);
-        assert!(!auto_lock.idle_due(start + MIN, Some(60 * MIN)));
+        assert!(!auto_lock.due(start + MIN, Some(60 * MIN)));
     }
 
     #[test]
-    fn system_lock_and_suspend_lock_at_once_while_unlocked() {
+    fn system_lock_and_suspend_lock_at_once_while_unlocked_until_confirmed() {
         let (auto_lock, start) = unlocked(240);
         assert!(auto_lock.system_locked());
-        // Once: the frontend is locking already.
+        // Pending already: the ticks repeat it, no second event at once.
         assert!(!auto_lock.system_locked());
+        assert!(auto_lock.due(start, Some(Duration::ZERO)));
+        auto_lock.set(0, start);
+        assert!(!auto_lock.due(start, Some(Duration::ZERO)));
         auto_lock.set(15, start);
         assert!(auto_lock.system_locked());
+    }
+
+    #[test]
+    fn the_tray_lock_holds_until_confirmed_whatever_the_setting() {
+        // 0: locked, or unlocked with "only when the app quits".
+        let (auto_lock, start) = unlocked(0);
+        auto_lock.request();
+        assert!(auto_lock.due(start, Some(Duration::ZERO)));
+        assert!(auto_lock.pending());
+        auto_lock.set(0, start);
+        assert!(!auto_lock.due(start, Some(Duration::ZERO)));
     }
 
     #[test]
@@ -197,15 +258,16 @@ mod tests {
         // 0: "only when the app quits", and what the frontend sends while
         // the vault is locked.
         let (auto_lock, start) = unlocked(0);
-        assert!(!auto_lock.idle_due(start + 1000 * 60 * MIN, Some(1000 * 60 * MIN)));
-        assert!(!auto_lock.idle_due(start + 1000 * 60 * MIN, None));
+        assert!(!auto_lock.due(start + 1000 * 60 * MIN, Some(1000 * 60 * MIN)));
+        assert!(!auto_lock.due(start + 1000 * 60 * MIN, None));
         assert!(!auto_lock.system_locked());
+        assert!(!auto_lock.pending());
         assert!(!AutoLock::default().system_locked());
     }
 
     #[test]
     fn a_clock_set_back_does_not_lock() {
         let (auto_lock, start) = unlocked(1);
-        assert!(!auto_lock.idle_due(start - 60 * MIN, None));
+        assert!(!auto_lock.due(start - 60 * MIN, None));
     }
 }
