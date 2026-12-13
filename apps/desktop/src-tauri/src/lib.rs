@@ -14,6 +14,7 @@
 //!   the system browser; any other origin is refused (`address`).
 
 mod connect;
+mod navigation;
 mod secrets;
 mod tray;
 
@@ -28,7 +29,13 @@ pub fn run() {
             tray::show_main(app)
         }))
         .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_opener::init())
+        // Without its click script: the WebView may not call the opener; links
+        // reach the navigation guard (navigation.rs), which opens them.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .manage(tray::Background::default())
         .manage(connect::Connection::default())
         .invoke_handler(tauri::generate_handler![
@@ -40,7 +47,18 @@ pub fn run() {
             connect::session_forget,
             connect::open_web_app,
         ])
-        .setup(|app| Ok(tray::create(app.handle())?))
+        .setup(|app| {
+            let main = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned()
+                .ok_or("no main window in tauri.conf.json")?;
+            navigation::create_main(app.handle(), &main)?;
+            Ok(tray::create(app.handle())?)
+        })
         .on_window_event(tray::on_window_event)
         .run(tauri::generate_context!())
         .expect("error while running WireVault");
