@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdtempSync,
+	mkdirSync,
+	readdirSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,11 +66,17 @@ test('set rejects 0.1, v0.1.0 and 0.1.0-beta', () => {
 	assert.equal(isValidVersion('0.1.0-rc.2'), true);
 });
 
-test('the list of version files covers every workspace package.json and every crate Cargo.toml', () => {
+test('the list of version files covers every workspace package.json, every crate Cargo.toml and the Tauri app', () => {
 	const expected = [];
 	for (const dir of ['apps', 'packages'])
-		for (const d of readdirSync(join(root, dir)))
+		for (const d of readdirSync(join(root, dir))) {
 			expected.push(`${dir}/${d}/package.json`);
+			if (existsSync(join(root, dir, d, 'src-tauri')))
+				expected.push(
+					`${dir}/${d}/src-tauri/Cargo.toml`,
+					`${dir}/${d}/src-tauri/tauri.conf.json`
+				);
+		}
 	for (const d of readdirSync(join(root, 'crates')))
 		expected.push(`crates/${d}/Cargo.toml`);
 	assert.deepEqual([...VERSION_FILES].sort(), expected.sort());

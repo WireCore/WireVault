@@ -1,8 +1,24 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "apps/desktop/src-tauri"]
+# The desktop app links WebKitGTK, which only the desktop container has
+# (`.docker/desktop`). Plain `cargo test` and `cargo clippy` in wirevault_dev
+# build these; `--workspace` includes the desktop app and belongs in the
+# desktop container.
+default-members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
 license = "AGPL-3.0-only"
 authors = ["WireCore GmbH"]
 edition = "2024"
+
+# Release build of the desktop app, as WireTerm's:
+# `tauri build -- --profile desktop-release`. A profile of its own, because
+# [profile.release] also builds the CLI and core-wasm (its size budget).
+[profile.desktop-release]
+inherits = "release"
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
