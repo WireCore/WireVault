@@ -10,6 +10,7 @@
 		"test": "vitest run --maxWorkers=2",
 		"typecheck": "vue-tsc --noEmit",
 		"tauri": "tauri",
+		"e2e:smoke": "dbus-run-session -- sh e2e/run.sh e2e/second-start.mjs",
 		"test:rust": "cargo test -p wirevault-desktop && sh ../../scripts/desktop-tls-check.sh"
 	},
 	"author": "WireCore GmbH",
@@ -32,6 +33,7 @@
 		"tailwindcss": "^4.3.5",
 		"vite": "^8.4.2",
 		"vitest": "^5.0.5",
-		"vue-tsc": "^3.4.1"
+		"vue-tsc": "^3.4.1",
+		"webdriverio": "10.2.0"
 	}
 }
