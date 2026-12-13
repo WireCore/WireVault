@@ -212,6 +212,28 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_answer_for_a_timed_out_request_never_approves_the_next() {
+        let (agent, fake) = (unlocked(&[ED]), Arc::new(Fake::default()));
+        let first = request(&agent, &fake, ED, b"first");
+        settle().await;
+        // The second arrives 10 s later: its turn comes when the first's
+        // dialog times out (60 s), before its own deadline (70 s).
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let second = request(&agent, &fake, ED, b"second");
+        tokio::time::sleep(Duration::from_secs(51)).await;
+        assert_eq!(first.await.unwrap(), None);
+        let asked = fake.asked();
+        assert_eq!(asked.len(), 2);
+        // The click meant for the first, with its key: the second stays open.
+        agent.answer(asked[0].request_id, private(ED));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!second.is_finished());
+        // Unanswered itself, it fails after its own 60 s.
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(second.await.unwrap(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn refused_or_wrong_keys_sign_nothing() {
         let (agent, fake) = (unlocked(&[ED]), Arc::new(Fake::default()));
         let denied = request(&agent, &fake, ED, b"x");

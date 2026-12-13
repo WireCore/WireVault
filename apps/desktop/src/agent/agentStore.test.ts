@@ -10,14 +10,16 @@ import {
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import {
 	agent,
-	answer,
+	answer as answerShown,
 	forgetGrant,
+	GUARD_MS,
 	nameHost,
 	setAgentEnabled,
 	setOffered,
 	sshKeys,
 	startAgent,
 	type AgentRequest,
+	type Decision,
 } from './agentStore';
 import { disconnect, resetForTests, session } from '../session';
 
@@ -98,6 +100,12 @@ const request = (over: Partial<AgentRequest> = {}): AgentRequest => ({
 	...over,
 });
 
+/// The dialog's answer to the request it shows, past the click guard.
+async function answer(decision: Decision) {
+	vi.setSystemTime(Date.now() + GUARD_MS);
+	await answerShown(decision, agent.request!.requestId);
+}
+
 function unlock() {
 	const items = useItemsStore();
 	items.items = new Map(
@@ -116,6 +124,8 @@ function unlock() {
 }
 
 beforeEach(async () => {
+	// The click guard reads the clock; timers stay real.
+	vi.useFakeTimers({ toFake: ['Date'] });
 	setActivePinia(createPinia());
 	resetForTests();
 	localStorage.clear();
@@ -295,6 +305,54 @@ test('locking refuses the open dialog; after 60 s the dialog closes by itself', 
 	expect(agent.request?.requestId).toBe(2);
 	vi.advanceTimersByTime(1_000);
 	expect(agent.request).toBeNull();
+});
+
+test('an answer meant for request 1 never approves request 2, also when 1 timed out in Rust while shown', async () => {
+	unlock();
+	setOffered('ed', 'key', true);
+	await emit('agent://request', request());
+	await vi.waitFor(() => expect(agent.request?.requestId).toBe(1));
+	// Rust gave up on 1 and asks for 2 (another process, another key).
+	await emit(
+		'agent://request',
+		request({
+			requestId: 2,
+			itemId: 'rsa',
+			process: { pid: 7, name: 'evil', path: '/tmp/evil' },
+		})
+	);
+	// The dialog closes first: a click meant for 1 finds nothing.
+	expect(agent.request).toBeNull();
+	vi.setSystemTime(Date.now() + GUARD_MS);
+	await answerShown('once', 1);
+	await vi.waitFor(() => expect(agent.request?.requestId).toBe(2));
+	// Shown again, with the guard: the click that was on its way does nothing.
+	await answerShown('once', 1);
+	await answerShown('once', 2);
+	expect(answers()).toEqual([]);
+	expect(agent.request?.requestId).toBe(2);
+	// Ablehnen needs no wait.
+	await answerShown('deny', 2);
+	expect(answers()).toEqual([
+		{ requestId: 2, decision: 'deny', privateKey: null },
+	]);
+});
+
+test('approvals count only after the guard; an old id is ignored', async () => {
+	unlock();
+	setOffered('ed', 'key', true);
+	await emit('agent://request', request({ requestId: 5 }));
+	await vi.waitFor(() => expect(agent.request?.requestId).toBe(5));
+	// Right away (vi.waitFor moves the fake clock a little): nothing.
+	await answerShown('once', 5);
+	expect(answers()).toEqual([]);
+	vi.setSystemTime(Date.now() + GUARD_MS);
+	await answerShown('once', 4);
+	expect(answers()).toEqual([]);
+	await answerShown('once', 5);
+	expect(answers()).toEqual([
+		{ requestId: 5, decision: 'once', privateKey: PLAIN },
+	]);
 });
 
 test('host names are local per account; disconnecting deletes offers, grants and names', async () => {

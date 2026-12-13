@@ -71,6 +71,9 @@ const ref = (itemId: string, fieldId: string) => `${itemId}/${fieldId}`;
 const empty = (): Settings => ({ offered: [], always: [], hosts: {} });
 // How long Rust waits for an answer (approvals.rs).
 const WAIT_MS = 60_000;
+/// Approvals right after a request shows count for nothing: a click or key
+/// meant for the request before must not land on this one.
+export const GUARD_MS = 500;
 
 export const agent = reactive({
 	status: null as AgentStatus | null,
@@ -82,6 +85,9 @@ export const agent = reactive({
 
 const untilLock = new Set<string>();
 let closing: ReturnType<typeof setTimeout> | undefined;
+let shownAt = 0;
+// The last request from Rust; one waiting for its tick may be outdated.
+let latest: AgentRequest | null = null;
 
 const account = (): Account | null =>
 	session.server && session.userId
@@ -203,10 +209,13 @@ async function send(request: AgentRequest, decision: Decision) {
 	}).catch(() => {});
 }
 
-/// The dialog's answer. "Immer" needs a host; without one it refuses.
-export async function answer(decision: Decision) {
+/// The dialog's answer to the request it showed (`requestId`): another
+/// request, or an approval within [`GUARD_MS`] of showing, does nothing.
+/// "Immer" needs a host; without one it refuses.
+export async function answer(decision: Decision, requestId: number) {
 	const request = agent.request;
-	if (!request) return;
+	if (request?.requestId !== requestId) return;
+	if (decision !== 'deny' && Date.now() - shownAt < GUARD_MS) return;
 	agent.request = null;
 	clearTimeout(closing);
 	const entry = ref(request.itemId, request.fieldId);
@@ -220,6 +229,19 @@ export async function answer(decision: Decision) {
 		save();
 	}
 	await send(request, decision);
+}
+
+function show(request: AgentRequest) {
+	if (latest !== request) return;
+	agent.request = request;
+	shownAt = Date.now();
+	clearTimeout(closing);
+	// Rust gives up after its 60 s; the dialog goes with it.
+	closing = setTimeout(() => {
+		if (agent.request?.requestId === request.requestId)
+			agent.request = null;
+	}, WAIT_MS);
+	void invoke('agent_show').catch(() => {});
 }
 
 function granted(request: AgentRequest): Decision | null {
@@ -263,7 +285,7 @@ export async function startAgent() {
 		(status) => {
 			if (status === 'unlocked') return;
 			untilLock.clear();
-			void answer('deny');
+			if (agent.request) void answer('deny', agent.request.requestId);
 		}
 	);
 	watch(
@@ -275,16 +297,15 @@ export async function startAgent() {
 		{ immediate: true }
 	);
 	void listen<AgentRequest>('agent://request', ({ payload }) => {
+		// A new request means Rust gave up on the shown one: the dialog
+		// closes first and opens on the next tick with the new one.
+		latest = payload;
+		const replaced = agent.request !== null;
+		agent.request = null;
 		const decision = granted(payload);
 		if (decision) return void send(payload, decision);
-		agent.request = payload;
-		clearTimeout(closing);
-		// Rust gives up after its 60 s; the dialog goes with it.
-		closing = setTimeout(() => {
-			if (agent.request?.requestId === payload.requestId)
-				agent.request = null;
-		}, WAIT_MS);
-		void invoke('agent_show').catch(() => {});
+		if (!replaced) return show(payload);
+		setTimeout(() => show(payload), 0);
 	});
 	await setAgentEnabled(localStorage.getItem(ENABLED) === '1');
 }
