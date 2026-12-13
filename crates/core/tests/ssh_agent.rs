@@ -1,6 +1,8 @@
-//! SSH agent signing. Ed25519 and RSA answers come from OpenSSH's own ssh-agent; ECDSA and DSA
-//! (random in OpenSSH) are our RFC 6979 output. Every signature is checked by ssh-key and, when
-//! installed, by `ssh-keygen -Y check-novalidate`.
+//! SSH agent signing. Vectors: `vectors/ssh-agent.json`, regenerated in the dev container with
+//! `node scripts/vectors/ssh-agent.mjs` (OpenSSH 9.2p1). Ed25519 and RSA blobs are the answers of
+//! OpenSSH's own ssh-agent. ECDSA and DSA (random nonce in OpenSSH) are our RFC 6979 output, pasted
+//! by hand from a failing `known_answers` run. Every signature is checked by ssh-key and by
+//! `ssh-keygen -Y check-novalidate` (skipped without ssh-keygen, a failure when `CI` is set).
 
 use std::fs;
 use std::io::Write;
@@ -86,6 +88,11 @@ fn signatures_pass_ssh_keygen_check_novalidate() {
         .status()
         .is_err()
     {
+        // The only interop proof for ECDSA and DSA, so CI must not skip it.
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "ssh-keygen is not installed"
+        );
         eprintln!("skipping ssh-keygen checks: not installed");
         return;
     }
