@@ -462,10 +462,104 @@ Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
   [Release build](#release-build-releaseyml)); one signature decodes to a
   trusted comment with `version:<tag>` ([by hand](#checking-a-signature-by-hand)).
 - Install on Windows, a Debian or Ubuntu, and macOS, as `docs/desktop.md`
-  describes for unsigned builds; connect, unlock, and in a store build of the
-  extension pair with the app.
+  describes for unsigned builds, and go through the
+  [desktop hand test](#desktop-hand-test-windows-macos-linux-desktops).
 - From `0.1.0` on: an installed older version offers the update under
   "Nach Updates suchen" and installs it (AppImage, `.deb`, Windows, macOS).
+
+## Desktop hand test (Windows, macOS, Linux desktops)
+
+The desktop E2E (`npm run e2e -w @wirevault/desktop`) runs only on Linux under
+Xvfb: no tray host, no window manager, no screen lock, no real browser with
+the extension, no installer. Everything below is checked by hand on the
+release candidate, with a test account on a test server. Tick what passed in
+the release issue; a failure blocks the final release.
+
+### Windows 10 and 11 (NSIS, WebView2)
+
+- **Installer:** SmartScreen shows "Unknown publisher" and the file name; the
+  app installs for the user only, starts from the start menu, and the
+  uninstaller removes it.
+- **WebView:** unlock works (crypto worker and wasm under the CSP with
+  `'wasm-unsafe-eval'`); the WebView2 dev tools show no CSP error.
+- **Connect:** "Im Browser verbinden" opens the default browser on
+  `/connect-desktop`; nothing happens without the click; after it the app is
+  connected. After a restart it is still connected (Credential Manager:
+  `com.wirecore.wirevault`, `session:<server>`).
+- **Unlock, offline:** read and edit an item; stop the server, edit, start it
+  again: the change is sent.
+- **Downloads:** CSV export and SSH public key land in Downloads; a second
+  export gets a new name; an item titled `CON` or `a.` or `x:y` gives a valid
+  file name. The import's file chooser opens and imports.
+- **Single instance and tray:** a second start brings the window forward. The
+  tray icon shows; "Öffnen", "Sperren" and "Beenden" work; with the SSH agent
+  on, closing the window keeps the app in the tray.
+- **SSH agent over the pipe** with Windows OpenSSH
+  (`$env:SSH_AUTH_SOCK="\\.\pipe\wirevault-ssh-agent"`): `ssh-add -L` lists
+  the offered key; `ssh` or `ssh-keygen -Y sign` asks in the app (program
+  name, PID and path shown) and signs on "Einmal"; "Ablehnen" refuses; two
+  requests at once come one after the other. Another Windows user gets
+  "access denied" on the pipe; a second app start does not take it.
+- **Desktop socket:** `client \\.\pipe\wirevault-desktop list` and `read`
+  (the `desktop-ipc` example) ask in the app; locked, `read` answers `locked`.
+- **System lock, suspend, idle:** Win+L and sleep lock the vault at once.
+  Auto-lock 1 minute: untouched, it locks after a minute; typing in another
+  program keeps it open (system idle time). Check sleep on a Modern Standby
+  device too.
+- **Clipboard:** a copied password is gone after 30 seconds and is not in the
+  clipboard history (Win+V).
+- **Windows Hello:**
+    - switching on asks for the master password, then shows two Hello prompts
+      (key creation, first signature), each in front of the app window;
+    - cancel leaves it off; trying again works;
+    - unlock is one prompt, also after a restart;
+    - three failed unseals (edit a byte of the wrap file in
+      `%LOCALAPPDATA%\com.wirecore.wirevault\biometric\`) delete the wrap; the
+      password works;
+    - remove the PIN in the Windows settings: the next unlock says so and falls
+      back to the password;
+    - change the master password in the web app: the next Hello unlock says it
+      changed, the password works;
+    - disconnect: the wrap file and the Hello key are gone;
+    - a second server with an account of the same id gets its own Hello key;
+    - no `CO_E_NOTINITIALIZED` in the log.
+- **Browser extension** (Chrome, Edge, Firefox, store or e2e builds whose ids
+  the app knows): the host manifests are under
+  `HKCU\Software\<browser>\NativeMessagingHosts\com.wirecore.wirevault`;
+  pairing shows the same six digits in both and is confirmed in the app; the
+  locked extension unlocks through the app ("Jedes Mal fragen" asks, "Gekoppelter
+  Extension vertrauen" does not); locking the app locks the
+  extension; without the app the extension works as before. Firefox: pairing
+  and unlock still finish when the popup closes (MV3 event page).
+- **Updater:** an installed older version offers the update, installs it
+  (NSIS, passive) and restarts into the new version as one instance, locked;
+  waiting offline edits are still there.
+
+### Linux desktops
+
+- **GNOME (Wayland and X11) and KDE:** the screen lock (logind `LockedHint`)
+  and suspend lock the vault; the tray menu works (AppIndicator).
+- **Keyring:** GNOME Keyring or KWallet keeps the session; without a keyring
+  the app says so and connects again at each start.
+- **Updater:** AppImage replaced in place and restarted as one instance;
+  `.deb` and `.rpm` updates ask for the password.
+- **Browser extension:** as on Windows, with the manifests in the browsers'
+  `NativeMessagingHosts` folders.
+
+### macOS (never run before the first release)
+
+- The `.dmg` opens after "Open Anyway" on Apple silicon and Intel.
+- Connect (the session in the keychain), unlock, offline edit, downloads into
+  Downloads, the import's file chooser.
+- SSH agent at `~/.wirevault/ssh-agent.sock` with the system's `ssh`; the
+  desktop socket next to it.
+- The menu bar icon with "Öffnen", "Sperren", "Beenden"; a second start
+  brings the window forward.
+- Auto-lock counts only use of the app (no system lock or idle time on macOS);
+  the Windows Hello option is not shown.
+- Browser extension pairing and unlock with the manifests under
+  `~/Library/Application Support/…`.
+- Updater: the `.app.tar.gz` update installs and restarts.
 
 ## If the post-push smoke test fails
 
