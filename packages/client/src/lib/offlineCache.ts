@@ -33,7 +33,7 @@ const answer = (body: string) =>
 	new Response(body, { headers: { 'content-type': 'application/json' } });
 
 // A gateway's answer for a server that is not there counts as offline.
-const GATEWAY = [502, 503, 504];
+export const GATEWAY = [502, 503, 504];
 
 /// A call that failed because the server was not reachable: no answer
 /// (`TypeError`), or a gateway's answer for it.

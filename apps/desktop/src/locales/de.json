@@ -40,5 +40,29 @@
 			"title": "Schließen ins Tray",
 			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent oder die Desktop-Integration an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
 		}
+	},
+	"pending": {
+		"title": "Ausstehende Änderungen ({count})",
+		"kinds": {
+			"create": "neu angelegt",
+			"update": "geändert",
+			"trash": "in den Papierkorb",
+			"restore": "wiederhergestellt",
+			"purge": "endgültig gelöscht"
+		},
+		"untitled": "Eintrag",
+		"failed": "Der Server hat die Änderung abgelehnt.",
+		"drop": "Verwerfen",
+		"send": "Jetzt senden",
+		"conflict": "„{title}“ wurde auch anderswo geändert und zusammengeführt. Auf beiden Seiten geändert, deine Fassung wurde behalten: {fields}. Die andere Fassung bleibt im Verlauf des Eintrags.",
+		"ok": "Verstanden",
+		"disconnectTitle": "Ausstehende Änderungen verwerfen und trennen?",
+		"disconnectBody": "Du hast Änderungen, die noch nicht beim Server sind. Trennst du jetzt, gehen sie verloren.",
+		"disconnect": "Verwerfen und trennen",
+		"cancel": "Abbrechen",
+		"switchTitle": "Ausstehende Änderungen des bisherigen Kontos verwerfen?",
+		"switchBody": "Das bisher verbundene Konto hat Änderungen, die noch nicht beim Server sind. Behältst du sie, gehen sie raus, sobald du dieses Konto wieder verbindest. Mit dem neuen Konto werden sie nie gesendet.",
+		"discard": "Verwerfen",
+		"keep": "Behalten"
 	}
 }

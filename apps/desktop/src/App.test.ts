@@ -19,17 +19,15 @@ vi.mock('@wirevault/client/crypto/cryptoApi', async (original) => ({
 	cryptoApi: crypto,
 }));
 
-// The WebView's IndexedDB (the offline copy) in memory: jsdom has none.
-vi.mock('@wirevault/client/lib/idb', () => {
-	const values = new Map<string, unknown>();
-	return {
-		idbItem: (key: string) => ({
-			getValue: async () => values.get(key) ?? null,
-			setValue: async (value: unknown) => void values.set(key, value),
-			removeValue: async () => void values.delete(key),
-		}),
-	};
-});
+// The WebView's IndexedDB (offline copy, queue) in memory: jsdom has none.
+const idb = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('@wirevault/client/lib/idb', () => ({
+	idbItem: (key: string) => ({
+		getValue: async () => idb.get(key) ?? null,
+		setValue: async (value: unknown) => void idb.set(key, value),
+		removeValue: async () => void idb.delete(key),
+	}),
+}));
 
 import { createDesktopApp } from './app';
 import { startClient } from './client';
@@ -85,6 +83,7 @@ function server(url: string, init?: RequestInit) {
 }
 
 beforeEach(async () => {
+	idb.clear();
 	requests = [];
 	rust = [];
 	keysStatus = 200;
@@ -318,4 +317,118 @@ test('offline, the app unlocks with the copy of the keys and shows "Offline"', a
 	expect(text()).toContain(
 		'Offline: Du siehst den zuletzt synchronisierten Stand.'
 	);
+});
+
+const QUEUE = `pending ${SERVER} u1`;
+const waiting = {
+	id: 'e1',
+	kind: 'update',
+	itemId: 'i1',
+	vaultId: 'v1',
+	revision: 3,
+	body: { data: 'wv1.xc20p.a.b', schemaVersion: 1 },
+	base: 'wv1.xc20p.c.d',
+};
+
+test('the vault page offers "Trennen", not the web app\'s "Abmelden"; with edits waiting it asks, and no keeps the vault unlocked and connected', async () => {
+	await open('/');
+	await unlock();
+	await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'));
+	expect(text()).not.toContain('Abmelden');
+	idb.set(QUEUE, [waiting]);
+
+	button('Trennen').click();
+	await flushPromises();
+	expect(text()).toContain('Ausstehende Änderungen verwerfen und trennen?');
+	button('Abbrechen').click();
+	await flushPromises();
+	expect(useVaultStore().status).toBe('unlocked');
+	expect(idb.get(QUEUE)).toEqual([waiting]);
+	expect(requests).not.toContain(`DELETE ${SERVER}/api/v1/sessions/s1`);
+
+	button('Trennen').click();
+	await flushPromises();
+	button('Verwerfen und trennen').click();
+	await flushPromises();
+	await flushPromises();
+	expect(useVaultStore().status).toBe('locked');
+	expect(requests).toContain(`DELETE ${SERVER}/api/v1/sessions/s1`);
+	expect(idb.has(QUEUE)).toBe(false);
+	expect(button('Im Browser verbinden')).toBeTruthy();
+});
+
+test('waiting edits show as "Ausstehende Änderungen" with a count and a list; "Jetzt senden" and coming back online send them; merged collisions are named', async () => {
+	await open('/');
+	await unlock();
+	const items = useItemsStore();
+	const flush = vi.spyOn(items, 'flushPending').mockResolvedValue();
+	items.items.set('i1', {
+		id: 'i1',
+		vaultId: 'v1',
+		revision: 3,
+		item: {
+			type: 'login',
+			templateVersion: 1,
+			title: 'Bank',
+			sections: [
+				{
+					id: 's',
+					label: null,
+					fields: [
+						{
+							id: 'password',
+							type: 'password',
+							role: null,
+							label: null,
+						},
+					],
+				},
+			],
+		},
+		deletedAt: null,
+		updatedAt: '',
+	});
+	items.pending = [
+		waiting as never,
+		{ ...waiting, id: 'e2', kind: 'trash' } as never,
+	];
+	await flushPromises();
+	expect(has('pending')).toBe(true);
+	expect(text()).toContain('Ausstehende Änderungen (2)');
+	expect(text()).toContain('Bank: geändert');
+	expect(text()).toContain('Bank: in den Papierkorb');
+
+	button('Jetzt senden').click();
+	expect(flush).toHaveBeenCalledOnce();
+	const { offline } = await import('./offline');
+	offline.value = true;
+	await flushPromises();
+	offline.value = false;
+	await flushPromises();
+	expect(flush).toHaveBeenCalledTimes(2);
+
+	items.conflicts.set('i1', ['password']);
+	await flushPromises();
+	expect(text()).toContain(
+		'„Bank“ wurde auch anderswo geändert und zusammengeführt. Auf beiden Seiten geändert, deine Fassung wurde behalten: Passwort.'
+	);
+	items.pending = [];
+	await flushPromises();
+	expect(has('pending')).toBe(false);
+});
+
+test('an ended session offers "Trennen", which deletes the account\'s local data', async () => {
+	keysStatus = 401;
+	idb.set(QUEUE, [waiting]);
+	await open('/');
+	await unlock();
+	expect(has('connect-expired')).toBe(true);
+	button('Trennen').click();
+	await flushPromises();
+	button('Verwerfen und trennen').click();
+	await flushPromises();
+	await flushPromises();
+	expect(has('connect-expired')).toBe(false);
+	expect(idb.has(QUEUE)).toBe(false);
+	expect(localStorage.getItem('wirevault:connection')).toBeNull();
 });

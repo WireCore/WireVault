@@ -1,7 +1,9 @@
 import { ref } from 'vue';
 import { idbItem } from '@wirevault/client/lib/idb';
 import {
+	GATEWAY,
 	createOfflineCache,
+	unreachable,
 	type Kept,
 	type KeptStore,
 } from '@wirevault/client/lib/offlineCache';
@@ -19,8 +21,14 @@ const current = () =>
 		? copyOf({ server: session.server, userId: session.userId })
 		: null;
 
-/// Reads come from the copy: the app shows "Offline".
+/// The server did not answer the last request: reads come from the copy,
+/// writes wait in the queue, and the app shows "Offline". The next answer
+/// ends it (and sends the queue).
 export const offline = ref(false);
+
+// Writes that change what the sync returns.
+const WRITES = /^\/api\/v1\/(items|vaults|folders)\b/;
+let refresh: ReturnType<typeof setTimeout> | undefined;
 
 /// `fetch` for every API call: through the account's copy to `send`.
 export function offlineFetch(send: typeof fetch): typeof fetch {
@@ -28,15 +36,47 @@ export function offlineFetch(send: typeof fetch): typeof fetch {
 		offline.value = false;
 		return copyOf(account).removeValue();
 	});
-	const onOffline = (value: boolean) => (offline.value = value);
+	const reach: typeof fetch = async (input, init) => {
+		try {
+			const response = await send(input, init);
+			offline.value = GATEWAY.includes(response.status);
+			return response;
+		} catch (error) {
+			if (unreachable(error)) offline.value = true;
+			throw error;
+		}
+	};
 	// The account is bound when the call starts: an answer arriving after
 	// another account connected must not land in or clear that one's copy.
-	return (input, init) =>
-		createOfflineCache(current() ?? NONE, { send, onOffline }).cachedFetch(
-			input,
-			init
-		);
+	return async (input, init) => {
+		const { cachedFetch } = createOfflineCache(current() ?? NONE, {
+			send: reach,
+		});
+		const response = await cachedFetch(input, init);
+		const url = new URL(input instanceof Request ? input.url : input);
+		// After a write the copy's sync is fetched again (once for a burst),
+		// so offline the vault shows the change.
+		if (
+			(init?.method ?? 'GET') !== 'GET' &&
+			response.ok &&
+			WRITES.test(url.pathname)
+		) {
+			clearTimeout(refresh);
+			refresh = setTimeout(
+				() =>
+					void cachedFetch(new URL(SYNC, url), {
+						headers: init?.headers,
+						cache: 'no-store',
+					}).catch(() => {}),
+				REFRESH_MS
+			);
+		}
+		return response;
+	};
 }
+
+const SYNC = '/api/v1/sync';
+const REFRESH_MS = 500;
 
 // Not connected: nothing is kept.
 const NONE: KeptStore = {

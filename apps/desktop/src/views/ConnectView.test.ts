@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 	start: vi.fn(),
 	finish: vi.fn(),
 	cancel: vi.fn(),
+	disconnect: vi.fn(),
 	session: null as unknown as Record<string, unknown>,
 }));
 vi.mock('../session', () => mocks);
@@ -141,4 +142,17 @@ test('the last server is offered; no keystore, an ended session and leftovers ar
 	expect(page.find('[data-testid="connect-leftovers"]').text()).toContain(
 		'offline'
 	);
+});
+
+test('an ended session can be disconnected instead of connecting again; otherwise there is no such button', async () => {
+	const page = mountView();
+	expect(page.find('[data-testid="connect-disconnect"]').exists()).toBe(
+		false
+	);
+	mocks.session.state = 'expired';
+	await flushPromises();
+	const button = page.find('[data-testid="connect-disconnect"]');
+	expect(button.text()).toBe('Trennen');
+	await button.trigger('click');
+	expect(mocks.disconnect).toHaveBeenCalledOnce();
 });

@@ -21,9 +21,10 @@ export async function lockVault() {
 export function createDesktopHost(): AppHost {
 	return {
 		kind: 'desktop',
+		signOutLabel: 'desktop.disconnect',
 		async signOut() {
-			await lockVault().catch(() => {});
-			await disconnect();
+			// Locks only once every store agreed: a "no" keeps it all as it is.
+			await disconnect(() => lockVault().catch(() => {}));
 		},
 		openWebApp(path) {
 			void invoke('open_web_app', { path }).catch(() => {});

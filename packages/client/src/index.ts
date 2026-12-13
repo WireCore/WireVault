@@ -9,8 +9,9 @@ import {
 	type ClientAuth,
 } from './lib/http';
 import { setOfflineUnlock } from './lib/offlineCache';
+import { setPendingStore, type PendingStore } from './lib/pendingQueue';
 
-export type { AuthClient, ClientAuth, CryptoBackend };
+export type { AuthClient, ClientAuth, CryptoBackend, PendingStore };
 
 /// What the host app (web app, extension) gives the client at startup.
 export type ClientConfig = {
@@ -34,6 +35,11 @@ export type ClientConfig = {
 	// The desktop app: unlocking works with the offline copy's keys while the
 	// server is unreachable.
 	offlineUnlock?: boolean;
+	// The desktop app: item writes made while the server is unreachable wait
+	// in `pendingStore` (the connected account's queue) and go out later
+	// (`lib/pendingQueue.ts`).
+	offlineEdits?: boolean;
+	pendingStore?: () => PendingStore;
 };
 
 /// Configures the client once, before the stores are used.
@@ -41,6 +47,7 @@ export function createClient(config: ClientConfig) {
 	setTransport(config.baseUrl, config.auth);
 	setFetch(config.fetch);
 	setOfflineUnlock(!!config.offlineUnlock);
+	setPendingStore((config.offlineEdits && config.pendingStore) || null);
 	setUnauthenticatedHandler(config.onUnauthenticated);
 	if (config.onTwoFactorRequired)
 		setTwoFactorRequiredHandler(config.onTwoFactorRequired);

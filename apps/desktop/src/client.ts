@@ -2,6 +2,7 @@ import { createClient, type ClientConfig } from '@wirevault/client';
 import { authClient } from './authClient';
 import { lockVault } from './host';
 import { i18n } from './i18n';
+import { pendingQueue } from './pending';
 import { expire } from './session';
 
 /// Server and token come from connecting (`session.ts`, which sets the
@@ -23,6 +24,8 @@ export function startClient(
 		authClient,
 		translate: (key) => i18n.global.t(key),
 		offlineUnlock: true,
+		offlineEdits: true,
+		pendingStore: pendingQueue(),
 		...host,
 	});
 }
