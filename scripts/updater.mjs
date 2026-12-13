@@ -1,7 +1,8 @@
 // Release-time guards of the desktop updater (release.yml, docs/releasing.md):
 // `config <file>` writes the `tauri build --config` JSON with the public key
 // from TAURI_UPDATER_PUBKEY, `check <latest.json> <version>` checks the
-// release's manifest before it is published. Both exit 1 rather than ship an
+// release's manifest (against the same TAURI_UPDATER_PUBKEY) before it is
+// published. Both exit 1 rather than ship an
 // updater that is silently off or offers the wrong file.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -38,6 +39,18 @@ function checkPublicKey(pubkey) {
 		throw new Error(
 			'updater: pubkey is empty or not a `tauri signer` public key'
 		);
+}
+
+// minisign's key id: bytes 2 to 10 of a key or signature line ("Ed" or
+// "ED", the 8-byte id, then the key or signature).
+const keyId = (line) =>
+	Buffer.from(line ?? '', 'base64')
+		.subarray(2, 10)
+		.toString('hex');
+
+export function publicKeyId(pubkey) {
+	checkPublicKey(pubkey);
+	return keyId(text(pubkey).split('\n')[1]);
 }
 
 export function checkConfig(config) {
@@ -87,8 +100,11 @@ export function signedFields(signature) {
 	);
 }
 
-// Returns the problems of `latest` for `version`; empty means good.
-export function checkLatest(latest, version) {
+// Returns the problems of `latest` for `version`; empty means good. Every
+// signature must come from the key pair of `pubkey` (the app's update key):
+// a signing secret from another pair would ship an app that never updates.
+export function checkLatest(latest, version, pubkey) {
+	const id = publicKeyId(pubkey?.trim());
 	const problems = [];
 	if (latest?.version !== version)
 		problems.push(`version is ${latest?.version}, expected ${version}`);
@@ -101,6 +117,11 @@ export function checkLatest(latest, version) {
 		}
 		if (URL.parse(entry.url)?.protocol !== 'https:')
 			problems.push(`${key}: url is not https`);
+		const signedId = keyId(text(entry.signature ?? '').split('\n')[1]);
+		if (signedId !== id)
+			problems.push(
+				`${key}: signed with key ${signedId}, not the update key ${id}`
+			);
 		const signed = signedFields(entry.signature ?? '');
 		if (signed.version !== version)
 			problems.push(`${key}: signed for version ${signed.version}`);
@@ -119,7 +140,8 @@ function main([cmd, file, version]) {
 	} else if (cmd === 'check' && file && version) {
 		const problems = checkLatest(
 			JSON.parse(readFileSync(file, 'utf8')),
-			version
+			version,
+			process.env.TAURI_UPDATER_PUBKEY
 		);
 		if (problems.length) throw new Error(problems.join('\n'));
 		console.log(`${file}: good for ${version}`);

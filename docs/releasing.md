@@ -316,7 +316,9 @@ This writes `secrets/wirevault-updater.key` (private) and
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 2. Add the public key (the content of `wirevault-updater.key.pub`, one base64
    line) as the variable `TAURI_UPDATER_PUBKEY` of the environment `release`.
-   It is not secret, but it must not be in `tauri.conf.json`.
+   It is not secret, but it must not be in `tauri.conf.json`. Both must be
+   from the same pair: the `publish` job compares their key ids and refuses
+   the release otherwise.
 3. Keep both files and the password in a safe offline backup and delete them
    from `secrets/`. Installed apps trust only this key: if it is lost, they
    can never update again and users have to install the next version by
@@ -395,8 +397,13 @@ tauri-action also adds `darwin-universal` entries; the `url`s are GitHub's
 asset API addresses. The `publish` job runs
 `node scripts/updater.mjs check latest.json X.Y.Z`: every key above must be
 there with an `https` URL and a signature for exactly `X.Y.Z` whose signed
-file name fits the installer (`.deb` for `-deb`, and so on). Only then is the
-draft published.
+file name fits the installer (`.deb` for `-deb`, and so on), and every
+signature must carry the key id of `TAURI_UPDATER_PUBKEY` (minisign's 8-byte
+id after `Ed`/`ED`). A signing secret from another key pair than the public
+key would otherwise ship an app that can never update; nothing else notices
+it, not even the rc dry run. `publish` has no environment (no third
+approval), so the `desktop` job hands it the public key as its output
+`pubkey` (it is not secret). Only then is the draft published.
 
 `version` has no `v`. `releases/latest/download/` points to the newest release
 that is not a pre-release, so a release candidate is never offered as an

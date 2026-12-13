@@ -158,6 +158,10 @@ jobs:
         environment: release
         permissions:
             contents: write
+        # The public update key for `publish`, which has no environment (and
+        # so no second approval). Not a secret; every matrix job sets the same.
+        outputs:
+            pubkey: ${{ vars.TAURI_UPDATER_PUBKEY }}
         strategy:
             fail-fast: false
             matrix:
@@ -219,7 +223,8 @@ jobs:
                   retryAttempts: 1
 
     # Publishes the draft once latest.json names every installer, each signed
-    # for this version and for its own file type.
+    # for this version and for its own file type, by the key pair whose public
+    # key the app was built with.
     publish:
         needs: [verify, release, desktop]
         if: ${{ !github.event.repository.private }}
@@ -235,6 +240,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   VERSION: ${{ needs.verify.outputs.version }}
+                  TAURI_UPDATER_PUBKEY: ${{ needs.desktop.outputs.pubkey }}
               run: |
                   gh release download "$VERSION" --pattern latest.json --dir "$RUNNER_TEMP"
                   node scripts/updater.mjs check "$RUNNER_TEMP/latest.json" "$VERSION"
