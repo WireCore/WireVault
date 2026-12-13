@@ -4,6 +4,7 @@ import { fetch } from '@tauri-apps/plugin-http';
 import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
 import CryptoWorker from '@web/crypto/crypto.worker.ts?worker';
 import ImportWorker from '@web/crypto/import.worker.ts?worker';
+import { startAgent } from './agent/agentStore';
 import { createDesktopApp } from './app';
 import { startAutoLock } from './autoLock';
 import { copyThroughRust } from './clipboard';
@@ -31,5 +32,6 @@ void restore().finally(() => {
 	createDesktopApp().app.mount('#app');
 	void onTrayLock();
 	startAutoLock();
+	void startAgent();
 	void checkForUpdates();
 });

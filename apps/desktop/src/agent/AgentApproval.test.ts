@@ -1,0 +1,142 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { createPinia, setActivePinia } from 'pinia';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import AgentApproval from './AgentApproval.vue';
+import { agent, type AgentRequest } from './agentStore';
+import { i18n } from '../i18n';
+
+vi.mock('./agentStore', async (original) => ({
+	...(await original<typeof import('./agentStore')>()),
+	answer: vi.fn(async () => {}),
+}));
+const { answer } = await import('./agentStore');
+
+const PLAIN =
+	'-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\n-----END OPENSSH PRIVATE KEY-----\n';
+
+const request = (over: Partial<AgentRequest> = {}): AgentRequest => ({
+	requestId: 7,
+	itemId: 'i1',
+	fieldId: 'key',
+	process: { pid: 4242, name: 'ssh', path: '/usr/bin/ssh' },
+	host: 'SHA256:hostfp',
+	...over,
+});
+
+beforeEach(() => {
+	setActivePinia(createPinia());
+	mockIPC(() => {});
+	i18n.global.locale.value = 'de';
+	useItemsStore().items = new Map([
+		[
+			'i1',
+			{
+				id: 'i1',
+				vaultId: 'v1',
+				revision: 1,
+				deletedAt: null,
+				updatedAt: '',
+				item: {
+					type: 'sshKey',
+					templateVersion: 1,
+					title: 'Server-Schlüssel',
+					sections: [
+						{
+							id: 's',
+							label: null,
+							fields: [
+								{
+									id: 'key',
+									type: 'sshKey',
+									role: null,
+									label: null,
+									value: {
+										privateKey: PLAIN,
+										publicKey: 'ssh-ed25519 AAAA',
+										fingerprint: 'SHA256:keyfp',
+										keyType: 'ssh-ed25519',
+										comment: '',
+									},
+								},
+							],
+						},
+					],
+				},
+			},
+		],
+	]);
+	agent.settings = { offered: [], always: [], hosts: {} };
+	agent.request = null;
+});
+afterEach(() => {
+	clearMocks();
+	document.body.innerHTML = '';
+	vi.mocked(answer).mockClear();
+});
+
+const q = (sel: string) => document.body.querySelector<HTMLElement>(sel);
+
+async function shown(over: Partial<AgentRequest> = {}) {
+	const page = mount(AgentApproval, {
+		attachTo: document.body,
+		global: { plugins: [i18n] },
+	});
+	agent.request = request(over);
+	await flushPromises();
+	return page;
+}
+
+test('shows the key, its fingerprint, the process and the host with its name', async () => {
+	agent.settings.hosts = { 'SHA256:hostfp': 'git.example' };
+	const page = await shown();
+	const text = document.body.textContent;
+	for (const part of [
+		'Server-Schlüssel',
+		'SHA256:keyfp',
+		'ssh',
+		'4242',
+		'/usr/bin/ssh',
+		'git.example',
+		'SHA256:hostfp',
+	])
+		expect(text).toContain(part);
+	page.unmount();
+});
+
+test('four answers; each button gives its decision', async () => {
+	for (const [id, decision] of [
+		['agent-once', 'once'],
+		['agent-until-lock', 'untilLock'],
+		['agent-always', 'always'],
+		['agent-deny', 'deny'],
+	]) {
+		const page = await shown();
+		q(`[data-testid="${id}"]`)!.click();
+		expect(answer).toHaveBeenLastCalledWith(decision);
+		page.unmount();
+	}
+});
+
+test('without a host: no "immer für diesen Host", and the host is named unknown', async () => {
+	const page = await shown({
+		host: null,
+		process: { pid: null, name: null, path: null },
+	});
+	expect(q('[data-testid="agent-always"]')).toBeNull();
+	expect(q('[data-testid="agent-once"]')).not.toBeNull();
+	expect(document.body.textContent).toContain('kein Host bekannt');
+	expect(document.body.textContent).toContain('unbekannt');
+	page.unmount();
+});
+
+test('nothing waits: no dialog', async () => {
+	const page = mount(AgentApproval, {
+		attachTo: document.body,
+		global: { plugins: [i18n] },
+	});
+	await flushPromises();
+	expect(q('[data-testid="agent-once"]')).toBeNull();
+	page.unmount();
+});

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi, type Mock } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { appHostKey, type AppHost } from '@web/host';
 import SettingsView from './SettingsView.vue';
@@ -15,6 +16,8 @@ let signOut: Mock<() => Promise<void>>;
 let openWebApp: Mock<(path: string) => void>;
 
 beforeEach(() => {
+	// The SSH agent's section reads the vault's keys.
+	setActivePinia(createPinia());
 	localStorage.clear();
 	resetForTests();
 	Object.assign(session, {
@@ -56,11 +59,12 @@ async function mountView() {
 }
 
 test('the settings are a list of sections, one after another (later tasks add theirs)', async () => {
-	expect(sections.length).toBe(4);
+	expect(sections.length).toBe(5);
 	const page = await mountView();
 	expect(page.findAll('h2').map((h) => h.text())).toEqual([
 		'Server und Konto',
 		'Automatisch sperren',
+		'SSH-Agent',
 		'Schließen ins Tray',
 		'Updates',
 	]);
