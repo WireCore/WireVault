@@ -1,11 +1,16 @@
 //! Keeps the main window on the app's own pages. A link to another
 //! website (a note's URL, a WireCloud link) would otherwise turn the window
 //! into that site until a restart: http(s) targets open in the system
-//! browser instead, anything else is refused. New windows likewise.
+//! browser instead, anything else is refused. New windows likewise. The
+//! app's own downloads (export, SSH key: `blob:` URLs of its pages) are
+//! saved to the Downloads folder, never over an existing file.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use tauri::utils::config::WindowConfig;
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Runtime, WebviewWindowBuilder};
+use tauri::webview::{DownloadEvent, NewWindowResponse};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
@@ -32,8 +37,18 @@ pub fn app_origin(dev_url: Option<&Url>, dev: bool, windows: bool, https: bool) 
 }
 
 /// What happens to a navigation of the main window to `target`. Compared
-/// by scheme, host and port: `tauri://` has no web origin to compare.
+/// by scheme, host and port: `tauri://` has no web origin to compare. A
+/// `blob:` URL (the app's own downloads: export, SSH key) counts as its
+/// inner URL, but never goes to the browser.
 pub fn decide(app: &Url, target: &Url) -> Navigation {
+    if target.scheme() == "blob" {
+        return match Url::parse(target.path()) {
+            Ok(inner) if inner.scheme() != "blob" && decide(app, &inner) == Navigation::Stay => {
+                Navigation::Stay
+            }
+            _ => Navigation::Refuse,
+        };
+    }
     if target.scheme() == app.scheme()
         && target.host_str() == app.host_str()
         && target.port_or_known_default() == app.port_or_known_default()
@@ -44,6 +59,39 @@ pub fn decide(app: &Url, target: &Url) -> Navigation {
     } else {
         Navigation::Refuse
     }
+}
+
+/// A download the app's own page started (a `blob:` of its origin).
+pub fn own_download(app: &Url, target: &Url) -> bool {
+    target.scheme() == "blob" && decide(app, target) == Navigation::Stay
+}
+
+/// `<dir>/<name>`, or `<base> (n)<ext>` if that exists (`ext` from the
+/// first dot, so `.wvx.json` stays whole). Never an existing file.
+pub fn download_path(dir: &Path, name: Option<&OsStr>) -> PathBuf {
+    let name = name.map_or("download".into(), |n| n.to_string_lossy().into_owned());
+    let (base, ext) = match name.split_once('.') {
+        Some((base, ext)) if !base.is_empty() => (base.to_string(), format!(".{ext}")),
+        _ => (name.clone(), String::new()),
+    };
+    let mut path = dir.join(&name);
+    let mut n = 1;
+    while path.exists() {
+        path = dir.join(format!("{base} ({n}){ext}"));
+        n += 1;
+    }
+    path
+}
+
+/// The user's Downloads folder; `~/Downloads` where the system names none.
+fn downloads_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    let paths = app.path();
+    let dir = paths
+        .download_dir()
+        .or_else(|_| paths.home_dir().map(|home| home.join("Downloads")))
+        .ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
 }
 
 /// Whether the window may follow; a foreign web page opens in the browser.
@@ -67,8 +115,8 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &WindowConfig) -> tau
         cfg!(windows),
         config.use_https_scheme,
     );
-    let (navigating, opening) = (app.clone(), app.clone());
-    let new_window_origin = origin.clone();
+    let (navigating, opening, saving) = (app.clone(), app.clone(), app.clone());
+    let (new_window_origin, download_origin) = (origin.clone(), origin.clone());
     WebviewWindowBuilder::from_config(app, config)?
         .on_navigation(move |url| follow(&navigating, &origin, url))
         .on_new_window(move |url, _| {
@@ -77,6 +125,19 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &WindowConfig) -> tau
                 let _ = opening.opener().open_url(url.as_str(), None::<&str>);
             }
             NewWindowResponse::Deny
+        })
+        .on_download(move |_, event| match event {
+            DownloadEvent::Requested { url, destination } => {
+                if !own_download(&download_origin, &url) {
+                    return false;
+                }
+                let Some(dir) = downloads_dir(&saving) else {
+                    return false;
+                };
+                *destination = download_path(&dir, destination.file_name());
+                true
+            }
+            _ => true,
         })
         .build()?;
     Ok(())
@@ -147,6 +208,87 @@ mod tests {
         assert_eq!(
             decide(&dev, &url("http://localhost:8080/")),
             Navigation::Browser
+        );
+    }
+
+    #[test]
+    fn the_app_s_own_downloads_stay_others_are_refused() {
+        let app = url("tauri://localhost");
+        assert_eq!(
+            decide(&app, &url("blob:tauri://localhost/5f0c")),
+            Navigation::Stay
+        );
+        for target in [
+            "blob:https://evil.example/5f0c",
+            "blob:tauri://evil/5f0c",
+            "blob:blob:tauri://localhost/5f0c",
+            "blob:null/5f0c",
+        ] {
+            assert_eq!(decide(&app, &url(target)), Navigation::Refuse, "{target}");
+        }
+        let windows = url("http://tauri.localhost");
+        assert_eq!(
+            decide(&windows, &url("blob:http://tauri.localhost/5f0c")),
+            Navigation::Stay
+        );
+    }
+
+    #[test]
+    fn only_the_app_s_own_blob_downloads_are_saved() {
+        let app = url("tauri://localhost");
+        assert!(own_download(&app, &url("blob:tauri://localhost/5f0c")));
+        for target in [
+            "blob:https://evil.example/5f0c",
+            "https://evil.example/file.zip",
+            "tauri://localhost/index.html",
+            "data:text/plain,x",
+        ] {
+            assert!(!own_download(&app, &url(target)), "{target}");
+        }
+    }
+
+    #[test]
+    fn a_download_never_overwrites_and_stays_in_its_folder() {
+        let dir = std::env::temp_dir().join(format!("wirevault-dl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = download_path(&dir, Some(std::ffi::OsStr::new("Deploy-Key.pub")));
+        assert_eq!(first, dir.join("Deploy-Key.pub"));
+        std::fs::write(&first, "1").unwrap();
+        let second = download_path(&dir, Some(std::ffi::OsStr::new("Deploy-Key.pub")));
+        assert_eq!(second, dir.join("Deploy-Key (1).pub"));
+        std::fs::write(&second, "2").unwrap();
+        assert_eq!(
+            download_path(&dir, Some(std::ffi::OsStr::new("Deploy-Key.pub"))),
+            dir.join("Deploy-Key (2).pub")
+        );
+        // Double extensions stay together; a name without one gets the number.
+        std::fs::write(dir.join("wirevault-export.wvx.json"), "x").unwrap();
+        assert_eq!(
+            download_path(
+                &dir,
+                Some(std::ffi::OsStr::new("wirevault-export.wvx.json"))
+            ),
+            dir.join("wirevault-export (1).wvx.json")
+        );
+        assert_eq!(download_path(&dir, None), dir.join("download"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn look_alike_hosts_are_not_the_app() {
+        let app = url("tauri://localhost");
+        assert_eq!(
+            decide(&app, &url("tauri://localhost.evil/")),
+            Navigation::Refuse
+        );
+        let windows = url("http://tauri.localhost");
+        assert_ne!(
+            decide(&windows, &url("http://tauri.localhost@evil/")),
+            Navigation::Stay
+        );
+        assert_ne!(
+            decide(&windows, &url("http://tauri.localhost.evil/")),
+            Navigation::Stay
         );
     }
 
