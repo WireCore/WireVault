@@ -96,6 +96,26 @@ services:
         tmpfs:
             - /var/lib/mysql
 
+    # Desktop app (Tauri) builds and desktop E2E under Xvfb, see
+    # docs/spikes/desktop.md. Not started by `docker compose up`; never next to
+    # a Cargo build in wirevault_dev or an E2E run (little RAM). Own `target`
+    # volume, so neither container rebuilds the other's artifacts:
+    # docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && …'
+    wirevault_desktop:
+        build:
+            context: .
+            dockerfile: ./.docker/desktop/Dockerfile
+        profiles: [desktop]
+        user: node
+        mem_limit: 4g
+        environment:
+            CARGO_BUILD_JOBS: 4
+        volumes:
+            - .:/workspace
+            - cargo_registry:/usr/local/cargo/registry
+            - cargo_target_desktop:/workspace/target
+
 volumes:
     cargo_registry:
     cargo_target:
+    cargo_target_desktop:
