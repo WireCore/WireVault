@@ -3,7 +3,8 @@
 //! into that site until a restart: http(s) targets open in the system
 //! browser instead, anything else is refused. New windows likewise. The
 //! app's own downloads (export, SSH key: `blob:` URLs of its pages) are
-//! saved to the Downloads folder, never over an existing file.
+//! saved to the Downloads folder under a name every system accepts, never
+//! over an existing file.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -66,10 +67,64 @@ pub fn own_download(app: &Url, target: &Url) -> bool {
     target.scheme() == "blob" && decide(app, target) == Navigation::Stay
 }
 
+/// Longest file name kept, in UTF-16 units: Windows allows 255, and
+/// ` (n)` may still be added.
+const MAX_NAME: usize = 200;
+
+/// Device names Windows reserves, with or without an extension.
+const RESERVED: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM0", "COM1", "COM2", "COM3", "COM4",
+    "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³", "LPT0", "LPT1", "LPT2", "LPT3",
+    "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
+];
+
+/// A name every system saves as given (names come from item titles):
+/// `<>:"/\|?*` and control characters become `_` (a `:` would write an
+/// alternate data stream on NTFS), a trailing dot or space goes, a reserved
+/// device name gets a leading `_`, and a long base name is cut to
+/// [`MAX_NAME`] with its extension kept. Empty becomes `download`.
+fn safe_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let units = |s: &str| s.encode_utf16().count();
+    let mut name = name.trim_end_matches(['.', ' ']).to_string();
+    if units(&name) > MAX_NAME {
+        let (base, ext) = match name.find('.') {
+            Some(dot) if units(&name[dot..]) < MAX_NAME / 2 => name.split_at(dot),
+            _ => (name.as_str(), ""),
+        };
+        let room = MAX_NAME - units(ext);
+        let mut used = 0;
+        let base: String = base
+            .chars()
+            .take_while(|c| {
+                used += c.len_utf16();
+                used <= room
+            })
+            .collect();
+        name = format!("{}{ext}", base.trim_end_matches(['.', ' ']));
+    }
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(stem)) {
+        name.insert(0, '_');
+    }
+    if name.is_empty() {
+        name = "download".into();
+    }
+    name
+}
+
 /// `<dir>/<name>`, or `<base> (n)<ext>` if that exists (`ext` from the
-/// first dot, so `.wvx.json` stays whole). Never an existing file.
+/// first dot, so `.wvx.json` stays whole). Never an existing file. The name
+/// is made safe first ([`safe_name`]).
 pub fn download_path(dir: &Path, name: Option<&OsStr>) -> PathBuf {
-    let name = name.map_or("download".into(), |n| n.to_string_lossy().into_owned());
+    let name = safe_name(&name.map_or("download".into(), |n| n.to_string_lossy()));
     let (base, ext) = match name.split_once('.') {
         Some((base, ext)) if !base.is_empty() => (base.to_string(), format!(".{ext}")),
         _ => (name.clone(), String::new()),
@@ -272,6 +327,43 @@ mod tests {
         );
         assert_eq!(download_path(&dir, None), dir.join("download"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn download_names_are_safe_on_windows() {
+        for (given, safe) in [
+            ("Deploy-Key.pub", "Deploy-Key.pub"),
+            ("CON", "_CON"),
+            ("nul.txt", "_nul.txt"),
+            ("Com1.pub", "_Com1.pub"),
+            ("LPT9 .pub", "_LPT9 .pub"),
+            ("COM²", "_COM²"),
+            ("CONSOLE.pub", "CONSOLE.pub"),
+            ("key.pub. . ", "key.pub"),
+            ("a:b.pub", "a_b.pub"),
+            ("x.pub:hidden", "x.pub_hidden"),
+            (r#"a<b>c"d/e\f|g?h*i.pub"#, "a_b_c_d_e_f_g_h_i.pub"),
+            ("tab\tnew\nline", "tab_new_line"),
+            ("...", "download"),
+            ("", "download"),
+        ] {
+            assert_eq!(safe_name(given), safe, "{given:?}");
+        }
+        // A long base is cut, its extension kept; a long extension is cut
+        // as part of the name. Counted in UTF-16 units, as Windows does.
+        let long = format!("{}.wvx.json", "k".repeat(300));
+        let cut = safe_name(&long);
+        assert_eq!(cut, format!("{}.wvx.json", "k".repeat(MAX_NAME - 9)));
+        let wide = safe_name(&"😀".repeat(150));
+        assert_eq!(wide.encode_utf16().count(), MAX_NAME);
+        let ext = safe_name(&format!("a.{}", "e".repeat(300)));
+        assert_eq!(ext.encode_utf16().count(), MAX_NAME);
+        assert!(ext.starts_with("a.e"));
+        let dir = std::env::temp_dir();
+        assert_eq!(
+            download_path(&dir, Some(std::ffi::OsStr::new("aux.json"))),
+            dir.join("_aux.json")
+        );
     }
 
     #[test]
