@@ -32,6 +32,14 @@ export function createDesktopHost(): AppHost {
 	};
 }
 
-/// Rust's lock: the tray's "Sperren", auto-lock and the system's lock or
-/// suspend (`EVENT_LOCK` in lib.rs).
-export const onTrayLock = () => listen('vault://lock', () => void lockVault());
+/// Rust's lock (the tray's "Sperren", auto-lock, the system's lock or
+/// suspend): locks, then confirms with `auto_lock(0)`. Unconfirmed, Rust
+/// sends it again on its next tick (`idle.rs`).
+export async function lockFromRust() {
+	await lockVault().catch(() => {});
+	await invoke('auto_lock', { minutes: 0 }).catch(() => {});
+}
+
+/// `EVENT_LOCK` in lib.rs.
+export const onTrayLock = () =>
+	listen('vault://lock', () => void lockFromRust());

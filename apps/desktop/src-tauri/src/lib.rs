@@ -12,8 +12,9 @@
 //!   `session_store(token) -> stored`, `session_forget()`.
 //! - `open_web_app(path)`: opens `<server><path>` of the connected server in
 //!   the system browser; any other origin is refused (`address`).
-//! - `auto_lock(minutes)`: 0 while locked or "only on quit";
-//!   `auto_lock_activity()` on every use of the app (`idle.rs`).
+//! - `auto_lock(minutes)`: 0 while locked or "only on quit", which also
+//!   confirms a lock; `auto_lock_pending() -> bool`; `auto_lock_activity()`
+//!   on every use of the app (`idle.rs`).
 //! - `clipboard_copy(text)`: copies, cleared after 30 s if unchanged
 //!   (`clipboard.rs`).
 
@@ -26,7 +27,8 @@ mod secrets;
 mod tray;
 
 /// The vault should lock (tray "Sperren", auto-lock, system lock or
-/// suspend); the frontend locks.
+/// suspend); the frontend locks and confirms with `auto_lock(0)`, else it
+/// comes again on the next tick.
 pub const EVENT_LOCK: &str = "vault://lock";
 
 pub fn run() {
@@ -59,6 +61,7 @@ pub fn run() {
             connect::open_web_app,
             idle::auto_lock,
             idle::auto_lock_activity,
+            idle::auto_lock_pending,
             clipboard::clipboard_copy,
         ])
         .setup(|app| {

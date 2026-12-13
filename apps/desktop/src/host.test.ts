@@ -65,11 +65,18 @@ test('a "no" when signing out keeps the vault unlocked and connected', async () 
 	expect(vault.status).toBe('unlocked');
 });
 
-test('the tray item "Sperren" locks the vault as the lock button does', async () => {
+test('a lock from Rust (tray, auto-lock, system) locks the vault as the lock button does and then confirms it', async () => {
 	const vault = useVaultStore();
 	vault.status = 'unlocked';
 	await onTrayLock();
 	await emit('vault://lock');
 	await vi.waitFor(() => expect(vault.status).toBe('locked'));
 	expect(order).toEqual(['lock']);
+	// Unconfirmed, Rust sends it again on its next tick.
+	await vi.waitFor(() =>
+		expect(calls).toContainEqual({
+			cmd: 'auto_lock',
+			args: { minutes: 0 },
+		})
+	);
 });

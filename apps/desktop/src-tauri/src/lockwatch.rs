@@ -1,8 +1,9 @@
 //! The system locks the session or suspends: the vault locks at once
 //! (`idle.rs` decides whether). Windows: `WTS_SESSION_LOCK` and
-//! `PBT_APMSUSPEND`; Linux: logind's `Lock` for the own session and
-//! `PrepareForSleep(true)`. macOS is not watched: the idle limit still
-//! applies there.
+//! `PBT_APMSUSPEND`; Linux: logind's `Lock` for the own session, its
+//! `LockedHint` turning true (GNOME and KDE lock the screen themselves and
+//! only set the hint) and `PrepareForSleep(true)`. macOS is not watched: the
+//! idle limit still applies there.
 
 // The Windows messages that lock, here so their test runs everywhere.
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
@@ -50,10 +51,13 @@ trait Manager {
 trait Session {
     #[zbus(signal)]
     fn lock(&self) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn locked_hint(&self) -> zbus::Result<bool>;
 }
 
 /// Until the bus goes away. Signals count only from logind itself (the
-/// proxies match its name), and `Lock` only for the app's session: "auto"
+/// proxies match its name), and `Lock` and `LockedHint` only for the app's
+/// session: "auto"
 /// is the caller's session, or the user's graphical one when the app runs
 /// outside of one (GNOME starts apps in their own scope).
 #[cfg(target_os = "linux")]
@@ -66,6 +70,7 @@ async fn watch(bus: zbus::Connection, on_lock: &(impl Fn() + Sync)) -> zbus::Res
         .path(manager.get_session("auto").await?)?
         .build()
         .await?;
+    let mut hint = session.receive_locked_hint_changed().await;
     let mut lock = session.receive_lock().await?;
     loop {
         tokio::select! {
@@ -75,6 +80,11 @@ async fn watch(bus: zbus::Connection, on_lock: &(impl Fn() + Sync)) -> zbus::Res
                 }
             }
             Some(_) = lock.next() => on_lock(),
+            Some(change) = hint.next() => {
+                if change.get().await.unwrap_or(false) {
+                    on_lock();
+                }
+            }
             else => return Ok(()),
         }
     }
@@ -187,12 +197,14 @@ mod tests {
     }
 
     /// A private bus with a fake `org.freedesktop.login1`, started for the
-    /// test (the container has no logind): its `Lock` on the session that
-    /// `GetSession("auto")` names and `PrepareForSleep(true)` lock;
-    /// `PrepareForSleep(false)` (resume) and another session's `Lock` do not.
+    /// test (the container has no logind): on the session that
+    /// `GetSession("auto")` names, `Lock` and `LockedHint` turning true lock,
+    /// and so does `PrepareForSleep(true)`; `PrepareForSleep(false)`
+    /// (resume), `LockedHint` turning false and another session's `Lock` or
+    /// hint do not.
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn logind_lock_and_sleep_signals_lock() {
+    async fn logind_lock_locked_hint_and_sleep_lock() {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};
         use std::time::Duration;
@@ -213,11 +225,18 @@ mod tests {
                 start: bool,
             ) -> zbus::Result<()>;
         }
-        struct Session;
+        #[derive(Default)]
+        struct Session {
+            locked: bool,
+        }
         #[zbus::interface(name = "org.freedesktop.login1.Session")]
         impl Session {
             #[zbus(signal)]
             async fn lock(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+            #[zbus(property)]
+            fn locked_hint(&self) -> bool {
+                self.locked
+            }
         }
         const MANAGER: &str = "/org/freedesktop/login1";
         const OWN: &str = "/org/freedesktop/login1/session/_31";
@@ -250,9 +269,9 @@ mod tests {
             .unwrap()
             .serve_at(MANAGER, Manager)
             .unwrap()
-            .serve_at(OWN, Session)
+            .serve_at(OWN, Session::default())
             .unwrap()
-            .serve_at(OTHER, Session)
+            .serve_at(OTHER, Session::default())
             .unwrap()
             .build()
             .await
@@ -299,5 +318,31 @@ mod tests {
             heard(&mut locks, 2000).await,
             "PrepareForSleep(true) not heard"
         );
+
+        // GNOME and KDE: only the hint changes (PropertiesChanged).
+        let hint = async |path: &str, locked: bool| {
+            let session = logind
+                .object_server()
+                .interface::<_, Session>(path)
+                .await
+                .unwrap();
+            session.get_mut().await.locked = locked;
+            let emitter = session.signal_emitter();
+            session
+                .get()
+                .await
+                .locked_hint_changed(emitter)
+                .await
+                .unwrap();
+        };
+        hint(OTHER, true).await;
+        assert!(
+            !heard(&mut locks, 500).await,
+            "another session's hint locked"
+        );
+        hint(OWN, true).await;
+        assert!(heard(&mut locks, 2000).await, "LockedHint true not heard");
+        hint(OWN, false).await;
+        assert!(!heard(&mut locks, 500).await, "LockedHint false locked");
     }
 }
