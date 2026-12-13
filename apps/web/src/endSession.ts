@@ -1,8 +1,16 @@
 import type { EndSession } from '@wirevault/client/stores/session';
 
-/// Ends the WireCloud session: posts a hidden form, as a GET address with
-/// the ID token can pass WireCloud's 16 KiB header limit (431).
+// Well below Node's 16 KiB header limit (431); a POST instead meets
+// WireCloud's origin check, which refuses same-site deployments (403).
+export const MAX_GET_URL = 8000;
+
+/// Ends the WireCloud session: goes to the GET address, or posts a hidden
+/// form when the ID token makes the address longer than MAX_GET_URL.
 export function postEndSession({ endpoint, params }: EndSession) {
+	const url = new URL(endpoint);
+	for (const [name, value] of Object.entries(params))
+		url.searchParams.set(name, value);
+	if (url.href.length <= MAX_GET_URL) return window.location.assign(url);
 	const form = document.createElement('form');
 	form.method = 'post';
 	form.action = endpoint;

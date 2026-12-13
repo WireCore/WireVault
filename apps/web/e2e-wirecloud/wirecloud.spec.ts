@@ -241,8 +241,10 @@ test('signing out ends the WireCloud session; signed in again, the woken member 
 		'read-only until'
 	);
 	await a.getByRole('button', { name: 'Sign out' }).click();
-	// A form POST: the ID token is not in the address.
-	await expect(a).toHaveURL(`${FAKE}/api/auth/oauth2/end-session`);
+	// A short ID token: the GET address (a long one is posted).
+	await expect(a).toHaveURL(
+		new RegExp(`^${FAKE}/api/auth/oauth2/end-session\\?id_token_hint=`)
+	);
 	await expect(a.getByText('Signed out of WireCloud.')).toBeVisible();
 
 	// The booking has ended: WireCloud refuses with no_grant, WireVault lets
