@@ -33,6 +33,7 @@ import { createDesktopApp } from './app';
 import { startClient } from './client';
 import { i18n } from './i18n';
 import { resetForTests, restore } from './session';
+import { updates } from './updates';
 import { useHealthStore } from '@wirevault/client/stores/health';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
@@ -116,6 +117,7 @@ beforeEach(async () => {
 	vi.spyOn(useOrgsStore(), 'start').mockReturnValue();
 });
 afterEach(() => {
+	updates.status = null;
 	app.unmount();
 	clearMocks();
 	vi.unstubAllGlobals();
@@ -438,4 +440,16 @@ test('an ended session offers "Trennen", which deletes the account\'s local data
 	expect(has('connect-expired')).toBe(false);
 	expect(idb.has(QUEUE)).toBe(false);
 	expect(localStorage.getItem('wirevault:connection')).toBeNull();
+});
+
+test('an update found at start shows a notice that leads to the settings', async () => {
+	updates.status = {
+		enabled: true,
+		current: '0.1.0',
+		update: { version: '0.2.0', notes: null },
+		failed: false,
+	};
+	await open('/');
+	expect(text()).toContain('WireVault 0.2.0 ist verfügbar.');
+	expect(rust.map((c) => c.cmd)).not.toContain('update_install');
 });

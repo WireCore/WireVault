@@ -11,6 +11,7 @@
 	import ConnectView from './views/ConnectView.vue';
 	import { offline } from './offline';
 	import { session } from './session';
+	import { updates } from './updates';
 
 	const { locale, t } = useI18n();
 </script>
@@ -23,6 +24,16 @@
 			<Alert v-if="offline" status="warn" data-testid="offline">{{
 				t('desktop.offline')
 			}}</Alert>
+			<Alert
+				v-if="updates.status?.update"
+				status="info"
+				data-testid="update-notice"
+				>{{
+					t('desktop.updateAvailable', {
+						version: updates.status.update.version,
+					})
+				}}</Alert
+			>
 			<PendingChanges />
 			<RouterView />
 		</template>

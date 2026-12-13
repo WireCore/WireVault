@@ -2,6 +2,7 @@ import type { Component } from 'vue';
 import AutoLockSection from './AutoLockSection.vue';
 import ServerSection from './ServerSection.vue';
 import TraySection from './TraySection.vue';
+import UpdateSection from './UpdateSection.vue';
 
 /// The settings page, one section after another. Each section is a
 /// component with its own `<h2>`; later parts of the app (SSH agent, socket,
@@ -10,4 +11,5 @@ export const sections: Component[] = [
 	ServerSection,
 	AutoLockSection,
 	TraySection,
+	UpdateSection,
 ];

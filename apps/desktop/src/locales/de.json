@@ -2,7 +2,8 @@
 	"desktop": {
 		"subtitle": "Desktop-App",
 		"disconnect": "Trennen",
-		"offline": "Offline: Du siehst den zuletzt synchronisierten Stand."
+		"offline": "Offline: Du siehst den zuletzt synchronisierten Stand.",
+		"updateAvailable": "WireVault {version} ist verfügbar. Installieren kannst du es in den Einstellungen unter „Updates“."
 	},
 	"connect": {
 		"server": "Server-Adresse",
@@ -39,6 +40,17 @@
 		"tray": {
 			"title": "Schließen ins Tray",
 			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent oder die Desktop-Integration an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
+		},
+		"updates": {
+			"title": "Updates",
+			"current": "Installierte Version: {version}",
+			"off": "Der Updater ist in diesem Build aus (Entwicklung oder Test). Neue Versionen installierst du von Hand.",
+			"check": "Nach Updates suchen",
+			"latest": "Du hast die neueste Version.",
+			"found": "Version {version} ist verfügbar.",
+			"install": "Installieren und neu starten",
+			"checkFailed": "Keine Verbindung zum Update-Server. Versuch es später noch einmal.",
+			"installFailed": "Das Update ließ sich nicht installieren. Versuch es später noch einmal."
 		}
 	},
 	"pending": {

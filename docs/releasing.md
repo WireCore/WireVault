@@ -268,6 +268,92 @@ The `extension` job in `ci.yml` builds the zips (`npm run zip`, with
 that line when they are replaced). It does not lint with `web-ext` and
 `release.yml` does not attach the zips to the release; both are done by hand.
 
+## Desktop app updates
+
+The desktop app updates itself with `tauri-plugin-updater`: it checks the
+release's `latest.json` at start and on "Nach Updates suchen" and installs only
+after the user clicks "Installieren und neu starten". The update must be
+signed with your key; the app refuses anything else. The committed
+`tauri.conf.json` holds no key, so development, E2E and any build without the
+release `--config` have the updater off (the settings say so).
+
+### Key pair (once)
+
+Generate it in the desktop container; the CLI asks for a password (use a
+strong one, it is a secret too). `secrets/` is ignored by git:
+
+```bash
+docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace/apps/desktop && npx tauri signer generate -w /workspace/secrets/wirevault-updater.key'
+```
+
+This writes `secrets/wirevault-updater.key` (private) and
+`secrets/wirevault-updater.key.pub` (public). Then:
+
+1. In the environment `release` add the secrets `TAURI_SIGNING_PRIVATE_KEY`
+   (the content of `wirevault-updater.key`) and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+2. Add the public key (the content of `wirevault-updater.key.pub`, one base64
+   line) as the variable `TAURI_UPDATER_PUBKEY` of the environment `release`.
+   It is not secret, but it must not be in `tauri.conf.json`.
+3. Keep both files and the password in a safe offline backup and delete them
+   from `secrets/`. Installed apps trust only this key: if it is lost, they
+   can never update again and users have to install the next version by
+   hand.
+
+### Release build (Task 16, `release.yml`)
+
+Build the desktop app with the signing secrets in the environment
+(`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and this
+JSON passed with `--config` (written to a file, e.g. `updater.json`, with the
+public key from `TAURI_UPDATER_PUBKEY`):
+
+```json
+{
+	"bundle": { "createUpdaterArtifacts": true },
+	"plugins": {
+		"updater": {
+			"pubkey": "<TAURI_UPDATER_PUBKEY>",
+			"endpoints": [
+				"https://github.com/WireCore/WireVault/releases/latest/download/latest.json"
+			],
+			"windows": { "installMode": "passive" }
+		}
+	}
+}
+```
+
+```bash
+npx tauri build --config updater.json -- --profile desktop-release
+```
+
+`createUpdaterArtifacts` makes the bundler write a `.sig` next to each
+updater artifact (Linux AppImage, Windows NSIS installer, macOS
+`.app.tar.gz`). The release must carry `latest.json` (tauri-action writes it;
+by hand it looks like this, `signature` is the content of the `.sig` file):
+
+```json
+{
+	"version": "X.Y.Z",
+	"notes": "The release notes from CHANGELOG.md",
+	"pub_date": "2026-12-13T12:00:00Z",
+	"platforms": {
+		"linux-x86_64": {
+			"signature": "<content of the .AppImage.sig>",
+			"url": "https://github.com/WireCore/WireVault/releases/download/X.Y.Z/WireVault_X.Y.Z_amd64.AppImage"
+		},
+		"windows-x86_64": {
+			"signature": "<content of the -setup.exe.sig>",
+			"url": "https://github.com/WireCore/WireVault/releases/download/X.Y.Z/WireVault_X.Y.Z_x64-setup.exe"
+		}
+	}
+}
+```
+
+`version` has no `v`. `releases/latest/download/` points to the newest release
+that is not a pre-release, so a release candidate is never offered as an
+update. While the repository is private the URL answers 404; the app then
+shows "Keine Verbindung zum Update-Server" on a manual check only.
+
 ## First release: dry run, then final
 
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
