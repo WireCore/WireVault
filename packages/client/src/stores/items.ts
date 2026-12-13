@@ -1758,9 +1758,9 @@ export const useItemsStore = defineStore('items', () => {
 			await editQueue(queue, (list) => {
 				for (const e of list) {
 					if (held.has(e.itemId)) continue;
-					// Sealed under a key that is gone: it cannot go out.
-					if (e.error === KEY_ROTATED) held.add(e.itemId);
-					else {
+					// Sealed under a key that is gone: it can never go out, so it
+					// holds nothing back either.
+					if (e.error !== KEY_ROTATED) {
 						pick.next = e;
 						break;
 					}

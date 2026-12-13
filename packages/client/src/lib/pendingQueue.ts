@@ -63,9 +63,14 @@ export function queueUp(
 		e.itemId === entry.itemId && e.id !== busy;
 	const mine = entries.filter(same);
 	const last = mine.at(-1);
+	// Not into an entry sealed under another (or a gone) key: that one can no
+	// longer go out, this one can.
 	if (
 		entry.kind === 'update' &&
-		(last?.kind === 'create' || last?.kind === 'update')
+		last?.error !== 'KEY_ROTATED' &&
+		(last?.kind === 'create' ||
+			(last?.kind === 'update' &&
+				last.itemKeyVersion === entry.itemKeyVersion))
 	)
 		return entries.map((e) =>
 			e === last ? { ...e, body: { ...e.body!, ...entry.body } } : e

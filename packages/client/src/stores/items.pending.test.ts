@@ -615,3 +615,53 @@ test('after a restart the old key is gone: the edit is marked as no longer senda
 	expect(items.items.get('a')?.item.title).toBe('data-a');
 	expect(sent).toEqual([]);
 });
+
+test('an edit made again after a restart past a rotation is a new entry: sent at the new revision, also while the dead one stays', async () => {
+	let items = await loaded();
+	down();
+	await edit('a', 'Mine');
+	await items.flushPending();
+	items.clear();
+	api.sync.mockResolvedValue(rotated());
+	items = await loaded();
+	const [dead] = queue();
+	expect(dead.error).toBe('KEY_ROTATED');
+
+	// Online: the new edit goes out, the dead entry stays for "Verwerfen".
+	up();
+	await edit('a', 'Again');
+	await items.flushPending();
+	expect(sent).toEqual(['updateItem a 4']);
+	const body = api.updateItem.mock.calls.at(-1)![2] as { data: string };
+	expect(sealed.get(body.data)?.title).toBe('Again');
+	expect(queue().map((e) => [e.id, e.error])).toEqual([
+		[dead.id, 'KEY_ROTATED'],
+	]);
+});
+
+test('an edit made again offline after a restart past a rotation survives discarding the dead entry and goes out at the new revision', async () => {
+	let items = await loaded();
+	down();
+	await edit('a', 'Mine');
+	await items.flushPending();
+	items.clear();
+	api.sync.mockResolvedValue(rotated());
+	items = await loaded();
+	const [dead] = queue();
+
+	await edit('a', 'Again');
+	await items.flushPending();
+	expect(queue().map((e) => [e.error, e.itemKeyVersion])).toEqual([
+		['KEY_ROTATED', 1],
+		[undefined, 2],
+	]);
+	await items.discardPending(dead.id);
+	expect(items.items.get('a')?.item.title).toBe('Again');
+
+	up();
+	await items.flushPending();
+	expect(sent).toEqual(['updateItem a 4']);
+	const body = api.updateItem.mock.calls.at(-1)![2] as { data: string };
+	expect(sealed.get(body.data)?.title).toBe('Again');
+	expect(queue()).toEqual([]);
+});
