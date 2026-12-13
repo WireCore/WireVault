@@ -114,7 +114,8 @@ test('four answers; each button gives its decision', async () => {
 	]) {
 		const page = await shown();
 		q(`[data-testid="${id}"]`)!.click();
-		expect(answer).toHaveBeenLastCalledWith(decision);
+		// With the id of the request the dialog showed.
+		expect(answer).toHaveBeenLastCalledWith(decision, 7);
 		page.unmount();
 	}
 });
@@ -128,6 +129,22 @@ test('without a host: no "immer für diesen Host", and the host is named unknown
 	expect(q('[data-testid="agent-once"]')).not.toBeNull();
 	expect(document.body.textContent).toContain('kein Host bekannt');
 	expect(document.body.textContent).toContain('unbekannt');
+	page.unmount();
+});
+
+test('the focus is on the dialog, not on an action: Enter right after it opens approves nothing', async () => {
+	const page = await shown();
+	await new Promise((done) => setTimeout(done, 100));
+	const focused = document.activeElement as HTMLElement;
+	expect(focused.dataset.testid).toBe('agent-approval');
+	focused.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+	);
+	focused.dispatchEvent(
+		new KeyboardEvent('keydown', { key: ' ', bubbles: true })
+	);
+	await flushPromises();
+	expect(answer).not.toHaveBeenCalled();
 	page.unmount();
 });
 
