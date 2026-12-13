@@ -13,6 +13,7 @@
 //!   `unsupported`, `denied`, `locked`). No answer within [`WAIT`] is
 //!   `denied`; a lock or another account meanwhile is `locked` or `denied`.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -37,8 +38,8 @@ pub trait Frontend: Send + Sync + 'static {
 }
 
 pub async fn handle(
-    ipc: &Ipc,
-    frontend: &dyn Frontend,
+    ipc: &Arc<Ipc>,
+    frontend: &Arc<dyn Frontend>,
     process: &Peer,
     op: Op,
     pairing: &mut Option<Proposal>,
@@ -56,7 +57,7 @@ pub async fn handle(
     let read = item_id.is_some();
     let answer = ask(
         ipc,
-        frontend,
+        &**frontend,
         Request {
             op: if read { "read" } else { "list" },
             item_id,
@@ -181,7 +182,8 @@ pub(crate) mod tests {
             item_id: item.into(),
             field_id: "password".into(),
         };
-        tokio::spawn(async move { handle(&ipc, &*fake, &Peer::default(), op, &mut None).await })
+        let frontend: Arc<dyn Frontend> = fake;
+        tokio::spawn(async move { handle(&ipc, &frontend, &Peer::default(), op, &mut None).await })
     }
 
     async fn settle() {
@@ -285,7 +287,8 @@ pub(crate) mod tests {
             read(&ipc, &fake, "i").await.unwrap(),
             Err(ErrorCode::Denied)
         );
-        let list = handle(&ipc, &*fake, &Peer::default(), Op::List, &mut None).await;
+        let frontend: Arc<dyn Frontend> = fake.clone();
+        let list = handle(&ipc, &frontend, &Peer::default(), Op::List, &mut None).await;
         assert_eq!(list, Err(ErrorCode::Denied));
         assert!(fake.asked().is_empty());
     }

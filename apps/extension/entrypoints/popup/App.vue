@@ -16,7 +16,7 @@
 		type Status,
 	} from '@@/utils/session';
 	import { available } from '@@/utils/desktop';
-	import { restore, unlock, unlockWithDesktop } from '@@/utils/vault';
+	import { restore, unlock } from '@@/utils/vault';
 	import SiteAccess from './SiteAccess.vue';
 	import VaultView from './VaultView.vue';
 
@@ -93,7 +93,14 @@
 		error.value = '';
 		busy.value = true;
 		try {
-			await unlockWithDesktop();
+			// In the background: the app's dialog closes this popup. Opened
+			// again, it finds the vault unlocked.
+			const answer = await browser.runtime.sendMessage<
+				{ type: string },
+				{ ok?: true; error?: string } | undefined
+			>({ type: 'wirevault:desktop-unlock' });
+			if (!answer?.ok) throw new Error(answer?.error ?? 'failed');
+			await restore();
 			await load();
 		} catch (e) {
 			const code = (e as Error).message;

@@ -3,14 +3,19 @@
 //! Browser-Extension zusammenarbeiten" is on (else `denied`), only unlocked
 //! (`locked`) and only for the connected account (`not_found`).
 //!
-//! - Pairing, two requests on one connection, so that neither side can pick
-//!   its nonce after seeing the other's (no grinding a matching code):
-//!   1. `extension.pair { publicKey, commitment = SHA-256(nonceE), label,
-//!      server, userId }` → `{ publicKey: app's pairing key, nonce: nonceD }`.
-//!   2. `extension.paired { nonce: nonceE }`: checked against the
-//!      commitment, then the dialog shows the code
-//!      `pairing_code(keyE, keyD, nonceE || nonceD)`, which the extension
-//!      shows too; `{ paired: true }` once the user confirms there.
+//! - Pairing, three requests on one connection. The app commits to its
+//!   nonce first and reveals it only once the extension revealed its own,
+//!   and the dialog with the code shows at that moment: neither side, nor
+//!   anyone posing as one, learns the other's code without a dialog in the
+//!   app, so nobody can try keys until the codes match. At most one pairing
+//!   is open in the app, and at most [`MAX_PAIRINGS`] start per
+//!   [`PAIRING_WINDOW`]; more are `denied`.
+//!   1. `extension.pair { publicKey, label, server, userId }` → `{ publicKey:
+//!      app's pairing key, commitment: SHA-256(nonceD) }`.
+//!   2. `extension.reveal { nonce: nonceE }` → `{ nonce: nonceD }`; the dialog
+//!      shows the code `pairing_code(keyE, keyD, nonceE || nonceD)`, which the
+//!      extension shows too once it checked nonceD against the commitment.
+//!   3. `extension.paired` → `{ paired: true }` once the user confirms.
 //! - `extension.unlock { publicKey, nonce, server, userId }`: the frontend
 //!   checks the pairing and asks (or trusts it); its account key is wrapped
 //!   here with the core's `wrap_key_from`, from the app's pairing key to
@@ -23,7 +28,10 @@
 //! (`secrets.rs`); without one `extension.pair` and `extension.unlock` are
 //! `unsupported`.
 
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -32,24 +40,75 @@ use sha2::{Digest, Sha256};
 use wirevault_core::crypto::{aad, pairing_code, public_key_of, wrap_key_from};
 use zeroize::Zeroizing;
 
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
 use super::approvals::{Frontend, ask};
-use super::{Ipc, Request};
+use super::{Answer, Ipc, Request};
 use crate::listen::Peer;
 
-/// A pairing between its two requests.
+/// Pairings that may start per [`PAIRING_WINDOW`], app-wide.
+pub const MAX_PAIRINGS: usize = 5;
+pub const PAIRING_WINDOW: Duration = Duration::from_secs(60);
+
+/// The app's pairings: whether one is open, and when the last ones began.
+#[derive(Default)]
+pub struct Pairings {
+    open: bool,
+    started: VecDeque<Instant>,
+}
+
+/// A pairing between its requests; it holds the app's one open slot until
+/// it is done or its connection ends.
 pub struct Proposal {
+    ipc: Arc<Ipc>,
     server: String,
     user_id: String,
     label: String,
     extension: [u8; 32],
-    commitment: [u8; 32],
     key: [u8; 32],
     nonce: [u8; 32],
+    /// The dialog, from `extension.reveal` on.
+    asked: Option<JoinHandle<Result<Answer, ErrorCode>>>,
+}
+
+impl Drop for Proposal {
+    fn drop(&mut self) {
+        if let Some(asked) = &self.asked {
+            asked.abort();
+        }
+        self.ipc.pairings().open = false;
+    }
+}
+
+impl Ipc {
+    fn pairings(&self) -> std::sync::MutexGuard<'_, Pairings> {
+        self.pairings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the open slot, within the rate limit: else `denied`.
+    fn start_pairing(&self) -> Result<(), ErrorCode> {
+        let mut pairings = self.pairings();
+        let now = Instant::now();
+        while pairings
+            .started
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= PAIRING_WINDOW)
+        {
+            pairings.started.pop_front();
+        }
+        if pairings.open || pairings.started.len() >= MAX_PAIRINGS {
+            return Err(ErrorCode::Denied);
+        }
+        pairings.open = true;
+        pairings.started.push_back(now);
+        Ok(())
+    }
 }
 
 pub async fn handle(
-    ipc: &Ipc,
-    frontend: &dyn Frontend,
+    ipc: &Arc<Ipc>,
+    frontend: &Arc<dyn Frontend>,
     process: &Peer,
     op: Op,
     pairing: &mut Option<Proposal>,
@@ -64,7 +123,6 @@ pub async fn handle(
         }
         Op::ExtensionPair {
             public_key,
-            commitment,
             label,
             server,
             user_id,
@@ -72,48 +130,68 @@ pub async fn handle(
             // A new pairing replaces one begun before on this connection.
             *pairing = None;
             ipc.serves(&server, &user_id)?;
-            let (extension, commitment) = (decode(&public_key)?, decode(&commitment)?);
+            let extension = decode(&public_key)?;
             let private = frontend
                 .pairing_key(&server, &user_id)
                 .ok_or(ErrorCode::Unsupported)?;
             let mut nonce = [0u8; 32];
             getrandom::fill(&mut nonce).map_err(|_| ErrorCode::Denied)?;
-            let key = public_key_of(&private);
-            *pairing = Some(Proposal {
+            ipc.start_pairing()?;
+            let proposal = pairing.insert(Proposal {
+                ipc: ipc.clone(),
                 server,
                 user_id,
                 label,
                 extension,
-                commitment,
-                key,
+                key: public_key_of(&private),
                 nonce,
+                asked: None,
             });
             Ok(Reply::Pair {
-                public_key: B64.encode(key),
-                nonce: B64.encode(nonce),
+                public_key: B64.encode(proposal.key),
+                commitment: B64.encode(Sha256::digest(nonce)),
             })
         }
-        Op::ExtensionPaired { nonce } => {
-            // Used up either way: a second guess needs a new pairing.
-            let proposal = pairing.take().ok_or(ErrorCode::BadRequest)?;
+        Op::ExtensionReveal { nonce } => {
+            let proposal = pairing
+                .as_mut()
+                .filter(|p| p.asked.is_none())
+                .ok_or(ErrorCode::BadRequest)?;
             let theirs = decode(&nonce)?;
-            if Sha256::digest(theirs).as_slice() != proposal.commitment {
-                return Err(ErrorCode::Denied);
-            }
             ipc.serves(&proposal.server, &proposal.user_id)?;
             let mut both = theirs.to_vec();
             both.extend_from_slice(&proposal.nonce);
-            let code = pairing_code(&proposal.extension, &proposal.key, &both);
             let request = Request {
                 op: "extension.pair",
                 process: process.clone(),
                 public_key: Some(B64.encode(proposal.extension)),
-                label: Some(proposal.label),
-                code: Some(code),
+                label: Some(proposal.label.clone()),
+                code: Some(pairing_code(&proposal.extension, &proposal.key, &both)),
                 ..Request::default()
             };
-            match ask(ipc, frontend, request).await?.paired {
-                Some(true) => Ok(Reply::Paired { paired: true }),
+            // The dialog comes with the reveal: whoever learns the code has
+            // shown it to the user.
+            let (ipc, frontend) = (ipc.clone(), frontend.clone());
+            proposal.asked = Some(tokio::spawn(
+                async move { ask(&ipc, &*frontend, request).await },
+            ));
+            Ok(Reply::Reveal {
+                nonce: B64.encode(proposal.nonce),
+            })
+        }
+        Op::ExtensionPaired => {
+            let asked = pairing
+                .as_mut()
+                .and_then(|p| p.asked.as_mut())
+                .ok_or(ErrorCode::BadRequest)?;
+            let answer = asked.await;
+            // Used up either way.
+            *pairing = None;
+            match answer {
+                Ok(Ok(Answer {
+                    paired: Some(true), ..
+                })) => Ok(Reply::Paired { paired: true }),
+                Ok(Err(error)) => Err(error),
                 _ => Err(ErrorCode::Denied),
             }
         }
@@ -134,7 +212,7 @@ pub async fn handle(
                 public_key: Some(public_key),
                 ..Request::default()
             };
-            let answer = ask(ipc, frontend, request).await?;
+            let answer = ask(ipc, &**frontend, request).await?;
             let account_key = answer.account_key.ok_or(ErrorCode::Denied)?;
             let account_key = Zeroizing::new(
                 B64.decode(account_key.as_bytes())
@@ -185,22 +263,46 @@ mod tests {
     }
 
     async fn run(
-        ipc: &Ipc,
-        fake: &Fake,
+        ipc: &Arc<Ipc>,
+        fake: &Arc<Fake>,
         op: Op,
         pairing: &mut Option<Proposal>,
     ) -> Result<Reply, ErrorCode> {
-        dispatch(ipc, fake, &Peer::default(), op, pairing).await
+        let frontend: Arc<dyn Frontend> = fake.clone();
+        dispatch(ipc, &frontend, &Peer::default(), op, pairing).await
     }
 
-    fn pair_op(public: &[u8; 32], nonce: &[u8; 32], user: &str) -> Op {
+    fn pair_op(public: &[u8; 32], user: &str) -> Op {
         Op::ExtensionPair {
             public_key: b64(public),
-            commitment: b64(&Sha256::digest(nonce)),
             label: "Firefox".into(),
             server: SERVER.into(),
             user_id: user.into(),
         }
+    }
+
+    fn reveal(nonce: &[u8; 32]) -> Op {
+        Op::ExtensionReveal { nonce: b64(nonce) }
+    }
+
+    /// `extension.pair` → the app's key and commitment.
+    async fn offer(
+        ipc: &Arc<Ipc>,
+        fake: &Arc<Fake>,
+        ours: &[u8; 32],
+        pairing: &mut Option<Proposal>,
+    ) -> ([u8; 32], Vec<u8>) {
+        let Ok(Reply::Pair {
+            public_key,
+            commitment,
+        }) = run(ipc, fake, pair_op(ours, "u1"), pairing).await
+        else {
+            panic!("no pair reply");
+        };
+        (
+            B64.decode(public_key).unwrap().try_into().unwrap(),
+            B64.decode(commitment).unwrap(),
+        )
     }
 
     fn unlock_op(public: &[u8; 32], nonce: &[u8; 32], user: &str) -> Op {
@@ -223,42 +325,38 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn pairing_shows_the_same_code_and_needs_the_users_confirmation() {
+    async fn the_app_commits_first_reveals_after_the_extension_and_shows_the_code() {
         let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
         let ours = generate_key_pair().unwrap();
-        let nonce = [4u8; 32];
         let mut pairing = None;
-        let Ok(Reply::Pair {
-            public_key,
-            nonce: theirs,
-        }) = run(
-            &ipc,
-            &fake,
-            pair_op(&ours.public, &nonce, "u1"),
-            &mut pairing,
-        )
-        .await
-        else {
-            panic!("no pair reply");
-        };
-        let app: [u8; 32] = B64.decode(public_key).unwrap().try_into().unwrap();
+        let (app, commitment) = offer(&ipc, &fake, &ours.public, &mut pairing).await;
         assert_eq!(app, public_key_of(&PAIRING_KEY));
-        assert!(fake.asked().is_empty(), "the dialog waits for the nonce");
-        // What the extension computes on its side.
-        let mut both = nonce.to_vec();
-        both.extend(B64.decode(theirs).unwrap());
-        let code = pairing_code(&ours.public, &app, &both);
-
-        let task = {
-            let (ipc, fake) = (ipc.clone(), fake.clone());
-            let op = Op::ExtensionPaired { nonce: b64(&nonce) };
-            tokio::spawn(async move { run(&ipc, &fake, op, &mut pairing).await })
+        assert!(fake.asked().is_empty(), "no code before both nonces");
+        // The extension reveals; the app reveals its nonce, the one it
+        // committed to, and the dialog shows the code at the same time.
+        let nonce = [4u8; 32];
+        let Ok(Reply::Reveal { nonce: theirs }) =
+            run(&ipc, &fake, reveal(&nonce), &mut pairing).await
+        else {
+            panic!("no reveal");
         };
+        let theirs = B64.decode(theirs).unwrap();
+        assert_eq!(Sha256::digest(&theirs).to_vec(), commitment);
         let request = asked(&fake, 0).await;
+        let mut both = nonce.to_vec();
+        both.extend(theirs);
+        // What the extension computes on its side.
+        let code = pairing_code(&ours.public, &app, &both);
         assert_eq!(request.op, "extension.pair");
         assert_eq!(request.code.as_deref(), Some(&*code));
         assert_eq!(request.label.as_deref(), Some("Firefox"));
         assert_eq!(request.public_key, Some(b64(&ours.public)));
+        let task = {
+            let (ipc, fake) = (ipc.clone(), fake.clone());
+            tokio::spawn(async move { run(&ipc, &fake, Op::ExtensionPaired, &mut pairing).await })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(!task.is_finished(), "waits for the user");
         ipc.answer(
             request.request_id,
             serde_json::from_value(serde_json::json!({ "paired": true })).unwrap(),
@@ -267,57 +365,80 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn pairing_is_refused_without_confirmation_or_with_another_nonce() {
+    async fn the_steps_come_in_order_once_and_a_refusal_is_denied() {
         let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
         let ours = generate_key_pair().unwrap();
-        // The second step alone.
-        let paired = |n: [u8; 32]| Op::ExtensionPaired { nonce: b64(&n) };
-        assert_eq!(
-            run(&ipc, &fake, paired([4; 32]), &mut None).await,
-            Err(ErrorCode::BadRequest)
-        );
-        // A nonce that is not the committed one: no dialog.
+        // A later step without the earlier ones.
+        for op in [reveal(&[4; 32]), Op::ExtensionPaired] {
+            assert_eq!(
+                run(&ipc, &fake, op, &mut None).await,
+                Err(ErrorCode::BadRequest)
+            );
+        }
         let mut pairing = None;
+        offer(&ipc, &fake, &ours.public, &mut pairing).await;
+        assert_eq!(
+            run(&ipc, &fake, Op::ExtensionPaired, &mut pairing).await,
+            Err(ErrorCode::BadRequest),
+            "no answer before the reveal"
+        );
+        pairing = None;
+        offer(&ipc, &fake, &ours.public, &mut pairing).await;
         assert!(
-            run(
-                &ipc,
-                &fake,
-                pair_op(&ours.public, &[4; 32], "u1"),
-                &mut pairing
-            )
-            .await
-            .is_ok()
+            run(&ipc, &fake, reveal(&[4; 32]), &mut pairing)
+                .await
+                .is_ok()
         );
         assert_eq!(
-            run(&ipc, &fake, paired([5; 32]), &mut pairing).await,
-            Err(ErrorCode::Denied)
+            run(&ipc, &fake, reveal(&[5; 32]), &mut pairing).await,
+            Err(ErrorCode::BadRequest),
+            "one reveal per pairing"
         );
-        assert!(fake.asked().is_empty());
-        // The pairing is used up either way.
-        assert_eq!(
-            run(&ipc, &fake, paired([4; 32]), &mut pairing).await,
-            Err(ErrorCode::BadRequest)
-        );
-        // Refused in the dialog.
-        let mut pairing = None;
-        run(
-            &ipc,
-            &fake,
-            pair_op(&ours.public, &[4; 32], "u1"),
-            &mut pairing,
-        )
-        .await
-        .unwrap();
-        let task = {
-            let (ipc, fake) = (ipc.clone(), fake.clone());
-            tokio::spawn(async move { run(&ipc, &fake, paired([4; 32]), &mut pairing).await })
-        };
         let request = asked(&fake, 0).await;
         ipc.answer(
             request.request_id,
             serde_json::from_value(serde_json::json!({ "error": "denied" })).unwrap(),
         );
-        assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+        assert_eq!(
+            run(&ipc, &fake, Op::ExtensionPaired, &mut pairing).await,
+            Err(ErrorCode::Denied)
+        );
+        assert!(pairing.is_none(), "used up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_open_pairing_at_a_time_and_at_most_five_a_minute() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        let ours = generate_key_pair().unwrap();
+        let mut first = None;
+        offer(&ipc, &fake, &ours.public, &mut first).await;
+        // Another connection while one is open: refused, nothing asked.
+        assert_eq!(
+            run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut None).await,
+            Err(ErrorCode::Denied)
+        );
+        // The connection ends: the slot is free again.
+        drop(first.take());
+        for _ in 1..MAX_PAIRINGS {
+            let mut next = None;
+            offer(&ipc, &fake, &ours.public, &mut next).await;
+        }
+        // The sixth within a minute, even with none open.
+        assert_eq!(
+            run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut None).await,
+            Err(ErrorCode::Denied)
+        );
+        // Restarting on the same connection counts as well.
+        tokio::time::sleep(PAIRING_WINDOW).await;
+        let mut same = None;
+        for _ in 0..MAX_PAIRINGS {
+            offer(&ipc, &fake, &ours.public, &mut same).await;
+        }
+        assert_eq!(
+            run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut same).await,
+            Err(ErrorCode::Denied)
+        );
+        assert!(fake.asked().is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -327,7 +448,7 @@ mod tests {
         let ipc = unlocked();
         ipc.extension.store(false, Ordering::Relaxed);
         for op in [
-            pair_op(&ours.public, &[4; 32], "u1"),
+            pair_op(&ours.public, "u1"),
             unlock_op(&ours.public, &[4; 32], "u1"),
         ] {
             assert_eq!(
@@ -343,19 +464,19 @@ mod tests {
         ] {
             ipc.set_account(account);
             for op in [
-                pair_op(&ours.public, &[4; 32], "u1"),
+                pair_op(&ours.public, "u1"),
                 unlock_op(&ours.public, &[4; 32], "u1"),
             ] {
                 assert_eq!(run(&ipc, &fake, op, &mut None).await, Err(error));
             }
         }
-        let no_keyring = Fake {
+        let no_keyring = Arc::new(Fake {
             no_keyring: true,
             ..Fake::default()
-        };
+        });
         let ipc = unlocked();
         for op in [
-            pair_op(&ours.public, &[4; 32], "u1"),
+            pair_op(&ours.public, "u1"),
             unlock_op(&ours.public, &[4; 32], "u1"),
         ] {
             assert_eq!(

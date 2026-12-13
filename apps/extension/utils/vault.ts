@@ -10,7 +10,13 @@ import { useItemsStore } from '@wirevault/client/stores/items';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import { touch } from './autoLock';
-import { keyFromDesktop, viaDesktop } from './desktop';
+import {
+	browserLabel,
+	keyFromDesktop,
+	pair,
+	pairingState,
+	viaDesktop,
+} from './desktop';
 import { i18n } from './i18n';
 import { cachedFetch } from './offline';
 import { connection, use, type Connection } from './session';
@@ -136,9 +142,29 @@ export async function unlock(masterPassword: string) {
 	await touch();
 }
 
-/// Popup: opens the vault with the account key the desktop app hands over
-/// (utils/desktop.ts), proves it for this session like `unlock`, and hands
-/// it to the other contexts. DESKTOP_*: the app refused or is not there.
+/// Background (asked by the popup): pairs with the desktop app to the end,
+/// also when the popup closed meanwhile; the popup follows `pairingState`.
+export async function pairWithDesktop() {
+	await pairingState.setValue({ phase: 'running' });
+	try {
+		const current = await connection.getValue();
+		if (!current) throw new Error('DESKTOP_UNAVAILABLE');
+		await pair(current, browserLabel(), (code) =>
+			pairingState.setValue({ phase: 'code', code })
+		);
+		await pairingState.setValue({ phase: 'paired' });
+	} catch (error) {
+		await pairingState.setValue({
+			phase: 'failed',
+			error: (error as Error).message,
+		});
+	}
+}
+
+/// Background (asked by the popup): opens the vault with the account key
+/// the desktop app hands over (utils/desktop.ts), proves it for this
+/// session like `unlock`, and hands it to the other contexts, also when the
+/// popup closed meanwhile. DESKTOP_*: the app refused or is not there.
 export async function unlockWithDesktop() {
 	const current = await connection.getValue();
 	if (!current) throw new Error('A-NA');

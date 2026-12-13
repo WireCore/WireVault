@@ -80,7 +80,7 @@
 			"mode": "Unlocking the extension",
 			"ask": "Ask every time",
 			"trust": "Trust the paired extension",
-			"trustNote": "With “Trust the paired extension” a paired extension unlocks without asking while the app is unlocked. The setting and the pairings apply only on this device and for this account.",
+			"trustNote": "With “Trust the paired extension” a paired extension unlocks without asking while the app is unlocked. A program that can read your browser profile then gets your account key without asking too. Choose this only on a device you trust; “Ask every time” is safer. The setting and the pairings apply only on this device and for this account.",
 			"paired": "Paired extensions",
 			"none": "None yet.",
 			"unpair": "Unpair"

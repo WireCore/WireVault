@@ -17,16 +17,35 @@ import {
 	keyFromDesktop,
 	pair,
 	paired,
+	pairingState,
 	unpair,
+	viaDesktop,
 	watchLock,
+	type PairState,
 } from '../utils/desktop';
 import { extras } from '../utils/extras';
-import { core, startClient } from '../utils/vault';
+import { connection } from '../utils/session';
+import { isUnlocked } from '../utils/unlocked';
+import {
+	core,
+	pairWithDesktop,
+	startClient,
+	unlockWithDesktop,
+} from '../utils/vault';
 import { resetIdb } from './idbMemory';
 
 // The extension's side of the shared unlock against a simulated desktop
 // app at the native port, both on the real core.
 vi.mock('../utils/idb', () => import('./idbMemory'));
+// The background's vault: what `unlockWithDesktop` hands the key to.
+const vault = vi.hoisted(() => ({
+	status: 'locked',
+	lock: vi.fn(),
+	unlockWithKey: vi.fn<(key: Uint8Array) => Promise<void>>(async () => {}),
+}));
+vi.mock('@wirevault/client/stores/vault', () => ({
+	useVaultStore: () => vault,
+}));
 
 const ACCOUNT = { server: 'https://vault.example', userId: 'u1' };
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url');
@@ -51,6 +70,8 @@ beforeAll(() => {
 
 beforeEach(() => {
 	fakeBrowser.reset();
+	// Chrome's access levels: the unlocked key goes plain into storage.session.
+	Object.assign(fakeBrowser.storage.session, { setAccessLevel: vi.fn() });
 	resetIdb();
 	ports = [];
 	permitted = true;
@@ -95,11 +116,11 @@ beforeEach(() => {
 
 /// The app as `native_messaging` and `ipc/extension.rs` answer: pairing
 /// with commitment and code, unlocking with its pairing key.
-function desktopApp(confirm = true) {
+function desktopApp(confirm = true, forge = false) {
 	const app = newKeyPair();
 	const accountKey = newKeyPair();
 	const shown: string[] = [];
-	let offer: { publicKey: Uint8Array; commitment: string; nonce: Uint8Array };
+	let offer: { publicKey: Uint8Array; nonce: Uint8Array; revealed?: boolean };
 	host = (m) => {
 		if (m.op === 'hello')
 			return {
@@ -111,20 +132,21 @@ function desktopApp(confirm = true) {
 		if (m.op === 'extension.pair') {
 			offer = {
 				publicKey: unb64(String(m.publicKey)),
-				commitment: String(m.commitment),
 				nonce: crypto.getRandomValues(new Uint8Array(32)),
 			};
+			// The app commits to its nonce before it sees the extension's.
+			const commitment = createHash('sha256')
+				.update(offer.nonce)
+				.digest();
 			return {
 				ok: true,
 				publicKey: b64(app.publicKey),
-				nonce: b64(offer.nonce),
+				commitment: b64(commitment),
 			};
 		}
-		if (m.op === 'extension.paired') {
+		if (m.op === 'extension.reveal') {
 			const nonce = unb64(String(m.nonce));
-			const hash = createHash('sha256').update(nonce).digest();
-			if (!hash.equals(unb64(offer.commitment)))
-				return { ok: false, error: 'denied' };
+			// The app's dialog shows the code from here on.
 			shown.push(
 				pairingCode(
 					offer.publicKey,
@@ -132,6 +154,15 @@ function desktopApp(confirm = true) {
 					new Uint8Array([...nonce, ...offer.nonce])
 				)
 			);
+			offer.revealed = true;
+			// A forger picks its nonce after seeing the extension's.
+			const theirs = forge
+				? crypto.getRandomValues(new Uint8Array(32))
+				: offer.nonce;
+			return { ok: true, nonce: b64(theirs) };
+		}
+		if (m.op === 'extension.paired') {
+			if (!offer.revealed) return { ok: false, error: 'bad_request' };
 			return confirm
 				? { ok: true, paired: true }
 				: { ok: false, error: 'denied' };
@@ -170,19 +201,34 @@ test('pairing shows the code the app shows and keeps the private key out of stor
 		label: 'Firefox',
 		...ACCOUNT,
 	});
-	// The nonce comes only after the app's answer, its hash before.
+	// Our nonce only after the app committed to its own.
 	expect(pairPost.nonce).toBeUndefined();
-	expect(ports[0].posted[1].op).toBe('extension.paired');
+	expect(ports[0].posted.map((m) => m.op)).toEqual([
+		'extension.pair',
+		'extension.reveal',
+		'extension.paired',
+	]);
 	expect(JSON.stringify(await fakeBrowser.storage.local.get())).not.toContain(
 		'"desktop-key'
 	);
 	expect(ports[0].disconnect).toHaveBeenCalled();
 });
 
-test('refused in the app: nothing is kept', async () => {
+test('refused in the app, or a nonce other than the committed one: nothing is kept', async () => {
 	desktopApp(false);
 	await expect(pair(ACCOUNT, 'Chrome', () => {})).rejects.toThrow(
 		'DESKTOP_DENIED'
+	);
+	expect(await paired(ACCOUNT)).toBeNull();
+	desktopApp(true, true);
+	const codes: string[] = [];
+	await expect(
+		pair(ACCOUNT, 'Chrome', (code) => codes.push(code))
+	).rejects.toThrow('DESKTOP_FORGED');
+	// No code shown, nothing confirmed, nothing kept.
+	expect(codes).toEqual([]);
+	expect(ports.at(-1)!.posted.map((m) => m.op)).not.toContain(
+		'extension.paired'
 	);
 	expect(await paired(ACCOUNT)).toBeNull();
 });
@@ -291,4 +337,51 @@ test('the lock watch locks when the app locks, not when the port drops, and stop
 	const stop = await watchLock(ACCOUNT, lock);
 	stop();
 	expect(ports.at(-1)!.disconnect).toHaveBeenCalled();
+});
+
+test('pairing runs to its end in the background while the popup closes and opens again', async () => {
+	const { shown } = desktopApp();
+	await connection.setValue({ ...ACCOUNT, token: 't', sessionId: 's1' });
+	// The popup follows the state until the app's dialog takes the focus.
+	const seen: (PairState | null)[] = [];
+	const unwatch = pairingState.watch((state) => seen.push(state));
+	const app = host;
+	host = (m) => {
+		if (m.op === 'extension.reveal') unwatch();
+		return app(m);
+	};
+	await pairWithDesktop();
+	expect(seen).toEqual([{ phase: 'running' }]);
+	expect(await paired(ACCOUNT)).not.toBeNull();
+	// The popup opened again sees the result.
+	expect(await pairingState.getValue()).toEqual({ phase: 'paired' });
+	expect(shown).toHaveLength(1);
+	// Refused in the app: the popup finds the reason.
+	desktopApp(false);
+	await pairWithDesktop();
+	expect(await pairingState.getValue()).toEqual({
+		phase: 'failed',
+		error: 'DESKTOP_DENIED',
+	});
+});
+
+test('unlocking runs to its end in the background: the vault opens with the key and every context unlocks', async () => {
+	const { accountKey } = desktopApp();
+	await connection.setValue({ ...ACCOUNT, token: 't', sessionId: 's1' });
+	await pair(ACCOUNT, 'Chrome', () => {});
+	let opened: Uint8Array | undefined;
+	vault.unlockWithKey.mockImplementationOnce(async (key) => {
+		opened = await publicOf(key);
+	});
+	await unlockWithDesktop();
+	expect(opened).toEqual(accountKey.publicKey);
+	expect(await isUnlocked()).toBe(true);
+	expect(await viaDesktop.getValue()).toBe(true);
+
+	// Refused in the app: nothing unlocks.
+	await fakeBrowser.storage.session.clear();
+	host = () => ({ ok: false, error: 'denied' });
+	await expect(unlockWithDesktop()).rejects.toThrow('DESKTOP_DENIED');
+	expect(await isUnlocked()).toBe(false);
+	expect(await viaDesktop.getValue()).toBe(false);
 });

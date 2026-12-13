@@ -80,7 +80,7 @@
 			"mode": "Entsperren der Extension",
 			"ask": "Jedes Mal fragen",
 			"trust": "Gekoppelter Extension vertrauen",
-			"trustNote": "Mit „Gekoppelter Extension vertrauen“ entsperrt sich eine gekoppelte Extension ohne Rückfrage, solange die App entsperrt ist. Die Einstellung und die Kopplungen gelten nur auf diesem Gerät und für dieses Konto.",
+			"trustNote": "Mit „Gekoppelter Extension vertrauen“ entsperrt sich eine gekoppelte Extension ohne Rückfrage, solange die App entsperrt ist. Ein Programm, das dein Browserprofil lesen kann, kommt dann ebenfalls ohne Rückfrage an deinen Kontoschlüssel. Wähle das nur auf einem Gerät, dem du vertraust; sicherer ist „Jedes Mal fragen“. Die Einstellung und die Kopplungen gelten nur auf diesem Gerät und für dieses Konto.",
 			"paired": "Gekoppelte Extensions",
 			"none": "Noch keine.",
 			"unpair": "Entkoppeln"
