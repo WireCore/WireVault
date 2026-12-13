@@ -24,7 +24,6 @@ vi.mock('../utils/session', () => session);
 const vault = vi.hoisted(() => ({
 	restore: vi.fn(async () => true),
 	unlock: vi.fn(),
-	unlockWithDesktop: vi.fn(),
 }));
 vi.mock('../utils/vault', () => vault);
 const desktop = vi.hoisted(() => ({ available: vi.fn(async () => false) }));
@@ -93,15 +92,25 @@ test('"Mit Desktop-App entsperren" shows only when the paired app answers, and u
 		server: SERVER,
 		userId: 'u1',
 	});
-	vault.unlockWithDesktop.mockRejectedValueOnce(new Error('DESKTOP_DENIED'));
+	// The background unlocks (the app's dialog closes the popup); the popup
+	// then opens the vault from the unlocked state.
+	const sendMessage = vi
+		.spyOn(fakeBrowser.runtime, 'sendMessage')
+		.mockResolvedValueOnce({ error: 'DESKTOP_DENIED' })
+		.mockResolvedValueOnce({ ok: true });
 	await wrapper.find('[data-testid="unlock-desktop"]').trigger('click');
 	await flushPromises();
 	expect(wrapper.find('[data-testid="popup-error"]').text()).toBe(
 		'Refused in the desktop app.'
 	);
+	vault.restore.mockClear();
 	await wrapper.find('[data-testid="unlock-desktop"]').trigger('click');
 	await flushPromises();
-	expect(vault.unlockWithDesktop).toHaveBeenCalledTimes(2);
+	expect(sendMessage).toHaveBeenCalledWith({
+		type: 'wirevault:desktop-unlock',
+	});
+	expect(sendMessage).toHaveBeenCalledTimes(2);
+	expect(vault.restore).toHaveBeenCalled();
 	expect(wrapper.find('[data-testid="popup-error"]').exists()).toBe(false);
 	wrapper.unmount();
 });

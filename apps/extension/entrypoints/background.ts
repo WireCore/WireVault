@@ -40,9 +40,20 @@ import {
 } from '@@/utils/session';
 import { forgetWaiting, notifyUnlocked, openUnlock } from '@@/utils/unlockFlow';
 import { isUnlocked, watchKey } from '@@/utils/unlocked';
-import { lock, opened, startClient, sync } from '@@/utils/vault';
+import {
+	lock,
+	opened,
+	pairWithDesktop,
+	startClient,
+	sync,
+	unlockWithDesktop,
+} from '@@/utils/vault';
 
 const SYNC = 'sync';
+
+// The popup's own page (not a content script, not another extension page).
+const fromPopup = (sender: Browser.runtime.MessageSender) =>
+	!!sender.url?.startsWith(browser.runtime.getURL('/popup.html'));
 
 // While unlocked through the desktop app: its lock locks here too. A
 // stopped service worker loses the port; the next start opens it again.
@@ -356,6 +367,20 @@ export default defineBackground(() => {
 		if (type === 'wirevault:passkey-abort') {
 			abortPasskey(sender);
 			return false;
+		}
+		// Pairing with and unlocking through the desktop app run here: its
+		// dialog takes the focus and closes the popup, whose port would end.
+		if (type === 'wirevault:desktop-pair') {
+			if (fromPopup(sender)) void pairWithDesktop();
+			return false;
+		}
+		if (type === 'wirevault:desktop-unlock') {
+			if (!fromPopup(sender)) return false;
+			void unlockWithDesktop().then(
+				() => reply({ ok: true }),
+				(error: Error) => reply({ error: error.message })
+			);
+			return true;
 		}
 		if (type === 'wirevault:passkey-off') {
 			void switchOff(sender)

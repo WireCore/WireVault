@@ -79,7 +79,7 @@
 		"title": "Desktop-App",
 		"text": "Koppel die Erweiterung mit der WireVault-App auf diesem Computer. Ist die App entsperrt, entsperrst du die Erweiterung dann ohne Master-Passwort. Schalte dafür in der App „Mit der Browser-Extension zusammenarbeiten“ ein.",
 		"pair": "Mit der Desktop-App koppeln",
-		"compare": "Vergleich den Code mit dem in der Desktop-App und bestätige ihn dort:",
+		"compare": "Vergleich den Code mit dem in der Desktop-App und bestätige ihn dort. Schließt sich dieses Fenster dabei, läuft die Kopplung weiter:",
 		"paired": "Mit der Desktop-App gekoppelt.",
 		"unpair": "Kopplung aufheben",
 		"unlock": "Mit Desktop-App entsperren",
@@ -90,6 +90,7 @@
 			"DESKTOP_DENIED": "In der Desktop-App abgelehnt.",
 			"DESKTOP_NOT_FOUND": "Die Desktop-App kennt diese Kopplung nicht oder ist mit einem anderen Konto verbunden. Koppel die Erweiterung neu.",
 			"DESKTOP_UNSUPPORTED": "Die Desktop-App kann nicht koppeln: Auf dem Computer gibt es keinen Schlüsselspeicher.",
+			"DESKTOP_FORGED": "Die Antwort passt nicht zu dem, was die Desktop-App vorher zugesagt hat. Lehne die Kopplung in der App ab und versuch es noch einmal.",
 			"DECRYPT_FAILED": "Die Antwort kam nicht von der gekoppelten Desktop-App oder nicht für diese Anfrage. Koppel die Erweiterung neu.",
 			"KEY_MISMATCH": "Der Schlüssel der Desktop-App passt nicht zu deinem Konto.",
 			"failed": "Das Entsperren über die Desktop-App hat nicht geklappt."

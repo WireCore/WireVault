@@ -98,6 +98,8 @@ pub struct Ipc {
     generic: AtomicBool,
     /// `extension.*` ("Mit der Browser-Extension zusammenarbeiten").
     extension: AtomicBool,
+    /// The open pairing and the rate limit (`extension.rs`).
+    pairings: Mutex<extension::Pairings>,
 }
 
 impl Ipc {
@@ -194,7 +196,7 @@ async fn serve(
             Ok(Some(line)) => match Line::decode(&line) {
                 Ok(Line { id, op }) => {
                     let result =
-                        approvals::handle(&ipc, &*frontend, &process, op, &mut pairing).await;
+                        approvals::handle(&ipc, &frontend, &process, op, &mut pairing).await;
                     let id = Some(id);
                     (Response { id, result }, false)
                 }
@@ -493,22 +495,27 @@ mod tests {
         use sha2::{Digest, Sha256};
         let (ipc, fake) = (Arc::new(Ipc::serving()), Arc::new(Fake::default()));
         ipc.set_account(account("u1", true));
-        let nonce = [4u8; 32];
         let pair = json!({
             "v": 1, "id": 1, "op": "extension.pair",
             "publicKey": B64.encode([5u8; 32]),
-            "commitment": B64.encode(Sha256::digest(nonce)),
             "label": "Firefox", "server": "https://vault.example", "userId": "u1",
         });
-        let paired =
-            json!({ "v": 1, "id": 2, "op": "extension.paired", "nonce": B64.encode(nonce) });
+        let reveal =
+            json!({ "v": 1, "id": 2, "op": "extension.reveal", "nonce": B64.encode([4u8; 32]) });
+        let paired = json!({ "v": 1, "id": 2, "op": "extension.paired" });
         let mut client = connect(&ipc, &fake);
-        assert_eq!(roundtrip(&mut client, &pair.to_string()).await["ok"], true);
-        // The second step on another connection knows no pairing.
+        let offer = roundtrip(&mut client, &pair.to_string()).await;
+        // The next step on another connection knows no pairing.
         let mut other = connect(&ipc, &fake);
         assert_eq!(
-            roundtrip(&mut other, &paired.to_string()).await["error"],
+            roundtrip(&mut other, &reveal.to_string()).await["error"],
             "bad_request"
+        );
+        let revealed = roundtrip(&mut client, &reveal.to_string()).await;
+        let nonce = B64.decode(revealed["nonce"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            B64.encode(Sha256::digest(nonce)),
+            offer["commitment"].as_str().unwrap()
         );
         send(&mut client, &paired.to_string()).await;
         let request = asked(&fake, 0).await;

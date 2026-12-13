@@ -25,11 +25,18 @@ vi.mock('@wirevault/client/stores/items', () => ({
 	useItemsStore: () => store,
 }));
 vi.mock('../utils/idb', () => import('./idbMemory'));
-const vault = vi.hoisted(() => ({ open: true, lock: vi.fn() }));
+const vault = vi.hoisted(() => ({
+	open: true,
+	lock: vi.fn(),
+	pairWithDesktop: vi.fn(async () => {}),
+	unlockWithDesktop: vi.fn(async () => {}),
+}));
 vi.mock('../utils/vault', async () => {
 	const { extras } = await import('../utils/extras');
 	return {
 		lock: vault.lock,
+		pairWithDesktop: vault.pairWithDesktop,
+		unlockWithDesktop: vault.unlockWithDesktop,
 		opened: async () => vault.open,
 		sync: async () => true,
 		startClient: () => {},
@@ -432,4 +439,29 @@ test('unlocked through the desktop app, the background locks when the app locks'
 	expect(vault.lock).not.toHaveBeenCalled();
 	answer(posted[0] as { id: number });
 	await vi.waitFor(() => expect(vault.lock).toHaveBeenCalled());
+});
+
+test('pairing and unlocking through the desktop app run here, asked by the popup only', async () => {
+	const popup = {
+		url: browser.runtime.getURL('/popup.html'),
+	} as Browser.runtime.MessageSender;
+	// A content script may not start them.
+	for (const type of ['wirevault:desktop-pair', 'wirevault:desktop-unlock'])
+		expect(await send({ type })).toBeUndefined();
+	expect(vault.pairWithDesktop).not.toHaveBeenCalled();
+	expect(vault.unlockWithDesktop).not.toHaveBeenCalled();
+
+	// Started for the popup; it goes on when the popup is gone (no answer
+	// is waited for).
+	expect(
+		await send({ type: 'wirevault:desktop-pair' }, popup)
+	).toBeUndefined();
+	expect(vault.pairWithDesktop).toHaveBeenCalledTimes(1);
+	expect(await send({ type: 'wirevault:desktop-unlock' }, popup)).toEqual({
+		ok: true,
+	});
+	vault.unlockWithDesktop.mockRejectedValueOnce(new Error('DESKTOP_DENIED'));
+	expect(await send({ type: 'wirevault:desktop-unlock' }, popup)).toEqual({
+		error: 'DESKTOP_DENIED',
+	});
 });

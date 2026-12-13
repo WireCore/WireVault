@@ -9,6 +9,10 @@ import { core } from './vault';
 /// pairs. Without the app, the permission or a pairing the popup shows the
 /// password form only, as before.
 ///
+/// Pairing and unlocking run in the background (`utils/vault.ts`, routes in
+/// `entrypoints/background.ts`): the app's dialog takes the focus, which
+/// closes the popup and would end a port opened there.
+///
 /// - Pairing (once per account): the extension's X25519 key pair, its
 ///   public key and the app's in `storage.local`, its private key in the
 ///   extension's IndexedDB (no content script opens it; `storage.local`
@@ -42,6 +46,26 @@ const pairedItem = (account: Account) =>
 	});
 const privateItem = (account: Account) =>
 	idbItem<Uint8Array>(`desktop-key:${name(account)}`);
+
+/// The pairing the background runs, for the popup to show (it may close
+/// and open again meanwhile).
+export type PairState =
+	| { phase: 'running' }
+	| { phase: 'code'; code: string }
+	| { phase: 'paired' }
+	| { phase: 'failed'; error: string };
+export const pairingState = storage.defineItem<PairState | null>(
+	'session:desktopPairing',
+	{ fallback: null }
+);
+
+/// What the app's dialog names this browser by.
+export const browserLabel = () =>
+	import.meta.env.FIREFOX
+		? 'Firefox'
+		: navigator.userAgent.includes('Edg/')
+			? 'Edge'
+			: 'Chrome';
 
 /// Unlocked through the app: the background watches its lock.
 export const viaDesktop = storage.defineItem<boolean>('session:viaDesktop', {
@@ -124,52 +148,60 @@ export async function available(account: Account) {
 }
 
 /// Pairs with the app: `show` gets the code to compare while the app asks
-/// the user. Resolves once confirmed there; `DESKTOP_DENIED` if refused.
+/// the user. The app commits to its nonce first and reveals it only after
+/// ours (`DESKTOP_FORGED` if it does not match). Resolves once confirmed
+/// there; `DESKTOP_DENIED` if refused. Runs in the background: the app's
+/// dialog takes the focus and closes the popup.
 export async function pair(
 	account: Account,
 	label: string,
-	show: (code: string) => void
+	show: (code: string) => unknown
 ) {
 	const keys = await core<{ handle: number; publicKey: Uint8Array }>(
 		'newKeyPair'
 	);
 	const secret = await core<Uint8Array>('exportKey', keys.handle);
-	await core('releaseKey', keys.handle);
-	const nonce = random();
-	const commitment = new Uint8Array(
-		await crypto.subtle.digest('SHA-256', nonce)
-	);
-	const host = await open();
 	try {
-		const fields = { server: account.server, userId: account.userId };
-		const offer = await host.request('extension.pair', {
-			publicKey: toB64(keys.publicKey),
-			commitment: toB64(commitment),
-			label,
-			...fields,
-		});
-		const desktopKey = String(offer.publicKey);
-		const both = new Uint8Array([
-			...nonce,
-			...fromB64(String(offer.nonce)),
-		]);
-		show(
-			await core<string>(
-				'pairingCode',
-				keys.publicKey,
-				fromB64(desktopKey),
-				both
-			)
-		);
-		await host.request('extension.paired', { nonce: toB64(nonce) });
-		await privateItem(account).setValue(secret);
-		await pairedItem(account).setValue({
-			publicKey: toB64(keys.publicKey),
-			desktopKey,
-		});
+		await core('releaseKey', keys.handle);
+		const nonce = random();
+		const host = await open();
+		try {
+			const offer = await host.request('extension.pair', {
+				publicKey: toB64(keys.publicKey),
+				label,
+				server: account.server,
+				userId: account.userId,
+			});
+			const desktopKey = String(offer.publicKey);
+			const revealed = await host.request('extension.reveal', {
+				nonce: toB64(nonce),
+			});
+			const theirs = fromB64(String(revealed.nonce));
+			const digest = new Uint8Array(
+				await crypto.subtle.digest('SHA-256', theirs)
+			);
+			const committed = fromB64(String(offer.commitment));
+			if (committed.join() !== digest.join())
+				throw new Error('DESKTOP_FORGED');
+			await show(
+				await core<string>(
+					'pairingCode',
+					keys.publicKey,
+					fromB64(desktopKey),
+					new Uint8Array([...nonce, ...theirs])
+				)
+			);
+			await host.request('extension.paired');
+			await privateItem(account).setValue(secret);
+			await pairedItem(account).setValue({
+				publicKey: toB64(keys.publicKey),
+				desktopKey,
+			});
+		} finally {
+			host.port.disconnect();
+		}
 	} finally {
 		secret.fill(0);
-		host.port.disconnect();
 	}
 }
 
@@ -184,42 +216,45 @@ export async function unpair(account: Account) {
 export async function keyFromDesktop(account: Account): Promise<Uint8Array> {
 	const pairing = await paired(account);
 	const secret = await privateItem(account).getValue();
-	if (!pairing || !secret) throw new Error('DESKTOP_NOT_FOUND');
-	const nonce = random();
-	const host = await open();
-	let envelope: string;
 	try {
-		const answer = await host.request('extension.unlock', {
-			publicKey: pairing.publicKey,
-			nonce: toB64(nonce),
-			server: account.server,
-			userId: account.userId,
-		});
-		envelope = String(answer.envelope);
+		if (!pairing || !secret) throw new Error('DESKTOP_NOT_FOUND');
+		const nonce = random();
+		const host = await open();
+		let envelope: string;
+		try {
+			const answer = await host.request('extension.unlock', {
+				publicKey: pairing.publicKey,
+				nonce: toB64(nonce),
+				server: account.server,
+				userId: account.userId,
+			});
+			envelope = String(answer.envelope);
+		} finally {
+			host.port.disconnect();
+		}
+		const own = await core<number>('importKey', secret);
+		let opened: number;
+		try {
+			// DECRYPT_FAILED: not from the paired app, or not for this request.
+			opened = await core<number>(
+				'unwrapExtensionUnlock',
+				own,
+				envelope,
+				fromB64(pairing.desktopKey),
+				account.server,
+				account.userId,
+				nonce
+			);
+		} finally {
+			await core('releaseKey', own);
+		}
+		try {
+			return await core<Uint8Array>('exportKey', opened);
+		} finally {
+			await core('releaseKey', opened);
+		}
 	} finally {
-		host.port.disconnect();
-	}
-	const own = await core<number>('importKey', secret);
-	let opened: number;
-	try {
-		// DECRYPT_FAILED: not from the paired app, or not for this request.
-		opened = await core<number>(
-			'unwrapExtensionUnlock',
-			own,
-			envelope,
-			fromB64(pairing.desktopKey),
-			account.server,
-			account.userId,
-			nonce
-		);
-	} finally {
-		secret.fill(0);
-		await core('releaseKey', own);
-	}
-	try {
-		return await core<Uint8Array>('exportKey', opened);
-	} finally {
-		await core('releaseKey', opened);
+		secret?.fill(0);
 	}
 }
 

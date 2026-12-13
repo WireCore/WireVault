@@ -2774,33 +2774,50 @@ Support/{Google/Chrome,Chromium,Microsoft Edge,Mozilla}/NativeMessagingHosts/`;
 
 | Request                                                                | Answer                        |
 | ---------------------------------------------------------------------- | ----------------------------- |
-| `extension.pair { publicKey, commitment, label, server, userId }`      | `{ publicKey, nonce }`        |
-| `extension.paired { nonce }` (same connection, after `extension.pair`) | `{ paired: true }`            |
+| `extension.pair { publicKey, label, server, userId }`                  | `{ publicKey, commitment }`   |
+| `extension.reveal { nonce }` (same connection, after `extension.pair`) | `{ nonce }`                   |
+| `extension.paired` (same connection, after `extension.reveal`)         | `{ paired: true }`            |
 | `extension.unlock { publicKey, nonce, server, userId }`                | `{ envelope }`                |
 | `extension.lock { server, userId }`                                    | `{ locked: true }`, see below |
 
 Checked first: the switch (`denied`), then the vault unlocked (`locked`) and
 the connected account equal to `server` and `userId` (`not_found`); without a
-keyring `unsupported`.
+keyring `unsupported`. A step out of order (`extension.reveal` without a
+pairing, a second reveal, `extension.paired` before the reveal) is
+`bad_request`.
 
-**Pairing**, once per account and extension:
+**Pairing**, once per account and extension. It runs in the extension's
+background, not in its popup: the app's dialog takes the focus, which closes
+the popup and would end a port opened there. The popup starts it
+(`wirevault:desktop-pair`, after asking for the permission) and shows its
+state from `storage.session`, also when opened again.
 
-1. The extension makes an X25519 key pair and a 32-byte nonce `nE` and sends
-   its public key, `commitment = SHA-256(nE)`, a label (Chrome, Edge,
-   Firefox: its own claim) and its account.
-2. The app answers with its pairing key (an X25519 key per account in the
-   keyring: service `com.wirecore.wirevault`, account
-   `extension-pair:<origin>:<userId>`, made on first use) and a nonce `nD`.
-3. The extension sends `nE` (`extension.paired`). The app checks it against
-   the commitment (else `denied`; the pairing is used up either way). Both
-   show `pairing_code(keyE, keyD, nE || nD)`: HKDF-SHA256 with salt `nE ||
-nD` over the two public keys in byte order, info `wirevault/pair-code/v1`,
-   the first 8 bytes big-endian mod 10^6, six digits. Neither side picks its
-   nonce after seeing the other's, so nobody in between can search for a key
-   that gives the same code.
-4. The app's dialog shows label, code and program; "Koppeln" stores the
-   extension's public key and label for the account, `{ paired: true }`.
-   "Ablehnen" or 60 s: `denied`.
+1. The extension makes an X25519 key pair and sends its public key, a label
+   (Chrome, Edge, Firefox: its own claim) and its account.
+2. The app takes its one open pairing slot: at most one pairing is open
+   app-wide (until it ends or its connection closes) and at most 5 start per
+   minute; more are `denied`. It answers with its pairing key (an X25519 key
+   per account in the keyring: service `com.wirecore.wirevault`, account
+   `extension-pair:<origin>:<userId>`, made on first use) and `commitment =
+SHA-256(nD)` for a fresh 32-byte nonce `nD`.
+3. The extension sends its nonce `nE` (`extension.reveal`). The app answers
+   with `nD` and at the same moment queues its dialog with the code
+   `pairing_code(keyE, keyD, nE || nD)`: HKDF-SHA256 with salt `nE || nD`
+   over the two public keys in byte order, info `wirevault/pair-code/v1`, the
+   first 8 bytes big-endian mod 10^6, six digits. The extension checks `nD`
+   against the commitment (else it stops, `DESKTOP_FORGED`) and shows the
+   same code.
+4. `extension.paired` waits for the dialog. "Koppeln" stores the extension's
+   public key and label for the account, `{ paired: true }`; "Ablehnen" or
+   60 s: `denied`. Either way the pairing is used up.
+
+Why this order: the app commits to `nD` before it sees `nE`, and the
+extension reveals `nE` before it sees `nD`, so neither side can choose its
+nonce to fit a code. Someone posing as the extension learns the app's code
+only with the reveal, which already shows the dialog, and the slot and rate
+limit keep restarts from searching for a code that matches the extension's
+(10^6 codes against 5 tries a minute, each one a dialog). Someone posing as
+the app is bound by its commitment.
 
 The app keeps its pairings per account and device in its WebView storage and
 lists them in the settings ("Entkoppeln"). The extension keeps both public
@@ -2809,8 +2826,10 @@ scripts cannot open); "Kopplung aufheben" deletes them there. Disconnecting
 the account deletes the app's pairings and its keyring key, and the
 extension's pairing.
 
-**Unlocking:** the locked extension sends its public key, a fresh nonce and
-its account. The app's frontend refuses an unknown key (`not_found`) and,
+**Unlocking** also runs in the background (`wirevault:desktop-unlock` from
+the popup), so "Jedes Mal fragen" works although the app's dialog closes the
+popup; opened again, the popup finds the vault unlocked. The locked
+extension sends its public key, a fresh nonce and its account. The app's frontend refuses an unknown key (`not_found`) and,
 depending on the setting, asks in a dialog ("Jedes Mal fragen", the default)
 or answers at once while unlocked ("Gekoppelter Extension vertrauen"). It
 hands the account key to Rust once; Rust wraps it with `wrap_key_from`
