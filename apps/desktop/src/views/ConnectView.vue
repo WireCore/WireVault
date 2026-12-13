@@ -4,7 +4,14 @@
 	import { Alert, Button, Field, Input } from '@wirecore/wirelayer-vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import AuthLayout from '@web/components/AuthLayout.vue';
-	import { cancel, finish, session, start, type Started } from '../session';
+	import {
+		cancel,
+		disconnect,
+		finish,
+		session,
+		start,
+		type Started,
+	} from '../session';
 
 	const i18n = useI18n();
 	const { t } = i18n;
@@ -42,12 +49,18 @@
 <template>
 	<AuthLayout :title="t('app.name')" :subtitle="t('desktop.subtitle')">
 		<div class="flex flex-col gap-4">
-			<Alert
-				v-if="session.state === 'expired'"
-				status="info"
-				data-testid="connect-expired"
-				>{{ t('connect.expired', { server: session.server }) }}</Alert
-			>
+			<template v-if="session.state === 'expired'">
+				<Alert status="info" data-testid="connect-expired">{{
+					t('connect.expired', { server: session.server })
+				}}</Alert>
+				<!-- Drops the account's local data instead of connecting again. -->
+				<Button
+					variant="secondary"
+					data-testid="connect-disconnect"
+					@click="disconnect()"
+					>{{ t('desktop.disconnect') }}</Button
+				>
+			</template>
 			<Alert
 				v-if="session.noKeystore"
 				status="warn"

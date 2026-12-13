@@ -149,3 +149,58 @@ test('an answer that arrives after another account connected stays with the acco
 	}
 	expect(idb.has(`cache ${A.server} ${A.userId}`)).toBe(false);
 });
+
+test('after item writes the copy fetches the sync again (once for a burst): edited online, offline the edit shows', async () => {
+	as(A);
+	let server = { items: ['wv1.before'] };
+	let down = false;
+	const net = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+		if (down) throw new TypeError('offline');
+		if (init?.method === 'PUT') {
+			server = { items: ['wv1.edited'] };
+			return Response.json({ revision: 2 });
+		}
+		return Response.json(server);
+	});
+	const call = offlineFetch(net);
+	await call(A.server + SYNC);
+	// Proving the key changes nothing the sync returns.
+	await call(A.server + '/api/v1/keys/me/proof', { method: 'POST' });
+	for (const id of ['i1', 'i2', 'i3'])
+		await call(`${A.server}/api/v1/items/${id}`, {
+			method: 'PUT',
+			headers: { authorization: 'Bearer t' },
+		});
+	await vi.waitFor(() => expect(net).toHaveBeenCalledTimes(6), {
+		timeout: 2000,
+	});
+	await new Promise((done) => setTimeout(done, 600));
+	expect(net).toHaveBeenCalledTimes(6);
+	const [url, init] = net.mock.calls[5];
+	expect((url as URL).href).toBe(A.server + SYNC);
+	expect(init).toMatchObject({
+		headers: { authorization: 'Bearer t' },
+		cache: 'no-store',
+	});
+
+	down = true;
+	stale();
+	expect(await body(call(A.server + SYNC))).toEqual({
+		items: ['wv1.edited'],
+	});
+	expect(offline.value).toBe(true);
+});
+
+test('an unreachable write marks the app offline; the next answer of any request ends it', async () => {
+	as(A);
+	answer = unreachable;
+	await expect(
+		offlineFetch(typeErrors(send))(`${A.server}/api/v1/items/i1`, {
+			method: 'PUT',
+		})
+	).rejects.toBeInstanceOf(TypeError);
+	expect(offline.value).toBe(true);
+	answer = async () => Response.json({ registration: 'open' });
+	await offlineFetch(typeErrors(send))(`${A.server}/api/v1/instance`);
+	expect(offline.value).toBe(false);
+});

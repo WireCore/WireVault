@@ -8,6 +8,8 @@ import { postEndSession } from './endSession';
 export type AppHost = {
 	kind: 'web' | 'desktop';
 	signOut(): Promise<void>;
+	/// The sign-out button's text key (`home.signOut` by default).
+	signOutLabel?: string;
 	/// Opens a path of the web app (the account pages, for instance).
 	openWebApp(path: string): void;
 };

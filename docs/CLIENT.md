@@ -2879,8 +2879,10 @@ failing.
   purge items through the API (ciphertext only, it cannot read anything).
 - **Copying a field writes `lastUsedAt`** to the encrypted per-user meta, so
   the server sees when an item was used (timing metadata).
-- No delta sync and no offline editing yet (Phase 4); `GET /sync` returns
-  everything.
+- No delta sync; `GET /sync` returns everything. Offline editing exists
+  only in the desktop app: item writes made while the server is unreachable
+  wait, sealed, in a queue per account and go out in order later, merged as
+  above on `409` (`packages/client/src/lib/pendingQueue.ts`).
 - Sharing exists only for org vaults (2a) and goes to members and teams (2b).
   Temporary grants do not exist yet; the schema is prepared
   (`VaultGrant.state`).

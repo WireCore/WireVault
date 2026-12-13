@@ -40,5 +40,29 @@
 			"title": "Close to tray",
 			"text": "When you close the window, WireVault keeps running in the tray while the SSH agent or the desktop integration is on. Otherwise the app quits. In the tray you open, lock or quit it."
 		}
+	},
+	"pending": {
+		"title": "Pending changes ({count})",
+		"kinds": {
+			"create": "created",
+			"update": "changed",
+			"trash": "moved to the trash",
+			"restore": "restored",
+			"purge": "deleted for good"
+		},
+		"untitled": "Item",
+		"failed": "The server refused the change.",
+		"drop": "Discard",
+		"send": "Send now",
+		"conflict": "\"{title}\" was also changed elsewhere and merged. Changed on both sides, your version was kept: {fields}. The other version stays in the item's history.",
+		"ok": "Got it",
+		"disconnectTitle": "Discard pending changes and disconnect?",
+		"disconnectBody": "You have changes the server does not have yet. If you disconnect now, they are lost.",
+		"disconnect": "Discard and disconnect",
+		"cancel": "Cancel",
+		"switchTitle": "Discard the previous account's pending changes?",
+		"switchBody": "The account connected before has changes the server does not have yet. If you keep them, they go out when you connect that account again. They are never sent with the new account.",
+		"discard": "Discard",
+		"keep": "Keep"
 	}
 }

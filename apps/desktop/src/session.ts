@@ -92,6 +92,13 @@ export async function finish(server: string) {
 	const stored = await invoke<boolean>('session_store', {
 		token: created.token,
 	});
+	// Another account than the stored one: the old one's local data goes
+	// first (its stores may keep what the user wants kept).
+	const old = load();
+	const leftovers =
+		old && (old.server !== server || old.userId !== created.userId)
+			? await cleanUp({ server: old.server, userId: old.userId }, true)
+			: [];
 	const saved: Saved = {
 		server,
 		userId: created.userId,
@@ -99,7 +106,7 @@ export async function finish(server: string) {
 		noKeystore: !stored,
 	};
 	localStorage.setItem(SAVED, JSON.stringify(saved));
-	Object.assign(session, { ...saved, state: 'connected', leftovers: [] });
+	Object.assign(session, { ...saved, state: 'connected', leftovers });
 }
 
 /// Ends a connect in progress (`finish` rejects with `cancelled`).
@@ -117,55 +124,63 @@ export function expire() {
 // ---- Disconnect hooks: account-bound stores (offline copy, queue, agent and
 // socket approvals, pairing, Hello wrap) register how they are deleted.
 
-type Cleanup = (account: Account) => unknown;
+// `switching`: another account connected, so the store may keep its data
+// for this one's next connect.
+type Cleanup = (account: Account, switching: boolean) => unknown;
 type Confirm = (account: Account) => boolean | Promise<boolean>;
 const cleanups = new Map<string, Cleanup>();
-const confirms: Confirm[] = [];
+const confirms = new Map<string, Confirm>();
 
-/// Runs on every disconnect, after the session ended; `name` is what the
-/// view reports if it fails.
+/// Runs on every disconnect, after the session ended, and when another
+/// account connects; `name` is what the view reports if it fails.
 export const onDisconnect = (name: string, cleanup: Cleanup) =>
 	void cleanups.set(name, cleanup);
 
 /// Asked before anything happens (the queue when it is not empty); `false`
 /// keeps the connection.
-export const confirmDisconnect = (confirm: Confirm) =>
-	void confirms.push(confirm);
+export const confirmDisconnect = (name: string, confirm: Confirm) =>
+	void confirms.set(name, confirm);
+
+// Every cleanup of `account`; the names of those that failed.
+async function cleanUp(account: Account, switching: boolean) {
+	const failed = await Promise.all(
+		[...cleanups].map(async ([name, cleanup]) => {
+			try {
+				await cleanup(account, switching);
+			} catch {
+				return [name];
+			}
+			return [];
+		})
+	);
+	return failed.flat();
+}
 
 /// Ends the session at the server and deletes the token and everything
-/// local of this account. `false` if a store said no. A failing cleanup
-/// stops none of the others; its name lands in `session.leftovers`.
-export async function disconnect() {
+/// local of this account. `false` if a store said no. `before` runs once
+/// every store agreed (the host locks there). A failing cleanup stops none
+/// of the others; its name lands in `session.leftovers`.
+export async function disconnect(before?: () => Promise<unknown>) {
 	const saved = load();
 	const account = saved && { server: saved.server, userId: saved.userId };
 	if (account) {
-		for (const confirm of confirms)
+		for (const confirm of confirms.values())
 			if (!(await confirm(account))) return false;
 	}
+	await before?.();
 	if (saved && token) {
 		// Already ended or unreachable: forget it locally all the same.
 		await revokeSession(saved.sessionId).catch(() => {});
 	}
 	token = null;
 	await invoke('session_forget').catch(() => {});
-	const failed = account
-		? await Promise.all(
-				[...cleanups].map(async ([name, cleanup]) => {
-					try {
-						await cleanup(account);
-					} catch {
-						return [name];
-					}
-					return [];
-				})
-			)
-		: [];
+	const failed = account ? await cleanUp(account, false) : [];
 	localStorage.removeItem(SAVED);
 	Object.assign(session, {
 		...initial(),
 		server: session.server,
 		noKeystore: session.noKeystore,
-		leftovers: failed.flat(),
+		leftovers: failed,
 	});
 	return true;
 }
@@ -196,5 +211,5 @@ export function resetForTests() {
 	Object.assign(session, initial());
 	token = null;
 	cleanups.clear();
-	confirms.length = 0;
+	confirms.clear();
 }

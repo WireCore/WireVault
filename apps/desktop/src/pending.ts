@@ -1,0 +1,70 @@
+import { confirm } from '@wirecore/wirelayer-vue';
+import { idbItem } from '@wirevault/client/lib/idb';
+import type {
+	PendingEntry,
+	PendingStore,
+} from '@wirevault/client/lib/pendingQueue';
+import { i18n } from './i18n';
+import {
+	confirmDisconnect,
+	onDisconnect,
+	session,
+	type Account,
+} from './session';
+
+/// The queue of offline edits (`createClient({ pendingStore })`) in the
+/// WebView's IndexedDB, one per `{ server, userId }`: another account never
+/// sees or sends it.
+
+const queueOf = (account: Account) =>
+	idbItem<PendingEntry[]>(`pending ${account.server} ${account.userId}`);
+
+const waits = async (account: Account) =>
+	!!(await queueOf(account).getValue())?.length;
+
+// Not connected: nothing waits.
+const NONE: PendingStore = {
+	getValue: async () => null,
+	setValue: async () => {},
+	removeValue: async () => {},
+};
+
+const t = (key: string) => i18n.global.t(key);
+
+/// The connected account's queue, bound when the client asks for it.
+export function pendingQueue(): () => PendingStore {
+	// Disconnecting with edits waiting asks first; yes discards them.
+	confirmDisconnect(
+		'Warteschlange',
+		async (account) =>
+			!(await waits(account)) ||
+			confirm({
+				title: t('pending.disconnectTitle'),
+				description: t('pending.disconnectBody'),
+				confirmLabel: t('pending.disconnect'),
+				cancelLabel: t('pending.cancel'),
+				status: 'danger',
+			})
+	);
+	// Another account connects: the old one's edits stay only if wanted;
+	// they wait for that account and are never sent with another.
+	onDisconnect('Warteschlange', async (account, switching) => {
+		if (
+			switching &&
+			(await waits(account)) &&
+			!(await confirm({
+				title: t('pending.switchTitle'),
+				description: t('pending.switchBody'),
+				confirmLabel: t('pending.discard'),
+				cancelLabel: t('pending.keep'),
+				status: 'danger',
+			}))
+		)
+			return;
+		await queueOf(account).removeValue();
+	});
+	return () =>
+		session.server && session.userId
+			? queueOf({ server: session.server, userId: session.userId })
+			: NONE;
+}

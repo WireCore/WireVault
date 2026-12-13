@@ -376,7 +376,7 @@
 						t('vault.lock')
 					}}</Button>
 					<Button variant="secondary" @click="signOut">{{
-						t('home.signOut')
+						t(host.signOutLabel ?? 'home.signOut')
 					}}</Button>
 				</div>
 			</div>

@@ -233,19 +233,55 @@ test('a store that must ask first can keep the connection', async () => {
 	await connect();
 	const cleanup = vi.fn();
 	onDisconnect('queue', cleanup);
-	const ask = vi.fn(() => Promise.resolve(false));
-	confirmDisconnect(ask);
+	const order: string[] = [];
+	const ask = vi.fn(() => {
+		order.push('ask');
+		return Promise.resolve(false);
+	});
+	confirmDisconnect('queue', ask);
+	const before = vi.fn(async () => void order.push('lock'));
 
-	expect(await disconnect()).toBe(false);
+	expect(await disconnect(before)).toBe(false);
 	expect(ask).toHaveBeenCalledWith({ server: SERVER, userId: 'u1' });
+	expect(before).not.toHaveBeenCalled();
 	expect(cleanup).not.toHaveBeenCalled();
 	expect(session.state).toBe('connected');
 	expect(keyring!.get(SERVER)).toBe(CREATED.token);
 	expect(fetchMock).toHaveBeenCalledTimes(1);
 
-	ask.mockResolvedValue(true);
-	expect(await disconnect()).toBe(true);
+	ask.mockImplementation(() => {
+		order.push('ask');
+		return Promise.resolve(true);
+	});
+	cleanup.mockImplementation(() => void order.push('cleanup'));
+	expect(await disconnect(before)).toBe(true);
 	expect(cleanup).toHaveBeenCalledOnce();
+	// Asked first, then `before` (the host locks), then the rest.
+	expect(order).toEqual(['ask', 'ask', 'lock', 'cleanup']);
+});
+
+test('connecting another account runs the old account cleanups first, marked as a switch; the same account runs none', async () => {
+	await connect();
+	expire();
+	const cleanup = vi.fn();
+	onDisconnect('queue', cleanup);
+
+	// The same account again: its data stays.
+	await connect();
+	expect(cleanup).not.toHaveBeenCalled();
+
+	expire();
+	fetchMock.mockImplementation((url: string) =>
+		url.endsWith('/api/v1/desktop/sessions')
+			? reply(201, { ...CREATED, userId: 'u2', sessionId: 's2' })
+			: reply(204)
+	);
+	await connect();
+	expect(cleanup).toHaveBeenCalledExactlyOnceWith(
+		{ server: SERVER, userId: 'u1' },
+		true
+	);
+	expect(session).toMatchObject({ state: 'connected', userId: 'u2' });
 });
 
 test.each([

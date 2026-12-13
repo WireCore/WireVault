@@ -7,6 +7,7 @@
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
 	import RecoveryBanner from '@web/components/vault/RecoveryBanner.vue';
+	import PendingChanges from './PendingChanges.vue';
 	import ConnectView from './views/ConnectView.vue';
 	import { offline } from './offline';
 	import { session } from './session';
@@ -22,6 +23,7 @@
 			<Alert v-if="offline" status="warn" data-testid="offline">{{
 				t('desktop.offline')
 			}}</Alert>
+			<PendingChanges />
 			<RouterView />
 		</template>
 		<ConfirmDialog />

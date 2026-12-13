@@ -4,6 +4,14 @@ import { ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { translate } from '../i18n';
 import { ApiError, errorCode } from '../lib/errors';
+import { unreachable } from '../lib/offlineCache';
+import {
+	pendingStore,
+	queueUp,
+	withPending,
+	type PendingEntry,
+	type PendingStore,
+} from '../lib/pendingQueue';
 import { uuidv7 } from '../lib/uuid';
 import * as api from '../lib/vaultApi';
 import * as orgApi from '../lib/orgApi';
@@ -11,6 +19,7 @@ import { fromB64 } from '../lib/vaultApi';
 import { canWrite } from '../model';
 import type {
 	ItemDto,
+	ItemFields,
 	MetaDto,
 	OrgMetaDto,
 	VaultDto,
@@ -185,6 +194,11 @@ export const useItemsStore = defineStore('items', () => {
 	// Raised by `clear`: a load that was running meanwhile must not fill the
 	// store again after the vault was locked.
 	let epoch = 0;
+	// Offline edits (desktop): the queue as stored, and the fields that
+	// collided when a waiting edit was merged (item id to field ids). Both
+	// in memory only.
+	const pending = ref<PendingEntry[]>([]);
+	const conflicts = ref(new Map<string, string[]>());
 
 	const vault = () => useVaultStore();
 	const userId = () => useSessionStore().user!.id;
@@ -213,6 +227,8 @@ export const useItemsStore = defineStore('items', () => {
 		metaRevisions = new Map();
 		orgMetaRevisions = new Map();
 		dataKey = undefined;
+		pending.value = [];
+		conflicts.value = new Map();
 	}
 
 	// `recipient` is the verified user key or, with `org`, the own membership
@@ -574,6 +590,10 @@ export const useItemsStore = defineStore('items', () => {
 				if (noPrivate())
 					data.vaults.push(await createPrivateVault(publicKey));
 			});
+		// Offline edits waiting: the vault shows them.
+		const queue = pendingStore();
+		const waiting = (await queue?.getValue()) ?? [];
+		data = withPending(data, waiting);
 		const orgs = useOrgsStore();
 		await orgs.openChain(data.orgs);
 		// A key from a recovery or a rotation has its data key wrapped to it.
@@ -833,6 +853,9 @@ export const useItemsStore = defineStore('items', () => {
 		metas.value = next.metas;
 		orgMetas.value = next.orgMetas;
 		wirecloud.value = data.wirecloud ?? null;
+		pending.value = waiting;
+		// Start and unlock: what waits goes out.
+		if (queue) void flushPending();
 		if (!afterSync) return;
 		// Key creation and key requests need the vault keys just opened.
 		void orgs.afterSync();
@@ -892,10 +915,12 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	// A new item or record under a new item key; `seal` seals its data.
+	// `offline`: an item, which may wait in the queue (offline edits).
 	async function createSealed(
 		vaultId: string,
 		id: string,
-		seal: (itemKey: number) => Promise<string>
+		seal: (itemKey: number) => Promise<string>,
+		offline = false
 	) {
 		const mine = epoch;
 		const vk = writeKey(vaultId);
@@ -914,7 +939,18 @@ export const useItemsStore = defineStore('items', () => {
 				schemaVersion: SCHEMA_VERSION,
 				data: await seal(ik),
 			};
-			await proven(() => api.createItem(vaultId, body));
+			const send = () => proven(() => api.createItem(vaultId, body));
+			await (offline
+				? sendOr(
+						async () => ({
+							kind: 'create',
+							itemId: id,
+							vaultId,
+							body,
+						}),
+						send
+					)
+				: send());
 		} catch (error) {
 			release(ik);
 			throw error;
@@ -930,8 +966,11 @@ export const useItemsStore = defineStore('items', () => {
 
 	async function insert(draft: DecryptedItem, item: ItemJs) {
 		const mine = epoch;
-		await createSealed(draft.vaultId, draft.id, (ik) =>
-			crypto.sealItem(ik, draft.id, FIRST_VERSION, item)
+		await createSealed(
+			draft.vaultId,
+			draft.id,
+			(ik) => crypto.sealItem(ik, draft.id, FIRST_VERSION, item),
+			true
 		);
 		return store({ ...draft, item, revision: 1 }, mine);
 	}
@@ -997,13 +1036,10 @@ export const useItemsStore = defineStore('items', () => {
 			draft.id,
 			draft.revision
 		);
+		const seal = (mine: ItemJs) =>
+			crypto.sealItem(key.handle, draft.id, key.version, mine);
 		const put = async (mine: ItemJs, revision: number) => {
-			const data = await crypto.sealItem(
-				key.handle,
-				draft.id,
-				key.version,
-				mine
-			);
+			const data = await seal(mine);
 			const result = await proven(() =>
 				api.updateItem(draft.id, revision, {
 					data,
@@ -1016,7 +1052,24 @@ export const useItemsStore = defineStore('items', () => {
 			);
 		};
 		try {
-			return await put(item, revision);
+			const sent = await sendOr(
+				async () => ({
+					kind: 'update',
+					itemId: draft.id,
+					vaultId: draft.vaultId,
+					revision,
+					body: {
+						data: await seal(item),
+						schemaVersion: SCHEMA_VERSION,
+					},
+					base: await seal(clean(base)),
+				}),
+				() => put(item, revision)
+			);
+			// Waiting: shown at once; the revision stays until it goes out.
+			return sent === QUEUED
+				? store({ ...draft, item }, mineEpoch)
+				: sent;
 		} catch (error) {
 			const theirsDto = (error as ApiError).body as {
 				current?: ItemDto;
@@ -1051,24 +1104,30 @@ export const useItemsStore = defineStore('items', () => {
 
 	async function move(
 		id: string,
-		call: (id: string, revision: number) => Promise<{ revision: number }>,
+		kind: 'trash' | 'restore',
 		deletedAt: string | null
 	) {
 		const mine = epoch;
 		const broken = unreadable.value.get(id);
 		const item = broken ? undefined : current(id);
-		const { revision } = await proven(() =>
-			call(id, (broken ?? item!).revision)
+		const { revision: at, vaultId } = broken ?? item!;
+		const call = kind === 'trash' ? api.trashItem : api.restoreItem;
+		const sent = await sendOr(
+			async () => ({ kind, itemId: id, vaultId, revision: at }),
+			() => proven(() => call(id, at))
 		);
 		if (mine !== epoch) return;
+		// Made offline and deleted offline: nothing goes out, it is gone.
+		if (sent === QUEUED && !pending.value.some((e) => e.itemId === id))
+			return forget(id);
+		const revision = sent === QUEUED ? at : sent.revision;
 		if (broken)
 			unreadable.value.set(id, { ...broken, revision, deletedAt });
 		else items.value.set(id, { ...item!, revision, deletedAt });
 	}
 
-	const trash = (id: string) =>
-		move(id, api.trashItem, new Date().toISOString());
-	const restore = (id: string) => move(id, api.restoreItem, null);
+	const trash = (id: string) => move(id, 'trash', new Date().toISOString());
+	const restore = (id: string) => move(id, 'restore', null);
 
 	/// For the data store only: seals `record` as item `id` of data vault
 	/// `vaultId`, new when `revision` is 0, else with If-Match `revision` (a
@@ -1139,8 +1198,15 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	async function purge(id: string) {
-		const revision = (unreadable.value.get(id) ?? current(id)).revision;
-		await proven(() => api.purgeItem(id, revision));
+		const { revision, vaultId } = unreadable.value.get(id) ?? current(id);
+		await sendOr(
+			async () => ({ kind: 'purge', itemId: id, vaultId, revision }),
+			() => proven(() => api.purgeItem(id, revision))
+		);
+		forget(id);
+	}
+
+	function forget(id: string) {
 		unreadable.value.delete(id);
 		const key = itemKeys.get(id);
 		if (key) release(key.handle);
@@ -1484,6 +1550,235 @@ export const useItemsStore = defineStore('items', () => {
 		};
 	}
 
+	// ---- Offline edits (desktop, `lib/pendingQueue.ts`).
+
+	const QUEUED = Symbol('queued');
+	// The entry being sent: a new write leaves it as it is.
+	let sending: string | undefined;
+
+	// The queue changes one at a time: the flush and new writes both read,
+	// change and write it.
+	let editing: Promise<unknown> = Promise.resolve();
+	function editQueue(
+		queue: PendingStore,
+		edit: (list: PendingEntry[]) => PendingEntry[]
+	) {
+		const mine = epoch;
+		const run = editing.then(async () => {
+			const next = edit((await queue.getValue()) ?? []);
+			await queue.setValue(next);
+			if (mine === epoch) pending.value = next;
+		});
+		editing = run.catch(() => {});
+		return run;
+	}
+
+	// Refused offline as the server refuses it online: a vault with the role
+	// `read` (403 A-NATR), or one WireCloud suspended (409 WC-SUS).
+	function refuse(vaultId: string) {
+		const v = vaults.value.find((x) => x.id === vaultId);
+		if (v?.suspended)
+			throw new ApiError('WC-SUS', 409, {
+				code: 'WC-SUS',
+				details: { scope: v.orgId ? 'org' : 'private' },
+			});
+		if (!canWrite(vaults.value, vaultId))
+			throw new ApiError('A-NATR', 403, { code: 'A-NATR' });
+	}
+
+	/// Sends an item write. With offline edits on it waits in the queue
+	/// instead while entries wait (they go first) or when the server is
+	/// unreachable.
+	async function sendOr<T>(
+		entry: () => Promise<Omit<PendingEntry, 'id'>>,
+		send: () => Promise<T>
+	): Promise<T | typeof QUEUED> {
+		const queue = pendingStore();
+		if (!queue) return send();
+		const waits = !!(await queue.getValue())?.length;
+		if (!waits)
+			try {
+				return await send();
+			} catch (error) {
+				if (!unreachable(error)) throw error;
+			}
+		const next = await entry();
+		refuse(next.vaultId);
+		await editQueue(queue, (list) =>
+			queueUp(list, { ...next, id: uuidv7() }, sending)
+		);
+		if (waits) void flushPending();
+		return QUEUED;
+	}
+
+	let flushing: Promise<void> | null = null;
+	let again = false;
+
+	/// Sends the waiting entries in order, one flush at a time (a call while
+	/// one runs makes it go once more). It stops while the server is
+	/// unreachable, on a 401 (the queue stays for the same account) and when
+	/// the vault locks. An entry refused otherwise keeps its error, and the
+	/// item's later entries wait behind it; the others go on.
+	function flushPending(): Promise<void> {
+		if (flushing) {
+			again = true;
+			return flushing;
+		}
+		flushing = (async () => {
+			try {
+				do {
+					again = false;
+					await flushNow();
+				} while (again);
+			} finally {
+				// In the same step as the last check: a call after it starts anew.
+				flushing = null;
+			}
+		})();
+		return flushing;
+	}
+
+	async function flushNow() {
+		const mine = epoch;
+		// Bound once: another account's session never sends this queue (it
+		// connects only after a lock, which ends this run).
+		const queue = pendingStore();
+		if (!queue || dataKey === undefined) return;
+		const held = new Set<string>();
+		for (;;) {
+			const next = ((await queue.getValue()) ?? []).find(
+				(e) => !held.has(e.itemId)
+			);
+			if (!next || mine !== epoch) return;
+			sending = next.id;
+			try {
+				const sent = await sendEntry(next, mine);
+				await editQueue(queue, (list) =>
+					list
+						.filter((e) => e.id !== next.id)
+						.map((e) =>
+							// After a merge, a later edit must merge with it too.
+							e.itemId === next.itemId &&
+							sent.revision !== undefined &&
+							!(sent.merged && e.kind === 'update')
+								? { ...e, revision: sent.revision }
+								: e
+						)
+				);
+			} catch (error) {
+				if (
+					unreachable(error) ||
+					(error as ApiError).status === 401 ||
+					mine !== epoch
+				)
+					return;
+				held.add(next.itemId);
+				await editQueue(queue, (list) =>
+					list.map((e) =>
+						e.id === next.id
+							? { ...e, error: errorCode(error) ?? 'FAILED' }
+							: e
+					)
+				);
+			} finally {
+				sending = undefined;
+			}
+		}
+	}
+
+	// One entry to the server: the item's new revision (none after a purge).
+	async function sendEntry(
+		e: PendingEntry,
+		mine: number
+	): Promise<{ revision?: number; merged?: boolean }> {
+		const at = e.revision!;
+		if (e.kind === 'update') return putWaiting(e, mine);
+		if (e.kind === 'purge') {
+			await proven(() => api.purgeItem(e.itemId, at));
+			return {};
+		}
+		const { revision } = await proven(() =>
+			e.kind === 'create'
+				? api.createItem(
+						e.vaultId,
+						e.body as ItemFields & { id: string }
+					)
+				: (e.kind === 'trash' ? api.trashItem : api.restoreItem)(
+						e.itemId,
+						at
+					)
+		);
+		const item = items.value.get(e.itemId);
+		const broken = unreadable.value.get(e.itemId);
+		if (mine === epoch && item)
+			items.value.set(e.itemId, { ...item, revision });
+		if (mine === epoch && broken)
+			unreadable.value.set(e.itemId, { ...broken, revision });
+		return { revision };
+	}
+
+	// A waiting edit. On a 409 it is merged with the server's version and
+	// saved once more, as `save` does online; a second 409 is thrown.
+	async function putWaiting(e: PendingEntry, mine: number) {
+		const body = e.body as { data: string; schemaVersion: number };
+		const put = (revision: number, data: typeof body) =>
+			proven(() => api.updateItem(e.itemId, revision, data));
+		let merged: { item: ItemJs; conflicts: string[] } | undefined;
+		let revision: number;
+		try {
+			({ revision } = await put(e.revision!, body));
+		} catch (error) {
+			const server = (
+				(error as ApiError).body as {
+					current?: ItemDto;
+				} | null
+			)?.current;
+			const key = itemKeys.get(e.itemId);
+			if (errorCode(error) !== 'S-CF' || !server?.data || !key || !e.base)
+				throw error;
+			const open = (data: string, version: number, schema: number) =>
+				crypto.openItem(key.handle, data, e.itemId, version, schema);
+			merged = await crypto.mergeItems(
+				await open(e.base, key.version, body.schemaVersion),
+				await open(body.data, key.version, body.schemaVersion),
+				await open(
+					server.data,
+					server.itemKeyVersion,
+					server.schemaVersion
+				)
+			);
+			({ revision } = await put(server.revision, {
+				data: await crypto.sealItem(
+					key.handle,
+					e.itemId,
+					key.version,
+					merged.item
+				),
+				schemaVersion: SCHEMA_VERSION,
+			}));
+		}
+		const item = items.value.get(e.itemId);
+		if (mine === epoch && item) {
+			items.value.set(e.itemId, {
+				...item,
+				revision,
+				...(merged && { item: merged.item }),
+			});
+			if (merged?.conflicts.length)
+				conflicts.value.set(e.itemId, merged.conflicts);
+		}
+		return { revision, merged: !!merged };
+	}
+
+	/// Drops a waiting entry the server keeps refusing; the vault loads again
+	/// to show what the server has.
+	async function discardPending(id: string) {
+		const queue = pendingStore();
+		if (!queue) return;
+		await editQueue(queue, (list) => list.filter((e) => e.id !== id));
+		await load();
+	}
+
 	return {
 		vaults,
 		dataVaults,
@@ -1524,5 +1819,9 @@ export const useItemsStore = defineStore('items', () => {
 		grant,
 		grantTeam,
 		clearExposure,
+		pending,
+		conflicts,
+		flushPending,
+		discardPending,
 	};
 });

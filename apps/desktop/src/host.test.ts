@@ -7,8 +7,13 @@ const order = vi.hoisted(() => [] as string[]);
 vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: { lockAll: vi.fn(async () => void order.push('lock')) },
 }));
+// Every store's answer to "disconnect?" (`confirmDisconnect`).
+const agreed = vi.hoisted(() => ({ value: true }));
 vi.mock('./session', () => ({
-	disconnect: vi.fn(async () => {
+	disconnect: vi.fn(async (before?: () => Promise<unknown>) => {
+		order.push('confirm');
+		if (!agreed.value) return false;
+		await before?.();
 		order.push('disconnect');
 		return true;
 	}),
@@ -40,12 +45,24 @@ test('the desktop host opens web app paths through Rust, which checks the origin
 	);
 });
 
-test('signing out locks the vault first, then disconnects (which runs the cleanups)', async () => {
+test('signing out asks the stores first, then locks and disconnects (which runs the cleanups); the button says "Trennen"', async () => {
 	const vault = useVaultStore();
 	vault.status = 'unlocked';
-	await createDesktopHost().signOut();
-	expect(order).toEqual(['lock', 'disconnect']);
+	agreed.value = true;
+	const host = createDesktopHost();
+	await host.signOut();
+	expect(order).toEqual(['confirm', 'lock', 'disconnect']);
 	expect(vault.status).toBe('locked');
+	expect(host.signOutLabel).toBe('desktop.disconnect');
+});
+
+test('a "no" when signing out keeps the vault unlocked and connected', async () => {
+	const vault = useVaultStore();
+	vault.status = 'unlocked';
+	agreed.value = false;
+	await createDesktopHost().signOut();
+	expect(order).toEqual(['confirm']);
+	expect(vault.status).toBe('unlocked');
 });
 
 test('the tray item "Sperren" locks the vault as the lock button does', async () => {
