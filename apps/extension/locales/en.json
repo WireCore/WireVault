@@ -74,5 +74,25 @@
 	"siteAccess": {
 		"hint": "Allow WireVault on all sites so it can fill in logins, save new ones and use passkeys.",
 		"allow": "Allow on all sites"
+	},
+	"desktop": {
+		"title": "Desktop app",
+		"text": "Pair the extension with the WireVault app on this computer. While the app is unlocked, you then unlock the extension without the master password. Turn on “Work with the browser extension” in the app for this.",
+		"pair": "Pair with the desktop app",
+		"compare": "Compare the code with the one in the desktop app and confirm it there:",
+		"paired": "Paired with the desktop app.",
+		"unpair": "Unpair",
+		"unlock": "Unlock with the desktop app",
+		"errors": {
+			"DESKTOP_PERMISSION": "Pairing needs the permission to talk to the desktop app.",
+			"DESKTOP_UNAVAILABLE": "The desktop app cannot be reached. Start it and turn on “Work with the browser extension” in its settings.",
+			"DESKTOP_LOCKED": "The desktop app is locked. Unlock it and try again.",
+			"DESKTOP_DENIED": "Refused in the desktop app.",
+			"DESKTOP_NOT_FOUND": "The desktop app does not know this pairing or is connected to another account. Pair the extension again.",
+			"DESKTOP_UNSUPPORTED": "The desktop app cannot pair: this computer has no keyring.",
+			"DECRYPT_FAILED": "The answer did not come from the paired desktop app or not for this request. Pair the extension again.",
+			"KEY_MISMATCH": "The desktop app's key does not fit your account.",
+			"failed": "Unlocking through the desktop app did not work."
+		}
 	}
 }

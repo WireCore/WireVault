@@ -115,6 +115,9 @@ export async function loadKey(): Promise<Uint8Array | null> {
 
 export const clearKey = () => item.removeValue();
 
+/// Whether there is an unlocked state, without opening it.
+export const isUnlocked = async () => !!(await item.getValue());
+
 /// Calls `locked` when the state goes away (lock in any context) and
 /// `unlocked` when it comes.
 export const watchKey = (change: (unlocked: boolean) => void) =>

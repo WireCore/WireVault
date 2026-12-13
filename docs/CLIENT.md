@@ -96,6 +96,26 @@ recipient_public), info = "wirevault/wrap/v1" || epk || recipient_public)`,
 - Server pattern: `^wv1\.x25519-xc20p\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`,
   at most 512 characters.
 
+### Wrap from a sender: `wv1.x25519a-xc20p.<epk>.<nonce>.<ciphertext>`
+
+Like the wrap above, but authenticated: it opens only with the recipient's
+private key **and** the sender's public key, so the recipient knows who
+wrapped it (HPKE's auth mode). Core `wrap_key_from` / `unwrap_key_from`; used
+by the desktop app to hand the account key to a paired browser extension
+([Native messaging](#native-messaging)). Never stored on the server.
+
+- `epk`, `nonce` and `ciphertext` as above (32 + 16 bytes).
+- Wrap key: `HKDF-SHA256(salt = empty, ikm = X25519(eph_private,
+recipient_public) || X25519(sender_private, recipient_public), info =
+"wirevault/wrap-auth/v1" || epk || sender_public || recipient_public)`. The
+  recipient computes `X25519(recipient_private, epk) ||
+X25519(recipient_private, sender_public)`.
+- Another sender, recipient or AAD is `Decrypt`; a low-order sender key is
+  `InvalidPublicKey`, a low-order `epk` `Decrypt`; a plain wrap given here (or
+  this one to `unwrap_key`) is `InvalidEnvelope`.
+- Vectors: `crates/core/tests/vectors/extension-unlock.json`, written by
+  `node scripts/vectors/extension-unlock.mjs` independently of the core.
+
 ### AAD domains
 
 Format: `domain || 0x00 || for each field: u32 big-endian length || bytes`.
@@ -110,6 +130,11 @@ Numbers (`key_id`, versions) are u32 big-endian, 4 bytes, as a field.
 | `wirevault/item-blob/v1`  | `item_id`, `item_key_version` (u32), `schema_version` (u32)                      | item content, sealed with the item key          |
 | `wirevault/folder/v1`     | `user_id`, `folder_id`                                                           | folder name, sealed with the `user_data_key`    |
 | `wirevault/item-meta/v1`  | `user_id`, `item_id`                                                             | `ItemUserMeta`, sealed with the `user_data_key` |
+
+`wirevault/extension-unlock/v1` with `origin` (the server origin), `user_id`
+and the extension's request `nonce` (32 bytes) binds the account key the
+desktop app wraps for the browser extension
+([Native messaging](#native-messaging)).
 
 (`vault_id`, `item_id`, `folder_id` and `user_id` are their UTF-8 text.)
 
@@ -2703,6 +2728,106 @@ no complete line for 60 s after its last answer is closed.
 Approvals and the account they belong to stay in the app's memory and end
 with the lock; another account sees none of them.
 
+### Native messaging
+
+The browser extension unlocks through the unlocked desktop app, without the
+master password. Both stay signed in with their own session; the app hands
+over only the account key, and the extension proves it for its own session as
+after a password unlock (`vault.unlockWithKey`). Without the app, its switch,
+the permission or a pairing, the extension unlocks with its password as
+before and shows no error.
+
+**The switch.** "Mit der Browser-Extension zusammenarbeiten" in the app's
+settings runs the [desktop socket](#desktop-socket) for the `extension.*`
+ops only; `list` and `read` stay `denied` until "Desktop-Integration" is on
+too. Switching it on writes the host manifests. Off by default, per device.
+
+**The host** `com.wirecore.wirevault` is the app's own binary. The browser
+starts it with the extension's origin (Chrome, Edge:
+`chrome-extension://<id>/`, on Windows also `--parent-window=<n>`) or with the
+path of our manifest and the add-on id (Firefox). It then runs before Tauri,
+the single-instance hand-over and any window: it connects to the desktop
+socket and relays. Browser to host: a 4-byte length in native byte order (all
+supported systems: little-endian), then the JSON; at most 64 KiB, a longer
+message ends the host. Each message becomes one compact line on the socket,
+each answer line a message back. Only `hello` and `extension.*` pass; the
+host itself answers anything else `unsupported`. Without a socket (the app
+not running, both switches off) the host ends at once with code 1.
+
+Manifests (only the configured ids: `CHROMIUM_IDS` and `FIREFOX_IDS` in
+`apps/desktop/src-tauri/src/native_messaging/manifests.rs`; the development
+id `ajipnaobnafjlgdloanihggglndkaled` comes from the public `key` in the dev
+and e2e builds of `apps/extension/wxt.config.ts`, the store ids are added for
+a release, `docs/releasing.md`):
+
+- Linux: `~/.config/{google-chrome,chromium,microsoft-edge}/NativeMessagingHosts/`
+  and `~/.mozilla/native-messaging-hosts/`; macOS: `~/Library/Application
+Support/{Google/Chrome,Chromium,Microsoft Edge,Mozilla}/NativeMessagingHosts/`;
+  only for browsers whose folder exists. On Linux an AppImage registers
+  itself (`$APPIMAGE`), not its changing mount.
+- Windows: the files under `%LOCALAPPDATA%\com.wirecore.wirevault\native-messaging\`
+  and `HKCU\Software\{Google\Chrome,Chromium,Microsoft\Edge,Mozilla}\NativeMessagingHosts\com.wirecore.wirevault`.
+- Written again at every start with the switch on; switching off leaves
+  them (the host then ends at once).
+
+**Ops** (on the socket, `v: 1`; keys and nonces base64url, 32 bytes):
+
+| Request                                                                | Answer                        |
+| ---------------------------------------------------------------------- | ----------------------------- |
+| `extension.pair { publicKey, commitment, label, server, userId }`      | `{ publicKey, nonce }`        |
+| `extension.paired { nonce }` (same connection, after `extension.pair`) | `{ paired: true }`            |
+| `extension.unlock { publicKey, nonce, server, userId }`                | `{ envelope }`                |
+| `extension.lock { server, userId }`                                    | `{ locked: true }`, see below |
+
+Checked first: the switch (`denied`), then the vault unlocked (`locked`) and
+the connected account equal to `server` and `userId` (`not_found`); without a
+keyring `unsupported`.
+
+**Pairing**, once per account and extension:
+
+1. The extension makes an X25519 key pair and a 32-byte nonce `nE` and sends
+   its public key, `commitment = SHA-256(nE)`, a label (Chrome, Edge,
+   Firefox: its own claim) and its account.
+2. The app answers with its pairing key (an X25519 key per account in the
+   keyring: service `com.wirecore.wirevault`, account
+   `extension-pair:<origin>:<userId>`, made on first use) and a nonce `nD`.
+3. The extension sends `nE` (`extension.paired`). The app checks it against
+   the commitment (else `denied`; the pairing is used up either way). Both
+   show `pairing_code(keyE, keyD, nE || nD)`: HKDF-SHA256 with salt `nE ||
+nD` over the two public keys in byte order, info `wirevault/pair-code/v1`,
+   the first 8 bytes big-endian mod 10^6, six digits. Neither side picks its
+   nonce after seeing the other's, so nobody in between can search for a key
+   that gives the same code.
+4. The app's dialog shows label, code and program; "Koppeln" stores the
+   extension's public key and label for the account, `{ paired: true }`.
+   "Ablehnen" or 60 s: `denied`.
+
+The app keeps its pairings per account and device in its WebView storage and
+lists them in the settings ("Entkoppeln"). The extension keeps both public
+keys in `storage.local` and its private key in its IndexedDB (which content
+scripts cannot open); "Kopplung aufheben" deletes them there. Disconnecting
+the account deletes the app's pairings and its keyring key, and the
+extension's pairing.
+
+**Unlocking:** the locked extension sends its public key, a fresh nonce and
+its account. The app's frontend refuses an unknown key (`not_found`) and,
+depending on the setting, asks in a dialog ("Jedes Mal fragen", the default)
+or answers at once while unlocked ("Gekoppelter Extension vertrauen"). It
+hands the account key to Rust once; Rust wraps it with `wrap_key_from`
+(sender: the pairing key, recipient: the extension's key, AAD
+`wirevault/extension-unlock/v1` over origin, user id and the nonce), wipes it
+and answers `{ envelope }`. The extension opens it with the app's public key
+from the pairing and that request's nonce, then `vault.unlockWithKey`
+(public key checked, possession proof for its own session). A replayed
+answer, another sender or another account does not open (`DECRYPT_FAILED`).
+
+**Locking:** while unlocked through the app, the extension's background
+keeps a port open with `extension.lock`, answered once the app locks or
+connects another account (at once if it already has), and then locks. If the
+port drops (the app quits, the browser stops the background), the extension
+stays unlocked under its own auto-lock; a restarted background opens the
+port again.
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -2991,6 +3116,14 @@ failing.
   JSON and out on the socket; Rust wipes its copy, not the IPC buffers or the
   client's. The SSH agent and the socket close a connection silent for 60 s;
   a client that keeps one open longer has to reconnect.
+- Native messaging: the app's socket accepts the extension's ops from any
+  local program of the same user; only the holder of the extension's private
+  key opens the answer. That key is in the browser profile (the extension's
+  IndexedDB), so a local program that reads the profile and the app's trust
+  mode together unlock without a question. With "Jedes Mal fragen" every
+  unlock needs the click in the app. The account key reaches Rust from the
+  WebView as base64 text, which the WebView cannot wipe. A lock while the
+  extension's port is down (the app quit) does not reach the extension.
 - Sharing exists only for org vaults (2a) and goes to members and teams (2b).
   Temporary grants do not exist yet; the schema is prepared
   (`VaultGrant.state`).

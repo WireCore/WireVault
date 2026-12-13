@@ -124,7 +124,7 @@ The script refuses while `apps/extension/public/icons/*.png` are still the
 generated placeholder padlocks (`WIREVAULT_ALLOW_PLACEHOLDER_ICONS=1` allows a
 local test package only). After the build it also checks both built manifests
 and scripts (`scripts/extension-check.mjs`): no `host_permissions`, no
-`localhost`, no `wirevault:forms` test route; it fails otherwise.
+`key`, no `localhost`, no `wirevault:forms` test route; it fails otherwise.
 
 The sources zip for Mozilla is made on the host, where git is, from a clean,
 committed checkout (it fails on uncommitted changes). It holds the tracked
@@ -139,6 +139,18 @@ scripts/extension-sources.sh
 (Chrome and Edge), `-firefox.zip` and `-sources.zip`. Before uploading, check
 both `manifest.json` files: only the permissions below (the script already
 refuses `host_permissions`, `localhost` and the test route).
+
+Extension ids for the desktop app: the host manifests of the desktop app
+allow only the ids in `CHROMIUM_IDS` and `FIREFOX_IDS`
+(`apps/desktop/src-tauri/src/native_messaging/manifests.rs`). Until now
+`CHROMIUM_IDS` holds only the development id of the `key` in the dev and e2e
+builds. Once the Chrome Web Store and Edge Add-ons have assigned the item ids
+(after the first upload), add both there and release the desktop app with
+them; otherwise the store builds cannot unlock through the app. The Firefox id
+is fixed (`wirevault@wirecore.net`). A store build never has `key` (the check
+script refuses it). For the store review: `nativeMessaging` is optional and
+only asked when the user pairs with the desktop app; it talks only to the host
+`com.wirecore.wirevault` that the WireVault desktop app installs.
 
 Pre-upload checklist: real icons in place (the files in
 `apps/extension/public/icons/` are placeholders until replaced; the hash in
@@ -163,6 +175,7 @@ none in our code. `strict_min_version` is 140 (Android 142) because
 | `clipboardWrite`                   | Copy password or code.                                                             |
 | `offscreen` (Chrome and Edge only) | The service worker has no clipboard.                                               |
 | optional `<all_urls>`              | Server address: asked when connecting. All pages: asked from the popup.            |
+| optional `nativeMessaging`         | Pairing with and unlocking through the WireVault desktop app: asked when pairing.  |
 
 There is no `contextMenus` and no `host_permissions` in a store build. The
 extension's CSP adds `'wasm-unsafe-eval'` for the WebAssembly core (no remote

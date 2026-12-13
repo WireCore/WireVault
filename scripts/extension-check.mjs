@@ -6,8 +6,11 @@ import { join } from 'node:path';
 // ([{ name, text }]); an empty list means the build is store-clean.
 export function storeProblems(manifestText, scripts) {
 	const problems = [];
-	if ('host_permissions' in JSON.parse(manifestText))
+	const manifest = JSON.parse(manifestText);
+	if ('host_permissions' in manifest)
 		problems.push('manifest has host_permissions');
+	// The development id's key (wxt.config.ts): the stores refuse it.
+	if ('key' in manifest) problems.push('manifest has key');
 	if (manifestText.includes('localhost'))
 		problems.push('manifest mentions localhost');
 	for (const { name, text } of scripts)
