@@ -2617,6 +2617,92 @@ The session:
 - In `wirecloud` mode the 12-hour limit applies from the desktop session's
   own creation: then `401 A-NA` and the session is deleted.
 
+### Desktop socket
+
+The desktop app serves a local socket for desktop integration (the CLI,
+WireTerm). It is off until switched on in the settings ("Desktop-Integration")
+and runs only while the app runs. Messages, framing and errors are the crate
+`crates/desktop-ipc`; its example `crates/desktop-ipc/examples/client.rs`
+speaks the protocol.
+
+Address and rights, as for the SSH agent:
+
+- Linux `$XDG_RUNTIME_DIR/wirevault/desktop.sock` (an absolute runtime dir,
+  else `~/.wirevault/desktop.sock`), macOS `~/.wirevault/desktop.sock`: the
+  folder `0700`, the socket `0600`. A socket of ours that nobody listens on
+  (a crash) is replaced; a running app keeps it (`in_use`); a file that is
+  not our socket is left alone and reported (`foreign`).
+- Windows `\\.\pipe\wirevault-desktop`: only the own user may open it,
+  local clients only.
+
+Framing: one JSON object per line, UTF-8, ending in `\n`. A request line is
+at most 64 KiB (65536 bytes without its `\n`); a longer one is answered
+`bad_request` with `id: null` and the connection is closed. Answers can be
+longer (a large `list`). One request at a time per connection, answered in
+order.
+
+Requests, version 1; the op's fields stand beside `op`, unknown fields are
+ignored:
+
+| Request                                                    | Answer                                                          |
+| ---------------------------------------------------------- | --------------------------------------------------------------- |
+| `{ "v": 1, "id": <n>, "op": "hello", "client": "<name>" }` | `{ "v": 1, "id": <n>, "ok": true, server, userId, unlocked }`   |
+| `{ "v": 1, "id": <n>, "op": "list" }`                      | `{ "v": 1, "id": <n>, "ok": true, "items": [Ref] }`             |
+| `{ "v": 1, "id": <n>, "op": "read", itemId, fieldId }`     | `{ "v": 1, "id": <n>, "ok": true, "value": "<text>" }`          |
+| any                                                        | `{ "v": 1, "id": <n> \| null, "ok": false, "error": "<code>" }` |
+
+- `id` is a number from 0 to 2^64 − 1, chosen by the client and echoed.
+- `hello` needs no approval and works while locked: `server` (the
+  connected server's origin) and `userId` are null without a connected
+  account; `unlocked` is false while locked or still loading. `client` is the
+  caller's own claim and is not shown.
+- `Ref` is `{ vaultId, itemId, title, fields: [{ id, label, type }] }` for
+  each item of the connected account that is not in the trash. `label` is the
+  template's or the field's own label, else null. A ref never holds a value.
+- `read` hands out the field's value as text. Every field type except
+  `passkey` (`unsupported`: a passkey's private key never leaves the app).
+  An `sshKey` gives its public key only (`ssh-ed25519 AAAA…`), not the
+  private key. Other values that are not text (`boolean`, `address`) come as
+  their JSON (`true`, `{"street":…}`); a field without a value as `""`.
+
+Errors:
+
+| `error`       | When                                                                                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `locked`      | `list` or `read` while the vault is locked or no account is connected: at once, without a dialog or the window coming forward. Poll `hello` and ask the user to unlock. Also when the vault locks while a request waits. |
+| `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or another account was connected meanwhile.                                                                              |
+| `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                           |
+| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, or an op's fields missing or of the wrong type.                                                                                          |
+| `unsupported` | `v` is not 1 (also missing), an unknown `op`, or a `passkey` field.                                                                                                                                                      |
+
+Checked in this order: JSON object with `id`, then `v` and `op`, then the op's
+fields; then locked, then (for `read`) whether the field exists and is not a
+passkey; only then the approval.
+
+Approval: `list` and `read` need one, given in a dialog of the app that
+shows the program (name, process id and path from the socket's peer data)
+and, for `read`, the item and field. Dialogs come one at a time in arrival
+order; each waits at most 60 s. The answers:
+
+- "Einmal": this one request.
+- "Bis zum Sperren": the same program (the path of its executable) and op
+  without a dialog until the vault locks or another account is connected.
+  `list` and `read` are approved separately: a program allowed to list must
+  still ask to read. For `read` it covers fields of the same item only;
+  another item asks again. A program whose path is unknown (macOS gives only
+  the process id) gets no "Bis zum Sperren". Any process running the same
+  executable shares the approval (for example every script run by the same
+  `python3`).
+- "Ablehnen": `denied`.
+
+Bounds, per socket (the SSH agent has the same): at most 32 connections at
+once, one more is closed at once; at most 16 requests wait for the dialog
+besides the one shown, one more is `denied` at once; a connection that sends
+no complete line for 60 s after its last answer is closed.
+
+Approvals and the account they belong to stay in the app's memory and end
+with the lock; another account sees none of them.
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -2899,6 +2985,12 @@ failing.
   names), so any local program that logs in there signs without a question;
   other signatures (git commits, `ssh-keygen -Y sign`) always ask. macOS
   shows only the process id, not its name and path.
+- Desktop socket: an approval holds for the program's executable path, so
+  every process of that executable (an interpreter running other scripts)
+  shares "Bis zum Sperren". A value read goes from the WebView to Rust as
+  JSON and out on the socket; Rust wipes its copy, not the IPC buffers or the
+  client's. The SSH agent and the socket close a connection silent for 60 s;
+  a client that keeps one open longer has to reconnect.
 - Sharing exists only for org vaults (2a) and goes to members and teams (2b).
   Temporary grants do not exist yet; the schema is prepared
   (`VaultGrant.state`).

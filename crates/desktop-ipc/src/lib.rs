@@ -1,0 +1,530 @@
+//! The local socket of the WireVault desktop app (`desktop.sock`, Windows
+//! `\\.\pipe\wirevault-desktop`): its messages, framing and errors. The app
+//! serves it, the CLI and WireTerm are its clients. Platform neutral: the
+//! framing works over any [`BufRead`]/[`Write`], the transport is the
+//! caller's.
+//!
+//! One JSON object per line, UTF-8, `\n`-terminated, version 1:
+//!
+//! - request `{ "v": 1, "id": <n>, "op": … }` with the op's fields beside
+//!   `op`: `hello { client }`, `list`, `read { itemId, fieldId }`;
+//! - answer `{ "v": 1, "id": <n>, "ok": true, … }`: `hello` →
+//!   `{ server, userId, unlocked }`, `list` → `{ items: [Ref] }`, `read` →
+//!   `{ value }`;
+//! - or `{ "v": 1, "id": <n>, "ok": false, "error": … }`, `id` null when the
+//!   request had none.
+//!
+//! A request line is at most [`MAX_LINE`] bytes. Answers can be longer (a
+//! large `list`).
+
+use std::io::{self, BufRead, Read, Write};
+
+use serde::de::Error as _;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use zeroize::Zeroizing;
+
+pub const VERSION: u64 = 1;
+/// The longest request line, without its `\n`.
+pub const MAX_LINE: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// The vault is locked (or no account is connected).
+    Locked,
+    /// Refused in the dialog, no answer within 60 s, or too many waiting.
+    Denied,
+    /// No such item or field.
+    NotFound,
+    /// Not JSON, no `id`, a line over [`MAX_LINE`], or an op's fields
+    /// missing or of the wrong type.
+    BadRequest,
+    /// `v` is not 1, an unknown `op`, or a field type that is never handed
+    /// out (`passkey`).
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Op {
+    /// `client` names the caller; it is the caller's own claim.
+    Hello {
+        client: String,
+    },
+    List,
+    Read {
+        item_id: String,
+        field_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub id: u64,
+    pub op: Op,
+}
+
+/// An item as `list` names it: never a value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ref {
+    pub vault_id: String,
+    pub item_id: String,
+    pub title: String,
+    pub fields: Vec<FieldRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldRef {
+    pub id: String,
+    pub label: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+/// A successful answer, by op.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum Reply {
+    /// `server` and `userId` are null when no account is connected.
+    Hello {
+        server: Option<String>,
+        user_id: Option<String>,
+        unlocked: bool,
+    },
+    List {
+        items: Vec<Ref>,
+    },
+    Read {
+        value: Zeroizing<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub id: Option<u64>,
+    pub result: Result<Reply, ErrorCode>,
+}
+
+/// A request line that is not a request: what to answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected {
+    pub id: Option<u64>,
+    pub error: ErrorCode,
+}
+
+impl From<Rejected> for Response {
+    fn from(rejected: Rejected) -> Self {
+        Self {
+            id: rejected.id,
+            result: Err(rejected.error),
+        }
+    }
+}
+
+impl Request {
+    /// The line to send, with its `\n`.
+    pub fn encode(&self) -> Vec<u8> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            v: u64,
+            id: u64,
+            #[serde(flatten)]
+            op: &'a Op,
+        }
+        line(&Wire {
+            v: VERSION,
+            id: self.id,
+            op: &self.op,
+        })
+        .to_vec()
+    }
+
+    /// Checked in this order: JSON object with an `id` (else `bad_request`
+    /// without id), `v` is 1 and the op is known (else `unsupported`), the
+    /// op's fields (else `bad_request`). Unknown fields are ignored.
+    pub fn decode(line: &[u8]) -> Result<Self, Rejected> {
+        let reject = |id, error| Rejected { id, error };
+        let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(line) else {
+            return Err(reject(None, ErrorCode::BadRequest));
+        };
+        let id = fields
+            .get("id")
+            .and_then(Value::as_u64)
+            .ok_or(reject(None, ErrorCode::BadRequest))?;
+        if fields.get("v").and_then(Value::as_u64) != Some(VERSION) {
+            return Err(reject(Some(id), ErrorCode::Unsupported));
+        }
+        match fields.get("op").and_then(Value::as_str) {
+            Some("hello" | "list" | "read") => Op::deserialize(Value::Object(fields))
+                .map(|op| Self { id, op })
+                .map_err(|_| reject(Some(id), ErrorCode::BadRequest)),
+            Some(_) => Err(reject(Some(id), ErrorCode::Unsupported)),
+            None => Err(reject(Some(id), ErrorCode::BadRequest)),
+        }
+    }
+}
+
+impl Response {
+    /// The line to send, with its `\n`; wiped when dropped (a `read` value).
+    pub fn encode(&self) -> Zeroizing<Vec<u8>> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            v: u64,
+            id: Option<u64>,
+            ok: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error: Option<ErrorCode>,
+            #[serde(flatten)]
+            reply: Option<&'a Reply>,
+        }
+        line(&Wire {
+            v: VERSION,
+            id: self.id,
+            ok: self.result.is_ok(),
+            error: self.result.as_ref().err().copied(),
+            reply: self.result.as_ref().ok(),
+        })
+    }
+
+    pub fn decode(line: &[u8]) -> serde_json::Result<Self> {
+        #[derive(Deserialize)]
+        struct Head {
+            id: Option<u64>,
+            ok: bool,
+            error: Option<ErrorCode>,
+        }
+        let value: Value = serde_json::from_slice(line)?;
+        let head = Head::deserialize(&value)?;
+        let result = match (head.ok, head.error) {
+            (true, None) => Ok(Reply::deserialize(value)?),
+            (false, Some(error)) => Err(error),
+            _ => return Err(serde_json::Error::custom("neither a reply nor an error")),
+        };
+        Ok(Self {
+            id: head.id,
+            result,
+        })
+    }
+}
+
+/// One line from `reader` without its `\n`, at most `max` bytes (servers:
+/// [`MAX_LINE`]); `None` at the end. A longer line is `InvalidData`: answer
+/// `bad_request` and close, its rest cannot be framed.
+pub fn read_line(reader: &mut impl BufRead, max: usize) -> io::Result<Option<Vec<u8>>> {
+    let mut buf = Vec::new();
+    reader
+        .take(max.saturating_add(1) as u64)
+        .read_until(b'\n', &mut buf)?;
+    finish_line(buf, max)
+}
+
+/// The same for what an async reader got from `take(max + 1)` and
+/// `read_until(b'\n')`.
+pub fn finish_line(mut buf: Vec<u8>, max: usize) -> io::Result<Option<Vec<u8>>> {
+    if buf.last() == Some(&b'\n') {
+        buf.pop();
+    } else if buf.is_empty() {
+        return Ok(None);
+    }
+    if buf.len() > max {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "line too long"));
+    }
+    Ok(Some(buf))
+}
+
+/// `message` as one JSON line. The buffer is large enough from the start,
+/// so no copy of a value is left behind by growing it.
+fn line(message: &impl Serialize) -> Zeroizing<Vec<u8>> {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(1);
+    // Our own types with string keys: serializing cannot fail.
+    serde_json::to_writer(&mut count, message).expect("serializable");
+    let mut out = Zeroizing::new(Vec::with_capacity(count.0));
+    serde_json::to_writer(&mut *out, message).expect("serializable");
+    out.push(b'\n');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn json(line: &[u8]) -> Value {
+        assert_eq!(line.last(), Some(&b'\n'), "one line");
+        assert_eq!(line.iter().filter(|&&b| b == b'\n').count(), 1);
+        serde_json::from_slice(line).unwrap()
+    }
+
+    fn request(id: u64, op: Op) -> Request {
+        Request { id, op }
+    }
+
+    #[test]
+    fn requests_round_trip_in_their_wire_form() {
+        for (request, want) in [
+            (
+                request(
+                    1,
+                    Op::Hello {
+                        client: "wirevault-cli".into(),
+                    },
+                ),
+                serde_json::json!({ "v": 1, "id": 1, "op": "hello", "client": "wirevault-cli" }),
+            ),
+            (
+                request(2, Op::List),
+                serde_json::json!({ "v": 1, "id": 2, "op": "list" }),
+            ),
+            (
+                request(
+                    3,
+                    Op::Read {
+                        item_id: "i1".into(),
+                        field_id: "password".into(),
+                    },
+                ),
+                serde_json::json!({ "v": 1, "id": 3, "op": "read", "itemId": "i1", "fieldId": "password" }),
+            ),
+        ] {
+            let line = request.encode();
+            assert_eq!(json(&line), want);
+            assert_eq!(Request::decode(line.trim_ascii_end()), Ok(request));
+        }
+    }
+
+    fn reference() -> Ref {
+        Ref {
+            vault_id: "v1".into(),
+            item_id: "i1".into(),
+            title: "Mail".into(),
+            fields: vec![
+                FieldRef {
+                    id: "password".into(),
+                    label: None,
+                    kind: "concealed".into(),
+                },
+                FieldRef {
+                    id: "f2".into(),
+                    label: Some("PIN".into()),
+                    kind: "text".into(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn responses_round_trip_in_their_wire_form() {
+        for (response, want) in [
+            (
+                Response {
+                    id: Some(1),
+                    result: Ok(Reply::Hello {
+                        server: Some("https://vault.example".into()),
+                        user_id: Some("u1".into()),
+                        unlocked: true,
+                    }),
+                },
+                serde_json::json!({ "v": 1, "id": 1, "ok": true, "server": "https://vault.example", "userId": "u1", "unlocked": true }),
+            ),
+            (
+                Response {
+                    id: Some(2),
+                    result: Ok(Reply::Hello {
+                        server: None,
+                        user_id: None,
+                        unlocked: false,
+                    }),
+                },
+                serde_json::json!({ "v": 1, "id": 2, "ok": true, "server": null, "userId": null, "unlocked": false }),
+            ),
+            (
+                Response {
+                    id: Some(3),
+                    result: Ok(Reply::List {
+                        items: vec![reference()],
+                    }),
+                },
+                serde_json::json!({ "v": 1, "id": 3, "ok": true, "items": [{
+                    "vaultId": "v1", "itemId": "i1", "title": "Mail",
+                    "fields": [
+                        { "id": "password", "label": null, "type": "concealed" },
+                        { "id": "f2", "label": "PIN", "type": "text" },
+                    ],
+                }] }),
+            ),
+            (
+                Response {
+                    id: Some(4),
+                    result: Ok(Reply::List { items: vec![] }),
+                },
+                serde_json::json!({ "v": 1, "id": 4, "ok": true, "items": [] }),
+            ),
+            (
+                Response {
+                    id: Some(5),
+                    result: Ok(Reply::Read {
+                        value: Zeroizing::new("hunter2\n\"ü\"".into()),
+                    }),
+                },
+                serde_json::json!({ "v": 1, "id": 5, "ok": true, "value": "hunter2\n\"ü\"" }),
+            ),
+        ] {
+            let line = response.encode();
+            assert_eq!(json(&line), want);
+            assert_eq!(Response::decode(&line).unwrap(), response);
+        }
+    }
+
+    #[test]
+    fn every_error_has_its_code() {
+        for (error, code) in [
+            (ErrorCode::Locked, "locked"),
+            (ErrorCode::Denied, "denied"),
+            (ErrorCode::NotFound, "not_found"),
+            (ErrorCode::BadRequest, "bad_request"),
+            (ErrorCode::Unsupported, "unsupported"),
+        ] {
+            for id in [Some(9), None] {
+                let response = Response {
+                    id,
+                    result: Err(error),
+                };
+                let line = response.encode();
+                assert_eq!(
+                    json(&line),
+                    serde_json::json!({ "v": 1, "id": id, "ok": false, "error": code })
+                );
+                assert_eq!(Response::decode(&line).unwrap(), response);
+            }
+        }
+        // An answer that says neither is not one.
+        assert!(Response::decode(br#"{"v":1,"id":1,"ok":false}"#).is_err());
+        assert!(Response::decode(br#"{"v":1,"id":1,"ok":true}"#).is_err());
+    }
+
+    fn rejected(line: &str) -> Rejected {
+        Request::decode(line.as_bytes()).unwrap_err()
+    }
+
+    #[test]
+    fn an_unknown_op_or_version_is_unsupported() {
+        for (line, id) in [
+            (r#"{"v":1,"id":1,"op":"delete","itemId":"i1"}"#, 1),
+            (r#"{"v":1,"id":2,"op":"extension.unlock"}"#, 2),
+            (r#"{"v":2,"id":3,"op":"hello","client":"x"}"#, 3),
+            (r#"{"v":0,"id":4,"op":"list"}"#, 4),
+            (r#"{"v":"1","id":5,"op":"list"}"#, 5),
+            (r#"{"id":6,"op":"list"}"#, 6),
+        ] {
+            assert_eq!(
+                rejected(line),
+                Rejected {
+                    id: Some(id),
+                    error: ErrorCode::Unsupported
+                },
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_requests_are_bad_requests() {
+        for (line, id) in [
+            ("", None),
+            ("not json", None),
+            (r#"{"v":1,"id":1,"op":"list""#, None),
+            (r#"[1,2]"#, None),
+            (r#""list""#, None),
+            (r#"{"v":1,"op":"list"}"#, None),
+            (r#"{"v":1,"id":-1,"op":"list"}"#, None),
+            (r#"{"v":1,"id":"1","op":"list"}"#, None),
+            (r#"{"v":1,"id":1}"#, Some(1)),
+            (r#"{"v":1,"id":2,"op":7}"#, Some(2)),
+            (r#"{"v":1,"id":3,"op":"hello"}"#, Some(3)),
+            (r#"{"v":1,"id":4,"op":"read","itemId":"i1"}"#, Some(4)),
+            (
+                r#"{"v":1,"id":5,"op":"read","itemId":1,"fieldId":"f"}"#,
+                Some(5),
+            ),
+        ] {
+            assert_eq!(
+                rejected(line),
+                Rejected {
+                    id,
+                    error: ErrorCode::BadRequest
+                },
+                "{line}"
+            );
+        }
+        let response: Response = rejected("nope").into();
+        assert_eq!(
+            json(&response.encode()),
+            serde_json::json!({ "v": 1, "id": null, "ok": false, "error": "bad_request" })
+        );
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        assert_eq!(
+            Request::decode(br#"{"v":1,"id":1,"op":"list","later":true}"#),
+            Ok(request(1, Op::List))
+        );
+    }
+
+    #[test]
+    fn lines_are_read_up_to_64_kib() {
+        let exact = "x".repeat(MAX_LINE);
+        let input = format!("{exact}\n\nshort\nlast");
+        let mut reader = Cursor::new(input.as_bytes());
+        let read = |r: &mut Cursor<&[u8]>| read_line(r, MAX_LINE).unwrap();
+        assert_eq!(read(&mut reader), Some(exact.into_bytes()));
+        assert_eq!(read(&mut reader), Some(vec![]));
+        assert_eq!(read(&mut reader), Some(b"short".to_vec()));
+        // The last line needs no `\n`.
+        assert_eq!(read(&mut reader), Some(b"last".to_vec()));
+        assert_eq!(read(&mut reader), None);
+        assert_eq!(read(&mut reader), None);
+    }
+
+    #[test]
+    fn a_line_over_64_kib_is_a_bad_request() {
+        for input in [
+            format!("{}\n", "x".repeat(MAX_LINE + 1)),
+            "x".repeat(MAX_LINE + 1),
+            "x".repeat(10 * MAX_LINE),
+        ] {
+            let error = read_line(&mut Cursor::new(input.as_bytes()), MAX_LINE).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+        // finish_line sees what an async reader got from take(max + 1).
+        let mut long = vec![b'x'; MAX_LINE + 1];
+        assert!(finish_line(long.clone(), MAX_LINE).is_err());
+        long.truncate(MAX_LINE);
+        long.push(b'\n');
+        assert_eq!(
+            finish_line(long, MAX_LINE).unwrap().map(|l| l.len()),
+            Some(MAX_LINE)
+        );
+        assert_eq!(finish_line(vec![], MAX_LINE).unwrap(), None);
+        // A client reads answers with a limit of its own.
+        let answer = "y".repeat(3 * MAX_LINE);
+        assert_eq!(
+            read_line(&mut Cursor::new(answer.as_bytes()), usize::MAX)
+                .unwrap()
+                .map(|l| l.len()),
+            Some(3 * MAX_LINE)
+        );
+    }
+}

@@ -1,6 +1,7 @@
 import type { Component } from 'vue';
 import AgentSection from './AgentSection.vue';
 import AutoLockSection from './AutoLockSection.vue';
+import IpcSection from './IpcSection.vue';
 import ServerSection from './ServerSection.vue';
 import TraySection from './TraySection.vue';
 import UpdateSection from './UpdateSection.vue';
@@ -12,6 +13,7 @@ export const sections: Component[] = [
 	ServerSection,
 	AutoLockSection,
 	AgentSection,
+	IpcSection,
 	TraySection,
 	UpdateSection,
 ];

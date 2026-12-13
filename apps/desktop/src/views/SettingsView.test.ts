@@ -59,12 +59,13 @@ async function mountView() {
 }
 
 test('the settings are a list of sections, one after another (later tasks add theirs)', async () => {
-	expect(sections.length).toBe(5);
+	expect(sections.length).toBe(6);
 	const page = await mountView();
 	expect(page.findAll('h2').map((h) => h.text())).toEqual([
 		'Server und Konto',
 		'Automatisch sperren',
 		'SSH-Agent',
+		'Desktop-Integration',
 		'Schließen ins Tray',
 		'Updates',
 	]);

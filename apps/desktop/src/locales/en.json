@@ -61,6 +61,17 @@
 			"noGrants": "None.",
 			"delete": "Delete"
 		},
+		"ipc": {
+			"title": "Desktop integration",
+			"text": "Through a local socket, programs such as the WireVault CLI or WireTerm read items from your vault: the list without values and single fields. Every request asks you first; passkeys are never handed out. While the vault is locked they only get the answer “locked”. It runs only while the app runs.",
+			"enable": "Turn on the desktop integration",
+			"address": "Programs reach it at:",
+			"errors": {
+				"in_use": "Another WireVault app already runs at {address}. Quit it and turn the desktop integration on again.",
+				"foreign": "At {address} there is a file that is not from WireVault. It stays as it is; delete it yourself if you do not need it.",
+				"failed": "The desktop integration could not start ({address})."
+			}
+		},
 		"tray": {
 			"title": "Close to tray",
 			"text": "When you close the window, WireVault keeps running in the tray while the SSH agent or the desktop integration is on. Otherwise the app quits. In the tray you open, lock or quit it."
@@ -117,5 +128,15 @@
 		"untilLock": "Until locked",
 		"always": "Always for this host",
 		"deny": "Deny"
+	},
+	"ipc": {
+		"title": "Allow access to your vault?",
+		"text": "A program wants to access your vault through the desktop integration. Only allow it if you just started this yourself.",
+		"what": "Request",
+		"list": "List of your items with titles and field names, without values",
+		"item": "Item",
+		"field": "Field",
+		"untilLockList": "“Until locked” covers lists by this program until the vault locks.",
+		"untilLockRead": "“Until locked” covers fields of this item that this program reads, until the vault locks. Other items ask again."
 	}
 }

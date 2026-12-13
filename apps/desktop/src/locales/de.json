@@ -61,6 +61,17 @@
 			"noGrants": "Keine.",
 			"delete": "Löschen"
 		},
+		"ipc": {
+			"title": "Desktop-Integration",
+			"text": "Über einen lokalen Socket lesen Programme wie die WireVault-CLI oder WireTerm Einträge aus deinem Tresor: die Liste ohne Werte und einzelne Felder. Jede Anfrage fragt dich vorher, Passkeys gibt sie nie heraus. Ist der Tresor gesperrt, bekommen sie nur die Antwort „gesperrt“. Sie läuft nur, solange die App läuft.",
+			"enable": "Desktop-Integration einschalten",
+			"address": "Programme erreichen sie unter:",
+			"errors": {
+				"in_use": "Unter {address} läuft schon eine andere WireVault-App. Beende sie und schalte die Desktop-Integration noch einmal ein.",
+				"foreign": "Unter {address} liegt eine Datei, die nicht von WireVault ist. Sie bleibt, wie sie ist; lösch sie selbst, wenn du sie nicht brauchst.",
+				"failed": "Die Desktop-Integration ließ sich nicht starten ({address})."
+			}
+		},
 		"tray": {
 			"title": "Schließen ins Tray",
 			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent oder die Desktop-Integration an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
@@ -117,5 +128,15 @@
 		"untilLock": "Bis zum Sperren",
 		"always": "Immer für diesen Host",
 		"deny": "Ablehnen"
+	},
+	"ipc": {
+		"title": "Zugriff auf deinen Tresor freigeben?",
+		"text": "Ein Programm möchte über die Desktop-Integration auf deinen Tresor zugreifen. Gib es nur frei, wenn du das gerade selbst ausgelöst hast.",
+		"what": "Anfrage",
+		"list": "Liste deiner Einträge mit Titeln und Feldnamen, ohne Werte",
+		"item": "Eintrag",
+		"field": "Feld",
+		"untilLockList": "„Bis zum Sperren“ gilt für Listen dieses Programms, bis der Tresor sperrt.",
+		"untilLockRead": "„Bis zum Sperren“ gilt für Felder dieses Eintrags, die dieses Programm liest, bis der Tresor sperrt. Andere Einträge fragen wieder."
 	}
 }

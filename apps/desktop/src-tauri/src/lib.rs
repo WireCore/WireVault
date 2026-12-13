@@ -23,11 +23,15 @@
 //! - `agent_enable(on)`, `agent_offer(keys)`, `agent_answer(requestId,
 //!   decision, privateKey?)`, `agent_show()`; event `agent://request`: the
 //!   SSH agent (`agent/`).
+//! - `ipc_enable(on)`, `ipc_account(account)`, `ipc_answer(requestId,
+//!   answer)`, `ipc_show()`; event `ipc://request`: the local socket for
+//!   desktop integration (`ipc/`).
 
 mod agent;
 mod clipboard;
 mod connect;
 mod idle;
+mod ipc;
 mod listen;
 mod lockwatch;
 mod navigation;
@@ -63,6 +67,7 @@ pub fn run() {
         .manage(connect::Connection::default())
         .manage(idle::AutoLock::default())
         .manage(std::sync::Arc::new(agent::Agent::default()))
+        .manage(std::sync::Arc::new(ipc::Ipc::default()))
         .invoke_handler(tauri::generate_handler![
             connect::connect_start,
             connect::connect_wait,
@@ -81,6 +86,10 @@ pub fn run() {
             agent::agent_offer,
             agent::agent_answer,
             agent::agent_show,
+            ipc::ipc_enable,
+            ipc::ipc_account,
+            ipc::ipc_answer,
+            ipc::ipc_show,
         ])
         .setup(|app| {
             let main = app
