@@ -1,6 +1,8 @@
-# Publishes the Docker image and the GitHub release for a version tag (X.Y.Z or X.Y.Z-rc.N, no "v").
+# Publishes the Docker image and the GitHub release for a version tag (X.Y.Z or X.Y.Z-rc.N, no "v"),
+# with the desktop app's installers and the updater's latest.json.
 # Nothing publishes unless: the repository is public, the tag matches the regex, the tag equals the
 # version in the source, CI is green, and the `release` environment (with its secrets) allows it.
+# The GitHub release stays a draft until every desktop build is attached and latest.json checks out.
 # Every job is skipped while the repository is private.
 name: Release
 
@@ -124,12 +126,15 @@ jobs:
         runs-on: ubuntu-latest
         permissions:
             contents: write
+        outputs:
+            id: ${{ steps.draft.outputs.id }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 26
-            - name: Create the GitHub release
+            - name: Create the GitHub release as a draft
+              id: draft
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   VERSION: ${{ needs.verify.outputs.version }}
@@ -138,4 +143,99 @@ jobs:
                   node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
                   flags=()
                   if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
-                  gh release create "$VERSION" --verify-tag --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+                  gh release create "$VERSION" --verify-tag --draft --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+                  id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == env.VERSION) | .id')
+                  if [ -z "$id" ]; then echo "::error::no draft release for $VERSION"; exit 1; fi
+                  echo "id=$id" >> "$GITHUB_OUTPUT"
+
+    # The desktop app (Tauri), unsigned (D24, docs/desktop.md): NSIS on Windows,
+    # deb, rpm and AppImage on Linux, DMG and the .app on macOS (universal),
+    # each with its updater signature, attached to the draft. tauri-action
+    # merges every job's entries into latest.json.
+    desktop:
+        needs: [verify, checks, release]
+        if: ${{ !github.event.repository.private }}
+        environment: release
+        permissions:
+            contents: write
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    # The oldest supported Ubuntu: the AppImage and the packages run on its glibc and newer.
+                    - os: ubuntu-22.04
+                      args: ''
+                    - os: windows-latest
+                      args: ''
+                    - os: macos-latest
+                      args: --target universal-apple-darwin
+        runs-on: ${{ matrix.os }}
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: core-wasm-pkg
+                  path: packages/core-wasm/pkg
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+                  cache: npm
+            - if: runner.os == 'Linux'
+              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+            - if: runner.os == 'macOS'
+              run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+            - run: npm ci
+            # Fails the release on a missing or malformed public key instead of
+            # shipping an app whose updater is off.
+            - name: Write and check the updater config
+              env:
+                  TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+              run: node scripts/updater.mjs config apps/desktop/updater.json
+            # latest.json's notes: the CHANGELOG section only.
+            - name: Release notes for the updater
+              id: notes
+              env:
+                  VERSION: ${{ needs.verify.outputs.version }}
+              run: |
+                  {
+                    echo 'body<<WIREVAULT_NOTES'
+                    node --input-type=module -e "import { readFileSync } from 'node:fs'; import { changelogSection } from './scripts/release-notes.mjs'; console.log(changelogSection(readFileSync('CHANGELOG.md', 'utf8'), process.env.VERSION))"
+                    echo 'WIREVAULT_NOTES'
+                  } >> "$GITHUB_OUTPUT"
+            - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+                  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+              with:
+                  projectPath: apps/desktop
+                  releaseId: ${{ needs.release.outputs.id }}
+                  releaseBody: ${{ steps.notes.outputs.body }}
+                  # Relative to apps/desktop, where tauri runs.
+                  args: --config updater.json ${{ matrix.args }} -- --profile desktop-release
+                  retryAttempts: 1
+
+    # Publishes the draft once latest.json names every installer, each signed
+    # for this version and for its own file type.
+    publish:
+        needs: [verify, release, desktop]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+            - name: Check latest.json and publish the release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.verify.outputs.version }}
+              run: |
+                  gh release download "$VERSION" --pattern latest.json --dir "$RUNNER_TEMP"
+                  node scripts/updater.mjs check "$RUNNER_TEMP/latest.json" "$VERSION"
+                  gh release edit "$VERSION" --draft=false

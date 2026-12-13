@@ -6,12 +6,18 @@ import {
 	mkdtempSync,
 	mkdirSync,
 	readdirSync,
+	readFileSync,
 	writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { VERSION_FILES, checkVersions, isValidVersion } from './version.mjs';
+import {
+	VERSION_FILES,
+	checkVersions,
+	isValidVersion,
+	setVersion,
+} from './version.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -80,4 +86,19 @@ test('the list of version files covers every workspace package.json, every crate
 	for (const d of readdirSync(join(root, 'crates')))
 		expected.push(`crates/${d}/Cargo.toml`);
 	assert.deepEqual([...VERSION_FILES].sort(), expected.sort());
+});
+
+// The WiX .msi rejects a pre-release that is not a number ("rc.1"); NSIS
+// drops it from the file version (tauri-bundler 2.11, VIProductVersion
+// X.Y.Z.0). So Windows bundles NSIS only.
+test('an rc version gives a tauri.conf.json that bundles NSIS and no msi', () => {
+	const dir = fixture(['0.1.0']);
+	const conf = 'apps/desktop/src-tauri/tauri.conf.json';
+	writeFileSync(join(dir, conf), readFileSync(join(root, conf)));
+	setVersion(dir, '1.2.3-rc.4');
+	const tauri = JSON.parse(readFileSync(join(dir, conf), 'utf8'));
+	assert.equal(tauri.version, '1.2.3-rc.4');
+	assert.ok(Array.isArray(tauri.bundle.targets), 'not "all"');
+	assert.ok(tauri.bundle.targets.includes('nsis'));
+	assert.ok(!tauri.bundle.targets.includes('msi'));
 });

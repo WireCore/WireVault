@@ -246,10 +246,11 @@ mod tests {
             Some("key")
         );
         assert_eq!(off(&plugins(json!({ "pubkey": "dW50cnVzdGVk" }))), None);
-        // The release config as docs/releasing.md has it.
+        // The release config as scripts/updater.mjs writes it.
         let release = json!({
             "pubkey": "dW50cnVzdGVk",
             "endpoints": ["https://github.com/WireCore/WireVault/releases/latest/download/latest.json"],
+            "requireSignedVersion": true,
             "windows": { "installMode": "passive" },
         });
         assert_eq!(off(&plugins(release)), None);
