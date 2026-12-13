@@ -4,6 +4,7 @@ pub mod aad;
 mod aead;
 mod kdf;
 pub mod org;
+mod pairing;
 pub mod proof;
 pub mod team;
 #[doc(hidden)]
@@ -18,7 +19,10 @@ use crate::CoreError;
 pub(crate) use aead::seal_with_nonce;
 pub use aead::{open, seal};
 pub use kdf::{KdfParams, derive_key};
-pub use wrap::{KeyPair, generate_key_pair, public_key_of, unwrap_key, wrap_key};
+pub use pairing::pairing_code;
+pub use wrap::{
+    KeyPair, generate_key_pair, public_key_of, unwrap_key, unwrap_key_from, wrap_key, wrap_key_from,
+};
 
 pub type Secret32 = Zeroizing<[u8; 32]>;
 
