@@ -3,19 +3,11 @@
 // Run through `npm run e2e:smoke` in the desktop container.
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
-import { remote } from 'webdriverio';
+import { APP as app, closeApp, openApp } from './app.mjs';
 
-const app =
-	process.env.WIREVAULT_DESKTOP_BIN ??
-	'/workspace/target/debug/wirevault-desktop';
 const visibility = 'return document.visibilityState';
 
-const browser = await remote({
-	hostname: '127.0.0.1',
-	port: 4444,
-	logLevel: 'error',
-	capabilities: { 'tauri:options': { application: app } },
-});
+const browser = await openApp();
 try {
 	await browser.$('h2').waitForExist({ timeout: 10_000 });
 	await browser.minimizeWindow();
@@ -43,5 +35,5 @@ try {
 	);
 } finally {
 	// Ends the app, or the next session's app would be a second instance.
-	await browser.deleteSession();
+	await closeApp(browser);
 }

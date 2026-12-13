@@ -78,11 +78,12 @@ services:
             # The CLI built in wirevault_dev, for provisioner.spec.ts.
             - cargo_target:/workspace/target:ro
 
-    # Database for the browser tests: throwaway (tmpfs), own credentials.
+    # Database for the browser and desktop tests: throwaway (tmpfs), own
+    # credentials. The suites share it and take turns (suite lock).
     wirevault_e2e_db:
         image: mariadb:11.4
         container_name: wirevault_e2e_db
-        profiles: [e2e]
+        profiles: [e2e, desktop]
         mem_limit: 512m
         environment:
             MYSQL_ROOT_PASSWORD: e2e
@@ -102,7 +103,7 @@ services:
     # volume, so neither container rebuilds the other's artifacts:
     # docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && …'
     # The limits add up to more than the WSL's ~11 GiB (6g dev + 1g db + 4g
-    # here + maildev): desktop builds and E2E run only with phpMyAdmin stopped
+    # here + 0.5g e2e db + maildev): desktop builds and E2E run only with phpMyAdmin stopped
     # and nothing heavy in wirevault_dev. The 4g are what the spike measured
     # (about 2 GB peak), keep them.
     wirevault_desktop:
@@ -110,10 +111,16 @@ services:
             context: .
             dockerfile: ./.docker/desktop/Dockerfile
         profiles: [desktop]
+        # The desktop E2E runs the server on the e2e database, like the web
+        # E2E (apps/desktop/e2e/server.mjs).
+        depends_on:
+            wirevault_e2e_db:
+                condition: service_healthy
         user: node
         mem_limit: 4g
         environment:
             CARGO_BUILD_JOBS: 4
+            DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@wirevault_e2e_db:3306/wirevault_e2e
         volumes:
             - .:/workspace
             - cargo_registry:/usr/local/cargo/registry
