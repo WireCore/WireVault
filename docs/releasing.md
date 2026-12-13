@@ -499,7 +499,10 @@ the release issue; a failure blocks the final release.
   the offered key; `ssh` or `ssh-keygen -Y sign` asks in the app (program
   name, PID and path shown) and signs on "Einmal"; "Ablehnen" refuses; two
   requests at once come one after the other. Another Windows user gets
-  "access denied" on the pipe; a second app start does not take it.
+  "access denied" on the pipe; a second app start does not take it. A
+  reconnect storm (for example `1..200 | % { ssh-add -L }` in PowerShell,
+  and several in parallel) leaves the agent answering: the accept loop stops
+  (and logs it) if Windows refuses a new pipe instance.
 - **Desktop socket:** `client \\.\pipe\wirevault-desktop list` and `read`
   (the `desktop-ipc` example) ask in the app; locked, `read` answers `locked`.
 - **System lock, suspend, idle:** Win+L and sleep lock the vault at once.
@@ -530,7 +533,11 @@ the release issue; a failure blocks the final release.
   locked extension unlocks through the app ("Jedes Mal fragen" asks, "Gekoppelter
   Extension vertrauen" does not); locking the app locks the
   extension; without the app the extension works as before. Firefox: pairing
-  and unlock still finish when the popup closes (MV3 event page).
+  and unlock still finish when the popup closes (MV3 event page). Host mode
+  of the release build: the browser starts the installed `.exe` (GUI
+  subsystem, no console window; Chrome and Edge run it through `cmd /c` with
+  redirected stdio), it reaches the running app over its pipe and opens no
+  second window.
 - **Updater:** an installed older version offers the update, installs it
   (NSIS, passive) and restarts into the new version as one instance, locked;
   waiting offline edits are still there.
