@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { requireFreshUser } from 'services/AuthService';
-import { createExtensionSession } from 'services/ExtensionSessionService';
+import { createClientSession } from 'services/ClientSessionService';
 
 /// Connecting the browser extension (phase 3): the web app's page
 /// `/connect-extension` asks for the extension's own session and hands the
@@ -13,9 +13,10 @@ export default (fastify: FastifyInstance) => {
 			reply
 				.status(201)
 				.send(
-					await createExtensionSession(
+					await createClientSession(
 						await requireFreshUser(request),
-						request
+						request,
+						'extension'
 					)
 				)
 	);

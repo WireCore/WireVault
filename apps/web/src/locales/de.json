@@ -752,7 +752,8 @@
 		"revoke": "Sitzung beenden",
 		"revokeNamed": "Sitzung beenden: {device}, angemeldet {date}",
 		"revokeOthers": "Alle anderen Sitzungen beenden",
-		"extension": "WireVault-Erweiterung ({device})"
+		"extension": "WireVault-Erweiterung ({device})",
+		"desktop": "WireVault-Desktop-App ({device})"
 	},
 	"types": {
 		"title": "Eigene Typen",

@@ -41,6 +41,7 @@ core.
 - [Types, collections, sessions and export (2d)](#types-collections-sessions-and-export-2d)
 - [WireCloud mode (2e)](#wirecloud-mode-2e)
 - [Browser extension (3)](#browser-extension-3)
+- [Desktop app (4)](#desktop-app-4)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -2261,9 +2262,11 @@ callbackURL, errorCallbackURL }` answers `{ url, redirect }`, and the
   can be too long for an address); with `{ endpoint: null }` the sign-out
   stays local.
 
-Only the web app signs in this way. The browser extension gets its own
-session through the web app ([Browser extension (3)](#browser-extension-3));
-sign-in of the desktop app and the CLI through WireCloud is not built yet.
+Only the web app signs in this way. The browser extension and the desktop app
+get their own session through the web app
+([Browser extension (3)](#browser-extension-3),
+[Desktop sessions](#desktop-sessions)); sign-in of the CLI through WireCloud
+is not built yet.
 
 ### Sync fields (2e)
 
@@ -2566,6 +2569,54 @@ never as a page says.
   first asks the user, then answers `InvalidStateError`; declined, the browser
   answers (as for any declined question). Aborts give `AbortError`.
 
+## Desktop app (4)
+
+### Desktop sessions
+
+The desktop app never signs in itself and never calls `/api/auth/*`. It gets
+a session of its own through the web app, with a one-time code bound to a
+PKCE challenge (RFC 7636, `S256`):
+
+1. The app makes a `verifier` (43 to 128 characters from `[A-Za-z0-9-._~]`)
+   and its `challenge`: base64url without padding of SHA-256(`verifier`),
+   exactly 43 characters. It opens a loopback listener and
+   `<server>/connect-desktop` with port, state and challenge.
+2. On the user's click the page calls `POST /api/v1/desktop/codes` with
+   `{ challenge }`. This needs a cookie session signed in at most 10 minutes
+   ago, else `403 A-RA` (the page then asks to sign in again). A challenge of
+   the wrong length or with other characters is `400 V-IP`.
+   `201 { code }`: 32 random bytes, base64url without padding. The server
+   keeps only SHA-256(`code`), the challenge and the account, for 60 seconds.
+   Expired codes are deleted when a new one is created.
+3. The page sends the browser to the app's loopback listener with the code.
+   The app calls `POST /api/v1/desktop/sessions` with `{ code, verifier }`, no
+   sign-in, at most 10 calls per minute and address (`429 RL`).
+   `201 { token, sessionId, userId }`, once: `token` is
+   `<session token>.<signature>`, the form better-auth's `bearer` plugin
+   accepts in `Authorization: Bearer`.
+4. An unknown, expired or already used code, or a verifier whose SHA-256 is
+   not the challenge, gives `400 DC-CODE`, all alike. The code is gone after
+   the first exchange whatever the outcome: a wrong verifier uses it up. A
+   code or verifier of the wrong form is `400 V-IP` (the code is kept). The
+   code alone is worth nothing without the app's verifier.
+
+The session:
+
+- Its user agent starts with `WireVault desktop` (then the app's own); this
+  is how the server tells desktop sessions apart.
+- At most 10 desktop sessions per account: a new one ends the oldest desktop
+  session (extension sessions are counted on their own). Audit event
+  `session.desktop.create` with `data.ended`.
+- Like an [extension session](#extension-session): never fresh (`403 A-RA`
+  wherever a fresh sign-in is needed, so it cannot ask for a code or open an
+  extension session), refused on `/api/auth/*` as a bearer header and as a
+  cookie (`403 PV-SVC`), listed in `GET /sessions`, and it ends itself with
+  `DELETE /sessions/:ownId` without a possession proof or a second factor.
+  The app unlocks with the master password and proves possession of the
+  account key for its own session, as the web app does.
+- In `wirecloud` mode the 12-hour limit applies from the desktop session's
+  own creation: then `401 A-NA` and the session is deleted.
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -2797,6 +2848,7 @@ requests per minute and user.
 | `I-EM`                  | 403           | Invitation was issued for another email address                                                                                           |
 | `R-BUSY`                | 503           | Registration is busy, retry shortly                                                                                                       |
 | `B-UP`, `B-OFF`, `B-NF` | 502, 503, 404 | Leak check: upstream failed, switched off, no such range                                                                                  |
+| `DC-CODE`               | 400           | Desktop connect code unknown, expired, used or the verifier does not match; the code is used up either way                                |
 | `INTERNAL`              | 500           | Unexpected; no details on the wire                                                                                                        |
 
 Client-side errors of the core, worth mapping to the user: `Decrypt` (wrong

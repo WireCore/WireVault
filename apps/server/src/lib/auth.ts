@@ -31,7 +31,7 @@ import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { takeVerifyAttempt } from 'lib/verifyLimit';
 import { FRESH_MS, passkeyOptions } from 'lib/passkey';
-import { isExtensionSession } from 'lib/extension';
+import { isClientSession } from 'lib/clientSession';
 import { hasSecondFactor, isRequired } from 'services/TwoFactorPolicyService';
 import { authRequest, record } from 'services/AuditService';
 import {
@@ -288,17 +288,18 @@ const isServiceSession = (
 	Boolean(
 		(found?.user as { serviceOrgId?: string | null } | undefined)
 			?.serviceOrgId
-	) || isExtensionSession(found?.session);
+	) || isClientSession(found?.session);
 
 /// A service account gets nothing from /api/auth (PV-SVC): no leaving the
 /// org, no role change, no passkey or second factor. Bearer sessions go to
-/// service accounts and the browser extension only, and the plugin turns the
-/// header into the cookie after this hook, so the header itself is refused:
-/// otherwise the checks below would not see the session. The extension's
-/// token is refused as a cookie too: it is meant for /api/v1 only. The
-/// session is read once per request: `getSessionFromCtx` keeps it for
-/// the endpoint and the checks below. `/get-session` reads it anew, so its
-/// answer is checked instead (`after`). The session, if read.
+/// service accounts, the browser extension and the desktop app only, and the
+/// plugin turns the header into the cookie after this hook, so the header
+/// itself is refused: otherwise the checks below would not see the session.
+/// The extension's and the desktop app's tokens are refused as a cookie too:
+/// they are meant for /api/v1 only. The session is read once per request:
+/// `getSessionFromCtx` keeps it for the endpoint and the checks below.
+/// `/get-session` reads it anew, so its answer is checked instead (`after`).
+/// The session, if read.
 async function refuseServiceSession(ctx: {
 	path: string;
 	request?: Request;
