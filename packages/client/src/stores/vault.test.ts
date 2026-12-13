@@ -6,6 +6,7 @@ const crypto = vi.hoisted(() => ({
 	setupNextAccount: vi.fn(),
 	wrapUserDataKey: vi.fn(),
 	unlockAccount: vi.fn(),
+	importKey: vi.fn(),
 	rewrapPassword: vi.fn(),
 	newRecoveryCodes: vi.fn(),
 	releaseKey: vi.fn(),
@@ -455,6 +456,59 @@ test('adopt refuses a key that is not the account key and frees its handle', asy
 	await expect(vault.adopt(4, adopted())).rejects.toThrow('KEY_MISMATCH');
 	expect(crypto.releaseKey).toHaveBeenCalledWith(4);
 	expect(vault.status).toBe('locked');
+});
+
+test('unlockWithKey opens the vault with the account key itself: no Argon2id, but the proof', async () => {
+	const vault = store();
+	keys.getMyKeys.mockResolvedValue({ ...adopted(), dataKeyWrap: 'dk' });
+	crypto.importKey.mockResolvedValue(6);
+	const key = new Uint8Array(32).fill(3);
+	await vault.unlockWithKey(key);
+	expect(crypto.importKey).toHaveBeenCalledWith(key);
+	expect(crypto.unlockAccount).not.toHaveBeenCalled();
+	expect(crypto.proveKeyPossession).toHaveBeenCalledWith(
+		6,
+		new Uint8Array(32).fill(1),
+		new Uint8Array(32).fill(2)
+	);
+	expect(vaultApi.sendProof).toHaveBeenCalledWith(
+		'c1',
+		new Uint8Array(32).fill(9)
+	);
+	expect(vault.status).toBe('unlocked');
+	expect(vault.unlockedKeys()).toEqual({
+		handle: 6,
+		publicKey: new Uint8Array(32).fill(7),
+		keyId: 1,
+		dataKeyWrap: 'dk',
+	});
+});
+
+test('unlockWithKey refuses a key that is not the account key, and a failed proof, and frees the handle', async () => {
+	const vault = store();
+	keys.getMyKeys.mockResolvedValue(adopted());
+	crypto.importKey.mockResolvedValue(6);
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(8));
+	await expect(vault.unlockWithKey(new Uint8Array(32))).rejects.toThrow(
+		'KEY_MISMATCH'
+	);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(6);
+	expect(vaultApi.proofChallenge).not.toHaveBeenCalled();
+	expect(vault.status).toBe('locked');
+
+	crypto.releaseKey.mockClear();
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(7));
+	vaultApi.sendProof.mockRejectedValue(apiError('K-PF', 403));
+	await expect(vault.unlockWithKey(new Uint8Array(32))).rejects.toMatchObject(
+		{ code: 'K-PF' }
+	);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(6);
+	expect(vault.status).toBe('locked');
+
+	keys.getMyKeys.mockResolvedValue(null);
+	await expect(vault.unlockWithKey(new Uint8Array(32))).rejects.toThrow(
+		'K-NF'
+	);
 });
 
 test('a failed proof releases the handle and leaves the vault locked', async () => {

@@ -255,6 +255,26 @@ export const useVaultStore = defineStore('vault', () => {
 			wrap,
 			keys.publicKey
 		);
+		await finishUnlock(handle, keys);
+	}
+
+	/// Unlocks with the account key itself, handed over by another app (the
+	/// desktop app to the extension, Windows Hello): no Argon2id, but the
+	/// same check of the public key and the proof as `unlock`.
+	async function unlockWithKey(accountKey: Uint8Array) {
+		const keys = await keysApi.getMyKeys();
+		if (!keys) throw new Error('K-NF');
+		const handle = await cryptoApi.importKey(accountKey);
+		const key = await cryptoApi.publicKeyOf(handle).catch(() => undefined);
+		if (!key || vaultApi.toB64(key) !== vaultApi.toB64(keys.publicKey)) {
+			await Promise.resolve(cryptoApi.releaseKey(handle)).catch(() => {});
+			throw new Error('KEY_MISMATCH');
+		}
+		await finishUnlock(handle, keys);
+	}
+
+	// The end of an unlock: the session's proof, then the vault opens.
+	async function finishUnlock(handle: number, keys: StoredKeys) {
 		try {
 			await prove(handle);
 		} catch (error) {
@@ -973,6 +993,7 @@ export const useVaultStore = defineStore('vault', () => {
 		reset,
 		setup,
 		unlock,
+		unlockWithKey,
 		adopt,
 		recover,
 		changeMasterPassword,
