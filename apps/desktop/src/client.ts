@@ -22,6 +22,7 @@ export function startClient(
 		},
 		authClient,
 		translate: (key) => i18n.global.t(key),
+		offlineUnlock: true,
 		...host,
 	});
 }

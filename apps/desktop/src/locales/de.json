@@ -1,7 +1,8 @@
 {
 	"desktop": {
 		"subtitle": "Desktop-App",
-		"disconnect": "Trennen"
+		"disconnect": "Trennen",
+		"offline": "Offline: Du siehst den zuletzt synchronisierten Stand."
 	},
 	"connect": {
 		"server": "Server-Adresse",

@@ -19,6 +19,18 @@ vi.mock('@wirevault/client/crypto/cryptoApi', async (original) => ({
 	cryptoApi: crypto,
 }));
 
+// The WebView's IndexedDB (the offline copy) in memory: jsdom has none.
+vi.mock('@wirevault/client/lib/idb', () => {
+	const values = new Map<string, unknown>();
+	return {
+		idbItem: (key: string) => ({
+			getValue: async () => values.get(key) ?? null,
+			setValue: async (value: unknown) => void values.set(key, value),
+			removeValue: async () => void values.delete(key),
+		}),
+	};
+});
+
 import { createDesktopApp } from './app';
 import { startClient } from './client';
 import { i18n } from './i18n';
@@ -262,4 +274,48 @@ test('settings: disconnecting locks, ends the session and goes back to connectin
 	expect(requests).toContain(`DELETE ${SERVER}/api/v1/sessions/s1`);
 	expect(useVaultStore().status).toBe('locked');
 	expect(button('Im Browser verbinden')).toBeTruthy();
+});
+
+test('offline, the app unlocks with the copy of the keys and shows "Offline"', async () => {
+	const { offlineFetch, typeErrors } = await import('./offline');
+	const { lockVault } = await import('./host');
+	let down = false;
+	startClient({
+		fetch: offlineFetch(
+			typeErrors(async (url, init) => {
+				// The HTTP plugin rejects with a string.
+				// eslint-disable-next-line @typescript-eslint/only-throw-error
+				if (down) throw 'error sending request';
+				return server(
+					url instanceof Request ? url.url : String(url),
+					init
+				);
+			})
+		),
+		createCryptoBackend: () => () => Promise.reject(new Error('stub')),
+	});
+	// As main.ts: the client first, then the stored connection.
+	await restore();
+	await open('/');
+	await unlock();
+	await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'));
+	expect(has('offline')).toBe(false);
+	await lockVault();
+	await flushPromises();
+
+	down = true;
+	vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31_000 });
+	try {
+		await unlock();
+		await vi.waitFor(() =>
+			expect(router.currentRoute.value.name).toBe('home')
+		);
+	} finally {
+		vi.useRealTimers();
+	}
+	expect(useVaultStore().status).toBe('unlocked');
+	expect(has('offline')).toBe(true);
+	expect(text()).toContain(
+		'Offline: Du siehst den zuletzt synchronisierten Stand.'
+	);
 });

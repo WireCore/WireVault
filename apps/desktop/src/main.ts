@@ -7,15 +7,17 @@ import ImportWorker from '@web/crypto/import.worker.ts?worker';
 import { createDesktopApp } from './app';
 import { startClient } from './client';
 import { onTrayLock } from './host';
+import { offlineFetch, typeErrors } from './offline';
 import { restore, withAgent } from './session';
 import './style.css';
 
 registerLocale('de', de);
 
 // Requests go through Rust (HTTP plugin), so the server needs no CORS; its
-// scope allows only the connected server's origin.
+// scope allows only the connected server's origin. Unreachable, the
+// account's offline copy answers the reads.
 startClient({
-	fetch: withAgent(fetch),
+	fetch: offlineFetch(withAgent(typeErrors(fetch))),
 	createCryptoBackend: () => createWorkerClient(new CryptoWorker()),
 	createImportWorker: () => new ImportWorker(),
 });
