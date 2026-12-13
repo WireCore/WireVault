@@ -17,8 +17,8 @@
 //!   on every use of the app (`idle.rs`).
 //! - `clipboard_copy(text)`: copies, cleared after 30 s if unchanged
 //!   (`clipboard.rs`).
-//! - `update_check() -> { enabled, current, update: { version, notes } | null,
-//!   failed }`; `update_install()` installs what the last check found and
+//! - `update_check() -> { enabled, reason, current, update: { version, notes }
+//!   | null, failed }`; `update_install()` installs what the last check found and
 //!   restarts (`update.rs`).
 
 mod clipboard;

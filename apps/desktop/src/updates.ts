@@ -4,6 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 /// `Status` in update.rs.
 export interface UpdateStatus {
 	enabled: boolean;
+	/// Why it is off: no key (development, E2E) or a broken release config.
+	reason: 'key' | 'config' | null;
 	current: string;
 	update: { version: string; notes: string | null } | null;
 	failed: boolean;

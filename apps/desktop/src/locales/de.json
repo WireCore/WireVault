@@ -45,6 +45,7 @@
 			"title": "Updates",
 			"current": "Installierte Version: {version}",
 			"off": "Der Updater ist in diesem Build aus (Entwicklung oder Test). Neue Versionen installierst du von Hand.",
+			"broken": "Die Update-Einstellungen dieser Version sind fehlerhaft, deshalb ist der Updater aus. Die nächste Version installierst du von Hand.",
 			"check": "Nach Updates suchen",
 			"latest": "Du hast die neueste Version.",
 			"found": "Version {version} ist verfügbar.",

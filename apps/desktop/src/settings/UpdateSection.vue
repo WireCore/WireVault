@@ -19,7 +19,13 @@
 			}}
 		</p>
 		<p v-if="updates.status?.enabled === false">
-			{{ t('desktopSettings.updates.off') }}
+			{{
+				t(
+					updates.status.reason === 'config'
+						? 'desktopSettings.updates.broken'
+						: 'desktopSettings.updates.off'
+				)
+			}}
 		</p>
 		<template v-else>
 			<template v-if="updates.status?.update">
