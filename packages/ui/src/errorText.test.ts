@@ -107,3 +107,10 @@ test('the data vault codes of the client read as text, never as the code', () =>
 	// A recovery locks the own types: the way back is named.
 	expect(de.errors.DATA_VAULT_LOCKED).toContain('Gesperrte Daten');
 });
+
+test('DC-CODE tells the desktop connect code is not valid, never the code', () => {
+	const error = new ApiError('DC-CODE', 400, { code: 'DC-CODE' });
+	expect(texts('en', [error])).toEqual([en.errors['DC-CODE']]);
+	expect(texts('de', [error])).toEqual([de.errors['DC-CODE']]);
+	expect(en.errors['DC-CODE']).not.toBe(en.errors.generic);
+});

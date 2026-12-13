@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import {
 	DESKTOP_AGENT as SERVER_DESKTOP,
 	EXTENSION_AGENT as SERVER_AGENT,
@@ -6,6 +6,7 @@ import {
 import {
 	DESKTOP_AGENT,
 	EXTENSION_AGENT,
+	createDesktopCode,
 	isDesktopAgent,
 	isExtensionAgent,
 } from './sessionApi';
@@ -22,4 +23,21 @@ test('the desktop agent is the one the server gives desktop sessions', () => {
 	expect(isDesktopAgent(`${SERVER_DESKTOP}; WireVault/0.1`)).toBe(true);
 	expect(isDesktopAgent(`${SERVER_AGENT}; Mozilla/5.0`)).toBe(false);
 	expect(isDesktopAgent(null)).toBe(false);
+});
+
+test('createDesktopCode posts the challenge and returns the code', async () => {
+	const fetchMock = vi.fn(() =>
+		Promise.resolve(
+			new Response(JSON.stringify({ code: 'c0de' }), { status: 201 })
+		)
+	);
+	vi.stubGlobal('fetch', fetchMock);
+	expect(await createDesktopCode('ch')).toBe('c0de');
+	const [url, init] = fetchMock.mock.calls[0] as unknown as [
+		string,
+		RequestInit,
+	];
+	expect(url).toContain('/api/v1/desktop/codes');
+	expect(init.method).toBe('POST');
+	expect(JSON.parse(init.body as string)).toEqual({ challenge: 'ch' });
 });

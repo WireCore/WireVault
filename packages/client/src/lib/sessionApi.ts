@@ -28,6 +28,16 @@ export const createExtensionSession = () =>
 		{ method: 'POST' }
 	);
 
+/// A one-time code for the desktop app, bound to its PKCE `challenge` (needs a
+/// fresh sign-in, else 403 A-RA). Valid 60 seconds, once.
+export const createDesktopCode = async (challenge: string) =>
+	(
+		await apiFetch<{ code: string }>('/api/v1/desktop/codes', {
+			method: 'POST',
+			body: { challenge },
+		})
+	).code;
+
 /// The browser extension's and the desktop app's sessions start their user
 /// agent with these (the server's, `apps/server/src/lib/clientSession.ts`).
 export const EXTENSION_AGENT = 'WireVault extension';

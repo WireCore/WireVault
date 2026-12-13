@@ -844,5 +844,12 @@
 		"waiting": "Waiting for the extension. Keep this tab open; if nothing happens, start the connection again from the extension.",
 		"done": "The extension is connected. You can close this tab.",
 		"notFound": "Extension not found. Start connecting from the WireVault extension in this browser; it opens this page again."
+	},
+	"connectDesktop": {
+		"title": "Connect the desktop app",
+		"hint": "The WireVault desktop app on this device gets its own session for this account. You can see it in your session list and end it there. It opens no data without your master password.",
+		"connect": "Connect desktop app",
+		"done": "Going back to the desktop app. You can close this tab.",
+		"invalid": "This link is not valid. Start connecting again from the WireVault desktop app."
 	}
 }

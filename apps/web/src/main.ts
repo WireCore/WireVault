@@ -5,6 +5,7 @@ import { de } from '@wirecore/wirelayer-vue/locales/de';
 import App from './App.vue';
 import { i18n } from './i18n';
 import { createAppRouter } from './router';
+import { appHostKey, createWebHost } from './host';
 import { createClient } from '@wirevault/client';
 import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
 import { authClient } from './lib/authClient';
@@ -60,4 +61,9 @@ async function expire() {
 	}
 }
 
-createApp(App).use(pinia).use(i18n).use(router).mount('#app');
+createApp(App)
+	.use(pinia)
+	.use(i18n)
+	.use(router)
+	.provide(appHostKey, createWebHost(router))
+	.mount('#app');

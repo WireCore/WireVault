@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref, watch } from 'vue';
+	import { computed, inject, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRouter } from 'vue-router';
 	import {
@@ -15,7 +15,7 @@
 	import SessionList from '../components/settings/SessionList.vue';
 	import TemplateList from '../components/types/TemplateList.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
-	import { postEndSession } from '../endSession';
+	import { appHostKey, createWebHost } from '../host';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
@@ -123,12 +123,8 @@
 		localStorage.setItem('wirevault.locale', code);
 	}
 
-	async function signOut() {
-		const end = await session.signOut();
-		// `wirecloud` mode: WireCloud ends its session too.
-		if (end) postEndSession(end);
-		else await router.push({ name: 'login' });
-	}
+	const host = inject(appHostKey, () => createWebHost(router), true);
+	const signOut = () => host.signOut();
 </script>
 
 <template>

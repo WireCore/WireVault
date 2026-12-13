@@ -1,7 +1,8 @@
 <script setup lang="ts">
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { useRouter } from 'vue-router';
+	import { useRoute, useRouter } from 'vue-router';
+	import { returnTo } from '../lib/returnTo';
 	import {
 		Alert,
 		Button,
@@ -28,6 +29,7 @@
 	const i18n = useI18n();
 	const t = i18n.t.bind(i18n);
 	const router = useRouter();
+	const route = useRoute();
 	const session = useSessionStore();
 
 	const email = ref(props.email ?? '');
@@ -91,7 +93,7 @@
 								// Same page: the guards must still check the keys.
 								force: true,
 							}
-						: { name: 'home' }
+						: (returnTo(route.query) ?? { name: 'home' })
 				);
 			else verifyMail.value = true;
 		} catch {

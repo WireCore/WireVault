@@ -7,6 +7,7 @@
 	import AuthLayout from '../components/AuthLayout.vue';
 	import { authClient } from '../lib/authClient';
 	import { signInWithWireCloud } from '../lib/reauth';
+	import { returnTo } from '../lib/returnTo';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const i18n = useI18n();
@@ -38,7 +39,9 @@
 		error.value = '';
 		busy.value = true;
 		try {
-			const { error: e } = await signInWithWireCloud('/');
+			const { error: e } = await signInWithWireCloud(
+				returnTo(query) ?? '/'
+			);
 			if (!e) return;
 		} catch {
 			// Failed like a refusal.
@@ -56,7 +59,7 @@
 				return;
 			}
 			await session.load();
-			await router.push({ name: 'home' });
+			await router.push(returnTo(query) ?? { name: 'home' });
 		} catch {
 			error.value = t('errors.generic');
 		}

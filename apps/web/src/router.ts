@@ -119,6 +119,12 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				name: 'connect-extension',
 				component: () => import('./views/ConnectExtensionView.vue'),
 			},
+			{
+				// Opened by the desktop app; hands it a one-time code.
+				path: '/connect-desktop',
+				name: 'connect-desktop',
+				component: () => import('./views/ConnectDesktopView.vue'),
+			},
 			{ path: '/', name: 'home', component: vaultView },
 			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },
@@ -152,7 +158,16 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			return { name: session.user ? 'home' : 'login' };
 		if (to.meta.public) return true;
 		if (!session.user)
-			return to.meta.guest || to.meta.guestOk ? true : { name: 'login' };
+			return to.meta.guest || to.meta.guestOk
+				? true
+				: {
+						name: 'login',
+						// The desktop app's port, state and challenge must survive.
+						query:
+							to.name === 'connect-desktop'
+								? { to: to.fullPath }
+								: {},
+					};
 		// The instance requires 2FA and the account has none: only the setup.
 		if (
 			session.instance?.require2fa &&
@@ -168,8 +183,12 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 		if (to.meta.admin && session.user.instanceRole !== 'admin')
 			return { name: 'home' };
 
-		// The extension's session needs a fresh sign-in, not the vault keys.
-		if (to.name === 'two-factor-setup' || to.name === 'connect-extension')
+		// The client sessions need a fresh sign-in, not the vault keys.
+		if (
+			to.name === 'two-factor-setup' ||
+			to.name === 'connect-extension' ||
+			to.name === 'connect-desktop'
+		)
 			return true;
 
 		const vault = useVaultStore();

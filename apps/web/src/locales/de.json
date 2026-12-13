@@ -844,5 +844,12 @@
 		"waiting": "Warte auf die Erweiterung. Lass diesen Tab offen; wenn nichts passiert, starte das Verbinden in der Erweiterung neu.",
 		"done": "Die Erweiterung ist verbunden. Du kannst diesen Tab schließen.",
 		"notFound": "Erweiterung nicht gefunden. Starte das Verbinden in der WireVault-Erweiterung dieses Browsers; sie öffnet diese Seite neu."
+	},
+	"connectDesktop": {
+		"title": "Desktop-App verbinden",
+		"hint": "Die WireVault-Desktop-App auf diesem Gerät bekommt eine eigene Sitzung für dieses Konto. Du siehst sie in deiner Sitzungsliste und kannst sie dort beenden. Ohne dein Master-Passwort öffnet sie keine Daten.",
+		"connect": "Desktop-App verbinden",
+		"done": "Du wirst zur Desktop-App zurückgeleitet. Du kannst diesen Tab schließen.",
+		"invalid": "Dieser Link ist nicht gültig. Starte das Verbinden in der WireVault-Desktop-App noch einmal."
 	}
 }
