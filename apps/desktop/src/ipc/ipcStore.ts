@@ -5,6 +5,7 @@ import type { FieldJs } from '@wirevault/core-wasm';
 import { useDataStore } from '@wirevault/client/stores/data';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { useVaultStore } from '@wirevault/client/stores/vault';
+import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { GUARD_MS, type AgentStatus, type Process } from '../agent/agentStore';
 import { session } from '../session';
 import {
@@ -25,8 +26,8 @@ import {
 /// account changes; for `read` only for fields of the same item) and
 /// "Ablehnen". A program without a known path gets no "Bis zum Sperren".
 ///
-/// `read` hands out every field type but `passkey` (`unsupported`), and of
-/// an `sshKey` only the public key. Whether the socket runs is per device.
+/// `read` hands out every field type but `passkey` (`unsupported`), of an
+/// `sshKey` only the public key and of a `totp` only its current code. Whether the socket runs is per device.
 ///
 /// The browser extension's `extension.pair` (the dialog shows the code the
 /// extension shows too) and `extension.unlock` (the account key for a
@@ -131,7 +132,8 @@ export function refs(): Ref[] {
 }
 
 /// A field's value as `read` hands it out: text as it is, an `sshKey` as
-/// its public key, other values (an address, a boolean) as JSON.
+/// its public key, other values (an address, a boolean) as JSON. A `totp`
+/// goes through `result`: its code, never the seed.
 export function valueOf(field: FieldJs): string {
 	if (field.type === 'sshKey')
 		return (field.value as { publicKey?: string } | null)?.publicKey ?? '';
@@ -166,7 +168,14 @@ async function result(request: IpcRequest): Promise<Answer> {
 		return accountKey()
 			.then((key) => ({ accountKey: key }))
 			.catch(() => ({ error: 'locked' as const }));
-	return { value: valueOf(fieldOf(request.itemId, request.fieldId)!.field) };
+	const { field } = fieldOf(request.itemId, request.fieldId)!;
+	// The current code only: the otpauth seed is the long-term second factor.
+	if (field.type === 'totp')
+		return cryptoApi
+			.totpCode(String(field.value ?? ''), Math.floor(Date.now() / 1000))
+			.then(({ code }) => ({ value: code }))
+			.catch(() => ({ error: 'unsupported' as const }));
+	return { value: valueOf(field) };
 }
 
 async function send(request: IpcRequest, answer: Answer) {

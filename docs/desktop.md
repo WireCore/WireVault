@@ -173,9 +173,10 @@ is left alone and reported.
 Each `list` and `read` asks: "Einmal", "Bis zum Sperren" (that program and
 request type until the vault locks; for `read` only fields of the same item)
 or "Ablehnen". A passkey's private key is never handed out; an SSH key field
-gives its public key only. The protocol (JSON lines, at most 64 KiB per
-request) is in [CLIENT.md](CLIENT.md#desktop-socket); the crate
-`crates/desktop-ipc` has the types and a test client:
+gives its public key only, a TOTP field its current six-digit code, never its
+secret. The protocol (JSON lines, at most 64 KiB per request) is in
+[CLIENT.md](CLIENT.md#desktop-socket); the crate `crates/desktop-ipc` has the
+types and a test client:
 
 ```bash
 cargo run -p desktop-ipc --example client -- "$XDG_RUNTIME_DIR/wirevault/desktop.sock" list
