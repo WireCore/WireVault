@@ -1,4 +1,4 @@
-// Prints the release notes for `<version>`: its CHANGELOG.md section plus pull commands. Exit 1 if there is no section.
+// Prints the release notes for `<version>`: its CHANGELOG.md section plus pull commands and the desktop install link. Exit 1 if there is no section.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,6 +21,8 @@ export function releaseNotes(changelog, version) {
 	return `${section}
 
 **Docker:** \`docker pull wirecore/wirevault:${version}\` or \`docker pull ghcr.io/wirecore/wirevault:${version}\`. Setup: [docs/self-hosting.md](https://github.com/WireCore/WireVault/blob/${version}/docs/self-hosting.md)
+
+**Desktop app:** the installers below are not code-signed yet; how to install them: [docs/desktop.md](https://github.com/WireCore/WireVault/blob/${version}/docs/desktop.md)
 `;
 }
 

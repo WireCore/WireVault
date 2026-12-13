@@ -32,6 +32,7 @@ test('returns the matching section only, with pull commands and docs link', () =
 	assert.match(notes, /docker pull wirecore\/wirevault:0\.1\.0/);
 	assert.match(notes, /docker pull ghcr\.io\/wirecore\/wirevault:0\.1\.0/);
 	assert.match(notes, /docs\/self-hosting\.md/);
+	assert.match(notes, /blob\/0\.1\.0\/docs\/desktop\.md/);
 });
 
 test('finds an rc section and stops at the next heading', () => {
