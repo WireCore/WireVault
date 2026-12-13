@@ -154,6 +154,15 @@ pub fn extension_unlock(origin: &str, user_id: &str, nonce: &[u8]) -> Vec<u8> {
     )
 }
 
+/// The account key the desktop app seals for its Windows Hello unlock: bound
+/// to the server origin and the account.
+pub fn biometric_unlock(origin: &str, user_id: &str) -> Vec<u8> {
+    encode(
+        "wirevault/biometric-unlock/v1",
+        &[origin.as_bytes(), user_id.as_bytes()],
+    )
+}
+
 pub fn export(version: u32) -> Vec<u8> {
     encode("wirevault/export/v1", &[&version.to_be_bytes()])
 }
