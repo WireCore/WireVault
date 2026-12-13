@@ -2645,6 +2645,51 @@ The session:
 - In `wirecloud` mode the 12-hour limit applies from the desktop session's
   own creation: then `401 A-NA` and the session is deleted.
 
+### SSH agent
+
+The desktop app is an SSH agent (draft-miller-ssh-agent) for `ssh`, `git`
+and anything else that reads `SSH_AUTH_SOCK` or `IdentityAgent`. Off until
+switched on in the settings ("SSH-Agent"), and only while the app runs. Rust:
+`apps/desktop/src-tauri/src/agent/`, signing with the core's `agent_sign`;
+setup for users in [desktop.md](desktop.md#ssh-agent).
+
+Address: Linux `$XDG_RUNTIME_DIR/wirevault/ssh-agent.sock` (else
+`~/.wirevault/ssh-agent.sock`), macOS `~/.wirevault/ssh-agent.sock`, Windows
+`\\.\pipe\wirevault-ssh-agent`; rights and leftover files as for the
+[desktop socket](#desktop-socket).
+
+Messages: a 4-byte big-endian length, then the body; at most 256 KiB, a longer
+one ends the connection.
+
+| Request                                                           | Answer                                                                             |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `REQUEST_IDENTITIES` (11)                                         | `IDENTITIES_ANSWER` (12): the offered keys, the item title as comment              |
+| `SIGN_REQUEST` (13), flags `RSA_SHA2_256` (2), `RSA_SHA2_512` (4) | `SIGN_RESPONSE` (14) after approval, else `FAILURE` (5)                            |
+| `EXTENSION` (27) `session-bind@openssh.com`                       | `SUCCESS` (6) if the host's signature over the session id verifies, else `FAILURE` |
+| anything else, or a malformed message                             | `FAILURE` (5)                                                                      |
+
+- **Offered keys:** `sshKey` fields with a private key, marked "Im SSH-Agent
+  anbieten" per account and device (stored in the app, not in the item).
+  Keys with a passphrase, DSA and `sk-` keys are not offered. Rust holds the
+  public keys only; the WebView hands the private key over with the approval
+  for one signature, and Rust zeroizes it afterwards.
+- **Host:** a verified `session-bind@openssh.com` binds the connection to the
+  host key's fingerprint (SHA-256, as `ssh-keygen -l`). A signature counts as
+  a login to that host only if its data is a user-auth request for that
+  session id.
+- **Approval** for every signature: a dialog with item, key fingerprint,
+  program (name, process id and path from the socket's peer data) and host
+  (fingerprint, plus the user's name for it). "Einmal"; "Bis zum Sperren"
+  (this key, any host, until the vault locks or another account is
+  connected); "Immer für diesen Host" (this key and host key, logins only,
+  stored per account and device); "Ablehnen". No answer within 60 s:
+  `FAILURE`.
+- **Locked:** `REQUEST_IDENTITIES` and `SIGN_REQUEST` bring the window
+  forward and wait up to 60 s for an unlock; then an empty list or
+  `FAILURE`.
+- **Bounds:** as the desktop socket: 32 connections, 16 waiting requests,
+  60 s idle.
+
 ### Desktop socket
 
 The desktop app serves a local socket for desktop integration (the CLI,
