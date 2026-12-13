@@ -87,7 +87,9 @@ edits are merged field by field.
 
 - Auto-lock after 15 minutes without use (1 to 240, or "Erst beim Beenden der
   App"). On Windows the system's idle time counts, elsewhere use of the app.
-- Locks at once when the system locks or sleeps (Windows; Linux with logind).
+- Locks at once when the system locks or sleeps (Windows; Linux with logind),
+  except with "Erst beim Beenden der App": then neither locks it, only quitting
+  the app or "Sperren" does.
 - Copied secrets leave the clipboard after 30 seconds.
 - While the SSH agent, the desktop integration or the extension switch is on,
   closing the window keeps the app in the tray ("Öffnen", "Sperren",
@@ -147,7 +149,9 @@ key fingerprint (with the name you gave it under "Host-Namen"). Answers:
 - "Bis zum Sperren": this key, for any host, until the vault locks.
 - "Immer für diesen Host": logins with this key to this host key, stored on
   this device (listed and deletable in the settings). Any local program that
-  logs in to that host then signs without a question.
+  logs in to that host then signs without a question, and so does a host you
+  connect to with agent forwarding (`ssh -A`) when it logs in to that host in
+  turn.
 - "Ablehnen", or no answer within 60 seconds: refused.
 
 Requests wait for one dialog at a time. While the vault is locked, a list or
