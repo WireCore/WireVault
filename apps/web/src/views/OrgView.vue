@@ -19,6 +19,8 @@
 	import SuspendedOrgAlert from '../components/org/SuspendedOrgAlert.vue';
 	import TeamList from '../components/org/TeamList.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
+	import OpenInWebApp from '../components/OpenInWebApp.vue';
+	import { useAppHost } from '../host';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { listMembers, type MemberDto } from '@wirevault/client/lib/orgApi';
 	import { useItemsStore } from '@wirevault/client/stores/items';
@@ -36,8 +38,13 @@
 	const orgId = computed(() => String(route.params.orgId));
 	const org = computed(() => orgs.orgs.find((o) => o.id === orgId.value));
 	const manager = computed(() => org.value && org.value.role !== 'member');
+	// Roles, removing and invitations go through `/api/auth`: the desktop
+	// app leaves them to the web app.
+	const desktop = useAppHost().kind === 'desktop';
 	// `wirecloud` mode: members join through WireCloud, not by invitation.
-	const invites = computed(() => manager.value && !session.wirecloud);
+	const invites = computed(
+		() => manager.value && !session.wirecloud && !desktop
+	);
 	const members = ref<MemberDto[]>([]);
 	const tab = ref('members');
 	const error = ref('');
@@ -142,9 +149,16 @@
 						:role="org.role"
 						:members="members"
 						:user-id="session.user!.id"
-						:managed="session.wirecloud"
+						:managed="session.wirecloud || desktop"
 						@changed="refresh"
 					/>
+					<div
+						v-if="desktop && manager && !session.wirecloud"
+						class="flex flex-col items-start gap-2"
+					>
+						<p>{{ t('host.orgManage') }}</p>
+						<OpenInWebApp :path="`/orgs/${org.id}`" />
+					</div>
 					<!-- Only with the org key this client opened. -->
 					<RecoveryRequests
 						v-if="

@@ -4,6 +4,8 @@
 	import { RouterLink, useRouter } from 'vue-router';
 	import { Alert, Button, Input } from '@wirecore/wirelayer-vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import OpenInWebApp from '../components/OpenInWebApp.vue';
+	import { useAppHost } from '../host';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';
@@ -14,6 +16,8 @@
 	const orgs = useOrgsStore();
 	const items = useItemsStore();
 	const session = useSessionStore();
+	// Creating goes through `/api/auth`.
+	const desktop = useAppHost().kind === 'desktop';
 
 	const name = ref('');
 	const error = ref('');
@@ -70,6 +74,10 @@
 				>{{ t('wirecloud.open') }}</a
 			></Alert
 		>
+		<div v-else-if="desktop" class="flex flex-col items-start gap-2">
+			<p>{{ t('host.orgCreate') }}</p>
+			<OpenInWebApp path="/orgs" />
+		</div>
 		<form v-else class="flex flex-col gap-2" @submit.prevent="create">
 			<h2 class="text-lg font-semibold">{{ t('orgs.create') }}</h2>
 			<Alert status="info">{{ t('orgs.nameNote') }}</Alert>

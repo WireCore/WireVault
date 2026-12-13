@@ -4,6 +4,8 @@
 	import { useRouter } from 'vue-router';
 	import { Alert, Button, Checkbox, confirm } from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
+	import OpenInWebApp from '../OpenInWebApp.vue';
+	import { useAppHost } from '../../host';
 	import { authClient } from '../../lib/authClient';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { orgCall } from '@wirevault/client/lib/orgAuth';
@@ -24,6 +26,9 @@
 	const items = useItemsStore();
 	const orgs = useOrgsStore();
 	const session = useSessionStore();
+	// Policies and the provisioner need a fresh cookie session, leaving and
+	// deleting go through `/api/auth`.
+	const desktop = useAppHost().kind === 'desktop';
 
 	const error = ref('');
 	const busy = ref(false);
@@ -132,7 +137,19 @@
 			@cancel="pending = null"
 		/>
 
-		<div v-if="org.role !== 'member'" class="flex flex-col gap-2">
+		<div
+			v-if="desktop"
+			class="flex flex-col items-start gap-2"
+			data-testid="org-settings-web"
+		>
+			<p>{{ t('host.orgSettings') }}</p>
+			<OpenInWebApp :path="`/orgs/${org.id}`" />
+		</div>
+
+		<div
+			v-if="org.role !== 'member' && !desktop"
+			class="flex flex-col gap-2"
+		>
 			<Checkbox
 				:key="toggleKey"
 				:checked="org.policy.adminsSeeAllVaults"
@@ -147,7 +164,10 @@
 			</p>
 		</div>
 
-		<div v-if="org.role !== 'member'" class="flex flex-col gap-2">
+		<div
+			v-if="org.role !== 'member' && !desktop"
+			class="flex flex-col gap-2"
+		>
 			<Checkbox
 				:key="toggleKey"
 				:checked="org.policy.recoveryEnabled"
@@ -162,7 +182,10 @@
 			</p>
 		</div>
 
-		<div v-if="org.role !== 'member'" class="flex flex-col gap-2">
+		<div
+			v-if="org.role !== 'member' && !desktop"
+			class="flex flex-col gap-2"
+		>
 			<Checkbox
 				:key="toggleKey"
 				:checked="org.policy.exportAllowed"
@@ -174,7 +197,7 @@
 		</div>
 
 		<ProvisionerSettings
-			v-if="org.role !== 'member'"
+			v-if="org.role !== 'member' && !desktop"
 			:org-id="org.id"
 			@changed="emit('changed')"
 		/>
@@ -204,7 +227,7 @@
 		</div>
 
 		<!-- `wirecloud` mode: memberships and orgs are WireCloud's. -->
-		<div v-if="!session.wirecloud" class="flex flex-wrap gap-2">
+		<div v-if="!session.wirecloud && !desktop" class="flex flex-wrap gap-2">
 			<Button
 				variant="secondary"
 				:loading="busy"

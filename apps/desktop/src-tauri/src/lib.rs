@@ -10,6 +10,8 @@
 //! - `connect_wait() -> { code, verifier }`, `connect_cancel()`.
 //! - `session_token(server) -> token | null` (rejects without a keyring),
 //!   `session_store(token) -> stored`, `session_forget()`.
+//! - `open_web_app(path)`: opens `<server><path>` of the connected server in
+//!   the system browser; any other origin is refused (`address`).
 
 mod connect;
 mod secrets;
@@ -36,6 +38,7 @@ pub fn run() {
             connect::session_token,
             connect::session_store,
             connect::session_forget,
+            connect::open_web_app,
         ])
         .setup(|app| Ok(tray::create(app.handle())?))
         .on_window_event(tray::on_window_event)

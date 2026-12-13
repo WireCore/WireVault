@@ -10,6 +10,8 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
+	import OpenInWebApp from '../OpenInWebApp.vue';
+	import { useAppHost } from '../../host';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import {
 		useItemsStore,
@@ -26,6 +28,8 @@
 	const vault = useVaultStore();
 	const items = useItemsStore();
 	const orgs = useOrgsStore();
+	// Giving up needs a fresh cookie session.
+	const desktop = useAppHost().kind === 'desktop';
 
 	const secret = ref('');
 	const error = ref('');
@@ -171,7 +175,13 @@
 				<Button type="submit" :loading="busy">{{
 					t('locked.restore')
 				}}</Button>
+				<OpenInWebApp
+					v-if="desktop"
+					path="/"
+					:label="t('host.giveUp')"
+				/>
 				<Button
+					v-else
 					variant="secondary"
 					:loading="busy"
 					data-testid="locked-give-up"

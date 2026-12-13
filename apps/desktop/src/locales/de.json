@@ -1,7 +1,6 @@
 {
 	"desktop": {
 		"subtitle": "Desktop-App",
-		"connected": "Verbunden mit {server}",
 		"disconnect": "Trennen"
 	},
 	"connect": {
@@ -20,6 +19,25 @@
 			"timeout": "Die Zeit ist abgelaufen. Starte das Verbinden noch einmal.",
 			"browser": "Der Browser ließ sich nicht öffnen.",
 			"failed": "Das Verbinden ist fehlgeschlagen. Versuche es noch einmal."
+		}
+	},
+	"desktopSettings": {
+		"server": {
+			"title": "Server und Konto",
+			"server": "Server",
+			"account": "Konto-ID",
+			"accountHint": "Master-Passwort, Kontoschlüssel, Recovery-Codes, Zwei-Faktor-Anmeldung, Passkeys und Sitzungen änderst du in der Web-App.",
+			"accountWeb": "Konto in der Web-App verwalten",
+			"disconnectHint": "Trennen sperrt den Tresor, beendet die Sitzung dieser App und löscht, was sie für dieses Konto auf diesem Gerät gespeichert hat."
+		},
+		"autoLock": {
+			"title": "Automatisch sperren",
+			"minutes": "Sperren nach Minuten ohne Benutzung",
+			"quit": "Erst beim Beenden der App"
+		},
+		"tray": {
+			"title": "Schließen ins Tray",
+			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent oder die Desktop-Integration an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
 		}
 	}
 }
