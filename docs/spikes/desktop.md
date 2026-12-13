@@ -170,7 +170,7 @@ The same recipe as WireTerm's `scripts/keyring-linux`. Its `describe()` already 
 ### E2E driver and client library
 
 - `tauri-driver` (port 4444) + WebKitWebDriver under Xvfb, inside one `dbus-run-session` with an unlocked GNOME Keyring (below), `NO_AT_BRIDGE=1`.
-- Client: `webdriverio` (pinned, 10.2.0 in the spike) with standalone `remote()`, capabilities `{ 'tauri:options': { application: <binary> } }`, run by vitest with one worker. No `@wdio/cli` test runner and no mocha. Plain W3C `fetch` calls would be leaner, but would mean writing waiting and element helpers; WebdriverIO is what the Tauri docs use.
+- Client: `webdriverio` (pinned, 10.2.0 in the spike) with standalone `remote()`, capabilities `{ 'tauri:options': { application: <binary> } }`. Running it under vitest with one worker is provisional and untested (the spike used plain Node scripts); T17 confirms it or falls back to a plain Node script that runs WebdriverIO `remote()`. No `@wdio/cli` test runner and no mocha. Plain W3C `fetch` calls would be leaner, but would mean writing waiting and element helpers; WebdriverIO is what the Tauri docs use.
 - E2E uses a debug build (`tauri build --debug --no-bundle`, about 1.5–2 min cold, seconds incremental) at `/workspace/target/debug/<binary>`.
 - Ports: `tauri-driver` uses 4445 for its WebKitWebDriver. Any other WebKitWebDriver (MiniBrowser, below) gets another port, e.g. 4446.
 - Because of single instance, every session must end its app (`deleteSession()`), or the next session's app exits at once as a second instance.
