@@ -135,6 +135,9 @@ Numbers (`key_id`, versions) are u32 big-endian, 4 bytes, as a field.
 and the extension's request `nonce` (32 bytes) binds the account key the
 desktop app wraps for the browser extension
 ([Native messaging](#native-messaging)).
+`wirevault/biometric-unlock/v1` with `origin` and `user_id` binds the account
+key the desktop app seals for its Windows Hello unlock
+([Windows Hello](#windows-hello)).
 
 (`vault_id`, `item_id`, `folder_id` and `user_id` are their UTF-8 text.)
 
@@ -2847,6 +2850,47 @@ port drops (the app quits, the browser stops the background), the extension
 stays unlocked under its own auto-lock; a restarted background opens the
 port again.
 
+### Windows Hello
+
+Windows only; on Linux and macOS `biometric_available` is `false` and the
+option is not shown. Rust: `apps/desktop/src-tauri/src/biometric/`, the
+WebView's side `apps/desktop/src/biometric/`.
+
+- **Switching on** ("Windows Hello" in the settings, only while unlocked):
+  the master password is checked with the vault store's own `unlock`. The
+  WebView then hands the account key to Rust once (base64url). Rust creates
+  the key `WireVault <userId>` in the Windows Hello store
+  (`KeyCredentialManager.RequestCreateAsync`, replacing one of that name),
+  has it sign the challenge `wirevault-biometric-v1:<origin>:<userId>`
+  (`RequestSignAsync`, the Hello prompt), and seals the account key with the
+  core's `seal_biometric`: wrap key `HKDF-SHA256(salt = empty, ikm =
+signature, info = "wirevault/biometric/v1")`, a `wv1.xc20p` envelope with
+  the AAD `wirevault/biometric-unlock/v1` over origin and user id. Rust wipes
+  its copy.
+- Hello keys are RSA-2048 and sign with PKCS#1 v1.5, which is deterministic:
+  the same key over the same challenge gives the same wrap key on every
+  unlock.
+- **Stored** per `{ origin, userId }` in the app data folder,
+  `biometric/<SHA-256 of origin and user id>.json`: the envelope, a stamp and
+  the count of failed unseals, written to a temporary file and renamed. The
+  account key is never stored in plain text; the Hello key stays in the
+  Hello store.
+- **Unlocking** ("Mit Windows Hello entsperren" on the unlock page, shown
+  when the account has a wrap): Hello prompt, signature, `open_biometric`,
+  then `vault.unlockWithKey` (public key checked, possession proof).
+- **The stamp** is SHA-256 of the account's key id and password wrap
+  envelope, taken when switching on. A new master password, a recovery or a
+  renewed account key changes it; at the next unlock Rust sees another stamp
+  and deletes the wrap before any prompt (`changed`). A key that
+  `unlockWithKey` refuses (`KEY_MISMATCH`, `K-PF`) and a failed proof while
+  unlocked (`keyChanged`) delete it too. The unlock page then says so and
+  offers the password.
+- **Deleted** (the wrap and the Hello key) when switching off, on the
+  triggers above, when the account is disconnected (not when another account
+  connects), when the Hello key is gone, and after three failed unseals (the
+  signature came, but the envelope did not open). A canceled prompt does not
+  count.
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -3143,6 +3187,15 @@ failing.
   unlock needs the click in the app. The account key reaches Rust from the
   WebView as base64 text, which the WebView cannot wipe. A lock while the
   extension's port is down (the app quit) does not reach the extension.
+- Windows Hello: the account key reaches Rust from the WebView as base64
+  text when switching on and comes back the same way at each unlock; the
+  WebView's string cannot be wiped. Whoever can use the Windows account's
+  Hello key (its PIN included) and read the app data folder opens the
+  vault. A master password changed in the web app is noticed at the next
+  Hello unlock, not before. The Hello key is named after the user id only
+  (`WireVault <userId>`), so the same user id on two servers would share it.
+  The prompt of a Win32 app opens behind its window; the app brings it to
+  the front by its window class (as Chromium does).
 - Sharing exists only for org vaults (2a) and goes to members and teams (2b).
   Temporary grants do not exist yet; the schema is prepared
   (`VaultGrant.state`).

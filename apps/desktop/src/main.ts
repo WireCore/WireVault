@@ -5,6 +5,7 @@ import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
 import CryptoWorker from './crypto.worker.ts?worker';
 import ImportWorker from '@web/crypto/import.worker.ts?worker';
 import { startAgent } from './agent/agentStore';
+import { startBiometric } from './biometric/biometric';
 import { createDesktopApp } from './app';
 import { startIpc } from './ipc/ipcStore';
 import { startAutoLock } from './autoLock';
@@ -35,5 +36,6 @@ void restore().finally(() => {
 	startAutoLock();
 	void startAgent();
 	void startIpc();
+	void startBiometric();
 	void checkForUpdates();
 });

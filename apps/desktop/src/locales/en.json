@@ -85,6 +85,18 @@
 			"none": "None yet.",
 			"unpair": "Unpair"
 		},
+		"biometric": {
+			"title": "Windows Hello",
+			"text": "Unlock WireVault with your face, fingerprint or PIN instead of the master password. The app keeps your account key encrypted on this device; only your Windows Hello key opens it. Changing your master password, renewing your account key or disconnecting the account turns Windows Hello off.",
+			"enable": "Unlock with Windows Hello",
+			"confirm": "Turn on",
+			"cancel": "Cancel",
+			"errors": {
+				"DECRYPT_FAILED": "The master password is wrong.",
+				"canceled": "You cancelled Windows Hello. It stays off.",
+				"failed": "Windows Hello could not be set up. Try again."
+			}
+		},
 		"tray": {
 			"title": "Close to tray",
 			"text": "When you close the window, WireVault keeps running in the tray while the SSH agent, the desktop integration or the work with the browser extension is on. Otherwise the app quits. In the tray you open, lock or quit it."
@@ -159,5 +171,13 @@
 		"unlockTitle": "Unlock the browser extension?",
 		"unlockText": "Your paired extension wants to unlock with your account key. Only allow it if you just started this yourself.",
 		"unlock": "Unlock"
+	},
+	"biometric": {
+		"unlock": "Unlock with Windows Hello",
+		"notice": {
+			"changed": "Your master password or account key changed, so Windows Hello is off. Unlock with your master password and turn it on again in the settings.",
+			"removed": "Windows Hello is off after three failed attempts. Unlock with your master password and turn it on again in the settings.",
+			"failed": "Unlocking with Windows Hello did not work. Unlock with your master password."
+		}
 	}
 }

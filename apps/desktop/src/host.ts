@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { AppHost } from '@web/host';
 import { useVaultStore } from '@wirevault/client/stores/vault';
+import HelloUnlock from './biometric/HelloUnlock.vue';
 import { disconnect } from './session';
 
 /// Locks as the web app's lock button does; the keys go even if the worker
@@ -29,6 +30,8 @@ export function createDesktopHost(): AppHost {
 		openWebApp(path) {
 			void invoke('open_web_app', { path }).catch(() => {});
 		},
+		// The Windows Hello button (shown only where it is switched on).
+		unlockExtra: HelloUnlock,
 	};
 }
 

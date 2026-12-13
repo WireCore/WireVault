@@ -59,7 +59,7 @@ async function mountView() {
 }
 
 test('the settings are a list of sections, one after another (later tasks add theirs)', async () => {
-	expect(sections.length).toBe(7);
+	expect(sections.length).toBe(8);
 	const page = await mountView();
 	expect(page.findAll('h2').map((h) => h.text())).toEqual([
 		'Server und Konto',
