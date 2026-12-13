@@ -127,3 +127,25 @@ test('not connected, nothing is kept', async () => {
 	await read(A);
 	expect(idb.size).toBe(0);
 });
+
+test('an answer that arrives after another account connected stays with the account that asked', async () => {
+	as(B);
+	await read(B);
+	const kept = idb.get(`cache ${B.server} ${B.userId}`);
+	for (const late of [
+		Response.json({ items: ['wv1.of-a'] }),
+		Response.json({ code: 'A-NA' }, { status: 401 }),
+	]) {
+		stale();
+		let arrive!: (r: Response) => void;
+		answer = () => new Promise((resolve) => (arrive = resolve));
+		as(A);
+		const pending = read(A);
+		await vi.waitFor(() => expect(arrive).toBeDefined());
+		as(B);
+		arrive(late);
+		await pending;
+		expect(idb.get(`cache ${B.server} ${B.userId}`)).toBe(kept);
+	}
+	expect(idb.has(`cache ${A.server} ${A.userId}`)).toBe(false);
+});

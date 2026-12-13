@@ -483,7 +483,21 @@ test("offline (the desktop app's copy answered the keys) unlocking skips the pro
 		await desktop.unlock('x');
 		expect(desktop.status).toBe('unlocked');
 		expect(desktop.unlockedKeys().handle).toBe(3);
+		// Behind a proxy with the server gone: the gateway answers, as the
+		// copy counts it (502, 503, 504).
+		for (const status of [502, 503, 504]) {
+			vaultApi.proofChallenge.mockRejectedValue(
+				new ApiError(undefined, status)
+			);
+			const proxied = store();
+			await proxied.unlock('x');
+			expect(proxied.status).toBe('unlocked');
+		}
 		// Any other failure still locks.
+		const failed = store();
+		vaultApi.proofChallenge.mockRejectedValue(new ApiError(undefined, 500));
+		await expect(failed.unlock('x')).rejects.toMatchObject({ status: 500 });
+		expect(failed.status).toBe('locked');
 		const other = store();
 		vaultApi.proofChallenge.mockRejectedValue(apiError('K-PF', 403));
 		await expect(other.unlock('x')).rejects.toMatchObject({ code: 'K-PF' });

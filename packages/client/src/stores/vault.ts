@@ -5,7 +5,7 @@ import { authClient } from '../lib/authClient';
 import { ApiError, errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
 import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
-import { offlineUnlock } from '../lib/offlineCache';
+import { offlineUnlock, unreachable } from '../lib/offlineCache';
 import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
 import { useHealthStore } from './health';
@@ -259,7 +259,7 @@ export const useVaultStore = defineStore('vault', () => {
 		} catch (error) {
 			// Offline: the proof comes with the first call that needs it
 			// (`withProof`), as after `adopt`.
-			if (!(offlineUnlock() && error instanceof TypeError)) {
+			if (!(offlineUnlock() && unreachable(error))) {
 				await cryptoApi.releaseKey(handle);
 				throw error;
 			}
