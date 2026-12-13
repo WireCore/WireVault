@@ -284,6 +284,28 @@ test('connecting another account runs the old account cleanups first, marked as 
 	expect(session).toMatchObject({ state: 'connected', userId: 'u2' });
 });
 
+test('a restart while the old account is cleaned up (its dialog open) starts with the new account and its token, never the old account with it', async () => {
+	await connect();
+	expire();
+	let release: (() => void) | undefined;
+	onDisconnect('queue', () => new Promise<void>((done) => (release = done)));
+	fetchMock.mockImplementation((url: string) =>
+		url.endsWith('/api/v1/desktop/sessions')
+			? reply(201, { ...CREATED, token: 'b.token', userId: 'u2' })
+			: reply(204)
+	);
+	const connecting = connect();
+	await vi.waitFor(() => expect(release).toBeDefined());
+
+	// The app ends here; the next start reads what is stored.
+	resetForTests();
+	await restore();
+	expect(session).toMatchObject({ state: 'connected', userId: 'u2' });
+	expect(keyring!.get(SERVER)).toBe('b.token');
+	release!();
+	await connecting;
+});
+
 test.each([
 	['X11; Linux x86_64', 'Linux'],
 	['Windows NT 10.0; Win64; x64', 'Windows'],

@@ -88,25 +88,29 @@ export async function finish(server: string) {
 	token = null;
 	use(server);
 	const created = await exchangeDesktopCode(code, verifier);
+	const old = load();
 	token = created.token;
 	const stored = await invoke<boolean>('session_store', {
 		token: created.token,
 	});
-	// Another account than the stored one: the old one's local data goes
-	// first (its stores may keep what the user wants kept).
-	const old = load();
-	const leftovers =
-		old && (old.server !== server || old.userId !== created.userId)
-			? await cleanUp({ server: old.server, userId: old.userId }, true)
-			: [];
 	const saved: Saved = {
 		server,
 		userId: created.userId,
 		sessionId: created.sessionId,
 		noKeystore: !stored,
 	};
+	// The record names the new account together with its token, before
+	// anything asks: a restart in between never pairs the old account (its
+	// queue, its copy) with the new token.
 	localStorage.setItem(SAVED, JSON.stringify(saved));
-	Object.assign(session, { ...saved, state: 'connected', leftovers });
+	Object.assign(session, { ...saved, state: 'connected', leftovers: [] });
+	// Another account than the stored one: the old one's local data goes
+	// (its stores may keep what the user wants kept).
+	if (old && (old.server !== server || old.userId !== created.userId))
+		session.leftovers = await cleanUp(
+			{ server: old.server, userId: old.userId },
+			true
+		);
 }
 
 /// Ends a connect in progress (`finish` rejects with `cancelled`).

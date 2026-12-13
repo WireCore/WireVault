@@ -2883,6 +2883,11 @@ failing.
   only in the desktop app: item writes made while the server is unreachable
   wait, sealed, in a queue per account and go out in order later, merged as
   above on `409` (`packages/client/src/lib/pendingQueue.ts`).
+- A waiting offline edit of an item whose vault was rotated elsewhere is
+  sealed again under the new key only while the app still has the old key
+  open (it ran through the rotation). After a restart the old key is gone:
+  the edit stays in the queue marked as no longer sendable and can only be
+  discarded.
 - Sharing exists only for org vaults (2a) and goes to members and teams (2b).
   Temporary grants do not exist yet; the schema is prepared
   (`VaultGrant.state`).

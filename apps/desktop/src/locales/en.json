@@ -52,6 +52,7 @@
 		},
 		"untitled": "Item",
 		"failed": "The server refused the change.",
+		"keyRotated": "The vault key was renewed meanwhile – this change can no longer be sent.",
 		"drop": "Discard",
 		"send": "Send now",
 		"conflict": "\"{title}\" was also changed elsewhere and merged. Changed on both sides, your version was kept: {fields}. The other version stays in the item's history.",
