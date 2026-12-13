@@ -21,8 +21,13 @@ export type PendingEntry = {
 	body?:
 		(ItemFields & { id: string }) | { data: string; schemaVersion: number };
 	// update: the item as the edit started, sealed like the body; the merge's
-	// base after a 409.
+	// base after a 409. create: the first content (for a create the server
+	// took without the client learning it).
 	base?: string;
+	// update: the item key version body and base are sealed under.
+	itemKeyVersion?: number;
+	// Sent at least once without an answer: the server may have it.
+	tried?: boolean;
 	// The last attempt's error code; the entry waits for the next send.
 	error?: string;
 };
@@ -66,8 +71,15 @@ export function queueUp(
 			e === last ? { ...e, body: { ...e.body!, ...entry.body } } : e
 		);
 	if (entry.kind === 'trash' || entry.kind === 'purge') {
-		if (mine.some((e) => e.kind === 'create'))
-			return entries.filter((e) => !same(e));
+		const created = mine.find((e) => e.kind === 'create');
+		// Never sent: nothing goes out. Perhaps taken: only the deletion.
+		if (created)
+			return created.tried
+				? [
+						...entries.filter((e) => !same(e)),
+						{ ...entry, revision: 1 },
+					]
+				: entries.filter((e) => !same(e));
 		if (entry.kind === 'purge')
 			entries = entries.filter((e) => !(same(e) && e.kind === 'update'));
 	}
@@ -93,7 +105,12 @@ export function withPending(sync: SyncDto, entries: PendingEntry[]): SyncDto {
 				editedAt: now,
 			});
 		else if (!item) continue;
-		else if (e.kind === 'update' && e.body)
+		else if (
+			e.kind === 'update' &&
+			e.body &&
+			// Sealed under a key a rotation replaced: `load` seals it again.
+			(e.itemKeyVersion ?? item.itemKeyVersion) === item.itemKeyVersion
+		)
 			items.set(e.itemId, {
 				...item,
 				data: e.body.data,

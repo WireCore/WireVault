@@ -52,6 +52,7 @@
 		},
 		"untitled": "Eintrag",
 		"failed": "Der Server hat die Änderung abgelehnt.",
+		"keyRotated": "Der Vault-Schlüssel wurde inzwischen erneuert – diese Änderung kann nicht mehr gesendet werden.",
 		"drop": "Verwerfen",
 		"send": "Jetzt senden",
 		"conflict": "„{title}“ wurde auch anderswo geändert und zusammengeführt. Auf beiden Seiten geändert, deine Fassung wurde behalten: {fields}. Die andere Fassung bleibt im Verlauf des Eintrags.",

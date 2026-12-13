@@ -592,7 +592,7 @@ export const useItemsStore = defineStore('items', () => {
 			});
 		// Offline edits waiting: the vault shows them.
 		const queue = pendingStore();
-		const waiting = (await queue?.getValue()) ?? [];
+		let waiting = (await queue?.getValue()) ?? [];
 		data = withPending(data, waiting);
 		const orgs = useOrgsStore();
 		await orgs.openChain(data.orgs);
@@ -821,6 +821,100 @@ export const useItemsStore = defineStore('items', () => {
 			})
 		);
 
+		// Waiting edits of items whose keys a rotation elsewhere replaced: while
+		// the old keys are still open (the app ran through it) they are sealed
+		// again under the new ones; otherwise they can no longer go out.
+		const rekey = async (e: PendingEntry): Promise<PendingEntry> => {
+			if (
+				e.kind === 'update' &&
+				e.body &&
+				e.itemKeyVersion !== undefined
+			) {
+				const now = next.itemKeys.get(e.itemId);
+				if (!now || now.version === e.itemKeyVersion) return e;
+				const old = itemKeys.get(e.itemId);
+				if (old?.version !== e.itemKeyVersion)
+					return { ...e, error: KEY_ROTATED };
+				const { schemaVersion } = e.body;
+				const move = (blob: string) =>
+					crypto.resealItemBlob(
+						old.handle,
+						now.handle,
+						blob,
+						e.itemId,
+						old.version,
+						now.version,
+						schemaVersion
+					);
+				const data = await move(e.body.data);
+				const shown = next.items.get(e.itemId);
+				if (shown)
+					next.items.set(e.itemId, {
+						...shown,
+						item: await crypto.openItem(
+							now.handle,
+							data,
+							e.itemId,
+							now.version,
+							schemaVersion
+						),
+					});
+				return {
+					...e,
+					itemKeyVersion: now.version,
+					body: { data, schemaVersion },
+					base: e.base && (await move(e.base)),
+					error: undefined,
+				};
+			}
+			if (e.kind === 'create' && e.body && 'itemKey' in e.body) {
+				const vk = next.vaultKeys.get(e.vaultId);
+				if (!vk || vk.version === e.body.vaultKeyVersion) return e;
+				const opened = next.itemKeys.get(e.itemId);
+				const ik = opened ?? itemKeys.get(e.itemId);
+				if (!ik || !vk.writable) return { ...e, error: KEY_ROTATED };
+				const itemKey = await crypto.sealItemKey(
+					vk.handle,
+					ik.handle,
+					e.vaultId,
+					vk.version
+				);
+				// Kept from the last load: this one could not open it.
+				if (!opened) {
+					itemKeys.delete(e.itemId);
+					next.unreadable.delete(e.itemId);
+					const shown = items.value.get(e.itemId);
+					if (shown) next.items.set(e.itemId, shown);
+				}
+				next.itemKeys.set(e.itemId, {
+					...ik,
+					vaultVersion: vk.version,
+				});
+				return {
+					...e,
+					body: { ...e.body, itemKey, vaultKeyVersion: vk.version },
+					error: undefined,
+				};
+			}
+			return e;
+		};
+		if (queue && waiting.length) {
+			const now = await Promise.all(
+				waiting.map((e) =>
+					rekey(e).catch(() => ({ ...e, error: KEY_ROTATED }))
+				)
+			);
+			const same = new Set(waiting);
+			const changed = new Map(
+				now.filter((e) => !same.has(e)).map((e) => [e.id, e])
+			);
+			if (changed.size && mine === epoch)
+				await editQueue(queue, (list) =>
+					list.map((e) => changed.get(e.id) ?? e)
+				);
+			waiting = now;
+		}
+
 		if (mine !== epoch) {
 			// Locked while loading: free what this run opened and keep nothing.
 			for (const k of [
@@ -947,6 +1041,8 @@ export const useItemsStore = defineStore('items', () => {
 							itemId: id,
 							vaultId,
 							body,
+							// The merge's base should the create need to go as an edit.
+							base: body.data,
 						}),
 						send
 					)
@@ -1058,6 +1154,7 @@ export const useItemsStore = defineStore('items', () => {
 					itemId: draft.id,
 					vaultId: draft.vaultId,
 					revision,
+					itemKeyVersion: key.version,
 					body: {
 						data: await seal(item),
 						schemaVersion: SCHEMA_VERSION,
@@ -1553,6 +1650,9 @@ export const useItemsStore = defineStore('items', () => {
 	// ---- Offline edits (desktop, `lib/pendingQueue.ts`).
 
 	const QUEUED = Symbol('queued');
+	// An entry sealed under an item key a rotation replaced, with the old key
+	// no longer open.
+	const KEY_ROTATED = 'KEY_ROTATED';
 	// The entry being sent: a new write leaves it as it is.
 	let sending: string | undefined;
 
@@ -1565,8 +1665,9 @@ export const useItemsStore = defineStore('items', () => {
 	) {
 		const mine = epoch;
 		const run = editing.then(async () => {
-			const next = edit((await queue.getValue()) ?? []);
-			await queue.setValue(next);
+			const list = (await queue.getValue()) ?? [];
+			const next = edit(list);
+			if (next !== list) await queue.setValue(next);
 			if (mine === epoch) pending.value = next;
 		});
 		editing = run.catch(() => {});
@@ -1605,7 +1706,12 @@ export const useItemsStore = defineStore('items', () => {
 		const next = await entry();
 		refuse(next.vaultId);
 		await editQueue(queue, (list) =>
-			queueUp(list, { ...next, id: uuidv7() }, sending)
+			// Tried and unanswered: the server may have taken it.
+			queueUp(
+				list,
+				{ ...next, id: uuidv7(), ...(!waits && { tried: true }) },
+				sending
+			)
 		);
 		if (waits) void flushPending();
 		return QUEUED;
@@ -1646,11 +1752,30 @@ export const useItemsStore = defineStore('items', () => {
 		if (!queue || dataKey === undefined) return;
 		const held = new Set<string>();
 		for (;;) {
-			const next = ((await queue.getValue()) ?? []).find(
-				(e) => !held.has(e.itemId)
-			);
-			if (!next || mine !== epoch) return;
-			sending = next.id;
+			// Picked under the queue's lock, so a new edit leaves this entry as
+			// it is from here on; marked as tried before it goes.
+			const pick: { next?: PendingEntry } = {};
+			await editQueue(queue, (list) => {
+				for (const e of list) {
+					if (held.has(e.itemId)) continue;
+					// Sealed under a key that is gone: it cannot go out.
+					if (e.error === KEY_ROTATED) held.add(e.itemId);
+					else {
+						pick.next = e;
+						break;
+					}
+				}
+				sending = pick.next?.id;
+				const next = pick.next;
+				return next && !next.tried
+					? list.map((e) => (e === next ? { ...e, tried: true } : e))
+					: list;
+			});
+			const next = pick.next;
+			if (!next || mine !== epoch) {
+				sending = undefined;
+				return;
+			}
 			try {
 				const sent = await sendEntry(next, mine);
 				await editQueue(queue, (list) =>
@@ -1693,21 +1818,49 @@ export const useItemsStore = defineStore('items', () => {
 	): Promise<{ revision?: number; merged?: boolean }> {
 		const at = e.revision!;
 		if (e.kind === 'update') return putWaiting(e, mine);
-		if (e.kind === 'purge') {
-			await proven(() => api.purgeItem(e.itemId, at));
-			return {};
-		}
-		const { revision } = await proven(() =>
-			e.kind === 'create'
-				? api.createItem(
-						e.vaultId,
-						e.body as ItemFields & { id: string }
-					)
-				: (e.kind === 'trash' ? api.trashItem : api.restoreItem)(
+		let revision: number;
+		try {
+			if (e.kind === 'purge') {
+				await proven(() => api.purgeItem(e.itemId, at));
+				return {};
+			}
+			if (e.kind === 'create') {
+				const body = e.body as ItemFields & { id: string };
+				try {
+					({ revision } = await proven(() =>
+						api.createItem(e.vaultId, body)
+					));
+				} catch (error) {
+					if (errorCode(error) !== 'IT-EX') throw error;
+					// Taken before, its answer lost: the content goes again as an
+					// edit of the first revision.
+					return await putWaiting(
+						{
+							...e,
+							kind: 'update',
+							revision: FIRST_VERSION,
+							body: {
+								data: body.data,
+								schemaVersion: body.schemaVersion,
+							},
+						},
+						mine
+					);
+				}
+			} else
+				({ revision } = await proven(() =>
+					(e.kind === 'trash' ? api.trashItem : api.restoreItem)(
 						e.itemId,
 						at
 					)
-		);
+				));
+		} catch (error) {
+			// Not on the server (a create that never arrived, or purged
+			// elsewhere): nothing left to do.
+			if (e.kind !== 'create' && (error as ApiError).status === 404)
+				return {};
+			throw error;
+		}
 		const item = items.value.get(e.itemId);
 		const broken = unreadable.value.get(e.itemId);
 		if (mine === epoch && item)

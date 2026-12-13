@@ -23,6 +23,7 @@ const crypto = vi.hoisted(() => ({
 	sealItemKey: vi.fn(),
 	sealItem: vi.fn(),
 	mergeItems: vi.fn(),
+	resealItemBlob: vi.fn(),
 	newItem: vi.fn(),
 	releaseKey: vi.fn(),
 	openUserData: vi.fn(),
@@ -123,8 +124,17 @@ const syncOf = (over: object = {}) => ({
 // The host's queue per account (the desktop keeps it in IndexedDB).
 let stores: Map<string, PendingEntry[]>;
 let account: string;
+// Set: the next read returns what is stored now, but only once it opens
+// (a slow IndexedDB transaction).
+let gate: Promise<void> | null = null;
 const memory = (key: string): PendingStore => ({
-	getValue: async () => stores.get(key) ?? null,
+	getValue: async () => {
+		const value = stores.get(key) ?? null;
+		const wait = gate;
+		gate = null;
+		if (wait) await wait;
+		return value;
+	},
 	setValue: async (value) => void stores.set(key, structuredClone(value)),
 	removeValue: async () => void stores.delete(key),
 });
@@ -159,6 +169,7 @@ beforeEach(() => {
 	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
 	vi.spyOn(useOrgsStore(), 'afterSync').mockResolvedValue(undefined);
 	stores = new Map();
+	gate = null;
 	account = 'A';
 	setPendingStore(() => memory(account));
 	sealed = new Map();
@@ -381,28 +392,44 @@ test('another account neither sees nor sends the queue', async () => {
 	expect(queue('A')).toEqual([]);
 });
 
-test('an item made, changed and deleted offline leaves nothing to send; an existing one sends only the deletion', async () => {
+test('an item made, changed and deleted offline sends nothing, or only the deletion if a try may have reached the server; an existing one sends only the deletion', async () => {
 	const items = await loaded();
 	down();
+	// Tried without an answer: the server may have it.
 	const c = await created('C', 'one');
 	await edit(c.id, 'C2', 'two');
-	expect(queue().map((e) => e.kind)).toEqual(['create']);
+	expect(queue().map((e) => [e.kind, e.tried])).toEqual([['create', true]]);
 	expect(sealed.get((queue()[0].body as { data: string }).data)?.title).toBe(
 		'C2'
 	);
 	// (The try to send it has failed: an entry on its way is left as it is.)
 	await items.flushPending();
 	await items.trash(c.id);
-	expect(queue()).toEqual([]);
-	expect(items.items.has(c.id)).toBe(false);
+	expect(queue().map((e) => [e.kind, e.itemId, e.revision])).toEqual([
+		['trash', c.id, 1],
+	]);
+	await items.flushPending();
+
+	// Never tried (it waited behind another entry): nothing goes out.
+	const d = await created('D');
+	expect(queue().find((e) => e.itemId === d.id)?.tried).toBeUndefined();
+	await items.trash(d.id);
+	expect(queue().some((e) => e.itemId === d.id)).toBe(false);
+	expect(items.items.has(d.id)).toBe(false);
 
 	await edit('a', 'A2');
 	await items.trash('a');
 	await items.flushPending();
 	await items.purge('a');
-	expect(queue().map((e) => e.kind)).toEqual(['trash', 'purge']);
+	expect(
+		queue()
+			.filter((e) => e.itemId === 'a')
+			.map((e) => e.kind)
+	).toEqual(['trash', 'purge']);
 
 	up(4);
+	// The server never got C: its trash finds nothing, which is done too.
+	api.trashItem.mockRejectedValueOnce(apiError('IT-NF', 404));
 	await items.flushPending();
 	expect(sent).toEqual(['trashItem a 3', 'purgeItem a 4']);
 	expect(queue()).toEqual([]);
@@ -487,4 +514,104 @@ test('without offline edits (web, extension) an unreachable server fails the wri
 	expect(stores.size).toBe(0);
 	expect(items.items.get('a')?.item.title).toBe('data-a');
 	expect(items.pending).toEqual([]);
+});
+
+test('an edit made while the flush picks its entry is sent after it, never lost', async () => {
+	const items = await loaded();
+	down();
+	await edit('a', 'A2');
+	up();
+	let open: () => void = () => {};
+	gate = new Promise((done) => (open = done));
+	const flushing = items.flushPending();
+	const editing = edit('a', 'A3');
+	await new Promise((done) => setTimeout(done, 0));
+	open();
+	await editing;
+	await flushing;
+	await items.flushPending();
+	const last = api.updateItem.mock.calls.at(-1) as [
+		string,
+		number,
+		{ data: string },
+	];
+	expect(sealed.get(last[2].data)?.title).toBe('A3');
+	expect(queue()).toEqual([]);
+});
+
+test('a create the server took without the client learning it goes again as an edit of revision 1, with what was edited since', async () => {
+	const items = await loaded();
+	down();
+	const c = await created('C');
+	await edit(c.id, 'C2');
+	await items.flushPending();
+
+	up();
+	api.createItem.mockRejectedValue(apiError('IT-EX', 409));
+	await items.flushPending();
+	const [id, revision, body] = api.updateItem.mock.calls[0] as [
+		string,
+		number,
+		{ data: string; schemaVersion: number },
+	];
+	expect([id, revision, body.schemaVersion]).toEqual([c.id, 1, 1]);
+	expect(sealed.get(body.data)?.title).toBe('C2');
+	expect(queue()).toEqual([]);
+	expect(items.items.get(c.id)?.revision).toBe(10);
+});
+
+const rotated = () =>
+	syncOf({
+		items: [itemDto('a', { itemKeyVersion: 2, revision: 4 }), itemDto('b')],
+	});
+
+test('the vault rotated elsewhere while the app ran: waiting edits are sealed again under the new item key and go out', async () => {
+	const items = await loaded();
+	down();
+	await edit('a', 'Mine');
+	const [before] = queue();
+	expect(before.itemKeyVersion).toBe(1);
+	crypto.resealItemBlob.mockImplementation(
+		async (_old: number, _new: number, blob: string) => {
+			const data = `${blob}.v2`;
+			sealed.set(data, sealed.get(blob)!);
+			return data;
+		}
+	);
+	api.sync.mockResolvedValue(rotated());
+	await items.load();
+	await items.flushPending();
+
+	const [entry] = queue();
+	expect(entry).toMatchObject({
+		itemKeyVersion: 2,
+		body: { data: `${(before.body as { data: string }).data}.v2` },
+		base: `${before.base}.v2`,
+	});
+	expect(entry.error).toBeUndefined();
+	expect(items.items.get('a')?.item.title).toBe('Mine');
+
+	up();
+	await items.flushPending();
+	expect(api.updateItem).toHaveBeenLastCalledWith('a', 3, {
+		data: `${(before.body as { data: string }).data}.v2`,
+		schemaVersion: 1,
+	});
+	expect(queue()).toEqual([]);
+});
+
+test('after a restart the old key is gone: the edit is marked as no longer sendable, the vault shows the server state and nothing is sent', async () => {
+	let items = await loaded();
+	down();
+	await edit('a', 'Mine');
+	await items.flushPending();
+
+	items.clear();
+	api.sync.mockResolvedValue(rotated());
+	up();
+	items = await loaded();
+	expect(queue()[0].error).toBe('KEY_ROTATED');
+	expect(items.pending[0].error).toBe('KEY_ROTATED');
+	expect(items.items.get('a')?.item.title).toBe('data-a');
+	expect(sent).toEqual([]);
 });

@@ -412,6 +412,13 @@ test('waiting edits show as "Ausstehende Änderungen" with a count and a list; "
 	expect(text()).toContain(
 		'„Bank“ wurde auch anderswo geändert und zusammengeführt. Auf beiden Seiten geändert, deine Fassung wurde behalten: Passwort.'
 	);
+	// Sealed under a key a rotation replaced: said as such, not as refused.
+	items.pending = [{ ...waiting, error: 'KEY_ROTATED' } as never];
+	await flushPromises();
+	expect(text()).toContain(
+		'Der Vault-Schlüssel wurde inzwischen erneuert – diese Änderung kann nicht mehr gesendet werden.'
+	);
+	expect(text()).not.toContain('Der Server hat die Änderung abgelehnt.');
 	items.pending = [];
 	await flushPromises();
 	expect(has('pending')).toBe(false);

@@ -53,7 +53,13 @@
 						{{ t(`pending.kinds.${entry.kind}`) }}</span
 					>
 					<template v-if="entry.error">
-						<span>{{ t('pending.failed') }}</span>
+						<span>{{
+							t(
+								entry.error === 'KEY_ROTATED'
+									? 'pending.keyRotated'
+									: 'pending.failed'
+							)
+						}}</span>
 						<Button
 							variant="secondary"
 							size="sm"
