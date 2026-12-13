@@ -172,7 +172,10 @@ async function result(request: IpcRequest): Promise<Answer> {
 	// The current code only: the otpauth seed is the long-term second factor.
 	if (field.type === 'totp')
 		return cryptoApi
-			.totpCode(String(field.value ?? ''), Math.floor(Date.now() / 1000))
+			.totpCode(
+				typeof field.value === 'string' ? field.value : '',
+				Math.floor(Date.now() / 1000)
+			)
 			.then(({ code }) => ({ value: code }))
 			.catch(() => ({ error: 'unsupported' as const }));
 	return { value: valueOf(field) };
