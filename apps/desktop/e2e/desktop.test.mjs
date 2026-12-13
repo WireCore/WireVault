@@ -673,13 +673,27 @@ step(
 		);
 		assert.equal(readFileSync(agent, 'utf8'), 'not a socket\n');
 		await shot('agent-foreign');
+		// What the user sees matches the next click: on with the error, so
+		// the click switches it off; then on again starts it.
+		const agentSwitch = () =>
+			b.execute(() => {
+				const input = document.querySelector(
+					'[data-testid="agent-enabled"]'
+				);
+				return [
+					input.closest('[data-part="root"]').dataset.state,
+					input.checked,
+				];
+			});
+		assert.deepEqual(await agentSwitch(), ['checked', true]);
 		rmSync(agent);
-		// The switch stays on with the error: off, then on again.
 		await toggleAgent();
 		await until(
 			'error gone',
 			async () => !(await exists('[data-testid="agent-error"]'))
 		);
+		assert.deepEqual(await agentSwitch(), ['unchecked', false]);
+		assert.ok(!existsSync(agent), 'off starts nothing');
 		await toggleAgent();
 		await until('agent on', agentRunning);
 		assert.deepEqual(await cspViolations(), []);

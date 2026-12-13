@@ -68,14 +68,17 @@ docker compose exec wirevault_dev sh -c 'cd /workspace && cargo test -p wirevaul
 
 The desktop app (`apps/desktop`, Tauri) needs WebKitGTK, which only the desktop container has. Its crate is not in Cargo's `default-members`: in `wirevault_dev`, run `cargo test` and `cargo clippy` without `--workspace`. Build and test it in the desktop container (never beside another heavy step):
 
+The service depends on the E2E database (`wirevault_e2e_db`, for the desktop E2E), and `run` starts it and leaves it running. Steps without the database take `--no-deps`; stop it after an E2E run with `docker stop wirevault_e2e_db`.
+
 ```bash
-docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && npm run test:rust -w @wirevault/desktop'
-docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace/apps/desktop && npx tauri build --debug --no-bundle'
+docker compose --profile desktop run --rm --no-deps wirevault_desktop sh -c 'cd /workspace && npm run test:rust -w @wirevault/desktop'
+docker compose --profile desktop run --rm --no-deps wirevault_desktop sh -c 'cd /workspace/apps/desktop && npx tauri build --debug --no-bundle'
 # second start: exits, brings the first window back (Xvfb, tauri-driver, session bus)
-docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && npm run e2e:smoke -w @wirevault/desktop'
+docker compose --profile desktop run --rm --no-deps wirevault_desktop sh -c 'cd /workspace && npm run e2e:smoke -w @wirevault/desktop'
 # all desktop E2E (debug build, smoke, suite): needs the server and web builds below; takes the e2e database's suite lock.
 # A plain `cargo build`/`cargo test` of the crate overwrites the debug binary with one that loads the dev server: build with tauri first.
 docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && npm run e2e -w @wirevault/desktop'
+docker stop wirevault_e2e_db
 ```
 
 The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev container already sets `DATABASE_URL`); `npm run dev -w @wirevault/server` reads them from `apps/server/.env`.
