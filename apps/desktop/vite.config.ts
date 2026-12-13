@@ -3,6 +3,7 @@ import vue from '@vitejs/plugin-vue';
 import tailwindcss from '@tailwindcss/vite';
 import { wirelayer } from '@wirecore/wirelayer-recipes/vite';
 import { defineConfig } from 'vitest/config';
+import { authClientSwap } from './authClientSwap';
 
 const webAuthClient = fileURLToPath(
 	new URL('../web/src/lib/authClient.ts', import.meta.url)
@@ -14,24 +15,10 @@ export default defineConfig({
 		vue(),
 		wirelayer({ include: ['.', '../web/src', '../../packages/ui/src'] }),
 		tailwindcss(),
-		{
-			// The web pages' cookie client (better-auth) becomes the app's
-			// refusing one (src/authClient.ts).
-			name: 'desktop-auth-client',
-			enforce: 'pre',
-			async resolveId(source, importer, options) {
-				if (!source.endsWith('/authClient')) return null;
-				const found = await this.resolve(source, importer, {
-					...options,
-					skipSelf: true,
-				});
-				return found?.id === webAuthClient
-					? fileURLToPath(
-							new URL('./src/authClient.ts', import.meta.url)
-						)
-					: null;
-			},
-		},
+		authClientSwap(
+			webAuthClient,
+			fileURLToPath(new URL('./src/authClient.ts', import.meta.url))
+		),
 	],
 	// The web app's sources, used in place: nothing is copied.
 	resolve: {
