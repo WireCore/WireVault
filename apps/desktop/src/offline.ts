@@ -3,6 +3,7 @@ import { idbItem } from '@wirevault/client/lib/idb';
 import {
 	createOfflineCache,
 	type Kept,
+	type KeptStore,
 } from '@wirevault/client/lib/offlineCache';
 import { onDisconnect, session, type Account } from './session';
 
@@ -27,15 +28,22 @@ export function offlineFetch(send: typeof fetch): typeof fetch {
 		offline.value = false;
 		return copyOf(account).removeValue();
 	});
-	return createOfflineCache(
-		{
-			getValue: async () => (await current()?.getValue()) ?? null,
-			setValue: async (value) => current()?.setValue(value),
-			removeValue: async () => current()?.removeValue(),
-		},
-		{ send, onOffline: (value) => (offline.value = value) }
-	).cachedFetch;
+	const onOffline = (value: boolean) => (offline.value = value);
+	// The account is bound when the call starts: an answer arriving after
+	// another account connected must not land in or clear that one's copy.
+	return (input, init) =>
+		createOfflineCache(current() ?? NONE, { send, onOffline }).cachedFetch(
+			input,
+			init
+		);
 }
+
+// Not connected: nothing is kept.
+const NONE: KeptStore = {
+	getValue: async () => null,
+	setValue: async () => {},
+	removeValue: async () => {},
+};
 
 // The capability's refusal (an address outside the connected server).
 const SCOPE = 'url not allowed on the configured scope';

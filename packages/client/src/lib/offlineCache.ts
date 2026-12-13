@@ -1,3 +1,5 @@
+import { ApiError } from './errors';
+
 /// The offline copy of the extension and the desktop app (BAUPLAN 8.8): the
 /// server's answers to the sync and the own keys, kept exactly as sent in
 /// the host's IndexedDB. Item contents, names, folders and keys are sealed
@@ -32,6 +34,12 @@ const answer = (body: string) =>
 
 // A gateway's answer for a server that is not there counts as offline.
 const GATEWAY = [502, 503, 504];
+
+/// A call that failed because the server was not reachable: no answer
+/// (`TypeError`), or a gateway's answer for it.
+export const unreachable = (error: unknown) =>
+	error instanceof TypeError ||
+	(error instanceof ApiError && GATEWAY.includes(error.status));
 
 /// `send`: the host's network `fetch` (the global one by default).
 /// `onOffline`: told whenever a read of the copy's paths finds the server
