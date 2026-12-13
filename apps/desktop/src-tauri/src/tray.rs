@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::menu::{Menu, MenuEvent, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Window, WindowEvent};
 
 use crate::EVENT_LOCK;
 use crate::idle::AutoLock;
@@ -38,7 +38,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("WireVault")
         .menu(&menu)
-        .on_menu_event(on_menu_event);
+        .on_menu_event(|app, event: MenuEvent| on_menu(app, event.id().as_ref()));
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -46,8 +46,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn on_menu_event(app: &AppHandle, event: MenuEvent) {
-    match event.id().as_ref() {
+fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    match id {
         "open" => show_main(app),
         "lock" => {
             // Sent again on every tick until the frontend confirms (idle.rs).
@@ -60,7 +60,7 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
 }
 
 /// Brings the main window to the front (tray "Öffnen", a second start).
-pub fn show_main(app: &AppHandle) {
+pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -79,7 +79,32 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use tauri::Listener;
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+
     use super::*;
+
+    // "Öffnen" and "Beenden" call window and app methods that the mock
+    // runtime does not carry out (show is a no-op, exit is unimplemented):
+    // the second-start E2E covers show_main, the menu itself is a hand test.
+    #[test]
+    fn the_lock_item_asks_for_the_lock_and_tells_the_window() {
+        let app = mock_builder()
+            .manage(AutoLock::default())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let heard = Arc::new(AtomicBool::new(false));
+        let flag = heard.clone();
+        app.listen_any(EVENT_LOCK, move |_| flag.store(true, Ordering::SeqCst));
+
+        on_menu(app.handle(), "unknown");
+        assert!(!app.state::<AutoLock>().pending());
+        on_menu(app.handle(), "lock");
+        assert!(app.state::<AutoLock>().pending());
+        assert!(heard.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn close_hides_only_while_agent_or_socket_run() {
