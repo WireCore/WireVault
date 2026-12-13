@@ -87,6 +87,19 @@ All notable changes to WireVault are documented here. The format follows
 - Items: `url` fields may carry `match` (`domain`, `host`, `regex`, `never`)
   for which pages an entry is offered on, and the field type `passkey` holds
   a passkey (at most 8 per item). The web app shows a passkey without its key.
+- Desktop app for Windows, Linux and macOS (`apps/desktop`, Tauri 2) with the
+  web app's pages: connects through the web app's page `/connect-desktop` (a
+  one-time code exchanged with PKCE for a desktop session of its own,
+  `POST /api/v1/desktop/codes` and `/desktop/sessions`, at most 10 per
+  account) and keeps the token in the system's keyring; reads and edits
+  offline, sending waiting edits in order and merging conflicts field by
+  field; locks after idle time and with the system; updates itself from
+  signed GitHub releases after a click. Optional, each off until switched on:
+  an SSH agent (socket or named pipe) that asks before every signature, a
+  local socket for other programs (`crates/desktop-ipc`), unlocking the
+  paired browser extension (native messaging), and Windows Hello. Installers
+  (NSIS, deb, rpm, AppImage, DMG) are unsigned for now. Guide in
+  `docs/desktop.md`, protocol in `docs/CLIENT.md`.
 
 ### Changed
 
@@ -97,6 +110,11 @@ All notable changes to WireVault are documented here. The format follows
   a client still holding the old key locks with a hint.
 - Sharing a vault with a member names the member's membership key
   (`membershipKeyId` in `POST /api/v1/vaults/:id/grants`).
+- Releases: `release.yml` also builds the desktop app on Linux, Windows and
+  macOS, attaches the installers and the updater's `latest.json` and publishes
+  the GitHub release only after checking it (`scripts/updater.mjs`). CI tests
+  the desktop app on Linux and builds it on Windows and macOS when its sources
+  change.
 
 ### Fixed
 

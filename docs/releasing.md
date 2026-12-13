@@ -17,6 +17,11 @@ repository is private.
    (required reviewer) and the secrets `DOCKERHUB_USERNAME` and
    `DOCKERHUB_TOKEN`. The `image` job uses this environment. GitHub Container
    Registry needs no extra secret (`GITHUB_TOKEN`).
+   The `desktop` jobs use it too: add the update key pair as described under
+   [Key pair (once)](#key-pair-once) (secrets `TAURI_SIGNING_PRIVATE_KEY`,
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, variable `TAURI_UPDATER_PUBKEY`).
+   A release waits for the reviewer twice: once for the image, once for the
+   three desktop builds (one review approves all three).
 6. Dependabot opens weekly pull requests for npm, cargo, docker and GitHub
    Actions even while the repository is private; their CI runs are skipped
    then, so check them after the repository is public.
@@ -51,7 +56,11 @@ The workflow then checks the tag format and version, runs the CI checks, waits
 for approval of the `release` environment, builds `linux/amd64` and
 `linux/arm64`, pushes to `wirecore/wirevault` and `ghcr.io/wirecore/wirevault`,
 attests the image, smoke-tests the pushed image and creates the GitHub release
-(a pre-release for `-rc.N`).
+as a draft (a pre-release for `-rc.N`). After a second approval it builds the
+desktop app on Linux, Windows and macOS and attaches the installers and
+`latest.json` to the draft. The `publish` job checks `latest.json`
+(`scripts/updater.mjs check`) and only then publishes the release. See
+[Desktop app updates](#desktop-app-updates).
 
 Tags that are pushed: a release candidate gets only its full tag
 (`0.1.0-rc.1`). A final release gets `X.Y.Z` and `X.Y` (for `0.1.0`: `0.1.0`
@@ -313,61 +322,120 @@ This writes `secrets/wirevault-updater.key` (private) and
    can never update again and users have to install the next version by
    hand.
 
-### Release build (Task 16, `release.yml`)
+### Release build (`release.yml`)
 
-Build the desktop app with the signing secrets in the environment
-(`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and this
-JSON passed with `--config` (written to a file, e.g. `updater.json`, with the
-public key from `TAURI_UPDATER_PUBKEY`):
+The `desktop` job runs on `ubuntu-22.04`, `windows-latest` and
+`macos-latest` (`--target universal-apple-darwin`), each in the environment
+`release`:
 
-```json
-{
-	"bundle": { "createUpdaterArtifacts": true },
-	"plugins": {
-		"updater": {
-			"pubkey": "<TAURI_UPDATER_PUBKEY>",
-			"endpoints": [
-				"https://github.com/WireCore/WireVault/releases/latest/download/latest.json"
-			],
-			"windows": { "installMode": "passive" }
-		}
-	}
-}
-```
+1. `node scripts/updater.mjs config apps/desktop/updater.json` writes the
+   updater config with the public key from `TAURI_UPDATER_PUBKEY`. It fails
+   the release if the key is missing, empty or not a `tauri signer` public
+   key, or an endpoint is not `https`, instead of shipping an app whose
+   updater is silently off. The file:
 
-```bash
-npx tauri build --config updater.json -- --profile desktop-release
-```
+    ```json
+    {
+    	"bundle": { "createUpdaterArtifacts": true },
+    	"plugins": {
+    		"updater": {
+    			"pubkey": "<TAURI_UPDATER_PUBKEY>",
+    			"endpoints": [
+    				"https://github.com/WireCore/WireVault/releases/latest/download/latest.json"
+    			],
+    			"requireSignedVersion": true,
+    			"windows": { "installMode": "passive" }
+    		}
+    	}
+    }
+    ```
 
-`createUpdaterArtifacts` makes the bundler write a `.sig` next to each
-updater artifact (Linux AppImage, Windows NSIS installer, macOS
-`.app.tar.gz`). The release must carry `latest.json` (tauri-action writes it;
-by hand it looks like this, `signature` is the content of the `.sig` file):
+2. `tauri-apps/tauri-action` runs
+   `tauri build --config updater.json -- --profile desktop-release` with the
+   signing secrets in the environment and uploads to the draft: Windows
+   `WireVault_X.Y.Z_x64-setup.exe`, Linux `.deb`, `.rpm` and `.AppImage`,
+   macOS `.dmg` and `WireVault.app.tar.gz`, each updater file with its
+   `.sig`. Windows builds NSIS only (`bundle.targets` in `tauri.conf.json`):
+   WiX refuses a pre-release such as `rc.1` in the version, NSIS writes
+   `X.Y.Z.0` as the file version.
+3. Each job merges its entries into the release's `latest.json`.
+
+`createUpdaterArtifacts` makes the bundler write a `.sig` next to every
+updater file. The Tauri CLI (2.13) writes the version into each signature's
+trusted comment (`timestamp:…`, `file:…`, `version:X.Y.Z`; checked with a
+local build), so the config sets `requireSignedVersion`: the app refuses an
+update whose signature is for another version than `latest.json` announces
+(an old, genuinely signed file behind a new version number).
+
+`latest.json` has an entry per installer, which the app looks up first
+(`{os}-{arch}-{installer}`), and the `{os}-{arch}` fallback for older apps.
+A `.deb` or `.rpm` install so gets the new package, never the AppImage:
 
 ```json
 {
 	"version": "X.Y.Z",
-	"notes": "The release notes from CHANGELOG.md",
+	"notes": "The CHANGELOG.md section",
 	"pub_date": "2026-12-13T12:00:00Z",
 	"platforms": {
-		"linux-x86_64": {
-			"signature": "<content of the .AppImage.sig>",
-			"url": "https://github.com/WireCore/WireVault/releases/download/X.Y.Z/WireVault_X.Y.Z_amd64.AppImage"
-		},
-		"windows-x86_64": {
-			"signature": "<content of the -setup.exe.sig>",
-			"url": "https://github.com/WireCore/WireVault/releases/download/X.Y.Z/WireVault_X.Y.Z_x64-setup.exe"
-		}
+		"linux-x86_64": { "signature": "<.AppImage.sig>", "url": "…" },
+		"linux-x86_64-appimage": { "signature": "<.AppImage.sig>", "url": "…" },
+		"linux-x86_64-deb": { "signature": "<.deb.sig>", "url": "…" },
+		"linux-x86_64-rpm": { "signature": "<.rpm.sig>", "url": "…" },
+		"windows-x86_64": { "signature": "<-setup.exe.sig>", "url": "…" },
+		"windows-x86_64-nsis": { "signature": "<-setup.exe.sig>", "url": "…" },
+		"darwin-aarch64": { "signature": "<.app.tar.gz.sig>", "url": "…" },
+		"darwin-aarch64-app": { "signature": "<.app.tar.gz.sig>", "url": "…" },
+		"darwin-x86_64": { "signature": "<.app.tar.gz.sig>", "url": "…" },
+		"darwin-x86_64-app": { "signature": "<.app.tar.gz.sig>", "url": "…" }
 	}
 }
 ```
+
+tauri-action also adds `darwin-universal` entries; the `url`s are GitHub's
+asset API addresses. The `publish` job runs
+`node scripts/updater.mjs check latest.json X.Y.Z`: every key above must be
+there with an `https` URL and a signature for exactly `X.Y.Z` whose signed
+file name fits the installer (`.deb` for `-deb`, and so on). Only then is the
+draft published.
 
 `version` has no `v`. `releases/latest/download/` points to the newest release
 that is not a pre-release, so a release candidate is never offered as an
 update. While the repository is private the URL answers 404; the app then
 shows "Keine Verbindung zum Update-Server" on a manual check only.
 
+### If a desktop build fails
+
+The draft stays a draft; nobody sees it. Re-run the failed jobs from the
+workflow run (the image is not pushed again): tauri-action replaces the
+assets and `latest.json` entries of that platform. Two jobs that finish at the
+same moment can lose each other's `latest.json` entries; then `publish` fails
+on the missing keys and a re-run of that platform's job fixes it. To give up,
+delete the draft (`gh release delete X.Y.Z`) and handle the pushed image as in
+[If the post-push smoke test fails](#if-the-post-push-smoke-test-fails).
+
+### Checking a signature by hand
+
+Before relying on `requireSignedVersion` (and after any Tauri CLI update),
+check one signature of the release:
+
+```bash
+gh release download X.Y.Z --pattern '*.AppImage.sig' --dir /tmp/sig
+base64 -d /tmp/sig/*.AppImage.sig
+```
+
+The `trusted comment:` line must contain `version:X.Y.Z`. If it does not, the
+CLI no longer signs the version: remove `requireSignedVersion` from
+`scripts/updater.mjs` (and its test) before the next release, or every update
+is refused. The `publish` job would already have failed on such a release.
+
 ## First release: dry run, then final
+
+Before the first tag, with the extension uploaded once: put the item ids the
+Chrome Web Store and Edge Add-ons assigned into `CHROMIUM_IDS` in
+`apps/desktop/src-tauri/src/native_messaging/manifests.rs` (next to the
+development id), so the host manifests the app writes admit the store builds.
+Without them the store extensions cannot pair with the app. The Firefox id
+`wirevault@wirecore.net` is already there.
 
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
 
@@ -383,6 +451,14 @@ Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
 - Pull the image and start it as described in `docs/self-hosting.md`. For the
   rc use `base=.../0.1.0-rc.1` and `WIREVAULT_VERSION=0.1.0-rc.1`: the tag
   `0.1.0` and the image tag `0.1` do not exist for an rc.
+- The release has the desktop installers and `latest.json` (see
+  [Release build](#release-build-releaseyml)); one signature decodes to a
+  trusted comment with `version:<tag>` ([by hand](#checking-a-signature-by-hand)).
+- Install on Windows, a Debian or Ubuntu, and macOS, as `docs/desktop.md`
+  describes for unsigned builds; connect, unlock, and in a store build of the
+  extension pair with the app.
+- From `0.1.0` on: an installed older version offers the update under
+  "Nach Updates suchen" and installs it (AppImage, `.deb`, Windows, macOS).
 
 ## If the post-push smoke test fails
 

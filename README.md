@@ -2,7 +2,7 @@
 
 WireVault is a zero-knowledge password manager: the server only ever stores
 ciphertext. It consists of a Fastify server, a Rust core (also compiled to
-WebAssembly), a Vue web app and a browser extension.
+WebAssembly), a Vue web app, a browser extension and a desktop app (Tauri).
 
 The design is in [BAUPLAN.md](BAUPLAN.md).
 
@@ -20,6 +20,7 @@ The design is in [BAUPLAN.md](BAUPLAN.md).
 - Import (Bitwarden, Chrome, Edge, Firefox, generic CSV), encrypted and CSV export of chosen vaults (an organisation can keep members from exporting its vaults), SSH key export.
 - Sessions: see where you are signed in and sign out other sessions.
 - Browser extension for Chrome, Edge and Firefox: connects through the web app, fills logins after a click or shortcut, saves new and changed logins, generates passwords and stores passkeys in the vault. See [apps/extension/README.md](apps/extension/README.md).
+- Desktop app for Windows, Linux and macOS: connects through the web app, works offline with merged edits, and adds an SSH agent, a local socket for other programs, unlocking of the browser extension and Windows Hello. See [docs/desktop.md](docs/desktop.md).
 - WireCloud mode (`AUTH_MODE=wirecloud`): sign-in through WireCloud, companies as managed organisations with their roles and teams, revocations and suspensions from WireCloud's events (access is taken, data stays), and the plan's limits on vaults, items and members. Set-up in [docs/wirecloud.md](docs/wirecloud.md).
 - Self-hosting with Docker Compose, MariaDB and optional Caddy for HTTPS.
 
