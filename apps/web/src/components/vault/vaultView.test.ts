@@ -23,6 +23,7 @@ vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import VaultView from '../../views/VaultView.vue';
+import { appHostKey, type AppHost } from '../../host';
 import SuspendedOrgAlert from '../org/SuspendedOrgAlert.vue';
 import WireCloudNotices from './WireCloudNotices.vue';
 import { useItemsStore, type Meta } from '@wirevault/client/stores/items';
@@ -81,7 +82,7 @@ function put(
 	return id;
 }
 
-async function mountVault(url = '/', locale = 'en') {
+async function mountVault(url = '/', locale = 'en', host?: AppHost) {
 	const stub = { template: '<div />' };
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -105,6 +106,7 @@ async function mountVault(url = '/', locale = 'en') {
 				router,
 				createI18n({ legacy: false, locale, messages: { en, de } }),
 			],
+			provide: host ? { [appHostKey as symbol]: host } : {},
 		},
 	});
 	await flushPromises();
@@ -629,4 +631,23 @@ test('local mode: no WireCloud banners and the vault stays writable', async () =
 	expect(
 		wrapper.get('[data-testid=new-item]').attributes('disabled')
 	).toBeUndefined();
+});
+
+test('signing out goes through the injected host', async () => {
+	const hostSignOut = vi.fn().mockResolvedValue(undefined);
+	const host: AppHost = {
+		kind: 'desktop',
+		signOut: hostSignOut,
+		openWebApp: vi.fn(),
+	};
+	const out = vi.fn();
+	useSessionStore().signOut = out;
+	const { wrapper } = await mountVault('/', 'en', host);
+	await wrapper
+		.findAll('button')
+		.find((b) => b.text() === en.home.signOut)!
+		.trigger('click');
+	await flushPromises();
+	expect(hostSignOut).toHaveBeenCalledOnce();
+	expect(out).not.toHaveBeenCalled();
 });

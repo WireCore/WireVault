@@ -42,6 +42,7 @@ async function mountView(
 			{ path: '/', component: view },
 			{ path: '/register', component: view },
 			{ path: '/login', name: 'login', component: view },
+			{ path: '/connect-desktop', component: view },
 		],
 	});
 	await router.push(url);
@@ -179,6 +180,37 @@ test('wirecloud mode: the login page has only the WireCloud button, which starts
 		errorCallbackURL: '/login',
 	});
 	expect(signIn).not.toHaveBeenCalled();
+});
+
+const back = '/connect-desktop?port=45123&state=s&challenge=c';
+
+test('wirecloud mode: signing in comes back to the page in ?to=', async () => {
+	sso.mockResolvedValue({ data: {}, error: null });
+	const wrapper = await mountView(
+		LoginView,
+		`/login?to=${encodeURIComponent(back)}`,
+		'en',
+		wirecloud
+	);
+	await wrapper.get('button').trigger('click');
+	await flushPromises();
+	expect(sso).toHaveBeenCalledWith(
+		expect.objectContaining({ callbackURL: back })
+	);
+});
+
+test('local mode: signing in goes on to the page in ?to=', async () => {
+	signIn.mockResolvedValue({ data: {}, error: null });
+	const wrapper = await mountView(
+		LoginView,
+		`/login?to=${encodeURIComponent(back)}`
+	);
+	const session = useSessionStore();
+	vi.spyOn(session, 'load').mockImplementation(async () => {
+		session.user = { id: 'u', email: 'a@b.c' };
+	});
+	await submit(wrapper);
+	expect(wrapper.vm.$route.fullPath).toBe(back);
 });
 
 test('wirecloud mode: the sign-in button is busy while the sign-in starts, a second click sends nothing', async () => {

@@ -59,6 +59,7 @@
 		"PV-NF": "This organisation has no provisioner.",
 		"PV-ROLE": "The role of the provisioner cannot be changed.",
 		"A-RA": "Please confirm your login password again.",
+		"DC-CODE": "The code is not valid any more. Start connecting again from the WireVault desktop app.",
 		"V-IP": "This value is not allowed.",
 		"T-NF": "This team does not exist or you are not in it.",
 		"T-ALL": "The all-members team cannot be changed: it always has every member of the organisation.",

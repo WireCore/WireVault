@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, onMounted, ref, watch } from 'vue';
+	import { computed, inject, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		onBeforeRouteLeave,
@@ -26,7 +26,7 @@
 	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import WireCloudNotices from '../components/vault/WireCloudNotices.vue';
 	import Sidebar from '../components/vault/Sidebar.vue';
-	import { postEndSession } from '../endSession';
+	import { appHostKey, createWebHost } from '../host';
 	import {
 		canWrite,
 		targetVault,
@@ -356,12 +356,8 @@
 			.catch(() => {});
 	}
 
-	async function signOut() {
-		const end = await session.signOut();
-		// `wirecloud` mode: WireCloud ends its session too.
-		if (end) postEndSession(end);
-		else await router.push({ name: 'login' });
-	}
+	const host = inject(appHostKey, () => createWebHost(router), true);
+	const signOut = () => host.signOut();
 </script>
 
 <template>

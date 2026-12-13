@@ -35,6 +35,7 @@ vi.mock('../lib/authClient', () => ({
 	},
 }));
 
+import { appHostKey, type AppHost } from '../host';
 import SettingsView from './SettingsView.vue';
 import AdminView from './AdminView.vue';
 import ResetPasswordView from './ResetPasswordView.vue';
@@ -50,7 +51,7 @@ const pages = ['home', 'login', 'recovery-codes'].map((name) => ({
 async function mountView(
 	view: object,
 	url = '/home',
-	extra: Partial<{ locale: string }> = {}
+	extra: Partial<{ locale: string; host: AppHost }> = {}
 ) {
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -69,6 +70,9 @@ async function mountView(
 						messages: { en, de },
 					}),
 				],
+				provide: extra.host
+					? { [appHostKey as symbol]: extra.host }
+					: {},
 			},
 		}),
 	};
@@ -286,3 +290,19 @@ test.each([
 		expect(wrapper.get('[role=alert]').text()).toBe(text);
 	}
 );
+
+test('signing out goes through the injected host', async () => {
+	const hostSignOut = vi.fn().mockResolvedValue(undefined);
+	const host: AppHost = {
+		kind: 'desktop',
+		signOut: hostSignOut,
+		openWebApp: vi.fn(),
+	};
+	const out = vi.fn();
+	useSessionStore().signOut = out;
+	const { wrapper } = await mountView(SettingsView, '/home', { host });
+	await button(wrapper, en.settings.signOut).trigger('click');
+	await flushPromises();
+	expect(hostSignOut).toHaveBeenCalledOnce();
+	expect(out).not.toHaveBeenCalled();
+});
