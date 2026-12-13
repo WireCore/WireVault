@@ -6,6 +6,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Listed explicitly on purpose; version.test.mjs checks it against the real workspaces.
 export const VERSION_FILES = [
+	'apps/desktop/package.json',
+	'apps/desktop/src-tauri/Cargo.toml',
+	'apps/desktop/src-tauri/tauri.conf.json',
 	'apps/extension/package.json',
 	'apps/server/package.json',
 	'apps/web/package.json',

@@ -65,6 +65,13 @@ docker compose exec wirevault_dev sh -c 'cd /workspace && npm test && npm run te
 docker compose exec wirevault_dev sh -c 'cd /workspace && cargo test -p wirevault-core'
 ```
 
+The desktop app (`apps/desktop`, Tauri) needs WebKitGTK, which only the desktop container has. Its crate is not in Cargo's `default-members`: in `wirevault_dev`, run `cargo test` and `cargo clippy` without `--workspace`. Build and test it in the desktop container (never beside another heavy step):
+
+```bash
+docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && npm run test:rust -w @wirevault/desktop'
+docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace/apps/desktop && npx tauri build --debug --no-bundle'
+```
+
 The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev container already sets `DATABASE_URL`); `npm run dev -w @wirevault/server` reads them from `apps/server/.env`.
 
 Browser tests (build the web app, server, extension and the CLI in the dev container first; the provisioner test runs the CLI from the `cargo_target` volume). The web tests run against their own throwaway database, `wirevault_e2e_db`, which Compose starts with the `e2e` profile. The run resets its database, so it refuses to start unless the name in `DATABASE_URL` ends in `_e2e` (never run it in the dev container). The recovery test reads its mails from maildev (`wirevault_maildev`), which the `wirevault_e2e` run starts as well:

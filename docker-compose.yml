@@ -101,6 +101,10 @@ services:
     # a Cargo build in wirevault_dev or an E2E run (little RAM). Own `target`
     # volume, so neither container rebuilds the other's artifacts:
     # docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && …'
+    # The limits add up to more than the WSL's ~11 GiB (6g dev + 1g db + 4g
+    # here + maildev): desktop builds and E2E run only with phpMyAdmin stopped
+    # and nothing heavy in wirevault_dev. The 4g are what the spike measured
+    # (about 2 GB peak), keep them.
     wirevault_desktop:
         build:
             context: .

@@ -164,8 +164,10 @@ The same recipe as WireTerm's `scripts/keyring-linux`. Its `describe()` already 
 - Service `wirevault_desktop`, profile `desktop`, `build: .docker/desktop/Dockerfile`, `user: node`, `mem_limit: 4g`, `CARGO_BUILD_JOBS: 4`.
 - Volumes: `.:/workspace`, the shared `cargo_registry` (cargo locks it), and its own `cargo_target_desktop:/workspace/target`.
 - Run it with `docker compose --profile desktop run --rm wirevault_desktop sh -c '…'`, never beside a Cargo build in `wirevault_dev`, a Docker build or an E2E run.
+- The `mem_limit`s add up to more than the WSL's ~11 GiB (6g dev + 1g db + 4g desktop + maildev). Desktop builds and desktop E2E run only with phpMyAdmin stopped and nothing heavy in `wirevault_dev`; the 4g stay as measured.
+- `apps/desktop/src-tauri` is a workspace member but not in `default-members` (T4): the dev image has no WebKitGTK. In `wirevault_dev` run `cargo test` and `cargo clippy` **without** `--workspace` (`--workspace` ignores `default-members` and would build the desktop crate); in the desktop container `--workspace` builds everything.
 - For desktop E2E, T4/T17 add the E2E database (`wirevault_e2e_db`, also profile `desktop`) and run the server from `apps/server/dist` inside the desktop container on `localhost`, as the web E2E does. The web page is then a secure context (on `http://wirevault_dev:8080` MiniBrowser reported `isSecureContext === false`).
-- The release profile (WireTerm's: `lto = true`, `codegen-units = 1`, `opt-level = 3`, `panic = "abort"`, `strip = true`) must go into the **root** `Cargo.toml`: profiles of workspace members are ignored. It also applies to the other crates' release builds there (`crates/cli`); T4 decides whether that is wanted or uses a named profile (`[profile.desktop-release]`, `tauri build -- --profile …`).
+- The release profile (WireTerm's: `lto = true`, `codegen-units = 1`, `opt-level = 3`, `panic = "abort"`, `strip = true`) must go into the **root** `Cargo.toml`: profiles of workspace members are ignored. It also applies to the other crates' release builds there (`crates/cli`); T4 decides whether that is wanted or uses a named profile (`[profile.desktop-release]`, `tauri build -- --profile …`). **Decided in T4:** the named profile `desktop-release` (inherits `release`), built with `tauri build -- --profile desktop-release`; `[profile.release]` stays as it was for the CLI and core-wasm.
 
 ### E2E driver and client library
 
@@ -208,6 +210,7 @@ default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; sty
 - Mirrors the web app's CSP from `apps/server/src/index.ts`. `'wasm-unsafe-eval'` is needed for WebView2 (Chromium), although WebKitGTK ignores it.
 - `connect-src` lists only Tauri's IPC (`ipc:` on Linux/macOS, `http://ipc.localhost` on Windows); the server is reached through the HTTP plugin, so its origin never goes into the CSP.
 - If WireLayer's styles need more than `style-src 'self'` in the WebView, T6 widens it exactly as far as needed and notes why.
+- Checked in T4 with WireLayer's real CSS (`Card` through the web app's `AuthLayout`, `Alert`, `Button`, its fonts): `style-src 'self'` is enough. The built page has one stylesheet file and no `<style>` element; Vue sets inline styles through the CSSOM, which the CSP allows. No violation while loading; an injected `style` attribute, `<style>` element and `new Function` were refused. Overlays (dialogs, menus, tooltips) come with the pages in T6.
 
 ### Browser part of the connect flow in desktop E2E
 

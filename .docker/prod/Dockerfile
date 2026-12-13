@@ -14,6 +14,8 @@ RUN cargo install wasm-bindgen-cli --version 0.2.130 --locked
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY .cargo/ ./.cargo
 COPY crates/ ./crates
+# A workspace member: Cargo loads it, but nothing here builds it.
+COPY apps/desktop/src-tauri/ ./apps/desktop/src-tauri
 COPY scripts/build-wasm.sh ./scripts/build-wasm.sh
 RUN mkdir -p packages/core-wasm && ./scripts/build-wasm.sh
 

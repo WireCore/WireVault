@@ -1,0 +1,23 @@
+[package]
+name = "wirevault-desktop"
+version = "0.1.0"
+description = "Desktop app of the WireVault password manager."
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+# Not `wirevault_desktop`: on Windows a library and the binary of the same
+# name collide (cargo#8519).
+name = "wirevault_desktop_lib"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon"] }
+# rustls on ring with the system's root certificates, no cookie jar (bearer
+# only); see docs/spikes/desktop.md.
+tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls-native-roots", "http2", "charset", "system-proxy"] }
+tauri-plugin-single-instance = "2.5"

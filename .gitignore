@@ -19,3 +19,4 @@ apps/server/src/generated/
 WIRELAYER-LUECKEN.md
 secrets/*
 !secrets/.gitignore
+apps/desktop/src-tauri/gen/

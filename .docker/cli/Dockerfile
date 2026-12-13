@@ -10,6 +10,8 @@ WORKDIR /app
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY .cargo/ ./.cargo
 COPY crates/ ./crates
+# A workspace member: Cargo loads it, but nothing here builds it.
+COPY apps/desktop/src-tauri/ ./apps/desktop/src-tauri
 RUN cargo build --release --locked -p wirevault-cli
 
 # ---------- Runtime Stage ----------

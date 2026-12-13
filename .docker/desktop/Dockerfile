@@ -1,4 +1,14 @@
-FROM node:26-bookworm-slim
+# Pinned by digest, and WebKitGTK and its WebDriver by version below: the
+# driver must match the WebKitGTK the app links, and the E2E results should
+# not move with a rebuild. To update, take the new digest
+# (`docker buildx imagetools inspect node:26-bookworm-slim`) and the new
+# version of both (`apt-cache policy libwebkit2gtk-4.1-dev webkit2gtk-driver`
+# in the image), change them together and rerun the desktop build and E2E.
+# bookworm-security keeps only the newest WebKitGTK: once it moves on, the
+# apt step fails here instead of mixing versions.
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+
+ARG WEBKIT_VERSION=2.50.6-1~deb12u2
 
 # Tauri 2 on Linux (WebKitGTK 4.1, tray, icons) plus what the desktop E2E
 # needs: WebKitWebDriver, Xvfb, a session bus with a Secret Service (GNOME
@@ -7,8 +17,8 @@ FROM node:26-bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl build-essential pkg-config file \
-        libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
-        webkit2gtk-driver xvfb xauth dbus dbus-x11 gnome-keyring xdg-utils \
+        libwebkit2gtk-4.1-dev=${WEBKIT_VERSION} libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+        webkit2gtk-driver=${WEBKIT_VERSION} xvfb xauth dbus dbus-x11 gnome-keyring xdg-utils \
         openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
