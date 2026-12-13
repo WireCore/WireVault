@@ -2805,10 +2805,11 @@ Without a socket (the app not running, both switches off) the host ends at
 once with code 1.
 
 Manifests (only the configured ids: `CHROMIUM_IDS` and `FIREFOX_IDS` in
-`apps/desktop/src-tauri/src/native_messaging/manifests.rs`; the development
-id `ajipnaobnafjlgdloanihggglndkaled` comes from the public `key` in the dev
-and e2e builds of `apps/extension/wxt.config.ts`, the store ids are added for
-a release, `docs/releasing.md`):
+`apps/desktop/src-tauri/src/native_messaging/manifests.rs`; the store ids are
+added for a release, `docs/releasing.md`, and until then `CHROMIUM_IDS` is
+empty. The development id `ajipnaobnafjlgdloanihggglndkaled` comes from the
+public `key` in the dev and e2e builds of `apps/extension/wxt.config.ts`;
+anyone can reuse that key, so only debug builds of the app allow it):
 
 - Linux: `~/.config/{google-chrome,chromium,microsoft-edge}/NativeMessagingHosts/`
   and `~/.mozilla/native-messaging-hosts/`; macOS: `~/Library/Application

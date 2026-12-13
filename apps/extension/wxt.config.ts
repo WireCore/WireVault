@@ -11,11 +11,12 @@ import { wirelayer } from '@wirecore/wirelayer-recipes/vite';
 const e2eHosts = process.env.WIREVAULT_E2E_HOSTS?.split(',') ?? [];
 
 // Development and e2e builds for Chrome and Edge only: the public key that
-// fixes the extension id `ajipnaobnafjlgdloanihggglndkaled`, which the
-// desktop app's native messaging manifests allow
-// (apps/desktop/src-tauri/src/native_messaging/manifests.rs). Its private
-// key was never kept. Never in a store build: the stores refuse `key` and
-// give their own id (docs/releasing.md).
+// fixes the extension id `ajipnaobnafjlgdloanihggglndkaled`. Anyone can load
+// an extension with this key and so get this id; only debug builds of the
+// desktop app allow it in their native messaging manifests
+// (apps/desktop/src-tauri/src/native_messaging/manifests.rs), release builds
+// never. Never in a store build: the stores refuse `key` and give their own
+// id (docs/releasing.md).
 const DEV_KEY =
 	'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr2a2xq7aao/ZNKQ/QuHIMdYsORFq6SsxttYhCUJ6sVWq8BKS65ep8DFxWq/qZLZwL88AJukAIpdQXF1sSrpttQhWNDATuoGT1FDTmd0YWtHP46BBESjDvDymzTOmyv9N7uhkkBLPkaZNKE78QFY0dkv0xIphdcFkeKO9O4waVm48xQnY7rI9kV+Pklt/OjbZynzDS78mZb6XANx9KUAnhab5KMdN3xvJBXhzLF0u+/Xtj8L20yJ7C3sGNDaVU3sziuTnXZbqgE2yL7u9C+YTtkM5d/df4J7O3eE084hFfYO6QoczwnJSq6/uBQHeWam7ZV1/FX/VG4ivuAHGqW6V4QIDAQAB';
 

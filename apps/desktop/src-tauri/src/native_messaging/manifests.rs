@@ -1,6 +1,7 @@
 //! The host manifests that tell Chrome, Chromium, Edge and Firefox where the
 //! host `com.wirecore.wirevault` is (this binary) and which extensions may
-//! start it: only [`CHROMIUM_IDS`] and [`FIREFOX_IDS`].
+//! start it: only [`CHROMIUM_IDS`] and [`FIREFOX_IDS`], in debug builds also
+//! [`DEV_CHROMIUM_ID`].
 //!
 //! - Linux: `~/.config/{google-chrome,chromium,microsoft-edge}/NativeMessagingHosts/`
 //!   and `~/.mozilla/native-messaging-hosts/`;
@@ -22,10 +23,21 @@ use std::path::{Path, PathBuf};
 
 use super::HOST;
 
-/// Chromium extension ids: the development id of the public `key` in
-/// `apps/extension/wxt.config.ts`. The Chrome Web Store and Edge Add-ons ids
-/// are added here before a release (docs/releasing.md).
-pub const CHROMIUM_IDS: &[&str] = &["ajipnaobnafjlgdloanihggglndkaled"];
+/// Chromium extension ids: the Chrome Web Store and Edge Add-ons ids, added
+/// here once the stores assigned them (docs/releasing.md); none yet.
+pub const CHROMIUM_IDS: &[&str] = &[];
+/// The id of the public `key` in `apps/extension/wxt.config.ts`: anyone can
+/// load an extension with it, so only debug builds (dev and e2e) allow it.
+pub const DEV_CHROMIUM_ID: &str = "ajipnaobnafjlgdloanihggglndkaled";
+
+/// The Chromium ids this build allows.
+fn chromium_ids(debug: bool) -> Vec<&'static str> {
+    let mut ids = CHROMIUM_IDS.to_vec();
+    if debug {
+        ids.push(DEV_CHROMIUM_ID);
+    }
+    ids
+}
 /// Firefox add-on ids (`browser_specific_settings.gecko.id`).
 pub const FIREFOX_IDS: &[&str] = &["wirevault@wirecore.net"];
 
@@ -91,7 +103,7 @@ pub fn json(exe: &Path, firefox: bool) -> String {
     if firefox {
         manifest["allowed_extensions"] = FIREFOX_IDS.into();
     } else {
-        let origins: Vec<String> = CHROMIUM_IDS
+        let origins: Vec<String> = chromium_ids(cfg!(debug_assertions))
             .iter()
             .map(|id| format!("chrome-extension://{id}/"))
             .collect();
@@ -258,6 +270,15 @@ mod tests {
                 "allowed_extensions": ["wirevault@wirecore.net"],
             })
         );
+    }
+
+    #[test]
+    fn only_debug_builds_allow_the_development_id() {
+        assert!(!chromium_ids(false).contains(&DEV_CHROMIUM_ID));
+        assert_eq!(chromium_ids(false), CHROMIUM_IDS);
+        assert!(chromium_ids(true).contains(&DEV_CHROMIUM_ID));
+        // These tests are a debug build.
+        assert!(json(&exe(), false).contains(DEV_CHROMIUM_ID));
     }
 
     #[test]

@@ -152,8 +152,11 @@ refuses `host_permissions`, `localhost` and the test route).
 Extension ids for the desktop app: the host manifests of the desktop app
 allow only the ids in `CHROMIUM_IDS` and `FIREFOX_IDS`
 (`apps/desktop/src-tauri/src/native_messaging/manifests.rs`). Until now
-`CHROMIUM_IDS` holds only the development id of the `key` in the dev and e2e
-builds. Once the Chrome Web Store and Edge Add-ons have assigned the item ids
+`CHROMIUM_IDS` is empty: a release build admits no Chrome or Edge extension
+at all. The development id of the `key` in the dev and e2e builds
+(`DEV_CHROMIUM_ID`) is allowed in debug builds of the app only, never in a
+release: anyone can load an extension with that public key and get that id.
+Once the Chrome Web Store and Edge Add-ons have assigned the item ids
 (after the first upload), add both there and release the desktop app with
 them; otherwise the store builds cannot unlock through the app. The Firefox id
 is fixed (`wirevault@wirecore.net`). A store build never has `key` (the check
@@ -439,8 +442,9 @@ is refused. The `publish` job would already have failed on such a release.
 
 Before the first tag, with the extension uploaded once: put the item ids the
 Chrome Web Store and Edge Add-ons assigned into `CHROMIUM_IDS` in
-`apps/desktop/src-tauri/src/native_messaging/manifests.rs` (next to the
-development id), so the host manifests the app writes admit the store builds.
+`apps/desktop/src-tauri/src/native_messaging/manifests.rs` (empty until
+then; the development id stays out of it, debug builds add it on their own),
+so the host manifests the app writes admit the store builds.
 Without them the store extensions cannot pair with the app. The Firefox id
 `wirevault@wirecore.net` is already there.
 
@@ -526,8 +530,9 @@ the release issue; a failure blocks the final release.
     - disconnect: the wrap file and the Hello key are gone;
     - a second server with an account of the same id gets its own Hello key;
     - no `CO_E_NOTINITIALIZED` in the log.
-- **Browser extension** (Chrome, Edge, Firefox, store or e2e builds whose ids
-  the app knows): the host manifests are under
+- **Browser extension** (Firefox with any build; Chrome and Edge with the
+  store builds, or with the e2e build against a debug build of the app, the
+  only one that allows the development id): the host manifests are under
   `HKCU\Software\<browser>\NativeMessagingHosts\com.wirecore.wirevault`;
   pairing shows the same six digits in both and is confirmed in the app; the
   locked extension unlocks through the app ("Jedes Mal fragen" asks, "Gekoppelter
