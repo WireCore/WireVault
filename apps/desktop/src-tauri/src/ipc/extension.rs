@@ -131,12 +131,15 @@ pub async fn handle(
             *pairing = None;
             ipc.serves(&server, &user_id)?;
             let extension = decode(&public_key)?;
-            let private = frontend
-                .pairing_key(&server, &user_id)
-                .ok_or(ErrorCode::Unsupported)?;
             let mut nonce = [0u8; 32];
             getrandom::fill(&mut nonce).map_err(|_| ErrorCode::Denied)?;
+            // Slot and rate limit first: a refused request never reaches
+            // the keyring (a locked one would prompt every time).
             ipc.start_pairing()?;
+            let Some(private) = frontend.pairing_key(&server, &user_id) else {
+                ipc.pairings().open = false;
+                return Err(ErrorCode::Unsupported);
+            };
             let proposal = pairing.insert(Proposal {
                 ipc: ipc.clone(),
                 server,
@@ -434,10 +437,13 @@ mod tests {
         for _ in 0..MAX_PAIRINGS {
             offer(&ipc, &fake, &ours.public, &mut same).await;
         }
+        let reads = fake.keyring_reads.load(Ordering::Relaxed);
         assert_eq!(
             run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut same).await,
             Err(ErrorCode::Denied)
         );
+        // Refused before the keyring is read.
+        assert_eq!(fake.keyring_reads.load(Ordering::Relaxed), reads);
         assert!(fake.asked().is_empty());
     }
 
@@ -484,6 +490,8 @@ mod tests {
                 Err(ErrorCode::Unsupported)
             );
         }
+        // Without a keyring the slot is free again.
+        offer(&ipc, &fake, &ours.public, &mut None).await;
         // Not a key.
         let op = Op::ExtensionUnlock {
             public_key: "short".into(),
