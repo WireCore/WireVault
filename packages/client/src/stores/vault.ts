@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { cryptoApi } from '../crypto/cryptoApi';
 import { authClient } from '../lib/authClient';
+import { pageAutoLock } from '../lib/autoLock';
 import { ApiError, errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
 import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
@@ -179,7 +180,7 @@ export const useVaultStore = defineStore('vault', () => {
 		keyChanged.value = false;
 		rotateUnknown.value = false;
 		status.value = 'unlocked';
-		if (autoLock) startAutoLock();
+		if (autoLock && pageAutoLock()) startAutoLock();
 		useOrgsStore().start();
 	}
 

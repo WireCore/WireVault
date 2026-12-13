@@ -1,6 +1,7 @@
 import { setCryptoBackend, type CryptoBackend } from './crypto/cryptoApi';
 import { setTranslate } from './i18n';
 import { setAuthClient, type AuthClient } from './lib/authClient';
+import { setPageAutoLock } from './lib/autoLock';
 import {
 	setFetch,
 	setTransport,
@@ -40,6 +41,9 @@ export type ClientConfig = {
 	// (`lib/pendingQueue.ts`).
 	offlineEdits?: boolean;
 	pendingStore?: () => PendingStore;
+	// Unlocking starts the page's idle timer (default). The desktop app
+	// turns it off: Rust locks there.
+	autoLock?: boolean;
 };
 
 /// Configures the client once, before the stores are used.
@@ -48,6 +52,7 @@ export function createClient(config: ClientConfig) {
 	setFetch(config.fetch);
 	setOfflineUnlock(!!config.offlineUnlock);
 	setPendingStore((config.offlineEdits && config.pendingStore) || null);
+	setPageAutoLock(config.autoLock ?? true);
 	setUnauthenticatedHandler(config.onUnauthenticated);
 	if (config.onTwoFactorRequired)
 		setTwoFactorRequiredHandler(config.onTwoFactorRequired);
