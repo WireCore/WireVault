@@ -125,6 +125,17 @@ pub fn connect_url(server: &str, port: u16, state: &str, challenge: &str) -> Str
     format!("{server}/connect-desktop?port={port}&state={state}&challenge={challenge}")
 }
 
+/// `<server><path>` for the system browser, if `path` is a path and the
+/// result stays on the server's origin (no `//host`, `/\host`, scheme).
+pub fn web_app_url(server: &str, path: &str) -> Option<String> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    let base = Url::parse(server).ok()?;
+    let url = base.join(path).ok()?;
+    (url.origin() == base.origin()).then(|| url.to_string())
+}
+
 // ---- The callback -----------------------------------------------------------
 
 /// Why a request to the listener is not taken.
@@ -488,6 +499,22 @@ pub fn session_store(connection: State<'_, Connection>, token: String) -> Result
     Ok(secrets::store(&server, &token).is_ok())
 }
 
+/// Opens a page of the connected server's web app in the system browser
+/// (what needs a fresh cookie session). The WebView has no opener
+/// permission: this is the only way out, and only to that origin.
+#[tauri::command]
+pub fn open_web_app(
+    app: AppHandle,
+    connection: State<'_, Connection>,
+    path: String,
+) -> Result<(), String> {
+    let server = lock(&connection.server).clone().ok_or("not_connected")?;
+    let url = web_app_url(&server, &path).ok_or("address")?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| "browser".into())
+}
+
 /// Deletes the connected server's token.
 #[tauri::command]
 pub fn session_forget(connection: State<'_, Connection>) {
@@ -548,6 +575,41 @@ mod tests {
                 "https://vault.example/connect-desktop?port=4321&state={STATE}&challenge={CHALLENGE}"
             )
         );
+    }
+
+    #[test]
+    fn the_web_app_opens_at_a_path_of_the_connected_server() {
+        for (server, path, url) in [
+            (
+                "https://vault.example",
+                "/settings",
+                "https://vault.example/settings",
+            ),
+            ("https://vault.example", "/", "https://vault.example/"),
+            (
+                "http://localhost:8080",
+                "/orgs/o1?tab=members",
+                "http://localhost:8080/orgs/o1?tab=members",
+            ),
+        ] {
+            assert_eq!(web_app_url(server, path).as_deref(), Some(url), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_web_app_never_opens_another_origin() {
+        for path in [
+            "https://evil.example/",
+            "//evil.example/settings",
+            "/\\evil.example/settings",
+            "\\\\evil.example",
+            "javascript:alert(1)",
+            "settings",
+            "",
+            "http://vault.example/settings",
+        ] {
+            assert_eq!(web_app_url("https://vault.example", path), None, "{path}");
+        }
     }
 
     #[test]

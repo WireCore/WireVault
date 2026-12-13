@@ -651,3 +651,12 @@ test('signing out goes through the injected host', async () => {
 	expect(hostSignOut).toHaveBeenCalledOnce();
 	expect(out).not.toHaveBeenCalled();
 });
+
+test('the header names the account only when its email is known (the desktop app knows only the id)', async () => {
+	const { wrapper } = await mountVault();
+	expect(wrapper.text()).toContain('Signed in as a@b.c');
+	wrapper.unmount();
+	useSessionStore().user = { id: 'u1', email: '' };
+	const desktop = await mountVault();
+	expect(desktop.wrapper.text()).not.toContain('Signed in as');
+});

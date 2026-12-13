@@ -1,0 +1,40 @@
+<script setup lang="ts">
+	import { ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { Checkbox, Field, Input } from '@wirecore/wirelayer-vue';
+	import { autoLockMinutes, setAutoLockMinutes } from '../autoLock';
+	import { session } from '../session';
+
+	// Shown only while connected: server and account are set.
+	const { t } = useI18n();
+	const account = { server: session.server!, userId: session.userId! };
+	const stored = autoLockMinutes(account);
+	const minutes = ref(String(stored || 15));
+	const onlyOnQuit = ref(stored === 0);
+
+	// An invalid number keeps the stored value.
+	watch([minutes, onlyOnQuit], ([value, quit]) =>
+		setAutoLockMinutes(account, quit ? 0 : Number(value))
+	);
+</script>
+
+<template>
+	<section class="flex flex-col gap-3">
+		<h2 class="text-lg font-semibold">
+			{{ t('desktopSettings.autoLock.title') }}
+		</h2>
+		<Field :label="t('desktopSettings.autoLock.minutes')">
+			<Input
+				v-model="minutes"
+				type="number"
+				min="1"
+				max="240"
+				:disabled="onlyOnQuit"
+				data-testid="auto-lock"
+			/>
+		</Field>
+		<Checkbox v-model:checked="onlyOnQuit" data-testid="auto-lock-quit">{{
+			t('desktopSettings.autoLock.quit')
+		}}</Checkbox>
+	</section>
+</template>

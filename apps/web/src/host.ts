@@ -1,5 +1,5 @@
-import type { InjectionKey } from 'vue';
-import type { Router } from 'vue-router';
+import { inject, type InjectionKey } from 'vue';
+import { useRouter, type Router } from 'vue-router';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { postEndSession } from './endSession';
 
@@ -28,3 +28,9 @@ export function createWebHost(router: Router): AppHost {
 		},
 	};
 }
+
+/// The host in a component: the provided one, or the web app's (tests mount
+/// views without one). In the desktop app, what needs a fresh cookie session
+/// or `/api/auth` opens the web app instead (`OpenInWebApp`).
+export const useAppHost = (): AppHost =>
+	inject(appHostKey, () => createWebHost(useRouter()), true);

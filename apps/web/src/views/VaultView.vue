@@ -367,8 +367,9 @@
 				class="flex w-full items-center justify-between gap-2 px-4 py-2"
 			>
 				<span class="font-semibold">{{ t('app.name') }}</span>
-				<span class="text-sm">{{
-					t('home.signedInAs', { email: session.user?.email })
+				<!-- The desktop app knows the account's id only. -->
+				<span v-if="session.user?.email" class="text-sm">{{
+					t('home.signedInAs', { email: session.user.email })
 				}}</span>
 				<div class="flex gap-2">
 					<Button variant="secondary" @click="vault.lock()">{{

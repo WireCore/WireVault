@@ -851,5 +851,13 @@
 		"connect": "Connect desktop app",
 		"done": "Going back to the desktop app. You can close this tab.",
 		"invalid": "This link is not valid. Start connecting again from the WireVault desktop app."
+	},
+	"host": {
+		"openWebApp": "Open in the web app",
+		"orgManage": "You manage members, roles and invitations in the web app.",
+		"orgSettings": "You change the policies, the provisioner and leaving or deleting the organisation in the web app.",
+		"orgCreate": "You create a new organisation in the web app.",
+		"approve": "Approve in the web app",
+		"giveUp": "Give up in the web app"
 	}
 }

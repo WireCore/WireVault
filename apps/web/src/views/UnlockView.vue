@@ -9,6 +9,8 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import OpenInWebApp from '../components/OpenInWebApp.vue';
+	import { useAppHost } from '../host';
 	import { returnTo } from '../lib/returnTo';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 
@@ -16,6 +18,7 @@
 	const route = useRoute();
 	const router = useRouter();
 	const vault = useVaultStore();
+	const desktop = useAppHost().kind === 'desktop';
 
 	const password = ref('');
 	const error = ref('');
@@ -86,7 +89,12 @@
 			}}</Button>
 		</form>
 		<template #footer>
-			<RouterLink :to="{ name: 'recover' }">{{
+			<OpenInWebApp
+				v-if="desktop"
+				path="/recover"
+				:label="t('vault.forgot')"
+			/>
+			<RouterLink v-else :to="{ name: 'recover' }">{{
 				t('vault.forgot')
 			}}</RouterLink>
 		</template>

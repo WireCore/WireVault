@@ -8,6 +8,8 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
+	import OpenInWebApp from '../OpenInWebApp.vue';
+	import { useAppHost } from '../../host';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import type { MemberDto } from '@wirevault/client/lib/orgApi';
 	import {
@@ -30,6 +32,8 @@
 	const errorText = useOrgErrorText();
 	const vault = useVaultStore();
 	const recovery = useRecoveryStore();
+	// Approving needs a fresh cookie session.
+	const desktop = useAppHost().kind === 'desktop';
 
 	const list = ref<RecoveryRequestDto[]>([]);
 	const error = ref('');
@@ -114,7 +118,12 @@
 					<td><FormatDateTime :value="r.createdAt" /></td>
 					<td><Fingerprint :public-key="r.userKey.publicKey" /></td>
 					<td v-if="r.userId !== userId" class="flex gap-2">
-						<Button :loading="busy" @click="approve(r)">{{
+						<OpenInWebApp
+							v-if="desktop"
+							:path="`/orgs/${orgId}`"
+							:label="t('host.approve')"
+						/>
+						<Button v-else :loading="busy" @click="approve(r)">{{
 							t('recovery.approve')
 						}}</Button>
 						<Button
