@@ -2798,9 +2798,11 @@ the single-instance hand-over and any window: it connects to the desktop
 socket and relays. Browser to host: a 4-byte length in native byte order (all
 supported systems: little-endian), then the JSON; at most 64 KiB, a longer
 message ends the host. Each message becomes one compact line on the socket,
-each answer line a message back. Only `hello` and `extension.*` pass; the
-host itself answers anything else `unsupported`. Without a socket (the app
-not running, both switches off) the host ends at once with code 1.
+each answer line a message back, strictly in turn: the host sends the next
+message only once the answer to the last is back. Only `hello` and
+`extension.*` pass; the host itself answers anything else `unsupported`.
+Without a socket (the app not running, both switches off) the host ends at
+once with code 1.
 
 Manifests (only the configured ids: `CHROMIUM_IDS` and `FIREFOX_IDS` in
 `apps/desktop/src-tauri/src/native_messaging/manifests.rs`; the development

@@ -5,7 +5,6 @@
 //! A frame longer than a request line ([`MAX_LINE`]) ends the relay.
 
 use std::io::{self, BufRead, Read, Write};
-use std::sync::Mutex;
 
 use desktop_ipc::{ErrorCode, MAX_LINE, Rejected, Response};
 
@@ -57,37 +56,32 @@ pub fn forward(frame: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
     Ok(line)
 }
 
-/// Browser → app until the browser closes the port.
-pub fn requests(
+/// Browser → app → browser, one message at a time, until the browser
+/// closes the port or the app its connection. Strictly in turn: the app
+/// answers each request in order, every extension flow waits for one answer
+/// before its next request, and on Windows the pipe is synchronous, where a
+/// read still waiting holds up any write on the same handle.
+pub fn relay(
     mut input: impl Read,
-    mut socket: impl Write,
-    output: &Mutex<impl Write>,
+    mut output: impl Write,
+    mut answers: impl BufRead,
+    mut requests: impl Write,
 ) -> io::Result<()> {
+    let mut line = Vec::new();
     while let Some(frame) = read_frame(&mut input)? {
         match forward(&frame) {
-            Ok(line) => {
-                socket.write_all(&line)?;
-                socket.flush()?;
+            Ok(request) => {
+                requests.write_all(&request)?;
+                requests.flush()?;
+                line.clear();
+                if answers.read_until(b'\n', &mut line)? == 0 {
+                    // The app went away: the browser sees the port close.
+                    return Ok(());
+                }
+                write_frame(&mut output, line.trim_ascii_end())?;
             }
-            Err(answer) => {
-                let mut output = output.lock().unwrap_or_else(|e| e.into_inner());
-                write_frame(&mut *output, &answer)?;
-            }
+            Err(refusal) => write_frame(&mut output, &refusal)?,
         }
-    }
-    Ok(())
-}
-
-/// App → browser until the app closes the connection.
-pub fn answers(mut socket: impl BufRead, output: &Mutex<impl Write>) -> io::Result<()> {
-    let mut line = Vec::new();
-    while socket.read_until(b'\n', &mut line)? > 0 {
-        let answer = line.trim_ascii_end();
-        if !answer.is_empty() {
-            let mut output = output.lock().unwrap_or_else(|e| e.into_inner());
-            write_frame(&mut *output, answer)?;
-        }
-        line.clear();
     }
     Ok(())
 }
@@ -95,43 +89,38 @@ pub fn answers(mut socket: impl BufRead, output: &Mutex<impl Write>) -> io::Resu
 /// Host mode: connects to the app's socket and relays; 1 when the app is
 /// not there (not running, or its socket switched off).
 pub fn run() -> i32 {
-    let Some((reader, writer)) = connect() else {
+    let Some(socket) = connect() else {
         return 1;
     };
-    let output = std::sync::Arc::new(Mutex::new(io::stdout()));
-    let to_browser = output.clone();
-    std::thread::spawn(move || {
-        let _ = answers(io::BufReader::new(reader), &to_browser);
-        // The app went away: the browser sees the port close.
-        std::process::exit(0);
-    });
-    let _ = requests(io::stdin().lock(), writer, &output);
+    let _ = relay(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        io::BufReader::new(&socket),
+        &socket,
+    );
     0
 }
 
 #[cfg(unix)]
-fn connect() -> Option<(impl Read + Send + 'static, impl Write)> {
-    let path = crate::ipc::listener::address()?;
-    let stream = std::os::unix::net::UnixStream::connect(path).ok()?;
-    Some((stream.try_clone().ok()?, stream))
+fn connect() -> Option<std::os::unix::net::UnixStream> {
+    std::os::unix::net::UnixStream::connect(crate::ipc::listener::address()?).ok()
 }
 
 /// The named pipe opens as a file (as the example client does).
 #[cfg(windows)]
-fn connect() -> Option<(impl Read + Send + 'static, impl Write)> {
-    let path = crate::ipc::listener::address()?;
-    let pipe = std::fs::OpenOptions::new()
+fn connect() -> Option<std::fs::File> {
+    std::fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(path)
-        .ok()?;
-    Some((pipe.try_clone().ok()?, pipe))
+        .open(crate::ipc::listener::address()?)
+        .ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    use std::cell::RefCell;
     use std::io::Cursor;
 
     fn frame(value: &Value) -> Vec<u8> {
@@ -175,6 +164,80 @@ mod tests {
         );
     }
 
+    /// The app on a pipe that serves one operation at a time, as Windows
+    /// does for a synchronous handle: a read before its request would wait
+    /// forever (and hold up the write that request needs), a write while an
+    /// answer is unread would run beside a read. Both fail here instead.
+    #[derive(Default)]
+    struct App(RefCell<(Vec<Value>, Vec<u8>)>);
+
+    impl Read for &App {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let answer = &mut self.0.borrow_mut().1;
+            assert!(!answer.is_empty(), "read before the request: deadlock");
+            let n = buf.len().min(answer.len());
+            buf[..n].copy_from_slice(&answer[..n]);
+            answer.drain(..n);
+            Ok(n)
+        }
+    }
+
+    impl Write for &App {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let (requests, answer) = &mut *self.0.borrow_mut();
+            assert!(answer.is_empty(), "write while an answer waits");
+            let request: Value = serde_json::from_slice(buf).unwrap();
+            *answer =
+                format!("{}\n", json!({ "v": 1, "id": request["id"], "ok": true })).into_bytes();
+            requests.push(request);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn run_app(input: Vec<u8>) -> (Vec<Value>, Vec<Value>) {
+        let app = App::default();
+        let mut output = Vec::new();
+        relay(
+            Cursor::new(input),
+            &mut output,
+            io::BufReader::new(&app),
+            &app,
+        )
+        .unwrap();
+        (app.0.into_inner().0, frames(&output))
+    }
+
+    #[test]
+    fn each_request_is_answered_before_the_next_goes_out() {
+        let mut input = Vec::new();
+        for value in [
+            json!({ "v": 1, "id": 1, "op": "extension.pair", "publicKey": "k" }),
+            json!({ "v": 1, "id": 2, "op": "list" }),
+            json!({ "v": 1, "id": 3, "op": "extension.reveal", "nonce": "n" }),
+            json!({ "v": 1, "id": 4, "op": "extension.paired" }),
+        ] {
+            input.extend(frame(&value));
+        }
+        let (requests, answers) = run_app(input);
+        assert_eq!(
+            requests.iter().map(|r| r["id"].clone()).collect::<Vec<_>>(),
+            [json!(1), json!(3), json!(4)]
+        );
+        assert_eq!(
+            answers,
+            [
+                json!({ "v": 1, "id": 1, "ok": true }),
+                json!({ "v": 1, "id": 2, "ok": false, "error": "unsupported" }),
+                json!({ "v": 1, "id": 3, "ok": true }),
+                json!({ "v": 1, "id": 4, "ok": true }),
+            ]
+        );
+    }
+
     #[test]
     fn only_hello_and_the_extensions_ops_reach_the_app() {
         let mut input = Vec::new();
@@ -191,27 +254,23 @@ mod tests {
         }
         input.extend(7u32.to_ne_bytes());
         input.extend(b"no json");
-        let mut socket = Vec::new();
-        let output = Mutex::new(Vec::new());
-        requests(Cursor::new(input), &mut socket, &output).unwrap();
-        let lines: Vec<Value> = String::from_utf8(socket)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+        let (requests, answers) = run_app(input);
         assert_eq!(
-            lines.iter().map(|l| l["id"].clone()).collect::<Vec<_>>(),
+            requests.iter().map(|r| r["id"].clone()).collect::<Vec<_>>(),
             [json!(1), json!(4), json!(6)]
         );
         // The value with a line break inside still is one line.
-        assert_eq!(lines[2]["publicKey"], "a\nb");
+        assert_eq!(requests[2]["publicKey"], "a\nb");
         assert_eq!(
-            frames(&output.into_inner().unwrap()),
+            answers,
             [
+                json!({ "v": 1, "id": 1, "ok": true }),
                 json!({ "v": 1, "id": 2, "ok": false, "error": "unsupported" }),
                 json!({ "v": 1, "id": 3, "ok": false, "error": "unsupported" }),
+                json!({ "v": 1, "id": 4, "ok": true }),
                 json!({ "v": 1, "id": 5, "ok": false, "error": "unsupported" }),
                 json!({ "v": 1, "id": null, "ok": false, "error": "bad_request" }),
+                json!({ "v": 1, "id": 6, "ok": true }),
                 json!({ "v": 1, "id": null, "ok": false, "error": "bad_request" }),
             ]
         );
@@ -221,24 +280,36 @@ mod tests {
     fn a_frame_too_long_ends_the_relay() {
         let mut input = (MAX_LINE as u32 + 1).to_ne_bytes().to_vec();
         input.extend(vec![b' '; MAX_LINE + 1]);
-        let output = Mutex::new(Vec::new());
+        let mut output = Vec::new();
         let mut socket = Vec::new();
-        assert!(requests(Cursor::new(input), &mut socket, &output).is_err());
+        assert!(relay(Cursor::new(input), &mut output, &b""[..], &mut socket).is_err());
         assert!(socket.is_empty());
+        assert!(output.is_empty());
     }
 
     #[test]
-    fn the_apps_answer_lines_become_frames() {
-        let output = Mutex::new(Vec::new());
-        let lines = "{\"v\":1,\"id\":1,\"ok\":true,\"locked\":true}\n{\"v\":1,\"id\":2,\"ok\":false,\"error\":\"denied\"}\n";
-        answers(Cursor::new(lines), &output).unwrap();
+    fn the_apps_answer_line_becomes_a_frame_and_its_end_ends_the_relay() {
+        let mut input = frame(&json!({ "v": 1, "id": 1, "op": "extension.lock" }));
+        input.extend(frame(&json!({ "v": 1, "id": 2, "op": "hello" })));
+        input.extend(frame(&json!({ "v": 1, "id": 3, "op": "hello" })));
+        let answers = "{\"v\":1,\"id\":1,\"ok\":true,\"locked\":true}\r\n{\"v\":1,\"id\":2,\"ok\":false,\"error\":\"denied\"}\n";
+        let (mut output, mut socket) = (Vec::new(), Vec::new());
+        relay(
+            Cursor::new(input),
+            &mut output,
+            answers.as_bytes(),
+            &mut socket,
+        )
+        .unwrap();
         assert_eq!(
-            frames(&output.into_inner().unwrap()),
+            frames(&output),
             [
                 json!({ "v": 1, "id": 1, "ok": true, "locked": true }),
                 json!({ "v": 1, "id": 2, "ok": false, "error": "denied" }),
             ]
         );
+        // The third went out, found the app gone, and the relay ended.
+        assert_eq!(String::from_utf8(socket).unwrap().lines().count(), 3);
     }
 
     #[test]
