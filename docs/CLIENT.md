@@ -2869,7 +2869,8 @@ extension reveals `nE` before it sees `nD`, so neither side can choose its
 nonce to fit a code. Someone posing as the extension learns the app's code
 only with the reveal, which already shows the dialog, and the slot and rate
 limit keep restarts from searching for a code that matches the extension's
-(10^6 codes against 5 tries a minute, each one a dialog). Someone posing as
+(10^6 codes against 5 tries a minute; a try that learns a code has shown a
+dialog, one dropped before the reveal learns none). Someone posing as
 the app is bound by its commitment.
 
 The app keeps its pairings per account and device in its WebView storage and
