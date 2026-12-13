@@ -18,7 +18,6 @@
 		"errors": {
 			"address": "Das ist keine gültige Server-Adresse. Nutze https, http nur für diesen Rechner oder dein eigenes Netz.",
 			"timeout": "Die Zeit ist abgelaufen. Starte das Verbinden noch einmal.",
-			"flooded": "Zu viele fremde Anfragen an die App. Starte das Verbinden noch einmal.",
 			"browser": "Der Browser ließ sich nicht öffnen.",
 			"failed": "Das Verbinden ist fehlgeschlagen. Versuche es noch einmal."
 		}
