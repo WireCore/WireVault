@@ -2,7 +2,7 @@ import { FastifyRequest } from 'fastify';
 import prisma from 'database';
 import { isWireCloud, pastWireCloudCap } from 'globals';
 import { auth } from 'lib/auth';
-import { isExtensionSession } from 'lib/extension';
+import { isClientSession } from 'lib/clientSession';
 import { provenKeyId } from 'services/KeyProofService';
 import { assertSecondFactor } from 'services/TwoFactorPolicyService';
 import { FRESH_MS } from 'lib/passkey';
@@ -77,13 +77,14 @@ export async function requireUser(request: FastifyRequest): Promise<string> {
 }
 
 /// Like `requireUser`, but the sign-in must be at most 10 minutes old. An
-/// extension session was opened, not signed in: it never counts as fresh.
+/// extension or desktop session was opened, not signed in: it never counts
+/// as fresh.
 export async function requireFreshUser(
 	request: FastifyRequest
 ): Promise<string> {
 	const { user, session: current } = await session(request);
 	if (
-		isExtensionSession(current) ||
+		isClientSession(current) ||
 		Date.now() - new Date(current.createdAt).getTime() > FRESH_MS
 	) {
 		throw new HttpError(403, ErrorCodes.AUTH_REAUTH_REQUIRED);

@@ -4,6 +4,7 @@
 	import { Alert, Button, Spinner } from '@wirecore/wirelayer-vue';
 	import {
 		describeAgent,
+		isDesktopAgent,
 		isExtensionAgent,
 		listSessions,
 		revokeOtherSessions,
@@ -40,8 +41,11 @@
 	const revoke = (id: string) => guarded(() => revokeSession(id));
 	const device = (item: SessionDto) => {
 		const agent = describeAgent(item.userAgent) || t('sessions.unknown');
-		return isExtensionAgent(item.userAgent)
-			? t('sessions.extension', { device: agent })
+		if (isExtensionAgent(item.userAgent)) {
+			return t('sessions.extension', { device: agent });
+		}
+		return isDesktopAgent(item.userAgent)
+			? t('sessions.desktop', { device: agent })
 			: agent;
 	};
 	const signedIn = (item: SessionDto) =>

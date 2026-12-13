@@ -97,6 +97,8 @@ export enum ErrorCodes {
 	// Sessions
 	SESSION_NOT_FOUND = 'S-NF',
 	SESSION_CURRENT = 'S-CUR',
+	// Desktop connect code: unknown, expired, used or wrong verifier
+	DESKTOP_CODE = 'DC-CODE',
 	// WireCloud mode
 	WIRECLOUD_MANAGED = 'WC-MG',
 	WIRECLOUD_SUSPENDED = 'WC-SUS',

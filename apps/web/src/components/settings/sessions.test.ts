@@ -108,6 +108,17 @@ test('an extension session is named as such', async () => {
 	expect(items[2].text()).toContain('WireVault extension (Unknown device)');
 });
 
+test('a desktop session is named as such', async () => {
+	api.listSessions.mockResolvedValue([
+		row('a', true, FIREFOX),
+		row('b', false, 'WireVault desktop'),
+	]);
+	const wrapper = await mountList();
+	const items = wrapper.findAll('[data-testid="session"]');
+	expect(items[0].text()).not.toContain('desktop');
+	expect(items[1].text()).toContain('WireVault desktop app (Unknown device)');
+});
+
 test('user agent shows browser and system coarsely', () => {
 	expect(
 		describeAgent(

@@ -23,17 +23,17 @@ model InstanceSetting {
 // The four models below are the tables better-auth reads and writes
 // (`src/lib/auth.ts`); the field names are its own.
 model User {
-  id               String            @id
-  name             String            @db.Text
-  email            String            @db.VarChar(255)
-  emailVerified    Boolean           @default(false)
-  image            String?           @db.Text
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  id               String               @id
+  name             String               @db.Text
+  email            String               @db.VarChar(255)
+  emailVerified    Boolean              @default(false)
+  image            String?              @db.Text
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
   /// `admin` for the first account of the instance, `user` for everyone else.
-  instanceRole     String            @default("user") @db.VarChar(16)
+  instanceRole     String               @default("user") @db.VarChar(16)
   /// Language of this account's mails: `en` or `de`.
-  locale           String            @default("en") @db.VarChar(8)
+  locale           String               @default("en") @db.VarChar(8)
   sessions         Session[]
   accounts         Account[]
   keys             UserKeys?
@@ -43,7 +43,7 @@ model User {
   folders          Folder[]
   itemMetas        ItemUserMeta[]
   /// Set by better-auth's `twoFactor` plugin once the authenticator is confirmed.
-  twoFactorEnabled Boolean           @default(false)
+  twoFactorEnabled Boolean              @default(false)
   twoFactor        TwoFactor?
   passkeys         Passkey[]
   memberships      Member[]
@@ -51,11 +51,12 @@ model User {
   teamMemberships  TeamMember[]
   /// Set for an org's provisioner (a service account without login data);
   /// null for a normal account. At most one per organisation.
-  serviceOrgId     String?           @unique
-  serviceOrg       Organization?     @relation(fields: [serviceOrgId], references: [id], onDelete: Cascade)
+  serviceOrgId     String?              @unique
+  serviceOrg       Organization?        @relation(fields: [serviceOrgId], references: [id], onDelete: Cascade)
   wcPlan           WcPlan?
   wcSeatRefusals   WcSeatRefusal[]
   serviceTokens    ServiceToken[]
+  desktopCodes     DesktopConnectCode[]
 
   @@unique([email])
 }
@@ -220,6 +221,22 @@ model UserKeyWrap {
   createdAt DateTime  @default(now())
 
   @@index([userId, type])
+}
+
+/// A one-time code for connecting the desktop app (phase 4), bound to the
+/// app's PKCE challenge. Only the SHA-256 of the code is stored; it is
+/// deleted at its first exchange, whatever the outcome.
+model DesktopConnectCode {
+  id        String   @id @default(uuid())
+  codeHash  Bytes    @unique @db.Binary(32)
+  /// base64url SHA-256 of the app's verifier.
+  challenge String   @db.Char(43)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 /// A pending proof-of-possession challenge. Only the SHA-256 of the expected

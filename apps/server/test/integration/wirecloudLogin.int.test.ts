@@ -25,7 +25,7 @@ vi.mock('services/WireCloudSyncService', async (importOriginal) => {
 	return { ...actual, applyContract: vi.fn(actual.applyContract) };
 });
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import prisma from '../../src/database';
 import { auth } from '../../src/lib/auth';
 import { sendMail } from '../../src/lib/mailer';
@@ -513,6 +513,40 @@ test('an extension session older than 12 hours is refused and deleted', async ()
 	const opened = await call('POST', '/api/v1/extension/sessions', {
 		remoteAddress: next(),
 		headers: { cookie: signedIn.cookie },
+	});
+	expect(opened.statusCode).toBe(201);
+	const { token, sessionId } = opened.json<{
+		token: string;
+		sessionId: string;
+	}>();
+	const keys = () =>
+		call('GET', '/api/v1/keys/me', {
+			headers: { authorization: `Bearer ${token}` },
+		});
+	expect((await keys()).statusCode).toBe(404);
+
+	await prisma.session.update({
+		where: { id: sessionId },
+		data: { createdAt: new Date(Date.now() - 12 * 3600_000 - 60_000) },
+	});
+	const refused = await keys();
+	expect([refused.statusCode, refused.json().code]).toEqual([401, 'A-NA']);
+	expect(await prisma.session.count({ where: { id: sessionId } })).toBe(0);
+});
+
+test('a desktop session older than 12 hours is refused and deleted', async () => {
+	const signedIn = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const verifier = randomBytes(32).toString('base64url');
+	const challenge = createHash('sha256').update(verifier).digest('base64url');
+	const asked = await call('POST', '/api/v1/desktop/codes', {
+		remoteAddress: next(),
+		headers: { cookie: signedIn.cookie },
+		payload: { challenge },
+	});
+	expect(asked.statusCode).toBe(201);
+	const opened = await call('POST', '/api/v1/desktop/sessions', {
+		remoteAddress: next(),
+		payload: { code: asked.json<{ code: string }>().code, verifier },
 	});
 	expect(opened.statusCode).toBe(201);
 	const { token, sessionId } = opened.json<{

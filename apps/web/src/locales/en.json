@@ -752,7 +752,8 @@
 		"revoke": "End session",
 		"revokeNamed": "End session: {device}, signed in {date}",
 		"revokeOthers": "End all other sessions",
-		"extension": "WireVault extension ({device})"
+		"extension": "WireVault extension ({device})",
+		"desktop": "WireVault desktop app ({device})"
 	},
 	"types": {
 		"title": "Custom types",
