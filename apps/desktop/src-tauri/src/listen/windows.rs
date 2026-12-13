@@ -4,10 +4,12 @@ use std::ffi::{OsString, c_void};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
+use std::time::Duration;
 
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::task::JoinSet;
 use windows_sys::Win32::Foundation::{CloseHandle, FALSE, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -22,7 +24,46 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 
-use super::{Peer, pipe_sddl};
+use super::{MAX_CONNECTIONS, Peer, Running, pipe_sddl};
+
+pub type Stream = NamedPipeServer;
+
+/// Serves the pipe `path` with `serve` until the returned [`Running`] is
+/// dropped, one instance after the other; at most [`MAX_CONNECTIONS`]
+/// clients at once, one more is closed at once.
+pub fn start<S, F>(path: &Path, serve: S) -> Result<Running, &'static str>
+where
+    S: Fn(Stream, Peer) -> F + Send + 'static,
+    F: Future<Output = ()> + Send + 'static,
+{
+    let name = path.to_string_lossy().into_owned();
+    // The first instance fails if the pipe exists: another process has it.
+    let mut server = pipe(&name, true).map_err(|error| match error.kind() {
+        io::ErrorKind::PermissionDenied => "in_use",
+        _ => "failed",
+    })?;
+    let task = tokio::spawn(async move {
+        let mut connections = JoinSet::new();
+        loop {
+            let connected = server.connect().await;
+            // The next client's instance, before this one is handed on.
+            let Ok(next) = pipe(&name, false) else {
+                eprintln!("listener: no new instance of {name}, stopped");
+                return;
+            };
+            let client = std::mem::replace(&mut server, next);
+            while connections.try_join_next().is_some() {}
+            if connected.is_err() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            } else if connections.len() < MAX_CONNECTIONS {
+                let peer = pipe_peer(&client);
+                connections.spawn(serve(client, peer));
+            }
+            // Over the bound, `client` is dropped here: closed.
+        }
+    });
+    Ok(Running { task })
+}
 
 /// One instance of the pipe `name` with a DACL for the own user only, local
 /// clients only. `first`: the first instance, which fails if the pipe exists

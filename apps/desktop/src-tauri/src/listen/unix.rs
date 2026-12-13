@@ -5,9 +5,14 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use tokio::net::{UnixListener, UnixStream};
+use std::time::Duration;
 
-use super::Peer;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::task::JoinSet;
+
+use super::{MAX_CONNECTIONS, Peer, Running};
+
+pub type Stream = UnixStream;
 
 #[derive(Debug)]
 pub enum BindError {
@@ -64,6 +69,45 @@ pub fn bind(path: &Path) -> Result<(UnixListener, SocketFile), BindError> {
     Ok((listener, file))
 }
 
+/// Binds `path` and serves each client with `serve` until the returned
+/// [`Running`] is dropped; at most [`MAX_CONNECTIONS`] at once, one more is
+/// closed at once. Errors as `Status::error`.
+pub fn start<S, F>(path: &Path, serve: S) -> Result<Running, &'static str>
+where
+    S: Fn(Stream, Peer) -> F + Send + 'static,
+    F: Future<Output = ()> + Send + 'static,
+{
+    let (listener, file) = bind(path).map_err(|error| match error {
+        BindError::InUse => "in_use",
+        BindError::Foreign(path) => {
+            eprintln!("listener: {} is not ours, left alone", path.display());
+            "foreign"
+        }
+        BindError::Io(error) => {
+            eprintln!("listener: {}: {error}", path.display());
+            "failed"
+        }
+    })?;
+    let task = tokio::spawn(async move {
+        let mut connections = JoinSet::new();
+        loop {
+            let accepted = listener.accept().await;
+            while connections.try_join_next().is_some() {}
+            match accepted {
+                Ok((stream, _)) if connections.len() < MAX_CONNECTIONS => {
+                    let peer = peer(&stream);
+                    connections.spawn(serve(stream, peer));
+                }
+                // Over the bound: dropped, so closed.
+                Ok(_) => {}
+                // Out of file handles and the like: again a little later.
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    });
+    Ok(Running { task, _file: file })
+}
+
 fn ours(meta: &Metadata, own: u32) -> bool {
     meta.file_type().is_socket() && meta.uid() == own
 }
@@ -116,7 +160,7 @@ fn from_proc(pid: u32, proc: &Path) -> Peer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::unix::net::UnixListener as StdListener;
 
@@ -206,6 +250,57 @@ mod tests {
             Err(BindError::Foreign(_))
         ));
         assert!(path.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Opens [`MAX_CONNECTIONS`] clients that each get an answer to
+    /// `request`, then checks that one more is closed without one, and that
+    /// a place freed is taken again. The clients stay open.
+    pub async fn fill(path: &Path, request: &[u8]) -> Vec<UnixStream> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        async fn answered(path: &Path, request: &[u8]) -> Option<UnixStream> {
+            let mut client = UnixStream::connect(path).await.unwrap();
+            client.write_all(request).await.ok()?;
+            let mut first = [0];
+            let read = tokio::time::timeout(Duration::from_secs(5), client.read(&mut first));
+            matches!(read.await.expect("answered or closed"), Ok(1)).then_some(client)
+        }
+        let mut clients = Vec::new();
+        for i in 0..MAX_CONNECTIONS {
+            clients.push(
+                answered(path, request)
+                    .await
+                    .unwrap_or_else(|| panic!("{i}")),
+            );
+        }
+        assert!(
+            answered(path, request).await.is_none(),
+            "one more is closed"
+        );
+        // Its connection ends; the listener counts it gone on the next accept.
+        drop(clients.pop());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        clients.push(answered(path, request).await.expect("a freed place"));
+        clients
+    }
+
+    #[tokio::test]
+    async fn at_most_max_connections_are_served_at_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = temp("bound");
+        let path = dir.join("x.sock");
+        // Answers one byte to anything, then holds the connection.
+        let running = start(&path, |mut stream, _| async move {
+            let mut buf = [0; 16];
+            while matches!(stream.read(&mut buf).await, Ok(1..)) {
+                let _ = stream.write_all(b"!").await;
+            }
+        })
+        .unwrap();
+        let clients = fill(&path, b"?").await;
+        assert_eq!(clients.len(), MAX_CONNECTIONS);
+        drop(running);
+        assert!(!path.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

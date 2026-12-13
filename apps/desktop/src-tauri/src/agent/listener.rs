@@ -5,27 +5,10 @@
 //! `agent_enable(false)` or the app ends.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
-use std::time::Duration;
+use std::sync::Arc;
 
-use tokio::task::{JoinHandle, JoinSet};
-
-use super::{Agent, Frontend, Status, serve};
-use crate::listen;
-
-/// The accept loop and the socket file; dropping it stops the loop and its
-/// connections and removes the file.
-pub struct Running {
-    task: JoinHandle<()>,
-    #[cfg(unix)]
-    _file: listen::SocketFile,
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
+use super::{Agent, Frontend, serve};
+use crate::listen::{self, Running, Status};
 
 #[cfg(unix)]
 fn address() -> Option<PathBuf> {
@@ -38,95 +21,19 @@ fn address() -> Option<PathBuf> {
 }
 
 pub fn enable(agent: &Arc<Agent>, frontend: Arc<dyn Frontend>, on: bool) -> Status {
-    let mut running = agent.running.lock().unwrap_or_else(PoisonError::into_inner);
-    let address = address();
-    let shown = address.as_ref().map(|a| a.display().to_string());
-    let mut error = None;
-    if !on {
-        *running = None;
-    } else if running.is_none() {
-        match address.as_ref().map(|a| start(agent.clone(), frontend, a)) {
-            Some(Ok(started)) => *running = Some(started),
-            Some(Err(e)) => error = Some(e),
-            None => error = Some("failed"),
-        }
-        if let Some(error) = error {
-            eprintln!("ssh agent: not started at {shown:?}: {error}");
-        }
-    }
-    Status {
-        running: running.is_some(),
-        address: shown,
-        error,
-    }
+    listen::enable(&agent.running, address(), on, |path| {
+        start(agent.clone(), frontend, path)
+    })
 }
 
-#[cfg(unix)]
 fn start(
     agent: Arc<Agent>,
     frontend: Arc<dyn Frontend>,
     path: &Path,
 ) -> Result<Running, &'static str> {
-    let (listener, file) = listen::bind(path).map_err(|error| match error {
-        listen::BindError::InUse => "in_use",
-        listen::BindError::Foreign(path) => {
-            eprintln!("ssh agent: {} is not ours, left alone", path.display());
-            "foreign"
-        }
-        listen::BindError::Io(error) => {
-            eprintln!("ssh agent: {error}");
-            "failed"
-        }
-    })?;
-    let task = tokio::spawn(async move {
-        let mut connections = JoinSet::new();
-        loop {
-            match listener.accept().await {
-                Ok((stream, _)) => {
-                    let process = listen::peer(&stream);
-                    connections.spawn(serve(stream, process, agent.clone(), frontend.clone()));
-                }
-                // Out of file handles and the like: again a little later.
-                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-            }
-            while connections.try_join_next().is_some() {}
-        }
-    });
-    Ok(Running { task, _file: file })
-}
-
-#[cfg(windows)]
-fn start(
-    agent: Arc<Agent>,
-    frontend: Arc<dyn Frontend>,
-    path: &Path,
-) -> Result<Running, &'static str> {
-    let name = path.to_string_lossy().into_owned();
-    // The first instance fails if the pipe exists: another process has it.
-    let mut server = listen::pipe(&name, true).map_err(|error| match error.kind() {
-        std::io::ErrorKind::PermissionDenied => "in_use",
-        _ => "failed",
-    })?;
-    let task = tokio::spawn(async move {
-        let mut connections = JoinSet::new();
-        loop {
-            let connected = server.connect().await;
-            // The next client's instance, before this one is handed on.
-            let Ok(next) = listen::pipe(&name, false) else {
-                eprintln!("ssh agent: no new pipe instance, stopped");
-                return;
-            };
-            let client = std::mem::replace(&mut server, next);
-            if connected.is_ok() {
-                let process = listen::pipe_peer(&client);
-                connections.spawn(serve(client, process, agent.clone(), frontend.clone()));
-            } else {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            while connections.try_join_next().is_some() {}
-        }
-    });
-    Ok(Running { task })
+    listen::start(path, move |stream, process| {
+        serve(stream, process, agent.clone(), frontend.clone())
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -172,6 +79,22 @@ mod tests {
         })
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn at_most_32_clients_at_once() {
+        let dir = std::env::temp_dir().join(format!("wv-agent-bound-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let socket = dir.join("ssh-agent.sock");
+        let agent = Arc::new(Agent::default());
+        agent.offer(Some(vec![]));
+        let fake = Arc::new(super::super::approvals::tests::Fake::default());
+        let running = start(agent, fake, &socket).unwrap();
+        // REQUEST_IDENTITIES: each of the 32 gets its answer.
+        let clients = listen::fill(&socket, &[0, 0, 0, 1, 11]).await;
+        assert_eq!(clients.len(), listen::MAX_CONNECTIONS);
+        drop(running);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn public(key: &str) -> String {

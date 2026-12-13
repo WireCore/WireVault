@@ -19,21 +19,20 @@ mod approvals;
 mod listener;
 mod protocol;
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 use wirevault_core::ssh::{agent_public_blob, agent_verify, host_key_fingerprint};
 use zeroize::Zeroizing;
 
 pub use approvals::Frontend;
 use protocol::Request as Message;
 
-use crate::listen::{Peer, Queue};
+use crate::listen::{self, Peer, Pending, Queue, Status};
 use crate::tray::{self, Background};
 
 pub const EVENT_REQUEST: &str = "agent://request";
@@ -74,18 +73,8 @@ pub struct Agent {
     /// `None` while locked.
     keys: watch::Sender<Option<Arc<[Key]>>>,
     queue: Queue,
-    waiting: Mutex<HashMap<u64, oneshot::Sender<Answer>>>,
-    next: AtomicU64,
-    running: Mutex<Option<listener::Running>>,
-}
-
-/// A registered request: its answer, and its entry goes when it is dropped.
-struct Waiting<'a>(oneshot::Receiver<Answer>, &'a Agent, u64);
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        self.1.waiting().remove(&self.2);
-    }
+    pending: Pending<Answer>,
+    running: Mutex<Option<listen::Running>>,
 }
 
 impl Agent {
@@ -105,7 +94,7 @@ impl Agent {
                 .collect()
         });
         if keys.is_none() {
-            self.waiting().clear();
+            self.pending.clear();
         }
         self.keys.send_replace(keys);
     }
@@ -113,9 +102,7 @@ impl Agent {
     /// Hands the answer to the request waiting for it; an answer nobody
     /// waits for any more (timed out, locked) is dropped and zeroized.
     pub fn answer(&self, request_id: u64, private_key: Answer) {
-        if let Some(waiting) = self.waiting().remove(&request_id) {
-            let _ = waiting.send(private_key);
-        }
+        self.pending.answer(request_id, private_key);
     }
 
     /// The offered key for `blob`, if unlocked and offered.
@@ -123,21 +110,11 @@ impl Agent {
         let keys = self.keys.borrow();
         keys.as_ref()?.iter().find(|key| key.blob == blob).cloned()
     }
-
-    fn register(&self) -> (u64, Waiting<'_>) {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let (send, receive) = oneshot::channel();
-        self.waiting().insert(id, send);
-        (id, Waiting(receive, self, id))
-    }
-
-    fn waiting(&self) -> MutexGuard<'_, HashMap<u64, oneshot::Sender<Answer>>> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
-/// Answers one client until it hangs up. `bound`: the host key fingerprint
-/// and session id of the connection's last valid `session-bind`.
+/// Answers one client until it hangs up or sends no complete message for
+/// [`listen::IDLE`]. `bound`: the host key fingerprint and session id of the
+/// connection's last valid `session-bind`.
 async fn serve(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     process: Peer,
@@ -145,7 +122,9 @@ async fn serve(
     frontend: Arc<dyn Frontend>,
 ) {
     let mut bound: Option<(String, Vec<u8>)> = None;
-    while let Ok(Some(body)) = protocol::read(&mut stream).await {
+    while let Ok(Ok(Some(body))) =
+        tokio::time::timeout(listen::IDLE, protocol::read(&mut stream)).await
+    {
         let reply = match protocol::parse(&body) {
             Message::Identities => {
                 let deadline = tokio::time::Instant::now() + approvals::WAIT;
@@ -215,15 +194,6 @@ fn approves(decision: &str) -> bool {
 #[tauri::command]
 pub fn agent_show(app: AppHandle) {
     tray::show_main(&app);
-}
-
-/// `agent_enable`'s answer. `error`: `in_use` (another process listens
-/// there), `foreign` (a file that is not ours is in the way), `failed`.
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct Status {
-    running: bool,
-    address: Option<String>,
-    error: Option<&'static str>,
 }
 
 /// Starts or stops the listener (async: binding needs the runtime). While
@@ -334,6 +304,26 @@ mod tests {
             .expect("connection closed")
             .unwrap();
         assert!(rest.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_silent_for_60_s_is_closed() {
+        let (agent, fake) = (Arc::new(Agent::default()), Arc::new(Fake::default()));
+        agent.offer(Some(vec![]));
+        let mut client = connect(&agent, &fake);
+        // Within the 60 s: answered.
+        tokio::time::sleep(Duration::from_secs(59)).await;
+        assert_eq!(
+            roundtrip(&mut client, &message(11, &[])).await,
+            [12, 0, 0, 0, 0]
+        );
+        // Half a message, then nothing: closed 60 s after the last answer.
+        client.write_all(&[0, 0]).await.unwrap();
+        let started = tokio::time::Instant::now();
+        let mut rest = Vec::new();
+        client.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(started.elapsed().as_secs(), 60);
     }
 
     #[tokio::test]
