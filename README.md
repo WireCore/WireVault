@@ -73,6 +73,9 @@ docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace
 docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace/apps/desktop && npx tauri build --debug --no-bundle'
 # second start: exits, brings the first window back (Xvfb, tauri-driver, session bus)
 docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && npm run e2e:smoke -w @wirevault/desktop'
+# all desktop E2E (debug build, smoke, suite): needs the server and web builds below; takes the e2e database's suite lock.
+# A plain `cargo build`/`cargo test` of the crate overwrites the debug binary with one that loads the dev server: build with tauri first.
+docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && npm run e2e -w @wirevault/desktop'
 ```
 
 The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev container already sets `DATABASE_URL`); `npm run dev -w @wirevault/server` reads them from `apps/server/.env`.

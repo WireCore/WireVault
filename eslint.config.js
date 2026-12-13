@@ -126,7 +126,11 @@ export default defineConfig(
 		},
 	},
 	{
-		files: ['scripts/**/*.{ts,mjs}', '.docker/prod/*.mjs'],
+		files: [
+			'scripts/**/*.{ts,mjs}',
+			'.docker/prod/*.mjs',
+			'apps/desktop/e2e/*.mjs',
+		],
 		rules: {
 			'no-console': 0,
 			'no-undef': 0,
