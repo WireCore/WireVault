@@ -3,7 +3,16 @@
 //! Names shared with the frontend, fixed once they exist:
 //! - Commands are snake_case functions (`connect_server`), registered in [`run`].
 //! - Events are `<area>://<event>` (`vault://lock`), as constants here.
+//!
+//! Commands:
+//! - `connect_start(server) -> { server, insecure }`: checks the address,
+//!   opens the loopback listener and the browser on `/connect-desktop`.
+//! - `connect_wait() -> { code, verifier }`, `connect_cancel()`.
+//! - `session_token(server) -> token | null` (rejects without a keyring),
+//!   `session_store(token) -> stored`, `session_forget()`.
 
+mod connect;
+mod secrets;
 mod tray;
 
 /// The vault should lock (tray "Sperren"); the frontend locks.
@@ -17,7 +26,17 @@ pub fn run() {
             tray::show_main(app)
         }))
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(tray::Background::default())
+        .manage(connect::Connection::default())
+        .invoke_handler(tauri::generate_handler![
+            connect::connect_start,
+            connect::connect_wait,
+            connect::connect_cancel,
+            connect::session_token,
+            connect::session_store,
+            connect::session_forget,
+        ])
         .setup(|app| Ok(tray::create(app.handle())?))
         .on_window_event(tray::on_window_event)
         .run(tauri::generate_context!())

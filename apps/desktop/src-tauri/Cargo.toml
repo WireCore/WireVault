@@ -21,3 +21,13 @@ tauri = { version = "2.13", features = ["tray-icon"] }
 # only); see docs/spikes/desktop.md.
 tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls-native-roots", "http2", "charset", "system-proxy"] }
 tauri-plugin-single-instance = "2.5"
+tauri-plugin-opener = "2.7"
+# The session token in the system's keyring (Secret Service over zbus with
+# pure-Rust crypto on Linux), as WireTerm.
+keyring = "4.2"
+base64 = "0.23.1"
+getrandom = "0.4.4"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11.3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }
+url = "2.5"

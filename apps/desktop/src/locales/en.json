@@ -1,7 +1,26 @@
 {
 	"desktop": {
 		"subtitle": "Desktop app",
-		"notConnected": "Not connected to a server yet.",
-		"connect": "Connect"
+		"connected": "Connected to {server}",
+		"disconnect": "Disconnect"
+	},
+	"connect": {
+		"server": "Server address",
+		"serverHint": "The address of your WireVault, e.g. https://vault.example.com",
+		"start": "Connect in the browser",
+		"hint": "Your browser opens the web app. Sign in there and confirm \"Connect desktop app\".",
+		"waiting": "Waiting for the confirmation in the browser …",
+		"cancel": "Cancel",
+		"insecure": "The connection to {server} is not encrypted. Use http only in your own network.",
+		"expired": "The session for {server} has ended. Connect again.",
+		"noKeystore": "This device has no keystore. The app does not remember the connection; you connect again on every start.",
+		"leftovers": "Not all local data of the disconnected account could be deleted: {names}",
+		"errors": {
+			"address": "This is not a valid server address. Use https; http only for this computer or your own network.",
+			"timeout": "The time ran out. Start connecting again.",
+			"flooded": "Too many foreign requests to the app. Start connecting again.",
+			"browser": "The browser could not be opened.",
+			"failed": "Connecting failed. Try again."
+		}
 	}
 }
