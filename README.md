@@ -70,6 +70,8 @@ The desktop app (`apps/desktop`, Tauri) needs WebKitGTK, which only the desktop 
 ```bash
 docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && npm run test:rust -w @wirevault/desktop'
 docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace/apps/desktop && npx tauri build --debug --no-bundle'
+# second start: exits, brings the first window back (Xvfb, tauri-driver, session bus)
+docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace && npm run e2e:smoke -w @wirevault/desktop'
 ```
 
 The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev container already sets `DATABASE_URL`); `npm run dev -w @wirevault/server` reads them from `apps/server/.env`.
