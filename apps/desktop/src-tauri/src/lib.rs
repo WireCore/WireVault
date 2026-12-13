@@ -20,10 +20,15 @@
 //! - `update_check() -> { enabled, reason, current, update: { version, notes }
 //!   | null, failed }`; `update_install()` installs what the last check found and
 //!   restarts (`update.rs`).
+//! - `agent_enable(on)`, `agent_offer(keys)`, `agent_answer(requestId,
+//!   decision, privateKey?)`, `agent_show()`; event `agent://request`: the
+//!   SSH agent (`agent/`).
 
+mod agent;
 mod clipboard;
 mod connect;
 mod idle;
+mod listen;
 mod lockwatch;
 mod navigation;
 mod secrets;
@@ -57,6 +62,7 @@ pub fn run() {
         .manage(tray::Background::default())
         .manage(connect::Connection::default())
         .manage(idle::AutoLock::default())
+        .manage(std::sync::Arc::new(agent::Agent::default()))
         .invoke_handler(tauri::generate_handler![
             connect::connect_start,
             connect::connect_wait,
@@ -71,6 +77,10 @@ pub fn run() {
             clipboard::clipboard_copy,
             update::update_check,
             update::update_install,
+            agent::agent_enable,
+            agent::agent_offer,
+            agent::agent_answer,
+            agent::agent_show,
         ])
         .setup(|app| {
             let main = app

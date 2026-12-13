@@ -37,6 +37,30 @@
 			"minutes": "Lock after minutes without use",
 			"quit": "Only when the app quits"
 		},
+		"agent": {
+			"title": "SSH agent",
+			"text": "The SSH agent gives ssh and git the keys from your vault that you offer here. Every signature asks you first. It runs only while the app runs. While the vault is locked it brings the window forward so you can unlock; without an unlock it offers nothing after 60 seconds.",
+			"enable": "Turn on the SSH agent",
+			"use": "So that ssh finds the agent, set the environment variable or add the line to ~/.ssh/config:",
+			"errors": {
+				"in_use": "Another agent already runs at {address}. Stop it and turn the SSH agent on again.",
+				"foreign": "At {address} there is a file that is not WireVault's. It stays as it is; delete it yourself if you do not need it.",
+				"failed": "The SSH agent could not start ({address})."
+			},
+			"keys": "Offered keys",
+			"offer": "Offer in the SSH agent",
+			"noKeys": "Your vault has no SSH key the agent can offer.",
+			"note": "Keys with a passphrase are not offered, nor are DSA keys (OpenSSH turned DSA off) and security keys (FIDO). What you offer holds only on this device and for this account.",
+			"hosts": "Host names",
+			"hostsText": "Give the fingerprint of a host key a name. The dialog then shows it too.",
+			"hostFingerprint": "Fingerprint of the host key",
+			"hostName": "Name",
+			"map": "Assign",
+			"remove": "Remove",
+			"grants": "Saved approvals “Always for this host”",
+			"noGrants": "None.",
+			"delete": "Delete"
+		},
 		"tray": {
 			"title": "Close to tray",
 			"text": "When you close the window, WireVault keeps running in the tray while the SSH agent or the desktop integration is on. Otherwise the app quits. In the tray you open, lock or quit it."
@@ -78,5 +102,20 @@
 		"switchBody": "The account connected before has changes the server does not have yet. If you keep them, they go out when you connect that account again. They are never sent with the new account.",
 		"discard": "Discard",
 		"keep": "Keep"
+	},
+	"agent": {
+		"title": "Allow the SSH signature?",
+		"text": "A program wants to sign with a key from your vault. Only allow it if you just started the login or signature yourself.",
+		"key": "Key",
+		"fingerprint": "Fingerprint",
+		"process": "Program",
+		"path": "Path",
+		"host": "Host",
+		"noHost": "no host known (not an ssh login)",
+		"unknown": "unknown",
+		"once": "Once",
+		"untilLock": "Until locked",
+		"always": "Always for this host",
+		"deny": "Deny"
 	}
 }

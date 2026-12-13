@@ -7,6 +7,7 @@
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
 	import RecoveryBanner from '@web/components/vault/RecoveryBanner.vue';
+	import AgentApproval from './agent/AgentApproval.vue';
 	import PendingChanges from './PendingChanges.vue';
 	import ConnectView from './views/ConnectView.vue';
 	import { offline } from './offline';
@@ -37,6 +38,7 @@
 			<PendingChanges />
 			<RouterView />
 		</template>
+		<AgentApproval />
 		<ConfirmDialog />
 		<Toaster />
 	</LocaleProvider>

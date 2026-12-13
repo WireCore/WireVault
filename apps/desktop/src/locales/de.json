@@ -37,6 +37,30 @@
 			"minutes": "Sperren nach Minuten ohne Benutzung",
 			"quit": "Erst beim Beenden der App"
 		},
+		"agent": {
+			"title": "SSH-Agent",
+			"text": "Der SSH-Agent gibt ssh und git die Schlüssel aus deinem Tresor, die du hier anbietest. Jede Signatur fragt dich vorher. Er läuft nur, solange die App läuft. Ist der Tresor gesperrt, holt er das Fenster nach vorn, damit du entsperrst; ohne Entsperren bietet er nach 60 Sekunden nichts an.",
+			"enable": "SSH-Agent einschalten",
+			"use": "Damit ssh den Agent findet, setz die Umgebungsvariable oder trag die Zeile in ~/.ssh/config ein:",
+			"errors": {
+				"in_use": "Unter {address} läuft schon ein anderer Agent. Beende ihn und schalte den SSH-Agent noch einmal ein.",
+				"foreign": "Unter {address} liegt eine Datei, die nicht von WireVault ist. Sie bleibt, wie sie ist; lösch sie selbst, wenn du sie nicht brauchst.",
+				"failed": "Der SSH-Agent ließ sich nicht starten ({address})."
+			},
+			"keys": "Angebotene Schlüssel",
+			"offer": "Im SSH-Agent anbieten",
+			"noKeys": "In deinem Tresor gibt es keinen SSH-Schlüssel, den der Agent anbieten kann.",
+			"note": "Schlüssel mit Passphrase werden nicht angeboten, ebenso DSA-Schlüssel (OpenSSH hat DSA abgeschaltet) und Sicherheitsschlüssel (FIDO). Was du anbietest, gilt nur auf diesem Gerät und für dieses Konto.",
+			"hosts": "Host-Namen",
+			"hostsText": "Gib dem Fingerprint eines Host-Schlüssels einen Namen. Der Dialog zeigt ihn dann mit an.",
+			"hostFingerprint": "Fingerprint des Host-Schlüssels",
+			"hostName": "Name",
+			"map": "Zuordnen",
+			"remove": "Entfernen",
+			"grants": "Gespeicherte Freigaben „Immer für diesen Host“",
+			"noGrants": "Keine.",
+			"delete": "Löschen"
+		},
 		"tray": {
 			"title": "Schließen ins Tray",
 			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent oder die Desktop-Integration an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
@@ -78,5 +102,20 @@
 		"switchBody": "Das bisher verbundene Konto hat Änderungen, die noch nicht beim Server sind. Behältst du sie, gehen sie raus, sobald du dieses Konto wieder verbindest. Mit dem neuen Konto werden sie nie gesendet.",
 		"discard": "Verwerfen",
 		"keep": "Behalten"
+	},
+	"agent": {
+		"title": "SSH-Signatur freigeben?",
+		"text": "Ein Programm möchte mit einem Schlüssel aus deinem Tresor signieren. Gib es nur frei, wenn du die Anmeldung oder Signatur gerade selbst ausgelöst hast.",
+		"key": "Schlüssel",
+		"fingerprint": "Fingerprint",
+		"process": "Programm",
+		"path": "Pfad",
+		"host": "Host",
+		"noHost": "kein Host bekannt (keine Anmeldung über ssh)",
+		"unknown": "unbekannt",
+		"once": "Einmal",
+		"untilLock": "Bis zum Sperren",
+		"always": "Immer für diesen Host",
+		"deny": "Ablehnen"
 	}
 }

@@ -6709,6 +6709,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "keyring",
+ "libc",
  "minisign",
  "serde",
  "serde_json",
@@ -6723,7 +6724,9 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
+ "wirevault-core",
  "zbus",
+ "zeroize",
 ]
 
 [[package]]

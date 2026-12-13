@@ -2892,6 +2892,13 @@ failing.
   Linux and macOS only use of the app counts. macOS does not lock on the
   system's lock or sleep (the idle limit still applies). A copy still in the
   clipboard when the app quits can stay there.
+- Desktop SSH agent: the private key goes from the WebView to Rust as JSON
+  for one signature; Rust zeroizes its copy, not the IPC buffers or the
+  WebView's decrypted item. "Immer für diesen Host" covers logins to that
+  host (a verified `session-bind@openssh.com` whose session the signed data
+  names), so any local program that logs in there signs without a question;
+  other signatures (git commits, `ssh-keygen -Y sign`) always ask. macOS
+  shows only the process id, not its name and path.
 - Sharing exists only for org vaults (2a) and goes to members and teams (2b).
   Temporary grants do not exist yet; the schema is prepared
   (`VaultGrant.state`).

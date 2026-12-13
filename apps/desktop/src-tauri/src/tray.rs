@@ -9,8 +9,8 @@ use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 use crate::EVENT_LOCK;
 use crate::idle::AutoLock;
 
-/// What keeps running with the window closed. The SSH agent (T12) and the
-/// local socket (T13) set these; until then both stay off.
+/// What keeps running with the window closed: the SSH agent sets its flag
+/// (`agent_enable`), the local socket (T13) will set the other.
 #[derive(Default)]
 pub struct Background {
     pub ssh_agent: AtomicBool,
