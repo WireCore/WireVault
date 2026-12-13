@@ -261,17 +261,20 @@ impl Listener {
             tokio::select! {
                 _ = cancel.notified() => return Err(Failure::Cancelled),
                 _ = tokio::time::sleep_until(deadline) => return Err(Failure::Timeout),
-                accepted = self.listener.accept() => {
+                accepted = self.listener.accept() => match (accepted, slots.clone().try_acquire_owned()) {
                     // Each connection on its own: one that sends nothing does
                     // not hold up the right one.
-                    if let (Ok((stream, _)), Ok(slot)) = (accepted, slots.clone().try_acquire_owned()) {
+                    (Ok((stream, _)), Ok(slot)) => {
                         let (tx, port, state) = (tx.clone(), self.port, state.to_string());
                         tauri::async_runtime::spawn(async move {
                             let _ = tx.send(serve(stream, port, &state).await);
                             drop(slot);
                         });
                     }
-                }
+                    // Out of file handles and the like: no busy loop.
+                    (Err(_), _) => tokio::time::sleep(Duration::from_millis(100)).await,
+                    _ => {}
+                },
                 // `tx` lives here, so `recv` never ends with `None`.
                 // Anything but a code changes nothing.
                 Some(outcome) = rx.recv() => if let Some(Ok(code)) = outcome {
