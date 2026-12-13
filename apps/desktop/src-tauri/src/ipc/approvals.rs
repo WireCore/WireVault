@@ -114,6 +114,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::ipc::Account;
     use crate::listen::MAX_QUEUED;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::{Arc, Mutex};
 
     /// Records what the socket asks; answers only when told. Its pairing
@@ -122,6 +123,7 @@ pub(crate) mod tests {
     pub struct Fake {
         pub asked: Mutex<Vec<Request>>,
         pub no_keyring: bool,
+        pub keyring_reads: AtomicUsize,
     }
 
     pub const PAIRING_KEY: [u8; 32] = [9; 32];
@@ -132,6 +134,7 @@ pub(crate) mod tests {
         }
 
         fn pairing_key(&self, _server: &str, _user_id: &str) -> Option<Secret32> {
+            self.keyring_reads.fetch_add(1, Ordering::Relaxed);
             (!self.no_keyring).then(|| PAIRING_KEY.into())
         }
     }
