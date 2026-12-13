@@ -150,6 +150,15 @@ test('a file in the way or a running agent is reported', async () => {
 	expect(page.get('[data-testid="agent-error"]').text()).toContain(
 		'/run/user/1000/wirevault/ssh-agent.sock'
 	);
+	// The switch stays on with the error: off, then on tries again.
+	const toggle = page.get<HTMLInputElement>('[data-testid="agent-enabled"]');
+	expect(toggle.element.checked).toBe(true);
+	await toggle.trigger('click');
+	await flushPromises();
+	expect(page.find('[data-testid="agent-error"]').exists()).toBe(false);
+	await toggle.trigger('click');
+	await flushPromises();
+	expect(enabled).toEqual([true, false, true]);
 	page.unmount();
 });
 
