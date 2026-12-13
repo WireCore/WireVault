@@ -72,7 +72,7 @@ pub async fn sign(
     }
     // Locked or changed while it waited.
     let key = agent.offered(blob)?;
-    let (request_id, mut answer) = agent.register();
+    let (request_id, mut answer) = agent.pending.register();
     frontend.ask(&Request {
         request_id,
         item_id: key.item_id.clone(),
@@ -184,8 +184,33 @@ pub(crate) mod tests {
             let signature = task.await.unwrap().expect("approved");
             assert!(agent_verify(&blob, &[i as u8], &signature), "{i}");
         }
-        assert!(agent.waiting.lock().unwrap().is_empty());
+        assert!(agent.pending.is_empty());
         assert_eq!(fake.shown.load(Ordering::SeqCst), 0, "unlocked");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn more_than_16_waiting_requests_fail_at_once() {
+        use crate::listen::MAX_QUEUED;
+        let (agent, fake) = (unlocked(&[ED]), Arc::new(Fake::default()));
+        let mut tasks: Vec<Task> = (0..=MAX_QUEUED as u8)
+            .map(|i| request(&agent, &fake, ED, &[i]))
+            .collect();
+        settle().await;
+        // One shown, sixteen waiting: the next fails without a dialog.
+        let refused = request(&agent, &fake, ED, b"one more");
+        settle().await;
+        assert!(refused.is_finished());
+        assert_eq!(refused.await.unwrap(), None);
+        assert_eq!(fake.asked().len(), 1);
+        assert!(tasks.iter().all(|t| !t.is_finished()));
+        // The waiting ones still get their dialogs.
+        for i in 0..=MAX_QUEUED {
+            agent.answer(fake.asked()[i].request_id, private(ED));
+            settle().await;
+        }
+        for task in tasks.drain(..) {
+            assert!(task.await.unwrap().is_some());
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -201,7 +226,7 @@ pub(crate) mod tests {
             assert_eq!(task.await.unwrap(), None);
         }
         assert_eq!(fake.asked().len(), 1);
-        assert!(agent.waiting.lock().unwrap().is_empty());
+        assert!(agent.pending.is_empty());
         // A late answer goes nowhere, and the next request gets its dialog.
         agent.answer(fake.asked()[0].request_id, private(ED));
         let next = request(&agent, &fake, ED, b"x");
@@ -316,6 +341,6 @@ pub(crate) mod tests {
         // The old answer is useless after the lock.
         agent.offer(Some(vec![offer(ED)]));
         agent.answer(fake.asked()[0].request_id, private(ED));
-        assert!(agent.waiting.lock().unwrap().is_empty());
+        assert!(agent.pending.is_empty());
     }
 }

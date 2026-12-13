@@ -6,23 +6,96 @@
 //!   (`unix.rs`); a stale socket nobody listens on is replaced, a foreign
 //!   file is left alone and reported.
 //! - Windows: a named pipe only the own user may open (`windows.rs`).
+//!
+//! Bounds, the same for every listener: at most [`MAX_CONNECTIONS`] clients
+//! at once (one more is closed at once), at most [`MAX_QUEUED`] requests
+//! waiting for the dialog (one more is refused), and a client that sends no
+//! complete message for [`IDLE`] is closed.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{Mutex, MutexGuard, oneshot};
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout_at};
 
 #[cfg(unix)]
 mod unix;
+#[cfg(all(test, unix))]
+pub use unix::tests::fill;
 #[cfg(unix)]
-pub use unix::{BindError, SocketFile, bind, peer};
+pub use unix::{SocketFile, start};
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{pipe, pipe_peer};
+pub use windows::start;
+
+/// Clients served at once per listener; one more is closed right away.
+pub const MAX_CONNECTIONS: usize = 32;
+/// Requests waiting for their dialog per listener, besides the one shown;
+/// one more is refused at once.
+pub const MAX_QUEUED: usize = 16;
+/// How long a client may take for its next complete message.
+pub const IDLE: Duration = Duration::from_secs(60);
+
+/// A running listener: its accept loop and (Unix) its socket file. Dropping
+/// it stops the loop and its connections and removes the file.
+pub struct Running {
+    task: JoinHandle<()>,
+    #[cfg(unix)]
+    _file: SocketFile,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// What switching a listener on or off gives the settings. `error`:
+/// `in_use` (another process listens there), `foreign` (a file that is not
+/// ours is in the way), `failed`.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Status {
+    pub running: bool,
+    pub address: Option<String>,
+    pub error: Option<&'static str>,
+}
+
+/// Starts (`start` at `address`) or stops the listener kept in `running`.
+pub fn enable(
+    running: &std::sync::Mutex<Option<Running>>,
+    address: Option<PathBuf>,
+    on: bool,
+    start: impl FnOnce(&Path) -> Result<Running, &'static str>,
+) -> Status {
+    let mut running = running.lock().unwrap_or_else(PoisonError::into_inner);
+    let shown = address.as_ref().map(|a| a.display().to_string());
+    let mut error = None;
+    if !on {
+        *running = None;
+    } else if running.is_none() {
+        match address.as_deref().map(start) {
+            Some(Ok(started)) => *running = Some(started),
+            Some(Err(e)) => error = Some(e),
+            None => error = Some("failed"),
+        }
+        if let Some(error) = error {
+            eprintln!("listener: not started at {shown:?}: {error}");
+        }
+    }
+    Status {
+        running: running.is_some(),
+        address: shown,
+        error,
+    }
+}
 
 /// Linux `$XDG_RUNTIME_DIR/wirevault/<file>`, otherwise and on macOS
 /// `~/.wirevault/<file>`; `None` without a home.
@@ -89,13 +162,82 @@ impl Peer {
 
 /// One approval dialog at a time, in arrival order: tokio's mutex queues
 /// its waiters fairly (FIFO). A request that did not get its turn by its
-/// deadline gets none (`None`) and never shows a dialog.
+/// deadline gets none (`None`) and never shows a dialog; so does one that
+/// finds [`MAX_QUEUED`] others waiting.
 #[derive(Default)]
-pub struct Queue(Mutex<()>);
+pub struct Queue {
+    turn: Mutex<()>,
+    waiting: AtomicUsize,
+}
 
 impl Queue {
     pub async fn turn(&self, deadline: Instant) -> Option<MutexGuard<'_, ()>> {
-        timeout_at(deadline, self.0.lock()).await.ok()
+        struct Waiter<'a>(&'a AtomicUsize);
+        impl Drop for Waiter<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let before = self.waiting.fetch_add(1, Ordering::SeqCst);
+        let _waiter = Waiter(&self.waiting);
+        if before >= MAX_QUEUED {
+            return None;
+        }
+        timeout_at(deadline, self.turn.lock()).await.ok()
+    }
+}
+
+/// Requests waiting for the frontend's answer, by id. An answer for an id
+/// nobody waits for (timed out, cleared) is dropped.
+pub struct Pending<T> {
+    next: AtomicU64,
+    waiting: std::sync::Mutex<HashMap<u64, oneshot::Sender<T>>>,
+}
+
+impl<T> Default for Pending<T> {
+    fn default() -> Self {
+        Self {
+            next: AtomicU64::default(),
+            waiting: std::sync::Mutex::default(),
+        }
+    }
+}
+
+/// A registered request: its answer; the entry goes when this is dropped.
+pub struct Waiting<'a, T>(pub oneshot::Receiver<T>, &'a Pending<T>, u64);
+
+impl<T> Drop for Waiting<'_, T> {
+    fn drop(&mut self) {
+        self.1.map().remove(&self.2);
+    }
+}
+
+impl<T> Pending<T> {
+    pub fn register(&self) -> (u64, Waiting<'_, T>) {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (send, receive) = oneshot::channel();
+        self.map().insert(id, send);
+        (id, Waiting(receive, self, id))
+    }
+
+    pub fn answer(&self, id: u64, answer: T) {
+        if let Some(waiting) = self.map().remove(&id) {
+            let _ = waiting.send(answer);
+        }
+    }
+
+    /// Every waiting request ends without an answer (a lock).
+    pub fn clear(&self) {
+        self.map().clear();
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.map().is_empty()
+    }
+
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<u64, oneshot::Sender<T>>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -188,6 +330,31 @@ mod tests {
         // Three turns of 1 s fit between 57.5 s and the 60 s deadline.
         assert_eq!(got, [true, true, true, false, false]);
         assert_eq!(*order.lock().unwrap(), [0, 1, 2]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_queue_refuses_a_request_when_max_queued_wait() {
+        let queue = Arc::new(Queue::default());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let shown = queue.turn(deadline).await.unwrap();
+        let spawn = || {
+            let queue = queue.clone();
+            tokio::spawn(async move { queue.turn(deadline).await.is_some() })
+        };
+        let mut waiting: Vec<_> = (0..MAX_QUEUED).map(|_| spawn()).collect();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let started = Instant::now();
+        assert!(queue.turn(deadline).await.is_none(), "one more");
+        assert_eq!(started.elapsed(), Duration::ZERO, "refused at once");
+        // One that gives up (its client hung up) frees its place.
+        waiting.pop().unwrap().abort();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        waiting.push(spawn());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(queue.turn(deadline).await.is_none());
+        drop(shown);
+        assert_eq!(futures_join(waiting).await, [true; MAX_QUEUED]);
+        assert!(queue.turn(deadline).await.is_some(), "free again");
     }
 
     async fn futures_join(tasks: Vec<tokio::task::JoinHandle<bool>>) -> Vec<bool> {
