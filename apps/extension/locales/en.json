@@ -88,6 +88,7 @@
 			"DESKTOP_UNAVAILABLE": "The desktop app cannot be reached. Start it and turn on “Work with the browser extension” in its settings.",
 			"DESKTOP_LOCKED": "The desktop app is locked. Unlock it and try again.",
 			"DESKTOP_DENIED": "Refused in the desktop app.",
+			"DESKTOP_TIMEOUT": "Pairing did not finish. Try again.",
 			"DESKTOP_NOT_FOUND": "The desktop app does not know this pairing or is connected to another account. Pair the extension again.",
 			"DESKTOP_UNSUPPORTED": "The desktop app cannot pair: this computer has no keyring.",
 			"DESKTOP_FORGED": "The answer does not match what the desktop app committed to before. Refuse the pairing in the app and try again.",

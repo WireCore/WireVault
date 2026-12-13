@@ -38,7 +38,11 @@
 
 	function follow(next: PairState | null) {
 		state.value = next;
-		if (next?.phase === 'failed') error.value = text(next.error);
+		// A failure shows once, here or at the next open.
+		if (next?.phase === 'failed') {
+			error.value = text(next.error);
+			void pairingState.removeValue();
+		}
 		if (next?.phase === 'paired') void refresh();
 	}
 
@@ -61,13 +65,21 @@
 		await refresh();
 	}
 
+	// A pairing takes at most about two minutes (the app's dialog waits 60 s
+	// for its turn and 60 s for the answer): one still running after this
+	// lost its background.
+	const STUCK_MS = 3 * 60_000;
+
 	const unwatch = pairingState.watch(follow);
 	onUnmounted(unwatch);
 	onMounted(async () => {
 		await refresh();
 		const now = await pairingState.getValue();
-		// A finished pairing from before: its result is in `linked`.
-		if (now?.phase === 'running' || now?.phase === 'code') follow(now);
+		if (now?.phase === 'running' || now?.phase === 'code') {
+			if (Date.now() - now.since <= STUCK_MS) return follow(now);
+			follow({ phase: 'failed', error: 'DESKTOP_TIMEOUT' });
+		} else if (now?.phase === 'failed') follow(now);
+		// A success is in `linked`.
 		else await pairingState.removeValue();
 	});
 </script>

@@ -145,12 +145,13 @@ export async function unlock(masterPassword: string) {
 /// Background (asked by the popup): pairs with the desktop app to the end,
 /// also when the popup closed meanwhile; the popup follows `pairingState`.
 export async function pairWithDesktop() {
-	await pairingState.setValue({ phase: 'running' });
+	const since = Date.now();
+	await pairingState.setValue({ phase: 'running', since });
 	try {
 		const current = await connection.getValue();
 		if (!current) throw new Error('DESKTOP_UNAVAILABLE');
 		await pair(current, browserLabel(), (code) =>
-			pairingState.setValue({ phase: 'code', code })
+			pairingState.setValue({ phase: 'code', code, since })
 		);
 		await pairingState.setValue({ phase: 'paired' });
 	} catch (error) {

@@ -351,7 +351,7 @@ test('pairing runs to its end in the background while the popup closes and opens
 		return app(m);
 	};
 	await pairWithDesktop();
-	expect(seen).toEqual([{ phase: 'running' }]);
+	expect(seen).toEqual([{ phase: 'running', since: expect.any(Number) }]);
 	expect(await paired(ACCOUNT)).not.toBeNull();
 	// The popup opened again sees the result.
 	expect(await pairingState.getValue()).toEqual({ phase: 'paired' });
