@@ -2859,7 +2859,9 @@ WebView's side `apps/desktop/src/biometric/`.
 - **Switching on** ("Windows Hello" in the settings, only while unlocked):
   the master password is checked with the vault store's own `unlock`. The
   WebView then hands the account key to Rust once (base64url). Rust creates
-  the key `WireVault <userId>` in the Windows Hello store
+  the key `WireVault <userId> <id16>` in the Windows Hello store (`id16`:
+  the first 16 hex digits of SHA-256(origin `\n` userId), so two origins
+  never share a key)
   (`KeyCredentialManager.RequestCreateAsync`, replacing one of that name),
   has it sign the challenge `wirevault-biometric-v1:<origin>:<userId>`
   (`RequestSignAsync`, the Hello prompt), and seals the account key with the
@@ -2870,7 +2872,8 @@ signature, info = "wirevault/biometric/v1")`, a `wv1.xc20p` envelope with
 - Hello keys are RSA-2048 and sign with PKCS#1 v1.5, which is deterministic:
   the same key over the same challenge gives the same wrap key on every
   unlock.
-- **Stored** per `{ origin, userId }` in the app data folder,
+- **Stored** per `{ origin, userId }` in the local (not roaming) app data
+  folder,
   `biometric/<SHA-256 of origin and user id>.json`: the envelope, a stamp and
   the count of failed unseals, written to a temporary file and renamed. The
   account key is never stored in plain text; the Hello key stays in the
@@ -3192,8 +3195,7 @@ failing.
   WebView's string cannot be wiped. Whoever can use the Windows account's
   Hello key (its PIN included) and read the app data folder opens the
   vault. A master password changed in the web app is noticed at the next
-  Hello unlock, not before. The Hello key is named after the user id only
-  (`WireVault <userId>`), so the same user id on two servers would share it.
+  Hello unlock, not before.
   The prompt of a Win32 app opens behind its window; the app brings it to
   the front by its window class (as Chromium does).
 - Sharing exists only for org vaults (2a) and goes to members and teams (2b).

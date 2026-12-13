@@ -1,13 +1,14 @@
 //! Unlocking with Windows Hello (Windows only; elsewhere the option is
 //! hidden: `biometric_available` is `false`).
 //!
-//! A key in the Windows Hello store, named `WireVault <userId>`, signs the
+//! A key in the Windows Hello store, named `WireVault <userId> <id16>` (the
+//! first 16 hex digits of SHA-256(origin \n userId)), signs the
 //! fixed challenge `wirevault-biometric-v1:<origin>:<userId>`. The core
 //! derives the wrap key from that signature and seals the account key with it,
 //! bound to `{ origin, userId }` (`seal_biometric`). Hello keys are RSA with
 //! PKCS#1 v1.5 signatures, which are deterministic: the same key over the same
 //! challenge gives the same wrap key on every unlock. The sealed key lives in
-//! the app data folder, one file per account (`biometric/<sha256>.json`),
+//! the local app data folder, one file per account (`biometric/<sha256>.json`),
 //! never the account key in plain text.
 //!
 //! Commands (the account key crosses as base64url, Rust's copy is wiped):
@@ -62,8 +63,15 @@ pub trait HelloKey {
     fn delete(&self, name: &str) -> Result<(), HelloError>;
 }
 
-pub fn key_name(user_id: &str) -> String {
-    format!("WireVault {user_id}")
+/// SHA-256 of origin and account, hex: the wrap's file name, and in the
+/// Hello key's name, so two origins never share a key.
+fn account_id(origin: &str, user_id: &str) -> String {
+    let id = Sha256::digest(format!("{origin}\n{user_id}"));
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn key_name(origin: &str, user_id: &str) -> String {
+    format!("WireVault {user_id} {}", &account_id(origin, user_id)[..16])
 }
 
 pub fn challenge(origin: &str, user_id: &str) -> String {
@@ -91,9 +99,8 @@ impl Store {
     }
 
     fn path(&self, origin: &str, user_id: &str) -> PathBuf {
-        let id = Sha256::digest(format!("{origin}\n{user_id}"));
-        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
-        self.dir.join(format!("{hex}.json"))
+        self.dir
+            .join(format!("{}.json", account_id(origin, user_id)))
     }
 
     fn load(&self, origin: &str, user_id: &str) -> Option<Wrap> {
@@ -125,7 +132,7 @@ pub fn disable(
     origin: &str,
     user_id: &str,
 ) -> Result<(), &'static str> {
-    let _ = hello.delete(&key_name(user_id));
+    let _ = hello.delete(&key_name(origin, user_id));
     match std::fs::remove_file(store.path(origin, user_id)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err("storage"),
         _ => Ok(()),
@@ -140,7 +147,7 @@ pub fn enable(
     stamp: &str,
     account_key: &[u8; 32],
 ) -> Result<(), &'static str> {
-    let name = key_name(user_id);
+    let name = key_name(origin, user_id);
     hello.create(&name).map_err(code)?;
     let sealed = hello
         .sign(&name, challenge(origin, user_id).as_bytes())
@@ -175,7 +182,10 @@ pub fn unlock(
         disable(hello, store, origin, user_id)?;
         return Err("changed");
     }
-    let signature = match hello.sign(&key_name(user_id), challenge(origin, user_id).as_bytes()) {
+    let signature = match hello.sign(
+        &key_name(origin, user_id),
+        challenge(origin, user_id).as_bytes(),
+    ) {
         Ok(signature) => signature,
         // Without its Hello key the wrap never opens again.
         Err(HelloError::Missing) => {
@@ -246,7 +256,8 @@ pub fn available() -> bool {
 }
 
 fn store(app: &AppHandle) -> Result<Store, String> {
-    let dir = app.path().app_data_dir().map_err(|_| "storage")?;
+    // Local, not roaming: the Hello key never leaves this device.
+    let dir = app.path().app_local_data_dir().map_err(|_| "storage")?;
     Ok(Store::new(&dir))
 }
 
@@ -274,8 +285,10 @@ pub async fn biometric_available() -> bool {
 }
 
 #[tauri::command]
+/// Only whether the file is there (the main thread runs this): the WebView
+/// asks `biometric_available` once, and enable and unlock check again.
 pub fn biometric_status(app: AppHandle, server: String, user_id: String) -> Result<bool, String> {
-    Ok(available() && store(&app)?.exists(&server, &user_id))
+    Ok(store(&app)?.exists(&server, &user_id))
 }
 
 #[tauri::command]
@@ -392,7 +405,15 @@ mod tests {
 
     #[test]
     fn the_name_and_the_challenge_are_fixed() {
-        assert_eq!(key_name("u1"), "WireVault u1");
+        assert_eq!(
+            key_name(ORIGIN, "u1"),
+            format!("WireVault u1 {}", &account_id(ORIGIN, "u1")[..16])
+        );
+        assert!(
+            temp_store()
+                .path(ORIGIN, "u1")
+                .ends_with(format!("{}.json", account_id(ORIGIN, "u1")))
+        );
         assert_eq!(
             challenge(ORIGIN, "u1"),
             "wirevault-biometric-v1:https://vault.example:u1"
@@ -434,12 +455,29 @@ mod tests {
             Some("none")
         );
         // A file moved to another account does not unseal there.
-        hello.create(&key_name("u2")).unwrap();
+        hello.create(&key_name(ORIGIN, "u2")).unwrap();
         std::fs::copy(store.path(ORIGIN, "u1"), store.path(ORIGIN, "u2")).unwrap();
         assert_eq!(
             unlock(&hello, &store, ORIGIN, "u2", "s1").err(),
             Some("failed")
         );
+    }
+
+    #[test]
+    fn two_origins_with_the_same_user_id_have_their_own_hello_key() {
+        const OTHER: &str = "https://lan.vault.example";
+        assert_ne!(key_name(ORIGIN, "u1"), key_name(OTHER, "u1"));
+        let (hello, store) = (FakeHello::default(), temp_store());
+        let key = enabled(&hello, &store, "u1");
+        let other: Secret32 = Zeroizing::new([8u8; 32]);
+        enable(&hello, &store, OTHER, "u1", "s1", &other).unwrap();
+        // Switching on B did not replace A's key: A still unlocks.
+        assert_eq!(*unlock(&hello, &store, ORIGIN, "u1", "s1").unwrap(), *key);
+        // Deleting A's wrap leaves B's Hello key and wrap.
+        disable(&hello, &store, ORIGIN, "u1").unwrap();
+        assert!(hello.keys.borrow().contains_key(&key_name(OTHER, "u1")));
+        assert!(!hello.keys.borrow().contains_key(&key_name(ORIGIN, "u1")));
+        assert_eq!(*unlock(&hello, &store, OTHER, "u1", "s1").unwrap(), *other);
     }
 
     #[test]
@@ -523,7 +561,7 @@ mod tests {
     fn a_missing_hello_key_deletes_the_wrap() {
         let (hello, store) = (FakeHello::default(), temp_store());
         enabled(&hello, &store, "u1");
-        hello.delete(&key_name("u1")).unwrap();
+        hello.delete(&key_name(ORIGIN, "u1")).unwrap();
         assert_eq!(
             unlock(&hello, &store, ORIGIN, "u1", "s1").err(),
             Some("removed")
