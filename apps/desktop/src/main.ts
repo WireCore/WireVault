@@ -11,6 +11,7 @@ import { startClient } from './client';
 import { onTrayLock } from './host';
 import { offlineFetch, typeErrors } from './offline';
 import { restore, withAgent } from './session';
+import { checkForUpdates } from './updates';
 import './style.css';
 
 registerLocale('de', de);
@@ -30,4 +31,5 @@ void restore().finally(() => {
 	createDesktopApp().app.mount('#app');
 	void onTrayLock();
 	startAutoLock();
+	void checkForUpdates();
 });
