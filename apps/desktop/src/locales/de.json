@@ -1,7 +1,26 @@
 {
 	"desktop": {
 		"subtitle": "Desktop-App",
-		"notConnected": "Noch mit keinem Server verbunden.",
-		"connect": "Verbinden"
+		"connected": "Verbunden mit {server}",
+		"disconnect": "Trennen"
+	},
+	"connect": {
+		"server": "Server-Adresse",
+		"serverHint": "Die Adresse deines WireVault, z. B. https://vault.example.com",
+		"start": "Im Browser verbinden",
+		"hint": "Dein Browser öffnet die Web-App. Melde dich dort an und bestätige „Desktop-App verbinden“.",
+		"waiting": "Warte auf die Bestätigung im Browser …",
+		"cancel": "Abbrechen",
+		"insecure": "Die Verbindung zu {server} ist nicht verschlüsselt. Nutze http nur in deinem eigenen Netz.",
+		"expired": "Die Sitzung für {server} ist beendet. Verbinde dich neu.",
+		"noKeystore": "Auf diesem Gerät gibt es keinen Schlüsselspeicher. Die App merkt sich die Verbindung nicht, du verbindest dich bei jedem Start neu.",
+		"leftovers": "Nicht alles Lokale des getrennten Kontos ließ sich löschen: {names}",
+		"errors": {
+			"address": "Das ist keine gültige Server-Adresse. Nutze https, http nur für diesen Rechner oder dein eigenes Netz.",
+			"timeout": "Die Zeit ist abgelaufen. Starte das Verbinden noch einmal.",
+			"flooded": "Zu viele fremde Anfragen an die App. Starte das Verbinden noch einmal.",
+			"browser": "Der Browser ließ sich nicht öffnen.",
+			"failed": "Das Verbinden ist fehlgeschlagen. Versuche es noch einmal."
+		}
 	}
 }

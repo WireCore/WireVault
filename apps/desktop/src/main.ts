@@ -7,6 +7,7 @@ import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
 import CryptoWorker from '@web/crypto/crypto.worker.ts?worker';
 import App from './App.vue';
 import { i18n } from './i18n';
+import { expire, restore, withAgent } from './session';
 import './style.css';
 
 registerLocale('de', de);
@@ -21,16 +22,17 @@ const noAuth: AuthClient = {
 	organization: { create: refused },
 };
 
-// The server and its session come with connecting (T5). Requests go through
-// Rust (HTTP plugin), so the server needs no CORS.
+// Server and token come from connecting (`session.ts`, which sets the
+// transport). Requests go through Rust (HTTP plugin), so the server needs no
+// CORS; its scope allows only the connected server's origin.
 createClient({
 	baseUrl: '',
 	auth: { kind: 'bearer', token: () => null },
-	onUnauthenticated: () => {},
+	onUnauthenticated: expire,
 	authClient: noAuth,
 	translate: (key) => i18n.global.t(key),
 	createCryptoBackend: () => createWorkerClient(new CryptoWorker()),
-	fetch,
+	fetch: withAgent(fetch),
 });
 
-createApp(App).use(i18n).mount('#app');
+void restore().finally(() => createApp(App).use(i18n).mount('#app'));

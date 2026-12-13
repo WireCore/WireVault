@@ -7,6 +7,7 @@ import {
 	DESKTOP_AGENT,
 	EXTENSION_AGENT,
 	createDesktopCode,
+	exchangeDesktopCode,
 	isDesktopAgent,
 	isExtensionAgent,
 } from './sessionApi';
@@ -40,4 +41,23 @@ test('createDesktopCode posts the challenge and returns the code', async () => {
 	expect(url).toContain('/api/v1/desktop/codes');
 	expect(init.method).toBe('POST');
 	expect(JSON.parse(init.body as string)).toEqual({ challenge: 'ch' });
+});
+
+test('exchangeDesktopCode posts code and verifier and returns the session', async () => {
+	const created = { token: 't.sig', sessionId: 's1', userId: 'u1' };
+	const fetchMock = vi.fn(() =>
+		Promise.resolve(new Response(JSON.stringify(created), { status: 201 }))
+	);
+	vi.stubGlobal('fetch', fetchMock);
+	expect(await exchangeDesktopCode('c0de', 'v3rifier')).toEqual(created);
+	const [url, init] = fetchMock.mock.calls[0] as unknown as [
+		string,
+		RequestInit,
+	];
+	expect(url).toContain('/api/v1/desktop/sessions');
+	expect(init.method).toBe('POST');
+	expect(JSON.parse(init.body as string)).toEqual({
+		code: 'c0de',
+		verifier: 'v3rifier',
+	});
 });

@@ -38,6 +38,15 @@ export const createDesktopCode = async (challenge: string) =>
 		})
 	).code;
 
+/// The desktop app's own session for the code from its loopback callback and
+/// its PKCE `verifier` (no sign-in). `400 DC-CODE` for a used, expired or
+/// unknown code or a wrong verifier.
+export const exchangeDesktopCode = (code: string, verifier: string) =>
+	apiFetch<{ token: string; sessionId: string; userId: string }>(
+		'/api/v1/desktop/sessions',
+		{ method: 'POST', body: { code, verifier } }
+	);
+
 /// The browser extension's and the desktop app's sessions start their user
 /// agent with these (the server's, `apps/server/src/lib/clientSession.ts`).
 export const EXTENSION_AGENT = 'WireVault extension';
