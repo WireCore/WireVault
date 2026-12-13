@@ -26,6 +26,9 @@
 //! - `ipc_enable(on)`, `ipc_account(account)`, `ipc_answer(requestId,
 //!   answer)`, `ipc_show()`; event `ipc://request`: the local socket for
 //!   desktop integration (`ipc/`).
+//! - `ipc_extension(on)`, `extension_forget(server, userId)`: the browser
+//!   extension's ops on that socket and its pairing key (`ipc/extension.rs`);
+//!   the same binary is the native messaging host (`native_messaging/`).
 
 mod agent;
 mod clipboard;
@@ -34,6 +37,7 @@ mod idle;
 mod ipc;
 mod listen;
 mod lockwatch;
+mod native_messaging;
 mod navigation;
 mod secrets;
 mod tray;
@@ -43,6 +47,14 @@ mod update;
 /// suspend); the frontend locks and confirms with `auto_lock(0)`, else it
 /// comes again on the next tick.
 pub const EVENT_LOCK: &str = "vault://lock";
+
+/// Host mode: a browser started this binary as its native messaging host.
+/// Runs the relay and gives the exit code; `None` for a normal start. Must
+/// run before [`run`]: no Tauri, no single-instance hand-over, no window.
+pub fn native_host() -> Option<i32> {
+    let args: Vec<_> = std::env::args_os().collect();
+    native_messaging::is_host(&args).then(native_messaging::relay::run)
+}
 
 pub fn run() {
     let context = tauri::generate_context!();
@@ -90,6 +102,8 @@ pub fn run() {
             ipc::ipc_account,
             ipc::ipc_answer,
             ipc::ipc_show,
+            ipc::ipc_extension,
+            ipc::extension_forget,
         ])
         .setup(|app| {
             let main = app

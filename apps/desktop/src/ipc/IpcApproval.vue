@@ -8,10 +8,12 @@
 		DialogContent,
 	} from '@wirecore/wirelayer-vue';
 	import { useTypeLabels } from '@wirevault/ui/itemTypes';
+	import { pairingOf } from './extension';
 	import { answer, fieldOf, grantOf, ipc, type Decision } from './ipcStore';
 
 	/// The approval of one `list` or `read` on the local socket
-	/// (`ipc://request`), over any page. Closing it refuses.
+	/// (`ipc://request`), or of the browser extension's pairing or unlock,
+	/// over any page. Closing it refuses.
 	const { t } = useI18n();
 
 	const open = computed({
@@ -52,26 +54,54 @@
 		() => found.value?.entry.vaultId ?? ''
 	);
 
+	// `ipc.title`, `ipc.pairTitle` or `ipc.unlockTitle` and their texts.
+	const kind = computed(() =>
+		ipc.request?.op === 'extension.pair'
+			? 'pair'
+			: ipc.request?.op === 'extension.unlock'
+				? 'unlock'
+				: null
+	);
+
 	const rows = computed(() => {
 		const request = ipc.request;
 		if (!request) return [];
 		const unknown = t('agent.unknown');
 		const { pid, name, path } = request.process;
 		const what =
-			request.op === 'list'
-				? [{ label: t('ipc.what'), value: t('ipc.list') }]
-				: [
+			request.op === 'extension.pair'
+				? [
 						{
-							label: t('ipc.item'),
-							value: found.value?.entry.item.title ?? unknown,
+							label: t('ipc.browser'),
+							value: request.label || unknown,
 						},
-						{
-							label: t('ipc.field'),
-							value: found.value
-								? labels.fieldLabel(found.value.field)
-								: unknown,
-						},
-					];
+						{ label: t('ipc.code'), value: request.code ?? '' },
+					]
+				: request.op === 'extension.unlock'
+					? [
+							{
+								label: t('ipc.browser'),
+								value:
+									pairingOf(request.publicKey)?.label ||
+									unknown,
+							},
+						]
+					: request.op === 'list'
+						? [{ label: t('ipc.what'), value: t('ipc.list') }]
+						: [
+								{
+									label: t('ipc.item'),
+									value:
+										found.value?.entry.item.title ??
+										unknown,
+								},
+								{
+									label: t('ipc.field'),
+									value: found.value
+										? labels.fieldLabel(found.value.field)
+										: unknown,
+								},
+							];
 		return [
 			{
 				label: t('agent.process'),
@@ -86,8 +116,8 @@
 <template>
 	<Dialog v-model:open="open">
 		<DialogContent
-			:title="t('ipc.title')"
-			:description="t('ipc.text')"
+			:title="t(kind ? `ipc.${kind}Title` : 'ipc.title')"
+			:description="t(kind ? `ipc.${kind}Text` : 'ipc.text')"
 			size="xl"
 		>
 			<div
@@ -106,7 +136,7 @@
 					<Button
 						data-testid="ipc-once"
 						@click="pick('once', $event)"
-						>{{ t('agent.once') }}</Button
+						>{{ t(kind ? `ipc.${kind}` : 'agent.once') }}</Button
 					>
 					<Button
 						v-if="ipc.request && grantOf(ipc.request)"
@@ -122,7 +152,7 @@
 						>{{ t('agent.deny') }}</Button
 					>
 				</div>
-				<p class="text-sm">
+				<p v-if="!kind" class="text-sm">
 					{{
 						t(
 							ipc.request?.op === 'read'

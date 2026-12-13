@@ -151,3 +151,47 @@ test('nothing waits: no dialog', async () => {
 	expect(q('[data-testid="ipc-once"]')).toBeNull();
 	page.unmount();
 });
+
+test('pairing shows the browser and the code to compare; "Koppeln" or "Ablehnen", nothing until the lock', async () => {
+	const page = await shown({
+		op: 'extension.pair',
+		itemId: null,
+		fieldId: null,
+		publicKey: 'pk',
+		label: 'Firefox',
+		code: '042137',
+	});
+	const text = document.body.textContent;
+	for (const part of [
+		'Browser-Extension koppeln?',
+		'Firefox',
+		'042137',
+		'Vergleich den Code',
+	])
+		expect(text).toContain(part);
+	expect(q('[data-testid="ipc-once"]')!.textContent).toContain('Koppeln');
+	expect(q('[data-testid="ipc-until-lock"]')).toBeNull();
+	q('[data-testid="ipc-once"]')!.click();
+	expect(answer).toHaveBeenLastCalledWith('once', 7);
+	page.unmount();
+});
+
+test('an unlock names the paired extension', async () => {
+	const { extension } = await import('./extension');
+	extension.settings.pairings = [
+		{ id: 'p1', publicKey: 'pk', label: 'Chrome', pairedAt: '' },
+	];
+	const page = await shown({
+		op: 'extension.unlock',
+		itemId: null,
+		fieldId: null,
+		publicKey: 'pk',
+	});
+	const text = document.body.textContent;
+	expect(text).toContain('Browser-Extension entsperren?');
+	expect(text).toContain('Chrome');
+	expect(q('[data-testid="ipc-once"]')!.textContent).toContain('Entsperren');
+	expect(q('[data-testid="ipc-until-lock"]')).toBeNull();
+	extension.settings.pairings = [];
+	page.unmount();
+});

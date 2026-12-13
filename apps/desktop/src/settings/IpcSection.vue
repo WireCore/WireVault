@@ -13,7 +13,7 @@
 		</h2>
 		<p>{{ t('desktopSettings.ipc.text') }}</p>
 		<Switch
-			:checked="ipc.status?.running ?? false"
+			:checked="ipc.enabled"
 			data-testid="ipc-enabled"
 			@update:checked="setIpcEnabled"
 			>{{ t('desktopSettings.ipc.enable') }}</Switch
@@ -23,7 +23,9 @@
 				address: ipc.status.address ?? '',
 			})
 		}}</Alert>
-		<template v-if="ipc.status?.running && ipc.status.address">
+		<template
+			v-if="ipc.enabled && ipc.status?.running && ipc.status.address"
+		>
 			<p>{{ t('desktopSettings.ipc.address') }}</p>
 			<Code :code="ipc.status.address" data-testid="ipc-address" />
 		</template>

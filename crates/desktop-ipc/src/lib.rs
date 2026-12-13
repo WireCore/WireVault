@@ -7,10 +7,16 @@
 //! One JSON object per line, UTF-8, `\n`-terminated, version 1:
 //!
 //! - request `{ "v": 1, "id": <n>, "op": … }` with the op's fields beside
-//!   `op`: `hello { client }`, `list`, `read { itemId, fieldId }`;
+//!   `op`: `hello { client }`, `list`, `read { itemId, fieldId }`, and for
+//!   the browser extension (through the native messaging host)
+//!   `extension.pair { publicKey, commitment, label, server, userId }`,
+//!   `extension.paired { nonce }`, `extension.unlock { publicKey, nonce,
+//!   server, userId }`, `extension.lock { server, userId }`;
 //! - answer `{ "v": 1, "id": <n>, "ok": true, … }`: `hello` →
 //!   `{ server, userId, unlocked }`, `list` → `{ items: [Ref] }`, `read` →
-//!   `{ value }`;
+//!   `{ value }`, `extension.pair` → `{ publicKey, nonce }`,
+//!   `extension.paired` → `{ paired }`, `extension.unlock` → `{ envelope }`,
+//!   `extension.lock` → `{ locked }`;
 //! - or `{ "v": 1, "id": <n>, "ok": false, "error": … }`, `id` null when the
 //!   request had none.
 //!
@@ -57,6 +63,37 @@ pub enum Op {
         item_id: String,
         field_id: String,
     },
+    /// Pairing, first step: the extension's public key and the SHA-256 of
+    /// its pairing nonce (base64url), its label and its account.
+    #[serde(rename = "extension.pair")]
+    ExtensionPair {
+        public_key: String,
+        commitment: String,
+        label: String,
+        server: String,
+        user_id: String,
+    },
+    /// Pairing, second step on the same connection: the extension's nonce;
+    /// answered once the user confirmed the code in the app.
+    #[serde(rename = "extension.paired")]
+    ExtensionPaired {
+        nonce: String,
+    },
+    /// The account key for the paired extension `public_key`, bound to
+    /// `server`, `user_id` and its fresh `nonce`.
+    #[serde(rename = "extension.unlock")]
+    ExtensionUnlock {
+        public_key: String,
+        nonce: String,
+        server: String,
+        user_id: String,
+    },
+    /// Answered when the app locks or that account is no longer connected.
+    #[serde(rename = "extension.lock")]
+    ExtensionLock {
+        server: String,
+        user_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +135,21 @@ pub enum Reply {
     },
     Read {
         value: Zeroizing<String>,
+    },
+    /// The app's pairing key and its pairing nonce (base64url).
+    Pair {
+        public_key: String,
+        nonce: String,
+    },
+    /// The account key, wrapped to the extension by the app's pairing key.
+    Unlock {
+        envelope: String,
+    },
+    Paired {
+        paired: bool,
+    },
+    Locked {
+        locked: bool,
     },
 }
 
@@ -157,7 +209,10 @@ impl Request {
             return Err(reject(Some(id), ErrorCode::Unsupported));
         }
         match fields.get("op").and_then(Value::as_str) {
-            Some("hello" | "list" | "read") => Op::deserialize(Value::Object(fields))
+            Some(
+                "hello" | "list" | "read" | "extension.pair" | "extension.paired"
+                | "extension.unlock" | "extension.lock",
+            ) => Op::deserialize(Value::Object(fields))
                 .map(|op| Self { id, op })
                 .map_err(|_| reject(Some(id), ErrorCode::BadRequest)),
             Some(_) => Err(reject(Some(id), ErrorCode::Unsupported)),
@@ -304,6 +359,98 @@ mod tests {
         }
     }
 
+    #[test]
+    fn extension_requests_round_trip_in_their_wire_form() {
+        for (request, want) in [
+            (
+                request(
+                    1,
+                    Op::ExtensionPair {
+                        public_key: "pk".into(),
+                        commitment: "c".into(),
+                        label: "Firefox".into(),
+                        server: "https://vault.example".into(),
+                        user_id: "u1".into(),
+                    },
+                ),
+                serde_json::json!({ "v": 1, "id": 1, "op": "extension.pair", "publicKey": "pk", "commitment": "c", "label": "Firefox", "server": "https://vault.example", "userId": "u1" }),
+            ),
+            (
+                request(2, Op::ExtensionPaired { nonce: "n".into() }),
+                serde_json::json!({ "v": 1, "id": 2, "op": "extension.paired", "nonce": "n" }),
+            ),
+            (
+                request(
+                    3,
+                    Op::ExtensionUnlock {
+                        public_key: "pk".into(),
+                        nonce: "n".into(),
+                        server: "https://vault.example".into(),
+                        user_id: "u1".into(),
+                    },
+                ),
+                serde_json::json!({ "v": 1, "id": 3, "op": "extension.unlock", "publicKey": "pk", "nonce": "n", "server": "https://vault.example", "userId": "u1" }),
+            ),
+            (
+                request(
+                    4,
+                    Op::ExtensionLock {
+                        server: "https://vault.example".into(),
+                        user_id: "u1".into(),
+                    },
+                ),
+                serde_json::json!({ "v": 1, "id": 4, "op": "extension.lock", "server": "https://vault.example", "userId": "u1" }),
+            ),
+        ] {
+            let line = request.encode();
+            assert_eq!(json(&line), want);
+            assert_eq!(Request::decode(line.trim_ascii_end()), Ok(request));
+        }
+        // Known, but without its fields.
+        assert_eq!(
+            Request::decode(br#"{"v":1,"id":5,"op":"extension.unlock"}"#),
+            Err(Rejected {
+                id: Some(5),
+                error: ErrorCode::BadRequest
+            })
+        );
+    }
+
+    #[test]
+    fn extension_replies_round_trip_in_their_wire_form() {
+        for (reply, want) in [
+            (
+                Reply::Pair {
+                    public_key: "pk".into(),
+                    nonce: "n".into(),
+                },
+                serde_json::json!({ "v": 1, "id": 1, "ok": true, "publicKey": "pk", "nonce": "n" }),
+            ),
+            (
+                Reply::Paired { paired: true },
+                serde_json::json!({ "v": 1, "id": 1, "ok": true, "paired": true }),
+            ),
+            (
+                Reply::Unlock {
+                    envelope: "wv1.x".into(),
+                },
+                serde_json::json!({ "v": 1, "id": 1, "ok": true, "envelope": "wv1.x" }),
+            ),
+            (
+                Reply::Locked { locked: true },
+                serde_json::json!({ "v": 1, "id": 1, "ok": true, "locked": true }),
+            ),
+        ] {
+            let response = Response {
+                id: Some(1),
+                result: Ok(reply),
+            };
+            let line = response.encode();
+            assert_eq!(json(&line), want);
+            assert_eq!(Response::decode(&line).unwrap(), response);
+        }
+    }
+
     fn reference() -> Ref {
         Ref {
             vault_id: "v1".into(),
@@ -422,7 +569,7 @@ mod tests {
     fn an_unknown_op_or_version_is_unsupported() {
         for (line, id) in [
             (r#"{"v":1,"id":1,"op":"delete","itemId":"i1"}"#, 1),
-            (r#"{"v":1,"id":2,"op":"extension.unlock"}"#, 2),
+            (r#"{"v":1,"id":2,"op":"extension.delete"}"#, 2),
             (r#"{"v":2,"id":3,"op":"hello","client":"x"}"#, 3),
             (r#"{"v":0,"id":4,"op":"list"}"#, 4),
             (r#"{"v":"1","id":5,"op":"list"}"#, 5),

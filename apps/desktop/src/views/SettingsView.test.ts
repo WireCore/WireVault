@@ -59,13 +59,14 @@ async function mountView() {
 }
 
 test('the settings are a list of sections, one after another (later tasks add theirs)', async () => {
-	expect(sections.length).toBe(6);
+	expect(sections.length).toBe(7);
 	const page = await mountView();
 	expect(page.findAll('h2').map((h) => h.text())).toEqual([
 		'Server und Konto',
 		'Automatisch sperren',
 		'SSH-Agent',
 		'Desktop-Integration',
+		'Browser-Extension',
 		'Schließen ins Tray',
 		'Updates',
 	]);
@@ -109,7 +110,7 @@ test('auto-lock: 15 minutes by default, 1 to 240 or only on quit, stored per acc
 test('close to tray: says when the app keeps running in the tray', async () => {
 	const page = await mountView();
 	expect(page.text()).toContain(
-		'läuft WireVault im Tray weiter, solange der SSH-Agent oder die Desktop-Integration an ist'
+		'läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder die Zusammenarbeit mit der Browser-Extension an ist'
 	);
 	page.unmount();
 });

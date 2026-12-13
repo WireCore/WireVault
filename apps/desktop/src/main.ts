@@ -2,7 +2,7 @@ import { registerLocale } from '@wirecore/wirelayer-vue';
 import { de } from '@wirecore/wirelayer-vue/locales/de';
 import { fetch } from '@tauri-apps/plugin-http';
 import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
-import CryptoWorker from '@web/crypto/crypto.worker.ts?worker';
+import CryptoWorker from './crypto.worker.ts?worker';
 import ImportWorker from '@web/crypto/import.worker.ts?worker';
 import { startAgent } from './agent/agentStore';
 import { createDesktopApp } from './app';

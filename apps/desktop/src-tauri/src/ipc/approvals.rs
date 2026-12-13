@@ -13,20 +13,27 @@
 //!   `unsupported`, `denied`, `locked`). No answer within [`WAIT`] is
 //!   `denied`; a lock or another account meanwhile is `locked` or `denied`.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use desktop_ipc::{ErrorCode, Op, Reply};
 use tokio::time::{Instant, timeout};
+use wirevault_core::crypto::Secret32;
 
+use super::extension::{self, Proposal};
 use super::{Answer, Ipc, Request};
 use crate::listen::Peer;
 
 pub const WAIT: Duration = Duration::from_secs(60);
 
-/// What the socket needs of the app's window.
+/// What the socket needs of the app: its window, and the keyring for the
+/// pairing key of the extension's ops.
 pub trait Frontend: Send + Sync + 'static {
     /// Sends `ipc://request`.
     fn ask(&self, request: &Request);
+    /// The app's pairing key for this account, made on first use; `None`
+    /// without a keyring.
+    fn pairing_key(&self, server: &str, user_id: &str) -> Option<Secret32>;
 }
 
 pub async fn handle(
@@ -34,39 +41,32 @@ pub async fn handle(
     frontend: &dyn Frontend,
     process: &Peer,
     op: Op,
+    pairing: &mut Option<Proposal>,
 ) -> Result<Reply, ErrorCode> {
     let (item_id, field_id) = match op {
         Op::Hello { .. } => return Ok(ipc.hello()),
         Op::List => (None, None),
         Op::Read { item_id, field_id } => (Some(item_id), Some(field_id)),
+        op => return extension::handle(ipc, frontend, process, op, pairing).await,
     };
-    ipc.unlocked()?;
-    let deadline = Instant::now() + WAIT;
-    let _turn = ipc.queue.turn(deadline).await.ok_or(ErrorCode::Denied)?;
-    if Instant::now() >= deadline {
+    // Only the extension's ops are switched on.
+    if !ipc.generic.load(Ordering::Relaxed) {
         return Err(ErrorCode::Denied);
     }
-    // Locked while it waited.
-    ipc.unlocked()?;
     let read = item_id.is_some();
-    let (request_id, mut answer) = ipc.pending.register();
-    frontend.ask(&Request {
-        request_id,
-        op: if read { "read" } else { "list" },
-        item_id,
-        field_id,
-        process: process.clone(),
-    });
-    let answer = match timeout(WAIT, &mut answer.0).await {
-        Ok(Ok(answer)) => answer,
-        Err(_) => return Err(ErrorCode::Denied),
-        // Dropped: a lock or another account.
-        Ok(Err(_)) => return ipc.unlocked().and(Err(ErrorCode::Denied)),
-    };
+    let answer = ask(
+        ipc,
+        frontend,
+        Request {
+            op: if read { "read" } else { "list" },
+            item_id,
+            field_id,
+            process: process.clone(),
+            ..Request::default()
+        },
+    )
+    .await?;
     match answer {
-        Answer {
-            error: Some(error), ..
-        } => Err(error),
         Answer {
             items: Some(items), ..
         } if !read => Ok(Reply::List { items }),
@@ -77,6 +77,37 @@ pub async fn handle(
     }
 }
 
+/// Asks the frontend about `request` in turn: refused at once while
+/// locked, `denied` without a turn or an answer within [`WAIT`], the
+/// frontend's error as it is.
+pub async fn ask(
+    ipc: &Ipc,
+    frontend: &dyn Frontend,
+    mut request: Request,
+) -> Result<Answer, ErrorCode> {
+    ipc.unlocked()?;
+    let deadline = Instant::now() + WAIT;
+    let _turn = ipc.queue.turn(deadline).await.ok_or(ErrorCode::Denied)?;
+    if Instant::now() >= deadline {
+        return Err(ErrorCode::Denied);
+    }
+    // Locked while it waited.
+    ipc.unlocked()?;
+    let (request_id, mut answer) = ipc.pending.register();
+    request.request_id = request_id;
+    frontend.ask(&request);
+    let answer = match timeout(WAIT, &mut answer.0).await {
+        Ok(Ok(answer)) => answer,
+        Err(_) => return Err(ErrorCode::Denied),
+        // Dropped: a lock or another account.
+        Ok(Err(_)) => return ipc.unlocked().and(Err(ErrorCode::Denied)),
+    };
+    match answer.error {
+        Some(error) => Err(error),
+        None => Ok(answer),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -84,15 +115,33 @@ pub(crate) mod tests {
     use crate::listen::MAX_QUEUED;
     use std::sync::{Arc, Mutex};
 
-    /// Records what the socket asks; answers only when told.
+    /// Records what the socket asks; answers only when told. Its pairing
+    /// key is [`PAIRING_KEY`], or none (`no_keyring`).
     #[derive(Default)]
     pub struct Fake {
         pub asked: Mutex<Vec<Request>>,
+        pub no_keyring: bool,
     }
+
+    pub const PAIRING_KEY: [u8; 32] = [9; 32];
 
     impl Frontend for Fake {
         fn ask(&self, request: &Request) {
             self.asked.lock().unwrap().push(request.clone());
+        }
+
+        fn pairing_key(&self, _server: &str, _user_id: &str) -> Option<Secret32> {
+            (!self.no_keyring).then(|| PAIRING_KEY.into())
+        }
+    }
+
+    impl Ipc {
+        /// With `list` and `read` and the extension's ops switched on.
+        pub fn serving() -> Self {
+            let ipc = Self::default();
+            ipc.generic.store(true, Ordering::Relaxed);
+            ipc.extension.store(true, Ordering::Relaxed);
+            ipc
         }
     }
 
@@ -132,7 +181,7 @@ pub(crate) mod tests {
             item_id: item.into(),
             field_id: "password".into(),
         };
-        tokio::spawn(async move { handle(&ipc, &*fake, &Peer::default(), op).await })
+        tokio::spawn(async move { handle(&ipc, &*fake, &Peer::default(), op, &mut None).await })
     }
 
     async fn settle() {
@@ -140,7 +189,7 @@ pub(crate) mod tests {
     }
 
     fn unlocked() -> Arc<Ipc> {
-        let ipc = Arc::new(Ipc::default());
+        let ipc = Arc::new(Ipc::serving());
         ipc.set_account(account("u1", true));
         ipc
     }
@@ -226,6 +275,19 @@ pub(crate) mod tests {
         ipc.set_account(account("u2", true));
         ipc.answer(fake.asked().last().unwrap().request_id, value("v"));
         assert!(task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn list_and_read_are_denied_while_only_the_extension_is_switched_on() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        ipc.generic.store(false, Ordering::Relaxed);
+        assert_eq!(
+            read(&ipc, &fake, "i").await.unwrap(),
+            Err(ErrorCode::Denied)
+        );
+        let list = handle(&ipc, &*fake, &Peer::default(), Op::List, &mut None).await;
+        assert_eq!(list, Err(ErrorCode::Denied));
+        assert!(fake.asked().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

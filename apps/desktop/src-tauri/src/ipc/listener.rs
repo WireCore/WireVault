@@ -15,13 +15,14 @@ const FILE: &str = "desktop.sock";
 #[cfg(any(windows, test))]
 const PIPE: &str = "desktop";
 
+/// Also where the native messaging host connects.
 #[cfg(unix)]
-fn address() -> Option<PathBuf> {
+pub fn address() -> Option<PathBuf> {
     listen::socket_path(FILE)
 }
 
 #[cfg(windows)]
-fn address() -> Option<PathBuf> {
+pub fn address() -> Option<PathBuf> {
     Some(listen::pipe_name(PIPE).into())
 }
 
@@ -67,7 +68,7 @@ mod tests {
     }
 
     fn unlocked() -> Arc<Ipc> {
-        let ipc = Arc::new(Ipc::default());
+        let ipc = Arc::new(Ipc::serving());
         ipc.set_account(account("u1", true));
         ipc
     }
@@ -148,6 +149,14 @@ mod tests {
                 },
             };
             self.ipc.answer(request.request_id, answer);
+        }
+
+        fn pairing_key(
+            &self,
+            _server: &str,
+            _user_id: &str,
+        ) -> Option<wirevault_core::crypto::Secret32> {
+            None
         }
     }
 
