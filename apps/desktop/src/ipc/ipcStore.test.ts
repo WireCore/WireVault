@@ -27,6 +27,11 @@ vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: {
 		lockAll: vi.fn(async () => {}),
 		exportKey: vi.fn(async () => exported.bytes),
+		totpCode: vi.fn(async (input: string, unixSeconds: number) => {
+			if (!input.startsWith('otpauth://'))
+				throw new Error('TOTP_INVALID');
+			return { code: `code-${unixSeconds}`, remaining: 30 };
+		}),
 	},
 }));
 
@@ -215,23 +220,39 @@ test('list hands out refs of items not in the trash, with labels and types, neve
 	expect(text).not.toContain('value');
 });
 
-test('read hands out the one field after the approval: text as it is, an sshKey as its public key, other values as JSON', async () => {
+test('read hands out the one field after the approval: text as it is, an sshKey as its public key, a totp as its current code, other values as JSON', async () => {
 	unlock();
 	for (const [itemId, fieldId, value] of [
 		['mail', 'password', 'hunter2'],
-		['mail', 'totp', 'otpauth://totp/x?secret=AB'],
+		// The code for the second the answer goes out.
+		['mail', 'totp', 'code-NOW'],
 		['mail', 'flag', 'true'],
 		['ssh', 'key', 'ssh-ed25519 AAAA'],
 	]) {
 		const request = read(itemId, fieldId);
 		await shown(request);
 		await answer('once');
+		const now = String(Math.floor(Date.now() / 1000));
 		expect(answers().at(-1)).toEqual({
 			requestId: request.requestId,
-			answer: { value },
+			answer: { value: value.replace('NOW', now) },
 		});
 	}
 	expect(JSON.stringify(answers())).not.toContain('PRIVATE');
+	expect(JSON.stringify(answers())).not.toContain('otpauth');
+});
+
+test('a totp field without a valid secret is unsupported, never its text', async () => {
+	unlock();
+	const items = useItemsStore();
+	items.items.set('bad', item('bad', [field('totp', 'totp', 'not a seed')]));
+	const request = read('bad', 'totp');
+	await shown(request);
+	await answer('once');
+	expect(answers().at(-1)).toEqual({
+		requestId: request.requestId,
+		answer: { error: 'unsupported' },
+	});
 });
 
 test('a missing item or field is not_found, a passkey unsupported, a locked vault locked; none shows a dialog', async () => {

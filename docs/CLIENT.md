@@ -2735,7 +2735,9 @@ ignored:
 - `read` hands out the field's value as text. Every field type except
   `passkey` (`unsupported`: a passkey's private key never leaves the app).
   An `sshKey` gives its public key only (`ssh-ed25519 AAAA…`), not the
-  private key. Other values that are not text (`boolean`, `address`) come as
+  private key. A `totp` gives its current code (`"123456"`, computed when the
+  answer goes out), never the `otpauth` secret; one without a valid secret is
+  `unsupported`. Other values that are not text (`boolean`, `address`) come as
   their JSON (`true`, `{"street":…}`); a field without a value as `""`.
 
 Errors:
@@ -2746,7 +2748,7 @@ Errors:
 | `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or another account was connected meanwhile.                                                                              |
 | `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                           |
 | `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, or an op's fields missing or of the wrong type.                                                                                          |
-| `unsupported` | `v` is not 1 (also missing), an unknown `op`, or a `passkey` field.                                                                                                                                                      |
+| `unsupported` | `v` is not 1 (also missing), an unknown `op`, a `passkey` field, or (after the approval) a `totp` field without a valid secret.                                                                                          |
 
 Checked in this order: JSON object with `id`, then `v` and `op`, then the op's
 fields; then locked, then (for `read`) whether the field exists and is not a
