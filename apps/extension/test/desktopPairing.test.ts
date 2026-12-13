@@ -36,7 +36,11 @@ test('the popup starts the pairing in the background and shows its code and end,
 	expect(sendMessage).toHaveBeenCalledWith({
 		type: 'wirevault:desktop-pair',
 	});
-	await pairingState.setValue({ phase: 'code', code: '042137' });
+	await pairingState.setValue({
+		phase: 'code',
+		code: '042137',
+		since: Date.now(),
+	});
 	await flushPromises();
 	expect(wrapper.find('[data-testid="desktop-code"]').text()).toContain(
 		'042137'
@@ -66,4 +70,51 @@ test('the popup starts the pairing in the background and shows its code and end,
 	expect(sendMessage).not.toHaveBeenCalled();
 	expect(wrapper.find('[data-testid="desktop-error"]').exists()).toBe(true);
 	wrapper.unmount();
+});
+
+test('a pairing that failed while the popup was closed shows once', async () => {
+	fakeBrowser.reset();
+	await pairingState.setValue({ phase: 'failed', error: 'DESKTOP_FORGED' });
+	let wrapper = mount(DesktopPairing, { global: { plugins: [i18n] } });
+	await flushPromises();
+	expect(wrapper.find('[data-testid="desktop-error"]').text()).toContain(
+		'committed'
+	);
+	expect(await pairingState.getValue()).toBeNull();
+	wrapper.unmount();
+	wrapper = mount(DesktopPairing, { global: { plugins: [i18n] } });
+	await flushPromises();
+	expect(wrapper.find('[data-testid="desktop-error"]').exists()).toBe(false);
+	wrapper.unmount();
+});
+
+test('a pairing still running after three minutes lost its background and counts as failed', async () => {
+	fakeBrowser.reset();
+	const mountIt = async () => {
+		const wrapper = mount(DesktopPairing, { global: { plugins: [i18n] } });
+		await flushPromises();
+		return wrapper;
+	};
+	// Two minutes in: still going.
+	const running = { phase: 'code', code: '042137' } as const;
+	await pairingState.setValue({ ...running, since: Date.now() - 120_000 });
+	let wrapper = await mountIt();
+	expect(wrapper.find('[data-testid="desktop-code"]').exists()).toBe(true);
+	expect(wrapper.find('[data-testid="desktop-error"]').exists()).toBe(false);
+	wrapper.unmount();
+	for (const stuck of [
+		{ ...running, since: Date.now() - 181_000 },
+		{ phase: 'running', since: Date.now() - 181_000 } as const,
+	]) {
+		await pairingState.setValue(stuck);
+		wrapper = await mountIt();
+		expect(wrapper.find('[data-testid="desktop-code"]').exists()).toBe(
+			false
+		);
+		expect(wrapper.find('[data-testid="desktop-error"]').text()).toBe(
+			'Pairing did not finish. Try again.'
+		);
+		expect(await pairingState.getValue()).toBeNull();
+		wrapper.unmount();
+	}
 });

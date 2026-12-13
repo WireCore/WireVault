@@ -48,10 +48,10 @@ const privateItem = (account: Account) =>
 	idbItem<Uint8Array>(`desktop-key:${name(account)}`);
 
 /// The pairing the background runs, for the popup to show (it may close
-/// and open again meanwhile).
+/// and open again meanwhile). `since`: when it began (ms).
 export type PairState =
-	| { phase: 'running' }
-	| { phase: 'code'; code: string }
+	| { phase: 'running'; since: number }
+	| { phase: 'code'; code: string; since: number }
 	| { phase: 'paired' }
 	| { phase: 'failed'; error: string };
 export const pairingState = storage.defineItem<PairState | null>(
