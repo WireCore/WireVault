@@ -18,7 +18,6 @@
 		"errors": {
 			"address": "This is not a valid server address. Use https; http only for this computer or your own network.",
 			"timeout": "The time ran out. Start connecting again.",
-			"flooded": "Too many foreign requests to the app. Start connecting again.",
 			"browser": "The browser could not be opened.",
 			"failed": "Connecting failed. Try again."
 		}

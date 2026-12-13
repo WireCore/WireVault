@@ -13,8 +13,8 @@
 //!
 //! The listener takes only `GET /callback` with `Host: 127.0.0.1:<port>` and
 //! the right `state`; anything else gets a rejection and changes nothing. It
-//! closes after the first match, after 5 minutes, on cancel, or after too
-//! many foreign requests.
+//! closes after the first match, after 5 minutes or on cancel; foreign
+//! requests never end the wait. At most 8 connections are served at once.
 
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -30,7 +30,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use url::Host;
 use url::Url;
 
@@ -41,8 +41,9 @@ const CALLBACK_PATH: &str = "/callback";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// A browser sends its request at once; a slower connection only holds up.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-/// Foreign requests tolerated before the listener gives up.
-const MAX_REJECTED: usize = 20;
+/// Connections served at once; one more is dropped at once. Foreign
+/// requests never end the wait, only a valid callback does.
+const MAX_CONNECTIONS: usize = 8;
 const MAX_REQUEST: usize = 8 * 1024;
 
 // ---- Server address ---------------------------------------------------------
@@ -201,7 +202,6 @@ pub fn parse_callback(head: &str, port: u16, expected_state: &str) -> Result<Str
 pub enum Failure {
     Cancelled,
     Timeout,
-    Flooded,
     Io,
 }
 
@@ -210,7 +210,6 @@ impl Failure {
         match self {
             Self::Cancelled => "cancelled",
             Self::Timeout => "timeout",
-            Self::Flooded => "flooded",
             Self::Io => "io",
         }
         .into()
@@ -246,7 +245,7 @@ impl Listener {
     ) -> Result<String, Failure> {
         let deadline = tokio::time::Instant::now() + timeout;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let mut rejected = 0;
+        let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
             tokio::select! {
                 _ = cancel.notified() => return Err(Failure::Cancelled),
@@ -254,22 +253,18 @@ impl Listener {
                 accepted = self.listener.accept() => {
                     // Each connection on its own: one that sends nothing does
                     // not hold up the right one.
-                    if let Ok((stream, _)) = accepted {
+                    if let (Ok((stream, _)), Ok(slot)) = (accepted, slots.clone().try_acquire_owned()) {
                         let (tx, port, state) = (tx.clone(), self.port, state.to_string());
                         tauri::async_runtime::spawn(async move {
                             let _ = tx.send(serve(stream, port, &state).await);
+                            drop(slot);
                         });
                     }
                 }
                 // `tx` lives here, so `recv` never ends with `None`.
-                Some(outcome) = rx.recv() => match outcome {
-                    Some(Ok(code)) => return Ok(code),
-                    _ => {
-                        rejected += 1;
-                        if rejected >= MAX_REJECTED {
-                            return Err(Failure::Flooded);
-                        }
-                    }
+                // Anything but a code changes nothing.
+                Some(outcome) = rx.recv() => if let Some(Ok(code)) = outcome {
+                    return Ok(code);
                 },
             }
         }
@@ -838,7 +833,7 @@ mod tests {
     }
 
     #[test]
-    fn the_listener_gives_up_after_its_time_on_cancel_and_when_flooded() {
+    fn the_listener_gives_up_after_its_time_and_on_cancel() {
         run(async {
             assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(300));
             let listener = Listener::bind().await.unwrap();
@@ -861,19 +856,52 @@ mod tests {
                 listener.wait(STATE, Duration::from_secs(10), &cancel).await,
                 Err(Failure::Cancelled)
             );
+        });
+    }
 
+    #[test]
+    fn foreign_and_empty_connections_never_end_the_wait() {
+        run(async {
             let listener = Listener::bind().await.unwrap();
             let port = listener.port();
+            let host = format!("127.0.0.1:{port}");
             let waiting = tauri::async_runtime::spawn(async move {
                 listener
                     .wait(STATE, Duration::from_secs(10), &Notify::new())
                     .await
             });
-            let host = format!("127.0.0.1:{port}");
-            for _ in 0..MAX_REJECTED {
-                send(port, &head("/favicon.ico", &host)).await;
+            for i in 0..30 {
+                if i % 2 == 0 {
+                    send(port, &head("/favicon.ico", &host)).await;
+                } else {
+                    // Connects and closes without a word.
+                    drop(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+                }
             }
-            assert_eq!(waiting.await.unwrap(), Err(Failure::Flooded));
+            let ok = send(port, &head(&ok_target(), &host)).await;
+            assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+            assert_eq!(waiting.await.unwrap(), Ok(CODE.to_string()));
+        });
+    }
+
+    #[test]
+    fn an_empty_connection_held_open_does_not_block_the_callback() {
+        run(async {
+            let listener = Listener::bind().await.unwrap();
+            let port = listener.port();
+            let host = format!("127.0.0.1:{port}");
+            let waiting = tauri::async_runtime::spawn(async move {
+                listener
+                    .wait(STATE, Duration::from_secs(10), &Notify::new())
+                    .await
+            });
+            let _silent = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let started = std::time::Instant::now();
+            let ok = send(port, &head(&ok_target(), &host)).await;
+            assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+            // Well before the silent one's request timeout.
+            assert!(started.elapsed() < REQUEST_TIMEOUT);
+            assert_eq!(waiting.await.unwrap(), Ok(CODE.to_string()));
         });
     }
 }
