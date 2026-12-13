@@ -25,6 +25,8 @@ export function startClient(
 		translate: (key) => i18n.global.t(key),
 		offlineUnlock: true,
 		offlineEdits: true,
+		// One timer: Rust decides when to lock (`autoLock.ts`).
+		autoLock: false,
 		pendingStore: pendingQueue(),
 		...host,
 	});

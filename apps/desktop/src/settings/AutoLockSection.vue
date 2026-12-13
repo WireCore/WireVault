@@ -12,9 +12,10 @@
 	const minutes = ref(String(stored || 15));
 	const onlyOnQuit = ref(stored === 0);
 
-	// An invalid number keeps the stored value.
+	// An invalid number keeps the stored value; an empty field or 0 is not
+	// "only on quit".
 	watch([minutes, onlyOnQuit], ([value, quit]) =>
-		setAutoLockMinutes(account, quit ? 0 : Number(value))
+		setAutoLockMinutes(account, quit ? 0 : Number(value) || NaN)
 	);
 </script>
 

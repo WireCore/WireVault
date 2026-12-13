@@ -32,5 +32,6 @@ export function createDesktopHost(): AppHost {
 	};
 }
 
-/// The tray's "Sperren" (`EVENT_LOCK` in lib.rs).
+/// Rust's lock: the tray's "Sperren", auto-lock and the system's lock or
+/// suspend (`EVENT_LOCK` in lib.rs).
 export const onTrayLock = () => listen('vault://lock', () => void lockVault());

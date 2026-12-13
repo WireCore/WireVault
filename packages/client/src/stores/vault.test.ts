@@ -89,6 +89,7 @@ import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
 import { useRotationStore } from './rotation';
 import { setOfflineUnlock } from '../lib/offlineCache';
+import { setPageAutoLock } from '../lib/autoLock';
 import { useVaultStore } from './vault';
 
 const STRONG = 'correct horse battery staple 42!';
@@ -630,6 +631,29 @@ test('auto-lock activity listeners run in the capture phase', async () => {
 	vi.advanceTimersByTime(2_000);
 	expect(crypto.lockAll).not.toHaveBeenCalled();
 	child.remove();
+});
+
+test('without the page auto-lock (desktop), unlocking starts no idle timer and adds no listeners', async () => {
+	vi.useFakeTimers();
+	setPageAutoLock(false);
+	try {
+		const vault = store();
+		const listen = vi.spyOn(document, 'addEventListener');
+		keys.getMyKeys.mockResolvedValue(passwordWrap());
+		crypto.unlockAccount.mockResolvedValue(3);
+		await vault.unlock('x');
+		expect(vault.status).toBe('unlocked');
+		expect(listen).not.toHaveBeenCalledWith(
+			'pointerdown',
+			expect.anything(),
+			true
+		);
+		vi.advanceTimersByTime(4 * 60 * 60_000);
+		expect(crypto.lockAll).not.toHaveBeenCalled();
+		listen.mockRestore();
+	} finally {
+		setPageAutoLock(true);
+	}
 });
 
 test('publicKeyOf failing on unlock releases the new handle', async () => {

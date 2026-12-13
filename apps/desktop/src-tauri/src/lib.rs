@@ -12,13 +12,21 @@
 //!   `session_store(token) -> stored`, `session_forget()`.
 //! - `open_web_app(path)`: opens `<server><path>` of the connected server in
 //!   the system browser; any other origin is refused (`address`).
+//! - `auto_lock(minutes)`: 0 while locked or "only on quit";
+//!   `auto_lock_activity()` on every use of the app (`idle.rs`).
+//! - `clipboard_copy(text)`: copies, cleared after 30 s if unchanged
+//!   (`clipboard.rs`).
 
+mod clipboard;
 mod connect;
+mod idle;
+mod lockwatch;
 mod navigation;
 mod secrets;
 mod tray;
 
-/// The vault should lock (tray "Sperren"); the frontend locks.
+/// The vault should lock (tray "Sperren", auto-lock, system lock or
+/// suspend); the frontend locks.
 pub const EVENT_LOCK: &str = "vault://lock";
 
 pub fn run() {
@@ -29,6 +37,8 @@ pub fn run() {
             tray::show_main(app)
         }))
         .plugin(tauri_plugin_http::init())
+        // For Rust only (clipboard.rs): no capability grants its commands.
+        .plugin(tauri_plugin_clipboard_manager::init())
         // Without its click script: the WebView may not call the opener; links
         // reach the navigation guard (navigation.rs), which opens them.
         .plugin(
@@ -38,6 +48,7 @@ pub fn run() {
         )
         .manage(tray::Background::default())
         .manage(connect::Connection::default())
+        .manage(idle::AutoLock::default())
         .invoke_handler(tauri::generate_handler![
             connect::connect_start,
             connect::connect_wait,
@@ -46,6 +57,9 @@ pub fn run() {
             connect::session_store,
             connect::session_forget,
             connect::open_web_app,
+            idle::auto_lock,
+            idle::auto_lock_activity,
+            clipboard::clipboard_copy,
         ])
         .setup(|app| {
             let main = app
@@ -57,6 +71,7 @@ pub fn run() {
                 .cloned()
                 .ok_or("no main window in tauri.conf.json")?;
             navigation::create_main(app.handle(), &main)?;
+            idle::start(app.handle());
             Ok(tray::create(app.handle())?)
         })
         .on_window_event(tray::on_window_event)

@@ -2888,6 +2888,10 @@ failing.
   open (it ran through the rotation). After a restart the old key is gone:
   the edit stays in the queue marked as no longer sendable and can only be
   discarded.
+- Desktop auto-lock: the system's idle time is read on Windows only; on
+  Linux and macOS only use of the app counts. macOS does not lock on the
+  system's lock or sleep (the idle limit still applies). A copy still in the
+  clipboard when the app quits can stay there.
 - Sharing exists only for org vaults (2a) and goes to members and teams (2b).
   Temporary grants do not exist yet; the schema is prepared
   (`VaultGrant.state`).

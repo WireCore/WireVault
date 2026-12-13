@@ -79,8 +79,11 @@ test('auto-lock: 15 minutes by default, 1 to 240 or only on quit, stored per acc
 
 	await input.setValue('30');
 	expect(autoLockMinutes(account)).toBe(30);
-	await input.setValue('999');
-	expect(autoLockMinutes(account)).toBe(30);
+	// Out of range, or emptied while typing: never "only on quit".
+	for (const value of ['999', '', '0']) {
+		await input.setValue(value);
+		expect(autoLockMinutes(account)).toBe(30);
+	}
 	await page.get('[data-testid="auto-lock-quit"]').trigger('click');
 	await flushPromises();
 	expect(autoLockMinutes(account)).toBe(0);

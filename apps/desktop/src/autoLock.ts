@@ -1,12 +1,18 @@
-import type { Account } from './session';
+import { ref, watch } from 'vue';
+import { invoke } from '@tauri-apps/api/core';
+import { useVaultStore } from '@wirevault/client/stores/vault';
+import { session, type Account } from './session';
 
 /// The auto-lock setting, per account: minutes without use (1 to 240), or 0
-/// for "only when the app quits". T9 applies it. Not a secret, so it stays
-/// after disconnecting; another account never reads it.
+/// for "only when the app quits". Not a secret, so it stays after
+/// disconnecting; another account never reads it.
 
 const DEFAULT = 15;
 const key = (account: Account) =>
 	`wirevault:autoLock:${account.server}|${account.userId}`;
+
+// Bumped on every change: localStorage is not reactive.
+const changed = ref(0);
 
 const valid = (minutes: number) =>
 	minutes === 0 ||
@@ -22,5 +28,28 @@ export function autoLockMinutes(account: Account) {
 export function setAutoLockMinutes(account: Account, minutes: number) {
 	if (!valid(minutes)) return false;
 	localStorage.setItem(key(account), String(minutes));
+	changed.value++;
 	return true;
+}
+
+/// Rust decides when to lock (`idle.rs`) and sends `vault://lock`. It gets the
+/// connected account's minutes while the vault is unlocked and 0 (never)
+/// otherwise, at once on unlock, on a change and on an account switch, and
+/// every use of the app, which counts where the system tells no idle time.
+export function startAutoLock() {
+	const vault = useVaultStore();
+	watch(
+		() => {
+			void changed.value;
+			const { server, userId } = session;
+			return vault.status === 'unlocked' && server && userId
+				? autoLockMinutes({ server, userId })
+				: 0;
+		},
+		(minutes) => void invoke('auto_lock', { minutes }).catch(() => {}),
+		{ immediate: true }
+	);
+	const used = () => void invoke('auto_lock_activity').catch(() => {});
+	document.addEventListener('pointerdown', used, true);
+	document.addEventListener('keydown', used, true);
 }
