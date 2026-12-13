@@ -13,7 +13,6 @@
 //! complete message for [`IDLE`] is closed.
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -98,7 +97,8 @@ pub fn enable(
 }
 
 /// Linux `$XDG_RUNTIME_DIR/wirevault/<file>`, otherwise and on macOS
-/// `~/.wirevault/<file>`; `None` without a home.
+/// `~/.wirevault/<file>`; `None` without a home. Windows uses [`pipe_name`].
+#[cfg(unix)]
 pub fn socket_path(file: &str) -> Option<PathBuf> {
     socket_path_in(
         file,
@@ -108,10 +108,11 @@ pub fn socket_path(file: &str) -> Option<PathBuf> {
     )
 }
 
+#[cfg(unix)]
 fn socket_path_in(
     file: &str,
-    runtime: Option<OsString>,
-    home: Option<OsString>,
+    runtime: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
     macos: bool,
 ) -> Option<PathBuf> {
     // The spec ignores a relative runtime dir; so does this.
@@ -247,6 +248,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    #[cfg(unix)]
     #[test]
     fn sockets_live_in_the_runtime_dir_on_linux_else_in_the_home() {
         let path = |runtime: Option<&str>, home: Option<&str>, macos| {
