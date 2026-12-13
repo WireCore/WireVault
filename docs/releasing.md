@@ -537,7 +537,11 @@ the release issue; a failure blocks the final release.
   of the release build: the browser starts the installed `.exe` (GUI
   subsystem, no console window; Chrome and Edge run it through `cmd /c` with
   redirected stdio), it reaches the running app over its pipe and opens no
-  second window.
+  second window. Every step gets its answer: pairing goes through all three
+  requests to the code and "Koppeln", unlock answers, and the open lock watch
+  locks the extension when the app locks (the relay sends one request and
+  reads its answer before the next; on the synchronous pipe a pending read
+  would block the write).
 - **Updater:** an installed older version offers the update, installs it
   (NSIS, passive) and restarts into the new version as one instance, locked;
   waiting offline edits are still there.
