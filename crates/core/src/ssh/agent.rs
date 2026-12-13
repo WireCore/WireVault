@@ -1,7 +1,7 @@
 //! Signing for the SSH agent (draft-miller-ssh-agent): public key blobs and SIGN_RESPONSE
 //! signature blobs (`string algorithm || string signature`, RFC 4253/5656/8332).
 
-use rsa::signature::Signer;
+use rsa::signature::{Signer, Verifier};
 use ssh_key::encoding::Encode;
 use ssh_key::private::KeypairData;
 use ssh_key::{HashAlg, PrivateKey, PublicKey, Signature};
@@ -42,6 +42,18 @@ pub fn agent_sign(private_openssh: &str, data: &[u8], flags: u32) -> Result<Vec<
     let signature =
         signed.map_err(|_| SshError::Unsupported(key.algorithm().as_str().to_string()))?;
     signature.encode_vec().map_err(malformed)
+}
+
+/// Whether `signature` (a signature blob as in SIGN_RESPONSE) is the key `public_blob`'s over
+/// `data`: the agent checks the host's signature of `session-bind@openssh.com` with it.
+pub fn agent_verify(public_blob: &[u8], data: &[u8], signature: &[u8]) -> bool {
+    let (Ok(key), Ok(signature)) = (
+        PublicKey::from_bytes(public_blob),
+        Signature::try_from(signature),
+    ) else {
+        return false;
+    };
+    key.key_data().verify(data, &signature).is_ok()
 }
 
 /// `SHA256:…` over a wire blob, as `ssh-keygen -l` prints it.

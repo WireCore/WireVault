@@ -14,7 +14,7 @@ use serde::Serialize;
 use ssh_key::{Algorithm, LineEnding, PrivateKey, PublicKey, public::KeyData};
 use zeroize::Zeroizing;
 
-pub use agent::{agent_public_blob, agent_sign, host_key_fingerprint};
+pub use agent::{agent_public_blob, agent_sign, agent_verify, host_key_fingerprint};
 use detect::Detected;
 pub use export::{SshExportFormat, export};
 pub use generate::{SshGenerateKind, generate};

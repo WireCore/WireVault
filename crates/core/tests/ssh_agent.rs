@@ -12,7 +12,9 @@ use std::process::{Command, Stdio};
 use rsa::signature::Verifier;
 use serde_json::Value;
 use ssh_key::{HashAlg, LineEnding, PublicKey, Signature, SshSig};
-use wirevault_core::ssh::{SshError, agent_public_blob, agent_sign, host_key_fingerprint};
+use wirevault_core::ssh::{
+    SshError, agent_public_blob, agent_sign, agent_verify, host_key_fingerprint,
+};
 
 const KEYS: [&str; 6] = [
     "openssh_ed25519",
@@ -66,6 +68,31 @@ fn known_answers() {
         let public = PublicKey::from_openssh(&fixture(&format!("{key}.pub"))).unwrap();
         Verifier::verify(public.key_data(), &data, &sig).unwrap_or_else(|e| panic!("{tag}: {e}"));
     }
+}
+
+#[test]
+fn verify_takes_the_openssh_answers_and_nothing_else() {
+    let v = vectors();
+    let data = data(&v);
+    let other = agent_public_blob(&fixture("openssh_ecdsa256.pub")).unwrap();
+    for c in v["cases"].as_array().unwrap() {
+        let key = c["key"].as_str().unwrap();
+        let tag = format!("{key} {}", c["alg"]);
+        let public = agent_public_blob(&fixture(&format!("{key}.pub"))).unwrap();
+        let signature = hex::decode(c["blob_hex"].as_str().unwrap()).unwrap();
+        assert!(agent_verify(&public, &data, &signature), "{tag}");
+        let mut changed = data.clone();
+        changed[0] ^= 1;
+        assert!(!agent_verify(&public, &changed, &signature), "{tag} data");
+        if key != "openssh_ecdsa256" {
+            assert!(!agent_verify(&other, &data, &signature), "{tag} key");
+        }
+        assert!(
+            !agent_verify(&public, &data, &signature[..signature.len() - 1]),
+            "{tag} cut"
+        );
+    }
+    assert!(!agent_verify(b"", &data, b""));
 }
 
 #[test]
