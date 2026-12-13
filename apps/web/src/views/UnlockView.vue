@@ -18,7 +18,8 @@
 	const route = useRoute();
 	const router = useRouter();
 	const vault = useVaultStore();
-	const desktop = useAppHost().kind === 'desktop';
+	const host = useAppHost();
+	const desktop = host.kind === 'desktop';
 
 	const password = ref('');
 	const error = ref('');
@@ -88,6 +89,7 @@
 				t('vault.unlockSubmit')
 			}}</Button>
 		</form>
+		<component :is="host.unlockExtra" v-if="host.unlockExtra" />
 		<template #footer>
 			<OpenInWebApp
 				v-if="desktop"

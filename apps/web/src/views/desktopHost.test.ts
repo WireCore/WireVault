@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi, type Mock } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { h } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { en } from '../locales';
@@ -101,6 +102,14 @@ test('unlock: the forgotten master password opens the recovery in the web app', 
 	expect(opens()).toEqual([en.vault.forgot]);
 	await click(en.vault.forgot);
 	expect(openWebApp).toHaveBeenCalledWith('/recover');
+});
+
+test('unlock: the host may add to the page (the Windows Hello button of the desktop app)', async () => {
+	host.unlockExtra = {
+		render: () => h('p', { 'data-testid': 'unlock-extra' }, 'extra'),
+	};
+	await mountPage(UnlockView, '/unlock');
+	expect(has('unlock-extra')).toBe(true);
 });
 
 test('unlock in the web app keeps the link to the recovery page', async () => {

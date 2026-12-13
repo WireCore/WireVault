@@ -85,6 +85,18 @@
 			"none": "Noch keine.",
 			"unpair": "Entkoppeln"
 		},
+		"biometric": {
+			"title": "Windows Hello",
+			"text": "Entsperre WireVault mit Gesicht, Fingerabdruck oder PIN statt mit dem Master-Passwort. Dafür legt die App deinen Kontoschlüssel verschlüsselt auf diesem Gerät ab; öffnen kann ihn nur dein Windows-Hello-Schlüssel. Änderst du dein Master-Passwort, erneuerst du deinen Kontoschlüssel oder trennst du das Konto, schaltet sich Windows Hello aus.",
+			"enable": "Mit Windows Hello entsperren",
+			"confirm": "Einschalten",
+			"cancel": "Abbrechen",
+			"errors": {
+				"DECRYPT_FAILED": "Das Master-Passwort stimmt nicht.",
+				"canceled": "Du hast Windows Hello abgebrochen. Es bleibt aus.",
+				"failed": "Windows Hello ließ sich nicht einrichten. Versuche es noch einmal."
+			}
+		},
 		"tray": {
 			"title": "Schließen ins Tray",
 			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder die Zusammenarbeit mit der Browser-Extension an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
@@ -159,5 +171,13 @@
 		"unlockTitle": "Browser-Extension entsperren?",
 		"unlockText": "Deine gekoppelte Extension möchte sich mit deinem Kontoschlüssel entsperren. Gib das nur frei, wenn du es gerade selbst ausgelöst hast.",
 		"unlock": "Entsperren"
+	},
+	"biometric": {
+		"unlock": "Mit Windows Hello entsperren",
+		"notice": {
+			"changed": "Dein Master-Passwort oder dein Kontoschlüssel hat sich geändert. Windows Hello ist deshalb aus. Entsperre mit deinem Master-Passwort und schalte es in den Einstellungen wieder ein.",
+			"removed": "Windows Hello ist nach drei Fehlversuchen aus. Entsperre mit deinem Master-Passwort und schalte es in den Einstellungen wieder ein.",
+			"failed": "Das Entsperren mit Windows Hello hat nicht geklappt. Entsperre mit deinem Master-Passwort."
+		}
 	}
 }

@@ -1,4 +1,4 @@
-import { inject, type InjectionKey } from 'vue';
+import { inject, type Component, type InjectionKey } from 'vue';
 import { useRouter, type Router } from 'vue-router';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { postEndSession } from './endSession';
@@ -12,6 +12,9 @@ export type AppHost = {
 	signOutLabel?: string;
 	/// Opens a path of the web app (the account pages, for instance).
 	openWebApp(path: string): void;
+	/// Shown on the unlock page below the password form (the desktop app's
+	/// Windows Hello button); the web app has none.
+	unlockExtra?: Component;
 };
 
 export const appHostKey: InjectionKey<AppHost> = Symbol('appHost');

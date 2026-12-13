@@ -29,8 +29,14 @@
 //! - `ipc_extension(on)`, `extension_forget(server, userId)`: the browser
 //!   extension's ops on that socket and its pairing key (`ipc/extension.rs`);
 //!   the same binary is the native messaging host (`native_messaging/`).
+//! - `biometric_available()`, `biometric_status(server, userId)`,
+//!   `biometric_enable(server, userId, stamp, accountKey)`,
+//!   `biometric_unlock(server, userId, stamp) -> accountKey`,
+//!   `biometric_disable(server, userId)`: unlocking with Windows Hello
+//!   (`biometric/`).
 
 mod agent;
+mod biometric;
 mod clipboard;
 mod connect;
 mod idle;
@@ -104,6 +110,11 @@ pub fn run() {
             ipc::ipc_show,
             ipc::ipc_extension,
             ipc::extension_forget,
+            biometric::biometric_available,
+            biometric::biometric_status,
+            biometric::biometric_enable,
+            biometric::biometric_unlock,
+            biometric::biometric_disable,
         ])
         .setup(|app| {
             let main = app
