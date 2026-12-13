@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -15,21 +16,33 @@ import {
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'updater.mjs');
 const b64 = (s) => Buffer.from(s).toString('base64');
+const text = (s) => Buffer.from(s, 'base64').toString('utf8');
 
-// Shaped like `tauri signer generate` output (a random key, not a real one).
-const key = Buffer.concat([Buffer.from('Ed'), Buffer.alloc(40, 7)]);
-const PUBKEY = b64(
-	`untrusted comment: minisign public key: 0707070707070707\n${key.toString('base64')}\n`
-);
+// A key pair made for this run, shaped like `tauri signer` output: the
+// public key file, and .sig files as `tauri build` writes them, both with the
+// pair's random 8-byte key id (the signature bytes are not checked here).
+function pair() {
+	const id = randomBytes(8);
+	const line = (alg, n) =>
+		Buffer.concat([Buffer.from(alg), id, randomBytes(n)]).toString(
+			'base64'
+		);
+	return {
+		pubkey: b64(
+			`untrusted comment: minisign public key: ${id.toString('hex').toUpperCase()}\n${line('Ed', 32)}\n`
+		),
+		sig: (file, version) =>
+			b64(
+				`untrusted comment: signature from tauri secret key\n${line('ED', 64)}\ntrusted comment: timestamp:1797170507\tfile:${file}\tversion:${version}\n${randomBytes(64).toString('base64')}\n`
+			),
+	};
+}
+const KEYS = pair();
+const PUBKEY = KEYS.pubkey;
+const sig = KEYS.sig;
 const SECRET = b64(
 	`untrusted comment: rsign encrypted secret key\n${b64('x'.repeat(158))}\n`
 );
-
-// A .sig as `tauri build` writes it (the signature bytes are not checked here).
-const sig = (file, version) =>
-	b64(
-		`untrusted comment: signature from tauri secret key\nRUQ=\ntrusted comment: timestamp:1797170507\tfile:${file}\tversion:${version}\nAA==\n`
-	);
 
 const FILES = new Map([
 	['.AppImage', 'WireVault_1.2.3_amd64.AppImage'],
@@ -39,13 +52,13 @@ const FILES = new Map([
 	['.app.tar.gz', 'WireVault.app.tar.gz'],
 ]);
 
-function latest(version = '1.2.3') {
+function latest(version = '1.2.3', signer = sig) {
 	const platforms = Object.fromEntries(
 		Object.entries(PLATFORMS).map(([k, suffix]) => [
 			k,
 			{
 				url: `https://api.github.com/repos/WireCore/WireVault/releases/assets/${k.length}`,
-				signature: sig(FILES.get(suffix), version),
+				signature: signer(FILES.get(suffix), version),
 			},
 		])
 	);
@@ -94,14 +107,17 @@ test('an http, missing or malformed endpoint fails the release', () => {
 });
 
 test('latest.json passes with every installer signed for its version', () => {
-	assert.deepEqual(checkLatest(latest(), '1.2.3'), []);
-	assert.deepEqual(checkLatest(latest('1.2.3-rc.1'), '1.2.3-rc.1'), []);
+	assert.deepEqual(checkLatest(latest(), '1.2.3', PUBKEY), []);
+	assert.deepEqual(
+		checkLatest(latest('1.2.3-rc.1'), '1.2.3-rc.1', PUBKEY),
+		[]
+	);
 });
 
 test('latest.json fails on a missing installer, a wrong file, version or url', () => {
 	const missing = latest();
 	delete missing.platforms['linux-x86_64-deb'];
-	assert.deepEqual(checkLatest(missing, '1.2.3'), [
+	assert.deepEqual(checkLatest(missing, '1.2.3', PUBKEY), [
 		'linux-x86_64-deb: missing',
 	]);
 
@@ -109,7 +125,7 @@ test('latest.json fails on a missing installer, a wrong file, version or url', (
 	const appimage = latest();
 	appimage.platforms['linux-x86_64-deb'] = appimage.platforms['linux-x86_64'];
 	assert.match(
-		checkLatest(appimage, '1.2.3').join(),
+		checkLatest(appimage, '1.2.3', PUBKEY).join(),
 		/linux-x86_64-deb: signed file .*AppImage is not \.deb/
 	);
 
@@ -120,30 +136,55 @@ test('latest.json fails on a missing installer, a wrong file, version or url', (
 		'1.2.2'
 	);
 	assert.match(
-		checkLatest(old, '1.2.3').join(),
+		checkLatest(old, '1.2.3', PUBKEY).join(),
 		/windows-x86_64-nsis: signed for version 1\.2\.2/
 	);
 
 	// Signed without a version (an old CLI).
 	const unversioned = latest();
 	unversioned.platforms['darwin-aarch64'].signature = b64(
-		'untrusted comment: x\nRUQ=\ntrusted comment: timestamp:1\tfile:WireVault.app.tar.gz\nAA==\n'
+		text(sig('WireVault.app.tar.gz', 'X')).replace('\tversion:X', '')
 	);
 	assert.match(
-		checkLatest(unversioned, '1.2.3').join(),
+		checkLatest(unversioned, '1.2.3', PUBKEY).join(),
 		/darwin-aarch64: signed for version undefined/
 	);
 
 	const http = latest();
 	http.platforms['linux-x86_64-rpm'].url = 'http://example.com/x.rpm';
-	assert.deepEqual(checkLatest(http, '1.2.3'), [
+	assert.deepEqual(checkLatest(http, '1.2.3', PUBKEY), [
 		'linux-x86_64-rpm: url is not https',
 	]);
 
 	assert.deepEqual(
-		checkLatest(latest(), '1.2.4')[0],
+		checkLatest(latest(), '1.2.4', PUBKEY)[0],
 		'version is 1.2.3, expected 1.2.4'
 	);
+});
+
+test('latest.json signed by another key pair than the update key fails', () => {
+	const other = pair();
+	assert.deepEqual(
+		checkLatest(latest('1.2.3', other.sig), '1.2.3', other.pubkey),
+		[]
+	);
+	const problems = checkLatest(latest('1.2.3', other.sig), '1.2.3', PUBKEY);
+	assert.equal(problems.length, Object.keys(PLATFORMS).length);
+	assert.match(
+		problems[0],
+		/signed with key [0-9a-f]{16}, not the update key [0-9a-f]{16}/
+	);
+	// One platform built with the wrong secret is enough to fail.
+	const mixed = latest();
+	mixed.platforms['windows-x86_64-nsis'].signature = other.sig(
+		'WireVault_1.2.3_x64-setup.exe',
+		'1.2.3'
+	);
+	assert.deepEqual(
+		checkLatest(mixed, '1.2.3', PUBKEY).map((p) => p.split(':')[0]),
+		['windows-x86_64-nsis']
+	);
+	assert.throws(() => checkLatest(latest(), '1.2.3', ''), /pubkey/);
 });
 
 test('cli: config writes the file, check exits 1 on problems', () => {
@@ -170,8 +211,14 @@ test('cli: config writes the file, check exits 1 on problems', () => {
 
 	const good = join(dir, 'latest.json');
 	writeFileSync(good, JSON.stringify(latest()));
-	assert.equal(run(['check', good, '1.2.3']).status, 0);
-	const bad = run(['check', good, '1.2.4']);
+	const env = { TAURI_UPDATER_PUBKEY: PUBKEY };
+	assert.equal(run(['check', good, '1.2.3'], env).status, 0);
+	const otherKey = run(['check', good, '1.2.3'], {
+		TAURI_UPDATER_PUBKEY: pair().pubkey,
+	});
+	assert.equal(otherKey.status, 1);
+	assert.match(otherKey.stderr, /not the update key/);
+	const bad = run(['check', good, '1.2.4'], env);
 	assert.equal(bad.status, 1);
 	assert.match(bad.stderr, /expected 1\.2\.4/);
 	assert.equal(run(['check', good]).status, 1);
