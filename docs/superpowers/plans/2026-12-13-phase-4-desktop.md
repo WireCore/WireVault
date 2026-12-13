@@ -97,7 +97,7 @@ Neu:
     - Ohne App bleibt die Extension wie heute.
 - **Windows Hello (nur Windows):**
     - Einschalten nur entsperrt und nach Eingabe des Master-Passworts.
-    - Ein Schlüssel im Windows-Hello-Speicher (`KeyCredentialManager`, Name `WireVault <userId>`) signiert die feste Challenge `wirevault-biometric-v1:<Server-Herkunft>:<userId>`.
+    - Ein Schlüssel im Windows-Hello-Speicher (`KeyCredentialManager`, Name `WireVault <userId> <16 Hex-Zeichen von sha256(Server-Herkunft\nuserId)>`, damit zwei Server-Herkünfte nie denselben Schlüssel teilen) signiert die feste Challenge `wirevault-biometric-v1:<Server-Herkunft>:<userId>`.
     - Wrap-Schlüssel = HKDF-SHA256(Signatur, info `wirevault/biometric/v1`). Damit wird der Kontoschlüssel mit dem Kern versiegelt und in den App-Daten abgelegt.
     - Entsperren: Hello-Abfrage, signieren, entsiegeln, `vault.unlockWithKey`.
     - Der Wrap wird gelöscht bei: Ausschalten, Änderung des Master-Passworts, Erneuern des Kontoschlüssels, Trennen des Kontos und drei Fehlversuchen beim Entsiegeln.
