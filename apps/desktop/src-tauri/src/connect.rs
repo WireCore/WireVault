@@ -836,6 +836,19 @@ mod tests {
         format!("{}\r\n\r\n", request(target, host))
     }
 
+    /// Whether the port refuses connections within about a second. A child
+    /// that a parallel test forks holds a copy of the listening socket until
+    /// it execs, so the port can still accept for a moment after the close.
+    async fn closed(port: u16) -> bool {
+        for _ in 0..20 {
+            if TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
     #[test]
     fn the_listener_is_on_127_0_0_1_only() {
         run(async {
@@ -890,7 +903,7 @@ mod tests {
             assert_eq!(waiting.await.unwrap(), Ok(CODE.to_string()));
 
             // A second callback reaches nobody: the port is closed.
-            assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+            assert!(closed(port).await);
         });
     }
 
@@ -908,7 +921,7 @@ mod tests {
                 Err(Failure::Timeout)
             );
             assert!(started.elapsed() < Duration::from_secs(5));
-            assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+            assert!(closed(port).await);
 
             // A cancel before the wait starts counts too.
             let listener = Listener::bind().await.unwrap();
