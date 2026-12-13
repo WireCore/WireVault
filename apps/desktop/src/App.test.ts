@@ -445,6 +445,7 @@ test('an ended session offers "Trennen", which deletes the account\'s local data
 test('an update found at start shows a notice that leads to the settings', async () => {
 	updates.status = {
 		enabled: true,
+		reason: null,
 		current: '0.1.0',
 		update: { version: '0.2.0', notes: null },
 		failed: false,

@@ -45,6 +45,7 @@
 			"title": "Updates",
 			"current": "Installed version: {version}",
 			"off": "The updater is off in this build (development or test). Install new versions by hand.",
+			"broken": "The update settings of this version are broken, so the updater is off. Install the next version by hand.",
 			"check": "Check for updates",
 			"latest": "You have the newest version.",
 			"found": "Version {version} is available.",

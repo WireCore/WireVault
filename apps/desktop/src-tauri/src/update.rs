@@ -3,8 +3,9 @@
 //!
 //! Off without a key: the committed `tauri.conf.json` has no
 //! `plugins.updater`; the release build adds it with `tauri build --config`
-//! (docs/releasing.md). The plugin refuses to start without a `pubkey`, so it
-//! is registered only when the build carries one.
+//! (docs/releasing.md). The plugin refuses to start without a `pubkey` or
+//! with a config it cannot read, which would end the app at every start; so
+//! it is registered only when the build carries a key and a valid config.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -27,19 +28,27 @@ impl Found {
     }
 }
 
-/// Whether the build carries an update key.
-pub fn configured(plugins: &PluginConfig) -> bool {
-    plugins
-        .0
-        .get("updater")
-        .and_then(|updater| updater.get("pubkey")?.as_str())
-        .is_some_and(|key| !key.trim().is_empty())
+/// Why the updater is off: `"key"` without an update key (development,
+/// E2E), `"config"` with a release config the plugin would refuse; `None`
+/// is on.
+pub fn off(plugins: &PluginConfig) -> Option<&'static str> {
+    let Some(updater) = plugins.0.get("updater") else {
+        return Some("key");
+    };
+    let key = updater.get("pubkey").and_then(|key| key.as_str());
+    if key.is_none_or(|key| key.trim().is_empty()) {
+        return Some("key");
+    }
+    // The plugin's own reading, endpoint checks included.
+    serde_json::from_value::<tauri_plugin_updater::Config>(updater.clone())
+        .err()
+        .map(|_| "config")
 }
 
-/// Adds the updater when the build carries a key.
+/// Adds the updater when the build carries a key and a valid config.
 pub fn register<R: Runtime>(builder: Builder<R>, plugins: &PluginConfig) -> Builder<R> {
     let builder = builder.manage(Found::default());
-    if configured(plugins) {
+    if off(plugins).is_none() {
         builder.plugin(tauri_plugin_updater::Builder::new().build())
     } else {
         builder
@@ -49,6 +58,8 @@ pub fn register<R: Runtime>(builder: Builder<R>, plugins: &PluginConfig) -> Buil
 #[derive(Serialize)]
 pub struct Status {
     enabled: bool,
+    /// Why it is off (`off`).
+    reason: Option<&'static str>,
     current: String,
     update: Option<Release>,
     /// The check failed (offline, 404, a broken `latest.json`).
@@ -65,14 +76,15 @@ pub struct Release {
 /// frontend's choice (only on "Nach Updates suchen").
 #[tauri::command]
 pub async fn update_check<R: Runtime>(app: AppHandle<R>) -> Status {
-    let enabled = configured(&app.config().plugins);
+    let reason = off(&app.config().plugins);
     let mut status = Status {
-        enabled,
+        enabled: reason.is_none(),
+        reason,
         current: app.package_info().version.to_string(),
         update: None,
         failed: false,
     };
-    if !enabled {
+    if !status.enabled {
         return status;
     }
     let checked = async {
@@ -224,15 +236,52 @@ mod tests {
     }
 
     #[test]
-    fn only_a_build_with_a_public_key_has_the_updater() {
+    fn only_a_build_with_a_public_key_and_a_valid_config_has_the_updater() {
         let committed: tauri::Config =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert!(!configured(&committed.plugins));
-        assert!(!configured(&plugins(json!({ "pubkey": " " }))));
-        assert!(!configured(&plugins(
-            json!({ "windows": { "installMode": "passive" } })
-        )));
-        assert!(configured(&plugins(json!({ "pubkey": "dW50cnVzdGVk" }))));
+        assert_eq!(off(&committed.plugins), Some("key"));
+        assert_eq!(off(&plugins(json!({ "pubkey": " " }))), Some("key"));
+        assert_eq!(
+            off(&plugins(json!({ "windows": { "installMode": "passive" } }))),
+            Some("key")
+        );
+        assert_eq!(off(&plugins(json!({ "pubkey": "dW50cnVzdGVk" }))), None);
+        // The release config as docs/releasing.md has it.
+        let release = json!({
+            "pubkey": "dW50cnVzdGVk",
+            "endpoints": ["https://github.com/WireCore/WireVault/releases/latest/download/latest.json"],
+            "windows": { "installMode": "passive" },
+        });
+        assert_eq!(off(&plugins(release)), None);
+        for broken in [
+            json!({ "pubkey": "dW50cnVzdGVk", "endpoints": "https://example.com/latest.json" }),
+            json!({ "pubkey": "dW50cnVzdGVk", "endpoints": ["not a url"] }),
+            json!({ "pubkey": "dW50cnVzdGVk", "windows": { "installMode": "Passive" } }),
+        ] {
+            assert_eq!(off(&plugins(broken)), Some("config"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_broken_release_config_starts_with_the_updater_off_and_says_why() {
+        let key = key();
+        let app = app(Some(json!({
+            "pubkey": key.public,
+            "endpoints": "https://example.com/latest.json",
+        })));
+        let status = update_check(app.handle().clone()).await;
+        assert!(!status.enabled && status.update.is_none());
+        assert_eq!(status.reason, Some("config"));
+        assert!(update_install(app.handle().clone()).await.is_err());
+
+        // What the gate prevents: the plugin itself fails the app's start.
+        let mut context = mock_context(noop_assets());
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            json!({ "pubkey": key.public, "endpoints": "https://example.com/latest.json" }),
+        );
+        let plugin = tauri_plugin_updater::Builder::new().build();
+        assert!(mock_builder().plugin(plugin).build(context).is_err());
     }
 
     #[tokio::test]
@@ -240,6 +289,7 @@ mod tests {
         let app = app(None);
         let status = update_check(app.handle().clone()).await;
         assert!(!status.enabled && !status.failed && status.update.is_none());
+        assert_eq!(status.reason, Some("key"));
         assert_eq!(status.current, "0.1.0");
         assert!(update_install(app.handle().clone()).await.is_err());
     }
@@ -251,7 +301,7 @@ mod tests {
         let app = app(Some(updater(&key, format!("{base}/latest.json"))));
 
         let status = update_check(app.handle().clone()).await;
-        assert!(status.enabled && !status.failed);
+        assert!(status.enabled && !status.failed && status.reason.is_none());
         assert_eq!(status.current, "0.1.0");
         let release = status.update.unwrap();
         assert_eq!(release.version, "0.2.0");

@@ -118,6 +118,7 @@ function rust(...answers: Partial<UpdateStatus>[]) {
 		if (cmd === 'update_install') throw new Error('install');
 		return {
 			enabled: true,
+			reason: null,
 			current: '0.1.0',
 			update: null,
 			failed: false,
@@ -130,7 +131,7 @@ const button = (page: Awaited<ReturnType<typeof mountView>>, label: string) =>
 	page.findAll('button').find((b) => b.text() === label);
 
 test('updates: without a built-in key the updater is off, and the section says so', async () => {
-	rust({ enabled: false });
+	rust({ enabled: false, reason: 'key' });
 	await checkForUpdates();
 	const page = await mountView();
 	expect(page.text()).toContain('Installierte Version: 0.1.0');
@@ -175,5 +176,17 @@ test('updates: a failed check is silent at start and shown on "Nach Updates such
 	await button(page, 'Nach Updates suchen')!.trigger('click');
 	await flushPromises();
 	expect(page.text()).toContain('Keine Verbindung zum Update-Server.');
+	page.unmount();
+});
+
+test('updates: a broken release config leaves the updater off, and the section says why', async () => {
+	rust({ enabled: false, reason: 'config' });
+	await checkForUpdates();
+	const page = await mountView();
+	expect(page.text()).toContain(
+		'Die Update-Einstellungen dieser Version sind fehlerhaft'
+	);
+	expect(page.text()).not.toContain('Der Updater ist in diesem Build aus');
+	expect(button(page, 'Nach Updates suchen')).toBeUndefined();
 	page.unmount();
 });
