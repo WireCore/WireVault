@@ -471,6 +471,13 @@ A reverse proxy in front of WireVault must not inject an
     `confirmed team_key team=<id> member=<id>`. The org settings show when the
     provisioner was last seen.
 
+    The server address must be `https`, or `http` to this machine or a
+    private network address. To reach WireVault by plain `http` under a
+    compose service name (`http://wirevault:3000`), set
+    `WIREVAULT_INSECURE_HTTP=1` for `init` and for the running provisioner;
+    it logs a warning on every start. The token and keys then travel
+    unencrypted, so only do this inside a network you trust.
+
 The key file holds the provisioner's private key and API token. It must be
 readable by its owner only: mode 0600 or 0400, otherwise the provisioner
 refuses to start. Compose file secrets keep the file's owner and mode. Docker

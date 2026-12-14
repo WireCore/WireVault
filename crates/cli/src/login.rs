@@ -53,7 +53,7 @@ pub fn challenge_for(verifier: &str) -> String {
 /// 32 random bytes, base64url without padding (43 characters).
 fn random() -> Result<String, Error> {
     let bytes = random_key().map_err(|_| Error::Other("no random numbers".into()))?;
-    Ok(URL_SAFE_NO_PAD.encode(*bytes))
+    Ok(URL_SAFE_NO_PAD.encode(bytes.as_slice()))
 }
 
 /// Verifier and its challenge.
@@ -330,12 +330,17 @@ fn read_code() -> Result<String, Error> {
     Ok(code.to_owned())
 }
 
-/// `wirevault login [--server <url>] [--no-browser]`.
-pub fn login(config: &mut Config, server: Option<&str>, no_browser: bool) -> Result<(), Error> {
+/// `wirevault login [--server <url>] [--no-browser] [--insecure-http]`.
+pub fn login(
+    config: &mut Config,
+    server: Option<&str>,
+    no_browser: bool,
+    insecure_http: bool,
+) -> Result<(), Error> {
     let input = server
         .or(config.server.as_deref())
         .ok_or_else(|| Error::Config("no server known yet; use --server <url>".into()))?;
-    let origin = api::check_server(input)?;
+    let origin = api::check_server(input, insecure_http)?;
     let (verifier, challenge) = new_pkce()?;
     let state = random()?;
     let code = if no_browser {

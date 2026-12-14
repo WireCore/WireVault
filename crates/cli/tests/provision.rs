@@ -244,3 +244,61 @@ fn provision_prints_the_fingerprint_of_a_membership_key_it_creates() {
         format!("membership key fingerprint {}", fingerprint(&public))
     );
 }
+
+/// A key file naming a server outside the address rule (here 127.0.0.2, as a
+/// compose name like `http://wirevault:3000` would be): refused with 2, and
+/// served with `WIREVAULT_INSECURE_HTTP=1`, with a warning.
+#[cfg(target_os = "linux")]
+#[test]
+fn run_takes_http_to_any_host_only_with_the_opt_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let listener = std::net::TcpListener::bind("127.0.0.2:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (put, uploaded) = std::sync::mpsc::channel();
+    std::thread::spawn(move || fake_server(listener, put));
+    let path = temp("insecure-http.json");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{"version":1,"server":"http://127.0.0.2:{port}","userId":"u","orgId":"o","memberId":"m","apiToken":"wvapi_x","privateKey":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let start = |opt_in: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_wirevault"));
+        command
+            .args(["provision", "--key-file", path.to_str().unwrap()])
+            .env_remove("WIREVAULT_KEY_FILE")
+            .env_remove("WIREVAULT_INTERVAL")
+            .env_remove("WIREVAULT_INSECURE_HTTP")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if opt_in {
+            command.env("WIREVAULT_INSECURE_HTTP", "1");
+        }
+        command.spawn().unwrap()
+    };
+
+    let out = start(false).wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--insecure-http"), "{stderr}");
+
+    let mut child = start(true);
+    // It reached the server: the membership key upload arrives.
+    uploaded.recv_timeout(Duration::from_secs(20)).unwrap();
+    Command::new("sh")
+        .args(["-c", &format!("kill -TERM {}", child.id())])
+        .status()
+        .unwrap();
+    child.wait().unwrap();
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    assert!(
+        stderr.contains(&format!(
+            "warning: http://127.0.0.2:{port} is not encrypted"
+        )),
+        "{stderr}"
+    );
+}

@@ -35,6 +35,7 @@ fn wirevault(home: &Path, args: &[&str], session: Option<&str>) -> Output {
         .env("XDG_CONFIG_HOME", home)
         .env_remove("WIREVAULT_TOKEN")
         .env_remove("WIREVAULT_SESSION")
+        .env_remove("WIREVAULT_INSECURE_HTTP")
         // No keyring: the token file is all there is.
         .env_remove("DBUS_SESSION_BUS_ADDRESS");
     if let Some(value) = session {
@@ -147,6 +148,28 @@ fn login_refuses_a_public_http_server_with_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("not a server address"));
     assert!(!home.join("wirevault/config.json").exists());
+}
+
+#[test]
+fn login_takes_a_compose_name_only_with_the_opt_in() {
+    let home = home("opt-in");
+    let args = ["login", "--server", "http://wirevault:3000", "--no-browser"];
+    let out = wirevault(&home, &args, None);
+    assert_eq!(out.status.code(), Some(2));
+    // With the flag: past the address rule, to the code prompt (stdin is
+    // empty, so no code).
+    let out = wirevault(&home, &[&args[..], &["--insecure-http"]].concat(), None);
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("warning: http://wirevault:3000 is not encrypted"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("http://wirevault:3000/connect-cli?mode=paste"),
+        "{stderr}"
+    );
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("not a code"), "{stderr}");
 }
 
 #[test]

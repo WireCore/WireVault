@@ -89,10 +89,14 @@ impl Session {
     pub fn store(&self, config: &Config) -> Result<Stored, Error> {
         let text = Zeroizing::new(serde_json::to_string(self).expect("strings serialize"));
         let path = config.file("token")?;
-        if entry(config).is_some_and(|e| e.set_password(&text).is_ok()) {
-            // A token from an earlier fallback must not outlive this one.
-            config::remove(&path)?;
-            return Ok(Stored::Keyring);
+        if let Some(entry) = entry(config) {
+            if entry.set_password(&text).is_ok() {
+                // A token from an earlier fallback must not outlive this one.
+                config::remove(&path)?;
+                return Ok(Stored::Keyring);
+            }
+            // Nor one from an earlier keyring store: `load` reads it first.
+            let _ = entry.delete_credential();
         }
         config::write_private(&path, text.as_bytes())?;
         Ok(Stored::File(path))
@@ -123,7 +127,7 @@ pub fn write_unlocked(
     let envelope = seal_cli_session(account_key, &session_key, config.origin()?, user_id)
         .map_err(|_| Error::Other("no random numbers".into()))?;
     config::write_private(&session_file(config)?, envelope.as_bytes())?;
-    Ok(Zeroizing::new(B64URL.encode(*session_key)))
+    Ok(Zeroizing::new(B64URL.encode(session_key.as_slice())))
 }
 
 /// The account key from the session file, opened with `session_key` (the
@@ -138,11 +142,12 @@ pub fn open_unlocked(
     let value = session_key
         .filter(|v| !v.is_empty())
         .ok_or_else(|| locked(&format!("{SESSION_VAR} is not set")))?;
-    let key: [u8; 32] = Zeroizing::new(B64URL.decode(value.trim()).unwrap_or_default())
-        .as_slice()
-        .try_into()
-        .map_err(|_| locked(&format!("{SESSION_VAR} is not a session key")))?;
-    let key = Zeroizing::new(key);
+    let decoded = Zeroizing::new(B64URL.decode(value.trim()).unwrap_or_default());
+    if decoded.len() != 32 {
+        return Err(locked(&format!("{SESSION_VAR} is not a session key")));
+    }
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(&decoded);
     let path = session_file(config)?;
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -179,7 +184,8 @@ pub fn unlocked(config: &Config) -> Result<(Session, Unlocked), Error> {
 /// `--password-stdin` the first line of stdin.
 fn read_password(from_stdin: bool) -> Result<Zeroizing<String>, Error> {
     if from_stdin {
-        let mut line = Zeroizing::new(String::new());
+        // Room for any password: a growing buffer would leave copies behind.
+        let mut line = Zeroizing::new(String::with_capacity(4096));
         std::io::stdin()
             .lock()
             .read_line(&mut line)
