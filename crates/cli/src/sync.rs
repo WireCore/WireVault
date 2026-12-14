@@ -330,6 +330,16 @@ impl View {
         &self.vaults
     }
 
+    /// Keeps only the items `ids` and the vaults and keys they need; the
+    /// other vault keys are dropped (zeroized).
+    pub fn retain_items(&mut self, ids: &[&str]) {
+        self.items.retain(|i| ids.contains(&i.id.as_str()));
+        let items = &self.items;
+        let used = |vault: &str| items.iter().any(|i| i.vault_id == vault);
+        self.keys.retain(|vault, _| used(vault));
+        self.vaults.retain(|v| used(&v.id));
+    }
+
     /// The sealed items of a vault, not trashed.
     pub fn items<'a>(&'a self, vault_id: &'a str) -> impl Iterator<Item = &'a ItemDto> {
         self.items.iter().filter(move |i| i.vault_id == vault_id)
@@ -543,6 +553,15 @@ mod tests {
         }
         assert!(matches!(view.open_item("i5"), Err(Error::NotFound(_))));
         assert!(matches!(view.open_item("nope"), Err(Error::NotFound(_))));
+
+        // The SSH agent keeps only its keys' items, vaults and vault keys.
+        let mut view = view;
+        view.retain_items(&["i3"]);
+        assert_eq!(view.open_item("i3").unwrap().title, "Prod DB");
+        assert!(matches!(view.open_item("i1"), Err(Error::NotFound(_))));
+        let ids: Vec<_> = view.vaults().iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["v-team"]);
+        assert_eq!(view.keys.keys().collect::<Vec<_>>(), ["v-team"]);
     }
 
     /// T7's start: an automation account's key and its membership key wrap.

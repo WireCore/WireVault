@@ -11,10 +11,13 @@
 //!   (its output masked) or into a template; `item list|get`, `generate`,
 //!   `breach check`.
 //! - `item create|edit|delete`: writing, in standalone mode only.
+//! - `ssh-agent`: an SSH agent for the named keys (`agent.rs`), standalone
+//!   or token mode.
 //! - `provision`: the organisation's provisioner (phase 2c2). It confirms the
 //!   `team_key` requests of members with team keys it opened itself. One log
 //!   line per event on stdout; never a key, token or envelope.
 
+mod agent;
 mod api;
 mod breach;
 mod config;
@@ -160,6 +163,27 @@ enum Command {
     /// Checks a password against known data breaches.
     #[command(subcommand)]
     Breach(BreachCommand),
+    /// Serves the named SSH keys, and only them, as an SSH agent in the
+    /// foreground (standalone or token mode; the desktop app has its own).
+    /// Prints `export SSH_AUTH_SOCK=…` (Windows: the pipe) on stdout. Ends
+    /// on Ctrl-C or SIGTERM (exit code 0), `wirevault lock` (4) or the end
+    /// of the token session (3).
+    SshAgent {
+        /// An SSH key: `wv://<vault>/<item>` (the item's one SSH key field)
+        /// or `wv://<vault>/<item>/<field>`, `<org>/` in front for an org
+        /// vault. Repeatable.
+        #[arg(long = "key", value_name = "REFERENCE", required = true)]
+        keys: Vec<String>,
+        /// The socket to listen on (Windows: a pipe `\\.\pipe\…`) instead
+        /// of `$XDG_RUNTIME_DIR/wirevault/cli-ssh-agent.sock` (else
+        /// `~/.wirevault/`; Windows `\\.\pipe\wirevault-cli-ssh-agent`).
+        #[arg(long)]
+        socket: Option<PathBuf>,
+        /// Asks on the terminal before each signature; without a terminal
+        /// every signature is refused.
+        #[arg(long)]
+        confirm: bool,
+    },
     /// Confirms team key requests of the organisation's members.
     Provision(Provision),
 }
@@ -430,6 +454,11 @@ fn standalone(command: Command, insecure_http: bool, mode: Option<Mode>) -> Resu
             },
         ),
         Command::Breach(BreachCommand::Check) => breach::check(&config, mode),
+        Command::SshAgent {
+            keys,
+            socket,
+            confirm,
+        } => agent::run(config, &keys, socket, confirm, insecure_http, mode),
         Command::Provision(_) | Command::Run { .. } => unreachable!("handled in main"),
     }
 }

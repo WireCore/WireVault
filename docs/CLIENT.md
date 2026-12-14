@@ -2702,7 +2702,7 @@ session.
   compose service name such as `http://wirevault:3000`), with a warning on
   every call; credentials in the address and other schemes stay refused.
 - **Modes**, for `read`, `run`, `inject`, `item list|get` and `status`
-  (writing: see below): the token mode if `WIREVAULT_TOKEN`
+  (writing and `ssh-agent`: see below): the token mode if `WIREVAULT_TOKEN`
   is set; else the desktop mode if the [desktop socket](#desktop-socket)
   answers `hello` within its limits with `unlocked` and `integration` true;
   else standalone. A `WIREVAULT_TOKEN` that is not UTF-8 is exit code 2,
@@ -2914,6 +2914,56 @@ session.
   may not use the route, so the token mode is exit code 6 before any
   request, and `--mode desktop` exit code 2. `503 B-OFF` and other failures
   are exit code 1, never "not found".
+- **`wirevault ssh-agent --key <reference> [--key …] [--socket <path>]
+[--confirm]`** is an SSH agent without a window for the named keys only,
+  in the standalone and the token mode; the desktop mode is exit code 6
+  (the app has its [own agent](#ssh-agent)). A key is an `sshKey` field
+  (`wv://<vault>/<item>/<field>`) or an item with exactly one `sshKey`
+  field (`wv://<vault>/<item>`), each with `<org>/` in front for an org
+  vault; three parts fit both forms, and if both name a key it is
+  `ambiguous` (exit code 5). Every key resolves before anything listens;
+  an error ends it with its code (a field of another type 2, no private
+  key 5, DSA and `sk-` keys 6, as the app does not offer them) and nothing
+  listens. Protocol, answers, bounds and socket rules are the
+  [SSH agent](#ssh-agent)'s (crates `ssh-agent-proto` and `local-listen`):
+  `ssh-add -L` lists exactly the named keys with the item title as
+  comment; adding, removing and locking are refused (`FAILURE`); RSA signs
+  with SHA-256 or SHA-512 by the request's flags. Address:
+  `$XDG_RUNTIME_DIR/wirevault/cli-ssh-agent.sock` (else
+  `~/.wirevault/cli-ssh-agent.sock`), Windows
+  `\\.\pipe\wirevault-cli-ssh-agent`, never the app's; `--socket` gives
+  another (made absolute). A socket another process listens on is exit
+  code 1. It runs in the foreground: stdout gets
+  `export SSH_AUTH_SOCK=<path>` (quoted for the shell when needed; Windows
+  the pipe), stderr the process id and one line per signature (key,
+  fingerprint, process, host), never key material. Run it in a terminal or
+  service of its own, as `eval "$(…)"` would wait for it to end.
+    - **Keys in memory:** the sealed items of the named keys and the keys of
+      their vaults (the other vault keys are dropped after the sync; in the
+      standalone mode the account key too, in the token mode the session keeps
+      it). Each signature opens the item, copies the private key, wipes the
+      item's texts, signs, checks the signature against the listed public key
+      and drops the copy (zeroized). The public keys stay.
+    - **`--confirm`** asks on the terminal (`/dev/tty`, Windows the console)
+      before each signature, with the item title, the key's fingerprint, the
+      process (name and id from the socket's peer data) and, for a login, the
+      host key's fingerprint from `session-bind@openssh.com`; `y` or `yes`
+      signs. One question at a time: a request that does not get its turn
+      within 60 s is refused. Without a terminal (no `/dev/tty`, a service)
+      every signature is refused, with a warning at the start; in a shell's
+      background (`&`) reading the terminal stops the process, so run it in
+      the foreground of its own terminal.
+    - **End:** SIGINT, SIGTERM or SIGHUP (Windows Ctrl-C) ends it with exit
+      code 0. Standalone, `wirevault lock` (or `logout`, an `unlock` in
+      another shell) ends it with 4: the session file must open with its
+      `WIREVAULT_SESSION`, checked every 5 s and before each signature. In
+      the token mode the session's `expiresAt` (checked every 5 s and before
+      each signature) or a `401` of `GET /sessions` (asked every 60 s and
+      before each signature) ends it with 3; a server it cannot reach does
+      not, only the expiry does. On the way out the socket is removed and
+      the token session ended (`DELETE /sessions/:id`, best effort, 3 s). A
+      signature that finds the agent ending is refused (or its connection
+      closes).
 
 ### Service accounts (5)
 

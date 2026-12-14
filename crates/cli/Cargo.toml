@@ -18,6 +18,10 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 ctrlc = { version = "3.5.4", features = ["termination"] }
 # The desktop mode: the desktop app's socket client (desktop.rs).
 desktop-ipc = { path = "../desktop-ipc" }
+# `ssh-agent`: the desktop app's listener (socket or pipe for the own user)
+# and agent protocol.
+local-listen = { path = "../local-listen" }
+ssh-agent-proto = { path = "../ssh-agent-proto" }
 # The config folder per OS (`<config>/wirevault`).
 dirs = "7.0.0"
 # The session token, as the desktop app keeps its own: Secret Service over
@@ -27,8 +31,9 @@ rpassword = "7.5.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
-# The runtime the socket client of the desktop mode runs on, for one call.
-tokio = { version = "1", features = ["rt"] }
+# The runtime the socket client of the desktop mode runs on, for one call,
+# and the one of `ssh-agent`.
+tokio = { version = "1", features = ["io-util", "rt", "sync", "time"] }
 # ureq's `rustls-no-provider` plus the crypto provider of `rustls` (aws-lc-rs),
 # handed to the agent in `api.rs`. No built-in webpki-roots: certificates come
 # from the system (platform verifier).
@@ -45,3 +50,4 @@ nix = { version = "0.32", default-features = false, features = ["signal", "proce
 
 [dev-dependencies]
 hex = "0.4.3"
+ssh-agent-proto = { path = "../ssh-agent-proto", features = ["test-util"] }

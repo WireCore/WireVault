@@ -31,6 +31,9 @@ struct Opened {
     session_id: String,
     wrapped_key: String,
     account_id: String,
+    /// The session's end, no later than the token's.
+    #[serde(default)]
+    expires_at: Option<String>,
 }
 
 /// A 401 in the token mode: at sign-in `SA-TOK`, later `SA-TOK` (run out)
@@ -67,6 +70,8 @@ impl Drop for Session {
 pub struct TokenSession {
     session: Session,
     unlocked: Unlocked,
+    /// When the server ends it (Unix seconds); `None` if it did not say.
+    pub expires_at: Option<u64>,
 }
 
 /// Signs in with `token` at `server` (an origin from `check_server`).
@@ -92,11 +97,65 @@ pub fn sign_in(token: &str, server: &str) -> Result<TokenSession, Error> {
     Ok(TokenSession {
         session,
         unlocked: Unlocked::service(opened.account_id, key),
+        expires_at: opened.expires_at.as_deref().and_then(unix_seconds),
     })
 }
 
 impl TokenSession {
     pub fn sync(&self) -> Result<View, Error> {
         sync::sync(&self.session.api, &self.unlocked).map_err(ended)
+    }
+
+    /// Asks the server whether the session still holds (`GET /sessions`):
+    /// a `401` is [`Error::SignedOut`] naming the token.
+    pub fn check(&self) -> Result<(), Error> {
+        self.session
+            .api
+            .with_timeout(CHECK_TIMEOUT)
+            .call("GET", "/api/v1/sessions", None)
+            .map(drop)
+            .map_err(ended)
+    }
+}
+
+/// For [`TokenSession::check`].
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `YYYY-MM-DDTHH:MM:SS[.fff]Z` (a JSON date of the server) in Unix
+/// seconds.
+fn unix_seconds(iso: &str) -> Option<u64> {
+    let (date, time) = iso.strip_suffix('Z')?.split_once('T')?;
+    let number = |part: Option<&str>| part?.parse::<i64>().ok();
+    let mut d = date.splitn(3, '-');
+    let (y, m, day) = (number(d.next())?, number(d.next())?, number(d.next())?);
+    let mut t = time.splitn(3, ':');
+    let (h, min) = (number(t.next())?, number(t.next())?);
+    let s = number(t.next()?.split('.').next())?;
+    // Days from the civil date (Howard Hinnant's `days_from_civil`).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    u64::try_from(days * 86_400 + h * 3_600 + min * 60 + s).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unix_seconds;
+
+    #[test]
+    fn server_dates_become_unix_seconds() {
+        for (iso, want) in [
+            ("1970-01-01T00:00:00.000Z", Some(0)),
+            ("2000-03-01T12:34:56Z", Some(951_914_096)),
+            ("2027-01-01T00:00:00.000Z", Some(1_798_761_600)),
+            ("2024-02-29T23:59:59.999Z", Some(1_709_251_199)),
+            ("2027-01-01T00:00:00", None),
+            ("2027-01-01", None),
+            ("", None),
+        ] {
+            assert_eq!(unix_seconds(iso), want, "{iso}");
+        }
     }
 }
