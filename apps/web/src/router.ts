@@ -125,6 +125,12 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				name: 'connect-desktop',
 				component: () => import('./views/ConnectDesktopView.vue'),
 			},
+			{
+				// Opened by `wirevault login`; hands the CLI a one-time code.
+				path: '/connect-cli',
+				name: 'connect-cli',
+				component: () => import('./views/ConnectCliView.vue'),
+			},
 			{ path: '/', name: 'home', component: vaultView },
 			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },
@@ -164,7 +170,8 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 						name: 'login',
 						// The desktop app's port, state and challenge must survive.
 						query:
-							to.name === 'connect-desktop'
+							to.name === 'connect-desktop' ||
+							to.name === 'connect-cli'
 								? { to: to.fullPath }
 								: {},
 					};
@@ -187,7 +194,8 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 		if (
 			to.name === 'two-factor-setup' ||
 			to.name === 'connect-extension' ||
-			to.name === 'connect-desktop'
+			to.name === 'connect-desktop' ||
+			to.name === 'connect-cli'
 		)
 			return true;
 

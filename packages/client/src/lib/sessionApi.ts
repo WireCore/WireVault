@@ -29,12 +29,16 @@ export const createExtensionSession = () =>
 	);
 
 /// A one-time code for the desktop app, bound to its PKCE `challenge` (needs a
-/// fresh sign-in, else 403 A-RA). Valid 60 seconds, once.
-export const createDesktopCode = async (challenge: string) =>
+/// fresh sign-in, else 403 A-RA). Valid 60 seconds, once. `kind` is `desktop`
+/// unless the CLI asks.
+export const createDesktopCode = async (
+	challenge: string,
+	kind?: 'desktop' | 'cli'
+) =>
 	(
 		await apiFetch<{ code: string }>('/api/v1/desktop/codes', {
 			method: 'POST',
-			body: { challenge },
+			body: kind ? { challenge, kind } : { challenge },
 		})
 	).code;
 

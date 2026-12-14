@@ -72,6 +72,23 @@ test('createDesktopCode posts the challenge and returns the code', async () => {
 	expect(JSON.parse(init.body as string)).toEqual({ challenge: 'ch' });
 });
 
+test('createDesktopCode sends the kind when the CLI asks', async () => {
+	const fetchMock = vi.fn(() =>
+		Promise.resolve(
+			new Response(JSON.stringify({ code: 'c0de' }), { status: 201 })
+		)
+	);
+	vi.stubGlobal('fetch', fetchMock);
+	await createDesktopCode('ch', 'cli');
+	const init = (
+		fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+	)[1];
+	expect(JSON.parse(init.body as string)).toEqual({
+		challenge: 'ch',
+		kind: 'cli',
+	});
+});
+
 test('exchangeDesktopCode posts code and verifier and returns the session', async () => {
 	const created = { token: 't.sig', sessionId: 's1', userId: 'u1' };
 	const fetchMock = vi.fn(() =>

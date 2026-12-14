@@ -890,6 +890,17 @@
 		"done": "Du wirst zur Desktop-App zurückgeleitet. Du kannst diesen Tab schließen.",
 		"invalid": "Dieser Link ist nicht gültig. Starte das Verbinden in der WireVault-Desktop-App noch einmal."
 	},
+	"connectCli": {
+		"title": "CLI verbinden",
+		"hint": "Eine WireVault-CLI auf diesem oder einem anderen Rechner bekommt eine eigene Sitzung für dieses Konto. Du siehst sie in deiner Sitzungsliste und kannst sie dort beenden. Ohne dein Master-Passwort öffnet sie keine Daten.",
+		"connect": "CLI verbinden",
+		"done": "Du wirst zur CLI zurückgeleitet. Du kannst diesen Tab schließen.",
+		"codeLabel": "Dein Code",
+		"copy": "Code kopieren",
+		"pasteHint": "Füge diesen Code nur in deine eigene CLI ein. Er gilt 60 Sekunden.",
+		"expired": "Der Code ist abgelaufen und wurde von dieser Seite entfernt. Starte das Verbinden in der CLI noch einmal.",
+		"invalid": "Dieser Link ist nicht gültig. Starte das Verbinden noch einmal mit `wirevault login`."
+	},
 	"host": {
 		"openWebApp": "In der Web-App öffnen",
 		"orgManage": "Mitglieder, Rollen und Einladungen verwaltest du in der Web-App.",

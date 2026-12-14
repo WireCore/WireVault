@@ -890,6 +890,17 @@
 		"done": "Going back to the desktop app. You can close this tab.",
 		"invalid": "This link is not valid. Start connecting again from the WireVault desktop app."
 	},
+	"connectCli": {
+		"title": "Connect the CLI",
+		"hint": "A WireVault CLI on this or another computer gets its own session for this account. You can see it in your session list and end it there. It opens no data without your master password.",
+		"connect": "Connect CLI",
+		"done": "Going back to the CLI. You can close this tab.",
+		"codeLabel": "Your code",
+		"copy": "Copy code",
+		"pasteHint": "Only paste this code into your own CLI. It is valid for 60 seconds.",
+		"expired": "The code has expired and was removed from this page. Start connecting again in the CLI.",
+		"invalid": "This link is not valid. Start connecting again with `wirevault login`."
+	},
 	"host": {
 		"openWebApp": "Open in the web app",
 		"orgManage": "You manage members, roles and invitations in the web app.",
