@@ -107,6 +107,56 @@ fn an_expired_or_revoked_token_is_3_with_nothing_on_stdout() {
 }
 
 #[test]
+fn a_rate_limited_sign_in_is_tried_once_more_after_retry_after() {
+    let (origin, seen) = stub(Server::LimitedOnce);
+    let home = home("limited-once");
+    let start = Instant::now();
+    let out = read(&home, Some(&origin), token(), "wv://CI/Prod DB/password");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(out.stdout, SECRET.as_bytes());
+    // `Retry-After: 1`.
+    assert!(start.elapsed() >= Duration::from_secs(1));
+    let sign_ins = requests(&seen)
+        .iter()
+        .filter(|r| r.starts_with("POST /api/v1/service/token-session"))
+        .count();
+    assert_eq!(sign_ins, 2);
+}
+
+#[test]
+fn a_sign_in_still_rate_limited_is_1_with_a_clear_message() {
+    let (origin, seen) = stub(Server::Limited);
+    let home = home("limited");
+    let start = Instant::now();
+    let out = read(&home, Some(&origin), token(), "wv://CI/Prod DB/password");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(out.stdout.is_empty());
+    assert!(
+        stderr.contains("too many sign-ins with service tokens"),
+        "{stderr}"
+    );
+    // No `Retry-After`: 2 s, then exactly one more try.
+    assert!(start.elapsed() >= Duration::from_secs(2));
+    assert_eq!(requests(&seen).len(), 2);
+}
+
+#[test]
+fn a_server_without_service_tokens_is_1_not_5() {
+    let (origin, _seen) = stub(Server::Old);
+    let home = home("old");
+    let out = read(&home, Some(&origin), token(), "wv://CI/Prod DB/password");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(out.stdout.is_empty());
+    assert!(
+        stderr.contains("the server does not support service tokens (update the server)"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_reference_that_does_not_resolve_is_5_with_nothing_on_stdout() {
     let (origin, seen) = stub(Server::Live);
     let home = home("missing");
