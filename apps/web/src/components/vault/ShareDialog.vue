@@ -52,8 +52,18 @@
 		label: t(`vault.roles.${value}`),
 	}));
 	type MemberGrant = Extract<GrantDto, { granteeType: 'member' }>;
-	const memberGrants = computed(() =>
+	// Automation accounts read only: their own group, role fixed at `read`.
+	const service = (memberId: string) =>
+		members.value.find((m) => m.memberId === memberId)?.serviceKind ===
+		'automation';
+	const allMemberGrants = computed(() =>
 		grants.value.filter((g): g is MemberGrant => g.granteeType === 'member')
+	);
+	const memberGrants = computed(() =>
+		allMemberGrants.value.filter((g) => !service(g.memberId))
+	);
+	const serviceGrants = computed(() =>
+		allMemberGrants.value.filter((g) => service(g.memberId))
 	);
 	type TeamGrant = Extract<GrantDto, { granteeType: 'team' }>;
 	const teamGrants = computed(() =>
@@ -72,13 +82,19 @@
 				?.memberId
 	);
 	// Everyone who has no access yet, except yourself.
-	const candidates = computed(() => {
-		const have = new Set(memberGrants.value.map((g) => g.memberId));
+	const allCandidates = computed(() => {
+		const have = new Set(allMemberGrants.value.map((g) => g.memberId));
 		const me = useSessionStore().user?.id;
 		return members.value.filter(
 			(m) => !have.has(m.memberId) && m.userId !== me
 		);
 	});
+	const candidates = computed(() =>
+		allCandidates.value.filter((m) => !service(m.memberId))
+	);
+	const serviceCandidates = computed(() =>
+		allCandidates.value.filter((m) => service(m.memberId))
+	);
 
 	// Runs a change and reads the list again, also after a failure: the
 	// answers of the grant routes carry no list.
@@ -115,8 +131,8 @@
 		{ immediate: true }
 	);
 
-	const add = (memberId: string) =>
-		run(() => items.grant(props.vaultId, memberId, role.value));
+	const add = (memberId: string, as: VaultRole = role.value) =>
+		run(() => items.grant(props.vaultId, memberId, as));
 	const addTeam = (teamId: string) =>
 		run(() => items.grantTeam(props.vaultId, teamId, role.value));
 	// Lowering or removing your own grant may lock you out of the vault.
@@ -160,7 +176,7 @@
 				}}</Alert>
 				<section class="flex flex-col gap-2">
 					<h3 class="font-semibold">{{ t('vault.share.access') }}</h3>
-					<p v-if="!memberGrants.length && !teamGrants.length">
+					<p v-if="!allMemberGrants.length && !teamGrants.length">
 						{{ t('vault.share.none') }}
 					</p>
 					<ul class="flex flex-col gap-2">
@@ -218,6 +234,64 @@
 								data-testid="grant-remove"
 								@click="remove(g)"
 								>{{ t('orgs.remove') }}</Button
+							>
+						</li>
+					</ul>
+				</section>
+				<section
+					v-if="serviceGrants.length || serviceCandidates.length"
+					class="flex flex-col gap-2"
+					data-testid="share-services"
+				>
+					<h3 class="font-semibold">
+						{{ t('vault.share.serviceAccounts') }}
+					</h3>
+					<p class="text-sm">
+						{{ t('vault.share.serviceReadOnly') }}
+					</p>
+					<ul class="flex flex-col gap-2">
+						<li
+							v-for="g in serviceGrants"
+							:key="g.id"
+							:data-testid="`grant-${g.memberId}`"
+							class="flex flex-wrap items-center gap-2"
+						>
+							<span>{{ g.name }}</span>
+							<NativeSelect
+								model-value="read"
+								:items="roles"
+								disabled
+								:aria-label="t('orgs.role')"
+								data-testid="grant-role"
+							/>
+							<Button
+								variant="secondary"
+								size="sm"
+								:disabled="busy"
+								data-testid="grant-remove"
+								@click="remove(g)"
+								>{{ t('orgs.remove') }}</Button
+							>
+						</li>
+						<li
+							v-for="m in serviceCandidates"
+							:key="m.memberId"
+							:data-testid="`candidate-${m.memberId}`"
+							class="flex flex-wrap items-center gap-2"
+						>
+							<span>{{ m.name }}</span>
+							<NativeSelect
+								model-value="read"
+								:items="roles"
+								disabled
+								:aria-label="t('orgs.role')"
+								data-testid="service-role"
+							/>
+							<Button
+								size="sm"
+								:disabled="busy || !m.key"
+								@click="add(m.memberId, 'read')"
+								>{{ t('vault.share.addButton') }}</Button
 							>
 						</li>
 					</ul>

@@ -39,8 +39,12 @@
 	);
 	const candidates = computed(() => {
 		const have = new Set(list.value.map((m) => m.memberId));
+		// Automation accounts join no team (403 SA-RO).
 		return props.members.filter(
-			(m) => !have.has(m.memberId) && (!props.team.managed || m.service)
+			(m) =>
+				!have.has(m.memberId) &&
+				m.serviceKind !== 'automation' &&
+				(!props.team.managed || m.service)
 		);
 	});
 

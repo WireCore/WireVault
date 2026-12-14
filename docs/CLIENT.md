@@ -1967,7 +1967,9 @@ provisioner was removed). It ends then instead of trying again.
 | POST   | `/service/setup`           | no session (setup token)   | `{ token, publicKey }` | `201 { userId, orgId, memberId, apiToken }`                              |
 | POST   | `/service/session`         | no session (API token)     | `{ token }`            | `201 { sessionToken, userId, orgId, memberId, keyId }`                   |
 
-`GET /orgs/:orgId/members` marks the provisioner with `service: true`.
+`GET /orgs/:orgId/members` marks the provisioner with `service: true`
+(and every service account with `serviceKind`: `provisioner`, `automation`
+or null for people).
 `setupExpired` is true while it is not set up and its setup token has run
 out (24 h): remove it and create it again. `lastSeenAt` is the `updatedAt` of its newest session; better-auth refreshes
 it about once a day, so it can be up to a day behind.
@@ -2689,7 +2691,19 @@ private half or the token secret.
 | vault key (per vault)   | none                           | the membership key (`VaultGrant` `member`, role `read` only)                                             |
 
 The chain is the members' one: token secret → `wrapKey` → account key →
-membership key → vault key → item key. The org wrap lets any owner or admin
+membership key → vault key → item key. The AADs (core `crypto::service`,
+vectors `crates/core/tests/vectors/service-token.json` from
+`scripts/vectors/service-token.mjs`):
+
+| Wrap                          | AAD domain                            | Fields               |
+| ----------------------------- | ------------------------------------- | -------------------- |
+| account key to a token        | `wirevault/service-token/v1`          | `tokenId`            |
+| account key to the org key    | `wirevault/service-account-key/v1`    | `orgId`, `orgKeyId`  |
+| membership key to the account | `wirevault/service-membership-key/v1` | `orgId`, `keyId` (1) |
+
+The server assigns the account's user id only after these wraps are made,
+so unlike a member's membership key AAD they name no user. Whoever opens an
+org wrap checks the key against the account's `publicKey`. The org wrap lets any owner or admin
 who holds the org key open the account key and seal it to a new token
 (`GET /orgs/:orgId/service-accounts` names it as `orgWrap`). At creation it
 must be wrapped to the current org key (`409 O-NK` without org keys,

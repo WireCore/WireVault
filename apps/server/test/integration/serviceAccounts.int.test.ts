@@ -287,6 +287,23 @@ test('the list shows accounts and their tokens to owners and admins, never a sec
 	expect(text).not.toContain(token.body.authKeyHash);
 	expect(text).not.toContain(token.body.wrappedKey);
 
+	// The member list tells it from people and from the provisioner.
+	const members = await api('GET', `/api/v1/orgs/${orgId}/members`, owner);
+	expect(
+		members
+			.json<
+				{ memberId: string; service: boolean; serviceKind: string }[]
+			>()
+			.map((m) => [
+				m.memberId === created.memberId,
+				m.service,
+				m.serviceKind,
+			])
+	).toEqual([
+		[false, false, null],
+		[true, true, 'automation'],
+	]);
+
 	const bob = await account('bob');
 	await join(owner, orgId, bob, 'member');
 	expect(codeOf(await api('GET', base(), bob))).toEqual([403, 'A-NATR']);

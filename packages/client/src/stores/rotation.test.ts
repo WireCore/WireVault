@@ -27,6 +27,8 @@ const crypto = vi.hoisted(() => ({
 	wrapVaultKey: vi.fn(),
 	unwrapOrgKey: vi.fn(),
 	unwrapTeamKey: vi.fn(),
+	unwrapServiceAccountKey: vi.fn(),
+	wrapServiceAccountKey: vi.fn(),
 	wrapMembershipKey: vi.fn(),
 	wrapMembershipRecovery: vi.fn(),
 	sealVaultName: vi.fn(),
@@ -550,6 +552,7 @@ test('order: stale org key before stale team keys before keyStale vaults; vaults
 		recipients: [{ memberId: 'm1', keyId: 1, publicKey: b64(MEMBER_PK) }],
 		teams: [{ teamId: 't1', keyId: 1, publicKey: b64(TEAM_PK) }],
 		vaults: [{ id: 'v1', keyVersion: 1 }],
+		serviceAccounts: [],
 	});
 	rotationApi.getTeamRotation.mockResolvedValue({
 		fromKeyId: 1,
@@ -1171,6 +1174,7 @@ test('an orphaned org key is replaced by a manager without the old one: wrapped 
 			{ teamId: 't2', keyId: 1, publicKey: b64(TEAM_PK) },
 		],
 		vaults: [{ id: 'v1', keyVersion: 1 }],
+		serviceAccounts: [],
 	};
 	// Someone still holds it: wait for the org_key request instead.
 	rotationApi.getRekey.mockResolvedValue(info);
@@ -1215,6 +1219,79 @@ test('an orphaned org key is replaced by a manager without the old one: wrapped 
 	expect(rotationApi.rekey).not.toHaveBeenCalled();
 	expect((refusing.lastError as Error | null)?.message).toBe(
 		'ROTATION_RECIPIENTS'
+	);
+});
+
+test('an org with automation accounts rotates its org key: each account key moves from the old org key to the new one', async () => {
+	orgs.orgs = [org({ orgKey: { ...org().orgKey, stale: true }, teams: [] })];
+	const info = {
+		fromKeyId: 1,
+		toKeyId: 2,
+		orphaned: false,
+		stale: true,
+		recipients: [{ memberId: 'm1', keyId: 1, publicKey: b64(MEMBER_PK) }],
+		teams: [],
+		vaults: [],
+		serviceAccounts: [
+			{ accountId: 'sa1', orgKeyId: 1, envelope: 'sw1' },
+			{ accountId: 'sa2', orgKeyId: 1, envelope: 'sw2' },
+		],
+	};
+	rotationApi.getRekey.mockResolvedValue(info);
+	let next = 500;
+	crypto.unwrapServiceAccountKey.mockImplementation(
+		async (orgKey: number, envelope: string) => {
+			names.set(++next, `account:${nameOf(orgKey)}:${envelope}`);
+			handles.add(next);
+			return next;
+		}
+	);
+	names.set(30, 'org1');
+	crypto.wrapServiceAccountKey.mockImplementation(
+		async (account: number, to: Uint8Array, orgId: string, keyId: number) =>
+			`saw:${nameOf(account)}:${b64(to)}:${orgId}:${keyId}`
+	);
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	const body = rotationApi.rekey.mock.calls[0][1] as {
+		publicKey: string;
+		serviceAccountWraps: unknown;
+	};
+	// Opened with the old org key this client holds, as wrapped to key 1;
+	// wrapped to the new pair as key 2.
+	expect(crypto.unwrapServiceAccountKey).toHaveBeenCalledWith(
+		30,
+		'sw1',
+		'o1',
+		1
+	);
+	expect(body.serviceAccountWraps).toEqual([
+		{
+			accountId: 'sa1',
+			envelope: `saw:account:org1:sw1:${body.publicKey}:o1:2`,
+		},
+		{
+			accountId: 'sa2',
+			envelope: `saw:account:org1:sw2:${body.publicKey}:o1:2`,
+		},
+	]);
+	// Every opened account key is released again.
+	expect([...handles].filter((h) => h > 500)).toEqual([]);
+
+	// A wrap to another org key than the one held here: no rekey that the
+	// server would refuse (RO-SET), but an error.
+	freshPinia();
+	rotationApi.rekey.mockClear();
+	rotationApi.getRekey.mockResolvedValue({
+		...info,
+		serviceAccounts: [{ accountId: 'sa1', orgKeyId: 2, envelope: 'sw1' }],
+	});
+	const refusing = useRotationStore();
+	await refusing.run();
+	expect(rotationApi.rekey).not.toHaveBeenCalled();
+	expect((refusing.lastError as Error | null)?.message).toBe(
+		'ROTATION_KEY_MISSING'
 	);
 });
 
@@ -1689,6 +1766,7 @@ test('departed admin: the engine rotates the own stale membership key first (no 
 		recipients: [{ memberId: 'm1', keyId: 2, publicKey: b64(MEMBER_PK) }],
 		teams: [],
 		vaults: [],
+		serviceAccounts: [],
 	});
 	rotationApi.getTeamRotation.mockResolvedValue({
 		fromKeyId: 1,

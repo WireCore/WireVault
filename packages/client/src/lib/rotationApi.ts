@@ -69,6 +69,12 @@ export type RekeyInfo = {
 	recipients: { memberId: string; keyId: number; publicKey: string }[];
 	teams: { teamId: string; keyId: number; publicKey: string }[];
 	vaults: { id: string; keyVersion: number }[];
+	// Automation account keys wrapped to the old org key (none if orphaned).
+	serviceAccounts: {
+		accountId: string;
+		orgKeyId: number;
+		envelope: string;
+	}[];
 };
 
 const enc = encodeURIComponent;
@@ -177,5 +183,7 @@ export const rekey = (
 			keyVersion: number;
 			envelope: string;
 		}[];
+		// Exactly the listed accounts, wrapped to the new org key (RO-SET).
+		serviceAccountWraps: { accountId: string; envelope: string }[];
 	}
 ) => apiFetch<void>(rekeyPath(orgId), { method: 'POST', body });

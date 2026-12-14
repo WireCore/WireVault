@@ -52,6 +52,7 @@ const orgMember = (id: string, over: object = {}) => ({
 	orgKeyGranted: false,
 	recovery: false,
 	service: false,
+	serviceKind: null,
 	...over,
 });
 const teamMember = (id: string, over: object = {}) => ({
@@ -314,6 +315,25 @@ test('a managed team: no create, rename, delete or leave; only the provisioner i
 		.trigger('click');
 	await flushPromises();
 	expect(store.removeMember).toHaveBeenCalledWith('t1', 'm-svc');
+});
+
+test('automation service accounts are never offered for a team (SA-RO)', async () => {
+	teamApi.listTeams.mockResolvedValue([]);
+	const members = [
+		orgMember('me'),
+		orgMember('eve'),
+		orgMember('ci', { service: true, serviceKind: 'automation' }),
+	];
+	const w = await mountList('admin', [team({})], { members });
+	await open(w);
+	expect(w.find('[data-testid="tm-add-m-eve"]').exists()).toBe(true);
+	expect(w.find('[data-testid="tm-add-m-ci"]').exists()).toBe(false);
+	const managed = await mountList('admin', [team({ managed: true })], {
+		managed: true,
+		members,
+	});
+	await open(managed);
+	expect(managed.find('[data-testid="tm-add-m-ci"]').exists()).toBe(false);
 });
 
 test('a managed team offers the provisioner to add', async () => {
