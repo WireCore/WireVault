@@ -2703,7 +2703,9 @@ session.
   provisioner follows it too. Unlike the desktop app, the CLI has an opt-in,
   `--insecure-http` or `WIREVAULT_INSECURE_HTTP=1`: `http` to any host (a
   compose service name such as `http://wirevault`), with a warning on
-  every call; credentials in the address and other schemes stay refused.
+  every call that reaches the server (one line on stderr per process, also
+  for a server `login` stored that way); credentials in the address and
+  other schemes stay refused.
 - **Modes**, for `read`, `run`, `inject`, `item list|get` and `status`
   (writing and `ssh-agent`: see below): the token mode if `WIREVAULT_TOKEN`
   is set; else the desktop mode if the [desktop socket](#desktop-socket)
@@ -2745,7 +2747,10 @@ session.
   the session with `DELETE /sessions/:id` when it is done (best effort,
   at most 3 s). A
   `401` at any step (`SA-TOK`: expired, revoked or unknown; `A-NA`: revoked
-  meanwhile) is exit code 3 with a message naming the token.
+  meanwhile) is exit code 3 with a message naming the token. A `429` at
+  sign-in is tried once more after `Retry-After` (at most 5 s, else 2 s),
+  then exit code 1; a `404` there (a server without service tokens) is exit
+  code 1 ("update the server").
 - **References** `wv://<vault>/<item>/<field>`, for an org vault also
   `wv://<org>/<vault>/<item>/<field>`, optionally `?attribute=totp` (no other
   query). A part with `/`, `?` or `%` is percent-encoded (`%2F`, `%3F`,
@@ -2972,7 +2977,7 @@ session.
       another shell) ends it with 4: the session file must open with its
       `WIREVAULT_SESSION`, checked every 5 s and before each signature. In
       the token mode the session's `expiresAt` (required: a sign-in without
-      one is exit code 1; checked every 5 s and before each signature) or a `401` of `GET /sessions` (asked every 60 s and
+      one is exit code 1; checked every 5 s and before each signature) or a `401` of `GET /keys/me` (asked every 60 s and
       before each signature) ends it with 3; a server it cannot reach does
       not, only the expiry does. On the way out the socket is removed and
       the token session ended (`DELETE /sessions/:id`, best effort, 3 s). A
@@ -3179,15 +3184,17 @@ revoked or flagged by the "made" part.
 
 **Token** `wvs_<tokenId>_<secret>`: `tokenId` is a UUID the client chooses,
 `secret` 32 random bytes (base64url). From `secret` the client derives
-`authKey = HKDF(secret, "wirevault/service-token/auth/v1")` and
-`wrapKey = HKDF(secret, "wirevault/service-token/wrap/v1")`, and seals the
+`authKey` and `wrapKey` with HKDF-SHA256 (empty salt, `secret` as input key
+material, 32 bytes each), info `wirevault/service-token/auth/v1` and
+`wirevault/service-token/wrap/v1`, and seals the
 account private key with `wrapKey` (AAD `service_token(tokenId)`). The
 server stores `SHA-256(authKey)`, the sealed key and the expiry (required,
 in the future and at most 365 days ahead, else `400 V-IP`). An account has
 any number of tokens, each revoked on its own.
 
 **Sign-in.** `POST /service/token-session` `{ tokenId, authKey }` (no
-session; `authKey` base64url, 32 bytes; 10 per minute and address) compares
+session; `authKey` base64url, 32 bytes; 60 per minute and token, and 120
+per minute and address for unknown or malformed ids, `429 RL`) compares
 `SHA-256(authKey)` in constant time and answers
 `201 { token, sessionId, wrappedKey, accountId, orgId, expiresAt }`. Unknown, wrong,
 malformed, expired and revoked are all `401 SA-TOK`. A token keeps its 5
