@@ -240,7 +240,6 @@ async fn open(address: &Path) -> io::Result<Stream> {
 /// anything is sent.
 #[cfg(windows)]
 async fn open(address: &Path) -> io::Result<Stream> {
-    use std::os::windows::io::AsRawHandle;
     use tokio::net::windows::named_pipe::ClientOptions;
     const ERROR_PIPE_BUSY: i32 = 231;
     let pipe = loop {
@@ -251,7 +250,7 @@ async fn open(address: &Path) -> io::Result<Stream> {
             other => break other?,
         }
     };
-    if !local_listen::pipe_server_is_own_user(pipe.as_raw_handle()) {
+    if !local_listen::pipe_server_is_own_user(&pipe) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "the desktop app socket is owned by another user",

@@ -3,7 +3,7 @@
 use std::ffi::{OsString, c_void};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
-use std::os::windows::io::{AsRawHandle, RawHandle};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::time::Duration;
@@ -115,10 +115,10 @@ fn user_sid() -> io::Result<String> {
 /// Whether the server of the connected client pipe `pipe` runs as the own
 /// user. Anything that cannot be told (the process is gone, its token
 /// cannot be read) counts as another user.
-pub fn pipe_server_is_own_user(pipe: RawHandle) -> bool {
+pub fn pipe_server_is_own_user(pipe: &impl AsRawHandle) -> bool {
     let mut pid = 0u32;
-    // SAFETY: the caller's handle is valid for the call.
-    if unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) } == 0 {
+    // SAFETY: the handle is valid while `pipe` is borrowed.
+    if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
         return false;
     }
     // SAFETY: plain call; a null handle is checked, a real one closed.
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn a_handle_that_is_no_pipe_has_no_own_server() {
         let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
-        assert!(!pipe_server_is_own_user(file.as_raw_handle()));
+        assert!(!pipe_server_is_own_user(&file));
     }
 
     #[tokio::test]
@@ -221,6 +221,6 @@ mod tests {
         let client = tokio::net::windows::named_pipe::ClientOptions::new()
             .open(&name)
             .unwrap();
-        assert!(pipe_server_is_own_user(client.as_raw_handle()));
+        assert!(pipe_server_is_own_user(&client));
     }
 }
