@@ -12,6 +12,10 @@
 //!   and hands over the refs or the one value, or an error (`not_found`,
 //!   `unsupported`, `denied`, `locked`). No answer within [`WAIT`] is
 //!   `denied`; a lock or another account meanwhile is `locked` or `denied`.
+//! - A request belongs to the account unlocked when it came: one that waited
+//!   while another account was connected is `denied`, never asked of it.
+//! - `read` hands out a value only of a field type in [`READABLE`]: a
+//!   `passkey` or a type this version does not know is `unsupported`.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -26,6 +30,27 @@ use super::{Answer, Ipc, Request};
 use crate::listen::Peer;
 
 pub const WAIT: Duration = Duration::from_secs(60);
+
+/// The field types `read` hands out: the core's template field types. Not
+/// `passkey`, nor a type of a later version (its value may be a secret this
+/// version cannot tell).
+const READABLE: [&str; 15] = [
+    "text",
+    "concealed",
+    "url",
+    "email",
+    "phone",
+    "number",
+    "multiline",
+    "totp",
+    "reference",
+    "date",
+    "monthYear",
+    "boolean",
+    "select",
+    "address",
+    "sshKey",
+];
 
 /// What the socket needs of the app: its window, and the keyring for the
 /// pairing key of the extension's ops.
@@ -72,28 +97,38 @@ pub async fn handle(
             items: Some(items), ..
         } if !read => Ok(Reply::List { items }),
         Answer {
-            value: Some(value), ..
-        } if read => Ok(Reply::Read { value }),
+            value: Some(value),
+            kind,
+            ..
+        } if read => match kind {
+            Some(kind) if READABLE.contains(&kind.as_str()) => Ok(Reply::Read { value }),
+            _ => Err(ErrorCode::Unsupported),
+        },
         _ => Err(ErrorCode::Denied),
     }
 }
 
 /// Asks the frontend about `request` in turn: refused at once while
-/// locked, `denied` without a turn or an answer within [`WAIT`], the
+/// locked, `denied` without a turn or an answer within [`WAIT`] or once
+/// another account than the one unlocked at arrival is connected, the
 /// frontend's error as it is.
 pub async fn ask(
     ipc: &Ipc,
     frontend: &dyn Frontend,
     mut request: Request,
 ) -> Result<Answer, ErrorCode> {
-    ipc.unlocked()?;
+    let account = ipc.unlocked()?;
+    // Locked meanwhile: `locked`; another account: `denied`.
+    let still = || match ipc.unlocked()? {
+        now if now.server == account.server && now.user_id == account.user_id => Ok(()),
+        _ => Err(ErrorCode::Denied),
+    };
     let deadline = Instant::now() + WAIT;
     let _turn = ipc.queue.turn(deadline).await.ok_or(ErrorCode::Denied)?;
     if Instant::now() >= deadline {
         return Err(ErrorCode::Denied);
     }
-    // Locked while it waited.
-    ipc.unlocked()?;
+    still()?;
     let (request_id, mut answer) = ipc.pending.register();
     request.request_id = request_id;
     frontend.ask(&request);
@@ -101,8 +136,9 @@ pub async fn ask(
         Ok(Ok(answer)) => answer,
         Err(_) => return Err(ErrorCode::Denied),
         // Dropped: a lock or another account.
-        Ok(Err(_)) => return ipc.unlocked().and(Err(ErrorCode::Denied)),
+        Ok(Err(_)) => return still().and(Err(ErrorCode::Denied)),
     };
+    still()?;
     match answer.error {
         Some(error) => Err(error),
         None => Ok(answer),
@@ -166,6 +202,7 @@ pub(crate) mod tests {
     pub fn value(text: &str) -> Answer {
         Answer {
             value: Some(text.to_string().into()),
+            kind: Some("concealed".into()),
             ..Answer::default()
         }
     }
@@ -280,6 +317,76 @@ pub(crate) mod tests {
         ipc.set_account(account("u2", true));
         ipc.answer(fake.asked().last().unwrap().request_id, value("v"));
         assert!(task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_waiting_under_one_account_is_never_asked_under_another() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        // The first shows its dialog, the second waits for its turn.
+        let tasks: Vec<Task> = (0..2).map(|_| read(&ipc, &fake, "i")).collect();
+        settle().await;
+        assert_eq!(fake.asked().len(), 1);
+        // Locked and another account unlocked before either got an answer.
+        ipc.set_account(account("u1", false));
+        ipc.set_account(account("u2", true));
+        settle().await;
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+        }
+        assert_eq!(fake.asked().len(), 1, "u2 never sees u1's request");
+
+        // Switched straight to another account (no lock between): the same.
+        let tasks: Vec<Task> = (0..2).map(|_| read(&ipc, &fake, "i")).collect();
+        settle().await;
+        ipc.set_account(account("u3", true));
+        settle().await;
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+        }
+        assert_eq!(fake.asked().len(), 2);
+        // An answer given just before the switch, taken up only after it:
+        // it goes nowhere.
+        let task = read(&ipc, &fake, "i");
+        settle().await;
+        let asked = fake.asked().last().unwrap().clone();
+        ipc.answer(asked.request_id, value("u3's value"));
+        ipc.set_account(account("u4", true));
+        assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn read_hands_out_only_known_field_types() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        for (kind, want) in [
+            (Some("concealed"), true),
+            (Some("totp"), true),
+            (Some("sshKey"), true),
+            (Some("address"), true),
+            (Some("passkey"), false),
+            (Some("x-later"), false),
+            (Some(""), false),
+            (None, false),
+        ] {
+            let task = read(&ipc, &fake, "i");
+            settle().await;
+            let answer = Answer {
+                kind: kind.map(str::to_owned),
+                ..value("v")
+            };
+            ipc.answer(fake.asked().last().unwrap().request_id, answer);
+            let got = task.await.unwrap();
+            if want {
+                assert_eq!(
+                    got,
+                    Ok(Reply::Read {
+                        value: "v".to_string().into()
+                    }),
+                    "{kind:?}"
+                );
+            } else {
+                assert_eq!(got, Err(ErrorCode::Unsupported), "{kind:?}");
+            }
+        }
     }
 
     #[tokio::test(start_paused = true)]

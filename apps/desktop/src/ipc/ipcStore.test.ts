@@ -8,6 +8,7 @@ import {
 	useItemsStore,
 	type DecryptedItem,
 } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import { GUARD_MS } from '../agent/agentStore';
 import {
@@ -45,11 +46,12 @@ const field = (
 function item(
 	id: string,
 	fields: FieldJs[],
-	deletedAt: string | null = null
+	deletedAt: string | null = null,
+	vaultId = 'v1'
 ): DecryptedItem {
 	return {
 		id,
-		vaultId: 'v1',
+		vaultId,
 		revision: 1,
 		deletedAt,
 		updatedAt: '2026-12-13T00:00:00Z',
@@ -88,7 +90,7 @@ function unlock() {
 			item('gone', [field('password', 'concealed', 'old')], '2026-12-01'),
 		].map((i) => [i.id, i])
 	);
-	items.vaults = [{ id: 'v1' } as never];
+	items.vaults = [{ id: 'v1', name: 'Private', orgId: null } as never];
 	useVaultStore().status = 'unlocked';
 }
 
@@ -192,6 +194,8 @@ test('list hands out refs of items not in the trash, with labels and types, neve
 	expect(refs()).toEqual([
 		{
 			vaultId: 'v1',
+			vaultName: 'Private',
+			orgName: null,
 			itemId: 'mail',
 			title: 'Title mail',
 			fields: [
@@ -205,6 +209,8 @@ test('list hands out refs of items not in the trash, with labels and types, neve
 		},
 		{
 			vaultId: 'v1',
+			vaultName: 'Private',
+			orgName: null,
 			itemId: 'ssh',
 			title: 'Title ssh',
 			fields: [{ id: 'key', label: null, type: 'sshKey' }],
@@ -220,14 +226,41 @@ test('list hands out refs of items not in the trash, with labels and types, neve
 	expect(text).not.toContain('value');
 });
 
+test("list names each item's vault, and an org vault's org", async () => {
+	unlock();
+	const items = useItemsStore();
+	items.vaults = [
+		...items.vaults,
+		{ id: 'v2', name: 'CI', orgId: 'o1' } as never,
+		// An org this device knows nothing of: no name, never a guess.
+		{ id: 'v3', name: 'Ops', orgId: 'o-gone' } as never,
+	];
+	items.items.set('ci', item('ci', [], null, 'v2'));
+	items.items.set('ops', item('ops', [], null, 'v3'));
+	items.items.set('lost', item('lost', [], null, 'v-unknown'));
+	Object.defineProperty(useOrgsStore(), 'orgs', {
+		value: [{ id: 'o1', name: 'Acme' }],
+	});
+	const names = Object.fromEntries(
+		refs().map((r) => [r.itemId, [r.vaultName, r.orgName]])
+	);
+	expect(names).toEqual({
+		mail: ['Private', null],
+		ssh: ['Private', null],
+		ci: ['CI', 'Acme'],
+		ops: ['Ops', null],
+		lost: [null, null],
+	});
+});
+
 test('read hands out the one field after the approval: text as it is, an sshKey as its public key, a totp as its current code, other values as JSON', async () => {
 	unlock();
-	for (const [itemId, fieldId, value] of [
-		['mail', 'password', 'hunter2'],
+	for (const [itemId, fieldId, value, type] of [
+		['mail', 'password', 'hunter2', 'concealed'],
 		// The code for the second the answer goes out.
-		['mail', 'totp', 'code-NOW'],
-		['mail', 'flag', 'true'],
-		['ssh', 'key', 'ssh-ed25519 AAAA'],
+		['mail', 'totp', 'code-NOW', 'totp'],
+		['mail', 'flag', 'true', 'boolean'],
+		['ssh', 'key', 'ssh-ed25519 AAAA', 'sshKey'],
 	]) {
 		const request = read(itemId, fieldId);
 		await shown(request);
@@ -235,7 +268,7 @@ test('read hands out the one field after the approval: text as it is, an sshKey 
 		const now = String(Math.floor(Date.now() / 1000));
 		expect(answers().at(-1)).toEqual({
 			requestId: request.requestId,
-			answer: { value: value.replace('NOW', now) },
+			answer: { value: value.replace('NOW', now), type },
 		});
 	}
 	expect(JSON.stringify(answers())).not.toContain('PRIVATE');
@@ -297,9 +330,13 @@ test('"bis zum Sperren" holds per program and op, for read per item, and ends wi
 	// A listed program may not read yet; another program may not list.
 	await shown(read('mail', 'password'));
 	await answer('untilLock');
-	expect(answers().at(-1)!.answer).toEqual({ value: 'hunter2' });
+	expect(answers().at(-1)!.answer).toEqual({
+		value: 'hunter2',
+		type: 'concealed',
+	});
 	expect((await direct(read('mail', 'pin'))).answer).toEqual({
 		value: '1234',
+		type: 'concealed',
 	});
 	await shown(read('ssh', 'key'));
 	await answer('deny');

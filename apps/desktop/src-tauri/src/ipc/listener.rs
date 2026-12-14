@@ -4,27 +4,14 @@
 //! from `ipc_enable(true)` until `ipc_enable(false)` or the app ends. Rights,
 //! leftover files and bounds as for the agent (`local-listen`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
+
+/// Also where the native messaging host connects; the same as the clients'.
+pub use desktop_ipc::client::address;
 
 use super::{Frontend, Ipc, serve};
 use crate::listen::{self, Running, Status};
-
-#[cfg(unix)]
-const FILE: &str = "desktop.sock";
-#[cfg(any(windows, test))]
-const PIPE: &str = "desktop";
-
-/// Also where the native messaging host connects.
-#[cfg(unix)]
-pub fn address() -> Option<PathBuf> {
-    listen::socket_path(FILE)
-}
-
-#[cfg(windows)]
-pub fn address() -> Option<PathBuf> {
-    Some(listen::pipe_name(PIPE).into())
-}
 
 pub fn enable(ipc: &Arc<Ipc>, frontend: Arc<dyn Frontend>, on: bool) -> Status {
     listen::enable(&ipc.running, address(), on, |path| {
@@ -43,10 +30,12 @@ mod tests {
     use super::super::approvals::tests::{Fake, account};
     use super::super::{Answer, Request};
     use super::*;
+    use desktop_ipc::client::{PIPE_NAME, SOCKET_FILE as FILE};
     use desktop_ipc::{ErrorCode, FieldRef, Ref};
     use serde_json::{Value, json};
     use std::fs;
     use std::os::unix::fs::MetadataExt;
+    use std::path::PathBuf;
     use std::process::{Command, Output};
     use std::sync::Mutex;
 
@@ -58,7 +47,7 @@ mod tests {
                     || path.ends_with(".wirevault/desktop.sock")
             );
         }
-        assert_eq!(listen::pipe_name(PIPE), r"\\.\pipe\wirevault-desktop");
+        assert_eq!(listen::pipe_name(PIPE_NAME), r"\\.\pipe\wirevault-desktop");
     }
 
     fn temp(name: &str) -> PathBuf {
@@ -129,6 +118,8 @@ mod tests {
                 (None, _) => Answer {
                     items: Some(vec![Ref {
                         vault_id: "v1".into(),
+                        vault_name: Some("Private".into()),
+                        org_name: None,
                         item_id: "i1".into(),
                         title: "Mail".into(),
                         fields: vec![FieldRef {
@@ -141,6 +132,7 @@ mod tests {
                 },
                 (Some("i1"), Some("password")) => Answer {
                     value: Some(String::from("hunter2").into()),
+                    kind: Some("concealed".into()),
                     ..Answer::default()
                 },
                 _ => Answer {
@@ -204,7 +196,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                json!({ "v": 1, "id": 1, "ok": true, "server": "https://vault.example", "userId": "u1", "unlocked": true })
+                json!({ "v": 1, "id": 1, "ok": true, "server": "https://vault.example", "userId": "u1", "unlocked": true, "integration": true })
             ]
         );
         assert!(
@@ -217,7 +209,7 @@ mod tests {
         assert_eq!(
             lines[1],
             json!({ "v": 1, "id": 2, "ok": true, "items": [{
-                "vaultId": "v1", "itemId": "i1", "title": "Mail",
+                "vaultId": "v1", "vaultName": "Private", "orgName": null, "itemId": "i1", "title": "Mail",
                 "fields": [{ "id": "password", "label": null, "type": "concealed" }],
             }] })
         );
