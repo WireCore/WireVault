@@ -505,6 +505,15 @@ impl Api {
         }
     }
 
+    /// The same session with another time limit per request.
+    pub fn with_timeout(&self, timeout: Duration) -> Api {
+        Api {
+            agent: agent_with(Some(user_agent()), timeout),
+            server: self.server.clone(),
+            token: self.token.clone(),
+        }
+    }
+
     /// One request; the body of a 2xx answer. A `401` is
     /// [`Error::SignedOut`].
     pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<String, Error> {

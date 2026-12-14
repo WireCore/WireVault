@@ -2703,12 +2703,15 @@ session.
   every call; credentials in the address and other schemes stay refused.
 - **Token mode** (`WIREVAULT_TOKEN` set, an [automation account](#service-accounts-5)
   token): it wins over the other modes and never touches the keyring, the
-  token file or the session file. The server is `WIREVAULT_SERVER`, else the
-  configured one, under the address rule above. The CLI parses the token,
+  token file or the session file. A set variable that is not UTF-8 is exit
+  code 2. The server is `WIREVAULT_SERVER`, required (exit code 2 without it,
+  before any request), under the address rule above; never the server of
+  `login`, which would receive the token's `authKey`. The CLI parses the token,
   derives `authKey` and `wrapKey` (core `parse_service_token`,
   `service_token_keys`), signs in with `POST /service/token-session`, opens
   the account key in memory (`open_service_key`), syncs, reads, and ends
-  the session with `DELETE /sessions/:id` when it is done (best effort). A
+  the session with `DELETE /sessions/:id` when it is done (best effort,
+  at most 3 s). A
   `401` at any step (`SA-TOK`: expired, revoked or unknown; `A-NA`: revoked
   meanwhile) is exit code 3 with a message naming the token.
 - **References** `wv://<vault>/<item>/<field>`, for an org vault also
@@ -2719,7 +2722,8 @@ session.
   label, so it goes by its id, e.g. `password`). An id wins over a name.
   Names are compared byte for byte: no case folding, no Unicode
   normalisation. Only vaults the account opens count, and an item only in
-  its resolved vault. No match is `not_found: …`, several `ambiguous: …`
+  its resolved vault; items that do not open are no candidates (a note on
+  stderr gives their count only). No match is `not_found: …`, several `ambiguous: …`
   with the candidates' ids, both exit code 5; a malformed reference exit
   code 2.
 - **`wirevault read <reference>`** prints exactly the value, with a line

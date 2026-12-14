@@ -4,6 +4,8 @@
 //! in memory only (`wrapKey`). The session is read only and ends with the
 //! process (best effort).
 
+use std::time::Duration;
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use serde::Deserialize;
@@ -16,8 +18,11 @@ use crate::keys::Unlocked;
 use crate::sync::{self, View};
 
 pub const TOKEN_VAR: &str = "WIREVAULT_TOKEN";
-/// The server of the token mode; else the configured one.
+/// The server of the token mode, required: never the login server.
 pub const SERVER_VAR: &str = "WIREVAULT_SERVER";
+
+/// For the best-effort end of the session.
+const END_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,9 +54,12 @@ struct Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self
-            .api
-            .call("DELETE", &format!("/api/v1/sessions/{}", self.id), None);
+        // Briefly: the value waits for it.
+        let _ = self.api.with_timeout(END_TIMEOUT).call(
+            "DELETE",
+            &format!("/api/v1/sessions/{}", self.id),
+            None,
+        );
     }
 }
 

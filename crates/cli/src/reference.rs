@@ -154,10 +154,9 @@ pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
     let ids: Vec<_> = view.items(vault).map(|i| i.id.as_str()).collect();
     let item = match ids.iter().find(|id| **id == reference.item) {
         Some(id) => view.open_item(id)?,
-        None => pick(
-            "item",
-            &reference.item,
-            ids.iter()
+        None => {
+            let candidates: Vec<_> = ids
+                .iter()
                 .filter_map(|id| {
                     let item = view.open_item(id).ok()?;
                     Some(Candidate {
@@ -166,8 +165,16 @@ pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
                         value: item,
                     })
                 })
-                .collect(),
-        )?,
+                .collect();
+            // The count only: no title or id of what did not open.
+            let skipped = ids.len() - candidates.len();
+            if skipped > 0 {
+                eprintln!(
+                    "note: {skipped} item(s) in this vault could not be opened and were not considered"
+                );
+            }
+            pick("item", &reference.item, candidates)?
+        }
     };
 
     pick(
@@ -308,7 +315,9 @@ mod tests {
     fn fields(password: &str) -> Value {
         json!([
             { "id": "password", "type": "concealed", "role": "password", "label": null, "value": password },
-            { "id": "f-custom", "type": "text", "role": null, "label": "Pin", "value": format!("pin of {password}") }
+            { "id": "f-custom", "type": "text", "role": null, "label": "Pin", "value": format!("pin of {password}") },
+            // Labelled like the id of the field above.
+            { "id": "f-trap", "type": "text", "role": null, "label": "password", "value": "label trap" }
         ])
     }
 
@@ -350,6 +359,8 @@ mod tests {
                 // Composed "é" vs decomposed "e\u{301}".
                 item("i8", "v-latin", &k(0x13), "Caf\u{e9}", fields("composed")),
                 item("i9", "v-locked", &k(0x16), "Root", fields("locked")),
+                // In the same vault as i8, titled "i8".
+                item("i10", "v-latin", &k(0x13), "i8", fields("titled i8")),
             ]
         });
         View::open(
@@ -423,6 +434,15 @@ mod tests {
         // "i5" is an id in v-latin and a title in v-trap: within v-trap
         // only v-trap's own items count, so the title matches.
         assert_eq!(value(&view, "wv://v-trap/i5/password").unwrap(), "trap");
+        // In one vault, "i8" is an item's id and another item's title.
+        assert_eq!(value(&view, "wv://Pay/i8/password").unwrap(), "composed");
+        assert_eq!(value(&view, "wv://Pay/i10/password").unwrap(), "titled i8");
+        // In one item, "password" is a field's id and another field's label.
+        assert_eq!(value(&view, "wv://Ops/Deploy/password").unwrap(), "deploy");
+        assert_eq!(
+            value(&view, "wv://Ops/Deploy/f-trap").unwrap(),
+            "label trap"
+        );
     }
 
     #[test]
