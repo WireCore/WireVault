@@ -8,7 +8,8 @@
 //!   that did not get its turn within [`WAIT`] of arriving, or that finds
 //!   [`local_listen::MAX_QUEUED`] others waiting, is `denied`.
 //! - The frontend decides and answers: it keeps the grants ("Bis zum
-//!   Sperren" per program and op, for `read` per item), shows the dialog,
+//!   Sperren" per program and op, for `read` per item; never for a `read`
+//!   with a `purpose`, which the CLI's MCP server sends), shows the dialog,
 //!   and hands over the refs or the one value, or an error (`not_found`,
 //!   `unsupported`, `denied`, `locked`). No answer within [`WAIT`] is
 //!   `denied`; a lock or another account meanwhile is `locked` or `denied`.
@@ -71,10 +72,14 @@ pub async fn handle(
     op: Op,
     pairing: &mut Option<Proposal>,
 ) -> Result<Reply, ErrorCode> {
-    let (item_id, field_id) = match op {
+    let (item_id, field_id, purpose) = match op {
         Op::Hello { .. } => return Ok(ipc.hello()),
-        Op::List => (None, None),
-        Op::Read { item_id, field_id } => (Some(item_id), Some(field_id)),
+        Op::List => (None, None, None),
+        Op::Read {
+            item_id,
+            field_id,
+            purpose,
+        } => (Some(item_id), Some(field_id), purpose),
         op => return extension::handle(ipc, frontend, process, op, pairing).await,
     };
     // Only the extension's ops are switched on.
@@ -90,6 +95,7 @@ pub async fn handle(
             item_id,
             field_id,
             process: process.clone(),
+            purpose,
             ..Request::default()
         },
     )
@@ -219,10 +225,15 @@ pub(crate) mod tests {
     type Task = tokio::task::JoinHandle<Result<Reply, ErrorCode>>;
 
     fn read(ipc: &Arc<Ipc>, fake: &Arc<Fake>, item: &str) -> Task {
+        read_for(ipc, fake, item, None)
+    }
+
+    fn read_for(ipc: &Arc<Ipc>, fake: &Arc<Fake>, item: &str, purpose: Option<&str>) -> Task {
         let (ipc, fake) = (ipc.clone(), fake.clone());
         let op = Op::Read {
             item_id: item.into(),
             field_id: "password".into(),
+            purpose: purpose.map(str::to_owned),
         };
         let frontend: Arc<dyn Frontend> = fake;
         tokio::spawn(async move { handle(&ipc, &frontend, &Peer::default(), op, &mut None).await })
@@ -271,6 +282,29 @@ pub(crate) mod tests {
         }
         assert_eq!(fake.asked().len(), 4);
         assert!(ipc.pending.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_purpose_of_a_read_reaches_the_frontend() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        let tasks = [
+            read_for(&ipc, &fake, "i1", Some("mcp")),
+            read(&ipc, &fake, "i2"),
+        ];
+        for i in 0..2 {
+            settle().await;
+            ipc.answer(fake.asked()[i].request_id, value("v"));
+        }
+        for task in tasks {
+            assert!(task.await.unwrap().is_ok());
+        }
+        let sent: Vec<serde_json::Value> = fake
+            .asked()
+            .iter()
+            .map(|r| serde_json::to_value(r).unwrap())
+            .collect();
+        assert_eq!(sent[0]["purpose"], "mcp");
+        assert!(sent[1].get("purpose").is_none(), "{}", sent[1]);
     }
 
     #[tokio::test(start_paused = true)]

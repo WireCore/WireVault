@@ -2990,7 +2990,12 @@ session.
       stderr. Calls are answered one after another. Each tool call works in
       the mode chosen for it as for any command (a token, the desktop app,
       standalone); in the desktop mode the app asks for approval of each
-      `list` and `read`.
+      `list` and `read`, unless a "Bis zum Sperren" grant covers a `list`.
+      The server's `read`s carry `purpose: "mcp"`
+      ([desktop socket](#desktop-socket)): no grant answers them and none can
+      be given, so each value a tool reads is approved in the app. A line
+      over 1 MiB is `-32600` (id null) and skipped; so is an `id` that is
+      not a string or a number.
     - **Results:** a tool returns its result as JSON in `structuredContent`
       and as text in `content`. A tool that fails returns `isError: true`
       with the message and `error.code`: `usage`, `signed_out`, `locked`,
@@ -3039,9 +3044,11 @@ id>`), so they never become ambiguous. Titles and labels come back as
       value. It works only if the user switched it on in
       `<config>/wirevault/config.json` with `"mcp": {"revealSecret": true}`
       and only in the desktop mode, where the app asks for approval of the
-      read. Otherwise it is refused (`denied`).
+      read every time (no "Bis zum Sperren"). Otherwise it is refused
+      (`denied`).
     - **Audit:** every tool call appends a JSON line to
-      `<config>/wirevault/mcp-audit.log` (0600): `time` (Unix seconds),
+      `<config>/wirevault/mcp-audit.log` (0600, also an existing file):
+      `time` (Unix seconds),
       `client` (`clientInfo.name` from `initialize`, the client's own claim;
       `unknown` without one), `tool`, `references` (as given), for
       `run_with_secrets` `command` (the program only, as its arguments may
@@ -3055,19 +3062,38 @@ id>`), so they never become ambiguous. Titles and labels come back as
       instructions from whoever wrote it (prompt injection). The real gate
       is the MCP client: `run_with_secrets` runs whatever command the model
       asks for, as the user, with the values it names, so a command can
-      send them anywhere (`curl` to a foreign host) or write them to a file;
-      `inject_file` writes them where it is told. **Keep the client's
-      confirmation of every tool call on** and read each command and path
-      before approving it. Masking only catches a value printed as it is:
-      transformed (base64, reversed, split by a line break), shorter than 4
-      bytes, or sent elsewhere instead of printed, it is not caught; nor is
-      a value the call did not name that the command reads another way (a
-      file `inject_file` wrote, the CLI's own session through this
-      process). Masking is a guard against accidents, not against a
-      command written to leak.
-      `create_item` and `generate_password` write to the vault in the
-      user's name. Keep `mcp.revealSecret` off unless a value really has to
-      reach the model; once in the model's context it cannot be taken back.
+      send them anywhere (`curl` to a foreign host) or write them to a file.
+      `inject_file` writes them where it is told, and the assistant's own
+      file tools can then read that file: no command needed. **Keep the
+      client's confirmation of every tool call on** and read each command
+      and path before approving it. Masking only catches a value printed as
+      it is: transformed (base64, reversed, split by a line break), shorter
+      than 4 bytes, or sent elsewhere instead of printed, it is not caught;
+      nor is a value the call did not name that the command reads another
+      way (a file `inject_file` wrote). Masking is a guard against
+      accidents, not against a command written to leak.
+        - **Desktop grants:** a command can start `wirevault` itself (`wirevault
+read …`). That process is the same program as every other
+          `wirevault` and sends no `purpose`, so a "Bis zum Sperren" grant
+          the app gave `wirevault` for an item answers it without a dialog,
+          whether `mcp.revealSecret` is on or off. Answer the dialogs with
+          "Einmal" while an assistant works with WireVault, and prefer the
+          desktop mode for MCP: there every value goes through a dialog.
+        - **The CLI's own credentials:** the command gets neither
+          `WIREVAULT_SESSION` nor `WIREVAULT_TOKEN`, and on Linux the server
+          makes itself non-dumpable (`PR_SET_DUMPABLE`), so a command cannot
+          read them from `/proc/<pid>/environ` either. On macOS and Windows
+          another process of the same user can still read the server's
+          environment, and with it the whole vault. In the standalone and
+          token modes, never put `WIREVAULT_SESSION` or a token into the MCP
+          client's config file: the assistant can read files. The desktop
+          mode needs neither.
+        - **Writes:** `create_item` and `generate_password` write to the
+          vault in the user's name. A `{"reference"}` value is copied as it
+          is: into a vault other people read (an org vault), or into a `url`
+          field, whose origin the metadata tools then show.
+        - Keep `mcp.revealSecret` off unless a value really has to reach the
+          model; once in the model's context it cannot be taken back.
 
 ### Service accounts (5)
 
@@ -3314,9 +3340,13 @@ ignored:
   its organisation (null for a private vault or an org the app does not
   know), `orgId` its id (null for a private vault). `label` is the template's or the field's own label, else null. A
   ref never holds a value.
-- `integration`, `vaultName`, `orgName`, `orgId` and an error's `reason`
-  came later within version 1: older clients ignore them; a client reads
-  their absence as false and null.
+- `read` may name a `purpose` (the caller's own claim): `"mcp"` from the
+  CLI's MCP server (`wirevault mcp`). A `read` with a `purpose` is never
+  answered by a "Bis zum Sperren" grant and never offers one: the app asks
+  every time.
+- `integration`, `vaultName`, `orgName`, `orgId`, an error's `reason` and
+  `read`'s `purpose` came later within version 1: older apps and clients
+  ignore them; a client reads their absence as false and null.
 - `read` hands out the field's value as text. Only the known field types
   (`text`, `concealed`, `url`, `email`, `phone`, `number`, `multiline`,
   `totp`, `reference`, `date`, `monthYear`, `boolean`, `select`, `address`,
@@ -3354,9 +3384,9 @@ order; each waits at most 60 s. The answers:
   `list` and `read` are approved separately: a program allowed to list must
   still ask to read. For `read` it covers fields of the same item only;
   another item asks again. A program whose path is unknown (macOS gives only
-  the process id) gets no "Bis zum Sperren". Any process running the same
-  executable shares the approval (for example every script run by the same
-  `python3`).
+  the process id) gets no "Bis zum Sperren", nor does a `read` with a
+  `purpose`. Any process running the same executable shares the approval
+  (for example every script run by the same `python3`).
 - "Ablehnen": `denied`.
 
 Bounds, per socket (the SSH agent has the same): at most 32 connections at

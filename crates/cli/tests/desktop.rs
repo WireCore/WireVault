@@ -1,13 +1,16 @@
 //! The mode choice and `status` of the `wirevault` binary: a fake desktop
 //! app on the socket where the real one listens (`XDG_RUNTIME_DIR`), and
-//! the token mode without a request. Linux only (`XDG_CONFIG_HOME`).
+//! the token mode without a request; `wirevault mcp` in the desktop mode
+//! (its `read`s name `purpose: "mcp"`, `reveal_secret` with the switch).
+//! Linux only (`XDG_CONFIG_HOME`).
 #![cfg(target_os = "linux")]
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
 
 use desktop_ipc::{ErrorCode, Op, Reply, Request, Response};
 
@@ -22,9 +25,11 @@ fn home(name: &str) -> PathBuf {
 }
 
 /// A desktop app at `home`'s runtime folder: `unlocked` or locked, with
-/// one item `Private/Mail` whose `password` is `hunter2`.
-fn app(home: &Path, unlocked: bool) {
+/// one item `Private/Mail` whose `password` is `hunter2`. The receiver gets
+/// the `purpose` of each `read`.
+fn app(home: &Path, unlocked: bool) -> mpsc::Receiver<Option<String>> {
     let listener = UnixListener::bind(home.join("wirevault/desktop.sock")).unwrap();
+    let (seen, reads) = mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let stream = stream.unwrap();
@@ -52,9 +57,12 @@ fn app(home: &Path, unlocked: bool) {
                             .unwrap(),
                         ],
                     }),
-                    Op::Read { .. } => Ok(Reply::Read {
-                        value: String::from("hunter2").into(),
-                    }),
+                    Op::Read { purpose, .. } => {
+                        let _ = seen.send(purpose);
+                        Ok(Reply::Read {
+                            value: String::from("hunter2").into(),
+                        })
+                    }
                     _ => Err(ErrorCode::Unsupported),
                 };
                 let response = Response {
@@ -67,6 +75,7 @@ fn app(home: &Path, unlocked: bool) {
             }
         }
     });
+    reads
 }
 
 fn wirevault(home: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> Output {
@@ -224,4 +233,88 @@ fn a_forced_standalone_or_desktop_mode_ignores_a_token_that_is_not_utf8() {
         &[("WIREVAULT_TOKEN", token)],
     );
     assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn the_mcp_server_marks_its_reads_and_reveals_only_with_the_switch() {
+    let home = home("mcp");
+    let reads = app(&home, true);
+    // A plain `read` names no purpose.
+    let out = wirevault(&home, &["read", "wv://Private/Mail/password"], &[]);
+    assert_eq!(out.stdout, b"hunter2");
+    assert_eq!(reads.try_iter().collect::<Vec<_>>(), [None]);
+
+    let session = |home: &Path| {
+        let call = |id: u64, tool: &str, arguments: serde_json::Value| {
+            serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                                "params": { "name": tool, "arguments": arguments } })
+            .to_string()
+        };
+        let reference = serde_json::json!({ "reference": "wv://Private/Mail/password" });
+        let lines = [
+            call(1, "reveal_secret", reference.clone()),
+            call(
+                2,
+                "run_with_secrets",
+                serde_json::json!({ "command": ["sh", "-c", r#"printf '%s' "$P""#],
+                                    "env": { "P": "wv://Private/Mail/password" } }),
+            ),
+            call(
+                3,
+                "get_item_metadata",
+                serde_json::json!({ "reference": "wv://Private/Mail" }),
+            ),
+        ];
+        let mut child = Command::new(env!("CARGO_BIN_EXE_wirevault"))
+            .arg("mcp")
+            .env("XDG_CONFIG_HOME", home)
+            .env("XDG_RUNTIME_DIR", home)
+            .env_remove("WIREVAULT_TOKEN")
+            .env_remove("WIREVAULT_SESSION")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        for line in lines {
+            writeln!(stdin, "{line}").unwrap();
+        }
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        text(&out.stdout)
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["result"].clone())
+            .collect::<Vec<_>>()
+    };
+
+    // Switched off: refused before the app is asked.
+    let results = session(&home);
+    assert_eq!(results[0]["isError"], true);
+    assert_eq!(results[0]["structuredContent"]["error"]["code"], "denied");
+    assert_eq!(
+        results[1]["structuredContent"]["stdout"],
+        "<concealed by WireVault>"
+    );
+    assert_eq!(
+        results[2]["structuredContent"]["fields"][0]["reference"],
+        "wv://v1/i1/password"
+    );
+    assert_eq!(
+        reads.try_iter().collect::<Vec<_>>(),
+        [Some("mcp".to_owned())]
+    );
+
+    // Switched on: the value, after the app's dialog for this one read.
+    std::fs::write(
+        home.join("wirevault/config.json"),
+        r#"{"mcp":{"revealSecret":true}}"#,
+    )
+    .unwrap();
+    let results = session(&home);
+    assert_eq!(results[0]["isError"], false);
+    assert_eq!(results[0]["structuredContent"]["value"], "hunter2");
+    assert_eq!(
+        reads.try_iter().collect::<Vec<_>>(),
+        [Some("mcp".to_owned()), Some("mcp".to_owned())]
+    );
 }

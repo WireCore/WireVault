@@ -126,6 +126,13 @@ test('without a known path: no "Bis zum Sperren", and the process is named unkno
 	page.unmount();
 });
 
+test('a read for the MCP server offers no "Bis zum Sperren"', async () => {
+	const page = await shown({ purpose: 'mcp' });
+	expect(q('[data-testid="ipc-until-lock"]')).toBeNull();
+	expect(q('[data-testid="ipc-once"]')).not.toBeNull();
+	page.unmount();
+});
+
 test('the focus is on the dialog, not on an action: Enter right after it opens approves nothing', async () => {
 	const page = await shown();
 	await new Promise((done) => setTimeout(done, 100));

@@ -7,7 +7,9 @@
 //! One JSON object per line, UTF-8, `\n`-terminated, version 1:
 //!
 //! - request `{ "v": 1, "id": <n>, "op": … }` with the op's fields beside
-//!   `op`: `hello { client }`, `list`, `read { itemId, fieldId }`, and for
+//!   `op`: `hello { client }`, `list`, `read { itemId, fieldId, purpose? }`
+//!   (`purpose: "mcp"` from the CLI's MCP server, added in version 1: the
+//!   app asks every time, never by a grant until lock), and for
 //!   the browser extension (through the native messaging host)
 //!   `extension.pair { publicKey, label, server, userId }`,
 //!   `extension.reveal { nonce }`, `extension.paired`, `extension.unlock {
@@ -75,6 +77,10 @@ pub enum Op {
     Read {
         item_id: String,
         field_id: String,
+        /// `mcp`: asked by the CLI's MCP server for an AI assistant (the
+        /// caller's own claim). Older apps ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        purpose: Option<String>,
     },
     /// Pairing, first step: the extension's public key, its label and its
     /// account; the app commits to its nonce.
@@ -399,9 +405,21 @@ mod tests {
                     Op::Read {
                         item_id: "i1".into(),
                         field_id: "password".into(),
+                        purpose: None,
                     },
                 ),
                 serde_json::json!({ "v": 1, "id": 3, "op": "read", "itemId": "i1", "fieldId": "password" }),
+            ),
+            (
+                request(
+                    4,
+                    Op::Read {
+                        item_id: "i1".into(),
+                        field_id: "password".into(),
+                        purpose: Some("mcp".into()),
+                    },
+                ),
+                serde_json::json!({ "v": 1, "id": 4, "op": "read", "itemId": "i1", "fieldId": "password", "purpose": "mcp" }),
             ),
         ] {
             let line = request.encode();

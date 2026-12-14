@@ -25,7 +25,9 @@ import {
 /// Approvals are per program (the path of its executable) and op:
 /// "Einmal", "Bis zum Sperren" (in memory until the vault locks or the
 /// account changes; for `read` only for fields of the same item) and
-/// "Ablehnen". A program without a known path gets no "Bis zum Sperren".
+/// "Ablehnen". A program without a known path gets no "Bis zum Sperren",
+/// nor a `read` with a `purpose` (`mcp`: the CLI's MCP server asks for an
+/// AI assistant): it is asked every time, and no earlier grant answers it.
 ///
 /// `read` hands out every field type but `passkey` (`unsupported`), of an
 /// `sshKey` only the public key and of a `totp` only its current code; with
@@ -38,14 +40,15 @@ import {
 /// account trusts its paired extensions) come the same way, one dialog after
 /// the other with the rest (`extension.ts`).
 
-/// `ipc://request`: `itemId` and `fieldId` only for `read`; `publicKey`
-/// for the extension's ops, `label` and `code` for pairing.
+/// `ipc://request`: `itemId`, `fieldId` and `purpose` only for `read`;
+/// `publicKey` for the extension's ops, `label` and `code` for pairing.
 export type IpcRequest = {
 	requestId: number;
 	op: 'list' | 'read' | 'extension.pair' | 'extension.unlock';
 	itemId: string | null;
 	fieldId: string | null;
 	process: Process;
+	purpose?: string;
 	publicKey?: string;
 	label?: string;
 	code?: string;
@@ -91,9 +94,11 @@ let shownAt = 0;
 let latest: IpcRequest | null = null;
 
 /// What "Bis zum Sperren" covers: the program and op, for `read` the item.
-/// Never the extension's ops.
+/// Never the extension's ops, nor a request with a `purpose`.
 export const grantOf = (request: IpcRequest) =>
-	request.process.path && !request.op.startsWith('extension.')
+	request.process.path &&
+	!request.purpose &&
+	!request.op.startsWith('extension.')
 		? [request.process.path, request.op, request.itemId ?? ''].join('\n')
 		: null;
 

@@ -362,6 +362,31 @@ test('"bis zum Sperren" holds per program and op, for read per item, and ends wi
 	await answer('deny');
 });
 
+test('a read for the MCP server is asked every time: no grant answers it, none is given', async () => {
+	unlock();
+	const mcp = { purpose: 'mcp' };
+	// A grant of the same program for the item does not cover it.
+	await shown(read('mail', 'password'));
+	await answer('untilLock');
+	await shown(read('mail', 'password', mcp));
+	await answer('once');
+	expect(answers().at(-1)!.answer).toEqual({
+		value: 'hunter2',
+		type: 'concealed',
+	});
+	// "Bis zum Sperren" on it grants nothing either.
+	await shown(read('mail', 'pin', mcp));
+	await answer('untilLock');
+	await shown(read('mail', 'pin', mcp));
+	await answer('deny');
+	expect(answers().at(-1)!.answer).toEqual({ error: 'denied' });
+	// The plain grant still holds for the program's own reads.
+	expect((await direct(read('mail', 'pin'))).answer).toEqual({
+		value: '1234',
+		type: 'concealed',
+	});
+});
+
 test('"bis zum Sperren" ends with another account too, and needs a known program path', async () => {
 	unlock();
 	await shown(list());

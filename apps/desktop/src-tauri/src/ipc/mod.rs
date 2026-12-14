@@ -8,8 +8,9 @@
 //! - `ipc_account({ server, userId, unlocked } | null)`: on every change;
 //!   `hello` answers from it. A lock or another account ends every waiting
 //!   request.
-//! - `ipc://request { requestId, op, itemId, fieldId, process }`: `op` is
-//!   `list` or `read` (`itemId`, `fieldId` only for `read`).
+//! - `ipc://request { requestId, op, itemId, fieldId, process, purpose? }`:
+//!   `op` is `list` or `read` (`itemId`, `fieldId` and the client's
+//!   `purpose`, e.g. `mcp`, only for `read`).
 //! - `ipc_answer(requestId, answer)`: `answer` is `{ items }` for `list`
 //!   (refs only: a value in them is dropped, [`Ref`] has no place for one),
 //!   `{ value, type }` for `read` (the field's type: only known types go
@@ -65,6 +66,10 @@ pub struct Request {
     item_id: Option<String>,
     field_id: Option<String>,
     process: Peer,
+    /// The `read`'s purpose as the client claims it (`mcp`): no grant until
+    /// lock for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<String>,
     /// The extension's public key (base64url), for `extension.*`.
     #[serde(skip_serializing_if = "Option::is_none")]
     public_key: Option<String>,

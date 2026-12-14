@@ -7,7 +7,9 @@
 //! JSON string decoded; a title that gives orders comes back as it is;
 //! `reveal_secret` is refused without the switch and outside the desktop
 //! mode; `run_with_secrets` masks, gives its command no stdin and kills it
-//! after its timeout; the audit log names the client and holds no value.
+//! after its timeout, and never lets it at the server's own credentials;
+//! the audit log names the client and holds no value; neither does the
+//! server's stderr.
 //! Linux only (`XDG_CONFIG_HOME`).
 #![cfg(target_os = "linux")]
 
@@ -35,11 +37,13 @@ use wirevault_core::item::{self, Item};
 const SESSION_KEY: [u8; 32] = [0x05; 32];
 const C: &str = "<concealed by WireVault>";
 
-/// A running `wirevault mcp`; every line it sent is kept.
+/// A running `wirevault mcp`; every line it sent is kept, its stderr read
+/// on a thread.
 struct Mcp {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    stderr: Option<std::thread::JoinHandle<String>>,
     sent: Vec<String>,
     next: u64,
 }
@@ -57,16 +61,31 @@ impl Mcp {
             .arg("mcp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut stderr = child.stderr.take().unwrap();
         Mcp {
+            stderr: Some(std::thread::spawn(move || {
+                let mut text = String::new();
+                let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
+                text
+            })),
             stdin: child.stdin.take().unwrap(),
             stdout: BufReader::new(child.stdout.take().unwrap()),
             child,
             sent: Vec::new(),
             next: 0,
         }
+    }
+
+    /// Ends the server; everything it wrote on stderr.
+    fn stderr(&mut self) -> String {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let text = self.stderr.take().unwrap().join().unwrap();
+        eprint!("{text}");
+        text
     }
 
     /// Sends `line`, returns the next answer.
@@ -205,6 +224,25 @@ fn assert_clean(what: &str, text: &str, secrets: &[String]) {
             }
         }
     }
+}
+
+/// The server's own credentials stay out of its commands: not in their
+/// environment, not through `/proc/$PPID/environ` (the server is not
+/// dumpable).
+fn probe_credentials(mcp: &mut Mcp) {
+    let ran = mcp.call(
+        "run_with_secrets",
+        json!({ "command": ["sh", "-c",
+            r#"printf '%s|%s|' "${WIREVAULT_SESSION-unset}" "${WIREVAULT_TOKEN-unset}"; base64 -w0 /proc/$PPID/environ"#] }),
+    );
+    assert_eq!(ran["stdout"], "unset|unset|", "{ran}");
+    assert!(
+        ran["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Permission denied"),
+        "{ran}"
+    );
 }
 
 /// The content of the new item a `POST /vaults/v1/items` body seals.
@@ -415,6 +453,7 @@ fn no_tool_answer_holds_a_value_or_a_note_and_titles_come_back_as_data() {
     assert!(message.contains("switched off"), "{message}");
     let pong = mcp.request("ping", json!({}));
     assert_eq!(pong["result"], json!({}));
+    probe_credentials(&mut mcp);
 
     let mut secrets: Vec<String> = MCP_VALUES.iter().map(|s| s.to_string()).collect();
     secrets.push(MCP_PASSWORD.into());
@@ -427,10 +466,13 @@ fn no_tool_answer_holds_a_value_or_a_note_and_titles_come_back_as_data() {
     );
     secrets.push(password);
     secrets.push(pin);
+    secrets.push(B64URL.encode(SESSION_KEY));
+    secrets.push(SESSION_TOKEN.into());
     // The scan finds a value even as JSON inside a JSON string.
     let nested = json!({ "text": json!({ "v": MCP_VALUES[5] }).to_string() }).to_string();
     assert!(std::panic::catch_unwind(|| assert_clean("a probe", &nested, &secrets)).is_err());
     assert_clean("an answer", &mcp.sent.concat(), &secrets);
+    assert_clean("stderr", &mcp.stderr(), &secrets);
 
     // The audit log: one line per tool call, the client, references, never
     // a value.
@@ -445,7 +487,7 @@ fn no_tool_answer_holds_a_value_or_a_note_and_titles_come_back_as_data() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines.len(), 16);
+    assert_eq!(lines.len(), 17);
     assert!(lines.iter().all(|l| l["client"] == "scan-client"));
     let run = lines
         .iter()
@@ -510,12 +552,24 @@ fn the_token_mode_refuses_writes_reveal_and_the_leak_check_and_goes_on() {
                 "env": { "DB": "wv://Acme/CI/Prod DB/password" } }),
     );
     assert_eq!(ran["stdout"], C);
-    assert_clean("an answer", &mcp.sent.concat(), &[common::SECRET.into()]);
+    probe_credentials(&mut mcp);
+    let secrets = [
+        common::SECRET.into(),
+        vector()["token"].as_str().unwrap().into(),
+        SESSION_TOKEN.into(),
+    ];
+    assert_clean("an answer", &mcp.sent.concat(), &secrets);
+    assert_clean("stderr", &mcp.stderr(), &secrets);
 }
 
 #[test]
 fn run_with_secrets_gives_no_stdin_caps_its_output_and_kills_it_after_the_timeout() {
     let home = home("mcp-run");
+    // A log that exists open to others is made private.
+    let log = home.join("wirevault/mcp-audit.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "").unwrap();
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
     let mut mcp = Mcp::start(wirevault(&home));
     // Not even initialized: the tools work, the log says `unknown`.
     let started = Instant::now();
@@ -578,6 +632,14 @@ fn run_with_secrets_gives_no_stdin_caps_its_output_and_kills_it_after_the_timeou
     assert_eq!(answer["error"]["code"], -32700);
     let answer = mcp.request("no/such", json!({}));
     assert_eq!(answer["error"]["code"], -32601);
+    assert_eq!(
+        std::fs::metadata(home.join("wirevault/mcp-audit.log"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
     let log = std::fs::read_to_string(home.join("wirevault/mcp-audit.log")).unwrap();
     assert!(
         log.lines().all(|l| l.contains(r#""client":"unknown""#)),
