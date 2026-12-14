@@ -42,6 +42,7 @@ core.
 - [WireCloud mode (2e)](#wirecloud-mode-2e)
 - [Browser extension (3)](#browser-extension-3)
 - [Desktop app (4)](#desktop-app-4)
+- [Files, Send, sharing and emergency access (6)](#files-send-sharing-and-emergency-access-6)
 - [Endpoints](#endpoints)
 - [Errors](#errors)
 
@@ -3573,6 +3574,138 @@ signature, info = "wirevault/biometric/v1")`, a `wv1.xc20p` envelope with
   connects), when the Hello key is gone, and after three failed unseals (the
   signature came, but the envelope did not open). A canceled prompt does not
   count.
+
+## Files, Send, sharing and emergency access (6)
+
+The cryptography of Phase 6, all in the core (`crates/core/src/crypto/`
+`block.rs`, `send.rs`, `attachment.rs`, `grant.rs`, `emergency.rs`) and
+exported by `core-wasm`. Vectors: `crates/core/tests/vectors/send.json`,
+`attachment.json`, `grant.json` and `emergency.json`, written by
+`node scripts/vectors/{send,attachment,grant,emergency}.mjs` independently of
+the core.
+
+### AAD domains (6)
+
+| Domain                      | Fields                                                                          | Used for                                              |
+| --------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `wirevault/file-block/v1`   | `kind` (`send` or `attachment`), object id, `index` (u32), `last` (1 byte: 1/0) | each block of a sealed file                           |
+| `wirevault/send-meta/v1`    | Send id (or request id for a submission)                                        | title and file name, sealed with the content key      |
+| `wirevault/send-request/v1` | request id                                                                      | the request's private key; a submission's content key |
+| `wirevault/attachment/v1`   | `item_id`, `attachment_id`                                                      | attachment metadata, sealed with the item key         |
+| `wirevault/item-grant/v1`   | `item_id`, `item_key_version` (u32)                                             | the item key in an `ItemGrant`                        |
+| `wirevault/emergency/v1`    | `contact_id`, `view`, `vault_id`, `vault_key_version` (u32)                     | a vault key for a `view` contact                      |
+| `wirevault/emergency/v1`    | `contact_id`, `takeover`, `account_key_version` (u32)                           | the account private key for a `takeover` contact      |
+
+### Sealed files (blocks)
+
+Send files and texts, Reverse Send submissions and attachments are one byte
+stream each, which the server stores as opaque bytes:
+
+```text
+block  = nonce (24 random bytes) || XChaCha20-Poly1305 ciphertext || tag (16 bytes)
+aad    = file-block(kind, object_id, index, last)
+stream = block_0 || block_1 || ... || block_n
+```
+
+- Every block but the last holds exactly 1 MiB (1 048 576 bytes) of
+  plaintext, so it is 1 048 616 bytes sealed. The last block holds 1 byte to
+  1 MiB; 0 bytes only when it is the only block (an empty file).
+- A reader cuts the stream every 1 048 616 bytes and opens block `i` with
+  index `i` and `last` = "the stream ends after this block". A reordered,
+  missing or duplicated block, a stream cut after any block, a block appended
+  after the last one, a block of another object or kind, and an empty stream
+  all fail (`Decrypt`, or `InvalidEnvelope` for an impossible length).
+- Core `seal_block` / `open_block` (one block) and `seal_blocks` /
+  `open_blocks` (whole buffer); `core-wasm` `sealFileBlock`, `openFileBlock`,
+  `sealFileBlocks`, `openFileBlocks`, `fileBlockSize`, `sealedFileBlockSize`.
+- **Clients use the per-block API for files larger than a few MB.** The
+  whole-buffer helpers hold plaintext and ciphertext in WASM memory at once
+  (a 100 MB file needs more than 200 MB).
+
+### Send
+
+- **Link key:** 32 random bytes, only in the URL fragment
+  (`/s/<id>#<key b64url>`).
+- **Password key** (optional): Argon2id of the NFC-normalised password with
+  a random 16-byte salt and the master password's parameters and bounds
+  ([KDF and its bounds](#kdf-and-its-bounds)); salt and params are stored in
+  the Send.
+- **Content key:** the link key without a password; with one,
+  `HKDF-SHA256(salt = empty, ikm = link_key || password_key, info =
+"wirevault/send/key/v1")`. Both are needed to open the Send.
+- **Proof:** `HKDF-SHA256(salt = empty, ikm = password_key, info =
+"wirevault/send/proof/v1")`, 32 bytes, which the client sends before the
+  server hands out a password Send. **Servers store SHA-256 of the proof, not
+  the proof, and compare in constant time.** The proof says nothing of the
+  link key, but whoever holds it can guess the password offline with the
+  stored Argon2 parameters.
+- **Content:** the text or file as a block stream, kind `send`, object id the
+  Send id (a text of up to 1 MB is a single block).
+- **Metadata:** title and file name (the client's JSON) as a `wv1.xc20p`
+  envelope under the content key, AAD `send-meta(send_id)`.
+- Core `send_key`, `send_proof`, `seal_send_meta`, `open_send_meta`;
+  password key `derive_key`. `core-wasm` `newSendLinkKey`, `sendPasswordKey`,
+  `sendProof`, `sendKey`, `sealSendMeta`, `openSendMeta`.
+
+### Reverse Send
+
+- **Request key:** an X25519 key pair made by the requester's client. The
+  public key goes into the URL fragment (`/r/<id>#<pub b64url>`); the private
+  key is stored as a `wv1.xc20p` envelope under the target vault key, AAD
+  `send-request(request_id)` (`seal_send_request_key` /
+  `open_send_request_key`).
+- **Submission:** the submitter (no account) picks a random 32-byte content
+  key and wraps it anonymously to the request's public key
+  (`wv1.x25519-xc20p`, AAD `send-request(request_id)`;
+  `wrap_submission_key` / `unwrap_submission_key`). The text or file is a
+  block stream under the content key, kind `send`, object id the request id;
+  its metadata a `send-meta(request_id)` envelope under the content key.
+- The two `send-request` envelopes use different keys and formats, so neither
+  passes for the other. A submitted file that becomes an attachment is
+  sealed again under a new file key and the attachment id.
+
+### Attachments
+
+- Each attachment has its own random 32-byte file key; the file is a block
+  stream, kind `attachment`, object id the attachment id.
+- **Metadata:** the JSON
+  `{"key":"<file key b64url>","name":"…","size":<bytes>,"mime":"…"}` as a
+  `wv1.xc20p` envelope under the item key, AAD
+  `attachment(item_id, attachment_id)`. Unknown fields are ignored on open.
+- **Item key rotation:** only the metadata is sealed again under the new item
+  key (`reseal_attachment_meta`, which keeps the plaintext as it is); the file
+  stays unchanged.
+- Core `seal_attachment_meta`, `open_attachment_meta`,
+  `reseal_attachment_meta`; `core-wasm` `sealAttachmentMeta`,
+  `openAttachmentMeta` (the file key behind a handle), `resealAttachmentMeta`.
+
+### Item grants
+
+- The item key wrapped from the sharer's key to the recipient's key with the
+  authenticated wrap `wv1.x25519a-xc20p`
+  ([Wrap from a sender](#wrap-from-a-sender-wv1x25519a-xc20pepknonceciphertext)),
+  AAD `item-grant(item_id, item_key_version)`.
+- Sender: the sharer's membership key inside an org, the account key
+  otherwise. Recipient: a membership key, an account key or a team key. The
+  recipient opens it with the sender's public key, so a grant that someone
+  else made does not open (`Decrypt`).
+- Core `wrap_item_grant` / `unwrap_item_grant`; `core-wasm` `wrapItemGrant`,
+  `unwrapItemGrant`.
+
+### Emergency access
+
+- `view`: each vault key of the owner's private vaults, `takeover`: the
+  owner's account private key; both wrapped from the owner's account key to
+  the trusted person's account key with `wv1.x25519a-xc20p`.
+- AAD `emergency` binds the contact and the kind, and for `view` the vault id
+  and vault key version, for `takeover` the account key version: a wrap moved
+  to another vault, version or contact does not open.
+- The trusted person opens it with the owner's public key. For `takeover` the
+  opened key must also belong to that public key (`KeyMismatch` otherwise).
+- The waiting period is enforced by the server, not by the cryptography.
+- Core `wrap_emergency_vault_key`, `unwrap_emergency_vault_key`,
+  `wrap_emergency_account_key`, `unwrap_emergency_account_key`; `core-wasm`
+  with the same names in camelCase.
 
 ## Endpoints
 
