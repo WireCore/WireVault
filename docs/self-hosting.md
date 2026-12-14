@@ -473,7 +473,7 @@ A reverse proxy in front of WireVault must not inject an
 
     The server address must be `https`, or `http` to this machine or a
     private network address. To reach WireVault by plain `http` under a
-    compose service name (`http://wirevault:3000`), set
+    compose service name (`http://wirevault`), set
     `WIREVAULT_INSECURE_HTTP=1` for `init` and for the running provisioner;
     it logs a warning on every start. The token and keys then travel
     unencrypted, so only do this inside a network you trust.

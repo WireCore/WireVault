@@ -2702,7 +2702,7 @@ session.
   this machine and private network addresses (with a warning). The
   provisioner follows it too. Unlike the desktop app, the CLI has an opt-in,
   `--insecure-http` or `WIREVAULT_INSECURE_HTTP=1`: `http` to any host (a
-  compose service name such as `http://wirevault:3000`), with a warning on
+  compose service name such as `http://wirevault`), with a warning on
   every call; credentials in the address and other schemes stay refused.
 - **Modes**, for `read`, `run`, `inject`, `item list|get` and `status`
   (writing and `ssh-agent`: see below): the token mode if `WIREVAULT_TOKEN`
