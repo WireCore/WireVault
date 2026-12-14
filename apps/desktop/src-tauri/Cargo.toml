@@ -34,19 +34,19 @@ base64 = "0.23.1"
 # The local socket's messages and framing (ipc/), shared with the CLI.
 desktop-ipc = { path = "../../../crates/desktop-ipc" }
 getrandom = "0.4.4"
+# The agent's and the socket's listeners (listen/), shared with the CLI.
+local-listen = { path = "../../../crates/local-listen" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.3"
+# The SSH agent protocol (agent/), shared with the CLI.
+ssh-agent-proto = { path = "../../../crates/ssh-agent-proto" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 url = "2.5"
 # The SSH agent signs with the core natively (agent/).
 wirevault-core = { path = "../../../crates/core" }
 # Private keys from the WebView are wiped after their one signature.
 zeroize = { version = "1.9.2", features = ["serde"] }
-
-# geteuid for the sockets' owner checks (listen/unix.rs).
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
 
 # logind's lock and suspend signals (lockwatch.rs), over the zbus the keyring
 # already brings.
@@ -58,9 +58,13 @@ futures-util = { version = "0.3", default-features = false }
 # Windows Hello (biometric/windows.rs): KeyCredentialManager; the version
 # tauri already brings.
 windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# Client messages and the 32-client check for the agent's and the socket's
+# tests.
+local-listen = { path = "../../../crates/local-listen", features = ["test-util"] }
+ssh-agent-proto = { path = "../../../crates/ssh-agent-proto", features = ["test-util"] }
 # test-util: the agent's 60 s limits run on paused time.
 tokio = { version = "1", features = ["rt", "macros", "time", "test-util"] }
 # update.rs: a mock app, and a key pair made for each test run.

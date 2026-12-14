@@ -30,7 +30,8 @@ pub type Stream = NamedPipeServer;
 
 /// Serves the pipe `path` with `serve` until the returned [`Running`] is
 /// dropped, one instance after the other; at most [`MAX_CONNECTIONS`]
-/// clients at once, one more is closed at once.
+/// clients at once, one more is closed at once. Errors: `in_use` (another
+/// process has the pipe), `failed`.
 pub fn start<S, F>(path: &Path, serve: S) -> Result<Running, &'static str>
 where
     S: Fn(Stream, Peer) -> F + Send + 'static,

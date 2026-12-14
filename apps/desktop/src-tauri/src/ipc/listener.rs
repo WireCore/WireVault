@@ -2,7 +2,7 @@
 //! `$XDG_RUNTIME_DIR/wirevault/desktop.sock` (else `~/.wirevault/desktop.sock`),
 //! macOS `~/.wirevault/desktop.sock`, Windows `\\.\pipe\wirevault-desktop`;
 //! from `ipc_enable(true)` until `ipc_enable(false)` or the app ends. Rights,
-//! leftover files and bounds as for the agent (`listen/`).
+//! leftover files and bounds as for the agent (`local-listen`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

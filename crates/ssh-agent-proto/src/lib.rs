@@ -1,5 +1,11 @@
-//! The agent protocol (draft-miller-ssh-agent): framing, the requests this
-//! agent knows and its answers. Everything else is answered with FAILURE.
+//! The agent protocol (draft-miller-ssh-agent): framing, the requests
+//! WireVault's agents know and their answers. Everything else is answered
+//! with FAILURE.
+//!
+//! Shared by the desktop app's agent and the CLI's; the keys, approvals and
+//! the socket are theirs.
+
+#![warn(missing_docs)]
 
 use std::io;
 
@@ -19,19 +25,28 @@ const SESSION_BIND: &[u8] = b"session-bind@openssh.com";
 // RFC 4252 §7: what a login's signed data holds after the session id.
 const USERAUTH_REQUEST: u8 = 50;
 
+/// A parsed request.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
+    /// REQUEST_IDENTITIES: list the keys.
     Identities,
+    /// SIGN_REQUEST: sign `data` with the key whose public blob is `blob`.
     Sign {
+        /// The key's public blob.
         blob: Vec<u8>,
+        /// What to sign.
         data: Vec<u8>,
+        /// The signature flags (RSA hash).
         flags: u32,
     },
     /// `session-bind@openssh.com`: ssh tells which host the connection is
     /// for, signed by that host's key over the session id.
     SessionBind {
+        /// The host key's blob.
         host_key: Vec<u8>,
+        /// The SSH session id.
         session_id: Vec<u8>,
+        /// The host's signature over the session id.
         signature: Vec<u8>,
     },
     /// Any other message, or a malformed one.
@@ -58,6 +73,8 @@ pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Option<Ve
     Ok(Some(body))
 }
 
+/// Parses a message's body (as [`read`] gives it); trailing bytes make it
+/// [`Request::Other`].
 pub fn parse(body: &[u8]) -> Request {
     let mut reader = Reader(body);
     match request(&mut reader) {
@@ -95,15 +112,17 @@ pub fn is_login_of(data: &[u8], session_id: &[u8]) -> bool {
     reader.string() == Some(session_id) && reader.byte() == Some(USERAUTH_REQUEST)
 }
 
+/// FAILURE, framed.
 pub fn failure() -> Vec<u8> {
     frame(vec![FAILURE])
 }
 
+/// SUCCESS, framed.
 pub fn success() -> Vec<u8> {
     frame(vec![SUCCESS])
 }
 
-/// IDENTITIES_ANSWER: each key's blob and comment.
+/// IDENTITIES_ANSWER: each key's blob and comment, framed.
 pub fn identities<'a>(keys: impl ExactSizeIterator<Item = (&'a [u8], &'a str)>) -> Vec<u8> {
     let mut body = vec![IDENTITIES_ANSWER];
     body.extend((keys.len() as u32).to_be_bytes());
@@ -114,7 +133,7 @@ pub fn identities<'a>(keys: impl ExactSizeIterator<Item = (&'a [u8], &'a str)>) 
     frame(body)
 }
 
-/// SIGN_RESPONSE with a signature blob.
+/// SIGN_RESPONSE with a signature blob, framed.
 pub fn signature(blob: &[u8]) -> Vec<u8> {
     let mut body = vec![SIGN_RESPONSE];
     string(&mut body, blob);
@@ -152,9 +171,10 @@ impl<'a> Reader<'a> {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
+/// Messages as a client sends them, for tests (feature `test-util`).
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing {
+    use super::{EXTENSION, SESSION_BIND, SIGN_REQUEST, frame, string};
 
     /// A message as a client sends it: length, type, fields.
     pub fn message(kind: u8, fields: &[&[u8]]) -> Vec<u8> {
@@ -165,6 +185,7 @@ pub(crate) mod tests {
         frame(body)
     }
 
+    /// SIGN_REQUEST, framed.
     pub fn sign_request(blob: &[u8], data: &[u8], flags: u32) -> Vec<u8> {
         let mut body = vec![SIGN_REQUEST];
         string(&mut body, blob);
@@ -173,6 +194,7 @@ pub(crate) mod tests {
         frame(body)
     }
 
+    /// `session-bind@openssh.com` without forwarding, framed.
     pub fn session_bind(host_key: &[u8], session_id: &[u8], signature: &[u8]) -> Vec<u8> {
         let mut body = vec![EXTENSION];
         for field in [SESSION_BIND, host_key, session_id, signature] {
@@ -181,6 +203,12 @@ pub(crate) mod tests {
         body.push(0);
         frame(body)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{message, session_bind, sign_request};
+    use super::*;
 
     fn body(message: &[u8]) -> &[u8] {
         &message[4..]
