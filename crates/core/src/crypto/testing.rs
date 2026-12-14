@@ -102,3 +102,29 @@ pub fn new_service_token_with(
     super::service::new_service_token_with(account_key, token_id, secret, nonce)
         .expect("fixed vector inputs are valid")
 }
+
+/// A file block with a fixed nonce.
+pub fn seal_block_with_nonce(
+    key: &[u8; 32],
+    kind: super::block::BlockKind,
+    object_id: &str,
+    index: u32,
+    last: bool,
+    nonce: &[u8; 24],
+    plaintext: &[u8],
+) -> Vec<u8> {
+    super::block::seal_block_with_nonce(key, kind, object_id, index, last, nonce, plaintext)
+        .expect("fixed vector inputs are valid")
+}
+
+/// Attachment metadata with a fixed nonce.
+pub fn seal_attachment_meta_with(
+    item_key: &[u8; 32],
+    item_id: &str,
+    attachment_id: &str,
+    meta: &super::attachment::AttachmentMeta,
+    nonce: &[u8; 24],
+) -> String {
+    super::attachment::seal_attachment_meta_with(item_key, item_id, attachment_id, meta, nonce)
+        .expect("fixed vector inputs are valid")
+}

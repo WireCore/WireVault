@@ -2,12 +2,17 @@
 
 pub mod aad;
 mod aead;
+pub mod attachment;
 mod biometric;
+pub mod block;
 mod cli_session;
+pub mod emergency;
+pub mod grant;
 mod kdf;
 pub mod org;
 mod pairing;
 pub mod proof;
+pub mod send;
 pub mod service;
 pub mod team;
 #[doc(hidden)]

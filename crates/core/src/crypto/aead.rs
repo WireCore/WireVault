@@ -8,7 +8,7 @@ use super::{KEY_LEN, NONCE_LEN, random_array};
 use crate::CoreError;
 
 const PREFIX: &str = "wv1.xc20p";
-const TAG_LEN: usize = 16;
+pub(crate) const TAG_LEN: usize = 16;
 
 pub(crate) fn seal_raw(
     key: &[u8; KEY_LEN],

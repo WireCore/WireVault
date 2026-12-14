@@ -1,6 +1,8 @@
 //! AAD encoding: `domain || 0x00 || for each field: u32 BE length || bytes`.
 //! Numbers are u32 big-endian (4 bytes).
 
+use super::block::BlockKind;
+use super::emergency::EmergencyKind;
 use crate::account::WrapKind;
 
 fn encode(domain: &str, fields: &[&[u8]]) -> Vec<u8> {
@@ -192,6 +194,58 @@ pub fn service_membership_key(org_id: &str, key_id: u32) -> Vec<u8> {
     encode(
         "wirevault/service-membership-key/v1",
         &[org_id.as_bytes(), &key_id.to_be_bytes()],
+    )
+}
+
+/// An item key wrapped to a person's or a team's public key (`ItemGrant`).
+pub fn item_grant(item_id: &str, item_key_version: u32) -> Vec<u8> {
+    encode(
+        "wirevault/item-grant/v1",
+        &[item_id.as_bytes(), &item_key_version.to_be_bytes()],
+    )
+}
+
+/// A vault key (`view`) or the account private key (`takeover`) wrapped to a
+/// trusted person's account key for the emergency contact `contact_id`.
+pub fn emergency(contact_id: &str, kind: EmergencyKind) -> Vec<u8> {
+    encode(
+        "wirevault/emergency/v1",
+        &[contact_id.as_bytes(), kind.as_str().as_bytes()],
+    )
+}
+
+/// A Reverse Send request: its private key sealed with the target vault key,
+/// and each submission's content key wrapped to its public key.
+pub fn send_request(request_id: &str) -> Vec<u8> {
+    encode("wirevault/send-request/v1", &[request_id.as_bytes()])
+}
+
+/// The metadata of an attachment (file key, name, size, type), sealed with
+/// the item key.
+pub fn attachment(item_id: &str, attachment_id: &str) -> Vec<u8> {
+    encode(
+        "wirevault/attachment/v1",
+        &[item_id.as_bytes(), attachment_id.as_bytes()],
+    )
+}
+
+/// The metadata of a Send or a Reverse Send submission (title, file name),
+/// sealed with its content key.
+pub fn send_meta(id: &str) -> Vec<u8> {
+    encode("wirevault/send-meta/v1", &[id.as_bytes()])
+}
+
+/// One block of a sealed file: its kind, the Send, request or attachment id,
+/// the block index and whether it is the last block (one byte, 1 or 0).
+pub fn file_block(kind: BlockKind, object_id: &str, index: u32, last: bool) -> Vec<u8> {
+    encode(
+        "wirevault/file-block/v1",
+        &[
+            kind.as_str().as_bytes(),
+            object_id.as_bytes(),
+            &index.to_be_bytes(),
+            &[u8::from(last)],
+        ],
     )
 }
 
