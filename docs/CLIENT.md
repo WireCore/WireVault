@@ -2916,12 +2916,19 @@ session.
   are exit code 1, never "not found".
 - **`wirevault ssh-agent --key <reference> [--key …] [--socket <path>]
 [--confirm]`** is an SSH agent without a window for the named keys only,
-  in the standalone and the token mode; the desktop mode is exit code 6
-  (the app has its [own agent](#ssh-agent)). A key is an `sshKey` field
+  in the standalone and the token mode. It chooses its mode on its own:
+  the token mode if `WIREVAULT_TOKEN` is set, else standalone; the desktop
+  app is never asked. `--mode desktop` is exit code 6 at once (the app has
+  its [own agent](#ssh-agent)); not signed in or locked, the error points
+  at `wirevault unlock` and at the app's agent. A key is an `sshKey` field
   (`wv://<vault>/<item>/<field>`) or an item with exactly one `sshKey`
   field (`wv://<vault>/<item>`), each with `<org>/` in front for an org
-  vault; three parts fit both forms, and if both name a key it is
-  `ambiguous` (exit code 5). Every key resolves before anything listens;
+  vault. Three parts fit both forms: each reading is resolved as far as
+  its item; if both find an item, or either is `ambiguous`, it is
+  `ambiguous` (exit code 5). A reading gives way to the other only when
+  its vault or item is `not_found`; the item found must hold the key (a
+  field of another type is exit code 2, never a reason to try the other
+  reading). Every key resolves before anything listens;
   an error ends it with its code (a field of another type 2, no private
   key 5, DSA and `sk-` keys 6, as the app does not offer them) and nothing
   listens. Protocol, answers, bounds and socket rules are the
@@ -2932,8 +2939,11 @@ session.
   `$XDG_RUNTIME_DIR/wirevault/cli-ssh-agent.sock` (else
   `~/.wirevault/cli-ssh-agent.sock`), Windows
   `\\.\pipe\wirevault-cli-ssh-agent`, never the app's; `--socket` gives
-  another (made absolute). A socket another process listens on is exit
-  code 1. It runs in the foreground: stdout gets
+  another (made absolute). The listener keeps its folder at 0700, so the
+  folder of `--socket` must not exist yet (it is then created 0700) or be
+  a private folder (0700) already: an existing folder open to others (a
+  home, a project) is exit code 2 and is never changed. A socket another
+  process listens on is exit code 1. It runs in the foreground: stdout gets
   `export SSH_AUTH_SOCK=<path>` (quoted for the shell when needed; Windows
   the pipe), stderr the process id and one line per signature (key,
   fingerprint, process, host), never key material. Run it in a terminal or
@@ -2948,7 +2958,8 @@ session.
       before each signature, with the item title, the key's fingerprint, the
       process (name and id from the socket's peer data) and, for a login, the
       host key's fingerprint from `session-bind@openssh.com`; `y` or `yes`
-      signs. One question at a time: a request that does not get its turn
+      signs; input typed before the question is discarded first
+      (`tcflush`, Windows `FlushConsoleInputBuffer`). One question at a time: a request that does not get its turn
       within 60 s is refused. Without a terminal (no `/dev/tty`, a service)
       every signature is refused, with a warning at the start; in a shell's
       background (`&`) reading the terminal stops the process, so run it in
@@ -2957,8 +2968,8 @@ session.
       code 0. Standalone, `wirevault lock` (or `logout`, an `unlock` in
       another shell) ends it with 4: the session file must open with its
       `WIREVAULT_SESSION`, checked every 5 s and before each signature. In
-      the token mode the session's `expiresAt` (checked every 5 s and before
-      each signature) or a `401` of `GET /sessions` (asked every 60 s and
+      the token mode the session's `expiresAt` (required: a sign-in without
+      one is exit code 1; checked every 5 s and before each signature) or a `401` of `GET /sessions` (asked every 60 s and
       before each signature) ends it with 3; a server it cannot reach does
       not, only the expiry does. On the way out the socket is removed and
       the token session ended (`DELETE /sessions/:id`, best effort, 3 s). A

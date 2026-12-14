@@ -269,7 +269,8 @@ fn openssh_sees_only_the_named_keys_and_signs_and_lock_ends_the_agent() {
     );
     let mut agent = Agent::start(command);
 
-    if openssh() {
+    let openssh_ran = openssh();
+    if openssh_ran {
         let keys = [("openssh_ed25519", "Deploy"), ("openssh_rsa3072", "Backup")];
         let listed = sh(&socket, &home, "ssh-add -L");
         assert!(listed.status.success(), "{listed:?}");
@@ -306,14 +307,29 @@ fn openssh_sees_only_the_named_keys_and_signs_and_lock_ends_the_agent() {
         assert!(!refused.status.success());
     }
 
+    // Connected before the lock; its signature right after the lock is
+    // refused by the check before each signature (the 5 s check may also
+    // have ended the agent: then the connection closes).
+    let mut client = agent.connect();
     let locked = standalone(&home, &["lock"]).output().unwrap();
     assert!(locked.status.success(), "{locked:?}");
+    let blob = agent_public_blob(&public("openssh_ed25519")).unwrap();
+    client
+        .write_all(&sign_request(&blob, b"after the lock", 0))
+        .unwrap();
+    let mut answer = [0; 5];
+    match client.read_exact(&mut answer) {
+        Ok(()) => assert_eq!(answer, [0, 0, 0, 1, 5]),
+        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::UnexpectedEof),
+    }
     let (code, stderr) = agent.ended(Duration::from_secs(10));
     assert_eq!(code, Some(4), "{stderr}");
     assert!(
         stderr.contains("the SSH agent ends: locked: no unlocked session"),
         "{stderr}"
     );
+    let signed = if openssh_ran { 2 } else { 0 };
+    assert_eq!(stderr.matches("signed with").count(), signed, "{stderr}");
     assert!(!socket.exists());
 }
 
@@ -398,4 +414,64 @@ fn a_key_that_does_not_resolve_ends_it_with_its_code_and_nothing_listens() {
     // Without --key: a usage error.
     let out = token_agent(&home, &origin, &[]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
+    // --mode desktop: 6, without asking the app (none runs here, which
+    // would be 3 if it were asked).
+    let out = token_agent(
+        &home,
+        &origin,
+        &["--mode", "desktop", "--key", "wv://CI/Deploy"],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(6));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("its own SSH agent"));
+}
+
+#[test]
+fn an_explicit_socket_folder_must_be_private_and_is_never_changed() {
+    let (origin, seen) = stub(Server::Live);
+    let home = home("agent-open-folder");
+    let open = home.join("open");
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = open.join("agent.sock");
+    let out = wirevault(
+        &home,
+        &[
+            "ssh-agent",
+            "--socket",
+            socket.to_str().unwrap(),
+            "--key",
+            "wv://CI/Deploy",
+        ],
+    )
+    .env("WIREVAULT_SERVER", &origin)
+    .env("WIREVAULT_TOKEN", vector()["token"].as_str().unwrap())
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("must be a private folder (0700)"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("is 0755"), "{stderr}");
+    assert_eq!(mode(&open), 0o755);
+    assert!(!socket.exists());
+    // A usage error: before any request.
+    assert!(requests(&seen).is_empty());
+}
+
+#[test]
+fn a_token_session_without_an_expiry_is_refused() {
+    let (origin, seen) = stub(Server::NoExpiry);
+    let home = home("agent-no-expiry");
+    let out = token_agent(&home, &origin, &["--key", "wv://CI/Deploy"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no session expiry"));
+    assert!(!home.join("run/agent.sock").exists());
+    assert!(requests(&seen).contains(&"DELETE /api/v1/sessions/sess-1".to_owned()));
 }

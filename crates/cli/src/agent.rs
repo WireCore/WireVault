@@ -41,12 +41,12 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::api::{Api, Error};
 use crate::config::Config;
 use crate::item::clean;
-use crate::mode::{self, Chosen, Mode};
+use crate::mode::{self, Mode};
 use crate::read::now;
 use crate::reference::{self, Reference};
 use crate::session::{self, SESSION_VAR};
 use crate::sync::{self, View};
-use crate::token::{self, TokenSession};
+use crate::token::{self, TOKEN_VAR, TokenSession};
 
 /// How often the agent checks that it may go on.
 const TICK: Duration = Duration::from_secs(5);
@@ -140,10 +140,15 @@ impl Terminal {
     }
 
     /// Whether the user answers `question` with `y` or `yes`. No terminal
-    /// or no answer is no.
+    /// or no answer is no. Input typed before the question is discarded.
     fn ask(&self, question: &str) -> bool {
         let answer = || -> std::io::Result<String> {
-            let input = std::fs::File::open(&self.input)?;
+            // Writable: the console's input flush needs it (Windows).
+            let input = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&self.input)?;
+            discard_typed_ahead(&input);
             let mut output = std::fs::OpenOptions::new().write(true).open(&self.output)?;
             write!(output, "{question} [y/N] ")?;
             output.flush()?;
@@ -152,6 +157,24 @@ impl Terminal {
             Ok(line)
         };
         answer().is_ok_and(|a| matches!(a.trim().to_lowercase().as_str(), "y" | "yes"))
+    }
+}
+
+/// Drops what was typed on the terminal before the question, so it cannot
+/// answer it. Not a terminal (a file in tests): nothing to drop.
+#[cfg(unix)]
+fn discard_typed_ahead(input: &std::fs::File) {
+    use nix::sys::termios::{FlushArg, tcflush};
+    let _ = tcflush(input, FlushArg::TCIFLUSH);
+}
+
+#[cfg(windows)]
+fn discard_typed_ahead(input: &std::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    // SAFETY: the handle is the open console input `input` owns; the call
+    // only discards its pending events and fails harmlessly otherwise.
+    unsafe {
+        windows_sys::Win32::System::Console::FlushConsoleInputBuffer(input.as_raw_handle());
     }
 }
 
@@ -355,38 +378,51 @@ impl<'a> KeyRef<'a> {
         })
     }
 
-    /// The key it names. If both forms name a key, that is ambiguous; if
-    /// neither does, the field form's error counts.
+    /// The key it names. Each reading goes as far as its item first: if
+    /// both find an item, or either is ambiguous, that is `ambiguous`
+    /// (exit code 5). A reading gives way to the other only when its
+    /// vault or item is `not_found`. The item found must hold the key:
+    /// a field that is no SSH key is an error, never a reason to try the
+    /// other reading.
     fn resolve(&self, view: &View) -> Result<Key, Error> {
-        let by_field = self
-            .as_field
-            .as_ref()
-            .map(|r| key_of(view, r, Some(&r.field)));
-        let by_item = self.as_item.as_ref().map(|r| key_of(view, r, None));
-        match (by_field, by_item) {
-            (Some(Ok(a)), Some(Ok(b)))
-                if (&a.item_id, &a.field_id) != (&b.item_id, &b.field_id) =>
-            {
-                Err(Error::NotFound(format!(
-                    "ambiguous: {:?} names the field {} of the item {} and the item {}; \
-                     use ids",
-                    self.text, a.field_id, a.item_id, b.item_id
-                )))
+        let readings = [
+            self.as_field.as_ref().map(|r| (r, Some(r.field.as_str()))),
+            self.as_item.as_ref().map(|r| (r, None)),
+        ];
+        let mut found: Option<(Option<&str>, String, Wiped)> = None;
+        let mut missing = None;
+        for (r, field) in readings.into_iter().flatten() {
+            match reference::resolve_item(view, r) {
+                Ok((id, item)) => {
+                    let item = Wiped(item);
+                    if let Some((_, other, _)) = &found {
+                        return Err(Error::NotFound(format!(
+                            "ambiguous: {:?} names the item {other} as \
+                             <vault>/<item>/<field> and the item {id} as \
+                             <org>/<vault>/<item>; use ids",
+                            self.text
+                        )));
+                    }
+                    found = Some((field, id, item));
+                }
+                Err(Error::NotFound(m)) if m.starts_with("not_found:") => {
+                    missing.get_or_insert(Error::NotFound(m));
+                }
+                Err(e) => return Err(e),
             }
-            (Some(Ok(key)), _) | (_, Some(Ok(key))) => Ok(key),
-            (Some(Err(e)), _) | (None, Some(Err(e))) => Err(e),
-            (None, None) => unreachable!("parse needs one form"),
         }
+        let (field, id, item) = found.ok_or_else(|| missing.expect("parse keeps a reading"))?;
+        key_in(&item.0, id, field)
     }
 }
 
-/// The key of the item `r` names: its field `field`, or its one `sshKey`
-/// field. The opened item is wiped before this returns.
-fn key_of(view: &View, r: &Reference, field: Option<&str>) -> Result<Key, Error> {
-    let (item_id, mut item) = reference::resolve_item(view, r)?;
-    let key = key_in(&item, item_id, field);
-    scrub(&mut item);
-    key
+/// An opened item, wiped when dropped.
+struct Wiped(Item);
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        scrub(&mut self.0);
+    }
 }
 
 fn key_in(item: &Item, item_id: String, field: Option<&str>) -> Result<Key, Error> {
@@ -452,18 +488,74 @@ fn key_in(item: &Item, item_id: String, field: Option<&str>) -> Result<Key, Erro
     })
 }
 
-/// The token of this call's mode, `None` standalone; the desktop mode is
-/// refused (exit code 6).
-fn token_of<A>(chosen: Chosen<A>) -> Result<Option<Zeroizing<String>>, Error> {
-    match chosen {
-        Chosen::Desktop(_) => Err(Error::Denied(
+/// The token of this call, `None` standalone (`token`: the value of
+/// `WIREVAULT_TOKEN`). Never the desktop app: `--mode desktop` is refused
+/// (exit code 6) without contacting it, and without `--mode` it is passed
+/// over.
+fn token_for(
+    forced: Option<Mode>,
+    token: impl FnOnce() -> Result<Option<Zeroizing<String>>, Error>,
+) -> Result<Option<Zeroizing<String>>, Error> {
+    match forced {
+        Some(Mode::Desktop) => Err(Error::Denied(
             "the desktop app has its own SSH agent: switch it on in its settings, \
              or use --mode standalone or --mode token"
                 .into(),
         )),
-        Chosen::Token(token) => Ok(Some(token)),
-        Chosen::Standalone => Ok(None),
+        Some(Mode::Standalone) => Ok(None),
+        Some(Mode::Token) => token()?.map(Some).ok_or_else(|| {
+            Error::Config(format!(
+                "--mode token needs the service token in {TOKEN_VAR}"
+            ))
+        }),
+        None => token(),
     }
+}
+
+/// Not signed in or locked: also points at the desktop app's agent.
+fn desktop_hint(error: Error) -> Error {
+    let hint = |m: String| format!("{m} (or use the desktop app's own SSH agent)");
+    match error {
+        Error::SignedOut(m) => Error::SignedOut(hint(m)),
+        Error::Locked(m) => Error::Locked(hint(m)),
+        other => other,
+    }
+}
+
+/// The folder of an explicit `--socket`: the listener makes its folder
+/// 0700, which must never happen to one of the user's (a home, a project).
+/// One that exists must be private already; a missing one is created 0700.
+#[cfg(unix)]
+fn private_folder(socket: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(dir) = socket.parent() else {
+        return Ok(());
+    };
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(Error::Config(format!(
+                "--socket: cannot read {}: {}",
+                dir.display(),
+                e.kind()
+            )));
+        }
+    };
+    let mode = meta.permissions().mode() & 0o777;
+    if !meta.is_dir() || mode & 0o077 != 0 {
+        return Err(Error::Config(format!(
+            "the folder of --socket must be a private folder (0700); {} is {}: \
+             use a folder of its own, e.g. ~/.ssh/wirevault/",
+            dir.display(),
+            if meta.is_dir() {
+                format!("{mode:04o}")
+            } else {
+                "no folder".into()
+            }
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -504,8 +596,12 @@ pub fn run(
         // The export line must hold from any folder (a pipe name is
         // absolute).
         #[cfg(unix)]
-        Some(path) => std::path::absolute(&path)
-            .map_err(|e| Error::Config(format!("--socket {}: {e}", path.display())))?,
+        Some(path) => {
+            let path = std::path::absolute(&path)
+                .map_err(|e| Error::Config(format!("--socket {}: {e}", path.display())))?;
+            private_folder(&path)?;
+            path
+        }
         #[cfg(windows)]
         Some(path) => path,
         None => default_address()?,
@@ -514,15 +610,22 @@ pub fn run(
         .to_str()
         .ok_or_else(|| Error::Config("the socket path is not valid UTF-8".into()))?
         .to_owned();
-    let (mut view, life) = match token_of(mode::choose(forced)?)? {
+    let (mut view, life) = match token_for(forced, mode::token_var)? {
         Some(token) => {
             let session = token::sign_in(&token, &mode::token_server(insecure_http)?)?;
+            // The only bound while the server cannot be reached.
+            if session.expires_at.is_none() {
+                return Err(Error::Other(
+                    "the server sent no session expiry: the SSH agent does not run without one"
+                        .into(),
+                ));
+            }
             (session.sync()?, Life::Token(Mutex::new(Some(session))))
         }
         None => {
             // The account key is dropped after the sync: the vault keys
             // the view holds are enough.
-            let (session, unlocked) = session::unlocked(&config)?;
+            let (session, unlocked) = session::unlocked(&config).map_err(desktop_hint)?;
             let view = sync::sync(&Api::new(config.origin()?, Some(&session.token)), &unlocked)?;
             let session_key = Zeroizing::new(std::env::var(SESSION_VAR).unwrap_or_default());
             let life = Life::Standalone {
@@ -706,11 +809,197 @@ mod tests {
     }
 
     #[test]
-    fn the_desktop_mode_is_refused_with_6() {
-        let error = token_of(Chosen::Desktop(())).unwrap_err();
+    fn only_mode_desktop_is_refused_the_app_is_never_asked() {
+        let token = || Ok(Some(Zeroizing::new("wvs_x".to_owned())));
+        let none = || Ok(None);
+        let unread = || -> Result<Option<Zeroizing<String>>, Error> { panic!("token read") };
+        let code = |r: Result<Option<Zeroizing<String>>, Error>| {
+            r.map(|t| t.is_some()).map_err(|e| cli_exit_code(&e))
+        };
+        let error = token_for(Some(Mode::Desktop), unread).unwrap_err();
         assert_eq!(cli_exit_code(&error), 6);
         assert!(error.to_string().contains("its own SSH agent"), "{error}");
-        assert!(token_of::<()>(Chosen::Standalone).unwrap().is_none());
+        // Without --mode: the token if set, else standalone.
+        assert_eq!(code(token_for(None, token)), Ok(true));
+        assert_eq!(code(token_for(None, none)), Ok(false));
+        assert_eq!(code(token_for(Some(Mode::Standalone), unread)), Ok(false));
+        assert_eq!(code(token_for(Some(Mode::Token), token)), Ok(true));
+        assert_eq!(code(token_for(Some(Mode::Token), none)), Err(2));
+        // A WIREVAULT_TOKEN that is not UTF-8 stays a usage error.
+        let broken = || Err(Error::Config("WIREVAULT_TOKEN is not valid UTF-8".into()));
+        assert_eq!(code(token_for(None, broken)), Err(2));
+        // Locked standalone: the hint names the app's agent.
+        let locked = desktop_hint(Error::Locked("locked: run `wirevault unlock`".into()));
+        assert_eq!(cli_exit_code(&locked), 4);
+        assert!(locked.to_string().contains("desktop app's own SSH agent"));
+    }
+
+    const ED: &str = include_str!("../../core/tests/fixtures/ssh/openssh_ed25519");
+    const ED_PUB: &str = include_str!("../../core/tests/fixtures/ssh/openssh_ed25519.pub");
+    const RSA: &str = include_str!("../../core/tests/fixtures/ssh/openssh_rsa3072");
+    const RSA_PUB: &str = include_str!("../../core/tests/fixtures/ssh/openssh_rsa3072.pub");
+
+    fn ssh(private: &str, public: &str) -> Value {
+        json!({ "privateKey": private, "publicKey": public.trim_end(),
+                "fingerprint": "SHA256:x", "keyType": "x", "comment": "x" })
+    }
+
+    /// A sealed item `id` titled `title` in `vault` (key `key`) with one
+    /// field labelled `label` of `kind`.
+    fn sealed(
+        vault: &str,
+        key: &[u8; 32],
+        id: &str,
+        title: &str,
+        label: &str,
+        kind: &str,
+        value: Value,
+    ) -> Value {
+        use wirevault_core::crypto::vault as cv;
+        let item: Item = serde_json::from_value(json!({
+            "type": "sshKey", "templateVersion": 1, "title": title,
+            "sections": [{ "id": "main", "label": null, "fields": [
+                { "id": format!("f-{id}"), "type": kind, "role": null, "label": label, "value": value }
+            ]}]
+        }))
+        .unwrap();
+        let item_key = [0x41u8; 32];
+        let json = wirevault_core::item::to_json(&item).unwrap();
+        json!({
+            "id": id, "vaultId": vault,
+            "itemKey": cv::seal_item_key(key, &item_key, vault, 1).unwrap(),
+            "itemKeyVersion": 1, "vaultKeyVersion": 1, "schemaVersion": cv::ITEM_SCHEMA_VERSION,
+            "data": cv::seal_item_blob(&item_key, id, 1, &json).unwrap(),
+            "revision": 1, "deletedAt": null, "purgedAt": null
+        })
+    }
+
+    /// A private vault `A` holding `private`, and with `org` an org `A`
+    /// whose vault `B` holds the SSH key item `C` (ed25519).
+    fn view(private: Vec<(&str, &str, &str, &str, Value)>, org: bool) -> View {
+        use wirevault_core::crypto::vault as cv;
+        use wirevault_core::crypto::{org as core_org, public_key_of};
+        let (account, membership) = ([0x01u8; 32], [0x02u8; 32]);
+        let (key_a, key_b) = ([0x11u8; 32], [0x12u8; 32]);
+        let vault = |id: &str, name: &str, key: &[u8; 32], via: &str, parent: &[u8; 32]| {
+            json!({
+                "id": id, "name": cv::seal_vault_name(key, name.as_bytes(), id, 1).unwrap(),
+                "keyVersion": 1, "role": "read",
+                "grant": { "envelope": cv::wrap_vault_key(key, &public_key_of(parent), id, 1).unwrap(), "keyVersion": 1 },
+                "orgId": (via == "member").then_some("o1"), "via": via, "teamId": null, "rotating": null, "data": false
+            })
+        };
+        let mut vaults = vec![vault("v-a", "A", &key_a, "user", &account)];
+        let mut items = private
+            .into_iter()
+            .map(|(id, title, label, kind, value)| {
+                sealed("v-a", &key_a, id, title, label, kind, value)
+            })
+            .collect::<Vec<_>>();
+        let mut orgs = vec![];
+        if org {
+            vaults.push(vault("v-b", "B", &key_b, "member", &membership));
+            items.push(sealed(
+                "v-b",
+                &key_b,
+                "i-c",
+                "C",
+                "key",
+                "sshKey",
+                ssh(ED, ED_PUB),
+            ));
+            orgs.push(json!({
+                "id": "o1", "name": "A", "orgKey": null, "teams": [],
+                "membership": { "memberId": "m1", "key": {
+                    "keyId": 1, "publicKey": crate::keys::tests::public(&membership),
+                    "privateWrap": core_org::wrap_membership_key(&membership, &public_key_of(&account), "u1", "o1", 1).unwrap()
+                }}
+            }));
+        }
+        let dto = json!({ "vaults": vaults, "items": items, "orgs": orgs });
+        View::open(
+            serde_json::from_value(dto).unwrap(),
+            &Unlocked::user("u1".into(), Zeroizing::new(account)),
+        )
+    }
+
+    fn resolved(view: &View, text: &str) -> Result<String, u8> {
+        KeyRef::parse(text)
+            .and_then(|r| r.resolve(view))
+            .map(|k| k.item_id)
+            .map_err(|e| cli_exit_code(&e))
+    }
+
+    #[test]
+    fn a_three_part_key_reference_is_ambiguous_when_both_readings_find_an_item() {
+        let key = |id, title| (id, title, "C", "sshKey", ssh(RSA, RSA_PUB));
+        let text = |id, title| (id, title, "C", "text", json!("plain"));
+        // Both readings reach an item: whether either holds a key or not.
+        assert_eq!(
+            resolved(&view(vec![key("i-b", "B")], true), "wv://A/B/C"),
+            Err(5)
+        );
+        assert_eq!(
+            resolved(&view(vec![text("i-b", "B")], true), "wv://A/B/C"),
+            Err(5)
+        );
+        // One reading ambiguous (two items `B`), the other found: 5.
+        let twice = vec![key("i-b1", "B"), key("i-b2", "B")];
+        assert_eq!(resolved(&view(twice, true), "wv://A/B/C"), Err(5));
+        // A reading whose vault or item is not found gives way.
+        assert_eq!(
+            resolved(&view(vec![key("i-x", "X")], true), "wv://A/B/C"),
+            Ok("i-c".into())
+        );
+        assert_eq!(
+            resolved(&view(vec![key("i-b", "B")], false), "wv://A/B/C"),
+            Ok("i-b".into())
+        );
+        // The item found holds no key there: an error, not the other reading.
+        assert_eq!(
+            resolved(&view(vec![text("i-b", "B")], false), "wv://A/B/C"),
+            Err(2)
+        );
+        // Neither finds anything: not found.
+        assert_eq!(resolved(&view(vec![], false), "wv://A/B/C"), Err(5));
+        // Two parts and four parts have one reading each (`A` is the
+        // private vault's name, `B` the org vault's).
+        assert_eq!(
+            resolved(&view(vec![key("i-b", "B")], true), "wv://A/B"),
+            Ok("i-b".into())
+        );
+        assert_eq!(
+            resolved(&view(vec![], true), "wv://A/B/C/key"),
+            Ok("i-c".into())
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn confirm_discards_what_was_typed_before_the_question() {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let pty = nix::pty::openpty(None, None).unwrap();
+        let tty = std::fs::read_link(format!("/proc/self/fd/{}", pty.slave.as_raw_fd())).unwrap();
+        let _slave = pty.slave;
+        let mut master = std::fs::File::from(pty.master);
+        // A stray `y` typed before the question.
+        master.write_all(b"y\n").unwrap();
+        let mut reader = master.try_clone().unwrap();
+        let answering = std::thread::spawn(move || {
+            let (mut seen, mut buf) = (Vec::new(), [0; 256]);
+            while !String::from_utf8_lossy(&seen).contains("[y/N] ") {
+                let n = reader.read(&mut buf).unwrap();
+                seen.extend(&buf[..n]);
+            }
+            reader.write_all(b"n\n").unwrap();
+        });
+        let terminal = Terminal {
+            input: tty.clone(),
+            output: tty,
+        };
+        assert!(!terminal.ask("sign?"));
+        answering.join().unwrap();
     }
 
     #[test]
