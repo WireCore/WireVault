@@ -2664,6 +2664,102 @@ session differs from a desktop session only in:
 - at most 10 CLI sessions per account, counted apart from desktop and
   extension sessions; audit event `session.cli.create` with `data.ended`.
 
+### Service accounts (5)
+
+An **automation account** reads the vaults an owner or admin grants it, for
+CI and servers (`wirevault` with `WIREVAULT_TOKEN`). It is a service account
+like the [provisioner](#provisioner-2c2): a user without login data
+(`automation-<userId>@service.invalid`, `User.serviceKind` `automation`), a
+member with role `member` (`409 PV-ROLE` for a role change), never in the
+all-members team or any other team (`403 SA-RO`). At most 50 per org
+(`409 SA-LIM`; the provisioner does not count). In `wirecloud` mode it is
+local like the provisioner: no seat of the `members` limit, and contracts,
+snapshots, `org.resumed` and the end of the read-only time leave it alone.
+
+**Keys.** The creating client makes everything; the server never sees a
+private half or the token secret.
+
+| Key                     | Public half on the server      | Private half wrapped/sealed to                               |
+| ----------------------- | ------------------------------ | ------------------------------------------------------------ |
+| account key (X25519)    | `UserKeys` `keyId` 1, no wraps | each token's `wrapKey` (`ServiceToken.wrappedKey`)           |
+| membership key (X25519) | `MembershipKey` `keyId` 1      | the account key (`privateWrap`, as for every member)         |
+| vault key (per vault)   | none                           | the membership key (`VaultGrant` `member`, role `read` only) |
+
+The chain is the members' one: token secret → `wrapKey` → account key →
+membership key → vault key → item key.
+
+**Token** `wvs_<tokenId>_<secret>`: `tokenId` is a UUID the client chooses,
+`secret` 32 random bytes (base64url). From `secret` the client derives
+`authKey = HKDF(secret, "wirevault/service-token/auth/v1")` and
+`wrapKey = HKDF(secret, "wirevault/service-token/wrap/v1")`, and seals the
+account private key with `wrapKey` (AAD `service_token(tokenId)`). The
+server stores `SHA-256(authKey)`, the sealed key and the expiry (required,
+in the future and at most 365 days ahead, else `400 V-IP`). An account has
+any number of tokens, each revoked on its own.
+
+**Sign-in.** `POST /service/token-session` `{ tokenId, authKey }` (no
+session; `authKey` base64url, 32 bytes; 10 per minute and address) compares
+`SHA-256(authKey)` in constant time and answers
+`201 { token, wrappedKey, accountId, orgId, expiresAt }`. Unknown, wrong,
+expired and revoked are all `401 SA-TOK`. `token` goes into
+`Authorization: Bearer <token>`. The session:
+
+- ends at `expiresAt`, no later than the token; a session whose token has run
+  out or was revoked is deleted at its next request (`401 SA-TOK`), and a
+  revocation deletes the token's sessions at once (then `401 A-NA`);
+- is proven at sign-in (no `/keys/me/proof`): the token opens the account key;
+- has a `WireVault CLI` user agent: never fresh, and it ends itself with
+  `DELETE /sessions/:id` (its own id);
+- reaches only these routes; any other write is `403 SA-RO`, any other read
+  `403 PV-SVC`, and `/api/auth/*` is `403 PV-SVC`:
+
+| Method | Path       |
+| ------ | ---------- |
+| GET    | `/sync`    |
+| GET    | `/keys/me` |
+
+`GET /sync` names the membership key (`orgs[].membership.key.privateWrap`)
+and only the vaults granted to the account, with role `read`, and their
+items.
+
+**Grants** are the usual `POST /vaults/:id/grants` to its `memberId` and
+`membershipKeyId` 1 with role `read`; `write` or `manage` is `403 SA-RO`,
+also as a `PATCH`. A vault rotation wraps the new key to it like to every
+member (`recipients` names it with role `read`). Withdrawing the grant hides
+the vault at once and marks it exposed.
+
+**Deleting** the account (or `remove-member`) deletes its member row, keys,
+tokens and sessions, and its grants; the vaults it could read count as
+exposed (`keyStale`). Deleting the org deletes it too.
+
+| Method | Path                                                | Who                        | Body                                                          | Success                                                                     |
+| ------ | --------------------------------------------------- | -------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| POST   | `/orgs/:orgId/service-accounts`                     | owner, admin; proof, fresh | `{ name, publicKey, membership: { publicKey, privateWrap } }` | `201 { id, memberId, name }`                                                |
+| GET    | `/orgs/:orgId/service-accounts`                     | owner, admin; proof        | none                                                          | `200 [{ id, memberId, name, createdAt, publicKey, membershipKey, tokens }]` |
+| DELETE | `/orgs/:orgId/service-accounts/:id`                 | owner, admin; proof, fresh | none                                                          | `204`                                                                       |
+| POST   | `/orgs/:orgId/service-accounts/:id/tokens`          | owner, admin; proof, fresh | `{ tokenId, authKeyHash, wrappedKey, expiresAt, name? }`      | `201 { id, name, expiresAt, revokedAt, createdAt }`                         |
+| DELETE | `/orgs/:orgId/service-accounts/:id/tokens/:tokenId` | owner, admin; proof        | none                                                          | `204` (again: `204`, nothing changes)                                       |
+| POST   | `/service/token-session`                            | no session (token)         | `{ tokenId, authKey }`                                        | `201 { token, wrappedKey, accountId, orgId, expiresAt }`                    |
+
+`id` is the account's user id. `publicKey` and `authKeyHash` are base64 (32
+bytes), `wrappedKey` an envelope `wv1.xc20p.…`, `expiresAt` an ISO date.
+`tokens[]` lists `{ id, name, expiresAt, revokedAt, createdAt }`, never a
+hash or a sealed key. A taken `tokenId` is `400 V-IP`.
+
+**Audit:** `service_account.create` (`data.memberId`),
+`service_account.delete`, `service_account.token.create` and
+`service_account.token.revoke` (`data.tokenId`), all with the account's user
+id as target; grants as `vault.grant`, `vault.grant.update` and
+`vault.grant.revoke`.
+
+| Code     | HTTP | Meaning                                                                |
+| -------- | ---- | ---------------------------------------------------------------------- |
+| `SA-RO`  | 403  | Service accounts read only: a write route, or a `write`/`manage` grant |
+| `SA-TOK` | 401  | The token is unknown, wrong, expired or revoked                        |
+| `SA-LIM` | 409  | The org has 50 automation accounts                                     |
+| `SA-NF`  | 404  | No such automation account in this org, or no such token of it         |
+| `PV-SVC` | 403  | The route is closed to service accounts (reads)                        |
+
 ### SSH agent
 
 The desktop app is an SSH agent (draft-miller-ssh-agent) for `ssh`, `git`

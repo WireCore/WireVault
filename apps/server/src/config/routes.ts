@@ -13,6 +13,7 @@ import orgRoutes from 'routes/orgs.route';
 import provisionerRoutes from 'routes/provisioner.route';
 import recoveryRoutes from 'routes/recovery.route';
 import rotationRoutes from 'routes/rotation.route';
+import serviceAccountRoutes from 'routes/serviceAccounts.route';
 import sessionRoutes from 'routes/sessions.route';
 import syncRoutes from 'routes/sync.route';
 import teamRoutes from 'routes/teams.route';
@@ -44,6 +45,7 @@ export default (fastify: FastifyInstance) => {
 	keysRoutes(fastify);
 	orgRoutes(fastify);
 	provisionerRoutes(fastify);
+	serviceAccountRoutes(fastify);
 	teamRoutes(fastify);
 	keyRequestRoutes(fastify);
 	recoveryRoutes(fastify);

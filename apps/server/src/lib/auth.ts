@@ -611,9 +611,16 @@ export const auth = betterAuth({
 				input: false,
 				defaultValue: 'user',
 			},
-			// Set for a provisioner's service account only
-			// (`ProvisionerService`), never by the client.
+			// Set for a service account only (`ProvisionerService`,
+			// `ServiceAccountService`), never by the client.
 			serviceOrgId: {
+				type: 'string',
+				required: false,
+				input: false,
+			},
+			// `provisioner` or `automation` with `serviceOrgId`; their
+			// sessions reach different routes (`AuthService`).
+			serviceKind: {
 				type: 'string',
 				required: false,
 				input: false,

@@ -84,6 +84,8 @@ model ServiceToken {
   name       String?   @db.Text
   revokedAt  DateTime?
   createdAt  DateTime  @default(now())
+  /// `token` only: the sessions signed in with it.
+  sessions   Session[]
 
   @@index([userId])
 }
@@ -135,9 +137,14 @@ model Session {
   activeOrganizationId String?          @db.Text
   /// Set by the `organization` plugin (`set-active-team`).
   activeTeamId         String?          @db.Text
+  /// An automation account's session: the token it signed in with
+  /// (`ServiceAccountService`); it ends with it.
+  serviceTokenId       String?
+  serviceToken         ServiceToken?    @relation(fields: [serviceTokenId], references: [id], onDelete: Cascade)
 
   @@unique([token])
   @@index([userId])
+  @@index([serviceTokenId])
 }
 
 model Account {

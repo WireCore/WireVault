@@ -28,6 +28,7 @@ import {
 	setKeys,
 	setMembershipKey,
 } from '../helpers/org';
+import { createServiceAccount } from '../helpers/serviceAccount';
 
 /// The WireCloud contract (phase 2e, task 2): `applyContract` turns
 /// companies into organisations, tool roles into member roles and WireCloud
@@ -858,6 +859,21 @@ test('rotation after revocation excludes the dormant member', async () => {
 			where: { vaultId, granteeType: 'member', granteeId: bobId },
 		})
 	).toBe(0);
+});
+
+test('an automation account takes no seat of the members limit', async () => {
+	const alice = await account('alice');
+	const bob = await account('bob');
+	const c = randomUUID();
+	const plan = { key: 'duo', limits: { members: 2 } };
+	await apply(alice, contract([membership(c, 'owner', [], plan)]));
+	const orgId = await orgOf(c);
+	await createServiceAccount(alice, orgId);
+
+	await apply(bob, contract([membership(c, 'member', [], plan)]));
+
+	expect(await memberRow(orgId, bob)).toMatchObject({ dormantAt: null });
+	expect(await prisma.wcSeatRefusal.count()).toBe(0);
 });
 
 test('service account is never made dormant by a contract', async () => {
