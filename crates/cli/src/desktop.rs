@@ -46,7 +46,7 @@ pub struct Attached {
 
 fn unreachable() -> Error {
     Error::SignedOut(
-        "the WireVault desktop app is not reachable: start the desktop app and enable the CLI socket"
+        "the WireVault desktop app is not reachable: start the desktop app and turn on its desktop integration (Settings)"
             .into(),
     )
 }
@@ -88,7 +88,7 @@ fn attach_at(address: &Path) -> Result<Attached, Error> {
             // Windows: a pipe served by another user; nothing was sent.
             client::Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 Error::SignedOut(format!(
-                    "{e}: start the desktop app and enable the CLI socket"
+                    "{e}: start the desktop app and turn on its desktop integration (Settings)"
                 ))
             }
             _ => unreachable(),
@@ -371,7 +371,10 @@ mod tests {
         let nobody = std::env::temp_dir().join("wv-cli-desktop-nobody.sock");
         let (code_none, message) = failed(read(&nobody, "wv://Private/Mail/password", false));
         assert_eq!(code_none, 3);
-        assert!(message.contains("start the desktop app and enable the CLI socket"));
+        assert!(
+            message
+                .contains("start the desktop app and turn on its desktop integration (Settings)")
+        );
         let mut off = fake(Some(("u1", true)));
         off.integration = false;
         let (path, app) = serve("off", off, |_, _| {});
