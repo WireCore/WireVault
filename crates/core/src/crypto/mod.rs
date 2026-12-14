@@ -3,6 +3,7 @@
 pub mod aad;
 mod aead;
 mod biometric;
+mod cli_session;
 mod kdf;
 pub mod org;
 mod pairing;
@@ -21,6 +22,7 @@ use crate::CoreError;
 pub(crate) use aead::seal_with_nonce;
 pub use aead::{open, seal};
 pub use biometric::{biometric_key, open_biometric, seal_biometric};
+pub use cli_session::{open_cli_session, seal_cli_session};
 pub use kdf::{KdfParams, derive_key};
 pub use pairing::pairing_code;
 pub use wrap::{
