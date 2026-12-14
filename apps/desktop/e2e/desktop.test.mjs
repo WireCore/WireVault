@@ -1,7 +1,8 @@
 // The desktop app end to end, in the desktop container (`npm run e2e`):
 // connect through the web app's /connect-desktop in MiniBrowser, unlock, read
 // and edit, offline edits and the 401, lock, the SSH agent with OpenSSH, the
-// local socket with the desktop-ipc example client, and an account switch.
+// local socket with the desktop-ipc example client and the CLI, and an
+// account switch.
 // One app session for all steps, in order; a failed step skips the rest.
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -40,6 +41,7 @@ import {
 
 const URLS = '/tmp/wirevault-e2e-urls';
 const CLIENT = '/workspace/target/debug/examples/client';
+const CLI = '/workspace/target/debug/wirevault';
 const SHOTS = resolve(process.env.WIREVAULT_E2E_SHOTS ?? 'test-results');
 const WORK = '/tmp/wirevault-e2e-ssh';
 const FIXTURE = resolve(
@@ -736,6 +738,49 @@ step('socket: read with approval in the app, locked while locked', async () => {
 	);
 	await unlock();
 });
+
+step(
+	'the CLI in the desktop mode reads after approval in the app; a refusal is exit code 6',
+	async () => {
+		const cli = (...args) => run([CLI, '--mode', 'desktop', ...args]);
+		// Each of its reads is a `list` and a `read`, each with its dialog.
+		const approve = async (readButton) => {
+			const list = await until('list dialog', requestId, 15_000);
+			await answer('ipc', 'ipc-once');
+			await until('read dialog', async () => {
+				const id = await requestId();
+				return id && id !== list;
+			});
+			return answer('ipc', readButton);
+		};
+
+		let running = cli('item', 'list', '--json');
+		await answer('ipc', 'ipc-once');
+		let got = await running;
+		assert.equal(got.code, 0, got.err);
+		const bank = JSON.parse(got.out).find((i) => i.title === 'Bank');
+		const reference = `wv://${bank.vault}/Bank/username`;
+
+		running = cli('read', reference);
+		const dialog = await approve('ipc-once');
+		assert.match(dialog, /Bank/);
+		assert.match(dialog, /target\/debug\/wirevault/);
+		got = await running;
+		assert.equal(got.code, 0, got.err);
+		assert.equal(got.out, 'alice-401');
+
+		running = cli('read', reference);
+		await approve('ipc-deny');
+		got = await running;
+		assert.equal(got.code, 6, got.err);
+		assert.equal(got.out, '');
+		assert.match(got.err, /refused in the WireVault desktop app/);
+		await until(
+			'dialog closed',
+			async () => !(await exists('[data-testid="ipc-approval"]'))
+		);
+	}
+);
 
 step(
 	'disconnect, then another account sees nothing of the old one',
