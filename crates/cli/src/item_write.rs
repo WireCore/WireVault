@@ -62,6 +62,9 @@ const FIELD_TYPES: [&str; 15] = [
     "sshKey",
 ];
 
+/// Values of several lines: never from the one-line hidden prompt.
+const MULTI_LINE: [&str; 2] = ["multiline", "sshKey"];
+
 /// Values the web app hides: a warning when one is given on the command line.
 const SECRET_TYPES: [&str; 3] = ["concealed", "totp", "sshKey"];
 
@@ -78,7 +81,9 @@ struct Change {
 enum Input {
     /// Given on the command line.
     Argv(String),
-    /// From a prompt or stdin (`-`).
+    /// `-`: read once the field's type is known.
+    Stdin,
+    /// Read from a prompt or stdin.
     Read(Zeroizing<String>),
     /// From `--json`.
     Json(Value),
@@ -170,12 +175,13 @@ fn changes(fields: &[String], json: Option<&Path>) -> Result<Vec<Change>, Error>
         .into_iter()
         .map(|(name, add, value)| {
             let value = if value == "-" {
-                Input::Read(read_secret(&clean(&name))?)
+                Input::Stdin
             } else {
                 Input::Argv(value.to_owned())
             };
-            Ok(Change { name, add, value })
+            Change { name, add, value }
         })
+        .map(Ok)
         .collect()
 }
 
@@ -270,7 +276,38 @@ fn apply(item: &mut Item, changes: Vec<Change>) -> Result<(), Error> {
                 clean(&name)
             );
         }
+        let value = match value {
+            Input::Stdin => {
+                settable(field)?;
+                // The hidden prompt reads one line only.
+                if MULTI_LINE.contains(&field.r#type.as_str()) && std::io::stdin().is_terminal() {
+                    return Err(Error::Config(format!(
+                        "{:?} takes several lines, which a prompt cannot read: pipe it \
+                         ({:?}=- < file) or use --json",
+                        clean(&name),
+                        clean(&name)
+                    )));
+                }
+                Input::Read(read_secret(&clean(&name))?)
+            }
+            other => other,
+        };
         field.value = Some(value_for(field, value)?);
+    }
+    Ok(())
+}
+
+/// A passkey never; a type the web editor does not offer neither.
+fn settable(field: &Field) -> Result<(), Error> {
+    let kind = field.r#type.as_str();
+    if kind == "passkey" {
+        return Err(passkey());
+    }
+    if !FIELD_TYPES.contains(&kind) {
+        let name = clean(field.label.as_deref().unwrap_or(&field.id));
+        return Err(Error::Config(format!(
+            "{name:?} is a {kind} field, which the CLI cannot set"
+        )));
     }
     Ok(())
 }
@@ -283,18 +320,12 @@ fn passkey() -> Error {
 fn value_for(field: &Field, input: Input) -> Result<Value, Error> {
     let kind = field.r#type.as_str();
     let name = clean(field.label.as_deref().unwrap_or(&field.id));
-    if kind == "passkey" {
-        return Err(passkey());
-    }
-    if !FIELD_TYPES.contains(&kind) {
-        return Err(Error::Config(format!(
-            "{name:?} is a {kind} field, which the CLI cannot set"
-        )));
-    }
+    settable(field)?;
     let usage = |what: &str| Error::Config(format!("{name:?} is a {kind} field: {what}"));
     let text = match input {
         Input::Argv(text) => Zeroizing::new(text),
         Input::Read(text) => text,
+        Input::Stdin => unreachable!("read in apply"),
         Input::Json(Value::String(text)) => Zeroizing::new(text),
         Input::Json(_) if kind == "sshKey" => return Err(usage("give the key as text")),
         // Checked by the core with the whole item.
@@ -445,6 +476,7 @@ impl Writer {
                     .ok()
                     .map(|c| c.current),
             )),
+            Error::Http { status: 409, code } if code == "WC-SUS" => Err(suspended("the vault is")),
             Error::Http { status: 403, code } => Err(Error::Denied(format!(
                 "the server refused the write (403 {code}): no write access to this vault"
             ))),
@@ -453,14 +485,24 @@ impl Writer {
     }
 }
 
-/// The role the web app writes with (`canWrite` in `model.ts`).
+fn suspended(what: &str) -> Error {
+    Error::Denied(format!(
+        "{what} read-only: WireCloud suspended this area or organisation; nothing was written"
+    ))
+}
+
+/// The rights the web app writes with (`canWrite` in `model.ts`): the role,
+/// and no WireCloud suspension.
 fn can_write(view: &View, vault: &Vault) -> Result<(), Error> {
+    let name = clean(&vault_of(view, &vault.id));
+    if vault.suspended {
+        return Err(suspended(&format!("the vault {name:?} is")));
+    }
     if matches!(vault.role.as_str(), "write" | "manage") {
         return Ok(());
     }
     Err(Error::Denied(format!(
-        "you can only read the vault {:?}; writing needs the role write or manage",
-        clean(&vault_of(view, &vault.id))
+        "you can only read the vault {name:?}; writing needs the role write or manage"
     )))
 }
 
@@ -1005,5 +1047,11 @@ mod tests {
         assert_eq!(cli_exit_code(&can_write(&view, vault).unwrap_err()), 6);
         let view = view_with(&[0x01; 32], &[0x52; 32], "manage", vec![]);
         can_write(&view, &view.vaults()[0]).unwrap();
+        // WireCloud suspended it: read-only whatever the role.
+        let mut vault = view.vaults()[0].clone();
+        vault.suspended = true;
+        let error = can_write(&view, &vault).unwrap_err();
+        assert_eq!(cli_exit_code(&error), 6);
+        assert!(error.to_string().contains("WireCloud suspended"), "{error}");
     }
 }
