@@ -70,10 +70,22 @@ version is 0.
 ## CLI image and binary
 
 The provisioner's image `wirecore/wirevault-cli` (`.docker/cli/Dockerfile`)
-and the `wirevault` binary belong to every release, with the same version
-(`scripts/version.mjs` sets `crates/cli/Cargo.toml` too). `release.yml` does
-not build them yet, so until it does, the maintainer builds and checks them
-after the server image (not tested):
+and the `wirevault` binaries belong to every release, with the same version
+(`scripts/version.mjs` sets `crates/cli/Cargo.toml` too).
+
+**Binaries:** the `cli` job of `release.yml` builds them, unsigned (D24),
+after the CI checks and the draft release, and attaches them to the draft:
+`wirevault-X.Y.Z-linux-x86_64` (Ubuntu 22.04, so glibc 2.35 and newer),
+`-linux-arm64` (the `ubuntu-22.04-arm` runner), `-windows-x86_64.exe`,
+`-macos-arm64` and `-macos-x86_64` (cross-built on the arm64 runner). Each
+binary but the macOS x86_64 one must print `wirevault X.Y.Z` before it is
+attached. `publish` waits for all five. Release notes tell users to update
+the desktop app and the CLI together: the CLI's desktop mode needs the app
+of the same release (an older app is not recognised and does not name its
+vaults). None of this has run yet (not tested).
+
+**Image:** `release.yml` does not build it yet, so until it does, the
+maintainer builds and checks it after the server image (not tested):
 
 ```bash
 docker build -f .docker/cli/Dockerfile --build-arg VERSION=X.Y.Z \
@@ -85,26 +97,17 @@ docker run --rm --entrypoint id wirecore/wirevault-cli:X.Y.Z -u   # not 0
 
 Push both tags to Docker Hub (repository `wirevault-cli`, created once like
 `wirevault`) and `ghcr.io/wirecore/wirevault-cli`, with the same tag rules as
-the server image. The binary (Linux x86_64, glibc) is built in the dev
-container and attached to the GitHub release:
-
-```bash
-docker compose exec wirevault_dev sh -c 'cd /workspace && cargo build --release --locked -p wirevault-cli'
-docker compose cp wirevault_dev:/workspace/target/release/wirevault ./wirevault-X.Y.Z-linux-x86_64
-gh release upload X.Y.Z ./wirevault-X.Y.Z-linux-x86_64
-```
+the server image.
 
 The web E2E job in `ci.yml` builds the CLI itself
 (`cargo build --release --locked -p wirevault-cli`) before the Playwright
-run; `provisioner.spec.ts` needs the binary.
+run; `provisioner.spec.ts` and `cli.spec.ts` need the binary.
 
 Architectures: the image compiles the binary inside its build stage, so a
 plain `docker build` makes an image for the host's architecture only. For
 both architectures use
 `docker buildx build --platform linux/amd64,linux/arm64 --push ...` (the arm64
-half is compiled under emulation, slow; not tested). The standalone binary
-attached to the release is Linux x86_64 only, with glibc from the dev
-container: assume that on the download page.
+half is compiled under emulation, slow; not tested).
 
 ## Browser extension
 
@@ -451,10 +454,11 @@ Without them the store extensions cannot pair with the app. The Firefox id
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
 
 - Docker Hub and GHCR show the tags listed above.
-- The CLI image `wirecore/wirevault-cli` and the binary are built and pushed
-  by hand (see above), and `docker run --rm wirecore/wirevault-cli:<tag>
---version` prints the release version, and the architectures match what
-  you pushed (a plain `docker build` gives one).
+- The CLI image `wirecore/wirevault-cli` is built and pushed by hand (see
+  above), `docker run --rm wirecore/wirevault-cli:<tag> --version` prints
+  the release version, and the architectures match what you pushed (a plain
+  `docker build` gives one). The release has the five CLI binaries; go
+  through the [CLI hand test](#cli-hand-test-windows-macos-linux-keyrings).
 - `docker buildx imagetools inspect wirecore/wirevault:<tag>` lists both
   architectures.
 - The GitHub release page exists, is marked pre-release for an rc, and its
@@ -576,6 +580,34 @@ the release issue; a failure blocks the final release.
 - Browser extension pairing and unlock with the manifests under
   `~/Library/Application Support/…`.
 - Updater: the `.app.tar.gz` update installs and restarts.
+
+## CLI hand test (Windows, macOS, Linux keyrings)
+
+The CLI's tests (`cargo test`, `cli.spec.ts`, the desktop E2E) run on Linux
+without a keyring, and CI checks Windows with clippy and the unit tests only.
+Check by hand on the release candidate, with a test account on a test
+server:
+
+- **Keyring fallback (Linux with GNOME Keyring):** `wirevault login` stores
+  the token in the keyring (seahorse: `com.wirecore.wirevault`,
+  `cli:<server>`). Lock the keyring, `login` again and cancel the unlock prompt: the
+  token goes to the file with a warning, and the old keyring entry is gone.
+  Unlock the keyring, `login` again: the file is gone.
+- **macOS keychain:** `login` stores the token in the login keychain;
+  `logout` removes it.
+- **Windows, another user's pipe:** with a second Windows account running
+  the desktop app (`\\.\pipe\wirevault-desktop`), `wirevault read` as the
+  first user says the app is not reachable (exit code 3) and sends nothing.
+- **Windows OpenSSH:** `wirevault ssh-agent --key …` in one console,
+  `$env:SSH_AUTH_SOCK="\\.\pipe\wirevault-cli-ssh-agent"` in another:
+  `ssh-add -L` lists the key, `ssh-keygen -Y sign` signs.
+- **Windows console:** `ssh-agent --confirm` discards keys typed before the
+  question (type `y` early, then sign: it still asks); Ctrl-C in
+  `wirevault run -- ping -t localhost` ends the command and `run`.
+- **Unlock on Windows:** `$env:WIREVAULT_SESSION = wirevault unlock --raw`
+  in PowerShell, then `wirevault read …`.
+- **macOS:** the binary runs after removing the quarantine flag; `read` in
+  the desktop mode against the macOS app.
 
 ## If the post-push smoke test fails
 

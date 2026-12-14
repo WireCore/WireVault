@@ -2657,6 +2657,9 @@ The session:
 
 ### CLI sessions (5)
 
+How to use the CLI: [cli.md](cli.md). This section is the protocol and the
+exact rules behind it.
+
 The CLI connects like the desktop app, through the same two endpoints: it
 asks the page for a code with `kind: 'cli'`. The kind is stored with the
 code; `POST /api/v1/desktop/sessions` takes it from there (an unknown body

@@ -513,3 +513,46 @@ provisioner, create a new one and set it up again with the new token (steps 1
 to 4). If the file was stolen rather than lost, do the same at once: removal
 ends every session of the old one, and the rotation that follows locks it out
 of later team keys.
+
+## 12. Service accounts
+
+CI pipelines and servers read secrets as an organisation's **service
+account** with the CLI in its token mode ([cli.md](cli.md#service-accounts-token-mode)).
+Owners and admins create them in the organisation settings (**Service
+accounts**) and share vaults with them; there is nothing to configure on the
+server. Protocol details: [CLIENT.md](CLIENT.md#service-accounts-5).
+
+- **Read only:** an account gets "Read" on the vaults shared with it and
+  nothing else: no team, no other vault, no write (`403 SA-RO`). At most 50
+  per organisation; they do not count toward the member limit (also not in
+  WireCloud mode).
+- **Tokens** `wvs_…` are shown once. Each has an expiry (required, at most a
+  year) and can be revoked on its own; an account can have several. An
+  expired or revoked token is refused (`401 SA-TOK`) and its sessions end at
+  once. The server stores only a hash of the token's sign-in key and the
+  account key sealed with the token: a database dump opens no vault.
+- **Departing managers:** when an owner or admin leaves the organisation or
+  loses the role, every token they made is revoked, and the accounts whose
+  key they could open are marked in the settings. Recreate those accounts.
+- **Audit:** creating and deleting an account, sharing with it, creating and
+  revoking a token are in the organisation's audit log. Reads are not (the
+  server cannot see what a token decrypts).
+
+The CLI needs the server's address next to the token, in
+`WIREVAULT_SERVER`, and never sends a token to another server. As for the
+provisioner, the address must be `https`, or `http` to this machine or a
+private network address. To reach WireVault by plain `http` under a compose
+service name, set `WIREVAULT_INSECURE_HTTP=1` (or pass `--insecure-http`),
+only inside a network you trust. A check from the install directory (not
+tested; the network is the compose project's default one):
+
+```bash
+docker run --rm --network "$(basename "$PWD")_default" \
+    -e WIREVAULT_TOKEN -e WIREVAULT_SERVER=http://wirevault \
+    -e WIREVAULT_INSECURE_HTTP=1 \
+    wirecore/wirevault-cli:0.1 read wv://Ops/Prod/DB/password
+```
+
+Keep the token out of compose files and images: pass it from the
+environment or a secrets store, and revoke it in the web app when it
+leaks.
