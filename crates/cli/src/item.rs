@@ -45,7 +45,7 @@ struct Got {
     values: Vec<Option<Zeroizing<String>>>,
 }
 
-fn vault_name(org: Option<&str>, name: Option<&str>, id: &str) -> String {
+pub fn vault_name(org: Option<&str>, name: Option<&str>, id: &str) -> String {
     let name = name.unwrap_or(id);
     org.map_or_else(|| name.to_owned(), |org| format!("{org}/{name}"))
 }

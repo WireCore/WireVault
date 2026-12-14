@@ -23,15 +23,27 @@ use crate::session::Session;
 const BACKOFF: [u64; 3] = [2, 4, 8];
 
 pub fn check(config: &Config, forced: Option<Mode>) -> Result<(), Error> {
+    if forced == Some(Mode::Desktop) {
+        return Err(Error::Config(
+            "the desktop app does not offer the leak check; it uses the CLI's own session".into(),
+        ));
+    }
+    refuse_token(forced)?;
+    let password = password()?;
+    let count = count(config, &password)?;
+    if count > 0 {
+        println!("found {count} times in known data breaches: do not use this password");
+    } else {
+        println!("not found in known data breaches");
+    }
+    Ok(())
+}
+
+/// The token mode may not use the leak check: refused before any request.
+pub fn refuse_token(forced: Option<Mode>) -> Result<(), Error> {
     let token_mode = match forced {
         Some(Mode::Token) => true,
-        Some(Mode::Desktop) => {
-            return Err(Error::Config(
-                "the desktop app does not offer the leak check; it uses the CLI's own session"
-                    .into(),
-            ));
-        }
-        Some(Mode::Standalone) => false,
+        Some(_) => false,
         None => mode::token_var()?.is_some(),
     };
     if token_mode {
@@ -41,18 +53,17 @@ pub fn check(config: &Config, forced: Option<Mode>) -> Result<(), Error> {
                 .into(),
         ));
     }
-    let password = password()?;
+    Ok(())
+}
+
+/// How often `password` appears in known breaches, through the standalone
+/// session's leak-check proxy.
+pub fn count(config: &Config, password: &str) -> Result<u32, Error> {
     let session = Session::load(config)?
         .ok_or_else(|| Error::SignedOut("not signed in; run `wirevault login`".into()))?;
     let api = Api::new(config.origin()?, Some(&session.token));
-    let query = breach_query(&password);
-    let count = breach_count(&range(&api, &query.prefix)?, &query.suffix);
-    if count > 0 {
-        println!("found {count} times in known data breaches: do not use this password");
-    } else {
-        println!("not found in known data breaches");
-    }
-    Ok(())
+    let query = breach_query(password);
+    Ok(breach_count(&range(&api, &query.prefix)?, &query.suffix))
 }
 
 fn password() -> Result<Zeroizing<String>, Error> {

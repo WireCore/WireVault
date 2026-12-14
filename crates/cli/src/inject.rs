@@ -114,7 +114,7 @@ fn line_of(text: &str, at: usize) -> usize {
 /// Each `{{ wv://… }}` (blanks inside the braces allowed): its range in
 /// `text` and the reference. A `{{ wv://` without a closing `}}` is a usage
 /// error naming its line: never a reference left in the output.
-fn placeholders(text: &str) -> Result<Vec<(Range<usize>, &str)>, Error> {
+pub fn placeholders(text: &str) -> Result<Vec<(Range<usize>, &str)>, Error> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(open) = text[at..].find("{{").map(|i| at + i) {

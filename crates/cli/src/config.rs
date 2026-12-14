@@ -1,6 +1,7 @@
 //! The CLI's folder `<config>/wirevault` (`dirs::config_dir()`, mode 0700)
-//! and its files (mode 0600): `config.json` with the server, and per server
-//! the token file (without a keyring) and the session file of `unlock`.
+//! and its files (mode 0600): `config.json` with the server and the MCP
+//! switch `mcp.revealSecret`, per server the token file (without a keyring)
+//! and the session file of `unlock`, and `mcp-audit.log`.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -21,11 +22,24 @@ pub struct Config {
     /// Whether tokens go to the OS keyring first. Off in tests: they must
     /// not touch the developer's keyring.
     pub keyring: bool,
+    /// `mcp.revealSecret`: the MCP tool `reveal_secret` is switched on (it
+    /// still needs the desktop mode and the app's approval). Off by default.
+    pub reveal_secret: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Stored {
-    server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mcp: Option<Mcp>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Mcp {
+    #[serde(default)]
+    reveal_secret: bool,
 }
 
 impl Config {
@@ -42,15 +56,14 @@ impl Config {
     /// The configuration in `dir`, without the keyring.
     pub fn load_from(dir: PathBuf) -> Result<Self, Error> {
         let path = dir.join("config.json");
-        let server = match fs::read_to_string(&path) {
-            Ok(text) => Some(
-                serde_json::from_str::<Stored>(&text)
-                    .map_err(|_| {
-                        Error::Config(format!("{} is not a valid config file", path.display()))
-                    })?
-                    .server,
-            ),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        let stored = match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str::<Stored>(&text).map_err(|_| {
+                Error::Config(format!("{} is not a valid config file", path.display()))
+            })?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Stored {
+                server: None,
+                mcp: None,
+            },
             Err(e) => {
                 return Err(Error::Config(format!(
                     "cannot read {}: {}",
@@ -61,8 +74,9 @@ impl Config {
         };
         Ok(Config {
             dir,
-            server,
+            server: stored.server,
             keyring: false,
+            reveal_secret: stored.mcp.is_some_and(|m| m.reveal_secret),
         })
     }
 
@@ -71,7 +85,11 @@ impl Config {
             return Ok(());
         };
         let text = serde_json::to_string(&Stored {
-            server: server.clone(),
+            server: Some(server.clone()),
+            // Kept as the user set it.
+            mcp: self.reveal_secret.then_some(Mcp {
+                reveal_secret: true,
+            }),
         })
         .expect("a string serializes");
         write_private(&self.dir.join("config.json"), text.as_bytes())
@@ -95,7 +113,7 @@ impl Config {
 
 /// Makes `dir` if it is missing; on Unix mode 0700, also for one that
 /// existed with a wider mode.
-fn ensure_dir(dir: &Path) -> io::Result<()> {
+pub fn ensure_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -170,6 +188,7 @@ pub mod testing {
             dir: dir.join("wirevault"),
             server: server.map(str::to_owned),
             keyring: false,
+            reveal_secret: false,
         }
     }
 }
@@ -186,6 +205,7 @@ mod tests {
         config.save().unwrap();
         let again = Config::load_from(config.dir.clone()).unwrap();
         assert_eq!(again.server.as_deref(), Some("https://vault.example"));
+        assert!(!again.reveal_secret);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -225,6 +245,25 @@ mod tests {
                 .starts_with("session-")
         );
         assert_eq!(a.parent(), Some(config.dir.as_path()));
+    }
+
+    #[test]
+    fn the_mcp_switch_is_read_and_survives_a_save() {
+        let mut config = testing::config("mcp", None);
+        fs::create_dir_all(&config.dir).unwrap();
+        fs::write(
+            config.dir.join("config.json"),
+            r#"{"mcp":{"revealSecret":true}}"#,
+        )
+        .unwrap();
+        let loaded = Config::load_from(config.dir.clone()).unwrap();
+        assert!(loaded.reveal_secret && loaded.server.is_none());
+        config.reveal_secret = true;
+        config.server = Some("https://vault.example".into());
+        config.save().unwrap();
+        let again = Config::load_from(config.dir.clone()).unwrap();
+        assert!(again.reveal_secret);
+        assert_eq!(again.server.as_deref(), Some("https://vault.example"));
     }
 
     #[test]
