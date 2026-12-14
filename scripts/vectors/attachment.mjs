@@ -35,6 +35,9 @@ function attachmentCase({
 			mime,
 		})
 	);
+	const hugeMeta = Buffer.from(
+		`{"key":"${b64(fileKey)}","name":"x","size":1152921504606846976,"mime":"x"}`
+	);
 	return {
 		item_id: itemId,
 		attachment_id: attachmentId,
@@ -50,6 +53,10 @@ function attachmentCase({
 		envelope: seal(itemKey, nonce, meta, bound),
 		reseal_nonce_hex: hex(resealNonce),
 		resealed_envelope: seal(newItemKey, resealNonce, meta, bound),
+		// Valid for the core (u64), but above what a JS number holds exactly
+		// (2^53 - 1): the WASM open refuses it.
+		huge_size_plaintext: hugeMeta.toString(),
+		huge_size_envelope: seal(itemKey, resealNonce, hugeMeta, bound),
 		file: smallStream({
 			key: fileKey,
 			kind: 'attachment',

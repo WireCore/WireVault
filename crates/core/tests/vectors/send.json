@@ -88,7 +88,7 @@
 				"p": 1
 			},
 			"password_key_hex": "ed67e7446a79090c4e7ec2ab8fa152def71b0477fd725d5553f9ae32245522e7",
-			"proof_hex": "968c47a2c202d40e9fd91d9f2652a0cc53a3d8fa9ced2910e85f4ee8364aaec2",
+			"proof_hex": "3ec9b59ada30da6c20a2a7a294914ec5b009d1944437f80bb30a0e005e7bdeec",
 			"content_key_hex": "5494c2d9d2469d29d961b1592fd92b748aa1ec128accd5f4592de3524e67831e",
 			"text": {
 				"key_hex": "5494c2d9d2469d29d961b1592fd92b748aa1ec128accd5f4592de3524e67831e",
@@ -102,6 +102,32 @@
 			"meta_plaintext": "{\"title\":\"Zugang\",\"fileName\":null}",
 			"meta_nonce_hex": "505152535455565758595a5b5c5d5e5f6061626364656667",
 			"meta_envelope": "wv1.xc20p.UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZn.AuR5TL4amn6JQp5R9W1BDmYVlcRDrJ-ZA7U2V_kZrsXSaZuzXG6BdDHw_CxgsEOm-Ps"
+		},
+		{
+			"id": "s3",
+			"link_key_hex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+			"password": "Grüne Wiese 🔑",
+			"salt_hex": "101112131415161718191a1b1c1d1e1f",
+			"params": {
+				"m": 19456,
+				"t": 2,
+				"p": 1
+			},
+			"password_key_hex": "ed67e7446a79090c4e7ec2ab8fa152def71b0477fd725d5553f9ae32245522e7",
+			"proof_hex": "a839a01f176d23ab9691947ca559452182240443e155221234e837aba82dba9a",
+			"content_key_hex": "85db98609de8001dad257761e44d8e255621d3058a377970d13af510dd8589e0",
+			"text": {
+				"key_hex": "85db98609de8001dad257761e44d8e255621d3058a377970d13af510dd8589e0",
+				"kind": "send",
+				"id": "s3",
+				"plaintext_hex": "4e4644",
+				"nonce_hex": "606162636465666768696a6b6c6d6e6f7071727374757677",
+				"stream_hex": "606162636465666768696a6b6c6d6e6f7071727374757677b05385b2b8eda110ed8c65bdead5c628abf6b7"
+			},
+			"meta_aad_hex": "776972657661756c742f73656e642d6d6574612f763100000000027333",
+			"meta_plaintext": "{\"title\":\"Zugang\",\"fileName\":null}",
+			"meta_nonce_hex": "707172737475767778797a7b7c7d7e7f8081828384858687",
+			"meta_envelope": "wv1.xc20p.cHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaH.9df70yTC4-RnPS6sBpLSLLOKjp4_vxXZzw5ZkNWeWRvH4wgAKkNWDXbJYgpwE2slBlk"
 		}
 	],
 	"requests": [
@@ -122,6 +148,9 @@
 				"aad_hex": "776972657661756c742f73656e642d726571756573742f763100000000027231",
 				"envelope": "wv1.x25519-xc20p.PnPOFignoy_5I3j89PNkZNjPCoETY4aQp3Xytpmr1m4.BQYHCAkKCwwNDg8QERITFBUWFxgZGhsc.bPfIPZFzarp2wKpoXOYqdI6XVhelHjOCSSwjBvV3tLvAfBlHsw8aMgUlVKP28v0M"
 			},
+			"submission_meta_plaintext": "{\"fileName\":\"scan.pdf\"}",
+			"submission_meta_nonce_hex": "25262728292a2b2c2d2e2f303132333435363738393a3b3c",
+			"submission_meta_envelope": "wv1.xc20p.JSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8.sHlOM5DcrScsoNtidKkK8njxTonkEceR8FSHCj2QkUJZj2b4Lz6U",
 			"submission_text": {
 				"key_hex": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
 				"kind": "send",

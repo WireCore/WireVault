@@ -6,13 +6,14 @@ import type { BlockKind } from '../pkg/core.js';
 // File block streams, Send, Reverse Send and attachment metadata (vectors
 // written by scripts/vectors/send.mjs and scripts/vectors/attachment.mjs).
 const {
+	FileBlockReader,
+	FileBlockWriter,
 	fileBlockSize,
 	initSync,
 	newKeyPair,
 	newSendLinkKey,
 	newSymmetricKey,
 	openAttachmentMeta,
-	openFileBlock,
 	openFileBlocks,
 	openSendMeta,
 	openSendRequestKey,
@@ -20,7 +21,6 @@ const {
 	resealAttachmentMeta,
 	sealAttachmentMeta,
 	sealedFileBlockSize,
-	sealFileBlock,
 	sealFileBlocks,
 	sealSendMeta,
 	sealSendRequestKey,
@@ -30,7 +30,7 @@ const {
 	unwrapSubmissionKey,
 	wrapSubmissionKey,
 } = wasm;
-const { unsafeExportKey, unsafeKeyHandle } = wasm;
+const { releaseKey, unsafeExportKey, unsafeKeyHandle } = wasm;
 
 interface Stream {
 	key_hex: string;
@@ -58,6 +58,8 @@ interface RequestCase {
 	request_private_hex: string;
 	sealed_private_key: string;
 	submission: { key_hex: string; envelope: string };
+	submission_meta_plaintext: string;
+	submission_meta_envelope: string;
 	submission_text: Stream;
 }
 interface AttachmentCase {
@@ -71,6 +73,7 @@ interface AttachmentCase {
 	mime: string;
 	envelope: string;
 	resealed_envelope: string;
+	huge_size_envelope: string;
 	file: Stream;
 }
 const read = (name: string): unknown =>
@@ -111,28 +114,56 @@ test('vector streams open; the sizes are 1 MiB blocks', () => {
 	expect(sealedFileBlockSize()).toBe((1 << 20) + 40);
 });
 
-test('a multi-block stream opens whole and block by block, and rejects tampering', () => {
+// Every block through a fresh reader, then finish: the plaintext.
+function readAll(key: number, blocks: Uint8Array[]) {
+	const reader = new FileBlockReader(key, 'send', 's1');
+	const out = blocks.map((b) => reader.push(b));
+	reader.finish();
+	return new Uint8Array(Buffer.concat(out));
+}
+
+test('a multi-block stream: whole buffer, writer and reader, and tampering', () => {
 	const key = newSymmetricKey();
-	const plain = new Uint8Array(2 * fileBlockSize() + 5).map(
-		(_, i) => i % 251
-	);
+	const size = fileBlockSize();
+	const plain = new Uint8Array(2 * size + 5).map((_, i) => i % 251);
 	const stream = sealFileBlocks(key, 'send', 's1', plain);
 	expect(openFileBlocks(key, 'send', 's1', stream)).toEqual(plain);
-	const size = sealedFileBlockSize();
+	const sealedSize = sealedFileBlockSize();
 	const blocks = [0, 1, 2].map((i) =>
-		stream.subarray(i * size, (i + 1) * size)
+		stream.subarray(i * sealedSize, (i + 1) * sealedSize)
 	);
-	const opened = blocks.map((b, i) =>
-		openFileBlock(key, 'send', 's1', i, i === 2, b)
+	expect(readAll(key, blocks)).toEqual(plain);
+
+	const writer = new FileBlockWriter(key, 'send', 's1');
+	const written = [0, 1, 2].map((i) =>
+		writer.push(plain.subarray(i * size, (i + 1) * size), i === 2)
 	);
-	expect(new Uint8Array(Buffer.concat(opened))).toEqual(plain);
+	writer.finish();
+	expect(() => writer.push(new Uint8Array(1), true)).toThrow('INVALID_INPUT');
+	expect(readAll(key, written)).toEqual(plain);
+	expect(() =>
+		new FileBlockWriter(key, 'send', 's1').push(plain.subarray(0, 3), false)
+	).toThrow('INVALID_INPUT');
+
+	// Cut at a block boundary: both blocks open, finish refuses.
+	const cut = new FileBlockReader(key, 'send', 's1');
+	cut.push(blocks[0]);
+	cut.push(blocks[1]);
+	expect(() => cut.finish()).toThrow('DECRYPT_FAILED');
+	// After the last block nothing more; out of order and duplicates fail.
+	for (const bad of [
+		[...blocks, blocks[2]],
+		[blocks[1], blocks[0], blocks[2]],
+		[blocks[0], blocks[0], blocks[1], blocks[2]],
+		[blocks[0], blocks[2]],
+	]) {
+		expect(() => readAll(key, bad)).toThrow('DECRYPT_FAILED');
+	}
 	const join = (...parts: Uint8Array[]) =>
 		new Uint8Array(Buffer.concat(parts));
 	for (const bad of [
 		join(blocks[1], blocks[0], blocks[2]),
-		join(blocks[0], blocks[2]),
 		join(blocks[0], blocks[1]),
-		join(blocks[0], blocks[0], blocks[1], blocks[2]),
 	]) {
 		expect(() => openFileBlocks(key, 'send', 's1', bad)).toThrow(
 			'DECRYPT_FAILED'
@@ -144,9 +175,12 @@ test('a multi-block stream opens whole and block by block, and rejects tampering
 	expect(() =>
 		openFileBlocks(key, 'other' as BlockKind, 's1', stream)
 	).toThrow('INVALID_INPUT');
-	expect(() =>
-		sealFileBlock(key, 'send', 's1', 0, false, plain.subarray(0, 3))
-	).toThrow('INVALID_INPUT');
+
+	// A released key stops a reader that was made with it.
+	const temp = newSymmetricKey();
+	const reader = new FileBlockReader(temp, 'send', 's1');
+	releaseKey(temp);
+	expect(() => reader.push(blocks[0])).toThrow('UNKNOWN_KEY_HANDLE');
 });
 
 test('send vectors: password key, proof, content key, text and meta', () => {
@@ -163,7 +197,9 @@ test('send vectors: password key, proof, content key, text and meta', () => {
 					);
 		if (pw !== undefined) {
 			expect(unsafeExportKey(pw)).toEqual(unhex(v.password_key_hex));
-			expect(sendProof(pw)).toEqual(unhex(v.proof_hex));
+			expect(sendProof(unhex(v.link_key_hex), pw)).toEqual(
+				unhex(v.proof_hex)
+			);
 		}
 		const key = sendKey(unhex(v.link_key_hex), pw);
 		expect(unsafeExportKey(key)).toEqual(unhex(v.content_key_hex));
@@ -195,6 +231,8 @@ test('a new send opens with its link key and password key only', () => {
 	expect(() => openFileBlocks(sendKey(link), 'send', 's9', stream)).toThrow(
 		'DECRYPT_FAILED'
 	);
+	// The proof changes with the link key.
+	expect(sendProof(link, pw)).not.toEqual(sendProof(newSendLinkKey(), pw));
 });
 
 test('reverse send vectors and a new request', () => {
@@ -208,6 +246,11 @@ test('reverse send vectors and a new request', () => {
 			v.id
 		);
 		expect(unsafeExportKey(content)).toEqual(unhex(v.submission.key_hex));
+		expect(
+			new TextDecoder().decode(
+				openSendMeta(content, v.submission_meta_envelope, v.id)
+			)
+		).toBe(v.submission_meta_plaintext);
 		checkStream(v.submission_text);
 	}
 	const vault = newSymmetricKey();
@@ -247,6 +290,17 @@ test('attachment vectors: metadata, reseal and the file', () => {
 				v.mime,
 			]);
 		}
+		// Too big for a JS number: refused, and no file key handle is left.
+		const before = newSymmetricKey();
+		expect(() =>
+			openAttachmentMeta(
+				handle(v.item_key_hex),
+				v.huge_size_envelope,
+				v.item_id,
+				v.attachment_id
+			)
+		).toThrow('INVALID_ENVELOPE');
+		expect(newSymmetricKey()).toBe(before + 2);
 		checkStream(v.file);
 	}
 });

@@ -3610,17 +3610,42 @@ stream = block_0 || block_1 || ... || block_n
 - Every block but the last holds exactly 1 MiB (1 048 576 bytes) of
   plaintext, so it is 1 048 616 bytes sealed. The last block holds 1 byte to
   1 MiB; 0 bytes only when it is the only block (an empty file).
-- A reader cuts the stream every 1 048 616 bytes and opens block `i` with
-  index `i` and `last` = "the stream ends after this block". A reordered,
-  missing or duplicated block, a stream cut after any block, a block appended
-  after the last one, a block of another object or kind, and an empty stream
-  all fail (`Decrypt`, or `InvalidEnvelope` for an impossible length).
-- Core `seal_block` / `open_block` (one block) and `seal_blocks` /
-  `open_blocks` (whole buffer); `core-wasm` `sealFileBlock`, `openFileBlock`,
-  `sealFileBlocks`, `openFileBlocks`, `fileBlockSize`, `sealedFileBlockSize`.
-- **Clients use the per-block API for files larger than a few MB.** The
-  whole-buffer helpers hold plaintext and ciphertext in WASM memory at once
-  (a 100 MB file needs more than 200 MB).
+- Block `i` is sealed with index `i` and `last` = "the stream ends after
+  this block". A reordered, missing or duplicated block, a stream cut after
+  any block, a block appended after the last one, a block of another object
+  or kind, and an empty stream all fail (`Decrypt`, or `InvalidEnvelope` for
+  an impossible length).
+- **Files go through the block reader and writer.** Clients use them for
+  every file larger than a few MB; the whole-buffer helpers (`seal_blocks` /
+  `open_blocks`, `core-wasm` `sealFileBlocks` / `openFileBlocks`) hold
+  plaintext and ciphertext in WASM memory at once (a 100 MB file needs more
+  than 200 MB) and suit short texts and metadata-sized files only.
+    - **Writer** (`BlockWriter`, `core-wasm` `new FileBlockWriter(keyHandle,
+kind, objectId)`): `push(plaintext, last)` seals the next block and counts
+      the index itself; every block but the last takes exactly
+      `fileBlockSize()` bytes. `finish()` fails (`InvalidInput`) unless the
+      last block was written; nothing is accepted after it.
+    - **Reader** (`BlockReader`, `core-wasm` `new FileBlockReader(keyHandle,
+kind, objectId)`): `push(block)` takes the next whole sealed block (cut
+      the stream every `sealedFileBlockSize()` = 1 048 616 bytes; the final
+      piece may be shorter), checks the index itself and returns its
+      plaintext. It finds `last` on its own (a shorter block is the last; a
+      full block that does not open as non-last is tried as last), so it needs
+      **no read-ahead** and no `Content-Length`. Anything after the last block,
+      and any push after a failure, is `Decrypt`.
+    - **`finish()` fails (`Decrypt`) unless the last block was opened.** A
+      stream that simply stops at a block boundary is truncated. The plaintext
+      already returned counts as verified only after `finish()` succeeds:
+      write it to a temporary file and rename it to the target only after
+      `finish()` (the CLI's `-o <file>`, the desktop app's downloads); show or
+      hand out nothing before that.
+    - Both copy the key at creation; the WASM ones refuse to go on once that
+      key's handle is released (`lockAll`). Free them (`free()`) when done.
+- **One stream per (key, kind, object id).** New or changed content always
+  gets a new key or a new object id (a new attachment id, a new Send), never
+  a second stream under the same three, or blocks of the two streams could be
+  mixed. A Reverse Send submitter always picks a fresh content key: all
+  submissions of a request share its id.
 
 ### Send
 
@@ -3633,12 +3658,12 @@ stream = block_0 || block_1 || ... || block_n
 - **Content key:** the link key without a password; with one,
   `HKDF-SHA256(salt = empty, ikm = link_key || password_key, info =
 "wirevault/send/key/v1")`. Both are needed to open the Send.
-- **Proof:** `HKDF-SHA256(salt = empty, ikm = password_key, info =
-"wirevault/send/proof/v1")`, 32 bytes, which the client sends before the
+- **Proof:** `HKDF-SHA256(salt = empty, ikm = link_key || password_key, info
+= "wirevault/send/proof/v1")`, 32 bytes, which the client sends before the
   server hands out a password Send. **Servers store SHA-256 of the proof, not
-  the proof, and compare in constant time.** The proof says nothing of the
-  link key, but whoever holds it can guess the password offline with the
-  stored Argon2 parameters.
+  the proof, and compare in constant time.** The proof needs the link key,
+  which the server never sees, so a stored hash gives no offline password
+  oracle; it says nothing of the content key (other `info`).
 - **Content:** the text or file as a block stream, kind `send`, object id the
   Send id (a text of up to 1 MB is a single block).
 - **Metadata:** title and file name (the client's JSON) as a `wv1.xc20p`
@@ -3669,7 +3694,7 @@ stream = block_0 || block_1 || ... || block_n
 - Each attachment has its own random 32-byte file key; the file is a block
   stream, kind `attachment`, object id the attachment id.
 - **Metadata:** the JSON
-  `{"key":"<file key b64url>","name":"…","size":<bytes>,"mime":"…"}` as a
+  `{"key":"<file key, base64url without padding>","name":"…","size":<bytes>,"mime":"…"}` as a
   `wv1.xc20p` envelope under the item key, AAD
   `attachment(item_id, attachment_id)`. Unknown fields are ignored on open.
 - **Item key rotation:** only the metadata is sealed again under the new item
@@ -3689,6 +3714,12 @@ stream = block_0 || block_1 || ... || block_n
   otherwise. Recipient: a membership key, an account key or a team key. The
   recipient opens it with the sender's public key, so a grant that someone
   else made does not open (`Decrypt`).
+- **Where `senderPublic` comes from:** the sharer's public key from the
+  server's key routes, checked by the client against a key it already
+  trusts, as the existing flows do: a membership key it opened through the
+  org key chain, or an account key it has pinned or compared by
+  [fingerprint](#fingerprint). Never the key the grant record itself names:
+  a server could wrap its own item key from its own key pair.
 - Core `wrap_item_grant` / `unwrap_item_grant`; `core-wasm` `wrapItemGrant`,
   `unwrapItemGrant`.
 
@@ -3702,6 +3733,9 @@ stream = block_0 || block_1 || ... || block_n
   to another vault, version or contact does not open.
 - The trusted person opens it with the owner's public key. For `takeover` the
   opened key must also belong to that public key (`KeyMismatch` otherwise).
+  The owner's public key comes from the server's key routes and is checked
+  like `senderPublic` for item grants (pinned or compared by
+  [fingerprint](#fingerprint)), never taken from the wrap record alone.
 - The waiting period is enforced by the server, not by the cryptography.
 - Core `wrap_emergency_vault_key`, `unwrap_emergency_vault_key`,
   `wrap_emergency_account_key`, `unwrap_emergency_account_key`; `core-wasm`

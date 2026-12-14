@@ -112,8 +112,15 @@ function sendCase({
 		salt_hex: salt && hex(salt),
 		params,
 		password_key_hex: passwordKey && hex(passwordKey),
+		// Bound to the link key too, which the server never sees.
 		proof_hex:
-			passwordKey && hex(hkdf(passwordKey, 'wirevault/send/proof/v1')),
+			passwordKey &&
+			hex(
+				hkdf(
+					Buffer.concat([link, passwordKey]),
+					'wirevault/send/proof/v1'
+				)
+			),
 		content_key_hex: hex(key),
 		text: smallStream({
 			key,
@@ -147,6 +154,14 @@ function requestCase({ id, vaultKey, requestPrivate, nonce, submission }) {
 			nonce: submission.nonce,
 			bound,
 		}),
+		submission_meta_plaintext: '{"fileName":"scan.pdf"}',
+		submission_meta_nonce_hex: hex(submission.metaNonce),
+		submission_meta_envelope: seal(
+			submission.key,
+			submission.metaNonce,
+			Buffer.from('{"fileName":"scan.pdf"}'),
+			aad('wirevault/send-meta/v1', [Buffer.from(id)])
+		),
 		submission_text: smallStream({
 			key: submission.key,
 			kind: 'send',
@@ -224,6 +239,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 				metaNonce: seq(0x50, 24),
 				text: 'Nur mit Passwort.',
 			}),
+			// The same password typed in NFD (as macOS does): the core
+			// normalises to NFC first, so the password key is the one above.
+			sendCase({
+				id: 's3',
+				link: seq(0xc0, 32),
+				password: 'Grüne Wiese 🔑'.normalize('NFD'),
+				salt: seq(0x10, 16),
+				params: KDF_MIN,
+				nonce: seq(0x60, 24),
+				metaNonce: seq(0x70, 24),
+				text: 'NFD',
+			}),
 		],
 		requests: [
 			requestCase({
@@ -236,6 +263,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 					ephemeral: seq(0xf0, 32),
 					nonce: seq(0x05, 24),
 					blockNonce: seq(0x15, 24),
+					metaNonce: seq(0x25, 24),
 				},
 			}),
 		],
