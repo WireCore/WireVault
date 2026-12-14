@@ -10,7 +10,7 @@ use wirevault_core::crypto::attachment::{
     AttachmentMeta, open_attachment_meta, reseal_attachment_meta, seal_attachment_meta,
 };
 use wirevault_core::crypto::block::{
-    BLOCK_SIZE, BlockKind, SEALED_BLOCK_SIZE, open_block, open_blocks, seal_blocks,
+    BLOCK_SIZE, BlockKind, BlockReader, BlockWriter, SEALED_BLOCK_SIZE, open_blocks, seal_blocks,
 };
 use wirevault_core::crypto::send::{
     open_send_meta, open_send_request_key, seal_send_meta, seal_send_request_key, send_key,
@@ -127,35 +127,48 @@ fn vectors_file_blocks() {
             *open_blocks(&key, kind(c), s(c, "id"), &stream).unwrap(),
             plain
         );
-        // Block by block, as a streaming reader does.
+        // Block by block through the reader, which finds the last block
+        // itself; cut before the last block, finish refuses.
         let blocks: Vec<&[u8]> = stream.chunks(SEALED_BLOCK_SIZE).collect();
+        let mut reader = BlockReader::new(&key, kind(c), s(c, "id"));
         let mut opened = Vec::new();
         for (i, b) in blocks.iter().enumerate() {
-            opened.extend_from_slice(
-                &open_block(
-                    &key,
-                    kind(c),
-                    s(c, "id"),
-                    i as u32,
-                    i + 1 == blocks.len(),
-                    b,
-                )
-                .unwrap(),
-            );
+            opened.extend_from_slice(&reader.push(b).unwrap());
+            if i + 1 < blocks.len() {
+                assert_eq!(reader.finish().unwrap_err(), CoreError::Decrypt);
+            }
         }
+        reader.finish().unwrap();
+        // The same stream from the writer opens the same way.
+        let mut writer = BlockWriter::new(&key, kind(c), s(c, "id"));
+        let chunks: Vec<&[u8]> = plain.chunks(BLOCK_SIZE).collect();
+        let mut rewritten = Vec::new();
+        for (i, p) in chunks.iter().enumerate() {
+            rewritten.extend(writer.push(p, i + 1 == chunks.len()).unwrap());
+        }
+        writer.finish().unwrap();
+        assert_eq!(
+            *open_blocks(&key, kind(c), s(c, "id"), &rewritten).unwrap(),
+            plain
+        );
         assert_eq!(opened, plain);
     }
 }
 
 #[test]
 fn vectors_send() {
-    for c in vectors("send")["sends"].as_array().unwrap() {
+    let v = vectors("send");
+    let sends = v["sends"].as_array().unwrap();
+    // The NFD-typed password gives the NFC case's password key.
+    assert_ne!(sends[1]["password"], sends[2]["password"]);
+    assert_eq!(sends[1]["password_key_hex"], sends[2]["password_key_hex"]);
+    for c in sends {
         let link = h32(c, "link_key_hex");
         let password_key = c["password"].as_str().map(|pw| {
             let p: KdfParams = serde_json::from_value(c["params"].clone()).unwrap();
             let k = derive_key(pw, &h(c, "salt_hex"), p).unwrap();
             assert_eq!(hex::encode(*k), s(c, "password_key_hex"));
-            assert_eq!(hex::encode(send_proof(&k)), s(c, "proof_hex"));
+            assert_eq!(hex::encode(send_proof(&link, &k)), s(c, "proof_hex"));
             k
         });
         let key = send_key(&link, password_key.as_deref());
@@ -216,6 +229,20 @@ fn vectors_send_request() {
             *unwrap_submission_key(s(sub, "envelope"), &private, id).unwrap(),
             content_key
         );
+        let meta = s(c, "submission_meta_plaintext").as_bytes();
+        assert_eq!(
+            testing::seal_with_nonce(
+                &content_key,
+                &h24(c, "submission_meta_nonce_hex"),
+                meta,
+                &aad::send_meta(id)
+            ),
+            s(c, "submission_meta_envelope")
+        );
+        assert_eq!(
+            &*open_send_meta(&content_key, s(c, "submission_meta_envelope"), id).unwrap(),
+            meta
+        );
         check_stream(&c["submission_text"]);
     }
 }
@@ -273,6 +300,18 @@ fn vectors_attachment() {
             ),
             s(c, "resealed_envelope")
         );
+        assert_eq!(
+            testing::seal_with_nonce(
+                &item_key,
+                &h24(c, "reseal_nonce_hex"),
+                s(c, "huge_size_plaintext").as_bytes(),
+                &aad::attachment(item_id, att_id)
+            ),
+            s(c, "huge_size_envelope")
+        );
+        let huge =
+            open_attachment_meta(&item_key, s(c, "huge_size_envelope"), item_id, att_id).unwrap();
+        assert_eq!(huge.size, 1 << 60);
         check_stream(&c["file"]);
         // The file opens with the key from the metadata.
         assert_eq!(h(&c["file"], "key_hex"), opened.file_key.to_vec());
@@ -299,13 +338,12 @@ fn a_send_needs_the_link_key_and_the_password() {
         open_send_meta(&link, &meta, "s1").unwrap_err(),
         CoreError::Decrypt
     );
-    // Same password and salt, same key: the proof is stable.
+    // The proof is stable for the same keys and changes with the link key.
     let salt = [3u8; 16];
     let a = derive_key("pw", &salt, KdfParams::MIN).unwrap();
-    assert_eq!(
-        send_proof(&a),
-        send_proof(&derive_key("pw", &salt, KdfParams::MIN).unwrap())
-    );
+    let b = derive_key("pw", &salt, KdfParams::MIN).unwrap();
+    assert_eq!(send_proof(&link, &a), send_proof(&link, &b));
+    assert_ne!(send_proof(&link, &a), send_proof(&pw, &a));
 }
 
 #[test]

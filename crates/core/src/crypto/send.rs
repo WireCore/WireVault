@@ -29,34 +29,37 @@ fn to_key(opened: &[u8]) -> Result<Secret32, CoreError> {
     Ok(Zeroizing::new(bytes))
 }
 
+/// HKDF-SHA256(salt = empty, ikm = link_key || password_key, info).
+fn both(link_key: &[u8; KEY_LEN], password_key: &[u8; KEY_LEN], info: &[u8]) -> Secret32 {
+    let mut ikm = Zeroizing::new([0u8; 2 * KEY_LEN]);
+    ikm[..KEY_LEN].copy_from_slice(link_key);
+    ikm[KEY_LEN..].copy_from_slice(password_key);
+    let mut out = Zeroizing::new([0u8; KEY_LEN]);
+    Hkdf::<Sha256>::new(None, ikm.as_slice())
+        .expand(info, out.as_mut())
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+    out
+}
+
 /// The content key: the link key itself without a password; with one,
 /// HKDF-SHA256(salt = empty, ikm = link_key || password_key,
 /// info = `wirevault/send/key/v1`). The password key is
 /// [`super::derive_key`] (Argon2id, NFC) of the password with the Send's
 /// salt and params.
 pub fn send_key(link_key: &[u8; KEY_LEN], password_key: Option<&[u8; KEY_LEN]>) -> Secret32 {
-    let Some(password_key) = password_key else {
-        return Zeroizing::new(*link_key);
-    };
-    let mut ikm = Zeroizing::new([0u8; 2 * KEY_LEN]);
-    ikm[..KEY_LEN].copy_from_slice(link_key);
-    ikm[KEY_LEN..].copy_from_slice(password_key);
-    let mut out = Zeroizing::new([0u8; KEY_LEN]);
-    Hkdf::<Sha256>::new(None, ikm.as_slice())
-        .expand(KEY_INFO, out.as_mut())
-        .expect("32 bytes is a valid HKDF-SHA256 output length");
-    out
+    match password_key {
+        None => Zeroizing::new(*link_key),
+        Some(pw) => both(link_key, pw, KEY_INFO),
+    }
 }
 
 /// What the server compares before it serves a password Send:
-/// HKDF-SHA256(salt = empty, ikm = password_key, info = `wirevault/send/proof/v1`).
-/// It tells nothing of the link key, so the server still cannot open the Send.
-pub fn send_proof(password_key: &[u8; KEY_LEN]) -> [u8; KEY_LEN] {
-    let mut out = [0u8; KEY_LEN];
-    Hkdf::<Sha256>::new(None, password_key)
-        .expand(PROOF_INFO, &mut out)
-        .expect("32 bytes is a valid HKDF-SHA256 output length");
-    out
+/// HKDF-SHA256(salt = empty, ikm = link_key || password_key,
+/// info = `wirevault/send/proof/v1`). It needs the link key, which the
+/// server never sees, so a stored proof (hash) gives no offline password
+/// oracle; and it tells nothing of the content key.
+pub fn send_proof(link_key: &[u8; KEY_LEN], password_key: &[u8; KEY_LEN]) -> [u8; KEY_LEN] {
+    *both(link_key, password_key, PROOF_INFO)
 }
 
 /// Title and file name of a Send (or a submission, with the request id),
@@ -125,8 +128,12 @@ mod tests {
         assert_ne!(*with, *link);
         assert_ne!(*with, *pw);
         assert_ne!(*with, *send_key(&random_key().unwrap(), Some(&pw)));
-        assert_ne!(send_proof(&pw), *with);
-        assert_ne!(send_proof(&pw), *pw);
+        let proof = send_proof(&link, &pw);
+        assert_ne!(proof, *with);
+        assert_ne!(proof, *pw);
+        // Bound to the link key too: same password, other link, other proof.
+        assert_ne!(proof, send_proof(&random_key().unwrap(), &pw));
+        assert_eq!(proof, send_proof(&link, &pw));
     }
 
     #[test]

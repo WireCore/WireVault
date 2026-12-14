@@ -16,6 +16,8 @@
 			"envelope": "wv1.xc20p.wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX.i7zhtuU0r7GCip20M1x-9spiLhrl4csvMlmr4wRSvummBtlIrlp-wdHu6UFxdmWYGzYs7A53orVz-m2bvoaGtuRyWdZP0Ew5aWF_9IEhnFtGBJK9K5uRVpwL2BpX9W7ybWE3agBCVoacUwmPejWYXOelZ03QZMEMCNWjZ_o0njxxrw",
 			"reseal_nonce_hex": "d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
 			"resealed_envelope": "wv1.xc20p.2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v.Uc-eAe-to_V84bD1nHYyRyROfRj1IVChQF_9CVvZ8WPyXH0wpmLnkqvuF9JAXvB_ic1nn2qzs8TVELsdPyaSUb78AdB41HFRJNWDZk2eyqasXPTXZtOmF5B62PyXvKihdfx-KOiSgSeYzs4rsKQObMGWxlnQjF6fJo3IrDbH7SAD6g",
+			"huge_size_plaintext": "{\"key\":\"gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8\",\"name\":\"x\",\"size\":1152921504606846976,\"mime\":\"x\"}",
+			"huge_size_envelope": "wv1.xc20p.2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v.oe0ywmiGARCYWHKm_sNpy1Ge9LpMJanAWnWcHxbBpCtOZb86GPUrgHvPaYBY6-jGBWo5vIPFL94WbridvU63zV2tslx7Vf8dg2e0zvoqUuCa_gklFvDpUs7esaFGprqoC9Wth2m36f0ateHC8JPLYNjWAmT8_w",
 			"file": {
 				"key_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
 				"kind": "attachment",

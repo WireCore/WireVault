@@ -10,7 +10,7 @@ use wirevault_core::crypto::block::{self, BlockKind};
 use wirevault_core::crypto::{self, KdfParams, send};
 
 use crate::vault::{insert_with_key, with_key, with_keys};
-use crate::{core_err, handles, key32, to_js};
+use crate::{core_err, handles, key32, to_js, unknown_handle};
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
@@ -38,35 +38,88 @@ pub fn sealed_file_block_size() -> u32 {
     block::SEALED_BLOCK_SIZE as u32
 }
 
-#[wasm_bindgen(js_name = sealFileBlock)]
-pub fn seal_file_block(
-    key_handle: u32,
-    #[wasm_bindgen(unchecked_param_type = "BlockKind")] block_kind: &str,
-    object_id: &str,
-    index: u32,
-    last: bool,
-    plaintext: &[u8],
-) -> Result<Vec<u8>, JsError> {
-    let kind = kind(block_kind)?;
-    with_key(key_handle, |k| {
-        block::seal_block(k, kind, object_id, index, last, plaintext)
-    })
+/// Seals a stream block by block (the index counts itself). Takes a copy of
+/// the key; it refuses to write once that key's handle is released.
+#[wasm_bindgen]
+pub struct FileBlockWriter {
+    handle: u32,
+    inner: block::BlockWriter,
 }
 
-/// `last`: the stream ends after this block.
-#[wasm_bindgen(js_name = openFileBlock)]
-pub fn open_file_block(
-    key_handle: u32,
-    #[wasm_bindgen(unchecked_param_type = "BlockKind")] block_kind: &str,
-    object_id: &str,
-    index: u32,
-    last: bool,
-    sealed: &[u8],
-) -> Result<Vec<u8>, JsError> {
-    let kind = kind(block_kind)?;
-    with_key(key_handle, |k| {
-        block::open_block(k, kind, object_id, index, last, sealed).map(|p| p.to_vec())
-    })
+#[wasm_bindgen]
+impl FileBlockWriter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        key_handle: u32,
+        #[wasm_bindgen(unchecked_param_type = "BlockKind")] block_kind: &str,
+        object_id: &str,
+    ) -> Result<FileBlockWriter, JsError> {
+        let kind = kind(block_kind)?;
+        let inner = with_key(key_handle, |k| {
+            Ok(block::BlockWriter::new(k, kind, object_id))
+        })?;
+        Ok(Self {
+            handle: key_handle,
+            inner,
+        })
+    }
+
+    /// The next sealed block: exactly `fileBlockSize()` bytes unless `last`.
+    pub fn push(&mut self, plaintext: &[u8], last: bool) -> Result<Vec<u8>, JsError> {
+        if !handles::contains(self.handle) {
+            return Err(unknown_handle());
+        }
+        self.inner.push(plaintext, last).map_err(core_err)
+    }
+
+    /// `INVALID_INPUT` unless the last block was written.
+    pub fn finish(&self) -> Result<(), JsError> {
+        self.inner.finish().map_err(core_err)
+    }
+}
+
+/// Opens a stream block by block: whole sealed blocks in order, cut at
+/// `sealedFileBlockSize()`. It finds the last block itself. The plaintext
+/// is verified as complete only once `finish()` succeeds. Takes a copy of
+/// the key; it refuses to read once that key's handle is released.
+#[wasm_bindgen]
+pub struct FileBlockReader {
+    handle: u32,
+    inner: block::BlockReader,
+}
+
+#[wasm_bindgen]
+impl FileBlockReader {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        key_handle: u32,
+        #[wasm_bindgen(unchecked_param_type = "BlockKind")] block_kind: &str,
+        object_id: &str,
+    ) -> Result<FileBlockReader, JsError> {
+        let kind = kind(block_kind)?;
+        let inner = with_key(key_handle, |k| {
+            Ok(block::BlockReader::new(k, kind, object_id))
+        })?;
+        Ok(Self {
+            handle: key_handle,
+            inner,
+        })
+    }
+
+    pub fn push(&mut self, sealed: &[u8]) -> Result<Vec<u8>, JsError> {
+        if !handles::contains(self.handle) {
+            return Err(unknown_handle());
+        }
+        self.inner
+            .push(sealed)
+            .map(|p| p.to_vec())
+            .map_err(core_err)
+    }
+
+    /// `DECRYPT_FAILED` unless the last block was opened: the stream was cut.
+    pub fn finish(&self) -> Result<(), JsError> {
+        self.inner.finish().map_err(core_err)
+    }
 }
 
 #[wasm_bindgen(js_name = sealFileBlocks)]
@@ -114,10 +167,13 @@ pub fn send_password_key(
     Ok(handles::insert(key))
 }
 
-/// What the server checks before it serves a password Send.
+/// What the server checks (as SHA-256) before it serves a password Send.
 #[wasm_bindgen(js_name = sendProof)]
-pub fn send_proof(password_key_handle: u32) -> Result<Vec<u8>, JsError> {
-    with_key(password_key_handle, |k| Ok(send::send_proof(k).to_vec()))
+pub fn send_proof(link_key: &[u8], password_key_handle: u32) -> Result<Vec<u8>, JsError> {
+    let link = key32(link_key)?;
+    with_key(password_key_handle, |k| {
+        Ok(send::send_proof(link, k).to_vec())
+    })
 }
 
 /// The content key of a Send from its link key and, for a password Send,
@@ -192,10 +248,12 @@ pub fn unwrap_submission_key(
     })
 }
 
+/// The largest integer a JS number holds exactly (2^53 - 1).
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
 /// The JS number `size` as a whole byte count.
 fn byte_count(size: f64) -> Result<u64, JsError> {
-    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
-    if size.fract() == 0.0 && (0.0..=MAX_SAFE).contains(&size) {
+    if size.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER as f64).contains(&size) {
         Ok(size as u64)
     } else {
         Err(core_err(CoreError::InvalidInput))
@@ -244,6 +302,10 @@ pub fn open_attachment_meta(
     let meta = with_key(item_key_handle, |k| {
         attachment::open_attachment_meta(k, envelope, item_id, attachment_id)
     })?;
+    // Checked before the handle exists, so a bad size leaves none behind.
+    if meta.size > MAX_SAFE_INTEGER {
+        return Err(core_err(CoreError::InvalidEnvelope));
+    }
     to_js(&JsAttachmentMeta {
         file_key_handle: handles::insert(meta.file_key),
         name: meta.name,
