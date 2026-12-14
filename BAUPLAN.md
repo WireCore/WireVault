@@ -552,7 +552,7 @@ wirevault run --env-file .env.tpl -- npm start # Referenzen in Env-Variablen auf
 wirevault inject -i config.tpl -o config.yml  # Referenzen in Dateien ersetzen
 wirevault ssh-agent                           # Headless-Agent
 wirevault generate [--words 5]
-wirevault breach check                         # Leak-Check des ganzen Vaults
+wirevault breach check                         # Leak-Check eines Passworts (umgesetzt v0.23: von stdin oder einer Abfrage; den ganzen Vault prüft die App)
 wirevault mcp                                  # MCP-Server über stdio
 ```
 - **Drei Betriebsarten:** (a) an die entsperrte Desktop-App angehängt (lokaler Socket, Freigabe in der App), (b) eigenständig mit Login und Master-Passwort, (c) Service-Konto per Token für CI und Server.

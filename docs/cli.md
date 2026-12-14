@@ -16,11 +16,12 @@ in [self-hosting.md](self-hosting.md#11-provisioner).
 
 Each release has a binary per platform: `wirevault-<version>-linux-x86_64`,
 `-linux-arm64`, `-windows-x86_64.exe`, `-macos-arm64` and `-macos-x86_64`.
-Rename it to `wirevault` (`wirevault.exe`) and put it on your `PATH`. The
-binaries are not code-signed yet (D24): on macOS remove the quarantine flag
+Rename it to `wirevault` (`wirevault.exe`), on Linux and macOS make it
+executable (`chmod +x wirevault`), and put it on your `PATH`. The binaries
+are not code-signed yet (D24): on macOS remove the quarantine flag
 (`xattr -d com.apple.quarantine wirevault`), on Windows SmartScreen may warn.
 The Linux binaries need glibc 2.35 or newer (Ubuntu 22.04). The image
-`wirecore/wirevault-cli` has the same binary.
+`wirecore/wirevault-cli` has the same CLI, built from source on Debian.
 
 Update the CLI and the desktop app together: the desktop mode needs the
 desktop app of the same release (an older app is not recognised and does
@@ -131,7 +132,10 @@ wirevault breach check          # reads the password from stdin or a prompt
 - `--field <name>=-` reads the value from a hidden prompt or stdin: never
   put a secret on the command line. A multi-line value (an SSH key) must be
   piped in (`--field key=- < id_ed25519`).
-- `item delete` moves the item to the trash.
+- `inject -o` refuses an existing output file (exit code 2); add `--force`
+  to replace it, e.g. when a script runs it again.
+- `item delete` moves the item to the trash. It asks first on a terminal;
+  without one (a script, CI) it needs `--yes`, else exit code 2.
 - `breach check` sends only 5 characters of the password's SHA-1 hash to
   the server.
 
