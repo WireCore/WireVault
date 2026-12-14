@@ -16,7 +16,7 @@ use desktop_ipc::{FieldRef, Ref};
 use wirevault_core::item::{Field, Item};
 
 use crate::api::Error;
-use crate::sync::View;
+use crate::sync::{Vault, View};
 
 pub const SCHEME: &str = "wv://";
 
@@ -122,14 +122,14 @@ impl Reference {
     }
 }
 
-struct Candidate<T> {
-    id: String,
-    name: Option<String>,
-    value: T,
+pub struct Candidate<T> {
+    pub id: String,
+    pub name: Option<String>,
+    pub value: T,
 }
 
 /// The candidate whose id is `part`, else the one named `part`.
-fn pick<T>(what: &str, part: &str, mut candidates: Vec<Candidate<T>>) -> Result<T, Error> {
+pub fn pick<T>(what: &str, part: &str, mut candidates: Vec<Candidate<T>>) -> Result<T, Error> {
     if let Some(i) = candidates.iter().position(|c| c.id == part) {
         return Ok(candidates.swap_remove(i).value);
     }
@@ -166,10 +166,35 @@ pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
     )
 }
 
-/// The id and the opened item `reference` names (its `field` unused).
-pub fn resolve_item(view: &View, reference: &Reference) -> Result<(String, Item), Error> {
+/// `--vault`: `<vault>` or `<org>/<vault>`, each part %-encoded as in a
+/// reference; a malformed one is a usage error.
+pub fn parse_vault(text: &str) -> Result<(Option<String>, String), Error> {
+    let usage = |why: &str| Error::Config(format!("{text:?} is not a vault: {why}"));
+    let mut parts = text
+        .split('/')
+        .map(|p| match decode(p) {
+            Some(p) if !p.is_empty() => Ok(p),
+            Some(_) => Err(usage("a part is empty")),
+            None => Err(usage("a part has a broken %-escape")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let vault = parts.pop().expect("split gives one part");
+    match parts.pop() {
+        org if parts.is_empty() => Ok((org, vault)),
+        _ => Err(usage(
+            "use <vault> or <org>/<vault> (encode / in a name as %2F)",
+        )),
+    }
+}
+
+/// The vault `org` and `vault` name, by the rules of a reference.
+pub fn resolve_vault<'a>(
+    view: &'a View,
+    org: Option<&str>,
+    vault: &str,
+) -> Result<&'a Vault, Error> {
     let mut vaults: Vec<_> = view.vaults().iter().collect();
-    if let Some(org) = &reference.org {
+    if let Some(org) = org {
         vaults.retain(|v| v.org_id.is_some());
         // An org id wins over an org name, as everywhere.
         if vaults.iter().any(|v| v.org_id.as_deref() == Some(org)) {
@@ -183,18 +208,25 @@ pub fn resolve_item(view: &View, reference: &Reference) -> Result<(String, Item)
             )));
         }
     }
-    let vault = pick(
+    pick(
         "vault",
-        &reference.vault,
+        vault,
         vaults
             .into_iter()
             .map(|v| Candidate {
                 id: v.id.clone(),
                 name: v.name.clone(),
-                value: v.id.as_str(),
+                value: v,
             })
             .collect(),
-    )?;
+    )
+}
+
+/// The id and the opened item `reference` names (its `field` unused).
+pub fn resolve_item(view: &View, reference: &Reference) -> Result<(String, Item), Error> {
+    let vault = resolve_vault(view, reference.org.as_deref(), &reference.vault)?
+        .id
+        .as_str();
 
     // By id without opening anything; by title every item of the vault is
     // opened. One that does not open is no candidate.

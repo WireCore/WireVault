@@ -10,6 +10,7 @@
 //! - `run`, `inject`: references resolved into a command's environment
 //!   (its output masked) or into a template; `item list|get`, `generate`,
 //!   `breach check`.
+//! - `item create|edit|delete`: writing, in standalone mode only.
 //! - `provision`: the organisation's provisioner (phase 2c2). It confirms the
 //!   `team_key` requests of members with team keys it opened itself. One log
 //!   line per event on stdout; never a key, token or envelope.
@@ -21,6 +22,7 @@ mod desktop;
 mod generate;
 mod inject;
 mod item;
+mod item_write;
 mod keyfile;
 mod keys;
 mod login;
@@ -149,7 +151,7 @@ enum Command {
         #[arg(long, requires = "output")]
         force: bool,
     },
-    /// Lists items or shows one.
+    /// Lists, shows, creates, changes or deletes items.
     #[command(subcommand)]
     Item(ItemCommand),
     /// Prints a random password (or passphrase), with the web app's
@@ -180,6 +182,51 @@ enum ItemCommand {
         #[arg(long)]
         reveal_private: bool,
     },
+    /// Creates an item and prints its id (standalone mode only).
+    Create {
+        /// The vault: its name or id, `<org>/<vault>` for an org vault
+        /// (encode `/` in a name as %2F). Needs the role write or manage.
+        #[arg(long)]
+        vault: String,
+        /// login, note, card, identity, sshKey or apiCredential.
+        #[arg(long = "type")]
+        kind: String,
+        #[arg(long)]
+        title: String,
+        #[command(flatten)]
+        fields: FieldArgs,
+    },
+    /// Changes the title or the named fields of an item, e.g. `wv://Vault/Item`
+    /// or its id; every other field stays as it is (standalone mode only).
+    Edit {
+        reference: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[command(flatten)]
+        fields: FieldArgs,
+    },
+    /// Moves an item to the trash, e.g. `wv://Vault/Item` or its id
+    /// (standalone mode only).
+    Delete {
+        reference: String,
+        /// Without asking; required when stdin is no terminal.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Args)]
+struct FieldArgs {
+    /// `<name>=<value>` sets the field with that id or label;
+    /// `<name>:<type>=<value>` adds a field labelled `<name>`. A value `-`
+    /// is read from a hidden prompt, or from stdin when that is no
+    /// terminal: never put a secret on the command line. Repeatable.
+    #[arg(long = "field", value_name = "NAME[:TYPE]=VALUE")]
+    field: Vec<String>,
+    /// The fields as a JSON object of `"<name>[:<type>]": <value>` from a
+    /// file, or `-` for stdin, instead of --field.
+    #[arg(long, value_name = "FILE", conflicts_with = "field")]
+    json: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -335,6 +382,35 @@ fn standalone(command: Command, insecure_http: bool, mode: Option<Mode>) -> Resu
             insecure_http,
             mode,
         ),
+        Command::Item(ItemCommand::Create {
+            vault,
+            kind,
+            title,
+            fields,
+        }) => item_write::create(
+            &config,
+            &vault,
+            &kind,
+            &title,
+            &fields.field,
+            fields.json.as_deref(),
+            mode,
+        ),
+        Command::Item(ItemCommand::Edit {
+            reference,
+            title,
+            fields,
+        }) => item_write::edit(
+            &config,
+            &reference,
+            title.as_deref(),
+            &fields.field,
+            fields.json.as_deref(),
+            mode,
+        ),
+        Command::Item(ItemCommand::Delete { reference, yes }) => {
+            item_write::delete(&config, &reference, yes, mode)
+        }
         Command::Generate(args) => generate::generate(
             args.passphrase.then(|| PassphraseOptions {
                 words: args.words,
