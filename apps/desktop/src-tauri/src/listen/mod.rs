@@ -8,15 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(all(test, unix))]
-pub use local_listen::fill;
+#[cfg(test)]
+pub use local_listen::MAX_QUEUED;
 #[cfg(any(windows, test))]
 pub use local_listen::pipe_name;
 #[cfg(unix)]
 pub use local_listen::socket_path;
 pub use local_listen::{IDLE, Peer, Queue, Running, start};
-#[cfg(test)]
-pub use local_listen::{MAX_CONNECTIONS, MAX_QUEUED};
+#[cfg(all(test, unix))]
+pub use local_listen::{MAX_CONNECTIONS, fill};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
