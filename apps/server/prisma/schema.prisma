@@ -214,6 +214,9 @@ model UserKeys {
   /// Automation accounts only: a manager who could open this key left or
   /// was demoted (first time); recreate the account.
   keyExposedAt DateTime?
+  /// Automation accounts only: the owner or admin who created it (no FK:
+  /// it outlives them); their departure flags the key.
+  createdById  String?
 }
 
 /// A key pair that is not the active one: `pending` (at most one per account,

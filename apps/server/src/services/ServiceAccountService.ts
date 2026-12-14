@@ -105,6 +105,7 @@ export async function create(
 						publicKey,
 						orgWrap: input.orgWrap.envelope,
 						orgWrapKeyId: orgKey.keyId,
+						createdById: callerUserId,
 					},
 				},
 			},

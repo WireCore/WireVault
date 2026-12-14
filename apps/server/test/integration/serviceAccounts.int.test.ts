@@ -121,6 +121,7 @@ test('owners and admins create service accounts; members and stale sessions are 
 		keyId: 1,
 		orgWrap: WRAP,
 		orgWrapKeyId: 1,
+		createdById: owner.id,
 	});
 	expect(Buffer.from(user.keys!.publicKey).toString('base64')).toBe(pub(7));
 	expect(user.memberships).toMatchObject([
