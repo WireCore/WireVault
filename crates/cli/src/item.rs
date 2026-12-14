@@ -50,7 +50,7 @@ fn vault_name(org: Option<&str>, name: Option<&str>, id: &str) -> String {
     org.map_or_else(|| name.to_owned(), |org| format!("{org}/{name}"))
 }
 
-fn vault_of(view: &View, vault_id: &str) -> String {
+pub fn vault_of(view: &View, vault_id: &str) -> String {
     let vault: Option<&Vault> = view.vaults().iter().find(|v| v.id == vault_id);
     vault.map_or_else(
         || vault_id.to_owned(),
@@ -276,7 +276,7 @@ pub fn get(
 }
 
 /// No control characters from a title or name on the terminal.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { '?' } else { c })
         .collect()

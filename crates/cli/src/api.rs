@@ -336,12 +336,41 @@ fn send(
     bearer: Option<&str>,
     body: Option<&Value>,
 ) -> Result<String, Error> {
+    let (status, text) = exchange(agent, method, url, bearer, None, body)?;
+    if (200..300).contains(&status) {
+        return Ok(text);
+    }
+    Err(http_error(status, &text))
+}
+
+/// `Error::Http` for an answer outside 2xx, with the code of its body.
+pub fn http_error(status: u16, text: &str) -> Error {
+    let code = serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v.get("code")?.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    Error::Http { status, code }
+}
+
+/// One request, with `If-Match: "<revision>"` if given; any status with its
+/// body.
+fn exchange(
+    agent: &Agent,
+    method: &str,
+    url: &str,
+    bearer: Option<&str>,
+    if_match: Option<u32>,
+    body: Option<&Value>,
+) -> Result<(u16, String), Error> {
     if STOP.load(Ordering::Relaxed) {
         return Err(Error::Other("stopped".into()));
     }
     let mut request = ureq::http::Request::builder().method(method).uri(url);
     if let Some(token) = bearer {
         request = request.header("authorization", format!("Bearer {token}"));
+    }
+    if let Some(revision) = if_match {
+        request = request.header("if-match", format!("\"{revision}\""));
     }
     let failed = |e: &dyn fmt::Display| Error::Other(format!("{method} {url} failed: {e}"));
     let response = match body {
@@ -362,14 +391,7 @@ fn send(
         .limit(256 * 1024 * 1024)
         .read_to_string()
         .map_err(|e| failed(&e))?;
-    if (200..300).contains(&status) {
-        return Ok(text);
-    }
-    let code = serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|v| v.get("code")?.as_str().map(str::to_owned))
-        .unwrap_or_default();
-    Err(Error::Http { status, code })
+    Ok((status, text))
 }
 
 /// The session of the provisioner: exchanged for the API token and proven
@@ -550,6 +572,26 @@ impl Api {
                 "the session has ended; run `wirevault login`".into(),
             )),
             other => other,
+        }
+    }
+
+    /// A write with `If-Match: "<revision>"` if given: every status comes
+    /// back with its body (a `409 S-CF` carries the server's state). A `401`
+    /// is [`Error::SignedOut`], as in [`Api::call`].
+    pub fn write(
+        &self,
+        method: &str,
+        path: &str,
+        if_match: Option<u32>,
+        body: Option<&Value>,
+    ) -> Result<(u16, String), Error> {
+        let url = format!("{}{path}", self.server);
+        let token = self.token.as_deref().map(|t| t.as_str());
+        match exchange(&self.agent, method, &url, token, if_match, body)? {
+            (401, _) => Err(Error::SignedOut(
+                "the session has ended; run `wirevault login`".into(),
+            )),
+            answer => Ok(answer),
         }
     }
 

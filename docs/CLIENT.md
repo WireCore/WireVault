@@ -2701,7 +2701,8 @@ session.
   `--insecure-http` or `WIREVAULT_INSECURE_HTTP=1`: `http` to any host (a
   compose service name such as `http://wirevault:3000`), with a warning on
   every call; credentials in the address and other schemes stay refused.
-- **Modes**, for `read`, `run`, `inject`, `item` and `status`: the token mode if `WIREVAULT_TOKEN`
+- **Modes**, for `read`, `run`, `inject`, `item list|get` and `status`
+  (writing: see below): the token mode if `WIREVAULT_TOKEN`
   is set; else the desktop mode if the [desktop socket](#desktop-socket)
   answers `hello` within its limits with `unlocked` and `integration` true;
   else standalone. A `WIREVAULT_TOKEN` that is not UTF-8 is exit code 2,
@@ -2821,6 +2822,74 @@ session.
   In the desktop mode each value is an approved `read` of the app (a
   `totp` as its current code), and `--reveal-private` on an item with an
   SSH key is exit code 6.
+- **Writing** (`item create`, `item edit`, `item delete`) works in the
+  standalone mode only: the desktop mode is exit code 6 ("writing is not
+  available through the desktop app; use `--mode standalone`"), as is the
+  token mode ("service accounts are read-only"), both before any request.
+  Each command syncs, then writes as the web app does (`stores/items.ts`),
+  with the same core functions. The vault needs the role `write` or
+  `manage` (else exit code 6 before any write); a `403` of the server is
+  exit code 6 too. A vault whose key is being rotated takes new content
+  only under the new key, and only once its link opened (`writeKey`);
+  otherwise, and for an item not moved to the new key yet, nothing is
+  written (exit code 1; the web app moves the item first). Data vaults
+  (templates, collections) are never a target: they are not among the
+  vaults the CLI sees (exit code 5). On `403 K-PR` the proof is repeated
+  once.
+- **Fields** for `create` and `edit`: `--field <name>=<value>` sets the
+  field whose id, else label, is `<name>`, by the rules of a reference (no
+  match or several: exit code 5, never a guess; a built-in field by its
+  id, e.g. `password`); `--field <name>:<type>=<value>` adds a field of
+  that type labelled `<name>` to the first section (types as the web
+  editor offers them: `text`, `concealed`, `url`, `email`, `phone`,
+  `number`, `multiline`, `totp`, `reference`, `date`, `monthYear`,
+  `boolean`, `address`, `sshKey`; `select` needs options, so not here).
+  The value `-` is read from a hidden prompt on a terminal, or else from
+  stdin (one line break at its end dropped; only one such value per call);
+  a `concealed`, `totp` or `sshKey` value given on the command line is
+  written with a warning on stderr. `--json <file>` (`-`: stdin) instead
+  of `--field` takes a JSON object of `"<name>[:<type>]": <value>`. Values
+  by type: a `boolean` `true` or `false`, an `address` a JSON object with
+  `street`, `city`, `postalCode`, `region` and `country`, a `select` one of
+  its options, an `sshKey` the key's text (private or public, imported by
+  core `ssh::import` as the web app's import; one with a passphrase is
+  exit code 2); in `--json` other non-string values go in as they are.
+  The whole item is then checked by the core (`to_json`, the web editor's
+  `validateItem`: dates `YYYY-MM-DD`, months `YYYY-MM`, limits); an
+  invalid one is exit code 2 and nothing is sent. A `passkey` field is
+  never set, changed or added (exit code 6); a `file` field or a type the
+  CLI does not know is exit code 2. Required fields of a custom template
+  are not checked (the CLI does not read templates).
+- **`wirevault item create --vault <vault> --type <type> --title <title>
+[--field …]… | [--json <file>]`**: `<vault>` is a name or id, `<org>/<vault>`
+  for an org vault (parts %-encoded as in a reference). `<type>` is a
+  built-in type (`login`, `note`, `card`, `identity`, `sshKey`,
+  `apiCredential`; else exit code 2), the item core `new_item` of it. The
+  CLI makes a UUIDv7 and a random item key, seals the item key with the
+  vault's current key (`seal_item_key`, AAD `item_key(vault, version)`) and
+  the item with the item key (`seal_item_blob`, AAD `item_blob(id, 1, 1)`),
+  and sends `POST /vaults/:id/items` with `id`, `itemKey`,
+  `itemKeyVersion: 1`, `vaultKeyVersion`, `schemaVersion: 1` and `data`.
+  stdout gets the new id.
+- **`wirevault item edit <wv://vault/item | id> [--title <title>]
+[--field …]… | [--json <file>]`** changes the title and the named fields
+  only; every other field, unknown keys and fields of types the CLI does
+  not know (a later client's, a custom template's) stay as they are. It
+  seals with the item's key and key version and sends `PUT /items/:id`
+  (`data`, `schemaVersion`) with `If-Match` the revision it read. On
+  `409 S-CF` it opens `current`, merges as in [Merging](#merging) (core
+  `merge(read, edit, current)`) and sends the merge once more with the
+  revision of `current`; as the web app, the edit wins a field both
+  changed, and stderr names those fields (the other value stays in the
+  item's history). A second `409`, or a `current` that is gone or does not
+  open, is exit code 1 and nothing more is written. Nothing on stdout.
+- **`wirevault item delete <wv://vault/item | id> [--yes]`** moves the
+  item to the trash as the web app does: `POST /items/:id/trash` with
+  `If-Match`. On a terminal it asks first (`y` or `yes`; anything else is
+  exit code 1, nothing deleted); without a terminal `--yes` is required,
+  else exit code 2 before any request. By id, an item that does not open
+  can be trashed too. A `409` is exit code 1: changed meanwhile, nothing
+  deleted.
 - **`wirevault generate`** prints a password from the core generator with
   the web app's defaults and bounds (`--length` 4–128, default 20;
   `--no-lower`, `--no-upper`, `--no-digits`, `--no-symbols`,

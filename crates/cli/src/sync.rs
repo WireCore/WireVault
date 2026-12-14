@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 use wirevault_core::crypto::Secret32;
-use wirevault_core::crypto::vault::open_vault_name;
+use wirevault_core::crypto::vault::{self as cv, open_vault_name};
 use wirevault_core::item::Item;
 
 use crate::api::{Api, Error};
@@ -61,7 +61,6 @@ pub struct ItemDto {
     pub vault_key_version: u32,
     pub schema_version: u32,
     pub data: Option<String>,
-    #[allow(dead_code)] // for T10 (edits)
     pub revision: u32,
     pub deleted_at: Option<String>,
     pub purged_at: Option<String>,
@@ -127,8 +126,13 @@ pub struct Vault {
     pub org_id: Option<String>,
     pub org_name: Option<String>,
     /// `read`, `write` or `manage`.
-    #[allow(dead_code)] // for T9/T10
     pub role: String,
+    /// The version of the vault's current key.
+    pub key_version: u32,
+    /// Whether new content may be sealed with the current key: no rotation
+    /// runs, or the link to the new key opened (`writable` in
+    /// `stores/items.ts`).
+    pub writable: bool,
 }
 
 /// What a sync gives: vaults, their keys, and the sealed items.
@@ -270,6 +274,9 @@ impl View {
                     .and_then(|o| dto.orgs.iter().find(|org| org.id == o))
                     .map(|org| org.name.clone()),
                 role: v.role.clone(),
+                key_version: v.key_version,
+                // Rotating and linked: the new key and the old one.
+                writable: v.rotating.is_none() || keys.len() == 2,
             });
             opened.insert(v.id.clone(), keys);
         }
@@ -295,6 +302,40 @@ impl View {
     /// The sealed items of a vault, not trashed.
     pub fn items<'a>(&'a self, vault_id: &'a str) -> impl Iterator<Item = &'a ItemDto> {
         self.items.iter().filter(move |i| i.vault_id == vault_id)
+    }
+
+    pub fn vault(&self, id: &str) -> Option<&Vault> {
+        self.vaults.iter().find(|v| v.id == id)
+    }
+
+    /// A sealed item, not trashed, of a vault this view opened.
+    pub fn item(&self, id: &str) -> Option<&ItemDto> {
+        self.items.iter().find(|i| i.id == id)
+    }
+
+    /// The key new content of a vault is sealed with, and its version: the
+    /// current one, only if [`Vault::writable`] (`writeKey` in
+    /// `stores/items.ts`).
+    pub fn write_key(&self, vault_id: &str) -> Option<(u32, &[u8; 32])> {
+        let vault = self.vault(vault_id).filter(|v| v.writable)?;
+        self.keys
+            .get(vault_id)?
+            .iter()
+            .find(|(version, _)| *version == vault.key_version)
+            .map(|(version, key)| (*version, &**key))
+    }
+
+    /// The item key of `i`, opened with the vault key of its version.
+    pub fn open_item_key(&self, i: &ItemDto) -> Result<Secret32, Error> {
+        let unreadable = || Error::Other(format!("item {} cannot be opened", i.id));
+        let key = self
+            .keys
+            .get(&i.vault_id)
+            .and_then(|keys| keys.iter().find(|(v, _)| *v == i.vault_key_version))
+            .ok_or_else(unreadable)?;
+        let item_key = i.item_key.as_deref().ok_or_else(unreadable)?;
+        cv::open_item_key(&key.1, item_key, &i.vault_id, i.vault_key_version)
+            .map_err(|_| unreadable())
     }
 
     /// Opens one item; [`Error::NotFound`] for an id this view does not have.
@@ -554,6 +595,7 @@ mod tests {
             "orgs": [], "vaults": [v],
             "items": [item("i1", "v1", &old, "Not yet"), rotated]
         });
+        let dto_text = dto.to_string();
         let view = View::open(
             serde_json::from_value(dto).unwrap(),
             &Unlocked::user(UID.into(), Zeroizing::new(account)),
@@ -561,5 +603,17 @@ mod tests {
         assert_eq!(view.vaults()[0].name.as_deref(), Some("Rotating"));
         assert_eq!(view.open_item("i1").unwrap().title, "Not yet");
         assert_eq!(view.open_item("i2").unwrap().title, "Rotated");
+        // New content goes under the linked new key only.
+        assert_eq!(view.write_key("v1").map(|(v, k)| (v, *k)), Some((2, new)));
+
+        // Without the link: readable as far as the old key goes, not writable.
+        let mut dto: Value = serde_json::from_str(&dto_text).unwrap();
+        dto["vaults"][0]["rotating"]["link"] = Value::Null;
+        let view = View::open(
+            serde_json::from_value(dto).unwrap(),
+            &Unlocked::user(UID.into(), Zeroizing::new(account)),
+        );
+        assert_eq!(view.open_item("i1").unwrap().title, "Not yet");
+        assert!(view.write_key("v1").is_none());
     }
 }

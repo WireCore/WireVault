@@ -56,24 +56,30 @@ pub fn check(config: &Config, forced: Option<Mode>) -> Result<(), Error> {
 }
 
 fn password() -> Result<Zeroizing<String>, Error> {
-    let password = if std::io::stdin().is_terminal() {
-        Zeroizing::new(
-            rpassword::prompt_password("Password to check: ")
-                .map_err(|e| Error::Other(format!("cannot read the password: {}", e.kind())))?,
-        )
-    } else {
-        let mut text = Zeroizing::new(String::new());
-        std::io::stdin()
-            .read_to_string(&mut text)
-            .map_err(|e| Error::Config(format!("cannot read the password: {}", e.kind())))?;
-        // One line break at the end is the line's, not the password's.
-        let end = text.strip_suffix('\n').unwrap_or(&text);
-        Zeroizing::new(end.strip_suffix('\r').unwrap_or(end).to_owned())
-    };
+    let password = read_secret("Password to check")?;
     if password.is_empty() {
         return Err(Error::Config("no password given".into()));
     }
     Ok(password)
+}
+
+/// A secret from a hidden prompt `<what>: ` on a terminal, else all of
+/// stdin without one line break at its end; never from the command line.
+pub fn read_secret(what: &str) -> Result<Zeroizing<String>, Error> {
+    if std::io::stdin().is_terminal() {
+        return rpassword::prompt_password(format!("{what}: "))
+            .map(Zeroizing::new)
+            .map_err(|e| Error::Other(format!("cannot read the value: {}", e.kind())));
+    }
+    let mut text = Zeroizing::new(String::new());
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|e| Error::Config(format!("cannot read the value: {}", e.kind())))?;
+    // One line break at the end is the line's, not the secret's.
+    let end = text.strip_suffix('\n').unwrap_or(&text);
+    Ok(Zeroizing::new(
+        end.strip_suffix('\r').unwrap_or(end).to_owned(),
+    ))
 }
 
 fn range(api: &Api, prefix: &str) -> Result<String, Error> {
