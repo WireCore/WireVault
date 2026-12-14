@@ -59,7 +59,7 @@ What `rmcp` would bring that the CLI does not need now: the HTTP transports, a c
 
 ## 3. Masking in `run` across buffer boundaries
 
-**Answer:** each output stream of the child (stdout, stderr) gets its own masker. It runs Aho-Corasick over all values (`MatchKind::LeftmostLongest`) and replaces each match with `<concealed by WireVault>`. As built (Phase 5 T9), it finds every occurrence, overlapping ones too, and masks their union: leftmost-longest let part of a value that overlaps another one show. Of each read it writes everything except the longest tail that is a proper prefix of some value. That tail waits for the next read; at the end of the stream it is written, masked if it is a whole value.
+**Answer:** each output stream of the child (stdout, stderr) gets its own masker. The spike ran Aho-Corasick over all values (`MatchKind::LeftmostLongest`) and replaced each match with `<concealed by WireVault>`. As built (Phase 5 T9), it uses the standard match kind with an overlapping search (`find_overlapping_iter`) and masks the union of all match spans: each run of bytes they cover becomes one marker, because leftmost-longest let part of a value that overlaps another one show. Of each read it writes everything except the longest tail that is a proper prefix of some value. That tail waits for the next read; at the end of the stream it is written, masked if it is a whole value.
 
 This is the sliding window from the plan, shrunk to what can still become a value: a match that starts before the held tail ends inside the buffer, so it is final. Ordinary output that cannot start a value is never delayed. A prompt that does not end in the start of a value appears at once. A secret split over two writes, even one byte at a time, is still masked.
 
