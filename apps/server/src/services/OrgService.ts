@@ -313,40 +313,11 @@ export async function assertNotSoleKeyHolder(
 /// Someone who held the org key lost it: the org key is stale, and so is
 /// every team key with an org wrap, while D36 is on every org vault with an
 /// org grant and every membership key ever wrapped to an org key (whatever
-/// the policy now: the holder could open the wrap while it existed). The
-/// holder could also open every automation account key (its org wrap), and
-/// may have kept tokens it minted: all automation tokens of the org end, and
-/// owners and admins mint new ones.
+/// the policy now: the holder could open the wrap while it existed).
 export async function orgKeyLost(tx: Tx, orgId: string) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) return;
 	await tx.orgKey.update({ where: { orgId }, data: { stale: true } });
-	const tokens = await tx.serviceToken.findMany({
-		where: {
-			kind: 'token',
-			revokedAt: null,
-			user: { serviceOrgId: orgId, serviceKind: 'automation' },
-		},
-		select: { id: true, userId: true },
-	});
-	if (tokens.length > 0) {
-		const ids = tokens.map((t) => t.id);
-		await tx.serviceToken.updateMany({
-			where: { id: { in: ids } },
-			data: { revokedAt: new Date() },
-		});
-		await tx.session.deleteMany({ where: { serviceTokenId: { in: ids } } });
-		for (const t of tokens) {
-			await record(tx, {
-				orgId,
-				actorUserId: null,
-				action: 'service_account.token.revoke',
-				targetType: 'user',
-				targetId: t.userId,
-				data: { tokenId: t.id, reason: 'org-key-lost' },
-			});
-		}
-	}
 	await tx.membershipKey.updateMany({
 		where: { orgId, recoveryOrgKeyId: { not: null } },
 		data: { stale: true },
@@ -366,6 +337,62 @@ export async function orgKeyLost(tx: Tx, orgId: string) {
 			grants: { some: { granteeType: 'org', granteeId: orgId } },
 		});
 	}
+}
+
+/// An owner or admin left the organisation or was demoted (whether or not
+/// they held the org key): the automation tokens they made end (they saw
+/// the secrets), and the account keys they could open count as exposed:
+/// those they created and, with `heldOrgKey`, every one with an org wrap.
+/// Managers then mint new tokens or recreate the accounts.
+export async function managerLeft(
+	tx: Tx,
+	member: MemberRef,
+	heldOrgKey: boolean
+) {
+	const { organizationId: orgId, userId } = member;
+	const automation = { serviceOrgId: orgId, serviceKind: 'automation' };
+	const tokens = await tx.serviceToken.findMany({
+		where: {
+			createdById: userId,
+			kind: 'token',
+			revokedAt: null,
+			user: automation,
+		},
+		select: { id: true, userId: true },
+	});
+	if (tokens.length > 0) {
+		const ids = tokens.map((t) => t.id);
+		await tx.serviceToken.updateMany({
+			where: { id: { in: ids } },
+			data: { revokedAt: new Date() },
+		});
+		await tx.session.deleteMany({ where: { serviceTokenId: { in: ids } } });
+		for (const t of tokens) {
+			await record(tx, {
+				orgId,
+				actorUserId: null,
+				action: 'service_account.token.revoke',
+				targetType: 'user',
+				targetId: t.userId,
+				data: { tokenId: t.id, reason: 'creator-left' },
+			});
+		}
+	}
+	const created = await tx.auditEvent.findMany({
+		where: { orgId, action: 'service_account.create', actorUserId: userId },
+		select: { targetId: true },
+	});
+	await tx.userKeys.updateMany({
+		where: {
+			keyExposedAt: null,
+			user: automation,
+			OR: [
+				{ userId: { in: created.map((e) => e.targetId!) } },
+				...(heldOrgKey ? [{ orgWrap: { not: null } }] : []),
+			],
+		},
+		data: { keyExposedAt: new Date() },
+	});
 }
 
 /// 409 T-LK if the member is the last holder of any team key of the
@@ -426,6 +453,11 @@ async function revokeMember(tx: Tx, member: MemberRef) {
 	}
 	const revoked = await tx.orgKeyGrant.deleteMany({ where: { memberId } });
 	if (revoked.count > 0) await orgKeyLost(tx, orgId);
+	// Gone already when `releaseAfter` runs: `release` did this before.
+	const row = await tx.member.findUnique({ where: { id: memberId } });
+	if (row && isManager(row.role)) {
+		await managerLeft(tx, member, revoked.count > 0);
+	}
 	await tx.membershipKey.deleteMany({ where: { memberId } });
 }
 
@@ -551,6 +583,7 @@ async function demote(tx: Tx, member: MemberRef, actorUserId: string | null) {
 	const revoked = await tx.orgKeyGrant.deleteMany({
 		where: { memberId: member.id },
 	});
+	await managerLeft(tx, member, revoked.count > 0);
 	if (revoked.count > 0) {
 		await orgKeyLost(tx, orgId);
 		await record(tx, {

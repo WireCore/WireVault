@@ -169,6 +169,8 @@ export async function list(callerUserId: string, orgId: string) {
 			name: a.name,
 			createdAt: a.createdAt,
 			publicKey: a.keys && toBase64(a.keys.publicKey),
+			// A manager who could open the key left: recreate the account.
+			keyExposedAt: a.keys?.keyExposedAt ?? null,
 			// The account key for sealing to a new token, while one exists.
 			orgWrap: a.keys?.orgWrap
 				? { orgKeyId: a.keys.orgWrapKeyId, envelope: a.keys.orgWrap }
@@ -260,6 +262,7 @@ export async function createToken(
 					expiresAt,
 					wrappedKey: input.wrappedKey,
 					name: input.name ?? null,
+					createdById: callerUserId,
 				},
 			})
 			.catch((error: unknown) => {

@@ -578,13 +578,51 @@ test('automation accounts are local: the snapshot, the read-only end and org.res
 		})
 	);
 	await deliver(event('org.suspended', { company: 'c1' }));
-	await deliver(event('org.resumed', { company: 'c1' }));
-	expect(await synced()).toBe(200);
-
-	await deliver(event('org.suspended', { company: 'c1' }));
 	expect(await expireReadOnly(new Date(Date.now() + 31 * DAY))).toBe(1);
 	expect((await memberRow(orgId, alice)).dormantAt).not.toBeNull();
+	await deliver(event('org.resumed', { company: 'c1' }));
+
+	// The read-only end is temporary: alice's token and the key stay.
 	expect((await memberRow(orgId, service)).dormantAt).toBeNull();
+	expect(
+		await prisma.serviceToken.findUniqueOrThrow({ where: { id: token.id } })
+	).toMatchObject({ revokedAt: null });
+	expect(
+		await prisma.userKeys.findUniqueOrThrow({
+			where: { userId: service.id },
+		})
+	).toMatchObject({ keyExposedAt: null });
+	expect(await synced()).toBe(200);
+});
+
+test('a revoked admin ends the automation tokens they made; a suspended one does not', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
+	const bob = await person('bob', co('c1', 'admin'));
+	const carol = await person('carol', co('c1', 'admin'));
+	const service = await createServiceAccount(alice, orgId);
+	const tokenOf = async (who: Who) => {
+		const token = newToken();
+		expect(
+			(await createToken(who, orgId, service.id, token.body)).statusCode
+		).toBe(201);
+		return token.id;
+	};
+	const ofBob = await tokenOf(bob);
+	const ofCarol = await tokenOf(carol);
+	const revokedAt = async (id: string) =>
+		(await prisma.serviceToken.findUniqueOrThrow({ where: { id } }))
+			.revokedAt;
+
+	await deliver(event('account.suspended', { account: 'bob' }));
+	await deliver(
+		event('membership.revoked', { company: 'c1', account: 'carol' })
+	);
+
+	expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
+	expect(await revokedAt(ofBob)).toBeNull();
+	expect(await revokedAt(ofCarol)).not.toBeNull();
 });
 
 test('same id twice is ignored', async () => {
