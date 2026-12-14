@@ -4,6 +4,8 @@
 //!   unlock (standalone mode). Messages on stderr; stdout carries only what a
 //!   command outputs, a secret only in `unlock`'s export line. Exit codes:
 //!   [`api::cli_exit_code`].
+//! - `read`: one value of a `wv://` reference on stdout, nothing else; in
+//!   standalone mode or, with `WIREVAULT_TOKEN`, as an automation account.
 //! - `provision`: the organisation's provisioner (phase 2c2). It confirms the
 //!   `team_key` requests of members with team keys it opened itself. One log
 //!   line per event on stdout; never a key, token or envelope.
@@ -15,11 +17,12 @@ mod keys;
 mod login;
 mod mode;
 mod provision;
+mod read;
+mod reference;
 mod session;
 mod status;
-// The view later commands read through (T7–T12).
-#[allow(dead_code)]
 mod sync;
+mod token;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -84,6 +87,17 @@ enum Command {
     /// Shows mode, server and whether the CLI is signed in and unlocked;
     /// exit code 0 unlocked, 3 not signed in, 4 locked.
     Status,
+    /// Prints the value a reference names, e.g. `wv://Vault/Item/password`
+    /// (`wv://Org/Vault/Item/field` for an org vault). Encode `/`, `?` and
+    /// `%` in a name (`%2F`, `%3F`, `%25`); `?attribute=totp` gives the
+    /// current one-time code. A line break follows only on a terminal.
+    /// With WIREVAULT_TOKEN (and WIREVAULT_SERVER) as an automation account.
+    Read {
+        reference: String,
+        /// For an SSH key: the private key instead of the public key.
+        #[arg(long)]
+        reveal_private: bool,
+    },
     /// Confirms team key requests of the organisation's members.
     Provision(Provision),
 }
@@ -148,6 +162,10 @@ fn standalone(command: Command, insecure_http: bool) -> Result<(), Error> {
             raw,
         } => session::unlock(&config, password_stdin, raw),
         Command::Lock => session::lock(&config),
+        Command::Read {
+            reference,
+            reveal_private,
+        } => read::read(&config, &reference, reveal_private, insecure_http),
         Command::Status => {
             let token = std::env::var("WIREVAULT_TOKEN").ok();
             status::status(&config, Mode::detect(token.as_deref()))

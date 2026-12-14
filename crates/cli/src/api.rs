@@ -34,8 +34,10 @@ pub enum Error {
     SignedOut(String),
     /// No unlocked session in this shell: exit code 4.
     Locked(String),
-    /// No such vault or item: exit code 5.
+    /// No such vault or item, or more than one: exit code 5.
     NotFound(String),
+    /// Refused by a rule of the CLI (a passkey): exit code 6.
+    Denied(String),
 }
 
 impl fmt::Display for Error {
@@ -45,7 +47,8 @@ impl fmt::Display for Error {
             | Error::Other(message)
             | Error::SignedOut(message)
             | Error::Locked(message)
-            | Error::NotFound(message) => f.write_str(message),
+            | Error::NotFound(message)
+            | Error::Denied(message) => f.write_str(message),
             Error::Http { status, code } => write!(f, "server answered {status} {code}"),
         }
     }
@@ -75,7 +78,7 @@ pub fn cli_exit_code(error: &Error) -> u8 {
         Error::SignedOut(_) | Error::Http { status: 401, .. } => 3,
         Error::Locked(_) => 4,
         Error::NotFound(_) | Error::Http { status: 404, .. } => 5,
-        Error::Http { status: 403, .. } => 6,
+        Error::Denied(_) | Error::Http { status: 403, .. } => 6,
         Error::Http { .. } | Error::Other(_) => 1,
     }
 }
@@ -623,6 +626,7 @@ mod tests {
         assert_eq!(cli_exit_code(&Error::NotFound("x".into())), 5);
         assert_eq!(cli_exit_code(&http(404)), 5);
         assert_eq!(cli_exit_code(&http(403)), 6);
+        assert_eq!(cli_exit_code(&Error::Denied("x".into())), 6);
         assert_eq!(cli_exit_code(&http(500)), 1);
         // The provisioner keeps running on them.
         assert_eq!(exit_code(&Error::Locked("x".into())), None);

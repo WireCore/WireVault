@@ -1,0 +1,189 @@
+//! `wirevault read wv://…`: exactly one value on stdout, with a line break
+//! only when stdout is a terminal. The reference is checked, the vaults
+//! synced and the value made whole before the first byte goes out: an error
+//! prints nothing on stdout.
+//!
+//! Field rules (standalone and token mode): a passkey never (exit code 6); a
+//! `totp` field gives its stored secret, with `?attribute=totp` its current
+//! code; an `sshKey` its public key, the private key only with
+//! `--reveal-private`; other values that are not text as their JSON.
+
+use std::io::{IsTerminal, Write};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+use wirevault_core::item::Field;
+use wirevault_core::totp;
+use zeroize::Zeroizing;
+
+use crate::api::Error;
+use crate::config::Config;
+use crate::mode;
+use crate::reference::{self, Reference};
+
+pub fn read(
+    config: &Config,
+    text: &str,
+    reveal_private: bool,
+    insecure_http: bool,
+) -> Result<(), Error> {
+    let reference = Reference::parse(text)?;
+    let value = {
+        // A token session ends when this block does.
+        let (view, _session) = mode::view(config, insecure_http)?;
+        let field = reference::resolve(&view, &reference)?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        value_of(&field, reference.totp, reveal_private, now)?
+    };
+    let mut out = std::io::stdout().lock();
+    let newline = if out.is_terminal() { "\n" } else { "" };
+    out.write_all(value.as_bytes())
+        .and_then(|()| out.write_all(newline.as_bytes()))
+        .and_then(|()| out.flush())
+        .map_err(|e| Error::Other(format!("cannot write the value: {}", e.kind())))
+}
+
+/// The text `read` prints for `field`; `now` in Unix seconds for a code.
+pub fn value_of(
+    field: &Field,
+    totp_code: bool,
+    reveal_private: bool,
+    now: u64,
+) -> Result<Zeroizing<String>, Error> {
+    let text = |key: Option<&str>| {
+        let value = field.value.as_ref();
+        match key.map_or(value, |k| value.and_then(|v| v.get(k))) {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+        }
+    };
+    if field.r#type == "passkey" {
+        return Err(Error::Denied(
+            "a passkey never leaves WireVault: its private key cannot be read".into(),
+        ));
+    }
+    if totp_code {
+        if field.r#type != "totp" {
+            return Err(Error::Config(format!(
+                "?attribute=totp needs a one-time password field; {:?} is a {} field",
+                field.id, field.r#type
+            )));
+        }
+        let secret = Zeroizing::new(text(None));
+        let params = totp::parse(&secret).map_err(|_| {
+            Error::Other("the field holds no valid one-time password secret".into())
+        })?;
+        return Ok(Zeroizing::new(totp::code(&params, now).code));
+    }
+    if field.r#type == "sshKey" {
+        if !reveal_private {
+            return Ok(Zeroizing::new(text(Some("publicKey"))));
+        }
+        let private = Zeroizing::new(text(Some("privateKey")));
+        if private.is_empty() {
+            return Err(Error::NotFound(
+                "not_found: the SSH key has no private key stored".into(),
+            ));
+        }
+        return Ok(private);
+    }
+    Ok(Zeroizing::new(text(None)))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::api::cli_exit_code;
+
+    fn field(r#type: &str, value: Value) -> Field {
+        serde_json::from_value(json!({
+            "id": "f1", "type": r#type, "role": null, "label": null, "value": value
+        }))
+        .unwrap()
+    }
+
+    fn ok(f: &Field, totp: bool, reveal: bool) -> String {
+        value_of(f, totp, reveal, 59).unwrap().to_string()
+    }
+
+    fn code(f: &Field, totp: bool, reveal: bool) -> u8 {
+        cli_exit_code(&value_of(f, totp, reveal, 59).unwrap_err())
+    }
+
+    // RFC 6238 appendix B: the SHA-1 seed "12345678901234567890", T = 59.
+    const SEED: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+    #[test]
+    fn a_passkey_never_comes_out() {
+        let passkey = field(
+            "passkey",
+            json!({ "credentialId": "x", "privateKey": "secret" }),
+        );
+        for (totp, reveal) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(code(&passkey, totp, reveal), 6);
+        }
+    }
+
+    #[test]
+    fn totp_gives_the_seed_or_with_the_attribute_the_current_code() {
+        let f = field("totp", json!(SEED));
+        assert_eq!(ok(&f, false, false), SEED);
+        let uri = field(
+            "totp",
+            json!(format!("otpauth://totp/X:me?secret={SEED}&digits=8")),
+        );
+        assert_eq!(ok(&uri, true, false), "94287082");
+        assert_eq!(ok(&f, true, false), "287082");
+        // A field without a valid secret: no code.
+        assert_eq!(code(&field("totp", json!("not base32!")), true, false), 1);
+        assert_eq!(code(&field("totp", json!("")), true, false), 1);
+        // The attribute on another field is a usage error.
+        assert_eq!(code(&field("concealed", json!(SEED)), true, false), 2);
+    }
+
+    #[test]
+    fn an_ssh_key_gives_its_private_key_only_when_asked() {
+        let key = field(
+            "sshKey",
+            json!({
+                "privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n",
+                "publicKey": "ssh-ed25519 AAAA me", "fingerprint": "SHA256:x", "keyType": "ed25519", "comment": "me"
+            }),
+        );
+        assert_eq!(ok(&key, false, false), "ssh-ed25519 AAAA me");
+        assert!(ok(&key, false, true).starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
+        let public_only = field(
+            "sshKey",
+            json!({ "privateKey": null, "publicKey": "ssh-ed25519 B" }),
+        );
+        assert_eq!(ok(&public_only, false, false), "ssh-ed25519 B");
+        assert_eq!(code(&public_only, false, true), 5);
+    }
+
+    #[test]
+    fn other_values_as_text_or_json() {
+        assert_eq!(
+            ok(&field("concealed", json!("hunter2")), false, false),
+            "hunter2"
+        );
+        // --reveal-private changes nothing for other fields.
+        assert_eq!(
+            ok(&field("concealed", json!("hunter2")), false, true),
+            "hunter2"
+        );
+        assert_eq!(ok(&field("boolean", json!(true)), false, false), "true");
+        assert_eq!(
+            ok(&field("address", json!({ "city": "Köln" })), false, false),
+            r#"{"city":"Köln"}"#
+        );
+        assert_eq!(ok(&field("text", Value::Null), false, false), "");
+        let mut absent = field("x-later", Value::Null);
+        absent.value = None;
+        assert_eq!(ok(&absent, false, false), "");
+    }
+}
