@@ -19,6 +19,8 @@ export const VERSION_FILES = [
 	'crates/core/Cargo.toml',
 	'crates/core-wasm/Cargo.toml',
 	'crates/desktop-ipc/Cargo.toml',
+	'crates/local-listen/Cargo.toml',
+	'crates/ssh-agent-proto/Cargo.toml',
 ];
 
 // Same pattern as the release tag trigger (no "v").
