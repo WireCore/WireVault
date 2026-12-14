@@ -26,6 +26,7 @@ fn main() -> ExitCode {
             Some(Op::Read {
                 item_id: item.into(),
                 field_id: field.into(),
+                purpose: None,
             }),
         ),
         _ => {

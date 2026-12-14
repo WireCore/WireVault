@@ -176,7 +176,9 @@ is left alone and reported.
 
 Each `list` and `read` asks: "Einmal", "Bis zum Sperren" (that program and
 request type until the vault locks; for `read` only fields of the same item)
-or "Ablehnen". A passkey's private key is never handed out; an SSH key field
+or "Ablehnen". A `read` from the CLI's MCP server (`wirevault mcp`, for an
+AI assistant) asks every time: it offers no "Bis zum Sperren", and no earlier
+grant answers it. A passkey's private key is never handed out; an SSH key field
 gives its public key only, a TOTP field its current six-digit code, never its
 secret. The protocol (JSON lines, at most 64 KiB per request) is in
 [CLIENT.md](CLIENT.md#desktop-socket); the crate `crates/desktop-ipc` has the

@@ -50,8 +50,15 @@ pub fn append(dir: &Path, entry: &Entry) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    let mut file = options.open(dir.join(FILE))?;
+    // Also a file that existed with a wider mode.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     // One write per line: appends of two servers do not interleave.
     let mut text = line.to_string();
     text.push('\n');
-    options.open(dir.join(FILE))?.write_all(text.as_bytes())
+    file.write_all(text.as_bytes())
 }

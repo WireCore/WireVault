@@ -11,6 +11,7 @@
 //! it came in under as well.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use desktop_ipc::client::{self, Client, Hello};
@@ -27,6 +28,14 @@ const CLIENT: &str = "wirevault-cli";
 const CONNECT: Duration = Duration::from_secs(2);
 /// `hello` needs no approval: the app answers at once.
 const HELLO: Duration = Duration::from_secs(5);
+
+/// Set by `wirevault mcp`: every `read` of this process names `purpose:
+/// "mcp"`, so the app asks for each one (no grant until lock).
+static MCP: AtomicBool = AtomicBool::new(false);
+
+pub fn for_mcp() {
+    MCP.store(true, Ordering::Relaxed);
+}
 
 /// A connection to an unlocked desktop app with the integration on.
 pub struct Attached {
@@ -70,6 +79,7 @@ fn attach_at(address: &Path) -> Result<Attached, Error> {
     let (client, hello) = runtime
         .block_on(async {
             let mut client = Client::connect(address, CONNECT).await?;
+            client.set_purpose(MCP.load(Ordering::Relaxed).then_some("mcp"));
             client.set_timeout(HELLO);
             let hello = client.hello(CLIENT).await?;
             Ok::<_, client::Error>((client, hello))

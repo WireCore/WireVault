@@ -6,15 +6,16 @@
 //! carries nothing but answers; notes go to stderr. Methods: `initialize`
 //! (answered with [`PROTOCOL`], the version the spike validated), `ping`,
 //! `tools/list`, `tools/call`. Notifications (no `id`) get no answer, an
-//! answer of the client is ignored. A line that is no JSON is `-32700`,
-//! JSON that is no request `-32600`, an unknown method `-32601`, an unknown
+//! answer of the client is ignored. A line that is no JSON is `-32700`;
+//! JSON that is no request, an `id` that is no string or number, and a line
+//! over 1 MiB (skipped) are `-32600`; an unknown method `-32601`, an unknown
 //! tool or bad arguments `-32602`; the server keeps running. Requests are
 //! answered one after another.
 
 mod audit;
 mod tools;
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
 use serde_json::{Value, json};
 
@@ -23,6 +24,8 @@ use crate::mode::Mode;
 
 /// The MCP version this server speaks; every `initialize` gets it.
 pub const PROTOCOL: &str = "2025-06-18";
+/// The longest line taken, without its `\n`; a longer one is skipped.
+const MAX_LINE: usize = 1 << 20;
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -44,6 +47,14 @@ pub struct Server {
 
 /// Serves stdin and stdout until stdin ends.
 pub fn run(insecure_http: bool, forced: Option<Mode>) -> Result<(), Error> {
+    // Not readable by the commands it runs (`/proc/<pid>/environ` holds
+    // WIREVAULT_SESSION or WIREVAULT_TOKEN); an exec'd command is dumpable
+    // again.
+    #[cfg(target_os = "linux")]
+    if let Err(e) = nix::sys::prctl::set_dumpable(false) {
+        eprintln!("warning: cannot hide this process's environment from its commands: {e}");
+    }
+    crate::desktop::for_mcp();
     let mut server = Server::new(insecure_http, forced);
     eprintln!("WireVault MCP server: waiting for requests on stdin");
     serve(io::stdin().lock(), io::stdout().lock(), &mut server)
@@ -68,6 +79,16 @@ impl Server {
             return Some(failed(Value::Null, INVALID_REQUEST, "not a request".into()));
         };
         let id = object.get("id").cloned();
+        if id
+            .as_ref()
+            .is_some_and(|id| !id.is_string() && !id.is_number())
+        {
+            return Some(failed(
+                Value::Null,
+                INVALID_REQUEST,
+                "an id is a string or a number".into(),
+            ));
+        }
         let Some(method) = object.get("method").and_then(Value::as_str) else {
             // An answer of the client: this server asks nothing.
             if object.contains_key("result") || object.contains_key("error") {
@@ -123,20 +144,55 @@ fn failed(id: Value, code: i64, message: String) -> Value {
 }
 
 /// Answers each line of `input` on `output` until `input` ends.
-pub fn serve(input: impl BufRead, mut output: impl Write, server: &mut Server) -> io::Result<()> {
-    for line in input.split(b'\n') {
-        let line = line?;
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
+pub fn serve(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    server: &mut Server,
+) -> io::Result<()> {
+    loop {
+        let mut line = Vec::new();
+        if (&mut input)
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut line)?
+            == 0
+        {
+            return Ok(());
         }
-        if let Some(answer) = server.handle(&line) {
+        let answer = if line.len() > MAX_LINE && line.last() != Some(&b'\n') {
+            skip_line(&mut input)?;
+            Some(failed(
+                Value::Null,
+                INVALID_REQUEST,
+                format!("a line over {MAX_LINE} bytes"),
+            ))
+        } else if line.iter().all(u8::is_ascii_whitespace) {
+            None
+        } else {
+            server.handle(&line)
+        };
+        if let Some(answer) = answer {
             let mut text = serde_json::to_vec(&answer).expect("an answer serializes");
             text.push(b'\n');
             output.write_all(&text)?;
             output.flush()?;
         }
     }
-    Ok(())
+}
+
+/// Drops `input` up to and with the next `\n`.
+fn skip_line(input: &mut impl BufRead) -> io::Result<()> {
+    loop {
+        let buf = input.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(());
+        }
+        if let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            input.consume(i + 1);
+            return Ok(());
+        }
+        let n = buf.len();
+        input.consume(n);
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +265,9 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_item_metadata","arguments":{"reference":7}}}"#,
             r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{}}"#,
             r#"{"jsonrpc":"2.0","id":9,"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":[1],"method":"ping"}"#,
             r#"{"jsonrpc":"2.0","id":10,"method":"ping"}"#,
         ]);
         let codes: Vec<(Value, i64)> = answers
@@ -226,7 +285,36 @@ mod tests {
                 (json!(6), INVALID_PARAMS),
                 (json!(7), INVALID_PARAMS),
                 (json!(8), INVALID_PARAMS),
+                (Value::Null, INVALID_REQUEST),
+                (Value::Null, INVALID_REQUEST),
+                (Value::Null, INVALID_REQUEST),
                 (json!(10), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_over_the_limit_is_skipped_and_one_at_it_is_taken() {
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let at = format!("{ping}{}", " ".repeat(MAX_LINE - ping.len()));
+        let over = format!("{ping}{}", " ".repeat(MAX_LINE + 1 - ping.len()));
+        let answers = session(&[
+            &over,
+            &at,
+            &"x".repeat(3 * MAX_LINE),
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+        ]);
+        let codes: Vec<(Value, i64)> = answers
+            .iter()
+            .map(|a| (a["id"].clone(), a["error"]["code"].as_i64().unwrap_or(0)))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                (Value::Null, INVALID_REQUEST),
+                (json!(1), 0),
+                (Value::Null, INVALID_REQUEST),
+                (json!(2), 0),
             ]
         );
     }
