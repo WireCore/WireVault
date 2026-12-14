@@ -17,8 +17,9 @@ export type MemberDto = {
 	orgKeyGranted: boolean;
 	// Only filled for owners and admins.
 	recovery: boolean;
-	// The provisioner: a service account, no person.
+	// A service account, no person: the provisioner or an automation account.
 	service: boolean;
+	serviceKind: 'provisioner' | 'automation' | null;
 };
 export type InvitationDto = {
 	id: string;

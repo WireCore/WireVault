@@ -16,6 +16,7 @@
 	import { useOrgErrorText } from './errorText';
 	import Fingerprint from './Fingerprint.vue';
 	import ProvisionerSettings from './ProvisionerSettings.vue';
+	import ServiceAccounts from './ServiceAccounts.vue';
 	import TemplateList from '../types/TemplateList.vue';
 
 	const props = defineProps<{ org: OrgInfo }>();
@@ -200,6 +201,11 @@
 			v-if="org.role !== 'member' && !desktop"
 			:org-id="org.id"
 			@changed="emit('changed')"
+		/>
+
+		<ServiceAccounts
+			v-if="org.role !== 'member' && !desktop"
+			:org-id="org.id"
 		/>
 
 		<div class="flex flex-col gap-2">

@@ -315,6 +315,35 @@ export const useRotationStore = defineStore('rotation', () => {
 			const vaultOrgGrants = info.orphaned
 				? []
 				: await rewrapVaults(orgId, info.vaults, pair.publicKey, mine);
+			// Every automation account key moves to the new org key: only a
+			// holder of the old one gets here (an orphaned rekey lists none).
+			const serviceAccountWraps: {
+				accountId: string;
+				envelope: string;
+			}[] = [];
+			for (const a of info.serviceAccounts) {
+				if (a.orgKeyId !== opened?.keyId)
+					throw new Error('ROTATION_KEY_MISSING');
+				const account = await crypto.unwrapServiceAccountKey(
+					opened.handle,
+					a.envelope,
+					orgId,
+					a.orgKeyId
+				);
+				try {
+					serviceAccountWraps.push({
+						accountId: a.accountId,
+						envelope: await crypto.wrapServiceAccountKey(
+							account,
+							pair.publicKey,
+							orgId,
+							info.toKeyId
+						),
+					});
+				} finally {
+					release(account);
+				}
+			}
 			alive(mine);
 			await proven(() =>
 				rotationApi.rekey(orgId, {
@@ -323,6 +352,7 @@ export const useRotationStore = defineStore('rotation', () => {
 					grants,
 					teamOrgGrants,
 					vaultOrgGrants,
+					serviceAccountWraps,
 				})
 			).catch((error: unknown) =>
 				movedOn(error, async () => {

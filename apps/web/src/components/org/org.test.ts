@@ -30,6 +30,9 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	confirm: ui.confirm,
 }));
 vi.mock('@wirevault/client/lib/orgApi', () => org);
+vi.mock('@wirevault/client/lib/serviceAccountApi', () => ({
+	listServiceAccounts: vi.fn(),
+}));
 vi.mock('../../lib/authClient', () => ({ authClient: auth }));
 vi.mock('../../lib/reauth', () => ({ reauthenticate }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({}));

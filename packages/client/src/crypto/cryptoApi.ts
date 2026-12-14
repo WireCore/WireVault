@@ -10,6 +10,7 @@ import type {
 	ImportResultJs,
 	ItemJs,
 	NewKeyPair,
+	NewServiceToken,
 	PassphraseOptionsJs,
 	PasswordOptionsJs,
 	RecoveryCodeJs,
@@ -299,6 +300,51 @@ export function createCryptoApi(call: Call) {
 				keyId,
 				granteeType,
 				granteeId
+			),
+		// Automation service accounts: a fresh token (`tokenId` a UUID) for
+		// the account key, the key opened from a token, and its org wrap.
+		newServiceToken: (account: number, tokenId: string) =>
+			run<NewServiceToken>('newServiceToken', account, tokenId),
+		openServiceToken: (token: string, wrappedKey: string) =>
+			run<number>('openServiceToken', token, wrappedKey),
+		wrapServiceAccountKey: (
+			account: number,
+			orgPublic: Uint8Array,
+			orgId: string,
+			orgKeyId: number
+		) =>
+			run<string>(
+				'wrapServiceAccountKey',
+				account,
+				orgPublic,
+				orgId,
+				orgKeyId
+			),
+		unwrapServiceAccountKey: (
+			orgKey: number,
+			envelope: string,
+			orgId: string,
+			orgKeyId: number
+		) =>
+			run<number>(
+				'unwrapServiceAccountKey',
+				orgKey,
+				envelope,
+				orgId,
+				orgKeyId
+			),
+		wrapServiceMembershipKey: (
+			membership: number,
+			accountPublic: Uint8Array,
+			orgId: string,
+			keyId: number
+		) =>
+			run<string>(
+				'wrapServiceMembershipKey',
+				membership,
+				accountPublic,
+				orgId,
+				keyId
 			),
 		fingerprint: (publicKey: Uint8Array) =>
 			run<string>('fingerprint', publicKey),
