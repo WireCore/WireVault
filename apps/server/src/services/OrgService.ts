@@ -378,16 +378,12 @@ export async function managerLeft(
 			});
 		}
 	}
-	const created = await tx.auditEvent.findMany({
-		where: { orgId, action: 'service_account.create', actorUserId: userId },
-		select: { targetId: true },
-	});
 	await tx.userKeys.updateMany({
 		where: {
 			keyExposedAt: null,
 			user: automation,
 			OR: [
-				{ userId: { in: created.map((e) => e.targetId!) } },
+				{ createdById: userId },
 				...(heldOrgKey ? [{ orgWrap: { not: null } }] : []),
 			],
 		},

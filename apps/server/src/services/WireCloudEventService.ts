@@ -338,8 +338,9 @@ async function apply(
 			const orgId = await localOf(tx, issuer, 'org', event.company!);
 			if (!orgId) return false;
 			await lockOrg(tx, orgId);
+			// Dormant ones too: a manager among them has left for good now.
 			const members = await tx.member.findMany({
-				where: { organizationId: orgId, dormantAt: null },
+				where: { organizationId: orgId },
 			});
 			for (const member of members) {
 				await revokeMembership(tx, member, source);
@@ -368,20 +369,26 @@ async function apply(
 				})
 			).map((m) => m.organizationId);
 			for (const orgId of orgIds) await lockOrg(tx, orgId);
+			// Dormant ones too: `account.deleted` after a suspension is
+			// a manager leaving for good.
 			const members = orgIds.length
 				? await tx.$queryRaw<
-						{ id: string; organizationId: string; userId: string }[]
+						{
+							id: string;
+							organizationId: string;
+							userId: string;
+							dormantAt: Date | null;
+						}[]
 					>`
-					SELECT id, organizationId, userId FROM Member
-					WHERE userId = ${userId} AND dormantAt IS NULL
+					SELECT id, organizationId, userId, dormantAt FROM Member
+					WHERE userId = ${userId}
 					AND organizationId IN (${Prisma.join(orgIds)}) FOR UPDATE`
 				: [];
 			for (const member of members) {
-				await revokeMembership(
-					tx,
-					{ ...member, dormantAt: null },
-					{ ...source, temporary: event.type === 'account.suspended' }
-				);
+				await revokeMembership(tx, member, {
+					...source,
+					temporary: event.type === 'account.suspended',
+				});
 			}
 			await forgetRevocations(tx, {
 				userId,

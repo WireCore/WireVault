@@ -2723,8 +2723,13 @@ and `org.deleted`), whether or not they held the org key:
 A losing org-key holder still makes the org key stale as before
 (`orgKeyLost`); that alone revokes no token. The end of the WireCloud
 read-only time and `account.suspended` revoke and flag nothing: that
-dormancy passes, and the org is unreadable meanwhile. Tokens made before
-this rule (no recorded creator) are never revoked by it.
+dormancy passes, and the org is unreadable meanwhile. A manager dormant
+that way who then gets `membership.revoked`, `account.deleted` or
+`org.deleted` has left for good: the rule runs then. A snapshot or contract
+that leaves out an already dormant manager does not run it. The creator of
+a token is `ServiceToken.createdById`, of an account `UserKeys.createdById`;
+tokens and accounts made before these columns (none recorded) are never
+revoked or flagged by the "made" part.
 
 **Token** `wvs_<tokenId>_<secret>`: `tokenId` is a UUID the client chooses,
 `secret` 32 random bytes (base64url). From `secret` the client derives

@@ -291,8 +291,18 @@ export async function revokeMembership(
 	member: MemberRef & { dormantAt: Date | null },
 	source: Source
 ) {
-	if (member.dormantAt) return;
 	const orgId = member.organizationId;
+	const held = await tx.orgKeyGrant.count({ where: { memberId: member.id } });
+	// A manager who left for good, also one dormant already (a suspension
+	// before): not for a suspension or the end of the read-only time, which
+	// pass (and the org is unreadable meanwhile).
+	const { role } = await tx.member.findUniqueOrThrow({
+		where: { id: member.id },
+	});
+	if (isManager(role) && !source.temporary) {
+		await managerLeft(tx, member, held > 0);
+	}
+	if (member.dormantAt) return;
 	// Requests first, as in `revokeMember`.
 	await tx.keyRequest.deleteMany({ where: { orgId, memberId: member.id } });
 	await tx.recoveryRequest.deleteMany({ where: { memberId: member.id } });
@@ -324,16 +334,7 @@ export async function revokeMembership(
 		member,
 		teams.map((t) => t.id)
 	);
-	const held = await tx.orgKeyGrant.count({ where: { memberId: member.id } });
 	if (held) await orgKeyLost(tx, orgId);
-	// A manager who left for good: not for a suspension or the end of the
-	// read-only time, which pass (and the org is unreadable meanwhile).
-	const { role } = await tx.member.findUniqueOrThrow({
-		where: { id: member.id },
-	});
-	if (isManager(role) && !source.temporary) {
-		await managerLeft(tx, member, held > 0);
-	}
 	await exposeVaults(tx, {
 		grants: { some: { granteeType: 'member', granteeId: member.id } },
 	});

@@ -593,6 +593,12 @@ test('automation accounts are local: the snapshot, the read-only end and org.res
 		})
 	).toMatchObject({ keyExposedAt: null });
 	expect(await synced()).toBe(200);
+
+	// The org goes for good after alice went dormant: her token ends.
+	await deliver(event('org.deleted', { company: 'c1' }));
+	expect(
+		await prisma.serviceToken.findUniqueOrThrow({ where: { id: token.id } })
+	).toMatchObject({ revokedAt: expect.any(Date) });
 });
 
 test('a revoked admin ends the automation tokens they made; a suspended one does not', async () => {
@@ -623,6 +629,10 @@ test('a revoked admin ends the automation tokens they made; a suspended one does
 	expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
 	expect(await revokedAt(ofBob)).toBeNull();
 	expect(await revokedAt(ofCarol)).not.toBeNull();
+
+	// Deleted after the suspension: bob has left for good.
+	await deliver(event('account.deleted', { account: 'bob' }));
+	expect(await revokedAt(ofBob)).not.toBeNull();
 });
 
 test('same id twice is ignored', async () => {
