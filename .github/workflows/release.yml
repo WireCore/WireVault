@@ -269,7 +269,7 @@ jobs:
                   if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
                   file="wirevault-$VERSION-$PLATFORM$ext"
                   cp "target/$TARGET/release/wirevault$ext" "$file"
-                  # The arm64 runner cannot run the cross-built x86_64 binary.
+                  # Not run: Rosetta may be missing on the arm64 runner.
                   if [ "$PLATFORM" != macos-x86_64 ]; then
                     got=$("./$file" --version)
                     if [ "$got" != "wirevault $VERSION" ]; then echo "::error::$file says '$got'"; exit 1; fi
