@@ -182,7 +182,8 @@ grant answers it. A passkey's private key is never handed out; an SSH key field
 gives its public key only, a TOTP field its current six-digit code, never its
 secret. The protocol (JSON lines, at most 64 KiB per request) is in
 [CLIENT.md](CLIENT.md#desktop-socket); the crate `crates/desktop-ipc` has the
-types and a test client:
+types and a test client (embedding the client in WireTerm:
+[wireterm.md](wireterm.md)):
 
 ```bash
 cargo run -p desktop-ipc --example client -- "$XDG_RUNTIME_DIR/wirevault/desktop.sock" list
