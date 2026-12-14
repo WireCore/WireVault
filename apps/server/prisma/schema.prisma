@@ -67,8 +67,9 @@ model User {
 
 /// A token of a service account: a provisioner's `setup` (once, 24 h) or
 /// `api` (no expiry), or an automation account's `token` (`expiresAt` at
-/// most a year ahead). Only the SHA-256 of the token (of its `authKey` for
-/// `token`) is stored.
+/// most a year ahead; required by a CHECK constraint, in the migration
+/// `service_token_expiry_check`). Only the SHA-256 of the token (of its
+/// `authKey` for `token`) is stored.
 model ServiceToken {
   id         String    @id @default(uuid())
   userId     String
