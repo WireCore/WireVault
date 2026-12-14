@@ -27,6 +27,8 @@ use crate::mask::{MIN_LEN, Masker};
 use crate::mode::Mode;
 use crate::read;
 use crate::reference::{Reference, SCHEME};
+use crate::session::SESSION_VAR;
+use crate::token::TOKEN_VAR;
 
 /// Runs `command` after resolving its references; returns the exit code
 /// for `wirevault` to end with.
@@ -80,10 +82,27 @@ pub fn run(
         child.env(key, value.as_str());
     }
     let status = if masking {
-        let masker = Masker::new(&values);
+        // The CLI's own credentials, as the command sees them, stay in its
+        // environment (a nested `wirevault read`) but never show. At least
+        // 4 bytes, so they never add to the warning's count.
+        let own = [TOKEN_VAR, SESSION_VAR].map(|name| match env.iter().find(|(k, _)| k == name) {
+            Some((_, value)) => value.clone(),
+            None => Zeroizing::new(std::env::var(name).unwrap_or_default()),
+        });
+        let all: Vec<&str> = values
+            .iter()
+            .map(|v| v.as_str())
+            .chain(
+                own.iter()
+                    .map(|v| v.as_str())
+                    .filter(|v| v.len() >= MIN_LEN),
+            )
+            .collect();
+        let masker = Masker::new(&all);
         if masker.skipped() > 0 {
             eprintln!(
-                "warning: {} value(s) shorter than {MIN_LEN} bytes are not masked in the output",
+                "warning: {} value(s) or line(s) of values shorter than {MIN_LEN} bytes \
+                 are not masked in the output",
                 masker.skipped()
             );
         }
@@ -107,7 +126,8 @@ pub fn run(
 
 /// Runs `command` to its end. With `masked`, its stdout and stderr go
 /// through the masker into the two writers, each stream on its own thread;
-/// without, it inherits them. stdin is always inherited.
+/// without, it inherits them. stdin is what `command` sets, by default
+/// inherited (an MCP server sets its own, never its stdio stream).
 ///
 /// `forward_signals`: on Unix, SIGINT and SIGTERM are blocked in the
 /// calling thread once the command runs (a child inherits a blocked mask,
@@ -129,7 +149,6 @@ pub fn run_with(
         return child.wait();
     };
     let mut child = command
-        .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -210,6 +229,13 @@ mod signals {
     /// Blocks the signals here and starts a thread that waits for them and
     /// sends them on to `child`. If they cannot be blocked, nothing is
     /// forwarded: the command runs on regardless.
+    ///
+    /// shortcut: blocked only after the spawn, because std (1.96) hands the
+    /// child the caller's signal mask (a child of a thread with SIGINT and
+    /// SIGTERM blocked showed `SigBlk: 0000000000004002`); a signal in the
+    /// microseconds between spawn and block ends `wirevault` without being
+    /// forwarded. Upgrade when a spawn can reset the child's mask without
+    /// `unsafe` (`pre_exec`).
     pub fn forward(child: u32) {
         if set().thread_block().is_err() {
             return;

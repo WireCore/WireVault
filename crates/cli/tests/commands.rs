@@ -78,7 +78,9 @@ fn run_masks_a_value_on_each_stream_even_byte_by_byte() {
     );
     // The short username: counted, never named.
     assert!(
-        stderr.contains("warning: 1 value(s) shorter than 4 bytes are not masked in the output"),
+        stderr.contains(
+            "warning: 1 value(s) or line(s) of values shorter than 4 bytes are not masked in the output"
+        ),
         "{stderr}"
     );
     assert!(!stderr.contains(SECRET) && !text(&out.stdout).contains(SECRET));
@@ -166,6 +168,70 @@ fn run_takes_env_files_and_resolves_everything_before_the_command_starts() {
     let stderr = text(&out.stderr);
     assert!(stderr.contains("line 2: expected KEY=value"), "{stderr}");
     assert!(!stderr.contains("hunter2"), "{stderr}");
+}
+
+#[test]
+fn run_masks_the_clis_own_token_and_session_key_but_hands_them_on() {
+    let (origin, _seen) = stub(Server::Live);
+    let home = home("run-own");
+    let token = vector()["token"].as_str().unwrap().to_owned();
+    let session = "c2Vzc2lvbi1rZXktb2YtdGhpcy1zaGVsbC0zMi1ieXRlcw";
+    let out = wirevault(
+        &home,
+        Some(&origin),
+        &[
+            "run",
+            "--",
+            "sh",
+            "-c",
+            r#"env; echo "lengths ${#WIREVAULT_TOKEN} ${#WIREVAULT_SESSION}"; env >&2"#,
+        ],
+    )
+    .env("WIREVAULT_SESSION", session)
+    .env("DB", "wv://CI/Prod DB/password")
+    .output()
+    .unwrap();
+    ok(&out);
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    for stream in [&stdout, &stderr] {
+        assert!(
+            stream.contains(&format!("WIREVAULT_TOKEN={C}\n")),
+            "{stream}"
+        );
+        assert!(
+            stream.contains(&format!("WIREVAULT_SESSION={C}\n")),
+            "{stream}"
+        );
+        assert!(stream.contains(&format!("DB={C}\n")), "{stream}");
+        assert!(!stream.contains(&token) && !stream.contains(session) && !stream.contains(SECRET));
+    }
+    // Still set for the command, e.g. for a nested `wirevault read`.
+    assert!(
+        stdout.contains(&format!("lengths {} {}\n", token.len(), session.len())),
+        "{stdout}"
+    );
+}
+
+/// The `SigBlk` mask of a command started by `run`.
+fn blocked(home: &Path, masking: bool) -> u64 {
+    let mut args = vec!["run"];
+    if !masking {
+        args.push("--no-masking");
+    }
+    args.extend(["--", "grep", "SigBlk", "/proc/self/status"]);
+    let out = wirevault(home, None, &args).output().unwrap();
+    ok(&out);
+    let line = text(&out.stdout);
+    u64::from_str_radix(line.trim().trim_start_matches("SigBlk:").trim(), 16).unwrap()
+}
+
+#[test]
+fn the_command_starts_with_sigint_and_sigterm_unblocked() {
+    let home = home("run-sigmask");
+    // Bit n-1 for signal n: SIGINT 2, SIGTERM 15.
+    let ours = (1 << 1) | (1 << 14);
+    assert_eq!(blocked(&home, true) & ours, 0);
+    assert_eq!(blocked(&home, false) & ours, 0);
 }
 
 #[test]

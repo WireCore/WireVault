@@ -4,21 +4,25 @@
 //!
 //! One [`Masker`] holds the values; [`Masker::copy`] masks one stream, so
 //! each stream of a child gets its own copy (stdout and stderr apart). It
-//! finds values with Aho-Corasick (leftmost-longest) and of each read holds
-//! back only the longest tail that is a proper prefix of a value: that tail
-//! may still become one. The rest goes out at once; the held tail goes out
-//! with the next read, or masked at the end of the stream if it is a whole
-//! value. No timer: a held tail is by definition the start of a value.
+//! finds every occurrence of every value with Aho-Corasick, overlapping ones
+//! included, and replaces each run of bytes they cover with one marker: two
+//! values that overlap or touch give one marker, and no part of either
+//! shows. Of each read it holds back only the longest tail that is a proper
+//! prefix of a value: that tail may still become one. The rest goes out at
+//! once; the held tail goes out with the next read, or masked at the end of
+//! the stream if it is a whole value. No timer: a held tail is by definition
+//! the start of a value.
 //!
 //! What counts as a value: every value of at least [`MIN_LEN`] bytes, and of
 //! a multi-line value (a private key) also each line of at least
-//! [`MIN_LEN`] bytes. Shorter values would garble ordinary output; they are
-//! not masked, [`Masker::skipped`] counts them. A value the child transforms
-//! (base64, escaped, upper case, a line break inserted) is not recognised.
+//! [`MIN_LEN`] bytes. Shorter values and lines would garble ordinary output;
+//! they are not masked, [`Masker::skipped`] counts them. A value the child
+//! transforms (base64, escaped, upper case, a line break inserted) is not
+//! recognised.
 
 use std::io::{self, Read, Write};
 
-use aho_corasick::{AhoCorasick, MatchKind};
+use aho_corasick::AhoCorasick;
 use zeroize::Zeroizing;
 
 /// What a value is replaced with.
@@ -53,19 +57,19 @@ impl Masker {
             if value.contains(&b'\n') {
                 for line in value.split(|b| *b == b'\n') {
                     let line = line.strip_suffix(b"\r").unwrap_or(line);
-                    if line.len() >= MIN_LEN {
-                        sorted.push(Zeroizing::new(line.to_vec()));
+                    match line.len() {
+                        0 => {}
+                        n if n < MIN_LEN => skipped += 1,
+                        _ => sorted.push(Zeroizing::new(line.to_vec())),
                     }
                 }
             }
         }
         sorted.sort_by(|a, b| a.as_slice().cmp(b.as_slice()));
         sorted.dedup();
+        // The standard match kind: the only one that reports overlaps.
         let finder = (!sorted.is_empty()).then(|| {
-            AhoCorasick::builder()
-                .match_kind(MatchKind::LeftmostLongest)
-                .build(sorted.iter().map(|v| v.as_slice()))
-                .expect("byte patterns build")
+            AhoCorasick::new(sorted.iter().map(|v| v.as_slice())).expect("byte patterns build")
         });
         Masker {
             finder,
@@ -75,7 +79,8 @@ impl Masker {
         }
     }
 
-    /// How many values were too short to mask.
+    /// How many values, and lines of multi-line values, were too short to
+    /// mask.
     pub fn skipped(&self) -> usize {
         self.skipped
     }
@@ -86,6 +91,7 @@ impl Masker {
     pub fn copy(&self, mut from: impl Read, mut to: impl Write) -> io::Result<()> {
         let mut chunk = vec![0; 8192];
         let mut pending = Vec::new();
+        let mut marked = None;
         let mut out = Vec::new();
         loop {
             let n = match from.read(&mut chunk) {
@@ -95,56 +101,64 @@ impl Masker {
                 Err(e) => return Err(e),
             };
             pending.extend_from_slice(&chunk[..n]);
-            let done = self.step(&pending, &mut out);
+            let done = self.step(&pending, &mut marked, &mut out);
             pending.drain(..done);
             to.write_all(&out)?;
             to.flush()?;
             out.clear();
         }
-        self.finish(&pending, &mut out);
+        self.finish(&pending, &mut marked, &mut out);
         to.write_all(&out)?;
         to.flush()
     }
 
     /// Masks what of `buf` is final into `out`; returns how many bytes of
-    /// `buf` that was. The rest is held for the next read.
-    fn step(&self, buf: &[u8], out: &mut Vec<u8>) -> usize {
-        let Some(finder) = &self.finder else {
-            out.extend_from_slice(buf);
-            return buf.len();
-        };
-        let mut at = 0;
-        loop {
-            let rest = &buf[at..];
-            let cut = rest.len() - self.held(rest);
-            let mut end = 0;
-            // A match that starts before the held tail is final: no value
-            // that starts there can reach beyond the buffer.
-            for m in finder.find_iter(rest) {
-                if m.start() >= cut {
-                    break;
-                }
-                out.extend_from_slice(&rest[end..m.start()]);
-                out.extend_from_slice(CONCEALED);
-                end = m.end();
-            }
-            if end <= cut {
-                out.extend_from_slice(&rest[end..cut]);
-                return at + cut;
-            }
-            // The last match ran into the held tail: look at the rest again.
-            at += end;
-        }
+    /// `buf` that was. The rest is held for the next read. `marked` carries
+    /// a masked run across reads: `Some(n)` when the output so far ends with
+    /// a marker whose run also covers the first `n` bytes of `buf`.
+    fn step(&self, buf: &[u8], marked: &mut Option<usize>, out: &mut Vec<u8>) -> usize {
+        let cut = buf.len() - self.held(buf);
+        self.mask(buf, cut, marked, out);
+        cut
     }
 
-    /// The end of the stream: every match is final.
-    fn finish(&self, buf: &[u8], out: &mut Vec<u8>) {
-        match &self.finder {
-            Some(finder) => finder.replace_all_with_bytes(buf, out, |_, _, out| {
-                out.extend_from_slice(CONCEALED);
-                true
-            }),
-            None => out.extend_from_slice(buf),
+    /// The end of the stream: every occurrence is final.
+    fn finish(&self, buf: &[u8], marked: &mut Option<usize>, out: &mut Vec<u8>) {
+        self.mask(buf, buf.len(), marked, out);
+    }
+
+    /// Writes `buf[..cut]` masked. Every occurrence that starts before `cut`
+    /// is final: one that reached beyond `buf` would make the tail from its
+    /// start a proper prefix of a value, longer than the held one.
+    fn mask(&self, buf: &[u8], cut: usize, marked: &mut Option<usize>, out: &mut Vec<u8>) {
+        let Some(finder) = &self.finder else {
+            out.extend_from_slice(&buf[..cut]);
+            return;
+        };
+        let mut spans: Vec<(usize, usize)> = finder
+            .find_overlapping_iter(buf)
+            .filter(|m| m.start() < cut)
+            .map(|m| (m.start(), m.end()))
+            .collect();
+        spans.sort_unstable();
+        // `at`: how much of `buf` is out; `open`: it ends with a marker.
+        let mut at = marked.unwrap_or(0);
+        let mut open = marked.is_some();
+        for (start, end) in spans {
+            if open && start <= at {
+                at = at.max(end);
+                continue;
+            }
+            out.extend_from_slice(&buf[at..start]);
+            out.extend_from_slice(CONCEALED);
+            at = end;
+            open = true;
+        }
+        if open && at >= cut {
+            *marked = Some(at - cut);
+        } else {
+            out.extend_from_slice(&buf[at..cut]);
+            *marked = None;
         }
     }
 
@@ -177,21 +191,50 @@ mod tests {
     fn masked(values: &[&str], pieces: &[&[u8]]) -> String {
         let masker = Masker::new(values);
         let mut pending = Vec::new();
+        let mut marked = None;
         let mut out = Vec::new();
         for piece in pieces {
             pending.extend_from_slice(piece);
-            let done = masker.step(&pending, &mut out);
+            let done = masker.step(&pending, &mut marked, &mut out);
             pending.drain(..done);
         }
-        masker.finish(&pending, &mut out);
+        masker.finish(&pending, &mut marked, &mut out);
         String::from_utf8(out).unwrap()
     }
 
-    /// The whole stream at once: plain leftmost-longest replacement.
-    fn whole(values: &[&str], input: &str) -> String {
+    /// The reference, sharing no code with the masker: every byte inside
+    /// any occurrence of any of `patterns` is covered; each maximal run of
+    /// covered bytes becomes one marker.
+    fn naive(patterns: &[&str], input: &str) -> String {
+        let input = input.as_bytes();
+        let mut covered = vec![false; input.len()];
+        for p in patterns.iter().map(|p| p.as_bytes()) {
+            for i in 0..input.len() {
+                if input[i..].starts_with(p) {
+                    covered[i..i + p.len()].iter_mut().for_each(|c| *c = true);
+                }
+            }
+        }
         let mut out = Vec::new();
-        Masker::new(values).finish(input.as_bytes(), &mut out);
+        for (i, byte) in input.iter().enumerate() {
+            if !covered[i] {
+                out.push(*byte);
+            } else if i == 0 || !covered[i - 1] {
+                out.extend_from_slice(C.as_bytes());
+            }
+        }
         String::from_utf8(out).unwrap()
+    }
+
+    /// Every split into two pieces gives the reference.
+    fn every_cut(values: &[&str], patterns: &[&str], input: &str) {
+        let want = naive(patterns, input);
+        for cut in 0..=input.len() {
+            let (a, b) = input.as_bytes().split_at(cut);
+            assert_eq!(masked(values, &[a, b]), want, "{input:?} cut at {cut}");
+        }
+        let bytes: Vec<&[u8]> = input.as_bytes().chunks(1).collect();
+        assert_eq!(masked(values, &bytes), want, "{input:?} byte by byte");
     }
 
     #[test]
@@ -212,29 +255,31 @@ mod tests {
         let masker = Masker::new(&["secret"]);
         let mut out = Vec::new();
         // A prompt that cannot start a value goes out at once.
-        assert_eq!(masker.step(b"Password: ", &mut out), 10);
+        assert_eq!(masker.step(b"Password: ", &mut None, &mut out), 10);
         out.clear();
-        assert_eq!(masker.step(b"key: sec", &mut out), 5);
+        assert_eq!(masker.step(b"key: sec", &mut None, &mut out), 5);
         assert_eq!(out, b"key: ");
     }
 
     #[test]
-    fn a_short_value_at_a_boundary_does_not_leak_a_longer_one() {
+    fn overlapping_and_touching_values_are_masked_whole() {
         let values = ["abcd", "xabc", "abcdef"];
-        for input in ["xabcdef", "zabcdefg", "abcd", "xabc", "abcde"] {
-            let want = whole(&values, input);
-            for cut in 0..=input.len() {
-                let (a, b) = input.as_bytes().split_at(cut);
-                assert_eq!(masked(&values, &[a, b]), want, "{input} cut at {cut}");
-            }
+        for input in ["xabcdef", "zabcdefg", "abcd", "xabc", "abcde", "xabcxabc"] {
+            every_cut(&values, &values, input);
         }
-        // Overlapping values: the leftmost (then longest) one is masked.
-        assert_eq!(whole(&values, "xabcdef"), format!("{C}def"));
-        assert_eq!(whole(&values, "zabcdefg"), format!("z{C}g"));
+        // No part of either of two overlapping values shows.
+        assert_eq!(naive(&values, "xabcdef"), C);
+        assert_eq!(masked(&values, &[b"xabcdef"]), C);
+        assert_eq!(masked(&values, &[b"zabcdefg"]), format!("z{C}g"));
+        // A value overlapping itself, and one printed twice in a row.
+        assert_eq!(masked(&["aaaa"], &[b"baaaaaaab"]), format!("b{C}b"));
+        every_cut(&["aaaa"], &["aaaa"], "baaaaaaab");
+        every_cut(&["abab"], &["abab"], "xabababx abab");
+        assert_eq!(masked(&["abcd"], &[b"abcdabcd"]), C);
     }
 
     #[test]
-    fn random_values_and_cuts_give_the_whole_stream() {
+    fn random_values_and_cuts_match_the_reference() {
         // xorshift: no rand crate for this.
         let mut state = 0x2545_f491_4f6c_dd1d_u64;
         let mut next = |n: u64| {
@@ -269,7 +314,7 @@ mod tests {
             pieces.push(&input.as_bytes()[last..]);
             assert_eq!(
                 masked(&values, &pieces),
-                whole(&values, &input),
+                naive(&values, &input),
                 "{values:?} {input} {pieces:?}"
             );
         }
@@ -278,17 +323,32 @@ mod tests {
     #[test]
     fn a_multi_line_value_is_masked_whole_and_line_by_line() {
         let key = "-----BEGIN KEY-----\r\nAAAABBBB\nab\nCCCCDDDD\n-----END KEY-----\n";
+        let patterns = [
+            key,
+            "-----BEGIN KEY-----",
+            "AAAABBBB",
+            "CCCCDDDD",
+            "-----END KEY-----",
+        ];
         assert_eq!(
-            whole(&[key], &format!("key:\n{key}done")),
+            masked(&[key], &[format!("key:\n{key}done").as_bytes()]),
             format!("key:\n{C}done")
         );
         // Lines on their own, as a child prints them one by one; a line
         // under 4 bytes stays.
         assert_eq!(
-            whole(&[key], "AAAABBBB then ab then CCCCDDDD"),
+            masked(&[key], &[b"AAAABBBB then ab then CCCCDDDD"]),
             format!("{C} then ab then {C}")
         );
-        assert_eq!(whole(&[key], "-----BEGIN KEY-----\r\n"), format!("{C}\r\n"));
+        for input in [
+            format!("key:\n{key}done"),
+            "x-----BEGIN KEY-----\r\nAAAABBBB\nCCCCDDDD AAAA".into(),
+            format!("{key}{key}"),
+        ] {
+            every_cut(&[key], &patterns, &input);
+        }
+        // The short line `ab` is counted with the short values.
+        assert_eq!(Masker::new(&[key]).skipped(), 1);
     }
 
     #[test]
@@ -296,7 +356,7 @@ mod tests {
         let masker = Masker::new(&["abc", "", "x", "abcd"]);
         assert_eq!(masker.skipped(), 2);
         assert_eq!(
-            whole(&["abc", "x", "abcd"], "abc x abcd"),
+            masked(&["abc", "x", "abcd"], &[b"abc x abcd"]),
             format!("abc x {C}")
         );
         let none = Masker::new(&["ab"]);
