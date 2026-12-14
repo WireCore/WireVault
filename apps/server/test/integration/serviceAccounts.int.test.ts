@@ -9,11 +9,16 @@ import {
 	account,
 	api,
 	createOrg,
+	auth,
 	createOrgVault,
+	grantOrgKeys,
 	join,
+	memberId,
 	pub,
+	removeMember,
 	resetDatabase,
 	setKeys,
+	setMembershipKey,
 	uuid7,
 } from '../helpers/org';
 import {
@@ -96,6 +101,7 @@ test('owners and admins create service accounts; members and stale sessions are 
 		name: 'CI deploy',
 		publicKey: pub(7),
 		membership: { publicKey: pub(8), privateWrap: WRAP },
+		orgWrap: { orgKeyId: 1, envelope: WRAP },
 	});
 	expect(created.statusCode).toBe(201);
 	const { id, memberId } = created.json<{ id: string; memberId: string }>();
@@ -110,7 +116,12 @@ test('owners and admins create service accounts; members and stale sessions are 
 		serviceKind: 'automation',
 		accounts: [],
 	});
-	expect(user.keys).toMatchObject({ keyId: 1 });
+	// Wrapped to the org key, for new tokens.
+	expect(user.keys).toMatchObject({
+		keyId: 1,
+		orgWrap: WRAP,
+		orgWrapKeyId: 1,
+	});
 	expect(Buffer.from(user.keys!.publicKey).toString('base64')).toBe(pub(7));
 	expect(user.memberships).toMatchObject([
 		{ id: memberId, organizationId: orgId, role: 'member' },
@@ -162,12 +173,42 @@ test('owners and admins create service accounts; members and stale sessions are 
 			})
 		).statusCode
 	).toBe(400);
+	// The org wrap names the current org key, which must not be stale, and
+	// an org without keys takes no account.
+	expect(
+		codeOf(
+			await api('POST', base(), owner, {
+				...body(),
+				orgWrap: { orgKeyId: 2, envelope: WRAP },
+			})
+		)
+	).toEqual([409, 'RO-VER']);
+	const noWrap: Record<string, unknown> = body();
+	delete noWrap.orgWrap;
+	expect((await api('POST', base(), owner, noWrap)).statusCode).toBe(400);
+	await prisma.orgKey.update({ where: { orgId }, data: { stale: true } });
+	expect(codeOf(await api('POST', base(), owner, body()))).toEqual([
+		409,
+		'RO-ORD',
+	]);
+	const bare = await createOrg(owner);
+	expect(
+		codeOf(
+			await api(
+				'POST',
+				`/api/v1/orgs/${bare}/service-accounts`,
+				owner,
+				body()
+			)
+		)
+	).toEqual([409, 'O-NK']);
 });
 
 const body = () => ({
 	name: 'CI',
 	publicKey: pub(7),
 	membership: { publicKey: pub(8), privateWrap: WRAP },
+	orgWrap: { orgKeyId: 1, envelope: WRAP },
 });
 
 test('at most 50 automation accounts per org (SA-LIM); the provisioner and other orgs do not count', async () => {
@@ -231,6 +272,7 @@ test('the list shows accounts and their tokens to owners and admins, never a sec
 		name: 'CI',
 		publicKey: pub(7),
 		membershipKey: { keyId: 1, publicKey: pub(8) },
+		orgWrap: { orgKeyId: 1, envelope: WRAP },
 		tokens: [
 			{
 				id: token.id,
@@ -341,10 +383,12 @@ test('token sign-in answers the session and the sealed key only for the right au
 			})
 		)
 	).toEqual([401, 'SA-TOK']);
-	expect(
-		(await tokenSession({ tokenId: token.id, authKey: 'not-a-key' }))
-			.statusCode
-	).toBe(400);
+	for (const malformed of [
+		{ tokenId: token.id, authKey: 'not-a-key' },
+		{ tokenId: 'not-a-uuid', authKey: token.authKey },
+	]) {
+		expect(codeOf(await tokenSession(malformed))).toEqual([401, 'SA-TOK']);
+	}
 
 	const opened = await tokenSession(token.signIn);
 	expect(opened.statusCode).toBe(201);
@@ -876,4 +920,178 @@ test('token sign-in is rate limited per address', async () => {
 	}
 	expect(statuses.slice(0, 10)).toEqual(Array(10).fill(401));
 	expect(statuses[10]).toBe(429);
+});
+
+test('a token keeps its 5 newest sessions', async () => {
+	const { id } = await createServiceAccount(owner, orgId);
+	const token = newToken();
+	await createToken(owner, orgId, id, token.body);
+	const sessions: string[] = [];
+	for (let i = 0; i < 6; i++) {
+		const opened = await tokenSession(token.signIn);
+		expect(opened.statusCode).toBe(201);
+		sessions.push(opened.json<{ token: string }>().token);
+	}
+	expect(
+		await prisma.session.count({ where: { serviceTokenId: token.id } })
+	).toBe(5);
+	expect(
+		codeOf(await serviceCall(sessions[0], 'GET', '/api/v1/sync'))
+	).toEqual([401, 'A-NA']);
+	for (const session of sessions.slice(1)) {
+		expect(
+			(await serviceCall(session, 'GET', '/api/v1/sync')).statusCode
+		).toBe(200);
+	}
+});
+
+test('when a holder loses the org key, every automation token of the org ends', async () => {
+	const sa = await signedIn();
+	const other = await account('other');
+	const otherOrg = await createOrg(other);
+	await setKeys(other, otherOrg);
+	const elsewhere = await signedIn(other, otherOrg);
+	const admin = await account('admin');
+	const adminId = await join(owner, orgId, admin, 'admin');
+	await setMembershipKey(admin, orgId, pub(5));
+	await grantOrgKeys(owner);
+
+	expect((await removeMember(owner, orgId, adminId)).statusCode).toBe(200);
+
+	expect(
+		await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })
+	).toMatchObject({ stale: true });
+	expect(
+		await prisma.serviceToken.findUniqueOrThrow({
+			where: { id: sa.token.id },
+		})
+	).toMatchObject({ revokedAt: expect.any(Date) });
+	expect(
+		codeOf(await serviceCall(sa.session, 'GET', '/api/v1/sync'))
+	).toEqual([401, 'A-NA']);
+	expect(codeOf(await tokenSession(sa.token.signIn))).toEqual([
+		401,
+		'SA-TOK',
+	]);
+	const [audit] = await prisma.auditEvent.findMany({
+		where: { orgId, action: 'service_account.token.revoke' },
+	});
+	expect(audit).toMatchObject({
+		actorUserId: null,
+		targetId: sa.id,
+		data: { tokenId: sa.token.id, reason: 'org-key-lost' },
+	});
+	// Another org's tokens stay.
+	expect(
+		(await serviceCall(elsewhere.session, 'GET', '/api/v1/sync')).statusCode
+	).toBe(200);
+});
+
+const rekey = (wraps?: { accountId: string; envelope: string }[]) =>
+	memberId(orgId, owner).then((ownerId) =>
+		api('POST', `/api/v1/orgs/${orgId}/keys/rekey`, owner, {
+			keyId: 2,
+			publicKey: pub(11),
+			grants: [{ memberId: ownerId, keyId: 1, envelope: WRAP }],
+			...(wraps && { serviceAccountWraps: wraps }),
+		})
+	);
+
+test('an org key rotation re-wraps every automation account key (RO-SET)', async () => {
+	const first = await createServiceAccount(owner, orgId);
+	const second = await createServiceAccount(owner, orgId);
+	await prisma.orgKey.update({ where: { orgId }, data: { stale: true } });
+
+	const info = await api('GET', `/api/v1/orgs/${orgId}/keys/rekey`, owner);
+	expect(info.statusCode).toBe(200);
+	expect(
+		info.json<{ serviceAccounts: { accountId: string }[] }>()
+			.serviceAccounts
+	).toEqual(
+		[first.id, second.id]
+			.sort()
+			.map((accountId) => ({ accountId, orgKeyId: 1, envelope: WRAP }))
+	);
+	const REWRAP = 'wv1.x25519-xc20p.AAAA.BBBB.DDDD';
+	for (const wraps of [
+		undefined,
+		[{ accountId: first.id, envelope: REWRAP }],
+		[
+			{ accountId: first.id, envelope: REWRAP },
+			{ accountId: first.id, envelope: REWRAP },
+		],
+	]) {
+		expect(codeOf(await rekey(wraps))).toEqual([409, 'RO-SET']);
+	}
+	expect(
+		(
+			await rekey([
+				{ accountId: first.id, envelope: REWRAP },
+				{ accountId: second.id, envelope: REWRAP },
+			])
+		).statusCode
+	).toBe(204);
+
+	const listed = await api('GET', base(), owner);
+	expect(listed.json<{ orgWrap: unknown }[]>().map((a) => a.orgWrap)).toEqual(
+		[
+			{ orgKeyId: 2, envelope: REWRAP },
+			{ orgKeyId: 2, envelope: REWRAP },
+		]
+	);
+	// New accounts wrap to the new key.
+	expect(
+		codeOf(
+			await api('POST', base(), owner, {
+				...body(),
+				orgWrap: { orgKeyId: 1, envelope: WRAP },
+			})
+		)
+	).toEqual([409, 'RO-VER']);
+});
+
+test('an orphaned org key rotation drops the automation account wraps', async () => {
+	const { id } = await createServiceAccount(owner, orgId);
+	await prisma.orgKeyGrant.deleteMany({ where: { orgId } });
+
+	const info = await api('GET', `/api/v1/orgs/${orgId}/keys/rekey`, owner);
+	expect(info.json()).toMatchObject({ orphaned: true, serviceAccounts: [] });
+	expect((await rekey()).statusCode).toBe(204);
+	expect(
+		await prisma.userKeys.findUniqueOrThrow({ where: { userId: id } })
+	).toMatchObject({ orgWrap: null, orgWrapKeyId: null });
+});
+
+test('service accounts do not count toward the 100 people of an org', async () => {
+	// 50 automation accounts and 98 more people: 99 with the owner.
+	const users = Array.from({ length: 148 }, (_, i) => ({
+		id: randomUUID(),
+		name: `filler ${i}`,
+		email: `filler-${i}@example.com`,
+		...(i < 50 && { serviceOrgId: orgId, serviceKind: 'automation' }),
+	}));
+	await prisma.user.createMany({ data: users });
+	await prisma.member.createMany({
+		data: users.map((u) => ({
+			id: randomUUID(),
+			organizationId: orgId,
+			userId: u.id,
+			role: 'member',
+			createdAt: new Date(),
+		})),
+	});
+
+	// The 100th person joins.
+	await join(owner, orgId, await account('hundredth'), 'member');
+	const extra = await account('extra');
+	const invited = await auth('organization/invite-member', owner, {
+		email: 'extra@example.com',
+		role: 'member',
+		organizationId: orgId,
+	});
+	expect(invited.statusCode).toBe(200);
+	const accepted = await auth('organization/accept-invitation', extra, {
+		invitationId: invited.json<{ id: string }>().id,
+	});
+	expect(accepted.statusCode).toBe(403);
 });

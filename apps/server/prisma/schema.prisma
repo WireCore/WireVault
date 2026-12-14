@@ -194,15 +194,20 @@ model InstanceInvite {
 /// A user's key pair: the public half in the clear, the private half only
 /// inside the wraps below.
 model UserKeys {
-  userId      String   @id
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  keyId       Int      @default(1)
-  algorithm   String   @default("x25519") @db.VarChar(32)
-  publicKey   Bytes    @db.Binary(32)
+  userId       String   @id
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyId        Int      @default(1)
+  algorithm    String   @default("x25519") @db.VarChar(32)
+  publicKey    Bytes    @db.Binary(32)
   /// The user data key wrapped to this key (`wirevault/user-data-key/v1`);
   /// null: derived from the private key (HKDF).
-  dataKeyWrap String?  @db.Text
-  createdAt   DateTime @default(now())
+  dataKeyWrap  String?  @db.Text
+  createdAt    DateTime @default(now())
+  /// Automation accounts only: the private key wrapped to the org key
+  /// `orgWrapKeyId`, so that owners and admins can seal it to new tokens;
+  /// null once no holder of the org key could re-wrap it (orphaned rekey).
+  orgWrap      String?  @db.Text
+  orgWrapKeyId Int?
 }
 
 /// A key pair that is not the active one: `pending` (at most one per account,

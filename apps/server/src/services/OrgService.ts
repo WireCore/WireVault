@@ -313,11 +313,40 @@ export async function assertNotSoleKeyHolder(
 /// Someone who held the org key lost it: the org key is stale, and so is
 /// every team key with an org wrap, while D36 is on every org vault with an
 /// org grant and every membership key ever wrapped to an org key (whatever
-/// the policy now: the holder could open the wrap while it existed).
+/// the policy now: the holder could open the wrap while it existed). The
+/// holder could also open every automation account key (its org wrap), and
+/// may have kept tokens it minted: all automation tokens of the org end, and
+/// owners and admins mint new ones.
 export async function orgKeyLost(tx: Tx, orgId: string) {
 	const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
 	if (!orgKey) return;
 	await tx.orgKey.update({ where: { orgId }, data: { stale: true } });
+	const tokens = await tx.serviceToken.findMany({
+		where: {
+			kind: 'token',
+			revokedAt: null,
+			user: { serviceOrgId: orgId, serviceKind: 'automation' },
+		},
+		select: { id: true, userId: true },
+	});
+	if (tokens.length > 0) {
+		const ids = tokens.map((t) => t.id);
+		await tx.serviceToken.updateMany({
+			where: { id: { in: ids } },
+			data: { revokedAt: new Date() },
+		});
+		await tx.session.deleteMany({ where: { serviceTokenId: { in: ids } } });
+		for (const t of tokens) {
+			await record(tx, {
+				orgId,
+				actorUserId: null,
+				action: 'service_account.token.revoke',
+				targetType: 'user',
+				targetId: t.userId,
+				data: { tokenId: t.id, reason: 'org-key-lost' },
+			});
+		}
+	}
 	await tx.membershipKey.updateMany({
 		where: { orgId, recoveryOrgKeyId: { not: null } },
 		data: { stale: true },

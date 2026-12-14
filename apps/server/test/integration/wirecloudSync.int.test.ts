@@ -868,6 +868,7 @@ test('an automation account takes no seat of the members limit', async () => {
 	const plan = { key: 'duo', limits: { members: 2 } };
 	await apply(alice, contract([membership(c, 'owner', [], plan)]));
 	const orgId = await orgOf(c);
+	await setKeys(alice, orgId);
 	await createServiceAccount(alice, orgId);
 
 	await apply(bob, contract([membership(c, 'member', [], plan)]));
