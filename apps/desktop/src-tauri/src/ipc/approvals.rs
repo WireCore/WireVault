@@ -6,7 +6,7 @@
 //!   poll and tell the user to unlock.
 //! - Dialogs come one after another in arrival order ([`Queue`]). A request
 //!   that did not get its turn within [`WAIT`] of arriving, or that finds
-//!   [`crate::listen::MAX_QUEUED`] others waiting, is `denied`.
+//!   [`local_listen::MAX_QUEUED`] others waiting, is `denied`.
 //! - The frontend decides and answers: it keeps the grants ("Bis zum
 //!   Sperren" per program and op, for `read` per item), shows the dialog,
 //!   and hands over the refs or the one value, or an error (`not_found`,

@@ -17,12 +17,12 @@
 
 mod approvals;
 mod listener;
-mod protocol;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
+use ssh_agent_proto as protocol;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::watch;
@@ -212,8 +212,8 @@ pub async fn agent_enable(app: AppHandle, on: bool) -> Status {
 #[cfg(test)]
 mod tests {
     use super::approvals::tests::{Fake, blob, fixture, offer};
-    use super::protocol::tests::{message, session_bind, sign_request};
     use super::*;
+    use ssh_agent_proto::testing::{message, session_bind, sign_request};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, DuplexStream, duplex};
     use wirevault_core::ssh::agent_sign;

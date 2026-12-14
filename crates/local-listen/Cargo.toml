@@ -1,0 +1,27 @@
+[package]
+name = "local-listen"
+version = "0.1.0"
+description = "Local listeners for the own user only: Unix sockets and Windows named pipes, with bounds and a dialog queue."
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+# `fill`, the bound check other crates' listener tests run (Unix).
+test-util = ["tokio/io-util"]
+
+# No Tauri, no GTK: the desktop app's listeners and the CLI's SSH agent.
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+tokio = { version = "1", features = ["net", "rt", "sync", "time"] }
+
+# geteuid for the sockets' owner checks (unix.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "rt", "test-util"] }
