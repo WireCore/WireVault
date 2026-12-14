@@ -171,6 +171,8 @@ pub enum Server {
     HangOnDelete,
     /// As `Live`, but the session expires 3 s after sign-in.
     ExpiresSoon,
+    /// As `Live`, but the sign-in names no `expiresAt`.
+    NoExpiry,
     /// As `Live`, then the token is revoked: `401 A-NA` for `GET /sessions`.
     RevokedLater,
     /// A standalone user's session (`SESSION_TOKEN`) with
@@ -221,8 +223,9 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
                 let sent: Value = serde_json::from_str(&body).unwrap();
                 if sent["tokenId"] == v["token_id"] && sent["authKey"] == auth_key.as_str() {
                     let expires_at = match server {
-                        Server::ExpiresSoon => in_3_seconds(),
-                        _ => "2027-01-01T00:00:00.000Z".into(),
+                        Server::ExpiresSoon => json!(in_3_seconds()),
+                        Server::NoExpiry => Value::Null,
+                        _ => json!("2027-01-01T00:00:00.000Z"),
                     };
                     (
                         "201 Created",

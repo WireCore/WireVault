@@ -48,6 +48,11 @@ zeroize = { version = "1.9.2", features = ["serde"] }
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", default-features = false, features = ["signal", "process", "term"] }
 
+# `ssh-agent --confirm`: discards typed-ahead console input before a
+# question (already in the lockfile through local-listen).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [dev-dependencies]
 hex = "0.4.3"
 ssh-agent-proto = { path = "../ssh-agent-proto", features = ["test-util"] }
