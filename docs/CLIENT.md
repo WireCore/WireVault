@@ -2701,6 +2701,34 @@ session.
   `--insecure-http` or `WIREVAULT_INSECURE_HTTP=1`: `http` to any host (a
   compose service name such as `http://wirevault:3000`), with a warning on
   every call; credentials in the address and other schemes stay refused.
+- **Token mode** (`WIREVAULT_TOKEN` set, an [automation account](#service-accounts-5)
+  token): it wins over the other modes and never touches the keyring, the
+  token file or the session file. The server is `WIREVAULT_SERVER`, else the
+  configured one, under the address rule above. The CLI parses the token,
+  derives `authKey` and `wrapKey` (core `parse_service_token`,
+  `service_token_keys`), signs in with `POST /service/token-session`, opens
+  the account key in memory (`open_service_key`), syncs, reads, and ends
+  the session with `DELETE /sessions/:id` when it is done (best effort). A
+  `401` at any step (`SA-TOK`: expired, revoked or unknown; `A-NA`: revoked
+  meanwhile) is exit code 3 with a message naming the token.
+- **References** `wv://<vault>/<item>/<field>`, for an org vault also
+  `wv://<org>/<vault>/<item>/<field>`, optionally `?attribute=totp` (no other
+  query). A part with `/`, `?` or `%` is percent-encoded (`%2F`, `%3F`,
+  `%25`); other characters stay as they are. Each part is an id or a name
+  (org name, vault name, item title, field label; a built-in field has no
+  label, so it goes by its id, e.g. `password`). An id wins over a name.
+  Names are compared byte for byte: no case folding, no Unicode
+  normalisation. Only vaults the account opens count, and an item only in
+  its resolved vault. No match is `not_found: …`, several `ambiguous: …`
+  with the candidates' ids, both exit code 5; a malformed reference exit
+  code 2.
+- **`wirevault read <reference>`** prints exactly the value, with a line
+  break only when stdout is a terminal; errors print nothing on stdout. A
+  `passkey` field never (exit code 6). A `totp` field gives its stored
+  secret, with `?attribute=totp` the current code. An `sshKey` gives its
+  public key, the private key only with `--reveal-private`. Other values that
+  are not text as JSON, a field without a value as `""` (as the
+  [desktop socket](#desktop-socket)'s `read`).
 
 ### Service accounts (5)
 
@@ -2793,7 +2821,7 @@ any number of tokens, each revoked on its own.
 **Sign-in.** `POST /service/token-session` `{ tokenId, authKey }` (no
 session; `authKey` base64url, 32 bytes; 10 per minute and address) compares
 `SHA-256(authKey)` in constant time and answers
-`201 { token, wrappedKey, accountId, orgId, expiresAt }`. Unknown, wrong,
+`201 { token, sessionId, wrappedKey, accountId, orgId, expiresAt }`. Unknown, wrong,
 malformed, expired and revoked are all `401 SA-TOK`. A token keeps its 5
 newest sessions: a sixth sign-in ends the oldest (then `401 A-NA`). `token` goes into
 `Authorization: Bearer <token>`. The session:
@@ -2803,7 +2831,7 @@ newest sessions: a sixth sign-in ends the oldest (then `401 A-NA`). `token` goes
   revocation deletes the token's sessions at once (then `401 A-NA`);
 - is proven at sign-in (no `/keys/me/proof`): the token opens the account key;
 - has a `WireVault CLI` user agent: never fresh, and it ends itself with
-  `DELETE /sessions/:id` (its own id);
+  `DELETE /sessions/:id` (its own id, `sessionId`);
 - reaches only these routes; any other write is `403 SA-RO`, any other read
   `403 PV-SVC`, and `/api/auth/*` is `403 PV-SVC`:
 
@@ -2833,7 +2861,7 @@ exposed (`keyStale`). Deleting the org deletes it too.
 | DELETE | `/orgs/:orgId/service-accounts/:id`                 | owner, admin; proof, fresh | none                                                                                           | `204`                                                                                              |
 | POST   | `/orgs/:orgId/service-accounts/:id/tokens`          | owner, admin; proof, fresh | `{ tokenId, authKeyHash, wrappedKey, expiresAt, name? }`                                       | `201 { id, name, expiresAt, revokedAt, createdAt }`                                                |
 | DELETE | `/orgs/:orgId/service-accounts/:id/tokens/:tokenId` | owner, admin; proof        | none                                                                                           | `204` (again: `204`, nothing changes)                                                              |
-| POST   | `/service/token-session`                            | no session (token)         | `{ tokenId, authKey }`                                                                         | `201 { token, wrappedKey, accountId, orgId, expiresAt }`                                           |
+| POST   | `/service/token-session`                            | no session (token)         | `{ tokenId, authKey }`                                                                         | `201 { token, sessionId, wrappedKey, accountId, orgId, expiresAt }`                                |
 
 `id` is the account's user id. `publicKey` and `authKeyHash` are base64 (32
 bytes), `wrappedKey` an envelope `wv1.xc20p.…`, `expiresAt` an ISO date.

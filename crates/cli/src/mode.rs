@@ -1,7 +1,13 @@
 //! The CLI's three modes (BAUPLAN 9.2), chosen in this order: a service
 //! token in `WIREVAULT_TOKEN`, then a reachable desktop app, else
-//! standalone. Only standalone exists yet: T7 adds the token mode, T8 the
-//! desktop mode and `--mode`.
+//! standalone. Standalone and token mode exist; T8 adds the desktop mode
+//! and `--mode`.
+
+use crate::api::{self, Api, Error};
+use crate::config::Config;
+use crate::session;
+use crate::sync::{self, View};
+use crate::token::{self, SERVER_VAR, TOKEN_VAR, TokenSession};
 
 /// How the CLI reaches the vaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +38,35 @@ impl Mode {
             Mode::Token => "token",
             Mode::Desktop => "desktop",
         }
+    }
+}
+
+/// The vaults of this call's mode, synced and opened. In token mode the
+/// token session lives as long as the returned guard and ends with it.
+pub fn view(config: &Config, insecure_http: bool) -> Result<(View, Option<TokenSession>), Error> {
+    let token = std::env::var(TOKEN_VAR).ok().map(zeroize::Zeroizing::new);
+    match Mode::detect(token.as_deref().map(String::as_str)) {
+        Mode::Token => {
+            let server = std::env::var(SERVER_VAR)
+                .ok()
+                .filter(|s| !s.is_empty())
+                .or_else(|| config.server.clone())
+                .ok_or_else(|| {
+                    Error::Config(format!("the token mode needs the server: set {SERVER_VAR}"))
+                })?;
+            // The address rule as for `login`: the token travels to it.
+            let server = api::check_server(&server, insecure_http)?;
+            let session = token::sign_in(token.as_deref().expect("token mode"), &server)?;
+            Ok((session.sync()?, Some(session)))
+        }
+        Mode::Standalone => {
+            let (session, unlocked) = session::unlocked(config)?;
+            let api = Api::new(config.origin()?, Some(&session.token));
+            Ok((sync::sync(&api, &unlocked)?, None))
+        }
+        Mode::Desktop => Err(Error::Other(
+            "the desktop mode is not available in this version".into(),
+        )),
     }
 }
 

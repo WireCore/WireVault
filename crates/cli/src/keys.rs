@@ -38,8 +38,6 @@ pub struct Unlocked {
     kind: AccountKind,
 }
 
-// `service`, `user_id` and `kind` are for T7–T12.
-#[allow(dead_code)]
 impl Unlocked {
     /// A user's account key (from `unlock` or the session file).
     pub fn user(user_id: String, key: Secret32) -> Self {
@@ -63,10 +61,12 @@ impl Unlocked {
         &self.key
     }
 
+    #[allow(dead_code)] // for T8–T12
     pub fn user_id(&self) -> &str {
         &self.user_id
     }
 
+    #[allow(dead_code)] // for T10: writing only in standalone mode
     pub fn kind(&self) -> AccountKind {
         self.kind
     }

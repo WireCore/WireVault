@@ -61,6 +61,7 @@ pub struct ItemDto {
     pub vault_key_version: u32,
     pub schema_version: u32,
     pub data: Option<String>,
+    #[allow(dead_code)] // for T10 (edits)
     pub revision: u32,
     pub deleted_at: Option<String>,
     pub purged_at: Option<String>,
@@ -126,6 +127,7 @@ pub struct Vault {
     pub org_id: Option<String>,
     pub org_name: Option<String>,
     /// `read`, `write` or `manage`.
+    #[allow(dead_code)] // for T9/T10
     pub role: String,
 }
 

@@ -171,7 +171,6 @@ pub fn open_unlocked(
 
 /// The entry point of every command that reads vaults in standalone mode:
 /// the stored session and the account key of this shell.
-#[allow(dead_code)] // the commands of T7–T12
 pub fn unlocked(config: &Config) -> Result<(Session, Unlocked), Error> {
     let session = Session::load(config)?.ok_or_else(not_signed_in)?;
     let var = std::env::var(SESSION_VAR).ok();
