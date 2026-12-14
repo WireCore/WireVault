@@ -299,6 +299,7 @@ mod tests {
         let Stored::File(path) = stored else {
             panic!("keyring off in tests")
         };
+        assert_eq!(path, config.file("token").unwrap());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
