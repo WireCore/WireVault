@@ -49,28 +49,40 @@ model User {
   memberships      Member[]
   invitationsSent  Invitation[]
   teamMemberships  TeamMember[]
-  /// Set for an org's provisioner (a service account without login data);
-  /// null for a normal account. At most one per organisation.
-  serviceOrgId     String?              @unique
+  /// Set for an org's service account (without login data); null for a
+  /// normal account.
+  serviceOrgId     String?
   serviceOrg       Organization?        @relation(fields: [serviceOrgId], references: [id], onDelete: Cascade)
+  /// `provisioner` (at most one per organisation, kept by
+  /// `ProvisionerService`) or `automation`; null for a normal account.
+  serviceKind      String?              @db.VarChar(16)
   wcPlan           WcPlan?
   wcSeatRefusals   WcSeatRefusal[]
   serviceTokens    ServiceToken[]
   desktopCodes     DesktopConnectCode[]
 
   @@unique([email])
+  @@index([serviceOrgId])
 }
 
-/// A token of a service account: `setup` (once, 24 h) or `api` (no expiry).
-/// Only the SHA-256 of the token is stored.
+/// A token of a service account: a provisioner's `setup` (once, 24 h) or
+/// `api` (no expiry), or an automation account's `token` (`expiresAt` at
+/// most a year ahead). Only the SHA-256 of the token (of its `authKey` for
+/// `token`) is stored.
 model ServiceToken {
-  id        String    @id @default(uuid())
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  kind      String    @db.VarChar(8)
-  tokenHash Bytes     @unique @db.Binary(32)
-  expiresAt DateTime?
-  createdAt DateTime  @default(now())
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind       String    @db.VarChar(8)
+  tokenHash  Bytes     @unique @db.Binary(32)
+  expiresAt  DateTime?
+  /// `token` only: the service account's private key sealed with the
+  /// token's `wrapKey`.
+  wrappedKey String?   @db.Text
+  /// A label the managers give the token.
+  name       String?   @db.Text
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
 
   @@index([userId])
 }
@@ -231,6 +243,8 @@ model DesktopConnectCode {
   codeHash  Bytes    @unique @db.Binary(32)
   /// base64url SHA-256 of the app's verifier.
   challenge String   @db.Char(43)
+  /// `desktop` or `cli` (phase 5): the session the exchange makes.
+  kind      String   @default("desktop") @db.VarChar(8)
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
@@ -420,7 +434,7 @@ model Organization {
   vaults           Vault[]
   teams            Team[]
   recoveryRequests RecoveryRequest[]
-  provisioner      User?
+  serviceAccounts  User[]
   wcPlan           WcPlan?
   wcSeatRefusals   WcSeatRefusal[]
 

@@ -8,12 +8,12 @@ import {
 /// 32 bytes, base64url without padding: the code and the PKCE challenge.
 const base64url32 = { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' };
 
-/// Connecting the desktop app (phase 4): the web app's page
-/// `/connect-desktop` asks for a one-time code bound to the app's PKCE
-/// challenge and hands it to the app's loopback listener; the app exchanges
-/// it with its verifier for its own session.
+/// Connecting the desktop app (phase 4) or the CLI (phase 5, `kind: 'cli'`):
+/// the web app's page asks for a one-time code bound to the client's PKCE
+/// challenge and hands it to the client; the client exchanges it with its
+/// verifier for its own session.
 export default (fastify: FastifyInstance) => {
-	fastify.post<{ Body: { challenge: string } }>(
+	fastify.post<{ Body: { challenge: string; kind?: 'desktop' | 'cli' } }>(
 		'/api/v1/desktop/codes',
 		{
 			schema: {
@@ -21,7 +21,10 @@ export default (fastify: FastifyInstance) => {
 					type: 'object',
 					required: ['challenge'],
 					additionalProperties: false,
-					properties: { challenge: base64url32 },
+					properties: {
+						challenge: base64url32,
+						kind: { type: 'string', enum: ['desktop', 'cli'] },
+					},
 				},
 			},
 		},
@@ -31,7 +34,8 @@ export default (fastify: FastifyInstance) => {
 				.send(
 					await createDesktopCode(
 						await requireFreshUser(request),
-						request.body.challenge
+						request.body.challenge,
+						request.body.kind ?? 'desktop'
 					)
 				)
 	);

@@ -7,7 +7,6 @@ import { lockProvenKey } from 'services/KeyService';
 import { joined, requireMember } from 'services/OrgService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { fromBase64, HttpError, toBase64 } from 'utils/http';
-import { Prisma } from '../generated/prisma/client';
 
 const SETUP_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -32,27 +31,29 @@ export async function create(
 ) {
 	await requireMember(callerUserId, orgId, true);
 	const userId = randomUUID();
-	// The unique `serviceOrgId` keeps parallel calls to one provisioner.
+	// The org row lock keeps parallel calls to one provisioner
+	// (`serviceOrgId` is shared with automation accounts, so not unique).
 	const insert = () =>
 		prisma.$transaction(async (tx) => {
 			await lockProvenKey(tx, callerUserId, provenKeyId, false);
-			await tx.user
-				.create({
-					data: {
-						id: userId,
-						name: 'Provisioner',
-						email: `provisioner-${userId}@service.invalid`,
-						emailVerified: true,
-						serviceOrgId: orgId,
-					},
-				})
-				.catch((error: unknown) => {
-					throw error instanceof
-						Prisma.PrismaClientKnownRequestError &&
-						error.code === 'P2002'
-						? new HttpError(409, ErrorCodes.PROVISIONER_EXISTS)
-						: error;
-				});
+			await tx.$queryRaw`SELECT id FROM Organization WHERE id = ${orgId} FOR UPDATE`;
+			// A locking read: it sees what a create before this one committed.
+			const [existing] = await tx.$queryRaw<{ id: string }[]>`
+				SELECT id FROM User WHERE serviceOrgId = ${orgId}
+				AND serviceKind = 'provisioner' FOR UPDATE`;
+			if (existing) {
+				throw new HttpError(409, ErrorCodes.PROVISIONER_EXISTS);
+			}
+			await tx.user.create({
+				data: {
+					id: userId,
+					name: 'Provisioner',
+					email: `provisioner-${userId}@service.invalid`,
+					emailVerified: true,
+					serviceOrgId: orgId,
+					serviceKind: 'provisioner',
+				},
+			});
 		});
 	try {
 		await insert();
@@ -68,6 +69,7 @@ export async function create(
 		const orphan = await prisma.user.deleteMany({
 			where: {
 				serviceOrgId: orgId,
+				serviceKind: 'provisioner',
 				memberships: { none: { organizationId: orgId } },
 			},
 		});
@@ -120,8 +122,8 @@ export async function create(
 /// not and its setup token has run out; `lastSeenAt` from its newest session.
 export async function status(callerUserId: string, orgId: string) {
 	await requireMember(callerUserId, orgId, true);
-	const user = await prisma.user.findUnique({
-		where: { serviceOrgId: orgId },
+	const user = await prisma.user.findFirst({
+		where: { serviceOrgId: orgId, serviceKind: 'provisioner' },
 		select: {
 			keys: { select: { userId: true } },
 			serviceTokens: {

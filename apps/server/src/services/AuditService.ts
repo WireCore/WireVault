@@ -67,7 +67,8 @@ export type AuditAction =
 	| 'provisioner.setup'
 	| 'session.revoke'
 	| 'session.extension.create'
-	| 'session.desktop.create';
+	| 'session.desktop.create'
+	| 'session.cli.create';
 
 /// The Fastify request behind a better-auth call (set by `routes/auth.route.ts`),
 /// so that the plugin's hooks can record where a change came from.

@@ -11,6 +11,7 @@ vi.mock('lib/mailer', async (importOriginal) => ({
 }));
 
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import prisma from '../../src/database';
 import { sendMail } from '../../src/lib/mailer';
 import { call } from '../helpers/app';
@@ -150,6 +151,7 @@ test('manager creates a provisioner once', async () => {
 	expect(member.organizationId).toBe(orgId);
 	expect(member.role).toBe('member');
 	expect(member.user.serviceOrgId).toBe(orgId);
+	expect(member.user.serviceKind).toBe('provisioner');
 	expect(member.user.name).toBe('Provisioner');
 	expect(member.user.email).toBe(
 		`provisioner-${member.userId}@service.invalid`
@@ -542,6 +544,7 @@ test('an orphaned service user does not block the org', async () => {
 			email: 'provisioner-orphan@service.invalid',
 			emailVerified: true,
 			serviceOrgId: orgId,
+			serviceKind: 'provisioner',
 		},
 	});
 	const created = await createProvisioner();
@@ -551,6 +554,95 @@ test('an orphaned service user does not block the org', async () => {
 	expect((await status()).json<{ memberId: string }>().memberId).toBe(
 		created.memberId
 	);
+});
+
+/// The backfill of the migration that brought `serviceKind` (phase 5): its
+/// UPDATE statements, run on a row in the state from before it.
+async function backfillServiceKinds() {
+	const dir = new URL('../../prisma/migrations/', import.meta.url);
+	const name = readdirSync(dir).find((d) => d.endsWith('_service_kinds'));
+	const sql = readFileSync(new URL(`${name}/migration.sql`, dir), 'utf8');
+	const updates = sql.match(/^UPDATE [^;]+;/gm) ?? [];
+	expect(updates).not.toEqual([]);
+	for (const update of updates) await prisma.$executeRawUnsafe(update);
+}
+
+test('a provisioner from before service kinds stays the provisioner', async () => {
+	const created = await createProvisioner();
+	const { userId } = await prisma.member.findUniqueOrThrow({
+		where: { id: created.memberId },
+	});
+	await prisma.$executeRaw`UPDATE User SET serviceKind = NULL WHERE id = ${userId}`;
+	await backfillServiceKinds();
+
+	const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+	expect([user.serviceKind, user.serviceOrgId]).toEqual([
+		'provisioner',
+		orgId,
+	]);
+	expect(
+		await prisma.user.count({ where: { serviceKind: { not: null } } })
+	).toBe(1);
+	expect((await status()).json<{ memberId: string }>().memberId).toBe(
+		created.memberId
+	);
+	const second = await api(
+		'POST',
+		`/api/v1/orgs/${orgId}/provisioner`,
+		owner
+	);
+	expect([second.statusCode, second.json().code]).toEqual([409, 'PV-EX']);
+});
+
+test('automation accounts of the org neither block nor count as the provisioner', async () => {
+	// `serviceOrgId` is not unique any more: automation accounts share it.
+	const automation = [];
+	for (let i = 0; i < 2; i++) {
+		automation.push(
+			await prisma.user.create({
+				data: {
+					id: randomUUID(),
+					name: `Automation ${i}`,
+					email: `automation-${i}@service.invalid`,
+					emailVerified: true,
+					serviceOrgId: orgId,
+					serviceKind: 'automation',
+				},
+			})
+		);
+	}
+	const notFound = await status();
+	expect([notFound.statusCode, notFound.json().code]).toEqual([404, 'PV-NF']);
+
+	const created = await createProvisioner();
+	expect((await status()).json<{ memberId: string }>().memberId).toBe(
+		created.memberId
+	);
+	// Without member rows, yet not taken for orphaned provisioners.
+	expect(
+		await prisma.user.count({
+			where: { id: { in: automation.map((u) => u.id) } },
+		})
+	).toBe(2);
+	const second = await api(
+		'POST',
+		`/api/v1/orgs/${orgId}/provisioner`,
+		owner
+	);
+	expect([second.statusCode, second.json().code]).toEqual([409, 'PV-EX']);
+});
+
+test('two creates at once make one provisioner', async () => {
+	const results = await Promise.all([
+		api('POST', `/api/v1/orgs/${orgId}/provisioner`, owner),
+		api('POST', `/api/v1/orgs/${orgId}/provisioner`, owner),
+	]);
+	expect(results.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+	expect(
+		await prisma.user.count({
+			where: { serviceOrgId: orgId, serviceKind: 'provisioner' },
+		})
+	).toBe(1);
 });
 
 test('a create that loses to a parallel one gets 409 PV-EX, not 400 or 500', async () => {
