@@ -11,7 +11,7 @@
 		"typecheck": "vue-tsc --noEmit",
 		"tauri": "tauri",
 		"e2e:smoke": "dbus-run-session -- sh e2e/run.sh e2e/second-start.mjs",
-		"e2e": "tauri build --debug --no-bundle && cargo build -q -p desktop-ipc --example client && npm run e2e:smoke && dbus-run-session -- sh e2e/run.sh e2e/desktop.test.mjs",
+		"e2e": "tauri build --debug --no-bundle && cargo build -q -p desktop-ipc --example client && cargo build -q -p wirevault-cli && npm run e2e:smoke && dbus-run-session -- sh e2e/run.sh e2e/desktop.test.mjs",
 		"test:rust": "cargo test -p wirevault-desktop && sh ../../scripts/desktop-tls-check.sh"
 	},
 	"author": "WireCore GmbH",
