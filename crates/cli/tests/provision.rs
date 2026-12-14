@@ -1,9 +1,13 @@
 //! The `wirevault` binary: configuration errors end it with exit code 2
 //! before any request; a stop ends it with 0 even while the server hangs.
 
+#[cfg(unix)]
 use std::io::BufRead;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+#[cfg(unix)]
+use std::process::Stdio;
+use std::process::{Command, Output};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 fn wirevault(args: &[&str]) -> Output {
@@ -135,6 +139,7 @@ fn sigterm_ends_with_0_within_the_docker_grace_while_the_server_hangs() {
 /// Answers one request per connection: the provisioner's first round against
 /// an org where it has no membership key yet. Sends the body of the
 /// membership key upload to `put`.
+#[cfg(unix)]
 fn fake_server(listener: std::net::TcpListener, put: std::sync::mpsc::Sender<String>) {
     use std::io::{BufRead, BufReader, Read, Write};
     const KEY: &str = "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=";
