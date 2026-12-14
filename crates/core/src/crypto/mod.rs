@@ -7,6 +7,7 @@ mod kdf;
 pub mod org;
 mod pairing;
 pub mod proof;
+pub mod service;
 pub mod team;
 #[doc(hidden)]
 pub mod testing;
