@@ -2,7 +2,9 @@
 //! signs in, `GET /sync` gives one org vault `CI` with the login `Prod DB`
 //! (username `ci`, password [`SECRET`]) and the SSH key `Deploy` (private
 //! key [`PRIVATE_KEY`]), plus an item that does not open. With the session
-//! token as bearer it also answers the leak check for SHA-1 prefix `5BAA6`.
+//! token as bearer it also answers the leak check for SHA-1 prefix `5BAA6`
+//! and `GET /sessions`. [`Server::Standalone`] serves a user's sync instead
+//! ([`standalone_sync_body`]).
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,14 +21,26 @@ use wirevault_core::crypto::service::wrap_service_membership_key;
 use wirevault_core::crypto::vault as cv;
 use wirevault_core::item;
 
-pub const PRIVATE_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU\nAAAAC3NzaC1lZDI1NTE5AAAAIOqm\n-----END OPENSSH PRIVATE KEY-----\n";
-pub const PUBLIC_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOqm deploy";
+/// The core's ed25519 fixture: the SSH agent signs with it.
+pub const PRIVATE_KEY: &str = include_str!("../../../core/tests/fixtures/ssh/openssh_ed25519");
+pub const PUBLIC_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIONc50ltj9f9vdxjumloR5lity09xHGKJuDPTy37mpyr deploy";
 /// SHA-1 of `password` is 5BAA6 1E4C9B93F3F0682250B6CF8331B7EE68FD8.
 pub const RANGE_5BAA6: &str =
     "0018A45C4D1DEF81644B54AB7F969B88D65:0\r\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:9545824\r\n";
 
 pub const SECRET: &str = "s3cr3t-db-password";
 pub const SESSION_TOKEN: &str = "session-token.sig";
+/// The standalone account's key, sealed in its session file.
+pub const ACCOUNT: [u8; 32] = [0x07; 32];
+
+/// A file of the core's SSH fixtures.
+pub fn fixture(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../core/tests/fixtures/ssh")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
 
 /// Token 0 of `crates/core/tests/vectors/service-token.json`.
 pub fn vector() -> Value {
@@ -103,6 +117,47 @@ pub fn sync_body() -> String {
     .to_string()
 }
 
+/// What `GET /sync` gives the standalone user `u1` ([`ACCOUNT`]): the
+/// private vault `Keys` with the SSH keys `Deploy` (ed25519), `Backup` (RSA
+/// 3072) and `Other` (ECDSA P-256), the core's fixtures.
+pub fn standalone_sync_body() -> String {
+    let vault_key = [0x31u8; 32];
+    let item_key = [0x32u8; 32];
+    let items: Vec<Value> = [
+        ("k1", "Deploy", "openssh_ed25519"),
+        ("k2", "Backup", "openssh_rsa3072"),
+        ("k3", "Other", "openssh_ecdsa256"),
+    ]
+    .iter()
+    .map(|(id, title, file)| {
+        let mut key = item::new_item("sshKey").unwrap();
+        key.title = (*title).into();
+        key.sections[0].fields[0].value = Some(json!({
+            "privateKey": fixture(file), "publicKey": fixture(&format!("{file}.pub")).trim_end(),
+            "fingerprint": "SHA256:x", "keyType": "x", "comment": file
+        }));
+        json!({
+            "id": id, "vaultId": "v1",
+            "itemKey": cv::seal_item_key(&vault_key, &item_key, "v1", 1).unwrap(),
+            "itemKeyVersion": 1, "vaultKeyVersion": 1, "schemaVersion": cv::ITEM_SCHEMA_VERSION,
+            "data": cv::seal_item_blob(&item_key, id, 1, &item::to_json(&key).unwrap()).unwrap(),
+            "revision": 1, "deletedAt": null, "purgedAt": null
+        })
+    })
+    .collect();
+    json!({
+        "orgs": [],
+        "vaults": [{
+            "id": "v1", "name": cv::seal_vault_name(&vault_key, b"Keys", "v1", 1).unwrap(),
+            "keyVersion": 1, "role": "manage",
+            "grant": { "envelope": cv::wrap_vault_key(&vault_key, &public_key_of(&ACCOUNT), "v1", 1).unwrap(), "keyVersion": 1 },
+            "orgId": null, "via": "user", "teamId": null, "rotating": null, "data": false
+        }],
+        "items": items
+    })
+    .to_string()
+}
+
 /// How the stub answers.
 #[derive(Clone, Copy)]
 pub enum Server {
@@ -114,6 +169,13 @@ pub enum Server {
     RevokedAfterSignIn,
     /// As `Live`, but the session DELETE hangs for 20 s.
     HangOnDelete,
+    /// As `Live`, but the session expires 3 s after sign-in.
+    ExpiresSoon,
+    /// As `Live`, then the token is revoked: `401 A-NA` for `GET /sessions`.
+    RevokedLater,
+    /// A standalone user's session (`SESSION_TOKEN`) with
+    /// [`standalone_sync_body`].
+    Standalone,
 }
 
 /// One request per connection; each request goes to `seen` as
@@ -158,12 +220,16 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
             ("POST", "/api/v1/service/token-session", _) => {
                 let sent: Value = serde_json::from_str(&body).unwrap();
                 if sent["tokenId"] == v["token_id"] && sent["authKey"] == auth_key.as_str() {
+                    let expires_at = match server {
+                        Server::ExpiresSoon => in_3_seconds(),
+                        _ => "2027-01-01T00:00:00.000Z".into(),
+                    };
                     (
                         "201 Created",
                         json!({
                             "token": SESSION_TOKEN, "sessionId": "sess-1",
                             "wrappedKey": v["envelope"], "accountId": "sa1", "orgId": "o1",
-                            "expiresAt": "2027-01-01T00:00:00.000Z"
+                            "expiresAt": expires_at
                         })
                         .to_string(),
                     )
@@ -174,7 +240,14 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
             ("GET", "/api/v1/sync", Server::RevokedAfterSignIn) => {
                 ("401 Unauthorized", r#"{"code":"A-NA"}"#.into())
             }
+            ("GET", "/api/v1/sync", Server::Standalone) if signed_in => {
+                ("200 OK", standalone_sync_body())
+            }
             ("GET", "/api/v1/sync", _) if signed_in => ("200 OK", sync_body()),
+            ("GET", "/api/v1/sessions", Server::RevokedLater) => {
+                ("401 Unauthorized", r#"{"code":"A-NA"}"#.into())
+            }
+            ("GET", "/api/v1/sessions", _) if signed_in => ("200 OK", "[]".into()),
             ("GET", "/api/v1/breach/range/5BAA6", _) if signed_in => ("200 OK", RANGE_5BAA6.into()),
             ("GET", p, _) if signed_in && p.starts_with("/api/v1/breach/range/") => {
                 ("200 OK", "0018A45C4D1DEF81644B54AB7F969B88D65:0\r\n".into())
@@ -194,6 +267,20 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
             answer.len()
         );
     }
+}
+
+/// Now plus 3 s as a JSON date of the server.
+fn in_3_seconds() -> String {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3;
+    let out = std::process::Command::new("date")
+        .args(["-u", "-d", &format!("@{at}"), "+%Y-%m-%dT%H:%M:%S.000Z"])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
 /// A stub at `127.0.0.1:<port>`; the receiver lists the requests.

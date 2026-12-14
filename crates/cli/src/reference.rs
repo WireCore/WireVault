@@ -151,12 +151,17 @@ pub fn pick<T>(what: &str, part: &str, mut candidates: Vec<Candidate<T>>) -> Res
 /// names; checked in that order, each before the next is looked at.
 pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
     let (_, item) = resolve_item(view, reference)?;
+    field_of(&item, &reference.field).cloned()
+}
+
+/// The field of `item` whose id, else label, is `part`.
+pub fn field_of<'a>(item: &'a Item, part: &str) -> Result<&'a Field, Error> {
     pick(
         "field",
-        &reference.field,
+        part,
         item.sections
-            .into_iter()
-            .flat_map(|s| s.fields)
+            .iter()
+            .flat_map(|s| &s.fields)
             .map(|f| Candidate {
                 id: f.id.clone(),
                 name: f.label.clone(),
