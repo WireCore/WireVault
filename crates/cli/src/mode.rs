@@ -3,6 +3,10 @@
 //! standalone. Standalone and token mode exist; T8 adds the desktop mode
 //! and `--mode`.
 
+use std::env::VarError;
+
+use zeroize::Zeroizing;
+
 use crate::api::{self, Api, Error};
 use crate::config::Config;
 use crate::session;
@@ -44,15 +48,24 @@ impl Mode {
 /// The vaults of this call's mode, synced and opened. In token mode the
 /// token session lives as long as the returned guard and ends with it.
 pub fn view(config: &Config, insecure_http: bool) -> Result<(View, Option<TokenSession>), Error> {
-    let token = std::env::var(TOKEN_VAR).ok().map(zeroize::Zeroizing::new);
+    let token = match std::env::var(TOKEN_VAR) {
+        Ok(token) => Some(Zeroizing::new(token)),
+        Err(VarError::NotPresent) => None,
+        // Set but unreadable: never a silent fall-back to another mode.
+        Err(VarError::NotUnicode(_)) => {
+            return Err(Error::Config(format!("{TOKEN_VAR} is not valid UTF-8")));
+        }
+    };
     match Mode::detect(token.as_deref().map(String::as_str)) {
         Mode::Token => {
+            // Never the login server: the token's `authKey` would go to it.
             let server = std::env::var(SERVER_VAR)
                 .ok()
                 .filter(|s| !s.is_empty())
-                .or_else(|| config.server.clone())
                 .ok_or_else(|| {
-                    Error::Config(format!("the token mode needs the server: set {SERVER_VAR}"))
+                    Error::Config(format!(
+                        "the token mode needs {SERVER_VAR}: the address of the server that issued the token"
+                    ))
                 })?;
             // The address rule as for `login`: the token travels to it.
             let server = api::check_server(&server, insecure_http)?;

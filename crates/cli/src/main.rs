@@ -91,7 +91,8 @@ enum Command {
     /// (`wv://Org/Vault/Item/field` for an org vault). Encode `/`, `?` and
     /// `%` in a name (`%2F`, `%3F`, `%25`); `?attribute=totp` gives the
     /// current one-time code. A line break follows only on a terminal.
-    /// With WIREVAULT_TOKEN (and WIREVAULT_SERVER) as an automation account.
+    /// With WIREVAULT_TOKEN as an automation account; that requires
+    /// WIREVAULT_SERVER, the server that issued the token.
     Read {
         reference: String,
         /// For an SSH key: the private key instead of the public key.

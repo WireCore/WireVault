@@ -4,11 +4,13 @@
 //! and prints nothing on stdout. Linux only (`XDG_CONFIG_HOME`).
 #![cfg(target_os = "linux")]
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
@@ -69,6 +71,12 @@ fn sync_body() -> String {
             "itemKeyVersion": 1, "vaultKeyVersion": 1, "schemaVersion": cv::ITEM_SCHEMA_VERSION,
             "data": cv::seal_item_blob(&item_key, "i1", 1, &json).unwrap(),
             "revision": 1, "deletedAt": null, "purgedAt": null
+        }, {
+            // Does not open: no candidate, counted on stderr.
+            "id": "i-broken", "vaultId": "v1",
+            "itemKey": "wv1.xc20p.AAAA.AAAA", "itemKeyVersion": 1, "vaultKeyVersion": 1,
+            "schemaVersion": cv::ITEM_SCHEMA_VERSION, "data": "wv1.xc20p.AAAA.AAAA",
+            "revision": 1, "deletedAt": null, "purgedAt": null
         }]
     })
     .to_string()
@@ -83,6 +91,8 @@ enum Server {
     Expired,
     /// Signs in, then the token is revoked: `401 A-NA` for the sync.
     RevokedAfterSignIn,
+    /// As `Live`, but the session DELETE hangs for 20 s.
+    HangOnDelete,
 }
 
 /// One request per connection; each request goes to `seen` as
@@ -144,6 +154,10 @@ fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) {
                 ("401 Unauthorized", r#"{"code":"A-NA"}"#.into())
             }
             ("GET", "/api/v1/sync", _) if signed_in => ("200 OK", sync_body()),
+            ("DELETE", "/api/v1/sessions/sess-1", Server::HangOnDelete) => {
+                std::thread::sleep(Duration::from_secs(20));
+                ("204 No Content", String::new())
+            }
             ("DELETE", "/api/v1/sessions/sess-1", _) if signed_in => {
                 ("204 No Content", String::new())
             }
@@ -174,7 +188,7 @@ fn home(name: &str) -> PathBuf {
     dir
 }
 
-fn read(home: &PathBuf, server: Option<&str>, token: &str, reference: &str) -> Output {
+fn read(home: &PathBuf, server: Option<&str>, token: impl AsRef<OsStr>, reference: &str) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wirevault"));
     command
         .args(["read", reference])
@@ -202,7 +216,7 @@ fn requests(seen: &mpsc::Receiver<String>) -> Vec<String> {
 fn reads_exactly_the_value_and_ends_the_session() {
     let (origin, seen) = stub(Server::Live);
     let home = home("live");
-    let out = read(&home, Some(&origin), &token(), "wv://CI/Prod DB/password");
+    let out = read(&home, Some(&origin), token(), "wv://CI/Prod DB/password");
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -211,6 +225,13 @@ fn reads_exactly_the_value_and_ends_the_session() {
     );
     // Not a terminal: no line break, nothing else.
     assert_eq!(out.stdout, SECRET.as_bytes());
+    // The item that does not open: counted, never named.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("note: 1 item(s) in this vault could not be opened"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("i-broken"), "{stderr}");
     let routes: Vec<_> = requests(&seen)
         .iter()
         .map(|r| r.splitn(3, ' ').take(2).collect::<Vec<_>>().join(" "))
@@ -232,7 +253,7 @@ fn the_org_form_and_ids_resolve_too() {
     let (origin, _seen) = stub(Server::Live);
     let home = home("org");
     for reference in ["wv://Acme/CI/Prod DB/password", "wv://o1/v1/i1/password"] {
-        let out = read(&home, Some(&origin), &token(), reference);
+        let out = read(&home, Some(&origin), token(), reference);
         assert_eq!(out.status.code(), Some(0), "{reference}");
         assert_eq!(out.stdout, SECRET.as_bytes(), "{reference}");
     }
@@ -243,7 +264,7 @@ fn an_expired_or_revoked_token_is_3_with_nothing_on_stdout() {
     for server in [Server::Expired, Server::RevokedAfterSignIn] {
         let (origin, seen) = stub(server);
         let home = home("expired");
-        let out = read(&home, Some(&origin), &token(), "wv://CI/Prod DB/password");
+        let out = read(&home, Some(&origin), token(), "wv://CI/Prod DB/password");
         assert_eq!(out.status.code(), Some(3));
         assert!(out.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -268,10 +289,18 @@ fn a_reference_that_does_not_resolve_is_5_with_nothing_on_stdout() {
         "wv://CI/prod db/password",
         "wv://Other/Prod DB/password",
     ] {
-        let out = read(&home, Some(&origin), &token(), reference);
+        let out = read(&home, Some(&origin), token(), reference);
         assert_eq!(out.status.code(), Some(5), "{reference}");
         assert!(out.stdout.is_empty(), "{reference}");
-        assert!(String::from_utf8_lossy(&out.stderr).starts_with("not_found:"));
+        // After the note on the item that does not open, if titles were looked at.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr
+                .lines()
+                .last()
+                .is_some_and(|l| l.starts_with("not_found:")),
+            "{stderr}"
+        );
     }
     assert!(
         requests(&seen)
@@ -306,5 +335,56 @@ fn usage_errors_are_2_before_any_request() {
         assert!(out.stdout.is_empty());
         assert!(!String::from_utf8_lossy(&out.stderr).contains(&token()));
     }
+    assert_eq!(requests(&seen), Vec::<String>::new());
+}
+
+#[test]
+fn a_hanging_session_end_holds_the_value_back_briefly() {
+    let (origin, seen) = stub(Server::HangOnDelete);
+    let home = home("hang");
+    let start = Instant::now();
+    let out = read(&home, Some(&origin), token(), "wv://v1/i1/password");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, SECRET.as_bytes());
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(requests(&seen).iter().any(|r| r.starts_with("DELETE")));
+}
+
+#[test]
+fn the_token_never_goes_to_the_login_server() {
+    let (origin, seen) = stub(Server::Live);
+    let home = home("login-server");
+    std::fs::create_dir_all(home.join("wirevault")).unwrap();
+    std::fs::write(
+        home.join("wirevault/config.json"),
+        format!(r#"{{"server":"{origin}"}}"#),
+    )
+    .unwrap();
+    let out = read(&home, None, token(), "wv://CI/Prod DB/password");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("needs WIREVAULT_SERVER"), "{stderr}");
+    assert_eq!(requests(&seen), Vec::<String>::new());
+}
+
+#[test]
+fn a_token_that_is_not_utf8_is_2_not_another_mode() {
+    use std::os::unix::ffi::OsStrExt;
+    let (origin, seen) = stub(Server::Live);
+    let home = home("not-utf8");
+    let out = read(
+        &home,
+        Some(&origin),
+        OsStr::from_bytes(b"wvs_\xff\xfe"),
+        "wv://CI/Prod DB/password",
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("WIREVAULT_TOKEN is not valid UTF-8"));
     assert_eq!(requests(&seen), Vec::<String>::new());
 }
