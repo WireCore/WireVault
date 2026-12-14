@@ -931,16 +931,49 @@ test('the provisioner keeps its own route list (PV-SVC)', async () => {
 	).toEqual([403, 'PV-SVC']);
 });
 
-test('token sign-in is rate limited per address', async () => {
+test('token sign-in is rate limited per token, 60 per minute', async () => {
+	const { id } = await createServiceAccount(owner, orgId);
 	const token = newToken();
+	const other = newToken();
+	await createToken(owner, orgId, id, token.body);
+	await createToken(owner, orgId, id, other.body);
+	// From one address: the token is the key, not the address.
 	const statuses: number[] = [];
-	for (let i = 0; i < 11; i++) {
+	for (let i = 0; i < 60; i++) {
 		statuses.push(
-			(await tokenSession(token.signIn, '10.83.0.1')).statusCode
+			(await tokenSession(token.signIn, '10.84.0.1')).statusCode
 		);
 	}
-	expect(statuses.slice(0, 10)).toEqual(Array(10).fill(401));
-	expect(statuses[10]).toBe(429);
+	expect(statuses).toEqual(Array(60).fill(201));
+	const limited = await tokenSession(token.signIn, '10.84.0.2');
+	expect(codeOf(limited)).toEqual([429, 'RL']);
+	expect(limited.headers['retry-after']).toBeDefined();
+	expect((await tokenSession(other.signIn, '10.84.0.1')).statusCode).toBe(
+		201
+	);
+});
+
+test('unknown or malformed token ids are rate limited per address, 120 per minute', async () => {
+	const statuses: number[] = [];
+	for (let i = 0; i < 120; i++) {
+		const signIn =
+			i % 2
+				? newToken().signIn
+				: { tokenId: `not-a-uuid-${i}`, authKey: 'x' };
+		statuses.push((await tokenSession(signIn, '10.83.0.1')).statusCode);
+	}
+	expect(statuses).toEqual(Array(120).fill(401));
+	expect(codeOf(await tokenSession(newToken().signIn, '10.83.0.1'))).toEqual([
+		429,
+		'RL',
+	]);
+	// A known token from that address keeps its own limit.
+	const { id } = await createServiceAccount(owner, orgId);
+	const token = newToken();
+	await createToken(owner, orgId, id, token.body);
+	expect((await tokenSession(token.signIn, '10.83.0.1')).statusCode).toBe(
+		201
+	);
 });
 
 test('a token keeps its 5 newest sessions', async () => {
