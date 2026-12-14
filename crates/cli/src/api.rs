@@ -103,15 +103,18 @@ fn refused_proof(error: Error) -> Error {
 pub struct Server {
     /// Scheme, host and port, no trailing slash.
     pub origin: String,
-    /// Plain `http` to a private address: warned about.
+    /// Plain `http` other than to this machine: warned about.
     pub insecure: bool,
 }
 
 /// The server's origin from what the user typed (`https://` if no scheme is
 /// given), or `None`: the desktop app's rule (`connect.rs`). `https` always;
 /// `http` only for this machine (no warning) and for private network
-/// addresses (RFC 1918, link-local, `.local`), with a warning.
-pub fn server_origin(input: &str) -> Option<Server> {
+/// addresses (RFC 1918, link-local, `.local`), with a warning. `any_http`
+/// (`--insecure-http`) takes `http` to any host, with a warning.
+// Mirrors `apps/desktop/src-tauri/src/connect.rs::server_origin` except for
+// the CLI-only `any_http`: change the two together.
+pub fn server_origin(input: &str, any_http: bool) -> Option<Server> {
     let text = input.trim();
     let url = if text.contains("://") {
         Url::parse(text)
@@ -132,6 +135,7 @@ pub fn server_origin(input: &str) -> Option<Server> {
             Host::Ipv4(ip) if ip.is_private() || ip.is_link_local() => true,
             Host::Ipv6(ip) if ip.is_unicast_link_local() => true,
             Host::Domain(name) if name.ends_with(".local") => true,
+            _ if any_http => true,
             _ => return None,
         },
         _ => return None,
@@ -142,13 +146,15 @@ pub fn server_origin(input: &str) -> Option<Server> {
     })
 }
 
-/// [`server_origin`] for a command: refused with exit code 2, a warning on
-/// stderr for plain `http` to a private address.
-pub fn check_server(input: &str) -> Result<String, Error> {
-    let server = server_origin(input).ok_or_else(|| {
+/// [`server_origin`] for every command that takes a server address: refused
+/// with exit code 2, a warning on stderr for plain `http` other than to this
+/// machine. `insecure_http` is the opt-in `--insecure-http` /
+/// `WIREVAULT_INSECURE_HTTP`.
+pub fn check_server(input: &str, insecure_http: bool) -> Result<String, Error> {
+    let server = server_origin(input, insecure_http).ok_or_else(|| {
         Error::Config(format!(
             "{input} is not a server address the CLI accepts: https, or http only for \
-             localhost and private network addresses"
+             localhost and private network addresses (--insecure-http for any host)"
         ))
     })?;
     if server.insecure {
@@ -325,8 +331,11 @@ fn send(
     };
     let mut response = response.map_err(|e| failed(&e))?;
     let status = response.status().as_u16();
+    // ureq stops at 10 MB by default; the sync of a large account is more.
     let text = response
         .body_mut()
+        .with_config()
+        .limit(256 * 1024 * 1024)
         .read_to_string()
         .map_err(|e| failed(&e))?;
     if (200..300).contains(&status) {
@@ -641,7 +650,7 @@ mod tests {
             ("https://203.0.113.5", "https://203.0.113.5"),
         ] {
             assert_eq!(
-                server_origin(input),
+                server_origin(input, false),
                 Some(Server {
                     origin: origin.into(),
                     insecure: false
@@ -659,7 +668,7 @@ mod tests {
             "http://[::1]:3000/",
         ] {
             assert_eq!(
-                server_origin(input).map(|s| s.insecure),
+                server_origin(input, false).map(|s| s.insecure),
                 Some(false),
                 "{input}"
             );
@@ -675,7 +684,7 @@ mod tests {
             ("http://Vault.LOCAL:8080", "http://vault.local:8080"),
         ] {
             assert_eq!(
-                server_origin(input),
+                server_origin(input, false),
                 Some(Server {
                     origin: origin.into(),
                     insecure: true
@@ -698,18 +707,62 @@ mod tests {
             "https://",
             "",
         ] {
-            assert_eq!(server_origin(input), None, "{input}");
+            assert_eq!(server_origin(input, false), None, "{input}");
         }
     }
 
     #[test]
     fn a_refused_address_is_a_usage_error() {
-        let refused = check_server("http://wirevault.example").unwrap_err();
+        let refused = check_server("http://wirevault.example", false).unwrap_err();
         assert_eq!(cli_exit_code(&refused), 2);
         assert_eq!(exit_code(&refused), Some(2));
+        assert!(refused.to_string().contains("--insecure-http"), "{refused}");
         assert_eq!(
-            check_server("http://localhost:8080/").ok().as_deref(),
+            check_server("http://localhost:8080/", false)
+                .ok()
+                .as_deref(),
             Some("http://localhost:8080")
+        );
+    }
+
+    #[test]
+    fn the_opt_in_takes_http_to_any_host_and_nothing_else() {
+        for (input, origin) in [
+            ("http://wirevault:3000", "http://wirevault:3000"),
+            ("http://203.0.113.5/x", "http://203.0.113.5"),
+            ("http://[2001:db8::1]", "http://[2001:db8::1]"),
+        ] {
+            assert_eq!(server_origin(input, false), None, "{input}");
+            assert_eq!(
+                server_origin(input, true),
+                Some(Server {
+                    origin: origin.into(),
+                    insecure: true
+                }),
+                "{input}"
+            );
+        }
+        assert_eq!(
+            check_server("http://wirevault:3000", true).ok().as_deref(),
+            Some("http://wirevault:3000")
+        );
+        // Still no credentials in the address, no other scheme.
+        for input in [
+            "http://user:pass@wirevault:3000",
+            "ftp://wirevault",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+        ] {
+            assert_eq!(server_origin(input, true), None, "{input}");
+        }
+        // This machine stays without a warning, https too.
+        assert_eq!(
+            server_origin("http://localhost:1", true).map(|s| s.insecure),
+            Some(false)
+        );
+        assert_eq!(
+            server_origin("vault.example", true).map(|s| s.insecure),
+            Some(false)
         );
     }
 }

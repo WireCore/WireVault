@@ -93,15 +93,19 @@ impl Config {
     }
 }
 
-/// Makes `dir` (mode 0700 on Unix) if it is missing.
+/// Makes `dir` if it is missing; on Unix mode 0700, also for one that
+/// existed with a wider mode.
 fn ensure_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         builder.mode(0o700);
+        builder.create(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
     }
+    #[cfg(not(unix))]
     builder.create(dir)
 }
 
@@ -188,6 +192,15 @@ mod tests {
             let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(&config.dir), 0o700);
             assert_eq!(mode(&config.dir.join("config.json")), 0o600);
+        }
+        // A folder that existed wider is tightened.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&config.dir, fs::Permissions::from_mode(0o755)).unwrap();
+            config.save().unwrap();
+            let mode = fs::metadata(&config.dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
         }
         // Nothing left behind but the file itself.
         let names: Vec<_> = fs::read_dir(&config.dir)

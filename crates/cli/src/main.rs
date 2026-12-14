@@ -41,6 +41,16 @@ use provision::OwnKeys;
 #[derive(Parser)]
 #[command(name = "wirevault", version)]
 struct Cli {
+    /// Allows plain http to any server, not only to this machine and private
+    /// addresses: tokens and keys then travel unencrypted.
+    // Boolish: `WIREVAULT_INSECURE_HTTP=1` (or yes, true, on) counts.
+    #[arg(
+        long,
+        global = true,
+        env = "WIREVAULT_INSECURE_HTTP",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    insecure_http: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -112,11 +122,12 @@ enum Init {
 }
 
 fn main() -> ExitCode {
-    let command = match Cli::parse().command {
-        Command::Provision(args) => return provision(args),
+    let cli = Cli::parse();
+    let command = match cli.command {
+        Command::Provision(args) => return provision(args, cli.insecure_http),
         command => command,
     };
-    match standalone(command) {
+    match standalone(command, cli.insecure_http) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -125,11 +136,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn standalone(command: Command) -> Result<(), Error> {
+fn standalone(command: Command, insecure_http: bool) -> Result<(), Error> {
     let mut config = Config::load()?;
     match command {
         Command::Login { server, no_browser } => {
-            login::login(&mut config, server.as_deref(), no_browser)
+            login::login(&mut config, server.as_deref(), no_browser, insecure_http)
         }
         Command::Logout => session::logout(&config),
         Command::Unlock {
@@ -145,10 +156,14 @@ fn standalone(command: Command) -> Result<(), Error> {
     }
 }
 
-fn provision(args: Provision) -> ExitCode {
+fn provision(args: Provision, insecure_http: bool) -> ExitCode {
     let result = match args.init {
-        Some(Init::Init { server, token }) => init(&server, &token, &args.key_file),
-        None => run(&args.key_file, Duration::from_secs(args.interval)),
+        Some(Init::Init { server, token }) => init(&server, &token, &args.key_file, insecure_http),
+        None => run(
+            &args.key_file,
+            Duration::from_secs(args.interval),
+            insecure_http,
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -159,12 +174,12 @@ fn provision(args: Provision) -> ExitCode {
     }
 }
 
-fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
+fn init(server: &str, token: &str, path: &Path, insecure_http: bool) -> Result<(), Error> {
     let pair =
         generate_key_pair().map_err(|_| Error::Other("cannot create the account key".into()))?;
     // The address rule (warning on stderr: stdout is the event log), then,
     // before the token is spent (it works only once): the file must be ours.
-    let server = &api::check_server(server)?;
+    let server = &api::check_server(server, insecure_http)?;
     let out = keyfile::create_new(path)?;
     let done = Client::setup(server, token, &B64.encode(pair.public)).inspect_err(|_| {
         // Still empty: a retry must not find it.
@@ -191,9 +206,9 @@ fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
 
 /// Rounds every `interval` until SIGTERM or SIGINT; ends earlier only on an
 /// error with an exit code.
-fn run(path: &Path, interval: Duration) -> Result<(), Error> {
+fn run(path: &Path, interval: Duration, insecure_http: bool) -> Result<(), Error> {
     let file = keyfile::read(path)?;
-    api::check_server(&file.server)?;
+    api::check_server(&file.server, insecure_http)?;
     let (stop, stopped) = mpsc::channel();
     ctrlc::set_handler(move || {
         api::STOP.store(true, Ordering::Relaxed);

@@ -2697,7 +2697,10 @@ session.
   (`DELETE /api/v1/sessions/:id`) and deletes token and file.
 - **Server addresses:** the desktop app's rule: `https`, or `http` only for
   this machine and private network addresses (with a warning). The
-  provisioner follows it too.
+  provisioner follows it too. Unlike the desktop app, the CLI has an opt-in,
+  `--insecure-http` or `WIREVAULT_INSECURE_HTTP=1`: `http` to any host (a
+  compose service name such as `http://wirevault:3000`), with a warning on
+  every call; credentials in the address and other schemes stay refused.
 
 ### Service accounts (5)
 
