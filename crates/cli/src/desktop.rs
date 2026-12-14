@@ -13,8 +13,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use desktop_ipc::ErrorCode;
 use desktop_ipc::client::{self, Client, Hello};
+use desktop_ipc::{ErrorCode, Ref};
 use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
@@ -135,12 +135,47 @@ impl Attached {
         )
     }
 
-    /// The value `reference` names, by the field rules of the desktop mode.
-    pub fn read(
+    /// The values of `references`, by the field rules of the desktop mode,
+    /// all or none: one `list`, every reference resolved and checked before
+    /// the first `read`. An error names the reference's label (if any).
+    pub fn read_all(
         mut self,
-        reference: &Reference,
+        references: &[(String, Reference)],
         reveal_private: bool,
-    ) -> Result<Zeroizing<String>, Error> {
+    ) -> Result<Vec<Zeroizing<String>>, Error> {
+        let refs = self.list()?;
+        let mut wanted = Vec::new();
+        for (label, reference) in references {
+            let checked = reference::resolve_refs(&refs, reference).and_then(|(item, field)| {
+                read::check_field(&field.id, &field.kind, reference.totp)?;
+                if field.kind == "sshKey" && reveal_private {
+                    return Err(no_private_key());
+                }
+                Ok((item.item_id.clone(), field.id.clone()))
+            });
+            wanted.push(checked.map_err(|e| e.about(label))?);
+        }
+        self.read_values(&wanted)
+    }
+
+    /// The app's `list`, after the user's approval there.
+    pub fn list(&mut self) -> Result<Vec<Ref>, Error> {
+        let Attached {
+            runtime, client, ..
+        } = self;
+        runtime.block_on(async {
+            client.set_timeout(client::REQUEST_TIMEOUT);
+            client.list().await.map_err(refused)
+        })
+    }
+
+    /// The values of `(item id, field id)`, each read after the user's
+    /// approval in the app; then `hello` again: none goes out unless it
+    /// names the same unlocked account as at the start.
+    pub fn read_values(
+        mut self,
+        wanted: &[(String, String)],
+    ) -> Result<Vec<Zeroizing<String>>, Error> {
         let Attached {
             runtime,
             client,
@@ -148,20 +183,10 @@ impl Attached {
         } = &mut self;
         runtime.block_on(async {
             client.set_timeout(client::REQUEST_TIMEOUT);
-            let refs = client.list().await.map_err(refused)?;
-            let (item, field) = reference::resolve_refs(&refs, reference)?;
-            read::check_field(&field.id, &field.kind, reference.totp)?;
-            if field.kind == "sshKey" && reveal_private {
-                return Err(Error::Denied(
-                    "the desktop app hands out only the public key of an SSH key; \
-                     --reveal-private needs the standalone or the token mode"
-                        .into(),
-                ));
+            let mut values = Vec::with_capacity(wanted.len());
+            for (item_id, field_id) in wanted {
+                values.push(client.read(item_id, field_id).await.map_err(refused)?);
             }
-            let value = client
-                .read(&item.item_id, &field.id)
-                .await
-                .map_err(refused)?;
             client.set_timeout(HELLO);
             let after = client.hello(CLIENT).await.map_err(refused)?;
             if !after.unlocked {
@@ -170,9 +195,18 @@ impl Attached {
             if (&after.server, &after.user_id) != (&before.server, &before.user_id) {
                 return Err(switched());
             }
-            Ok(value)
+            Ok(values)
         })
     }
+}
+
+/// The desktop app never hands out a private SSH key.
+pub fn no_private_key() -> Error {
+    Error::Denied(
+        "the desktop app hands out only the public key of an SSH key; \
+         --reveal-private needs the standalone or the token mode"
+            .into(),
+    )
 }
 
 #[cfg(all(test, unix))]
@@ -290,8 +324,8 @@ mod tests {
     fn read(path: &Path, text: &str, reveal: bool) -> Result<String, Error> {
         let reference = Reference::parse(text).unwrap();
         attach_at(path)?
-            .read(&reference, reveal)
-            .map(|v| v.to_string())
+            .read_all(&[(String::new(), reference)], reveal)
+            .map(|v| v[0].to_string())
     }
 
     fn failed(result: Result<String, Error>) -> (u8, String) {
@@ -370,6 +404,40 @@ mod tests {
         assert_eq!(
             failed(read(&path, "wv://Private/Mail/password", false)).0,
             4
+        );
+    }
+
+    #[test]
+    fn every_reference_resolves_before_the_first_read() {
+        let (path, app) = serve("all", fake(Some(("u1", true))), |_, _| {});
+        let references = ["wv://Private/Mail/password", "wv://Private/Mail/nope"]
+            .map(|t| (format!("VAR_{}", t.len()), Reference::parse(t).unwrap()));
+        let error = attach_at(&path)
+            .unwrap()
+            .read_all(&references, false)
+            .unwrap_err();
+        assert_eq!(cli_exit_code(&error), 5);
+        assert!(
+            error.to_string().starts_with("VAR_22: not_found:"),
+            "{error}"
+        );
+        // Nothing to approve: no `read` was asked.
+        assert_eq!(app.lock().unwrap().seen, ["hello", "list"]);
+
+        let (path, app) = serve("all-ok", fake(Some(("u1", true))), |_, _| {});
+        let references = ["wv://Private/Mail/password", "wv://Private/Mail/otp"]
+            .map(|t| (String::new(), Reference::parse(t).unwrap()));
+        let values = attach_at(&path)
+            .unwrap()
+            .read_all(&references, false)
+            .unwrap();
+        assert_eq!(
+            values.iter().map(|v| v.as_str()).collect::<Vec<_>>(),
+            ["password of u1", "otp of u1"]
+        );
+        assert_eq!(
+            app.lock().unwrap().seen,
+            ["hello", "list", "read", "read", "hello"]
         );
     }
 

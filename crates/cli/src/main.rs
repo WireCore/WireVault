@@ -7,25 +7,35 @@
 //! - `read`: one value of a `wv://` reference on stdout, nothing else;
 //!   attached to the desktop app, in standalone mode or, with
 //!   `WIREVAULT_TOKEN`, as an automation account (`mode.rs`).
+//! - `run`, `inject`: references resolved into a command's environment
+//!   (its output masked) or into a template; `item list|get`, `generate`,
+//!   `breach check`.
 //! - `provision`: the organisation's provisioner (phase 2c2). It confirms the
 //!   `team_key` requests of members with team keys it opened itself. One log
 //!   line per event on stdout; never a key, token or envelope.
 
 mod api;
+mod breach;
 mod config;
 mod desktop;
+mod generate;
+mod inject;
+mod item;
 mod keyfile;
 mod keys;
 mod login;
+mod mask;
 mod mode;
 mod provision;
 mod read;
 mod reference;
+mod run;
 mod session;
 mod status;
 mod sync;
 mod token;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
@@ -36,6 +46,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use clap::{Args, Parser, Subcommand};
 use wirevault_core::crypto::generate_key_pair;
+use wirevault_core::generator::{PassphraseOptions, PasswordOptions};
 
 use api::{Client, Error, cli_exit_code, exit_code};
 use config::Config;
@@ -56,8 +67,8 @@ struct Cli {
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     insecure_http: bool,
-    /// For `read` and `status`: the mode, instead of the first that works
-    /// of a token in WIREVAULT_TOKEN, the unlocked desktop app, standalone.
+    /// The mode, instead of the first that works of a token in
+    /// WIREVAULT_TOKEN, the unlocked desktop app, standalone.
     #[arg(long, global = true, value_enum)]
     mode: Option<Mode>,
     #[command(subcommand)]
@@ -107,8 +118,108 @@ enum Command {
         #[arg(long)]
         reveal_private: bool,
     },
+    /// Runs a command with the references in its environment resolved:
+    /// every variable whose whole value is a wv:// reference, from this
+    /// environment or an env file. All are resolved before it starts. Its
+    /// output shows `<concealed by WireVault>` for each value (not for
+    /// values under 4 bytes, nor for values it transforms); its exit code
+    /// is passed through.
+    Run {
+        /// `KEY=value` lines; values that are references are resolved.
+        /// Wins over the environment; may be given more than once.
+        #[arg(long)]
+        env_file: Vec<PathBuf>,
+        /// Hands the command the terminal: its output is not masked.
+        #[arg(long)]
+        no_masking: bool,
+        /// The command and its arguments, after `--`.
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<OsString>,
+    },
+    /// Fills a template: each `{{ wv://… }}` becomes its value. The output
+    /// file gets mode 0600 and is written whole or not at all.
+    Inject {
+        /// The template (default: stdin).
+        #[arg(short, long)]
+        input: Option<PathBuf>,
+        /// The output file (default: stdout).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Replaces an existing output file.
+        #[arg(long, requires = "output")]
+        force: bool,
+    },
+    /// Lists items or shows one.
+    #[command(subcommand)]
+    Item(ItemCommand),
+    /// Prints a random password (or passphrase), with the web app's
+    /// defaults: 20 characters of all classes; 5 words joined by `-`.
+    Generate(GenerateArgs),
+    /// Checks a password against known data breaches.
+    #[command(subcommand)]
+    Breach(BreachCommand),
     /// Confirms team key requests of the organisation's members.
     Provision(Provision),
+}
+
+#[derive(Subcommand)]
+enum ItemCommand {
+    /// Title, id, vault, type and field names of every item; never a value.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// An item's fields with their values, e.g. `wv://Vault/Item`
+    /// (`wv://Org/Vault/Item`), by the rules of `read`: never a passkey, an
+    /// SSH key's private key only with --reveal-private.
+    Get {
+        reference: String,
+        #[arg(long)]
+        json: bool,
+        /// For an SSH key: the private key instead of the public key.
+        #[arg(long)]
+        reveal_private: bool,
+    },
+}
+
+#[derive(Args)]
+struct GenerateArgs {
+    /// Words from the EFF list instead of characters.
+    #[arg(long)]
+    passphrase: bool,
+    /// Characters, 4 to 128.
+    #[arg(long, default_value_t = 20, conflicts_with = "passphrase")]
+    length: usize,
+    #[arg(long, conflicts_with = "passphrase")]
+    no_lower: bool,
+    #[arg(long, conflicts_with = "passphrase")]
+    no_upper: bool,
+    #[arg(long, conflicts_with = "passphrase")]
+    no_digits: bool,
+    #[arg(long, conflicts_with = "passphrase")]
+    no_symbols: bool,
+    /// Leaves out 0, O, 1, l and I.
+    #[arg(long, conflicts_with = "passphrase")]
+    avoid_ambiguous: bool,
+    /// Words, 3 to 20.
+    #[arg(long, default_value_t = 5, requires = "passphrase")]
+    words: usize,
+    /// Between the words, at most 3 characters.
+    #[arg(long, default_value = "-", requires = "passphrase")]
+    separator: String,
+    #[arg(long, requires = "passphrase")]
+    capitalize: bool,
+    /// Appends a digit to one word.
+    #[arg(long, requires = "passphrase")]
+    include_number: bool,
+}
+
+#[derive(Subcommand)]
+enum BreachCommand {
+    /// Reads a password from stdin (or a hidden prompt) and checks it
+    /// through the server's leak check; only 5 characters of its SHA-1 hash
+    /// leave this machine. Needs `wirevault login`.
+    Check,
 }
 
 #[derive(Args)]
@@ -148,6 +259,29 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let command = match cli.command {
         Command::Provision(args) => return provision(args, cli.insecure_http),
+        Command::Run {
+            env_file,
+            no_masking,
+            command,
+        } => {
+            let code = Config::load().and_then(|config| {
+                run::run(
+                    &config,
+                    &env_file,
+                    !no_masking,
+                    &command,
+                    cli.insecure_http,
+                    cli.mode,
+                )
+            });
+            match code {
+                Ok(code) => std::process::exit(code),
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::from(cli_exit_code(&error));
+                }
+            }
+        }
         command => command,
     };
     match standalone(command, cli.insecure_http, cli.mode) {
@@ -176,7 +310,49 @@ fn standalone(command: Command, insecure_http: bool, mode: Option<Mode>) -> Resu
             reveal_private,
         } => read::read(&config, &reference, reveal_private, insecure_http, mode),
         Command::Status => status::status(&config, mode, insecure_http),
-        Command::Provision(_) => unreachable!("handled in main"),
+        Command::Inject {
+            input,
+            output,
+            force,
+        } => inject::inject(
+            &config,
+            input.as_deref(),
+            output.as_deref(),
+            force,
+            insecure_http,
+            mode,
+        ),
+        Command::Item(ItemCommand::List { json }) => item::list(&config, json, insecure_http, mode),
+        Command::Item(ItemCommand::Get {
+            reference,
+            json,
+            reveal_private,
+        }) => item::get(
+            &config,
+            &reference,
+            json,
+            reveal_private,
+            insecure_http,
+            mode,
+        ),
+        Command::Generate(args) => generate::generate(
+            args.passphrase.then(|| PassphraseOptions {
+                words: args.words,
+                separator: args.separator.clone(),
+                capitalize: args.capitalize,
+                include_number: args.include_number,
+            }),
+            PasswordOptions {
+                length: args.length,
+                lower: !args.no_lower,
+                upper: !args.no_upper,
+                digits: !args.no_digits,
+                symbols: !args.no_symbols,
+                avoid_ambiguous: args.avoid_ambiguous,
+            },
+        ),
+        Command::Breach(BreachCommand::Check) => breach::check(&config, mode),
+        Command::Provision(_) | Command::Run { .. } => unreachable!("handled in main"),
     }
 }
 

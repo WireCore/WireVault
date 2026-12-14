@@ -13,12 +13,12 @@
 //! ([`resolve_refs`]).
 
 use desktop_ipc::{FieldRef, Ref};
-use wirevault_core::item::Field;
+use wirevault_core::item::{Field, Item};
 
 use crate::api::Error;
 use crate::sync::View;
 
-const SCHEME: &str = "wv://";
+pub const SCHEME: &str = "wv://";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Reference {
@@ -56,6 +56,16 @@ fn decode(part: &str) -> Option<String> {
 impl Reference {
     /// A malformed reference is a usage error (exit code 2).
     pub fn parse(text: &str) -> Result<Self, Error> {
+        Self::parse_parts(text, true)
+    }
+
+    /// An item: `wv://<vault>/<item>` or `wv://<org>/<vault>/<item>`, no
+    /// query; `field` stays empty.
+    pub fn parse_item(text: &str) -> Result<Self, Error> {
+        Self::parse_parts(text, false)
+    }
+
+    fn parse_parts(text: &str, with_field: bool) -> Result<Self, Error> {
         let rest = text
             .strip_prefix(SCHEME)
             .ok_or_else(|| usage(text, "it must start with wv://"))?;
@@ -76,17 +86,32 @@ impl Reference {
                 None => Err(usage(text, "a part has a broken %-escape")),
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let n = if with_field { 3 } else { 2 };
         let org = match parts.len() {
-            3 => None,
-            4 => Some(parts.remove(0)),
-            _ => {
+            len if len == n => None,
+            len if len == n + 1 => Some(parts.remove(0)),
+            _ if with_field => {
                 return Err(usage(
                     text,
                     "it needs vault, item and field (encode / in a name as %2F)",
                 ));
             }
+            _ => {
+                return Err(usage(
+                    text,
+                    "it needs vault and item (encode / in a name as %2F)",
+                ));
+            }
         };
-        let [vault, item, field] = <[String; 3]>::try_from(parts).expect("three parts left");
+        if totp && !with_field {
+            return Err(usage(text, "an item takes no query"));
+        }
+        let field = if with_field {
+            parts.pop().expect("three parts")
+        } else {
+            String::new()
+        };
+        let [vault, item] = <[String; 2]>::try_from(parts).expect("two parts left");
         Ok(Reference {
             org,
             vault,
@@ -125,6 +150,24 @@ fn pick<T>(what: &str, part: &str, mut candidates: Vec<Candidate<T>>) -> Result<
 /// The field `reference` names, from the item it names, in the vault it
 /// names; checked in that order, each before the next is looked at.
 pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
+    let (_, item) = resolve_item(view, reference)?;
+    pick(
+        "field",
+        &reference.field,
+        item.sections
+            .into_iter()
+            .flat_map(|s| s.fields)
+            .map(|f| Candidate {
+                id: f.id.clone(),
+                name: f.label.clone(),
+                value: f,
+            })
+            .collect(),
+    )
+}
+
+/// The id and the opened item `reference` names (its `field` unused).
+pub fn resolve_item(view: &View, reference: &Reference) -> Result<(String, Item), Error> {
     let mut vaults: Vec<_> = view.vaults().iter().collect();
     if let Some(org) = &reference.org {
         vaults.retain(|v| v.org_id.is_some());
@@ -156,8 +199,8 @@ pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
     // By id without opening anything; by title every item of the vault is
     // opened. One that does not open is no candidate.
     let ids: Vec<_> = view.items(vault).map(|i| i.id.as_str()).collect();
-    let item = match ids.iter().find(|id| **id == reference.item) {
-        Some(id) => view.open_item(id)?,
+    match ids.iter().find(|id| **id == reference.item) {
+        Some(id) => Ok(((*id).to_owned(), view.open_item(id)?)),
         None => {
             let candidates: Vec<_> = ids
                 .iter()
@@ -166,7 +209,7 @@ pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
                     Some(Candidate {
                         id: (*id).to_owned(),
                         name: Some(item.title.clone()),
-                        value: item,
+                        value: ((*id).to_owned(), item),
                     })
                 })
                 .collect();
@@ -177,23 +220,9 @@ pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
                     "note: {skipped} item(s) in this vault could not be opened and were not considered"
                 );
             }
-            pick("item", &reference.item, candidates)?
+            pick("item", &reference.item, candidates)
         }
-    };
-
-    pick(
-        "field",
-        &reference.field,
-        item.sections
-            .into_iter()
-            .flat_map(|s| s.fields)
-            .map(|f| Candidate {
-                id: f.id.clone(),
-                name: f.label.clone(),
-                value: f,
-            })
-            .collect(),
-    )
+    }
 }
 
 /// The item and field `reference` names among the desktop app's `refs`,
@@ -202,6 +231,24 @@ pub fn resolve_refs<'a>(
     refs: &'a [Ref],
     reference: &Reference,
 ) -> Result<(&'a Ref, &'a FieldRef), Error> {
+    let item = resolve_ref_item(refs, reference)?;
+    let field = pick(
+        "field",
+        &reference.field,
+        item.fields
+            .iter()
+            .map(|f| Candidate {
+                id: f.id.clone(),
+                name: f.label.clone(),
+                value: f,
+            })
+            .collect(),
+    )?;
+    Ok((item, field))
+}
+
+/// The item `reference` names among `refs` (its `field` unused).
+pub fn resolve_ref_item<'a>(refs: &'a [Ref], reference: &Reference) -> Result<&'a Ref, Error> {
     let mut vaults: Vec<&Ref> = Vec::new();
     for r in refs {
         if !vaults.iter().any(|v| v.vault_id == r.vault_id) {
@@ -233,7 +280,7 @@ pub fn resolve_refs<'a>(
             })
             .collect(),
     )?;
-    let item = pick(
+    pick(
         "item",
         &reference.item,
         refs.iter()
@@ -244,20 +291,7 @@ pub fn resolve_refs<'a>(
                 value: r,
             })
             .collect(),
-    )?;
-    let field = pick(
-        "field",
-        &reference.field,
-        item.fields
-            .iter()
-            .map(|f| Candidate {
-                id: f.id.clone(),
-                name: f.label.clone(),
-                value: f,
-            })
-            .collect(),
-    )?;
-    Ok((item, field))
+    )
 }
 
 #[cfg(test)]
@@ -345,6 +379,27 @@ mod tests {
             "wv://%2F/%/c",
         ] {
             let error = Reference::parse(text).unwrap_err();
+            assert_eq!(cli_exit_code(&error), 2, "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_item_reference_has_no_field() {
+        assert_eq!(
+            Reference::parse_item("wv://Private/Mail").unwrap(),
+            r(None, "Private", "Mail", "", false)
+        );
+        assert_eq!(
+            Reference::parse_item("wv://Acme/Ops/Mail%2FWeb").unwrap(),
+            r(Some("Acme"), "Ops", "Mail/Web", "", false)
+        );
+        for text in [
+            "wv://a",
+            "wv://a/b/c/d",
+            "wv://a/b?attribute=totp",
+            "wv://a/",
+        ] {
+            let error = Reference::parse_item(text).unwrap_err();
             assert_eq!(cli_exit_code(&error), 2, "{text}: {error}");
         }
     }

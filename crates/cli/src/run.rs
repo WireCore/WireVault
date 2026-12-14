@@ -1,0 +1,329 @@
+//! `wirevault run [--env-file <file>]… [--no-masking] -- <command>…`: the
+//! command with its references resolved into its environment.
+//!
+//! A variable is a reference when its whole value is a `wv://` reference:
+//! in the current environment, or in an env file (`KEY=value` lines, `#`
+//! comments, an optional `export `, one pair of quotes stripped; a file's
+//! value wins over the environment's). Every reference is resolved before
+//! the command starts; one that fails ends `run` with its exit code and
+//! the command never starts.
+//!
+//! The command's stdout and stderr go through a [`Masker`] each, so a value
+//! it prints comes out as `<concealed by WireVault>` (see `mask.rs` for what
+//! is and is not recognised). `--no-masking` hands it the terminal. Its exit
+//! code is passed through; on Unix a death by signal is `128 + signal`, and
+//! SIGINT and SIGTERM sent to `wirevault` are forwarded to it.
+
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+
+use zeroize::Zeroizing;
+
+use crate::api::Error;
+use crate::config::Config;
+use crate::mask::{MIN_LEN, Masker};
+use crate::mode::Mode;
+use crate::read;
+use crate::reference::{Reference, SCHEME};
+
+/// Runs `command` after resolving its references; returns the exit code
+/// for `wirevault` to end with.
+pub fn run(
+    config: &Config,
+    env_files: &[PathBuf],
+    masking: bool,
+    command: &[OsString],
+    insecure_http: bool,
+    forced: Option<Mode>,
+) -> Result<i32, Error> {
+    let mut vars: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .filter(|(_, v)| v.starts_with(SCHEME))
+        .collect();
+    for path in env_files {
+        for (key, value) in env_file(path)? {
+            vars.retain(|(k, _)| *k != key);
+            vars.push((key, value));
+        }
+    }
+    let mut env = Vec::new();
+    let mut references = Vec::new();
+    for (key, value) in vars {
+        if value.starts_with(SCHEME) {
+            references.push((
+                key.clone(),
+                Reference::parse(&value).map_err(|e| e.about(&key))?,
+            ));
+        } else {
+            env.push((key, Zeroizing::new(value)));
+        }
+    }
+    let values = if references.is_empty() {
+        Vec::new()
+    } else {
+        read::read_all(
+            read::source(config, insecure_http, forced)?,
+            &references,
+            false,
+        )?
+    };
+
+    let (program, args) = command.split_first().expect("clap requires the command");
+    let mut child = Command::new(program);
+    child.args(args);
+    for (key, value) in &env {
+        child.env(key, value.as_str());
+    }
+    for ((key, _), value) in references.iter().zip(&values) {
+        child.env(key, value.as_str());
+    }
+    let status = if masking {
+        let masker = Masker::new(&values);
+        if masker.skipped() > 0 {
+            eprintln!(
+                "warning: {} value(s) shorter than {MIN_LEN} bytes are not masked in the output",
+                masker.skipped()
+            );
+        }
+        run_with(
+            child,
+            Some((&masker, &mut io::stdout(), &mut io::stderr())),
+            true,
+        )
+    } else {
+        run_with(child, None, true)
+    }
+    .map_err(|e| {
+        Error::Other(format!(
+            "cannot run {}: {}",
+            Path::new(program).display(),
+            e.kind()
+        ))
+    })?;
+    Ok(exit_code(status))
+}
+
+/// Runs `command` to its end. With `masked`, its stdout and stderr go
+/// through the masker into the two writers, each stream on its own thread;
+/// without, it inherits them. stdin is always inherited.
+///
+/// `forward_signals`: on Unix, SIGINT and SIGTERM are blocked in the
+/// calling thread once the command runs (a child inherits a blocked mask,
+/// so not before), and so in the threads it starts later, and forwarded to
+/// the command; a SIGINT only when it cannot have come from the terminal,
+/// which sends it to the command itself. On Windows Ctrl-C reaches the command
+/// through the shared console and is ignored here, so the masking goes on
+/// until the command ends. Meant for a process that ends with the command.
+pub fn run_with(
+    mut command: Command,
+    masked: Option<(&Masker, &mut (dyn Write + Send), &mut (dyn Write + Send))>,
+    forward_signals: bool,
+) -> io::Result<ExitStatus> {
+    let Some((masker, out, err)) = masked else {
+        let mut child = command.spawn()?;
+        if forward_signals {
+            signals::forward(child.id());
+        }
+        return child.wait();
+    };
+    let mut child = command
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if forward_signals {
+        signals::forward(child.id());
+    }
+    let child_out = child.stdout.take().expect("piped");
+    let child_err = child.stderr.take().expect("piped");
+    std::thread::scope(|scope| {
+        // A write error ends its copy; the command then gets a broken pipe.
+        scope.spawn(|| masker.copy(child_out, out));
+        scope.spawn(|| masker.copy(child_err, err));
+        child.wait()
+    })
+}
+
+/// The exit code `status` stands for: the command's own, or on Unix
+/// `128 + signal` for a death by signal.
+pub fn exit_code(status: ExitStatus) -> i32 {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return 128 + signal;
+    }
+    status.code().unwrap_or(1)
+}
+
+/// The pairs of an env file. A malformed line is a usage error naming the
+/// file and line, never its content.
+fn env_file(path: &Path) -> Result<Vec<(String, String)>, Error> {
+    let text = Zeroizing::new(
+        std::fs::read_to_string(path)
+            .map_err(|e| Error::Config(format!("cannot read {}: {}", path.display(), e.kind())))?,
+    );
+    parse_env(&text).map_err(|line| {
+        Error::Config(format!(
+            "{} line {line}: expected KEY=value",
+            path.display()
+        ))
+    })
+}
+
+/// `KEY=value` per line; `Err(line number)` for one that is not.
+fn parse_env(text: &str) -> Result<Vec<(String, String)>, usize> {
+    let mut pairs = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let (key, value) = line.split_once('=').ok_or(i + 1)?;
+        let key = key.trim();
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            return Err(i + 1);
+        }
+        let value = value.trim();
+        let value = ['"', '\'']
+            .iter()
+            .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
+            .unwrap_or(value);
+        pairs.push((key.to_owned(), value.to_owned()));
+    }
+    Ok(pairs)
+}
+
+#[cfg(unix)]
+mod signals {
+    use nix::sys::signal::{SigSet, Signal, kill};
+    use nix::unistd::{Pid, getpgrp, tcgetpgrp};
+
+    fn set() -> SigSet {
+        let mut set = SigSet::empty();
+        set.add(Signal::SIGINT);
+        set.add(Signal::SIGTERM);
+        set
+    }
+
+    /// Blocks the signals here and starts a thread that waits for them and
+    /// sends them on to `child`. If they cannot be blocked, nothing is
+    /// forwarded: the command runs on regardless.
+    pub fn forward(child: u32) {
+        if set().thread_block().is_err() {
+            return;
+        }
+        let pid = Pid::from_raw(child as i32);
+        std::thread::spawn(move || {
+            let set = set();
+            while let Ok(signal) = set.wait() {
+                if signal == Signal::SIGINT && from_terminal() {
+                    continue;
+                }
+                let _ = kill(pid, signal);
+            }
+        });
+    }
+
+    /// In the terminal's foreground group a Ctrl-C reaches the command
+    /// directly; sending it on would deliver it twice.
+    fn from_terminal() -> bool {
+        let own = getpgrp();
+        tcgetpgrp(std::io::stdin()) == Ok(own)
+            || tcgetpgrp(std::io::stdout()) == Ok(own)
+            || tcgetpgrp(std::io::stderr()) == Ok(own)
+    }
+}
+
+#[cfg(windows)]
+mod signals {
+    /// Ctrl-C reaches the command through the console; here it is ignored.
+    pub fn forward(_child: u32) {
+        // Set once per process; a second `run_with` keeps the first.
+        let _ = ctrlc::set_handler(|| {});
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_files_take_pairs_comments_export_and_quotes() {
+        let text = "# db\n\nDB_PASS=wv://CI/Prod DB/password\nexport  A = 'x=y'\nB=\"q\"\nC=\nD='unbalanced\"\n";
+        assert_eq!(
+            parse_env(text).unwrap(),
+            [
+                ("DB_PASS", "wv://CI/Prod DB/password"),
+                ("A", "x=y"),
+                ("B", "q"),
+                ("C", ""),
+                ("D", "'unbalanced\""),
+            ]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        );
+        assert_eq!(parse_env("A=1\nhunter2\n"), Err(2));
+        assert_eq!(parse_env("=x"), Err(1));
+        assert_eq!(parse_env("A B=x"), Err(1));
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use super::*;
+
+        const SECRET: &str = "s3cr3t-db-password";
+
+        fn sh(script: &str) -> Command {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]).env("SECRET", SECRET);
+            command
+        }
+
+        /// stdout and stderr of `script`, masked for `SECRET`.
+        fn masked(script: &str) -> (i32, String, String) {
+            let masker = Masker::new(&[SECRET]);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let status = run_with(sh(script), Some((&masker, &mut out, &mut err)), false).unwrap();
+            let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+            (exit_code(status), text(out), text(err))
+        }
+
+        #[test]
+        fn a_value_written_byte_by_byte_is_masked_on_stdout() {
+            // One write per byte, with pauses: the reads see the pieces.
+            let (code, out, err) = masked(
+                r#"printf 'value: '; i=0; while [ $i -lt ${#SECRET} ]; do
+                     printf '%s' "$(printf '%s' "$SECRET" | cut -c$((i+1)))"; sleep 0.01; i=$((i+1)); done
+                   echo; echo done"#,
+            );
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(out, "value: <concealed by WireVault>\ndone\n");
+            assert!(!out.contains(SECRET));
+            assert_eq!(err, "");
+        }
+
+        #[test]
+        fn a_value_in_an_error_message_is_masked_on_stderr() {
+            let (code, out, err) = masked(
+                r#"echo "starting"; echo "error: login failed for password '$SECRET'" >&2; exit 3"#,
+            );
+            assert_eq!(code, 3);
+            assert_eq!(out, "starting\n");
+            assert_eq!(
+                err,
+                "error: login failed for password '<concealed by WireVault>'\n"
+            );
+        }
+
+        #[test]
+        fn the_exit_code_and_a_death_by_signal_come_through() {
+            assert_eq!(masked("exit 0").0, 0);
+            assert_eq!(masked("exit 42").0, 42);
+            assert_eq!(masked("kill -TERM $$").0, 128 + 15);
+            assert_eq!(masked("kill -KILL $$").0, 128 + 9);
+            let unmasked = run_with(sh("exit 7"), None, false).unwrap();
+            assert_eq!(exit_code(unmasked), 7);
+        }
+    }
+}
