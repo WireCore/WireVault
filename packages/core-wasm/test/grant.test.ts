@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, expect, test } from 'vitest';
 import * as wasm from '../pkg/core.js';
 
-// Single-item sharing and emergency access wraps (vectors written by
-// scripts/vectors/grant.mjs and scripts/vectors/emergency.mjs).
+// Single-item sharing and emergency access wraps, authenticated from the
+// sharer's or owner's key (vectors written by scripts/vectors/grant.mjs and
+// scripts/vectors/emergency.mjs).
 const {
 	initSync,
 	newKeyPair,
@@ -18,8 +19,12 @@ const {
 } = wasm;
 const { unsafeExportKey, unsafeKeyHandle } = wasm;
 
-type Case = Record<string, string> & { item_key_version: number };
-const read = (name: string) =>
+type Case = Record<string, string> & {
+	item_key_version: number;
+	vault_key_version: number;
+	account_key_version: number;
+};
+const read = (name: string): unknown =>
 	JSON.parse(
 		readFileSync(
 			new URL(
@@ -29,8 +34,8 @@ const read = (name: string) =>
 			'utf8'
 		)
 	);
-const grants = read('grant').grants as Case[];
-const emergency = read('emergency').wraps as Case[];
+const grants = (read('grant') as { grants: Case[] }).grants;
+const emergency = (read('emergency') as { wraps: Case[] }).wraps;
 const unhex = (s: string) => new Uint8Array(Buffer.from(s, 'hex'));
 
 beforeAll(() => {
@@ -39,12 +44,14 @@ beforeAll(() => {
 	});
 });
 
-test('item grant vectors open, and only for their item and version', () => {
+test('item grant vectors open from their sender, for their item and version only', () => {
 	for (const v of grants) {
 		const recipient = unsafeKeyHandle(unhex(v.recipient_private_hex));
+		const sender = unhex(v.sender_public_hex);
 		const key = unwrapItemGrant(
 			recipient,
 			v.envelope,
+			sender,
 			v.item_id,
 			v.item_key_version
 		);
@@ -53,70 +60,165 @@ test('item grant vectors open, and only for their item and version', () => {
 			unwrapItemGrant(
 				recipient,
 				v.envelope,
+				sender,
 				v.item_id,
 				v.item_key_version + 1
 			)
 		).toThrow('DECRYPT_FAILED');
+		expect(() =>
+			unwrapItemGrant(
+				recipient,
+				v.envelope,
+				unhex(v.recipient_public_hex),
+				v.item_id,
+				v.item_key_version
+			)
+		).toThrow('DECRYPT_FAILED');
 	}
-	const recipient = newKeyPair();
-	const item = newSymmetricKey();
-	const wrapped = wrapItemGrant(item, recipient.publicKey, 'i1', 1);
-	expect(
-		unsafeExportKey(unwrapItemGrant(recipient.handle, wrapped, 'i1', 1))
-	).toEqual(unsafeExportKey(item));
 });
 
-test('emergency vectors open with their kind', () => {
+test('a new item grant needs the sharer key', () => {
+	const [sender, recipient, other] = [
+		newKeyPair(),
+		newKeyPair(),
+		newKeyPair(),
+	];
+	const item = newSymmetricKey();
+	const wrapped = wrapItemGrant(
+		item,
+		sender.handle,
+		recipient.publicKey,
+		'i1',
+		1
+	);
+	expect(wrapped).toMatch(/^wv1\.x25519a-xc20p\./);
+	expect(
+		unsafeExportKey(
+			unwrapItemGrant(
+				recipient.handle,
+				wrapped,
+				sender.publicKey,
+				'i1',
+				1
+			)
+		)
+	).toEqual(unsafeExportKey(item));
+	const forged = wrapItemGrant(
+		item,
+		other.handle,
+		recipient.publicKey,
+		'i1',
+		1
+	);
+	expect(() =>
+		unwrapItemGrant(recipient.handle, forged, sender.publicKey, 'i1', 1)
+	).toThrow('DECRYPT_FAILED');
+});
+
+test('emergency vectors open with their kind, owner and binding', () => {
 	for (const v of emergency) {
 		const trustee = unsafeKeyHandle(unhex(v.recipient_private_hex));
+		const owner = unhex(v.sender_public_hex);
 		const key =
 			v.kind === 'view'
-				? unwrapEmergencyVaultKey(trustee, v.envelope, v.contact_id)
+				? unwrapEmergencyVaultKey(
+						trustee,
+						v.envelope,
+						owner,
+						v.contact_id,
+						v.vault_id,
+						v.vault_key_version
+					)
 				: unwrapEmergencyAccountKey(
 						trustee,
 						v.envelope,
+						owner,
 						v.contact_id,
-						unhex(v.key_public_hex)
+						v.account_key_version
 					);
 		expect(unsafeExportKey(key)).toEqual(unhex(v.key_hex));
 	}
 });
 
-test('emergency wraps: kind, contact and owner are checked', () => {
+test('emergency wraps: vault, version, contact and owner are checked', () => {
 	const [owner, trustee, stranger] = [
 		newKeyPair(),
 		newKeyPair(),
 		newKeyPair(),
 	];
 	const vault = newSymmetricKey();
-	const view = wrapEmergencyVaultKey(vault, trustee.publicKey, 'c1');
+	const view = wrapEmergencyVaultKey(
+		vault,
+		owner.handle,
+		trustee.publicKey,
+		'c1',
+		'v1',
+		2
+	);
+	expect(
+		unsafeExportKey(
+			unwrapEmergencyVaultKey(
+				trustee.handle,
+				view,
+				owner.publicKey,
+				'c1',
+				'v1',
+				2
+			)
+		)
+	).toEqual(unsafeExportKey(vault));
+	for (const [from, vaultId, version] of [
+		[owner.publicKey, 'v2', 2],
+		[owner.publicKey, 'v1', 3],
+		[stranger.publicKey, 'v1', 2],
+	] as const) {
+		expect(() =>
+			unwrapEmergencyVaultKey(
+				trustee.handle,
+				view,
+				from,
+				'c1',
+				vaultId,
+				version
+			)
+		).toThrow('DECRYPT_FAILED');
+	}
 	const takeover = wrapEmergencyAccountKey(
 		owner.handle,
 		trustee.publicKey,
-		'c1'
+		'c1',
+		1
 	);
-	expect(
-		unsafeExportKey(unwrapEmergencyVaultKey(trustee.handle, view, 'c1'))
-	).toEqual(unsafeExportKey(vault));
 	const opened = unwrapEmergencyAccountKey(
 		trustee.handle,
 		takeover,
+		owner.publicKey,
 		'c1',
-		owner.publicKey
+		1
 	);
 	expect(publicKeyOf(opened)).toEqual(owner.publicKey);
-	expect(() =>
-		unwrapEmergencyVaultKey(trustee.handle, takeover, 'c1')
-	).toThrow('DECRYPT_FAILED');
-	expect(() => unwrapEmergencyVaultKey(trustee.handle, view, 'c2')).toThrow(
-		'DECRYPT_FAILED'
-	);
 	expect(() =>
 		unwrapEmergencyAccountKey(
 			trustee.handle,
 			takeover,
+			owner.publicKey,
 			'c1',
-			stranger.publicKey
+			2
 		)
-	).toThrow('KEY_MISMATCH');
+	).toThrow('DECRYPT_FAILED');
+	const forged = wrapEmergencyAccountKey(
+		stranger.handle,
+		trustee.publicKey,
+		'c1',
+		1
+	);
+	expect(() =>
+		unwrapEmergencyAccountKey(
+			trustee.handle,
+			forged,
+			owner.publicKey,
+			'c1',
+			1
+		)
+	).toThrow('DECRYPT_FAILED');
 });

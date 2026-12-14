@@ -9,8 +9,8 @@ use wirevault_core::crypto::attachment::{self, AttachmentMeta};
 use wirevault_core::crypto::block::{self, BlockKind};
 use wirevault_core::crypto::{self, KdfParams, send};
 
-use crate::vault::{insert_with_key, with_key};
-use crate::{core_err, handles, key32, to_js, unknown_handle};
+use crate::vault::{insert_with_key, with_key, with_keys};
+use crate::{core_err, handles, key32, to_js};
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
@@ -24,20 +24,6 @@ fn kind(kind: &str) -> Result<BlockKind, JsError> {
         "attachment" => Ok(BlockKind::Attachment),
         _ => Err(core_err(CoreError::InvalidInput)),
     }
-}
-
-/// Runs `f` with the keys behind two handles.
-fn with_keys<T>(
-    a: u32,
-    b: u32,
-    f: impl FnOnce(&[u8; 32], &[u8; 32]) -> Result<T, CoreError>,
-) -> Result<T, JsError> {
-    if !handles::contains(b) {
-        return Err(unknown_handle());
-    }
-    with_key(a, |ka| {
-        handles::with(b, |kb| f(ka, kb)).expect("checked above")
-    })
 }
 
 /// Plaintext bytes per block (1 MiB).

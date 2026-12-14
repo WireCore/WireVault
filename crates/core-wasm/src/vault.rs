@@ -30,6 +30,20 @@ pub(crate) fn with_key<T>(
         .map_err(core_err)
 }
 
+/// Runs `f` with the keys behind two handles.
+pub(crate) fn with_keys<T>(
+    a: u32,
+    b: u32,
+    f: impl FnOnce(&[u8; 32], &[u8; 32]) -> Result<T, CoreError>,
+) -> Result<T, JsError> {
+    if !handles::contains(b) {
+        return Err(unknown_handle());
+    }
+    with_key(a, |ka| {
+        handles::with(b, |kb| f(ka, kb)).expect("checked above")
+    })
+}
+
 pub(crate) fn insert_with_key(
     handle: u32,
     f: impl FnOnce(&[u8; 32]) -> Result<crypto::Secret32, CoreError>,

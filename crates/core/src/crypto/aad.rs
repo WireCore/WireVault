@@ -2,7 +2,6 @@
 //! Numbers are u32 big-endian (4 bytes).
 
 use super::block::BlockKind;
-use super::emergency::EmergencyKind;
 use crate::account::WrapKind;
 
 fn encode(domain: &str, fields: &[&[u8]]) -> Vec<u8> {
@@ -205,12 +204,30 @@ pub fn item_grant(item_id: &str, item_key_version: u32) -> Vec<u8> {
     )
 }
 
-/// A vault key (`view`) or the account private key (`takeover`) wrapped to a
-/// trusted person's account key for the emergency contact `contact_id`.
-pub fn emergency(contact_id: &str, kind: EmergencyKind) -> Vec<u8> {
+/// A vault key wrapped for a `view` emergency contact: bound to the
+/// contact, the kind and the vault key it is.
+pub fn emergency_view(contact_id: &str, vault_id: &str, vault_key_version: u32) -> Vec<u8> {
     encode(
         "wirevault/emergency/v1",
-        &[contact_id.as_bytes(), kind.as_str().as_bytes()],
+        &[
+            contact_id.as_bytes(),
+            b"view",
+            vault_id.as_bytes(),
+            &vault_key_version.to_be_bytes(),
+        ],
+    )
+}
+
+/// The owner's account private key wrapped for a `takeover` emergency
+/// contact: bound to the contact, the kind and the account key version.
+pub fn emergency_takeover(contact_id: &str, account_key_version: u32) -> Vec<u8> {
+    encode(
+        "wirevault/emergency/v1",
+        &[
+            contact_id.as_bytes(),
+            b"takeover",
+            &account_key_version.to_be_bytes(),
+        ],
     )
 }
 
