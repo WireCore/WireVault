@@ -632,10 +632,14 @@ test('automation accounts of the org neither block nor count as the provisioner'
 	expect([second.statusCode, second.json().code]).toEqual([409, 'PV-EX']);
 });
 
-test('two creates at once make one provisioner', async () => {
+test('two managers creating at once make one provisioner', async () => {
+	// Two callers, so that only the org row lock orders the creates (each
+	// caller's own key lock would order the calls of one caller).
+	const admin = await account('admin');
+	await join(owner, orgId, admin, 'admin');
 	const results = await Promise.all([
 		api('POST', `/api/v1/orgs/${orgId}/provisioner`, owner),
-		api('POST', `/api/v1/orgs/${orgId}/provisioner`, owner),
+		api('POST', `/api/v1/orgs/${orgId}/provisioner`, admin),
 	]);
 	expect(results.map((r) => r.statusCode).sort()).toEqual([201, 409]);
 	expect(
