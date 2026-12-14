@@ -62,7 +62,7 @@ export const createToken = (
 	);
 
 let address = 0;
-// The sign-in allows 10 calls per minute and address.
+// An unknown token id counts against the address (120 per minute).
 export const tokenSession = (
 	payload: { tokenId: string; authKey: string },
 	remoteAddress = `10.81.${Math.floor(address / 250)}.${(address++ % 250) + 1}`

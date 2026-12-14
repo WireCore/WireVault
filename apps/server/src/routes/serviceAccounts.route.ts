@@ -8,6 +8,7 @@ import {
 	openTokenSession,
 	remove,
 	revokeToken,
+	signInLimitKey,
 } from 'services/ServiceAccountService';
 import { sealed, version, wrapped } from 'utils/schemas';
 
@@ -203,7 +204,18 @@ export default (fastify: FastifyInstance) => {
 					},
 				},
 			},
-			config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+			config: {
+				// 60 per minute and token (a CI job signs in for each call),
+				// 120 per minute and address for unknown or malformed ids. The
+				// key comes from the body: counted once it is parsed.
+				rateLimit: {
+					hook: 'preValidation',
+					timeWindow: '1 minute',
+					keyGenerator: signInLimitKey,
+					max: (_request, key) =>
+						key.startsWith('token:') ? 60 : 120,
+				},
+			},
 		},
 		async (request, reply) =>
 			reply
