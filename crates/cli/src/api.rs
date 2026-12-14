@@ -1,7 +1,10 @@
-//! The HTTP client of the provisioner: the two service routes and the routes
-//! its session may call. No error message carries a key, token or envelope.
+//! The HTTP clients: the provisioner's (the two service routes and the routes
+//! its session may call) and [`Api`], the CLI's own bearer session on
+//! `/api/v1`. The address rule for both. No error message carries a key,
+//! token or envelope.
 
 use std::fmt;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -13,10 +16,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
+use url::{Host, Url};
 use wirevault_core::crypto::proof::possession_tag;
+use zeroize::Zeroizing;
 
 use crate::keyfile::{ConfigError, KeyFile};
 
+#[derive(Debug)]
 pub enum Error {
     /// Exit code 2.
     Config(String),
@@ -24,12 +30,22 @@ pub enum Error {
     Http { status: u16, code: String },
     /// No answer, an unexpected answer or a key that does not open.
     Other(String),
+    /// Not signed in, or the server ended the session: exit code 3.
+    SignedOut(String),
+    /// No unlocked session in this shell: exit code 4.
+    Locked(String),
+    /// No such vault or item: exit code 5.
+    NotFound(String),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Config(message) | Error::Other(message) => f.write_str(message),
+            Error::Config(message)
+            | Error::Other(message)
+            | Error::SignedOut(message)
+            | Error::Locked(message)
+            | Error::NotFound(message) => f.write_str(message),
             Error::Http { status, code } => write!(f, "server answered {status} {code}"),
         }
     }
@@ -51,6 +67,19 @@ pub fn exit_code(error: &Error) -> Option<u8> {
     }
 }
 
+/// The exit code of the CLI's own commands (not the provisioner's, see
+/// [`exit_code`]): the table of the global constraints.
+pub fn cli_exit_code(error: &Error) -> u8 {
+    match error {
+        Error::Config(_) => 2,
+        Error::SignedOut(_) | Error::Http { status: 401, .. } => 3,
+        Error::Locked(_) => 4,
+        Error::NotFound(_) | Error::Http { status: 404, .. } => 5,
+        Error::Http { status: 403, .. } => 6,
+        Error::Http { .. } | Error::Other(_) => 1,
+    }
+}
+
 /// Set on SIGTERM or SIGINT: no new request starts.
 pub static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -69,13 +98,63 @@ fn refused_proof(error: Error) -> Error {
     }
 }
 
-/// A warning for a server URL that sends the token and keys unencrypted:
-/// `http://` is only for the local machine.
-pub fn insecure_server_warning(server: &str) -> Option<String> {
-    let uri: ureq::http::Uri = server.parse().ok()?;
-    let local = matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    (uri.scheme_str() == Some("http") && !local)
-        .then(|| format!("warning: {server} is not encrypted; use https"))
+/// A server the CLI may talk to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Server {
+    /// Scheme, host and port, no trailing slash.
+    pub origin: String,
+    /// Plain `http` to a private address: warned about.
+    pub insecure: bool,
+}
+
+/// The server's origin from what the user typed (`https://` if no scheme is
+/// given), or `None`: the desktop app's rule (`connect.rs`). `https` always;
+/// `http` only for this machine (no warning) and for private network
+/// addresses (RFC 1918, link-local, `.local`), with a warning.
+pub fn server_origin(input: &str) -> Option<Server> {
+    let text = input.trim();
+    let url = if text.contains("://") {
+        Url::parse(text)
+    } else {
+        Url::parse(&format!("https://{text}"))
+    }
+    .ok()?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.host()?;
+    let insecure = match url.scheme() {
+        "https" => false,
+        "http" => match host {
+            Host::Domain("localhost") => false,
+            Host::Ipv4(ip) if ip == Ipv4Addr::LOCALHOST => false,
+            Host::Ipv6(ip) if ip == Ipv6Addr::LOCALHOST => false,
+            Host::Ipv4(ip) if ip.is_private() || ip.is_link_local() => true,
+            Host::Ipv6(ip) if ip.is_unicast_link_local() => true,
+            Host::Domain(name) if name.ends_with(".local") => true,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(Server {
+        origin: url.origin().ascii_serialization(),
+        insecure,
+    })
+}
+
+/// [`server_origin`] for a command: refused with exit code 2, a warning on
+/// stderr for plain `http` to a private address.
+pub fn check_server(input: &str) -> Result<String, Error> {
+    let server = server_origin(input).ok_or_else(|| {
+        Error::Config(format!(
+            "{input} is not a server address the CLI accepts: https, or http only for \
+             localhost and private network addresses"
+        ))
+    })?;
+    if server.insecure {
+        eprintln!("warning: {} is not encrypted; use https", server.origin);
+    }
+    Ok(server.origin)
 }
 
 /// Standard base64 of exactly 32 bytes, as the server sends keys.
@@ -192,7 +271,16 @@ struct Challenge {
 /// Trusts the system's certificates (ca-certificates and a CA the operator
 /// adds), not a bundle built into the binary.
 fn agent() -> Agent {
-    Agent::config_builder()
+    agent_with(None, TIMEOUT)
+}
+
+fn agent_with(user_agent: Option<String>, timeout: Duration) -> Agent {
+    let config = Agent::config_builder();
+    let config = match user_agent {
+        Some(name) => config.user_agent(name),
+        None => config,
+    };
+    config
         .tls_config(
             TlsConfig::builder()
                 .unversioned_rustls_crypto_provider(Arc::new(
@@ -204,7 +292,7 @@ fn agent() -> Agent {
         .http_status_as_error(false)
         // Tokens travel in bodies and headers: never to another location.
         .max_redirects(0)
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(timeout))
         .build()
         .new_agent()
 }
@@ -374,6 +462,88 @@ impl<'a> Client<'a> {
     }
 }
 
+/// The user agent of the CLI's session: the web app's session list shows
+/// "WireVault CLI (<os>)" from it (`describeAgent`).
+pub fn user_agent() -> String {
+    format!(
+        "WireVault CLI/{} ({})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS
+    )
+}
+
+/// A sync of many vaults takes longer than the provisioner's rounds.
+const CLI_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The CLI's own session: bearer on `/api/v1` only, never `/api/auth` (a
+/// cookie session with the CLI's user agent would count as a CLI session).
+pub struct Api {
+    agent: Agent,
+    server: String,
+    token: Option<Zeroizing<String>>,
+}
+
+impl Api {
+    /// `server` is an origin from [`check_server`]; `token` the session's.
+    pub fn new(server: &str, token: Option<&str>) -> Self {
+        Api {
+            agent: agent_with(Some(user_agent()), CLI_TIMEOUT),
+            server: server.to_owned(),
+            token: token.map(|t| Zeroizing::new(t.to_owned())),
+        }
+    }
+
+    /// One request; the body of a 2xx answer. A `401` is
+    /// [`Error::SignedOut`].
+    pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<String, Error> {
+        let url = format!("{}{path}", self.server);
+        match send(
+            &self.agent,
+            method,
+            &url,
+            self.token.as_deref().map(|t| t.as_str()),
+            body,
+        ) {
+            Err(Error::Http { status: 401, .. }) => Err(Error::SignedOut(
+                "the session has ended; run `wirevault login`".into(),
+            )),
+            other => other,
+        }
+    }
+
+    /// [`Api::call`] with a JSON answer.
+    pub fn json<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<T, Error> {
+        parse(&self.call(method, path, body)?, path)
+    }
+
+    /// The proof of possession of the account key for this session. A
+    /// refused proof (`403 K-PF`): the key is no longer the account's.
+    pub fn prove(&self, account_key: &[u8; 32]) -> Result<(), Error> {
+        let path = "/api/v1/keys/me/proof/challenge";
+        let challenge: Challenge = self.json("POST", path, Some(&json!({})))?;
+        let (Some(epk), Some(nonce)) = (
+            decode32(&challenge.server_public_key),
+            decode32(&challenge.nonce),
+        ) else {
+            return Err(Error::Other(format!("unexpected answer from {path}")));
+        };
+        let tag = possession_tag(account_key, &epk, &nonce)
+            .map_err(|_| Error::Other("the proof challenge has an invalid key".into()))?;
+        let body = json!({ "id": challenge.id, "tag": B64.encode(tag) });
+        match self.call("POST", "/api/v1/keys/me/proof", Some(&body)) {
+            Err(Error::Http { status: 403, code }) if code == "K-PF" => Err(Error::Locked(
+                "the account key has changed; run `wirevault unlock`".into(),
+            )),
+            other => other.map(drop),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,24 +601,115 @@ mod tests {
     }
 
     #[test]
-    fn http_is_warned_about_except_for_this_machine() {
-        for url in [
-            "http://wirevault.example",
-            "http://10.0.0.5:3000/",
-            "http://localhost.evil.example",
+    fn the_cli_exit_codes_follow_the_table() {
+        let http = |status: u16| Error::Http {
+            status,
+            code: "X".into(),
+        };
+        assert_eq!(cli_exit_code(&Error::Other("x".into())), 1);
+        assert_eq!(cli_exit_code(&Error::Config("x".into())), 2);
+        assert_eq!(cli_exit_code(&Error::SignedOut("x".into())), 3);
+        assert_eq!(cli_exit_code(&http(401)), 3);
+        assert_eq!(cli_exit_code(&Error::Locked("x".into())), 4);
+        assert_eq!(cli_exit_code(&Error::NotFound("x".into())), 5);
+        assert_eq!(cli_exit_code(&http(404)), 5);
+        assert_eq!(cli_exit_code(&http(403)), 6);
+        assert_eq!(cli_exit_code(&http(500)), 1);
+        // The provisioner keeps running on them.
+        assert_eq!(exit_code(&Error::Locked("x".into())), None);
+    }
+
+    #[test]
+    fn the_cli_names_itself_as_the_session_list_expects() {
+        let name = user_agent();
+        assert!(name.starts_with("WireVault CLI/"), "{name}");
+        assert!(
+            name.ends_with(&format!("({})", std::env::consts::OS)),
+            "{name}"
+        );
+    }
+
+    #[test]
+    fn https_is_always_taken_and_a_missing_scheme_means_https() {
+        for (input, origin) in [
+            ("https://vault.example", "https://vault.example"),
+            (
+                " https://Vault.Example:8443/some/path?x#y ",
+                "https://vault.example:8443",
+            ),
+            ("vault.example", "https://vault.example"),
+            ("https://203.0.113.5", "https://203.0.113.5"),
         ] {
-            assert!(
-                insecure_server_warning(url).is_some_and(|w| w.contains(url)),
-                "{url}"
+            assert_eq!(
+                server_origin(input),
+                Some(Server {
+                    origin: origin.into(),
+                    insecure: false
+                }),
+                "{input}"
             );
         }
-        for url in [
-            "https://wirevault.example",
-            "http://localhost:3000",
+    }
+
+    #[test]
+    fn http_only_for_this_machine_and_private_addresses() {
+        for input in [
+            "http://localhost:8080",
             "http://127.0.0.1:9",
             "http://[::1]:3000/",
         ] {
-            assert_eq!(insecure_server_warning(url), None, "{url}");
+            assert_eq!(
+                server_origin(input).map(|s| s.insecure),
+                Some(false),
+                "{input}"
+            );
         }
+        for (input, origin) in [
+            ("http://10.0.0.5:3000/", "http://10.0.0.5:3000"),
+            ("http://172.16.1.1", "http://172.16.1.1"),
+            ("http://172.31.255.255", "http://172.31.255.255"),
+            ("http://192.168.1.20", "http://192.168.1.20"),
+            ("http://169.254.10.1", "http://169.254.10.1"),
+            ("http://[fe80::1]:8080", "http://[fe80::1]:8080"),
+            ("http://nas.local", "http://nas.local"),
+            ("http://Vault.LOCAL:8080", "http://vault.local:8080"),
+        ] {
+            assert_eq!(
+                server_origin(input),
+                Some(Server {
+                    origin: origin.into(),
+                    insecure: true
+                }),
+                "{input}"
+            );
+        }
+        for input in [
+            "http://wirevault.example",
+            "http://203.0.113.5",
+            "http://172.32.0.1",
+            "http://8.8.8.8",
+            "http://localhost.evil.example",
+            "http://local",
+            "http://evil.local.example",
+            "http://[2001:db8::1]",
+            "ftp://vault.example",
+            "javascript:alert(1)",
+            "https://user:pass@vault.example",
+            "https://",
+            "",
+        ] {
+            assert_eq!(server_origin(input), None, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_refused_address_is_a_usage_error() {
+        let refused = check_server("http://wirevault.example").unwrap_err();
+        assert_eq!(cli_exit_code(&refused), 2);
+        assert_eq!(exit_code(&refused), Some(2));
+        assert_eq!(
+            check_server("http://localhost:8080/").ok().as_deref(),
+            Some("http://localhost:8080")
+        );
     }
 }

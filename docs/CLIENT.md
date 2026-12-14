@@ -138,6 +138,9 @@ desktop app wraps for the browser extension
 `wirevault/biometric-unlock/v1` with `origin` and `user_id` binds the account
 key the desktop app seals for its Windows Hello unlock
 ([Windows Hello](#windows-hello)).
+`wirevault/cli-session/v1` with `origin` and `user_id` binds the account key
+the CLI seals with its session key between calls
+([CLI sessions](#cli-sessions-5)).
 
 (`vault_id`, `item_id`, `folder_id` and `user_id` are their UTF-8 text.)
 
@@ -2665,6 +2668,36 @@ session differs from a desktop session only in:
   "WireVault CLI (<os>)");
 - at most 10 CLI sessions per account, counted apart from desktop and
   extension sessions; audit event `session.cli.create` with `data.ended`.
+
+The CLI (`crates/cli`) uses the session as bearer on `/api/v1` only, never
+on `/api/auth`: a cookie session with its user agent would count as a CLI
+session.
+
+- **Sign-in** (`wirevault login`): `/connect-cli?mode=loopback&port&state&challenge`
+  with a listener on `127.0.0.1` under the desktop app's rules (exact path
+  and `Host`, `state` compared in constant time, 8 connections at once, 5 s
+  per request, 5 minutes in all), or with `--no-browser`
+  `/connect-cli?mode=paste&state&challenge` and the code pasted. The token,
+  session id and user id go to the OS keyring (service
+  `com.wirecore.wirevault`, account `cli:<origin>`); without a usable one, to
+  `<config>/wirevault/token-<hash>` (0600) with a warning. `<hash>` is the
+  first 8 bytes of SHA-256 of the origin, in hex.
+- **Unlock** (`wirevault unlock`): the password wrap from `GET
+/api/v1/keys/me`, Argon2id with its stored parameters, the account key
+  checked against the public key, then the [proof of possession](#proof-of-possession) for the
+  session. The CLI makes a random 32-byte session key and writes the account
+  key sealed with it (AEAD, AAD `wirevault/cli-session/v1` over origin and
+  user id; core `seal_cli_session`, vectors
+  `crates/core/tests/vectors/cli-session.json` from
+  `scripts/vectors/cli-session.mjs`) to `<config>/wirevault/session-<hash>.bin`
+  (0600, a temp file renamed over it). It prints the session key, base64url,
+  as `export WIREVAULT_SESSION=…`. Without the variable, with another key
+  or with a damaged file the CLI is locked (exit code 4). `wirevault lock`
+  deletes the file; `wirevault logout` ends the session
+  (`DELETE /api/v1/sessions/:id`) and deletes token and file.
+- **Server addresses:** the desktop app's rule: `https`, or `http` only for
+  this machine and private network addresses (with a warning). The
+  provisioner follows it too.
 
 ### Service accounts (5)
 

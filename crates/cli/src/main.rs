@@ -1,10 +1,25 @@
-//! `wirevault provision`: the organisation's provisioner (phase 2c2). It
-//! confirms the `team_key` requests of members with team keys it opened
-//! itself. One log line per event on stdout; never a key, token or envelope.
+//! `wirevault`: the WireVault CLI.
+//!
+//! - `login`, `logout`, `unlock`, `lock`, `status`: the CLI's own session and
+//!   unlock (standalone mode). Messages on stderr; stdout carries only what a
+//!   command outputs, a secret only in `unlock`'s export line. Exit codes:
+//!   [`api::cli_exit_code`].
+//! - `provision`: the organisation's provisioner (phase 2c2). It confirms the
+//!   `team_key` requests of members with team keys it opened itself. One log
+//!   line per event on stdout; never a key, token or envelope.
 
 mod api;
+mod config;
 mod keyfile;
+mod keys;
+mod login;
+mod mode;
 mod provision;
+mod session;
+mod status;
+// The view later commands read through (T7–T12).
+#[allow(dead_code)]
+mod sync;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,8 +32,10 @@ use base64::engine::general_purpose::STANDARD as B64;
 use clap::{Args, Parser, Subcommand};
 use wirevault_core::crypto::generate_key_pair;
 
-use api::{Client, Error, exit_code};
+use api::{Client, Error, cli_exit_code, exit_code};
+use config::Config;
 use keyfile::KeyFile;
+use mode::Mode;
 use provision::OwnKeys;
 
 #[derive(Parser)]
@@ -30,6 +47,33 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Signs in to a WireVault server through its web app.
+    Login {
+        /// The server, e.g. https://vault.example.com (default: the last one).
+        #[arg(long)]
+        server: Option<String>,
+        /// Shows the sign-in page's address and asks for the code it shows,
+        /// instead of opening a browser (over SSH).
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Ends the session on the server and deletes it here.
+    Logout,
+    /// Unlocks with the master password and prints
+    /// `export WIREVAULT_SESSION=…` for this shell.
+    Unlock {
+        /// Reads the master password from the first line of stdin.
+        #[arg(long)]
+        password_stdin: bool,
+        /// Prints only the session key.
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Locks: every WIREVAULT_SESSION stops working.
+    Lock,
+    /// Shows mode, server and whether the CLI is signed in and unlocked;
+    /// exit code 0 unlocked, 3 not signed in, 4 locked.
+    Status,
     /// Confirms team key requests of the organisation's members.
     Provision(Provision),
 }
@@ -68,7 +112,40 @@ enum Init {
 }
 
 fn main() -> ExitCode {
-    let Command::Provision(args) = Cli::parse().command;
+    let command = match Cli::parse().command {
+        Command::Provision(args) => return provision(args),
+        command => command,
+    };
+    match standalone(command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(cli_exit_code(&error))
+        }
+    }
+}
+
+fn standalone(command: Command) -> Result<(), Error> {
+    let mut config = Config::load()?;
+    match command {
+        Command::Login { server, no_browser } => {
+            login::login(&mut config, server.as_deref(), no_browser)
+        }
+        Command::Logout => session::logout(&config),
+        Command::Unlock {
+            password_stdin,
+            raw,
+        } => session::unlock(&config, password_stdin, raw),
+        Command::Lock => session::lock(&config),
+        Command::Status => {
+            let token = std::env::var("WIREVAULT_TOKEN").ok();
+            status::status(&config, Mode::detect(token.as_deref()))
+        }
+        Command::Provision(_) => unreachable!("handled in main"),
+    }
+}
+
+fn provision(args: Provision) -> ExitCode {
     let result = match args.init {
         Some(Init::Init { server, token }) => init(&server, &token, &args.key_file),
         None => run(&args.key_file, Duration::from_secs(args.interval)),
@@ -82,20 +159,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// On stderr: stdout is the event log.
-fn warn_insecure(server: &str) {
-    if let Some(warning) = api::insecure_server_warning(server) {
-        eprintln!("{warning}");
-    }
-}
-
 fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
     let pair =
         generate_key_pair().map_err(|_| Error::Other("cannot create the account key".into()))?;
-    // Before the token is spent (it works only once): the file must be ours.
+    // The address rule (warning on stderr: stdout is the event log), then,
+    // before the token is spent (it works only once): the file must be ours.
+    let server = &api::check_server(server)?;
     let out = keyfile::create_new(path)?;
-    let server = server.trim_end_matches('/');
-    warn_insecure(server);
     let done = Client::setup(server, token, &B64.encode(pair.public)).inspect_err(|_| {
         // Still empty: a retry must not find it.
         let _ = std::fs::remove_file(path);
@@ -123,7 +193,7 @@ fn init(server: &str, token: &str, path: &Path) -> Result<(), Error> {
 /// error with an exit code.
 fn run(path: &Path, interval: Duration) -> Result<(), Error> {
     let file = keyfile::read(path)?;
-    warn_insecure(&file.server);
+    api::check_server(&file.server)?;
     let (stop, stopped) = mpsc::channel();
     ctrlc::set_handler(move || {
         api::STOP.store(true, Ordering::Relaxed);
