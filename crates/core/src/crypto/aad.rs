@@ -163,6 +163,15 @@ pub fn biometric_unlock(origin: &str, user_id: &str) -> Vec<u8> {
     )
 }
 
+/// The account key the CLI seals with its session key (`WIREVAULT_SESSION`)
+/// between calls: bound to the server origin and the account.
+pub fn cli_session(origin: &str, user_id: &str) -> Vec<u8> {
+    encode(
+        "wirevault/cli-session/v1",
+        &[origin.as_bytes(), user_id.as_bytes()],
+    )
+}
+
 /// An automation account key sealed for one service token.
 pub fn service_token(token_id: &str) -> Vec<u8> {
     encode("wirevault/service-token/v1", &[token_id.as_bytes()])
