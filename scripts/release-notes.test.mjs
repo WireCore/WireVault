@@ -24,7 +24,7 @@ const changelog = `# Changelog
 - first thing.
 `;
 
-test('returns the matching section only, with pull commands and docs link', () => {
+test('returns the matching section only, with pull commands and docs links', () => {
 	const notes = releaseNotes(changelog, '0.1.0');
 	assert.match(notes, /- first thing\./);
 	assert.doesNotMatch(notes, /rc fix/);
@@ -33,6 +33,8 @@ test('returns the matching section only, with pull commands and docs link', () =
 	assert.match(notes, /docker pull ghcr\.io\/wirecore\/wirevault:0\.1\.0/);
 	assert.match(notes, /docs\/self-hosting\.md/);
 	assert.match(notes, /blob\/0\.1\.0\/docs\/desktop\.md/);
+	assert.match(notes, /`wirevault-0\.1\.0-<platform>`/);
+	assert.match(notes, /blob\/0\.1\.0\/docs\/cli\.md/);
 });
 
 test('finds an rc section and stops at the next heading', () => {

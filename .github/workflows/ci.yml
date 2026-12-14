@@ -95,7 +95,9 @@ jobs:
             # which needs WebKitGTK (the desktop job). fmt covers every member.
             - run: cargo fmt --check
             - run: cargo clippy -- -D warnings
+            # The CLI's tests too (crates/cli; the ssh-agent tests use the runner's OpenSSH).
             - run: cargo test
+            - run: sh scripts/cli-tls-check.sh
             - run: cargo check -p wirevault-core --target aarch64-linux-android
             - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
               with:
@@ -259,6 +261,18 @@ jobs:
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
             - run: mkdir -p apps/desktop/dist && echo '<!doctype html>' > apps/desktop/dist/index.html
             - run: cargo clippy -p wirevault-desktop -- -D warnings
+
+    # The CLI and its socket client on Windows: named pipes, the console and
+    # the Credential Manager instead of sockets, a terminal and the Secret
+    # Service. The toolchain comes from rust-toolchain.toml.
+    cli-windows:
+        if: ${{ !github.event.repository.private }}
+        runs-on: windows-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+            - run: cargo clippy -p wirevault-cli -p desktop-ipc --all-targets -- -D warnings
+            - run: cargo test -p wirevault-cli -p desktop-ipc
 
     image:
         if: ${{ !github.event.repository.private }}

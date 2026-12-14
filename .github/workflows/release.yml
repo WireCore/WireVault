@@ -1,5 +1,5 @@
 # Publishes the Docker image and the GitHub release for a version tag (X.Y.Z or X.Y.Z-rc.N, no "v"),
-# with the desktop app's installers and the updater's latest.json.
+# with the desktop app's installers, the updater's latest.json and the CLI binaries.
 # Nothing publishes unless: the repository is public, the tag matches the regex, the tag equals the
 # version in the source, CI is green, and the `release` environment (with its secrets) allows it.
 # The GitHub release stays a draft until every desktop build is attached and latest.json checks out.
@@ -222,11 +222,65 @@ jobs:
                   args: --config updater.json ${{ matrix.args }} -- --profile desktop-release
                   retryAttempts: 1
 
+    # The CLI `wirevault`, unsigned (D24): one binary per platform, attached
+    # to the draft as wirevault-<version>-<platform> (.exe on Windows). Linux
+    # on the oldest supported Ubuntu, as the desktop app; macOS x86_64 is
+    # cross-built on the arm64 runner.
+    cli:
+        needs: [verify, checks, release]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ${{ matrix.os }}
+        permissions:
+            contents: write
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - os: ubuntu-22.04
+                      target: x86_64-unknown-linux-gnu
+                      platform: linux-x86_64
+                    - os: ubuntu-22.04-arm
+                      target: aarch64-unknown-linux-gnu
+                      platform: linux-arm64
+                    - os: windows-latest
+                      target: x86_64-pc-windows-msvc
+                      platform: windows-x86_64
+                    - os: macos-latest
+                      target: aarch64-apple-darwin
+                      platform: macos-arm64
+                    - os: macos-latest
+                      target: x86_64-apple-darwin
+                      platform: macos-x86_64
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - run: rustup target add ${{ matrix.target }}
+            - run: cargo build --release --locked -p wirevault-cli --target ${{ matrix.target }}
+            - name: Check the binary and attach it to the draft
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.verify.outputs.version }}
+                  TARGET: ${{ matrix.target }}
+                  PLATFORM: ${{ matrix.platform }}
+              run: |
+                  ext=''
+                  if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
+                  file="wirevault-$VERSION-$PLATFORM$ext"
+                  cp "target/$TARGET/release/wirevault$ext" "$file"
+                  # The arm64 runner cannot run the cross-built x86_64 binary.
+                  if [ "$PLATFORM" != macos-x86_64 ]; then
+                    got=$("./$file" --version)
+                    if [ "$got" != "wirevault $VERSION" ]; then echo "::error::$file says '$got'"; exit 1; fi
+                  fi
+                  gh release upload "$VERSION" "$file"
+
     # Publishes the draft once latest.json names every installer, each signed
     # for this version and for its own file type, by the key pair whose public
     # key the app was built with.
     publish:
-        needs: [verify, release, desktop]
+        needs: [verify, release, desktop, cli]
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
         permissions:
