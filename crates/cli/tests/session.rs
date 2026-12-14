@@ -33,6 +33,8 @@ fn wirevault(home: &Path, args: &[&str], session: Option<&str>) -> Output {
     command
         .args(args)
         .env("XDG_CONFIG_HOME", home)
+        // No desktop app there: the standalone mode.
+        .env("XDG_RUNTIME_DIR", home)
         .env_remove("WIREVAULT_TOKEN")
         .env_remove("WIREVAULT_SESSION")
         .env_remove("WIREVAULT_INSECURE_HTTP")

@@ -1,12 +1,13 @@
 //! `wirevault read wv://…`: exactly one value on stdout, with a line break
-//! only when stdout is a terminal. The reference is checked, the vaults
-//! synced and the value made whole before the first byte goes out: an error
-//! prints nothing on stdout.
+//! only when stdout is a terminal. The reference is checked, the value
+//! fetched and made whole before the first byte goes out: an error prints
+//! nothing on stdout.
 //!
 //! Field rules (standalone and token mode): a passkey never (exit code 6); a
 //! `totp` field gives its stored secret, with `?attribute=totp` its current
 //! code; an `sshKey` its public key, the private key only with
-//! `--reveal-private`; other values that are not text as their JSON.
+//! `--reveal-private`; other values that are not text as their JSON. The
+//! desktop mode gives what the app gives (`desktop.rs`).
 
 use std::io::{IsTerminal, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,7 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::api::Error;
 use crate::config::Config;
-use crate::mode;
+use crate::mode::{self, Chosen, Mode};
 use crate::reference::{self, Reference};
 
 pub fn read(
@@ -26,23 +27,52 @@ pub fn read(
     text: &str,
     reveal_private: bool,
     insecure_http: bool,
+    forced: Option<Mode>,
 ) -> Result<(), Error> {
     let reference = Reference::parse(text)?;
+    let token = match mode::choose(forced)? {
+        Chosen::Desktop(attached) => {
+            return print(&attached.read(&reference, reveal_private)?);
+        }
+        Chosen::Token(token) => Some(token),
+        Chosen::Standalone => None,
+    };
     let value = {
         // A token session ends when this block does.
-        let (view, _session) = mode::view(config, insecure_http)?;
+        let (view, _session) =
+            mode::view(config, token.as_deref().map(String::as_str), insecure_http)?;
         let field = reference::resolve(&view, &reference)?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         value_of(&field, reference.totp, reveal_private, now)?
     };
+    print(&value)
+}
+
+fn print(value: &str) -> Result<(), Error> {
     let mut out = std::io::stdout().lock();
     let newline = if out.is_terminal() { "\n" } else { "" };
     out.write_all(value.as_bytes())
         .and_then(|()| out.write_all(newline.as_bytes()))
         .and_then(|()| out.flush())
         .map_err(|e| Error::Other(format!("cannot write the value: {}", e.kind())))
+}
+
+/// The rules of every mode before a value is fetched: never a passkey;
+/// `?attribute=totp` only on a one-time password field.
+pub fn check_field(id: &str, kind: &str, totp_code: bool) -> Result<(), Error> {
+    if kind == "passkey" {
+        return Err(Error::Denied(
+            "a passkey never leaves WireVault: its private key cannot be read".into(),
+        ));
+    }
+    if totp_code && kind != "totp" {
+        return Err(Error::Config(format!(
+            "?attribute=totp needs a one-time password field; {id:?} is a {kind} field"
+        )));
+    }
+    Ok(())
 }
 
 /// The text `read` prints for `field`; `now` in Unix seconds for a code.
@@ -60,18 +90,8 @@ pub fn value_of(
             Some(other) => other.to_string(),
         }
     };
-    if field.r#type == "passkey" {
-        return Err(Error::Denied(
-            "a passkey never leaves WireVault: its private key cannot be read".into(),
-        ));
-    }
+    check_field(&field.id, &field.r#type, totp_code)?;
     if totp_code {
-        if field.r#type != "totp" {
-            return Err(Error::Config(format!(
-                "?attribute=totp needs a one-time password field; {:?} is a {} field",
-                field.id, field.r#type
-            )));
-        }
         let secret = Zeroizing::new(text(None));
         let params = totp::parse(&secret).map_err(|_| {
             Error::Other("the field holds no valid one-time password secret".into())

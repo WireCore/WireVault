@@ -2701,6 +2701,29 @@ session.
   `--insecure-http` or `WIREVAULT_INSECURE_HTTP=1`: `http` to any host (a
   compose service name such as `http://wirevault:3000`), with a warning on
   every call; credentials in the address and other schemes stay refused.
+- **Modes**, for `read` and `status`: the token mode if `WIREVAULT_TOKEN`
+  is set; else the desktop mode if the [desktop socket](#desktop-socket)
+  answers `hello` within its limits with `unlocked` and `integration` true;
+  else standalone. `--mode desktop|standalone|token` forces one: forced, a
+  desktop app that is not reachable or has the integration off is exit
+  code 3 ("start the desktop app and enable the CLI socket"), a locked one
+  exit code 4 ("unlock the WireVault desktop app"), the token mode without
+  `WIREVAULT_TOKEN` exit code 2. `wirevault status` names the mode and
+  sends no request to a server: in the desktop mode the app's account, in
+  the token mode the server from `WIREVAULT_SERVER`, standalone the server,
+  signed in, locked or unlocked.
+- **Desktop mode**: the CLI asks the app over the socket (client in
+  `desktop_ipc::client`): `hello`, `list` (approved in the app), resolves the
+  reference against the refs as below (orgs by name only: the list has no
+  org ids; a built-in field also by the label the app shows, the
+  template's), checks the field rules, `read` (approved in the app), and
+  `hello` again. Only if both `hello` name the same server and user and the
+  app is still unlocked does the value go out; an account switch meanwhile
+  is exit code 3, a lock exit code 4, both without a value. The app's
+  answers map to exit codes: `locked` 4, `denied` and `unsupported` 6,
+  `not_found` 5. A `totp` field gives its current code with or without
+  `?attribute=totp`; an `sshKey` its public key, `--reveal-private` is exit
+  code 6.
 - **Token mode** (`WIREVAULT_TOKEN` set, an [automation account](#service-accounts-5)
   token): it wins over the other modes and never touches the keyring, the
   token file or the session file. A set variable that is not UTF-8 is exit
@@ -2952,29 +2975,41 @@ Address and rights, as for the SSH agent:
 Framing: one JSON object per line, UTF-8, ending in `\n`. A request line is
 at most 64 KiB (65536 bytes without its `\n`); a longer one is answered
 `bad_request` with `id: null` and the connection is closed. Answers can be
-longer (a large `list`). One request at a time per connection, answered in
-order.
+longer (a large `list`); the crate's client takes up to 16 MiB. One request
+at a time per connection, answered in order.
 
 Requests, version 1; the op's fields stand beside `op`, unknown fields are
 ignored:
 
-| Request                                                    | Answer                                                          |
-| ---------------------------------------------------------- | --------------------------------------------------------------- |
-| `{ "v": 1, "id": <n>, "op": "hello", "client": "<name>" }` | `{ "v": 1, "id": <n>, "ok": true, server, userId, unlocked }`   |
-| `{ "v": 1, "id": <n>, "op": "list" }`                      | `{ "v": 1, "id": <n>, "ok": true, "items": [Ref] }`             |
-| `{ "v": 1, "id": <n>, "op": "read", itemId, fieldId }`     | `{ "v": 1, "id": <n>, "ok": true, "value": "<text>" }`          |
-| any                                                        | `{ "v": 1, "id": <n> \| null, "ok": false, "error": "<code>" }` |
+| Request                                                    | Answer                                                                     |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `{ "v": 1, "id": <n>, "op": "hello", "client": "<name>" }` | `{ "v": 1, "id": <n>, "ok": true, server, userId, unlocked, integration }` |
+| `{ "v": 1, "id": <n>, "op": "list" }`                      | `{ "v": 1, "id": <n>, "ok": true, "items": [Ref] }`                        |
+| `{ "v": 1, "id": <n>, "op": "read", itemId, fieldId }`     | `{ "v": 1, "id": <n>, "ok": true, "value": "<text>" }`                     |
+| any                                                        | `{ "v": 1, "id": <n> \| null, "ok": false, "error": "<code>" }`            |
 
 - `id` is a number from 0 to 2^64 − 1, chosen by the client and echoed.
 - `hello` needs no approval and works while locked: `server` (the
   connected server's origin) and `userId` are null without a connected
-  account; `unlocked` is false while locked or still loading. `client` is the
-  caller's own claim and is not shown.
-- `Ref` is `{ vaultId, itemId, title, fields: [{ id, label, type }] }` for
-  each item of the connected account that is not in the trash. `label` is the
-  template's or the field's own label, else null. A ref never holds a value.
-- `read` hands out the field's value as text. Every field type except
-  `passkey` (`unsupported`: a passkey's private key never leaves the app).
+  account; `unlocked` is false while locked or still loading. `integration`
+  is true while `list` and `read` are switched on ("Desktop-Integration"),
+  false while the socket runs only for the browser extension. `client` is
+  the caller's own claim and is not shown.
+- `Ref` is
+  `{ vaultId, vaultName, orgName, itemId, title, fields: [{ id, label, type }] }`
+  for each item of the connected account that is not in the trash.
+  `vaultName` is the vault's name as the app shows it, `orgName` the name of
+  its organisation, null for a private vault (or an org the app does not
+  know). `label` is the template's or the field's own label, else null. A
+  ref never holds a value.
+- `integration`, `vaultName` and `orgName` came later within version 1:
+  older clients ignore them; a client reads their absence as false and null.
+- `read` hands out the field's value as text. Only the known field types
+  (`text`, `concealed`, `url`, `email`, `phone`, `number`, `multiline`,
+  `totp`, `reference`, `date`, `monthYear`, `boolean`, `select`, `address`,
+  `sshKey`): a `passkey` (a passkey's private key never leaves the app) and
+  a type a later version brings are `unsupported`; the app's frontend names
+  the field's type with the value, and Rust checks it.
   An `sshKey` gives its public key only (`ssh-ed25519 AAAA…`), not the
   private key. A `totp` gives its current code (`"123456"`, computed when the
   answer goes out), never the `otpauth` secret; one without a valid secret is
@@ -2983,13 +3018,13 @@ ignored:
 
 Errors:
 
-| `error`       | When                                                                                                                                                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `locked`      | `list` or `read` while the vault is locked or no account is connected: at once, without a dialog or the window coming forward. Poll `hello` and ask the user to unlock. Also when the vault locks while a request waits. |
-| `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or another account was connected meanwhile.                                                                              |
-| `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                           |
-| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, or an op's fields missing or of the wrong type.                                                                                          |
-| `unsupported` | `v` is not 1 (also missing), an unknown `op`, a `passkey` field, or (after the approval) a `totp` field without a valid secret.                                                                                          |
+| `error`       | When                                                                                                                                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `locked`      | `list` or `read` while the vault is locked or no account is connected: at once, without a dialog or the window coming forward. Poll `hello` and ask the user to unlock. Also when the vault locks while a request waits.  |
+| `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or another account was connected meanwhile (a request belongs to the account unlocked when it came, also while it waits). |
+| `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                            |
+| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, or an op's fields missing or of the wrong type.                                                                                           |
+| `unsupported` | `v` is not 1 (also missing), an unknown `op`, a `passkey` field, or (after the approval) a `totp` field without a valid secret or a field type `read` does not hand out.                                                  |
 
 Checked in this order: JSON object with `id`, then `v` and `op`, then the op's
 fields; then locked, then (for `read`) whether the field exists and is not a

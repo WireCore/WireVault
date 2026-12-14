@@ -8,7 +8,12 @@
 //! No match is `not_found`, more than one `ambiguous` with the candidates'
 //! ids (both exit code 5): an error, never a guess. Only vaults this account
 //! opens are searched, and an item only within its resolved vault.
+//!
+//! In the desktop mode the same rules hold against the app's `list`
+//! ([`resolve_refs`]). It names orgs only by name: there the org form
+//! matches an org's name, not its id.
 
+use desktop_ipc::{FieldRef, Ref};
 use wirevault_core::item::Field;
 
 use crate::api::Error;
@@ -190,6 +195,65 @@ pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
             })
             .collect(),
     )
+}
+
+/// The item and field `reference` names among the desktop app's `refs`,
+/// by the same rules as [`resolve`].
+pub fn resolve_refs<'a>(
+    refs: &'a [Ref],
+    reference: &Reference,
+) -> Result<(&'a Ref, &'a FieldRef), Error> {
+    let mut vaults: Vec<&Ref> = Vec::new();
+    for r in refs {
+        if !vaults.iter().any(|v| v.vault_id == r.vault_id) {
+            vaults.push(r);
+        }
+    }
+    if let Some(org) = &reference.org {
+        vaults.retain(|v| v.org_name.as_ref() == Some(org));
+        if vaults.is_empty() {
+            return Err(Error::NotFound(format!(
+                "not_found: no organisation {org:?} with a vault you can read"
+            )));
+        }
+    }
+    let vault = pick(
+        "vault",
+        &reference.vault,
+        vaults
+            .into_iter()
+            .map(|v| Candidate {
+                id: v.vault_id.clone(),
+                name: v.vault_name.clone(),
+                value: v.vault_id.as_str(),
+            })
+            .collect(),
+    )?;
+    let item = pick(
+        "item",
+        &reference.item,
+        refs.iter()
+            .filter(|r| r.vault_id == vault)
+            .map(|r| Candidate {
+                id: r.item_id.clone(),
+                name: Some(r.title.clone()),
+                value: r,
+            })
+            .collect(),
+    )?;
+    let field = pick(
+        "field",
+        &reference.field,
+        item.fields
+            .iter()
+            .map(|f| Candidate {
+                id: f.id.clone(),
+                name: f.label.clone(),
+                value: f,
+            })
+            .collect(),
+    )?;
+    Ok((item, field))
 }
 
 #[cfg(test)]
@@ -488,5 +552,97 @@ mod tests {
         // A private vault is not an org vault of the org it once was in.
         let e = err(&view, "wv://o1/v-private/Mail/password");
         assert!(e.starts_with("not_found: no vault"), "{e}");
+    }
+
+    // --- Resolving against the desktop app's `list` ---
+
+    fn list_ref(vault: &str, name: &str, org: Option<&str>, item: &str, title: &str) -> Ref {
+        let field = |id: &str, label: Option<&str>| FieldRef {
+            id: id.into(),
+            label: label.map(str::to_owned),
+            kind: "concealed".into(),
+        };
+        Ref {
+            vault_id: vault.into(),
+            vault_name: Some(name.into()),
+            org_name: org.map(str::to_owned),
+            item_id: item.into(),
+            title: title.into(),
+            fields: vec![
+                field("password", None),
+                field("f-custom", Some("Pin")),
+                field("f-trap", Some("password")),
+            ],
+        }
+    }
+
+    /// The desktop counterpart of [`view`]: the same traps.
+    fn listed() -> Vec<Ref> {
+        vec![
+            list_ref("v-private", "Shared", None, "i1", "Mail"),
+            list_ref("v-o1", "Shared", Some("Acme"), "i2", "DB"),
+            list_ref("v-o1", "Shared", Some("Acme"), "i3", "DB"),
+            list_ref("v-o2", "Ops", Some("Acme"), "i4", "Deploy"),
+            list_ref("v-latin", "Pay", None, "i5", "Card"),
+            list_ref("v-cyrillic", "P\u{0430}y", None, "i6", "Card"),
+            list_ref("v-trap", "v-latin", None, "i7", "i5"),
+        ]
+    }
+
+    fn listed_at(refs: &[Ref], text: &str) -> Result<(String, String), Error> {
+        resolve_refs(refs, &parse(text)).map(|(i, f)| (i.item_id.clone(), f.id.clone()))
+    }
+
+    fn listed_err(refs: &[Ref], text: &str) -> String {
+        let error = listed_at(refs, text).unwrap_err();
+        assert_eq!(cli_exit_code(&error), 5, "{text}: {error}");
+        error.to_string()
+    }
+
+    #[test]
+    fn the_desktop_list_resolves_by_the_same_rules() {
+        let refs = listed();
+        let at = |text| listed_at(&refs, text).unwrap();
+        let pair = |i: &str, f: &str| (i.to_owned(), f.to_owned());
+        assert_eq!(at("wv://Ops/Deploy/password"), pair("i4", "password"));
+        assert_eq!(at("wv://v-o2/i4/Pin"), pair("i4", "f-custom"));
+        assert_eq!(at("wv://Acme/Ops/Deploy/password"), pair("i4", "password"));
+        // Ids win: a vault named like another's id, an item titled like
+        // another's id, a field labelled like another's id.
+        assert_eq!(at("wv://v-latin/i5/password"), pair("i5", "password"));
+        assert_eq!(at("wv://v-trap/i5/password"), pair("i7", "password"));
+        assert_eq!(at("wv://Pay/Card/f-trap"), pair("i5", "f-trap"));
+        // Look-alikes are not the same name.
+        assert_eq!(at("wv://P%D0%B0y/Card/password"), pair("i6", "password"));
+        assert!(listed_err(&refs, "wv://pay/Card/password").starts_with("not_found: no vault"));
+
+        let e = listed_err(&refs, "wv://v-o1/DB/password");
+        assert!(e.starts_with("ambiguous: 2 items named \"DB\""), "{e}");
+        assert!(e.contains("i2") && e.contains("i3"), "{e}");
+        let e = listed_err(&refs, "wv://Shared/Mail/password");
+        assert!(e.starts_with("ambiguous: 2 vaults"), "{e}");
+        // The org form: a private vault is no org vault; orgs by name only.
+        let e = listed_err(&refs, "wv://Acme/Shared/Mail/password");
+        assert!(e.starts_with("not_found: no item"), "{e}");
+        let e = listed_err(&refs, "wv://Other/Ops/Deploy/password");
+        assert!(e.starts_with("not_found: no organisation"), "{e}");
+        // An item of another vault is not found in the named one.
+        let e = listed_err(&refs, "wv://Ops/i2/password");
+        assert!(e.starts_with("not_found: no item"), "{e}");
+        // An app that sends no names: ids only.
+        let unnamed: Vec<Ref> = refs
+            .into_iter()
+            .map(|r| Ref {
+                vault_name: None,
+                ..r
+            })
+            .collect();
+        assert_eq!(
+            listed_at(&unnamed, "wv://v-o2/Deploy/password").unwrap(),
+            pair("i4", "password")
+        );
+        assert!(
+            listed_err(&unnamed, "wv://Ops/Deploy/password").starts_with("not_found: no vault")
+        );
     }
 }

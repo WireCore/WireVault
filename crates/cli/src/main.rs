@@ -4,14 +4,16 @@
 //!   unlock (standalone mode). Messages on stderr; stdout carries only what a
 //!   command outputs, a secret only in `unlock`'s export line. Exit codes:
 //!   [`api::cli_exit_code`].
-//! - `read`: one value of a `wv://` reference on stdout, nothing else; in
-//!   standalone mode or, with `WIREVAULT_TOKEN`, as an automation account.
+//! - `read`: one value of a `wv://` reference on stdout, nothing else;
+//!   attached to the desktop app, in standalone mode or, with
+//!   `WIREVAULT_TOKEN`, as an automation account (`mode.rs`).
 //! - `provision`: the organisation's provisioner (phase 2c2). It confirms the
 //!   `team_key` requests of members with team keys it opened itself. One log
 //!   line per event on stdout; never a key, token or envelope.
 
 mod api;
 mod config;
+mod desktop;
 mod keyfile;
 mod keys;
 mod login;
@@ -54,6 +56,10 @@ struct Cli {
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     insecure_http: bool,
+    /// For `read` and `status`: the mode, instead of the first that works
+    /// of a token in WIREVAULT_TOKEN, the unlocked desktop app, standalone.
+    #[arg(long, global = true, value_enum)]
+    mode: Option<Mode>,
     #[command(subcommand)]
     command: Command,
 }
@@ -84,15 +90,17 @@ enum Command {
     },
     /// Locks: every WIREVAULT_SESSION stops working.
     Lock,
-    /// Shows mode, server and whether the CLI is signed in and unlocked;
-    /// exit code 0 unlocked, 3 not signed in, 4 locked.
+    /// Shows the mode and, for it, the desktop app's account, the server
+    /// and whether the CLI is signed in and unlocked; exit code 0 ready,
+    /// 3 not signed in or the desktop app not reachable, 4 locked.
     Status,
     /// Prints the value a reference names, e.g. `wv://Vault/Item/password`
     /// (`wv://Org/Vault/Item/field` for an org vault). Encode `/`, `?` and
     /// `%` in a name (`%2F`, `%3F`, `%25`); `?attribute=totp` gives the
     /// current one-time code. A line break follows only on a terminal.
     /// With WIREVAULT_TOKEN as an automation account; that requires
-    /// WIREVAULT_SERVER, the server that issued the token.
+    /// WIREVAULT_SERVER, the server that issued the token. Attached to the
+    /// desktop app, after your approval there.
     Read {
         reference: String,
         /// For an SSH key: the private key instead of the public key.
@@ -142,7 +150,7 @@ fn main() -> ExitCode {
         Command::Provision(args) => return provision(args, cli.insecure_http),
         command => command,
     };
-    match standalone(command, cli.insecure_http) {
+    match standalone(command, cli.insecure_http, cli.mode) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -151,7 +159,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn standalone(command: Command, insecure_http: bool) -> Result<(), Error> {
+fn standalone(command: Command, insecure_http: bool, mode: Option<Mode>) -> Result<(), Error> {
     let mut config = Config::load()?;
     match command {
         Command::Login { server, no_browser } => {
@@ -166,11 +174,8 @@ fn standalone(command: Command, insecure_http: bool) -> Result<(), Error> {
         Command::Read {
             reference,
             reveal_private,
-        } => read::read(&config, &reference, reveal_private, insecure_http),
-        Command::Status => {
-            let token = std::env::var("WIREVAULT_TOKEN").ok();
-            status::status(&config, Mode::detect(token.as_deref()))
-        }
+        } => read::read(&config, &reference, reveal_private, insecure_http, mode),
+        Command::Status => status::status(&config, mode, insecure_http),
         Command::Provision(_) => unreachable!("handled in main"),
     }
 }
