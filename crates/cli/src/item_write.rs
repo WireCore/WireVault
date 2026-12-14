@@ -139,17 +139,7 @@ fn changes(fields: &[String], json: Option<&Path>) -> Result<Vec<Change>, Error>
                 e.column()
             ))
         })?;
-        return Ok(doc
-            .into_iter()
-            .map(|(key, value)| {
-                let (name, add) = split_name(&key);
-                Change {
-                    name,
-                    add,
-                    value: Input::Json(value),
-                }
-            })
-            .collect());
+        return Ok(json_changes(doc));
     }
     let parsed = fields
         .iter()
@@ -182,6 +172,20 @@ fn changes(fields: &[String], json: Option<&Path>) -> Result<Vec<Change>, Error>
             Change { name, add, value }
         })
         .map(Ok)
+        .collect()
+}
+
+/// The changes of a `--json` document: `"<name>[:<type>]": <value>`.
+fn json_changes(doc: Map<String, Value>) -> Vec<Change> {
+    doc.into_iter()
+        .map(|(key, value)| {
+            let (name, add) = split_name(&key);
+            Change {
+                name,
+                add,
+                value: Input::Json(value),
+            }
+        })
         .collect()
 }
 
@@ -483,6 +487,32 @@ impl Writer {
             error => Err(error),
         }
     }
+
+    /// Seals `plain` as a new item in the vault `org`/`vault` names and
+    /// sends it; its vault id and new id.
+    fn create(
+        &self,
+        org: Option<&str>,
+        vault: &str,
+        plain: &[u8],
+    ) -> Result<(String, String), Error> {
+        let vault = reference::resolve_vault(&self.view, org, vault)?;
+        can_write(&self.view, vault)?;
+        let (version, key) = write_key(&self.view, vault)?;
+        let id = uuid_v7()?;
+        let body = seal_new(&vault.id, version, key, &id, plain)?;
+        match self.send(
+            "POST",
+            &format!("/api/v1/vaults/{}/items", vault.id),
+            None,
+            Some(&body),
+        )? {
+            Answer::Done => Ok((vault.id.clone(), id)),
+            Answer::Conflict(_) => Err(Error::Other(
+                "the server refused the new item as a conflict".into(),
+            )),
+        }
+    }
 }
 
 fn suspended(what: &str) -> Error {
@@ -530,6 +560,19 @@ fn find<'a>(view: &'a View, target: &str) -> Result<(&'a ItemDto, Result<Item, E
     Ok((dto, view.open_item(target)))
 }
 
+/// A new item of a built-in type with `title`.
+fn blank(kind: &str, title: &str) -> Result<Item, Error> {
+    // Only built-in types: a custom template lives in a data vault.
+    let mut item = item::new_item(kind).map_err(|_| {
+        Error::Config(format!(
+            "{:?} is not a type the CLI creates: {BUILT_IN}",
+            clean(kind)
+        ))
+    })?;
+    item.title = title.to_owned();
+    Ok(item)
+}
+
 pub fn create(
     config: &Config,
     vault: &str,
@@ -540,38 +583,42 @@ pub fn create(
     forced: Option<Mode>,
 ) -> Result<(), Error> {
     let (org, vault) = reference::parse_vault(vault)?;
-    // Only built-in types: a custom template lives in a data vault.
-    let mut item = item::new_item(kind).map_err(|_| {
-        Error::Config(format!(
-            "{:?} is not a type the CLI creates: {BUILT_IN}",
-            clean(kind)
-        ))
-    })?;
+    let mut item = blank(kind, title)?;
     standalone(forced)?;
-    item.title = title.to_owned();
     apply(&mut item, changes(fields, json)?)?;
     let plain = checked(&item)?;
-
     let w = Writer::open(config)?;
-    let vault = reference::resolve_vault(&w.view, org.as_deref(), &vault)?;
-    can_write(&w.view, vault)?;
-    let (version, key) = write_key(&w.view, vault)?;
-    let id = uuid_v7()?;
-    let body = seal_new(&vault.id, version, key, &id, &plain)?;
-    match w.send(
-        "POST",
-        &format!("/api/v1/vaults/{}/items", vault.id),
-        None,
-        Some(&body),
-    )? {
-        Answer::Done => {
-            println!("{id}");
-            Ok(())
-        }
-        Answer::Conflict(_) => Err(Error::Other(
-            "the server refused the new item as a conflict".into(),
-        )),
-    }
+    let (_, id) = w.create(org.as_deref(), &vault, &plain)?;
+    println!("{id}");
+    Ok(())
+}
+
+/// What [`create_with`] made.
+pub struct Created {
+    pub vault_id: String,
+    pub id: String,
+    pub item: Item,
+}
+
+/// `create` for the MCP server: `fields` makes the `--json` document of the
+/// fields once the vaults are synced (a value may come from another item).
+/// Prints nothing and reads nothing from stdin.
+pub fn create_with(
+    config: &Config,
+    vault: &str,
+    kind: &str,
+    title: &str,
+    forced: Option<Mode>,
+    fields: impl FnOnce(&View) -> Result<Map<String, Value>, Error>,
+) -> Result<Created, Error> {
+    let (org, vault) = reference::parse_vault(vault)?;
+    let mut item = blank(kind, title)?;
+    standalone(forced)?;
+    let w = Writer::open(config)?;
+    apply(&mut item, json_changes(fields(&w.view)?))?;
+    let plain = checked(&item)?;
+    let (vault_id, id) = w.create(org.as_deref(), &vault, &plain)?;
+    Ok(Created { vault_id, id, item })
 }
 
 pub fn edit(

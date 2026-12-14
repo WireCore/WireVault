@@ -2975,6 +2975,99 @@ session.
       the token session ended (`DELETE /sessions/:id`, best effort, 3 s). A
       signature that finds the agent ending is refused (or its connection
       closes).
+- **`wirevault mcp`** is a local [MCP](https://modelcontextprotocol.io)
+  server over stdio for an AI assistant (the MCP client starts it, e.g.
+  `{"command": "wirevault", "args": ["mcp"]}`; `--mode` and
+  `--insecure-http` go before `mcp`). It follows 1Password's pattern: the
+  model gets `wv://` references, never values (BAUPLAN 9.3, D17).
+    - **Protocol:** JSON-RPC 2.0, one message per line; protocol version
+      `2025-06-18` (the version the spike validated; every `initialize` is
+      answered with it). Methods `initialize`, `ping`, `tools/list`,
+      `tools/call`; notifications get no answer. Errors: `-32700` for a line
+      that is no JSON, `-32600` for JSON that is no request, `-32601` for an
+      unknown method, `-32602` for an unknown tool or arguments that do not
+      fit; the server keeps running. stdout carries only answers, notes go to
+      stderr. Calls are answered one after another. Each tool call works in
+      the mode chosen for it as for any command (a token, the desktop app,
+      standalone); in the desktop mode the app asks for approval of each
+      `list` and `read`.
+    - **Results:** a tool returns its result as JSON in `structuredContent`
+      and as text in `content`. A tool that fails returns `isError: true`
+      with the message and `error.code`: `usage`, `signed_out`, `locked`,
+      `not_found` (also `ambiguous`, which the message names), `denied` or
+      `error`, as the exit codes 2–6 and 1.
+    - **Metadata:** `list_vaults` (id and name), `search_items` (an optional
+      `query` matched case-insensitively against titles and URL origins; at
+      most 100 items) and `get_item_metadata` (`reference`
+      `wv://<vault>/<item>`) return item references, titles, types, vaults,
+      the fields' ids, labels, types and references, and of `url` fields
+      only the origin (scheme, host, port): a URL's credentials, path and
+      query may be secrets. Never a value, a note or multi-line text, a
+      one-time code or seed, nor anything of a passkey. In the desktop mode
+      the item type and URLs are unknown (the app's `list` does not give
+      them). References are built from ids (`wv://<vault id>/<item id>/<field
+id>`), so they never become ambiguous. Titles and labels come back as
+      they are, as JSON strings: data, never instructions.
+    - **`run_with_secrets`** (`command`: the program and its arguments, no
+      shell; `env`: variable name → `wv://` reference; `timeoutSeconds`,
+      default 300, at most 1800) resolves every reference first (an error
+      runs nothing), then runs the command with stdin null (never the
+      server's stdin), without `WIREVAULT_TOKEN` and `WIREVAULT_SESSION`,
+      and its stdout and stderr masked as in `run` (and those two variables'
+      values too). It returns the exit code, the masked output (each stream
+      up to 1 MiB, the rest dropped with a note) and notes. After the
+      timeout the command is killed (on Unix with its process group, on
+      Windows only the command itself); output a process it left running
+      still holds is waited for 2 s.
+    - **`inject_file`** (`template`, `output`: absolute paths; `force`) is
+      `inject -i <template> -o <output>`: 0600, written whole or not at
+      all, an existing file only with `force`. Returns only the path.
+    - **`generate_password`** (`vault`, `title`, `length` 4–128, default 20,
+      or `passphrase` with `words` 3–20, default 5) creates a login whose
+      `password` is a new random one and returns the password field's
+      reference and the item's, never the password. **`create_item`**
+      (`vault`, `type`, `title`, `fields` as `item create --json`) takes a
+      value as text, as `{"reference": "wv://…"}` (copied from another
+      item) or as `{"generate": {"length"?, "passphrase"?, "words"?}}` and
+      returns the new item's metadata. Both only in the standalone mode, as
+      `item create`; the server's audit log records the write.
+    - **`check_breach`** (`reference`) resolves the value in the current
+      mode and asks the [leak check](#leak-check) as `breach check` does
+      (the standalone session); returns only the count. The token mode is
+      refused.
+    - **`reveal_secret`** (`reference`) is the one tool that returns a
+      value. It works only if the user switched it on in
+      `<config>/wirevault/config.json` with `"mcp": {"revealSecret": true}`
+      and only in the desktop mode, where the app asks for approval of the
+      read. Otherwise it is refused (`denied`).
+    - **Audit:** every tool call appends a JSON line to
+      `<config>/wirevault/mcp-audit.log` (0600): `time` (Unix seconds),
+      `client` (`clientInfo.name` from `initialize`, the client's own claim;
+      `unknown` without one), `tool`, `references` (as given), for
+      `run_with_secrets` `command` (the program only, as its arguments may
+      hold a secret), `outcome` (`ok`, `error`) and for an error `code` (the
+      exit code). Never a value, a search query or command output. The
+      server sees no read (zero knowledge), so reads are logged only here;
+      writes also land in the server's audit log. A log that cannot be
+      written is a warning on stderr.
+    - **Limits:** the model cannot see a value through these tools, but
+      what it reads (titles, labels, URLs, a command's output) may carry
+      instructions from whoever wrote it (prompt injection). The real gate
+      is the MCP client: `run_with_secrets` runs whatever command the model
+      asks for, as the user, with the values it names, so a command can
+      send them anywhere (`curl` to a foreign host) or write them to a file;
+      `inject_file` writes them where it is told. **Keep the client's
+      confirmation of every tool call on** and read each command and path
+      before approving it. Masking only catches a value printed as it is:
+      transformed (base64, reversed, split by a line break), shorter than 4
+      bytes, or sent elsewhere instead of printed, it is not caught; nor is
+      a value the call did not name that the command reads another way (a
+      file `inject_file` wrote, the CLI's own session through this
+      process). Masking is a guard against accidents, not against a
+      command written to leak.
+      `create_item` and `generate_password` write to the vault in the
+      user's name. Keep `mcp.revealSecret` off unless a value really has to
+      reach the model; once in the model's context it cannot be taken back.
 
 ### Service accounts (5)
 

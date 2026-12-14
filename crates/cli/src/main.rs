@@ -13,6 +13,8 @@
 //! - `item create|edit|delete`: writing, in standalone mode only.
 //! - `ssh-agent`: an SSH agent for the named keys (`agent.rs`), standalone
 //!   or token mode.
+//! - `mcp`: a local MCP server over stdio that hands out references, not
+//!   values (`mcp/`).
 //! - `provision`: the organisation's provisioner (phase 2c2). It confirms the
 //!   `team_key` requests of members with team keys it opened itself. One log
 //!   line per event on stdout; never a key, token or envelope.
@@ -30,6 +32,7 @@ mod keyfile;
 mod keys;
 mod login;
 mod mask;
+mod mcp;
 mod mode;
 mod provision;
 mod read;
@@ -184,6 +187,11 @@ enum Command {
         #[arg(long)]
         confirm: bool,
     },
+    /// Serves an MCP client (an AI assistant) over stdio: it finds items
+    /// and gets wv:// references, never values; it runs commands and fills
+    /// files with them. Keep the client's approval of each tool call on.
+    /// Every call is logged to `<config>/wirevault/mcp-audit.log`.
+    Mcp,
     /// Confirms team key requests of the organisation's members.
     Provision(Provision),
 }
@@ -459,6 +467,7 @@ fn standalone(command: Command, insecure_http: bool, mode: Option<Mode>) -> Resu
             socket,
             confirm,
         } => agent::run(config, &keys, socket, confirm, insecure_http, mode),
+        Command::Mcp => mcp::run(insecure_http, mode),
         Command::Provision(_) | Command::Run { .. } => unreachable!("handled in main"),
     }
 }

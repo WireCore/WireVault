@@ -53,6 +53,13 @@ fn decode(part: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// A part as a reference writes it: `%`, `/` and `?` %-encoded.
+pub fn encode(part: &str) -> String {
+    part.replace('%', "%25")
+        .replace('/', "%2F")
+        .replace('?', "%3F")
+}
+
 impl Reference {
     /// A malformed reference is a usage error (exit code 2).
     pub fn parse(text: &str) -> Result<Self, Error> {
@@ -393,6 +400,13 @@ mod tests {
         );
         // An unencoded slash is a separator: a fifth part is refused.
         assert!(Reference::parse("wv://a/b/c/d/e").is_err());
+    }
+
+    #[test]
+    fn encoded_parts_parse_back() {
+        let parts = ["a/b", "c?d", "50%", "%2F"];
+        let text = format!("wv://{}", parts.map(encode).join("/"));
+        assert_eq!(parse(&text), r(Some("a/b"), "c?d", "50%", "%2F", false));
     }
 
     #[test]
