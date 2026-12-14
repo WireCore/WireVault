@@ -2704,7 +2704,9 @@ session.
 - **Modes**, for `read` and `status`: the token mode if `WIREVAULT_TOKEN`
   is set; else the desktop mode if the [desktop socket](#desktop-socket)
   answers `hello` within its limits with `unlocked` and `integration` true;
-  else standalone. `--mode desktop|standalone|token` forces one: forced, a
+  else standalone. A `WIREVAULT_TOKEN` that is not UTF-8 is exit code 2,
+  unless `--mode standalone` or `--mode desktop` is given (they do not read
+  it). `--mode desktop|standalone|token` forces one: forced, a
   desktop app that is not reachable or has the integration off is exit
   code 3 ("start the desktop app and enable the CLI socket"), a locked one
   exit code 4 ("unlock the WireVault desktop app"), the token mode without
@@ -2714,16 +2716,19 @@ session.
   signed in, locked or unlocked.
 - **Desktop mode**: the CLI asks the app over the socket (client in
   `desktop_ipc::client`): `hello`, `list` (approved in the app), resolves the
-  reference against the refs as below (orgs by name only: the list has no
-  org ids; a built-in field also by the label the app shows, the
+  reference against the refs as below (an org by id or name, the id
+  first; a built-in field also by the label the app shows, the
   template's), checks the field rules, `read` (approved in the app), and
   `hello` again. Only if both `hello` name the same server and user and the
   app is still unlocked does the value go out; an account switch meanwhile
   is exit code 3, a lock exit code 4, both without a value. The app's
-  answers map to exit codes: `locked` 4, `denied` and `unsupported` 6,
-  `not_found` 5. A `totp` field gives its current code with or without
-  `?attribute=totp`; an `sshKey` its public key, `--reveal-private` is exit
-  code 6.
+  answers map to exit codes: `locked` 4, `denied` with the reason
+  `account_changed` 3 (as the CLI's own check), other `denied` and
+  `unsupported` 6, `not_found` 5. On Windows the client first checks that
+  the pipe's server runs as the own user; a pipe of another user counts as
+  no app (exit code 3, nothing sent). A `totp` field gives its current
+  code with or without `?attribute=totp`; an `sshKey` its public key,
+  `--reveal-private` is exit code 6.
 - **Token mode** (`WIREVAULT_TOKEN` set, an [automation account](#service-accounts-5)
   token): it wins over the other modes and never touches the keyring, the
   token file or the session file. A set variable that is not UTF-8 is exit
@@ -2996,14 +3001,15 @@ ignored:
   false while the socket runs only for the browser extension. `client` is
   the caller's own claim and is not shown.
 - `Ref` is
-  `{ vaultId, vaultName, orgName, itemId, title, fields: [{ id, label, type }] }`
+  `{ vaultId, vaultName, orgName, orgId, itemId, title, fields: [{ id, label, type }] }`
   for each item of the connected account that is not in the trash.
   `vaultName` is the vault's name as the app shows it, `orgName` the name of
-  its organisation, null for a private vault (or an org the app does not
-  know). `label` is the template's or the field's own label, else null. A
+  its organisation (null for a private vault or an org the app does not
+  know), `orgId` its id (null for a private vault). `label` is the template's or the field's own label, else null. A
   ref never holds a value.
-- `integration`, `vaultName` and `orgName` came later within version 1:
-  older clients ignore them; a client reads their absence as false and null.
+- `integration`, `vaultName`, `orgName`, `orgId` and an error's `reason`
+  came later within version 1: older clients ignore them; a client reads
+  their absence as false and null.
 - `read` hands out the field's value as text. Only the known field types
   (`text`, `concealed`, `url`, `email`, `phone`, `number`, `multiline`,
   `totp`, `reference`, `date`, `monthYear`, `boolean`, `select`, `address`,
@@ -3018,13 +3024,13 @@ ignored:
 
 Errors:
 
-| `error`       | When                                                                                                                                                                                                                      |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `locked`      | `list` or `read` while the vault is locked or no account is connected: at once, without a dialog or the window coming forward. Poll `hello` and ask the user to unlock. Also when the vault locks while a request waits.  |
-| `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or another account was connected meanwhile (a request belongs to the account unlocked when it came, also while it waits). |
-| `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                            |
-| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, or an op's fields missing or of the wrong type.                                                                                           |
-| `unsupported` | `v` is not 1 (also missing), an unknown `op`, a `passkey` field, or (after the approval) a `totp` field without a valid secret or a field type `read` does not hand out.                                                  |
+| `error`       | When                                                                                                                                                                                                                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `locked`      | `list` or `read` while the vault is locked or no account is connected: at once, without a dialog or the window coming forward. Poll `hello` and ask the user to unlock. Also when the vault locks while a request waits.                                                                         |
+| `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or the request outlived its unlock: another account was connected, or the vault locked and unlocked, while it waited or showed; then with `"reason": "account_changed"`, not the user's refusal. |
+| `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                                                                                                   |
+| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, or an op's fields missing or of the wrong type.                                                                                                                                                                  |
+| `unsupported` | `v` is not 1 (also missing), an unknown `op`, a `passkey` field, or (after the approval) a `totp` field without a valid secret or a field type `read` does not hand out.                                                                                                                         |
 
 Checked in this order: JSON object with `id`, then `v` and `op`, then the op's
 fields; then locked, then (for `read`) whether the field exists and is not a

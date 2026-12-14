@@ -3,7 +3,7 @@
 use std::ffi::{OsString, c_void};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::time::Duration;
@@ -18,7 +18,7 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
     TokenUser,
 };
-use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+use windows_sys::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -108,9 +108,35 @@ pub fn pipe(name: &str, first: bool) -> io::Result<NamedPipeServer> {
 
 /// The SID of the user this process runs as, as text (`S-1-5-21-…`).
 fn user_sid() -> io::Result<String> {
+    // SAFETY: the pseudo handle of the own process needs no closing.
+    sid_of(unsafe { GetCurrentProcess() })
+}
+
+/// Whether the server of the connected client pipe `pipe` runs as the own
+/// user. Anything that cannot be told (the process is gone, its token
+/// cannot be read) counts as another user.
+pub fn pipe_server_is_own_user(pipe: RawHandle) -> bool {
+    let mut pid = 0u32;
+    // SAFETY: the caller's handle is valid for the call.
+    if unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) } == 0 {
+        return false;
+    }
+    // SAFETY: plain call; a null handle is checked, a real one closed.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+    if process.is_null() {
+        return false;
+    }
+    let theirs = sid_of(process);
+    // SAFETY: opened above.
+    unsafe { CloseHandle(process) };
+    matches!((theirs, user_sid()), (Ok(theirs), Ok(own)) if theirs == own)
+}
+
+/// The SID of the user `process` runs as, as text.
+fn sid_of(process: HANDLE) -> io::Result<String> {
     let mut token: HANDLE = null_mut();
-    // SAFETY: the pseudo handle of the own process; `token` is closed below.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+    // SAFETY: a valid process handle; `token` is closed below.
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     // u64: TOKEN_USER holds a pointer and must be aligned for it. A SID is
@@ -176,4 +202,25 @@ fn image(pid: u32) -> Option<PathBuf> {
     // SAFETY: opened above.
     unsafe { CloseHandle(process) };
     (got != 0).then(|| OsString::from_wide(&buffer[..len as usize]).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handle_that_is_no_pipe_has_no_own_server() {
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        assert!(!pipe_server_is_own_user(file.as_raw_handle()));
+    }
+
+    #[tokio::test]
+    async fn a_pipe_of_the_own_user_is_ours() {
+        let name = super::super::pipe_name(&format!("own-test-{}", std::process::id()));
+        let _server = pipe(&name, true).unwrap();
+        let client = tokio::net::windows::named_pipe::ClientOptions::new()
+            .open(&name)
+            .unwrap();
+        assert!(pipe_server_is_own_user(client.as_raw_handle()));
+    }
 }

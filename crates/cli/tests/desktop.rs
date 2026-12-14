@@ -9,7 +9,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use desktop_ipc::{ErrorCode, FieldRef, Op, Ref, Reply, Request, Response};
+use desktop_ipc::{ErrorCode, Op, Reply, Request, Response};
 
 fn home(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -43,18 +43,14 @@ fn app(home: &Path, unlocked: bool) {
                     }),
                     _ if !unlocked => Err(ErrorCode::Locked),
                     Op::List => Ok(Reply::List {
-                        items: vec![Ref {
-                            vault_id: "v1".into(),
-                            vault_name: Some("Private".into()),
-                            org_name: None,
-                            item_id: "i1".into(),
-                            title: "Mail".into(),
-                            fields: vec![FieldRef {
-                                id: "password".into(),
-                                label: None,
-                                kind: "concealed".into(),
-                            }],
-                        }],
+                        items: vec![
+                            serde_json::from_value(serde_json::json!({
+                                "vaultId": "v1", "vaultName": "Private", "orgName": null, "orgId": null,
+                                "itemId": "i1", "title": "Mail",
+                                "fields": [{ "id": "password", "label": null, "type": "concealed" }],
+                            }))
+                            .unwrap(),
+                        ],
                     }),
                     Op::Read { .. } => Ok(Reply::Read {
                         value: String::from("hunter2").into(),
@@ -195,4 +191,37 @@ fn status_with_a_token_that_is_not_utf8_is_2() {
     );
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("WIREVAULT_TOKEN is not valid UTF-8"));
+}
+
+#[test]
+fn a_forced_standalone_or_desktop_mode_ignores_a_token_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = home("forced-not-utf8");
+    app(&home, true);
+    let token = OsStr::from_bytes(b"wvs_\xff\xfe");
+    let out = wirevault(
+        &home,
+        &["--mode", "standalone", "status"],
+        &[("WIREVAULT_TOKEN", token)],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "not signed in, not a usage error"
+    );
+    assert!(text(&out.stdout).starts_with("mode: standalone\n"));
+    let out = wirevault(
+        &home,
+        &["--mode", "desktop", "read", "wv://Private/Mail/password"],
+        &[("WIREVAULT_TOKEN", token)],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(out.stdout, b"hunter2");
+    // Forced to the token mode, it still counts.
+    let out = wirevault(
+        &home,
+        &["--mode", "token", "status"],
+        &[("WIREVAULT_TOKEN", token)],
+    );
+    assert_eq!(out.status.code(), Some(2));
 }

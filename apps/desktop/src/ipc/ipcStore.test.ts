@@ -196,6 +196,7 @@ test('list hands out refs of items not in the trash, with labels and types, neve
 			vaultId: 'v1',
 			vaultName: 'Private',
 			orgName: null,
+			orgId: null,
 			itemId: 'mail',
 			title: 'Title mail',
 			fields: [
@@ -211,6 +212,7 @@ test('list hands out refs of items not in the trash, with labels and types, neve
 			vaultId: 'v1',
 			vaultName: 'Private',
 			orgName: null,
+			orgId: null,
 			itemId: 'ssh',
 			title: 'Title ssh',
 			fields: [{ id: 'key', label: null, type: 'sshKey' }],
@@ -226,7 +228,7 @@ test('list hands out refs of items not in the trash, with labels and types, neve
 	expect(text).not.toContain('value');
 });
 
-test("list names each item's vault, and an org vault's org", async () => {
+test("list names each item's vault, and an org vault's org with its id", async () => {
 	unlock();
 	const items = useItemsStore();
 	items.vaults = [
@@ -242,14 +244,14 @@ test("list names each item's vault, and an org vault's org", async () => {
 		value: [{ id: 'o1', name: 'Acme' }],
 	});
 	const names = Object.fromEntries(
-		refs().map((r) => [r.itemId, [r.vaultName, r.orgName]])
+		refs().map((r) => [r.itemId, [r.vaultName, r.orgName, r.orgId]])
 	);
 	expect(names).toEqual({
-		mail: ['Private', null],
-		ssh: ['Private', null],
-		ci: ['CI', 'Acme'],
-		ops: ['Ops', null],
-		lost: [null, null],
+		mail: ['Private', null, null],
+		ssh: ['Private', null, null],
+		ci: ['CI', 'Acme', 'o1'],
+		ops: ['Ops', null, 'o-gone'],
+		lost: [null, null, null],
 	});
 });
 

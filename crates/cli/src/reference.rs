@@ -10,8 +10,7 @@
 //! opens are searched, and an item only within its resolved vault.
 //!
 //! In the desktop mode the same rules hold against the app's `list`
-//! ([`resolve_refs`]). It names orgs only by name: there the org form
-//! matches an org's name, not its id.
+//! ([`resolve_refs`]).
 
 use desktop_ipc::{FieldRef, Ref};
 use wirevault_core::item::Field;
@@ -210,7 +209,12 @@ pub fn resolve_refs<'a>(
         }
     }
     if let Some(org) = &reference.org {
-        vaults.retain(|v| v.org_name.as_ref() == Some(org));
+        // An org id wins over an org name, as in `resolve`.
+        if vaults.iter().any(|v| v.org_id.as_ref() == Some(org)) {
+            vaults.retain(|v| v.org_id.as_ref() == Some(org));
+        } else {
+            vaults.retain(|v| v.org_name.as_ref() == Some(org));
+        }
         if vaults.is_empty() {
             return Err(Error::NotFound(format!(
                 "not_found: no organisation {org:?} with a vault you can read"
@@ -557,23 +561,18 @@ mod tests {
     // --- Resolving against the desktop app's `list` ---
 
     fn list_ref(vault: &str, name: &str, org: Option<&str>, item: &str, title: &str) -> Ref {
-        let field = |id: &str, label: Option<&str>| FieldRef {
-            id: id.into(),
-            label: label.map(str::to_owned),
-            kind: "concealed".into(),
-        };
-        Ref {
-            vault_id: vault.into(),
-            vault_name: Some(name.into()),
-            org_name: org.map(str::to_owned),
-            item_id: item.into(),
-            title: title.into(),
-            fields: vec![
-                field("password", None),
-                field("f-custom", Some("Pin")),
-                field("f-trap", Some("password")),
+        // `o1` is Acme's id, as in `view`; another org is named like it.
+        let org_id = org.map(|o| if o == "Acme" { "o1" } else { "o-other" });
+        serde_json::from_value(json!({
+            "vaultId": vault, "vaultName": name, "orgName": org, "orgId": org_id,
+            "itemId": item, "title": title,
+            "fields": [
+                { "id": "password", "label": null, "type": "concealed" },
+                { "id": "f-custom", "label": "Pin", "type": "concealed" },
+                { "id": "f-trap", "label": "password", "type": "concealed" },
             ],
-        }
+        }))
+        .unwrap()
     }
 
     /// The desktop counterpart of [`view`]: the same traps.
@@ -607,6 +606,18 @@ mod tests {
         assert_eq!(at("wv://Ops/Deploy/password"), pair("i4", "password"));
         assert_eq!(at("wv://v-o2/i4/Pin"), pair("i4", "f-custom"));
         assert_eq!(at("wv://Acme/Ops/Deploy/password"), pair("i4", "password"));
+        // The org form by id, as in the other modes.
+        assert_eq!(at("wv://o1/Ops/Deploy/password"), pair("i4", "password"));
+        assert_eq!(at("wv://o1/v-o1/i2/password"), pair("i2", "password"));
+        // An org id wins over another org named like it.
+        let mut named_like_an_id = listed();
+        named_like_an_id.push(list_ref("v-o9", "Ops", Some("o1"), "i9", "Deploy"));
+        let trap = |text| listed_at(&named_like_an_id, text).unwrap();
+        assert_eq!(trap("wv://o1/Ops/Deploy/password"), pair("i4", "password"));
+        assert_eq!(
+            trap("wv://o-other/Ops/Deploy/password"),
+            pair("i9", "password")
+        );
         // Ids win: a vault named like another's id, an item titled like
         // another's id, a field labelled like another's id.
         assert_eq!(at("wv://v-latin/i5/password"), pair("i5", "password"));
@@ -632,9 +643,9 @@ mod tests {
         // An app that sends no names: ids only.
         let unnamed: Vec<Ref> = refs
             .into_iter()
-            .map(|r| Ref {
-                vault_name: None,
-                ..r
+            .map(|mut r| {
+                r.vault_name = None;
+                r
             })
             .collect();
         assert_eq!(
