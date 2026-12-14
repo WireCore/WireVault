@@ -60,12 +60,13 @@ type Answer =
 	| { paired: true }
 	| { accountKey: string };
 
-/// `Ref` in crates/desktop-ipc: never a value. `orgName` is null for a
-/// private vault.
+/// `Ref` in crates/desktop-ipc: never a value. `orgName` and `orgId` are
+/// null for a private vault.
 export type Ref = {
 	vaultId: string;
 	vaultName: string | null;
 	orgName: string | null;
+	orgId: string | null;
 	itemId: string;
 	title: string;
 	fields: { id: string; label: string | null; type: string }[];
@@ -128,6 +129,7 @@ export function refs(): Ref[] {
 				vaultId,
 				vaultName: vault?.name ?? null,
 				orgName: org?.name ?? null,
+				orgId: vault?.orgId ?? null,
 				itemId: id,
 				title: item.title,
 				fields: item.sections

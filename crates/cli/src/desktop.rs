@@ -42,6 +42,16 @@ fn unreachable() -> Error {
     )
 }
 
+/// The app's account changed during the call: exit code 3, as the session
+/// it began with ended.
+fn switched() -> Error {
+    Error::SignedOut(
+        "the desktop app switched to another account (or locked and unlocked) during this call; \
+         nothing was read"
+            .into(),
+    )
+}
+
 fn locked() -> Error {
     Error::Locked("the WireVault desktop app is locked: unlock the WireVault desktop app".into())
 }
@@ -64,7 +74,15 @@ fn attach_at(address: &Path) -> Result<Attached, Error> {
             let hello = client.hello(CLIENT).await?;
             Ok::<_, client::Error>((client, hello))
         })
-        .map_err(|_| unreachable())?;
+        .map_err(|e| match e {
+            // Windows: a pipe served by another user; nothing was sent.
+            client::Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                Error::SignedOut(format!(
+                    "{e}: start the desktop app and enable the CLI socket"
+                ))
+            }
+            _ => unreachable(),
+        })?;
     if !hello.integration {
         return Err(unreachable());
     }
@@ -82,6 +100,8 @@ fn attach_at(address: &Path) -> Result<Attached, Error> {
 fn refused(error: client::Error) -> Error {
     match error {
         client::Error::App(ErrorCode::Locked) => locked(),
+        // Not the user's refusal: the request outlived the account.
+        client::Error::App(ErrorCode::AccountChanged) => switched(),
         client::Error::App(ErrorCode::Denied) => Error::Denied(
             "refused in the WireVault desktop app (or not answered within 60 s)".into(),
         ),
@@ -91,7 +111,7 @@ fn refused(error: client::Error) -> Error {
         client::Error::App(ErrorCode::Unsupported) => {
             Error::Denied("the desktop app does not hand out this field".into())
         }
-        client::Error::App(ErrorCode::BadRequest) => {
+        client::Error::App(_) => {
             Error::Other("the desktop app did not understand the request".into())
         }
         client::Error::Io(e) if e.kind() == std::io::ErrorKind::TimedOut => {
@@ -101,6 +121,7 @@ fn refused(error: client::Error) -> Error {
             "lost the connection to the desktop app: {}",
             e.kind()
         )),
+        _ => Error::Other("the desktop app's socket failed".into()),
     }
 }
 
@@ -147,11 +168,7 @@ impl Attached {
                 return Err(locked());
             }
             if (&after.server, &after.user_id) != (&before.server, &before.user_id) {
-                return Err(Error::SignedOut(
-                    "the desktop app switched to another account during this call; \
-                     nothing was read"
-                        .into(),
-                ));
+                return Err(switched());
             }
             Ok(value)
         })
@@ -162,7 +179,7 @@ impl Attached {
 mod tests {
     use super::*;
     use crate::api::cli_exit_code;
-    use desktop_ipc::{FieldRef, Op, Ref, Reply, Request, Response};
+    use desktop_ipc::{Op, Ref, Reply, Request, Response};
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
@@ -173,30 +190,29 @@ mod tests {
     struct App {
         account: Option<(&'static str, bool)>,
         integration: bool,
+        /// `read` answers that the account changed while it waited.
+        reset: bool,
         /// Ops seen, in order.
         seen: Vec<String>,
     }
 
     fn refs(user: &str) -> Vec<Ref> {
-        let field = |id: &str, kind: &str| FieldRef {
-            id: id.into(),
-            label: None,
-            kind: kind.into(),
-        };
-        vec![Ref {
-            vault_id: format!("v-{user}"),
-            vault_name: Some("Private".into()),
-            org_name: None,
-            // The same item id under both accounts: only the account tells.
-            item_id: "i1".into(),
-            title: "Mail".into(),
-            fields: vec![
-                field("password", "concealed"),
-                field("otp", "totp"),
-                field("key", "sshKey"),
-                field("pk", "passkey"),
-            ],
-        }]
+        let field =
+            |id: &str, kind: &str| serde_json::json!({ "id": id, "label": null, "type": kind });
+        // The same item id under both accounts: only the account tells.
+        vec![
+            serde_json::from_value(serde_json::json!({
+                "vaultId": format!("v-{user}"), "vaultName": "Private", "orgName": null, "orgId": null,
+                "itemId": "i1", "title": "Mail",
+                "fields": [
+                    field("password", "concealed"),
+                    field("otp", "totp"),
+                    field("key", "sshKey"),
+                    field("pk", "passkey"),
+                ],
+            }))
+            .unwrap(),
+        ]
     }
 
     /// Serves one client at a fresh socket; `then(app, op)` runs after each
@@ -239,6 +255,7 @@ mod tests {
                     (Op::List, Some((user, true))) => {
                         ("list", Ok(Reply::List { items: refs(user) }))
                     }
+                    (Op::Read { .. }, _) if app.reset => ("read", Err(ErrorCode::AccountChanged)),
                     (Op::Read { field_id, .. }, Some((user, true))) => (
                         "read",
                         Ok(Reply::Read {
@@ -265,6 +282,7 @@ mod tests {
         App {
             account,
             integration: true,
+            reset: false,
             seen: vec![],
         }
     }
@@ -333,6 +351,15 @@ mod tests {
         assert!(message.contains("switched to another account"), "{message}");
         assert!(!message.contains("of u2"));
         assert_eq!(app.lock().unwrap().seen, ["hello", "list", "read", "hello"]);
+
+        // The app refused the `read` because the account changed while it
+        // waited: the same exit code, not a refusal by the user (6).
+        let mut reset = fake(Some(("u1", true)));
+        reset.reset = true;
+        let (path, _) = serve("reset", reset, |_, _| {});
+        let (code, message) = failed(read(&path, "wv://Private/Mail/password", false));
+        assert_eq!(code, 3, "{message}");
+        assert!(message.contains("switched to another account"), "{message}");
 
         // Locked after the `read`: no value either.
         let (path, _) = serve("lock-after", fake(Some(("u1", true))), |app, op| {

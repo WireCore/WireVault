@@ -64,11 +64,17 @@ pub fn token_var() -> Result<Option<Zeroizing<String>>, Error> {
     }
 }
 
-/// This call's mode: `forced` (`--mode`), else by the order above. A forced
+/// This call's mode: `forced` (`--mode`), else by the order above. A
+/// `WIREVAULT_TOKEN` that is not UTF-8 is a usage error unless `forced`
+/// is standalone or desktop. A forced
 /// desktop mode that cannot attach is an error (exit code 3 or 4); unforced,
 /// such an app is passed over.
 pub fn choose(forced: Option<Mode>) -> Result<Chosen, Error> {
-    let token = token_var()?;
+    // A forced standalone or desktop mode does not look at the token.
+    let token = match forced {
+        None | Some(Mode::Token) => token_var()?,
+        Some(Mode::Standalone | Mode::Desktop) => None,
+    };
     pick(forced, token, desktop::attach)
 }
 

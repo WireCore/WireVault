@@ -34,16 +34,26 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 pub const VERSION: u64 = 1;
+/// The `reason` beside `denied` for [`ErrorCode::AccountChanged`].
+const ACCOUNT_CHANGED: &str = "account_changed";
 /// The longest request line, without its `\n`.
 pub const MAX_LINE: usize = 64 * 1024;
 
+/// Non-exhaustive: later versions may tell more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ErrorCode {
     /// The vault is locked (or no account is connected).
     Locked,
     /// Refused in the dialog, no answer within 60 s, or too many waiting.
     Denied,
+    /// Another account was connected, or the vault locked and unlocked,
+    /// while the request waited: not the user's refusal. On the wire
+    /// `denied` with `"reason": "account_changed"` (added in version 1, so
+    /// older clients read it as `denied`).
+    #[serde(skip)]
+    AccountChanged,
     /// No such item or field.
     NotFound,
     /// Not JSON, no `id`, a line over [`MAX_LINE`], or an op's fields
@@ -107,9 +117,11 @@ pub struct Request {
     pub op: Op,
 }
 
-/// An item as `list` names it: never a value.
+/// An item as `list` names it: never a value. Non-exhaustive: later
+/// versions may add fields (build one with serde).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Ref {
     pub vault_id: String,
     /// The vault's name as the app shows it; added in version 1, so `None`
@@ -120,12 +132,18 @@ pub struct Ref {
     /// (and from apps that do not send it).
     #[serde(default)]
     pub org_name: Option<String>,
+    /// The id of the vault's organisation; `None` for a private vault (and
+    /// from apps that do not send it).
+    #[serde(default)]
+    pub org_id: Option<String>,
     pub item_id: String,
     pub title: String,
     pub fields: Vec<FieldRef>,
 }
 
+/// A field as `list` names it. Non-exhaustive, as [`Ref`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FieldRef {
     pub id: String,
     pub label: Option<String>,
@@ -253,14 +271,21 @@ impl Response {
             ok: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
             error: Option<ErrorCode>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            reason: Option<&'static str>,
             #[serde(flatten)]
             reply: Option<&'a Reply>,
         }
+        let (error, reason) = match self.result.as_ref().err() {
+            Some(ErrorCode::AccountChanged) => (Some(ErrorCode::Denied), Some(ACCOUNT_CHANGED)),
+            error => (error.copied(), None),
+        };
         line(&Wire {
             v: VERSION,
             id: self.id,
             ok: self.result.is_ok(),
-            error: self.result.as_ref().err().copied(),
+            error,
+            reason,
             reply: self.result.as_ref().ok(),
         })
     }
@@ -271,11 +296,15 @@ impl Response {
             id: Option<u64>,
             ok: bool,
             error: Option<ErrorCode>,
+            reason: Option<String>,
         }
         let value: Value = serde_json::from_slice(line)?;
         let head = Head::deserialize(&value)?;
         let result = match (head.ok, head.error) {
             (true, None) => Ok(Reply::deserialize(value)?),
+            (false, Some(ErrorCode::Denied)) if head.reason.as_deref() == Some(ACCOUNT_CHANGED) => {
+                Err(ErrorCode::AccountChanged)
+            }
             (false, Some(error)) => Err(error),
             _ => return Err(serde_json::Error::custom("neither a reply nor an error")),
         };
@@ -485,6 +514,7 @@ mod tests {
             vault_id: "v1".into(),
             vault_name: Some("Private".into()),
             org_name: None,
+            org_id: None,
             item_id: "i1".into(),
             title: "Mail".into(),
             fields: vec![
@@ -537,7 +567,7 @@ mod tests {
                     }),
                 },
                 serde_json::json!({ "v": 1, "id": 3, "ok": true, "items": [{
-                    "vaultId": "v1", "vaultName": "Private", "orgName": null, "itemId": "i1", "title": "Mail",
+                    "vaultId": "v1", "vaultName": "Private", "orgName": null, "orgId": null, "itemId": "i1", "title": "Mail",
                     "fields": [
                         { "id": "password", "label": null, "type": "concealed" },
                         { "id": "f2", "label": "PIN", "type": "text" },
@@ -589,6 +619,25 @@ mod tests {
                 assert_eq!(Response::decode(&line).unwrap(), response);
             }
         }
+        // An account switch: `denied` with its reason, for older clients
+        // just `denied`.
+        let response = Response {
+            id: Some(3),
+            result: Err(ErrorCode::AccountChanged),
+        };
+        let line = response.encode();
+        assert_eq!(
+            json(&line),
+            serde_json::json!({ "v": 1, "id": 3, "ok": false, "error": "denied", "reason": "account_changed" })
+        );
+        assert_eq!(Response::decode(&line).unwrap(), response);
+        let other = br#"{"v":1,"id":3,"ok":false,"error":"denied","reason":"later"}"#;
+        assert_eq!(
+            Response::decode(other).unwrap().result,
+            Err(ErrorCode::Denied)
+        );
+        // Never from a frontend's or a client's own JSON.
+        assert!(serde_json::from_str::<ErrorCode>(r#""account_changed""#).is_err());
         // An answer that says neither is not one.
         assert!(Response::decode(br#"{"v":1,"id":1,"ok":false}"#).is_err());
         assert!(Response::decode(br#"{"v":1,"id":1,"ok":true}"#).is_err());

@@ -70,11 +70,13 @@ type Stream = tokio::net::UnixStream;
 #[cfg(windows)]
 type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
-/// What can go wrong.
+/// What can go wrong. Non-exhaustive: later versions may tell more.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
-    /// No app there (`NotFound`, `ConnectionRefused`), the connection broke,
-    /// a time limit ran out (`TimedOut`), or an answer that is none
+    /// No app there (`NotFound`, `ConnectionRefused`), on Windows a pipe
+    /// served by another user (`PermissionDenied`), the connection broke, a
+    /// time limit ran out (`TimedOut`), or an answer that is none
     /// (`InvalidData`).
     Io(io::Error),
     /// The app's error answer.
@@ -107,8 +109,9 @@ fn timed_out() -> Error {
 }
 
 /// `hello`'s answer: who is connected in the app. It needs no approval and
-/// works while locked.
+/// works while locked. Non-exhaustive: later versions may add fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Hello {
     /// The connected server's origin; `None` without an account.
     pub server: Option<String>,
@@ -232,18 +235,29 @@ async fn open(address: &Path) -> io::Result<Stream> {
 }
 
 /// A busy pipe (every instance taken) is tried again until the time limit.
+/// Pipe names are global: a pipe served by a process of another user (one
+/// who took the name while the app was not running) is refused before
+/// anything is sent.
 #[cfg(windows)]
 async fn open(address: &Path) -> io::Result<Stream> {
+    use std::os::windows::io::AsRawHandle;
     use tokio::net::windows::named_pipe::ClientOptions;
     const ERROR_PIPE_BUSY: i32 = 231;
-    loop {
+    let pipe = loop {
         match ClientOptions::new().open(address) {
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            other => return other,
+            other => break other?,
         }
+    };
+    if !local_listen::pipe_server_is_own_user(pipe.as_raw_handle()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the desktop app socket is owned by another user",
+        ));
     }
+    Ok(pipe)
 }
 
 /// The client against the listener the app runs, on each platform (a

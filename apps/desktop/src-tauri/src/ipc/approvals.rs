@@ -12,8 +12,10 @@
 //!   and hands over the refs or the one value, or an error (`not_found`,
 //!   `unsupported`, `denied`, `locked`). No answer within [`WAIT`] is
 //!   `denied`; a lock or another account meanwhile is `locked` or `denied`.
-//! - A request belongs to the account unlocked when it came: one that waited
-//!   while another account was connected is `denied`, never asked of it.
+//! - A request belongs to the unlock it came in under: one that waited
+//!   while the vault locked (and unlocked again) or another account was
+//!   connected is `locked` or `denied` (`AccountChanged`), never asked
+//!   again.
 //! - `read` hands out a value only of a field type in [`READABLE`]: a
 //!   `passkey` or a type this version does not know is `unsupported`.
 
@@ -109,19 +111,19 @@ pub async fn handle(
 }
 
 /// Asks the frontend about `request` in turn: refused at once while
-/// locked, `denied` without a turn or an answer within [`WAIT`] or once
-/// another account than the one unlocked at arrival is connected, the
-/// frontend's error as it is.
+/// locked, `denied` without a turn or an answer within [`WAIT`],
+/// `AccountChanged` once the unlock it came in under has ended (a lock
+/// and an unlock, another account), the frontend's error as it is.
 pub async fn ask(
     ipc: &Ipc,
     frontend: &dyn Frontend,
     mut request: Request,
 ) -> Result<Answer, ErrorCode> {
-    let account = ipc.unlocked()?;
-    // Locked meanwhile: `locked`; another account: `denied`.
+    let epoch = ipc.unlocked()?;
+    // Locked now: `locked`; unlocked again or another account since.
     let still = || match ipc.unlocked()? {
-        now if now.server == account.server && now.user_id == account.user_id => Ok(()),
-        _ => Err(ErrorCode::Denied),
+        now if now == epoch => Ok(()),
+        _ => Err(ErrorCode::AccountChanged),
     };
     let deadline = Instant::now() + WAIT;
     let _turn = ipc.queue.turn(deadline).await.ok_or(ErrorCode::Denied)?;
@@ -306,11 +308,12 @@ pub(crate) mod tests {
         ipc.answer(fake.asked()[0].request_id, value("late"));
         assert!(ipc.pending.is_empty());
 
-        // Another account, unlocked: the request of the old one is denied.
+        // Another account, unlocked: the request of the old one is denied
+        // as an account change.
         let task = read(&ipc, &fake, "i");
         settle().await;
         ipc.set_account(account("u2", true));
-        assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+        assert_eq!(task.await.unwrap(), Err(ErrorCode::AccountChanged));
         // The same account again (a sync): nothing ends.
         let task = read(&ipc, &fake, "i");
         settle().await;
@@ -331,7 +334,7 @@ pub(crate) mod tests {
         ipc.set_account(account("u2", true));
         settle().await;
         for task in tasks {
-            assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+            assert_eq!(task.await.unwrap(), Err(ErrorCode::AccountChanged));
         }
         assert_eq!(fake.asked().len(), 1, "u2 never sees u1's request");
 
@@ -341,7 +344,7 @@ pub(crate) mod tests {
         ipc.set_account(account("u3", true));
         settle().await;
         for task in tasks {
-            assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+            assert_eq!(task.await.unwrap(), Err(ErrorCode::AccountChanged));
         }
         assert_eq!(fake.asked().len(), 2);
         // An answer given just before the switch, taken up only after it:
@@ -351,7 +354,29 @@ pub(crate) mod tests {
         let asked = fake.asked().last().unwrap().clone();
         ipc.answer(asked.request_id, value("u3's value"));
         ipc.set_account(account("u4", true));
-        assert_eq!(task.await.unwrap(), Err(ErrorCode::Denied));
+        assert_eq!(task.await.unwrap(), Err(ErrorCode::AccountChanged));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lock_and_an_unlock_as_the_same_account_end_every_waiting_request() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        // The first shows its dialog, the second waits for its turn.
+        let tasks: Vec<Task> = (0..2).map(|_| read(&ipc, &fake, "i")).collect();
+        settle().await;
+        assert_eq!(fake.asked().len(), 1);
+        // Locked and unlocked again before either task runs again.
+        ipc.set_account(account("u1", false));
+        ipc.set_account(account("u1", true));
+        settle().await;
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), Err(ErrorCode::AccountChanged));
+        }
+        assert_eq!(fake.asked().len(), 1, "not asked again after the unlock");
+        // A request after the unlock is asked as usual.
+        let task = read(&ipc, &fake, "i");
+        settle().await;
+        ipc.answer(fake.asked().last().unwrap().request_id, value("v"));
+        assert!(task.await.unwrap().is_ok());
     }
 
     #[tokio::test(start_paused = true)]

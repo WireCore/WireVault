@@ -30,8 +30,8 @@ mod tests {
     use super::super::approvals::tests::{Fake, account};
     use super::super::{Answer, Request};
     use super::*;
+    use desktop_ipc::ErrorCode;
     use desktop_ipc::client::{PIPE_NAME, SOCKET_FILE as FILE};
-    use desktop_ipc::{ErrorCode, FieldRef, Ref};
     use serde_json::{Value, json};
     use std::fs;
     use std::os::unix::fs::MetadataExt;
@@ -116,18 +116,14 @@ mod tests {
             self.asked.lock().unwrap().push(request.clone());
             let answer = match (request.item_id.as_deref(), request.field_id.as_deref()) {
                 (None, _) => Answer {
-                    items: Some(vec![Ref {
-                        vault_id: "v1".into(),
-                        vault_name: Some("Private".into()),
-                        org_name: None,
-                        item_id: "i1".into(),
-                        title: "Mail".into(),
-                        fields: vec![FieldRef {
-                            id: "password".into(),
-                            label: None,
-                            kind: "concealed".into(),
-                        }],
-                    }]),
+                    items: Some(vec![
+                        serde_json::from_value(json!({
+                            "vaultId": "v1", "vaultName": "Private", "orgName": null, "orgId": null,
+                            "itemId": "i1", "title": "Mail",
+                            "fields": [{ "id": "password", "label": null, "type": "concealed" }],
+                        }))
+                        .unwrap(),
+                    ]),
                     ..Answer::default()
                 },
                 (Some("i1"), Some("password")) => Answer {
@@ -209,7 +205,7 @@ mod tests {
         assert_eq!(
             lines[1],
             json!({ "v": 1, "id": 2, "ok": true, "items": [{
-                "vaultId": "v1", "vaultName": "Private", "orgName": null, "itemId": "i1", "title": "Mail",
+                "vaultId": "v1", "vaultName": "Private", "orgName": null, "orgId": null, "itemId": "i1", "title": "Mail",
                 "fields": [{ "id": "password", "label": null, "type": "concealed" }],
             }] })
         );

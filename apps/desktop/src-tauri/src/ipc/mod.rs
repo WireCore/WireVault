@@ -30,7 +30,7 @@ mod approvals;
 mod extension;
 pub(crate) mod listener;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use desktop_ipc::{ErrorCode, MAX_LINE, Ref, Rejected, Reply, Request as Line, Response};
@@ -95,6 +95,9 @@ pub struct Ipc {
     account: Mutex<Option<Account>>,
     /// Every change of the account (lock, unlock, another account).
     changed: tokio::sync::Notify,
+    /// Raised by every lock and every other account: a request belongs to
+    /// the unlock it came in under (`approvals::ask`).
+    epoch: AtomicU64,
     queue: Queue,
     pending: Pending<Answer>,
     running: Mutex<Option<listen::Running>>,
@@ -117,6 +120,7 @@ impl Ipc {
             _ => false,
         };
         if !keeps {
+            self.epoch.fetch_add(1, Ordering::Relaxed);
             self.pending.clear();
         }
         *current = account;
@@ -162,10 +166,11 @@ impl Ipc {
         }
     }
 
-    /// The connected account, if unlocked; else `locked`.
-    fn unlocked(&self) -> Result<Account, ErrorCode> {
+    /// The epoch of the current unlock; `locked` while locked.
+    fn unlocked(&self) -> Result<u64, ErrorCode> {
+        // Under the account's lock: `set_account` raises it under the same.
         match &*self.account() {
-            Some(account) if account.unlocked => Ok(account.clone()),
+            Some(account) if account.unlocked => Ok(self.epoch.load(Ordering::Relaxed)),
             _ => Err(ErrorCode::Locked),
         }
     }
@@ -393,10 +398,10 @@ mod tests {
         );
         // Even a frontend that sent values along: they go nowhere.
         let answer_json = json!({ "items": [{
-            "vaultId": "v1", "vaultName": "Private", "orgName": null, "itemId": "i1", "title": "Mail", "value": "secret-1",
+            "vaultId": "v1", "vaultName": "Private", "orgName": null, "orgId": null, "itemId": "i1", "title": "Mail", "value": "secret-1",
             "fields": [{ "id": "password", "label": null, "type": "concealed", "value": "secret-2" }],
         }, {
-            "vaultId": "v2", "vaultName": "CI", "orgName": "Acme", "itemId": "i2", "title": "Deploy",
+            "vaultId": "v2", "vaultName": "CI", "orgName": "Acme", "orgId": "o1", "itemId": "i2", "title": "Deploy",
             "fields": [],
         }] });
         ipc.answer(
@@ -407,10 +412,10 @@ mod tests {
         assert_eq!(
             got,
             json!({ "v": 1, "id": 2, "ok": true, "items": [{
-                "vaultId": "v1", "vaultName": "Private", "orgName": null, "itemId": "i1", "title": "Mail",
+                "vaultId": "v1", "vaultName": "Private", "orgName": null, "orgId": null, "itemId": "i1", "title": "Mail",
                 "fields": [{ "id": "password", "label": null, "type": "concealed" }],
             }, {
-                "vaultId": "v2", "vaultName": "CI", "orgName": "Acme", "itemId": "i2", "title": "Deploy",
+                "vaultId": "v2", "vaultName": "CI", "orgName": "Acme", "orgId": "o1", "itemId": "i2", "title": "Deploy",
                 "fields": [],
             }] })
         );

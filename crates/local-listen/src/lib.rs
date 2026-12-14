@@ -37,7 +37,7 @@ pub use unix::start;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::start;
+pub use windows::{pipe_server_is_own_user, start};
 
 /// Clients served at once per listener; one more is closed right away.
 pub const MAX_CONNECTIONS: usize = 32;
