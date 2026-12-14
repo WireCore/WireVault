@@ -2,8 +2,10 @@
 //! Errors are thrown as JS `Error`s whose message is the stable error code.
 
 mod extension;
+mod grant;
 mod handles;
 mod org;
+mod send;
 mod service;
 mod team;
 mod transfer;
