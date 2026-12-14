@@ -430,6 +430,8 @@ export async function openTokenSession(
 	}
 	return {
 		token: `${created.token}.${await makeSignature(created.token, ctx.secret)}`,
+		// Its own id, to end it with `DELETE /sessions/:id`.
+		sessionId: created.id,
 		wrappedKey: token.wrappedKey,
 		accountId: token.userId,
 		orgId,
