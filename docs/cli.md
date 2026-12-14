@@ -162,11 +162,20 @@ It only reads, and joins no team.
 
 `WIREVAULT_SERVER` is required: the server that issued the token, never the
 one of `login`. The CLI signs in, reads and ends its session for each call.
+The server allows 60 sign-ins per minute and token; a rate-limited sign-in
+is tried once more after a few seconds, then exit code 1. When a job needs
+many values, read them with one `wirevault run` or `inject` per CI step (one
+sign-in) instead of a `wirevault read` per value. An old server without
+service tokens is exit code 1 ("update the server").
 An expired or revoked token is exit code 3. **New token** makes another one
 (an account can have several), **Revoke** ends one at once. Whoever holds a
 token reads those vaults: give each pipeline its own and revoke it when it
 leaks. When an owner or admin leaves the organisation, the tokens they made
 are revoked; the web app marks the accounts they could open, recreate those.
+A known gap: a manager who was already dormant (for example suspended in
+WireCloud) and is then dropped by a WireCloud snapshot or contract keeps the
+tokens they made until an owner or admin revokes them. After removing
+someone in WireCloud, review the service accounts' tokens and revoke theirs.
 For operators: [self-hosting.md](self-hosting.md#12-service-accounts).
 
 ## SSH agent
@@ -212,6 +221,14 @@ The limits, honestly:
 - Item titles, labels, URLs and command output can carry instructions from
   whoever wrote them (prompt injection).
 - Masking catches only values printed as they are.
+- `create_item` copies a `{"reference": "wv://…"}` value as it is, into
+  any vault you can write, including one other people read (an org vault).
+- `mcp-audit.log` is not tamper-proof against the assistant: a
+  `run_with_secrets` or `inject_file` call with `force` can delete or
+  overwrite it.
+- An assistant with a shell tool of its own, started from an unlocked shell
+  (`WIREVAULT_SESSION` set), can run `wirevault read` directly, without the
+  MCP server's masking and audit.
 - Prefer the desktop mode: every value goes through a dialog there. Answer
   with "Einmal" while an assistant works; a "Bis zum Sperren" grant for
   `wirevault` also answers a `wirevault read` that a command starts. Never

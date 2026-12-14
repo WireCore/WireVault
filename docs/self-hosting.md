@@ -534,6 +534,14 @@ server. Protocol details: [CLIENT.md](CLIENT.md#service-accounts-5).
 - **Departing managers:** when an owner or admin leaves the organisation or
   loses the role, every token they made is revoked, and the accounts whose
   key they could open are marked in the settings. Recreate those accounts.
+  A known gap: a manager who was already dormant (for example suspended in
+  WireCloud) and is then dropped by a WireCloud snapshot or contract keeps
+  the tokens they made until an owner or admin revokes them. After removing
+  someone in WireCloud, review the service accounts' tokens.
+- **Sign-in limit:** 60 token sign-ins per minute and token, and 120 per
+  minute and address for unknown or malformed token ids (`429`). The CLI
+  signs in for each call: a job that needs many values should read them with
+  one `wirevault run` or `inject` per step, not a `wirevault read` each.
 - **Audit:** creating and deleting an account, sharing with it, creating and
   revoking a token are in the organisation's audit log. Reads are not (the
   server cannot see what a token decrypts).
