@@ -1,8 +1,8 @@
 //! The local socket of the WireVault desktop app (`desktop.sock`, Windows
-//! `\\.\pipe\wirevault-desktop`): its messages, framing and errors. The app
-//! serves it, the CLI and WireTerm are its clients. Platform neutral: the
-//! framing works over any [`BufRead`]/[`Write`], the transport is the
-//! caller's.
+//! `\\.\pipe\wirevault-desktop`): its messages, framing and errors, and a
+//! client ([`client`]). The app serves it, the CLI and WireTerm are its
+//! clients. The framing works over any [`BufRead`]/[`Write`]; the client
+//! brings the transport (tokio).
 //!
 //! One JSON object per line, UTF-8, `\n`-terminated, version 1:
 //!
@@ -13,7 +13,7 @@
 //!   `extension.reveal { nonce }`, `extension.paired`, `extension.unlock {
 //!   publicKey, nonce, server, userId }`, `extension.lock { server, userId }`;
 //! - answer `{ "v": 1, "id": <n>, "ok": true, … }`: `hello` →
-//!   `{ server, userId, unlocked }`, `list` → `{ items: [Ref] }`, `read` →
+//!   `{ server, userId, unlocked, integration }`, `list` → `{ items: [Ref] }`, `read` →
 //!   `{ value }`, `extension.pair` → `{ publicKey, commitment }`,
 //!   `extension.reveal` → `{ nonce }`, `extension.paired` → `{ paired }`,
 //!   `extension.unlock` → `{ envelope }`, `extension.lock` → `{ locked }`;
@@ -22,6 +22,9 @@
 //!
 //! A request line is at most [`MAX_LINE`] bytes. Answers can be longer (a
 //! large `list`).
+
+#[warn(missing_docs)]
+pub mod client;
 
 use std::io::{self, BufRead, Read, Write};
 
@@ -109,6 +112,14 @@ pub struct Request {
 #[serde(rename_all = "camelCase")]
 pub struct Ref {
     pub vault_id: String,
+    /// The vault's name as the app shows it; added in version 1, so `None`
+    /// from apps that do not send it.
+    #[serde(default)]
+    pub vault_name: Option<String>,
+    /// The name of the vault's organisation; `None` for a private vault
+    /// (and from apps that do not send it).
+    #[serde(default)]
+    pub org_name: Option<String>,
     pub item_id: String,
     pub title: String,
     pub fields: Vec<FieldRef>,
@@ -127,10 +138,14 @@ pub struct FieldRef {
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum Reply {
     /// `server` and `userId` are null when no account is connected.
+    /// `integration`: `list` and `read` are switched on (added in version
+    /// 1; false from apps that do not send it).
     Hello {
         server: Option<String>,
         user_id: Option<String>,
         unlocked: bool,
+        #[serde(default)]
+        integration: bool,
     },
     List {
         items: Vec<Ref>,
@@ -468,6 +483,8 @@ mod tests {
     fn reference() -> Ref {
         Ref {
             vault_id: "v1".into(),
+            vault_name: Some("Private".into()),
+            org_name: None,
             item_id: "i1".into(),
             title: "Mail".into(),
             fields: vec![
@@ -495,9 +512,10 @@ mod tests {
                         server: Some("https://vault.example".into()),
                         user_id: Some("u1".into()),
                         unlocked: true,
+                        integration: true,
                     }),
                 },
-                serde_json::json!({ "v": 1, "id": 1, "ok": true, "server": "https://vault.example", "userId": "u1", "unlocked": true }),
+                serde_json::json!({ "v": 1, "id": 1, "ok": true, "server": "https://vault.example", "userId": "u1", "unlocked": true, "integration": true }),
             ),
             (
                 Response {
@@ -506,9 +524,10 @@ mod tests {
                         server: None,
                         user_id: None,
                         unlocked: false,
+                        integration: false,
                     }),
                 },
-                serde_json::json!({ "v": 1, "id": 2, "ok": true, "server": null, "userId": null, "unlocked": false }),
+                serde_json::json!({ "v": 1, "id": 2, "ok": true, "server": null, "userId": null, "unlocked": false, "integration": false }),
             ),
             (
                 Response {
@@ -518,7 +537,7 @@ mod tests {
                     }),
                 },
                 serde_json::json!({ "v": 1, "id": 3, "ok": true, "items": [{
-                    "vaultId": "v1", "itemId": "i1", "title": "Mail",
+                    "vaultId": "v1", "vaultName": "Private", "orgName": null, "itemId": "i1", "title": "Mail",
                     "fields": [
                         { "id": "password", "label": null, "type": "concealed" },
                         { "id": "f2", "label": "PIN", "type": "text" },

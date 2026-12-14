@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import type { FieldJs } from '@wirevault/core-wasm';
 import { useDataStore } from '@wirevault/client/stores/data';
 import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { GUARD_MS, type AgentStatus, type Process } from '../agent/agentStore';
@@ -27,7 +28,9 @@ import {
 /// "Ablehnen". A program without a known path gets no "Bis zum Sperren".
 ///
 /// `read` hands out every field type but `passkey` (`unsupported`), of an
-/// `sshKey` only the public key and of a `totp` only its current code. Whether the socket runs is per device.
+/// `sshKey` only the public key and of a `totp` only its current code; with
+/// the field's type, and Rust lets only known types go out. Whether the
+/// socket runs is per device.
 ///
 /// The browser extension's `extension.pair` (the dialog shows the code the
 /// extension shows too) and `extension.unlock` (the account key for a
@@ -53,13 +56,16 @@ export type Decision = 'once' | 'untilLock' | 'deny';
 type Answer =
 	| { error: 'locked' | 'denied' | 'not_found' | 'unsupported' }
 	| { items: Ref[] }
-	| { value: string }
+	| { value: string; type: string }
 	| { paired: true }
 	| { accountKey: string };
 
-/// `Ref` in crates/desktop-ipc: never a value.
+/// `Ref` in crates/desktop-ipc: never a value. `orgName` is null for a
+/// private vault.
 export type Ref = {
 	vaultId: string;
+	vaultName: string | null;
+	orgName: string | null;
 	itemId: string;
 	title: string;
 	fields: { id: string; label: string | null; type: string }[];
@@ -104,17 +110,24 @@ export function fieldOf(itemId: string | null, fieldId: string | null) {
 }
 
 /// What `list` hands out: titles, field ids, labels and types of the
-/// connected account's items, never a value.
+/// connected account's items, with their vault's and org's names, never a
+/// value.
 export function refs(): Ref[] {
 	const data = useDataStore();
-	return [...useItemsStore().items.values()]
+	const items = useItemsStore();
+	const orgs = useOrgsStore().orgs;
+	return [...items.items.values()]
 		.filter((entry) => !entry.deletedAt)
 		.map(({ id, vaultId, item }) => {
 			const template = data
 				.templateFor(item.type, vaultId)
 				?.sections.flatMap((s) => s.fields);
+			const vault = items.vaults.find((v) => v.id === vaultId);
+			const org = orgs.find((o) => o.id === vault?.orgId);
 			return {
 				vaultId,
+				vaultName: vault?.name ?? null,
+				orgName: org?.name ?? null,
 				itemId: id,
 				title: item.title,
 				fields: item.sections
@@ -176,9 +189,9 @@ async function result(request: IpcRequest): Promise<Answer> {
 				typeof field.value === 'string' ? field.value : '',
 				Math.floor(Date.now() / 1000)
 			)
-			.then(({ code }) => ({ value: code }))
+			.then(({ code }) => ({ value: code, type: field.type }))
 			.catch(() => ({ error: 'unsupported' as const }));
-	return { value: valueOf(field) };
+	return { value: valueOf(field), type: field.type };
 }
 
 async function send(request: IpcRequest, answer: Answer) {

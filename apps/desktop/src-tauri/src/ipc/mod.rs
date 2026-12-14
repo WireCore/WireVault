@@ -12,7 +12,8 @@
 //!   `list` or `read` (`itemId`, `fieldId` only for `read`).
 //! - `ipc_answer(requestId, answer)`: `answer` is `{ items }` for `list`
 //!   (refs only: a value in them is dropped, [`Ref`] has no place for one),
-//!   `{ value }` for `read`, or `{ error }`. The value is wiped once written.
+//!   `{ value, type }` for `read` (the field's type: only known types go
+//!   out, `approvals.rs`), or `{ error }`. The value is wiped once written.
 //! - `ipc_enable(on) -> { running, address, error }`; `ipc_show()` brings
 //!   the window forward for a dialog.
 //!
@@ -82,6 +83,9 @@ pub struct Answer {
     error: Option<ErrorCode>,
     items: Option<Vec<Ref>>,
     value: Option<Zeroizing<String>>,
+    /// The type of the field `value` is of.
+    #[serde(rename = "type")]
+    kind: Option<String>,
     paired: Option<bool>,
     account_key: Option<Zeroizing<String>>,
 }
@@ -154,12 +158,14 @@ impl Ipc {
             unlocked: account.as_ref().is_some_and(|a| a.unlocked),
             server: account.as_ref().map(|a| a.server.clone()),
             user_id: account.map(|a| a.user_id),
+            integration: self.generic.load(Ordering::Relaxed),
         }
     }
 
-    fn unlocked(&self) -> Result<(), ErrorCode> {
+    /// The connected account, if unlocked; else `locked`.
+    fn unlocked(&self) -> Result<Account, ErrorCode> {
         match &*self.account() {
-            Some(account) if account.unlocked => Ok(()),
+            Some(account) if account.unlocked => Ok(account.clone()),
             _ => Err(ErrorCode::Locked),
         }
     }
@@ -338,15 +344,18 @@ mod tests {
         let mut client = connect(&ipc, &fake);
         assert_eq!(
             roundtrip(&mut client, HELLO).await,
-            json!({ "v": 1, "id": 1, "ok": true, "server": null, "userId": null, "unlocked": false })
+            json!({ "v": 1, "id": 1, "ok": true, "server": null, "userId": null, "unlocked": false, "integration": true })
         );
         ipc.set_account(account("u1", false));
         assert_eq!(
             roundtrip(&mut client, HELLO).await,
-            json!({ "v": 1, "id": 1, "ok": true, "server": "https://vault.example", "userId": "u1", "unlocked": false })
+            json!({ "v": 1, "id": 1, "ok": true, "server": "https://vault.example", "userId": "u1", "unlocked": false, "integration": true })
         );
         ipc.set_account(account("u1", true));
         assert_eq!(roundtrip(&mut client, HELLO).await["unlocked"], true);
+        // Only the extension's ops on: `list` and `read` are not served.
+        ipc.generic.store(false, Ordering::Relaxed);
+        assert_eq!(roundtrip(&mut client, HELLO).await["integration"], false);
         assert!(fake.asked().is_empty());
     }
 
@@ -384,8 +393,11 @@ mod tests {
         );
         // Even a frontend that sent values along: they go nowhere.
         let answer_json = json!({ "items": [{
-            "vaultId": "v1", "itemId": "i1", "title": "Mail", "value": "secret-1",
+            "vaultId": "v1", "vaultName": "Private", "orgName": null, "itemId": "i1", "title": "Mail", "value": "secret-1",
             "fields": [{ "id": "password", "label": null, "type": "concealed", "value": "secret-2" }],
+        }, {
+            "vaultId": "v2", "vaultName": "CI", "orgName": "Acme", "itemId": "i2", "title": "Deploy",
+            "fields": [],
         }] });
         ipc.answer(
             request.request_id,
@@ -395,8 +407,11 @@ mod tests {
         assert_eq!(
             got,
             json!({ "v": 1, "id": 2, "ok": true, "items": [{
-                "vaultId": "v1", "itemId": "i1", "title": "Mail",
+                "vaultId": "v1", "vaultName": "Private", "orgName": null, "itemId": "i1", "title": "Mail",
                 "fields": [{ "id": "password", "label": null, "type": "concealed" }],
+            }, {
+                "vaultId": "v2", "vaultName": "CI", "orgName": "Acme", "itemId": "i2", "title": "Deploy",
+                "fields": [],
             }] })
         );
         assert!(!got.to_string().contains("secret"));
@@ -441,6 +456,9 @@ mod tests {
         // The frontend's answer as `ipc_answer` gets it.
         let parsed: Answer = serde_json::from_value(json!({ "error": "not_found" })).unwrap();
         assert_eq!(parsed.error, Some(ErrorCode::NotFound));
+        let parsed: Answer =
+            serde_json::from_value(json!({ "value": "x", "type": "concealed" })).unwrap();
+        assert_eq!(parsed.kind.as_deref(), Some("concealed"));
     }
 
     #[tokio::test(start_paused = true)]
