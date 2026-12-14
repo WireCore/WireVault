@@ -1,0 +1,563 @@
+//! One `GET /api/v1/sync`, its key chain opened: the vaults with their names,
+//! and the items, decrypted only when asked for ([`View::open_item`]).
+//! Data vaults (templates, collections), trashed and purged items are left
+//! out. A vault whose chain does not open is left out too, as the web app
+//! hides it.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+use wirevault_core::crypto::Secret32;
+use wirevault_core::crypto::vault::open_vault_name;
+use wirevault_core::item::Item;
+
+use crate::api::{Api, Error};
+use crate::keys::{self, Grant, Sealed, Unlocked};
+
+#[derive(Deserialize)]
+pub struct SyncDto {
+    pub vaults: Vec<VaultDto>,
+    pub items: Vec<ItemDto>,
+    pub orgs: Vec<OrgDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultDto {
+    pub id: String,
+    pub name: String,
+    pub key_version: u32,
+    pub role: String,
+    pub grant: GrantDto,
+    pub org_id: Option<String>,
+    /// `user`, `member`, `team` or `org`: which key `grant` is wrapped to.
+    pub via: String,
+    pub team_id: Option<String>,
+    pub rotating: Option<RotatingDto>,
+    pub data: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantDto {
+    pub envelope: String,
+    pub key_version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotatingDto {
+    pub from_grant: Option<GrantDto>,
+    pub link: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDto {
+    pub id: String,
+    pub vault_id: String,
+    pub item_key: Option<String>,
+    pub item_key_version: u32,
+    pub vault_key_version: u32,
+    pub schema_version: u32,
+    pub data: Option<String>,
+    pub revision: u32,
+    pub deleted_at: Option<String>,
+    pub purged_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgDto {
+    pub id: String,
+    pub name: String,
+    pub org_key: Option<PublicKeyDto>,
+    pub membership: MembershipDto,
+    #[serde(default)]
+    pub teams: Vec<TeamDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MembershipDto {
+    pub member_id: String,
+    pub key: Option<MembershipKeyDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MembershipKeyDto {
+    pub key_id: u32,
+    pub public_key: String,
+    pub private_wrap: String,
+}
+
+/// An org or team key: its public half and the grants the caller holds.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicKeyDto {
+    pub key_id: u32,
+    pub public_key: String,
+    /// To the own membership key.
+    pub grant: Option<EnvelopeDto>,
+    /// Teams only: to the org key.
+    #[serde(default)]
+    pub org_grant: Option<EnvelopeDto>,
+}
+
+#[derive(Deserialize)]
+pub struct EnvelopeDto {
+    pub envelope: String,
+}
+
+#[derive(Deserialize)]
+pub struct TeamDto {
+    pub id: String,
+    pub key: Option<PublicKeyDto>,
+}
+
+/// A vault the chain opened.
+#[derive(Debug)]
+pub struct Vault {
+    pub id: String,
+    /// `None` if the name does not open: the items still do.
+    pub name: Option<String>,
+    /// `None` for a private vault.
+    pub org_id: Option<String>,
+    pub org_name: Option<String>,
+    /// `read`, `write` or `manage`.
+    pub role: String,
+}
+
+/// What a sync gives: vaults, their keys, and the sealed items.
+pub struct View {
+    vaults: Vec<Vault>,
+    items: Vec<ItemDto>,
+    /// Per vault: its keys by version (two while a rotation runs).
+    keys: HashMap<String, Vec<(u32, Secret32)>>,
+}
+
+/// Syncs and opens the chain. The session's key proof is repeated once if
+/// the server asks for it (`403 K-PR`), as the web app's `withProof`.
+pub fn sync(api: &Api, unlocked: &Unlocked) -> Result<View, Error> {
+    let path = "/api/v1/sync";
+    let dto: SyncDto = match api.json("GET", path, None) {
+        Err(Error::Http { status: 403, code }) if code == "K-PR" => {
+            api.prove(unlocked.key())?;
+            api.json("GET", path, None)?
+        }
+        other => other?,
+    };
+    Ok(View::open(dto, unlocked))
+}
+
+impl View {
+    /// Opens the chain of `dto` with `unlocked`. Keys that do not open leave
+    /// their vaults out.
+    pub fn open(dto: SyncDto, unlocked: &Unlocked) -> Self {
+        let mut members = HashMap::new();
+        let mut org_keys = HashMap::new();
+        // Team id → (org id, key). A team named twice keeps its first chain.
+        let mut teams: HashMap<&str, (&str, Secret32)> = HashMap::new();
+        for org in &dto.orgs {
+            let Some(key) = &org.membership.key else {
+                continue;
+            };
+            let Ok(member) = unlocked.open_membership_key(
+                &org.id,
+                key.key_id,
+                &key.private_wrap,
+                &key.public_key,
+            ) else {
+                continue;
+            };
+            if let Some(ok) = &org.org_key
+                && let Some(grant) = &ok.grant
+                && let Ok(opened) = keys::open_org_key(
+                    &member,
+                    &org.id,
+                    ok.key_id,
+                    &org.membership.member_id,
+                    &grant.envelope,
+                    &ok.public_key,
+                )
+            {
+                org_keys.insert(org.id.as_str(), opened);
+            }
+            for team in &org.teams {
+                let Some(key) = &team.key else { continue };
+                if teams.contains_key(team.id.as_str()) {
+                    continue;
+                }
+                let paths = [
+                    (
+                        "member",
+                        Some(&member),
+                        &org.membership.member_id,
+                        &key.grant,
+                    ),
+                    (
+                        "org",
+                        org_keys.get(org.id.as_str()),
+                        &org.id,
+                        &key.org_grant,
+                    ),
+                ];
+                for (via, parent, grantee, grant) in paths {
+                    let (Some(parent), Some(grant)) = (parent, grant) else {
+                        continue;
+                    };
+                    if let Ok(opened) = keys::open_team_key(
+                        parent,
+                        &team.id,
+                        key.key_id,
+                        via,
+                        grantee,
+                        &grant.envelope,
+                        &key.public_key,
+                    ) {
+                        teams.insert(team.id.as_str(), (org.id.as_str(), opened));
+                        break;
+                    }
+                }
+            }
+            members.insert(org.id.as_str(), member);
+        }
+
+        let mut vaults = Vec::new();
+        let mut opened = HashMap::new();
+        for v in dto.vaults.iter().filter(|v| !v.data) {
+            let org = v.org_id.as_deref();
+            let parent: Option<&[u8; 32]> = match (v.via.as_str(), org) {
+                ("user", _) => Some(unlocked.key()),
+                ("member", Some(org)) => members.get(org).map(|k| &**k),
+                ("org", Some(org)) => org_keys.get(org).map(|k| &**k),
+                // Only a team key that opened through this vault's org.
+                ("team", Some(org)) => v
+                    .team_id
+                    .as_deref()
+                    .and_then(|t| teams.get(t))
+                    .filter(|(team_org, _)| *team_org == org)
+                    .map(|(_, k)| &**k),
+                _ => None,
+            };
+            let Some(parent) = parent else { continue };
+            let from = v.rotating.as_ref().and_then(|r| r.from_grant.as_ref());
+            let Ok(keys) = keys::open_vault_keys(
+                parent,
+                &v.id,
+                v.key_version,
+                &grant(&v.grant),
+                from.map(grant).as_ref(),
+                v.rotating.as_ref().and_then(|r| r.link.as_deref()),
+            ) else {
+                continue;
+            };
+            let name = keys
+                .iter()
+                .find(|(version, _)| *version == v.key_version)
+                .and_then(|(_, key)| open_vault_name(key, &v.name, &v.id, v.key_version).ok())
+                .and_then(|name| String::from_utf8(name.to_vec()).ok());
+            // Private vaults: the org id the server sends along does not count.
+            let org_id = org.filter(|_| v.via != "user");
+            vaults.push(Vault {
+                id: v.id.clone(),
+                name,
+                org_id: org_id.map(str::to_owned),
+                org_name: org_id
+                    .and_then(|o| dto.orgs.iter().find(|org| org.id == o))
+                    .map(|org| org.name.clone()),
+                role: v.role.clone(),
+            });
+            opened.insert(v.id.clone(), keys);
+        }
+
+        let items = dto
+            .items
+            .into_iter()
+            .filter(|i| {
+                i.deleted_at.is_none() && i.purged_at.is_none() && opened.contains_key(&i.vault_id)
+            })
+            .collect();
+        View {
+            vaults,
+            items,
+            keys: opened,
+        }
+    }
+
+    pub fn vaults(&self) -> &[Vault] {
+        &self.vaults
+    }
+
+    /// The sealed items of a vault, not trashed.
+    pub fn items<'a>(&'a self, vault_id: &'a str) -> impl Iterator<Item = &'a ItemDto> {
+        self.items.iter().filter(move |i| i.vault_id == vault_id)
+    }
+
+    /// Opens one item; [`Error::NotFound`] for an id this view does not have.
+    pub fn open_item(&self, id: &str) -> Result<Item, Error> {
+        let i = self
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| Error::NotFound(format!("no item {id}")))?;
+        let unreadable = || Error::Other(format!("item {id} cannot be opened"));
+        let key = self
+            .keys
+            .get(&i.vault_id)
+            .and_then(|keys| keys.iter().find(|(v, _)| *v == i.vault_key_version))
+            .ok_or_else(unreadable)?;
+        let (Some(item_key), Some(data)) = (&i.item_key, &i.data) else {
+            return Err(unreadable());
+        };
+        keys::open_item(
+            &key.1,
+            &Sealed {
+                id: &i.id,
+                vault_id: &i.vault_id,
+                vault_key_version: i.vault_key_version,
+                item_key,
+                item_key_version: i.item_key_version,
+                schema_version: i.schema_version,
+                data,
+            },
+        )
+        .map_err(|_| unreadable())
+    }
+}
+
+fn grant(g: &GrantDto) -> Grant<'_> {
+    Grant {
+        envelope: &g.envelope,
+        version: g.key_version,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use wirevault_core::crypto::{org, public_key_of, seal, service, team, vault as cv};
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::keys::tests::{grant as wrap_grant, public, seal_item};
+
+    const UID: &str = "u1";
+
+    fn vault(
+        id: &str,
+        via: &str,
+        org: Option<&str>,
+        team: Option<&str>,
+        key: &[u8; 32],
+        parent: &[u8; 32],
+        name: &str,
+    ) -> Value {
+        json!({
+            "id": id,
+            "name": seal(key, name.as_bytes(), &wirevault_core::crypto::aad::vault_name(id, 1)).unwrap(),
+            "keyVersion": 1,
+            "revision": 1,
+            "role": "read",
+            "grant": { "envelope": wrap_grant(key, parent, id, 1), "keyVersion": 1 },
+            "orgId": org,
+            "via": via,
+            "teamId": team,
+            "rotating": null,
+            "data": false,
+            "travelSafe": false
+        })
+    }
+
+    fn item(id: &str, vault_id: &str, key: &[u8; 32], title: &str) -> Value {
+        let (item_key, data) = seal_item(key, vault_id, 1, id, 1, title);
+        json!({
+            "id": id, "vaultId": vault_id, "itemKey": item_key, "itemKeyVersion": 1,
+            "vaultKeyVersion": 1, "schemaVersion": 1, "data": data, "revision": 1,
+            "deletedAt": null, "purgedAt": null, "updatedAt": "2026-12-14T00:00:00Z"
+        })
+    }
+
+    /// The chain a web client builds, with core functions: account →
+    /// membership → org key → team key → vault → item, and the shortcuts
+    /// (private vault, member grant, org grant).
+    #[test]
+    fn a_full_chain_built_with_core_functions_opens_through_the_view() {
+        let account = [0x01u8; 32];
+        let membership = [0x02u8; 32];
+        let org_key = [0x03u8; 32];
+        let team_key = [0x04u8; 32];
+        let foreign = [0x05u8; 32];
+        let [
+            private_vault,
+            member_vault,
+            team_vault,
+            org_vault,
+            other_vault,
+        ] = [[0x11u8; 32], [0x12; 32], [0x13; 32], [0x14; 32], [0x15; 32]];
+        let dto = json!({
+            "orgs": [{
+                "id": "o1", "name": "Acme", "slug": "acme", "role": "admin",
+                "orgKey": {
+                    "keyId": 1, "publicKey": public(&org_key), "stale": false,
+                    "grant": { "envelope": org::wrap_org_key(&org_key, &public_key_of(&membership), "o1", 1, "m1").unwrap() }
+                },
+                "membership": {
+                    "memberId": "m1",
+                    "key": {
+                        "keyId": 1, "publicKey": public(&membership),
+                        "privateWrap": org::wrap_membership_key(&membership, &public_key_of(&account), UID, "o1", 1).unwrap(),
+                        "recovery": null, "stale": false
+                    }
+                },
+                "teams": [{
+                    "id": "t1", "name": "Ops", "kind": "custom", "isMember": true,
+                    "key": {
+                        "keyId": 1, "publicKey": public(&team_key), "stale": false,
+                        "grant": { "envelope": team::wrap_team_key(&team_key, &public_key_of(&membership), "t1", 1, "member", "m1").unwrap() },
+                        "orgGrant": null
+                    }
+                }],
+                "pendingKeyRequests": 0
+            }],
+            "vaults": [
+                vault("v-private", "user", None, None, &private_vault, &account, "Private"),
+                vault("v-member", "member", Some("o1"), None, &member_vault, &membership, "Shared"),
+                vault("v-team", "team", Some("o1"), Some("t1"), &team_vault, &team_key, "Ops vault"),
+                vault("v-org", "org", Some("o1"), None, &org_vault, &org_key, "Admin"),
+                // Wrapped to a key this account does not hold: left out.
+                vault("v-other", "member", Some("o1"), None, &other_vault, &foreign, "Hidden"),
+                // A team that is not in this vault's org: left out.
+                vault("v-wrong-org", "team", Some("o2"), Some("t1"), &team_vault, &team_key, "Moved"),
+            ],
+            "items": [
+                item("i1", "v-private", &private_vault, "Mail"),
+                item("i2", "v-member", &member_vault, "Wiki"),
+                item("i3", "v-team", &team_vault, "Prod DB"),
+                item("i4", "v-org", &org_vault, "Root"),
+                item("i5", "v-other", &other_vault, "Secret"),
+            ],
+            "folders": [], "metas": [], "orgMetas": []
+        });
+        let unlocked = Unlocked::user(UID.into(), Zeroizing::new(account));
+        let view = View::open(serde_json::from_value(dto).unwrap(), &unlocked);
+
+        let names: Vec<_> = view
+            .vaults()
+            .iter()
+            .map(|v| (v.id.as_str(), v.name.as_deref(), v.org_name.as_deref()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("v-private", Some("Private"), None),
+                ("v-member", Some("Shared"), Some("Acme")),
+                ("v-team", Some("Ops vault"), Some("Acme")),
+                ("v-org", Some("Admin"), Some("Acme")),
+            ]
+        );
+        for (vault, id, title) in [
+            ("v-private", "i1", "Mail"),
+            ("v-member", "i2", "Wiki"),
+            ("v-team", "i3", "Prod DB"),
+            ("v-org", "i4", "Root"),
+        ] {
+            let ids: Vec<_> = view.items(vault).map(|i| i.id.as_str()).collect();
+            assert_eq!(ids, [id]);
+            assert_eq!(view.open_item(id).unwrap().title, title);
+        }
+        assert!(matches!(view.open_item("i5"), Err(Error::NotFound(_))));
+        assert!(matches!(view.open_item("nope"), Err(Error::NotFound(_))));
+    }
+
+    /// T7's start: an automation account's key and its membership key wrap.
+    #[test]
+    fn an_automation_account_opens_its_read_only_vaults() {
+        let account = [0x21u8; 32];
+        let membership = [0x22u8; 32];
+        let vault_key = [0x23u8; 32];
+        let dto = json!({
+            "orgs": [{
+                "id": "o1", "name": "Acme", "orgKey": null,
+                "membership": {
+                    "memberId": "m9",
+                    "key": {
+                        "keyId": 1, "publicKey": public(&membership),
+                        "privateWrap": service::wrap_service_membership_key(&membership, &public_key_of(&account), "o1", 1).unwrap()
+                    }
+                },
+                "teams": []
+            }],
+            "vaults": [vault("v1", "member", Some("o1"), None, &vault_key, &membership, "CI")],
+            "items": [item("i1", "v1", &vault_key, "Deploy key")]
+        });
+        let unlocked = Unlocked::service("sa1".into(), Zeroizing::new(account));
+        let view = View::open(serde_json::from_value(dto).unwrap(), &unlocked);
+        assert_eq!(view.vaults()[0].name.as_deref(), Some("CI"));
+        assert_eq!(view.open_item("i1").unwrap().title, "Deploy key");
+    }
+
+    #[test]
+    fn trashed_purged_and_data_vault_entries_stay_out() {
+        let account = [0x31u8; 32];
+        let key = [0x32u8; 32];
+        let mut data_vault = vault("v-data", "user", None, None, &key, &account, "Templates");
+        data_vault["data"] = json!(true);
+        let mut trashed = item("i2", "v1", &key, "Old");
+        trashed["deletedAt"] = json!("2026-12-01T00:00:00Z");
+        let mut purged = item("i3", "v1", &key, "Gone");
+        purged["purgedAt"] = json!("2026-12-01T00:00:00Z");
+        let dto = json!({
+            "orgs": [],
+            "vaults": [vault("v1", "user", None, None, &key, &account, "Private"), data_vault],
+            "items": [item("i1", "v1", &key, "Kept"), trashed, purged, item("i4", "v-data", &key, "Record")]
+        });
+        let view = View::open(
+            serde_json::from_value(dto).unwrap(),
+            &Unlocked::user(UID.into(), Zeroizing::new(account)),
+        );
+        assert_eq!(view.vaults().len(), 1);
+        let ids: Vec<_> = view.items("v1").map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["i1"]);
+        assert_eq!(view.items("v-data").count(), 0);
+    }
+
+    #[test]
+    fn a_rotating_vault_reads_items_of_both_versions() {
+        let account = [0x41u8; 32];
+        let (old, new) = ([0x42u8; 32], [0x43u8; 32]);
+        let mut v = vault("v1", "user", None, None, &new, &account, "Rotating");
+        v["keyVersion"] = json!(2);
+        v["name"] = json!(
+            seal(
+                &new,
+                b"Rotating",
+                &wirevault_core::crypto::aad::vault_name("v1", 2)
+            )
+            .unwrap()
+        );
+        v["grant"] = json!({ "envelope": wrap_grant(&new, &account, "v1", 2), "keyVersion": 2 });
+        v["rotating"] = json!({
+            "by": "u2", "heartbeatAt": "2026-12-14T00:00:00Z",
+            "fromGrant": { "envelope": wrap_grant(&old, &account, "v1", 1), "keyVersion": 1 },
+            "link": cv::seal_vault_key_link(&old, &new, "v1", 1, 2).unwrap()
+        });
+        let (ik, data) = seal_item(&new, "v1", 2, "i2", 1, "Rotated");
+        let mut rotated = item("i2", "v1", &new, "x");
+        rotated["itemKey"] = json!(ik);
+        rotated["data"] = json!(data);
+        rotated["vaultKeyVersion"] = json!(2);
+        let dto = json!({
+            "orgs": [], "vaults": [v],
+            "items": [item("i1", "v1", &old, "Not yet"), rotated]
+        });
+        let view = View::open(
+            serde_json::from_value(dto).unwrap(),
+            &Unlocked::user(UID.into(), Zeroizing::new(account)),
+        );
+        assert_eq!(view.vaults()[0].name.as_deref(), Some("Rotating"));
+        assert_eq!(view.open_item("i1").unwrap().title, "Not yet");
+        assert_eq!(view.open_item("i2").unwrap().title, "Rotated");
+    }
+}
