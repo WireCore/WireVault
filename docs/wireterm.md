@@ -28,24 +28,36 @@ floating `branch = "main"` would change under WireTerm's lockfile discipline
 and could break a build without a code change on your side. Move the tag
 deliberately, read the release notes, and keep `Cargo.lock` committed.
 
+The WireVault repository is private for now. Cargo needs credentials to fetch
+the dependency, on developer machines and in WireTerm's CI: SSH
+(`git@github.com:WireCore/WireVault.git` as the `git` URL, with an agent or
+deploy key) or a token, and `net.git-fetch-with-cli = true` in
+`.cargo/config.toml` so cargo uses the system git and its credentials. The URL
+changes if the repository moves. Replace the `<tag>` placeholder with a real
+tag before WireTerm uses it.
+
 The crate needs tokio (features `io-util`, `net`, `time`; your app has it).
 It pulls `local-listen` from the same repository by path, which cargo resolves
 inside the git checkout. It does not depend on Tauri.
 
 ## Connect and check `hello`
 
-```rust,no_run
+```rust
 use std::time::Duration;
-use desktop_ipc::client::{Client, address};
+use desktop_ipc::client::{Client, Error, Hello, address};
 
-# async fn example() -> Result<(), desktop_ipc::client::Error> {
-let address = address().expect("a home folder");
-let mut client = Client::connect(&address, Duration::from_secs(2)).await?;
-client.set_timeout(Duration::from_secs(5)); // hello needs no approval
-let hello = client.hello("wireterm").await?;
-# Ok(())
-# }
+async fn connect_and_hello() -> Result<(Client, Hello), Error> {
+    let address = address().expect("a home folder");
+    let mut client = Client::connect(&address, Duration::from_secs(2)).await?;
+    client.set_timeout(Duration::from_secs(5)); // hello needs no approval
+    let hello = client.hello("wireterm").await?;
+    Ok((client, hello))
+}
 ```
+
+The snippets in this guide are illustrative and are not compiled. The
+compiled copies are the crate's rustdoc test (`cargo test -p desktop-ipc
+--doc`) and the example `crates/desktop-ipc/examples/read_profile_password.rs`.
 
 `address()` is `$XDG_RUNTIME_DIR/wirevault/desktop.sock` (else
 `~/.wirevault/desktop.sock`) on Linux, `~/.wirevault/desktop.sock` on macOS and
@@ -110,13 +122,16 @@ wv://<vault>/<item>/<field>
 wv://<org>/<vault>/<item>/<field>
 ```
 
-Each part is an id or a name (vault name, item title, field label; a built-in
-field such as `password` has no label, so it goes by its id). Ids are stable;
+Each part is an id or a name (vault name, item title, and for the field its id
+or the label `list` shows: for a built-in field the app sends the template's
+label, e.g. `Password` for the field `password`; `label` may be null). Ids are stable;
 names can be renamed. Prefer ids in a stored reference, names for something a
 user types. A `/`, `?` or `%` in a name is written `%2F`, `%3F`, `%25`. An id
 wins over a name; names are compared byte for byte; more than one match is an
-error, never a guess. The full rules are in
-[CLIENT.md](CLIENT.md) (the `wv://` references of the CLI) and are the same as the CLI's.
+error, never a guess. `?attribute=totp` (the only query) is allowed after a
+`totp` field and means its current code; the app gives that code for a `totp`
+field anyway. The full rules are in [CLIENT.md](CLIENT.md) (the `wv://`
+references of the CLI); the example follows them.
 
 To resolve a reference:
 
@@ -146,8 +161,8 @@ hosts is a later step; start with the reference in the profile.
 ## SSH through the app's agent
 
 For SSH keys do not read the private key at all. The desktop app can run an
-SSH agent ("SSH-Agent einschalten" in its settings) that signs after the
-user's approval per signature, host included. Point the SSH connection at it:
+SSH agent ("SSH-Agent einschalten" in its settings) that asks the user before
+it signs. Point the SSH connection at it:
 
 | System  | Agent address                                                                    |
 | ------- | -------------------------------------------------------------------------------- |
@@ -166,32 +181,52 @@ user's approval per signature, host included. Point the SSH connection at it:
   (private keys without a passphrase). A profile with a key that is not offered
   should say so ("Offer this key in WireVault's SSH agent").
 
+Every signature asks first, but the user chooses how long the answer holds
+([desktop.md](desktop.md#ssh-agent)):
+
+- "Einmal": this signature. WireTerm may show "confirm in WireVault" and wait.
+- "Bis zum Sperren": this key, for any host, until the vault locks. Later
+  logins from WireTerm then sign without a dialog.
+- "Immer für diesen Host": logins with this key to this host key, stored on
+  disk on that device. Any local program then signs for that host without a
+  question, and so does a host reached with agent forwarding (`ssh -A`).
+- "Ablehnen", or no answer within 60 s: refused.
+
+So WireTerm must not promise "every login is confirmed in WireVault" and must
+not rely on a dialog appearing. A program whose path the app cannot learn
+(macOS gives only the process id) gets no "Bis zum Sperren". A signature may
+fail because the user refused; show that as a refusal, not as a broken key.
+
 Because the agent and the socket are separate switches, check the agent
 address exists before pointing at it, and fall back to a normal prompt if it
 does not.
 
 ## Errors and what to show
 
-| What happens                                | In the client                                                                            | Show the user                                                                                                                 |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| App not running, integration off, no socket | `Error::Io` with `NotFound` or `ConnectionRefused`; or `hello` with `integration: false` | "WireVault is not reachable. Start the desktop app and switch on the desktop integration."                                    |
-| Locked                                      | `hello.unlocked == false`, or `Error::App(Locked)` (at once, no dialog)                  | "WireVault is locked. Unlock it, then try again." Offer a retry button.                                                       |
-| Refused, or no answer within 60 s           | `Error::App(Denied)`                                                                     | "WireVault refused (or did not answer in time)." Do not retry silently: each retry opens a dialog.                            |
-| Account changed while waiting               | `Error::App(AccountChanged)` (on the wire `denied` with `reason: "account_changed"`)     | "WireVault switched to another account (or locked) meanwhile. Nothing was read." Not the user's refusal: offer a fresh start. |
-| Pipe owned by another user (Windows)        | `Error::Io` with `PermissionDenied`                                                      | "The WireVault socket is owned by another user. Not used." Nothing was sent. Treat as not reachable; do not retry.            |
-| Time limit                                  | `Error::Io` with `TimedOut`                                                              | For `hello`: "WireVault does not answer." For `read`: "No answer in WireVault in time."                                       |
-| Item or field gone                          | `Error::App(NotFound)`                                                                   | "The entry or field no longer exists in WireVault." Offer to edit the reference.                                              |
-| Not a valid answer, broken connection       | `Error::Io` with `InvalidData` or `UnexpectedEof`                                        | "WireVault answered unexpectedly." Reconnect once.                                                                            |
-| Passkey field, unknown op                   | `Error::App(Unsupported)`                                                                | "This field cannot be handed out."                                                                                            |
-| Request refused as malformed                | `Error::App(BadRequest)`                                                                 | A WireTerm bug; log it without the values.                                                                                    |
+| What happens                                    | In the client                                                                                             | Show the user                                                                                                                 |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| App not running, integration off, no socket     | `Error::Io` with `NotFound` or `ConnectionRefused`; or `hello` with `integration: false`                  | "WireVault is not reachable. Start the desktop app and switch on the desktop integration."                                    |
+| Locked                                          | `hello.unlocked == false`, or `Error::App(Locked)` (at once, no dialog)                                   | "WireVault is locked. Unlock it, then try again." Offer a retry button.                                                       |
+| Refused, or no answer within 60 s               | `Error::App(Denied)`                                                                                      | "WireVault refused (or did not answer in time)." Do not retry silently: each retry opens a dialog.                            |
+| Account changed while waiting                   | `Error::App(AccountChanged)` (on the wire `denied` with `reason: "account_changed"`)                      | "WireVault switched to another account (or locked) meanwhile. Nothing was read." Not the user's refusal: offer a fresh start. |
+| Pipe owned by another user (Windows)            | `Error::Io` with `PermissionDenied`                                                                       | "The WireVault socket is owned by another user. Not used." Nothing was sent. Treat as not reachable; do not retry.            |
+| SSH: agent not running or its socket missing    | Connecting to the agent address fails (`NotFound`, `ConnectionRefused`), or the agent lists no keys       | "The WireVault SSH agent is not running (Einstellungen, SSH-Agent) or offers no key." Fall back to the normal prompt.         |
+| SSH: vault locked                               | The agent brings the app forward and waits at most 60 s, then lists no keys or refuses the signature      | "Unlock WireVault, then try again."                                                                                           |
+| SSH: signature refused                          | The agent answers `FAILURE` to the signature request                                                      | "WireVault refused the signature (or did not answer in time)." Do not retry silently.                                         |
+| SSH: agent pipe owned by another user (Windows) | Check the agent pipe's owner before sending (as the client does for the socket); the SSH library does not | "The WireVault SSH pipe belongs to another user. Not used."                                                                   |
+| Time limit                                      | `Error::Io` with `TimedOut`                                                                               | For `hello`: "WireVault does not answer." For `read`: "No answer in WireVault in time."                                       |
+| Item or field gone                              | `Error::App(NotFound)`                                                                                    | "The entry or field no longer exists in WireVault." Offer to edit the reference.                                              |
+| Not a valid answer, broken connection           | `Error::Io` with `InvalidData` or `UnexpectedEof`                                                         | "WireVault answered unexpectedly." Reconnect once.                                                                            |
+| Passkey field, unknown op                       | `Error::App(Unsupported)`                                                                                 | "This field cannot be handed out."                                                                                            |
+| Request refused as malformed                    | `Error::App(BadRequest)`                                                                                  | A WireTerm bug; log it without the values.                                                                                    |
 
 Rules for all of them:
 
 - After any error that is not `Error::App(..)` (a broken connection, a time
   limit, a bad answer) the connection is in an unknown state: drop the client
   and connect again for the next try.
-- `Error::App(AccountChanged)` is a variant of `denied` for older clients, so
-  match it before `Denied` and never show it as the user's refusal.
+- `Error::App(AccountChanged)` is `denied` with a reason on the wire (older
+  clients read it as plain `denied`): never show it as the user's refusal.
 - Match `Error` and `ErrorCode` with a wildcard arm (see below).
 - Messages never contain a value; the client's `Display` does not either.
 
@@ -208,9 +243,11 @@ account B. So:
 
 1. Call `hello` before the first `list` and keep the result.
 2. Call `list` and `read`.
-3. Call `hello` again, and use the value only if the whole `Hello` is equal to
-   the first (`server`, `user_id` and `unlocked`). Otherwise drop the value
-   (it is wiped when dropped) and show the account-switch message.
+3. Call `hello` again and compare the whole `Hello` with the first: the
+   identity (`server`, the origin, and `user_id`, the account) and also
+   `unlocked` and `integration`. Use the value only if they are equal.
+   Otherwise drop the value (it is wiped when dropped) and show the
+   account-switch message.
 
 The app also answers `AccountChanged` itself when it notices during a request;
 the second `hello` catches a switch that happened between requests on a long
@@ -236,6 +273,28 @@ session. The CLI does the same around each `read`.
 - Upgrade path: bump the tag in `Cargo.toml`, run the example against the new
   app, and read the changelog for changes to the client API.
 
+## Versions
+
+Ship WireTerm against a desktop app at least as new as the Phase 5 release, and
+tell the user to update the app if it is older. An older app still speaks
+protocol 1 but lacks later additions:
+
+- no `integration` in `hello`: it reads as `false`, as if the user had
+  switched the integration off;
+- no `vault_name`, `org_name`, `org_id` in `list`: all are `None`, so name
+  references fail (they look like not-found) and only ids resolve;
+- it ignores `purpose`: `client.set_purpose(Some("mcp"))` is a hint to a
+  recent app, not a guarantee, and an old app lets "Bis zum Sperren" grants
+  apply to such reads.
+
+`hello` carries no app version. Detect an old app from what is missing: if
+`integration` is false, say "Switch on the desktop integration in WireVault, and
+update WireVault if you cannot find it" (both cases look alike); if `list`
+returns items and every `vault_name` is `None`, the app is old: show "Update
+the WireVault desktop app to use names in references" and offer to resolve ids
+only. A WireTerm that relies on `purpose` must therefore not treat it as a
+protection of its own.
+
 ## Try it
 
 With the desktop app unlocked and the integration on:
@@ -244,8 +303,9 @@ With the desktop app unlocked and the integration on:
 cargo run -p desktop-ipc --example read_profile_password -- 'wv://Private/GitHub/password'
 ```
 
-It prints the value to stdout and nothing else, and ends with exit code 3
-(not reachable or account switched), 4 (locked), 5 (not found or ambiguous), 6
-(refused or timed out). The code is
+It prints the value to stdout and nothing else. Its exit codes mirror the
+CLI's desktop mode ([CLIENT.md](CLIENT.md), `wirevault read`): 3 (not
+reachable, integration off or account switched), 4 (locked), 5 (not found or
+ambiguous), 6 (refused or timed out). The code is
 [`crates/desktop-ipc/examples/read_profile_password.rs`](../crates/desktop-ipc/examples/read_profile_password.rs);
 the crate's [README](../crates/desktop-ipc/README.md) has a shorter snippet.

@@ -7,29 +7,32 @@ Unix socket, on Windows a named pipe).
 
 ```toml
 # Pin a tag or a commit; the protocol is versioned, the Rust API is not yet.
+# The repository is private for now: cargo needs SSH or token access to it.
 desktop-ipc = { git = "https://github.com/WireCore/WireVault", tag = "<tag>" }
 ```
 
-```rust,no_run
+```rust
 use std::time::Duration;
-use desktop_ipc::client::{Client, address};
+use desktop_ipc::client::{Client, Error, address};
 
-# async fn example() -> Result<(), desktop_ipc::client::Error> {
-let address = address().expect("a home folder");
-let mut client = Client::connect(&address, Duration::from_secs(2)).await?;
-let before = client.hello("my-tool").await?;
-if before.unlocked && before.integration {
-    client.set_timeout(Duration::from_secs(125)); // the user answers in the app
-    let items = client.list().await?;
-    let value = client.read(&items[0].item_id, &items[0].fields[0].id).await?;
-    client.set_timeout(Duration::from_secs(5));
-    if client.hello("my-tool").await? == before {
-        // use `value`; it is wiped when dropped
+async fn example() -> Result<(), Error> {
+    let address = address().expect("a home folder");
+    let mut client = Client::connect(&address, Duration::from_secs(2)).await?;
+    let before = client.hello("my-tool").await?;
+    if before.unlocked && before.integration {
+        client.set_timeout(Duration::from_secs(125)); // the user answers in the app
+        let items = client.list().await?;
+        let value = client.read(&items[0].item_id, &items[0].fields[0].id).await?;
+        client.set_timeout(Duration::from_secs(5));
+        if client.hello("my-tool").await? == before {
+            // use `value`; it is wiped when dropped
+        }
     }
+    Ok(())
 }
-# Ok(())
-# }
 ```
+
+The snippet is illustrative; the compiled copy is the crate's rustdoc test.
 
 - `Client::connect`, `hello`, `list`, `read`, `set_timeout`, `set_purpose`:
   see the rustdoc (`cargo doc -p desktop-ipc --open`).
