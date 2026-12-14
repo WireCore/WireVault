@@ -1,13 +1,17 @@
 import { expect, test, vi } from 'vitest';
 import {
+	CLI_AGENT as SERVER_CLI,
 	DESKTOP_AGENT as SERVER_DESKTOP,
 	EXTENSION_AGENT as SERVER_AGENT,
 } from '../../../../apps/server/src/lib/clientSession';
 import {
+	CLI_AGENT,
 	DESKTOP_AGENT,
 	EXTENSION_AGENT,
 	createDesktopCode,
+	describeAgent,
 	exchangeDesktopCode,
+	isCliAgent,
 	isDesktopAgent,
 	isExtensionAgent,
 } from './sessionApi';
@@ -24,6 +28,31 @@ test('the desktop agent is the one the server gives desktop sessions', () => {
 	expect(isDesktopAgent(`${SERVER_DESKTOP}; WireVault/0.1`)).toBe(true);
 	expect(isDesktopAgent(`${SERVER_AGENT}; Mozilla/5.0`)).toBe(false);
 	expect(isDesktopAgent(null)).toBe(false);
+});
+
+test('the CLI agent is the one the server gives CLI sessions', () => {
+	expect(CLI_AGENT).toBe(SERVER_CLI);
+	expect(isCliAgent(`${SERVER_CLI}; WireVault CLI/0.1.0 (linux)`)).toBe(true);
+	expect(isCliAgent(`${SERVER_DESKTOP}; WireVault/0.1`)).toBe(false);
+	expect(isDesktopAgent(`${SERVER_CLI}; WireVault CLI/0.1.0 (linux)`)).toBe(
+		false
+	);
+	expect(isCliAgent(null)).toBe(false);
+});
+
+test('the CLI agent names its operating system', () => {
+	for (const [os, system] of [
+		['linux', 'Linux'],
+		['macos', 'macOS'],
+		['windows', 'Windows'],
+		['Windows', 'Windows'],
+		['freebsd', 'freebsd'],
+	]) {
+		expect(describeAgent(`${CLI_AGENT}; WireVault CLI/0.1.0 (${os})`)).toBe(
+			system
+		);
+	}
+	expect(describeAgent(CLI_AGENT)).toBe('');
 });
 
 test('createDesktopCode posts the challenge and returns the code', async () => {

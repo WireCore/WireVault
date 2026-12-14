@@ -1860,9 +1860,11 @@ its own team key wrap), never one handed to it otherwise.
 - `POST /orgs/:orgId/provisioner` (owner or admin; proof, fresh) creates a
   user `Provisioner` with the address `provisioner-<userId>@service.invalid`,
   verified, without an `Account` row (no password, passkey or mail sign-in),
-  `User.serviceOrgId` set to the org. It joins the org with role `member`
-  (`409 PV-ROLE` for a role change: it never holds the org key). One per org
-  (`409 PV-EX`). Mails to it are skipped.
+  `User.serviceOrgId` set to the org and `User.serviceKind` `provisioner`
+  (phase 5 adds `automation`; `serviceOrgId` is not unique, the service
+  checks the one provisioner per org under a lock of the org row). It joins
+  the org with role `member` (`409 PV-ROLE` for a role change: it never holds
+  the org key). One per org (`409 PV-EX`). Mails to it are skipped.
 - The answer carries the **setup token** `wvsetup_` + 32 random bytes
   (base64url), valid 24 h and once. The server stores only `SHA-256(token)`.
 - Removing the provisioner's member row (`remove-member`, like any member)
@@ -2603,18 +2605,21 @@ never as a page says.
 
 The desktop app never signs in itself and never calls `/api/auth/*`. It gets
 a session of its own through the web app, with a one-time code bound to a
-PKCE challenge (RFC 7636, `S256`):
+PKCE challenge (RFC 7636, `S256`). The CLI (phase 5) uses the same endpoints
+with `kind: 'cli'`, see [CLI sessions](#cli-sessions-5).
 
 1. The app makes a `verifier` (43 to 128 characters from `[A-Za-z0-9-._~]`)
    and its `challenge`: base64url without padding of SHA-256(`verifier`),
    exactly 43 characters. It opens a loopback listener and
    `<server>/connect-desktop` with port, state and challenge.
 2. On the user's click the page calls `POST /api/v1/desktop/codes` with
-   `{ challenge }`. This needs a cookie session signed in at most 10 minutes
+   `{ challenge, kind? }`. This needs a cookie session signed in at most 10 minutes
    ago, else `403 A-RA` (the page then asks to sign in again). A challenge of
-   the wrong length or with other characters is `400 V-IP`.
+   the wrong length or with other characters, or a `kind` other than
+   `desktop` (the default) or `cli`, is `400 V-IP`.
    `201 { code }`: 32 random bytes, base64url without padding. The server
-   keeps only SHA-256(`code`), the challenge and the account, for 60 seconds.
+   keeps only SHA-256(`code`), the challenge, the kind and the account, for
+   60 seconds.
    Expired codes are deleted when a new one is created.
 3. The page sends the browser to the app's loopback listener with the code.
    The app calls `POST /api/v1/desktop/sessions` with `{ code, verifier }`, no
@@ -2644,6 +2649,20 @@ The session:
   account key for its own session, as the web app does.
 - In `wirecloud` mode the 12-hour limit applies from the desktop session's
   own creation: then `401 A-NA` and the session is deleted.
+
+### CLI sessions (5)
+
+The CLI connects like the desktop app, through the same two endpoints: it
+asks the page for a code with `kind: 'cli'`. The kind is stored with the
+code; `POST /api/v1/desktop/sessions` takes it from there (an unknown body
+field is dropped), so whoever holds a code cannot change its kind. The
+session differs from a desktop session only in:
+
+- its user agent starts with `WireVault CLI` (then the CLI's own,
+  `WireVault CLI/<version> (<os>)`; the web app's session list shows
+  "WireVault CLI (<os>)");
+- at most 10 CLI sessions per account, counted apart from desktop and
+  extension sessions; audit event `session.cli.create` with `data.ended`.
 
 ### SSH agent
 

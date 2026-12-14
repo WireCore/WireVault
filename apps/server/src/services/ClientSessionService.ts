@@ -9,8 +9,8 @@ import { record } from 'services/AuditService';
 /// oldest of its kind.
 const MAX_SESSIONS = 10;
 
-/// A new session of the user for the browser extension or the desktop app,
-/// used as bearer token on /api/v1. The token (in the signed form the
+/// A new session of the user for the browser extension, the desktop app or
+/// the CLI, used as bearer token on /api/v1. The token (in the signed form the
 /// `bearer` plugin accepts) is in this answer only; the user id binds the
 /// client's master password unlock to the account (`getSession` refuses
 /// bearer tokens).

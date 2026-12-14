@@ -119,6 +119,19 @@ test('a desktop session is named as such', async () => {
 	expect(items[1].text()).toContain('WireVault desktop app (Unknown device)');
 });
 
+test('a CLI session is named with its operating system', async () => {
+	api.listSessions.mockResolvedValue([
+		row('a', true, FIREFOX),
+		row('b', false, 'WireVault CLI; WireVault CLI/0.1.0 (macos)'),
+		row('c', false, 'WireVault CLI'),
+	]);
+	const wrapper = await mountList();
+	const items = wrapper.findAll('[data-testid="session"]');
+	expect(items[0].text()).not.toContain('CLI');
+	expect(items[1].text()).toContain('WireVault CLI (macOS)');
+	expect(items[2].text()).toContain('WireVault CLI (Unknown device)');
+});
+
 test('user agent shows browser and system coarsely', () => {
 	expect(
 		describeAgent(
