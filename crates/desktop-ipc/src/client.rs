@@ -9,16 +9,29 @@
 //!
 //! let address = address().expect("a home folder");
 //! let mut client = Client::connect(&address, Duration::from_secs(2)).await?;
-//! let hello = client.hello("my-tool").await?;
-//! if hello.unlocked && hello.integration {
+//! let before = client.hello("my-tool").await?;
+//! if before.unlocked && before.integration {
 //!     // Each asks the user in the app first; allow for the dialog.
 //!     client.set_timeout(Duration::from_secs(125));
 //!     let items = client.list().await?;
 //!     let value = client.read(&items[0].item_id, &items[0].fields[0].id).await?;
+//!     // Use the value only if the same account is still connected.
+//!     client.set_timeout(Duration::from_secs(5));
+//!     if client.hello("my-tool").await? == before {
+//!         // ... use `value` (wiped when dropped)
+//!     }
 //! }
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! A complete program: `examples/read_profile_password.rs`; a guide for
+//! embedding the client: `docs/wireterm.md` in the repository.
+//!
+//! `read` names no `purpose` unless [`Client::set_purpose`] says so. With
+//! none, the user may answer "Bis zum Sperren" in the app; with `mcp` the app
+//! asks for each read. A program that is not an AI tool's bridge leaves it
+//! unset.
 //!
 //! One request at a time per client, answered in order. After an error
 //! other than [`Error::App`] (a broken connection, a time limit, an answer
