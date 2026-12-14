@@ -265,3 +265,18 @@ test('the desktop connect page needs a sign-in but no unlocked vault and keeps i
 	});
 	expect(await go('/connect-desktop')).toBe('/connect-desktop');
 });
+
+test('the CLI connect page needs a sign-in but no unlocked vault and keeps its query through the sign-in', async () => {
+	instance('invite');
+	const path = '/connect-cli?mode=paste&state=s&challenge=c';
+	setActivePinia(createPinia());
+	const router = createAppRouter(createMemoryHistory());
+	await router.push(path);
+	expect(router.currentRoute.value.path).toBe('/login');
+	expect(router.currentRoute.value.query.to).toBe(path);
+
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c' } },
+	});
+	expect(await go('/connect-cli')).toBe('/connect-cli');
+});
