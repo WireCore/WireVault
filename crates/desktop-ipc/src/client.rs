@@ -246,6 +246,63 @@ async fn open(address: &Path) -> io::Result<Stream> {
     }
 }
 
+/// The client against the listener the app runs, on each platform (a
+/// named pipe on Windows).
+#[cfg(test)]
+mod platform {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn hello_over_the_apps_listener() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        #[cfg(unix)]
+        let path = {
+            let dir = std::env::temp_dir().join(format!("wv-client-listen-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            dir.join(SOCKET_FILE)
+        };
+        #[cfg(windows)]
+        let path = PathBuf::from(local_listen::pipe_name(&format!(
+            "desktop-test-{}",
+            std::process::id()
+        )));
+        runtime.block_on(async {
+            let _running = local_listen::start(&path, |stream, _peer| async move {
+                let mut stream = BufReader::new(stream);
+                let mut line = Vec::new();
+                while stream.read_until(b'\n', &mut line).await.unwrap_or(0) > 0 {
+                    let request = Request::decode(line.trim_ascii_end()).unwrap();
+                    line.clear();
+                    let response = Response {
+                        id: Some(request.id),
+                        result: Ok(Reply::Hello {
+                            server: None,
+                            user_id: None,
+                            unlocked: false,
+                            integration: true,
+                        }),
+                    };
+                    if stream.write_all(&response.encode()).await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .unwrap();
+            let mut client = Client::connect(&path, Duration::from_secs(2))
+                .await
+                .unwrap();
+            // Two requests on one connection, each with its own id.
+            for _ in 0..2 {
+                assert!(client.hello("test").await.unwrap().integration);
+            }
+        });
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
