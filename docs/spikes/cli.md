@@ -14,12 +14,12 @@ Nothing found blocks the plan. The decisions for later tasks are in [Decisions f
 
 ## Summary
 
-| #   | Question                  | Result                                                                                                                                                                                                                          |
-| --- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | MCP over stdio            | own JSON-RPC layer on `serde_json`: no new crate, 0.45 MB binary, 6 crates; `rmcp` 3.13.0 works but brings 70 crates and 3.16 MB for the same one tool                                                                          |
-| 2   | `keyring` without a store | fails fast (< 25 ms), never hangs: no bus or no provider is `NoDefaultStore` at `Entry::new`; a locked keyring is `NoStorageAccess` on write and `NoEntry` on read; fallback to a `0600` file                                   |
-| 3   | Masking across reads      | Aho-Corasick (leftmost-longest) plus holding back only the longest tail that starts a value; output equals masking the whole stream at once; 1.0–1.3 GB/s for up to 10 values, 0.33 GB/s for 100, plain copy 1.4 GB/s           |
-| 4   | Windows and macOS         | the CLI builds natively on Windows (release 1 min 41 s, 4.1 MB, `aws-lc-sys` with prebuilt NASM, no CMake); macOS only in CI (`aws-lc-sys` needs the Apple toolchain); the shared crates are clippy-clean for Windows and macOS |
+| #   | Question                  | Result                                                                                                                                                                                                                                                  |
+| --- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | MCP over stdio            | own JSON-RPC layer on `serde_json`: no new crate, 0.45 MB binary, 6 crates; `rmcp` 3.13.0 works but brings 70 crates and 3.16 MB for the same one tool                                                                                                  |
+| 2   | `keyring` without a store | fails fast (< 25 ms), never hangs: no bus or no provider is `NoDefaultStore` at `Entry::new`; a locked keyring is `NoStorageAccess` on write and `NoEntry` on read; fallback to a `0600` file                                                           |
+| 3   | Masking across reads      | Aho-Corasick (built: every overlapping match, their union masked) plus holding back only the longest tail that starts a value; output equals masking the whole stream at once; 1.0–1.3 GB/s for up to 10 values, 0.33 GB/s for 100, plain copy 1.4 GB/s |
+| 4   | Windows and macOS         | the CLI builds natively on Windows (release 1 min 41 s, 4.1 MB, `aws-lc-sys` with prebuilt NASM, no CMake); macOS only in CI (`aws-lc-sys` needs the Apple toolchain); the shared crates are clippy-clean for Windows and macOS                         |
 
 ## 1. MCP over stdio
 
@@ -59,7 +59,7 @@ What `rmcp` would bring that the CLI does not need now: the HTTP transports, a c
 
 ## 3. Masking in `run` across buffer boundaries
 
-**Answer:** each output stream of the child (stdout, stderr) gets its own masker. It runs Aho-Corasick over all values (`MatchKind::LeftmostLongest`) and replaces each match with `<concealed by WireVault>`. Of each read it writes everything except the longest tail that is a proper prefix of some value. That tail waits for the next read; at the end of the stream it is written, masked if it is a whole value.
+**Answer:** each output stream of the child (stdout, stderr) gets its own masker. It runs Aho-Corasick over all values (`MatchKind::LeftmostLongest`) and replaces each match with `<concealed by WireVault>`. As built (Phase 5 T9), it finds every occurrence, overlapping ones too, and masks their union: leftmost-longest let part of a value that overlaps another one show. Of each read it writes everything except the longest tail that is a proper prefix of some value. That tail waits for the next read; at the end of the stream it is written, masked if it is a whole value.
 
 This is the sliding window from the plan, shrunk to what can still become a value: a match that starts before the held tail ends inside the buffer, so it is final. Ordinary output that cannot start a value is never delayed. A prompt that does not end in the start of a value appears at once. A secret split over two writes, even one byte at a time, is still masked.
 

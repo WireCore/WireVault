@@ -100,6 +100,27 @@ All notable changes to WireVault are documented here. The format follows
   paired browser extension (native messaging), and Windows Hello. Installers
   (NSIS, deb, rpm, AppImage, DMG) are unsigned for now. Guide in
   `docs/desktop.md`, protocol in `docs/CLIENT.md`.
+- CLI `wirevault` (`crates/cli`) in three modes: attached to the unlocked
+  desktop app (each value approved in the app), standalone (`login` through
+  the web app's new page `/connect-cli`, in the browser or by pasting a code,
+  then `unlock` with the master password), or as a service account with
+  `WIREVAULT_TOKEN`. `read` of `wv://` references, `run` with the values in a
+  command's environment and its output masked, `inject` into templates,
+  `item list|get|create|edit|delete`, `generate`, `breach check`, a headless
+  SSH agent for named keys (`ssh-agent`), and a local MCP server for AI
+  assistants (`mcp`) that hands out references, never values, and logs every
+  call to a local `mcp-audit.log`. CLI sessions are listed like desktop
+  sessions (at most 10 per account). Binaries for Linux (x86_64, arm64),
+  Windows and macOS in each release, unsigned for now. Guide in
+  `docs/cli.md`, protocol in `docs/CLIENT.md`.
+- Service accounts for automation: owners and admins create them in the
+  organisation settings, share vaults with them read-only and issue tokens
+  with an expiry (at most a year), each shown once and revocable on its own;
+  at most 50 per organisation. Tokens a departing owner or admin made are
+  revoked. Operation in `docs/self-hosting.md`.
+- Desktop socket: `list` names each item's vault and organisation, so
+  references by name resolve; a `read` from the CLI's MCP server is approved
+  every time.
 
 ### Changed
 
@@ -115,6 +136,12 @@ All notable changes to WireVault are documented here. The format follows
   the GitHub release only after checking it (`scripts/updater.mjs`). CI tests
   the desktop app on Linux and builds it on Windows and macOS when its sources
   change.
+- The SSH agent protocol and the local listeners moved from the desktop app
+  into the shared crates `ssh-agent-proto` and `local-listen`, used by the
+  app and the CLI; the app behaves as before.
+- Releases also attach the CLI binaries; CI checks the CLI on Windows and
+  that its TLS stack has no OpenSSL. Ship the desktop app and the CLI
+  together: the CLI's desktop mode needs the app of the same release.
 
 ### Fixed
 
