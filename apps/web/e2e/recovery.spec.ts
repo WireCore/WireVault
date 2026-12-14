@@ -604,6 +604,8 @@ test('B forgets the master password again and A approves through the server with
 	await b.getByText('I have stored the codes safely').click();
 	await b.getByRole('button', { name: 'Continue' }).click();
 	await expect(b).toHaveURL(`${MAIL_SERVER}/recovery-wait`);
+	// The page shows "–" until the fingerprint is computed.
+	await expect(b.getByTestId('fingerprint')).toHaveText(/^[0-9a-f ]{39}$/);
 	const fingerprint = (await b.getByTestId('fingerprint').innerText()).trim();
 
 	// A approves on the server with mail, signed in freshly on the main one.
