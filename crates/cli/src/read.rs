@@ -19,8 +19,11 @@ use zeroize::Zeroizing;
 
 use crate::api::Error;
 use crate::config::Config;
+use crate::desktop::Attached;
 use crate::mode::{self, Chosen, Mode};
 use crate::reference::{self, Reference};
+use crate::sync::View;
+use crate::token::TokenSession;
 
 pub fn read(
     config: &Config,
@@ -30,27 +33,63 @@ pub fn read(
     forced: Option<Mode>,
 ) -> Result<(), Error> {
     let reference = Reference::parse(text)?;
+    let source = source(config, insecure_http, forced)?;
+    let mut values = read_all(source, &[(String::new(), reference)], reveal_private)?;
+    print(&values.pop().expect("one value"))
+}
+
+/// Where the values of this call come from.
+pub enum Source {
+    Desktop(Attached),
+    /// The vaults of the token or the standalone mode; a token session ends
+    /// when this drops.
+    Vaults(View, Option<TokenSession>),
+}
+
+/// The source of this call's mode (`forced` or chosen).
+pub fn source(config: &Config, insecure_http: bool, forced: Option<Mode>) -> Result<Source, Error> {
     let token = match mode::choose(forced)? {
-        Chosen::Desktop(attached) => {
-            return print(&attached.read(&reference, reveal_private)?);
-        }
+        Chosen::Desktop(attached) => return Ok(Source::Desktop(attached)),
         Chosen::Token(token) => Some(token),
         Chosen::Standalone => None,
     };
-    let value = {
-        // A token session ends when this block does.
-        let (view, _session) =
-            mode::view(config, token.as_deref().map(String::as_str), insecure_http)?;
-        let field = reference::resolve(&view, &reference)?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        value_of(&field, reference.totp, reveal_private, now)?
-    };
-    print(&value)
+    let (view, session) = mode::view(config, token.as_deref().map(String::as_str), insecure_http)?;
+    Ok(Source::Vaults(view, session))
 }
 
-fn print(value: &str) -> Result<(), Error> {
+/// The values of `references` (each with a label for its errors, never a
+/// value), all or none, by the field rules of the mode. `source` is used up:
+/// a token session has ended when they return.
+pub fn read_all(
+    source: Source,
+    references: &[(String, Reference)],
+    reveal_private: bool,
+) -> Result<Vec<Zeroizing<String>>, Error> {
+    match source {
+        Source::Desktop(attached) => attached.read_all(references, reveal_private),
+        Source::Vaults(view, _session) => {
+            let now = now();
+            references
+                .iter()
+                .map(|(label, reference)| {
+                    reference::resolve(&view, reference)
+                        .and_then(|field| value_of(&field, reference.totp, reveal_private, now))
+                        .map_err(|e| e.about(label))
+                })
+                .collect()
+        }
+    }
+}
+
+/// Unix seconds, for one-time codes.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `value` on stdout, with a line break only on a terminal.
+pub fn print(value: &str) -> Result<(), Error> {
     let mut out = std::io::stdout().lock();
     let newline = if out.is_terminal() { "\n" } else { "" };
     out.write_all(value.as_bytes())

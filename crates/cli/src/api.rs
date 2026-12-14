@@ -54,6 +54,27 @@ impl fmt::Display for Error {
     }
 }
 
+impl Error {
+    /// The same error, its message led by `what` (a variable, a line) when
+    /// that is not empty. `what` must never be a value.
+    pub fn about(self, what: &str) -> Error {
+        if what.is_empty() {
+            return self;
+        }
+        let led = |message: String| format!("{what}: {message}");
+        match self {
+            Error::Config(m) => Error::Config(led(m)),
+            Error::Other(m) => Error::Other(led(m)),
+            Error::SignedOut(m) => Error::SignedOut(led(m)),
+            Error::Locked(m) => Error::Locked(led(m)),
+            Error::NotFound(m) => Error::NotFound(led(m)),
+            Error::Denied(m) => Error::Denied(led(m)),
+            // Keeps its exit code; the server's answer names no reference.
+            http @ Error::Http { .. } => http,
+        }
+    }
+}
+
 impl From<ConfigError> for Error {
     fn from(error: ConfigError) -> Self {
         Error::Config(error.0)

@@ -2701,7 +2701,7 @@ session.
   `--insecure-http` or `WIREVAULT_INSECURE_HTTP=1`: `http` to any host (a
   compose service name such as `http://wirevault:3000`), with a warning on
   every call; credentials in the address and other schemes stay refused.
-- **Modes**, for `read` and `status`: the token mode if `WIREVAULT_TOKEN`
+- **Modes**, for `read`, `run`, `inject`, `item` and `status`: the token mode if `WIREVAULT_TOKEN`
   is set; else the desktop mode if the [desktop socket](#desktop-socket)
   answers `hello` within its limits with `unlocked` and `integration` true;
   else standalone. A `WIREVAULT_TOKEN` that is not UTF-8 is exit code 2,
@@ -2761,6 +2761,79 @@ session.
   public key, the private key only with `--reveal-private`. Other values that
   are not text as JSON, a field without a value as `""` (as the
   [desktop socket](#desktop-socket)'s `read`).
+- **`wirevault run [--env-file <file>]… [--no-masking] -- <command>…`**
+  starts the command with its references resolved. A reference is a
+  variable whose whole value is a reference: in the current environment or
+  in an env file (`KEY=value` lines, `#` comments, an optional `export `,
+  one pair of quotes stripped; a file's value wins over the environment's,
+  a later file over an earlier one; a malformed line is exit code 2 naming
+  file and line, never its content). Values follow the rules of `read`
+  without `--reveal-private`. Every reference is resolved before the
+  command starts, in one mode session (in the desktop mode one `list` and
+  one approved `read` per reference); one that fails ends `run` with its
+  exit code, naming the variable, and the command never starts. The token
+  session has ended before the command starts. The command's exit code is
+  passed through; on Unix a death by signal is `128 + signal`, and SIGINT
+  and SIGTERM sent to `wirevault` are forwarded to it (a SIGINT not when
+  `wirevault` runs in the terminal's foreground group, where the terminal
+  sends it to the command itself). On Windows Ctrl-C reaches the command
+  through the shared console. A command that cannot be started is exit
+  code 1.
+- **Masking in `run`:** the command's stdout and stderr are pipes, each
+  with its own masker: every value of at least 4 bytes, and of a
+  multi-line value also each line of at least 4 bytes, becomes
+  `<concealed by WireVault>`, also when the command writes it in pieces
+  (Aho-Corasick, leftmost-longest; of each read only the longest tail that
+  is a proper prefix of a value is held back, and at the end of the stream
+  written masked if it is a whole value; see the
+  [spike](spikes/cli.md#3-masking-in-run-across-buffer-boundaries)).
+  Shorter values are not masked: one warning on stderr names their count,
+  never them. Limits: a value the command transforms (base64, JSON or URL
+  escaping, a line break inserted, upper case) is not recognised; of two
+  overlapping values in the output only the leftmost is masked; and as the
+  command writes into pipes, programs that check `isatty` change their
+  output (colours, prompts). `--no-masking` hands it the terminal
+  unmasked. `run` waits for both pipes to close, so a background process
+  that keeps them open keeps `run` waiting.
+- **`wirevault inject [-i <template>] [-o <file>] [--force]`** replaces
+  each `{{ wv://… }}` (blanks inside the braces allowed) of the template
+  (default stdin) with its value by the rules of `run`; other `{{ … }}`
+  stay. All references resolve before anything is written; an error names
+  the template line. With `-o` the file is created with mode 0600 (Unix):
+  an existing file is exit code 2 before any request unless `--force`;
+  the content goes to a temp file beside it (0600), then is renamed over
+  it, so a failure leaves neither part of it nor a temp file, and with
+  `--force` the old file stays as it was. Without `-o` the result goes to
+  stdout.
+- **`wirevault item list [--json]`** lists every item with title, id,
+  vault (`<org>/<vault>` for an org vault), type and field names (id,
+  label, type), never a value; a table or JSON. In the desktop mode the
+  app's `list` (approved there), which names no item type.
+- **`wirevault item get <wv://vault/item> [--json] [--reveal-private]`**
+  (`wv://<org>/<vault>/<item>` for an org vault) shows an item's fields
+  with values by the rules of `read`: a `passkey` without a value, an
+  `sshKey` its public key, the private key only with `--reveal-private`.
+  In the desktop mode each value is an approved `read` of the app (a
+  `totp` as its current code), and `--reveal-private` on an item with an
+  SSH key is exit code 6.
+- **`wirevault generate`** prints a password from the core generator with
+  the web app's defaults and bounds (`--length` 4–128, default 20;
+  `--no-lower`, `--no-upper`, `--no-digits`, `--no-symbols`,
+  `--avoid-ambiguous`), or with `--passphrase` a passphrase (`--words`
+  3–20, default 5; `--separator` at most 3 characters, default `-`, empty
+  only with `--capitalize`; `--include-number`). Only the result, with a
+  line break only on a terminal; other options are exit code 2.
+- **`wirevault breach check`** reads a password from stdin (one line
+  break at the end dropped) or a hidden prompt on a terminal, never from
+  the command line, and asks the [leak check](#leak-check) as the web app
+  does: only the first 5 hex characters of the SHA-1 of the NFC form go to
+  the server (core `breach_query`), the count is found locally
+  (`breach_count`), a `429` is retried after 2, 4 and 8 s. It prints
+  whether and how often the password appears; exit code 0 either way. It
+  needs the standalone session (`login`, no unlock): automation accounts
+  may not use the route, so the token mode is exit code 6 before any
+  request, and `--mode desktop` exit code 2. `503 B-OFF` and other failures
+  are exit code 1, never "not found".
 
 ### Service accounts (5)
 

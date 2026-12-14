@@ -11,6 +11,8 @@ name = "wirevault"
 path = "src/main.rs"
 
 [dependencies]
+# Masking in `run` (mask.rs): leftmost-longest matching of the values.
+aho-corasick = "1.1.5"
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 ctrlc = { version = "3.5.4", features = ["termination"] }
@@ -35,6 +37,11 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-pro
 url = "2.5.9"
 wirevault-core = { path = "../core" }
 zeroize = { version = "1.9.2", features = ["serde"] }
+
+# `run` forwards SIGINT and SIGTERM to its command: which signal came and
+# `kill` (already in the lockfile through ctrlc).
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32", default-features = false, features = ["signal", "process", "term"] }
 
 [dev-dependencies]
 hex = "0.4.3"
