@@ -255,12 +255,14 @@ jobs:
             run:
                 shell: bash
         steps:
+            # No token in .git/config while build scripts run; only the upload gets it.
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
             - run: rustup target add ${{ matrix.target }}
             - run: cargo build --release --locked -p wirevault-cli --target ${{ matrix.target }}
-            - name: Check the binary and attach it to the draft
+            - name: Check the binary
               env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   VERSION: ${{ needs.verify.outputs.version }}
                   TARGET: ${{ matrix.target }}
                   PLATFORM: ${{ matrix.platform }}
@@ -274,7 +276,12 @@ jobs:
                     got=$("./$file" --version)
                     if [ "$got" != "wirevault $VERSION" ]; then echo "::error::$file says '$got'"; exit 1; fi
                   fi
-                  gh release upload "$VERSION" "$file"
+            - name: Attach it to the draft
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.verify.outputs.version }}
+                  PLATFORM: ${{ matrix.platform }}
+              run: gh release upload "$VERSION" wirevault-"$VERSION"-"$PLATFORM"*
 
     # Publishes the draft once latest.json names every installer, each signed
     # for this version and for its own file type, by the key pair whose public
