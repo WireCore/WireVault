@@ -2781,25 +2781,30 @@ session.
   code 1.
 - **Masking in `run`:** the command's stdout and stderr are pipes, each
   with its own masker: every value of at least 4 bytes, and of a
-  multi-line value also each line of at least 4 bytes, becomes
-  `<concealed by WireVault>`, also when the command writes it in pieces
-  (Aho-Corasick, leftmost-longest; of each read only the longest tail that
-  is a proper prefix of a value is held back, and at the end of the stream
-  written masked if it is a whole value; see the
-  [spike](spikes/cli.md#3-masking-in-run-across-buffer-boundaries)).
-  Shorter values are not masked: one warning on stderr names their count,
-  never them. Limits: a value the command transforms (base64, JSON or URL
-  escaping, a line break inserted, upper case) is not recognised; of two
-  overlapping values in the output only the leftmost is masked; and as the
-  command writes into pipes, programs that check `isatty` change their
-  output (colours, prompts). `--no-masking` hands it the terminal
-  unmasked. `run` waits for both pipes to close, so a background process
-  that keeps them open keeps `run` waiting.
+  multi-line value also each line of at least 4 bytes, is masked, also
+  when the command writes it in pieces. So are the values of
+  `WIREVAULT_TOKEN` and `WIREVAULT_SESSION` as the command sees them; they
+  stay in its environment (a nested `wirevault read` works). Every
+  occurrence counts, overlapping ones too (Aho-Corasick over all
+  occurrences); each run of bytes they cover becomes one
+  `<concealed by WireVault>`, so two values that overlap or follow each
+  other directly give one marker and no part of either shows. Of each read
+  only the longest tail that is a proper prefix of a value is held back,
+  and at the end of the stream written masked if it is a whole value; see
+  the [spike](spikes/cli.md#3-masking-in-run-across-buffer-boundaries).
+  Shorter values and lines are not masked: one warning on stderr names
+  their count, never them. Limits: a value the command transforms (base64,
+  JSON or URL escaping, a line break inserted, upper case) is not
+  recognised; and as the command writes into pipes, programs that check
+  `isatty` change their output (colours, prompts). `--no-masking` hands it
+  the terminal unmasked. `run` waits for both pipes to close, so a
+  background process that keeps them open keeps `run` waiting.
 - **`wirevault inject [-i <template>] [-o <file>] [--force]`** replaces
   each `{{ wv://… }}` (blanks inside the braces allowed) of the template
   (default stdin) with its value by the rules of `run`; other `{{ … }}`
   stay. All references resolve before anything is written; an error names
-  the template line. With `-o` the file is created with mode 0600 (Unix):
+  the template line, as does a `{{ wv://` without a closing `}}` (exit
+  code 2). With `-o` the file is created with mode 0600 (Unix):
   an existing file is exit code 2 before any request unless `--force`;
   the content goes to a temp file beside it (0600), then is renamed over
   it, so a failure leaves neither part of it nor a temp file, and with
