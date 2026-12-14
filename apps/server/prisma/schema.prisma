@@ -71,21 +71,24 @@ model User {
 /// `service_token_expiry_check`). Only the SHA-256 of the token (of its
 /// `authKey` for `token`) is stored.
 model ServiceToken {
-  id         String    @id @default(uuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  kind       String    @db.VarChar(8)
-  tokenHash  Bytes     @unique @db.Binary(32)
-  expiresAt  DateTime?
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind        String    @db.VarChar(8)
+  tokenHash   Bytes     @unique @db.Binary(32)
+  expiresAt   DateTime?
   /// `token` only: the service account's private key sealed with the
   /// token's `wrapKey`.
-  wrappedKey String?   @db.Text
+  wrappedKey  String?   @db.Text
   /// A label the managers give the token.
-  name       String?   @db.Text
-  revokedAt  DateTime?
-  createdAt  DateTime  @default(now())
+  name        String?   @db.Text
+  /// `token` only: the owner or admin who made it (no FK: it outlives
+  /// them); their departure or demotion revokes it.
+  createdById String?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
   /// `token` only: the sessions signed in with it.
-  sessions   Session[]
+  sessions    Session[]
 
   @@index([userId])
 }
@@ -194,20 +197,23 @@ model InstanceInvite {
 /// A user's key pair: the public half in the clear, the private half only
 /// inside the wraps below.
 model UserKeys {
-  userId       String   @id
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  keyId        Int      @default(1)
-  algorithm    String   @default("x25519") @db.VarChar(32)
-  publicKey    Bytes    @db.Binary(32)
+  userId       String    @id
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyId        Int       @default(1)
+  algorithm    String    @default("x25519") @db.VarChar(32)
+  publicKey    Bytes     @db.Binary(32)
   /// The user data key wrapped to this key (`wirevault/user-data-key/v1`);
   /// null: derived from the private key (HKDF).
-  dataKeyWrap  String?  @db.Text
-  createdAt    DateTime @default(now())
+  dataKeyWrap  String?   @db.Text
+  createdAt    DateTime  @default(now())
   /// Automation accounts only: the private key wrapped to the org key
   /// `orgWrapKeyId`, so that owners and admins can seal it to new tokens;
   /// null once no holder of the org key could re-wrap it (orphaned rekey).
-  orgWrap      String?  @db.Text
+  orgWrap      String?   @db.Text
   orgWrapKeyId Int?
+  /// Automation accounts only: a manager who could open this key left or
+  /// was demoted (first time); recreate the account.
+  keyExposedAt DateTime?
 }
 
 /// A key pair that is not the active one: `pending` (at most one per account,

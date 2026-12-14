@@ -6,6 +6,7 @@ import { record } from 'services/AuditService';
 import {
 	isManager,
 	join,
+	managerLeft,
 	orgKeyLost,
 	requestOrgKey,
 } from 'services/OrgService';
@@ -33,7 +34,14 @@ type Team = { id: string; organizationId: string };
 /// What caused a change: an event (with its id and, for
 /// `membership.revoked`, its `at`), a sign-in, or the end of the read-only
 /// time (`reason`).
-export type Source = { eventId?: string; at?: Date; reason?: string };
+/// `temporary`: a dormancy that passes (`account.suspended`, the end of the
+/// read-only time); it leaves automation tokens alone.
+export type Source = {
+	eventId?: string;
+	at?: Date;
+	reason?: string;
+	temporary?: boolean;
+};
 
 const audited = (source: Source) => ({
 	source: 'wirecloud',
@@ -253,9 +261,11 @@ export async function alignRole(
 	const orgId = member.organizationId;
 	await tx.member.update({ where: { id: member.id }, data: { role } });
 	if (isManager(member.role) && !isManager(role)) {
-		if (await tx.orgKeyGrant.count({ where: { memberId: member.id } })) {
-			await orgKeyLost(tx, orgId);
-		}
+		const held = await tx.orgKeyGrant.count({
+			where: { memberId: member.id },
+		});
+		if (held) await orgKeyLost(tx, orgId);
+		await managerLeft(tx, member, held > 0);
 		await retireWraps(tx, member, await wrapsOutsideTeams(tx, member));
 	} else if (!isManager(member.role) && isManager(role)) {
 		await requestOrgKey(tx, orgId, member.id);
@@ -314,8 +324,15 @@ export async function revokeMembership(
 		member,
 		teams.map((t) => t.id)
 	);
-	if (await tx.orgKeyGrant.count({ where: { memberId: member.id } })) {
-		await orgKeyLost(tx, orgId);
+	const held = await tx.orgKeyGrant.count({ where: { memberId: member.id } });
+	if (held) await orgKeyLost(tx, orgId);
+	// A manager who left for good: not for a suspension or the end of the
+	// read-only time, which pass (and the org is unreadable meanwhile).
+	const { role } = await tx.member.findUniqueOrThrow({
+		where: { id: member.id },
+	});
+	if (isManager(role) && !source.temporary) {
+		await managerLeft(tx, member, held > 0);
 	}
 	await exposeVaults(tx, {
 		grants: { some: { granteeType: 'member', granteeId: member.id } },

@@ -380,7 +380,7 @@ async function apply(
 				await revokeMembership(
 					tx,
 					{ ...member, dormantAt: null },
-					source
+					{ ...source, temporary: event.type === 'account.suspended' }
 				);
 			}
 			await forgetRevocations(tx, {
@@ -656,6 +656,7 @@ export async function expireReadOnly(now = new Date()): Promise<number> {
 				for (const member of members) {
 					await revokeMembership(tx, member, {
 						reason: READ_ONLY_EXPIRED,
+						temporary: true,
 					});
 				}
 				return members.length;

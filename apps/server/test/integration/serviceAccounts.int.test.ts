@@ -945,46 +945,107 @@ test('a token keeps its 5 newest sessions', async () => {
 	}
 });
 
-test('when a holder loses the org key, every automation token of the org ends', async () => {
-	const sa = await signedIn();
-	const other = await account('other');
-	const otherOrg = await createOrg(other);
-	await setKeys(other, otherOrg);
-	const elsewhere = await signedIn(other, otherOrg);
-	const admin = await account('admin');
-	const adminId = await join(owner, orgId, admin, 'admin');
-	await setMembershipKey(admin, orgId, pub(5));
-	await grantOrgKeys(owner);
+/// An admin of the org who holds the org key (or, with `holdsKey` false,
+/// waits for it), with a fresh session.
+async function admin(name: string, holdsKey = true) {
+	const who = await account(name);
+	const id = await join(owner, orgId, who, 'admin');
+	await setMembershipKey(who, orgId, pub(5));
+	if (holdsKey) await grantOrgKeys(owner);
+	return { who, id };
+}
 
-	expect((await removeMember(owner, orgId, adminId)).statusCode).toBe(200);
+/// A token of `accountId` made by `by`, with a session.
+async function tokenBy(by: Who, accountId: string) {
+	const token = newToken();
+	expect(
+		(await createToken(by, orgId, accountId, token.body)).statusCode
+	).toBe(201);
+	const opened = await tokenSession(token.signIn);
+	return { token, session: opened.json<{ token: string }>().token };
+}
 
+const revoked = async (tokenId: string) =>
+	(await prisma.serviceToken.findUniqueOrThrow({ where: { id: tokenId } }))
+		.revokedAt !== null;
+const exposed = async (accountId: string) =>
+	(await prisma.userKeys.findUniqueOrThrow({ where: { userId: accountId } }))
+		.keyExposedAt !== null;
+
+test('a departing admin ends only the tokens they made, and flags the keys they could open', async () => {
+	const a = await admin('anna');
+	const b = await admin('ben');
+	const first = await createServiceAccount(owner, orgId);
+	const second = await createServiceAccount(b.who, orgId);
+	const ofA = await tokenBy(a.who, first.id);
+	const ofB = await tokenBy(b.who, first.id);
+
+	expect((await removeMember(owner, orgId, a.id)).statusCode).toBe(200);
+
+	expect(await revoked(ofA.token.id)).toBe(true);
+	expect(await revoked(ofB.token.id)).toBe(false);
 	expect(
-		await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })
-	).toMatchObject({ stale: true });
-	expect(
-		await prisma.serviceToken.findUniqueOrThrow({
-			where: { id: sa.token.id },
-		})
-	).toMatchObject({ revokedAt: expect.any(Date) });
-	expect(
-		codeOf(await serviceCall(sa.session, 'GET', '/api/v1/sync'))
+		codeOf(await serviceCall(ofA.session, 'GET', '/api/v1/sync'))
 	).toEqual([401, 'A-NA']);
-	expect(codeOf(await tokenSession(sa.token.signIn))).toEqual([
-		401,
-		'SA-TOK',
-	]);
-	const [audit] = await prisma.auditEvent.findMany({
+	expect(
+		(await serviceCall(ofB.session, 'GET', '/api/v1/sync')).statusCode
+	).toBe(200);
+	const audits = await prisma.auditEvent.findMany({
 		where: { orgId, action: 'service_account.token.revoke' },
 	});
-	expect(audit).toMatchObject({
-		actorUserId: null,
-		targetId: sa.id,
-		data: { tokenId: sa.token.id, reason: 'org-key-lost' },
-	});
-	// Another org's tokens stay.
+	expect(audits).toMatchObject([
+		{
+			actorUserId: null,
+			targetId: first.id,
+			data: { tokenId: ofA.token.id, reason: 'creator-left' },
+		},
+	]);
+	// Anna held the org key: every org-wrapped account key is exposed.
+	const listed = await api('GET', base(), owner);
 	expect(
-		(await serviceCall(elsewhere.session, 'GET', '/api/v1/sync')).statusCode
-	).toBe(200);
+		listed
+			.json<{ keyExposedAt: string | null }[]>()
+			.map((x) => x.keyExposedAt)
+	).toEqual([expect.any(String), expect.any(String)]);
+	expect(await exposed(second.id)).toBe(true);
+});
+
+test('a demotion ends the tokens the admin made', async () => {
+	const a = await admin('anna');
+	const { id } = await createServiceAccount(owner, orgId);
+	const ofA = await tokenBy(a.who, id);
+	const ofOwner = await tokenBy(owner, id);
+
+	const demoted = await auth('organization/update-member-role', owner, {
+		memberId: a.id,
+		role: 'member',
+		organizationId: orgId,
+	});
+	expect(demoted.statusCode).toBe(200);
+
+	expect(await revoked(ofA.token.id)).toBe(true);
+	expect(await revoked(ofOwner.token.id)).toBe(false);
+	expect(await exposed(id)).toBe(true);
+});
+
+test('an admin still waiting for the org key ends the tokens and flags the accounts they made when leaving', async () => {
+	const c = await admin('carl', false);
+	expect(await prisma.orgKeyGrant.count({ where: { memberId: c.id } })).toBe(
+		0
+	);
+	const theirs = await createServiceAccount(c.who, orgId);
+	const other = await createServiceAccount(owner, orgId);
+	const ofC = await tokenBy(c.who, theirs.id);
+
+	expect((await removeMember(owner, orgId, c.id)).statusCode).toBe(200);
+
+	expect(await revoked(ofC.token.id)).toBe(true);
+	expect(await exposed(theirs.id)).toBe(true);
+	// Without the org key they could not open the others.
+	expect(await exposed(other.id)).toBe(false);
+	expect(
+		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })).stale
+	).toBe(false);
 });
 
 const rekey = (wraps?: { accountId: string; envelope: string }[]) =>
