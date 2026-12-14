@@ -2829,7 +2829,10 @@ session.
   Each command syncs, then writes as the web app does (`stores/items.ts`),
   with the same core functions. The vault needs the role `write` or
   `manage` (else exit code 6 before any write); a `403` of the server is
-  exit code 6 too. A vault whose key is being rotated takes new content
+  exit code 6 too. So is a vault WireCloud suspended (the private area
+  by `wirecloud.privateSuspended`, an org vault by its org's
+  `wirecloud.suspended`, as the web app's `canWrite`), before any write;
+  a `409 WC-SUS` of the server is exit code 6 as well. A vault whose key is being rotated takes new content
   only under the new key, and only once its link opened (`writeKey`);
   otherwise, and for an item not moved to the new key yet, nothing is
   written (exit code 1; the web app moves the item first). Data vaults
@@ -2845,7 +2848,10 @@ session.
   `number`, `multiline`, `totp`, `reference`, `date`, `monthYear`,
   `boolean`, `address`, `sshKey`; `select` needs options, so not here).
   The value `-` is read from a hidden prompt on a terminal, or else from
-  stdin (one line break at its end dropped; only one such value per call);
+  stdin (one line break at its end dropped; only one such value per call).
+  The prompt reads one line, so a multi-line value (`sshKey`, `multiline`)
+  must be piped (`--field key=- < id_ed25519`) or come via `--json`; `-`
+  for such a field on a terminal is exit 2;
   a `concealed`, `totp` or `sshKey` value given on the command line is
   written with a warning on stderr. `--json <file>` (`-`: stdin) instead
   of `--field` takes a JSON object of `"<name>[:<type>]": <value>`. Values

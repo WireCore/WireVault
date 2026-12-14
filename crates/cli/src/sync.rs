@@ -19,6 +19,22 @@ pub struct SyncDto {
     pub vaults: Vec<VaultDto>,
     pub items: Vec<ItemDto>,
     pub orgs: Vec<OrgDto>,
+    /// Only in the WireCloud mode.
+    #[serde(default)]
+    pub wirecloud: Option<WirecloudDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WirecloudDto {
+    #[serde(default)]
+    pub private_suspended: bool,
+}
+
+#[derive(Deserialize)]
+pub struct OrgWirecloudDto {
+    #[serde(default)]
+    pub suspended: bool,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +91,9 @@ pub struct OrgDto {
     pub membership: MembershipDto,
     #[serde(default)]
     pub teams: Vec<TeamDto>,
+    /// Only for an org WireCloud manages.
+    #[serde(default)]
+    pub wirecloud: Option<OrgWirecloudDto>,
 }
 
 #[derive(Deserialize)]
@@ -117,7 +136,7 @@ pub struct TeamDto {
 }
 
 /// A vault the chain opened.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Vault {
     pub id: String,
     /// `None` if the name does not open: the items still do.
@@ -133,6 +152,9 @@ pub struct Vault {
     /// runs, or the link to the new key opened (`writable` in
     /// `stores/items.ts`).
     pub writable: bool,
+    /// WireCloud suspended the private area or the org: read-only
+    /// (`suspended` in `stores/items.ts`).
+    pub suspended: bool,
 }
 
 /// What a sync gives: vaults, their keys, and the sealed items.
@@ -277,6 +299,15 @@ impl View {
                 key_version: v.key_version,
                 // Rotating and linked: the new key and the old one.
                 writable: v.rotating.is_none() || keys.len() == 2,
+                suspended: dto.wirecloud.as_ref().is_some_and(|w| match org_id {
+                    Some(o) => dto
+                        .orgs
+                        .iter()
+                        .find(|org| org.id == o)
+                        .and_then(|org| org.wirecloud.as_ref())
+                        .is_some_and(|w| w.suspended),
+                    None => w.private_suspended,
+                }),
             });
             opened.insert(v.id.clone(), keys);
         }
@@ -539,6 +570,50 @@ mod tests {
         let view = View::open(serde_json::from_value(dto).unwrap(), &unlocked);
         assert_eq!(view.vaults()[0].name.as_deref(), Some("CI"));
         assert_eq!(view.open_item("i1").unwrap().title, "Deploy key");
+    }
+
+    /// `suspended` as in `stores/items.ts`: only in the WireCloud mode; an
+    /// org vault by its org's flag, a private one by `privateSuspended`.
+    #[test]
+    fn wirecloud_suspension_follows_the_web_apps_rule() {
+        let account = [0x51u8; 32];
+        let membership = [0x52u8; 32];
+        let (private, shared) = ([0x53u8; 32], [0x54u8; 32]);
+        let open = |wirecloud: Value, org_suspended: Value| {
+            let dto = json!({
+                "orgs": [{
+                    "id": "o1", "name": "Acme", "orgKey": null, "teams": [],
+                    "wirecloud": org_suspended,
+                    "membership": { "memberId": "m1", "key": {
+                        "keyId": 1, "publicKey": public(&membership),
+                        "privateWrap": org::wrap_membership_key(&membership, &public_key_of(&account), UID, "o1", 1).unwrap()
+                    }}
+                }],
+                "vaults": [
+                    vault("v-private", "user", None, None, &private, &account, "Private"),
+                    vault("v-org", "member", Some("o1"), None, &shared, &membership, "Shared"),
+                ],
+                "items": [],
+                "wirecloud": wirecloud
+            });
+            let view = View::open(
+                serde_json::from_value(dto).unwrap(),
+                &Unlocked::user(UID.into(), Zeroizing::new(account)),
+            );
+            view.vaults()
+                .iter()
+                .map(|v| v.suspended)
+                .collect::<Vec<_>>()
+        };
+        let org = |suspended: bool| json!({ "managed": true, "suspended": suspended });
+        // Self-hosted: no `wirecloud`, never suspended.
+        assert_eq!(open(Value::Null, Value::Null), [false, false]);
+        assert_eq!(open(Value::Null, org(true)), [false, false]);
+        let private_flag = |on: bool| json!({ "privateSuspended": on, "privateLimits": {} });
+        assert_eq!(open(private_flag(true), org(false)), [true, false]);
+        assert_eq!(open(private_flag(false), org(true)), [false, true]);
+        // An org WireCloud does not manage: not suspended.
+        assert_eq!(open(private_flag(false), Value::Null), [false, false]);
     }
 
     #[test]

@@ -36,13 +36,42 @@ struct Request {
     body: String,
 }
 
-/// The login `Mail` (username `alice`, password `old`) in the private vault
-/// `Private` (role `write`) at `revision`, as the server holds it.
+/// The content of `Mail` as a later client wrote it: unknown keys on the
+/// item, a section, a field and inside a passkey's value, a field of an
+/// unknown type with a `null` value and one without a value.
+fn stored() -> Value {
+    let vector: Value = serde_json::from_str(include_str!(
+        "../../core/tests/vectors/item-match-passkey.json"
+    ))
+    .unwrap();
+    let mut passkey = vector["item"]["sections"][0]["fields"][4].clone();
+    assert_eq!(passkey["type"], "passkey");
+    passkey["value"]["transports"] = json!(["usb", "nfc"]);
+    let field = |id: &str, kind: &str, role: Value, value: &str| json!({ "id": id, "type": kind, "role": role, "label": null, "value": value });
+    let mut username = field("username", "text", json!("username"), "alice");
+    username["hint"] = json!("work account");
+    json!({
+        "type": "login", "templateVersion": 1, "title": "Mail",
+        "future": { "pinned": [1, 2] },
+        "sections": [{
+            "id": "main", "label": null, "collapsed": true,
+            "fields": [
+                username,
+                field("password", "concealed", json!("password"), "old"),
+                field("url", "url", Value::Null, "https://mail.example"),
+                passkey,
+                { "id": "f-null", "type": "hologram", "role": null, "label": "Later", "value": null },
+                { "id": "f-bare", "type": "hologram", "role": null, "label": "Bare" }
+            ]
+        }]
+    })
+}
+
+/// The login `Mail` (username `alice`, password `old`, see [`stored`]) in
+/// the private vault `Private` (role `write`) at `revision`, as the server
+/// holds it.
 fn mail(revision: u32, change: impl FnOnce(&mut Item)) -> Value {
-    let mut it = item::new_item("login").unwrap();
-    it.title = "Mail".into();
-    set(&mut it, "username", "alice");
-    set(&mut it, "password", "old");
+    let mut it: Item = serde_json::from_value(stored()).unwrap();
     change(&mut it);
     json!({
         "id": "i1", "vaultId": "v1",
@@ -80,12 +109,24 @@ fn sync_body() -> String {
     .to_string()
 }
 
+/// WireCloud suspended the private area: every private vault is read-only.
+fn suspended_sync_body() -> String {
+    let mut body: Value = serde_json::from_str(&sync_body()).unwrap();
+    body["wirecloud"] = json!({ "privateSuspended": true, "privateLimits": {}, "refusedOrgs": [] });
+    body.to_string()
+}
+
 /// How the stub answers a `PUT /items/i1`, by how many came before it.
 type Put = fn(usize) -> (u16, String);
 
 /// A stub at `127.0.0.1:<port>`: the sync, creates, `put` for edits, the
 /// trash. Every request goes to the receiver.
 fn stub(put: Put) -> (String, mpsc::Receiver<Request>) {
+    stub_with(sync_body, put)
+}
+
+/// [`stub`] with another sync.
+fn stub_with(sync: fn() -> String, put: Put) -> (String, mpsc::Receiver<Request>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let (seen, requests) = mpsc::channel();
@@ -124,7 +165,7 @@ fn stub(put: Put) -> (String, mpsc::Receiver<Request>) {
                 (401, r#"{"code":"A-NA"}"#.to_owned())
             } else {
                 match (method.as_str(), path.as_str()) {
-                    ("GET", "/api/v1/sync") => (200, sync_body()),
+                    ("GET", "/api/v1/sync") => (200, sync()),
                     ("POST", "/api/v1/vaults/v1/items") => (201, r#"{"revision":1}"#.into()),
                     ("PUT", "/api/v1/items/i1") => put(puts.fetch_add(1, Ordering::SeqCst)),
                     ("POST", "/api/v1/items/i1/trash") => (200, r#"{"revision":2}"#.into()),
@@ -217,11 +258,17 @@ fn value<'a>(it: &'a Item, id: &str) -> &'a Value {
 
 /// The item a `PUT /items/i1` body seals, opened with the item key.
 fn opened(body: &str) -> Item {
+    serde_json::from_value(opened_json(body)).unwrap()
+}
+
+/// The JSON a `PUT /items/i1` body seals, as it is: nothing parsed away.
+fn opened_json(body: &str) -> Value {
     let body: Value = serde_json::from_str(body).unwrap();
     assert_eq!(body["schemaVersion"], 1);
     assert_eq!(body.as_object().unwrap().len(), 2, "{body}");
     let json = cv::open_item_blob(&ITEM_KEY, body["data"].as_str().unwrap(), "i1", 1, 1).unwrap();
-    item::parse(&json).unwrap()
+    item::parse(&json).unwrap();
+    serde_json::from_slice(&json).unwrap()
 }
 
 fn ok_put(_: usize) -> (u16, String) {
@@ -379,6 +426,11 @@ fn an_edit_changes_only_its_fields_with_if_match() {
     assert_eq!(it.title, "Mail 2");
     assert_eq!(value(&it, "password"), "new-pass");
     assert_eq!(value(&it, "username"), "alice");
+    // Everything else as stored, unknown keys, types and the passkey too.
+    let mut expected = stored();
+    expected["title"] = json!("Mail 2");
+    expected["sections"][0]["fields"][1]["value"] = json!("new-pass");
+    assert_eq!(opened_json(&put.body), expected);
 
     // The fields as JSON on stdin: one set, one added.
     let out = wirevault(
@@ -509,6 +561,37 @@ fn delete_moves_to_the_trash_with_if_match_and_needs_yes_without_a_terminal() {
         ),
         ("POST", "/api/v1/items/i1/trash", Some("\"1\""), "{}")
     );
+}
+
+#[test]
+fn a_vault_wirecloud_suspended_is_exit_6_with_only_the_sync_sent() {
+    let (origin, seen) = stub_with(suspended_sync_body, ok_put);
+    let home = home("suspended", &origin);
+    for args in [
+        &[
+            "item", "create", "--vault", "Private", "--type", "note", "--title", "N",
+        ][..],
+        &["item", "edit", "i1", "--title", "X"],
+        &["item", "delete", "i1", "--yes"],
+    ] {
+        let out = wirevault(&home, args, None);
+        assert_eq!(out.status.code(), Some(6), "{args:?}");
+        assert!(
+            text(&out.stderr).contains("WireCloud suspended"),
+            "{args:?}"
+        );
+        let sent: Vec<_> = requests(&seen).into_iter().map(|r| r.path).collect();
+        assert_eq!(sent, ["/api/v1/sync"], "{args:?}");
+    }
+}
+
+#[test]
+fn a_server_409_wc_sus_is_exit_6() {
+    let (origin, _seen) = stub(|_| (409, r#"{"code":"WC-SUS"}"#.into()));
+    let home = home("wc-sus", &origin);
+    let out = wirevault(&home, &["item", "edit", "i1", "--title", "X"], None);
+    assert_eq!(out.status.code(), Some(6));
+    assert!(text(&out.stderr).contains("WireCloud suspended"));
 }
 
 #[test]

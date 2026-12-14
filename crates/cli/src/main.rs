@@ -220,7 +220,9 @@ struct FieldArgs {
     /// `<name>=<value>` sets the field with that id or label;
     /// `<name>:<type>=<value>` adds a field labelled `<name>`. A value `-`
     /// is read from a hidden prompt, or from stdin when that is no
-    /// terminal: never put a secret on the command line. Repeatable.
+    /// terminal: never put a secret on the command line. The prompt reads
+    /// one line: pipe a multi-line value (`sshKey`, `multiline`) in, e.g.
+    /// `--field key=- < id_ed25519`, or use --json. Repeatable.
     #[arg(long = "field", value_name = "NAME[:TYPE]=VALUE")]
     field: Vec<String>,
     /// The fields as a JSON object of `"<name>[:<type>]": <value>` from a
