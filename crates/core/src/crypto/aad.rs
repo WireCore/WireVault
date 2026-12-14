@@ -163,6 +163,29 @@ pub fn biometric_unlock(origin: &str, user_id: &str) -> Vec<u8> {
     )
 }
 
+/// An automation account key sealed for one service token.
+pub fn service_token(token_id: &str) -> Vec<u8> {
+    encode("wirevault/service-token/v1", &[token_id.as_bytes()])
+}
+
+/// An automation account key wrapped to the org key `org_key_id`. The
+/// account id does not exist yet when the creating client wraps it.
+pub fn service_account_key(org_id: &str, org_key_id: u32) -> Vec<u8> {
+    encode(
+        "wirevault/service-account-key/v1",
+        &[org_id.as_bytes(), &org_key_id.to_be_bytes()],
+    )
+}
+
+/// An automation account's membership key wrapped to its account key; like
+/// `membership_key`, but without the user id, which the server assigns later.
+pub fn service_membership_key(org_id: &str, key_id: u32) -> Vec<u8> {
+    encode(
+        "wirevault/service-membership-key/v1",
+        &[org_id.as_bytes(), &key_id.to_be_bytes()],
+    )
+}
+
 pub fn export(version: u32) -> Vec<u8> {
     encode("wirevault/export/v1", &[&version.to_be_bytes()])
 }

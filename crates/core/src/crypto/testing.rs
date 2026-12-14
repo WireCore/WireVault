@@ -91,3 +91,14 @@ pub fn seal_export_unchecked(
     crate::export::seal_file(password, payload, params, [7; 16], &[9; 24])
         .expect("fixed inputs are valid")
 }
+
+/// A service token with a fixed secret and nonce.
+pub fn new_service_token_with(
+    account_key: &[u8; 32],
+    token_id: &str,
+    secret: &[u8; 32],
+    nonce: &[u8; 24],
+) -> super::service::NewServiceToken {
+    super::service::new_service_token_with(account_key, token_id, secret, nonce)
+        .expect("fixed vector inputs are valid")
+}

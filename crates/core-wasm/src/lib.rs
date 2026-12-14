@@ -4,6 +4,7 @@
 mod extension;
 mod handles;
 mod org;
+mod service;
 mod team;
 mod transfer;
 mod vault;
