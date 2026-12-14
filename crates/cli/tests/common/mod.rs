@@ -3,7 +3,8 @@
 //! (username `ci`, password [`SECRET`]) and the SSH key `Deploy` (private
 //! key [`PRIVATE_KEY`]), plus an item that does not open. With the session
 //! token as bearer it also answers the leak check for SHA-1 prefix `5BAA6`
-//! and `GET /sessions`. [`Server::Standalone`] serves a user's sync instead
+//! and `GET /keys/me`; `GET /sessions` is `403 PV-SVC` for the token
+//! session, as on the server. [`Server::Standalone`] serves a user's sync instead
 //! ([`standalone_sync_body`]), [`Server::Mcp`] the MCP tests' ([`mcp_sync_body`]).
 #![allow(dead_code)]
 
@@ -269,8 +270,14 @@ pub enum Server {
     ExpiresSoon,
     /// As `Live`, but the sign-in names no `expiresAt`.
     NoExpiry,
-    /// As `Live`, then the token is revoked: `401 A-NA` for `GET /sessions`.
+    /// As `Live`, then the token is revoked: `401 A-NA` for `GET /keys/me`.
     RevokedLater,
+    /// The first sign-in is `429 RL` with `Retry-After: 1`, then as `Live`.
+    LimitedOnce,
+    /// Every sign-in is `429 RL`, without `Retry-After`.
+    Limited,
+    /// A server without service tokens: `404` at sign-in.
+    Old,
     /// A standalone user's session (`SESSION_TOKEN`) with
     /// [`standalone_sync_body`].
     Standalone,
@@ -283,6 +290,7 @@ pub enum Server {
 pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) {
     let v = vector();
     let auth_key = B64URL.encode(bytes32(&v, "auth_key_hex"));
+    let mut sign_ins = 0;
     for stream in listener.incoming() {
         let mut stream = stream.unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -313,9 +321,24 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
         let body = String::from_utf8(body).unwrap();
         let _ = seen.send(format!("{method} {path} {body}"));
         let signed_in = bearer == SESSION_TOKEN;
+        let mut extra = "";
+        if path == "/api/v1/service/token-session" {
+            sign_ins += 1;
+        }
         let (status, answer) = match (method.as_str(), path.as_str(), server) {
             ("POST", "/api/v1/service/token-session", Server::Expired) => {
                 ("401 Unauthorized", r#"{"code":"SA-TOK"}"#.into())
+            }
+            ("POST", "/api/v1/service/token-session", Server::Old) => (
+                "404 Not Found",
+                r#"{"message":"Route POST:/api/v1/service/token-session not found","error":"Not Found","statusCode":404}"#.into(),
+            ),
+            ("POST", "/api/v1/service/token-session", Server::Limited) => {
+                ("429 Too Many Requests", r#"{"code":"RL"}"#.into())
+            }
+            ("POST", "/api/v1/service/token-session", Server::LimitedOnce) if sign_ins == 1 => {
+                extra = "retry-after: 1\r\n";
+                ("429 Too Many Requests", r#"{"code":"RL"}"#.into())
             }
             ("POST", "/api/v1/service/token-session", _) => {
                 let sent: Value = serde_json::from_str(&body).unwrap();
@@ -349,10 +372,19 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
                 ("201 Created", r#"{"revision":1}"#.into())
             }
             ("GET", "/api/v1/sync", _) if signed_in => ("200 OK", sync_body()),
-            ("GET", "/api/v1/sessions", Server::RevokedLater) => {
+            ("GET", "/api/v1/keys/me", Server::RevokedLater) => {
                 ("401 Unauthorized", r#"{"code":"A-NA"}"#.into())
             }
-            ("GET", "/api/v1/sessions", _) if signed_in => ("200 OK", "[]".into()),
+            ("GET", "/api/v1/keys/me", _) if signed_in => {
+                ("200 OK", r#"{"keyId":1,"publicKey":"","wraps":[]}"#.into())
+            }
+            ("GET", "/api/v1/sessions", Server::Standalone | Server::Mcp) if signed_in => {
+                ("200 OK", "[]".into())
+            }
+            // Not on the automation session's route list.
+            ("GET", "/api/v1/sessions", _) if signed_in => {
+                ("403 Forbidden", r#"{"code":"PV-SVC"}"#.into())
+            }
             ("GET", "/api/v1/breach/range/5BAA6", _) if signed_in => ("200 OK", RANGE_5BAA6.into()),
             ("GET", p, _) if signed_in && p.starts_with("/api/v1/breach/range/") => {
                 ("200 OK", "0018A45C4D1DEF81644B54AB7F969B88D65:0\r\n".into())
@@ -368,7 +400,7 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
         };
         let _ = write!(
             stream,
-            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n{answer}",
             answer.len()
         );
     }

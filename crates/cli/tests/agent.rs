@@ -197,23 +197,29 @@ fn lists_only_the_named_key_signs_refuses_changes_and_ends_on_sigterm() {
     }
     assert_eq!(roundtrip(&mut client, &message(11, &[])), want[4..]);
 
-    let data = b"signed through the CLI's agent";
-    let answer = roundtrip(&mut client, &sign_request(&blob, data, 0));
-    assert_eq!(answer[0], 14);
-    assert!(agent_verify(&blob, data, &answer[5..]));
+    // The live token keeps signing: the check before each signature uses a
+    // route of the automation session (the stub refuses `GET /sessions`).
+    for data in [&b"signed through the CLI's agent"[..], b"and again"] {
+        let answer = roundtrip(&mut client, &sign_request(&blob, data, 0));
+        assert_eq!(answer[0], 14);
+        assert!(agent_verify(&blob, data, &answer[5..]));
+    }
 
     kill(Pid::from_raw(agent.child.id() as i32), Signal::SIGTERM).unwrap();
     let (code, stderr) = agent.ended(Duration::from_secs(10));
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stderr.contains("signed with \"Deploy\""), "{stderr}");
+    assert!(!stderr.contains("cannot check"), "{stderr}");
+    assert!(!stderr.contains("warning"), "{stderr}");
     assert!(!agent.socket.exists());
     assert_eq!(
         requests(&seen),
         [
             "POST /api/v1/service/token-session",
             "GET /api/v1/sync",
-            // Before the signature.
-            "GET /api/v1/sessions",
+            // Before each signature.
+            "GET /api/v1/keys/me",
+            "GET /api/v1/keys/me",
             "DELETE /api/v1/sessions/sess-1"
         ]
     );

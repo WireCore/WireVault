@@ -85,8 +85,19 @@ pub fn sign_in(token: &str, server: &str) -> Result<TokenSession, Error> {
     let auth_key = Zeroizing::new(B64URL.encode(auth_key.as_slice()));
     let body = json!({ "tokenId": token_id, "authKey": auth_key.as_str() });
     let opened: Opened = Api::new(server, None)
-        .json("POST", "/api/v1/service/token-session", Some(&body))
-        .map_err(ended)?;
+        .json_retrying("POST", "/api/v1/service/token-session", Some(&body))
+        .map_err(|e| match e {
+            // An old server without the route: not a missing reference.
+            Error::Http { status: 404, .. } => Error::Other(
+                "the server does not support service tokens (update the server)".into(),
+            ),
+            Error::Http { status: 429, .. } => Error::Other(
+                "too many sign-ins with service tokens (60 a minute per token); \
+                 sign in less often, e.g. one `wirevault run` or `inject` per CI step"
+                    .into(),
+            ),
+            other => ended(other),
+        })?;
     let session = Session {
         api: Api::new(server, Some(&opened.token)),
         id: opened.session_id,
@@ -106,13 +117,14 @@ impl TokenSession {
         sync::sync(&self.session.api, &self.unlocked).map_err(ended)
     }
 
-    /// Asks the server whether the session still holds (`GET /sessions`):
-    /// a `401` is [`Error::SignedOut`] naming the token.
+    /// Asks the server whether the session still holds (`GET /keys/me`, one
+    /// of the routes an automation session may call): a `401` is
+    /// [`Error::SignedOut`] naming the token.
     pub fn check(&self) -> Result<(), Error> {
         self.session
             .api
             .with_timeout(CHECK_TIMEOUT)
-            .call("GET", "/api/v1/sessions", None)
+            .call("GET", "/api/v1/keys/me", None)
             .map(drop)
             .map_err(ended)
     }

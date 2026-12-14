@@ -23,7 +23,11 @@ fn home(name: &str) -> PathBuf {
 }
 
 fn file(home: &Path, name: &str) -> PathBuf {
-    let digest = Sha256::digest(ORIGIN.as_bytes());
+    file_of(home, ORIGIN, name)
+}
+
+fn file_of(home: &Path, origin: &str, name: &str) -> PathBuf {
+    let digest = Sha256::digest(origin.as_bytes());
     let hash: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
     home.join("wirevault").join(format!("{name}-{hash}"))
 }
@@ -172,6 +176,33 @@ fn login_takes_a_compose_name_only_with_the_opt_in() {
     );
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("not a code"), "{stderr}");
+}
+
+#[test]
+fn a_stored_insecure_server_warns_on_every_call_that_reaches_it() {
+    // Kept from `login --insecure-http`; 0.0.0.0 is this machine on Linux,
+    // where nothing listens on port 1.
+    let origin = "http://0.0.0.0:1";
+    let home = home("insecure");
+    std::fs::write(
+        home.join("wirevault/config.json"),
+        format!(r#"{{"server":"{origin}"}}"#),
+    )
+    .unwrap();
+    let token = r#"{"token":"t.sig","sessionId":"s1","userId":"u1"}"#;
+    for args in [&["unlock", "--password-stdin"][..], &["logout"]] {
+        std::fs::write(file_of(&home, origin, "token"), token).unwrap();
+        let out = wirevault(&home, args, None);
+        let stderr = text(&out.stderr);
+        assert_eq!(
+            stderr
+                .matches("warning: http://0.0.0.0:1 is not encrypted; use https")
+                .count(),
+            1,
+            "{args:?}: {stderr}"
+        );
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
 }
 
 #[test]

@@ -182,9 +182,18 @@ pub fn check_server(input: &str, insecure_http: bool) -> Result<String, Error> {
         ))
     })?;
     if server.insecure {
-        eprintln!("warning: {} is not encrypted; use https", server.origin);
+        warn_insecure(&server.origin);
     }
     Ok(server.origin)
+}
+
+/// Once per process, for every call that talks to a plain `http` server
+/// other than this machine (the opt-in sticks with the stored server).
+fn warn_insecure(origin: &str) {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        eprintln!("warning: {origin} is not encrypted; use https");
+    }
 }
 
 /// Standard base64 of exactly 32 bytes, as the server sends keys.
@@ -362,6 +371,18 @@ fn exchange(
     if_match: Option<u32>,
     body: Option<&Value>,
 ) -> Result<(u16, String), Error> {
+    exchange_waiting(agent, method, url, bearer, if_match, body).map(|(s, _, text)| (s, text))
+}
+
+/// [`exchange`] with the answer's `Retry-After` in seconds, if any.
+fn exchange_waiting(
+    agent: &Agent,
+    method: &str,
+    url: &str,
+    bearer: Option<&str>,
+    if_match: Option<u32>,
+    body: Option<&Value>,
+) -> Result<(u16, Option<u64>, String), Error> {
     if STOP.load(Ordering::Relaxed) {
         return Err(Error::Other("stopped".into()));
     }
@@ -384,6 +405,10 @@ fn exchange(
     };
     let mut response = response.map_err(|e| failed(&e))?;
     let status = response.status().as_u16();
+    let wait = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok()?.trim().parse().ok());
     // ureq stops at 10 MB by default; the sync of a large account is more.
     let text = response
         .body_mut()
@@ -391,7 +416,7 @@ fn exchange(
         .limit(256 * 1024 * 1024)
         .read_to_string()
         .map_err(|e| failed(&e))?;
-    Ok((status, text))
+    Ok((status, wait, text))
 }
 
 /// The session of the provisioner: exchanged for the API token and proven
@@ -541,6 +566,9 @@ pub struct Api {
 impl Api {
     /// `server` is an origin from [`check_server`]; `token` the session's.
     pub fn new(server: &str, token: Option<&str>) -> Self {
+        if server_origin(server, true).is_some_and(|s| s.insecure) {
+            warn_insecure(server);
+        }
         Api {
             agent: agent_with(Some(user_agent()), CLI_TIMEOUT),
             server: server.to_owned(),
@@ -603,6 +631,30 @@ impl Api {
         body: Option<&Value>,
     ) -> Result<T, Error> {
         parse(&self.call(method, path, body)?, path)
+    }
+
+    /// [`Api::json`] for a sign-in: a rate limit (`429`) is tried once more,
+    /// after the server's `Retry-After` (at most 5 s) or else 2 s.
+    pub fn json_retrying<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<T, Error> {
+        let url = format!("{}{path}", self.server);
+        let token = self.token.as_deref().map(|t| t.as_str());
+        let mut answer = exchange_waiting(&self.agent, method, &url, token, None, body)?;
+        if answer.0 == 429 {
+            std::thread::sleep(Duration::from_secs(answer.1.map_or(2, |s| s.min(5))));
+            answer = exchange_waiting(&self.agent, method, &url, token, None, body)?;
+        }
+        match answer {
+            (200..=299, _, text) => parse(&text, path),
+            (401, ..) => Err(Error::SignedOut(
+                "the session has ended; run `wirevault login`".into(),
+            )),
+            (status, _, text) => Err(http_error(status, &text)),
+        }
     }
 
     /// The proof of possession of the account key for this session. A
