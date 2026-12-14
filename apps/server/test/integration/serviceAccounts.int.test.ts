@@ -412,6 +412,7 @@ test('token sign-in answers the session and the sealed key only for the right au
 	expect(opened.statusCode).toBe(201);
 	const answer = opened.json<{
 		token: string;
+		sessionId: string;
 		wrappedKey: string;
 		accountId: string;
 		orgId: string;
@@ -421,6 +422,7 @@ test('token sign-in answers the session and the sealed key only for the right au
 		'accountId',
 		'expiresAt',
 		'orgId',
+		'sessionId',
 		'token',
 		'wrappedKey',
 	]);
@@ -437,6 +439,7 @@ test('token sign-in answers the session and the sealed key only for the right au
 		where: { userId: id },
 	});
 	expect(session.serviceTokenId).toBe(token.id);
+	expect(answer.sessionId).toBe(session.id);
 	expect(session.expiresAt.getTime()).toBe(
 		new Date(answer.expiresAt).getTime()
 	);
