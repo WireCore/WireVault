@@ -149,7 +149,10 @@ fn no_app_forced_is_exit_3_with_the_hint() {
     let out = wirevault(&home, &["--mode", "desktop", "status"], &[]);
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(text(&out.stdout), "mode: desktop\n");
-    assert!(text(&out.stderr).contains("start the desktop app and enable the CLI socket"));
+    assert!(
+        text(&out.stderr)
+            .contains("start the desktop app and turn on its desktop integration (Settings)")
+    );
     // Unforced: standalone.
     let out = wirevault(&home, &["status"], &[]);
     assert!(text(&out.stdout).starts_with("mode: standalone\n"));

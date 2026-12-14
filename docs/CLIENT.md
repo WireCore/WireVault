@@ -2712,7 +2712,7 @@ session.
   unless `--mode standalone` or `--mode desktop` is given (they do not read
   it). `--mode desktop|standalone|token` forces one: forced, a
   desktop app that is not reachable or has the integration off is exit
-  code 3 ("start the desktop app and enable the CLI socket"), a locked one
+  code 3 ("start the desktop app and turn on its desktop integration (Settings)"), a locked one
   exit code 4 ("unlock the WireVault desktop app"), the token mode without
   `WIREVAULT_TOKEN` exit code 2. `wirevault status` names the mode and
   sends no request to a server: in the desktop mode the app's account, in
