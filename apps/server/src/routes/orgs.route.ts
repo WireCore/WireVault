@@ -140,6 +140,7 @@ export default (fastify: FastifyInstance) => {
 					keyVersion: number;
 					envelope: string;
 				}[];
+				serviceAccountWraps?: { accountId: string; envelope: string }[];
 			};
 		}
 	>(
@@ -198,6 +199,23 @@ export default (fastify: FastifyInstance) => {
 								properties: {
 									vaultId: { type: 'string', maxLength: 64 },
 									keyVersion: version,
+									envelope: wrapped,
+								},
+							},
+						},
+						// Automation account keys wrapped to the new org key.
+						serviceAccountWraps: {
+							type: 'array',
+							maxItems: 50,
+							items: {
+								type: 'object',
+								required: ['accountId', 'envelope'],
+								additionalProperties: false,
+								properties: {
+									accountId: {
+										type: 'string',
+										maxLength: 64,
+									},
 									envelope: wrapped,
 								},
 							},

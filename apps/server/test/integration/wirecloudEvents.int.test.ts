@@ -561,6 +561,7 @@ test('snapshot skips suspended orgs and service accounts', async () => {
 test('automation accounts are local: the snapshot, the read-only end and org.resumed leave them', async () => {
 	const alice = await person('alice', co('c1', 'owner'));
 	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
 	const service = await createServiceAccount(alice, orgId);
 	const token = newToken();
 	expect(
@@ -577,12 +578,13 @@ test('automation accounts are local: the snapshot, the read-only end and org.res
 		})
 	);
 	await deliver(event('org.suspended', { company: 'c1' }));
+	await deliver(event('org.resumed', { company: 'c1' }));
+	expect(await synced()).toBe(200);
+
+	await deliver(event('org.suspended', { company: 'c1' }));
 	expect(await expireReadOnly(new Date(Date.now() + 31 * DAY))).toBe(1);
 	expect((await memberRow(orgId, alice)).dormantAt).not.toBeNull();
-	await deliver(event('org.resumed', { company: 'c1' }));
-
 	expect((await memberRow(orgId, service)).dormantAt).toBeNull();
-	expect(await synced()).toBe(200);
 });
 
 test('same id twice is ignored', async () => {

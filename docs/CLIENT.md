@@ -2675,18 +2675,45 @@ all-members team or any other team (`403 SA-RO`). At most 50 per org
 (`409 SA-LIM`; the provisioner does not count). In `wirecloud` mode it is
 local like the provisioner: no seat of the `members` limit, and contracts,
 snapshots, `org.resumed` and the end of the read-only time leave it alone.
+Service accounts (provisioner and automation) do not count toward the
+plugin's limit of 100 members per org either: an org takes 100 people plus
+its service accounts.
 
 **Keys.** The creating client makes everything; the server never sees a
 private half or the token secret.
 
-| Key                     | Public half on the server      | Private half wrapped/sealed to                               |
-| ----------------------- | ------------------------------ | ------------------------------------------------------------ |
-| account key (X25519)    | `UserKeys` `keyId` 1, no wraps | each token's `wrapKey` (`ServiceToken.wrappedKey`)           |
-| membership key (X25519) | `MembershipKey` `keyId` 1      | the account key (`privateWrap`, as for every member)         |
-| vault key (per vault)   | none                           | the membership key (`VaultGrant` `member`, role `read` only) |
+| Key                     | Public half on the server      | Private half wrapped/sealed to                                                                           |
+| ----------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| account key (X25519)    | `UserKeys` `keyId` 1, no wraps | each token's `wrapKey` (`ServiceToken.wrappedKey`), and the org key (`UserKeys.orgWrap`, `orgWrapKeyId`) |
+| membership key (X25519) | `MembershipKey` `keyId` 1      | the account key (`privateWrap`, as for every member)                                                     |
+| vault key (per vault)   | none                           | the membership key (`VaultGrant` `member`, role `read` only)                                             |
 
 The chain is the members' one: token secret → `wrapKey` → account key →
-membership key → vault key → item key.
+membership key → vault key → item key. The org wrap lets any owner or admin
+who holds the org key open the account key and seal it to a new token
+(`GET /orgs/:orgId/service-accounts` names it as `orgWrap`). At creation it
+must be wrapped to the current org key (`409 O-NK` without org keys,
+`409 RO-VER` for another key id, `409 RO-ORD` while the org key is stale).
+
+**Org key rotation.** `GET /orgs/:orgId/keys/rekey` lists
+`serviceAccounts: [{ accountId, orgKeyId, envelope }]`, each account key
+wrapped to the current org key. `POST /orgs/:orgId/keys/rekey` takes
+`serviceAccountWraps: [{ accountId, envelope }]`, each wrapped to the new org
+key, for exactly those accounts (`409 RO-SET` otherwise; at most 50). An
+orphaned rotation (nobody holds the old org key) lists none and drops the
+wraps (`orgWrap` null): those accounts keep their tokens, but no new token
+can be made for them; delete and create them again.
+
+**Lost org key.** When someone who held the org key loses it (removal,
+leave, demotion, a WireCloud revocation), they could open every account key
+through its org wrap and may have kept tokens they minted. Every automation
+token of the org is then revoked at once (audit
+`service_account.token.revoke` with `data.reason: 'org-key-lost'`, no
+actor) and its sessions end; owners and admins mint new tokens (after the
+org key rotation, which re-wraps the account keys). The account key itself
+stays: whoever kept the old org key and a copy of the wrap could still open
+it with a copy of the database. Delete and recreate the account to be rid
+of that.
 
 **Token** `wvs_<tokenId>_<secret>`: `tokenId` is a UUID the client chooses,
 `secret` 32 random bytes (base64url). From `secret` the client derives
@@ -2701,7 +2728,8 @@ any number of tokens, each revoked on its own.
 session; `authKey` base64url, 32 bytes; 10 per minute and address) compares
 `SHA-256(authKey)` in constant time and answers
 `201 { token, wrappedKey, accountId, orgId, expiresAt }`. Unknown, wrong,
-expired and revoked are all `401 SA-TOK`. `token` goes into
+malformed, expired and revoked are all `401 SA-TOK`. A token keeps its 5
+newest sessions: a sixth sign-in ends the oldest (then `401 A-NA`). `token` goes into
 `Authorization: Bearer <token>`. The session:
 
 - ends at `expiresAt`, no later than the token; a session whose token has run
@@ -2732,14 +2760,14 @@ the vault at once and marks it exposed.
 tokens and sessions, and its grants; the vaults it could read count as
 exposed (`keyStale`). Deleting the org deletes it too.
 
-| Method | Path                                                | Who                        | Body                                                          | Success                                                                     |
-| ------ | --------------------------------------------------- | -------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| POST   | `/orgs/:orgId/service-accounts`                     | owner, admin; proof, fresh | `{ name, publicKey, membership: { publicKey, privateWrap } }` | `201 { id, memberId, name }`                                                |
-| GET    | `/orgs/:orgId/service-accounts`                     | owner, admin; proof        | none                                                          | `200 [{ id, memberId, name, createdAt, publicKey, membershipKey, tokens }]` |
-| DELETE | `/orgs/:orgId/service-accounts/:id`                 | owner, admin; proof, fresh | none                                                          | `204`                                                                       |
-| POST   | `/orgs/:orgId/service-accounts/:id/tokens`          | owner, admin; proof, fresh | `{ tokenId, authKeyHash, wrappedKey, expiresAt, name? }`      | `201 { id, name, expiresAt, revokedAt, createdAt }`                         |
-| DELETE | `/orgs/:orgId/service-accounts/:id/tokens/:tokenId` | owner, admin; proof        | none                                                          | `204` (again: `204`, nothing changes)                                       |
-| POST   | `/service/token-session`                            | no session (token)         | `{ tokenId, authKey }`                                        | `201 { token, wrappedKey, accountId, orgId, expiresAt }`                    |
+| Method | Path                                                | Who                        | Body                                                                                           | Success                                                                              |
+| ------ | --------------------------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| POST   | `/orgs/:orgId/service-accounts`                     | owner, admin; proof, fresh | `{ name, publicKey, membership: { publicKey, privateWrap }, orgWrap: { orgKeyId, envelope } }` | `201 { id, memberId, name }`                                                         |
+| GET    | `/orgs/:orgId/service-accounts`                     | owner, admin; proof        | none                                                                                           | `200 [{ id, memberId, name, createdAt, publicKey, orgWrap, membershipKey, tokens }]` |
+| DELETE | `/orgs/:orgId/service-accounts/:id`                 | owner, admin; proof, fresh | none                                                                                           | `204`                                                                                |
+| POST   | `/orgs/:orgId/service-accounts/:id/tokens`          | owner, admin; proof, fresh | `{ tokenId, authKeyHash, wrappedKey, expiresAt, name? }`                                       | `201 { id, name, expiresAt, revokedAt, createdAt }`                                  |
+| DELETE | `/orgs/:orgId/service-accounts/:id/tokens/:tokenId` | owner, admin; proof        | none                                                                                           | `204` (again: `204`, nothing changes)                                                |
+| POST   | `/service/token-session`                            | no session (token)         | `{ tokenId, authKey }`                                                                         | `201 { token, wrappedKey, accountId, orgId, expiresAt }`                             |
 
 `id` is the account's user id. `publicKey` and `authKeyHash` are base64 (32
 bytes), `wrappedKey` an envelope `wv1.xc20p.…`, `expiresAt` an ISO date.

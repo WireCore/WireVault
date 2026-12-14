@@ -147,6 +147,17 @@ export async function createOwnMembershipKey(
 	});
 }
 
+/// The automation account keys wrapped to the org key: a rekey must re-wrap
+/// each (none when orphaned: nobody can open them).
+const serviceWraps = (tx: Tx, orgId: string) =>
+	tx.userKeys.findMany({
+		where: {
+			user: { serviceOrgId: orgId, serviceKind: 'automation' },
+			orgWrap: { not: null },
+		},
+		orderBy: { userId: 'asc' },
+	});
+
 /// The org key, the members who get the new one (every owner and admin with a
 /// membership key that is not stale: a departed holder of the org key could
 /// open a stale one; they get an `org_key` request, fulfilled once they
@@ -173,12 +184,14 @@ async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 	});
 	const orphaned = holders.length === 0;
 	const vaults = orphaned ? [] : await liveGrants(tx, 'org', orgId);
+	const accounts = orphaned ? [] : await serviceWraps(tx, orgId);
 	return {
 		orgKey,
 		orphaned,
 		holds: holders.some((h) => h.memberId === callerId),
 		recipients,
 		vaults,
+		accounts,
 	};
 }
 
@@ -187,7 +200,7 @@ async function rekeyState(tx: Tx, orgId: string, callerId: string) {
 /// to it.
 export async function rekeyInfo(userId: string, orgId: string) {
 	const caller = await requireMember(userId, orgId, true);
-	const { orgKey, orphaned, recipients, vaults } = await rekeyState(
+	const { orgKey, orphaned, recipients, vaults, accounts } = await rekeyState(
 		prisma,
 		orgId,
 		caller.id
@@ -214,6 +227,12 @@ export async function rekeyInfo(userId: string, orgId: string) {
 			publicKey: toBase64(k.publicKey),
 		})),
 		vaults,
+		// Unwrap with the current org key, wrap to the new one.
+		serviceAccounts: accounts.map((k) => ({
+			accountId: k.userId,
+			orgKeyId: k.orgWrapKeyId,
+			envelope: k.orgWrap,
+		})),
 	};
 }
 
@@ -229,7 +248,9 @@ export async function rekeyInfo(userId: string, orgId: string) {
 /// the `vaults` of `rekeyInfo` (409 RO-SET) and replace them in place; when
 /// orphaned nobody can, so they go and become `vault_org` requests. Either
 /// way the vaults need a new key (orphaned: exposed), and so does every team
-/// key with a wrap to a stale old key.
+/// key with a wrap to a stale old key. `serviceAccountWraps` re-wraps exactly
+/// the automation account keys of `rekeyInfo` (409 RO-SET); orphaned, their
+/// org wraps go (no new token for them then).
 export async function rekey(
 	userId: string,
 	orgId: string,
@@ -243,6 +264,7 @@ export async function rekey(
 			keyVersion: number;
 			envelope: string;
 		}[];
+		serviceAccountWraps?: { accountId: string; envelope: string }[];
 	}
 ) {
 	await requireMember(userId, orgId, true);
@@ -261,7 +283,7 @@ export async function rekey(
 			},
 		});
 		const caller = await requireMember(userId, orgId, true, tx);
-		const { orgKey, orphaned, holds, recipients, vaults } =
+		const { orgKey, orphaned, holds, recipients, vaults, accounts } =
 			await rekeyState(tx, orgId, caller.id);
 		if (!orphaned && !orgKey.stale) {
 			throw new HttpError(409, ErrorCodes.ORG_KEYS_EXIST);
@@ -306,6 +328,17 @@ export async function rekey(
 			givenVaults.size !== vaultGrants.length ||
 			givenVaults.size !== vaults.length ||
 			!vaults.every((v) => givenVaults.has(`${v.id}:${v.keyVersion}`))
+		) {
+			throw new HttpError(409, ErrorCodes.ROTATION_SET);
+		}
+		// Every automation account key, re-wrapped (409 RO-SET); when
+		// orphaned nobody can, and the wraps go.
+		const accountWraps = input.serviceAccountWraps ?? [];
+		const givenAccounts = new Set(accountWraps.map((w) => w.accountId));
+		if (
+			givenAccounts.size !== accountWraps.length ||
+			givenAccounts.size !== accounts.length ||
+			!accounts.every((k) => givenAccounts.has(k.userId))
 		) {
 			throw new HttpError(409, ErrorCodes.ROTATION_SET);
 		}
@@ -364,6 +397,16 @@ export async function rekey(
 			where: { orgId, recoveryOrgKeyId: { lt: input.keyId } },
 			data: { recoveryWrap: null },
 		});
+		await tx.userKeys.updateMany({
+			where: { user: { serviceOrgId: orgId, serviceKind: 'automation' } },
+			data: { orgWrap: null, orgWrapKeyId: null },
+		});
+		for (const w of accountWraps) {
+			await tx.userKeys.update({
+				where: { userId: w.accountId },
+				data: { orgWrap: w.envelope, orgWrapKeyId: input.keyId },
+			});
+		}
 		await tx.orgKeyGrant.createMany({
 			data: input.grants.map((g) => ({
 				orgId,

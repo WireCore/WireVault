@@ -6,6 +6,7 @@ import { auth } from 'lib/auth';
 import { CLI_AGENT } from 'lib/clientSession';
 import { authRequest, record } from 'services/AuditService';
 import { join, requireMember } from 'services/OrgService';
+import { assertOrgKeyId } from 'services/TeamKeyService';
 import { exposeVaults, lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { fromBase64, HttpError, toBase64 } from 'utils/http';
@@ -21,6 +22,8 @@ type Tx = Prisma.TransactionClient;
 
 const MAX_ACCOUNTS = 50;
 const MAX_TOKEN_MS = 365 * 24 * 60 * 60 * 1000;
+/// Sessions kept per token: a CI job signs in on every run.
+const MAX_TOKEN_SESSIONS = 5;
 
 const notFound = () => new HttpError(404, ErrorCodes.SERVICE_ACCOUNT_NOT_FOUND);
 const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest();
@@ -49,9 +52,12 @@ async function lockAccount(tx: Tx, orgId: string, accountId: string) {
 
 /// A new automation account (owners and admins): a user without login data,
 /// a member with role `member` (never in the all-members team), its account
-/// key (`keyId` 1, the public half only) and its membership key (private half
-/// wrapped to the account key by the creating client). 409 SA-LIM at 50 in
-/// the organisation.
+/// key (`keyId` 1: the public half, and the private half wrapped to the
+/// current org key, so that owners and admins can seal it to new tokens)
+/// and its membership key (private half wrapped to the account key by the
+/// creating client). 409 SA-LIM at 50 in the organisation; 409 O-NK without
+/// org keys, RO-VER for a wrap to another than the current org key, RO-ORD
+/// while it is stale (a holder who lost it could open the wrap).
 export async function create(
 	callerUserId: string,
 	orgId: string,
@@ -59,6 +65,7 @@ export async function create(
 		name: string;
 		publicKey: string;
 		membership: { publicKey: string; privateWrap: string };
+		orgWrap: { orgKeyId: number; envelope: string };
 	}
 ) {
 	await requireMember(callerUserId, orgId, true);
@@ -71,8 +78,13 @@ export async function create(
 	const id = randomUUID();
 	const memberId = randomUUID();
 	await prisma.$transaction(async (tx) => {
-		// Parallel creates count one after the other.
-		await tx.$queryRaw`SELECT id FROM Organization WHERE id = ${orgId} FOR UPDATE`;
+		// Parallel creates count one after the other, and a rekey either
+		// waits for this wrap or is seen here.
+		await lockOrg(tx, orgId);
+		const orgKey = await tx.orgKey.findUnique({ where: { orgId } });
+		if (!orgKey) throw new HttpError(409, ErrorCodes.ORG_NO_KEYS);
+		assertOrgKeyId(input.orgWrap.orgKeyId, orgKey.keyId);
+		if (orgKey.stale) throw new HttpError(409, ErrorCodes.ROTATION_ORDER);
 		const taken = await tx.user.count({
 			where: { serviceOrgId: orgId, serviceKind: 'automation' },
 		});
@@ -87,7 +99,14 @@ export async function create(
 				emailVerified: true,
 				serviceOrgId: orgId,
 				serviceKind: 'automation',
-				keys: { create: { keyId: 1, publicKey } },
+				keys: {
+					create: {
+						keyId: 1,
+						publicKey,
+						orgWrap: input.orgWrap.envelope,
+						orgWrapKeyId: orgKey.keyId,
+					},
+				},
 			},
 		});
 		const member = await tx.member.create({
@@ -150,6 +169,10 @@ export async function list(callerUserId: string, orgId: string) {
 			name: a.name,
 			createdAt: a.createdAt,
 			publicKey: a.keys && toBase64(a.keys.publicKey),
+			// The account key for sealing to a new token, while one exists.
+			orgWrap: a.keys?.orgWrap
+				? { orgKeyId: a.keys.orgWrapKeyId, envelope: a.keys.orgWrap }
+				: null,
 			membershipKey: key && {
 				keyId: key.keyId,
 				publicKey: toBase64(key.publicKey),
@@ -368,10 +391,23 @@ export async function openTokenSession(
 	);
 	try {
 		await prisma.$transaction(async (tx) => {
+			// Parallel sign-ins with one token trim one after the other.
+			await tx.$queryRaw`SELECT id FROM ServiceToken WHERE id = ${tokenId} FOR UPDATE`;
 			await tx.session.update({
 				where: { id: created.id },
 				data: { serviceTokenId: tokenId, expiresAt },
 			});
+			const older = await tx.session.findMany({
+				where: { serviceTokenId: tokenId, id: { not: created.id } },
+				orderBy: { createdAt: 'desc' },
+				skip: MAX_TOKEN_SESSIONS - 1,
+				select: { id: true },
+			});
+			if (older.length) {
+				await tx.session.deleteMany({
+					where: { id: { in: older.map((o) => o.id) } },
+				});
+			}
 			await tx.sessionKeyProof.create({
 				data: {
 					sessionId: created.id,

@@ -717,6 +717,16 @@ export const auth = betterAuth({
 		// becomes owner.
 		organization({
 			teams: { enabled: true, defaultTeam: { enabled: false } },
+			// The plugin's 100 members count people only: service accounts
+			// (the provisioner, up to 50 automation accounts) come on top.
+			membershipLimit: async (_user, org) =>
+				100 +
+				(await prisma.member.count({
+					where: {
+						organizationId: org.id,
+						user: { serviceOrgId: { not: null } },
+					},
+				})),
 			schema: {
 				team: {
 					additionalFields: {

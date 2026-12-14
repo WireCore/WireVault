@@ -9,7 +9,7 @@ import {
 	remove,
 	revokeToken,
 } from 'services/ServiceAccountService';
-import { sealed, wrapped } from 'utils/schemas';
+import { sealed, version, wrapped } from 'utils/schemas';
 
 type Params = { Params: { orgId: string } };
 type AccountParams = { Params: { orgId: string; id: string } };
@@ -48,6 +48,7 @@ export default (fastify: FastifyInstance) => {
 				name: string;
 				publicKey: string;
 				membership: { publicKey: string; privateWrap: string };
+				orgWrap: { orgKeyId: number; envelope: string };
 			};
 		}
 	>(
@@ -57,7 +58,7 @@ export default (fastify: FastifyInstance) => {
 				params,
 				body: {
 					type: 'object',
-					required: ['name', 'publicKey', 'membership'],
+					required: ['name', 'publicKey', 'membership', 'orgWrap'],
 					additionalProperties: false,
 					properties: {
 						name,
@@ -69,6 +70,16 @@ export default (fastify: FastifyInstance) => {
 							properties: {
 								publicKey: base64Key,
 								privateWrap: wrapped,
+							},
+						},
+						// The account private key wrapped to the org key.
+						orgWrap: {
+							type: 'object',
+							required: ['orgKeyId', 'envelope'],
+							additionalProperties: false,
+							properties: {
+								orgKeyId: version,
+								envelope: wrapped,
 							},
 						},
 					},
@@ -183,13 +194,12 @@ export default (fastify: FastifyInstance) => {
 					type: 'object',
 					required: ['tokenId', 'authKey'],
 					additionalProperties: false,
+					// Only a length bound: anything malformed is the same 401
+					// SA-TOK as a wrong token (checked by the service).
 					properties: {
-						tokenId: short,
+						tokenId: { type: 'string', maxLength: 128 },
 						// 32 bytes, base64url without padding.
-						authKey: {
-							type: 'string',
-							pattern: '^[A-Za-z0-9_-]{43}$',
-						},
+						authKey: { type: 'string', maxLength: 128 },
 					},
 				},
 			},

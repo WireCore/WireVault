@@ -6,7 +6,7 @@ import { SEALED, WRAP, type Who, api, pub } from './org';
 /// Automation service accounts (phase 5) through their routes.
 
 /// Created by `by` (owner or admin, fresh session): account key `pub(7)`,
-/// membership key `pub(8)`.
+/// membership key `pub(8)`, wrapped to org key 1.
 export async function createServiceAccount(
 	by: Who,
 	orgId: string,
@@ -20,6 +20,7 @@ export async function createServiceAccount(
 			name,
 			publicKey: pub(7),
 			membership: { publicKey: pub(8), privateWrap: WRAP },
+			orgWrap: { orgKeyId: 1, envelope: WRAP },
 		}
 	);
 	expect(response.statusCode).toBe(201);
