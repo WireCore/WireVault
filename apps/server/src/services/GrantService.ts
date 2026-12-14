@@ -134,6 +134,9 @@ export async function create(
 					input.memberId ?? '',
 					input.membershipKeyId
 				);
+		if (grantee.type === 'member') {
+			assertReadOnly(grantee.member.user.serviceKind, input.role);
+		}
 		const exists = () => new HttpError(409, ErrorCodes.GRANT_EXISTS);
 		if (
 			await tx.vaultGrant.count({
@@ -192,7 +195,7 @@ async function memberGrantee(
 		where: { id: memberId, organizationId: orgId, dormantAt: null },
 		include: {
 			membershipKey: true,
-			user: { select: { name: true, email: true } },
+			user: { select: { name: true, email: true, serviceKind: true } },
 		},
 	});
 	if (!member) throw new HttpError(404, ErrorCodes.ORG_NOT_FOUND);
@@ -204,6 +207,13 @@ async function memberGrantee(
 		throw new HttpError(409, ErrorCodes.MEMBER_KEY_VERSION);
 	}
 	return { type: 'member', id: member.id, member } as const;
+}
+
+/// An automation account reads only: 403 SA-RO for `write` and `manage`.
+function assertReadOnly(serviceKind: string | null, role: string) {
+	if (serviceKind === 'automation' && role !== 'read') {
+		throw new HttpError(403, ErrorCodes.SERVICE_ACCOUNT_READ_ONLY);
+	}
 }
 
 /// Who a grant is for, in audit data.
@@ -268,6 +278,13 @@ export async function update(
 		assertNotDataVault(vault);
 		const grant = await memberGrant(tx, vaultId, grantId);
 		if (grant.role === role) return;
+		if (grant.granteeType === 'member') {
+			const member = await tx.member.findUnique({
+				where: { id: grant.granteeId },
+				select: { user: { select: { serviceKind: true } } },
+			});
+			assertReadOnly(member?.user.serviceKind ?? null, role);
+		}
 		if (role !== 'manage') assertNotLast(vaultIds);
 		await tx.vaultGrant.updateMany({
 			where: ofGrantee(grant),

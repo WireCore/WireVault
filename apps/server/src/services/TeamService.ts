@@ -611,9 +611,15 @@ export const addMemberById = (
 				organizationId: team.organizationId,
 				dormantAt: null,
 			},
-			include: { user: { select: { serviceOrgId: true } } },
+			include: {
+				user: { select: { serviceOrgId: true, serviceKind: true } },
+			},
 		});
 		if (!member) throw new HttpError(409, ErrorCodes.TEAM_NOT_ORG_MEMBER);
+		// An automation account reads only the vaults granted to it itself.
+		if (member.user.serviceKind === 'automation') {
+			throw new HttpError(403, ErrorCodes.SERVICE_ACCOUNT_READ_ONLY);
+		}
 		// The provisioner is WireVault's own: owners and admins place it.
 		if (!member.user.serviceOrgId) {
 			await assertUnmanaged(team.organizationId);

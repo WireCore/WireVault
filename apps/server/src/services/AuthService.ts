@@ -4,12 +4,13 @@ import { isWireCloud, pastWireCloudCap } from 'globals';
 import { auth } from 'lib/auth';
 import { isClientSession } from 'lib/clientSession';
 import { provenKeyId } from 'services/KeyProofService';
+import { assertLiveTokenSession } from 'services/ServiceAccountService';
 import { assertSecondFactor } from 'services/TwoFactorPolicyService';
 import { FRESH_MS } from 'lib/passkey';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 
-/// The only routes (method and Fastify route pattern) a service account's
+/// The only routes (method and Fastify route pattern) a provisioner's
 /// session reaches; everything else is 403 PV-SVC.
 const SERVICE_ROUTES = new Set([
 	'GET /api/v1/keys/me',
@@ -20,6 +21,11 @@ const SERVICE_ROUTES = new Set([
 	'GET /api/v1/key-requests',
 	'POST /api/v1/key-requests/:id',
 ]);
+
+/// An automation account's session (proven at its token sign-in) reads only
+/// these; any other write is 403 SA-RO, any other read 403 PV-SVC. It ends
+/// itself through `DELETE /sessions/:id`, which needs no session check.
+const AUTOMATION_ROUTES = new Set(['GET /api/v1/sync', 'GET /api/v1/keys/me']);
 
 /// One lookup per request, however many checks and rate limit keys ask.
 function perRequest<T>(load: (request: FastifyRequest) => Promise<T>) {
@@ -46,9 +52,20 @@ export const signedIn = perRequest(async (request) => {
 export const session = perRequest(async (request) => {
 	const found = await signedIn(request);
 	if (found.user.serviceOrgId) {
-		if (
-			!SERVICE_ROUTES.has(`${request.method} ${request.routeOptions.url}`)
-		) {
+		const route = `${request.method} ${request.routeOptions.url}`;
+		if (found.user.serviceKind === 'automation') {
+			await assertLiveTokenSession(found.session.id);
+			if (!AUTOMATION_ROUTES.has(route)) {
+				const read =
+					request.method === 'GET' || request.method === 'HEAD';
+				throw new HttpError(
+					403,
+					read
+						? ErrorCodes.PROVISIONER_ROUTE
+						: ErrorCodes.SERVICE_ACCOUNT_READ_ONLY
+				);
+			}
+		} else if (!SERVICE_ROUTES.has(route)) {
 			throw new HttpError(403, ErrorCodes.PROVISIONER_ROUTE);
 		}
 		// A service account has no second factor to give.

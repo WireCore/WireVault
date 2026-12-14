@@ -32,6 +32,13 @@ import {
 	setMembershipKey,
 	uuid7,
 } from '../helpers/org';
+import {
+	createServiceAccount,
+	createToken,
+	newToken,
+	serviceCall,
+	tokenSession,
+} from '../helpers/serviceAccount';
 import { proven, signInThrough } from '../helpers/wirecloudSignIn';
 
 /// Events from WireCloud (phase 2e, task 4): `POST /wc/v1/events` with an
@@ -549,6 +556,33 @@ test('snapshot skips suspended orgs and service accounts', async () => {
 	expect((await memberRow(c1, alice)).dormantAt).toBeNull();
 	expect((await memberRow(c2, alice)).dormantAt).toBeNull();
 	expect((await memberRow(c1, service)).dormantAt).toBeNull();
+});
+
+test('automation accounts are local: the snapshot, the read-only end and org.resumed leave them', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+	const service = await createServiceAccount(alice, orgId);
+	const token = newToken();
+	expect(
+		(await createToken(alice, orgId, service.id, token.body)).statusCode
+	).toBe(201);
+	const opened = await tokenSession(token.signIn);
+	const session = opened.json<{ token: string }>().token;
+	const synced = async () =>
+		(await serviceCall(session, 'GET', '/api/v1/sync')).statusCode;
+
+	await deliver(
+		event('membership.snapshot', {
+			memberships: [{ company: 'c1', account: 'alice', role: 'owner' }],
+		})
+	);
+	await deliver(event('org.suspended', { company: 'c1' }));
+	expect(await expireReadOnly(new Date(Date.now() + 31 * DAY))).toBe(1);
+	expect((await memberRow(orgId, alice)).dormantAt).not.toBeNull();
+	await deliver(event('org.resumed', { company: 'c1' }));
+
+	expect((await memberRow(orgId, service)).dormantAt).toBeNull();
+	expect(await synced()).toBe(200);
 });
 
 test('same id twice is ignored', async () => {
