@@ -188,9 +188,11 @@ const submissionDto = (s: Prisma.SendSubmissionGetPayload<object>) => ({
 	createdAt: s.createdAt,
 });
 
-/// The submissions of one of the account's requests, oldest first.
+/// The submissions of one of the account's requests, oldest first; the
+/// requester still needs `write` on the target vault.
 export async function listSubmissions(userId: string, id: string) {
-	await own(userId, id);
+	const request = await own(userId, id);
+	await assertTarget(userId, request.vaultId);
 	const rows = await prisma.sendSubmission.findMany({
 		where: { requestId: id },
 		orderBy: { createdAt: 'asc' },
@@ -283,6 +285,9 @@ export async function info(id: string, maxFileBytes: number) {
 	};
 }
 
+/// The request had no free slot (or expired) when the submission was counted.
+class SlotTaken extends Error {}
+
 type SubmissionInput = {
 	key: string;
 	meta: string;
@@ -332,7 +337,7 @@ export async function submit(
 					},
 					data: { submissions: { increment: 1 } },
 				});
-				if (count !== 1) throw gone();
+				if (count !== 1) throw new SlotTaken();
 				const created = await tx.sendSubmission.create({
 					data: {
 						id: submissionId,
@@ -359,22 +364,26 @@ export async function submit(
 		);
 	} catch (error) {
 		await deleteBlobs([blob.id]);
+		// A parallel upload of the same id won: it inserted first (P2002) or
+		// took the last free slot first.
 		if (
-			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === 'P2002'
+			error instanceof SlotTaken ||
+			(error instanceof Prisma.PrismaClientKnownRequestError &&
+				error.code === 'P2002')
 		) {
 			const winner = await prisma.sendSubmission.findUnique({
 				where: { id: submissionId },
 			});
 			if (winner) return repeated(winner, id, input);
-			throw exists();
+			throw gone();
 		}
 		throw error;
 	}
 }
 
 /// The same submission again (a retry after a lost answer) is answered
-/// with what was stored; anything else under this id is 409 SN-EX.
+/// with what was stored; anything else under this id is 404 SN-GONE, like
+/// every other public failure.
 function repeated(
 	stored: Prisma.SendSubmissionGetPayload<object>,
 	id: string,
@@ -386,7 +395,7 @@ function repeated(
 		stored.key !== input.key ||
 		stored.meta !== input.meta
 	) {
-		throw exists();
+		throw gone();
 	}
 	return { created: false, submission: submissionDto(stored) };
 }

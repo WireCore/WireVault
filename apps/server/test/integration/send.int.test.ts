@@ -680,7 +680,7 @@ test('reverse send: create, info, submit, list, download and acknowledge; the au
 	);
 	expect(
 		codeOf(await submitTo(requestId, file(50), {}, submissionId))
-	).toEqual([409, 'SN-EX']);
+	).toEqual([404, 'SN-GONE']);
 	expect(await usage(owner)).toBe(4000);
 
 	const requests = await api('GET', '/api/v1/send-requests', owner);
@@ -827,6 +827,69 @@ test('requests need write on the target vault, at creation, intake and download'
 			)
 		)
 	).toEqual([404, 'VA-NF']);
+	expect(
+		codeOf(
+			await api(
+				'GET',
+				`/api/v1/send-requests/${requestId}/submissions`,
+				owner
+			)
+		)
+	).toEqual([404, 'VA-NF']);
+});
+
+test('a retry racing its own upload for the last free slot is 200; another upload under a taken id is the public SN-GONE', async () => {
+	const owner = await account('owner');
+	const vaultId = await privateVault(owner);
+	for (let round = 0; round < 3; round++) {
+		const requestId = await createRequest(owner, vaultId);
+		const submissionId = randomUUID();
+		const data = file(600, round);
+		const results = await Promise.all([
+			submitTo(requestId, data, {}, submissionId),
+			submitTo(requestId, data, {}, submissionId),
+		]);
+		expect(results.map((r) => r.statusCode).sort()).toEqual([200, 201]);
+		expect(results[0].json()).toEqual(results[1].json());
+		expect(
+			await prisma.sendSubmission.count({ where: { requestId } })
+		).toBe(1);
+	}
+	expect(await usage(owner)).toBe(3 * 600);
+
+	// The same id with another body, or under another request.
+	const requestId = await createRequest(owner, vaultId, {
+		maxSubmissions: 5,
+	});
+	const submissionId = randomUUID();
+	expect(
+		(await submitTo(requestId, file(100), {}, submissionId)).statusCode
+	).toBe(201);
+	const otherRequest = await createRequest(owner, vaultId, {
+		maxSubmissions: 5,
+	});
+	const unknown = await anon(
+		'GET',
+		`/api/v1/public/request/${randomUUID()}/info`
+	);
+	for (const response of [
+		await submitTo(requestId, file(101), {}, submissionId),
+		await submitTo(
+			requestId,
+			file(100),
+			{ 'x-wirevault-submission-meta': 'wv1.xc20p.CCCC.DDDD' },
+			submissionId
+		),
+		await submitTo(otherRequest, file(100), {}, submissionId),
+	]) {
+		expect(shape(response)).toEqual(shape(unknown));
+	}
+	expect(await prisma.sendSubmission.count({ where: { requestId } })).toBe(1);
+	expect(
+		await prisma.sendSubmission.count({
+			where: { requestId: otherRequest },
+		})
+	).toBe(0);
 });
 
 test('expired requests are SN-GONE and the timer deletes them with their submissions', async () => {

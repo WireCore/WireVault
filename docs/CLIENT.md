@@ -3759,7 +3759,7 @@ route):
 | POST   | `/api/v1/send-requests`                               | `{ id, vaultId, privateKey, publicKeyHash, expiresAt, maxSubmissions? }` | `201 { id, vaultId, privateKey, expiresAt, maxSubmissions, submissions, pending, createdAt }` | `400 V-IP`, `404 VA-NF`, `403 A-NATR`/`DV-OP`, `409 SN-EX`                |
 | GET    | `/api/v1/send-requests`                               | none                                                                     | `200 [request]`, newest first                                                                 |                                                                           |
 | DELETE | `/api/v1/send-requests/:id`                           | none                                                                     | `204` (its submissions go too)                                                                | `404 SN-GONE`                                                             |
-| GET    | `/api/v1/send-requests/:id/submissions`               | none                                                                     | `200 [{ id, size, key, meta, createdAt }]`, oldest first                                      | `404 SN-GONE`                                                             |
+| GET    | `/api/v1/send-requests/:id/submissions`               | none                                                                     | `200 [{ id, size, key, meta, createdAt }]`, oldest first                                      | `404 SN-GONE`, `404 VA-NF`, `403 A-NATR`/`DV-OP`                          |
 | GET    | `/api/v1/send-requests/:id/submissions/:submissionId` | none                                                                     | `200` the sealed stream, with length                                                          | `404 SN-GONE`, `404 VA-NF`, `403 A-NATR`/`DV-OP`                          |
 | DELETE | `/api/v1/send-requests/:id/submissions/:submissionId` | none (acknowledge)                                                       | `204`                                                                                         | `404 SN-GONE`                                                             |
 
@@ -3785,7 +3785,8 @@ application/octet-stream` (else `415 V-IP`), `Content-Length` required
 - `privateKey` is the sealed request key (`wv1.xc20p`, at most 512
   characters), `publicKeyHash` the SHA-256 of the request's public key
   (base64), `maxSubmissions` 1 to 20 (default 1). The requester needs `write`
-  on `vaultId` (not a data vault) at creation and at each download; `pending`
+  on `vaultId` (not a data vault) at creation, for the submission list and
+  at each download; `pending`
   counts the submissions not yet acknowledged.
 - **Acknowledge** a submission only after its vault item exists: it deletes
   record and file and releases the quota. The request's `submissions`
@@ -3829,16 +3830,21 @@ Without a session (the recipient of a Send, the submitter of a request):
   `X-WireVault-Submission-Meta` (`wv1.xc20p`, at most 2048). `maxSubmissions`
   holds under concurrency (one conditional statement); the stored size counts
   against the requester's send quota (`409 SN-QUOTA`). The same submission
-  again (same request, length, key and metadata) is `200`; anything else under
-  its id is `409 SN-EX`. An expired request is deleted with the submissions it
+  again (same request, length, key and metadata) is `200`, also when it
+  races the first upload for the last free slot; anything else under its id
+  is `404 SN-GONE`. An expired request is deleted with the submissions it
   still holds.
 - **Rate limits** per address: 30 a minute for all public reads together
   (`info`, `open`, `content`, request `info`), 10 a minute for submissions,
   and 10 opens a minute per address and Send (proof guessing); then `429 RL`.
+  IPv6 addresses count by their /64. The counters live in memory, per server
+  process: with several server instances, each counts on its own.
 - Every public answer carries `Cache-Control: no-store` and
   `Referrer-Policy: no-referrer`.
-- Audit: `send.open` and `send.request.submit` (ids and size, with the
-  address and user agent as every audit event; no metadata or keys).
+- Audit: `send.open` and `send.request.submit` (ids; `send.request.submit`
+  also the size; with the address and user agent as every audit event; no
+  metadata or keys). Automatic deletions (expiry, the last view) are not
+  audited.
 - The orphan sweep keeps Send and submission files (it names them like
   attachment files).
 
@@ -4229,7 +4235,7 @@ requests per minute and user.
 | `SN-SIZE`               | 413                | File larger than the instance limit (Send or attachment), see `GET /api/v1/admin/settings/storage`                                                                                 |
 | `SN-QUOTA`              | 409                | The file would pass the storage quota of the account (Send) or of the account or organisation (attachments)                                                                        |
 | `SN-GONE`               | 404                | Send or request unavailable: unknown, expired, used up, deleted, wrong proof or token; the same answer for all                                                                     |
-| `SN-EX`                 | 409                | A Send, request or submission with this id exists already (and this is not the same upload again)                                                                                  |
+| `SN-EX`                 | 409                | A Send or request with this id exists already (and this is not the same upload again); the public submission route answers `SN-GONE` instead                                       |
 | `AT-NF`                 | 404                | No such attachment on this (readable) item                                                                                                                                         |
 | `AT-EX`                 | 409                | An attachment with this id exists already                                                                                                                                          |
 | `AT-LIM`                | 409                | The item has 100 attachments already                                                                                                                                               |
