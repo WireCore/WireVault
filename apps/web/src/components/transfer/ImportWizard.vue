@@ -19,11 +19,11 @@
 		ImportWarningJs,
 	} from '@wirevault/core-wasm';
 	import {
-		EXPORT_ENTRY,
 		MAX_ARCHIVE_FILE,
 		MAX_IMPORT_FILE,
 		inImportWorker,
 		openArchive,
+		readExportEntry,
 		runImport,
 		useTransferJob,
 		type ImportArchive,
@@ -150,9 +150,7 @@
 				if (await isZip(chosen)) {
 					// An export with attachments: its file is one entry.
 					found = await readZip(chosen);
-					const json = found.get(EXPORT_ENTRY);
-					if (!json) throw new Error('IMPORT_FORMAT');
-					bytes = new Uint8Array(await json.arrayBuffer());
+					bytes = await readExportEntry(found);
 				} else {
 					if (chosen.size > MAX_IMPORT_FILE)
 						throw new Error('IMPORT_TOO_LARGE');

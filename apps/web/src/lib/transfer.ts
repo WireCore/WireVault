@@ -18,7 +18,12 @@ import { targetVault } from '../components/vault/model';
 import { useItemsStore, type VaultInfo } from '@wirevault/client/stores/items';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useVaultStore } from '@wirevault/client/stores/vault';
-import { openStream, sealStream } from '@wirevault/client/lib/attachmentApi';
+import {
+	attachmentLimit,
+	openStream,
+	sealStream,
+} from '@wirevault/client/lib/attachmentApi';
+import { errorCode } from '@wirevault/client/lib/errors';
 import { uuidv7 } from '@wirevault/client/lib/uuid';
 import * as api from '@wirevault/client/lib/vaultApi';
 import type { ImportItem } from '@wirevault/client/lib/vaultApi';
@@ -141,6 +146,18 @@ export function exportBlocked(v: VaultInfo) {
 /// in `store.vaults`, so they never get in). Nothing chosen is EXPORT_EMPTY,
 /// a vault whose org forbids it (meanwhile) EXPORT_BLOCKED. The history comes page by page
 /// from the server and is decrypted here; versions that do not open are left
+/// Where each exported attachment comes from (by its export id), and those
+/// left out: the export report names them by item title and file name
+/// (`null`: its metadata does not open).
+export type SkippedAttachment = { title: string; name: string | null };
+type ExportAttachments = {
+	sources: Map<
+		string,
+		{ itemId: string; attachmentId: string; title: string; name: string }
+	>;
+	skipped: SkippedAttachment[];
+};
+
 /// out. Folders: those an exported item sits in, plus their ancestors. With
 /// `attachments` each item lists its readable attachments under new ids;
 /// the map gets where each one comes from.
@@ -149,7 +166,7 @@ export async function buildPayload(
 		history: boolean;
 		trashed: boolean;
 		vaultIds: string[];
-		attachments?: Map<string, { itemId: string; attachmentId: string }>;
+		attachments?: ExportAttachments;
 	},
 	signal: AbortSignal
 ): Promise<ExportPayloadJs> {
@@ -222,11 +239,19 @@ export async function buildPayload(
 			...(options.attachments && {
 				attachments: (store.attachments.get(entry.id) ?? []).flatMap(
 					(a) => {
-						if (a.name === null || a.size === null) return [];
+						if (a.name === null || a.size === null) {
+							options.attachments!.skipped.push({
+								title: entry.item.title,
+								name: null,
+							});
+							return [];
+						}
 						const id = uuidv7();
-						options.attachments!.set(id, {
+						options.attachments!.sources.set(id, {
 							itemId: entry.id,
 							attachmentId: a.id,
+							title: entry.item.title,
+							name: a.name,
 						});
 						return [
 							{ id, name: a.name, size: a.size, mime: a.mime },
@@ -263,21 +288,24 @@ export async function buildPayload(
 
 /// The encrypted export; with `attachments` (and any there) a ZIP of the
 /// export file and each attachment, opened here and sealed again as a block
-/// stream under the export key (its id from the payload).
+/// stream under the export key (its id from the payload). An attachment
+/// whose file is missing on the server (`AT-NF`) or damaged is left out and
+/// named in the returned report; so is one whose metadata does not open.
 export async function exportEncrypted(
 	password: string,
 	signal: AbortSignal,
 	vaultIds: string[],
 	attachments = false
-) {
-	const sources = attachments
-		? new Map<string, { itemId: string; attachmentId: string }>()
+): Promise<{ skipped: SkippedAttachment[] }> {
+	const files: ExportAttachments | undefined = attachments
+		? { sources: new Map(), skipped: [] }
 		: undefined;
 	const payload = await buildPayload(
-		{ history: true, trashed: true, vaultIds, attachments: sources },
+		{ history: true, trashed: true, vaultIds, attachments: files },
 		signal
 	);
-	if (!sources?.size) {
+	const skipped = files?.skipped ?? [];
+	if (!files?.sources.size) {
 		const file = await inImportWorker(signal, (w) =>
 			w.sealExport(password, payload)
 		);
@@ -287,25 +315,44 @@ export async function exportEncrypted(
 			file,
 			'application/json'
 		);
-		return;
+		return { skipped };
 	}
+	const { sources } = files;
 	const store = useItemsStore();
 	const guard = guardOf(store.transferContext().alive, signal);
 	const archive = await inImportWorker(signal, async (w) => {
 		const key = await w.newExportKey(password);
 		const entries: { name: string; data: Blob }[] = [];
+		const missing = new Set<string>();
 		for (const [id, from] of sources) {
 			guard();
-			const { data } = await store.downloadAttachment(
-				from.itemId,
-				from.attachmentId
-			);
+			let data: Blob;
+			try {
+				({ data } = await store.downloadAttachment(
+					from.itemId,
+					from.attachmentId
+				));
+			} catch (error) {
+				if (
+					!LOST.includes(
+						errorCode(error) ?? (error as Error)?.message
+					)
+				)
+					throw error;
+				missing.add(id);
+				skipped.push({ title: from.title, name: from.name });
+				continue;
+			}
 			guard();
 			entries.push({
 				name: attachmentEntry(id),
 				data: await sealStream(w, key, id, data.stream(), data.size),
 			});
 		}
+		for (const item of payload.items)
+			item.attachments = item.attachments?.filter(
+				(a) => !missing.has(a.id)
+			);
 		const file = await w.sealExportWithKey(key, payload);
 		return writeZip([
 			{ name: EXPORT_ENTRY, data: new Blob([file]) },
@@ -314,6 +361,19 @@ export async function exportEncrypted(
 	});
 	if (signal.aborted) throw new Error('LOCKED');
 	saveFile(`wirevault-export-${today()}.wvx.zip`, archive);
+	return { skipped };
+}
+
+// A file the export cannot take: gone on the server, or damaged.
+const LOST = ['AT-NF', 'DECRYPT_FAILED'];
+
+/// The export file of a container: `IMPORT_TOO_LARGE` above the limit of a
+/// plain export file, before anything of it is read.
+export async function readExportEntry(entries: Map<string, Blob>) {
+	const json = entries.get(EXPORT_ENTRY);
+	if (!json) throw new Error('IMPORT_FORMAT');
+	if (json.size > MAX_IMPORT_FILE) throw new Error('IMPORT_TOO_LARGE');
+	return new Uint8Array(await json.arrayBuffer());
 }
 
 /// A container being imported: its entries, and the worker that holds its
@@ -361,17 +421,20 @@ export async function openArchive(
 	}
 }
 
-/// The plaintext of attachment `id` of `archive`, verified whole.
-async function openArchived(archive: ImportArchive, id: string, mime: string) {
-	const entry = archive.entries.get(attachmentEntry(id));
+/// The plaintext of attachment `a` of `archive`, verified whole and of the
+/// size its payload entry names.
+async function openArchived(archive: ImportArchive, a: ExportAttachmentJs) {
+	const entry = archive.entries.get(attachmentEntry(a.id));
 	if (!entry) throw new Error('IMPORT_FORMAT');
 	const parts = await openStream(
 		archive.api,
 		archive.key,
-		id,
+		a.id,
 		entry.stream()
 	);
-	return new Blob(parts, { type: mime });
+	const file = new Blob(parts, { type: a.mime });
+	if (file.size !== a.size) throw new Error('DECRYPT_FAILED');
+	return file;
 }
 
 /// Unencrypted; no trash, no history.
@@ -604,14 +667,22 @@ export async function runImport(
 	// Show the new items; the result is stored either way.
 	await store.load().catch(() => {});
 	// The attachments go to their items one by one; one that fails (too large,
-	// over the quota, damaged) is counted, the rest go on.
+	// over the quota, damaged) is counted, the rest go on. One larger than
+	// this server takes is not even opened.
+	const limit = withFiles.length
+		? await attachmentLimit().catch(() => undefined)
+		: undefined;
 	for (const { entry, index, files } of withFiles) {
 		for (const a of files) {
 			guard();
+			if (limit !== undefined && a.size > limit) {
+				warn(index, 'ATTACHMENT_NOT_IMPORTED');
+				continue;
+			}
 			try {
 				await store.uploadAttachment(
 					entry.id,
-					await openArchived(archive!, a.id, a.mime),
+					await openArchived(archive!, a),
 					a.name
 				);
 			} catch (error) {

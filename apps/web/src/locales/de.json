@@ -532,7 +532,8 @@
 			"stay": "Bleiben"
 		},
 		"target": "In Tresor importieren",
-		"exportAttachments": "Anhänge mitnehmen (der Export wird eine ZIP-Datei; der CSV-Export enthält sie nie)"
+		"exportAttachments": "Anhänge mitnehmen (der Export wird eine ZIP-Datei; der CSV-Export enthält sie nie)",
+		"exportSkipped": "Der Export wurde ohne {n} Anhang/Anhänge gespeichert: Ihre Datei fehlt auf dem Server, ist beschädigt oder lässt sich nicht öffnen."
 	},
 	"orgs": {
 		"nav": "Organisationen",
