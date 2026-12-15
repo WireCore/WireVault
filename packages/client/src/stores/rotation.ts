@@ -1059,17 +1059,18 @@ export const useRotationStore = defineStore('rotation', () => {
 
 	/// One item of a sync on new keys (`reseal`), with its history, org meta,
 	/// attachments and the grantees of its item grants as the server lists
-	/// them now.
+	/// them now (`recipients`, if the caller has them already).
 	async function resealOne(
 		vaultId: string,
 		keys: OpenedVaultKeys,
 		data: api.SyncDto,
-		item: api.ItemDto & { itemKey: string; data: string }
+		item: api.ItemDto & { itemKey: string; data: string },
+		recipients?: ItemRecipient[]
 	) {
 		const history = await proven(() => api.itemHistory(item.id));
-		const { recipients } = await proven(() =>
-			rotationApi.getItemRotation(item.id)
-		);
+		recipients ??= (
+			await proven(() => rotationApi.getItemRotation(item.id))
+		).recipients;
 		const orgMeta = data.orgMetas.find((m) => m.itemId === item.id);
 		return reseal(vaultId, keys, {
 			...item,
@@ -1088,13 +1089,18 @@ export const useRotationStore = defineStore('rotation', () => {
 	/// vault this client manages that does not rotate itself (a vault
 	/// rotation gives every item a new key anyway). The vault key stays; the
 	/// item's data, history, org meta, attachment metadata and remaining
-	/// grants move to the new item key.
-	async function rotateItemKey(v: VaultInfo, itemId: string, mine: number) {
+	/// grants move to the new item key. `synced` gives the pass's one sync.
+	async function rotateItemKey(
+		v: VaultInfo,
+		itemId: string,
+		mine: number,
+		synced: () => Promise<api.SyncDto>
+	) {
 		const info = await proven(() => rotationApi.getItemRotation(itemId));
 		alive(mine);
 		if (!info.keyStale || info.vaultKeyVersion !== v.keyVersion)
 			return false;
-		const data = await proven(() => api.sync());
+		const data = await synced();
 		alive(mine);
 		const dto = data.vaults.find((x) => x.id === v.id);
 		const item = data.items.find(
@@ -1124,7 +1130,8 @@ export const useRotationStore = defineStore('rotation', () => {
 					linked: true,
 				},
 				data,
-				{ ...item, itemKey: item.itemKey, data: item.data }
+				{ ...item, itemKey: item.itemKey, data: item.data },
+				info.recipients
 			);
 			release(handle);
 			alive(mine);
@@ -1316,7 +1323,10 @@ export const useRotationStore = defineStore('rotation', () => {
 					)) || rotated;
 		}
 		// Items a revoked item grant left stale, in vaults that do not rotate
-		// anyway.
+		// anyway. One sync for all of them; after a failure (the item may have
+		// changed) the next item reads it again.
+		let synced: Promise<api.SyncDto> | undefined;
+		const syncOnce = () => (synced ??= proven(() => api.sync()));
 		for (const id of [...items.staleItems]) {
 			if (stopped()) break;
 			const vaultId = (items.items.get(id) ?? items.unreadable.get(id))
@@ -1326,7 +1336,13 @@ export const useRotationStore = defineStore('rotation', () => {
 				rotated =
 					(await step(
 						`item:${id}`,
-						() => rotateItemKey(v, id, mine),
+						() =>
+							rotateItemKey(v, id, mine, syncOnce).catch(
+								(error: unknown) => {
+									synced = undefined;
+									throw error;
+								}
+							),
 						false
 					)) || rotated;
 		}

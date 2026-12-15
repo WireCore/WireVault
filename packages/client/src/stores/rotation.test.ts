@@ -2575,3 +2575,35 @@ test('a vault rotation carries the item grants of each item to its new item key'
 	});
 	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
 });
+
+test('many stale items rotate with one sync per pass and one rotation info per item', async () => {
+	staleItem([
+		{
+			granteeType: 'member',
+			granteeId: 'm2',
+			role: 'read',
+			keyId: 1,
+			publicKey: b64(OTHER_PK),
+		},
+	]);
+	const ids = ['i1', 'i2', 'i3'];
+	items.staleItems = new Set(ids);
+	items.items = new Map(ids.map((id) => [id, { vaultId: 'v1' }]));
+	const data = (await api.sync()) as {
+		items: { id: string; data: string }[];
+	};
+	const [first] = data.items;
+	data.items = ids.map((id) => ({ ...first, id, data: `data-${id}` }));
+	api.sync.mockClear();
+	api.sync.mockResolvedValue(data);
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	expect(api.sync).toHaveBeenCalledOnce();
+	expect(rotationApi.getItemRotation).toHaveBeenCalledTimes(3);
+	expect(api.itemHistory).toHaveBeenCalledTimes(3);
+	expect(
+		rotationApi.rotateItemKey.mock.calls.map((c: unknown[]) => c[0])
+	).toEqual(ids);
+	expect(handles.size).toBe(0);
+});
