@@ -9,10 +9,16 @@ import type {
 	OwnedContactDto,
 	TrustedContactDto,
 } from '../lib/emergencyApi';
+import { downloadOpened } from '../lib/attachmentDownload';
 import * as orgApi from '../lib/orgApi';
 import * as vaultApi from '../lib/vaultApi';
 import { fromB64, type SyncDto } from '../lib/vaultApi';
-import { useItemsStore, type DecryptedItem } from './items';
+import {
+	openAttachments,
+	useItemsStore,
+	type Attachment,
+	type DecryptedItem,
+} from './items';
 import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
 import { useVaultStore } from './vault';
@@ -28,14 +34,33 @@ export type EmergencyVault = {
 	ownerName: string;
 };
 
-/// The wraps of `contacts` that are due: none uploaded yet, or stale.
-export const dueContacts = (contacts: OwnedContactDto[]) =>
+/// The wraps of `contacts` that are due: none uploaded yet, or stale; only
+/// to a person whose listed key the owner confirmed (`pinned`).
+export const dueContacts = (
+	contacts: OwnedContactDto[],
+	pinned: ReadonlySet<string>
+) =>
 	contacts.filter(
 		(c) =>
 			WRAPPABLE.includes(c.state) &&
 			!!c.grantee?.key &&
+			pinned.has(c.id) &&
 			(c.state === 'accepted' || c.stale)
 	);
+
+/// What the owner's pin holds: the person's account key as compared.
+type Pin = { keyId: number; publicKey: string };
+/// A contact whose listed key the owner has not confirmed: never (`new`), or
+/// it differs from the confirmed one, or the pin does not open (`changed`).
+export type PinState = 'new' | 'changed';
+/// Where a downloadable attachment of granted `view` access comes from.
+type ItemRef = {
+	contactId: string;
+	vaultId: string;
+	grant: { envelope: string; keyVersion: number };
+	itemKey: string;
+	itemKeyVersion: number;
+};
 
 /// Emergency access (docs/CLIENT.md, Emergency access): the owner's
 /// contacts and their wraps, the trusted person's side, the owners' vaults
@@ -49,10 +74,21 @@ export const useEmergencyStore = defineStore('emergency', () => {
 	// from the own ones (no list, count, health check or export sees them).
 	const vaults = ref<EmergencyVault[]>([]);
 	const items = ref(new Map<string, DecryptedItem>());
+	// Their attachments by item id (name, size and type opened).
+	const attachments = ref(new Map<string, Attachment[]>());
+	// Granted contacts whose wraps do not open with the own key (it changed):
+	// the owner has to renew them.
+	const outdated = ref(new Set<string>());
+	// The owner's contacts whose listed key matches the confirmed pin, and
+	// those that need a confirmation first.
+	const pinned = ref(new Set<string>());
+	const needsConfirm = ref(new Map<string, PinState>());
 	// The last failed upload of the owner's wraps.
 	const wrapError = ref<unknown>(null);
 	// Raised by `clear`, like the items store's.
 	let epoch = 0;
+	let refs = new Map<string, ItemRef>();
+	let running: Promise<void> | undefined;
 
 	const vault = () => useVaultStore();
 	const proven = <T>(action: () => Promise<T>) => vault().withProof(action);
@@ -61,7 +97,12 @@ export const useEmergencyStore = defineStore('emergency', () => {
 
 	async function load() {
 		const mine = epoch;
-		const data = await proven(() => api.getEmergency());
+		const answer = await proven(() => api.getEmergency());
+		// Lists, whatever else an old server or a proxy answers.
+		const data = {
+			contacts: Array.isArray(answer?.contacts) ? answer.contacts : [],
+			trusted: Array.isArray(answer?.trusted) ? answer.trusted : [],
+		};
 		if (mine === epoch) {
 			contacts.value = data.contacts;
 			trusted.value = data.trusted;
@@ -70,17 +111,73 @@ export const useEmergencyStore = defineStore('emergency', () => {
 		return data;
 	}
 
+	const uid = () => useSessionStore().user!.id;
+	const samePin = (pin: unknown, key: Pin) =>
+		(pin as Partial<Pin> | null)?.keyId === key.keyId &&
+		(pin as Partial<Pin>).publicKey === key.publicKey;
+
+	/// Which listed keys of the owner's contacts match their confirmed pin.
+	/// Without the user data key (the vault not loaded yet) none counts.
+	async function checkPins(list: OwnedContactDto[], mine: number) {
+		const ok = new Set<string>();
+		const ask = new Map<string, PinState>();
+		let dataKey: number | undefined;
+		try {
+			dataKey = useItemsStore().userDataKey();
+		} catch {
+			// Checked again on the next refresh.
+		}
+		for (const c of list) {
+			const key = c.grantee?.key;
+			if (!key || !WRAPPABLE.includes(c.state) || dataKey === undefined)
+				continue;
+			if (!c.ownerPin) {
+				ask.set(c.id, 'new');
+				continue;
+			}
+			const pin = await crypto
+				.openUserData(dataKey, 'emergency-pin', uid(), c.id, c.ownerPin)
+				.catch(() => null);
+			if (samePin(pin, key)) ok.add(c.id);
+			else ask.set(c.id, 'changed');
+		}
+		if (mine !== epoch) return ok;
+		pinned.value = ok;
+		needsConfirm.value = ask;
+		return ok;
+	}
+
+	/// The owner confirms the listed key `key` of contact `id` after comparing
+	/// its fingerprint: it is pinned (sealed with the user data key, bound to
+	/// the owner and the contact), then the wraps go out.
+	async function confirmKey(id: string, key: Pin) {
+		const pin = await crypto.sealUserData(
+			useItemsStore().userDataKey(),
+			'emergency-pin',
+			uid(),
+			id,
+			{ keyId: key.keyId, publicKey: key.publicKey }
+		);
+		await change(() => api.putPin(id, pin));
+	}
+
 	/// Loads the state, uploads the owner's wraps that are due and opens the
 	/// vaults of granted `view` access, with one sync for both. Runs on the
 	/// vault page after unlock, on the emergency page and after an account
-	/// key rotation.
-	async function refresh() {
+	/// key rotation; a call while one runs gets that one.
+	function refresh() {
+		running ??= run().finally(() => (running = undefined));
+		return running;
+	}
+
+	async function run() {
 		const mine = epoch;
 		const data = await load();
 		let synced: Promise<SyncDto> | undefined;
 		const sync = () => (synced ??= proven(() => vaultApi.sync()));
-		if (dueContacts(data.contacts).length) {
-			const uploaded = await renew(data.contacts, sync, mine);
+		const ok = await checkPins(data.contacts, mine);
+		if (dueContacts(data.contacts, ok).length) {
+			const uploaded = await renew(data.contacts, ok, sync, mine);
 			if (uploaded && mine === epoch) await load();
 		}
 		if (mine === epoch) await openGranted(data.trusted, sync, mine);
@@ -115,12 +212,13 @@ export const useEmergencyStore = defineStore('emergency', () => {
 	}
 
 	/// Uploads the wraps of every due contact from the open account key to
-	/// the person's account key as the server lists it (its fingerprint is
-	/// shown to compare): `view` every own private vault key, `takeover` the
-	/// account private key. A failure stays with its contact (`wrapError`).
-	/// True if any upload went through.
+	/// the person's account key as the server lists it, once the owner
+	/// confirmed that key (pin): `view` every own private vault key,
+	/// `takeover` the account private key. A failure stays with its contact
+	/// (`wrapError`). True if any upload went through.
 	async function renew(
 		list: OwnedContactDto[],
+		ok: ReadonlySet<string>,
 		sync: () => Promise<SyncDto>,
 		mine: number
 	) {
@@ -129,7 +227,7 @@ export const useEmergencyStore = defineStore('emergency', () => {
 		let uploaded = false;
 		let failure: unknown = null;
 		try {
-			for (const c of dueContacts(list)) {
+			for (const c of dueContacts(list, ok)) {
 				if (mine !== epoch) break;
 				const key = c.grantee!.key!;
 				const to = fromB64(key.publicKey);
@@ -208,6 +306,9 @@ export const useEmergencyStore = defineStore('emergency', () => {
 		const next = {
 			vaults: [] as EmergencyVault[],
 			items: new Map<string, DecryptedItem>(),
+			attachments: new Map<string, Attachment[]>(),
+			refs: new Map<string, ItemRef>(),
+			outdated: new Set<string>(),
 		};
 		if (granted.size) {
 			const data = await sync();
@@ -229,7 +330,9 @@ export const useEmergencyStore = defineStore('emergency', () => {
 						v.grant.keyVersion
 					);
 				} catch {
-					// Not from the owner's key: never shown.
+					// Not from the owner's key to the own one (the own key
+					// changed, or another sender): never shown.
+					next.outdated.add(c.id);
 					continue;
 				}
 				try {
@@ -275,6 +378,18 @@ export const useEmergencyStore = defineStore('emergency', () => {
 								updatedAt: i.updatedAt,
 								editedAt: i.editedAt,
 							});
+							next.refs.set(i.id, {
+								contactId: c.id,
+								vaultId: v.id,
+								grant: v.grant,
+								itemKey: i.itemKey,
+								itemKeyVersion: i.itemKeyVersion,
+							});
+							if (i.attachments?.length)
+								next.attachments.set(
+									i.id,
+									await openAttachments(ik, i)
+								);
 						} catch {
 							// An item that does not open is left out.
 						} finally {
@@ -289,12 +404,79 @@ export const useEmergencyStore = defineStore('emergency', () => {
 		if (mine !== epoch) return;
 		vaults.value = next.vaults;
 		items.value = next.items;
+		attachments.value = next.attachments;
+		outdated.value = next.outdated;
+		refs = next.refs;
+	}
+
+	/// Downloads an attachment of granted `view` access: the vault key is
+	/// opened again with the listed owner key (sender check), then the item
+	/// key and the file key; every handle is freed. The server answers 404
+	/// once the access ended.
+	async function downloadAttachment(
+		itemId: string,
+		attachmentId: string,
+		progress?: (share: number) => void
+	) {
+		const ref = refs.get(itemId);
+		const found = attachments.value
+			.get(itemId)
+			?.find((a) => a.id === attachmentId);
+		if (!ref || !found) throw new Error('ITEM_NOT_FOUND');
+		if (found.sealed.itemKeyVersion !== ref.itemKeyVersion)
+			throw new Error('ITEM_UNREADABLE');
+		const c = trusted.value.find(
+			(x) =>
+				x.id === ref.contactId &&
+				x.kind === 'view' &&
+				x.state === 'granted'
+		);
+		if (!c?.owner.key) throw new Error('EM-STATE');
+		const handles: number[] = [];
+		try {
+			const vk = await crypto.unwrapEmergencyVaultKey(
+				vault().unlockedKeys().handle,
+				ref.grant.envelope,
+				fromB64(c.owner.key.publicKey),
+				c.id,
+				ref.vaultId,
+				ref.grant.keyVersion
+			);
+			handles.push(vk);
+			const ik = await crypto.openItemKey(
+				vk,
+				ref.itemKey,
+				ref.vaultId,
+				ref.grant.keyVersion
+			);
+			handles.push(ik);
+			const meta = await crypto.openAttachmentMeta(
+				ik,
+				found.sealed.meta,
+				itemId,
+				attachmentId
+			);
+			handles.push(meta.fileKeyHandle);
+			return await downloadOpened(
+				crypto,
+				meta,
+				itemId,
+				attachmentId,
+				found.sealed.size,
+				proven,
+				progress
+			);
+		} finally {
+			handles.forEach(release);
+		}
 	}
 
 	// Every change reads the state again (and renews or opens what is due);
 	// a failure there does not make the change itself fail.
 	async function change(action: () => Promise<unknown>) {
 		await proven(action);
+		// A run that started before the change would not see it.
+		await running?.catch(() => {});
 		await refresh().catch(() => {});
 	}
 
@@ -307,22 +489,33 @@ export const useEmergencyStore = defineStore('emergency', () => {
 	const reject = (id: string) => change(() => api.step(id, 'reject'));
 	const approve = (id: string) => change(() => api.step(id, 'approve'));
 
-	/// The orgs whose org key no other person holds: after a takeover nobody
+	/// The orgs whose org key no other manager holds: after a takeover nobody
 	/// could approve their org recovery, so they stay unreadable for good.
+	/// Each org is checked on its own; one whose members do not load is named
+	/// in `unchecked`.
 	async function soleKeyOrgs() {
-		const uid = useSessionStore().user!.id;
-		const names: string[] = [];
+		const me = uid();
+		const sole: string[] = [];
+		const unchecked: string[] = [];
 		for (const o of useOrgsStore().orgs) {
 			if (!o.orgKey?.grant) continue;
-			const members = await proven(() => orgApi.listMembers(o.id));
-			if (
-				!members.some(
-					(m) => m.userId !== uid && !m.service && m.orgKeyGranted
+			try {
+				const members = await proven(() => orgApi.listMembers(o.id));
+				if (
+					!members.some(
+						(m) =>
+							m.userId !== me &&
+							!m.service &&
+							m.role !== 'member' &&
+							m.orgKeyGranted
+					)
 				)
-			)
-				names.push(o.name);
+					sole.push(o.name);
+			} catch {
+				unchecked.push(o.name);
+			}
 		}
-		return names;
+		return { sole, unchecked };
 	}
 
 	/// Sets a new master password for the owner's account of the granted
@@ -349,13 +542,21 @@ export const useEmergencyStore = defineStore('emergency', () => {
 		if (wrap.keyId !== key.keyId) throw new Error('KEY_MISMATCH');
 		await vault().assertStrong(password, c.owner);
 		const ownerPublic = fromB64(key.publicKey);
-		const owner = await crypto.unwrapEmergencyAccountKey(
-			vault().unlockedKeys().handle,
-			wrap.envelope,
-			ownerPublic,
-			c.id,
-			wrap.keyId
-		);
+		const owner = await crypto
+			.unwrapEmergencyAccountKey(
+				vault().unlockedKeys().handle,
+				wrap.envelope,
+				ownerPublic,
+				c.id,
+				wrap.keyId
+			)
+			.catch((error: unknown) => {
+				// Not to the own key (it changed since the owner's upload):
+				// the owner has to renew it. KEY_MISMATCH stays as it is.
+				if ((error as Error).message !== 'DECRYPT_FAILED') throw error;
+				outdated.value = new Set([...outdated.value, c.id]);
+				throw new Error('EMERGENCY_KEYS_OUTDATED');
+			});
 		try {
 			const next = await crypto.rewrapPassword(
 				owner,
@@ -404,6 +605,11 @@ export const useEmergencyStore = defineStore('emergency', () => {
 		loaded.value = false;
 		vaults.value = [];
 		items.value = new Map();
+		attachments.value = new Map();
+		outdated.value = new Set();
+		pinned.value = new Set();
+		needsConfirm.value = new Map();
+		refs = new Map();
 		wrapError.value = null;
 	}
 
@@ -413,9 +619,15 @@ export const useEmergencyStore = defineStore('emergency', () => {
 		loaded,
 		vaults,
 		items,
+		attachments,
+		outdated,
+		pinned,
+		needsConfirm,
 		wrapError,
 		load,
 		refresh,
+		confirmKey,
+		downloadAttachment,
 		invite,
 		end,
 		accept,

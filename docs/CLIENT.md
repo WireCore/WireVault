@@ -3636,16 +3636,17 @@ the core.
 
 ### AAD domains (6)
 
-| Domain                         | Fields                                                                          | Used for                                              |
-| ------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `wirevault/file-block/v1`      | `kind` (`send` or `attachment`), object id, `index` (u32), `last` (1 byte: 1/0) | each block of a sealed file                           |
-| `wirevault/send-meta/v1`       | Send id (or request id for a submission)                                        | title and file name, sealed with the content key      |
-| `wirevault/send-request/v1`    | request id                                                                      | the request's private key; a submission's content key |
-| `wirevault/send-owner-meta/v1` | Send id or request id                                                           | the owner's title or label, under the user data key   |
-| `wirevault/attachment/v1`      | `item_id`, `attachment_id`                                                      | attachment metadata, sealed with the item key         |
-| `wirevault/item-grant/v1`      | `item_id`, `item_key_version` (u32)                                             | the item key in an `ItemGrant`                        |
-| `wirevault/emergency/v1`       | `contact_id`, `view`, `vault_id`, `vault_key_version` (u32)                     | a vault key for a `view` contact                      |
-| `wirevault/emergency/v1`       | `contact_id`, `takeover`, `account_key_version` (u32)                           | the account private key for a `takeover` contact      |
+| Domain                         | Fields                                                                          | Used for                                               |
+| ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `wirevault/file-block/v1`      | `kind` (`send` or `attachment`), object id, `index` (u32), `last` (1 byte: 1/0) | each block of a sealed file                            |
+| `wirevault/send-meta/v1`       | Send id (or request id for a submission)                                        | title and file name, sealed with the content key       |
+| `wirevault/send-request/v1`    | request id                                                                      | the request's private key; a submission's content key  |
+| `wirevault/send-owner-meta/v1` | Send id or request id                                                           | the owner's title or label, under the user data key    |
+| `wirevault/attachment/v1`      | `item_id`, `attachment_id`                                                      | attachment metadata, sealed with the item key          |
+| `wirevault/item-grant/v1`      | `item_id`, `item_key_version` (u32)                                             | the item key in an `ItemGrant`                         |
+| `wirevault/emergency/v1`       | `contact_id`, `view`, `vault_id`, `vault_key_version` (u32)                     | a vault key for a `view` contact                       |
+| `wirevault/emergency/v1`       | `contact_id`, `takeover`, `account_key_version` (u32)                           | the account private key for a `takeover` contact       |
+| `wirevault/emergency-pin/v1`   | `user_id`, `contact_id`                                                         | the owner's pin of a contact's key, under its data key |
 
 ### Sealed files (blocks)
 
@@ -4033,9 +4034,10 @@ rotation/items` must carry `attachments` with exactly these ids, each
   key, `GET /people` for an account key), picked by the grant's
   `createdBy` and `senderKeyId`. Never the key the grant record itself
   names. The clients trust these lists as they trust the member list
-  everywhere else (D38): there is no pinned-key store, and a server that
-  lies about a listed key could forge a grant, as it could a team or vault
-  grant. The web app shows the sharer's [fingerprint](#fingerprint) to
+  everywhere else (D38): there is no pinned-key store (the one exception
+  is the owner's pin of an emergency contact, see
+  [Renewing the wraps](#renewing-the-wraps)), and a server that lies about
+  a listed key could forge a grant, as it could a team or vault grant. The web app shows the sharer's [fingerprint](#fingerprint) to
   compare (T7). Details: [Shared with me](#shared-with-me-sync).
 - Core `wrap_item_grant` / `unwrap_item_grant`; `core-wasm` `wrapItemGrant`,
   `unwrapItemGrant`.
@@ -4118,7 +4120,7 @@ version) that names one of its own keys and opens:
   both cases only with the key id `senderKeyId`. These lists are trusted as
   the member list is everywhere else (D38): a server that lies about a key
   there could also hand out its own team or vault grants. There is no
-  pinned-key store; the web app shows the sharer's fingerprint to compare
+  pinned-key store (except the emergency pin); the web app shows the sharer's fingerprint to compare
   (T7). A grant that someone else wrapped does not open
   (`Decrypt`), the item is left out.
 - Shared items sit in "Shared with me", not in a vault. A `write` grantee
@@ -4266,12 +4268,35 @@ an unlock, on the emergency page and right after an account key rotation, and
 upload for every contact that is `accepted` (no wraps yet) or `stale`. A
 private vault that does not open at its current key version (locked by a
 sealed key, rotating without the link) holds back that `view` upload; the next
-check tries again. The wraps go to the person's key as `GET /emergency` lists
-it; its fingerprint is on the emergency page to compare.
+check tries again.
+
+**The owner pins the person's key.** Wraps go only to a key the owner
+confirmed: before the first upload the emergency page shows the person's
+[fingerprint](#fingerprint) and asks "did you compare it with them?". On
+confirming, the client seals `{ keyId, publicKey }` of the listed key with the
+own user data key (core `seal_user_data`, kind `emergency-pin`, AAD
+`emergency-pin(user_id, contact_id)`: the server cannot move a pin to another
+contact) and stores it with `PUT /emergency/contacts/:id/pin { pin }`. The
+owner's `contacts[]` carry it as `ownerPin`; `trusted[]` never does. A contact
+is uploaded for only while its listed key equals the opened pin (key id and
+public key); a contact without a pin asks for the confirmation, and one whose
+listed key differs, or whose pin does not open, is shown as **changed** (a
+warning) and gets nothing until the owner compares again. So a new key of the
+person (their own account key rotation) needs a new confirmation, and a server
+that swaps the listed key gets no wraps. A restore of a sealed key (2c) seals
+the pins again with the active data key, like folders and metas. Without the
+user data key (vault not loaded yet) nothing counts as confirmed.
+
+A person whose own account key changed cannot open the wraps any more until
+the owner's client renews them; the client says so instead of showing nothing,
+and the account key rotation warns a person of a `ready`, `requested` or
+`granted` contact first.
 
 A person's client keeps `via: "emergency"` vaults out of everything of its own
 (vault lists, counts, locked vaults, health, export, rotation) and shows them
-read only in an area per owner.
+read only in an area per owner. Attachments download there: each download
+opens the vault key again with the listed owner key, then the item and file
+keys, and frees them all; after the access ended the server answers `404`.
 
 #### Takeover
 
@@ -4329,7 +4354,7 @@ takeover. That is inherent to wrapping the account key.
 #### Emergency routes
 
 All under `/api/v1`, all need an unlocked session (`403 K-PR`); changes are
-audited (`emergency.invite`, `emergency.accept`, `emergency.ready`,
+audited (`emergency.invite`, `emergency.accept`, `emergency.pin`, `emergency.ready`,
 `emergency.request`, `emergency.reject`, `emergency.grant` with `early`,
 `emergency.revoke` with `by` and the previous state, `emergency.takeover`),
 never with an envelope.
@@ -4339,6 +4364,7 @@ never with an envelope.
 | GET    | `/emergency`                                 | any                     | none                                                                                     | `200 { contacts, trusted }`          |                                                                                 |
 | POST   | `/emergency/contacts`                        | owner                   | `{ email, kind, waitDays }`                                                              | `201` the contact                    | `403 EM-SELF`, `409 EM-EX`/`EM-LIM`/`EM-MAIL`, `429 RL`, `404 K-NF`, `400 V-IP` |
 | POST   | `/emergency/contacts/:id/accept`             | invited address         | none                                                                                     | `204`                                | `404 EM-NF`/`K-NF`, `409 EM-EX`/`EM-STATE`                                      |
+| PUT    | `/emergency/contacts/:id/pin`                | owner                   | `{ pin }` (`wv1.xc20p`, the owner's sealed pin)                                          | `204`                                | `404 EM-NF`, `409 EM-STATE`, `400 V-IP`                                         |
 | PUT    | `/emergency/contacts/:id/wraps`              | owner                   | `{ granteeKeyId, vaults?: [{ vaultId, keyVersion, envelope }], account?: { envelope } }` | `204`                                | `404 EM-NF`, `409 EM-STATE`/`K-VER`/`K-SET`, `403 K-PR`, `400 V-IP`             |
 | POST   | `/emergency/contacts/:id/request`            | person                  | none                                                                                     | `204`                                | `404 EM-NF`, `409 EM-STATE`                                                     |
 | POST   | `/emergency/contacts/:id/reject`             | owner                   | none                                                                                     | `204`                                | `404 EM-NF`, `409 EM-STATE`                                                     |
@@ -4351,7 +4377,7 @@ never with an envelope.
 acceptedAt, readyAt, requestedAt, waitEndsAt, rejectedAt, grantedAt,
 revokedAt }` (`waitEndsAt` only while `requested`). `contacts[]` (as
   owner) adds `email`, `grantee: null | { userId, name, email, key: null |
-{ keyId, publicKey } }` and `stale`. `trusted[]` (contacts naming the
+{ keyId, publicKey } }`, `ownerPin` and `stale`. `trusted[]` (contacts naming the
   caller, and open invitations to the caller's address) adds `owner: {
 userId, name, email, key }` and `account: null | { keyId, envelope }`
   (a granted `takeover` only).

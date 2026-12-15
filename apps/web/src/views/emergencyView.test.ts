@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { en } from '../locales';
@@ -69,6 +70,7 @@ const contact = (over: Partial<OwnedContactDto> = {}): OwnedContactDto => ({
 		email: 'bo@x.y',
 		key: { keyId: 1, publicKey: 'AAAA' },
 	},
+	ownerPin: 'pin',
 	stale: false,
 	...over,
 });
@@ -173,7 +175,10 @@ test('an invitation says it went out if an account exists; without mail on the s
 });
 
 test('the takeover kind warns, and names the orgs only the user holds the org key of', async () => {
-	vi.spyOn(emergency, 'soleKeyOrgs').mockResolvedValue(['Acme']);
+	vi.spyOn(emergency, 'soleKeyOrgs').mockResolvedValue({
+		sole: ['Acme'],
+		unchecked: [],
+	});
 	const w = mountView();
 	await flushPromises();
 	expect(w.find('[data-testid=emergency-takeover-warning]').exists()).toBe(
@@ -222,6 +227,7 @@ test('a request shows the wait left; reject at once, approve early and end only 
 
 test('wraps that are due and a failed upload are shown to the owner', async () => {
 	emergency.contacts = [contact({ state: 'ready', stale: true })];
+	emergency.pinned = new Set(['c1']);
 	emergency.wrapError = new Error('EMERGENCY_VAULT_LOCKED');
 	const w = mountView();
 	await flushPromises();
@@ -427,4 +433,120 @@ test('an org whose membership wrap was dropped offers the org recovery to the ac
 	await rows[0].get('[data-testid=org-recovery-ask]').trigger('click');
 	await flushPromises();
 	expect(recovery.requestRecovery).toHaveBeenCalledWith('o1', 1);
+});
+
+test('the sole-holder check follows orgs that load late and names orgs it could not check', async () => {
+	const sole = vi
+		.spyOn(emergency, 'soleKeyOrgs')
+		.mockResolvedValueOnce({ sole: [], unchecked: [] })
+		.mockResolvedValue({ sole: ['Acme'], unchecked: ['Down'] });
+	// The org list arrives after the choice (a page opened from a mail).
+	const late = ref<{ id: string; name: string }[]>([]);
+	vi.spyOn(useOrgsStore(), 'orgs', 'get').mockImplementation(
+		() => late.value as never
+	);
+	const w = mountView();
+	await flushPromises();
+	await w.get('select[data-testid=emergency-kind]').setValue('takeover');
+	await flushPromises();
+	expect(w.find('[data-testid=emergency-sole-orgs]').exists()).toBe(false);
+	late.value = [{ id: 'o1', name: 'Acme' }];
+	await flushPromises();
+	expect(sole).toHaveBeenCalledTimes(2);
+	expect(w.get('[data-testid=emergency-sole-orgs]').text()).toContain('Acme');
+	expect(w.get('[data-testid=emergency-sole-unchecked]').text()).toBe(
+		en.emergency.soleUnchecked.replace('{orgs}', 'Down')
+	);
+});
+
+test('a key not confirmed yet asks for the fingerprint; a changed key warns; confirming pins the listed key', async () => {
+	emergency.contacts = [
+		contact({ state: 'accepted', ownerPin: null }),
+		contact({
+			id: 'c2',
+			email: 'cy@x.y',
+			state: 'ready',
+			grantee: {
+				userId: 'u3',
+				name: 'Cy',
+				email: 'cy@x.y',
+				key: { keyId: 2, publicKey: 'BBBB' },
+			},
+		}),
+	];
+	emergency.needsConfirm = new Map([
+		['c1', 'new'],
+		['c2', 'changed'],
+	]);
+	const confirmKey = vi.spyOn(emergency, 'confirmKey').mockResolvedValue();
+	const w = mountView();
+	await flushPromises();
+	const first = w.get('[data-testid="contact-bo@x.y"]');
+	expect(first.find('[data-testid=contact-key-changed]').exists()).toBe(
+		false
+	);
+	expect(first.find('[data-testid=contact-due]').exists()).toBe(false);
+	const second = w.get('[data-testid="contact-cy@x.y"]');
+	expect(second.get('[data-testid=contact-key-changed]').text()).toBe(
+		en.emergency.keyChanged.replaceAll('{name}', 'Cy')
+	);
+
+	ui.confirm.mockResolvedValueOnce(false);
+	await first.get('[data-testid=contact-confirm-key]').trigger('click');
+	await flushPromises();
+	expect(confirmKey).not.toHaveBeenCalled();
+	ui.confirm.mockResolvedValueOnce(true);
+	await second.get('[data-testid=contact-confirm-key]').trigger('click');
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			description: en.emergency.confirmKeyBody.replace('{name}', 'Cy'),
+		})
+	);
+	expect(confirmKey).toHaveBeenCalledWith('c2', {
+		keyId: 2,
+		publicKey: 'BBBB',
+	});
+});
+
+test('approving a takeover early says what it allows', async () => {
+	emergency.contacts = [contact({ kind: 'takeover' })];
+	vi.spyOn(emergency, 'approve').mockResolvedValue();
+	ui.confirm.mockResolvedValue(false);
+	const w = mountView();
+	await flushPromises();
+	await w.get('[data-testid=contact-approve]').trigger('click');
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenCalledWith(
+		expect.objectContaining({
+			description: en.emergency.approveTakeover.replace('{name}', 'Bo'),
+		})
+	);
+});
+
+test('for others: a hint while the owner has not sent keys, a notice when the keys no longer fit, and one form per takeover', async () => {
+	emergency.trusted = [
+		trusted({ id: 'a', kind: 'view', state: 'accepted', account: null }),
+		trusted({ id: 'b', kind: 'view', account: null }),
+		trusted({ id: 't1' }),
+		trusted({
+			id: 't2',
+			owner: { userId: 'u9', name: 'Zoe', email: 'zoe@x.y', key: null },
+		}),
+	];
+	emergency.outdated = new Set(['b']);
+	const w = mountView();
+	await flushPromises();
+	expect(w.get('[data-testid=trusted-waiting]').text()).toBe(
+		en.emergency.waitingForOwner.replace('{name}', 'Ann')
+	);
+	expect(w.get('[data-testid=trusted-outdated]').text()).toBe(
+		en.emergency.keysOutdated.replace('{name}', 'Ann')
+	);
+	const forms = w.findAll('[data-testid=takeover-form]');
+	expect(forms).toHaveLength(2);
+	await forms[0].findAll('input')[0].setValue('only here');
+	expect(
+		(forms[1].findAll('input')[0].element as HTMLInputElement).value
+	).toBe('');
 });

@@ -4,6 +4,7 @@ import { ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { translate } from '../i18n';
 import * as attachmentApi from '../lib/attachmentApi';
+import { downloadOpened } from '../lib/attachmentDownload';
 import { ApiError, errorCode } from '../lib/errors';
 import { unreachable } from '../lib/offlineCache';
 import {
@@ -203,6 +204,50 @@ export type OpenedVaultKeys = {
 type StoredVaultKey = VaultKeyRef & { writable: boolean };
 // `vaultVersion`: the vault key version the item key is sealed under.
 type ItemKeyRef = KeyRef & { vaultVersion?: number };
+
+/// The attachments of a sync item, opened with its item key `ik`. One
+/// that does not open is listed without a name.
+export const openAttachments = (
+	ik: number,
+	i: Pick<ItemDto, 'id' | 'itemKeyVersion' | 'attachments'>
+) =>
+	Promise.all(
+		(i.attachments ?? []).map(async (a): Promise<Attachment> => {
+			const sealed = {
+				size: a.size,
+				meta: a.meta,
+				itemKeyVersion: a.itemKeyVersion,
+			};
+			try {
+				if (a.itemKeyVersion !== i.itemKeyVersion)
+					throw new Error('UNREADABLE');
+				const meta = await crypto.openAttachmentMeta(
+					ik,
+					a.meta,
+					i.id,
+					a.id
+				);
+				void crypto.releaseKey(meta.fileKeyHandle).catch(() => {});
+				return {
+					id: a.id,
+					createdAt: a.createdAt,
+					name: meta.name,
+					size: meta.size,
+					mime: meta.mime,
+					sealed,
+				};
+			} catch {
+				return {
+					id: a.id,
+					createdAt: a.createdAt,
+					name: null,
+					size: null,
+					mime: '',
+					sealed,
+				};
+			}
+		})
+	);
 
 export const useItemsStore = defineStore('items', () => {
 	const vaults = ref<VaultInfo[]>([]);
@@ -1959,47 +2004,6 @@ export const useItemsStore = defineStore('items', () => {
 
 	// ---- Attachments (docs/CLIENT.md, Attachments).
 
-	/// The attachments of a sync item, opened with its item key `ik`. One
-	/// that does not open is listed without a name.
-	const openAttachments = (ik: number, i: ItemDto) =>
-		Promise.all(
-			(i.attachments ?? []).map(async (a): Promise<Attachment> => {
-				const sealed = {
-					size: a.size,
-					meta: a.meta,
-					itemKeyVersion: a.itemKeyVersion,
-				};
-				try {
-					if (a.itemKeyVersion !== i.itemKeyVersion)
-						throw new Error('UNREADABLE');
-					const meta = await crypto.openAttachmentMeta(
-						ik,
-						a.meta,
-						i.id,
-						a.id
-					);
-					release(meta.fileKeyHandle);
-					return {
-						id: a.id,
-						createdAt: a.createdAt,
-						name: meta.name,
-						size: meta.size,
-						mime: meta.mime,
-						sealed,
-					};
-				} catch {
-					return {
-						id: a.id,
-						createdAt: a.createdAt,
-						name: null,
-						size: null,
-						mime: '',
-						sealed,
-					};
-				}
-			})
-		);
-
 	const ATTACHMENT_RETRIES = 3;
 	const retryPause = (attempt: number) =>
 		new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
@@ -2145,30 +2149,15 @@ export const useItemsStore = defineStore('items', () => {
 			attachmentId
 		);
 		try {
-			const response = await proven(() =>
-				attachmentApi.getAttachment(itemId, attachmentId)
-			).catch((error: unknown) => {
-				throw unreachable(error)
-					? new Error('ATTACHMENT_OFFLINE')
-					: error;
-			});
-			if (!response.body) throw new Error('DECRYPT_FAILED');
-			const parts = await attachmentApi
-				.openStream(
-					crypto,
-					meta.fileKeyHandle,
-					attachmentId,
-					response.body,
-					(bytes) => progress?.(bytes / found.sealed.size)
-				)
-				.catch((error: unknown) => {
-					throw error instanceof TypeError
-						? new Error('ATTACHMENT_OFFLINE')
-						: error;
-				});
-			const data = new Blob(parts, { type: meta.mime });
-			if (data.size !== meta.size) throw new Error('DECRYPT_FAILED');
-			return { name: meta.name, mime: meta.mime, data };
+			return await downloadOpened(
+				crypto,
+				meta,
+				itemId,
+				attachmentId,
+				found.sealed.size,
+				proven,
+				progress
+			);
 		} finally {
 			release(meta.fileKeyHandle);
 		}

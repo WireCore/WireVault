@@ -137,7 +137,8 @@
 		"EM-MAIL": "Emergency access needs mail on the server, so that you hear of every request during the wait. Ask your administrator to set up mail.",
 		"TAKEOVER_VERIFY": "The new master password could not be checked. Nothing was changed.",
 		"EMERGENCY_VAULT_LOCKED": "One of your private vaults cannot be opened right now (locked or rotating), so its key could not be sent. It is tried again later.",
-		"KEY_MISMATCH": "The keys do not fit the account. Nothing was changed."
+		"KEY_MISMATCH": "The keys do not fit the account. Nothing was changed.",
+		"EMERGENCY_KEYS_OUTDATED": "The emergency keys no longer fit your account; the owner has to renew the access."
 	},
 	"templates": {
 		"login": {

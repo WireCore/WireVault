@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { cryptoApi } from '../crypto/cryptoApi';
+import { cryptoApi, type UserDataKind } from '../crypto/cryptoApi';
 import { authClient } from '../lib/authClient';
 import { pageAutoLock } from '../lib/autoLock';
+import * as emergencyApi from '../lib/emergencyApi';
 import { ApiError, errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
 import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
@@ -574,7 +575,7 @@ export const useVaultStore = defineStore('vault', () => {
 				const data = await withProof(() => vaultApi.sync());
 				// Sealed again with the active data key if only the old one opens it.
 				const reseal = async (
-					kind: 'folder' | 'item-meta',
+					kind: UserDataKind,
 					id: string,
 					envelope: string
 				) => {
@@ -637,6 +638,28 @@ export const useVaultStore = defineStore('vault', () => {
 					alive();
 					await withProof(() =>
 						keysApi.mergeSealed(old.keyId, batch)
+					);
+				}
+				// The pins of the own emergency contacts, sealed again like
+				// folders and metas (else they count as changed keys).
+				const { contacts } = await withProof(() =>
+					emergencyApi.getEmergency()
+				);
+				for (const c of contacts) {
+					if (!c.ownerPin || c.state === 'revoked') continue;
+					const pin = await reseal('emergency-pin', c.id, c.ownerPin);
+					if (!pin) continue;
+					alive();
+					await withProof(() => emergencyApi.putPin(c.id, pin)).catch(
+						(error: unknown) => {
+							// Ended meanwhile: nothing to keep.
+							if (
+								!['EM-NF', 'EM-STATE'].includes(
+									errorCode(error) ?? ''
+								)
+							)
+								throw error;
+						}
 					);
 				}
 			};

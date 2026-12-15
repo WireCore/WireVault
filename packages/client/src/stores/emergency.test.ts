@@ -19,6 +19,9 @@ const crypto = vi.hoisted(() => ({
 	rewrapPassword: vi.fn(),
 	openSealedAccount: vi.fn(),
 	proveKeyPossession: vi.fn(),
+	openUserData: vi.fn(),
+	sealUserData: vi.fn(),
+	openAttachmentMeta: vi.fn(),
 	releaseKey: vi.fn(),
 }));
 const api = vi.hoisted(() => ({
@@ -27,12 +30,18 @@ const api = vi.hoisted(() => ({
 	step: vi.fn(),
 	end: vi.fn(),
 	putWraps: vi.fn(),
+	putPin: vi.fn(),
 	takeoverChallenge: vi.fn(),
 	takeover: vi.fn(),
 }));
 const vaultApi = vi.hoisted(() => ({ sync: vi.fn() }));
 const orgApi = vi.hoisted(() => ({ listMembers: vi.fn() }));
-const items = vi.hoisted(() => ({ openVaultKeys: vi.fn() }));
+const items = vi.hoisted(() => ({
+	openVaultKeys: vi.fn(),
+	userDataKey: vi.fn(),
+}));
+const download = vi.hoisted(() => ({ downloadOpened: vi.fn() }));
+vi.mock('../lib/attachmentDownload', () => download);
 const orgs = vi.hoisted(() => ({ orgs: [] as object[] }));
 const vault = vi.hoisted(() => ({
 	assertStrong: vi.fn(),
@@ -45,7 +54,10 @@ vi.mock('../lib/vaultApi', async (original) => ({
 	...(await original<object>()),
 	...vaultApi,
 }));
-vi.mock('./items', () => ({ useItemsStore: () => items }));
+vi.mock('./items', async (original) => ({
+	...(await original<object>()),
+	useItemsStore: () => items,
+}));
 vi.mock('./orgs', () => ({ useOrgsStore: () => orgs }));
 vi.mock('./vault', () => ({
 	useVaultStore: () => ({
@@ -80,6 +92,8 @@ const owned = (over: object) => ({
 		email: 'bo@x.y',
 		key: { keyId: 4, publicKey: b64(GRANTEE_PK) },
 	},
+	// Confirmed: the pin opens to the listed key.
+	ownerPin: 'pin',
 	stale: false,
 	...over,
 });
@@ -171,6 +185,22 @@ beforeEach(() => {
 		sections: [],
 	}));
 	api.putWraps.mockResolvedValue(undefined);
+	api.putPin.mockResolvedValue(undefined);
+	items.userDataKey.mockReturnValue(50);
+	// `pin` opens to the listed key, `other` to another one; others not.
+	crypto.openUserData.mockImplementation(
+		async (
+			_k: number,
+			_kind: string,
+			_u: string,
+			_id: string,
+			e: string
+		) => {
+			if (e === 'pin') return { keyId: 4, publicKey: b64(GRANTEE_PK) };
+			if (e === 'other') return { keyId: 4, publicKey: b64(OWN_PK) };
+			throw new Error('DECRYPT_FAILED');
+		}
+	);
 });
 
 // Owner
@@ -485,21 +515,263 @@ test('a weak new password stops the takeover before the wrap opens', async () =>
 	expect(crypto.unwrapEmergencyAccountKey).not.toHaveBeenCalled();
 });
 
-test('orgs whose org key no other person holds are named for the takeover warning', async () => {
+test('orgs whose org key no other manager holds are named for the takeover warning; an org that cannot be checked is named apart', async () => {
 	orgs.orgs = [
 		{ id: 'o1', name: 'Alone', orgKey: { grant: { envelope: 'g' } } },
 		{ id: 'o2', name: 'Shared', orgKey: { grant: { envelope: 'g' } } },
 		// A member without the org key: not the owner's to lose.
 		{ id: 'o3', name: 'Member', orgKey: { grant: null } },
+		{ id: 'o4', name: 'Down', orgKey: { grant: { envelope: 'g' } } },
 	];
-	orgApi.listMembers.mockImplementation(async (orgId: string) => [
-		{ userId: 'u1', service: false, orgKeyGranted: true },
-		// A service account with the org key cannot approve a recovery.
-		{ userId: 'svc', service: true, orgKeyGranted: true },
-		...(orgId === 'o2'
-			? [{ userId: 'u3', service: false, orgKeyGranted: true }]
-			: []),
+	orgApi.listMembers.mockImplementation(async (orgId: string) => {
+		if (orgId === 'o4') throw new Error('network');
+		return [
+			{
+				userId: 'u1',
+				role: 'owner',
+				service: false,
+				orgKeyGranted: true,
+			},
+			// A service account or a plain member cannot approve a recovery.
+			{
+				userId: 'svc',
+				role: 'admin',
+				service: true,
+				orgKeyGranted: true,
+			},
+			{
+				userId: 'u4',
+				role: 'member',
+				service: false,
+				orgKeyGranted: true,
+			},
+			...(orgId === 'o2'
+				? [
+						{
+							userId: 'u3',
+							role: 'admin',
+							service: false,
+							orgKeyGranted: true,
+						},
+					]
+				: []),
+		];
+	});
+	expect(await useEmergencyStore().soleKeyOrgs()).toEqual({
+		sole: ['Alone'],
+		unchecked: ['Down'],
+	});
+	expect(orgApi.listMembers).toHaveBeenCalledTimes(3);
+});
+
+// Pins
+
+test('an unconfirmed contact gets no wraps and asks for the fingerprint first; confirming pins the listed key and uploads', async () => {
+	const fresh = owned({ kind: 'takeover', ownerPin: null });
+	api.getEmergency.mockResolvedValue(state([fresh]));
+	const store = useEmergencyStore();
+	await store.refresh();
+	expect(api.putWraps).not.toHaveBeenCalled();
+	expect(store.needsConfirm.get('c1')).toBe('new');
+
+	crypto.sealUserData.mockResolvedValue('pin');
+	api.putPin.mockImplementation(async () => {
+		api.getEmergency.mockResolvedValue(
+			state([{ ...fresh, ownerPin: 'pin' }])
+		);
+	});
+	await store.confirmKey('c1', { keyId: 4, publicKey: b64(GRANTEE_PK) });
+	// Sealed with the user data key, bound to the owner and the contact.
+	expect(crypto.sealUserData).toHaveBeenCalledWith(
+		50,
+		'emergency-pin',
+		'u1',
+		'c1',
+		{ keyId: 4, publicKey: b64(GRANTEE_PK) }
+	);
+	expect(api.putPin).toHaveBeenCalledWith('c1', 'pin');
+	expect(api.putWraps).toHaveBeenCalledOnce();
+	expect(store.needsConfirm.size).toBe(0);
+	expect(store.pinned.has('c1')).toBe(true);
+});
+
+test('a listed key that differs from the pin, or a pin that does not open, stops the uploads and asks again as changed', async () => {
+	api.getEmergency.mockResolvedValue(
+		state([
+			owned({
+				id: 'c1',
+				kind: 'takeover',
+				stale: true,
+				ownerPin: 'other',
+			}),
+			owned({ id: 'c2', kind: 'takeover', ownerPin: 'broken' }),
+			// The person rotated their key: the pin names the old one.
+			owned({
+				id: 'c3',
+				kind: 'takeover',
+				stale: true,
+				grantee: {
+					userId: 'u3',
+					name: 'Cy',
+					email: 'cy@x.y',
+					key: { keyId: 5, publicKey: b64(GRANTEE_PK) },
+				},
+			}),
+		])
+	);
+	const store = useEmergencyStore();
+	await store.refresh();
+	expect(api.putWraps).not.toHaveBeenCalled();
+	expect([...store.needsConfirm]).toEqual([
+		['c1', 'changed'],
+		['c2', 'changed'],
+		['c3', 'changed'],
 	]);
-	expect(await useEmergencyStore().soleKeyOrgs()).toEqual(['Alone']);
-	expect(orgApi.listMembers).toHaveBeenCalledTimes(2);
+	// Each pin opens only as the owner's pin of its contact.
+	expect(crypto.openUserData).toHaveBeenCalledWith(
+		50,
+		'emergency-pin',
+		'u1',
+		'c1',
+		'other'
+	);
+});
+
+test('without the user data key (vault not loaded) nothing counts as confirmed', async () => {
+	items.userDataKey.mockImplementation(() => {
+		throw new Error('NOT_LOADED');
+	});
+	api.getEmergency.mockResolvedValue(state([owned({})]));
+	await useEmergencyStore().refresh();
+	expect(api.putWraps).not.toHaveBeenCalled();
+});
+
+test('refresh runs once at a time; a change waits for a running one and reads again', async () => {
+	api.getEmergency.mockResolvedValue(state([]));
+	const store = useEmergencyStore();
+	await Promise.all([store.refresh(), store.refresh(), store.refresh()]);
+	expect(api.getEmergency).toHaveBeenCalledOnce();
+	api.step.mockResolvedValue(undefined);
+	const running = store.refresh();
+	await store.reject('c1');
+	await running;
+	expect(api.getEmergency).toHaveBeenCalledTimes(3);
+});
+
+// Own key changed (trusted person)
+
+test('a granted vault that no longer opens with the own key is named as outdated; a takeover says so too', async () => {
+	api.getEmergency.mockResolvedValue(
+		state(
+			[],
+			[trusted({}), granted()].map((c, i) => ({ ...c, id: `c${i + 1}` }))
+		)
+	);
+	vaultApi.sync.mockResolvedValue(
+		syncOf([
+			vaultDto('e1', {
+				via: 'emergency',
+				emergency: { contactId: 'c1', ownerName: 'Ann' },
+			}),
+		])
+	);
+	crypto.unwrapEmergencyVaultKey.mockRejectedValue(
+		new Error('DECRYPT_FAILED')
+	);
+	const store = useEmergencyStore();
+	await store.refresh();
+	expect([...store.outdated]).toEqual(['c1']);
+
+	crypto.unwrapEmergencyAccountKey.mockRejectedValue(
+		new Error('DECRYPT_FAILED')
+	);
+	await expect(store.takeover('c2', 'New-Pw!x7Qz9Lm2Xv')).rejects.toThrow(
+		'EMERGENCY_KEYS_OUTDATED'
+	);
+	expect(api.takeover).not.toHaveBeenCalled();
+});
+
+// Attachments
+
+test('an attachment of granted view access opens again with the listed owner key and every handle is freed', async () => {
+	api.getEmergency.mockResolvedValue(state([], [trusted({})]));
+	vaultApi.sync.mockResolvedValue(
+		syncOf(
+			[
+				vaultDto('e1', {
+					via: 'emergency',
+					emergency: { contactId: 'c1', ownerName: 'Ann' },
+				}),
+			],
+			[
+				{
+					...itemDto('i1', 'e1'),
+					attachments: [
+						{
+							id: 'a1',
+							size: 140,
+							meta: 'meta',
+							itemKeyVersion: 1,
+							createdAt: '2026-12-01T00:00:00Z',
+						},
+					],
+				},
+			]
+		)
+	);
+	crypto.unwrapEmergencyVaultKey.mockResolvedValueOnce(90);
+	crypto.openAttachmentMeta.mockResolvedValue({
+		fileKeyHandle: 95,
+		name: 'scan.pdf',
+		size: 100,
+		mime: 'application/pdf',
+	});
+	const store = useEmergencyStore();
+	await store.refresh();
+	expect(store.attachments.get('i1')?.[0]).toMatchObject({
+		id: 'a1',
+		name: 'scan.pdf',
+	});
+
+	crypto.releaseKey.mockClear();
+	crypto.unwrapEmergencyVaultKey.mockResolvedValueOnce(91);
+	crypto.openItemKey.mockResolvedValueOnce(92);
+	const file = {
+		name: 'scan.pdf',
+		mime: 'application/pdf',
+		data: new Blob(),
+	};
+	download.downloadOpened.mockResolvedValue(file);
+	expect(await store.downloadAttachment('i1', 'a1')).toBe(file);
+	expect(crypto.unwrapEmergencyVaultKey).toHaveBeenLastCalledWith(
+		1,
+		'grant-e1',
+		OWNER_PK,
+		'c1',
+		'e1',
+		1
+	);
+	expect(download.downloadOpened.mock.calls[0].slice(1, 5)).toEqual([
+		expect.objectContaining({ fileKeyHandle: 95 }),
+		'i1',
+		'a1',
+		140,
+	]);
+	expect(
+		crypto.releaseKey.mock.calls.map(([h]) => h as number).sort()
+	).toEqual([91, 92, 95]);
+
+	// A failure frees them too; an ended access is not tried at all.
+	crypto.releaseKey.mockClear();
+	crypto.unwrapEmergencyVaultKey.mockResolvedValueOnce(93);
+	crypto.openItemKey.mockResolvedValueOnce(94);
+	download.downloadOpened.mockRejectedValue(new Error('AT-NF'));
+	await expect(store.downloadAttachment('i1', 'a1')).rejects.toThrow('AT-NF');
+	expect(
+		crypto.releaseKey.mock.calls.map(([h]) => h as number).sort()
+	).toEqual([93, 94, 95]);
+	store.trusted = [trusted({ state: 'revoked' })] as never;
+	await expect(store.downloadAttachment('i1', 'a1')).rejects.toThrow(
+		'EM-STATE'
+	);
 });

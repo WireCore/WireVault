@@ -137,7 +137,8 @@
 		"EM-MAIL": "Notfallzugriff braucht Mail auf dem Server, damit du während der Wartezeit von jeder Anfrage erfährst. Bitte deinen Administrator, Mail einzurichten.",
 		"TAKEOVER_VERIFY": "Das neue Master-Passwort ließ sich nicht prüfen. Es wurde nichts geändert.",
 		"EMERGENCY_VAULT_LOCKED": "Eines deiner privaten Vaults lässt sich gerade nicht öffnen (gesperrt oder in Rotation), darum konnte sein Schlüssel nicht gesendet werden. Es wird später erneut versucht.",
-		"KEY_MISMATCH": "Die Schlüssel passen nicht zum Konto. Es wurde nichts geändert."
+		"KEY_MISMATCH": "Die Schlüssel passen nicht zum Konto. Es wurde nichts geändert.",
+		"EMERGENCY_KEYS_OUTDATED": "Die Notfall-Schlüssel passen nicht mehr zu deinem Konto; die Person muss den Zugriff erneuern."
 	},
 	"templates": {
 		"login": {

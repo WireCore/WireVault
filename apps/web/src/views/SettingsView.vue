@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, inject, ref, watch } from 'vue';
+	import { computed, inject, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRouter } from 'vue-router';
 	import {
@@ -18,6 +18,7 @@
 	import { appHostKey, createWebHost } from '../host';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { errorCode } from '@wirevault/client/lib/errors';
+	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
 	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import {
@@ -100,6 +101,16 @@
 	// K-PEND or K-SEAL as well).
 	const keyBlocked = computed(
 		() => !!recovery.pending || vault.sealed.length > 0
+	);
+
+	// A trusted person whose sealed or granted emergency keys go to the
+	// current account key: after a rotation only the owner can renew them.
+	const emergency = useEmergencyStore();
+	onMounted(() => void emergency.load().catch(() => {}));
+	const trustedBy = computed(() =>
+		emergency.trusted
+			.filter((c) => ['ready', 'requested', 'granted'].includes(c.state))
+			.map((c) => c.owner.name || c.owner.email)
 	);
 
 	const rotateKey = () =>
@@ -193,6 +204,16 @@
 			<Alert v-if="keyBlocked" status="warn">{{
 				t('settings.accountKeyBlocked')
 			}}</Alert>
+			<Alert
+				v-if="trustedBy.length"
+				status="warn"
+				data-testid="account-key-emergency"
+				>{{
+					t('settings.accountKeyEmergency', {
+						names: trustedBy.join(', '),
+					})
+				}}</Alert
+			>
 			<Field :label="t('vault.masterPassword')">
 				<PasswordInput
 					v-model="current"
