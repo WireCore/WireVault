@@ -777,6 +777,93 @@ test('takeover leaves org data to the orgs and ends every other contact', async 
 	).toEqual([WRAP]);
 });
 
+/// Runs `meanwhile` while the owner's account key row is locked: a takeover
+/// started first waits on that lock, so what `meanwhile` commits lands
+/// between the takeover's pre-check and its transaction.
+async function whileKeyLocked(
+	ownerId: string,
+	takeover: () => Promise<{ statusCode: number }>,
+	meanwhile: () => Promise<unknown>
+) {
+	let taken: Promise<{ statusCode: number }> | undefined;
+	await prisma.$transaction(
+		async (tx) => {
+			await tx.$queryRaw`SELECT keyId FROM UserKeys WHERE userId = ${ownerId} FOR UPDATE`;
+			taken = takeover();
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			await meanwhile();
+		},
+		{ timeout: 20_000 }
+	);
+	return taken!;
+}
+
+test('a revoke committed before the takeover transaction wins', async () => {
+	const ctx = await setup('takeover', 'requested');
+	const { owner, id } = ctx;
+	await step(owner, id, 'approve');
+	const taken = await whileKeyLocked(
+		owner.id,
+		() => takeOver(ctx),
+		async () => expect((await revoke(owner, id)).statusCode).toBe(204)
+	);
+	expect(status(taken as Res)).toEqual([409, 'EM-STATE']);
+	// Nothing was taken over: the owner keeps the wraps and the session.
+	expect(await ownWraps(owner)).toEqual([
+		'password',
+		...Array(8).fill('recovery_code'),
+	]);
+	expect(
+		await prisma.userKeyWrap.count({
+			where: { userId: owner.id, envelope: password.envelope },
+		})
+	).toBe(9);
+	expect(await prisma.session.count({ where: { userId: owner.id } })).toBe(1);
+	expect(
+		await prisma.auditEvent.count({
+			where: { action: 'emergency.takeover' },
+		})
+	).toBe(0);
+});
+
+test('a contact granted during the takeover ends with its vaults exposed', async () => {
+	const ctx = await setup('takeover', 'requested');
+	const { owner, id, vaults } = ctx;
+	const other = await account('other');
+	await keys(other);
+	const second = (await invite(owner, 'other@example.com')).json<{
+		id: string;
+	}>().id;
+	await step(other, second, 'accept');
+	await putWraps(owner, second, viewWraps(vaults));
+	await step(other, second, 'request');
+	await step(owner, id, 'approve');
+	const taken = await whileKeyLocked(
+		owner.id,
+		() => takeOver(ctx),
+		async () =>
+			expect((await step(owner, second, 'approve')).statusCode).toBe(204)
+	);
+	expect(taken.statusCode).toBe(204);
+	expect(
+		(
+			await prisma.emergencyContact.findUniqueOrThrow({
+				where: { id: second },
+			})
+		).state
+	).toBe('revoked');
+	expect(await contactRows(second)).toEqual([[], []]);
+	// The person may have read the vaults: they need a new key.
+	const stale = await prisma.vault.findMany({
+		where: { id: { in: vaults } },
+	});
+	expect(stale.map((v) => v.keyStale)).toEqual([true, true]);
+	const audit = await prisma.auditEvent.findFirstOrThrow({
+		where: { action: 'emergency.revoke', targetId: second },
+	});
+	expect(audit.data).toEqual({ by: 'takeover', state: 'granted' });
+});
+
 test('limits and checks of invitations and uploads', async () => {
 	const ctx = await setup('view', 'accepted');
 	const { owner, grantee, id, vaults } = ctx;

@@ -4292,8 +4292,14 @@ It ends like an account recovery:
   an owner or admin recovers the membership through the 2c org recovery:
   [Recover through an org](#recover-through-an-org-member) with `userKeyId`
   = the active key, then the approval writes a new `privateWrap`. An org
-  without recovery needs a new invitation. Item grants to the owner's
-  account key (private sharing) are personal data and stay.
+  without recovery needs a new invitation. **An org whose only org key
+  holder was the owner cannot be read after a takeover, for good:** nobody
+  else can approve the request (`RC-SELF`, `403 A-NATR`) or hand out keys,
+  even if the real owner comes back. Org owners and admins should know that
+  a recovery request may follow an emergency takeover (the server does not
+  tell them; the request looks like any other): compare the fingerprint and
+  talk to the member before approving. Item grants to the owner's account
+  key (private sharing) are personal data and stay.
 - This contact and **every other contact of the owner** end (`revoked`, their
   wraps sealed or active deleted, each person mailed).
 - Both sides get a mail.
