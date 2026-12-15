@@ -23,7 +23,12 @@ export const vaultDto = (
 	a: {
 		role: string;
 		via: 'user' | 'member' | 'team' | 'org';
-		grant: { keyVersion: number; envelope: string; granteeId: string };
+		grant: {
+			keyVersion: number;
+			envelope: string;
+			granteeId: string;
+			emergencyContactId?: string | null;
+		};
 		fromGrant?: { keyVersion: number; envelope: string } | null;
 	}
 ) => ({
@@ -39,6 +44,9 @@ export const vaultDto = (
 	via: a.via,
 	// The team whose key opens `grant`, for `via: 'team'`.
 	teamId: a.via === 'team' ? a.grant.granteeId : null,
+	// Another account's private vault through granted emergency access: the
+	// contact whose emergency AAD `grant` opens with (read only).
+	emergencyContactId: a.grant.emergencyContactId ?? null,
 	keyStale: v.keyStale,
 	exposedAt: v.exposedAt,
 	// A hidden data vault (templates, collections).

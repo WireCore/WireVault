@@ -75,6 +75,8 @@ model User {
   desktopCodes     DesktopConnectCode[]
   sends            Send[]
   sendRequests     SendRequest[]
+  emergencyOwned   EmergencyContact[]   @relation("EmergencyOwner")
+  emergencyTrusted EmergencyContact[]   @relation("EmergencyGrantee")
 
   @@unique([email])
   @@index([serviceOrgId])
@@ -250,26 +252,33 @@ model InactiveUserKey {
   @@id([userId, keyId])
 }
 
-/// The private key sealed under one secret. `type` is `password` or
-/// `recovery_code`; `fido2_prf` and `emergency` follow later, so it stays a
+/// The private key sealed under one secret. `type` is `password`,
+/// `recovery_code` or `emergency`; `fido2_prf` follows later, so it stays a
 /// string.
 /// `state` is `active` or `used` for the active key, `pending` or `sealed`
 /// for an inactive key of the same `keyId`.
+/// An `emergency` wrap (phase 6) is the active key wrapped to a takeover
+/// contact's account key (`emergencyContactId`): `sealed` until the contact
+/// is granted, then `active`. It has no KDF: `kdfSalt` is zero, `kdfParams`
+/// `{}`. It never appears in the account's own key routes.
 model UserKeyWrap {
-  id        String    @id @default(uuid())
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  keyId     Int
-  type      String    @db.VarChar(32)
-  label     String?   @db.VarChar(16)
-  kdfSalt   Bytes     @db.Binary(16)
-  kdfParams Json
-  envelope  String    @db.Text
-  state     String    @default("active") @db.VarChar(16)
-  usedAt    DateTime?
-  createdAt DateTime  @default(now())
+  id                 String            @id @default(uuid())
+  userId             String
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyId              Int
+  type               String            @db.VarChar(32)
+  label              String?           @db.VarChar(16)
+  kdfSalt            Bytes             @db.Binary(16)
+  kdfParams          Json
+  envelope           String            @db.Text
+  state              String            @default("active") @db.VarChar(16)
+  usedAt             DateTime?
+  createdAt          DateTime          @default(now())
+  emergencyContactId String?
+  emergencyContact   EmergencyContact? @relation(fields: [emergencyContactId], references: [id], onDelete: Cascade)
 
   @@index([userId, type])
+  @@index([emergencyContactId])
 }
 
 /// A one-time code for connecting the desktop app (phase 4), bound to the
@@ -358,21 +367,28 @@ model Vault {
 }
 
 /// The vault key wrapped for one grantee (`user`), with the role they hold.
+/// An emergency grant (phase 6, `emergencyContactId` set) is a private
+/// vault's key wrapped from its owner to a `view` contact (`user`, `read`):
+/// `sealed` until the contact is granted, then `active`. Only `active`
+/// grants give access.
 model VaultGrant {
-  id          String   @id @default(uuid())
-  vaultId     String   @db.Char(36)
-  vault       Vault    @relation(fields: [vaultId], references: [id], onDelete: Cascade)
-  granteeType String   @db.VarChar(16)
-  granteeId   String
+  id                 String            @id @default(uuid())
+  vaultId            String            @db.Char(36)
+  vault              Vault             @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  granteeType        String            @db.VarChar(16)
+  granteeId          String
   /// `read`, `write` or `manage`.
-  role        String   @db.VarChar(16)
-  keyVersion  Int
-  envelope    String   @db.Text
-  state       String   @default("active") @db.VarChar(16)
-  createdAt   DateTime @default(now())
+  role               String            @db.VarChar(16)
+  keyVersion         Int
+  envelope           String            @db.Text
+  state              String            @default("active") @db.VarChar(16)
+  createdAt          DateTime          @default(now())
+  emergencyContactId String?
+  emergencyContact   EmergencyContact? @relation(fields: [emergencyContactId], references: [id], onDelete: Cascade)
 
   @@unique([vaultId, granteeType, granteeId, keyVersion])
   @@index([granteeType, granteeId])
+  @@index([emergencyContactId])
 }
 
 /// An item. After a permanent delete only the row stays (tombstone): `data`
@@ -928,4 +944,41 @@ model SendSubmission {
   createdAt DateTime    @default(now())
 
   @@index([requestId])
+}
+
+/// Emergency access (phase 6): the owner names a trusted person by `email`;
+/// the account with that address accepts (`granteeId`). `kind` `view` (read
+/// the owner's private vaults) or `takeover` (set a new master password for
+/// the owner's account). `state`: `invited` → `accepted` → `ready` (wraps
+/// uploaded) → `requested` → `granted` or `rejected` (and `requested` again);
+/// `revoked` is final. `granteeKeyId` and `ownerKeyId`: the account keys
+/// the uploaded wraps were made to and from.
+model EmergencyContact {
+  id           String        @id @default(uuid())
+  ownerId      String
+  owner        User          @relation("EmergencyOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  email        String        @db.VarChar(255)
+  granteeId    String?
+  grantee      User?         @relation("EmergencyGrantee", fields: [granteeId], references: [id], onDelete: Cascade)
+  kind         String        @db.VarChar(16)
+  waitDays     Int
+  state        String        @db.VarChar(16)
+  granteeKeyId Int?
+  ownerKeyId   Int?
+  createdAt    DateTime      @default(now())
+  acceptedAt   DateTime?
+  readyAt      DateTime?
+  requestedAt  DateTime?
+  /// The halfway reminder of the current request went out.
+  remindedAt   DateTime?
+  rejectedAt   DateTime?
+  grantedAt    DateTime?
+  revokedAt    DateTime?
+  vaultGrants  VaultGrant[]
+  keyWraps     UserKeyWrap[]
+
+  @@index([ownerId])
+  @@index([granteeId])
+  @@index([email])
+  @@index([state])
 }
