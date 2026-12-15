@@ -17,6 +17,8 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
 use serde_json::{Value, json};
+use wirevault_core::crypto::attachment::{AttachmentMeta, seal_attachment_meta};
+use wirevault_core::crypto::block::{BlockKind, seal_blocks};
 use wirevault_core::crypto::public_key_of;
 use wirevault_core::crypto::service::wrap_service_membership_key;
 use wirevault_core::crypto::vault as cv;
@@ -255,6 +257,69 @@ pub fn mcp_sync_body() -> String {
     .to_string()
 }
 
+/// The attachment `cert.pem` of [`Server::Attachments`]: two blocks.
+pub const ATTACHMENT_ID: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
+/// An attachment whose metadata is sealed for another item.
+pub const WRONG_META_ID: &str = "01890a5d-ac96-774b-bcce-b302099a8058";
+/// Two attachments named `dup.txt`.
+pub const DUP_IDS: [&str; 2] = [
+    "01890a5d-ac96-774b-bcce-b302099a8059",
+    "01890a5d-ac96-774b-bcce-b302099a805a",
+];
+const FILE_KEY: [u8; 32] = [0x51; 32];
+
+pub fn attachment_bytes() -> Vec<u8> {
+    (0..(1 << 20) + 10).map(|i| (i % 251) as u8).collect()
+}
+
+fn attachment_stream(id: &str) -> Vec<u8> {
+    let content = if id == ATTACHMENT_ID {
+        attachment_bytes()
+    } else {
+        b"small".to_vec()
+    };
+    seal_blocks(&FILE_KEY, BlockKind::Attachment, id, &content).unwrap()
+}
+
+/// The sync's attachments of item `item_id` under `item_key`.
+fn attachments(item_id: &str, item_key: &[u8; 32]) -> Value {
+    let entry = |id: &str, name: &str, sealed_for: &str| {
+        let size = if id == ATTACHMENT_ID {
+            attachment_bytes().len() as u64
+        } else {
+            5
+        };
+        let meta = AttachmentMeta {
+            file_key: zeroize::Zeroizing::new(FILE_KEY),
+            name: name.into(),
+            size,
+            mime: "application/octet-stream".into(),
+        };
+        json!({
+            "id": id, "size": attachment_stream(id).len(), "itemKeyVersion": 1,
+            "meta": seal_attachment_meta(item_key, sealed_for, id, &meta).unwrap(),
+            "createdAt": "2026-12-15T00:00:00.000Z"
+        })
+    };
+    json!([
+        entry(ATTACHMENT_ID, "cert.pem", item_id),
+        entry(WRONG_META_ID, "other.txt", "another-item"),
+        entry(DUP_IDS[0], "dup.txt", item_id),
+        entry(DUP_IDS[1], "dup.txt", item_id),
+    ])
+}
+
+/// `body` with the attachments on its item `item_id`.
+fn with_attachments(body: String, item_id: &str, item_key: &[u8; 32]) -> String {
+    let mut sync: Value = serde_json::from_str(&body).unwrap();
+    for item in sync["items"].as_array_mut().unwrap() {
+        if item["id"] == item_id {
+            item["attachments"] = attachments(item_id, item_key);
+        }
+    }
+    sync.to_string()
+}
+
 /// How the stub answers.
 #[derive(Clone, Copy)]
 pub enum Server {
@@ -283,6 +348,11 @@ pub enum Server {
     Standalone,
     /// As `Standalone` with [`mcp_sync_body`]; takes new items in `v1`.
     Mcp,
+    /// As `Standalone` (or `Live` after a token sign-in), with attachments
+    /// on `Deploy` (`k1`; token mode: `Prod DB`, `i1`) and their files.
+    Attachments,
+    /// As `Attachments`, but each file stops after its first block.
+    AttachmentsCut,
 }
 
 /// One request per connection; each request goes to `seen` as
@@ -321,6 +391,23 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
         let body = String::from_utf8(body).unwrap();
         let _ = seen.send(format!("{method} {path} {body}"));
         let signed_in = bearer == SESSION_TOKEN;
+        if let (Server::Attachments | Server::AttachmentsCut, true, Some(id)) = (
+            server,
+            signed_in && method == "GET",
+            path.split("/attachments/").nth(1),
+        ) {
+            let mut file = attachment_stream(id);
+            if matches!(server, Server::AttachmentsCut) {
+                file.truncate(wirevault_core::crypto::block::SEALED_BLOCK_SIZE);
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                file.len()
+            );
+            let _ = stream.write_all(&file);
+            continue;
+        }
         let mut extra = "";
         if path == "/api/v1/service/token-session" {
             sign_ins += 1;
@@ -368,6 +455,14 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
                 ("200 OK", standalone_sync_body())
             }
             ("GET", "/api/v1/sync", Server::Mcp) if signed_in => ("200 OK", mcp_sync_body()),
+            ("GET", "/api/v1/sync", Server::Attachments | Server::AttachmentsCut) if signed_in => (
+                "200 OK",
+                if sign_ins > 0 {
+                    with_attachments(sync_body(), "i1", &[0x24; 32])
+                } else {
+                    with_attachments(standalone_sync_body(), "k1", &[0x32; 32])
+                },
+            ),
             ("POST", "/api/v1/vaults/v1/items", Server::Mcp) if signed_in => {
                 ("201 Created", r#"{"revision":1}"#.into())
             }

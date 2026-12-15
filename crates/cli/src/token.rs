@@ -113,6 +113,11 @@ pub fn sign_in(token: &str, server: &str) -> Result<TokenSession, Error> {
 }
 
 impl TokenSession {
+    /// The session's API for more requests.
+    pub fn api(&self) -> &Api {
+        &self.session.api
+    }
+
     pub fn sync(&self) -> Result<View, Error> {
         sync::sync(&self.session.api, &self.unlocked).map_err(ended)
     }

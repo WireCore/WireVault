@@ -7,12 +7,14 @@
 //!   `read`: a passkey never (no value), an SSH key's private key only with
 //!   `--reveal-private`, in the desktop mode each value after approval in
 //!   the app (a `totp` field as its current code, an SSH key as its public
-//!   key only).
+//!   key only). Attachments by name, size and id, never their content
+//!   (`item attachment get`); the desktop mode does not list them.
 
 use serde::Serialize;
 use zeroize::Zeroizing;
 
 use crate::api::Error;
+use crate::attachment::{self, Listed};
 use crate::config::Config;
 use crate::desktop;
 use crate::mode::Mode;
@@ -43,6 +45,7 @@ struct Got {
     row: Row,
     /// Per field of `row.fields`; `None` for a value never shown.
     values: Vec<Option<Zeroizing<String>>>,
+    attachments: Vec<Listed>,
 }
 
 pub fn vault_name(org: Option<&str>, name: Option<&str>, id: &str) -> String {
@@ -214,7 +217,11 @@ pub fn get(
                 .into_iter()
                 .map(|shown| if shown { read.next() } else { None })
                 .collect();
-            Got { row, values }
+            Got {
+                row,
+                values,
+                attachments: Vec::new(),
+            }
         }
         Source::Vaults(view, _session) => {
             let (id, item) = reference::resolve_item(&view, &reference)?;
@@ -232,9 +239,14 @@ pub fn get(
                 .find(|v| view.items(&v.id).any(|i| i.id == id))
                 .map(|v| v.id.clone())
                 .unwrap_or_default();
+            let attachments = view
+                .item(&id)
+                .map(|dto| attachment::list(&view, dto))
+                .unwrap_or_default();
             Got {
                 row: row(&view, id, vault_id, item),
                 values,
+                attachments,
             }
         }
     };
@@ -253,6 +265,11 @@ pub fn get(
             .collect();
         let mut out = serde_json::to_value(&got.row).expect("a row serializes");
         out["fields"] = serde_json::Value::Array(fields);
+        out["attachments"] = got
+            .attachments
+            .iter()
+            .map(|a| serde_json::json!({ "id": a.id, "name": a.name, "size": a.size, "mime": a.mime }))
+            .collect();
         let text = Zeroizing::new(serde_json::to_string_pretty(&out).expect("json serializes"));
         drop(out);
         return print(&text);
@@ -270,6 +287,19 @@ pub fn get(
         match value {
             Some(v) => text.push_str(&format!("{name}: {}\n", v.replace('\n', "\n  "))),
             None => text.push_str(&format!("{name}: (not shown)\n")),
+        }
+    }
+    if !got.attachments.is_empty() {
+        text.push_str("attachments:\n");
+    }
+    for a in &got.attachments {
+        match (&a.name, a.size) {
+            (Some(name), Some(size)) => text.push_str(&format!(
+                "  {} ({size} bytes, {})\n",
+                clean(name),
+                clean(&a.id)
+            )),
+            _ => text.push_str(&format!("  (cannot be opened, {})\n", clean(&a.id))),
         }
     }
     print(&text)

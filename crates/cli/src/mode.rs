@@ -4,6 +4,7 @@
 //! `--mode desktop|standalone|token` forces one.
 
 use std::env::VarError;
+use std::time::Duration;
 
 use zeroize::Zeroizing;
 
@@ -126,6 +127,31 @@ pub fn view(
             let (session, unlocked) = session::unlocked(config)?;
             let api = Api::new(config.origin()?, Some(&session.token));
             Ok((sync::sync(&api, &unlocked)?, None))
+        }
+    }
+}
+
+/// As [`view`], plus the session's API with `timeout` per request, for
+/// more requests after the sync (a file).
+pub fn view_and_api(
+    config: &Config,
+    token: Option<&str>,
+    insecure_http: bool,
+    timeout: Duration,
+) -> Result<(View, Api, Option<TokenSession>), Error> {
+    match token {
+        Some(token) => {
+            let server = token_server(insecure_http)?;
+            let session = token::sign_in(token, &server)?;
+            let view = session.sync()?;
+            let api = session.api().with_timeout(timeout);
+            Ok((view, api, Some(session)))
+        }
+        None => {
+            let (session, unlocked) = session::unlocked(config)?;
+            let api = Api::new(config.origin()?, Some(&session.token));
+            let view = sync::sync(&api, &unlocked)?;
+            Ok((view, api.with_timeout(timeout), None))
         }
     }
 }

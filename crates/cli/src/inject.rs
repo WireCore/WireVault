@@ -139,7 +139,7 @@ pub fn placeholders(text: &str) -> Result<Vec<(Range<usize>, &str)>, Error> {
     Ok(found)
 }
 
-fn options() -> OpenOptions {
+pub(crate) fn options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -150,13 +150,13 @@ fn options() -> OpenOptions {
     options
 }
 
-fn failed(path: &Path, e: io::Error) -> Error {
+pub(crate) fn failed(path: &Path, e: io::Error) -> Error {
     Error::Other(format!("cannot write {}: {}", path.display(), e.kind()))
 }
 
 /// Creates `path` empty, so nobody else takes it meanwhile; an existing
 /// file is a usage error.
-fn reserve(path: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn reserve(path: &Path) -> Result<PathBuf, Error> {
     match options().open(path) {
         Ok(_) => Ok(path.to_owned()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(Error::Config(format!(
@@ -183,7 +183,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-fn temp_path(path: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn temp_path(path: &Path) -> Result<PathBuf, Error> {
     let name = path
         .file_name()
         .ok_or_else(|| Error::Config(format!("{} is not a file name", path.display())))?;
