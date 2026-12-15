@@ -854,6 +854,8 @@ model SsoProvider {
 /// counted against the owner's send quota. With a password, `kdfSalt` and
 /// `kdfParams` derive the password key and `proofHash` is the SHA-256 of
 /// the client's proof. `views` counts the opens, at most `maxViews`.
+/// `ownerMeta` (optional): the title for the owner only, sealed with the
+/// owner's user data key; never on a public route.
 model Send {
   id         String   @id @db.Char(36)
   ownerId    String
@@ -862,6 +864,7 @@ model Send {
   blobId     String   @unique @db.Char(36)
   size       Int
   meta       String   @db.Text
+  ownerMeta  String?  @db.Text
   kdfSalt    Bytes?   @db.Binary(16)
   kdfParams  Json?
   proofHash  Bytes?   @db.Binary(32)
@@ -888,9 +891,10 @@ model SendToken {
 }
 
 /// A Reverse Send request: someone without an account submits into it.
-/// `privateKey` is the request's private X25519 key sealed with the key of
-/// the target vault (`wirevault/send-request/v1`), `publicKeyHash` the
-/// SHA-256 of its public key, which only the link's fragment holds. No
+/// `privateKey` is the request's private X25519 key sealed with the owner's
+/// user data key (`wirevault/send-request/v1`), `publicKeyHash` the SHA-256
+/// of its public key, which only the link's fragment holds. `ownerMeta`
+/// (optional): the label for the owner only, sealed with the same key. No
 /// foreign key on `vaultId`: the write access to it is checked on use.
 model SendRequest {
   id             String           @id @db.Char(36)
@@ -898,6 +902,7 @@ model SendRequest {
   owner          User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   vaultId        String           @db.Char(36)
   privateKey     String           @db.Text
+  ownerMeta      String?          @db.Text
   publicKeyHash  Bytes            @db.Binary(32)
   expiresAt      DateTime
   maxSubmissions Int              @default(1)

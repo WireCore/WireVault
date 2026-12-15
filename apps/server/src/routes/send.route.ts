@@ -65,6 +65,7 @@ export function assertSealedLength(length: number) {
 type SendHeaders = {
 	'x-wirevault-send-kind': 'text' | 'file';
 	'x-wirevault-send-meta': string;
+	'x-wirevault-send-owner-meta'?: string;
 	'x-wirevault-send-expires-at': string;
 	'x-wirevault-send-max-views'?: number;
 	'x-wirevault-send-hide-sender'?: boolean;
@@ -130,6 +131,7 @@ export default (fastify: FastifyInstance) => {
 								enum: ['text', 'file'],
 							},
 							'x-wirevault-send-meta': sealed(2048),
+							'x-wirevault-send-owner-meta': sealed(2048),
 							'x-wirevault-send-expires-at': text(40),
 							'x-wirevault-send-max-views': {
 								type: 'integer',
@@ -162,6 +164,8 @@ export default (fastify: FastifyInstance) => {
 					create(userId, request.params.id, {
 						kind,
 						meta: headers['x-wirevault-send-meta'],
+						ownerMeta:
+							headers['x-wirevault-send-owner-meta'] ?? null,
 						expiresAt: parseDate(
 							headers['x-wirevault-send-expires-at'],
 							'expiresAt'
@@ -202,6 +206,7 @@ export default (fastify: FastifyInstance) => {
 			id: string;
 			vaultId: string;
 			privateKey: string;
+			ownerMeta?: string;
 			publicKeyHash: string;
 			expiresAt: string;
 			maxSubmissions?: number;
@@ -223,6 +228,7 @@ export default (fastify: FastifyInstance) => {
 						id: id4,
 						vaultId: id,
 						privateKey: sealed(512),
+						ownerMeta: sealed(2048),
 						publicKeyHash: text(64),
 						expiresAt: text(40),
 						maxSubmissions: {
@@ -242,6 +248,7 @@ export default (fastify: FastifyInstance) => {
 					id: body.id,
 					vaultId: body.vaultId,
 					privateKey: body.privateKey,
+					ownerMeta: body.ownerMeta ?? null,
 					publicKeyHash: fromBase64(
 						body.publicKeyHash,
 						'publicKeyHash',

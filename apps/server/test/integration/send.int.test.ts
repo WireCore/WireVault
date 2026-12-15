@@ -996,3 +996,61 @@ test('the orphan sweep keeps Send and submission files', async () => {
 	expect(await getBlobStore().size(sendBlob)).toBe(1000);
 	expect(await getBlobStore().size(submissionBlob)).toBe(200);
 });
+
+test('the owner meta goes to the owner only, never to a public route', async () => {
+	const owner = await account('owner');
+	const OWNER_META = 'wv1.xc20p.T3duZXI.TWV0YQ';
+	const id = randomUUID();
+	const created = await putSend(owner, id, file(100), {
+		'x-wirevault-send-owner-meta': OWNER_META,
+	});
+	expect(created.json()).toMatchObject({ id, ownerMeta: OWNER_META });
+	const plain = await createSend(owner);
+	const sends = (await api('GET', '/api/v1/sends', owner)).json<
+		{ id: string; ownerMeta: string | null }[]
+	>();
+	expect(sends.find((s) => s.id === id)?.ownerMeta).toBe(OWNER_META);
+	expect(sends.find((s) => s.id === plain)?.ownerMeta).toBeNull();
+	expect(
+		(
+			await putSend(owner, randomUUID(), file(100), {
+				'x-wirevault-send-owner-meta': 'plain title',
+			})
+		).statusCode
+	).toBe(400);
+
+	const vaultId = await privateVault(owner);
+	const requestId = await createRequest(owner, vaultId, {
+		ownerMeta: OWNER_META,
+	});
+	const requests = (await api('GET', '/api/v1/send-requests', owner)).json<
+		{ id: string; ownerMeta: string | null }[]
+	>();
+	expect(requests[0]).toMatchObject({
+		id: requestId,
+		ownerMeta: OWNER_META,
+	});
+	expect(
+		(
+			await api('POST', '/api/v1/send-requests', owner, {
+				id: randomUUID(),
+				vaultId,
+				privateKey: SEALED,
+				ownerMeta: 'a label',
+				publicKeyHash: HASH,
+				expiresAt: inDays(7),
+			})
+		).statusCode
+	).toBe(400);
+
+	// Public: info, open and request info carry no trace of it.
+	for (const r of [
+		await info(id),
+		await open(id),
+		await anon('GET', `/api/v1/public/request/${requestId}/info`),
+	]) {
+		expect(r.statusCode).toBe(200);
+		expect(r.body).not.toContain('ownerMeta');
+		expect(r.body).not.toContain(OWNER_META);
+	}
+});

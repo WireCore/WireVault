@@ -32,6 +32,7 @@ export async function create(
 		id: string;
 		vaultId: string;
 		privateKey: string;
+		ownerMeta: string | null;
 		publicKeyHash: Uint8Array<ArrayBuffer>;
 		expiresAt: Date;
 		maxSubmissions: number;
@@ -77,6 +78,7 @@ const requestDto = (
 	id: r.id,
 	vaultId: r.vaultId,
 	privateKey: r.privateKey,
+	ownerMeta: r.ownerMeta,
 	expiresAt: r.expiresAt,
 	maxSubmissions: r.maxSubmissions,
 	submissions: r.submissions,
