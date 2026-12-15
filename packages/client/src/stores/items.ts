@@ -1742,7 +1742,10 @@ export const useItemsStore = defineStore('items', () => {
 		};
 		const { vaultId } = current(itemId);
 		writeKey(vaultId);
-		const limit = await attachmentApi.attachmentLimit();
+		const offline = (error: unknown) => {
+			throw unreachable(error) ? new Error('ATTACHMENT_OFFLINE') : error;
+		};
+		const limit = await attachmentApi.attachmentLimit().catch(offline);
 		if (limit !== undefined && file.size > limit)
 			throw Object.assign(new Error('ATTACHMENT_TOO_LARGE'), { limit });
 		const id = uuidv7();
@@ -1812,7 +1815,7 @@ export const useItemsStore = defineStore('items', () => {
 						await retryPause(attempt);
 						continue;
 					}
-					throw error;
+					offline(error);
 				}
 			}
 			const added: Attachment = {

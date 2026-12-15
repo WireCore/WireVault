@@ -23,5 +23,6 @@ test('the first account is still admin when open', async () => {
 
 test('instance reports open', async () => {
 	prismaMock.user.count.mockResolvedValue(1);
+	prismaMock.instanceSetting.findMany.mockResolvedValue([]);
 	expect((await describe()).registration).toBe('open');
 });
