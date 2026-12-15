@@ -1,5 +1,5 @@
 import app from './index';
-import { SERVER_HOST, SERVER_PORT, isWireCloud } from 'globals';
+import { SERVER_HOST, SERVER_PORT, TEST_ROUTES, isWireCloud } from 'globals';
 import { assertConfig, ConfigError, startupLine } from 'lib/config';
 import { initBlobStore } from 'lib/storage';
 
@@ -19,6 +19,11 @@ const start = async () => {
 	router(app);
 
 	await app.listen({ port: SERVER_PORT, host: SERVER_HOST });
+	if (TEST_ROUTES) {
+		app.log.warn(
+			'WIREVAULT_TEST_ROUTES=1: test-only routes are on (they end emergency waits at once). Never set this in production.'
+		);
+	}
 
 	// Attachment files without a record and records without a file: now and
 	// once a day.

@@ -143,7 +143,7 @@ test('a member with a membership key creates an org vault; with D36 on the orgGr
 		orgId,
 		via: 'member',
 		teamId: null,
-		emergencyContactId: null,
+		emergency: null,
 		keyStale: false,
 		exposedAt: null,
 		data: false,

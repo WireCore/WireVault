@@ -318,7 +318,28 @@ export async function clearExposure(userId: string, id: string) {
 }
 
 export async function listForUser(userId: string) {
-	return (await reachable(userId)).map((a) => vaultDto(a.vault, a));
+	const access = await reachable(userId);
+	// Granted emergency access: the contact and its owner's name.
+	const ids = access.flatMap((a) => a.grant.emergencyContactId ?? []);
+	const owners = new Map(
+		ids.length
+			? (
+					await prisma.emergencyContact.findMany({
+						where: { id: { in: ids } },
+						select: { id: true, owner: { select: { name: true } } },
+					})
+				).map((c) => [c.id, c.owner.name])
+			: []
+	);
+	return access.map((a) => {
+		const contactId = a.grant.emergencyContactId;
+		return vaultDto(a.vault, {
+			...a,
+			emergency: contactId
+				? { contactId, ownerName: owners.get(contactId) ?? '' }
+				: null,
+		});
+	});
 }
 
 type CreateInput = {

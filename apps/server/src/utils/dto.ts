@@ -23,13 +23,10 @@ export const vaultDto = (
 	a: {
 		role: string;
 		via: 'user' | 'member' | 'team' | 'org';
-		grant: {
-			keyVersion: number;
-			envelope: string;
-			granteeId: string;
-			emergencyContactId?: string | null;
-		};
+		grant: { keyVersion: number; envelope: string; granteeId: string };
 		fromGrant?: { keyVersion: number; envelope: string } | null;
+		/// Another account's private vault through granted emergency access.
+		emergency?: { contactId: string; ownerName: string } | null;
 	}
 ) => ({
 	id: v.id,
@@ -41,12 +38,12 @@ export const vaultDto = (
 	travelSafe: v.travelSafe,
 	approvalRequired: v.approvalRequired,
 	orgId: v.ownerOrgId,
-	via: a.via,
+	// `emergency`: another account's private vault (read only), never one of
+	// the caller's own; `grant` opens with the emergency AAD of the contact.
+	via: a.emergency ? 'emergency' : a.via,
 	// The team whose key opens `grant`, for `via: 'team'`.
 	teamId: a.via === 'team' ? a.grant.granteeId : null,
-	// Another account's private vault through granted emergency access: the
-	// contact whose emergency AAD `grant` opens with (read only).
-	emergencyContactId: a.grant.emergencyContactId ?? null,
+	emergency: a.emergency ?? null,
 	keyStale: v.keyStale,
 	exposedAt: v.exposedAt,
 	// A hidden data vault (templates, collections).

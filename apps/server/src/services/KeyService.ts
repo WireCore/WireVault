@@ -268,6 +268,11 @@ export async function cancelPending(userId: string) {
 	});
 }
 
+/// A membership key's `privateWrap` after an emergency takeover: nothing
+/// opens it until the org recovers it (2c) to the active account key. Such
+/// keys are left out of what a rotation or restore re-wraps.
+export const DROPPED_WRAP = '';
+
 type GrantWrap = { vaultId: string; keyVersion: number; envelope: string };
 // `keyId`: the membership key the wrap holds (checked to be current).
 type MembershipKeyWrap = {
@@ -292,7 +297,7 @@ export async function getEnvelopes(userId: string) {
 			orderBy: [{ vaultId: 'asc' }, { keyVersion: 'asc' }],
 		}),
 		prisma.membershipKey.findMany({
-			where: { userId },
+			where: { userId, privateWrap: { not: DROPPED_WRAP } },
 			select: {
 				memberId: true,
 				orgId: true,
@@ -517,7 +522,8 @@ export async function rotate(
 			const members = await tx.$queryRaw<
 				{ memberId: string; keyId: number }[]
 			>`
-				SELECT memberId, keyId FROM MembershipKey WHERE userId = ${userId} FOR UPDATE`;
+				SELECT memberId, keyId FROM MembershipKey
+				WHERE userId = ${userId} AND privateWrap <> ${DROPPED_WRAP} FOR UPDATE`;
 			// Plain reads only after the locks: their snapshot starts here.
 			const inactive = await tx.inactiveUserKey.findMany({
 				where: { userId },
