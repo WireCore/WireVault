@@ -116,7 +116,14 @@
 		"WC-MG": "Members and teams of this organisation are managed in WireCloud.",
 		"WC-SUS": "WireCloud has suspended this area: you can read and export, but not change anything.",
 		"WC-LIM": "The plan’s limit is reached.",
-		"WC-END": "This organisation is no longer readable: WireCloud suspended it more than 30 days ago. A new booking and a new sign-in let you back in."
+		"WC-END": "This organisation is no longer readable: WireCloud suspended it more than 30 days ago. A new booking and a new sign-in let you back in.",
+		"SN-SIZE": "The file is larger than this server allows.",
+		"SN-QUOTA": "There is not enough storage left for this file. Delete other files or ask your administrator for more storage.",
+		"AT-LIM": "This item has the maximum number of attachments.",
+		"AT-EX": "This attachment exists already.",
+		"AT-NF": "The file of this attachment is missing on the server.",
+		"ATTACHMENT_OFFLINE": "Attachments can only be loaded while the server is reachable. Check your connection and try again.",
+		"FILE_CHANGED": "The file changed while it was read. Try again."
 	},
 	"templates": {
 		"login": {

@@ -218,3 +218,49 @@ test('the never list says when it cannot be read or changed', async () => {
 	).toBe(true);
 	read.mockRestore();
 });
+
+test('an item lists its attachments by name and size, without download; the web app opens the item', async () => {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const create = vi.spyOn(fakeBrowser.tabs, 'create');
+	const wrapper = mount(VaultView, {
+		props: { server: 'http://localhost:8080', offline: false },
+		global: { plugins: [pinia, i18n] },
+	});
+	const items = useItemsStore();
+	items.items = new Map([
+		['a', login('a', 'Alpha', 'https://alpha.example')],
+	]);
+	items.attachments = new Map([
+		[
+			'a',
+			[
+				{
+					id: 'x',
+					createdAt: '2026-12-15T00:00:00Z',
+					name: 'deploy.pem',
+					size: 2048,
+					mime: 'text/plain',
+					sealed: { size: 2088, meta: 'm', itemKeyVersion: 1 },
+				},
+			],
+		],
+	]);
+	await flushPromises();
+	await wrapper.find('[data-testid="item"]').trigger('click');
+	const rows = wrapper.findAll('[data-testid="attachment"]');
+	expect(rows.map((r) => r.text())).toEqual([
+		expect.stringMatching(/deploy\.pem\s*2 kB/),
+	]);
+	expect(wrapper.find('[data-testid="attachments"] button').exists()).toBe(
+		false
+	);
+	const open = wrapper
+		.findAll('button')
+		.filter((b) => b.text() === 'Open in WireVault')
+		.at(-1)!;
+	await open.trigger('click');
+	expect(create).toHaveBeenCalledWith({
+		url: 'http://localhost:8080/items/a',
+	});
+});

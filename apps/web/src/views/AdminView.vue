@@ -16,7 +16,7 @@
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const router = useRouter();
 	const session = useSessionStore();
 
@@ -39,13 +39,15 @@
 	const limits = ref<Record<string, string>>({});
 	const limitMax = ref<adminApi.StorageLimits | null>(null);
 	const limitsSaved = ref(false);
+	const sweep = ref<{ at: string | null; missingFiles: number } | null>(null);
 
 	async function load() {
 		let storage;
-		[users.value, invites.value, storage] = await Promise.all([
+		[users.value, invites.value, storage, sweep.value] = await Promise.all([
 			adminApi.listUsers(),
 			adminApi.listInvites(),
 			adminApi.getStorageLimits(),
+			adminApi.getStorageSweep(),
 		]);
 		limitMax.value = storage.max;
 		limits.value = Object.fromEntries(
@@ -213,6 +215,21 @@
 			<Alert v-if="limitsSaved" status="success">{{
 				t('admin.storageSaved')
 			}}</Alert>
+			<p v-if="sweep" data-testid="storage-sweep">
+				{{
+					sweep.at
+						? t('admin.sweepAt', {
+								at: new Date(sweep.at).toLocaleString(locale),
+							})
+						: t('admin.sweepNever')
+				}}
+			</p>
+			<Alert
+				v-if="sweep?.missingFiles"
+				status="warn"
+				data-testid="storage-missing"
+				>{{ t('admin.sweepMissing', { n: sweep.missingFiles }) }}</Alert
+			>
 		</section>
 
 		<section class="flex flex-col gap-4">

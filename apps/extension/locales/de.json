@@ -96,5 +96,7 @@
 			"KEY_MISMATCH": "Der Schlüssel der Desktop-App passt nicht zu deinem Konto.",
 			"failed": "Das Entsperren über die Desktop-App hat nicht geklappt."
 		}
-	}
+	},
+	"attachments": "Anhänge",
+	"attachmentUnreadable": "Anhang, der sich nicht öffnen lässt"
 }

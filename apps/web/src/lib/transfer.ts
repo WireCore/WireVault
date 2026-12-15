@@ -92,7 +92,13 @@ const today = () => new Date().toISOString().slice(0, 10);
 /// Hands text to the browser as a file. The Object URL lives a moment longer:
 /// Firefox can cancel the download if it dies right after the click.
 export function download(name: string, content: string, type: string) {
-	const url = URL.createObjectURL(new Blob([content], { type }));
+	saveFile(name, new Blob([content], { type }));
+}
+
+/// Hands a file to the browser (the desktop app saves it to the downloads
+/// folder).
+export function saveFile(name: string, file: Blob) {
+	const url = URL.createObjectURL(file);
 	const link = document.createElement('a');
 	link.href = url;
 	link.download = name;

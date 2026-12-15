@@ -11,6 +11,7 @@
 	import type { DecryptedItem } from '@wirevault/client/stores/items';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
+	import { formatBytes } from '@wirevault/ui/attachments';
 	import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
 	import { autoLockMinutes, touch } from '@@/utils/autoLock';
 	import { clearClipboardLater } from '@@/utils/clipboard';
@@ -26,7 +27,7 @@
 
 	// The unlocked vault: search, the current page's items first, details.
 	const props = defineProps<{ server: string; offline: boolean }>();
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const items = useItemsStore();
 	const query = ref('');
 	const selected = ref<string | null>(null);
@@ -64,6 +65,10 @@
 	});
 	const entry = computed(() =>
 		selected.value ? items.items.get(selected.value) : undefined
+	);
+	// Listed only: files are opened in the web app.
+	const attachments = computed(() =>
+		entry.value ? (items.attachments.get(entry.value.id) ?? []) : []
 	);
 
 	// With `activeTab`, the tab the popup was opened on; its matches follow
@@ -173,6 +178,26 @@
 				{{ entry.item.title || t('vault.untitled') }}
 			</h2>
 			<ItemFields :entry="entry" @copied="copied" />
+			<section
+				v-if="attachments.length"
+				class="flex flex-col gap-1"
+				data-testid="attachments"
+			>
+				<h3 class="font-medium">{{ t('attachments') }}</h3>
+				<ul class="flex flex-col gap-1">
+					<li
+						v-for="a in attachments"
+						:key="a.id"
+						class="flex justify-between gap-2"
+						data-testid="attachment"
+					>
+						<span>{{ a.name ?? t('attachmentUnreadable') }}</span>
+						<span v-if="a.size !== null" class="text-sm">{{
+							formatBytes(a.size, locale)
+						}}</span>
+					</li>
+				</ul>
+			</section>
 			<Button
 				variant="secondary"
 				@click="openWeb(`/items/${entry.id}`)"

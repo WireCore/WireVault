@@ -255,7 +255,10 @@
 		"attachmentQuotaPerOwnerBytes": "Anhänge: Speicher je Konto oder Organisation",
 		"storageMax": "1 bis {max} MiB",
 		"storageSave": "Grenzen speichern",
-		"storageSaved": "Die Grenzen wurden gespeichert."
+		"storageSaved": "Die Grenzen wurden gespeichert.",
+		"sweepAt": "Letzte Prüfung der Anhang-Dateien: {at}.",
+		"sweepNever": "Die Anhang-Dateien wurden noch nicht geprüft.",
+		"sweepMissing": "{n} Anhänge haben keine Datei mehr im Speicher (zum Beispiel nach einer unvollständigen Wiederherstellung). Sie bleiben aufgeführt; stelle die Dateien wieder her oder lösche die Anhänge."
 	},
 	"reset": {
 		"title": "Login-Passwort zurücksetzen",
@@ -917,5 +920,23 @@
 		"orgCreate": "Eine neue Organisation legst du in der Web-App an.",
 		"approve": "In der Web-App freigeben",
 		"giveUp": "In der Web-App aufgeben"
+	},
+	"attachments": {
+		"title": "Anhänge",
+		"none": "Keine Anhänge.",
+		"add": "Datei hinzufügen",
+		"drop": "Oder Dateien hierher ziehen.",
+		"download": "Herunterladen",
+		"preview": "Vorschau",
+		"delete": "Löschen",
+		"deleteTitle": "Anhang löschen?",
+		"deleteBody": "Die Datei „{name}“ wird für alle mit Zugriff auf diesen Eintrag gelöscht. Das lässt sich nicht rückgängig machen.",
+		"cancel": "Abbrechen",
+		"close": "Schließen",
+		"unreadable": "Anhang, der sich nicht öffnen lässt",
+		"sealing": "{name} wird verschlüsselt",
+		"sending": "{name} wird hochgeladen",
+		"loading": "{name} wird heruntergeladen",
+		"tooLarge": "Die Datei ist zu groß. Dieser Server nimmt Anhänge bis {max} an."
 	}
 }

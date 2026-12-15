@@ -116,7 +116,14 @@
 		"WC-MG": "Mitglieder und Teams dieser Organisation verwaltest du in WireCloud.",
 		"WC-SUS": "WireCloud hat diesen Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
 		"WC-LIM": "Die Grenze des Tarifs ist erreicht.",
-		"WC-END": "Diese Organisation ist nicht mehr lesbar: WireCloud hat sie vor mehr als 30 Tagen gesperrt. Mit einer neuen Buchung und einer neuen Anmeldung kommst du wieder hinein."
+		"WC-END": "Diese Organisation ist nicht mehr lesbar: WireCloud hat sie vor mehr als 30 Tagen gesperrt. Mit einer neuen Buchung und einer neuen Anmeldung kommst du wieder hinein.",
+		"SN-SIZE": "Die Datei ist größer, als dieser Server erlaubt.",
+		"SN-QUOTA": "Für diese Datei ist nicht mehr genug Speicher frei. Lösche andere Dateien oder bitte deine Administration um mehr Speicher.",
+		"AT-LIM": "Dieser Eintrag hat schon die höchste Zahl an Anhängen.",
+		"AT-EX": "Diesen Anhang gibt es schon.",
+		"AT-NF": "Die Datei dieses Anhangs fehlt auf dem Server.",
+		"ATTACHMENT_OFFLINE": "Anhänge lassen sich nur laden, wenn der Server erreichbar ist. Prüfe deine Verbindung und versuche es erneut.",
+		"FILE_CHANGED": "Die Datei hat sich beim Lesen geändert. Versuche es erneut."
 	},
 	"templates": {
 		"login": {
