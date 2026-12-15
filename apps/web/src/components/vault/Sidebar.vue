@@ -58,6 +58,7 @@
 		return [
 			link(t('vault.filterAll'), { kind: 'all' }),
 			link(t('vault.filterFavorites'), { kind: 'favorites' }),
+			link(t('vault.filterShared'), { kind: 'shared' }),
 			{
 				label: t('vault.sectionTypes'),
 				children: [

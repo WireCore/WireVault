@@ -25,7 +25,7 @@
 		useTypeChoices,
 		useTypeLabels,
 	} from '@wirevault/ui/itemTypes';
-	import { canWrite } from './model';
+	import { canEditItem } from './model';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldEditor from './FieldEditor.vue';
 
@@ -68,9 +68,7 @@
 	const missing = ref<string[]>([]);
 
 	// The server refuses writes to a vault with `read`; the editor does not offer them.
-	const writable = computed(() =>
-		canWrite(items.vaults, props.entry.vaultId)
-	);
+	const writable = computed(() => canEditItem(items, props.entry));
 	const busy = ref(false);
 	const error = ref('');
 	const newType = ref<string>('text');
