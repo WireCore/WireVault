@@ -23,6 +23,11 @@ const crypto = vi.hoisted(() => ({
 	wrapMembershipKey: vi.fn(),
 	openUserData: vi.fn(),
 	sealUserData: vi.fn(),
+	wrapEmergencyAccountKey: vi.fn(),
+}));
+const emergencyApi = vi.hoisted(() => ({
+	getEmergency: vi.fn(),
+	putWraps: vi.fn(),
 }));
 const orgApi = vi.hoisted(() => ({ listKeyRequests: vi.fn() }));
 const sessionAge = vi.hoisted(() => ({
@@ -54,6 +59,7 @@ vi.mock('../lib/vaultApi', async (original) => ({
 	...vaultApi,
 }));
 vi.mock('../lib/orgApi', () => orgApi);
+vi.mock('../lib/emergencyApi', () => emergencyApi);
 vi.mock('../lib/authClient', () => ({
 	authClient: {
 		getSession: (options?: {
@@ -1418,6 +1424,42 @@ async function unlockedForRotation() {
 	await vault.unlock(STRONG);
 	return { vault, load };
 }
+
+test('an account key rotation uploads the emergency wraps the server dropped right away, from and for the new key', async () => {
+	rotationWorld();
+	const { vault } = await unlockedForRotation();
+	const contact = {
+		id: 'c1',
+		kind: 'takeover',
+		state: 'ready',
+		stale: true,
+		grantee: {
+			userId: 'u2',
+			name: 'Bo',
+			email: 'b@c.d',
+			key: { keyId: 4, publicKey: btoa('\x08'.repeat(32)) },
+		},
+	};
+	emergencyApi.getEmergency.mockResolvedValue({
+		contacts: [contact],
+		trusted: [],
+	});
+	crypto.wrapEmergencyAccountKey.mockResolvedValue('wv1.x25519a-xc20p.e');
+	await vault.rotateAccountKey(STRONG);
+	// The new account key (handle 5, key id 2) to the person's listed key.
+	expect(crypto.wrapEmergencyAccountKey).toHaveBeenCalledWith(
+		5,
+		new Uint8Array(32).fill(8),
+		'c1',
+		2
+	);
+	expect(emergencyApi.putWraps).toHaveBeenCalledWith('c1', {
+		granteeKeyId: 4,
+		account: { envelope: 'wv1.x25519a-xc20p.e' },
+	});
+	// Read again after the upload.
+	expect(emergencyApi.getEmergency).toHaveBeenCalledTimes(2);
+});
 
 test('rotating the account key re-wraps every own grant and membership key, wraps the old data key, sends one rotate and shows new codes', async () => {
 	rotationWorld();

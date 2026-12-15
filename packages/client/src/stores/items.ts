@@ -613,6 +613,21 @@ export const useItemsStore = defineStore('items', () => {
 		};
 	}
 
+	// Another account's vaults through emergency access (and their items)
+	// are the emergency store's: never one of the own vaults, lists or counts.
+	const ownOnly = (data: api.SyncDto): api.SyncDto => {
+		const other = new Set(
+			data.vaults.filter((v) => v.via === 'emergency').map((v) => v.id)
+		);
+		return other.size
+			? {
+					...data,
+					vaults: data.vaults.filter((v) => !other.has(v.id)),
+					items: data.items.filter((i) => !other.has(i.vaultId)),
+				}
+			: data;
+	};
+
 	// Tabs of one browser queue here, so only one of them creates the vault.
 	// Without Web Locks (old browsers) the server's checks are all there is.
 	const withDefaultVaultLock = (action: () => Promise<void>) =>
@@ -628,7 +643,7 @@ export const useItemsStore = defineStore('items', () => {
 		const { handle, publicKey, keyId, dataKeyWrap } =
 			vault().unlockedKeys();
 		const uid = userId();
-		let data = await proven(() => api.sync());
+		let data = ownOnly(await proven(() => api.sync()));
 		// Every user has a private vault. One the sync names counts even if it
 		// does not open: a second one must never be made for it.
 		const noPrivate = () =>
@@ -636,7 +651,7 @@ export const useItemsStore = defineStore('items', () => {
 		if (noPrivate())
 			await withDefaultVaultLock(async () => {
 				// Another tab may have created it while this one waited.
-				data = await proven(() => api.sync());
+				data = ownOnly(await proven(() => api.sync()));
 				if (noPrivate())
 					data.vaults.push(await createPrivateVault(publicKey));
 			});

@@ -637,3 +637,27 @@ test('with a sealed key, an unreadable private vault and org show as locked, not
 	expect(orgs.locked).toEqual([]);
 	expect(orgs.membershipHandle('o1')).toBeUndefined();
 });
+
+test('a dropped membership wrap (emergency takeover) needs the org recovery: no unwrap, not locked, no key creation over it', async () => {
+	const dropped = orgDto({
+		role: 'member',
+		membership: {
+			memberId: 'm1',
+			key: { ...memberKey, privateWrap: '' },
+		},
+	});
+	// Even with a sealed key it is not a locked membership.
+	sealed.keys = [{ keyId: 1 }];
+	const orgs = useOrgsStore();
+	await orgs.openChain([dropped, orgDto({ id: 'o2', name: 'Open' })]);
+	expect(orgs.recoveryNeeded).toEqual(['o1']);
+	expect(orgs.locked).toEqual([]);
+	expect(orgs.membershipHandle('o1')).toBeUndefined();
+	expect(orgs.orgKeyHandle('o1')).toBeUndefined();
+	expect(crypto.unwrapMembershipKey).toHaveBeenCalledOnce();
+	expect(crypto.unwrapMembershipKey.mock.calls[0][1]).toBe('wv1.member-wrap');
+	// Nothing is created in its place.
+	await orgs.afterSync();
+	expect(orgApi.putMembershipKey).not.toHaveBeenCalled();
+	expect(orgApi.putOrgKeys).not.toHaveBeenCalled();
+});

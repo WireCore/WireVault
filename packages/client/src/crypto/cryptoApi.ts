@@ -619,6 +619,72 @@ export function createCryptoApi(call: Call) {
 				itemId,
 				version
 			),
+		/// Emergency access: a vault key (`view`) or the account private key
+		/// (`takeover`), wrapped from the owner's account key to the trusted
+		/// person's account key; it opens only with the owner's public key.
+		wrapEmergencyVaultKey: (
+			vaultKey: number,
+			owner: number,
+			trusteePublic: Uint8Array,
+			contactId: string,
+			vaultId: string,
+			version: number
+		) =>
+			run<string>(
+				'wrapEmergencyVaultKey',
+				vaultKey,
+				owner,
+				trusteePublic,
+				contactId,
+				vaultId,
+				version
+			),
+		unwrapEmergencyVaultKey: (
+			trustee: number,
+			envelope: string,
+			ownerPublic: Uint8Array,
+			contactId: string,
+			vaultId: string,
+			version: number
+		) =>
+			run<number>(
+				'unwrapEmergencyVaultKey',
+				trustee,
+				envelope,
+				ownerPublic,
+				contactId,
+				vaultId,
+				version
+			),
+		wrapEmergencyAccountKey: (
+			account: number,
+			trusteePublic: Uint8Array,
+			contactId: string,
+			accountKeyId: number
+		) =>
+			run<string>(
+				'wrapEmergencyAccountKey',
+				account,
+				trusteePublic,
+				contactId,
+				accountKeyId
+			),
+		/// KEY_MISMATCH unless the opened key belongs to `ownerPublic`.
+		unwrapEmergencyAccountKey: (
+			trustee: number,
+			envelope: string,
+			ownerPublic: Uint8Array,
+			contactId: string,
+			accountKeyId: number
+		) =>
+			run<number>(
+				'unwrapEmergencyAccountKey',
+				trustee,
+				envelope,
+				ownerPublic,
+				contactId,
+				accountKeyId
+			),
 		resealAttachmentMeta: (
 			oldItemKey: number,
 			newItemKey: number,
