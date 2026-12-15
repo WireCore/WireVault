@@ -1591,6 +1591,11 @@ test('a file above the server limit is refused before anything is sealed', async
 	expect(crypto.newSymmetricKey).not.toHaveBeenCalled();
 	expect(attachmentApi.sealStream).not.toHaveBeenCalled();
 	expect(attachmentApi.putAttachment).not.toHaveBeenCalled();
+	// Offline (the desktop app): said as such.
+	attachmentApi.attachmentLimit.mockRejectedValue(new TypeError('offline'));
+	await expect(
+		items.uploadAttachment('a', fileOf('x', 'x'), 'x')
+	).rejects.toThrow('ATTACHMENT_OFFLINE');
 });
 
 test('an upload lost on the way goes again with the same id and body', async () => {

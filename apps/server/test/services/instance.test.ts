@@ -192,12 +192,14 @@ describe('inRegistration', () => {
 
 describe('describe', () => {
 	test('reports setup without accounts, invite afterwards', async () => {
+		prismaMock.instanceSetting.findMany.mockResolvedValue([]);
 		prismaMock.user.count.mockResolvedValueOnce(0);
 		expect(await describeInstance()).toEqual({
 			authMode: 'local',
 			registration: 'setup',
 			mail: false,
 			require2fa: false,
+			attachmentMaxFileBytes: 25 * 1024 * 1024,
 		});
 		prismaMock.user.count.mockResolvedValueOnce(2);
 		expect(await describeInstance()).toEqual({
@@ -205,6 +207,7 @@ describe('describe', () => {
 			registration: 'invite',
 			mail: false,
 			require2fa: false,
+			attachmentMaxFileBytes: 25 * 1024 * 1024,
 		});
 	});
 });
