@@ -16,6 +16,7 @@ const {
 	openAttachmentMeta,
 	openFileBlocks,
 	openSendMeta,
+	openSendOwnerMeta,
 	openSendRequestKey,
 	publicKeyOf,
 	resealAttachmentMeta,
@@ -23,6 +24,7 @@ const {
 	sealedFileBlockSize,
 	sealFileBlocks,
 	sealSendMeta,
+	sealSendOwnerMeta,
 	sealSendRequestKey,
 	sendKey,
 	sendPasswordKey,
@@ -54,7 +56,7 @@ interface SendCase {
 }
 interface RequestCase {
 	id: string;
-	vault_key_hex: string;
+	data_key_hex: string;
 	request_private_hex: string;
 	sealed_private_key: string;
 	submission: { key_hex: string; envelope: string };
@@ -90,6 +92,12 @@ const send = read('send') as {
 	streams: Stream[];
 	sends: SendCase[];
 	requests: RequestCase[];
+	owner_metas: {
+		id: string;
+		data_key_hex: string;
+		plaintext: string;
+		envelope: string;
+	}[];
 };
 const attachment = read('attachment') as { attachments: AttachmentCase[] };
 const unhex = (s: string) => new Uint8Array(Buffer.from(s, 'hex'));
@@ -237,8 +245,8 @@ test('a new send opens with its link key and password key only', () => {
 
 test('reverse send vectors and a new request', () => {
 	for (const v of send.requests) {
-		const vault = handle(v.vault_key_hex);
-		const request = openSendRequestKey(vault, v.sealed_private_key, v.id);
+		const dataKey = handle(v.data_key_hex);
+		const request = openSendRequestKey(dataKey, v.sealed_private_key, v.id);
 		expect(unsafeExportKey(request)).toEqual(unhex(v.request_private_hex));
 		const content = unwrapSubmissionKey(
 			request,
@@ -265,6 +273,28 @@ test('reverse send vectors and a new request', () => {
 		unsafeExportKey(unwrapSubmissionKey(reopened, wrapped, 'r9'))
 	).toEqual(unsafeExportKey(content));
 	expect(() => unwrapSubmissionKey(reopened, wrapped, 'r8')).toThrow(
+		'DECRYPT_FAILED'
+	);
+});
+
+test('owner metadata vectors, and a new one bound to its id', () => {
+	const utf8 = new TextEncoder();
+	for (const v of send.owner_metas) {
+		const key = handle(v.data_key_hex);
+		expect(
+			new TextDecoder().decode(openSendOwnerMeta(key, v.envelope, v.id))
+		).toBe(v.plaintext);
+		expect(() => openSendMeta(key, v.envelope, v.id)).toThrow(
+			'DECRYPT_FAILED'
+		);
+	}
+	const key = newSymmetricKey();
+	const sealed = sealSendOwnerMeta(key, 's9', utf8.encode('{"title":"x"}'));
+	expect(sealed).toMatch(/^wv1\.xc20p\./);
+	expect(new TextDecoder().decode(openSendOwnerMeta(key, sealed, 's9'))).toBe(
+		'{"title":"x"}'
+	);
+	expect(() => openSendOwnerMeta(key, sealed, 's8')).toThrow(
 		'DECRYPT_FAILED'
 	);
 });

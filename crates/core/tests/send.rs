@@ -13,8 +13,8 @@ use wirevault_core::crypto::block::{
     BLOCK_SIZE, BlockKind, BlockReader, BlockWriter, SEALED_BLOCK_SIZE, open_blocks, seal_blocks,
 };
 use wirevault_core::crypto::send::{
-    open_send_meta, open_send_request_key, seal_send_meta, seal_send_request_key, send_key,
-    send_proof, unwrap_submission_key, wrap_submission_key,
+    open_send_meta, open_send_owner_meta, open_send_request_key, seal_send_meta,
+    seal_send_request_key, send_key, send_proof, unwrap_submission_key, wrap_submission_key,
 };
 use wirevault_core::crypto::{
     KdfParams, aad, derive_key, generate_key_pair, public_key_of, random_key, testing,
@@ -193,7 +193,7 @@ fn vectors_send() {
 fn vectors_send_request() {
     for c in vectors("send")["requests"].as_array().unwrap() {
         let id = s(c, "id");
-        let vault_key = h32(c, "vault_key_hex");
+        let data_key = h32(c, "data_key_hex");
         let private = h32(c, "request_private_hex");
         assert_eq!(
             hex::encode(public_key_of(&private)),
@@ -202,7 +202,7 @@ fn vectors_send_request() {
         assert_eq!(hex::encode(aad::send_request(id)), s(c, "aad_hex"));
         assert_eq!(
             testing::seal_with_nonce(
-                &vault_key,
+                &data_key,
                 &h24(c, "nonce_hex"),
                 &private,
                 &aad::send_request(id)
@@ -210,7 +210,7 @@ fn vectors_send_request() {
             s(c, "sealed_private_key")
         );
         assert_eq!(
-            *open_send_request_key(&vault_key, s(c, "sealed_private_key"), id).unwrap(),
+            *open_send_request_key(&data_key, s(c, "sealed_private_key"), id).unwrap(),
             private
         );
         let sub = &c["submission"];
@@ -244,6 +244,27 @@ fn vectors_send_request() {
             meta
         );
         check_stream(&c["submission_text"]);
+    }
+}
+
+#[test]
+fn vectors_send_owner_meta() {
+    for c in vectors("send")["owner_metas"].as_array().unwrap() {
+        let (id, key) = (s(c, "id"), h32(c, "data_key_hex"));
+        assert_eq!(hex::encode(aad::send_owner_meta(id)), s(c, "aad_hex"));
+        let plain = s(c, "plaintext").as_bytes();
+        assert_eq!(
+            testing::seal_with_nonce(&key, &h24(c, "nonce_hex"), plain, &aad::send_owner_meta(id)),
+            s(c, "envelope")
+        );
+        assert_eq!(
+            &*open_send_owner_meta(&key, s(c, "envelope"), id).unwrap(),
+            plain
+        );
+        // Bound to its id and its domain: not another Send's, not a Send's meta.
+        assert!(open_send_owner_meta(&key, s(c, "envelope"), "other").is_err());
+        assert!(open_send_meta(&key, s(c, "envelope"), id).is_err());
+        assert!(open_send_owner_meta(&random_key().unwrap(), s(c, "envelope"), id).is_err());
     }
 }
 
