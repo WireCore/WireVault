@@ -53,3 +53,22 @@ export const reset2fa = (userId: string) =>
 	apiFetch<void>(BASE + `/users/${encodeURIComponent(userId)}/reset-2fa`, {
 		method: 'POST',
 	});
+
+/// File limits for Send and attachments, in bytes.
+export type StorageLimits = {
+	sendMaxFileBytes: number;
+	sendQuotaPerAccountBytes: number;
+	attachmentMaxFileBytes: number;
+	attachmentQuotaPerOwnerBytes: number;
+};
+
+export const getStorageLimits = () =>
+	apiFetch<{ limits: StorageLimits; max: StorageLimits }>(
+		BASE + '/settings/storage'
+	);
+
+export const setStorageLimits = (limits: StorageLimits) =>
+	apiFetch<void>(BASE + '/settings/storage', {
+		method: 'PUT',
+		body: limits,
+	});

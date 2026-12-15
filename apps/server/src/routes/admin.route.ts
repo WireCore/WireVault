@@ -7,6 +7,13 @@ import { SMTP_HOST, isWireCloud } from 'globals';
 import { resetTwoFactor, setRequired } from 'services/TwoFactorPolicyService';
 import { create } from 'services/InviteService';
 import { createLink } from 'services/PasswordResetService';
+import {
+	getStorageLimits,
+	MIN_LIMIT_BYTES,
+	setStorageLimits,
+	STORAGE_LIMITS,
+	type StorageLimits,
+} from 'services/StorageService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 
@@ -123,6 +130,50 @@ export default (fastify: FastifyInstance) => {
 			const admin = await requireAdmin(request);
 			await requireFreshUser(request);
 			await setRequired(admin, request.body.enabled);
+			return reply.status(204).send();
+		}
+	);
+
+	// File size and storage limits for Send and attachments, in bytes.
+	fastify.get('/api/v1/admin/settings/storage', async (request) => {
+		await requireAdmin(request);
+		return {
+			limits: await getStorageLimits(),
+			max: Object.fromEntries(
+				Object.entries(STORAGE_LIMITS).map(([name, { max }]) => [
+					name,
+					max,
+				])
+			),
+		};
+	});
+
+	fastify.put<{ Body: StorageLimits }>(
+		'/api/v1/admin/settings/storage',
+		{
+			schema: {
+				body: {
+					type: 'object',
+					properties: Object.fromEntries(
+						Object.entries(STORAGE_LIMITS).map(
+							([name, { max }]) => [
+								name,
+								{
+									type: 'integer',
+									minimum: MIN_LIMIT_BYTES,
+									maximum: max,
+								},
+							]
+						)
+					),
+					required: Object.keys(STORAGE_LIMITS),
+					additionalProperties: false,
+				},
+			},
+		},
+		async (request, reply) => {
+			await requireAdmin(request);
+			await setStorageLimits(request.body);
 			return reply.status(204).send();
 		}
 	);

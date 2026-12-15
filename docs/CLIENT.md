@@ -3909,17 +3909,26 @@ rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 
 ### Administration (instance admin only; `403 A-NATR` for everyone else)
 
-| Method | Path                                     | Body                   | Answer                                                                                                                         |
-| ------ | ---------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| GET    | `/api/v1/admin/users`                    | none                   | `200 [{ id, email, name, instanceRole, emailVerified, createdAt, hasKeys, twoFactor }]`                                        |
-| POST   | `/api/v1/admin/invites`                  | `{ email? }`           | `201 { id, link, expiresAt, mailed }`                                                                                          |
-| GET    | `/api/v1/admin/invites`                  | none                   | `200 [{ id, email, createdById, createdAt, expiresAt }]` (open ones; never the token)                                          |
-| DELETE | `/api/v1/admin/invites/:id`              | none                   | `204`, `404 NF` if unknown or already used                                                                                     |
-| POST   | `/api/v1/admin/users/:id/password-reset` | none                   | `200 { link, mailed }`, `404 NF`                                                                                               |
-| PUT    | `/api/v1/admin/settings/require-2fa`     | `{ enabled: boolean }` | fresh session; `204`, `400 V-IP`, `403 A-RA`, `409 A-2FS` (turning it on without an own second factor)                         |
-| POST   | `/api/v1/admin/users/:id/reset-2fa`      | none                   | fresh session; `204`, `403 A-RA`, `400 V-IP` on the admin's own id, `404 NF`; see [Two-factor sign-in](#two-factor-sign-in-1c) |
+| Method | Path                                     | Body                   | Answer                                                                                                                                      |
+| ------ | ---------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/admin/users`                    | none                   | `200 [{ id, email, name, instanceRole, emailVerified, createdAt, hasKeys, twoFactor }]`                                                     |
+| POST   | `/api/v1/admin/invites`                  | `{ email? }`           | `201 { id, link, expiresAt, mailed }`                                                                                                       |
+| GET    | `/api/v1/admin/invites`                  | none                   | `200 [{ id, email, createdById, createdAt, expiresAt }]` (open ones; never the token)                                                       |
+| DELETE | `/api/v1/admin/invites/:id`              | none                   | `204`, `404 NF` if unknown or already used                                                                                                  |
+| POST   | `/api/v1/admin/users/:id/password-reset` | none                   | `200 { link, mailed }`, `404 NF`                                                                                                            |
+| PUT    | `/api/v1/admin/settings/require-2fa`     | `{ enabled: boolean }` | fresh session; `204`, `400 V-IP`, `403 A-RA`, `409 A-2FS` (turning it on without an own second factor)                                      |
+| POST   | `/api/v1/admin/users/:id/reset-2fa`      | none                   | fresh session; `204`, `403 A-RA`, `400 V-IP` on the admin's own id, `404 NF`; see [Two-factor sign-in](#two-factor-sign-in-1c)              |
+| GET    | `/api/v1/admin/settings/storage`         | none                   | `200 { limits, max }`, both `{ sendMaxFileBytes, sendQuotaPerAccountBytes, attachmentMaxFileBytes, attachmentQuotaPerOwnerBytes }` in bytes |
+| PUT    | `/api/v1/admin/settings/storage`         | `limits` (all four)    | `204`; `400 V-IP` unless each is a whole number from 1 MiB to its `max`                                                                     |
 
 `twoFactor` is `true` when the account has TOTP or at least one passkey.
+
+The storage limits (6) bound Send files and attachments: defaults 25 MiB per
+Send file (at most 100 MiB), 500 MiB Send storage per account (at most 1 GiB),
+25 MiB per attachment (at most 100 MiB) and 1 GiB attachment storage per owner
+(at most 1 TiB), where the owner is the account for private vaults and the
+organisation for org vaults. A larger file is `413 SN-SIZE`, one past the
+quota `409 SN-QUOTA`.
 
 An invitation with an `email` only works for that address (`403 I-EM`
 otherwise). `mailed` says whether the server sent the link by mail; without
@@ -3973,6 +3982,8 @@ requests per minute and user.
 | `R-BUSY`                | 503           | Registration is busy, retry shortly                                                                                                       |
 | `B-UP`, `B-OFF`, `B-NF` | 502, 503, 404 | Leak check: upstream failed, switched off, no such range                                                                                  |
 | `DC-CODE`               | 400           | Desktop connect code unknown, expired, used or the verifier does not match; the code is used up either way                                |
+| `SN-SIZE`               | 413           | File larger than the instance limit (Send or attachment), see `GET /api/v1/admin/settings/storage`                                        |
+| `SN-QUOTA`              | 409           | The file would pass the storage quota of the account (Send) or of the account or organisation (attachments)                               |
 | `INTERNAL`              | 500           | Unexpected; no details on the wire                                                                                                        |
 
 Client-side errors of the core, worth mapping to the user: `Decrypt` (wrong

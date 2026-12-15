@@ -28,11 +28,33 @@
 	const invite = ref<adminApi.Link | null>(null);
 	const reset = ref<(adminApi.Link & { email: string }) | null>(null);
 
+	// The file limits, edited in MiB (the API speaks bytes).
+	const MiB = 1024 * 1024;
+	const limitNames = [
+		'sendMaxFileBytes',
+		'sendQuotaPerAccountBytes',
+		'attachmentMaxFileBytes',
+		'attachmentQuotaPerOwnerBytes',
+	] as const;
+	const limits = ref<Record<string, string>>({});
+	const limitMax = ref<adminApi.StorageLimits | null>(null);
+	const limitsSaved = ref(false);
+
 	async function load() {
-		[users.value, invites.value] = await Promise.all([
+		let storage;
+		[users.value, invites.value, storage] = await Promise.all([
 			adminApi.listUsers(),
 			adminApi.listInvites(),
+			adminApi.getStorageLimits(),
 		]);
+		limitMax.value = storage.max;
+		limits.value = Object.fromEntries(
+			limitNames.map((name) => [
+				name,
+				// eslint-disable-next-line security/detect-object-injection -- name from limitNames
+				String(Math.round(storage.limits[name] / MiB)),
+			])
+		);
 	}
 
 	// Set when the server wants a fresh session (403 A-RA): the action runs
@@ -107,6 +129,21 @@
 		});
 	}
 
+	const saveLimits = () =>
+		act(async () => {
+			limitsSaved.value = false;
+			await adminApi.setStorageLimits(
+				Object.fromEntries(
+					limitNames.map((name) => [
+						name,
+						// eslint-disable-next-line security/detect-object-injection -- name from limitNames
+						Number(limits.value[name]) * MiB,
+					])
+				) as adminApi.StorageLimits
+			);
+			limitsSaved.value = true;
+		});
+
 	const createReset = (user: adminApi.AdminUser) =>
 		act(async () => {
 			reset.value = {
@@ -142,6 +179,40 @@
 				>{{ t('admin.require2fa') }}</Checkbox
 			>
 			<p>{{ t('admin.require2faHint') }}</p>
+		</section>
+
+		<section v-if="limitMax" class="flex flex-col gap-4">
+			<h2 class="text-lg font-semibold">{{ t('admin.storageTitle') }}</h2>
+			<p>{{ t('admin.storageHint') }}</p>
+			<form
+				data-testid="storage-form"
+				class="flex flex-col gap-4"
+				@submit.prevent="saveLimits"
+			>
+				<Field
+					v-for="name in limitNames"
+					:key="name"
+					:label="t(`admin.${name}`)"
+					:helper-text="
+						t('admin.storageMax', { max: limitMax[name] / MiB })
+					"
+				>
+					<Input
+						v-model="limits[name]"
+						:data-testid="name"
+						type="number"
+						min="1"
+						step="1"
+						:max="limitMax[name] / MiB"
+					/>
+				</Field>
+				<Button type="submit" :loading="busy">{{
+					t('admin.storageSave')
+				}}</Button>
+			</form>
+			<Alert v-if="limitsSaved" status="success">{{
+				t('admin.storageSaved')
+			}}</Alert>
 		</section>
 
 		<section class="flex flex-col gap-4">

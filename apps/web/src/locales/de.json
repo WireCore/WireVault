@@ -246,7 +246,16 @@
 		"selfFirst": "Richte zuerst deine eigene 2FA ein.",
 		"reset2fa": "2FA zurücksetzen",
 		"reset2faTitle": "Zwei-Faktor-Anmeldung zurücksetzen?",
-		"reset2faBody": "Das entfernt die Authenticator-App, die Backup-Codes und alle Passkeys von {email} und meldet das Konto überall ab."
+		"reset2faBody": "Das entfernt die Authenticator-App, die Backup-Codes und alle Passkeys von {email} und meldet das Konto überall ab.",
+		"storageTitle": "Dateispeicher",
+		"storageHint": "Grenzen für Send und Anhänge, in MiB. Sie gelten für neue Uploads.",
+		"sendMaxFileBytes": "Send: größte Datei",
+		"sendQuotaPerAccountBytes": "Send: Speicher je Konto",
+		"attachmentMaxFileBytes": "Anhänge: größte Datei",
+		"attachmentQuotaPerOwnerBytes": "Anhänge: Speicher je Konto oder Organisation",
+		"storageMax": "1 bis {max} MiB",
+		"storageSave": "Grenzen speichern",
+		"storageSaved": "Die Grenzen wurden gespeichert."
 	},
 	"reset": {
 		"title": "Login-Passwort zurücksetzen",
