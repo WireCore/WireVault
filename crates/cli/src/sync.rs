@@ -2,26 +2,123 @@
 //! and the items, decrypted only when asked for ([`View::open_item`]).
 //! Data vaults (templates, collections), trashed and purged items are left
 //! out. A vault whose chain does not open is left out too, as the web app
-//! hides it.
+//! hides it. Items shared with the account through item grants ("shared
+//! with me") sit in the pseudo-vault [`SHARED`], each opened through its
+//! grant from the sharer's key as the key routes list it.
 
 use std::collections::HashMap;
 
 use serde::Deserialize;
 use wirevault_core::crypto::Secret32;
+use wirevault_core::crypto::grant::unwrap_item_grant;
 use wirevault_core::crypto::vault::{self as cv, open_vault_name};
-use wirevault_core::item::Item;
+use wirevault_core::item::{self, Item};
 
-use crate::api::{Api, Error};
-use crate::keys::{self, Grant, Sealed, Unlocked};
+use crate::api::{Api, Error, decode32};
+use crate::keys::{self, AccountKind, Grant, Sealed, Unlocked};
+
+/// The id and name of the pseudo-vault of the items shared with the account
+/// (`wv://shared/<item>/<field>`). A real vault of that name or id wins.
+pub const SHARED: &str = "shared";
 
 #[derive(Deserialize)]
 pub struct SyncDto {
     pub vaults: Vec<VaultDto>,
     pub items: Vec<ItemDto>,
     pub orgs: Vec<OrgDto>,
+    /// Items shared with the account through item grants.
+    #[serde(default)]
+    pub shared: Vec<SharedDto>,
     /// Only in the WireCloud mode.
     #[serde(default)]
     pub wirecloud: Option<WirecloudDto>,
+}
+
+/// An item shared with the account: the item and the grants that reach it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedDto {
+    #[serde(flatten)]
+    pub item: ItemDto,
+    /// The org of the item's vault; `None` for a private vault.
+    pub org_id: Option<String>,
+    pub grants: Vec<ItemGrantDto>,
+}
+
+/// The item key wrapped to the account key (`user`), the own membership key
+/// (`member`) or a team key (`team`), key id `grantee_key_id`, from the key
+/// `sender_key_id` of `created_by` (`member`: their membership key in the
+/// item's org, `user`: their account key).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemGrantDto {
+    pub grantee_type: String,
+    pub grantee_id: String,
+    pub grantee_key_id: u32,
+    pub key_version: u32,
+    pub envelope: String,
+    pub sender_type: String,
+    pub sender_key_id: u32,
+    pub created_by: String,
+}
+
+/// The public keys a grant's sender may have, as the key routes list them:
+/// membership keys by (org id, user id) from the orgs' member lists, account
+/// keys by user id from the people of the own orgs.
+#[derive(Default)]
+pub struct Senders {
+    pub members: HashMap<(String, String), (u32, [u8; 32])>,
+    pub people: HashMap<String, (u32, [u8; 32])>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedKey {
+    key_id: u32,
+    public_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Listed {
+    user_id: String,
+    key: Option<ListedKey>,
+}
+
+impl Senders {
+    /// The member lists of the orgs whose shared items name a member sender,
+    /// and the people of the own orgs if one names an account sender. A list
+    /// that does not load leaves its items closed.
+    fn load(api: &Api, shared: &[SharedDto]) -> Self {
+        let mut senders = Senders::default();
+        let keyed = |l: Listed| {
+            let key = l.key?;
+            Some((l.user_id, (key.key_id, decode32(&key.public_key)?)))
+        };
+        let mut orgs: Vec<&str> = shared
+            .iter()
+            .filter(|s| s.grants.iter().any(|g| g.sender_type == "member"))
+            .filter_map(|s| s.org_id.as_deref())
+            .collect();
+        orgs.sort_unstable();
+        orgs.dedup();
+        for org in orgs {
+            let path = format!("/api/v1/orgs/{org}/members");
+            let Ok(list) = api.json::<Vec<Listed>>("GET", &path, None) else {
+                continue;
+            };
+            for (user, key) in list.into_iter().filter_map(keyed) {
+                senders.members.insert((org.to_owned(), user), key);
+            }
+        }
+        let people = shared
+            .iter()
+            .any(|s| s.org_id.is_none() && s.grants.iter().any(|g| g.sender_type == "user"));
+        if people && let Ok(list) = api.json::<Vec<Listed>>("GET", "/api/v1/people", None) {
+            senders.people = list.into_iter().filter_map(keyed).collect();
+        }
+        senders
+    }
 }
 
 #[derive(Deserialize)]
@@ -166,6 +263,8 @@ pub struct View {
     items: Vec<ItemDto>,
     /// Per vault: its keys by version (two while a rotation runs).
     keys: HashMap<String, Vec<(u32, Secret32)>>,
+    /// Per shared item: its item key, opened from its grant.
+    shared: HashMap<String, Secret32>,
 }
 
 /// Syncs and opens the chain. The session's key proof is repeated once if
@@ -179,13 +278,26 @@ pub fn sync(api: &Api, unlocked: &Unlocked) -> Result<View, Error> {
         }
         other => other?,
     };
-    Ok(View::open(dto, unlocked))
+    // A service account never gets item grants (and may not ask the key
+    // routes): nothing to look up.
+    let senders = match unlocked.kind() {
+        AccountKind::User if !dto.shared.is_empty() => Senders::load(api, &dto.shared),
+        _ => Senders::default(),
+    };
+    Ok(View::open_with(dto, unlocked, &senders))
 }
 
 impl View {
     /// Opens the chain of `dto` with `unlocked`. Keys that do not open leave
     /// their vaults out.
+    #[cfg(test)]
     pub fn open(dto: SyncDto, unlocked: &Unlocked) -> Self {
+        Self::open_with(dto, unlocked, &Senders::default())
+    }
+
+    /// [`View::open`], with the shared items whose grants open from a sender
+    /// key of `senders`.
+    pub fn open_with(dto: SyncDto, unlocked: &Unlocked, senders: &Senders) -> Self {
         let mut members = HashMap::new();
         let mut org_keys = HashMap::new();
         // Team id → (org id, key). A team named twice keeps its first chain.
@@ -254,6 +366,7 @@ impl View {
             }
             members.insert(org.id.as_str(), member);
         }
+        let shared = open_shared(&dto, unlocked, &members, &teams, senders);
 
         let mut vaults = Vec::new();
         let mut opened = HashMap::new();
@@ -315,17 +428,41 @@ impl View {
             opened.insert(v.id.clone(), keys);
         }
 
-        let items = dto
+        let mut items: Vec<ItemDto> = dto
             .items
             .into_iter()
             .filter(|i| {
                 i.deleted_at.is_none() && i.purged_at.is_none() && opened.contains_key(&i.vault_id)
             })
             .collect();
+        // An item of a vault this view opened stays there.
+        let shared: HashMap<String, Secret32> = shared
+            .into_iter()
+            .filter(|(id, _)| !items.iter().any(|i| &i.id == id))
+            .collect();
+        if !shared.is_empty() {
+            vaults.push(Vault {
+                id: SHARED.into(),
+                name: Some(SHARED.into()),
+                org_id: None,
+                org_name: None,
+                role: "read".into(),
+                key_version: 0,
+                writable: false,
+                suspended: false,
+            });
+        }
+        items.extend(
+            dto.shared
+                .into_iter()
+                .map(|s| s.item)
+                .filter(|i| shared.contains_key(&i.id)),
+        );
         View {
             vaults,
             items,
             keys: opened,
+            shared,
         }
     }
 
@@ -337,19 +474,39 @@ impl View {
     /// other vault keys are dropped (zeroized).
     pub fn retain_items(&mut self, ids: &[&str]) {
         self.items.retain(|i| ids.contains(&i.id.as_str()));
-        let items = &self.items;
-        let used = |vault: &str| items.iter().any(|i| i.vault_id == vault);
+        self.shared.retain(|id, _| ids.contains(&id.as_str()));
+        let (items, shared) = (&self.items, &self.shared);
+        let used = |vault: &str| {
+            items.iter().any(|i| i.vault_id == vault) || (vault == SHARED && !shared.is_empty())
+        };
         self.keys.retain(|vault, _| used(vault));
         self.vaults.retain(|v| used(&v.id));
     }
 
-    /// The sealed items of a vault, not trashed.
+    /// The sealed items of a vault, not trashed; of [`SHARED`] the items
+    /// shared with the account.
     pub fn items<'a>(&'a self, vault_id: &'a str) -> impl Iterator<Item = &'a ItemDto> {
-        self.items.iter().filter(move |i| i.vault_id == vault_id)
+        self.items.iter().filter(move |i| {
+            if self.shared.contains_key(&i.id) {
+                vault_id == SHARED
+            } else {
+                i.vault_id == vault_id
+            }
+        })
     }
 
     pub fn vault(&self, id: &str) -> Option<&Vault> {
         self.vaults.iter().find(|v| v.id == id)
+    }
+
+    /// The vault an item of this view is listed in: [`SHARED`] for one
+    /// shared with the account.
+    pub fn item_vault(&self, i: &ItemDto) -> Option<&Vault> {
+        self.vault(if self.shared.contains_key(&i.id) {
+            SHARED
+        } else {
+            &i.vault_id
+        })
     }
 
     /// A sealed item, not trashed, of a vault this view opened.
@@ -369,9 +526,13 @@ impl View {
             .map(|(version, key)| (*version, &**key))
     }
 
-    /// The item key of `i`, opened with the vault key of its version.
+    /// The item key of `i`, opened with the vault key of its version (of a
+    /// shared item: from its grant).
     pub fn open_item_key(&self, i: &ItemDto) -> Result<Secret32, Error> {
         let unreadable = || Error::Other(format!("item {} cannot be opened", i.id));
+        if let Some(key) = self.shared.get(&i.id) {
+            return Ok(key.clone());
+        }
         let key = self
             .keys
             .get(&i.vault_id)
@@ -390,6 +551,12 @@ impl View {
             .find(|i| i.id == id)
             .ok_or_else(|| Error::NotFound(format!("no item {id}")))?;
         let unreadable = || Error::Other(format!("item {id} cannot be opened"));
+        if let Some(item_key) = self.shared.get(id) {
+            let data = i.data.as_deref().ok_or_else(unreadable)?;
+            return cv::open_item_blob(item_key, data, id, i.item_key_version, i.schema_version)
+                .and_then(|json| item::parse(&json))
+                .map_err(|_| unreadable());
+        }
         let key = self
             .keys
             .get(&i.vault_id)
@@ -411,6 +578,92 @@ impl View {
             },
         )
         .map_err(|_| unreadable())
+    }
+}
+
+/// The item keys of the shared items of `dto` (live ones, outside the
+/// vaults of the view): each from the first of its grants, of the item's key
+/// version, that opens with the own key it names (the account key; the
+/// membership key of the item's org, under the membership id and key id the
+/// sync names; a team key opened through that org) and the sender key
+/// `senders` lists for the grant's sender and key id (a member sender only
+/// for an org item, an account sender only for a private one). A service
+/// account opens none.
+fn open_shared(
+    dto: &SyncDto,
+    unlocked: &Unlocked,
+    members: &HashMap<&str, Secret32>,
+    teams: &HashMap<&str, (&str, Secret32)>,
+    senders: &Senders,
+) -> HashMap<String, Secret32> {
+    let mut opened = HashMap::new();
+    if unlocked.kind() != AccountKind::User {
+        return opened;
+    }
+    for s in &dto.shared {
+        let i = &s.item;
+        if i.deleted_at.is_some() || i.purged_at.is_some() || i.data.is_none() {
+            continue;
+        }
+        let org = s.org_id.as_deref();
+        let key = s.grants.iter().find_map(|g| {
+            if g.key_version != i.item_key_version {
+                return None;
+            }
+            let recipient: &[u8; 32] = match (g.grantee_type.as_str(), org) {
+                ("user", None) if g.grantee_id == unlocked.user_id() => unlocked.key(),
+                ("member", Some(org)) => {
+                    let named = dto
+                        .orgs
+                        .iter()
+                        .find(|o| o.id == org)?
+                        .membership
+                        .as_named()?;
+                    if named != (g.grantee_id.as_str(), g.grantee_key_id) {
+                        return None;
+                    }
+                    members.get(org)?
+                }
+                ("team", Some(org)) => {
+                    let key_id = dto
+                        .orgs
+                        .iter()
+                        .find(|o| o.id == org)?
+                        .teams
+                        .iter()
+                        .find(|t| t.id == g.grantee_id)?
+                        .key
+                        .as_ref()?
+                        .key_id;
+                    let (team_org, key) = teams.get(g.grantee_id.as_str())?;
+                    if *team_org != org || key_id != g.grantee_key_id {
+                        return None;
+                    }
+                    key
+                }
+                _ => return None,
+            };
+            let sender = match (g.sender_type.as_str(), org) {
+                ("member", Some(org)) => {
+                    senders.members.get(&(org.to_owned(), g.created_by.clone()))
+                }
+                ("user", None) => senders.people.get(&g.created_by),
+                _ => None,
+            }
+            .filter(|(key_id, _)| *key_id == g.sender_key_id)?;
+            unwrap_item_grant(&g.envelope, recipient, &sender.1, &i.id, g.key_version).ok()
+        });
+        if let Some(key) = key {
+            opened.insert(i.id.clone(), key);
+        }
+    }
+    opened
+}
+
+impl MembershipDto {
+    /// The membership id and key id the sync names.
+    fn as_named(&self) -> Option<(&str, u32)> {
+        Some((self.member_id.as_str(), self.key.as_ref()?.key_id))
     }
 }
 
@@ -712,5 +965,112 @@ mod tests {
         );
         assert_eq!(view.open_item("i1").unwrap().title, "Not yet");
         assert!(view.write_key("v1").is_none());
+    }
+
+    /// Items shared with the account open through their grants: to the own
+    /// membership key, a team key and the account key, each only from the
+    /// sender key the key routes list. A grant from another key, from the
+    /// wrong kind of sender or to a key the sync does not name stays closed;
+    /// a service account opens none.
+    #[test]
+    fn shared_items_open_from_the_listed_sender_only() {
+        use wirevault_core::crypto::grant::wrap_item_grant;
+
+        let account = [0x61u8; 32];
+        let membership = [0x62u8; 32];
+        let team_key = [0x63u8; 32];
+        let sharer = [0x64u8; 32];
+        let owner = [0x65u8; 32];
+        let forger = [0x66u8; 32];
+        let item_key = [0x67u8; 32];
+        let shared = |id: &str, org: Option<&str>, to: &[u8; 32], from: &[u8; 32], grant: Value| {
+            let mut it = wirevault_core::item::new_item("login").unwrap();
+            it.title = format!("Title {id}");
+            let json = wirevault_core::item::to_json(&it).unwrap();
+            let mut grant = grant;
+            grant["envelope"] =
+                json!(wrap_item_grant(&item_key, from, &public_key_of(to), id, 1).unwrap());
+            json!({
+                "id": id, "vaultId": "v-owner", "itemKey": null, "itemKeyVersion": 1,
+                "vaultKeyVersion": 1, "schemaVersion": cv::ITEM_SCHEMA_VERSION,
+                "data": cv::seal_item_blob(&item_key, id, 1, &json).unwrap(),
+                "revision": 1, "deletedAt": null, "purgedAt": null,
+                "orgId": org, "role": "read", "grants": [grant]
+            })
+        };
+        let g = |grantee: &str, id: &str, sender: &str, by: &str| {
+            json!({
+                "id": "g", "granteeType": grantee, "granteeId": id, "granteeKeyId": 1,
+                "keyVersion": 1, "role": "read", "senderType": sender, "senderKeyId": 1, "createdBy": by
+            })
+        };
+        let dto = json!({
+            "orgs": [{
+                "id": "o1", "name": "Acme", "orgKey": null,
+                "membership": { "memberId": "m1", "key": {
+                    "keyId": 1, "publicKey": public(&membership),
+                    "privateWrap": org::wrap_membership_key(&membership, &public_key_of(&account), UID, "o1", 1).unwrap()
+                }},
+                "teams": [{ "id": "t1", "key": {
+                    "keyId": 1, "publicKey": public(&team_key),
+                    "grant": { "envelope": team::wrap_team_key(&team_key, &public_key_of(&membership), "t1", 1, "member", "m1").unwrap() }
+                }}]
+            }],
+            "vaults": [], "items": [],
+            "shared": [
+                shared("s-member", Some("o1"), &membership, &sharer, g("member", "m1", "member", "u2")),
+                shared("s-team", Some("o1"), &team_key, &sharer, g("team", "t1", "member", "u2")),
+                shared("s-user", None, &account, &owner, g("user", UID, "user", "u3")),
+                // Wrapped by someone else than the listed u2.
+                shared("s-forged", Some("o1"), &membership, &forger, g("member", "m1", "member", "u2")),
+                // A member sender on an item of a private vault.
+                shared("s-kind", None, &account, &sharer, g("user", UID, "member", "u2")),
+                // To a membership key id the sync does not name.
+                shared("s-old", Some("o1"), &membership, &sharer, {
+                    let mut grant = g("member", "m1", "member", "u2");
+                    grant["granteeKeyId"] = json!(2);
+                    grant
+                }),
+            ]
+        });
+        let text = dto.to_string();
+        let senders = Senders {
+            members: [(("o1".into(), "u2".into()), (1, public_key_of(&sharer)))].into(),
+            people: [("u3".into(), (1, public_key_of(&owner)))].into(),
+        };
+        let view = View::open_with(
+            serde_json::from_value(dto).unwrap(),
+            &Unlocked::user(UID.into(), Zeroizing::new(account)),
+            &senders,
+        );
+        let vaults: Vec<_> = view
+            .vaults()
+            .iter()
+            .map(|v| (v.id.as_str(), v.role.as_str()))
+            .collect();
+        assert_eq!(vaults, [(SHARED, "read")]);
+        assert!(view.write_key(SHARED).is_none());
+        let ids: Vec<_> = view.items(SHARED).map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["s-member", "s-team", "s-user"]);
+        for id in ids {
+            assert_eq!(view.open_item(id).unwrap().title, format!("Title {id}"));
+            let dto = view.item(id).unwrap();
+            assert_eq!(*view.open_item_key(dto).unwrap(), item_key);
+        }
+        // Not in the vault the server names.
+        assert_eq!(view.items("v-owner").count(), 0);
+        assert!(matches!(
+            view.open_item("s-forged"),
+            Err(Error::NotFound(_))
+        ));
+
+        // A service account: no grant opens, no pseudo-vault.
+        let view = View::open_with(
+            serde_json::from_str(&text).unwrap(),
+            &Unlocked::service(UID.into(), Zeroizing::new(account)),
+            &senders,
+        );
+        assert!(view.vaults().is_empty());
+        assert_eq!(view.items(SHARED).count(), 0);
     }
 }

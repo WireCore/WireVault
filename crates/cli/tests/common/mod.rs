@@ -348,11 +348,52 @@ pub enum Server {
     Standalone,
     /// As `Standalone` with [`mcp_sync_body`]; takes new items in `v1`.
     Mcp,
+    /// As `Standalone`, with the item `Shared DB` shared by `u2`
+    /// ([`with_shared`]) and `u2` in `GET /people`.
+    SharedStandalone,
+    /// As `Live`, but the sync names a shared item too (a service account
+    /// never gets one).
+    SharedToken,
     /// As `Standalone` (or `Live` after a token sign-in), with attachments
     /// on `Deploy` (`k1`; token mode: `Prod DB`, `i1`) and their files.
     Attachments,
     /// As `Attachments`, but each file stops after its first block.
     AttachmentsCut,
+}
+
+/// The password of the item shared with the standalone user.
+pub const SHARED_SECRET: &str = "shared-s3cr3t";
+/// The account key of `u2`, who shared it.
+pub const SHARER: [u8; 32] = [0x51; 32];
+
+/// `body` with the login `Shared DB` (password [`SHARED_SECRET`]) of a
+/// private vault of `u2`, shared with `u1` ([`ACCOUNT`]) from [`SHARER`].
+pub fn with_shared(body: String) -> String {
+    use wirevault_core::crypto::grant::wrap_item_grant;
+    let item_key = [0x52u8; 32];
+    let mut it = item::new_item("login").unwrap();
+    it.title = "Shared DB".into();
+    for field in &mut it.sections[0].fields {
+        if field.id == "password" {
+            field.value = Some(json!(SHARED_SECRET));
+        }
+    }
+    let json = item::to_json(&it).unwrap();
+    let mut body: Value = serde_json::from_str(&body).unwrap();
+    body["shared"] = json!([{
+        "id": "s1", "vaultId": "v-u2", "itemKey": null, "itemKeyVersion": 1,
+        "vaultKeyVersion": 1, "schemaVersion": cv::ITEM_SCHEMA_VERSION,
+        "data": cv::seal_item_blob(&item_key, "s1", 1, &json).unwrap(),
+        "revision": 1, "deletedAt": null, "purgedAt": null,
+        "orgId": null, "role": "read", "attachments": [],
+        "grants": [{
+            "id": "g1", "granteeType": "user", "granteeId": "u1", "granteeKeyId": 1,
+            "role": "read", "keyVersion": 1,
+            "envelope": wrap_item_grant(&item_key, &SHARER, &public_key_of(&ACCOUNT), "s1", 1).unwrap(),
+            "senderType": "user", "senderKeyId": 1, "createdBy": "u2"
+        }]
+    }]);
+    body.to_string()
 }
 
 /// One request per connection; each request goes to `seen` as
@@ -455,6 +496,20 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
                 ("200 OK", standalone_sync_body())
             }
             ("GET", "/api/v1/sync", Server::Mcp) if signed_in => ("200 OK", mcp_sync_body()),
+            ("GET", "/api/v1/sync", Server::SharedStandalone) if signed_in => {
+                ("200 OK", with_shared(standalone_sync_body()))
+            }
+            ("GET", "/api/v1/people", Server::SharedStandalone) if signed_in => (
+                "200 OK",
+                json!([{
+                    "userId": "u2", "name": "Bob", "email": "bob@example.com",
+                    "key": { "keyId": 1, "publicKey": B64.encode(public_key_of(&SHARER)) }
+                }])
+                .to_string(),
+            ),
+            ("GET", "/api/v1/sync", Server::SharedToken) if signed_in => {
+                ("200 OK", with_shared(sync_body()))
+            }
             ("GET", "/api/v1/sync", Server::Attachments | Server::AttachmentsCut) if signed_in => (
                 "200 OK",
                 if sign_ins > 0 {
@@ -473,7 +528,9 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
             ("GET", "/api/v1/keys/me", _) if signed_in => {
                 ("200 OK", r#"{"keyId":1,"publicKey":"","wraps":[]}"#.into())
             }
-            ("GET", "/api/v1/sessions", Server::Standalone | Server::Mcp) if signed_in => {
+            ("GET", "/api/v1/sessions", Server::Standalone | Server::Mcp | Server::SharedStandalone)
+                if signed_in =>
+            {
                 ("200 OK", "[]".into())
             }
             // Not on the automation session's route list.

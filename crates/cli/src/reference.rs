@@ -9,6 +9,10 @@
 //! ids (both exit code 5): an error, never a guess. Only vaults this account
 //! opens are searched, and an item only within its resolved vault.
 //!
+//! Items shared with the account through item grants are in the
+//! pseudo-vault `shared` (`wv://shared/<item>/<field>`, never with an org).
+//! A real vault with the id or name `shared` wins over it.
+//!
 //! In the desktop mode the same rules hold against the app's `list`
 //! ([`resolve_refs`]).
 
@@ -16,7 +20,7 @@ use desktop_ipc::{FieldRef, Ref};
 use wirevault_core::item::{Field, Item};
 
 use crate::api::Error;
-use crate::sync::{Vault, View};
+use crate::sync::{SHARED, Vault, View};
 
 pub const SCHEME: &str = "wv://";
 
@@ -206,6 +210,13 @@ pub fn resolve_vault<'a>(
     vault: &str,
 ) -> Result<&'a Vault, Error> {
     let mut vaults: Vec<_> = view.vaults().iter().collect();
+    // The pseudo-vault only when no real vault is meant.
+    if vaults
+        .iter()
+        .any(|v| v.id != SHARED && (v.id == vault || v.name.as_deref() == Some(vault)))
+    {
+        vaults.retain(|v| v.id != SHARED);
+    }
     if let Some(org) = org {
         vaults.retain(|v| v.org_id.is_some());
         // An org id wins over an org name, as everywhere.
@@ -761,5 +772,71 @@ mod tests {
         assert!(
             listed_err(&unnamed, "wv://Ops/Deploy/password").starts_with("not_found: no vault")
         );
+    }
+
+    /// `wv://shared/<item>/<field>` reaches the items shared with the
+    /// account; a real vault named `shared` wins, the org form never reaches
+    /// the pseudo-vault.
+    #[test]
+    fn the_pseudo_vault_shared_and_a_real_vault_of_that_name() {
+        use crate::sync::Senders;
+        use wirevault_core::crypto::grant::wrap_item_grant;
+
+        let sharer = [0x31u8; 32];
+        let item_key = [0x32u8; 32];
+        let k = |n: u8| [n; 32];
+        let shared_item = || {
+            let mut it = item::new_item("login").unwrap();
+            it.title = "Mail".into();
+            it.sections[0].fields = serde_json::from_value(fields("shared mail")).unwrap();
+            json!({
+                "id": "s1", "vaultId": "v-owner", "itemKey": null, "itemKeyVersion": 1,
+                "vaultKeyVersion": 1, "schemaVersion": cv::ITEM_SCHEMA_VERSION,
+                "data": cv::seal_item_blob(&item_key, "s1", 1, &item::to_json(&it).unwrap()).unwrap(),
+                "revision": 1, "deletedAt": null, "purgedAt": null, "orgId": null, "role": "read",
+                "grants": [{
+                    "granteeType": "user", "granteeId": "u1", "granteeKeyId": 1, "keyVersion": 1,
+                    "envelope": wrap_item_grant(&item_key, &sharer, &public_key_of(&ACCOUNT), "s1", 1).unwrap(),
+                    "senderType": "user", "senderKeyId": 1, "createdBy": "u2"
+                }]
+            })
+        };
+        let open = |vaults: Value, items: Value| {
+            let dto = json!({
+                "orgs": [], "vaults": vaults, "items": items, "shared": [shared_item()]
+            });
+            View::open_with(
+                serde_json::from_value(dto).unwrap(),
+                &Unlocked::user("u1".into(), Zeroizing::new(ACCOUNT)),
+                &Senders {
+                    people: [("u2".into(), (1, public_key_of(&sharer)))].into(),
+                    ..Default::default()
+                },
+            )
+        };
+
+        let view = open(json!([]), json!([]));
+        assert_eq!(
+            value(&view, "wv://shared/Mail/password").unwrap(),
+            "shared mail"
+        );
+        assert_eq!(
+            value(&view, "wv://shared/s1/Pin").unwrap(),
+            "pin of shared mail"
+        );
+        let e = err(&view, "wv://Acme/shared/Mail/password");
+        assert!(e.starts_with("not_found: no organisation"), "{e}");
+
+        // A vault of the account named "shared": it wins.
+        let view = open(
+            json!([vault("v-real", None, &k(0x40), &ACCOUNT, "shared")]),
+            json!([item("i1", "v-real", &k(0x40), "Mail", fields("real mail"))]),
+        );
+        assert_eq!(
+            value(&view, "wv://shared/Mail/password").unwrap(),
+            "real mail"
+        );
+        let e = err(&view, "wv://shared/s1/password");
+        assert!(e.starts_with("not_found: no item"), "{e}");
     }
 }
