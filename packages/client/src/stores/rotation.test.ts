@@ -39,6 +39,7 @@ const crypto = vi.hoisted(() => ({
 	sealItemKey: vi.fn(),
 	resealItemBlob: vi.fn(),
 	resealItemOrgMeta: vi.fn(),
+	resealAttachmentMeta: vi.fn(),
 	openItemOrgMeta: vi.fn(),
 	openItem: vi.fn(),
 	releaseKey: vi.fn(),
@@ -233,6 +234,7 @@ function fakeVault(
 				itemKeyVersion: 1,
 				history,
 				orgMeta: null as PendingItem['orgMeta'],
+				attachments: [] as string[],
 			},
 		])
 	);
@@ -262,6 +264,8 @@ function fakeVault(
 		otherStart: null as string | null,
 		// An item whose history the server keeps on another item key.
 		broken: null as string | null,
+		// An item whose attachment came after the next page was read.
+		attachedLater: null as string | null,
 		pending: () =>
 			[...state].filter(
 				([, i]) => i.vaultKeyVersion < server.toVersion()
@@ -318,6 +322,16 @@ function fakeVault(
 						data: `h${n}-${data(id)}`,
 					})),
 					orgMeta: i.orgMeta,
+					...(i.attachments.length && {
+						attachments: (id === server.attachedLater
+							? ((server.attachedLater = null), [])
+							: i.attachments
+						).map((a) => ({
+							id: a,
+							meta: `m-${a}`,
+							itemKeyVersion: i.itemKeyVersion,
+						})),
+					}),
 				})),
 			next: null,
 		})
@@ -325,6 +339,12 @@ function fakeVault(
 	rotationApi.rotateItems.mockImplementation(
 		async (_id: string, batch: RotationItem[]) => {
 			const conflicts: string[] = [];
+			for (const entry of batch) {
+				const item = state.get(entry.id)!;
+				const sent = entry.attachments?.map((a) => a.id) ?? [];
+				if (sent.join() !== item.attachments.join())
+					throw apiError('RO-ATT', 409, { itemId: entry.id });
+			}
 			for (const entry of batch) {
 				const item = state.get(entry.id)!;
 				if (
@@ -2235,4 +2255,56 @@ test('data vaults rotate too, an org one only for its owners and admins (DV-ROLE
 	await rotation.run();
 	expect(rotation.lastError).toBeNull();
 	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
+});
+
+test('rotation reseals the metadata of every attachment under the new item key; the files stay', async () => {
+	items.vaults = [vaultInfo()];
+	const server = fakeVault(2, { history: 0 });
+	server.state.get('i0000')!.attachments = ['a1', 'a2'];
+	crypto.resealAttachmentMeta.mockImplementation(
+		async (_a, _b, meta: string) => `re-${meta}`
+	);
+	await useRotationStore().run();
+	const [batch] = batches();
+	expect(batch[0].attachments).toEqual([
+		{ id: 'a1', meta: 're-m-a1', itemKeyVersion: 2 },
+		{ id: 'a2', meta: 're-m-a2', itemKeyVersion: 2 },
+	]);
+	expect(batch[1]).not.toHaveProperty('attachments');
+	const oldItemKey = (await crypto.openItemKey.mock.results[0]
+		.value) as number;
+	const [, newItemKey] = crypto.sealItemKey.mock.calls[0] as unknown[];
+	expect(crypto.resealAttachmentMeta).toHaveBeenCalledWith(
+		oldItemKey,
+		newItemKey,
+		'm-a1',
+		'i0000',
+		'a1'
+	);
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
+	expect(handles.size).toBe(0);
+});
+
+test('an attachment that came after the page was read (RO-ATT): the rest of the batch goes at once, the item in the next sweep', async () => {
+	items.vaults = [vaultInfo()];
+	const server = fakeVault(3, { history: 0 });
+	server.state.get('i0001')!.attachments = ['a1'];
+	server.attachedLater = 'i0001';
+	crypto.resealAttachmentMeta.mockImplementation(
+		async (_a, _b, meta: string) => `re-${meta}`
+	);
+	const rotation = useRotationStore();
+	await rotation.run();
+	const sent = batches().map((b) => b.map((e) => e.id));
+	expect(sent).toEqual([
+		['i0000', 'i0001', 'i0002'],
+		['i0000', 'i0002'],
+		['i0001'],
+	]);
+	expect(batches()[2][0].attachments).toEqual([
+		{ id: 'a1', meta: 're-m-a1', itemKeyVersion: 2 },
+	]);
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
+	expect(rotation.lastError).toBeNull();
+	expect(handles.size).toBe(0);
 });

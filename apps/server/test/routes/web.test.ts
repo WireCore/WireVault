@@ -69,5 +69,7 @@ test('CSP allows wasm and same-origin workers only', async () => {
 	] as string;
 	expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
 	expect(csp).toContain("worker-src 'self'");
+	// Image previews of attachments are object URLs.
+	expect(csp).toContain("img-src 'self' data: blob:");
 	expect(csp).not.toContain('unsafe-inline');
 });

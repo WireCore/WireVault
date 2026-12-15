@@ -20,6 +20,7 @@ import init, {
 	newRecoveryCodes,
 	newServiceToken,
 	newSymmetricKey,
+	openAttachmentMeta,
 	openItem,
 	openItemKey,
 	openDataRecord,
@@ -33,9 +34,11 @@ import init, {
 	publicKeyOf,
 	reconcileItem,
 	releaseKey,
+	resealAttachmentMeta,
 	resealItemBlob,
 	resealItemOrgMeta,
 	rewrapPassword,
+	sealAttachmentMeta,
 	sealDataRecord,
 	sealItem,
 	sealItemKey,
@@ -64,6 +67,7 @@ import init, {
 	wrapVaultKey,
 	type AccountSetupJs,
 } from '@wirevault/core-wasm';
+import { fileStreamHandlers, freeStreams } from './fileStreams';
 
 // Requests carry an `id`; the answer carries it back, with `result` or `error`.
 export type WorkerRequest = {
@@ -104,6 +108,8 @@ const handlers = {
 	},
 	lockAll: () => {
 		lockAll();
+		// The block streams hold copies of file keys: they go too.
+		freeStreams();
 		active = undefined;
 	},
 	breachQuery,
@@ -164,6 +170,12 @@ const handlers = {
 	generatePassphrase,
 	generateSshKey,
 	importSshKey,
+	// Attachments: the metadata under the item key, the file as a block
+	// stream (`fileStreams.ts`).
+	sealAttachmentMeta,
+	openAttachmentMeta,
+	resealAttachmentMeta,
+	...fileStreamHandlers,
 	// Import parsing and the export files run in import.worker.ts.
 	exportSshKey,
 } as Record<string, Handler>;

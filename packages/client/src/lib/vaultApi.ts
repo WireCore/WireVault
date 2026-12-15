@@ -1,3 +1,4 @@
+import type { AttachmentDto } from './attachmentApi';
 import { apiFetch } from './http';
 
 export type VaultDto = {
@@ -141,6 +142,8 @@ export type ItemDto = {
 	updatedAt: string;
 	// The last save of the content (not trash, restore or rotation).
 	editedAt: string;
+	// Oldest first; empty for a tombstone.
+	attachments?: AttachmentDto[];
 };
 export type FolderDto = {
 	id: string;

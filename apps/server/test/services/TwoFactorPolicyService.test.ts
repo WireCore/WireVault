@@ -44,6 +44,7 @@ test('exempt routes stay reachable: GET /instance (and the better-auth routes be
 	loginAs('user-1');
 	setup({ required: true });
 	prismaMock.user.count.mockResolvedValue(3);
+	prismaMock.instanceSetting.findMany.mockResolvedValue([]);
 	const instance = await call('GET', '/api/v1/instance');
 	expect(instance.statusCode).toBe(200);
 	expect(instance.json()).toMatchObject({ require2fa: true });

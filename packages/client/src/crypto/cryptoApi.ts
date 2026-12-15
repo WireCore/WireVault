@@ -1,5 +1,7 @@
 import type {
 	AccountSetupJs,
+	AttachmentMetaJs,
+	BlockKind,
 	BreachQuery,
 	ChangeTypeTargetJs,
 	CsvMappingJs,
@@ -550,6 +552,56 @@ export function createCryptoApi(call: Call) {
 			id: string,
 			envelope: string
 		) => run<unknown>('openUserData', dataKey, kind, userId, id, envelope),
+		// Attachments: the metadata (file key, name, size, type) under the
+		// item key; opening puts the file key behind a new handle.
+		sealAttachmentMeta: (
+			itemKey: number,
+			fileKey: number,
+			itemId: string,
+			attachmentId: string,
+			name: string,
+			size: number,
+			mime: string
+		) =>
+			run<string>(
+				'sealAttachmentMeta',
+				itemKey,
+				fileKey,
+				itemId,
+				attachmentId,
+				name,
+				size,
+				mime
+			),
+		openAttachmentMeta: (
+			itemKey: number,
+			envelope: string,
+			itemId: string,
+			attachmentId: string
+		) =>
+			run<AttachmentMetaJs>(
+				'openAttachmentMeta',
+				itemKey,
+				envelope,
+				itemId,
+				attachmentId
+			),
+		resealAttachmentMeta: (
+			oldItemKey: number,
+			newItemKey: number,
+			envelope: string,
+			itemId: string,
+			attachmentId: string
+		) =>
+			run<string>(
+				'resealAttachmentMeta',
+				oldItemKey,
+				newItemKey,
+				envelope,
+				itemId,
+				attachmentId
+			),
+		...fileStreamApi(run),
 		itemTemplates: () => run<TemplateJs[]>('itemTemplates'),
 		newItem: (type: string) => run<ItemJs>('newItem', type),
 		validateItem: (item: ItemJs) => run<void>('validateItem', item),
@@ -598,6 +650,27 @@ export function createCryptoApi(call: Call) {
 			),
 	};
 }
+
+/// The block reader and writer of a worker (`fileStreams.ts`): a stream is
+/// an id until `fileStreamFinish` (which checks its end) or
+/// `fileStreamFree`.
+function fileStreamApi(
+	run: <T>(type: string, ...args: unknown[]) => Promise<T>
+) {
+	return {
+		fileWriterOpen: (key: number, kind: BlockKind, objectId: string) =>
+			run<number>('fileWriterOpen', key, kind, objectId),
+		fileWriterPush: (id: number, plaintext: Uint8Array, last: boolean) =>
+			run<Uint8Array>('fileWriterPush', id, plaintext, last),
+		fileReaderOpen: (key: number, kind: BlockKind, objectId: string) =>
+			run<number>('fileReaderOpen', key, kind, objectId),
+		fileReaderPush: (id: number, sealed: Uint8Array) =>
+			run<Uint8Array>('fileReaderPush', id, sealed),
+		fileStreamFinish: (id: number) => run<void>('fileStreamFinish', id),
+		fileStreamFree: (id: number) => run<void>('fileStreamFree', id),
+	};
+}
+export type FileStreamApi = ReturnType<typeof fileStreamApi>;
 
 /// Import parsing: detection, decryption of protected files (Argon2id can take
 /// up to 1 GiB) and conversion; also the export files, which hold every item

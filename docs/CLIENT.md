@@ -3628,6 +3628,12 @@ kind, objectId)`): `push(plaintext, last)` seals the next block and counts
       the index itself; every block but the last takes exactly
       `fileBlockSize()` bytes. `finish()` fails (`InvalidInput`) unless the
       last block was written; nothing is accepted after it.
+    - **A source of unknown size** (a stream, stdin) needs **one block of
+      read-ahead**: hold a full block back until the next byte is there, so
+      that the block pushed with `last` is really the last (`forEachBlock`
+      in `packages/client/src/lib/attachmentApi.ts`). The end of the source
+      makes the held block (full or not) the last one; an empty source is
+      one empty last block.
     - **Reader** (`BlockReader`, `core-wasm` `new FileBlockReader(keyHandle,
 kind, objectId)`): `push(block)` takes the next whole sealed block (cut
       the stream every `sealedFileBlockSize()` = 1 048 616 bytes; the final
@@ -3644,6 +3650,8 @@ kind, objectId)`): `push(block)` takes the next whole sealed block (cut
       hand out nothing before that.
     - Both copy the key at creation; the WASM ones refuse to go on once that
       key's handle is released (`lockAll`). Free them (`free()`) when done.
+      The web client's worker keeps its live readers and writers in a table
+      and frees them all on `lockAll`, so no key copy outlives the lock.
 - **One stream per (key, kind, object id).** New or changed content always
   gets a new key or a new object id (a new attachment id, a new Send), never
   a second stream under the same three, or blocks of the two streams could be
@@ -3774,6 +3782,29 @@ rotation/items` must carry `attachments` with exactly these ids, each
 - Audit: `item.attachment.create` and `item.attachment.delete` with item id,
   attachment id and size (never the metadata).
 
+#### What the clients do
+
+- **Before an upload** the client compares the file's size with
+  `attachmentMaxFileBytes` of `GET /api/v1/instance` and refuses a larger
+  file before anything is sealed. It seals with a fresh file key and a new
+  UUIDv7 as id, and sends `Content-Length` = plaintext size plus 40 bytes per
+  started 1 MiB block (at least one block).
+- **A lost answer or connection** is retried with the same id, body and
+  metadata (the server answers the same upload with `200`). A `409 RO-VER`
+  means the vault rotates: the client syncs, rotates the item first if it is
+  still on the old vault key, seals the metadata under the item's current key
+  and sends once more.
+- **Download:** the plaintext is used only after the block reader's
+  `finish()`. The web app builds a `Blob` and offers it then (the desktop app
+  saves it through its downloads folder); the CLI writes a temporary file next
+  to the target and renames it after `finish()`, removing it on any failure.
+  Previews only for `image/png`, `image/jpeg`, `image/gif`, `image/webp`
+  (never SVG) and `text/plain` up to 10 MiB, from memory; object URLs are
+  revoked when the preview closes.
+- The browser extension lists attachments (name, size) only; the desktop app
+  shows the list offline from its copy of the sync and loads files only
+  online.
+
 ### Item grants
 
 - The item key wrapped from the sharer's key to the recipient's key with the
@@ -3892,10 +3923,10 @@ rejected; a wrong type, a missing field or a value out of bounds is `400 V-IP`.
 
 ### Instance
 
-| Method | Path               | Auth | Answer                                                                                                                                                                                                              |
-| ------ | ------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/instance` | none | `200 { authMode: "local" \| "wirecloud", registration: "setup" \| "invite" \| "open" \| "closed", mail: boolean, require2fa: boolean, wirecloudUrl?, wirecloudAppUrl? }` (2e: [WireCloud mode](#wirecloud-mode-2e)) |
-| GET    | `/health`          | none | `200 { status: "ok" }`                                                                                                                                                                                              |
+| Method | Path               | Auth | Answer                                                                                                                                                                                                                                                                                          |
+| ------ | ------------------ | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/instance` | none | `200 { authMode: "local" \| "wirecloud", registration: "setup" \| "invite" \| "open" \| "closed", mail: boolean, require2fa: boolean, attachmentMaxFileBytes: number, wirecloudUrl?, wirecloudAppUrl? }` (2e: [WireCloud mode](#wirecloud-mode-2e); 6: the plaintext limit per attachment file) |
+| GET    | `/health`          | none | `200 { status: "ok" }`                                                                                                                                                                                                                                                                          |
 
 ### Account (better-auth, `/api/auth/*`)
 
