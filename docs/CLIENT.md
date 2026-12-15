@@ -2794,6 +2794,15 @@ session.
   stderr gives their count only). No match is `not_found: …`, several `ambiguous: …`
   with the candidates' ids, both exit code 5; a malformed reference exit
   code 2.
+- **Shared items** (item grants) are in the pseudo-vault `shared`:
+  `wv://shared/<item>/<field>` (never with an org part). A real vault with
+  the id or name `shared` wins over it. The CLI opens them as the web app
+  does ([Shared with me](#shared-with-me-sync)), with the sender keys of
+  `GET /orgs/:orgId/members` and `GET /people`; it reads them only (`item
+edit` and `delete` refuse the vault `shared`). A service account never
+  gets item grants: the token mode asks no key route and finds no `shared`.
+  In the desktop mode the desktop app's list names a shared item with its
+  real vault id (no name).
 - **`wirevault read <reference>`** prints exactly the value, with a line
   break only when stdout is a terminal; errors print nothing on stdout. A
   `passkey` field never (exit code 6). A `totp` field gives its stored
@@ -3972,6 +3981,126 @@ rotation/items` must carry `attachments` with exactly these ids, each
 - Core `wrap_item_grant` / `unwrap_item_grant`; `core-wasm` `wrapItemGrant`,
   `unwrapItemGrant`.
 
+#### Who shares with whom
+
+- Only who manages the item's vault (`manage`, through the vault, never
+  through an item grant) shares, changes a role and revokes. Never an item
+  of a data vault (`403 DV-OP`).
+- An item of an **org vault** goes to members (`member`, wrapped to their
+  membership key) or teams (`team`, to the team key) of the same org; the
+  sender is the sharer's membership key there (`senderType: member`).
+- An item of a **private vault** goes to people who share at least one org
+  with the owner (`user`, wrapped to their account key); the sender is the
+  owner's account key (`senderType: user`). There is no search for other
+  accounts: `GET /api/v1/people` lists the other active members of the
+  caller's own orgs (no service accounts), with their account keys.
+- Never to the sharer, never to a service account, never outside that set:
+  `404 IG-RCP` for all of them alike. At most 100 grants per item (`409
+IG-LIM`).
+- Role `read` or `write`. A `write` grantee edits the item
+  (`PUT /items/:id`, the item key stays) and uploads or deletes its
+  attachments; any grantee reads the item, its history
+  (`GET /items/:id/history`) and downloads its attachments. Nobody moves,
+  trashes, restores, purges, re-shares or rotates an item through a grant
+  (`404 IT-NF`), and a grant never reaches the vault or another item.
+- A grant counts while it still holds: a `member` grant while the member is
+  in the org and not dormant (WireCloud), a `team` grant for the members of
+  the team (not dormant) while they are in it, a `user` grant while grantee
+  and owner share an active org. A trashed item is not shared until it is
+  restored; a purge deletes its grants. Service accounts get none.
+
+#### Item grant routes
+
+All need an unlocked session (`403 K-PR`); writes are audited
+(`item.grant.create`, `item.grant.update`, `item.grant.delete` with item
+id, grantee type and id and the role, never the envelope).
+
+| Method | Path                         | Who               | Body                                                                                | Success                                                                                                   | Errors                                                                                                                 |
+| ------ | ---------------------------- | ----------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/items/:id/grants`          | `manage` on vault | none                                                                                | `200 [{ id, granteeType, granteeId, granteeKeyId, name, email, role, keyVersion, createdBy, createdAt }]` | `404 IT-NF`, `403 A-NATR`, `403 DV-OP`                                                                                 |
+| POST   | `/items/:id/grants`          | `manage` on vault | `{ granteeType, granteeId, granteeKeyId, role, keyVersion, senderKeyId, envelope }` | `201` grant as listed                                                                                     | `404 IT-NF`/`IG-RCP`/`K-NF`, `403 A-NATR`/`DV-OP`, `409 G-EX`/`IG-LIM`/`RO-VER`/`RO-ORD`/`M-NK`/`M-VER`/`K-VER`/`T-NK` |
+| PATCH  | `/items/:id/grants/:grantId` | `manage` on vault | `{ role }`                                                                          | `204`                                                                                                     | `404 IT-NF`/`G-NF`, `403 A-NATR`                                                                                       |
+| DELETE | `/items/:id/grants/:grantId` | `manage` on vault | none                                                                                | `204`, the item is marked `keyStale`                                                                      | `404 IT-NF`/`G-NF`, `403 A-NATR`                                                                                       |
+| GET    | `/people`                    | any               | none                                                                                | `200 [{ userId, name, email, key: null \| { keyId, publicKey } }]`                                        |                                                                                                                        |
+
+- `envelope`: the item key `keyVersion` (the item's current one, `409
+RO-VER` otherwise) wrapped with `wv1.x25519a-xc20p` from the sharer's
+  current sender key `senderKeyId` to the recipient's current key
+  `granteeKeyId`. Another key id is `409 M-VER` (a membership key), `K-VER`
+  (an account key) or `RO-VER` (a team key); a stale team key is `409
+RO-ORD`, a recipient without a key `409 M-NK`, `T-NK` or `404 K-NF`.
+- `grantId` is a UUIDv4. One grant per grantee and item (`409 G-EX`).
+
+#### Shared with me (sync)
+
+`GET /api/v1/sync` gains `shared[]`: the items shared with the caller
+through grants, but none of a vault the caller sees anyway. Each is the item
+row (as in `items[]`, with `attachments`) plus `orgId` (its vault's org,
+`null` for a private vault), `role` (the best of its grants) and `grants[]`:
+`{ id, granteeType, granteeId, granteeKeyId, role, keyVersion, envelope,
+senderType, senderKeyId, createdBy }`. Items of the caller's own vaults
+carry `keyStale` (a revoked grant: rotate the item).
+
+A client opens a shared item with the first grant (of the item's key
+version) that names one of its own keys and opens:
+
+- `user`: the account key (`granteeId` the own user id, `granteeKeyId` the
+  account key id); only for an item of a private vault (`orgId` null).
+- `member`: the own membership key of `orgId` (the own member id and key
+  id the sync names).
+- `team`: a team key opened through the chain of `orgId`, of the key id the
+  grant names.
+- The sender's public key comes from the key routes, never from the grant:
+  for `senderType: member` (only with an `orgId`) the membership key of the
+  member with user id `createdBy` in `GET /orgs/:orgId/members`, for `user`
+  (only without one) the account key of `createdBy` in `GET /people`; in
+  both cases only with the key id `senderKeyId`. These lists are trusted as
+  the member list is everywhere else (D38): a server that lies about a key
+  there could also hand out its own team or vault grants; the web app shows
+  fingerprints to compare. A grant that someone else wrapped does not open
+  (`Decrypt`), the item is left out.
+- Shared items sit in "Shared with me", not in a vault. A `write` grantee
+  edits online only (the desktop app's offline queue keeps the own vaults);
+  the browser extension offers them to forms like any other item.
+
+#### Rotation of one item
+
+A revoke marks the item `keyStale`; so does a change of a key one of its
+grants is wrapped to or from: a member leaving the org, going dormant or
+rotating their membership key, a team member who held the team key leaving
+the team (also a team key that goes stale or is dropped), an account key
+rotation or recovery of a grantee, sharer or owner. The next client with
+`manage` on the vault gives the item a new key, unless the vault is stale
+or rotates itself (a vault rotation gives every item a new key and carries
+its grants along):
+
+| Method | Path                  | Who                                    | Body                     | Success                                                                   |
+| ------ | --------------------- | -------------------------------------- | ------------------------ | ------------------------------------------------------------------------- |
+| GET    | `/items/:id/rotation` | `write` on the vault (not via a grant) | none                     | `200 { revision, itemKeyVersion, vaultKeyVersion, keyStale, recipients }` |
+| POST   | `/items/:id/rotation` | `manage` on the vault (proven key)     | a rotation entry (below) | `200 { revision }`; audited as `item.rotate`                              |
+
+- `recipients[]`: `{ granteeType, granteeId, role, keyId, publicKey }`, the
+  grantees whose grants still count (above), each with its current key; the
+  others lose their grant with the old key. A stale team key among them is
+  `409 RO-ORD` (the team rotates first).
+- The entry is a [rotation](#rotation) entry under the vault's current key
+  (`vaultKeyVersion`; `409 RO-VER` for another, or while the item still waits
+  for a running vault rotation), with a higher `itemKeyVersion`, the data,
+  the whole history, the org meta and every attachment's metadata under the
+  new item key (`409 RO-ATT` with `{ itemId }`), plus `grants[]`
+  `{ granteeType, granteeId, keyId, envelope }` for exactly the recipients
+  at their current keys (`409 RO-SET` with `{ itemId }`) and `senderKeyId`,
+  the caller's current sender key (`409 M-VER`/`K-VER`). `409 S-CF` with
+  `current` when the item changed meanwhile.
+- A vault rotation batch (`POST /vaults/:id/rotation/items`) takes the same
+  `grants` and `senderKeyId` per entry; `GET /vaults/:id/rotation/items`
+  lists `grants` (the recipients) per item. A batch entry without the
+  item's exact grants is `409 RO-SET` with `{ itemId }`: the client reads
+  the item again in its next sweep.
+- Old grant envelopes go with the old item key: after the rotation every
+  remaining grant carries the new key version, wrapped from the rotating
+  client's key.
+
 ### Emergency access
 
 - `view`: each vault key of the owner's private vaults, `takeover`: the
@@ -4240,6 +4369,9 @@ requests per minute and user.
 | `AT-EX`                 | 409                | An attachment with this id exists already                                                                                                                                          |
 | `AT-LIM`                | 409                | The item has 100 attachments already                                                                                                                                               |
 | `RO-ATT`                | 409                | A rotation batch does not name exactly the item's attachments (`itemId`): read the pending page again                                                                              |
+| `RO-SET`                | 409                | The recipient set changed (see [Errors (2b)](#errors-2b)); with `itemId`: a rotated item does not carry exactly its item grants, read it again                                     |
+| `IG-RCP`                | 404                | Not a recipient this item can be shared with: unknown, the sharer, a service account or outside the org (private items: outside the owner's orgs)                                  |
+| `IG-LIM`                | 409                | The item has 100 grants already                                                                                                                                                    |
 | `INTERNAL`              | 500                | Unexpected; no details on the wire                                                                                                                                                 |
 
 Client-side errors of the core, worth mapping to the user: `Decrypt` (wrong
