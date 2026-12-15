@@ -17,6 +17,9 @@ const USER_DATA_INFO: &[u8] = b"wirevault/user-data/v1";
 pub enum UserDataKind {
     Folder,
     ItemMeta,
+    /// The account key an owner confirmed for an emergency contact (`id`:
+    /// the contact id).
+    EmergencyPin,
 }
 
 impl UserDataKind {
@@ -24,6 +27,7 @@ impl UserDataKind {
         match self {
             Self::Folder => aad::folder(user_id, id),
             Self::ItemMeta => aad::item_meta(user_id, id),
+            Self::EmergencyPin => aad::emergency_pin(user_id, id),
         }
     }
 }

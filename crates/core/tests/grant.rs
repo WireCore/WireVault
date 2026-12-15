@@ -11,6 +11,7 @@ use wirevault_core::crypto::emergency::{
     wrap_emergency_vault_key,
 };
 use wirevault_core::crypto::grant::{unwrap_item_grant, wrap_item_grant};
+use wirevault_core::crypto::vault::{UserDataKind, open_user_data, seal_user_data};
 use wirevault_core::crypto::{aad, generate_key_pair, public_key_of, random_key, testing};
 
 fn h(v: &Value, k: &str) -> Vec<u8> {
@@ -112,6 +113,39 @@ fn vectors_emergency_json() {
         };
         assert_eq!(rebuild(c, &bound), s(c, "envelope"));
         assert_eq!(*opened, h32(c, "key_hex"));
+    }
+}
+
+#[test]
+fn vectors_emergency_pin() {
+    let v: Value = serde_json::from_str(include_str!("vectors/emergency.json")).unwrap();
+    for c in v["pins"].as_array().unwrap() {
+        let (user, contact, key) = (s(c, "user_id"), s(c, "contact_id"), h32(c, "data_key_hex"));
+        let bound = aad::emergency_pin(user, contact);
+        assert_eq!(hex::encode(&bound), s(c, "aad_hex"));
+        let plain = s(c, "plaintext").as_bytes();
+        let nonce: [u8; 24] = h(c, "nonce_hex").try_into().unwrap();
+        assert_eq!(
+            testing::seal_with_nonce(&key, &nonce, plain, &bound),
+            s(c, "envelope")
+        );
+        let pin = UserDataKind::EmergencyPin;
+        assert_eq!(
+            &*open_user_data(&key, pin, user, contact, s(c, "envelope")).unwrap(),
+            plain
+        );
+        // Bound to the owner, the contact and its kind.
+        for (u, id) in [("u2", contact), (user, "other")] {
+            assert!(open_user_data(&key, pin, u, id, s(c, "envelope")).is_err());
+        }
+        assert!(
+            open_user_data(&key, UserDataKind::Folder, user, contact, s(c, "envelope")).is_err()
+        );
+        let sealed = seal_user_data(&key, pin, user, contact, plain).unwrap();
+        assert_eq!(
+            &*open_user_data(&key, pin, user, contact, &sealed).unwrap(),
+            plain
+        );
     }
 }
 

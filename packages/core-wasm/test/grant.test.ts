@@ -222,3 +222,41 @@ test('emergency wraps: vault, version, contact and owner are checked', () => {
 		)
 	).toThrow('DECRYPT_FAILED');
 });
+
+test('emergency pin vectors open as user data of their owner and contact only', () => {
+	const pins = (read('emergency') as { pins: Case[] }).pins;
+	expect(pins.length).toBeGreaterThan(0);
+	for (const v of pins) {
+		const key = unsafeKeyHandle(unhex(v.data_key_hex));
+		const open = (kind: string, user: string, contact: string) =>
+			wasm.openUserData(key, kind, user, contact, v.envelope);
+		const plain: unknown = JSON.parse(v.plaintext);
+		expect(open('emergency-pin', v.user_id, v.contact_id)).toEqual(plain);
+		expect(() => open('emergency-pin', 'u2', v.contact_id)).toThrow(
+			'DECRYPT_FAILED'
+		);
+		expect(() => open('emergency-pin', v.user_id, 'other')).toThrow(
+			'DECRYPT_FAILED'
+		);
+		expect(() => open('folder', v.user_id, v.contact_id)).toThrow(
+			'DECRYPT_FAILED'
+		);
+		const sealed = wasm.sealUserData(
+			key,
+			'emergency-pin',
+			v.user_id,
+			v.contact_id,
+			plain
+		);
+		expect(
+			wasm.openUserData(
+				key,
+				'emergency-pin',
+				v.user_id,
+				v.contact_id,
+				sealed
+			)
+		).toEqual(plain);
+		wasm.releaseKey(key);
+	}
+});

@@ -231,6 +231,16 @@ pub fn emergency_takeover(contact_id: &str, account_key_version: u32) -> Vec<u8>
     )
 }
 
+/// The owner's pin of an emergency contact's account key (the key the owner
+/// compared), sealed with the owner's user data key: bound to the owner and
+/// the contact, so the server cannot move it to another contact.
+pub fn emergency_pin(user_id: &str, contact_id: &str) -> Vec<u8> {
+    encode(
+        "wirevault/emergency-pin/v1",
+        &[user_id.as_bytes(), contact_id.as_bytes()],
+    )
+}
+
 /// A Reverse Send request: its private key sealed with the owner's user
 /// data key, and each submission's content key wrapped to its public key.
 pub fn send_request(request_id: &str) -> Vec<u8> {
