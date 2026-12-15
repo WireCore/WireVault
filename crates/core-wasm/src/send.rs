@@ -201,25 +201,44 @@ pub fn open_send_meta(key_handle: u32, envelope: &str, id: &str) -> Result<Vec<u
     })
 }
 
-/// The Reverse Send request's private key sealed with the target vault key.
+/// A Send's title or a request's label, for its owner only: sealed with the
+/// user data key.
+#[wasm_bindgen(js_name = sealSendOwnerMeta)]
+pub fn seal_send_owner_meta(
+    key_handle: u32,
+    id: &str,
+    plaintext: &[u8],
+) -> Result<String, JsError> {
+    with_key(key_handle, |k| send::seal_send_owner_meta(k, id, plaintext))
+}
+
+#[wasm_bindgen(js_name = openSendOwnerMeta)]
+pub fn open_send_owner_meta(key_handle: u32, envelope: &str, id: &str) -> Result<Vec<u8>, JsError> {
+    with_key(key_handle, |k| {
+        send::open_send_owner_meta(k, envelope, id).map(|p| p.to_vec())
+    })
+}
+
+/// The Reverse Send request's private key sealed with `key_handle` (the
+/// owner's user data key).
 #[wasm_bindgen(js_name = sealSendRequestKey)]
 pub fn seal_send_request_key(
-    vault_key_handle: u32,
+    key_handle: u32,
     request_key_handle: u32,
     request_id: &str,
 ) -> Result<String, JsError> {
-    with_keys(vault_key_handle, request_key_handle, |vk, rk| {
-        send::seal_send_request_key(vk, rk, request_id)
+    with_keys(key_handle, request_key_handle, |k, rk| {
+        send::seal_send_request_key(k, rk, request_id)
     })
 }
 
 #[wasm_bindgen(js_name = openSendRequestKey)]
 pub fn open_send_request_key(
-    vault_key_handle: u32,
+    key_handle: u32,
     envelope: &str,
     request_id: &str,
 ) -> Result<u32, JsError> {
-    insert_with_key(vault_key_handle, |k| {
+    insert_with_key(key_handle, |k| {
         send::open_send_request_key(k, envelope, request_id)
     })
 }

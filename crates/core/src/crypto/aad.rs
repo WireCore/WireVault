@@ -231,10 +231,16 @@ pub fn emergency_takeover(contact_id: &str, account_key_version: u32) -> Vec<u8>
     )
 }
 
-/// A Reverse Send request: its private key sealed with the target vault key,
-/// and each submission's content key wrapped to its public key.
+/// A Reverse Send request: its private key sealed with the owner's user
+/// data key, and each submission's content key wrapped to its public key.
 pub fn send_request(request_id: &str) -> Vec<u8> {
     encode("wirevault/send-request/v1", &[request_id.as_bytes()])
+}
+
+/// What only the owner of a Send or request reads (a Send's title, a
+/// request's label), sealed with the owner's user data key.
+pub fn send_owner_meta(id: &str) -> Vec<u8> {
+    encode("wirevault/send-owner-meta/v1", &[id.as_bytes()])
 }
 
 /// The metadata of an attachment (file key, name, size, type), sealed with

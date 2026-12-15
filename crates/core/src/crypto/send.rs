@@ -7,8 +7,12 @@
 //! stream ([`super::block`], kind `Send`, the Send id); title and file name
 //! are sealed with [`seal_send_meta`].
 //!
+//! The owner's own view of a Send or request (title, label) is sealed with
+//! the owner's user data key ([`seal_send_owner_meta`]).
+//!
 //! Reverse Send: the requester's X25519 key pair; the private key sealed
-//! with the target vault key ([`seal_send_request_key`]), the public key in
+//! with the owner's user data key ([`seal_send_request_key`]; it outlives
+//! a rotation of the target vault's key), the public key in
 //! the URL fragment. A submission is sealed like a Send under a fresh random
 //! content key (block kind `Send` and the meta bound to the request id),
 //! whose content key is wrapped anonymously (`wv1.x25519-xc20p`, as
@@ -80,21 +84,41 @@ pub fn open_send_meta(
     open(key, envelope, &aad::send_meta(id))
 }
 
-/// The request's private key sealed with the target vault key.
+/// What only the owner reads (a Send's title, a request's label), in
+/// whatever encoding the caller picks, sealed with the owner's user data
+/// key and bound to the Send or request id.
+pub fn seal_send_owner_meta(
+    key: &[u8; KEY_LEN],
+    id: &str,
+    plaintext: &[u8],
+) -> Result<String, CoreError> {
+    seal(key, plaintext, &aad::send_owner_meta(id))
+}
+
+pub fn open_send_owner_meta(
+    key: &[u8; KEY_LEN],
+    envelope: &str,
+    id: &str,
+) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    open(key, envelope, &aad::send_owner_meta(id))
+}
+
+/// The request's private key sealed with `key`, a 32-byte key of the owner
+/// (the clients use the user data key).
 pub fn seal_send_request_key(
-    vault_key: &[u8; KEY_LEN],
+    key: &[u8; KEY_LEN],
     request_private: &[u8; KEY_LEN],
     request_id: &str,
 ) -> Result<String, CoreError> {
-    seal(vault_key, request_private, &aad::send_request(request_id))
+    seal(key, request_private, &aad::send_request(request_id))
 }
 
 pub fn open_send_request_key(
-    vault_key: &[u8; KEY_LEN],
+    key: &[u8; KEY_LEN],
     envelope: &str,
     request_id: &str,
 ) -> Result<Secret32, CoreError> {
-    to_key(&open(vault_key, envelope, &aad::send_request(request_id))?)
+    to_key(&open(key, envelope, &aad::send_request(request_id))?)
 }
 
 /// A submission's content key wrapped to the request's public key; needs
