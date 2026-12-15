@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream';
+import type { FastifyRequest } from 'fastify';
 import {
 	S3_ACCESS_KEY_ID,
 	S3_BUCKET,
@@ -15,9 +16,19 @@ import { HttpError } from 'utils/http';
 /// The file store for Send files and attachments. It holds ciphertext only,
 /// under ids it makes itself (UUIDv4); a path or key is never derived from
 /// anything else.
+///
+/// Contract for upload routes (T3, T5): the size is checked before the body
+/// is read. A route requires `Content-Length` and calls
+/// `assertUploadLength(request, limit)` first, which answers `413 SN-SIZE`
+/// (or `411 V-IP` without a length) while the body is still unread; then it
+/// passes the returned declared length as `maxBytes` to `put`. The limit
+/// inside `put` is only the backstop against a client that sends more than it
+/// declared: it destroys the source stream, which for a request resets the
+/// connection, so such a client sees no response at all.
 export interface BlobStore {
-	/// Stores `stream` under a new id. More than `maxBytes` aborts the write,
-	/// leaves nothing behind and throws `BlobTooLargeError`.
+	/// Stores `stream` under a new id. More than `maxBytes` destroys `stream`,
+	/// leaves nothing behind and throws `BlobTooLargeError` (see above: over
+	/// HTTP the client gets a reset, not the 413).
 	put(
 		stream: Readable,
 		maxBytes: number
@@ -30,7 +41,10 @@ export interface BlobStore {
 	size(id: string): Promise<number>;
 }
 
-/// The upload was larger than allowed: `413 SN-SIZE` without further mapping.
+/// The stream passed `maxBytes`. An `HttpError(413, SN-SIZE)` so that a
+/// non-HTTP caller or a body that was fully read still maps to the right
+/// answer; for a live request the source is already destroyed (see
+/// `BlobStore`).
 export class BlobTooLargeError extends HttpError {
 	constructor() {
 		super(413, ErrorCodes.SEND_SIZE);
@@ -53,31 +67,51 @@ export function assertBlobId(id: string): void {
 	if (!UUID_V4.test(id)) throw new TypeError('invalid blob id');
 }
 
+/// The upload check of the `BlobStore` contract, before the body is read:
+/// `411 V-IP` without a valid `Content-Length` (so also for chunked
+/// uploads), `413 SN-SIZE` above `maxBytes`. Returns the declared length, the
+/// `maxBytes` to pass to `put`.
+export function assertUploadLength(
+	request: FastifyRequest,
+	maxBytes: number
+): number {
+	const header = request.headers['content-length'];
+	if (header === undefined || !/^\d{1,15}$/.test(header)) {
+		throw new HttpError(
+			411,
+			ErrorCodes.INVALID_PAYLOAD,
+			'Content-Length is required'
+		);
+	}
+	const length = Number(header);
+	if (length > maxBytes) throw new HttpError(413, ErrorCodes.SEND_SIZE);
+	return length;
+}
+
 let store: BlobStore | undefined;
 
 /// Creates the store from the configuration: once at start (`server.ts`) and
-/// in the test app. The fs driver checks here that `STORAGE_PATH` is
-/// writable and throws a `ConfigError` if not. The S3 SDK is loaded only for
-/// the s3 driver.
+/// in the test app. It fails fast with a `ConfigError`: fs if `STORAGE_PATH`
+/// is not writable, s3 if the bucket answers with an error (see
+/// `checkBucket`). The S3 SDK is loaded only for the s3 driver.
 export async function initBlobStore(): Promise<BlobStore> {
 	if (STORAGE_DRIVER === 's3') {
 		const { S3Client } = await import('@aws-sdk/client-s3');
-		const { s3Store } = await import('./s3');
-		store = s3Store(
-			new S3Client({
-				endpoint: S3_ENDPOINT,
-				region: S3_REGION,
-				forcePathStyle: S3_FORCE_PATH_STYLE,
-				credentials:
-					S3_ACCESS_KEY_ID && S3_SECRET_ACCESS_KEY
-						? {
-								accessKeyId: S3_ACCESS_KEY_ID,
-								secretAccessKey: S3_SECRET_ACCESS_KEY,
-							}
-						: undefined,
-			}),
-			S3_BUCKET!
-		);
+		const { checkBucket, s3Store } = await import('./s3');
+		const client = new S3Client({
+			endpoint: S3_ENDPOINT,
+			region: S3_REGION,
+			forcePathStyle: S3_FORCE_PATH_STYLE,
+			credentials:
+				S3_ACCESS_KEY_ID && S3_SECRET_ACCESS_KEY
+					? {
+							accessKeyId: S3_ACCESS_KEY_ID,
+							secretAccessKey: S3_SECRET_ACCESS_KEY,
+						}
+					: undefined,
+		});
+		await checkBucket(client, S3_BUCKET!, S3_ENDPOINT ?? 'AWS');
+		store = s3Store(client, S3_BUCKET!);
 	} else {
 		const { fsStore } = await import('./fs');
 		store = await fsStore(STORAGE_PATH);

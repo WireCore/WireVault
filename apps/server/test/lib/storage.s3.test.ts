@@ -7,7 +7,8 @@ import {
 	S3Client,
 } from '@aws-sdk/client-s3';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { s3Store } from '../../src/lib/storage/s3';
+import { checkBucket, s3Store } from '../../src/lib/storage/s3';
+import { ConfigError } from '../../src/lib/config';
 import {
 	BlobNotFoundError,
 	BlobTooLargeError,
@@ -108,4 +109,47 @@ test('a bad id never reaches S3', async () => {
 		await expect(store.delete(id)).rejects.toBeInstanceOf(TypeError);
 	}
 	expect(send).not.toHaveBeenCalled();
+});
+
+const httpError = (name: string, status: number) =>
+	Object.assign(new Error(name), {
+		name,
+		$metadata: { httpStatusCode: status },
+	});
+
+test('checkBucket: a 4xx answer is a config error, no answer only warns', async () => {
+	send.mockResolvedValueOnce({} as never);
+	await checkBucket(client, 'bucket', 'http://s3');
+	expect(sent()[0].input).toEqual({ Bucket: 'bucket' });
+
+	for (const [name, status] of [
+		['NotFound', 404],
+		['Forbidden', 403],
+		['BadRequest', 400],
+	] as const) {
+		send.mockRejectedValueOnce(httpError(name, status));
+		await expect(
+			checkBucket(client, 'bucket', 'http://s3')
+		).rejects.toThrow(
+			new ConfigError(
+				`S3_BUCKET bucket at http://s3 cannot be used: ${name} (${status})`
+			)
+		);
+	}
+
+	const warn = vi
+		.spyOn(process.stderr, 'write')
+		.mockImplementation(() => true);
+	send.mockRejectedValueOnce(
+		Object.assign(new Error('timeout'), { name: 'TimeoutError' })
+	);
+	await checkBucket(client, 'bucket', 'http://s3');
+	send.mockRejectedValueOnce(httpError('InternalError', 503));
+	await checkBucket(client, 'bucket', 'http://s3');
+	const lines = warn.mock.calls.map(([line]) => String(line));
+	warn.mockRestore();
+	expect(lines).toEqual([
+		'warning: S3_BUCKET bucket at http://s3 did not answer: TimeoutError\n',
+		'warning: S3_BUCKET bucket at http://s3 did not answer: InternalError\n',
+	]);
 });

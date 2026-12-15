@@ -11,7 +11,12 @@ const MiB = 1024 * 1024;
 
 /// The instance-wide file limits in bytes, kept in `InstanceSetting` and set
 /// by the instance admin: key, default and the highest allowed value. The
-/// lowest is 1 MiB for each.
+/// lowest is 1 MiB for each. The per-file limits count plaintext bytes: an
+/// upload route compares the declared ciphertext length against the sealed
+/// size of the limit (the core's block format adds a fixed overhead per
+/// 1 MiB block), so a file exactly at the limit still fits. The quotas count
+/// the stored (ciphertext) bytes. There is no instance-wide total: quota
+/// times owners can exceed the disk.
 export const STORAGE_LIMITS = {
 	sendMaxFileBytes: {
 		key: 'send-max-file-bytes',
@@ -87,10 +92,24 @@ const usageKey = (kind: StorageKind, owner: StorageOwner) => ({
 });
 
 /// Adds `bytes` to the owner's usage of `kind`, or throws `409 SN-QUOTA` if
-/// that would pass `quota`. Call it in the transaction that creates the
-/// record for the stored blob (and delete the blob if it throws). The check
-/// and the increment are one UPDATE, so concurrent uploads cannot pass the
+/// that would pass `quota`. The check and the increment run under an
+/// exclusive lock on the owner's row, so concurrent uploads cannot pass the
 /// quota together.
+///
+/// Contract for the callers (T3, T5):
+/// - Call it in the transaction that creates the record for the stored blob.
+///   If that transaction does not commit, for whatever reason (not only
+///   `SN-QUOTA`), delete the blob.
+/// - Make it the last write of the transaction: it holds the owner's usage
+///   row locked until commit, and a fixed lock order (records first, usage
+///   last) avoids deadlocks with vault or item rows. Retry the whole
+///   transaction once on Prisma `P2034` (deadlock or write conflict).
+/// - `bytes` is the stored (ciphertext) size, a non-negative integer.
+/// - Every record keeps its blob size, so that a later `recountStorage` can
+///   rebuild the counter as the sum over the owner's records.
+/// - A change of owner (an item with attachments moves between a private and
+///   an org vault) is `releaseStorage(old)` plus `chargeStorage(new)` in the
+///   same transaction, and can fail with `SN-QUOTA`.
 export async function chargeStorage(
 	tx: Tx,
 	kind: StorageKind,
@@ -111,7 +130,11 @@ export async function chargeStorage(
 }
 
 /// Takes `bytes` off the owner's usage, never below zero. Call it wherever
-/// the blob is deleted.
+/// the blob is deleted, in the transaction that deletes the record: permanent
+/// delete, purge, vault, org and account deletion (cascades included), Send
+/// expiry and the deletion after the last allowed access. Each path needs a
+/// test that shows the usage back at 0. The rows of a deleted account or org
+/// are removed in its deletion path (there is no foreign key).
 export async function releaseStorage(
 	tx: Tx,
 	kind: StorageKind,

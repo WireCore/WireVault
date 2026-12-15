@@ -18,10 +18,11 @@ import {
 import { fsStore } from '../../src/lib/storage/fs';
 import { s3Store } from '../../src/lib/storage/s3';
 
-// MinIO of the compose profile `s3` (docker-compose.yml); the S3 tests run
-// only when its bucket answers.
+// The S3 server of the compose profile `s3` (Versity Gateway,
+// docker-compose.yml); the S3 tests run only when its bucket answers, and
+// with S3_TEST_REQUIRED=1 (CI with the profile) a missing bucket fails.
 const S3 = {
-	endpoint: process.env.S3_TEST_ENDPOINT ?? 'http://minio:9000',
+	endpoint: process.env.S3_TEST_ENDPOINT ?? 'http://s3:9000',
 	bucket: process.env.S3_TEST_BUCKET ?? 'wirevault',
 };
 const client = new S3Client({
@@ -31,7 +32,7 @@ const client = new S3Client({
 	credentials: {
 		accessKeyId: process.env.S3_TEST_ACCESS_KEY_ID ?? 'wirevault',
 		secretAccessKey:
-			process.env.S3_TEST_SECRET_ACCESS_KEY ?? 'wirevault-minio',
+			process.env.S3_TEST_SECRET_ACCESS_KEY ?? 'wirevault-s3',
 	},
 	maxAttempts: 1,
 });
@@ -44,9 +45,13 @@ const s3Up = await client
 		() => false
 	);
 if (!s3Up) {
-	process.stderr.write(
-		`S3 blob store tests skipped: no bucket "${S3.bucket}" at ${S3.endpoint}. Start MinIO with \`docker compose --profile s3 up -d wirevault_minio\` (or set S3_TEST_ENDPOINT).\n`
-	);
+	const problem = `no bucket "${S3.bucket}" at ${S3.endpoint}. Start the S3 server with \`docker compose --profile s3 up -d wirevault_s3\` (or set S3_TEST_ENDPOINT).`;
+	if (process.env.S3_TEST_REQUIRED === '1') {
+		throw new Error(
+			`S3 blob store tests required (S3_TEST_REQUIRED=1), but ${problem}`
+		);
+	}
+	process.stderr.write(`S3 blob store tests skipped: ${problem}\n`);
 }
 
 type Driver = {

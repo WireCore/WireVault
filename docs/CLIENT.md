@@ -3919,7 +3919,7 @@ rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 | PUT    | `/api/v1/admin/settings/require-2fa`     | `{ enabled: boolean }` | fresh session; `204`, `400 V-IP`, `403 A-RA`, `409 A-2FS` (turning it on without an own second factor)                                      |
 | POST   | `/api/v1/admin/users/:id/reset-2fa`      | none                   | fresh session; `204`, `403 A-RA`, `400 V-IP` on the admin's own id, `404 NF`; see [Two-factor sign-in](#two-factor-sign-in-1c)              |
 | GET    | `/api/v1/admin/settings/storage`         | none                   | `200 { limits, max }`, both `{ sendMaxFileBytes, sendQuotaPerAccountBytes, attachmentMaxFileBytes, attachmentQuotaPerOwnerBytes }` in bytes |
-| PUT    | `/api/v1/admin/settings/storage`         | `limits` (all four)    | `204`; `400 V-IP` unless each is a whole number from 1 MiB to its `max`                                                                     |
+| PUT    | `/api/v1/admin/settings/storage`         | `limits` (all four)    | fresh session; `204`, `403 A-RA`; `400 V-IP` unless each is a whole number from 1 MiB to its `max`                                          |
 
 `twoFactor` is `true` when the account has TOTP or at least one passkey.
 
