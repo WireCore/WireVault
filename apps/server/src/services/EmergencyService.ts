@@ -185,6 +185,8 @@ export async function list(userId: string) {
 				email: c.grantee.email,
 				key: publicKey(c.grantee.keys),
 			},
+			// The owner's own sealed pin; never in `trusted`.
+			ownerPin: c.ownerPin,
 			stale: stale(c),
 		})),
 		trusted: trusted.map((c) => {
@@ -283,7 +285,13 @@ export async function invite(
 		return contact;
 	});
 	await notify('emergency-invited', created.id, false);
-	return { ...contactDto(created), email, grantee: null, stale: false };
+	return {
+		...contactDto(created),
+		email,
+		grantee: null,
+		ownerPin: null,
+		stale: false,
+	};
 }
 
 /// The invited person accepts with the account of the invited address
@@ -450,6 +458,30 @@ export async function putWraps(
 	);
 	// The person may now ask for access.
 	if (first) await notify('emergency-ready', id, false);
+}
+
+/// The owner stores the pin of the person's account key it compared
+/// (sealed with its user data key, opaque here): from the acceptance on,
+/// until revoked (409 EM-STATE otherwise). Only the owner (404 EM-NF).
+export async function setPin(ownerId: string, id: string, pin: string) {
+	const request = authRequest.getStore();
+	await prisma.$transaction(async (tx) => {
+		const c = await lockContact(tx, id);
+		if (c.ownerId !== ownerId) throw notFound();
+		if (!WRAPPABLE.includes(c.state) || !c.granteeId) throw wrongState();
+		await tx.emergencyContact.update({
+			where: { id },
+			data: { ownerPin: pin },
+		});
+		await record(tx, {
+			orgId: null,
+			actorUserId: ownerId,
+			action: 'emergency.pin',
+			targetType: 'emergency',
+			targetId: id,
+			request,
+		});
+	});
 }
 
 /// The trusted person asks for access (`ready` or `rejected` → `requested`,

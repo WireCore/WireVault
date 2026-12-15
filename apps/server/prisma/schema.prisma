@@ -974,6 +974,9 @@ model EmergencyContact {
   rejectedAt   DateTime?
   grantedAt    DateTime?
   revokedAt    DateTime?
+  /// The owner's pin of the person's account key (the key the owner
+  /// compared), sealed with the owner's user data key. Only the owner sees it.
+  ownerPin     String?       @db.Text
   vaultGrants  VaultGrant[]
   keyWraps     UserKeyWrap[]
 

@@ -79,6 +79,7 @@ export type AuditAction =
 	| 'emergency.invite'
 	| 'emergency.accept'
 	| 'emergency.ready'
+	| 'emergency.pin'
 	| 'emergency.request'
 	| 'emergency.reject'
 	| 'emergency.grant'

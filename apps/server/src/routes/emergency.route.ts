@@ -17,12 +17,13 @@ import {
 	reject,
 	requestAccess,
 	revoke,
+	setPin,
 	takeover,
 	takeoverChallenge,
 } from 'services/EmergencyService';
 import type { Wrap } from 'services/KeyService';
 import { toBase64 } from 'utils/http';
-import { id, id4, version, wrap, wrappedFrom } from 'utils/schemas';
+import { id, id4, sealed, version, wrap, wrappedFrom } from 'utils/schemas';
 
 const params = {
 	type: 'object',
@@ -101,6 +102,29 @@ export default (fastify: FastifyInstance) => {
 			const userId = await requireUnlockedUser(request);
 			await authRequest.run(request, () =>
 				revoke(userId, request.params.id)
+			);
+			return reply.status(204).send();
+		}
+	);
+
+	fastify.put<{ Params: { id: string }; Body: { pin: string } }>(
+		'/api/v1/emergency/contacts/:id/pin',
+		{
+			schema: {
+				params,
+				body: {
+					type: 'object',
+					required: ['pin'],
+					additionalProperties: false,
+					properties: { pin: sealed(1024) },
+				},
+			},
+			config: limit(20),
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			await authRequest.run(request, () =>
+				setPin(userId, request.params.id, request.body.pin)
 			);
 			return reply.status(204).send();
 		}
