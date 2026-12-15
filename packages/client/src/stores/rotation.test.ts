@@ -43,6 +43,7 @@ const crypto = vi.hoisted(() => ({
 	openItemOrgMeta: vi.fn(),
 	openItem: vi.fn(),
 	releaseKey: vi.fn(),
+	wrapItemGrant: vi.fn(),
 }));
 const rotationApi = vi.hoisted(() => ({
 	getRotation: vi.fn(),
@@ -55,8 +56,14 @@ const rotationApi = vi.hoisted(() => ({
 	rotateTeam: vi.fn(),
 	getRekey: vi.fn(),
 	rekey: vi.fn(),
+	getItemRotation: vi.fn(),
+	rotateItemKey: vi.fn(),
 }));
-const api = vi.hoisted(() => ({ sync: vi.fn() }));
+const api = vi.hoisted(() => ({
+	sync: vi.fn(),
+	itemHistory: vi.fn(),
+	people: vi.fn(),
+}));
 const orgApi = vi.hoisted(() => ({
 	listMembers: vi.fn(),
 	membershipEnvelopes: vi.fn(),
@@ -68,6 +75,10 @@ const orgApi = vi.hoisted(() => ({
 const items = vi.hoisted(() => ({
 	vaults: [] as object[],
 	dataVaults: [] as object[],
+	// Item ids a revoked item grant left stale, and the items by id.
+	staleItems: new Set<string>(),
+	items: new Map<string, { vaultId: string }>(),
+	unreadable: new Map<string, { vaultId: string }>(),
 	openVaultKeys: vi.fn(),
 	load: vi.fn(),
 }));
@@ -512,6 +523,9 @@ beforeEach(() => {
 	});
 	items.vaults = [];
 	items.dataVaults = [];
+	items.staleItems = new Set();
+	items.items = new Map();
+	items.unreadable = new Map();
 	items.load.mockResolvedValue(undefined);
 	rotationApi.rekey.mockResolvedValue(undefined);
 	rotationApi.rotateTeam.mockResolvedValue(undefined);
@@ -2307,4 +2321,257 @@ test('an attachment that came after the page was read (RO-ATT): the rest of the 
 	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
 	expect(rotation.lastError).toBeNull();
 	expect(handles.size).toBe(0);
+});
+
+/// One item of v1 a revoked item grant left stale (the vault itself is not):
+/// the sync, its history and the server's recipients for it.
+function staleItem(
+	recipients: {
+		granteeType: 'member' | 'team' | 'user';
+		granteeId: string;
+		role: 'read' | 'write';
+		keyId: number;
+		publicKey: string;
+	}[],
+	own = false
+) {
+	items.vaults = [vaultInfo({ keyStale: false, orgId: own ? null : 'o1' })];
+	items.staleItems = new Set(['i1']);
+	items.items = new Map([['i1', { vaultId: 'v1' }]]);
+	rotationApi.getItemRotation.mockResolvedValue({
+		revision: 3,
+		itemKeyVersion: 1,
+		vaultKeyVersion: 1,
+		keyStale: true,
+		recipients,
+	});
+	api.sync.mockResolvedValue({
+		vaults: [
+			{
+				id: 'v1',
+				name: 'name:K1',
+				keyVersion: 1,
+				revision: 1,
+				role: 'manage',
+				grant: { envelope: 'K1', keyVersion: 1 },
+				travelSafe: false,
+				approvalRequired: false,
+				orgId: own ? null : 'o1',
+				via: own ? 'user' : 'member',
+				teamId: null,
+				exposedAt: null,
+				keyStale: false,
+				data: false,
+				rotating: null,
+			} satisfies VaultDto,
+		],
+		items: [
+			{
+				id: 'i1',
+				vaultId: 'v1',
+				itemKey: 'ik-under-K1',
+				itemKeyVersion: 1,
+				vaultKeyVersion: 1,
+				schemaVersion: 1,
+				data: 'data-i1',
+				revision: 3,
+				deletedAt: null,
+				purgedAt: null,
+				updatedAt: '2026-12-15T00:00:00Z',
+				editedAt: '2026-12-15T00:00:00Z',
+				keyStale: true,
+				attachments: [
+					{
+						id: 'a1',
+						size: 140,
+						meta: 'm-a1',
+						itemKeyVersion: 1,
+						createdAt: '2026-12-15T00:00:00Z',
+					},
+				],
+			},
+		],
+		folders: [],
+		metas: [],
+		orgMetas: [],
+		orgs: [],
+	});
+	api.itemHistory.mockResolvedValue([
+		{
+			revision: 2,
+			itemKeyVersion: 1,
+			schemaVersion: 1,
+			data: 'h-i1',
+			createdAt: '2026-12-15T00:00:00Z',
+		},
+	]);
+	crypto.resealAttachmentMeta.mockImplementation(
+		async (_a, _b, meta: string) => `re-${meta}`
+	);
+	crypto.wrapItemGrant.mockImplementation(
+		async (_k, from: number, to: Uint8Array) => `ig-${from}-${to[0]}`
+	);
+	rotationApi.rotateItemKey.mockResolvedValue({ revision: 4 });
+}
+
+test('a revoked item grant: only that item gets a new item key under the same vault key, with its history, attachments and the remaining grants wrapped from the own membership key', async () => {
+	staleItem([
+		{
+			granteeType: 'member',
+			granteeId: 'm2',
+			role: 'read',
+			keyId: 1,
+			publicKey: b64(OTHER_PK),
+		},
+		{
+			granteeType: 'team',
+			granteeId: 't1',
+			role: 'write',
+			keyId: 1,
+			publicKey: b64(TEAM_PK),
+		},
+	]);
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotation.lastError).toBeNull();
+	// No vault rotation: only the item.
+	expect(rotationApi.startRotation).not.toHaveBeenCalled();
+	expect(rotationApi.rotateItems).not.toHaveBeenCalled();
+	expect(rotationApi.rotateItemKey).toHaveBeenCalledOnce();
+	const [itemId, entry] = rotationApi.rotateItemKey.mock.calls[0] as [
+		string,
+		RotationItem,
+	];
+	expect(itemId).toBe('i1');
+	expect(entry).toEqual({
+		id: 'i1',
+		revision: 3,
+		vaultKeyVersion: 1,
+		itemKey: 'ik-under-K1',
+		itemKeyVersion: 2,
+		data: 're-data-i1',
+		history: [{ revision: 2, data: 're-h-i1', itemKeyVersion: 2 }],
+		attachments: [{ id: 'a1', meta: 're-m-a1', itemKeyVersion: 2 }],
+		senderKeyId: 1,
+		grants: [
+			{
+				granteeType: 'member',
+				granteeId: 'm2',
+				keyId: 1,
+				envelope: 'ig-20-5',
+			},
+			{
+				granteeType: 'team',
+				granteeId: 't1',
+				keyId: 1,
+				envelope: 'ig-20-8',
+			},
+		],
+	});
+	// The new item key is the one the grants carry.
+	const [, newItemKey] = crypto.sealItemKey.mock.calls[0] as unknown[];
+	expect(crypto.wrapItemGrant).toHaveBeenCalledWith(
+		newItemKey,
+		20,
+		OTHER_PK,
+		'i1',
+		2
+	);
+	expect(sealedUnder()).toEqual(['K1']);
+	expect(items.load).toHaveBeenCalled();
+	expect(handles.size).toBe(0);
+});
+
+test('an item of a private vault re-wraps its grants from the account key to the account keys the people list confirms; any other recipient stops it before anything is sent', async () => {
+	const person = {
+		granteeType: 'user' as const,
+		granteeId: 'u2',
+		role: 'read' as const,
+		keyId: 1,
+		publicKey: b64(OTHER_PK),
+	};
+	staleItem([person], true);
+	// The private vault's grant opens with the account key (handle 10).
+	crypto.unwrapVaultKey.mockImplementation(async (h: number) => {
+		if (h !== 10) throw new Error('DECRYPT_FAILED');
+		return 77;
+	});
+	names.set(77, 'K1');
+	handles.add(77);
+	api.people.mockResolvedValue([
+		{
+			userId: 'u2',
+			name: 'Ann',
+			email: 'ann@x',
+			key: { keyId: 1, publicKey: b64(OTHER_PK) },
+		},
+	]);
+	await useRotationStore().run();
+	const entry = rotationApi.rotateItemKey.mock.calls[0][1] as RotationItem;
+	expect(entry.senderKeyId).toBe(1);
+	expect(entry.grants).toEqual([
+		{ granteeType: 'user', granteeId: 'u2', keyId: 1, envelope: 'ig-10-5' },
+	]);
+
+	// The server names another key for u2 than the people list: refused.
+	vi.mocked(rotationApi.rotateItemKey).mockClear();
+	staleItem([{ ...person, publicKey: b64(EVIL_PK) }], true);
+	const rotation = useRotationStore();
+	await rotation.run();
+	expect(rotationApi.rotateItemKey).not.toHaveBeenCalled();
+	expect((rotation.errorOf('item', 'i1') as Error).message).toBe(
+		'ROTATION_RECIPIENTS'
+	);
+});
+
+test('a stale item waits while its vault rotates or is stale itself, and is left to managers', async () => {
+	staleItem([]);
+	items.vaults = [vaultInfo({ keyStale: false, role: 'write' })];
+	await useRotationStore().run();
+	items.vaults = [vaultInfo({ keyStale: false, rotating: { by: 'u2' } })];
+	await useRotationStore().run();
+	expect(rotationApi.getItemRotation).not.toHaveBeenCalled();
+	expect(rotationApi.rotateItemKey).not.toHaveBeenCalled();
+});
+
+test('a vault rotation carries the item grants of each item to its new item key', async () => {
+	items.vaults = [vaultInfo()];
+	fakeVault(1, { history: 0 });
+	const pending = rotationApi.pendingItems.getMockImplementation() as (
+		vaultId: string,
+		after?: string
+	) => Promise<{ items: PendingItem[] }>;
+	rotationApi.pendingItems.mockImplementation(
+		async (vaultId: string, after?: string) => {
+			const page = await pending(vaultId, after);
+			page.items[0].grants = [
+				{
+					granteeType: 'member',
+					granteeId: 'm2',
+					role: 'write',
+					keyId: 1,
+					publicKey: b64(OTHER_PK),
+				},
+			];
+			return page;
+		}
+	);
+	crypto.wrapItemGrant.mockImplementation(
+		async (_k, from: number, to: Uint8Array) => `ig-${from}-${to[0]}`
+	);
+	await useRotationStore().run();
+	const [[entry]] = batches();
+	expect(entry).toMatchObject({
+		itemKeyVersion: 2,
+		senderKeyId: 1,
+		grants: [
+			{
+				granteeType: 'member',
+				granteeId: 'm2',
+				keyId: 1,
+				envelope: 'ig-20-5',
+			},
+		],
+	});
+	expect(rotationApi.completeRotation).toHaveBeenCalledWith('v1', 2);
 });

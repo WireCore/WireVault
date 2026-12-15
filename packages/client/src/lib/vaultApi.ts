@@ -144,6 +144,53 @@ export type ItemDto = {
 	editedAt: string;
 	// Oldest first; empty for a tombstone.
 	attachments?: AttachmentDto[];
+	// An item grant was revoked: a client with `manage` on the vault gives
+	// the item a new key (rotation engine).
+	keyStale?: boolean;
+};
+/// An item grant as the recipient gets it: the item key `keyVersion`
+/// wrapped to the caller's account key (`user`), membership key (`member`)
+/// or a team key (`team`), key id `granteeKeyId`, from the key `senderKeyId`
+/// of `createdBy`: their membership key in the item's org (`member`), their
+/// account key (`user`).
+export type ItemGrantEnvelopeDto = {
+	id: string;
+	granteeType: 'member' | 'team' | 'user';
+	granteeId: string;
+	granteeKeyId: number;
+	role: 'read' | 'write';
+	keyVersion: number;
+	envelope: string;
+	senderType: 'member' | 'user';
+	senderKeyId: number;
+	createdBy: string;
+};
+/// An item shared with the caller (not through a vault they see): the
+/// best role of its grants and the org of its vault (null: private).
+export type SharedItemDto = ItemDto & {
+	orgId: string | null;
+	role: 'read' | 'write';
+	grants: ItemGrantEnvelopeDto[];
+};
+/// A grant of an item, as its vault's managers list it.
+export type ItemGrantDto = {
+	id: string;
+	granteeType: 'member' | 'team' | 'user';
+	granteeId: string;
+	granteeKeyId: number;
+	name: string | null;
+	email: string | null;
+	role: 'read' | 'write';
+	keyVersion: number;
+	createdBy: string;
+	createdAt: string;
+};
+/// Someone who shares an org with the caller, with their account key.
+export type PersonDto = {
+	userId: string;
+	name: string;
+	email: string;
+	key: null | { keyId: number; publicKey: string };
 };
 export type FolderDto = {
 	id: string;
@@ -162,6 +209,8 @@ export type SyncDto = {
 	metas: MetaDto[];
 	orgMetas: OrgMetaDto[];
 	orgs: OrgDto[];
+	// Items shared with the caller through item grants.
+	shared?: SharedItemDto[];
 	wirecloud?: WireCloudState;
 };
 export type HistoryDto = {
@@ -264,6 +313,45 @@ export const updateGrant = (
 
 export const revokeGrant = (vaultId: string, grantId: string) =>
 	apiFetch<void>(`${grants(vaultId)}/${enc(grantId)}`, { method: 'DELETE' });
+
+const itemGrants = (itemId: string) => `/api/v1/items/${enc(itemId)}/grants`;
+
+/// The grants of an item (`manage` on its vault).
+export const listItemGrants = (itemId: string) =>
+	apiFetch<ItemGrantDto[]>(itemGrants(itemId));
+
+/// `envelope`: the item key `keyVersion` wrapped from the own key
+/// `senderKeyId` to the recipient's key `granteeKeyId`.
+export const createItemGrant = (
+	itemId: string,
+	body: {
+		granteeType: 'member' | 'team' | 'user';
+		granteeId: string;
+		granteeKeyId: number;
+		role: 'read' | 'write';
+		keyVersion: number;
+		senderKeyId: number;
+		envelope: string;
+	}
+) => apiFetch<ItemGrantDto>(itemGrants(itemId), { method: 'POST', body });
+
+export const updateItemGrant = (
+	itemId: string,
+	grantId: string,
+	role: 'read' | 'write'
+) =>
+	apiFetch<void>(`${itemGrants(itemId)}/${enc(grantId)}`, {
+		method: 'PATCH',
+		body: { role },
+	});
+
+export const revokeItemGrant = (itemId: string, grantId: string) =>
+	apiFetch<void>(`${itemGrants(itemId)}/${enc(grantId)}`, {
+		method: 'DELETE',
+	});
+
+/// The people of the own organisations, with their account keys.
+export const people = () => apiFetch<PersonDto[]>('/api/v1/people');
 
 export const renameVault = (id: string, revision: number, name: string) =>
 	apiFetch<Revision>(`/api/v1/vaults/${enc(id)}`, {
