@@ -39,6 +39,11 @@ export interface BlobStore {
 	delete(id: string): Promise<void>;
 	/// `BlobNotFoundError` if there is no such blob.
 	size(id: string): Promise<number>;
+	/// The ids of the blobs last written before `before`, for the orphan
+	/// sweep. The fs store also removes the temp files of writes older than
+	/// `before` (left by a crash); S3 leaves aborted uploads to the bucket's
+	/// lifecycle rule.
+	list(before: Date): AsyncIterable<string>;
 }
 
 /// The stream passed `maxBytes`. An `HttpError(413, SN-SIZE)` so that a
@@ -61,10 +66,12 @@ export class BlobNotFoundError extends Error {
 const UUID_V4 =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+export const isBlobId = (id: string) => UUID_V4.test(id);
+
 /// Throws unless `id` is a lowercase UUIDv4: the only thing a path or object
 /// key is ever made of. A bad id is a bug in the caller, hence no HTTP error.
 export function assertBlobId(id: string): void {
-	if (!UUID_V4.test(id)) throw new TypeError('invalid blob id');
+	if (!isBlobId(id)) throw new TypeError('invalid blob id');
 }
 
 /// The upload check of the `BlobStore` contract, before the body is read:

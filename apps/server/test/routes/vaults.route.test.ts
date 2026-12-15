@@ -245,6 +245,7 @@ test('sync returns tombstones without data and only the user’s own folders and
 			itemKey: null,
 			deletedAt: new Date(1),
 			purgedAt: new Date(2),
+			attachments: [],
 		},
 	]);
 	prismaMock.folder.findMany.mockResolvedValue([

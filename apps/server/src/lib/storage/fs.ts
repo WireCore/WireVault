@@ -2,7 +2,15 @@
 /* eslint-disable security/detect-non-literal-fs-filename */
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
+import {
+	access,
+	lstat,
+	mkdir,
+	open,
+	readdir,
+	rename,
+	rm,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { ConfigError } from 'lib/config';
@@ -10,6 +18,7 @@ import {
 	assertBlobId,
 	BlobNotFoundError,
 	BlobTooLargeError,
+	isBlobId,
 	type BlobStore,
 } from './index';
 
@@ -46,8 +55,7 @@ export async function fsStore(root: string): Promise<BlobStore> {
 			const file = path(id);
 			const dir = dirname(file);
 			await mkdir(dir, { recursive: true, mode: 0o700 });
-			// shortcut: a crash mid-write leaves the `.tmp` file behind; add a
-			// sweep at start if that ever piles up.
+			// A crash mid-write leaves the `.tmp` file behind: `list` removes it.
 			const temp = `${file}.tmp`;
 			const handle = await open(temp, 'wx', 0o600);
 			let size = 0;
@@ -99,6 +107,26 @@ export async function fsStore(root: string): Promise<BlobStore> {
 			const stats = await lstat(path(id)).catch(notFound);
 			if (!stats.isFile()) throw new BlobNotFoundError();
 			return stats.size;
+		},
+
+		async *list(before: Date) {
+			const hex2 = /^[0-9a-f]{2}$/;
+			for (const a of (await readdir(root)).filter((n) => hex2.test(n))) {
+				const subs = await readdir(join(root, a));
+				for (const b of subs.filter((n) => hex2.test(n))) {
+					const dir = join(root, a, b);
+					for (const name of await readdir(dir)) {
+						const id = name.replace(/\.tmp$/, '');
+						if (!isBlobId(id) || !id.startsWith(a + b)) continue;
+						const stats = await lstat(join(dir, name)).catch(
+							() => null
+						);
+						if (!stats?.isFile() || stats.mtime >= before) continue;
+						if (name === id) yield id;
+						else await rm(join(dir, name), { force: true });
+					}
+				}
+			}
 		},
 	};
 }

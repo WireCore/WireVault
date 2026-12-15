@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import adminRoutes from 'routes/admin.route';
+import attachmentRoutes from 'routes/attachments.route';
 import authRoutes from 'routes/auth.route';
 import breachRoutes from 'routes/breach.route';
 import desktopRoutes from 'routes/desktop.route';
@@ -54,6 +55,7 @@ export default (fastify: FastifyInstance) => {
 	vaultRoutes(fastify);
 	rotationRoutes(fastify);
 	itemRoutes(fastify);
+	attachmentRoutes(fastify);
 	folderRoutes(fastify);
 	// Not there at all in `local` mode: a 404 like any unknown path.
 	if (isWireCloud()) wirecloudRoutes(fastify);

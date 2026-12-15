@@ -394,8 +394,26 @@ model Item {
   history         ItemHistory[]
   userMeta        ItemUserMeta[]
   orgMeta         ItemOrgMeta?
+  attachments     Attachment[]
 
   @@index([vaultId])
+}
+
+/// A file attached to an item. The file is a sealed block stream in the file
+/// store under `blobId`; `meta` (file key, name, size, type) is sealed with
+/// item key `itemKeyVersion` (`wirevault/attachment/v1`). `size` is the
+/// stored (ciphertext) size, the bytes counted against the owner's quota.
+model Attachment {
+  id             String   @id @db.Char(36)
+  itemId         String   @db.Char(36)
+  item           Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  blobId         String   @unique @db.Char(36)
+  size           Int
+  meta           String   @db.Text
+  itemKeyVersion Int
+  createdAt      DateTime @default(now())
+
+  @@index([itemId])
 }
 
 /// The ciphertext an item had before `revision` was replaced.

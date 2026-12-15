@@ -62,6 +62,8 @@ export type AuditAction =
 	| 'teamkey.rotate'
 	| 'vault.rotate'
 	| 'item.orgmeta.drop'
+	| 'item.attachment.create'
+	| 'item.attachment.delete'
 	| 'vault.exposure.clear'
 	| 'provisioner.create'
 	| 'provisioner.setup'

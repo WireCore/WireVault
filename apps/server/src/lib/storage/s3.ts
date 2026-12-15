@@ -10,6 +10,7 @@ import {
 	GetObjectCommand,
 	HeadBucketCommand,
 	HeadObjectCommand,
+	ListObjectsV2Command,
 	type S3Client,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
@@ -18,6 +19,7 @@ import {
 	assertBlobId,
 	BlobNotFoundError,
 	BlobTooLargeError,
+	isBlobId,
 	type BlobStore,
 } from './index';
 
@@ -127,6 +129,30 @@ export function s3Store(client: S3Client, bucket: string): BlobStore {
 				.send(new HeadObjectCommand({ Bucket: bucket, Key: key(id) }))
 				.catch(notFound);
 			return ContentLength ?? 0;
+		},
+
+		// Only keys shaped like blob ids: the bucket may hold other things.
+		async *list(before: Date) {
+			let token: string | undefined;
+			do {
+				const page = await client.send(
+					new ListObjectsV2Command({
+						Bucket: bucket,
+						ContinuationToken: token,
+					})
+				);
+				for (const { Key, LastModified } of page.Contents ?? []) {
+					if (
+						Key &&
+						isBlobId(Key) &&
+						LastModified &&
+						LastModified < before
+					) {
+						yield Key;
+					}
+				}
+				token = page.NextContinuationToken;
+			} while (token);
 		},
 	};
 }
