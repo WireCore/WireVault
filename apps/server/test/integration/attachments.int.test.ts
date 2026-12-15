@@ -33,6 +33,13 @@ import {
 	setMembershipKey,
 	uuid7,
 } from '../helpers/org';
+import { call } from '../helpers/app';
+import {
+	createServiceAccount,
+	createToken,
+	newToken,
+	tokenSession,
+} from '../helpers/serviceAccount';
 
 /// Attachments on items (phase 6, task 3): rights as on the item, size and
 /// quota checks, rotation without rewriting files, every deletion path, the
@@ -399,11 +406,171 @@ test('at most 100 attachments per item (409 AT-LIM)', async () => {
 		})),
 	});
 	const blobs = await blobCount();
+	// Refused before the body is read.
+	const putSpy = vi.spyOn(getBlobStore(), 'put');
 	expect(codeOf(await put(owner, itemId, uuid7(), file(40)))).toEqual([
 		409,
 		'AT-LIM',
 	]);
+	expect(putSpy).not.toHaveBeenCalled();
 	expect(await blobCount()).toBe(blobs);
+});
+
+test('items of a data vault take no attachments (403 DV-OP)', async () => {
+	const owner = await account('owner');
+	const own = uuid7();
+	const created = await api('POST', '/api/v1/vaults', owner, {
+		id: own,
+		name: SEALED,
+		keyVersion: 1,
+		grant: { envelope: WRAP },
+		data: true,
+	});
+	expect(created.statusCode).toBe(201);
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	const orgData = uuid7();
+	await prisma.vault.create({
+		data: {
+			id: orgData,
+			ownerOrgId: orgId,
+			name: SEALED,
+			keyVersion: 1,
+			dataFor: orgId,
+		},
+	});
+	await prisma.vaultGrant.create({
+		data: {
+			vaultId: orgData,
+			granteeType: 'member',
+			granteeId: await memberId(orgId, owner),
+			role: 'manage',
+			keyVersion: 1,
+			envelope: WRAP,
+		},
+	});
+	const putSpy = vi.spyOn(getBlobStore(), 'put');
+	for (const vaultId of [own, orgData]) {
+		const itemId = await createItem(owner, vaultId);
+		expect(codeOf(await put(owner, itemId, uuid7(), file(100)))).toEqual([
+			403,
+			'DV-OP',
+		]);
+	}
+	expect(putSpy).not.toHaveBeenCalled();
+	expect(await prisma.attachment.count()).toBe(0);
+});
+
+test('another content type is 415 V-IP before the session and the body', async () => {
+	const owner = await account('owner');
+	const itemId = await createItem(owner, await privateVault(owner));
+	const putSpy = vi.spyOn(getBlobStore(), 'put');
+	const json = await put(owner, itemId, uuid7(), file(100), {
+		'content-type': 'application/json',
+	});
+	expect(codeOf(json)).toEqual([415, 'V-IP']);
+	const signedOut = await call('PUT', path(itemId, uuid7()), {
+		payload: '{"a":1}',
+		headers: { 'content-type': 'application/json' },
+	});
+	expect(codeOf(signedOut)).toEqual([415, 'V-IP']);
+	expect(putSpy).not.toHaveBeenCalled();
+});
+
+test('the same upload again answers 200 with the stored record and charges nothing; another one under the id is 409 AT-EX', async () => {
+	const owner = await account('owner');
+	const itemId = await createItem(owner, await privateVault(owner));
+	const id = uuid7();
+	const first = await put(owner, itemId, id, file(1000));
+	expect(first.statusCode).toBe(201);
+	const blobs = await blobCount();
+	const again = await put(owner, itemId, id, file(1000));
+	expect(again.statusCode).toBe(200);
+	expect(again.json()).toEqual(first.json());
+	expect(await usage(user(owner))).toBe(1000);
+	expect(await blobCount()).toBe(blobs);
+	const other = await createItem(owner, await privateVault(owner));
+	for (const response of [
+		await put(owner, itemId, id, file(1001)),
+		await put(owner, itemId, id, file(1000), {
+			'x-wirevault-attachment-meta': RESEALED,
+		}),
+		await put(owner, other, id, file(1000)),
+	]) {
+		expect(codeOf(response)).toEqual([409, 'AT-EX']);
+	}
+	expect(await usage(user(owner))).toBe(1000);
+	expect(await blobCount()).toBe(blobs);
+});
+
+test('an attachment is only reachable through its own item', async () => {
+	const owner = await account('owner');
+	const vaultId = await privateVault(owner);
+	const a = await createItem(owner, vaultId);
+	const b = await createItem(owner, vaultId);
+	const attached = await attach(owner, a, 1000);
+	for (const method of ['GET', 'DELETE'] as const) {
+		expect(codeOf(await api(method, path(b, attached.id), owner))).toEqual([
+			404,
+			'AT-NF',
+		]);
+	}
+	expect(await prisma.attachment.count({ where: { itemId: a } })).toBe(1);
+	expect((await api('GET', path(a, attached.id), owner)).statusCode).toBe(
+		200
+	);
+});
+
+test('an automation account downloads through a read grant, and never uploads or deletes', async () => {
+	const { owner, orgId, vaultId, itemId } = await orgSetup();
+	const attached = await attach(owner, itemId, 1000);
+	const created = await createServiceAccount(owner, orgId);
+	const token = newToken();
+	expect(
+		(await createToken(owner, orgId, created.id, token.body)).statusCode
+	).toBe(201);
+	const opened = await tokenSession(token.signIn);
+	expect(opened.statusCode).toBe(201);
+	const bearer = {
+		authorization: `Bearer ${opened.json<{ token: string }>().token}`,
+	};
+	const as = (
+		method: 'GET' | 'PUT' | 'DELETE',
+		url: string,
+		payload?: Buffer
+	) =>
+		call(method, url, {
+			payload,
+			headers: {
+				...bearer,
+				...(payload && {
+					'content-type': 'application/octet-stream',
+					'x-wirevault-attachment-meta': SEALED,
+					'x-wirevault-item-key-version': '1',
+				}),
+			},
+		});
+
+	// No grant yet: like any missing item.
+	expect(codeOf(await as('GET', path(itemId, attached.id)))).toEqual([
+		404,
+		'IT-NF',
+	]);
+	expect(
+		(await shareWith(owner, vaultId, created.memberId, 'read')).statusCode
+	).toBe(201);
+	const read = await as('GET', path(itemId, attached.id));
+	expect(read.statusCode).toBe(200);
+	expect(read.rawPayload.equals(file(1000))).toBe(true);
+	expect(codeOf(await as('PUT', path(itemId, uuid7()), file(100)))).toEqual([
+		403,
+		'SA-RO',
+	]);
+	expect(codeOf(await as('DELETE', path(itemId, attached.id)))).toEqual([
+		403,
+		'SA-RO',
+	]);
+	expect(await prisma.attachment.count()).toBe(1);
 });
 
 type Recipient = {
@@ -642,9 +809,30 @@ test('deleting a private vault with its items and an org with its data vault del
 			envelope: WRAP,
 		},
 	});
-	const c = await attach(owner, await createItem(owner, dataId), 500);
-	const blobId = await blobOf(c.id);
-	expect(await usage({ type: 'org', id: orgId })).toBe(500);
+	// Seeded: the routes refuse attachments on data vaults; this is the
+	// cleanup for any that exist anyway.
+	const { id: blobId } = await getBlobStore().put(
+		Readable.from([file(500)]),
+		500
+	);
+	await prisma.attachment.create({
+		data: {
+			id: uuid7(),
+			itemId: await createItem(owner, dataId),
+			blobId,
+			size: 500,
+			meta: SEALED,
+			itemKeyVersion: 1,
+		},
+	});
+	await prisma.storageUsage.create({
+		data: {
+			kind: 'attachment',
+			ownerType: 'org',
+			ownerId: orgId,
+			bytes: 500n,
+		},
+	});
 	const deleted = await auth('organization/delete', owner, {
 		organizationId: orgId,
 	});
@@ -658,7 +846,7 @@ test('deleting a private vault with its items and an org with its data vault del
 	).toBe(0);
 });
 
-test('orphan sweep: old files without a record and old records without a file go, young ones stay; usage is recounted', async () => {
+test('orphan sweep: old files without a record go, young ones stay; a record without its file stays and is counted for the admin; usage is recounted', async () => {
 	const owner = await account('owner');
 	const itemId = await createItem(owner, await privateVault(owner));
 	const kept = await attach(owner, itemId, 1000);
@@ -667,37 +855,54 @@ test('orphan sweep: old files without a record and old records without a file go
 	await store.delete(await blobOf(lost.id));
 	const orphan = await store.put(Readable.from([file(64)]), 64);
 	await prisma.storageUsage.updateMany({ data: { bytes: 12_345n } });
+	const sweepState = async () => {
+		const response = await api('GET', '/api/v1/admin/storage/sweep', owner);
+		expect(response.statusCode).toBe(200);
+		return response.json<{ at: string | null; missingFiles: number }>();
+	};
+	await prisma.instanceSetting.deleteMany({
+		where: { key: 'attachment-sweep' },
+	});
+	expect(await sweepState()).toEqual({ at: null, missingFiles: 0 });
 
 	// Everything is younger than an hour: nothing goes, the usage is
-	// recounted from the records (the lost one still counts).
-	await sweepAttachments();
+	// recounted from the records.
+	const now = new Date();
+	await sweepAttachments(now);
 	expect(await store.size(orphan.id)).toBe(64);
 	expect(await prisma.attachment.count()).toBe(2);
 	expect(await usage(user(owner))).toBe(3000);
-
-	// A store that lists nothing is not taken as empty.
-	const list = vi.spyOn(store, 'list').mockImplementation(async function* () {
-		// nothing
+	expect(await sweepState()).toEqual({
+		at: now.toISOString(),
+		missingFiles: 0,
 	});
+
+	// An hour later the orphan file goes; the record without a file stays
+	// and still counts.
 	const later = new Date(Date.now() + 2 * 3_600_000);
 	await sweepAttachments(later);
-	expect(await prisma.attachment.count()).toBe(2);
-	list.mockRestore();
-
-	await sweepAttachments(later);
 	await blobGone(orphan.id);
-	expect(
-		(await prisma.attachment.findMany({ select: { id: true } })).map(
-			(a) => a.id
-		)
-	).toEqual([kept.id]);
+	expect(await prisma.attachment.count()).toBe(2);
 	expect(await store.size(await blobOf(kept.id))).toBe(1000);
-	expect(await usage(user(owner))).toBe(1000);
+	expect(await usage(user(owner))).toBe(3000);
+	expect(await sweepState()).toEqual({
+		at: later.toISOString(),
+		missingFiles: 1,
+	});
+	expect((await api('GET', path(itemId, lost.id), owner)).statusCode).toBe(
+		404
+	);
+
+	// Admins only.
+	const bob = await account('bob');
+	expect(
+		codeOf(await api('GET', '/api/v1/admin/storage/sweep', bob))
+	).toEqual([403, 'A-NATR']);
 
 	// recountStorage on its own.
 	await prisma.storageUsage.updateMany({ data: { bytes: 0n } });
 	await recountStorage(user(owner));
-	expect(await usage(user(owner))).toBe(1000);
+	expect(await usage(user(owner))).toBe(3000);
 });
 
 test('moving an item to another owner moves its usage, or refuses with 409 SN-QUOTA', async () => {

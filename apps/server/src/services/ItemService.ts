@@ -16,7 +16,9 @@ import { deleteBlobs, dropAttachments, ownerOf } from './AttachmentService';
 
 const HISTORY_MAX = 100;
 /// Data plus history of one item, in bytes (base64 text): any item fits alone
-/// in a 4 MiB rotation batch.
+/// in a 4 MiB rotation batch, also with 100 attachments of at most 2048
+/// characters of metadata each (about 3.7 MiB counted, under 3.9 MB as
+/// JSON).
 const ITEM_BYTES_MAX = 3_670_016;
 export const notFound = () => new HttpError(404, ErrorCodes.ITEM_NOT_FOUND);
 

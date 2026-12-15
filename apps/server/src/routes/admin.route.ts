@@ -7,6 +7,7 @@ import { SMTP_HOST, isWireCloud } from 'globals';
 import { resetTwoFactor, setRequired } from 'services/TwoFactorPolicyService';
 import { create } from 'services/InviteService';
 import { createLink } from 'services/PasswordResetService';
+import { SWEEP_SETTING } from 'services/AttachmentService';
 import {
 	getStorageLimits,
 	MIN_LIMIT_BYTES,
@@ -146,6 +147,18 @@ export default (fastify: FastifyInstance) => {
 				])
 			),
 		};
+	});
+
+	// The last attachment sweep: when, and how many records lack their file
+	// (never deleted by the server).
+	fastify.get('/api/v1/admin/storage/sweep', async (request) => {
+		await requireAdmin(request);
+		const row = await prisma.instanceSetting.findUnique({
+			where: { key: SWEEP_SETTING },
+		});
+		return row
+			? (JSON.parse(row.value) as { at: string; missingFiles: number })
+			: { at: null, missingFiles: 0 };
 	});
 
 	fastify.put<{ Body: StorageLimits }>(

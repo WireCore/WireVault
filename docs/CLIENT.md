@@ -3213,10 +3213,11 @@ newest sessions: a sixth sign-in ends the oldest (then `401 A-NA`). `token` goes
 - reaches only these routes; any other write is `403 SA-RO`, any other read
   `403 PV-SVC`, and `/api/auth/*` is `403 PV-SVC`:
 
-| Method | Path       |
-| ------ | ---------- |
-| GET    | `/sync`    |
-| GET    | `/keys/me` |
+| Method | Path                                 |
+| ------ | ------------------------------------ |
+| GET    | `/sync`                              |
+| GET    | `/keys/me`                           |
+| GET    | `/items/:itemId/attachments/:id` (6) |
 
 `GET /sync` names the membership key (`orgs[].membership.key.privateWrap`)
 and only the vaults granted to the account, with role `read`, and their
@@ -3711,21 +3712,23 @@ kind, objectId)`): `push(block)` takes the next whole sealed block (cut
 Rights are those on the item: reading needs `read`, uploading and deleting
 `write` on its vault. An item the caller cannot read (no grant, purged, or
 not there) is `404 IT-NF` on all three, whether the attachment exists or not;
-`read` where `write` is needed is `403 A-NATR`. Writes on an org data vault
-item need an owner or admin (`403 DV-ROLE`), and a suspended WireCloud scope
-refuses them as for items.
+`read` where `write` is needed is `403 A-NATR`. Items of a data vault
+(private or org) take no attachments: `403 DV-OP`. A suspended WireCloud
+scope refuses writes as for items. An automation account downloads the files
+of the items its grants reach; it cannot upload or delete (`403 SA-RO`).
 
-| Method | Path                                    | Body                                                    | Success                                                        | Errors                                                                                       |
-| ------ | --------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| PUT    | `/api/v1/items/:itemId/attachments/:id` | the sealed file (`application/octet-stream`), see below | `201 { id, size, meta, itemKeyVersion, createdAt }`            | `411 V-IP`, `413 SN-SIZE`, `409 SN-QUOTA`/`AT-EX`/`AT-LIM`/`RO-VER`, `400 V-IP`, `404 IT-NF` |
-| GET    | `/api/v1/items/:itemId/attachments/:id` | none                                                    | `200` the sealed file, `application/octet-stream`, with length | `404 IT-NF`/`AT-NF`                                                                          |
-| DELETE | `/api/v1/items/:itemId/attachments/:id` | none                                                    | `204`                                                          | `404 IT-NF`/`AT-NF`, `403 A-NATR`                                                            |
+| Method | Path                                    | Body                                                    | Success                                                                  | Errors                                                                                                                |
+| ------ | --------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| PUT    | `/api/v1/items/:itemId/attachments/:id` | the sealed file (`application/octet-stream`), see below | `201 { id, size, meta, itemKeyVersion, createdAt }` (`200` for a repeat) | `411 V-IP`, `413 SN-SIZE`, `415 V-IP`, `409 SN-QUOTA`/`AT-EX`/`AT-LIM`/`RO-VER`, `400 V-IP`, `403 DV-OP`, `404 IT-NF` |
+| GET    | `/api/v1/items/:itemId/attachments/:id` | none                                                    | `200` the sealed file, `application/octet-stream`, with length           | `404 IT-NF`/`AT-NF`                                                                                                   |
+| DELETE | `/api/v1/items/:itemId/attachments/:id` | none                                                    | `204`                                                                    | `404 IT-NF`/`AT-NF`, `403 A-NATR`                                                                                     |
 
 - **Upload.** `:id` is a new UUIDv7 chosen by the client, the object id of
   the block stream and of the metadata AAD. The body is the raw block stream,
   sent in one request; the metadata goes in headers, so the upload is a
   single request:
-    - `Content-Type: application/octet-stream` (otherwise `415 V-IP`);
+    - `Content-Type: application/octet-stream` (otherwise `415 V-IP`, before
+      anything else is checked);
     - `Content-Length` is required: without it (also chunked) `411 V-IP`.
       Above the file limit (`attachmentMaxFileBytes` plaintext plus 40 bytes
       per started 1 MiB block, see `GET /api/v1/admin/settings/storage`) the
@@ -3739,8 +3742,11 @@ refuses them as for items.
       vault's current key version (during a rotation: rotate the item
       first), otherwise `409 RO-VER`.
 - An existing `:id` is `409 AT-EX`: there is no replace, a changed file is a
-  new attachment (the client deletes the old one). At most 100 attachments per
-  item (`409 AT-LIM`).
+  new attachment (the client deletes the old one). The same upload again
+  (same item, length, metadata and key version), e.g. a retry after a lost
+  answer, is `200` with the stored record: nothing is stored or charged
+  twice, and the body is not read. At most 100 attachments per item
+  (`409 AT-LIM`).
 - **Quota.** The stored (sealed) bytes count against the owner of the vault:
   the account for a private vault, the organisation for an org vault.
   `409 SN-QUOTA` if the upload would pass it; nothing is stored then.
@@ -3751,7 +3757,9 @@ refuses them as for items.
   The trash keeps attachments (they stay readable); the permanent delete,
   deleting a vault with its items and deleting an organisation (its data
   vault) delete them with their files. The server removes files without a
-  record and records without a file once they are an hour old.
+  record once they are an hour old. A record whose file is lost stays (the
+  download answers `404 AT-NF`; delete it); the server only counts such
+  records for the admin.
 - **Sync.** Every item in `GET /api/v1/sync` carries `attachments: [{ id,
 size, meta, itemKeyVersion, createdAt }]`, oldest first (empty for a
   tombstone). History versions (`ItemHistory`) have no attachments.
@@ -3982,6 +3990,7 @@ rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 | POST   | `/api/v1/admin/users/:id/reset-2fa`      | none                   | fresh session; `204`, `403 A-RA`, `400 V-IP` on the admin's own id, `404 NF`; see [Two-factor sign-in](#two-factor-sign-in-1c)              |
 | GET    | `/api/v1/admin/settings/storage`         | none                   | `200 { limits, max }`, both `{ sendMaxFileBytes, sendQuotaPerAccountBytes, attachmentMaxFileBytes, attachmentQuotaPerOwnerBytes }` in bytes |
 | PUT    | `/api/v1/admin/settings/storage`         | `limits` (all four)    | fresh session; `204`, `403 A-RA`; `400 V-IP` unless each is a whole number from 1 MiB to its `max`                                          |
+| GET    | `/api/v1/admin/storage/sweep`            | none                   | `200 { at, missingFiles }`: the last attachment sweep (`at` null before the first) and how many attachment records lack their file          |
 
 `twoFactor` is `true` when the account has TOTP or at least one passkey.
 

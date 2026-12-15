@@ -10,7 +10,12 @@ import {
 	releaseStorage,
 	type StorageOwner,
 } from './StorageService';
-import { assertDataWriter, recheckLocked, type Access } from './VaultService';
+import {
+	assertDataWriter,
+	assertNotDataVault,
+	recheckLocked,
+	type Access,
+} from './VaultService';
 import { assertWritable, scopeOf } from './WireCloudPlanService';
 import { attachmentDto } from 'utils/dto';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -80,6 +85,7 @@ async function writable(tx: Tx, userId: string, access: Access) {
 	const fresh = await asItemNotFound(() =>
 		recheckLocked(tx, userId, access, 'write')
 	);
+	assertNotDataVault(fresh.vault);
 	await assertDataWriter(userId, fresh, tx);
 	await assertWritable(tx, scopeOf(fresh.vault));
 	return fresh;
@@ -102,10 +108,21 @@ export async function upload(
 	}
 ) {
 	const { item, access } = await load(userId, itemId, 'write');
+	assertNotDataVault(access.vault);
+	// A retry of an upload that went through (its answer was lost).
+	const done = await prisma.attachment.findUnique({ where: { id } });
+	if (done) return repeated(done, itemId, input);
 	assertVersions(item, access, input.itemKeyVersion);
-	if (await prisma.attachment.findUnique({ where: { id } })) throw exists();
-	// Early, so that a client does not upload a file only to be refused; the
-	// charge below decides.
+	// The cheap refusals before the body is read; the transaction below
+	// checks them again and decides.
+	await assertDataWriter(userId, access);
+	await assertWritable(prisma, scopeOf(access.vault));
+	if (
+		(await prisma.attachment.count({ where: { itemId } })) >=
+		ATTACHMENTS_PER_ITEM
+	) {
+		throw new HttpError(409, ErrorCodes.ATTACHMENT_LIMIT);
+	}
 	const owner = ownerOf(access.vault);
 	if (
 		(await getStorageUsage('attachment', owner)) + input.length >
@@ -178,20 +195,44 @@ export async function upload(
 					blob.size,
 					input.quota
 				);
-				return attachmentDto(created);
+				return { created: true, attachment: attachmentDto(created) };
 			})
 		);
 	} catch (error) {
-		await store.delete(blob.id);
+		// Only logged: a failing delete must not hide why the upload failed.
+		await deleteBlobs([blob.id]);
 		// A parallel upload of the same id won.
 		if (
 			error instanceof Prisma.PrismaClientKnownRequestError &&
 			error.code === 'P2002'
 		) {
+			const winner = await prisma.attachment.findUnique({
+				where: { id },
+			});
+			if (winner) return repeated(winner, itemId, input);
 			throw exists();
 		}
 		throw error;
 	}
+}
+
+/// An upload of an existing id: the same one again (same item, size and
+/// meta) is answered with the stored record, nothing charged twice; anything
+/// else is 409 AT-EX (no replace).
+function repeated(
+	stored: Parameters<typeof attachmentDto>[0] & { itemId: string },
+	itemId: string,
+	input: { meta: string; itemKeyVersion: number; length: number }
+) {
+	if (
+		stored.itemId !== itemId ||
+		stored.size !== input.length ||
+		stored.meta !== input.meta ||
+		stored.itemKeyVersion !== input.itemKeyVersion
+	) {
+		throw exists();
+	}
+	return { created: false, attachment: attachmentDto(stored) };
 }
 
 /// The stored file of attachment `id` (`read` on the item): an item the
@@ -354,49 +395,63 @@ export async function recountStorage(owner: StorageOwner) {
 	});
 }
 
-/// The orphan sweep, at start and once a day: deletes blobs older than
-/// `SWEEP_AGE_MS` that no record names, and records older than that whose
-/// blob is gone (with their usage), then recounts every owner's usage.
-/// Younger ones may belong to an upload in flight.
-///
-/// shortcut: the old blob ids are held in memory (about 100 bytes each);
-/// page through the store if one ever holds millions of files.
+/// The blob ids of `ids` that a record names, with whether that record is
+/// older than `before`. Send blobs (task 5) live in the same store and must
+/// be added here, or the sweep deletes them.
+async function namedBlobIds(ids: string[], before: Date) {
+	const rows = await prisma.attachment.findMany({
+		where: { blobId: { in: ids } },
+		select: { blobId: true, createdAt: true },
+	});
+	return new Map(rows.map((r) => [r.blobId, r.createdAt < before]));
+}
+
+const SWEEP_CHUNK = 1000;
+/// Where the last sweep's result is kept for the admin
+/// (`GET /api/v1/admin/storage/sweep`).
+export const SWEEP_SETTING = 'attachment-sweep';
+
+/// The orphan sweep, at start and once a day: deletes the files older than
+/// `SWEEP_AGE_MS` that no record names (younger ones may belong to an upload
+/// in flight), then recounts every owner's usage. Records whose file is
+/// missing are never deleted, only counted (log and admin route): a
+/// misconfigured or partly restored store must not cost the records. The
+/// listing is checked in chunks, so memory does not grow with the store.
 export async function sweepAttachments(now = new Date()) {
 	const before = new Date(now.getTime() - SWEEP_AGE_MS);
 	const store = getBlobStore();
-	const stored = new Set<string>();
-	for await (const id of store.list(before)) stored.add(id);
-	// Send blobs (task 5) live in the same store and must be added here.
-	const named = new Set(
-		(await prisma.attachment.findMany({ select: { blobId: true } })).map(
-			(a) => a.blobId
-		)
-	);
-	for (const id of stored) {
-		if (!named.has(id)) await store.delete(id);
+	let named = 0;
+	let chunk: string[] = [];
+	const check = async () => {
+		const known = await namedBlobIds(chunk, before);
+		for (const id of chunk) {
+			if (!known.has(id)) await store.delete(id);
+			else if (known.get(id)) named += 1;
+		}
+		chunk = [];
+	};
+	for await (const id of store.list(before)) {
+		chunk.push(id);
+		if (chunk.length === SWEEP_CHUNK) await check();
 	}
-	const lost = (
-		await prisma.attachment.findMany({
+	await check();
+	// An old record's file was written before the record, so it was listed.
+	const missingFiles =
+		(await prisma.attachment.count({
 			where: { createdAt: { lt: before } },
-			select: { id: true, blobId: true },
-		})
-	).filter((a) => !stored.has(a.blobId));
-	// A store that lists nothing while old records exist is more likely
-	// misconfigured (a wrong STORAGE_PATH or bucket) than empty.
-	if (stored.size === 0 && lost.length > 0) {
+		})) - named;
+	if (missingFiles > 0) {
 		app.log.warn(
-			{ records: lost.length },
-			'attachment sweep: the file store lists no files, records kept'
-		);
-	} else if (lost.length > 0) {
-		await prisma.attachment.deleteMany({
-			where: { id: { in: lost.map((a) => a.id) } },
-		});
-		app.log.warn(
-			{ records: lost.length },
-			'attachment sweep: deleted records without a file'
+			{ records: missingFiles },
+			'attachment records without a file'
 		);
 	}
+	const value = JSON.stringify({ at: now.toISOString(), missingFiles });
+	await prisma.instanceSetting.upsert({
+		where: { key: SWEEP_SETTING },
+		create: { key: SWEEP_SETTING, value },
+		update: { value },
+	});
 	const usage = await prisma.storageUsage.findMany({
 		where: { kind: 'attachment' },
 	});
