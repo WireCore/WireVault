@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream';
+import { normalizeIP } from '@fastify/rate-limit';
 import { FastifyInstance, FastifyRequest } from 'fastify';
 import { assertUploadLength, isBlobId } from 'lib/storage';
 import { sealedSize } from 'services/AttachmentService';
@@ -24,6 +25,11 @@ const known = (...ids: string[]) => {
 
 const minute = 60_000;
 
+/// The key of the proof limit: the address (IPv6 by its /64, as the plugin's
+/// own keys) and the Send.
+export const proofKey = (request: Pick<FastifyRequest, 'ip' | 'params'>) =>
+	`${normalizeIP(request.ip)}|${(request.params as Params).id}`;
+
 export default (fastify: FastifyInstance) => {
 	fastify.register(async (scoped) => {
 		// One counter per address for all reads and one for all writes (each
@@ -36,8 +42,7 @@ export default (fastify: FastifyInstance) => {
 		const proofLimit = scoped.createRateLimit({
 			max: 10,
 			timeWindow: minute,
-			keyGenerator: (request: FastifyRequest) =>
-				`${request.ip}|${(request.params as Params).id}`,
+			keyGenerator: proofKey,
 		});
 		const proofs = async (request: FastifyRequest) => {
 			const limit = await proofLimit(request);
