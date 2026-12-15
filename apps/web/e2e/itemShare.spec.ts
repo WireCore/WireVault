@@ -67,7 +67,12 @@ test.afterAll(async () => {
 
 type SyncBody = {
 	items: { id: string; itemKeyVersion: number; keyStale?: boolean }[];
-	shared?: { id: string }[];
+	shared?: {
+		id: string;
+		revision: number;
+		schemaVersion: number;
+		data: string;
+	}[];
 };
 const sync = async (page: Page) =>
 	(await (await page.request.get('/api/v1/sync')).json()) as SyncBody;
@@ -105,7 +110,7 @@ test('A shares one item of an org vault with B with write; the grant shows the f
 		.getByRole('dialog')
 		.getByTestId('item-share-role')
 		.selectOption('write');
-	await candidateRow(a).getByRole('button', { name: 'Add' }).click();
+	await candidateRow(a).getByRole('button', { name: 'Share with' }).click();
 	await expect(grantRow(a).getByTestId('item-grant-role')).toHaveValue(
 		'write'
 	);
@@ -155,6 +160,9 @@ test('A sees the change and revokes the grant after a warning', async () => {
 	await row(a, ITEM).click();
 	await expect(a.getByTestId('field-username')).toContainText(USER_B);
 
+	// Held back, so the item's pending new key can be seen.
+	const rotation = `**/api/v1/items/${itemId}/rotation`;
+	await a.route(rotation, (route) => route.abort());
 	await a.getByTestId('item-share').click();
 	await grantRow(a).getByTestId('item-grant-remove').click();
 	const confirm = a.getByRole('alertdialog');
@@ -166,6 +174,10 @@ test('A sees the change and revokes the grant after a warning', async () => {
 		'This item is not shared with anyone.'
 	);
 	await a.keyboard.press('Escape');
+	await expect(a.getByTestId('rotation-status')).toHaveText(
+		'Rotation pending'
+	);
+	await a.unroute(rotation);
 });
 
 test('B no longer sees the item after a reload', async () => {
@@ -192,4 +204,44 @@ test("A's client gives the item a new key by itself", async () => {
 	await row(a, ITEM).click();
 	await expect(a.getByTestId('field-username')).toContainText(USER_B);
 	await expect(a.getByTestId('rotation-status')).toHaveCount(0);
+});
+
+test('A shares the item again with read only', async () => {
+	await a.getByTestId('item-share').click();
+	await a
+		.getByRole('dialog')
+		.getByTestId('item-share-role')
+		.selectOption('read');
+	await candidateRow(a).getByRole('button', { name: 'Share with' }).click();
+	await expect(grantRow(a).getByTestId('item-grant-role')).toHaveValue(
+		'read'
+	);
+	await a.keyboard.press('Escape');
+});
+
+test('B reads it without edit or upload, and the server refuses a write', async () => {
+	await begin(b);
+	await link(b, 'Shared with me').click();
+	await expect(list(b).getByTestId('shared-origin')).toContainText(
+		`from ${ORG} (read)`
+	);
+	await row(b, ITEM).click();
+	await expect(b.getByTestId('field-username')).toContainText(USER_B);
+	await expect(b.getByTestId('attachments')).toBeVisible();
+	await expect(b.getByTestId('edit')).toHaveCount(0);
+	await expect(b.getByTestId('attachment-add')).toHaveCount(0);
+	await expect(b.getByTestId('trash')).toHaveCount(0);
+
+	// The UI only hides it: the server is what refuses.
+	const item = (await sync(b)).shared?.find((i) => i.id === itemId);
+	expect(item).toBeDefined();
+	const response = await b.request.put(`/api/v1/items/${itemId}`, {
+		headers: {
+			'if-match': `"${item!.revision}"`,
+			origin: 'http://localhost:8080',
+		},
+		data: { data: item!.data, schemaVersion: item!.schemaVersion },
+	});
+	expect(response.status()).toBe(403);
+	expect(((await response.json()) as { code: string }).code).toBe('A-NATR');
 });

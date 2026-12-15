@@ -3,6 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
+		Badge,
 		Button,
 		Dialog,
 		DialogContent,
@@ -65,10 +66,14 @@
 				? people.value.find((p) => p.userId === id)?.key
 				: teams.value.find((x) => x.id === id)?.key;
 	// The key the grant's item key is wrapped to, while the key routes still
-	// list it; after a key change the item is re-keyed anyway.
+	// list it. `changed`: they list another key now, so the item gets a new
+	// key; never a fingerprint that could be taken for the grant's.
 	const grantKey = (g: ItemGrantDto) => {
 		const key = keyOf(g.granteeType, g.granteeId);
-		return key?.keyId === g.granteeKeyId ? key.publicKey : null;
+		return {
+			publicKey: key?.keyId === g.granteeKeyId ? key.publicKey : null,
+			changed: !!key && key.keyId !== g.granteeKeyId,
+		};
 	};
 	const teamName = (id: string, name: string | null) =>
 		teams.value.find((x) => x.id === id)?.kind === 'all'
@@ -204,7 +209,16 @@
 							class="flex flex-wrap items-center gap-2"
 						>
 							<span>{{ grantName(g) }}</span>
-							<Fingerprint :public-key="grantKey(g)" />
+							<Badge
+								v-if="grantKey(g).changed"
+								variant="warn"
+								data-testid="item-grant-key-changed"
+								>{{ t('itemShare.keyChanged') }}</Badge
+							>
+							<Fingerprint
+								v-else
+								:public-key="grantKey(g).publicKey"
+							/>
 							<NativeSelect
 								:model-value="g.role"
 								:items="roles"
@@ -220,6 +234,11 @@
 								size="sm"
 								:disabled="busy"
 								data-testid="item-grant-remove"
+								:aria-label="
+									t('itemShare.revokeFor', {
+										name: grantName(g),
+									})
+								"
 								@click="remove(g)"
 								>{{ t('itemShare.revoke') }}</Button
 							>
@@ -259,6 +278,9 @@
 							<Button
 								size="sm"
 								:disabled="busy || !c.key"
+								:aria-label="
+									t('itemShare.addFor', { name: c.name })
+								"
 								@click="add(c.type, c.id)"
 								>{{ t('vault.share.addButton') }}</Button
 							>

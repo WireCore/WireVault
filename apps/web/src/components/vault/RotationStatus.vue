@@ -7,7 +7,7 @@
 	import { useErrorText } from '@wirevault/ui/errorText';
 
 	// The rotation of a vault, team, org, own membership key (`id`: the
-	// org for membership) or one item's key (a revoked item grant): running (with progress, when this device
+	// org) or one item's key: running (with progress, when this device
 	// rotates), pending, or, with `showError`, failed. `stale`: the key is
 	// due; `rotating`: the server says a rotation runs (maybe on another
 	// device).
