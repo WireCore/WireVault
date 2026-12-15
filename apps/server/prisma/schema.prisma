@@ -20,6 +20,19 @@ model InstanceSetting {
   updatedAt DateTime @updatedAt
 }
 
+/// Bytes in the file store per kind and owner, counted against the instance
+/// quotas (`services/StorageService.ts`). `kind` is `send` or `attachment`,
+/// `ownerType` `user` or `org`. No foreign key: the owner is either table.
+model StorageUsage {
+  kind      String   @db.VarChar(16)
+  ownerType String   @db.VarChar(8)
+  ownerId   String
+  bytes     BigInt   @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@id([kind, ownerType, ownerId])
+}
+
 // The four models below are the tables better-auth reads and writes
 // (`src/lib/auth.ts`); the field names are its own.
 model User {

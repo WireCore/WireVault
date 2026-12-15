@@ -246,7 +246,16 @@
 		"selfFirst": "Set up your own two-factor sign-in first.",
 		"reset2fa": "Reset 2FA",
 		"reset2faTitle": "Reset two-factor sign-in?",
-		"reset2faBody": "This removes the authenticator app, backup codes and all passkeys of {email} and signs them out everywhere."
+		"reset2faBody": "This removes the authenticator app, backup codes and all passkeys of {email} and signs them out everywhere.",
+		"storageTitle": "File storage",
+		"storageHint": "Limits for Send and attachments, in MiB. They apply to new uploads.",
+		"sendMaxFileBytes": "Send: largest file",
+		"sendQuotaPerAccountBytes": "Send: storage per account",
+		"attachmentMaxFileBytes": "Attachments: largest file",
+		"attachmentQuotaPerOwnerBytes": "Attachments: storage per account or organisation",
+		"storageMax": "1 to {max} MiB",
+		"storageSave": "Save limits",
+		"storageSaved": "The limits were saved."
 	},
 	"reset": {
 		"title": "Reset your login password",

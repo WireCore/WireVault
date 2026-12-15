@@ -18,6 +18,7 @@ const ADMIN_ROUTES: [string, string][] = [
 	['GET', '/api/v1/admin/invites'],
 	['DELETE', '/api/v1/admin/invites/inv-1'],
 	['POST', '/api/v1/admin/users/u-1/password-reset'],
+	['GET', '/api/v1/admin/settings/storage'],
 ];
 
 test('non-admin gets 403 A-NATR on every admin route', async () => {
@@ -151,4 +152,87 @@ test('self-service reset without SMTP sends nothing and does not reveal whether 
 		onResetPassword({ user: { email: 'bob@example.com' }, token: 't' })
 	).resolves.toBeUndefined();
 	expect(sendTemplatedMail).not.toHaveBeenCalled();
+});
+
+const MiB = 1024 * 1024;
+const LIMITS = {
+	sendMaxFileBytes: 25 * MiB,
+	sendQuotaPerAccountBytes: 500 * MiB,
+	attachmentMaxFileBytes: 25 * MiB,
+	attachmentQuotaPerOwnerBytes: 1024 * MiB,
+};
+
+test('GET storage gives the defaults, stored values and the maxima', async () => {
+	loginAs('admin-1', { role: 'admin' });
+	prismaMock.instanceSetting.findMany.mockResolvedValueOnce([]);
+	let response = await call('GET', '/api/v1/admin/settings/storage');
+	expect(response.json()).toEqual({
+		limits: LIMITS,
+		max: {
+			sendMaxFileBytes: 100 * MiB,
+			sendQuotaPerAccountBytes: 1024 * MiB,
+			attachmentMaxFileBytes: 100 * MiB,
+			attachmentQuotaPerOwnerBytes: 1024 * 1024 * MiB,
+		},
+	});
+
+	// A stored value that is not a whole number in range counts as default.
+	prismaMock.instanceSetting.findMany.mockResolvedValueOnce([
+		{ key: 'send-max-file-bytes', value: String(50 * MiB) },
+		{ key: 'send-quota-per-account-bytes', value: 'lots' },
+		{ key: 'attachment-max-file-bytes', value: String(101 * MiB) },
+		{ key: 'attachment-quota-per-owner-bytes', value: '1.5' },
+	]);
+	response = await call('GET', '/api/v1/admin/settings/storage');
+	expect(response.json().limits).toEqual({
+		...LIMITS,
+		sendMaxFileBytes: 50 * MiB,
+	});
+});
+
+test('PUT storage: 401 signed out, 403 A-NATR for a non-admin', async () => {
+	const put = () =>
+		call('PUT', '/api/v1/admin/settings/storage', { payload: LIMITS });
+	expect((await put()).statusCode).toBe(401);
+	loginAs('user-1', { role: 'user' });
+	const response = await put();
+	expect(response.statusCode).toBe(403);
+	expect(response.json().code).toBe('A-NATR');
+	expect(prismaMock.instanceSetting.upsert).not.toHaveBeenCalled();
+});
+
+test('PUT storage stores all four limits', async () => {
+	loginAs('admin-1', { role: 'admin' });
+	const limits = { ...LIMITS, sendMaxFileBytes: 100 * MiB };
+	const response = await call('PUT', '/api/v1/admin/settings/storage', {
+		payload: limits,
+	});
+	expect(response.statusCode).toBe(204);
+	expect(prismaMock.instanceSetting.upsert).toHaveBeenCalledTimes(4);
+	expect(prismaMock.instanceSetting.upsert).toHaveBeenCalledWith({
+		where: { key: 'send-max-file-bytes' },
+		create: { key: 'send-max-file-bytes', value: String(100 * MiB) },
+		update: { value: String(100 * MiB) },
+	});
+});
+
+test.each([
+	['below 1 MiB', { sendMaxFileBytes: MiB - 1 }],
+	['above the Send file maximum', { sendMaxFileBytes: 100 * MiB + 1 }],
+	['above the Send quota maximum', { sendQuotaPerAccountBytes: 1025 * MiB }],
+	[
+		'above the attachment file maximum',
+		{ attachmentMaxFileBytes: 101 * MiB },
+	],
+	['not a whole number', { attachmentQuotaPerOwnerBytes: 2 * MiB + 0.5 }],
+	['not a number', { sendMaxFileBytes: 'lots' }],
+	['missing', { sendMaxFileBytes: undefined }],
+])('PUT storage refuses a value %s with 400 V-IP', async (_case, change) => {
+	loginAs('admin-1', { role: 'admin' });
+	const response = await call('PUT', '/api/v1/admin/settings/storage', {
+		payload: { ...LIMITS, ...change },
+	});
+	expect(response.statusCode).toBe(400);
+	expect(response.json().code).toBe('V-IP');
+	expect(prismaMock.instanceSetting.upsert).not.toHaveBeenCalled();
 });

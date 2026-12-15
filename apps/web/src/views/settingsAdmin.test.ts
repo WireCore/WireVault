@@ -11,6 +11,8 @@ const admin = vi.hoisted(() => ({
 	createInvite: vi.fn(),
 	revokeInvite: vi.fn(),
 	createPasswordReset: vi.fn(),
+	getStorageLimits: vi.fn(),
+	setStorageLimits: vi.fn(),
 }));
 const reauthenticate = vi.hoisted(() => vi.fn());
 const resetPassword = vi.hoisted(() => vi.fn());
@@ -78,8 +80,25 @@ async function mountView(
 	};
 }
 
+const MiB = 1024 * 1024;
+const STORAGE = {
+	limits: {
+		sendMaxFileBytes: 25 * MiB,
+		sendQuotaPerAccountBytes: 500 * MiB,
+		attachmentMaxFileBytes: 25 * MiB,
+		attachmentQuotaPerOwnerBytes: 1024 * MiB,
+	},
+	max: {
+		sendMaxFileBytes: 100 * MiB,
+		sendQuotaPerAccountBytes: 1024 * MiB,
+		attachmentMaxFileBytes: 100 * MiB,
+		attachmentQuotaPerOwnerBytes: 1024 * 1024 * MiB,
+	},
+};
+
 beforeEach(() => {
 	vi.resetAllMocks();
+	admin.getStorageLimits.mockResolvedValue(STORAGE);
 	setActivePinia(createPinia());
 	useSessionStore().user = {
 		id: 'u1',
@@ -201,6 +220,44 @@ test('admin lists users with hasKeys and revokes open invites', async () => {
 	await button(wrapper, en.admin.revoke).trigger('click');
 	await flushPromises();
 	expect(admin.revokeInvite).toHaveBeenCalledWith('i1');
+});
+
+test('admin edits the file limits in MiB and saves them in bytes', async () => {
+	admin.listUsers.mockResolvedValue([]);
+	admin.listInvites.mockResolvedValue([]);
+	const { wrapper } = await mountView(AdminView);
+	await flushPromises();
+	expect(wrapper.text()).toContain(en.admin.storageTitle);
+	const input = (name: string) =>
+		wrapper.get<HTMLInputElement>(`input[data-testid=${name}]`);
+	expect(input('sendMaxFileBytes').element.value).toBe('25');
+	expect(input('attachmentQuotaPerOwnerBytes').element.value).toBe('1024');
+	expect(input('sendMaxFileBytes').attributes('max')).toBe('100');
+	expect(wrapper.text()).toContain('1 to 100 MiB');
+
+	await input('sendMaxFileBytes').setValue('50');
+	await wrapper.find('form[data-testid=storage-form]').trigger('submit');
+	await flushPromises();
+	expect(admin.setStorageLimits).toHaveBeenCalledWith({
+		...STORAGE.limits,
+		sendMaxFileBytes: 50 * MiB,
+	});
+	expect(wrapper.text()).toContain(en.admin.storageSaved);
+});
+
+test('a refused file limit shows an error, not "saved"', async () => {
+	admin.listUsers.mockResolvedValue([]);
+	admin.listInvites.mockResolvedValue([]);
+	admin.setStorageLimits.mockRejectedValue(
+		Object.assign(new Error('V-IP'), { code: 'V-IP' })
+	);
+	const { wrapper } = await mountView(AdminView, '/home', { locale: 'de' });
+	await flushPromises();
+	expect(wrapper.text()).toContain(de.admin.storageTitle);
+	await wrapper.find('form[data-testid=storage-form]').trigger('submit');
+	await flushPromises();
+	expect(wrapper.text()).toContain(de.errors.generic);
+	expect(wrapper.text()).not.toContain(de.admin.storageSaved);
 });
 
 test('password reset link dialog states that the master password is not affected', async () => {
