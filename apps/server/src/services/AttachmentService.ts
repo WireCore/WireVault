@@ -50,7 +50,7 @@ export const ownerOf = (vault: {
 		: { type: 'user', id: vault.ownerUserId! };
 
 /// Once more on a deadlock or write conflict (the `chargeStorage` contract).
-async function retried<T>(run: () => Promise<T>) {
+export async function retried<T>(run: () => Promise<T>) {
 	try {
 		return await run();
 	} catch (error) {
@@ -396,14 +396,22 @@ export async function recountStorage(owner: StorageOwner) {
 }
 
 /// The blob ids of `ids` that a record names, with whether that record is
-/// older than `before`. Send blobs (task 5) live in the same store and must
-/// be added here, or the sweep deletes them.
+/// an attachment older than `before` (the missing-file count is for
+/// attachments). Send and submission blobs live in the same store: they are
+/// named too, or the sweep would delete them.
 async function namedBlobIds(ids: string[], before: Date) {
-	const rows = await prisma.attachment.findMany({
-		where: { blobId: { in: ids } },
-		select: { blobId: true, createdAt: true },
-	});
-	return new Map(rows.map((r) => [r.blobId, r.createdAt < before]));
+	const where = { blobId: { in: ids } };
+	const select = { blobId: true, createdAt: true };
+	const [attachments, sends, submissions] = await Promise.all([
+		prisma.attachment.findMany({ where, select }),
+		prisma.send.findMany({ where, select }),
+		prisma.sendSubmission.findMany({ where, select }),
+	]);
+	return new Map([
+		...sends.map((r) => [r.blobId, false] as const),
+		...submissions.map((r) => [r.blobId, false] as const),
+		...attachments.map((r) => [r.blobId, r.createdAt < before] as const),
+	]);
 }
 
 const SWEEP_CHUNK = 1000;

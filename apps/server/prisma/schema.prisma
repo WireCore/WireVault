@@ -73,6 +73,8 @@ model User {
   wcSeatRefusals   WcSeatRefusal[]
   serviceTokens    ServiceToken[]
   desktopCodes     DesktopConnectCode[]
+  sends            Send[]
+  sendRequests     SendRequest[]
 
   @@unique([email])
   @@index([serviceOrgId])
@@ -810,4 +812,81 @@ model SsoProvider {
   providerId     String  @unique @db.VarChar(191)
   organizationId String?
   domain         String  @db.Text
+}
+
+/// A Send (phase 6): a text (`kind` `text`, one block) or a file sealed in
+/// the client under a key that only the link's fragment holds. The sealed
+/// stream is in the file store under `blobId`; `size` is its stored size,
+/// counted against the owner's send quota. With a password, `kdfSalt` and
+/// `kdfParams` derive the password key and `proofHash` is the SHA-256 of
+/// the client's proof. `views` counts the opens, at most `maxViews`.
+model Send {
+  id         String   @id @db.Char(36)
+  ownerId    String
+  owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  kind       String   @db.VarChar(8)
+  blobId     String   @unique @db.Char(36)
+  size       Int
+  meta       String   @db.Text
+  kdfSalt    Bytes?   @db.Binary(16)
+  kdfParams  Json?
+  proofHash  Bytes?   @db.Binary(32)
+  expiresAt  DateTime
+  maxViews   Int?
+  views      Int      @default(0)
+  hideSender Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([ownerId])
+  @@index([expiresAt])
+}
+
+/// A one-time download token of an opened Send, by its SHA-256. `usedAt`
+/// is set when the download starts; the row goes when it ends. No foreign
+/// key: a used-up Send is deleted only once no token holds it.
+model SendToken {
+  hash      Bytes     @id @db.Binary(32)
+  sendId    String    @db.Char(36)
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  @@index([sendId])
+}
+
+/// A Reverse Send request: someone without an account submits into it.
+/// `privateKey` is the request's private X25519 key sealed with the key of
+/// the target vault (`wirevault/send-request/v1`), `publicKeyHash` the
+/// SHA-256 of its public key, which only the link's fragment holds. No
+/// foreign key on `vaultId`: the write access to it is checked on use.
+model SendRequest {
+  id             String           @id @db.Char(36)
+  ownerId        String
+  owner          User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  vaultId        String           @db.Char(36)
+  privateKey     String           @db.Text
+  publicKeyHash  Bytes            @db.Binary(32)
+  expiresAt      DateTime
+  maxSubmissions Int              @default(1)
+  submissions    Int              @default(0)
+  createdAt      DateTime         @default(now())
+  entries        SendSubmission[]
+
+  @@index([ownerId])
+  @@index([expiresAt])
+}
+
+/// A submission into a request: the sealed stream under `blobId` (counted
+/// against the requester's send quota), the content key wrapped to the
+/// request's public key and the sealed metadata.
+model SendSubmission {
+  id        String      @id @db.Char(36)
+  requestId String      @db.Char(36)
+  request   SendRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  blobId    String      @unique @db.Char(36)
+  size      Int
+  key       String      @db.Text
+  meta      String      @db.Text
+  createdAt DateTime    @default(now())
+
+  @@index([requestId])
 }

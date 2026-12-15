@@ -18,6 +18,7 @@ test('GET /api/v1/instance reports setup, invite, the mail flag and the attachme
 		mail: false,
 		require2fa: false,
 		attachmentMaxFileBytes: 25 * 1024 * 1024,
+		sendMaxFileBytes: 25 * 1024 * 1024,
 	});
 
 	prismaMock.user.count.mockResolvedValueOnce(3);
@@ -28,6 +29,7 @@ test('GET /api/v1/instance reports setup, invite, the mail flag and the attachme
 		mail: false,
 		require2fa: false,
 		attachmentMaxFileBytes: 25 * 1024 * 1024,
+		sendMaxFileBytes: 25 * 1024 * 1024,
 	});
 });
 
