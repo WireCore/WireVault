@@ -3857,6 +3857,31 @@ Without a session (the recipient of a Send, the submitter of a request):
 - The orphan sweep keeps Send and submission files (it names them like
   attachment files).
 
+#### What the web app does (Send)
+
+- **Public pages.** The server answers `GET /s/<id>` and `GET /r/<id>` with
+  `send.html`, a page of its own (built apart from the vault app, with its
+  own small worker): no store, session, sync or IndexedDB, fetches with
+  `credentials: 'omit'` and only to `/api/v1/public/*`. CSP and
+  `Referrer-Policy: no-referrer` as for every page.
+- **The fragment** is read once at start and the address is replaced
+  without it (`history.replaceState`) before anything else runs; the key
+  lives in memory only and never goes into a request.
+- **Metadata JSON:** a Send `{ title, name?, type? }`; a submission
+  `{ kind: "text" | "file", name?, type? }`. A downloaded file is offered as
+  `application/octet-stream` after the block reader's `finish`, never shown.
+- **A request link** is checked first: SHA-256 of the fragment's public key
+  must equal the request's `publicKeyHash`.
+- **Intake:** each submission becomes a `note` in the request's vault: the
+  text in `notes` (a text above 60 000 UTF-8 bytes becomes `text.txt`), a
+  file as an attachment, sealed again under a new file key and attachment
+  id. The item JSON carries `sendSubmission: "<submission id>"` (an unknown
+  key, kept by every client); intake finds an existing note by it, so a
+  failed acknowledgement retried makes no second note. The acknowledgement
+  comes only once the note (and its file) is on the server.
+- **Limits of the owner's list:** a Send's title is sealed under a key the
+  owner does not keep, so the list shows kind, size, expiry and views only.
+
 ### Attachments
 
 - Each attachment has its own random 32-byte file key; the file is a block

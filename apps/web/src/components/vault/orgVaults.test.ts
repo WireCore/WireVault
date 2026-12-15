@@ -112,6 +112,7 @@ async function mountVault() {
 				'settings',
 				'health',
 				'transfer',
+				'sends',
 				'admin',
 				'login',
 				'unlock',
