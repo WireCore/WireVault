@@ -173,6 +173,8 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			await requireAdmin(request);
+			// Raising the quotas is a disk lever: like require-2fa.
+			await requireFreshUser(request);
 			await setStorageLimits(request.body);
 			return reply.status(204).send();
 		}

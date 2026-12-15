@@ -8,10 +8,12 @@ import {
 import {
 	DeleteObjectCommand,
 	GetObjectCommand,
+	HeadBucketCommand,
 	HeadObjectCommand,
 	type S3Client,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
+import { ConfigError } from 'lib/config';
 import {
 	assertBlobId,
 	BlobNotFoundError,
@@ -43,6 +45,36 @@ const notFound = (error: unknown): never => {
 		? new BlobNotFoundError()
 		: error;
 };
+
+/// The start check of the s3 driver: `HeadBucket` with a 5 s timeout. An
+/// answer with a 4xx status (no such bucket, wrong key, no access) is a
+/// `ConfigError`; no answer or a 5xx only warns, so that a briefly
+/// unreachable S3 does not stop the server from starting.
+export async function checkBucket(
+	client: S3Client,
+	bucket: string,
+	endpoint: string
+): Promise<void> {
+	try {
+		await client.send(new HeadBucketCommand({ Bucket: bucket }), {
+			abortSignal: AbortSignal.timeout(5000),
+		});
+	} catch (error) {
+		const { name, $metadata } = error as {
+			name?: string;
+			$metadata?: { httpStatusCode?: number };
+		};
+		const status = $metadata?.httpStatusCode ?? 0;
+		if (status >= 400 && status < 500) {
+			throw new ConfigError(
+				`S3_BUCKET ${bucket} at ${endpoint} cannot be used: ${name} (${status})`
+			);
+		}
+		process.stderr.write(
+			`warning: S3_BUCKET ${bucket} at ${endpoint} did not answer: ${name}\n`
+		);
+	}
+}
 
 /// Blobs as objects in `bucket`, the object key is the id. Uploads stream
 /// through `@aws-sdk/lib-storage` (multipart for unknown lengths); an

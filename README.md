@@ -66,6 +66,14 @@ docker compose exec wirevault_dev sh -c 'cd /workspace && npm test && npm run te
 docker compose exec wirevault_dev sh -c 'cd /workspace && cargo test -p wirevault-core'
 ```
 
+The S3 half of the file store tests (`apps/server/test/integration/blobStore.int.test.ts`) needs the S3 server of the profile `s3` (Versity Gateway); without it those tests skip with a message. With `S3_TEST_REQUIRED=1` they fail instead of skipping (for CI jobs that start the profile). Stop the container afterwards:
+
+```bash
+docker compose --profile s3 up -d wirevault_s3
+docker compose exec -e S3_TEST_REQUIRED=1 wirevault_dev sh -c 'cd /workspace && npm run test:int -w @wirevault/server'
+docker compose --profile s3 stop wirevault_s3
+```
+
 The desktop app (`apps/desktop`, Tauri) needs WebKitGTK, which only the desktop container has. Its crate is not in Cargo's `default-members`: in `wirevault_dev`, run `cargo test` and `cargo clippy` without `--workspace`. Build and test it in the desktop container (never beside another heavy step):
 
 The service depends on the E2E database (`wirevault_e2e_db`, for the desktop E2E), and `run` starts it and leaves it running. Steps without the database take `--no-deps`; stop it after an E2E run with `docker stop wirevault_e2e_db`.

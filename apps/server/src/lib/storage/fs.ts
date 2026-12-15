@@ -2,7 +2,7 @@
 /* eslint-disable security/detect-non-literal-fs-filename */
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, mkdir, open, rename, rm, stat } from 'node:fs/promises';
+import { access, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { ConfigError } from 'lib/config';
@@ -13,8 +13,10 @@ import {
 	type BlobStore,
 } from './index';
 
+// ELOOP: a symlink where a blob should be (`O_NOFOLLOW`) counts as missing.
 const notFound = (error: unknown): never => {
-	throw (error as { code?: string }).code === 'ENOENT'
+	const { code } = error as { code?: string };
+	throw code === 'ENOENT' || code === 'ELOOP'
 		? new BlobNotFoundError()
 		: error;
 };
@@ -22,7 +24,8 @@ const notFound = (error: unknown): never => {
 /// Blobs as files below `root`, fanned out by the first four hex digits
 /// (`ab/cd/<uuid>`), files 0600 and directories 0700. A write goes to a temp
 /// file in the target directory, is fsynced and then renamed: a blob is
-/// either complete or not there. Fails with a `ConfigError` if `root` cannot
+/// either complete or not there. Symlinks are never followed: reads open with
+/// `O_NOFOLLOW`, `size` uses `lstat`, `delete` unlinks. Fails with a `ConfigError` if `root` cannot
 /// be created or written.
 export async function fsStore(root: string): Promise<BlobStore> {
 	try {
@@ -49,10 +52,22 @@ export async function fsStore(root: string): Promise<BlobStore> {
 			const handle = await open(temp, 'wx', 0o600);
 			let size = 0;
 			try {
-				for await (const chunk of stream as AsyncIterable<Buffer>) {
+				for await (const chunk of stream as AsyncIterable<unknown>) {
+					// A string chunk would be counted in UTF-16 units.
+					if (!(chunk instanceof Uint8Array)) {
+						throw new TypeError('blob stream must yield bytes');
+					}
 					size += chunk.length;
 					if (size > maxBytes) throw new BlobTooLargeError();
-					await handle.write(chunk);
+					// `write` may write less than asked: loop until all is out.
+					for (let done = 0; done < chunk.length;) {
+						const { bytesWritten } = await handle.write(
+							chunk,
+							done
+						);
+						if (bytesWritten === 0) throw new Error('short write');
+						done += bytesWritten;
+					}
 				}
 				await handle.sync();
 				await handle.close();
@@ -69,7 +84,10 @@ export async function fsStore(root: string): Promise<BlobStore> {
 		},
 
 		async get(id: string) {
-			const handle = await open(path(id), 'r').catch(notFound);
+			const handle = await open(
+				path(id),
+				constants.O_RDONLY | constants.O_NOFOLLOW
+			).catch(notFound);
 			return handle.createReadStream();
 		},
 
@@ -78,7 +96,9 @@ export async function fsStore(root: string): Promise<BlobStore> {
 		},
 
 		async size(id: string) {
-			return (await stat(path(id)).catch(notFound)).size;
+			const stats = await lstat(path(id)).catch(notFound);
+			if (!stats.isFile()) throw new BlobNotFoundError();
+			return stats.size;
 		},
 	};
 }

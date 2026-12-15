@@ -201,6 +201,16 @@ test('PUT storage: 401 signed out, 403 A-NATR for a non-admin', async () => {
 	expect(prismaMock.instanceSetting.upsert).not.toHaveBeenCalled();
 });
 
+test('PUT storage needs a fresh session: 403 A-RA after ten minutes', async () => {
+	loginAs('admin-1', { role: 'admin', sessionAgeMs: 11 * 60 * 1000 });
+	const response = await call('PUT', '/api/v1/admin/settings/storage', {
+		payload: LIMITS,
+	});
+	expect(response.statusCode).toBe(403);
+	expect(response.json().code).toBe('A-RA');
+	expect(prismaMock.instanceSetting.upsert).not.toHaveBeenCalled();
+});
+
 test('PUT storage stores all four limits', async () => {
 	loginAs('admin-1', { role: 'admin' });
 	const limits = { ...LIMITS, sendMaxFileBytes: 100 * MiB };

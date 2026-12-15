@@ -57,37 +57,28 @@ services:
             - cargo_registry:/usr/local/cargo/registry
             - cargo_target:/workspace/target
 
-    # S3 for the file store (STORAGE_DRIVER=s3), for the S3 tests in
+    # S3 for the file store (STORAGE_DRIVER=s3): Versity Gateway with its
+    # posix backend, for the S3 tests in
     # apps/server/test/integration/blobStore.int.test.ts. Not started by
     # `docker compose up`; stop it after use (little RAM):
-    # docker compose --profile s3 up -d wirevault_minio
-    # Creates the bucket `wirevault` on start. Data lives in the container only.
-    wirevault_minio:
-        # MinIO no longer publishes pullable images (quay.io and Docker Hub
-        # refuse); this tag works where the image is already present
-        # (RELEASE.2025-09-07T16-13-09Z, with `mc`).
-        image: quay.io/minio/minio:latest
-        pull_policy: never
-        container_name: wirevault_minio
+    # docker compose --profile s3 up -d wirevault_s3
+    # The bucket `wirevault` is a top-level directory, created on start. Data
+    # lives in the container only. Reached as `s3` (also without `_`).
+    wirevault_s3:
+        image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+        container_name: wirevault_s3
         profiles: [s3]
         mem_limit: 256m
-        # MinIO refuses host names with `_`: reach it as `minio`.
         networks:
             default:
-                aliases: [minio]
+                aliases: [s3]
         environment:
-            MINIO_ROOT_USER: wirevault
-            MINIO_ROOT_PASSWORD: wirevault-minio
+            ROOT_ACCESS_KEY: wirevault
+            ROOT_SECRET_KEY: wirevault-s3
         entrypoint:
             - sh
             - -c
-            - |
-                minio server /data --quiet &
-                pid=$$!
-                trap 'kill $$pid' TERM INT
-                until mc alias set local http://127.0.0.1:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do sleep 1; done
-                mc mb --ignore-existing local/wirevault
-                wait $$pid
+            - mkdir -p /data/wirevault && exec versitygw --port :9000 posix /data
 
     # Browser tests. Not started by `docker compose up`; do not run it next to
     # heavy builds in wirevault_dev (little RAM):

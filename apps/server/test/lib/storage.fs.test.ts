@@ -1,11 +1,25 @@
-import { chmodSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs';
+import { open } from 'node:fs/promises';
+import { buffer } from 'node:stream/consumers';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { fsStore } from '../../src/lib/storage/fs';
 import { ConfigError } from '../../src/lib/config';
-import { BlobTooLargeError, type BlobStore } from '../../src/lib/storage';
+import {
+	BlobNotFoundError,
+	BlobTooLargeError,
+	type BlobStore,
+} from '../../src/lib/storage';
 
 let root: string;
 let store: BlobStore;
@@ -77,4 +91,54 @@ test('an unwritable STORAGE_PATH is a config error naming the path', async () =>
 		new ConfigError(`STORAGE_PATH ${path} is not writable`)
 	);
 	chmodSync(dir, 0o700);
+});
+
+test('short writes are continued until every byte is on disk', async () => {
+	// FileHandle.prototype.write, limited to 2 bytes per call.
+	const probe = await open(join(root, 'probe'), 'w');
+	const proto = Object.getPrototypeOf(probe) as {
+		write: (...args: unknown[]) => Promise<{ bytesWritten: number }>;
+	};
+	await probe.close();
+	const original = proto.write;
+	const spy = vi.spyOn(proto, 'write').mockImplementation(function (
+		this: unknown,
+		chunk: unknown,
+		offset: unknown
+	) {
+		const data = chunk as Buffer;
+		const from = (offset as number | undefined) ?? 0;
+		return original.call(this, data, from, Math.min(2, data.length - from));
+	});
+	try {
+		const { id, size } = await store.put(
+			Readable.from([Buffer.from('abcdefg')]),
+			10
+		);
+		expect(size).toBe(7);
+		expect((await buffer(await store.get(id))).toString()).toBe('abcdefg');
+		expect(spy.mock.calls.length).toBeGreaterThanOrEqual(4);
+	} finally {
+		spy.mockRestore();
+	}
+});
+
+test('a stream of strings is refused, not counted in UTF-16 units', async () => {
+	await expect(store.put(Readable.from(['äöü']), 10)).rejects.toThrow(
+		'blob stream must yield bytes'
+	);
+	expect(files()).toEqual([]);
+});
+
+test('a symlink in place of a blob is never followed', async () => {
+	const id = 'a1b2c3d4-0000-4000-8000-000000000000';
+	const target = join(root, 'secret');
+	writeFileSync(target, 'not a blob');
+	mkdirSync(join(root, 'a1', 'b2'), { recursive: true });
+	symlinkSync(target, join(root, 'a1', 'b2', id));
+	await expect(store.get(id)).rejects.toBeInstanceOf(BlobNotFoundError);
+	await expect(store.size(id)).rejects.toBeInstanceOf(BlobNotFoundError);
+	await store.delete(id);
+	expect(statSync(target).size).toBe(10);
+	expect(files()).toEqual(['secret']);
 });

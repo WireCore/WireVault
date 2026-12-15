@@ -266,7 +266,15 @@ the log names the file, never its content.
 random names (UUIDs), never under their file names. With `fs` (the default)
 they lie in the `files` volume, which the image prepares for its `node` user;
 a `STORAGE_PATH` of your own must be writable by uid 1000. With `s3` they go
-into `S3_BUCKET` instead: create the bucket first, the server does not.
+into `S3_BUCKET` instead: create the bucket first, the server does not. At
+start the server checks the bucket (`HeadBucket`): an error answer (no such
+bucket, wrong key, no access) aborts the start, an S3 that does not answer
+only logs a warning. Give the bucket a lifecycle rule that aborts incomplete
+multipart uploads after one day (`AbortIncompleteMultipartUpload`,
+`DaysAfterInitiation: 1`): an upload that fails is aborted by the server, but
+if that abort request itself fails, the parts stay in the bucket and use (and
+on AWS bill) space. Any S3 service works; the repository's tests use Versity
+Gateway (compose profile `s3`).
 
 The instance admin sets the limits in the admin area under "File storage"
 (defaults in brackets): largest Send file (25 MiB, at most 100 MiB), Send
