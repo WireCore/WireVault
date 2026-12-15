@@ -80,6 +80,9 @@ pub struct ItemDto {
     pub revision: u32,
     pub deleted_at: Option<String>,
     pub purged_at: Option<String>,
+    /// Oldest first (`attachment.rs`).
+    #[serde(default)]
+    pub attachments: Vec<crate::attachment::AttachmentDto>,
 }
 
 #[derive(Deserialize)]

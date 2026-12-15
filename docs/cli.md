@@ -114,6 +114,7 @@ wirevault inject -i config.yml.tpl -o config.yml
 
 wirevault item list [--json]
 wirevault item get "wv://Private/Mail" [--json]
+wirevault item attachment get "wv://Private/Mail" cert.pem -o cert.pem
 wirevault item create --vault Private --type login --title Mail \
     --field username=me@example.com --field password=-
 wirevault item edit "wv://Private/Mail" --field password=-

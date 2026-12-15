@@ -623,6 +623,37 @@ impl Api {
         }
     }
 
+    /// A `GET` whose 2xx body is read as it comes (a file). A `401` is
+    /// [`Error::SignedOut`], other refusals [`Error::Http`].
+    pub fn download(&self, path: &str) -> Result<ureq::Body, Error> {
+        let url = format!("{}{path}", self.server);
+        let failed = |e: &dyn fmt::Display| Error::Other(format!("GET {url} failed: {e}"));
+        let mut request = ureq::http::Request::builder().method("GET").uri(&url);
+        if let Some(token) = &self.token {
+            request = request.header("authorization", format!("Bearer {}", token.as_str()));
+        }
+        let response = self
+            .agent
+            .run(request.body(()).map_err(|e| failed(&e))?)
+            .map_err(|e| failed(&e))?;
+        let status = response.status().as_u16();
+        let mut body = response.into_body();
+        match status {
+            200..=299 => Ok(body),
+            401 => Err(Error::SignedOut(
+                "the session has ended; run `wirevault login`".into(),
+            )),
+            _ => Err(http_error(
+                status,
+                &body
+                    .with_config()
+                    .limit(64 * 1024)
+                    .read_to_string()
+                    .unwrap_or_default(),
+            )),
+        }
+    }
+
     /// [`Api::call`] with a JSON answer.
     pub fn json<T: DeserializeOwned>(
         &self,

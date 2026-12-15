@@ -119,6 +119,30 @@ fn an_unlocked_app_is_chosen_and_read_from() {
 }
 
 #[test]
+fn the_desktop_mode_cannot_download_an_attachment_exit_6_and_no_file() {
+    let home = home("attachment");
+    let reads = app(&home, true);
+    let out = home.join("cert.pem");
+    let refused = wirevault(
+        &home,
+        &[
+            "item",
+            "attachment",
+            "get",
+            "wv://Private/Mail",
+            "cert.pem",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_eq!(refused.status.code(), Some(6), "{}", text(&refused.stderr));
+    assert!(text(&refused.stderr).contains("--mode standalone"));
+    assert!(!out.exists());
+    assert!(reads.try_recv().is_err());
+}
+
+#[test]
 fn a_locked_app_is_passed_over_unless_forced_then_exit_4_with_the_hint() {
     let home = home("locked");
     app(&home, false);

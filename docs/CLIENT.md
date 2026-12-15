@@ -2832,7 +2832,16 @@ session.
   `sshKey` its public key, the private key only with `--reveal-private`.
   In the desktop mode each value is an approved `read` of the app (a
   `totp` as its current code), and `--reveal-private` on an item with an
-  SSH key is exit code 6.
+  SSH key is exit code 6. Standalone and token mode also list the item's
+  attachments (name, size, id; never the content or the file key).
+- **`wirevault item attachment get <wv://vault/item> <name|id> -o <file>
+  [--force]`** writes one attachment to a file (mode 0600), in the
+  standalone and the token mode (automation accounts may download). The id
+  wins; a name must be unique (`ambiguous`, exit code 5). An existing file
+  needs `--force`. The file is opened block by block into a temp file beside
+  the target and renamed over it after the reader's `finish()`; a stream
+  that stops early or does not open leaves no file (exit code 1). The
+  desktop mode cannot transfer files over its socket: exit code 6.
 - **Writing** (`item create`, `item edit`, `item delete`) works in the
   standalone mode only: the desktop mode is exit code 6 ("writing is not
   available through the desktop app; use `--mode standalone`"), as is the

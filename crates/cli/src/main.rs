@@ -21,6 +21,7 @@
 
 mod agent;
 mod api;
+mod attachment;
 mod breach;
 mod config;
 mod desktop;
@@ -245,6 +246,27 @@ enum ItemCommand {
         #[arg(long)]
         yes: bool,
     },
+    /// The attachments of an item.
+    #[command(subcommand)]
+    Attachment(AttachmentCommand),
+}
+
+#[derive(Subcommand)]
+enum AttachmentCommand {
+    /// Writes an attachment of an item, e.g. `wv://Vault/Item cert.pem`, to
+    /// a file (mode 0600), whole or not at all (standalone or token mode;
+    /// the desktop mode cannot transfer files).
+    Get {
+        reference: String,
+        /// The attachment's name or id; an id wins, a name must be unique.
+        attachment: String,
+        /// The file to write.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Replaces an existing file.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Args)]
@@ -445,6 +467,20 @@ fn standalone(command: Command, insecure_http: bool, mode: Option<Mode>) -> Resu
         Command::Item(ItemCommand::Delete { reference, yes }) => {
             item_write::delete(&config, &reference, yes, mode)
         }
+        Command::Item(ItemCommand::Attachment(AttachmentCommand::Get {
+            reference,
+            attachment,
+            output,
+            force,
+        })) => attachment::get(
+            &config,
+            &reference,
+            &attachment,
+            &output,
+            force,
+            insecure_http,
+            mode,
+        ),
         Command::Generate(args) => generate::generate(
             args.passphrase.then(|| PassphraseOptions {
                 words: args.words,
