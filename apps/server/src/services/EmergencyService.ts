@@ -226,7 +226,9 @@ export async function invite(
 		// Serializes the owner's invitations (404 K-NF without keys).
 		await lockUserKey(tx, ownerId);
 		const recent = await tx.auditEvent.count({
+			// `orgId` null: the `(orgId, createdAt)` index serves the count.
 			where: {
+				orgId: null,
 				actorUserId: ownerId,
 				action: 'emergency.invite',
 				createdAt: { gt: new Date(Date.now() - DAY_MS) },
@@ -655,7 +657,8 @@ export async function takeover(
 	id: string,
 	input: { challengeId: string; tag: string; password: Wrap }
 ) {
-	assertTakeover(
+	// The owner never changes: the transaction needs no read before its locks.
+	const { ownerId } = assertTakeover(
 		await prisma.emergencyContact.findUnique({ where: { id } }),
 		userId
 	);
@@ -667,11 +670,17 @@ export async function takeover(
 	);
 	const request = authRequest.getStore();
 	const ended = await prisma.$transaction(async (tx) => {
-		const found = await tx.emergencyContact.findUnique({ where: { id } });
-		if (!found) throw notFound();
-		// The owner's key row before the contact, as in `putWraps`.
-		const key = await lockUserKey(tx, found.ownerId);
-		const c = assertTakeover(await lockContact(tx, id), userId);
+		// Locks first, the owner's key row before the contacts (as in
+		// `putWraps`): under REPEATABLE READ the first plain read starts the
+		// snapshot, so every check below sees what committed before the locks
+		// (a revoke, a grant, an invitation).
+		const key = await lockUserKey(tx, ownerId);
+		await tx.$queryRaw`
+			SELECT id FROM EmergencyContact WHERE ownerId = ${ownerId} FOR UPDATE`;
+		const c = assertTakeover(
+			await tx.emergencyContact.findUnique({ where: { id } }),
+			userId
+		);
 		// A challenge made for a key that is no longer the active one.
 		if (key.keyId !== keyId) {
 			throw new HttpError(403, ErrorCodes.KEY_PROOF_FAILED);
@@ -689,9 +698,6 @@ export async function takeover(
 			data: { privateWrap: DROPPED_WRAP },
 		});
 		// This contact is used up; every other one of the owner ends too.
-		await tx.$queryRaw`
-			SELECT id FROM EmergencyContact
-			WHERE ownerId = ${c.ownerId} AND state <> 'revoked' FOR UPDATE`;
 		const open = await tx.emergencyContact.findMany({
 			where: { ownerId: c.ownerId, state: { not: 'revoked' } },
 		});
