@@ -3973,11 +3973,14 @@ rotation/items` must carry `attachments` with exactly these ids, each
   recipient opens it with the sender's public key, so a grant that someone
   else made does not open (`Decrypt`).
 - **Where `senderPublic` comes from:** the sharer's public key from the
-  server's key routes, checked by the client against a key it already
-  trusts, as the existing flows do: a membership key it opened through the
-  org key chain, or an account key it has pinned or compared by
-  [fingerprint](#fingerprint). Never the key the grant record itself names:
-  a server could wrap its own item key from its own key pair.
+  server's key routes (the member list of the item's org for a membership
+  key, `GET /people` for an account key), picked by the grant's
+  `createdBy` and `senderKeyId`. Never the key the grant record itself
+  names. The clients trust these lists as they trust the member list
+  everywhere else (D38): there is no pinned-key store, and a server that
+  lies about a listed key could forge a grant, as it could a team or vault
+  grant. The web app shows the sharer's [fingerprint](#fingerprint) to
+  compare (T7). Details: [Shared with me](#shared-with-me-sync).
 - Core `wrap_item_grant` / `unwrap_item_grant`; `core-wasm` `wrapItemGrant`,
   `unwrapItemGrant`.
 
@@ -4029,13 +4032,15 @@ RO-VER` otherwise) wrapped with `wv1.x25519a-xc20p` from the sharer's
   `granteeKeyId`. Another key id is `409 M-VER` (a membership key), `K-VER`
   (an account key) or `RO-VER` (a team key); a stale team key is `409
 RO-ORD`, a recipient without a key `409 M-NK`, `T-NK` or `404 K-NF`.
-- `grantId` is a UUIDv4. One grant per grantee and item (`409 G-EX`).
+- `grantId` is a UUIDv4. One grant per grantee and item (`409 G-EX`). An
+  item in the trash is not shared (`404 IT-NF`): grants do not reach it
+  until it is restored.
 
 #### Shared with me (sync)
 
 `GET /api/v1/sync` gains `shared[]`: the items shared with the caller
 through grants, but none of a vault the caller sees anyway. Each is the item
-row (as in `items[]`, with `attachments`) plus `orgId` (its vault's org,
+row (as in `items[]`, with `attachments`, without `keyStale`) plus `orgId` (its vault's org,
 `null` for a private vault), `role` (the best of its grants) and `grants[]`:
 `{ id, granteeType, granteeId, granteeKeyId, role, keyVersion, envelope,
 senderType, senderKeyId, createdBy }`. Items of the caller's own vaults
@@ -4056,20 +4061,26 @@ version) that names one of its own keys and opens:
   (only without one) the account key of `createdBy` in `GET /people`; in
   both cases only with the key id `senderKeyId`. These lists are trusted as
   the member list is everywhere else (D38): a server that lies about a key
-  there could also hand out its own team or vault grants; the web app shows
-  fingerprints to compare. A grant that someone else wrapped does not open
+  there could also hand out its own team or vault grants. There is no
+  pinned-key store; the web app shows the sharer's fingerprint to compare
+  (T7). A grant that someone else wrapped does not open
   (`Decrypt`), the item is left out.
 - Shared items sit in "Shared with me", not in a vault. A `write` grantee
   edits online only (the desktop app's offline queue keeps the own vaults);
   the browser extension offers them to forms like any other item.
+- Offline (extension cache, desktop offline mode) the member list and
+  `/people` are not at hand: shared items stay out until the next online
+  sync. Safe, if surprising.
 
 #### Rotation of one item
 
 A revoke marks the item `keyStale`; so does a change of a key one of its
 grants is wrapped to or from: a member leaving the org, going dormant or
 rotating their membership key, a team member who held the team key leaving
-the team (also a team key that goes stale or is dropped), an account key
-rotation or recovery of a grantee, sharer or owner. The next client with
+the team (also a team key that goes stale, rotates or is dropped), an account key
+rotation or recovery of a grantee, sharer or owner, and the deletion of an
+org (local or by WireCloud) through which owner and grantee of a private
+item shared an org. The next client with
 `manage` on the vault gives the item a new key, unless the vault is stale
 or rotates itself (a vault rotation gives every item a new key and carries
 its grants along):
@@ -4082,7 +4093,9 @@ its grants along):
 - `recipients[]`: `{ granteeType, granteeId, role, keyId, publicKey }`, the
   grantees whose grants still count (above), each with its current key; the
   others lose their grant with the old key. A stale team key among them is
-  `409 RO-ORD` (the team rotates first).
+  `409 RO-ORD` (the team rotates first). This holds for a vault rotation
+  too: a page of pending items with a grant to a stale team waits (`409
+RO-ORD`) until that team's key has rotated.
 - The entry is a [rotation](#rotation) entry under the vault's current key
   (`vaultKeyVersion`; `409 RO-VER` for another, or while the item still waits
   for a running vault rotation), with a higher `itemKeyVersion`, the data,
@@ -4112,8 +4125,9 @@ its grants along):
 - The trusted person opens it with the owner's public key. For `takeover` the
   opened key must also belong to that public key (`KeyMismatch` otherwise).
   The owner's public key comes from the server's key routes and is checked
-  like `senderPublic` for item grants (pinned or compared by
-  [fingerprint](#fingerprint)), never taken from the wrap record alone.
+  like `senderPublic` for item grants (D38 level, its
+  [fingerprint](#fingerprint) shown to compare), never taken from the wrap
+  record alone.
 - The waiting period is enforced by the server, not by the cryptography.
 - Core `wrap_emergency_vault_key`, `unwrap_emergency_vault_key`,
   `wrap_emergency_account_key`, `unwrap_emergency_account_key`; `core-wasm`
