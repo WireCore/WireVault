@@ -1,3 +1,4 @@
+import type { BlockKind } from '@wirevault/core-wasm';
 import type { FileStreamApi } from '../crypto/cryptoApi';
 import { apiFetch, apiStream } from './http';
 
@@ -95,16 +96,18 @@ export async function forEachBlock(
 
 /// Seals `source` (`size` bytes) as the block stream of `objectId` under
 /// `key`. `progress` gets the share done (0 to 1). A source that turns out
-/// longer or shorter than `size` fails (`FILE_CHANGED`).
+/// longer or shorter than `size` fails (`FILE_CHANGED`). `kind` `send` for
+/// Sends and submissions.
 export async function sealStream(
 	streams: FileStreamApi,
 	key: number,
 	objectId: string,
 	source: ReadableStream<Uint8Array>,
 	size: number,
-	progress?: (done: number) => void
+	progress?: (done: number) => void,
+	kind: BlockKind = 'attachment'
 ): Promise<Blob> {
-	const id = await streams.fileWriterOpen(key, 'attachment', objectId);
+	const id = await streams.fileWriterOpen(key, kind, objectId);
 	const parts: Uint8Array<ArrayBuffer>[] = [];
 	let read = 0;
 	try {
@@ -138,9 +141,10 @@ export async function openStream(
 	key: number,
 	objectId: string,
 	source: ReadableStream<Uint8Array>,
-	progress?: (bytes: number) => void
+	progress?: (bytes: number) => void,
+	kind: BlockKind = 'attachment'
 ): Promise<Uint8Array<ArrayBuffer>[]> {
-	const id = await streams.fileReaderOpen(key, 'attachment', objectId);
+	const id = await streams.fileReaderOpen(key, kind, objectId);
 	const parts: Uint8Array<ArrayBuffer>[] = [];
 	const open = async (sealed: Uint8Array) =>
 		parts.push(

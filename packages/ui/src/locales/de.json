@@ -126,7 +126,9 @@
 		"FILE_CHANGED": "Die Datei hat sich beim Lesen geändert. Versuche es erneut.",
 		"IG-RCP": "Diese Person oder dieses Team kann den Eintrag nicht bekommen.",
 		"IG-LIM": "Dieser Eintrag ist schon mit der höchsten Zahl an Personen und Teams geteilt (100).",
-		"SHARE_RECIPIENT": "Der Schlüssel des Empfängers ist nicht verfügbar. Lade die Seite neu und versuche es noch einmal."
+		"SHARE_RECIPIENT": "Der Schlüssel des Empfängers ist nicht verfügbar. Lade die Seite neu und versuche es noch einmal.",
+		"SN-GONE": "Diesen Send oder diese Anfrage gibt es nicht mehr.",
+		"INTAKE_PENDING": "Die Notiz wartet, bis deine Offline-Änderungen gesendet sind. Übernimm die Einreichung danach noch einmal."
 	},
 	"templates": {
 		"login": {

@@ -7,6 +7,7 @@ await vi.hoisted(async () => {
 	const root = mkdtempSync(join(tmpdir(), 'wirevault-web-'));
 	mkdirSync(join(root, 'assets'));
 	writeFileSync(join(root, 'index.html'), '<div id="app"></div>');
+	writeFileSync(join(root, 'send.html'), '<div id="send"></div>');
 	writeFileSync(
 		join(root, 'assets', 'x.wasm'),
 		new Uint8Array([0, 97, 115, 109])
@@ -72,4 +73,22 @@ test('CSP allows wasm and same-origin workers only', async () => {
 	// Image previews of attachments are object URLs.
 	expect(csp).toContain("img-src 'self' data: blob:");
 	expect(csp).not.toContain('unsafe-inline');
+});
+
+test('Send and request links get the small send page, with CSP and no referrer', async () => {
+	for (const url of [
+		'/s/1b4e28ba-2fa1-4d2b-883f-0016d3cca427',
+		'/r/1b4e28ba-2fa1-4d2b-883f-0016d3cca427?x=1',
+	]) {
+		const r = await call('GET', url);
+		expect(r.statusCode).toBe(200);
+		expect(r.body).toContain('<div id="send">');
+		expect(r.headers['referrer-policy']).toBe('no-referrer');
+		expect(r.headers['content-security-policy']).toContain(
+			"connect-src 'self'"
+		);
+	}
+	// Anything else under the letters stays the app.
+	for (const url of ['/s', '/s/a/b', '/sends'])
+		expect((await call('GET', url)).body).toContain('<div id="app">');
 });
