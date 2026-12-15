@@ -14,6 +14,7 @@
 	import InviteDialog from '../components/org/InviteDialog.vue';
 	import MemberList from '../components/org/MemberList.vue';
 	import OrgSettings from '../components/org/OrgSettings.vue';
+	import MembershipRecovery from '../components/org/MembershipRecovery.vue';
 	import RecoveryNotice from '../components/org/RecoveryNotice.vue';
 	import RecoveryRequests from '../components/org/RecoveryRequests.vue';
 	import SuspendedOrgAlert from '../components/org/SuspendedOrgAlert.vue';
@@ -112,6 +113,7 @@
 				data-testid="org-key-unheld"
 				>{{ t('wirecloud.orgKeyUnheld') }}</Alert
 			>
+			<MembershipRecovery :org-id="org.id" />
 			<RecoveryNotice :org="org" />
 			<RotationStatus
 				:id="org.id"

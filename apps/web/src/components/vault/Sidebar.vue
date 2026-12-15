@@ -18,6 +18,8 @@
 		type DataScope,
 	} from '@wirevault/client/stores/data';
 	import { useRotationStore } from '@wirevault/client/stores/rotation';
+	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 
 	// The file name is fixed by the plan; the rule wants two words.
 	defineOptions({ name: 'VaultSidebar' });
@@ -41,6 +43,25 @@
 	const { t } = useI18n();
 	const rotation = useRotationStore();
 	const data = useDataStore();
+	const emergency = useEmergencyStore();
+	const orgStore = useOrgsStore();
+	// Other accounts' vaults through emergency access: their own area per
+	// owner, never among the own vaults.
+	const emergencyGroups = computed(() => {
+		const byContact = new Map<
+			string,
+			{ ownerName: string; vaults: typeof emergency.vaults }
+		>();
+		for (const v of emergency.vaults) {
+			const group = byContact.get(v.contactId) ?? {
+				ownerName: v.ownerName,
+				vaults: [],
+			};
+			group.vaults.push(v);
+			byContact.set(v.contactId, group);
+		}
+		return [...byContact].map(([contactId, g]) => ({ contactId, ...g }));
+	});
 	// A rotation of this vault runs, here or on another device.
 	const rotating = (v: VaultInfo) =>
 		!!v.rotating ||
@@ -117,11 +138,13 @@
 		props.filter.kind === 'vault' && props.filter.value === id;
 	// Whatever keeps the org from showing vaults, as a text; null: it is ready.
 	const waiting = (o: OrgInfo) =>
-		o.status !== 'ready'
-			? t(`orgs.wait.${o.status}`)
-			: !o.orgKey
-				? t('orgs.noOrgKey')
-				: null;
+		orgStore.recoveryNeeded.includes(o.id)
+			? t('orgs.recoveryNeededShort')
+			: o.status !== 'ready'
+				? t(`orgs.wait.${o.status}`)
+				: !o.orgKey
+					? t('orgs.noOrgKey')
+					: null;
 
 	// Own collections, then per org its own: changed by owners and admins.
 	const collectionGroups = computed(() =>
@@ -218,6 +241,27 @@
 					>{{ t('vault.newVault') }}</Button
 				>
 			</div>
+		</section>
+		<section
+			v-for="group in emergencyGroups"
+			:key="group.contactId"
+			:data-testid="`emergency-group-${group.contactId}`"
+			class="flex flex-col gap-1 px-3"
+		>
+			<h2 class="text-sm font-semibold">
+				{{ t('emergency.section', { name: group.ownerName }) }}
+			</h2>
+			<RouterLink
+				v-for="v in group.vaults"
+				:key="v.id"
+				:to="{
+					name: 'emergency-vault',
+					params: { contactId: group.contactId },
+					query: { vault: v.id },
+				}"
+				class="text-sm"
+				>{{ v.name }}</RouterLink
+			>
 		</section>
 		<section class="flex flex-col gap-2 px-3">
 			<h2 class="text-sm font-semibold">
@@ -317,6 +361,7 @@
 			}}</RouterLink>
 			<RouterLink :to="{ name: 'sends' }">{{ t('send.nav') }}</RouterLink>
 			<RouterLink to="/orgs">{{ t('orgs.nav') }}</RouterLink>
+			<RouterLink to="/emergency">{{ t('emergency.nav') }}</RouterLink>
 			<RouterLink :to="{ name: 'settings' }">{{
 				t('home.settings')
 			}}</RouterLink>

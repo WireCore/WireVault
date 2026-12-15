@@ -47,6 +47,16 @@ export function createDesktopRouter(
 				component: () => import('@web/views/SendsView.vue'),
 			},
 			{
+				path: '/emergency',
+				name: 'emergency',
+				component: () => import('@web/views/EmergencyView.vue'),
+			},
+			{
+				path: '/emergency/:contactId',
+				name: 'emergency-vault',
+				component: () => import('@web/views/EmergencyVaultView.vue'),
+			},
+			{
 				path: '/orgs',
 				name: 'orgs',
 				component: () => import('@web/views/OrgsView.vue'),
