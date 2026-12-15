@@ -6,13 +6,13 @@
 	import { useRotationStore } from '@wirevault/client/stores/rotation';
 	import { useErrorText } from '@wirevault/ui/errorText';
 
-	// The rotation of a vault, team, org or own membership key (`id`: the
-	// org for membership): running (with progress, when this device
+	// The rotation of a vault, team, org, own membership key (`id`: the
+	// org for membership) or one item's key (a revoked item grant): running (with progress, when this device
 	// rotates), pending, or, with `showError`, failed. `stale`: the key is
 	// due; `rotating`: the server says a rotation runs (maybe on another
 	// device).
 	const props = defineProps<{
-		kind: 'org' | 'membership' | 'team' | 'vault';
+		kind: 'org' | 'membership' | 'team' | 'vault' | 'item';
 		id: string;
 		stale?: boolean;
 		rotating?: boolean;

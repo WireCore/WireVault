@@ -73,6 +73,7 @@
 		"sortLastUsed": "Zuletzt genutzt",
 		"filterAll": "Alle Einträge",
 		"filterFavorites": "Favoriten",
+		"filterShared": "Mit mir geteilt",
 		"filterTrash": "Papierkorb",
 		"sectionTypes": "Typen",
 		"sectionFolders": "Ordner",
@@ -120,6 +121,19 @@
 		},
 		"rotatingNote": "Der Schlüssel dieses Tresors wird gerade rotiert. Alle können lesen, wer während der Rotation Zugriff bekommen hat, kann aber erst schreiben, wenn sie fertig ist.",
 		"keyChanged": "Dein Kontoschlüssel wurde geändert. Bitte neu entsperren."
+	},
+	"itemShare": {
+		"button": "Eintrag teilen",
+		"title": "Eintrag teilen",
+		"none": "Dieser Eintrag ist mit niemandem geteilt.",
+		"nobody": "Es gibt niemanden sonst, mit dem du ihn teilen kannst.",
+		"revoke": "Zurücknehmen",
+		"revokeTitle": "Zugriff zurücknehmen?",
+		"revokeBody": "{name} verliert den Zugriff und der Eintrag bekommt einen neuen Schlüssel, aber Werte, die die Person schon gesehen hat, kann sie noch kennen.",
+		"badge": "geteilt",
+		"originOrg": "Geteilt von {name} aus {org}",
+		"originPrivate": "Geteilt von {name} aus einem privaten Tresor",
+		"sharerKey": "Fingerabdruck des Schlüssels:"
 	},
 	"health": {
 		"nav": "Sicherheitsbericht",

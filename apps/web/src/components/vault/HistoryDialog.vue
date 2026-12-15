@@ -16,7 +16,7 @@
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { useTypeLabels } from '@wirevault/ui/itemTypes';
-	import { canWrite, diffItems } from './model';
+	import { canEditItem, diffItems } from './model';
 
 	type Version = { revision: number; createdAt: string; item: ItemJs };
 
@@ -229,7 +229,7 @@
 			</div>
 			<template #footer>
 				<Button
-					v-if="canWrite(items.vaults, entry.vaultId)"
+					v-if="canEditItem(items, entry)"
 					data-testid="history-restore"
 					:disabled="!version || busy"
 					@click="restore"

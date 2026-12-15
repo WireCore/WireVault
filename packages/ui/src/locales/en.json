@@ -123,7 +123,10 @@
 		"AT-EX": "This attachment exists already.",
 		"AT-NF": "The file of this attachment is missing on the server.",
 		"ATTACHMENT_OFFLINE": "Attachments can only be loaded while the server is reachable. Check your connection and try again.",
-		"FILE_CHANGED": "The file changed while it was read. Try again."
+		"FILE_CHANGED": "The file changed while it was read. Try again.",
+		"IG-RCP": "This person or team cannot receive this item.",
+		"IG-LIM": "This item is already shared with the maximum number of people and teams (100).",
+		"SHARE_RECIPIENT": "The key of the recipient is not available. Reload the page and try again."
 	},
 	"templates": {
 		"login": {

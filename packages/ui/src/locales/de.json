@@ -123,7 +123,10 @@
 		"AT-EX": "Diesen Anhang gibt es schon.",
 		"AT-NF": "Die Datei dieses Anhangs fehlt auf dem Server.",
 		"ATTACHMENT_OFFLINE": "Anhänge lassen sich nur laden, wenn der Server erreichbar ist. Prüfe deine Verbindung und versuche es erneut.",
-		"FILE_CHANGED": "Die Datei hat sich beim Lesen geändert. Versuche es erneut."
+		"FILE_CHANGED": "Die Datei hat sich beim Lesen geändert. Versuche es erneut.",
+		"IG-RCP": "Diese Person oder dieses Team kann den Eintrag nicht bekommen.",
+		"IG-LIM": "Dieser Eintrag ist schon mit der höchsten Zahl an Personen und Teams geteilt (100).",
+		"SHARE_RECIPIENT": "Der Schlüssel des Empfängers ist nicht verfügbar. Lade die Seite neu und versuche es noch einmal."
 	},
 	"templates": {
 		"login": {

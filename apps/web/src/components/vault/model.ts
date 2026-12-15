@@ -1,21 +1,32 @@
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 import type { DataScope } from '@wirevault/client/stores/data';
 import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
+import { canWrite } from '@wirevault/client/model';
 import type {
 	DecryptedItem,
 	Folder,
 	Meta,
 	OrgMeta,
+	SharedInfo,
+	VaultInfo,
 } from '@wirevault/client/stores/items';
 
 export type Filter =
-	| { kind: 'all' | 'favorites' | 'trash' }
+	| { kind: 'all' | 'favorites' | 'trash' | 'shared' }
 	| { kind: 'type' | 'folder' | 'tag' | 'vault'; value: string }
 	| { kind: 'collection'; scope: DataScope; id: string };
 export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
 
 export { canWrite, targetVault } from '@wirevault/client/model';
 export { fold, subtitle };
+
+/// Writing an item: through its vault, or through a `write` item grant.
+export const canEditItem = (
+	store: { vaults: VaultInfo[]; shared: Map<string, SharedInfo> },
+	entry: Pick<DecryptedItem, 'id' | 'vaultId'>
+) =>
+	store.shared.get(entry.id)?.role === 'write' ||
+	canWrite(store.vaults, entry.vaultId);
 
 export const NO_META: Meta = {
 	folderId: null,
@@ -62,7 +73,8 @@ export function visible(
 	filter: Filter,
 	query: string,
 	sort: Sort,
-	orgMetas = new Map<string, OrgMeta>()
+	orgMetas = new Map<string, OrgMeta>(),
+	shared = new Map<string, SharedInfo>()
 ) {
 	const meta = (e: DecryptedItem) => metas.get(e.id) ?? NO_META;
 	const subtree =
@@ -72,6 +84,7 @@ export function visible(
 		if (filter.kind === 'trash') return e.deletedAt !== null;
 		if (e.deletedAt) return false;
 		if (filter.kind === 'vault' && e.vaultId !== filter.value) return false;
+		if (filter.kind === 'shared' && !shared.has(e.id)) return false;
 		const m = meta(e);
 		if (filter.kind === 'favorites' && !m.favorite) return false;
 		if (filter.kind === 'type' && e.item.type !== filter.value)

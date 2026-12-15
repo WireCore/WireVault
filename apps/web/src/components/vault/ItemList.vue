@@ -1,11 +1,12 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
-	import { Button } from '@wirecore/wirelayer-vue';
+	import { Badge, Button } from '@wirecore/wirelayer-vue';
 	import {
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import { subtitle } from './model';
+	import SharedOrigin from './SharedOrigin.vue';
 
 	defineProps<{
 		entries: DecryptedItem[];
@@ -13,6 +14,8 @@
 		// The unreadable items are in the trash: they can only be deleted.
 		trashed?: boolean;
 		selected?: string;
+		// "Shared with me": each shared item says where it comes from.
+		origin?: boolean;
 	}>();
 	defineEmits<{ trash: [id: string]; purge: [id: string] }>();
 	const { t } = useI18n();
@@ -32,9 +35,17 @@
 				:aria-current="entry.id === selected ? 'true' : undefined"
 				class="flex flex-col rounded p-2"
 			>
-				<span data-testid="item-title" class="font-medium">{{
-					entry.item.title || t('vault.untitled')
-				}}</span>
+				<span class="flex items-center gap-2"
+					><span data-testid="item-title" class="font-medium">{{
+						entry.item.title || t('vault.untitled')
+					}}</span
+					><Badge
+						v-if="store.shared.has(entry.id)"
+						variant="info"
+						data-testid="item-shared"
+						>{{ t('itemShare.badge') }}</Badge
+					></span
+				>
 				<span class="text-sm">{{ subtitle(entry.item) }}</span>
 				<span
 					v-if="vaultName(entry.vaultId)"
@@ -42,6 +53,7 @@
 					class="text-sm"
 					>{{ vaultName(entry.vaultId) }}</span
 				>
+				<SharedOrigin v-if="origin" :id="entry.id" />
 			</RouterLink>
 		</li>
 		<li

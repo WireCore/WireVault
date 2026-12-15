@@ -18,9 +18,12 @@
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldView from './FieldView.vue';
 	import HistoryDialog from './HistoryDialog.vue';
+	import RotationStatus from './RotationStatus.vue';
+	import ShareItemDialog from './ShareItemDialog.vue';
+	import SharedOrigin from './SharedOrigin.vue';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
 	import { useTypeLabels } from '@wirevault/ui/itemTypes';
-	import { NO_META, canWrite, folderOptions } from './model';
+	import { NO_META, canEditItem, folderOptions } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
 	const emit = defineEmits<{ copied: []; edit: [] }>();
@@ -42,11 +45,24 @@
 	const allTags = computed(() => [
 		...new Set([...items.metas.values()].flatMap((m) => m.tags)),
 	]);
-	const writable = computed(() =>
-		canWrite(items.vaults, props.entry.vaultId)
+	const writable = computed(() => canEditItem(items, props.entry));
+	// Shared with me: no folder, tags, trash or sharing of my own (only the
+	// vault's managers have those).
+	const shared = computed(() => items.shared.has(props.entry.id));
+	const vault = computed(() =>
+		items.vaults.find((v) => v.id === props.entry.vaultId)
+	);
+	// Data vault items never reach this list; the server checks it again.
+	const canShare = computed(
+		() =>
+			!shared.value &&
+			!props.entry.deletedAt &&
+			vault.value?.role === 'manage' &&
+			!vault.value.suspended
 	);
 	const error = ref('');
 	const historyOpen = ref(false);
+	const shareOpen = ref(false);
 
 	// Runs a change and shows its error, if any.
 	async function run(action: () => Promise<unknown>) {
@@ -99,14 +115,21 @@
 						>{{ t('organize.history') }}</Button
 					>
 					<Button
-						v-if="writable"
+						v-if="canShare"
+						variant="secondary"
+						data-testid="item-share"
+						@click="shareOpen = true"
+						>{{ t('itemShare.button') }}</Button
+					>
+					<Button
+						v-if="writable && !shared"
 						variant="secondary"
 						data-testid="trash"
 						@click="run(() => items.trash(entry.id))"
 						>{{ t('organize.moveToTrash') }}</Button
 					>
 				</template>
-				<template v-else-if="writable">
+				<template v-else-if="writable && !shared">
 					<Button
 						variant="secondary"
 						data-testid="restore"
@@ -121,12 +144,20 @@
 					>
 				</template>
 			</div>
+			<RotationStatus
+				v-if="vault?.role === 'manage'"
+				:id="entry.id"
+				kind="item"
+				:stale="items.staleItems.has(entry.id)"
+				show-error
+			/>
 		</header>
+		<SharedOrigin v-if="shared" :id="entry.id" />
 		<Alert v-if="error" status="danger" data-testid="organize-error">{{
 			error
 		}}</Alert>
 		<p v-if="entry.deletedAt">{{ t('organize.trashed') }}</p>
-		<section v-else class="flex flex-col gap-2">
+		<section v-else-if="!shared" class="flex flex-col gap-2">
 			<div class="flex flex-wrap items-center gap-2">
 				<NativeSelect
 					data-testid="item-folder"
@@ -174,6 +205,11 @@
 		<HistoryDialog
 			v-if="!entry.deletedAt"
 			v-model:open="historyOpen"
+			:entry="entry"
+		/>
+		<ShareItemDialog
+			v-if="canShare"
+			v-model:open="shareOpen"
 			:entry="entry"
 		/>
 	</article>

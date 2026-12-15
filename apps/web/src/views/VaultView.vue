@@ -136,7 +136,8 @@
 			filter.value,
 			query.value,
 			sort.value,
-			items.orgMetas
+			items.orgMetas,
+			items.shared
 		)
 	);
 	// A broken item has no title to filter on: it shows with all items (or
@@ -348,7 +349,8 @@
 
 	// Copying counts as use. It goes into the meta, so the item keeps its revision.
 	function used() {
-		if (!selected.value) return;
+		// Shared with me: no meta of mine on someone else's item.
+		if (!selected.value || items.shared.has(selected.value.id)) return;
 		void items
 			.setMeta(selected.value.id, {
 				lastUsedAt: new Date().toISOString(),
@@ -533,6 +535,7 @@
 					:unreadable="unreadable"
 					:trashed="filter.kind === 'trash'"
 					:selected="selected?.id"
+					:origin="filter.kind === 'shared'"
 					@trash="unreadableAction('trash', $event)"
 					@purge="unreadableAction('purge', $event)"
 				/>

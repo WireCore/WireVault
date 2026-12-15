@@ -73,6 +73,7 @@
 		"sortLastUsed": "Last used",
 		"filterAll": "All items",
 		"filterFavorites": "Favorites",
+		"filterShared": "Shared with me",
 		"filterTrash": "Trash",
 		"sectionTypes": "Types",
 		"sectionFolders": "Folders",
@@ -120,6 +121,19 @@
 		},
 		"rotatingNote": "The key of this vault is being rotated. Everyone can read it, but anyone who got access during the rotation can only write once it is finished.",
 		"keyChanged": "Your account key was changed. Please unlock again."
+	},
+	"itemShare": {
+		"button": "Share item",
+		"title": "Share item",
+		"none": "This item is not shared with anyone.",
+		"nobody": "There is nobody else you can share it with.",
+		"revoke": "Revoke",
+		"revokeTitle": "Revoke access?",
+		"revokeBody": "{name} loses access and the item gets a new key, but they may still know the values they have seen.",
+		"badge": "shared",
+		"originOrg": "Shared by {name} from {org}",
+		"originPrivate": "Shared by {name} from a private vault",
+		"sharerKey": "Fingerprint of their key:"
 	},
 	"health": {
 		"nav": "Security report",

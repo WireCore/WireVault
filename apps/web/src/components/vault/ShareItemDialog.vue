@@ -1,0 +1,271 @@
+<script setup lang="ts">
+	import { computed, ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Dialog,
+		DialogContent,
+		NativeSelect,
+		confirm,
+	} from '@wirecore/wirelayer-vue';
+	import { listMembers, type MemberDto } from '@wirevault/client/lib/orgApi';
+	import {
+		listItemGrants,
+		people as listPeople,
+		updateItemGrant,
+		type ItemGrantDto,
+		type PersonDto,
+	} from '@wirevault/client/lib/vaultApi';
+	import {
+		useItemsStore,
+		type DecryptedItem,
+		type ShareTarget,
+	} from '@wirevault/client/stores/items';
+	import { useSessionStore } from '@wirevault/client/stores/session';
+	import { useTeamsStore } from '@wirevault/client/stores/teams';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
+	import { useOrgErrorText } from '../org/errorText';
+	import Fingerprint from '../org/Fingerprint.vue';
+
+	// The item grants of one item; only for `manage` on its vault, the server
+	// checks it again. Recipients as the key routes list them: members and
+	// teams of the vault's org, or (a private vault) the people of the own orgs.
+	const props = defineProps<{ entry: DecryptedItem }>();
+	const open = defineModel<boolean>('open', { required: true });
+	const { t } = useI18n();
+	const errorText = useOrgErrorText();
+	const items = useItemsStore();
+	const proven = <T,>(action: () => Promise<T>) =>
+		useVaultStore().withProof(action);
+
+	type Role = 'read' | 'write';
+	const grants = ref<ItemGrantDto[]>([]);
+	const members = ref<MemberDto[]>([]);
+	const people = ref<PersonDto[]>([]);
+	const role = ref<Role>('read');
+	const error = ref('');
+	const busy = ref(false);
+	const orgId = computed(
+		() => items.vaults.find((v) => v.id === props.entry.vaultId)?.orgId
+	);
+	const teams = computed(() =>
+		orgId.value ? useTeamsStore().teams(orgId.value) : []
+	);
+	const roles = (['read', 'write'] as const).map((value) => ({
+		value,
+		label: t(`vault.roles.${value}`),
+	}));
+
+	type Key = { keyId: number; publicKey: string } | null | undefined;
+	const keyOf = (type: ShareTarget['granteeType'], id: string): Key =>
+		type === 'member'
+			? members.value.find((m) => m.memberId === id)?.key
+			: type === 'user'
+				? people.value.find((p) => p.userId === id)?.key
+				: teams.value.find((x) => x.id === id)?.key;
+	// The key the grant's item key is wrapped to, while the key routes still
+	// list it; after a key change the item is re-keyed anyway.
+	const grantKey = (g: ItemGrantDto) => {
+		const key = keyOf(g.granteeType, g.granteeId);
+		return key?.keyId === g.granteeKeyId ? key.publicKey : null;
+	};
+	const teamName = (id: string, name: string | null) =>
+		teams.value.find((x) => x.id === id)?.kind === 'all'
+			? t('teams.allMembers')
+			: (name ?? id);
+	const grantName = (g: ItemGrantDto) =>
+		g.granteeType === 'team'
+			? `${teamName(g.granteeId, g.name)} (${t('vault.share.team')})`
+			: `${g.name || g.email} (${g.email})`;
+
+	// Everyone who can get it and has no grant yet, except yourself.
+	const candidates = computed(() => {
+		const have = new Set(grants.value.map((g) => g.granteeId));
+		const me = useSessionStore().user?.id;
+		const list: {
+			type: ShareTarget['granteeType'];
+			id: string;
+			name: string;
+			key: string | null;
+		}[] = orgId.value
+			? [
+					...members.value
+						.filter(
+							(m) =>
+								!m.service &&
+								m.userId !== me &&
+								!have.has(m.memberId)
+						)
+						.map((m) => ({
+							type: 'member' as const,
+							id: m.memberId,
+							name: `${m.name || m.email} (${m.email})`,
+							key: m.key?.publicKey ?? null,
+						})),
+					// A stale team key would be refused (RO-ORD).
+					...teams.value
+						.filter((x) => x.key && !x.key.stale && !have.has(x.id))
+						.map((x) => ({
+							type: 'team' as const,
+							id: x.id,
+							name: `${teamName(x.id, x.name)} (${t('vault.share.team')})`,
+							key: x.key!.publicKey,
+						})),
+				]
+			: people.value
+					.filter((p) => p.userId !== me && !have.has(p.userId))
+					.map((p) => ({
+						type: 'user' as const,
+						id: p.userId,
+						name: `${p.name || p.email} (${p.email})`,
+						key: p.key?.publicKey ?? null,
+					}));
+		return list;
+	});
+
+	// Runs a change and reads the lists again, also after a failure: the
+	// answers of the grant routes carry no list.
+	async function run(action: () => Promise<unknown>) {
+		busy.value = true;
+		error.value = '';
+		try {
+			await action();
+		} catch (e) {
+			error.value = errorText(e);
+		}
+		try {
+			const id = props.entry.id;
+			const org = orgId.value;
+			[grants.value, members.value, people.value] = await Promise.all([
+				proven(() => listItemGrants(id)),
+				org ? proven(() => listMembers(org)) : [],
+				org ? [] : proven(() => listPeople()),
+			]);
+		} catch (e) {
+			error.value ||= errorText(e);
+		} finally {
+			busy.value = false;
+		}
+	}
+
+	watch(
+		open,
+		(now) => {
+			if (!now) return;
+			role.value = 'read';
+			void run(async () => {});
+		},
+		{ immediate: true }
+	);
+
+	const add = (type: ShareTarget['granteeType'], id: string) =>
+		run(() =>
+			items.shareItem(
+				props.entry.id,
+				{ granteeType: type, granteeId: id },
+				role.value
+			)
+		);
+	const change = (g: ItemGrantDto, next: string) =>
+		next !== g.role &&
+		run(() =>
+			proven(() => updateItemGrant(props.entry.id, g.id, next as Role))
+		);
+	// The store reloads afterwards, which starts the item's new key.
+	const remove = async (g: ItemGrantDto) =>
+		(await confirm({
+			title: t('itemShare.revokeTitle'),
+			description: t('itemShare.revokeBody', { name: grantName(g) }),
+			confirmLabel: t('itemShare.revoke'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		})) && run(() => items.revokeItemGrant(props.entry.id, g.id));
+</script>
+
+<template>
+	<Dialog v-model:open="open">
+		<DialogContent :title="t('itemShare.title')">
+			<div class="flex flex-col gap-4">
+				<Alert
+					v-if="error"
+					status="danger"
+					data-testid="item-share-error"
+					>{{ error }}</Alert
+				>
+				<section class="flex flex-col gap-2">
+					<h3 class="font-semibold">{{ t('vault.share.access') }}</h3>
+					<p v-if="!grants.length">{{ t('itemShare.none') }}</p>
+					<ul class="flex flex-col gap-2">
+						<li
+							v-for="g in grants"
+							:key="g.id"
+							:data-testid="`item-grant-${g.granteeId}`"
+							class="flex flex-wrap items-center gap-2"
+						>
+							<span>{{ grantName(g) }}</span>
+							<Fingerprint :public-key="grantKey(g)" />
+							<NativeSelect
+								:model-value="g.role"
+								:items="roles"
+								:disabled="busy"
+								:aria-label="t('orgs.role')"
+								data-testid="item-grant-role"
+								@update:model-value="
+									change(g, $event as string)
+								"
+							/>
+							<Button
+								variant="secondary"
+								size="sm"
+								:disabled="busy"
+								data-testid="item-grant-remove"
+								@click="remove(g)"
+								>{{ t('itemShare.revoke') }}</Button
+							>
+						</li>
+					</ul>
+				</section>
+				<section class="flex flex-col gap-2">
+					<h3 class="font-semibold">{{ t('vault.share.add') }}</h3>
+					<label class="flex items-center gap-2">
+						<span class="text-sm font-medium">{{
+							t('orgs.role')
+						}}</span>
+						<NativeSelect
+							v-model="role"
+							:items="roles"
+							data-testid="item-share-role"
+						/>
+					</label>
+					<p v-if="!candidates.length" class="text-sm">
+						{{ t('itemShare.nobody') }}
+					</p>
+					<ul class="flex flex-col gap-2">
+						<li
+							v-for="c in candidates"
+							:key="c.id"
+							:data-testid="`item-candidate-${c.id}`"
+							:class="[
+								'flex flex-wrap items-center gap-2',
+								!c.key && 'opacity-60',
+							]"
+						>
+							<span>{{ c.name }}</span>
+							<Fingerprint :public-key="c.key" />
+							<span v-if="!c.key" class="text-sm">{{
+								t('vault.share.noKey')
+							}}</span>
+							<Button
+								size="sm"
+								:disabled="busy || !c.key"
+								@click="add(c.type, c.id)"
+								>{{ t('vault.share.addButton') }}</Button
+							>
+						</li>
+					</ul>
+				</section>
+			</div>
+		</DialogContent>
+	</Dialog>
+</template>
