@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { translate } from '../i18n';
+import * as attachmentApi from '../lib/attachmentApi';
 import { ApiError, errorCode } from '../lib/errors';
 import { unreachable } from '../lib/offlineCache';
 import {
@@ -55,6 +56,22 @@ export type DecryptedItem = {
 	// The last save of the content; unset for a draft.
 	editedAt?: string;
 };
+/// An attachment of an item: name, size (plaintext bytes) and type from its
+/// sealed metadata, `null` (and `mime` empty) when that does not open (it
+/// can still be deleted). `sealed`: as the server stores it.
+export type Attachment = {
+	id: string;
+	createdAt: string;
+	name: string | null;
+	size: number | null;
+	mime: string;
+	sealed: { size: number; meta: string; itemKeyVersion: number };
+};
+/// What an upload does right now: sealing (`share` 0 to 1), then sending.
+export type UploadProgress = (
+	phase: 'sealing' | 'sending',
+	share?: number
+) => void;
 export type VaultInfo = {
 	id: string;
 	name: string;
@@ -174,6 +191,8 @@ export const useItemsStore = defineStore('items', () => {
 	const folders = ref<Folder[]>([]);
 	const metas = ref(new Map<string, Meta>());
 	const orgMetas = ref(new Map<string, OrgMeta>());
+	// By item id, oldest first; only items that have any.
+	const attachments = ref(new Map<string, Attachment[]>());
 	// Data vaults are kept apart: no list, search, health check or picker
 	// sees them or their records.
 	const dataVaults = ref<VaultInfo[]>([]);
@@ -219,6 +238,7 @@ export const useItemsStore = defineStore('items', () => {
 		folders.value = [];
 		metas.value = new Map();
 		orgMetas.value = new Map();
+		attachments.value = new Map();
 		dataVaults.value = [];
 		records.value = new Map();
 		wirecloud.value = null;
@@ -626,6 +646,7 @@ export const useItemsStore = defineStore('items', () => {
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
 			orgMetas: new Map<string, OrgMeta>(),
+			attachments: new Map<string, Attachment[]>(),
 			vaultKeys: new Map<string, StoredVaultKey>(),
 			itemKeys: new Map<string, ItemKeyRef>(),
 			metaRevisions: new Map<string, number>(),
@@ -729,11 +750,17 @@ export const useItemsStore = defineStore('items', () => {
 								deletedAt: i.deletedAt,
 								record: opened as DataRecordJs,
 							});
-						else
+						else {
 							next.items.set(
 								i.id,
 								toDecrypted(i, opened as ItemJs)
 							);
+							if (i.attachments?.length)
+								next.attachments.set(
+									i.id,
+									await openAttachments(ik, i)
+								);
+						}
 					} catch {
 						if (ik !== undefined) release(ik);
 						// A record that does not open is left out.
@@ -946,6 +973,7 @@ export const useItemsStore = defineStore('items', () => {
 		folders.value = next.folders;
 		metas.value = next.metas;
 		orgMetas.value = next.orgMetas;
+		attachments.value = next.attachments;
 		wirecloud.value = data.wirecloud ?? null;
 		pending.value = waiting;
 		// Start and unlock: what waits goes out.
@@ -1313,6 +1341,7 @@ export const useItemsStore = defineStore('items', () => {
 		metaRevisions.delete(id);
 		orgMetas.value.delete(id);
 		orgMetaRevisions.delete(id);
+		attachments.value.delete(id);
 	}
 
 	/// Purges every trashed item, readable or not. One failure does not stop
@@ -1647,6 +1676,237 @@ export const useItemsStore = defineStore('items', () => {
 		};
 	}
 
+	// ---- Attachments (docs/CLIENT.md, Attachments).
+
+	/// The attachments of a sync item, opened with its item key `ik`. One
+	/// that does not open is listed without a name.
+	const openAttachments = (ik: number, i: ItemDto) =>
+		Promise.all(
+			(i.attachments ?? []).map(async (a): Promise<Attachment> => {
+				const sealed = {
+					size: a.size,
+					meta: a.meta,
+					itemKeyVersion: a.itemKeyVersion,
+				};
+				try {
+					if (a.itemKeyVersion !== i.itemKeyVersion)
+						throw new Error('UNREADABLE');
+					const meta = await crypto.openAttachmentMeta(
+						ik,
+						a.meta,
+						i.id,
+						a.id
+					);
+					release(meta.fileKeyHandle);
+					return {
+						id: a.id,
+						createdAt: a.createdAt,
+						name: meta.name,
+						size: meta.size,
+						mime: meta.mime,
+						sealed,
+					};
+				} catch {
+					return {
+						id: a.id,
+						createdAt: a.createdAt,
+						name: null,
+						size: null,
+						mime: '',
+						sealed,
+					};
+				}
+			})
+		);
+
+	const ATTACHMENT_RETRIES = 3;
+	const retryPause = (attempt: number) =>
+		new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
+
+	/// Seals `file` under a new file key and uploads it to item `itemId` as
+	/// `name`. Refused before anything is sealed when it is larger than the
+	/// server's limit (`ATTACHMENT_TOO_LARGE`, with `limit`). A lost answer
+	/// or connection is tried again with the same id (the server answers
+	/// the same upload with 200). During a rotation the item moves to the
+	/// new key first (`409 RO-VER`: sync, rotate it, seal the metadata
+	/// again, retry once).
+	async function uploadAttachment(
+		itemId: string,
+		file: Blob,
+		name: string,
+		progress?: UploadProgress
+	) {
+		const mine = epoch;
+		const alive = () => {
+			if (mine !== epoch) throw new Error('LOCKED');
+		};
+		const { vaultId } = current(itemId);
+		writeKey(vaultId);
+		const limit = await attachmentApi.attachmentLimit();
+		if (limit !== undefined && file.size > limit)
+			throw Object.assign(new Error('ATTACHMENT_TOO_LARGE'), { limit });
+		const id = uuidv7();
+		const fileKey = await crypto.newSymmetricKey();
+		try {
+			const body = await attachmentApi.sealStream(
+				crypto,
+				fileKey,
+				id,
+				file.stream(),
+				file.size,
+				(share) => progress?.('sealing', share)
+			);
+			if (body.size !== attachmentApi.sealedSize(file.size))
+				throw new Error('FILE_CHANGED');
+			alive();
+			const mime = file.type || 'application/octet-stream';
+			const sealMeta = async () => {
+				const at = current(itemId);
+				const { key, revision } = await currentKey(
+					vaultId,
+					itemId,
+					at.revision
+				);
+				// Rotated first: the item has a new revision.
+				if (revision !== at.revision && mine === epoch)
+					items.value.set(itemId, { ...at, revision });
+				return {
+					version: key.version,
+					meta: await crypto.sealAttachmentMeta(
+						key.handle,
+						fileKey,
+						itemId,
+						id,
+						name,
+						file.size,
+						mime
+					),
+				};
+			};
+			let sealed = await sealMeta();
+			progress?.('sending');
+			let rotated = false;
+			let dto: attachmentApi.AttachmentDto;
+			for (let attempt = 0; ; attempt++) {
+				alive();
+				try {
+					dto = await proven(() =>
+						attachmentApi.putAttachment(
+							itemId,
+							id,
+							body,
+							sealed.meta,
+							sealed.version
+						)
+					);
+					break;
+				} catch (error) {
+					if (errorCode(error) === 'RO-VER' && !rotated) {
+						rotated = true;
+						await load();
+						alive();
+						sealed = await sealMeta();
+						continue;
+					}
+					if (unreachable(error) && attempt < ATTACHMENT_RETRIES) {
+						await retryPause(attempt);
+						continue;
+					}
+					throw error;
+				}
+			}
+			const added: Attachment = {
+				id,
+				createdAt: dto.createdAt,
+				name,
+				size: file.size,
+				mime,
+				sealed: {
+					size: dto.size,
+					meta: dto.meta,
+					itemKeyVersion: dto.itemKeyVersion,
+				},
+			};
+			if (mine === epoch)
+				attachments.value.set(itemId, [
+					...(attachments.value.get(itemId) ?? []),
+					added,
+				]);
+			return added;
+		} finally {
+			release(fileKey);
+		}
+	}
+
+	/// The plaintext of an attachment, whole and verified (`finish` of the
+	/// block reader) before it is returned: a cut or changed stream fails
+	/// (`DECRYPT_FAILED`). The server not reachable: `ATTACHMENT_OFFLINE`.
+	/// `progress` gets the share read (0 to 1).
+	async function downloadAttachment(
+		itemId: string,
+		attachmentId: string,
+		progress?: (share: number) => void
+	): Promise<{ name: string; mime: string; data: Blob }> {
+		const found = attachments.value
+			.get(itemId)
+			?.find((a) => a.id === attachmentId);
+		const key = itemKeys.get(itemId);
+		if (!found || !key) throw new Error('ITEM_NOT_FOUND');
+		if (found.sealed.itemKeyVersion !== key.version)
+			throw new Error('ITEM_UNREADABLE');
+		const meta = await crypto.openAttachmentMeta(
+			key.handle,
+			found.sealed.meta,
+			itemId,
+			attachmentId
+		);
+		try {
+			const response = await proven(() =>
+				attachmentApi.getAttachment(itemId, attachmentId)
+			).catch((error: unknown) => {
+				throw unreachable(error)
+					? new Error('ATTACHMENT_OFFLINE')
+					: error;
+			});
+			if (!response.body) throw new Error('DECRYPT_FAILED');
+			const parts = await attachmentApi
+				.openStream(
+					crypto,
+					meta.fileKeyHandle,
+					attachmentId,
+					response.body,
+					(bytes) => progress?.(bytes / found.sealed.size)
+				)
+				.catch((error: unknown) => {
+					throw error instanceof TypeError
+						? new Error('ATTACHMENT_OFFLINE')
+						: error;
+				});
+			const data = new Blob(parts, { type: meta.mime });
+			if (data.size !== meta.size) throw new Error('DECRYPT_FAILED');
+			return { name: meta.name, mime: meta.mime, data };
+		} finally {
+			release(meta.fileKeyHandle);
+		}
+	}
+
+	async function deleteAttachment(itemId: string, attachmentId: string) {
+		const mine = epoch;
+		writeKey(current(itemId).vaultId);
+		await proven(() =>
+			attachmentApi.deleteAttachment(itemId, attachmentId)
+		).catch((error: unknown) => {
+			// Gone already: what the user wanted.
+			if (errorCode(error) !== 'AT-NF') throw error;
+		});
+		if (mine !== epoch) return;
+		const left = (attachments.value.get(itemId) ?? []).filter(
+			(a) => a.id !== attachmentId
+		);
+		if (left.length) attachments.value.set(itemId, left);
+		else attachments.value.delete(itemId);
+	}
+
 	// ---- Offline edits (desktop, `lib/pendingQueue.ts`).
 
 	const QUEUED = Symbol('queued');
@@ -1943,6 +2203,10 @@ export const useItemsStore = defineStore('items', () => {
 		folders,
 		metas,
 		orgMetas,
+		attachments,
+		uploadAttachment,
+		downloadAttachment,
+		deleteAttachment,
 		load,
 		create,
 		save,

@@ -10,6 +10,7 @@ import {
 	isWireCloud,
 } from 'globals';
 import { checkOrgInvitation, consume, hashToken } from 'services/InviteService';
+import { getStorageLimits } from 'services/StorageService';
 import { isRequired } from 'services/TwoFactorPolicyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
@@ -31,6 +32,8 @@ export const registrationScope = new AsyncLocalStorage<RegistrationScope>();
 /// `wirecloud` mode accounts come from WireCloud: no registration here, and
 /// the second factor is WireCloud's business.
 export async function describe() {
+	// Clients check a file against it before they seal and upload it.
+	const { attachmentMaxFileBytes } = await getStorageLimits();
 	if (isWireCloud()) {
 		return {
 			authMode: AUTH_MODE,
@@ -39,6 +42,7 @@ export async function describe() {
 			registration: 'closed' as const,
 			mail: Boolean(SMTP_HOST),
 			require2fa: false,
+			attachmentMaxFileBytes,
 		};
 	}
 	const accounts = await prisma.user.count();
@@ -47,6 +51,7 @@ export async function describe() {
 		registration: accounts === 0 ? ('setup' as const) : REGISTRATION,
 		mail: Boolean(SMTP_HOST),
 		require2fa: await isRequired(),
+		attachmentMaxFileBytes,
 	};
 }
 

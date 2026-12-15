@@ -48,6 +48,14 @@ export type RotationItem = {
 	data: string;
 	history: { revision: number; data: string; itemKeyVersion: number }[];
 	orgMeta?: RotationOrgMeta | { revision: number; dropped: true };
+	// Every stored attachment, its metadata under the new item key (the
+	// server refuses the batch otherwise: 409 RO-ATT).
+	attachments?: RotationAttachment[];
+};
+export type RotationAttachment = {
+	id: string;
+	meta: string;
+	itemKeyVersion: number;
 };
 export type TeamRotationInfo = {
 	fromKeyId: number;
@@ -111,6 +119,7 @@ export type PendingItem = {
 		data: string;
 	}[];
 	orgMeta: RotationOrgMeta | null;
+	attachments?: RotationAttachment[];
 };
 
 /// The items still to rotate by id after `after`: at most 50 and about

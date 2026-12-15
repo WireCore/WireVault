@@ -67,6 +67,13 @@ export const getStorageLimits = () =>
 		BASE + '/settings/storage'
 	);
 
+/// The last attachment sweep (`at` null: none yet) and how many attachment
+/// records lack their file.
+export const getStorageSweep = () =>
+	apiFetch<{ at: string | null; missingFiles: number }>(
+		BASE + '/storage/sweep'
+	);
+
 export const setStorageLimits = (limits: StorageLimits) =>
 	apiFetch<void>(BASE + '/settings/storage', {
 		method: 'PUT',

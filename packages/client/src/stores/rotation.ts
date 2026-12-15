@@ -61,6 +61,13 @@ function backoffOf(error: unknown) {
 	const seconds = (error as ApiError).retryAfter;
 	return seconds ? seconds * 1000 : RATE_LIMIT_MS;
 }
+// The item of a batch refused because its attachments changed since the
+// page was read (409 RO-ATT), if that is the error.
+const staleAttachments = (error: unknown) =>
+	errorCode(error) === 'RO-ATT'
+		? (error as ApiError).body &&
+			((error as ApiError).body as { itemId?: string }).itemId
+		: undefined;
 // What the core says when sealed data itself does not open.
 const UNREADABLE = ['DECRYPT_FAILED', 'INVALID_ENVELOPE'];
 // An item that cannot move: the UI offers to purge it, in its own vault.
@@ -707,6 +714,21 @@ export const useRotationStore = defineStore('rotation', () => {
 						? { revision, dropped: true }
 						: { data, itemKeyVersion: version, revision };
 			}
+			// Every attachment's metadata moves along; the files stay.
+			for (const a of item.attachments ?? []) {
+				if (a.itemKeyVersion !== item.itemKeyVersion)
+					throw itemError(item.id, vaultId);
+				const meta = await crypto
+					.resealAttachmentMeta(from, to, a.meta, item.id, a.id)
+					.catch(() => {
+						throw itemError(item.id, vaultId);
+					});
+				(entry.attachments ??= []).push({
+					id: a.id,
+					meta,
+					itemKeyVersion: version,
+				});
+			}
 			return { entry, handle: to };
 		} catch (error) {
 			if (to !== undefined) release(to);
@@ -884,13 +906,26 @@ export const useRotationStore = defineStore('rotation', () => {
 			let after: string | undefined;
 			let swept = 0;
 			let sent = false;
-			const send = async (batch: RotationItem[]) => {
+			const send = async (batch: RotationItem[]): Promise<void> => {
 				if (sent) await pause();
 				sent = true;
 				alive(mine);
-				const result = await proven(() =>
-					rotationApi.rotateItems(v.id, batch)
-				);
+				let result;
+				try {
+					result = await proven(() =>
+						rotationApi.rotateItems(v.id, batch)
+					);
+				} catch (error) {
+					// An attachment came or went since the page was read: that
+					// item waits for the next sweep, which reads it again; the
+					// rest goes now.
+					const rest = batch.filter(
+						(e) => e.id !== staleAttachments(error)
+					);
+					if (rest.length === batch.length) throw error;
+					if (rest.length) await send(rest);
+					return;
+				}
 				const applied = batch.length - result.conflicts.length;
 				done += applied;
 				swept += applied;
@@ -992,13 +1027,22 @@ export const useRotationStore = defineStore('rotation', () => {
 					data: item.data,
 					history,
 					orgMeta: orgMeta ?? null,
+					attachments: item.attachments?.map((a) => ({
+						id: a.id,
+						meta: a.meta,
+						itemKeyVersion: a.itemKeyVersion,
+					})),
 				});
 				const result = await proven(() =>
 					rotationApi.rotateItems(vaultId, [entry])
 				).catch((error: unknown) => {
 					release(handle);
+					// An attachment came or went: read it again, once.
+					if (!attempt && staleAttachments(error) === itemId)
+						return null;
 					throw error;
 				});
+				if (!result) continue;
 				if (!result.conflicts.length)
 					return {
 						...at,

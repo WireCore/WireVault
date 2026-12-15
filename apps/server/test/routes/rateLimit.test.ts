@@ -21,6 +21,7 @@ test('the global rate limit counts only /api/ calls: the web app and /health sta
 		expect((await call('GET', '/health')).statusCode).toBe(200);
 	}
 	prismaMock.user.count.mockResolvedValue(1);
+	prismaMock.instanceSetting.findMany.mockResolvedValue([]);
 	for (let i = 0; i < 3; i++) {
 		expect((await call('GET', '/api/v1/instance')).statusCode).toBe(200);
 	}

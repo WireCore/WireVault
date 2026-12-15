@@ -44,7 +44,8 @@ app.register(helmet, {
 			'script-src': ["'self'", "'wasm-unsafe-eval'"],
 			'worker-src': ["'self'"],
 			'style-src': ["'self'"],
-			'img-src': ["'self'", 'data:'],
+			// `blob:`: the in-memory preview of an image attachment.
+			'img-src': ["'self'", 'data:', 'blob:'],
 			'connect-src': ["'self'"],
 			'object-src': ["'none'"],
 			'base-uri': ["'none'"],

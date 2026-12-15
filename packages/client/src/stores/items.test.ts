@@ -42,6 +42,20 @@ const crypto = vi.hoisted(() => ({
 	unwrapOrgKey: vi.fn(),
 	unwrapTeamKey: vi.fn(),
 	publicKeyOf: vi.fn(),
+	openAttachmentMeta: vi.fn(),
+	sealAttachmentMeta: vi.fn(),
+}));
+const attachmentApi = vi.hoisted(() => ({
+	attachmentLimit: vi.fn(),
+	sealStream: vi.fn(),
+	openStream: vi.fn(),
+	putAttachment: vi.fn(),
+	getAttachment: vi.fn(),
+	deleteAttachment: vi.fn(),
+}));
+vi.mock('../lib/attachmentApi', async (original) => ({
+	...(await original<object>()),
+	...attachmentApi,
 }));
 const orgApi = vi.hoisted(() => ({
 	listKeyRequests: vi.fn(),
@@ -1499,4 +1513,208 @@ test('a locked private vault is deleted with its items after confirmation', asyn
 	await items.deleteLockedVault('v1');
 	expect(api.deleteVault).toHaveBeenCalledWith('v1', 1, true);
 	expect(api.sync).toHaveBeenCalled();
+});
+
+// ---- Attachments.
+
+const attachmentDto = (id: string, extra: object = {}) => ({
+	id,
+	size: 45,
+	meta: `meta-${id}`,
+	itemKeyVersion: 1,
+	createdAt: '2026-12-15T00:00:00Z',
+	...extra,
+});
+const ATT = '01890a5d-ac96-774b-bcce-b302099a8057';
+// jsdom's File has no `stream()`; the sealing is mocked anyway.
+const fileOf = (text: string, name: string, type = '') =>
+	Object.assign(new File([text], name, { type }), {
+		stream: () => new ReadableStream<Uint8Array>(),
+	});
+
+test('load opens the attachments of an item; one under another key version has no name', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(
+		syncOf({
+			items: [
+				itemDto('a', {
+					attachments: [
+						attachmentDto('x'),
+						attachmentDto('y', { itemKeyVersion: 2 }),
+					],
+				}),
+				itemDto('b'),
+			],
+		})
+	);
+	crypto.openAttachmentMeta.mockResolvedValue({
+		fileKeyHandle: 77,
+		name: 'cert.pem',
+		size: 5,
+		mime: 'text/plain',
+	});
+	await items.load();
+	expect(items.attachments.get('a')).toEqual([
+		expect.objectContaining({ id: 'x', name: 'cert.pem', size: 5 }),
+		expect.objectContaining({ id: 'y', name: null, size: null }),
+	]);
+	expect(items.attachments.has('b')).toBe(false);
+	expect(crypto.openAttachmentMeta).toHaveBeenCalledOnce();
+	expect(crypto.openAttachmentMeta).toHaveBeenCalledWith(
+		expect.any(Number),
+		'meta-x',
+		'a',
+		'x'
+	);
+	// The file key is not kept: it is opened again for a download.
+	expect(crypto.releaseKey).toHaveBeenCalledWith(77);
+});
+
+const uploadSetup = async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	attachmentApi.attachmentLimit.mockResolvedValue(10);
+	attachmentApi.sealStream.mockImplementation(
+		async (...args: unknown[]) =>
+			new Blob([new Uint8Array((args[4] as number) + 40)])
+	);
+	crypto.sealAttachmentMeta.mockResolvedValue('wv1.xc20p.meta.meta');
+	return items;
+};
+
+test('a file above the server limit is refused before anything is sealed', async () => {
+	const items = await uploadSetup();
+	await expect(
+		items.uploadAttachment('a', fileOf('x'.repeat(11), 'big'), 'big')
+	).rejects.toMatchObject({ message: 'ATTACHMENT_TOO_LARGE', limit: 10 });
+	expect(crypto.newSymmetricKey).not.toHaveBeenCalled();
+	expect(attachmentApi.sealStream).not.toHaveBeenCalled();
+	expect(attachmentApi.putAttachment).not.toHaveBeenCalled();
+});
+
+test('an upload lost on the way goes again with the same id and body', async () => {
+	const items = await uploadSetup();
+	attachmentApi.putAttachment
+		.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+		.mockImplementationOnce(async (_i, id: string) =>
+			attachmentDto(id, { meta: 'wv1.xc20p.meta.meta' })
+		);
+	const added = await items.uploadAttachment(
+		'a',
+		fileOf('hello', 'h.txt', 'text/plain'),
+		'h.txt'
+	);
+	const [first, second] = attachmentApi.putAttachment.mock.calls;
+	expect(second).toEqual(first);
+	expect(first[1]).toBe(added.id);
+	expect(first[1]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
+	expect(first.slice(3)).toEqual(['wv1.xc20p.meta.meta', 1]);
+	// The file key: sealed into the metadata with the name, size and type.
+	const fileKey = attachmentApi.sealStream.mock.calls[0][1] as number;
+	expect(crypto.sealAttachmentMeta).toHaveBeenCalledWith(
+		expect.any(Number),
+		fileKey,
+		'a',
+		added.id,
+		'h.txt',
+		5,
+		'text/plain'
+	);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(fileKey);
+	expect(items.attachments.get('a')).toEqual([
+		expect.objectContaining({ id: added.id, name: 'h.txt', size: 5 }),
+	]);
+});
+
+test('an upload refused with RO-VER syncs, seals the metadata under the current key and goes again', async () => {
+	const items = await uploadSetup();
+	attachmentApi.putAttachment
+		.mockRejectedValueOnce(apiError('RO-VER', 409))
+		.mockImplementationOnce(async (_i, id: string) => attachmentDto(id));
+	api.sync.mockResolvedValue(
+		syncOf({ items: [itemDto('a', { itemKeyVersion: 2, revision: 2 })] })
+	);
+	await items.uploadAttachment('a', fileOf('hi', 'h'), 'h');
+	expect(api.sync).toHaveBeenCalledTimes(2);
+	expect(crypto.sealAttachmentMeta).toHaveBeenCalledTimes(2);
+	const [first, second] = attachmentApi.putAttachment.mock.calls;
+	expect(second[1]).toBe(first[1]);
+	expect([first[4], second[4]]).toEqual([1, 2]);
+	// Once only: a second RO-VER is the caller's.
+	attachmentApi.putAttachment.mockRejectedValue(apiError('RO-VER', 409));
+	await expect(
+		items.uploadAttachment('a', fileOf('hi', 'h'), 'h')
+	).rejects.toMatchObject({ code: 'RO-VER' });
+});
+
+test('a download gives the plaintext only as a whole; offline says so', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(
+		syncOf({ items: [itemDto('a', { attachments: [attachmentDto(ATT)] })] })
+	);
+	crypto.openAttachmentMeta.mockResolvedValue({
+		fileKeyHandle: 77,
+		name: 'h.txt',
+		size: 5,
+		mime: 'text/plain',
+	});
+	await items.load();
+	attachmentApi.getAttachment.mockResolvedValue(
+		new Response(new Uint8Array(45))
+	);
+	attachmentApi.openStream.mockResolvedValue([
+		new TextEncoder().encode('hello'),
+	]);
+	const got = await items.downloadAttachment('a', ATT);
+	expect(got.name).toBe('h.txt');
+	expect(await got.data.text()).toBe('hello');
+	expect(attachmentApi.openStream.mock.calls[0].slice(1, 3)).toEqual([
+		77,
+		ATT,
+	]);
+	// Shorter than its metadata says: refused.
+	attachmentApi.openStream.mockResolvedValue([new Uint8Array(4)]);
+	await expect(items.downloadAttachment('a', ATT)).rejects.toThrow(
+		'DECRYPT_FAILED'
+	);
+	attachmentApi.openStream.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	await expect(items.downloadAttachment('a', ATT)).rejects.toThrow(
+		'DECRYPT_FAILED'
+	);
+	attachmentApi.getAttachment.mockRejectedValue(new TypeError('offline'));
+	await expect(items.downloadAttachment('a', ATT)).rejects.toThrow(
+		'ATTACHMENT_OFFLINE'
+	);
+	// Every opened file key went again.
+	expect(crypto.releaseKey.mock.calls.filter(([h]) => h === 77).length).toBe(
+		5
+	);
+});
+
+test('deleting an attachment that is gone already counts as deleted', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(
+		syncOf({
+			items: [
+				itemDto('a', {
+					attachments: [attachmentDto('x'), attachmentDto('y')],
+				}),
+			],
+		})
+	);
+	crypto.openAttachmentMeta.mockResolvedValue({
+		fileKeyHandle: 77,
+		name: 'n',
+		size: 5,
+		mime: '',
+	});
+	await items.load();
+	attachmentApi.deleteAttachment.mockResolvedValueOnce(undefined);
+	await items.deleteAttachment('a', 'x');
+	attachmentApi.deleteAttachment.mockRejectedValueOnce(
+		apiError('AT-NF', 404)
+	);
+	await items.deleteAttachment('a', 'y');
+	expect(items.attachments.has('a')).toBe(false);
 });
