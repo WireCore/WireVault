@@ -21,6 +21,7 @@
 	import ItemDetail from '../components/vault/ItemDetail.vue';
 	import ItemList from '../components/vault/ItemList.vue';
 	import LockedVaults from '../components/vault/LockedVaults.vue';
+	import MembershipRecovery from '../components/org/MembershipRecovery.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import ShareDialog from '../components/vault/ShareDialog.vue';
 	import VaultDialog from '../components/vault/VaultDialog.vue';
@@ -40,6 +41,7 @@
 		useDataStore,
 		type DataScope,
 	} from '@wirevault/client/stores/data';
+	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
 	import {
 		useItemsStore,
 		type DecryptedItem,
@@ -102,6 +104,11 @@
 		} finally {
 			loaded.value = true;
 		}
+		// Emergency access: the owner's wraps that are due go out, granted
+		// vaults of others open (in their own area of the sidebar).
+		void useEmergencyStore()
+			.refresh()
+			.catch(() => {});
 	}
 	// Coming back from Settings: the data is still here.
 	onMounted(() => {
@@ -428,6 +435,7 @@
 			>
 		</Alert>
 		<LockedVaults class="px-4 pt-4" />
+		<MembershipRecovery class="mx-4 mt-4" />
 		<WireCloudNotices v-if="items.wirecloud" class="px-4 pt-4" />
 		<div
 			class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"

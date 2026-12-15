@@ -102,6 +102,17 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/SendsView.vue'),
 			},
 			{
+				// The mails of emergency access link here.
+				path: '/emergency',
+				name: 'emergency',
+				component: () => import('./views/EmergencyView.vue'),
+			},
+			{
+				path: '/emergency/:contactId',
+				name: 'emergency-vault',
+				component: () => import('./views/EmergencyVaultView.vue'),
+			},
+			{
 				path: '/orgs',
 				name: 'orgs',
 				component: () => import('./views/OrgsView.vue'),
