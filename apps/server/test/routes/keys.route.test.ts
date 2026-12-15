@@ -86,6 +86,7 @@ test('GET keys/me returns the active wraps only', async () => {
 	});
 	expect(prismaMock.userKeyWrap.findMany.mock.calls[0][0].where).toEqual({
 		userId: 'user-1',
+		type: { not: 'emergency' },
 		state: { in: ['active', 'sealed'] },
 	});
 });

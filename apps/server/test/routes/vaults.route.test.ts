@@ -182,6 +182,7 @@ test('vault rename conflict returns a VaultDto', async () => {
 		orgId: null,
 		via: 'user',
 		teamId: null,
+		emergencyContactId: null,
 		keyStale: false,
 		exposedAt: null,
 		data: false,

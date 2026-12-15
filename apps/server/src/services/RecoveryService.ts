@@ -286,9 +286,13 @@ async function activatePending(tx: Tx, userId: string, keyId: number) {
 			createdAt: active.createdAt,
 		},
 	});
-	// A spent recovery code must not open the sealed key again.
+	// A spent recovery code must not open the sealed key again; emergency
+	// wraps hold the old key, which takeover contacts must not get.
 	await tx.userKeyWrap.deleteMany({
-		where: { userId, keyId: active.keyId, state: 'used' },
+		where: {
+			userId,
+			OR: [{ keyId: active.keyId, state: 'used' }, { type: 'emergency' }],
+		},
 	});
 	await tx.userKeyWrap.updateMany({
 		where: { userId, keyId: active.keyId },
@@ -312,7 +316,13 @@ async function activatePending(tx: Tx, userId: string, keyId: number) {
 	});
 	// Item grants to the sealed account key or wrapped from it.
 	await exposeItems(tx, userGrants(userId));
-	// Open challenges too: their tag was made for the old key.
+	await dropKeyProofs(tx, userId);
+}
+
+/// Every session of the account must prove its key again: the proofs go,
+/// and the open challenges too (their tag was made for the old key). With
+/// `sessions` the sessions themselves go as well.
+export async function dropKeyProofs(tx: Tx, userId: string, sessions = false) {
 	const sessionId = {
 		in: (
 			await tx.session.findMany({
@@ -323,6 +333,7 @@ async function activatePending(tx: Tx, userId: string, keyId: number) {
 	};
 	await tx.sessionKeyProof.deleteMany({ where: { sessionId } });
 	await tx.keyChallenge.deleteMany({ where: { sessionId } });
+	if (sessions) await tx.session.deleteMany({ where: { userId } });
 }
 
 /// An owner or admin holding the current org key (403 A-NATR; 404 RC-NF

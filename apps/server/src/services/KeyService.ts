@@ -59,7 +59,12 @@ export async function getKeys(userId: string) {
 	if (!key) throw new HttpError(404, ErrorCodes.KEY_NOT_FOUND);
 	const [wraps, inactive] = await Promise.all([
 		prisma.userKeyWrap.findMany({
-			where: { userId, state: { in: ['active', 'sealed'] } },
+			// Emergency wraps belong to their contacts, never to these routes.
+			where: {
+				userId,
+				type: { not: 'emergency' },
+				state: { in: ['active', 'sealed'] },
+			},
 			orderBy: { createdAt: 'asc' },
 		}),
 		prisma.inactiveUserKey.findMany({
@@ -112,23 +117,29 @@ export async function createKeys(
 async function replace(
 	userId: string,
 	provenKeyId: number,
-	type: string,
+	type: 'password' | 'recovery_code',
 	wraps: Wrap[]
 ) {
 	await prisma.$transaction(async (tx) => {
 		const key = await lockProvenKey(tx, userId, provenKeyId);
-		const data = wraps.map((wrap) => row(userId, key.keyId, type, wrap));
-		// Only the active key's: pending and sealed wraps stay.
-		await tx.userKeyWrap.deleteMany({
-			where: {
-				userId,
-				type,
-				keyId: key.keyId,
-				state: { in: ['active', 'used'] },
-			},
-		});
-		await tx.userKeyWrap.createMany({ data });
+		await replaceWraps(tx, userId, key.keyId, type, wraps);
 	});
+}
+
+/// The active key `keyId`'s wraps of `type` become `wraps` (pending and
+/// sealed wraps stay). Take the key row first.
+export async function replaceWraps(
+	tx: Tx,
+	userId: string,
+	keyId: number,
+	type: 'password' | 'recovery_code',
+	wraps: Wrap[]
+) {
+	const data = wraps.map((wrap) => row(userId, keyId, type, wrap));
+	await tx.userKeyWrap.deleteMany({
+		where: { userId, type, keyId, state: { in: ['active', 'used'] } },
+	});
+	await tx.userKeyWrap.createMany({ data });
 }
 
 export const replacePassword = (
@@ -163,7 +174,7 @@ export async function lockUserKey(tx: Tx, userId: string, required = true) {
 
 /// Deletes the pending key with its wraps and the recovery requests that
 /// target it; the deleted key or null.
-async function dropPending(tx: Tx, userId: string) {
+export async function dropPending(tx: Tx, userId: string) {
 	const pending = await tx.inactiveUserKey.findFirst({
 		where: { userId, state: 'pending' },
 	});
@@ -271,7 +282,12 @@ export async function getEnvelopes(userId: string) {
 	// One read transaction: one snapshot of both.
 	const [grants, membershipKeys] = await prisma.$transaction([
 		prisma.vaultGrant.findMany({
-			where: { granteeType: 'user', granteeId: userId },
+			// Emergency grants are the owner's to re-wrap, never the grantee's.
+			where: {
+				granteeType: 'user',
+				granteeId: userId,
+				emergencyContactId: null,
+			},
 			select: { vaultId: true, keyVersion: true, envelope: true },
 			orderBy: [{ vaultId: 'asc' }, { keyVersion: 'asc' }],
 		}),
@@ -343,6 +359,7 @@ export async function mergeSealed(
 						keyVersion,
 						granteeType: 'user',
 						granteeId: userId,
+						emergencyContactId: null,
 					},
 					data: { envelope },
 				});
@@ -495,7 +512,8 @@ export async function rotate(
 				{ vaultId: string; keyVersion: number }[]
 			>`
 				SELECT vaultId, keyVersion FROM VaultGrant
-				WHERE granteeType = 'user' AND granteeId = ${userId} FOR UPDATE`;
+				WHERE granteeType = 'user' AND granteeId = ${userId}
+				AND emergencyContactId IS NULL FOR UPDATE`;
 			const members = await tx.$queryRaw<
 				{ memberId: string; keyId: number }[]
 			>`
@@ -532,6 +550,8 @@ export async function rotate(
 					createdAt: new Date(),
 				},
 			});
+			// Emergency wraps too: they hold the old key (the owner's client
+			// uploads new ones).
 			await tx.userKeyWrap.deleteMany({ where: { userId } });
 			await tx.userKeyWrap.createMany({ data: wraps });
 			for (const { vaultId, keyVersion, envelope } of input.grants) {
@@ -541,6 +561,7 @@ export async function rotate(
 						keyVersion,
 						granteeType: 'user',
 						granteeId: userId,
+						emergencyContactId: null,
 					},
 					data: { envelope },
 				});

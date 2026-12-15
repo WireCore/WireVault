@@ -122,7 +122,9 @@ async function locked<T>(
 	);
 }
 
-/// The vault's active grants but those of dormant members and teams.
+/// The vault's active grants but those of dormant members and teams and
+/// emergency grants (the owner's client uploads those anew, from the next
+/// key version on).
 async function grantsToRotate(tx: Tx, vault: Vault) {
 	const where = {
 		organizationId: vault.ownerOrgId ?? '',
@@ -138,6 +140,7 @@ async function grantsToRotate(tx: Tx, vault: Vault) {
 	return {
 		vaultId: vault.id,
 		state: 'active',
+		emergencyContactId: null,
 		NOT: [
 			{
 				granteeType: 'member',
