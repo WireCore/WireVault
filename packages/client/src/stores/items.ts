@@ -126,11 +126,13 @@ export type Folder = {
 
 /// An item shared with the user through an item grant ("shared with me"):
 /// the role it gives, the org of the item's vault (null: a private vault)
-/// and who wrapped the grant that opened it (a user id).
+/// and who wrapped the grant that opened it (a user id), with the name and
+/// the public key the key routes list for them (to show its fingerprint).
 export type SharedInfo = {
 	role: 'read' | 'write';
 	orgId: string | null;
 	sharedBy: string;
+	sharer: { name: string; email: string; publicKey: string };
 };
 /// Whom to share an item with: a member or team of the item vault's org, or
 /// (an item of a private vault) a person of the own orgs (`people`).
@@ -842,6 +844,7 @@ export const useItemsStore = defineStore('items', () => {
 							role: i.role,
 							orgId: i.orgId,
 							sharedBy: opened.grant.createdBy,
+							sharer: opened.sharer,
 						});
 						if (i.attachments?.length)
 							next.attachments.set(
@@ -1068,7 +1071,8 @@ export const useItemsStore = defineStore('items', () => {
 			void useDataStore().purgeTrashed();
 	}
 
-	/// Looks up the public key a grant names as its sender: a member's
+	/// Looks up the public key (base64, with the sender's name and email) a
+	/// grant names as its sender: a member's
 	/// membership key from the member list of the item's org (`member`, only
 	/// for an org item), a person's account key from the people of the own
 	/// orgs (`user`, only for an item of a private vault), each by the key id
@@ -1077,7 +1081,7 @@ export const useItemsStore = defineStore('items', () => {
 		const memberLists = new Map<string, Promise<MemberDto[]>>();
 		let people: Promise<PersonDto[]> | undefined;
 		return async (g: ItemGrantEnvelopeDto, orgId: string | null) => {
-			let key: { keyId: number; publicKey: string } | null | undefined;
+			let sender: MemberDto | PersonDto | undefined;
 			if (g.senderType === 'member' && orgId) {
 				if (!orgs.some((o) => o.id === orgId)) return;
 				let list = memberLists.get(orgId);
@@ -1085,17 +1089,21 @@ export const useItemsStore = defineStore('items', () => {
 					list = proven(() => orgApi.listMembers(orgId));
 					memberLists.set(orgId, list);
 				}
-				key = (await list.catch(() => [])).find(
+				sender = (await list.catch(() => [])).find(
 					(m) => m.userId === g.createdBy
-				)?.key;
+				);
 			} else if (g.senderType === 'user' && !orgId) {
 				people ??= proven(() => api.people());
-				key = (await people.catch(() => [])).find(
+				sender = (await people.catch(() => [])).find(
 					(p) => p.userId === g.createdBy
-				)?.key;
+				);
 			}
-			return key?.keyId === g.senderKeyId
-				? fromB64(key.publicKey)
+			return sender?.key?.keyId === g.senderKeyId
+				? {
+						name: sender.name,
+						email: sender.email,
+						publicKey: sender.key.publicKey,
+					}
 				: undefined;
 		};
 	}
@@ -1141,17 +1149,17 @@ export const useItemsStore = defineStore('items', () => {
 					recipient = ref.handle;
 			}
 			if (recipient === undefined) continue;
-			const sender = await senders(g, i.orgId);
-			if (!sender) continue;
+			const sharer = await senders(g, i.orgId);
+			if (!sharer) continue;
 			try {
 				const handle = await crypto.unwrapItemGrant(
 					recipient,
 					g.envelope,
-					sender,
+					fromB64(sharer.publicKey),
 					i.id,
 					g.keyVersion
 				);
-				return { handle, grant: g };
+				return { handle, grant: g, sharer };
 			} catch {
 				// Another grant may open.
 			}
