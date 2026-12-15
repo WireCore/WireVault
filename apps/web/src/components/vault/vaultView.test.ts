@@ -92,6 +92,7 @@ async function mountVault(url = '/', locale = 'en', host?: AppHost) {
 			{ path: '/settings', name: 'settings', component: stub },
 			{ path: '/health', name: 'health', component: stub },
 			{ path: '/transfer', name: 'transfer', component: stub },
+			{ path: '/sends', name: 'sends', component: stub },
 			{ path: '/admin', name: 'admin', component: stub },
 			{ path: '/login', name: 'login', component: stub },
 			{ path: '/unlock', name: 'unlock', component: stub },

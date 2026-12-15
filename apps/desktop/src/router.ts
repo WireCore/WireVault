@@ -42,6 +42,11 @@ export function createDesktopRouter(
 				component: () => import('@web/views/TransferView.vue'),
 			},
 			{
+				path: '/sends',
+				name: 'sends',
+				component: () => import('@web/views/SendsView.vue'),
+			},
+			{
 				path: '/orgs',
 				name: 'orgs',
 				component: () => import('@web/views/OrgsView.vue'),

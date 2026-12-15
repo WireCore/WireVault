@@ -45,6 +45,7 @@ test('unlocked, the pages open and unlocking leads home', async () => {
 		['/items/i1', 'item'],
 		['/health', 'health'],
 		['/transfer', 'transfer'],
+		['/sends', 'sends'],
 		['/orgs', 'orgs'],
 		['/orgs/o1', 'org'],
 		['/settings', 'settings'],

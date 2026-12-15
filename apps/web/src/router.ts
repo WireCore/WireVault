@@ -97,6 +97,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/TransferView.vue'),
 			},
 			{
+				path: '/sends',
+				name: 'sends',
+				component: () => import('./views/SendsView.vue'),
+			},
+			{
 				path: '/orgs',
 				name: 'orgs',
 				component: () => import('./views/OrgsView.vue'),
