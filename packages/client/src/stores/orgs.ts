@@ -27,6 +27,8 @@ const KEY_ID = 1;
 const MAX_REQUESTS = 50;
 const REQUEST_INTERVAL = 5 * 60_000;
 const CLAIMED = ['O-KE', 'M-KE'];
+// A membership key whose wrap the server dropped (emergency takeover).
+const DROPPED_WRAP = '';
 const SKIPPED = ['KR-GONE', 'KR-NF'];
 
 function statusOf(org: OrgDto): OrgStatus {
@@ -57,6 +59,13 @@ export const useOrgsStore = defineStore('orgs', () => {
 	const lastError = computed(() => requestError.value ?? keyError.value);
 	// Orgs whose membership key only a sealed account key opens.
 	const locked = ref<string[]>([]);
+	// Orgs whose membership key lost its wrap (an emergency takeover): only
+	// the org recovery (2c) to the active key brings it back. Not tampering.
+	const recoveryNeeded = computed(() =>
+		list.value
+			.filter((o) => o.membership.key?.privateWrap === DROPPED_WRAP)
+			.map((o) => o.id)
+	);
 	// Internal: handles in the worker by org id, freed by `lockAll`.
 	let members = new Map<string, Opened>();
 	let orgKeys = new Map<string, Opened>();
@@ -113,7 +122,8 @@ export const useOrgsStore = defineStore('orgs', () => {
 		for (const org of next) {
 			const key = org.membership.key;
 			const orgKey = org.orgKey;
-			if (!key) continue;
+			// A dropped wrap waits for the org recovery (`recoveryNeeded`).
+			if (!key || key.privateWrap === DROPPED_WRAP) continue;
 			let member: Opened | undefined;
 			try {
 				member = await reuse(
@@ -595,6 +605,7 @@ export const useOrgsStore = defineStore('orgs', () => {
 	return {
 		orgs,
 		locked,
+		recoveryNeeded,
 		lastError,
 		openChain,
 		membershipHandle,

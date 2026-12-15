@@ -4261,6 +4261,18 @@ the old key); a completed vault rotation deletes the old version's grants.
 New private vaults are not part of a granted `view` until the owner uploads
 again.
 
+The web and desktop apps check `GET /emergency` on the first vault load after
+an unlock, on the emergency page and right after an account key rotation, and
+upload for every contact that is `accepted` (no wraps yet) or `stale`. A
+private vault that does not open at its current key version (locked by a
+sealed key, rotating without the link) holds back that `view` upload; the next
+check tries again. The wraps go to the person's key as `GET /emergency` lists
+it; its fingerprint is on the emergency page to compare.
+
+A person's client keeps `via: "emergency"` vaults out of everything of its own
+(vault lists, counts, locked vaults, health, export, rotation) and shows them
+read only in an area per owner.
+
 #### Takeover
 
 The person with a granted `takeover` contact opens the wrap (checking the

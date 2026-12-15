@@ -9,6 +9,7 @@ import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
 import { offlineUnlock, unreachable } from '../lib/offlineCache';
 import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
+import { useEmergencyStore } from './emergency';
 import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
@@ -198,9 +199,13 @@ export const useVaultStore = defineStore('vault', () => {
 		useRecoveryStore().pending = keys.pending;
 	}
 
-	// Email and name count as guessable input.
-	async function assertStrong(password: string) {
-		const { email, name } = user();
+	// Email and name count as guessable input: the own, or those of the
+	// account the password is for (`account`, an emergency takeover).
+	async function assertStrong(
+		password: string,
+		account: { email: string; name?: string | null } = user()
+	) {
+		const { email, name } = account;
 		const inputs = [email, ...(name ? [name] : [])];
 		if (
 			password.length < MIN_LENGTH ||
@@ -675,10 +680,15 @@ export const useVaultStore = defineStore('vault', () => {
 			if (!rotated) void rotation.run();
 		}
 		// New grants and membership wraps; private vaults are due to rotate.
-		if (rotated)
-			await useItemsStore()
-				.load()
-				.catch(() => {});
+		if (!rotated) return;
+		await useItemsStore()
+			.load()
+			.catch(() => {});
+		// The server dropped the emergency wraps of the old key: upload them
+		// for the new one right away (a failure: the next unlock tries again).
+		await useEmergencyStore()
+			.refresh()
+			.catch(() => {});
 	}
 
 	// Whether the server's active key is `id` with public key `key`, asked a
@@ -941,6 +951,7 @@ export const useVaultStore = defineStore('vault', () => {
 		useItemsStore().clear();
 		useOrgsStore().clear();
 		useHealthStore().clear();
+		useEmergencyStore().clear();
 		try {
 			await cryptoApi.lockAll();
 		} finally {

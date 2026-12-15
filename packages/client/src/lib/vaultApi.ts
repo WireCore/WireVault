@@ -14,9 +14,14 @@ export type VaultDto = {
 	orgId: string | null;
 	// Which key `grant` is wrapped to: the user key, the caller's membership
 	// key of `orgId`, the team key of `teamId` or the org key of `orgId`.
-	via: 'user' | 'member' | 'team' | 'org';
+	// `emergency`: another account's private vault through granted emergency
+	// access (read only), wrapped from its owner's account key to the user
+	// key; never one of the own vaults.
+	via: 'user' | 'member' | 'team' | 'org' | 'emergency';
 	// Set for `via: 'team'` only.
 	teamId: string | null;
+	// Set for `via: 'emergency'` only.
+	emergency?: { contactId: string; ownerName: string } | null;
 	keyStale: boolean;
 	// Since when someone who could read the vault lost access, until a
 	// manager marks the secrets as changed (or the key rotates).

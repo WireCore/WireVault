@@ -43,7 +43,7 @@ type WireWrap = {
 const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (text: string) =>
 	Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-const toWire = (w: WrapJs): WireWrap => ({
+export const toWire = (w: WrapJs): WireWrap => ({
 	kdfSalt: toB64(w.kdfSalt),
 	kdfParams: w.kdfParams,
 	envelope: w.envelope,

@@ -229,6 +229,37 @@ test('a load with afterSync false leaves key creation and key requests to anothe
 	expect(afterSync).toHaveBeenCalledOnce();
 });
 
+test('a vault through emergency access is never one of the own: no list, item, unreadable or locked entry, and no second private vault is made for it', async () => {
+	const items = useItemsStore();
+	keys.sealed = [{ keyId: 0 }];
+	const other = {
+		...vaultDto,
+		id: 'ev',
+		role: 'read',
+		via: 'emergency',
+		emergency: { contactId: 'c1', ownerName: 'Owner' },
+	};
+	api.sync.mockResolvedValue(
+		syncOf({
+			// Only the emergency vault names no own private vault.
+			vaults: [other],
+			items: [itemDto('e', { vaultId: 'ev' })],
+		})
+	);
+	crypto.sealVaultName.mockResolvedValue('wv1.xc20p.n.n');
+	crypto.wrapVaultKey.mockResolvedValue('wv1.x25519-xc20p.e.n.c');
+	api.createVault.mockResolvedValue(vaultDto);
+	await items.load();
+	// The own private vault is made, the emergency one never opened.
+	expect(api.createVault).toHaveBeenCalledOnce();
+	expect(items.vaults.map((v) => v.id)).toEqual(['v1']);
+	expect(crypto.unwrapVaultKey).not.toHaveBeenCalledWith(1, 'grant', 'ev', 1);
+	expect(items.items.has('e')).toBe(false);
+	expect(items.unreadable.has('e')).toBe(false);
+	expect(items.locked).toEqual([]);
+	expect(items.staleItems.has('e')).toBe(false);
+});
+
 test('an item whose key fails to open lands in unreadable, others load', async () => {
 	const items = useItemsStore();
 	api.sync.mockResolvedValue(

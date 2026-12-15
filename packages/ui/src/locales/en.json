@@ -128,7 +128,16 @@
 		"IG-LIM": "This item is already shared with the maximum number of people and teams (100).",
 		"SHARE_RECIPIENT": "The key of the recipient is not available. Reload the page and try again.",
 		"SN-GONE": "This Send or request does not exist any more.",
-		"INTAKE_PENDING": "The note waits for your offline changes to be sent. Take the submission in again once they are."
+		"INTAKE_PENDING": "The note waits for your offline changes to be sent. Take the submission in again once they are.",
+		"EM-NF": "This emergency access does not exist (any more).",
+		"EM-LIM": "You can name at most 5 trusted people.",
+		"EM-EX": "This person is one of your trusted people already.",
+		"EM-SELF": "You cannot name yourself.",
+		"EM-STATE": "This step is not possible right now. Reload the page.",
+		"EM-MAIL": "Emergency access needs mail on the server, so that you hear of every request during the wait. Ask your administrator to set up mail.",
+		"TAKEOVER_VERIFY": "The new master password could not be checked. Nothing was changed.",
+		"EMERGENCY_VAULT_LOCKED": "One of your private vaults cannot be opened right now (locked or rotating), so its key could not be sent. It is tried again later.",
+		"KEY_MISMATCH": "The keys do not fit the account. Nothing was changed."
 	},
 	"templates": {
 		"login": {

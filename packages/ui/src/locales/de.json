@@ -128,7 +128,16 @@
 		"IG-LIM": "Dieser Eintrag ist schon mit der höchsten Zahl an Personen und Teams geteilt (100).",
 		"SHARE_RECIPIENT": "Der Schlüssel des Empfängers ist nicht verfügbar. Lade die Seite neu und versuche es noch einmal.",
 		"SN-GONE": "Diesen Send oder diese Anfrage gibt es nicht mehr.",
-		"INTAKE_PENDING": "Die Notiz wartet, bis deine Offline-Änderungen gesendet sind. Übernimm die Einreichung danach noch einmal."
+		"INTAKE_PENDING": "Die Notiz wartet, bis deine Offline-Änderungen gesendet sind. Übernimm die Einreichung danach noch einmal.",
+		"EM-NF": "Diesen Notfallzugriff gibt es nicht (mehr).",
+		"EM-LIM": "Du kannst höchstens 5 Vertrauenspersonen benennen.",
+		"EM-EX": "Diese Person ist schon eine deiner Vertrauenspersonen.",
+		"EM-SELF": "Du kannst dich nicht selbst benennen.",
+		"EM-STATE": "Dieser Schritt ist gerade nicht möglich. Lade die Seite neu.",
+		"EM-MAIL": "Notfallzugriff braucht Mail auf dem Server, damit du während der Wartezeit von jeder Anfrage erfährst. Bitte deinen Administrator, Mail einzurichten.",
+		"TAKEOVER_VERIFY": "Das neue Master-Passwort ließ sich nicht prüfen. Es wurde nichts geändert.",
+		"EMERGENCY_VAULT_LOCKED": "Eines deiner privaten Vaults lässt sich gerade nicht öffnen (gesperrt oder in Rotation), darum konnte sein Schlüssel nicht gesendet werden. Es wird später erneut versucht.",
+		"KEY_MISMATCH": "Die Schlüssel passen nicht zum Konto. Es wurde nichts geändert."
 	},
 	"templates": {
 		"login": {
