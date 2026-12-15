@@ -1083,3 +1083,41 @@ test('the test route to end a wait is absent by default', async () => {
 	).toEqual([404, 'NF']);
 	expect((await emergency(ctx.owner)).contacts[0].state).toBe('requested');
 });
+
+test("the owner pins the person's key; only the owner sets or sees the pin", async () => {
+	const ctx = await setup('view', 'invited');
+	const pin = (who: Who, value = SEALED) =>
+		api('PUT', `/api/v1/emergency/contacts/${ctx.id}/pin`, who, {
+			pin: value,
+		});
+	// Nobody to pin before the acceptance.
+	expect(status(await pin(ctx.owner))).toEqual([409, 'EM-STATE']);
+	await step(ctx.grantee, ctx.id, 'accept');
+	// The person and strangers cannot.
+	expect(status(await pin(ctx.grantee))).toEqual([404, 'EM-NF']);
+	expect(status(await pin(await account('stranger')))).toEqual([
+		404,
+		'EM-NF',
+	]);
+	// Only a sealed envelope.
+	expect(status(await pin(ctx.owner, 'plain'))).toEqual([400, 'V-IP']);
+	expect((await pin(ctx.owner)).statusCode).toBe(204);
+	const [own] = (await emergency(ctx.owner)).contacts as (Contact & {
+		ownerPin: string | null;
+	})[];
+	expect(own.ownerPin).toBe(SEALED);
+	// Never in the person's view.
+	const [theirs] = (await emergency(ctx.grantee)).trusted;
+	expect(theirs).not.toHaveProperty('ownerPin');
+	expect(JSON.stringify(theirs)).not.toContain(SEALED);
+	expect(
+		(
+			await prisma.auditEvent.findMany({
+				where: { action: 'emergency.pin', targetId: ctx.id },
+			})
+		).map((e) => e.data)
+	).toHaveLength(1);
+	// Not once revoked.
+	await revoke(ctx.owner, ctx.id);
+	expect(status(await pin(ctx.owner))).toEqual([409, 'EM-STATE']);
+});
