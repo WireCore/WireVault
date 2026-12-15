@@ -4,7 +4,8 @@ import { assertSet, lockProvenKey } from 'services/KeyService';
 import { requestOrgKey, requireMember } from 'services/OrgService';
 import { requestTeamKeysFor } from 'services/TeamKeyService';
 import { DORMANT_WRAP } from 'services/TeamService';
-import { lockOrg } from 'services/VaultService';
+import { memberGrants } from 'services/ItemGrantService';
+import { exposeItems, lockOrg } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { fromBase64, HttpError } from 'utils/http';
 
@@ -274,6 +275,9 @@ export async function rotate(
 					data: { keyStale: true },
 				});
 			}
+			// Item grants to the old key or wrapped from it no longer open
+			// (a recipient checks the sender's current key): new item keys.
+			await exposeItems(tx, memberGrants(member));
 			for (const g of rewraps) {
 				await tx.vaultGrant.updateMany({
 					where: {

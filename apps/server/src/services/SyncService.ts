@@ -12,6 +12,7 @@ import {
 	orgMetaDto,
 } from 'utils/dto';
 import { toBase64 } from 'utils/http';
+import { grantsFor } from './ItemService';
 import { listForUser, lockOrg } from './VaultService';
 
 /// Everything the user can see, tombstones included, in the wire shapes.
@@ -32,6 +33,7 @@ export async function sync(userId: string) {
 		}),
 		listOrgs(userId),
 	]);
+	const shared = await sharedWith(userId, new Set(vaultIds));
 	return {
 		vaults,
 		items: items.map((i) => ({
@@ -41,9 +43,53 @@ export async function sync(userId: string) {
 		folders: folders.map(folderDto),
 		metas: metas.map(metaDto),
 		orgMetas: orgMetas.map(orgMetaDto),
+		shared,
 		orgs,
 		...(isWireCloud() && { wirecloud: await wirecloudState(userId) }),
 	};
+}
+
+/// The items shared with the caller through item grants ("shared with me"),
+/// but those of `vaults` they see anyway: each with its attachments, the
+/// best role of its grants, its vault's org and the grants themselves (the
+/// item key wrapped to the caller's key, a team's or their membership's,
+/// with who wrapped it from which key).
+async function sharedWith(userId: string, vaults: Set<string>) {
+	const grants = (await grantsFor(userId)).filter(
+		(g) => !vaults.has(g.item.vaultId)
+	);
+	if (!grants.length) return [];
+	const byItem = new Map<string, typeof grants>();
+	for (const g of grants) {
+		byItem.set(g.itemId, [...(byItem.get(g.itemId) ?? []), g]);
+	}
+	const attachments = await prisma.attachment.findMany({
+		where: { itemId: { in: [...byItem.keys()] } },
+		orderBy: { createdAt: 'asc' },
+	});
+	return [...byItem.values()].map((list) => {
+		const { item } = list[0];
+		return {
+			...itemDto(item),
+			attachments: attachments
+				.filter((a) => a.itemId === item.id)
+				.map(attachmentDto),
+			orgId: item.vault.ownerOrgId,
+			role: list.some((g) => g.role === 'write') ? 'write' : 'read',
+			grants: list.map((g) => ({
+				id: g.id,
+				granteeType: g.granteeType,
+				granteeId: g.granteeId,
+				granteeKeyId: g.granteeKeyId,
+				role: g.role,
+				keyVersion: g.keyVersion,
+				envelope: g.envelope,
+				senderType: g.senderType,
+				senderKeyId: g.senderKeyId,
+				createdBy: g.createdBy,
+			})),
+		};
+	});
 }
 
 /// `wirecloud` mode: the suspension and limits of the private area, and the

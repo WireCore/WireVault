@@ -14,7 +14,12 @@ import {
 	requestTeamKey,
 	type TeamKeyInput,
 } from 'services/TeamKeyService';
-import { exposeVaults, liveGrants, lockOrg } from 'services/VaultService';
+import {
+	exposeItems,
+	exposeVaults,
+	liveGrants,
+	lockOrg,
+} from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { fromBase64, HttpError, toBase64 } from 'utils/http';
 import { Prisma, type Team } from '../generated/prisma/client';
@@ -146,14 +151,15 @@ export async function createTeam(
 	return team;
 }
 
-/// Only a team without vault grants (409 T-VG); never the all-members team.
-/// Its requests go with it, its key and wraps by the cascade.
+/// Only a team without vault or item grants (409 T-VG); never the
+/// all-members team. Its requests go with it, its key and wraps by the
+/// cascade.
 export async function deleteTeam(tx: Tx, team: Team, actorUserId: string) {
 	if (team.kind === 'all') throw allMembers();
+	const grantee = { granteeType: 'team', granteeId: team.id };
 	if (
-		await tx.vaultGrant.count({
-			where: { granteeType: 'team', granteeId: team.id },
-		})
+		(await tx.vaultGrant.count({ where: grantee })) ||
+		(await tx.itemGrant.count({ where: grantee }))
 	) {
 		throw new HttpError(409, ErrorCodes.TEAM_HAS_VAULTS);
 	}
@@ -408,6 +414,10 @@ export async function dropUnheldKeys(
 		await tx.vaultGrant.deleteMany({
 			where: { granteeType: 'team', granteeId: team.id },
 		});
+		// Its item grants open no more either; their items get new keys.
+		const itemGrants = { granteeType: 'team', granteeId: team.id };
+		await exposeItems(tx, itemGrants);
+		await tx.itemGrant.deleteMany({ where: itemGrants });
 		await tx.teamKeyGrant.deleteMany({ where: { teamId: team.id } });
 		await tx.teamKey.delete({ where: { teamId: team.id } });
 		await audit(tx, team, null, 'team.keys.drop', {
@@ -428,6 +438,7 @@ export async function teamKeysLost(tx: Tx, teamIds: string[]) {
 	await exposeVaults(tx, {
 		grants: { some: { granteeType: 'team', granteeId: { in: teamIds } } },
 	});
+	await exposeItems(tx, { granteeType: 'team', granteeId: { in: teamIds } });
 }
 
 /// Removes a member from a custom team (409 T-LK for the last key holder,

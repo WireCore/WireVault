@@ -7,6 +7,7 @@ import desktopRoutes from 'routes/desktop.route';
 import extensionRoutes from 'routes/extension.route';
 import folderRoutes from 'routes/folders.route';
 import instanceRoutes from 'routes/instance.route';
+import itemGrantRoutes from 'routes/itemGrants.route';
 import itemRoutes from 'routes/items.route';
 import keyRequestRoutes from 'routes/keyRequests.route';
 import keysRoutes from 'routes/keys.route';
@@ -57,6 +58,7 @@ export default (fastify: FastifyInstance) => {
 	vaultRoutes(fastify);
 	rotationRoutes(fastify);
 	itemRoutes(fastify);
+	itemGrantRoutes(fastify);
 	attachmentRoutes(fastify);
 	folderRoutes(fastify);
 	sendRoutes(fastify);

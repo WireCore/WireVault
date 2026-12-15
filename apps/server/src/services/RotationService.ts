@@ -1,15 +1,25 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
 import { assertRecipients } from 'services/TeamKeyService';
+import {
+	itemRecipients,
+	recipientDto,
+	replaceGrants,
+	type RotatedGrant,
+} from 'services/ItemGrantService';
+import { asItemNotFound, notFound as itemNotFound } from 'services/ItemService';
 import { lockProvenKey } from 'services/KeyService';
 import {
 	assertDataWriter,
+	assertNotDataVault,
 	lockOrg,
 	requireAccess,
 	type Role,
 } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
+import { itemDto } from 'utils/dto';
 import { HttpError, toBase64 } from 'utils/http';
+import { conflict } from 'utils/revision';
 import type { Prisma, Vault } from '../generated/prisma/client';
 
 type Tx = Prisma.TransactionClient;
@@ -40,7 +50,13 @@ export type RotationItem = {
 		dropped?: true;
 	};
 	attachments?: { id: string; meta: string; itemKeyVersion: number }[];
+	/// The item grants, wrapped to the new item key for exactly the item's
+	/// recipients, from the sender key `senderKeyId` (`replaceGrants`).
+	grants?: RotatedGrant[];
+	senderKeyId?: number;
 };
+
+type Request = ReturnType<typeof authRequest.getStore>;
 
 const refused = (code: ErrorCodes, body?: object) =>
 	new HttpError(409, code, undefined, body);
@@ -314,6 +330,8 @@ export function start(
 /// (`orgMeta`) comes along under the new item key and keeps its revision,
 /// or goes with `dropped` (it did not open; audited); one missing, sent
 /// without a stored one or of another revision puts the item in `conflicts`.
+/// Its attachments (409 RO-ATT) and item grants (409 RO-SET, both with
+/// `{ itemId }`) move to the new item key as `applyEntry` checks them.
 export function rotateItems(
 	userId: string,
 	provenKeyId: number,
@@ -340,69 +358,19 @@ export function rotateItems(
 		const conflicts: string[] = [];
 		for (const e of entries) {
 			const item = byId.get(e.id);
-			if (!item || item.revision !== e.revision) {
-				conflicts.push(e.id);
-				continue;
-			}
-			const live = !item.purgedAt;
-			if (live) assertComplete(e, item.history);
-			// An org meta set, changed or removed since the client's page: as
-			// if the item had changed.
 			if (
-				live &&
-				(item.orgMeta?.revision ?? null) !==
-					(e.orgMeta?.revision ?? null)
+				!item ||
+				!(await applyEntry(
+					tx,
+					userId,
+					vault,
+					e,
+					item,
+					toVersion,
+					request
+				))
 			) {
 				conflicts.push(e.id);
-				continue;
-			}
-			// Conditional again: the same id twice in one batch.
-			const { count } = await tx.item.updateMany({
-				where: { id: e.id, revision: e.revision },
-				data: {
-					vaultKeyVersion: toVersion,
-					revision: { increment: 1 },
-					...(live && {
-						itemKey: e.itemKey,
-						itemKeyVersion: e.itemKeyVersion,
-						data: e.data,
-					}),
-				},
-			});
-			if (count === 0) {
-				conflicts.push(e.id);
-				continue;
-			}
-			// Under the item lock just taken: an upload committed meanwhile
-			// is seen here, one waiting comes after.
-			if (live) await resealAttachments(tx, e);
-			for (const h of live ? e.history! : []) {
-				await tx.itemHistory.update({
-					where: {
-						itemId_revision: { itemId: e.id, revision: h.revision },
-					},
-					data: { data: h.data, itemKeyVersion: h.itemKeyVersion },
-				});
-			}
-			if (live && e.orgMeta?.dropped) {
-				await tx.itemOrgMeta.delete({ where: { itemId: e.id } });
-				await record(tx, {
-					orgId: vault.ownerOrgId,
-					actorUserId: userId,
-					action: 'item.orgmeta.drop',
-					targetType: 'item',
-					targetId: e.id,
-					data: { vaultId, reason: 'unreadable' },
-					request,
-				});
-			} else if (live && e.orgMeta) {
-				await tx.itemOrgMeta.update({
-					where: { itemId: e.id },
-					data: {
-						data: e.orgMeta.data,
-						itemKeyVersion: e.orgMeta.itemKeyVersion,
-					},
-				});
 			}
 		}
 		if (vault.rotationBy === userId) {
@@ -416,6 +384,195 @@ export function rotateItems(
 			remaining: await remaining(tx, vaultId, toVersion),
 		};
 	});
+}
+
+type StoredItem = {
+	revision: number;
+	purgedAt: Date | null;
+	history: { revision: number }[];
+	orgMeta: { revision: number } | null;
+};
+
+/// One rotated item (`rotateItems`, `rotateItemKey`): applies if it is still
+/// at its `revision`, else false (a conflict). A live item brings its new
+/// key, data and whole history, its attachments' metadata and its grants
+/// under the new key (and is no longer `keyStale`); a tombstone only moves
+/// to vault key `toVersion`. Content edits stay where they were
+/// (`editedAt`); the revision goes up.
+async function applyEntry(
+	tx: Tx,
+	userId: string,
+	vault: Vault,
+	e: RotationItem,
+	item: StoredItem,
+	toVersion: number,
+	request: Request
+) {
+	if (item.revision !== e.revision) return false;
+	const live = !item.purgedAt;
+	if (live) assertComplete(e, item.history);
+	// An org meta set, changed or removed since the client's page: as if the
+	// item had changed.
+	if (
+		live &&
+		(item.orgMeta?.revision ?? null) !== (e.orgMeta?.revision ?? null)
+	) {
+		return false;
+	}
+	// Conditional again: the same id twice in one batch.
+	const { count } = await tx.item.updateMany({
+		where: { id: e.id, revision: e.revision },
+		data: {
+			vaultKeyVersion: toVersion,
+			revision: { increment: 1 },
+			...(live && {
+				itemKey: e.itemKey,
+				itemKeyVersion: e.itemKeyVersion,
+				data: e.data,
+				keyStale: false,
+			}),
+		},
+	});
+	if (count === 0) return false;
+	if (!live) return true;
+	// Under the item lock just taken: an upload or a grant committed
+	// meanwhile is seen here, one waiting comes after.
+	await resealAttachments(tx, e);
+	await replaceGrants(
+		tx,
+		userId,
+		vault,
+		e.id,
+		e.itemKeyVersion!,
+		e.grants,
+		e.senderKeyId
+	);
+	for (const h of e.history!) {
+		await tx.itemHistory.update({
+			where: { itemId_revision: { itemId: e.id, revision: h.revision } },
+			data: { data: h.data, itemKeyVersion: h.itemKeyVersion },
+		});
+	}
+	if (e.orgMeta?.dropped) {
+		await tx.itemOrgMeta.delete({ where: { itemId: e.id } });
+		await record(tx, {
+			orgId: vault.ownerOrgId,
+			actorUserId: userId,
+			action: 'item.orgmeta.drop',
+			targetType: 'item',
+			targetId: e.id,
+			data: { vaultId: vault.id, reason: 'unreadable' },
+			request,
+		});
+	} else if (e.orgMeta) {
+		await tx.itemOrgMeta.update({
+			where: { itemId: e.id },
+			data: {
+				data: e.orgMeta.data,
+				itemKeyVersion: e.orgMeta.itemKeyVersion,
+			},
+		});
+	}
+	return true;
+}
+
+/// A live item of a vault the caller may rotate with `need` (404 IT-NF
+/// otherwise, also for a tombstone).
+async function rotatableItem(userId: string, itemId: string, need: Role) {
+	const item = await prisma.item.findUnique({ where: { id: itemId } });
+	if (!item || item.purgedAt) throw itemNotFound();
+	const access = await asItemNotFound(() =>
+		rotatable(userId, item.vaultId, need)
+	);
+	return { item, vault: access.vault };
+}
+
+/// What a client needs to give one item a new key: its grantees with their
+/// current keys (`write` on the vault, as for a batch: a writer rotates an
+/// item before saving it during a vault rotation) and whether a revoke
+/// marked it.
+export async function itemInfo(userId: string, itemId: string) {
+	const { item, vault } = await rotatableItem(userId, itemId, 'write');
+	const recipients = (await itemRecipients(prisma, vault, [itemId])).get(
+		itemId
+	);
+	return {
+		revision: item.revision,
+		itemKeyVersion: item.itemKeyVersion,
+		vaultKeyVersion: item.vaultKeyVersion,
+		keyStale: item.keyStale,
+		recipients: (recipients ?? []).map(recipientDto),
+	};
+}
+
+/// A new key for one item only (`manage` on its vault), as after a revoked
+/// item grant: the vault key stays. The entry is a rotation entry under the
+/// vault's current key (409 RO-VER for another, or while the item still
+/// waits for a running vault rotation) with a higher item key version, all
+/// attachments (409 RO-ATT) and the grants of exactly its recipients (409
+/// RO-SET). 409 S-CF with the item when it changed meanwhile.
+export function rotateItemKey(
+	userId: string,
+	provenKeyId: number,
+	itemId: string,
+	e: RotationItem
+) {
+	if (e.id !== itemId) throw invalid('id');
+	const request = authRequest.getStore();
+	return rotatableItem(userId, itemId, 'manage').then(({ vault }) =>
+		asItemNotFound(() =>
+			locked(
+				userId,
+				provenKeyId,
+				vault.id,
+				'manage',
+				async (tx, fresh) => {
+					assertNotDataVault(fresh);
+					const item = await tx.item.findUnique({
+						where: { id: itemId },
+						include: {
+							history: { select: { revision: true } },
+							orgMeta: { select: { revision: true } },
+						},
+					});
+					if (!item || item.purgedAt || item.vaultId !== fresh.id) {
+						throw itemNotFound();
+					}
+					if (
+						e.vaultKeyVersion !== fresh.keyVersion ||
+						item.vaultKeyVersion !== fresh.keyVersion ||
+						(e.itemKeyVersion ?? 0) <= item.itemKeyVersion
+					) {
+						throw refused(ErrorCodes.ROTATION_VERSION);
+					}
+					const applied = await applyEntry(
+						tx,
+						userId,
+						fresh,
+						e,
+						item,
+						fresh.keyVersion,
+						request
+					);
+					if (!applied) throw conflict(itemDto(item));
+					await record(tx, {
+						orgId: fresh.ownerOrgId,
+						actorUserId: userId,
+						action: 'item.rotate',
+						targetType: 'item',
+						targetId: itemId,
+						data: {
+							itemId,
+							fromVersion: item.itemKeyVersion,
+							toVersion: e.itemKeyVersion,
+						},
+						request,
+					});
+					return { revision: e.revision + 1 };
+				}
+			)
+		)
+	);
 }
 
 /// Every attachment of the item with its metadata under the new item key:
@@ -596,6 +753,11 @@ export async function pendingItems(
 			attachments: { orderBy: { createdAt: 'asc' } },
 		},
 	});
+	const grants = await itemRecipients(
+		prisma,
+		vault,
+		items.map((i) => i.id)
+	);
 	return {
 		items: items.map((i) => ({
 			id: i.id,
@@ -621,6 +783,8 @@ export async function pendingItems(
 				meta: a.meta,
 				itemKeyVersion: a.itemKeyVersion,
 			})),
+			// The item's grantees with their current keys (`replaceGrants`).
+			grants: (grants.get(i.id) ?? []).map(recipientDto),
 		})),
 		next: page.length < rows.length ? page.at(-1)!.id : null,
 	};

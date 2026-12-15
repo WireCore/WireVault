@@ -36,6 +36,14 @@ export const wrapped = {
 	pattern: `^wv1\\.x25519-xc20p\\.${base64url}\\.${base64url}\\.${base64url}$`,
 };
 
+/// A key wrapped from a sender (item grants):
+/// `wv1.x25519a-xc20p.<epk>.<nonce>.<ciphertext>`.
+export const wrappedFrom = {
+	type: 'string',
+	maxLength: 512,
+	pattern: `^wv1\\.x25519a-xc20p\\.${base64url}\\.${base64url}\\.${base64url}$`,
+};
+
 export const version = { type: 'integer', minimum: 1, maximum: 1_000_000 };
 
 export const ITEM_DATA_MAX = 270_000;

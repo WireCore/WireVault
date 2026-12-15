@@ -121,4 +121,9 @@ export enum ErrorCodes {
 	ATTACHMENT_NOT_FOUND = 'AT-NF',
 	ATTACHMENT_EXISTS = 'AT-EX',
 	ATTACHMENT_LIMIT = 'AT-LIM',
+	// Item grants: not a recipient the caller may share the item with
+	// (unknown, outside the allowed set, a service account or the caller),
+	// or the item has as many grants as it may
+	ITEM_GRANT_RECIPIENT = 'IG-RCP',
+	ITEM_GRANT_LIMIT = 'IG-LIM',
 }
