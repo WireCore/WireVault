@@ -2868,7 +2868,8 @@ session.
   wins; a name must be unique (`ambiguous`, exit code 5). An existing file
   needs `--force`. The file is opened block by block into a temp file beside
   the target and renamed over it after the reader's `finish()`; a stream
-  that stops early or does not open leaves no file (exit code 1). The
+  that stops early or does not open leaves no file (exit code 1); Ctrl-C or
+  SIGTERM removes the temp file too (exit code 130). The
   desktop mode cannot transfer files over its socket: exit code 6.
 - **Writing** (`item create`, `item edit`, `item delete`) works in the
   standalone mode only: the desktop mode is exit code 6 ("writing is not
