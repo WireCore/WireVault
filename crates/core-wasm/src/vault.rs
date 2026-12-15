@@ -59,6 +59,7 @@ fn user_data_kind(kind: &str) -> Result<UserDataKind, JsError> {
     match kind {
         "folder" => Ok(UserDataKind::Folder),
         "item-meta" => Ok(UserDataKind::ItemMeta),
+        "emergency-pin" => Ok(UserDataKind::EmergencyPin),
         _ => Err(JsError::new("INVALID_USER_DATA_KIND")),
     }
 }
