@@ -5,7 +5,9 @@ import {
 	complete,
 	fillGrants,
 	info,
+	itemInfo,
 	pendingItems,
+	rotateItemKey,
 	rotateItems,
 	start,
 	type RotationGrant,
@@ -18,6 +20,7 @@ import {
 	sealed,
 	version,
 	wrapped,
+	wrappedFrom,
 } from 'utils/schemas';
 
 type Params = { Params: { id: string } };
@@ -82,12 +85,50 @@ const item = objectOf(
 				itemKeyVersion: version,
 			}),
 		},
+		// The item grants under the new item key, from the sender key
+		// `senderKeyId`, for exactly the item's recipients.
+		grants: {
+			type: 'array',
+			maxItems: 100,
+			items: objectOf({
+				granteeType: {
+					type: 'string',
+					enum: ['member', 'team', 'user'],
+				},
+				granteeId: { type: 'string', maxLength: 64 },
+				keyId: version,
+				envelope: wrappedFrom,
+			}),
+		},
+		senderKeyId: version,
 	},
 	['id', 'revision', 'vaultKeyVersion']
 );
 
-/// Vault key rotation in resumable batches (`services/RotationService`).
+/// Vault key rotation in resumable batches (`services/RotationService`), and
+/// the rotation of a single item's key.
 export default (fastify: FastifyInstance) => {
+	fastify.get<Params>(
+		'/api/v1/items/:id/rotation',
+		{ schema: { params: idParams } },
+		async (request) =>
+			itemInfo(await requireUnlockedUser(request), request.params.id)
+	);
+
+	fastify.post<Params & { Body: RotationItem }>(
+		'/api/v1/items/:id/rotation',
+		{
+			bodyLimit: 4 * 1024 * 1024,
+			schema: { params: idParams, body: item },
+		},
+		async (request) => {
+			const { userId, keyId } = await requireUnlocked(request);
+			return authRequest.run(request, () =>
+				rotateItemKey(userId, keyId, request.params.id, request.body)
+			);
+		}
+	);
+
 	fastify.get<Params>(
 		'/api/v1/vaults/:id/rotation',
 		{ schema: { params: idParams } },

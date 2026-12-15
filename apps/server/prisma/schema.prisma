@@ -397,8 +397,42 @@ model Item {
   userMeta        ItemUserMeta[]
   orgMeta         ItemOrgMeta?
   attachments     Attachment[]
+  grants          ItemGrant[]
+  /// Someone lost access through an item grant (or a key one was wrapped
+  /// to or from changed): the item key should be rotated, this item only.
+  keyStale        Boolean        @default(false)
 
   @@index([vaultId])
+}
+
+/// The item key wrapped for one grantee outside the item's vault (phase 6):
+/// a member (`granteeId` the member id, to its membership key), a team (to
+/// its team key) or, for an item of a private vault, a user (to their
+/// account key). `granteeKeyId` is the id of that key. The wrap is
+/// authenticated from the key of `createdBy`: their membership key
+/// (`senderType` `member`) in an org vault, their account key (`user`)
+/// otherwise, `senderKeyId` its id. A rotation of the item key replaces
+/// every grant of the item.
+model ItemGrant {
+  id           String   @id @default(uuid())
+  itemId       String   @db.Char(36)
+  item         Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  granteeType  String   @db.VarChar(8)
+  granteeId    String
+  granteeKeyId Int
+  /// `read` or `write`.
+  role         String   @db.VarChar(8)
+  /// The item key version wrapped.
+  keyVersion   Int
+  envelope     String   @db.Text
+  senderType   String   @db.VarChar(8)
+  senderKeyId  Int
+  /// No foreign key: the user who wrapped it (the sharer or a rotation).
+  createdBy    String
+  createdAt    DateTime @default(now())
+
+  @@unique([itemId, granteeType, granteeId, keyVersion])
+  @@index([granteeType, granteeId])
 }
 
 /// A file attached to an item. The file is a sealed block stream in the file

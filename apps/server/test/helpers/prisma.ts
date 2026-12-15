@@ -33,6 +33,7 @@ const prismaMock = {
 	folder: model(),
 	itemUserMeta: model(),
 	itemOrgMeta: model(),
+	itemGrant: model(),
 	invitation: model(),
 	member: model(),
 	auditEvent: model(),

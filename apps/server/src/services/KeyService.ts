@@ -3,6 +3,8 @@ import { SMTP_HOST } from 'globals';
 import { toLocale } from 'lib/locale';
 import { sendRecoveryMail } from 'lib/mails';
 import { authRequest, record } from 'services/AuditService';
+import { userGrants } from 'services/ItemGrantService';
+import { exposeItems } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { fromBase64, HttpError } from 'utils/http';
 import type { Prisma } from '../generated/prisma/client';
@@ -557,6 +559,8 @@ export async function rotate(
 				where: { ownerUserId: userId },
 				data: { keyStale: true },
 			});
+			// Item grants to the old account key or wrapped from it.
+			await exposeItems(tx, userGrants(userId));
 			// Every session must prove the new key, the own one too: tabs
 			// that share it may still hold the old key. Open challenges were
 			// made for the old key.

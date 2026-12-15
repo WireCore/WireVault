@@ -192,7 +192,7 @@ export function assertNotDataVault(vault: { dataFor: string | null }) {
 /// whatever their grant. Pass the transaction after the org lock.
 export async function assertDataWriter(
 	userId: string,
-	access: Access,
+	access: Pick<Access, 'vault' | 'orgId'>,
 	client: Tx = prisma
 ) {
 	if (!access.vault.dataFor || !access.orgId) return;
@@ -243,6 +243,16 @@ export async function exposeVaults(tx: Tx, where: Prisma.VaultWhereInput) {
 		data: { exposedAt: new Date() },
 	});
 	await tx.vault.updateMany({ where, data: { keyStale: true } });
+}
+
+/// Someone lost access to items through their item grants matching `where`
+/// (or a key such a grant is wrapped to or from changed): those items need
+/// a new item key (`keyStale`), rotated item by item.
+export async function exposeItems(tx: Tx, where: Prisma.ItemGrantWhereInput) {
+	await tx.item.updateMany({
+		where: { grants: { some: where } },
+		data: { keyStale: true },
+	});
 }
 
 /// For an org vault: the org lock, then `need` checked again with `tx`. A

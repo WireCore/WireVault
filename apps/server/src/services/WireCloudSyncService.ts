@@ -16,7 +16,8 @@ import {
 	retireWraps,
 	wrapsOutsideTeams,
 } from 'services/TeamService';
-import { exposeVaults, lockOrg } from 'services/VaultService';
+import { memberGrants, userGrants } from 'services/ItemGrantService';
+import { exposeItems, exposeVaults, lockOrg } from 'services/VaultService';
 import { limitsOf, setPlan } from 'services/WireCloudPlanService';
 import { Prisma } from '../generated/prisma/client';
 
@@ -337,6 +338,11 @@ export async function revokeMembership(
 	if (held) await orgKeyLost(tx, orgId);
 	await exposeVaults(tx, {
 		grants: { some: { granteeType: 'member', granteeId: member.id } },
+	});
+	// Its item grants stay but count as absent (`grantsFor`); the items get
+	// new keys without them.
+	await exposeItems(tx, {
+		OR: [memberGrants(member), userGrants(member.userId)],
 	});
 	await record(tx, {
 		orgId,

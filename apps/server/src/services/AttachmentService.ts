@@ -3,19 +3,19 @@ import prisma from 'database';
 import app from 'index';
 import { BlobNotFoundError, getBlobStore } from 'lib/storage';
 import { authRequest, record } from 'services/AuditService';
-import { asItemNotFound, load, notFound as itemNotFound } from './ItemService';
+import {
+	load,
+	notFound as itemNotFound,
+	recheckItem,
+	type ItemAccess,
+} from './ItemService';
 import {
 	chargeStorage,
 	getStorageUsage,
 	releaseStorage,
 	type StorageOwner,
 } from './StorageService';
-import {
-	assertDataWriter,
-	assertNotDataVault,
-	recheckLocked,
-	type Access,
-} from './VaultService';
+import { assertDataWriter, assertNotDataVault } from './VaultService';
 import { assertWritable, scopeOf } from './WireCloudPlanService';
 import { attachmentDto } from 'utils/dto';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -68,7 +68,7 @@ export async function retried<T>(run: () => Promise<T>) {
 /// already moved to the vault's key version (as `PUT /items/:id`): 409 RO-VER.
 function assertVersions(
 	item: { itemKeyVersion: number; vaultKeyVersion: number },
-	access: Access,
+	access: ItemAccess,
 	itemKeyVersion: number
 ) {
 	if (
@@ -80,11 +80,14 @@ function assertVersions(
 }
 
 /// The write checks of an item change under the org lock (as `change` in
-/// `ItemService`).
-async function writable(tx: Tx, userId: string, access: Access) {
-	const fresh = await asItemNotFound(() =>
-		recheckLocked(tx, userId, access, 'write')
-	);
+/// `ItemService`); a `write` item grant counts like a vault grant.
+async function writable(
+	tx: Tx,
+	userId: string,
+	itemId: string,
+	access: ItemAccess
+) {
+	const fresh = await recheckItem(tx, userId, itemId, access, 'write');
 	assertNotDataVault(fresh.vault);
 	await assertDataWriter(userId, fresh, tx);
 	await assertWritable(tx, scopeOf(fresh.vault));
@@ -143,7 +146,7 @@ export async function upload(
 		const request = authRequest.getStore();
 		return await retried(() =>
 			prisma.$transaction(async (tx) => {
-				const fresh = await writable(tx, userId, access);
+				const fresh = await writable(tx, userId, itemId, access);
 				// The item row lock orders this against a purge, a rotation
 				// and the other uploads of the item.
 				const [locked] = await tx.$queryRaw<
@@ -260,7 +263,7 @@ export async function remove(userId: string, itemId: string, id: string) {
 	const request = authRequest.getStore();
 	const blobIds = await retried(() =>
 		prisma.$transaction(async (tx) => {
-			const fresh = await writable(tx, userId, access);
+			const fresh = await writable(tx, userId, itemId, access);
 			const where = Prisma.sql`id = ${id} AND itemId = ${itemId}`;
 			const [row] = await tx.$queryRaw<
 				{ size: number }[]

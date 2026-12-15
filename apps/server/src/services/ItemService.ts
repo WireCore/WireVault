@@ -5,12 +5,18 @@ import { HttpError } from 'utils/http';
 import { assertRevision, conflict } from 'utils/revision';
 import {
 	assertDataWriter,
+	lockOrg,
 	recheckLocked,
 	requireAccess,
 	type Access,
 	type Role,
 } from './VaultService';
-import { assertLimit, assertWritable, scopeOf } from './WireCloudPlanService';
+import {
+	assertLimit,
+	assertWritable,
+	notExpired,
+	scopeOf,
+} from './WireCloudPlanService';
 import { Prisma } from '../generated/prisma/client';
 import { deleteBlobs, dropAttachments, ownerOf } from './AttachmentService';
 
@@ -34,7 +40,7 @@ type Tx = Prisma.TransactionClient;
 
 /// New content goes under the vault's current key (during a rotation the new
 /// one): 409 RO-VER for any other version.
-function assertKeyVersion(version: number, access: Access) {
+function assertKeyVersion(version: number, access: Pick<Access, 'vault'>) {
 	if (version !== access.vault.keyVersion) {
 		throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
 	}
@@ -52,14 +58,171 @@ export async function asItemNotFound<T>(run: () => Promise<T>) {
 	}
 }
 
-/// The item for a user who holds `need` on its vault, with that access. A
+/// How the caller reaches an item: through its vault (an `Access`), or
+/// through an item grant (`via: 'item'`), which reaches this item only.
+export type ItemAccess = Pick<Access, 'role' | 'orgId' | 'vault'> & {
+	via: Access['via'] | 'item';
+};
+
+// A Map, so that a role string from the database never hits the prototype.
+const RANK = new Map([
+	['read', 1],
+	['write', 2],
+	['manage', 3],
+]);
+const rank = (role: string) => RANK.get(role) ?? 0;
+
+/// The item grants that reach `userId` (only of item `itemId`, if given):
+/// their own `user` grant on an item of a private vault whose owner shares
+/// an organisation with them, a grant to one of their memberships (`member`)
+/// or to a team they are in (`team`), both of the item vault's organisation.
+/// Dormant memberships and teams count as absent, a service account gets
+/// none. Only grants of the item's current key, on live items outside data
+/// vaults (a trashed item is not shared while it is in the trash).
+export async function grantsFor(
+	userId: string,
+	client: Tx = prisma,
+	itemId?: string
+) {
+	const user = await client.user.findUnique({
+		where: { id: userId },
+		select: { serviceOrgId: true },
+	});
+	if (!user || user.serviceOrgId) return [];
+	const members = await client.member.findMany({
+		where: { userId, dormantAt: null, ...notExpired() },
+		select: { id: true, organizationId: true },
+	});
+	const orgIds = members.map((m) => m.organizationId);
+	const teams = orgIds.length
+		? await client.team.findMany({
+				where: {
+					organizationId: { in: orgIds },
+					dormantAt: null,
+					members: { some: { userId } },
+				},
+				select: { id: true, organizationId: true },
+			})
+		: [];
+	const grants = await client.itemGrant.findMany({
+		where: {
+			...(itemId && { itemId }),
+			OR: [
+				{ granteeType: 'user', granteeId: userId },
+				{
+					granteeType: 'member',
+					granteeId: { in: members.map((m) => m.id) },
+				},
+				{
+					granteeType: 'team',
+					granteeId: { in: teams.map((t) => t.id) },
+				},
+			],
+		},
+		include: { item: { include: { vault: true } } },
+		orderBy: { createdAt: 'asc' },
+	});
+	// The organisation a member or team grant must belong to.
+	const orgOf = new Map([
+		...members.map((m) => [m.id, m.organizationId] as const),
+		...teams.map((t) => [t.id, t.organizationId] as const),
+	]);
+	const owners = grants
+		.filter((g) => g.granteeType === 'user')
+		.map((g) => g.item.vault.ownerUserId ?? '');
+	const sharing = new Set(
+		owners.length && orgIds.length
+			? (
+					await client.member.findMany({
+						where: {
+							userId: { in: owners },
+							organizationId: { in: orgIds },
+							dormantAt: null,
+						},
+						select: { userId: true },
+					})
+				).map((m) => m.userId)
+			: []
+	);
+	return grants.filter(
+		({ item, ...g }) =>
+			g.keyVersion === item.itemKeyVersion &&
+			!item.deletedAt &&
+			!item.purgedAt &&
+			!item.vault.dataFor &&
+			(g.granteeType === 'user'
+				? item.vault.ownerOrgId === null &&
+					sharing.has(item.vault.ownerUserId ?? '')
+				: item.vault.ownerOrgId === orgOf.get(g.granteeId))
+	);
+}
+
+/// `need` on the item: through its vault or, unless `vaultOnly`, through an
+/// item grant (the best role of the grants that reach the caller). Without
+/// either 404 IT-NF; a role too weak 403 A-NATR.
+export async function itemAccess(
+	userId: string,
+	item: { id: string; vaultId: string },
+	need: Role,
+	client: Tx = prisma,
+	vaultOnly = false
+): Promise<ItemAccess> {
+	try {
+		return await requireAccess(userId, item.vaultId, need, client);
+	} catch (error) {
+		if (vaultOnly || !(error instanceof HttpError)) throw error;
+		if (error.status !== 404 && error.status !== 403) throw error;
+		const grants = await grantsFor(userId, client, item.id);
+		if (!grants.length) throw error.status === 404 ? notFound() : error;
+		const best = grants.reduce((a, b) =>
+			rank(b.role) > rank(a.role) ? b : a
+		);
+		if (rank(best.role) < rank(need)) {
+			throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
+		}
+		const { vault } = best.item;
+		return { role: best.role, via: 'item', orgId: vault.ownerOrgId, vault };
+	}
+}
+
+/// In a write's transaction: `need` checked again, so that a caller revoked
+/// while this request waited is refused. An org vault under the org lock, an
+/// item grant of a private vault under the item row (a revoke takes it
+/// first, too).
+export async function recheckItem(
+	tx: Tx,
+	userId: string,
+	itemId: string,
+	access: ItemAccess,
+	need: Role
+): Promise<ItemAccess> {
+	if (access.via !== 'item') {
+		return asItemNotFound(() =>
+			recheckLocked(tx, userId, access as Access, need)
+		);
+	}
+	if (access.orgId) await lockOrg(tx, access.orgId);
+	else
+		await tx.$queryRaw`SELECT id FROM Item WHERE id = ${itemId} FOR UPDATE`;
+	return asItemNotFound(() =>
+		itemAccess(userId, { id: itemId, vaultId: access.vault.id }, need, tx)
+	);
+}
+
+/// The item for a user who holds `need` on it: through its vault or an item
+/// grant (with `vaultOnly` only the vault: trash, restore and purge). A
 /// missing item, a tombstone and a vault without grant all look the same:
 /// 404 IT-NF.
-export async function load(userId: string, id: string, need: Role) {
+export async function load(
+	userId: string,
+	id: string,
+	need: Role,
+	vaultOnly = false
+) {
 	const item = await prisma.item.findUnique({ where: { id } });
 	if (!item || item.purgedAt) throw notFound();
 	const access = await asItemNotFound(() =>
-		requireAccess(userId, item.vaultId, need)
+		itemAccess(userId, item, need, prisma, vaultOnly)
 	);
 	return { item, access };
 }
@@ -76,16 +239,15 @@ async function change(
 	inTx?: (
 		tx: Tx,
 		item: Awaited<ReturnType<typeof load>>['item'],
-		access: Access
+		access: ItemAccess
 	) => Promise<void>,
-	restoring = false
+	restoring = false,
+	vaultOnly = false
 ) {
-	const { item, access } = await load(userId, id, need);
+	const { item, access } = await load(userId, id, need, vaultOnly);
 	assertRevision(item.revision, expected, itemDto(item));
 	await prisma.$transaction(async (tx) => {
-		const fresh = await asItemNotFound(() =>
-			recheckLocked(tx, userId, access, need)
-		);
+		const fresh = await recheckItem(tx, userId, id, access, need);
 		await assertDataWriter(userId, fresh, tx);
 		const scope = scopeOf(fresh.vault);
 		await assertWritable(tx, scope);
@@ -201,16 +363,35 @@ export async function update(
 	);
 }
 
+// Trash, restore and purge only through the vault, never an item grant.
 export const trash = (userId: string, id: string, revision: number) =>
-	change(userId, id, revision, 'write', { deletedAt: new Date() });
+	change(
+		userId,
+		id,
+		revision,
+		'write',
+		{ deletedAt: new Date() },
+		undefined,
+		false,
+		true
+	);
 
 export const restore = (userId: string, id: string, revision: number) =>
-	change(userId, id, revision, 'write', { deletedAt: null }, undefined, true);
+	change(
+		userId,
+		id,
+		revision,
+		'write',
+		{ deletedAt: null },
+		undefined,
+		true,
+		true
+	);
 
 /// Only from the trash. Leaves a tombstone: no data, no key, no history, no
-/// attachments (their files go after the commit).
+/// attachments (their files go after the commit), no item grants.
 export async function purge(userId: string, id: string, revision: number) {
-	const { item } = await load(userId, id, 'write');
+	const { item } = await load(userId, id, 'write', true);
 	if (!item.deletedAt) throw new HttpError(409, ErrorCodes.ITEM_NOT_TRASHED);
 	let blobIds: string[] = [];
 	const result = await change(
@@ -225,13 +406,16 @@ export async function purge(userId: string, id: string, revision: number) {
 			await tx.itemUserMeta.deleteMany({ where: { itemId: id } });
 			// Its org collection assignment too.
 			await tx.itemOrgMeta.deleteMany({ where: { itemId: id } });
+			await tx.itemGrant.deleteMany({ where: { itemId: id } });
 			// Last: it releases the owner's storage usage.
 			blobIds = await dropAttachments(
 				tx,
 				Prisma.sql`itemId = ${id}`,
 				ownerOf(fresh.vault)
 			);
-		}
+		},
+		false,
+		true
 	);
 	await deleteBlobs(blobIds);
 	return result;

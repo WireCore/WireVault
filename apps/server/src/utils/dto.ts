@@ -74,6 +74,7 @@ export const itemDto = (i: {
 	purgedAt: Date | null;
 	updatedAt: Date;
 	editedAt: Date;
+	keyStale: boolean;
 }) => ({
 	id: i.id,
 	vaultId: i.vaultId,
@@ -87,6 +88,8 @@ export const itemDto = (i: {
 	purgedAt: i.purgedAt,
 	updatedAt: i.updatedAt,
 	editedAt: i.editedAt,
+	// An item grant was revoked: its item key should be rotated.
+	keyStale: i.keyStale,
 });
 
 /// An attachment record; the file itself comes from its own route.

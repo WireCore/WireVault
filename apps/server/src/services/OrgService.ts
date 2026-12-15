@@ -12,7 +12,8 @@ import {
 	wrapsOutsideTeams,
 } from 'services/TeamService';
 import { deleteBlobs, dropVaultAttachments } from 'services/AttachmentService';
-import { exposeVaults, lockOrg } from 'services/VaultService';
+import { memberGrants, userGrants } from 'services/ItemGrantService';
+import { exposeItems, exposeVaults, lockOrg } from 'services/VaultService';
 import { assertNotExpired } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
@@ -422,6 +423,15 @@ async function revokeMember(tx: Tx, member: MemberRef) {
 		where: { granteeType: 'member', granteeId: memberId },
 	});
 	await exposeVaults(tx, { id: { in: grants.map((g) => g.vaultId) } });
+	// Item grants to the member, those they wrapped in the org and those of
+	// their account key (the people they share an org with may change): the
+	// items get new keys, without the grants that no longer count.
+	await exposeItems(tx, {
+		OR: [memberGrants(member), userGrants(member.userId)],
+	});
+	await tx.itemGrant.deleteMany({
+		where: { granteeType: 'member', granteeId: memberId },
+	});
 	const teams = await tx.team.findMany({
 		where: { organizationId: orgId },
 		select: { id: true },

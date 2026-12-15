@@ -6,7 +6,8 @@ import { authRequest, record } from 'services/AuditService';
 import { fingerprint } from 'services/KeyRequestService';
 import { lockUserKey } from 'services/KeyService';
 import { isManager, requireMember } from 'services/OrgService';
-import { lockOrg } from 'services/VaultService';
+import { userGrants } from 'services/ItemGrantService';
+import { exposeItems, lockOrg } from 'services/VaultService';
 import { assertNotExpired, notExpired } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
@@ -309,6 +310,8 @@ async function activatePending(tx: Tx, userId: string, keyId: number) {
 			createdAt: pending.createdAt,
 		},
 	});
+	// Item grants to the sealed account key or wrapped from it.
+	await exposeItems(tx, userGrants(userId));
 	// Open challenges too: their tag was made for the old key.
 	const sessionId = {
 		in: (
