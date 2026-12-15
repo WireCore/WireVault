@@ -22,6 +22,8 @@ export const SERVER_ENV = {
 	LOG_LEVEL: 'warn',
 	// The default /data/files does not exist in the e2e container.
 	STORAGE_PATH: '/tmp/wirevault-e2e-files',
+	// The test route that ends an emergency wait (emergency.spec.ts).
+	WIREVAULT_TEST_ROUTES: '1',
 };
 
 // The same server on the same database with mail to maildev (of the dev
