@@ -72,6 +72,31 @@ const RANK = new Map([
 ]);
 const rank = (role: string) => RANK.get(role) ?? 0;
 
+/// Of `others`, the users who share an organisation with `userId` where
+/// both memberships are active: not dormant, not past WireCloud's read-only
+/// time. The shared-org test of item grants to account keys.
+export async function sharingOrg(client: Tx, userId: string, others: string[]) {
+	const active = (): Prisma.MemberWhereInput => ({
+		dormantAt: null,
+		...notExpired(),
+	});
+	if (!others.length) return new Set<string>();
+	const mine = await client.member.findMany({
+		where: { userId, ...active() },
+		select: { organizationId: true },
+	});
+	if (!mine.length) return new Set<string>();
+	const theirs = await client.member.findMany({
+		where: {
+			userId: { in: others },
+			organizationId: { in: mine.map((m) => m.organizationId) },
+			...active(),
+		},
+		select: { userId: true },
+	});
+	return new Set(theirs.map((m) => m.userId));
+}
+
 /// The item grants that reach `userId` (only of item `itemId`, if given):
 /// their own `user` grant on an item of a private vault whose owner shares
 /// an organisation with them, a grant to one of their memberships (`member`)
@@ -130,20 +155,7 @@ export async function grantsFor(
 	const owners = grants
 		.filter((g) => g.granteeType === 'user')
 		.map((g) => g.item.vault.ownerUserId ?? '');
-	const sharing = new Set(
-		owners.length && orgIds.length
-			? (
-					await client.member.findMany({
-						where: {
-							userId: { in: owners },
-							organizationId: { in: orgIds },
-							dormantAt: null,
-						},
-						select: { userId: true },
-					})
-				).map((m) => m.userId)
-			: []
-	);
+	const sharing = await sharingOrg(client, userId, owners);
 	return grants.filter(
 		({ item, ...g }) =>
 			g.keyVersion === item.itemKeyVersion &&

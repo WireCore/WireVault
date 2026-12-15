@@ -883,6 +883,8 @@ export const rotate = (
 				grants: { some: { granteeType: 'team', granteeId: team.id } },
 			});
 		}
+		// Item grants to the old team key no longer open: new item keys.
+		await exposeItems(tx, { granteeType: 'team', granteeId: team.id });
 		await tx.keyRequest.deleteMany({
 			where: { teamId: team.id, kind: { in: ['team_key', 'team_org'] } },
 		});

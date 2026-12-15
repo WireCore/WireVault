@@ -63,17 +63,24 @@ async function sharedWith(userId: string, vaults: Set<string>) {
 	for (const g of grants) {
 		byItem.set(g.itemId, [...(byItem.get(g.itemId) ?? []), g]);
 	}
-	const attachments = await prisma.attachment.findMany({
+	const attachments = new Map<string, ReturnType<typeof attachmentDto>[]>();
+	for (const a of await prisma.attachment.findMany({
 		where: { itemId: { in: [...byItem.keys()] } },
 		orderBy: { createdAt: 'asc' },
-	});
+	})) {
+		attachments.set(a.itemId, [
+			...(attachments.get(a.itemId) ?? []),
+			attachmentDto(a),
+		]);
+	}
 	return [...byItem.values()].map((list) => {
 		const { item } = list[0];
 		return {
 			...itemDto(item),
-			attachments: attachments
-				.filter((a) => a.itemId === item.id)
-				.map(attachmentDto),
+			// Whether someone else's grant was revoked is the managers'
+			// business (left out of the JSON).
+			keyStale: undefined,
+			attachments: attachments.get(item.id) ?? [],
 			orgId: item.vault.ownerOrgId,
 			role: list.some((g) => g.role === 'write') ? 'write' : 'read',
 			grants: list.map((g) => ({
