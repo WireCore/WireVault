@@ -115,6 +115,8 @@
 		run(async () => {
 			const kind = previewKind(a.mime, a.size);
 			const file = await fetchFile(a);
+			// Gone meanwhile: no object URL that nobody would revoke.
+			if (unmounted) return;
 			closePreview();
 			preview.value =
 				kind === 'image'
@@ -132,7 +134,11 @@
 		if (preview.value?.url) URL.revokeObjectURL(preview.value.url);
 		preview.value = null;
 	}
-	onBeforeUnmount(closePreview);
+	let unmounted = false;
+	onBeforeUnmount(() => {
+		unmounted = true;
+		closePreview();
+	});
 
 	async function remove(a: Attachment) {
 		const sure = await confirm({

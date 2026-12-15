@@ -532,7 +532,8 @@
 			"stay": "Stay"
 		},
 		"target": "Import into vault",
-		"exportAttachments": "Include attachments (the export becomes a ZIP file; the CSV export never contains them)"
+		"exportAttachments": "Include attachments (the export becomes a ZIP file; the CSV export never contains them)",
+		"exportSkipped": "The export was saved without {n} attachment(s): their file is missing on the server, damaged or cannot be opened."
 	},
 	"orgs": {
 		"nav": "Organisations",

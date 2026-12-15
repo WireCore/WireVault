@@ -16,6 +16,7 @@
 		exportCsvFile,
 		exportEncrypted,
 		useTransferJob,
+		type SkippedAttachment,
 	} from '../../lib/transfer';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useSessionStore } from '@wirevault/client/stores/session';
@@ -61,12 +62,15 @@
 	const acknowledged = ref<boolean | 'indeterminate'>(false);
 	// The encrypted export only: the CSV never carries attachments.
 	const withAttachments = ref<boolean | 'indeterminate'>(false);
+	// The attachments the last export had to leave out.
+	const skipped = ref<SkippedAttachment[]>([]);
 
 	// Lock or leaving the page: forget everything typed.
 	const job = useTransferJob(() => {
 		password.value = '';
 		repeat.value = '';
 		error.value = '';
+		skipped.value = [];
 		busy.value = false;
 		csvOpen.value = false;
 		acknowledged.value = false;
@@ -107,12 +111,13 @@
 		}
 		if (signal.aborted) return;
 		await run(async (signal) => {
-			await exportEncrypted(
+			skipped.value = [];
+			({ skipped: skipped.value } = await exportEncrypted(
 				password.value,
 				signal,
 				chosen.value,
 				withAttachments.value === true
-			);
+			));
 			password.value = '';
 			repeat.value = '';
 		}, signal);
@@ -182,6 +187,15 @@
 		<Alert v-if="error" status="danger" data-testid="export-error">{{
 			error
 		}}</Alert>
+		<Alert v-if="skipped.length" status="warn" data-testid="export-skipped">
+			<p>{{ t('transfer.exportSkipped', { n: skipped.length }) }}</p>
+			<ul>
+				<li v-for="(s, i) in skipped" :key="i">
+					{{ s.title || t('vault.untitled') }}:
+					{{ s.name ?? t('attachments.unreadable') }}
+				</li>
+			</ul>
+		</Alert>
 
 		<Dialog v-model:open="csvOpen">
 			<DialogContent :title="t('transfer.csvTitle')">

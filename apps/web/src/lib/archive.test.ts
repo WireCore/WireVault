@@ -38,6 +38,11 @@ vi.mock('@wirevault/client/stores/vault', () => ({
 	useVaultStore: () => ({ withProof: <T>(run: () => T) => run() }),
 }));
 const server = vi.hoisted(() => ({ importItems: vi.fn() }));
+const limit = vi.hoisted(() => vi.fn());
+vi.mock('@wirevault/client/lib/attachmentApi', async (original) => ({
+	...(await original<object>()),
+	attachmentLimit: limit,
+}));
 vi.mock('@wirevault/client/lib/vaultApi', async (original) => ({
 	...(await original<object>()),
 	...server,
@@ -74,8 +79,10 @@ vi.mock('@wirevault/client/crypto/cryptoApi', async (original) => {
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import {
 	EXPORT_ENTRY,
+	MAX_IMPORT_FILE,
 	exportEncrypted,
 	openArchive,
+	readExportEntry,
 	runImport,
 } from './transfer';
 import { readZip } from './zip';
@@ -138,15 +145,18 @@ beforeEach(async () => {
 	});
 	server.importItems.mockResolvedValue({ imported: 1 });
 	store.load.mockResolvedValue(undefined);
+	limit.mockResolvedValue(25 * 1024 * 1024);
 });
 
 test('an export with attachments is a ZIP that imports again with its files', async () => {
 	const signal = new AbortController().signal;
-	await exportEncrypted(PASSWORD, signal, ['v1'], true);
+	const report = await exportEncrypted(PASSWORD, signal, ['v1'], true);
 	expect(store.downloadAttachment).toHaveBeenCalledExactlyOnceWith(
 		'i1',
 		'a1'
 	);
+	// The one whose metadata does not open is named in the report.
+	expect(report.skipped).toEqual([{ title: 'Deploy', name: null }]);
 	const entries = await readZip(saved[0]);
 	expect(entries.size).toBe(2);
 	// Encrypted: the plaintext is nowhere in the container.
@@ -208,4 +218,90 @@ test('without the option the export stays one JSON file', async () => {
 	expect(
 		(JSON.parse(await saved[0].text()) as { format: string }).format
 	).toBe('wirevault-export');
+});
+
+const apiError = (code: string, status: number) =>
+	Object.assign(new Error(code), { code, status });
+
+test('a file missing on the server is left out and named; the rest is exported', async () => {
+	const signal = new AbortController().signal;
+	store.attachments.set('i1', [
+		{ id: 'gone', name: 'lost.pem', size: 4, mime: 'text/plain' },
+		{ id: 'a1', name: 'deploy.bin', size: content.length, mime: '' },
+	]);
+	store.downloadAttachment.mockImplementation(async (_item, id: string) => {
+		if (id === 'gone') throw apiError('AT-NF', 404);
+		return { name: 'deploy.bin', mime: '', data: new Blob([content]) };
+	});
+	const report = await exportEncrypted(PASSWORD, signal, ['v1'], true);
+	expect(report.skipped).toEqual([{ title: 'Deploy', name: 'lost.pem' }]);
+	const entries = await readZip(saved[0]);
+	expect(entries.size).toBe(2);
+	const { result } = await openArchive(
+		PASSWORD,
+		await readExportEntry(entries),
+		entries,
+		signal
+	);
+	expect(result.items[0].attachments?.map((a) => a.name)).toEqual([
+		'deploy.bin',
+	]);
+	// Any other failure still stops the export.
+	store.downloadAttachment.mockRejectedValue(apiError('SN-QUOTA', 409));
+	await expect(
+		exportEncrypted(PASSWORD, signal, ['v1'], true)
+	).rejects.toMatchObject({ code: 'SN-QUOTA' });
+});
+
+test('an export entry above the import file limit is refused before it is read', async () => {
+	const read = vi.fn();
+	const huge = {
+		size: MAX_IMPORT_FILE + 1,
+		arrayBuffer: read,
+	} as unknown as Blob;
+	await expect(
+		readExportEntry(new Map([[EXPORT_ENTRY, huge]]))
+	).rejects.toThrow('IMPORT_TOO_LARGE');
+	expect(read).not.toHaveBeenCalled();
+	await expect(readExportEntry(new Map())).rejects.toThrow('IMPORT_FORMAT');
+});
+
+test('an attachment above the server limit is not opened; one of another size than listed is refused', async () => {
+	const signal = new AbortController().signal;
+	// The store lists it 10 bytes short: the export says so in its payload.
+	store.attachments.set('i1', [
+		{ id: 'a1', name: 'deploy.bin', size: content.length - 10, mime: '' },
+	]);
+	await exportEncrypted(PASSWORD, signal, ['v1'], true);
+	const entries = await readZip(saved[0]);
+	const json = await readExportEntry(entries);
+
+	let opened = await openArchive(PASSWORD, json, entries, signal);
+	const readerOpen = vi.spyOn(opened.archive.api, 'fileReaderOpen');
+	limit.mockResolvedValue(1024);
+	let outcome = await runImport(
+		opened.result,
+		signal,
+		() => {},
+		'v1',
+		opened.archive
+	);
+	expect(outcome.warnings.map((w) => w.code)).toEqual([
+		'ATTACHMENT_NOT_IMPORTED',
+	]);
+	expect(readerOpen).not.toHaveBeenCalled();
+
+	limit.mockResolvedValue(25 * 1024 * 1024);
+	opened = await openArchive(PASSWORD, json, entries, signal);
+	outcome = await runImport(
+		opened.result,
+		signal,
+		() => {},
+		'v1',
+		opened.archive
+	);
+	expect(outcome.warnings.map((w) => w.code)).toEqual([
+		'ATTACHMENT_NOT_IMPORTED',
+	]);
+	expect(store.uploadAttachment).not.toHaveBeenCalled();
 });

@@ -212,3 +212,28 @@ test('delete asks first', async () => {
 	await flushPromises();
 	expect(remove).toHaveBeenCalledWith('i1', 'a1');
 });
+
+test('a preview that arrives after the list is gone creates no object URL', async () => {
+	const items = useItemsStore();
+	items.attachments.set('i1', [
+		attachment({ id: 'png', name: 'shot.png', mime: 'image/png' }),
+	]);
+	let arrive: () => void = () => {};
+	vi.spyOn(items, 'downloadAttachment').mockImplementation(
+		() =>
+			new Promise((resolve) => {
+				arrive = () =>
+					resolve({
+						name: 'shot.png',
+						mime: '',
+						data: new Blob(['x']),
+					});
+			})
+	);
+	const wrapper = mountList();
+	await wrapper.get('[data-testid=attachment-preview]').trigger('click');
+	wrapper.unmount();
+	arrive();
+	await flushPromises();
+	expect(created).not.toHaveBeenCalled();
+});
