@@ -22,6 +22,8 @@ const admin = vi.hoisted(() => ({
 	listInvites: vi.fn(),
 	setRequire2fa: vi.fn(),
 	reset2fa: vi.fn(),
+	getStorageLimits: vi.fn(),
+	getStorageSweep: vi.fn(),
 }));
 const ui = vi.hoisted(() => ({ confirm: vi.fn(), prompt: vi.fn() }));
 const reauthenticate = vi.hoisted(() => vi.fn());
@@ -87,6 +89,15 @@ const list = (...names: string[]) =>
 beforeEach(() => {
 	vi.resetAllMocks();
 	vi.unstubAllGlobals();
+	// The admin page loads the file limits with the users.
+	const limits = {
+		sendMaxFileBytes: 1,
+		sendQuotaPerAccountBytes: 1,
+		attachmentMaxFileBytes: 1,
+		attachmentQuotaPerOwnerBytes: 1,
+	};
+	admin.getStorageLimits.mockResolvedValue({ limits, max: limits });
+	admin.getStorageSweep.mockResolvedValue({ at: null, missingFiles: 0 });
 	setActivePinia(createPinia());
 	useSessionStore().user = {
 		id: 'u1',

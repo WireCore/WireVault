@@ -12,6 +12,7 @@ const admin = vi.hoisted(() => ({
 	revokeInvite: vi.fn(),
 	createPasswordReset: vi.fn(),
 	getStorageLimits: vi.fn(),
+	getStorageSweep: vi.fn(),
 	setStorageLimits: vi.fn(),
 }));
 const reauthenticate = vi.hoisted(() => vi.fn());
@@ -99,6 +100,7 @@ const STORAGE = {
 beforeEach(() => {
 	vi.resetAllMocks();
 	admin.getStorageLimits.mockResolvedValue(STORAGE);
+	admin.getStorageSweep.mockResolvedValue({ at: null, missingFiles: 0 });
 	setActivePinia(createPinia());
 	useSessionStore().user = {
 		id: 'u1',
@@ -362,4 +364,29 @@ test('signing out goes through the injected host', async () => {
 	await flushPromises();
 	expect(hostSignOut).toHaveBeenCalledOnce();
 	expect(out).not.toHaveBeenCalled();
+});
+
+test('the admin sees when the attachment files were last checked and how many are missing', async () => {
+	admin.listUsers.mockResolvedValue([]);
+	admin.listInvites.mockResolvedValue([]);
+	let { wrapper } = await mountView(AdminView);
+	await flushPromises();
+	expect(wrapper.get('[data-testid=storage-sweep]').text()).toBe(
+		en.admin.sweepNever
+	);
+	expect(wrapper.find('[data-testid=storage-missing]').exists()).toBe(false);
+	wrapper.unmount();
+
+	admin.getStorageSweep.mockResolvedValue({
+		at: '2026-12-15T03:00:00.000Z',
+		missingFiles: 2,
+	});
+	({ wrapper } = await mountView(AdminView));
+	await flushPromises();
+	expect(wrapper.get('[data-testid=storage-sweep]').text()).toContain(
+		new Date('2026-12-15T03:00:00.000Z').toLocaleString('en')
+	);
+	expect(wrapper.get('[data-testid=storage-missing]').text()).toContain(
+		'2 attachments have no file'
+	);
 });

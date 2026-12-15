@@ -255,7 +255,10 @@
 		"attachmentQuotaPerOwnerBytes": "Attachments: storage per account or organisation",
 		"storageMax": "1 to {max} MiB",
 		"storageSave": "Save limits",
-		"storageSaved": "The limits were saved."
+		"storageSaved": "The limits were saved.",
+		"sweepAt": "Last check of the attachment files: {at}.",
+		"sweepNever": "The attachment files have not been checked yet.",
+		"sweepMissing": "{n} attachments have no file in the storage any more (for example after an incomplete restore). They stay listed; restore the files or delete the attachments."
 	},
 	"reset": {
 		"title": "Reset your login password",
@@ -917,5 +920,23 @@
 		"orgCreate": "You create a new organisation in the web app.",
 		"approve": "Approve in the web app",
 		"giveUp": "Give up in the web app"
+	},
+	"attachments": {
+		"title": "Attachments",
+		"none": "No attachments.",
+		"add": "Add file",
+		"drop": "Or drop files here.",
+		"download": "Download",
+		"preview": "Preview",
+		"delete": "Delete",
+		"deleteTitle": "Delete attachment?",
+		"deleteBody": "The file “{name}” will be deleted for everyone with access to this item. This cannot be undone.",
+		"cancel": "Cancel",
+		"close": "Close",
+		"unreadable": "Attachment that cannot be opened",
+		"sealing": "Encrypting {name}",
+		"sending": "Uploading {name}",
+		"loading": "Downloading {name}",
+		"tooLarge": "The file is too large. This server takes attachments up to {max}."
 	}
 }

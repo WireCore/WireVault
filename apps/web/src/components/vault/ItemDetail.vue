@@ -13,6 +13,7 @@
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
+	import AttachmentList from './AttachmentList.vue';
 	import CollectionAssign from './CollectionAssign.vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldView from './FieldView.vue';
@@ -166,6 +167,10 @@
 				/>
 			</template>
 		</ItemFields>
+		<AttachmentList
+			:entry="entry"
+			:writable="writable && !entry.deletedAt"
+		/>
 		<HistoryDialog
 			v-if="!entry.deletedAt"
 			v-model:open="historyOpen"
