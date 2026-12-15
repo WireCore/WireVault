@@ -690,7 +690,35 @@ entry point), not silently round. Import always creates **new ids and new item
 keys** (also for the own export), so the same file can be imported into any
 account, and twice.
 
-**CSV export** is the Bitwarden layout, **unencrypted**, `\r\n` line ends:
+**With attachments (6)** the export is a ZIP container,
+`wirevault-export-<date>.wvx.zip`, of stored (uncompressed) entries, no
+ZIP64 (at most 4 GiB, else `EXPORT_TOO_LARGE`):
+
+- `export.wvx.json`: the export file above. Each item may carry
+  `"attachments": [{ "id": "<uuid>", "name": "…", "size": <plaintext bytes>,
+"mime": "…" }]` (absent when it has none, so a file without attachments is
+  unchanged).
+- `attachments/<id>`: that attachment's file as a [block
+  stream](#sealed-files-blocks), kind `attachment`, object id `<id>`, under
+  the **export key** itself (the Argon2id key of the payload; the AAD
+  domains `export` and `file-block` keep the two uses apart). The ids are new
+  for the export, never the server's.
+- Core: `export_key` / `seal_export_with_key`, `open_export_key` /
+  `open_export_with_key`, `import::import_export_with_key`; `core-wasm`
+  `newExportKey`, `sealExportWithKey`, `openExportKey`,
+  `importExportWithKey`, all in the import worker, whose handle feeds
+  `FileBlockWriter` / `FileBlockReader`. Vector:
+  `crates/core/tests/vectors/export-attachment.json`
+  (`scripts/vectors/export-attachment.mjs`).
+- The import reads the entries lazily from the file, creates the items, then
+  uploads each attachment as a new one (new id and file key); one that fails
+  (too large for this server, quota, damaged) is a warning
+  `ATTACHMENT_NOT_IMPORTED`, the item stays. Entries are not trusted: a
+  compressed, encrypted or ZIP64 entry, a name twice or an entry outside the
+  file is `IMPORT_FORMAT`; CRCs are not checked (the content is
+  authenticated).
+
+**CSV export** never contains attachments. It is the Bitwarden layout, **unencrypted**, `\r\n` line ends:
 `folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp`.
 Logins become `login`, every other type `note`. Trash and history are left
 out. Fields without a column go to `fields` as `label: value` lines; a value
@@ -2835,7 +2863,7 @@ session.
   SSH key is exit code 6. Standalone and token mode also list the item's
   attachments (name, size, id; never the content or the file key).
 - **`wirevault item attachment get <wv://vault/item> <name|id> -o <file>
-  [--force]`** writes one attachment to a file (mode 0600), in the
+[--force]`** writes one attachment to a file (mode 0600), in the
   standalone and the token mode (automation accounts may download). The id
   wins; a name must be unique (`ambiguous`, exit code 5). An existing file
   needs `--force`. The file is opened block by block into a temp file beside

@@ -3,15 +3,26 @@
 //! Errors are `Error`s whose message is the stable code; `IMPORT_FORMAT` may also
 //! carry a numeric `row`. Raw serde text is never exposed.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
 use wirevault_core::CoreError;
 use wirevault_core::crypto::KdfParams;
-use wirevault_core::export::{self, ExportPayload};
+use wirevault_core::export::{self, ExportKey, ExportPayload};
 use wirevault_core::import::{self, ImportOptions};
 use wirevault_core::ssh::{self, SshExportFormat};
 
-use crate::vault::to_js_json;
+use crate::handles;
+use crate::vault::{to_js_json, with_key};
+
+thread_local! {
+    // The keys of new export files by handle: the salt and parameters go
+    // into the file. The handle (with a copy of the key) seals the
+    // attachment streams (`FileBlockWriter`).
+    static EXPORT_KEYS: RefCell<HashMap<u32, ExportKey>> = RefCell::new(HashMap::new());
+}
 
 #[wasm_bindgen]
 extern "C" {
@@ -48,7 +59,9 @@ export interface ExportItemJs {
     createdAt: string;
     updatedAt: string;
     history: ExportHistoryJs[];
+    attachments?: ExportAttachmentJs[];
 }
+export interface ExportAttachmentJs { id: string; name: string; size: number; mime: string }
 export interface ExportPayloadJs {
     exportedAt: string;
     folders: ExportFolderJs[];
@@ -76,6 +89,7 @@ export interface ImportedItemJs {
     trashed: boolean;
     history: ItemJs[];
     createdAt: string | null;
+    attachments?: ExportAttachmentJs[];
 }
 export interface ImportResultJs {
     folders: string[];
@@ -92,6 +106,48 @@ pub fn seal_export(
 ) -> Result<String, JsValue> {
     let payload: ExportPayload = from_js(payload, CoreError::ExportInvalid)?;
     export::seal_export(password, &payload, KdfParams::default()).map_err(err)
+}
+
+/// The key of a new export file with attachments, behind a handle: it seals
+/// the attachment streams (kind `attachment`, the payload's ids) and then
+/// the file (`sealExportWithKey`).
+#[wasm_bindgen(js_name = newExportKey)]
+pub fn new_export_key(password: &str) -> Result<u32, JsValue> {
+    let key = export::export_key(password, KdfParams::default()).map_err(err)?;
+    let handle = handles::insert(key.key.clone());
+    EXPORT_KEYS.with_borrow_mut(|keys| keys.insert(handle, key));
+    Ok(handle)
+}
+
+#[wasm_bindgen(js_name = sealExportWithKey)]
+pub fn seal_export_with_key(
+    handle: u32,
+    #[wasm_bindgen(unchecked_param_type = "ExportPayloadJs")] payload: JsValue,
+) -> Result<String, JsValue> {
+    let payload: ExportPayload = from_js(payload, CoreError::ExportInvalid)?;
+    let unknown = || JsValue::from(crate::unknown_handle());
+    if !handles::contains(handle) {
+        return Err(unknown());
+    }
+    EXPORT_KEYS.with_borrow(|keys| {
+        let key = keys.get(&handle).ok_or_else(unknown)?;
+        export::seal_export_with_key(key, &payload).map_err(err)
+    })
+}
+
+/// The key of an export file (its JSON) behind a handle: it opens the
+/// attachment streams of the container (`FileBlockReader`) and the file
+/// (`importExportWithKey`). A wrong password shows there (`DECRYPT_FAILED`).
+#[wasm_bindgen(js_name = openExportKey)]
+pub fn open_export_key(password: &str, file: &[u8]) -> Result<u32, JsValue> {
+    let key = export::open_export_key(password, file).map_err(err)?;
+    Ok(handles::insert(key))
+}
+
+#[wasm_bindgen(js_name = importExportWithKey, unchecked_return_type = "ImportResultJs")]
+pub fn import_export_with_key(handle: u32, file: &[u8]) -> Result<JsValue, JsValue> {
+    let result = with_key(handle, |k| import::import_export_with_key(k, file))?;
+    to_js_json(&result).map_err(|_| err(CoreError::ImportFormat(None)))
 }
 
 #[wasm_bindgen(js_name = openExport, unchecked_return_type = "ExportPayloadJs")]

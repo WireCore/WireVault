@@ -1,16 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, test } from 'vitest';
 import {
+	FileBlockReader,
 	detectImport,
 	exportCsv,
 	exportSshKey,
 	generateSshKey,
+	importExportWithKey,
 	importFile,
 	importSshKey,
 	initSync,
+	lockAll,
+	newExportKey,
 	newItem,
 	openExport,
+	openExportKey,
 	sealExport,
+	sealExportWithKey,
 	validateItem,
 	type ExportPayloadJs,
 	type ItemJs,
@@ -191,4 +197,40 @@ test('bitwarden json with a number above 2^53 as field value is kept as its exac
 	);
 	expect(big?.value).toBe('9007199254740993');
 	expect(JSON.stringify(r)).not.toContain('9007199254740992');
+});
+
+test('an export with attachments: the vector opens with its key, and a new key seals a file its password opens', () => {
+	const v = JSON.parse(
+		readFileSync(
+			new URL(
+				'../../../crates/core/tests/vectors/export-attachment.json',
+				import.meta.url
+			),
+			'utf8'
+		)
+	) as {
+		password: string;
+		file: string;
+		payload: ExportPayloadJs;
+		attachment: { id: string; stream_hex: string; plaintext_hex: string };
+	};
+	const file = new TextEncoder().encode(v.file);
+	const key = openExportKey(v.password, file);
+	const result = importExportWithKey(key, file);
+	expect(result.items[0].attachments).toEqual(v.payload.items[0].attachments);
+	const reader = new FileBlockReader(key, 'attachment', v.attachment.id);
+	const plain = reader.push(Buffer.from(v.attachment.stream_hex, 'hex'));
+	reader.finish();
+	reader.free();
+	expect(Buffer.from(plain).toString('hex')).toBe(v.attachment.plaintext_hex);
+
+	const own = newExportKey('another password');
+	const sealed = sealExportWithKey(own, v.payload);
+	expect(
+		openExport('another password', new TextEncoder().encode(sealed))
+	).toEqual(v.payload);
+	lockAll();
+	expect(() => sealExportWithKey(own, v.payload)).toThrow(
+		'UNKNOWN_KEY_HANDLE'
+	);
 });

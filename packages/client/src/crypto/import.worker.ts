@@ -1,16 +1,22 @@
 import init, {
 	detectImport,
 	exportCsv,
+	importExportWithKey,
 	importFile,
+	newExportKey,
+	openExportKey,
 	sealExport,
+	sealExportWithKey,
 	type CsvMappingJs,
 	type ExportPayloadJs,
 } from '@wirevault/core-wasm';
 import { csvPreview } from './csvPreview';
+import { fileStreamHandlers } from './fileStreams';
 
-// A disposable worker: the page terminates it after one step, so the wasm
-// memory (file, parsed items, Argon2id, export plaintext) goes away. It never
-// holds key handles.
+// A disposable worker: the page terminates it after use, so the wasm memory
+// (file, parsed items, Argon2id, export plaintext) goes away. The only key
+// it holds is an export's (a container with attachments), with the block
+// streams under it.
 const handlers = {
 	detectImport: (file: Uint8Array) => detectImport(file),
 	importFile: (
@@ -21,6 +27,11 @@ const handlers = {
 	sealExport: (password: string, payload: ExportPayloadJs) =>
 		sealExport(password, payload),
 	exportCsv: (payload: ExportPayloadJs) => exportCsv(payload),
+	newExportKey,
+	sealExportWithKey,
+	openExportKey,
+	importExportWithKey,
+	...fileStreamHandlers,
 } as Record<string, (...args: never[]) => unknown>;
 
 /// Runs this worker's message loop; `wasmUrl` as in `startCryptoWorker`.

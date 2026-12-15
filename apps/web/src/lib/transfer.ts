@@ -1,4 +1,5 @@
 import type {
+	ExportAttachmentJs,
 	ExportHistoryJs,
 	ExportItemJs,
 	ExportPayloadJs,
@@ -17,12 +18,20 @@ import { targetVault } from '../components/vault/model';
 import { useItemsStore, type VaultInfo } from '@wirevault/client/stores/items';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useVaultStore } from '@wirevault/client/stores/vault';
+import { openStream, sealStream } from '@wirevault/client/lib/attachmentApi';
 import { uuidv7 } from '@wirevault/client/lib/uuid';
 import * as api from '@wirevault/client/lib/vaultApi';
 import type { ImportItem } from '@wirevault/client/lib/vaultApi';
+import { writeZip } from './zip';
 
 const MIB = 1024 * 1024;
 export const MAX_IMPORT_FILE = 64 * MIB;
+/// A container with attachments: what a ZIP without ZIP64 holds.
+export const MAX_ARCHIVE_FILE = 4 * 1024 * MIB - 1;
+/// The export file's name inside the container; each attachment is
+/// `attachments/<id>` (docs/CLIENT.md, Export format v1).
+export const EXPORT_ENTRY = 'export.wvx.json';
+export const attachmentEntry = (id: string) => `attachments/${id}`;
 const BATCH_ITEMS = 100;
 const BATCH_BYTES = 6 * MIB;
 // The server's body limit is 8 MiB; a little room for the JSON around the items.
@@ -132,9 +141,16 @@ export function exportBlocked(v: VaultInfo) {
 /// in `store.vaults`, so they never get in). Nothing chosen is EXPORT_EMPTY,
 /// a vault whose org forbids it (meanwhile) EXPORT_BLOCKED. The history comes page by page
 /// from the server and is decrypted here; versions that do not open are left
-/// out. Folders: those an exported item sits in, plus their ancestors.
+/// out. Folders: those an exported item sits in, plus their ancestors. With
+/// `attachments` each item lists its readable attachments under new ids;
+/// the map gets where each one comes from.
 export async function buildPayload(
-	options: { history: boolean; trashed: boolean; vaultIds: string[] },
+	options: {
+		history: boolean;
+		trashed: boolean;
+		vaultIds: string[];
+		attachments?: Map<string, { itemId: string; attachmentId: string }>;
+	},
 	signal: AbortSignal
 ): Promise<ExportPayloadJs> {
 	const store = useItemsStore();
@@ -203,6 +219,21 @@ export async function buildPayload(
 			history: (history.get(entry.id) ?? [])
 				.sort((a, b) => a.revision - b.revision)
 				.map(({ item, createdAt }) => ({ item, createdAt })),
+			...(options.attachments && {
+				attachments: (store.attachments.get(entry.id) ?? []).flatMap(
+					(a) => {
+						if (a.name === null || a.size === null) return [];
+						const id = uuidv7();
+						options.attachments!.set(id, {
+							itemId: entry.id,
+							attachmentId: a.id,
+						});
+						return [
+							{ id, name: a.name, size: a.size, mime: a.mime },
+						];
+					}
+				),
+			}),
 		});
 	}
 	const used = new Set<string>();
@@ -230,20 +261,117 @@ export async function buildPayload(
 	});
 }
 
+/// The encrypted export; with `attachments` (and any there) a ZIP of the
+/// export file and each attachment, opened here and sealed again as a block
+/// stream under the export key (its id from the payload).
 export async function exportEncrypted(
 	password: string,
 	signal: AbortSignal,
-	vaultIds: string[]
+	vaultIds: string[],
+	attachments = false
 ) {
+	const sources = attachments
+		? new Map<string, { itemId: string; attachmentId: string }>()
+		: undefined;
 	const payload = await buildPayload(
-		{ history: true, trashed: true, vaultIds },
+		{ history: true, trashed: true, vaultIds, attachments: sources },
 		signal
 	);
-	const file = await inImportWorker(signal, (w) =>
-		w.sealExport(password, payload)
-	);
+	if (!sources?.size) {
+		const file = await inImportWorker(signal, (w) =>
+			w.sealExport(password, payload)
+		);
+		if (signal.aborted) throw new Error('LOCKED');
+		download(
+			`wirevault-export-${today()}.wvx.json`,
+			file,
+			'application/json'
+		);
+		return;
+	}
+	const store = useItemsStore();
+	const guard = guardOf(store.transferContext().alive, signal);
+	const archive = await inImportWorker(signal, async (w) => {
+		const key = await w.newExportKey(password);
+		const entries: { name: string; data: Blob }[] = [];
+		for (const [id, from] of sources) {
+			guard();
+			const { data } = await store.downloadAttachment(
+				from.itemId,
+				from.attachmentId
+			);
+			guard();
+			entries.push({
+				name: attachmentEntry(id),
+				data: await sealStream(w, key, id, data.stream(), data.size),
+			});
+		}
+		const file = await w.sealExportWithKey(key, payload);
+		return writeZip([
+			{ name: EXPORT_ENTRY, data: new Blob([file]) },
+			...entries,
+		]);
+	});
 	if (signal.aborted) throw new Error('LOCKED');
-	download(`wirevault-export-${today()}.wvx.json`, file, 'application/json');
+	saveFile(`wirevault-export-${today()}.wvx.zip`, archive);
+}
+
+/// A container being imported: its entries, and the worker that holds its
+/// export key (`key`) until `close` (or the lock) ends it.
+export type ImportArchive = {
+	entries: Map<string, Blob>;
+	api: ImportApi;
+	key: number;
+	close: () => void;
+};
+
+/// Opens the export file `file` of a container (`entries`) with `password`
+/// in an import worker that stays for its attachments.
+export async function openArchive(
+	password: string,
+	file: Uint8Array,
+	entries: Map<string, Blob>,
+	signal: AbortSignal
+): Promise<{ result: ImportResultJs; archive: ImportArchive }> {
+	if (signal.aborted) throw new Error('LOCKED');
+	const session = openImportSession();
+	const close = () => session.terminate();
+	signal.addEventListener('abort', close);
+	try {
+		const opened = async () => {
+			const key = await session.api.openExportKey(password, file);
+			return {
+				key,
+				result: await session.api.importExportWithKey(key, file),
+			};
+		};
+		const { key, result } = await Promise.race([
+			opened(),
+			new Promise<never>((_, reject) =>
+				signal.addEventListener('abort', () =>
+					reject(new Error('LOCKED'))
+				)
+			),
+		]);
+		return { result, archive: { entries, api: session.api, key, close } };
+	} catch (error) {
+		signal.removeEventListener('abort', close);
+		close();
+		throw error;
+	}
+}
+
+/// The plaintext of attachment `id` of `archive`, verified whole.
+async function openArchived(archive: ImportArchive, id: string, mime: string) {
+	const entry = archive.entries.get(attachmentEntry(id));
+	if (!entry) throw new Error('IMPORT_FORMAT');
+	const parts = await openStream(
+		archive.api,
+		archive.key,
+		id,
+		entry.stream()
+	);
+	return new Blob(parts, { type: mime });
 }
 
 /// Unencrypted; no trash, no history.
@@ -289,7 +417,9 @@ export async function runImport(
 	signal: AbortSignal,
 	onProgress: (progress: ImportProgress) => void,
 	// A vault with `write`; default: the first private one.
-	target?: string
+	target?: string,
+	// The container of the items' attachments, if they came in one.
+	archive?: ImportArchive
 ): Promise<ImportOutcome> {
 	const store = useItemsStore();
 	const ctx = store.transferContext();
@@ -336,7 +466,11 @@ export async function runImport(
 	}
 	for (const path of result.folders) await folderOf(path);
 
-	const sealed: { entry: ImportItem; index: number }[] = [];
+	const sealed: {
+		entry: ImportItem;
+		index: number;
+		files: ExportAttachmentJs[];
+	}[] = [];
 	for (const [index, imported] of result.items.entries()) {
 		guard();
 		onProgress({ phase: 'seal', done: index, total: result.items.length });
@@ -395,7 +529,7 @@ export async function runImport(
 			// The server caps a sealed meta at 4096 characters.
 			if (sealedMeta.length > 4096) sealedMeta = await sealMeta([]);
 			entry.meta = sealedMeta;
-			sealed.push({ entry, index });
+			sealed.push({ entry, index, files: imported.attachments ?? [] });
 		} finally {
 			void cryptoApi.releaseKey(key).catch(() => {});
 		}
@@ -439,6 +573,9 @@ export async function runImport(
 	}
 	flush();
 
+	const byId = new Map(sealed.map((s) => [s.entry.id, s]));
+	// Saved items with attachments to upload afterwards.
+	const withFiles: typeof sealed = [];
 	let savedItems = 0;
 	for (const [done, batch] of batches.entries()) {
 		guard();
@@ -456,9 +593,32 @@ export async function runImport(
 			);
 		}
 		savedItems += batch.length;
+		if (archive)
+			withFiles.push(
+				...batch
+					.map((e) => byId.get(e.id)!)
+					.filter((s) => s.files.length)
+			);
 	}
 	guard();
 	// Show the new items; the result is stored either way.
 	await store.load().catch(() => {});
+	// The attachments go to their items one by one; one that fails (too large,
+	// over the quota, damaged) is counted, the rest go on.
+	for (const { entry, index, files } of withFiles) {
+		for (const a of files) {
+			guard();
+			try {
+				await store.uploadAttachment(
+					entry.id,
+					await openArchived(archive!, a.id, a.mime),
+					a.name
+				);
+			} catch (error) {
+				if ((error as Error)?.message === 'LOCKED') throw error;
+				warn(index, 'ATTACHMENT_NOT_IMPORTED');
+			}
+		}
+	}
 	return { items: savedItems, folders: folderIds.size, warnings };
 }

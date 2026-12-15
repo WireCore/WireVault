@@ -5,11 +5,20 @@ use super::{
     clamp_folder,
 };
 use crate::CoreError;
-use crate::export::{ExportFolder, FolderIndex, open_export};
+use crate::export::{ExportFolder, ExportPayload, FolderIndex, open_export, open_export_with_key};
 
 pub(crate) fn import(file: &[u8], password: Option<&str>) -> Result<ImportResult, CoreError> {
     // No password cannot decrypt anything.
-    let p = open_export(password.ok_or(CoreError::Decrypt)?, file)?;
+    convert(open_export(password.ok_or(CoreError::Decrypt)?, file)?)
+}
+
+/// The export file of a ZIP container, with its key from
+/// [`crate::export::open_export_key`]; the attachments stay listed.
+pub fn import_with_key(key: &[u8; 32], file: &[u8]) -> Result<ImportResult, CoreError> {
+    convert(open_export_with_key(key, file)?)
+}
+
+fn convert(p: ExportPayload) -> Result<ImportResult, CoreError> {
     if p.items.len() > MAX_ITEMS {
         return Err(CoreError::ImportTooLarge);
     }
@@ -53,6 +62,7 @@ pub(crate) fn import(file: &[u8], password: Option<&str>) -> Result<ImportResult
                 trashed: e.trashed,
                 history: e.history.into_iter().map(|h| h.item).collect(),
                 created_at: Some(e.created_at),
+                attachments: e.attachments,
                 item: e.item,
             })
         })

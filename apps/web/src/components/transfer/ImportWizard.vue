@@ -19,13 +19,18 @@
 		ImportWarningJs,
 	} from '@wirevault/core-wasm';
 	import {
+		EXPORT_ENTRY,
+		MAX_ARCHIVE_FILE,
 		MAX_IMPORT_FILE,
 		inImportWorker,
+		openArchive,
 		runImport,
 		useTransferJob,
+		type ImportArchive,
 		type ImportOutcome,
 		type ImportProgress,
 	} from '../../lib/transfer';
+	import { isZip, readZip } from '../../lib/zip';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
@@ -68,10 +73,17 @@
 	// as soon as they are sealed or the vault locks.
 	const result = shallowRef<ImportResultJs | null>(null);
 	let file: Uint8Array | undefined;
+	// A container with attachments: its entries, then (with the password)
+	// the worker that holds its export key.
+	let entries: Map<string, Blob> | undefined;
+	let archive: ImportArchive | undefined;
 	const upload = ref<InstanceType<typeof FileUpload>>();
 
 	function reset() {
 		file = undefined;
+		entries = undefined;
+		archive?.close();
+		archive = undefined;
 		result.value = null;
 		outcome.value = null;
 		password.value = '';
@@ -131,16 +143,30 @@
 		if (!chosen) return;
 		upload.value?.clear();
 		reset();
-		const read = new Uint8Array(await chosen.arrayBuffer());
-		if (signal.aborted) return;
-		file = read;
 		await parse(
 			async (signal) => {
-				const bytes = file!;
+				let found: Map<string, Blob> | undefined;
+				let bytes: Uint8Array;
+				if (await isZip(chosen)) {
+					// An export with attachments: its file is one entry.
+					found = await readZip(chosen);
+					const json = found.get(EXPORT_ENTRY);
+					if (!json) throw new Error('IMPORT_FORMAT');
+					bytes = new Uint8Array(await json.arrayBuffer());
+				} else {
+					if (chosen.size > MAX_IMPORT_FILE)
+						throw new Error('IMPORT_TOO_LARGE');
+					bytes = new Uint8Array(await chosen.arrayBuffer());
+				}
+				if (signal.aborted) return;
+				file = bytes;
+				entries = found;
 				const detected: ImportDetectedJs = await inImportWorker(
 					signal,
 					(w) => w.detectImport(bytes)
 				);
+				if (found && detected.kind !== 'wireVault')
+					throw new Error('IMPORT_FORMAT');
 				if (
 					detected.kind === 'wireVault' ||
 					(detected.kind === 'bitwardenJson' &&
@@ -165,9 +191,19 @@
 		signal: AbortSignal
 	) {
 		const bytes = file!;
-		result.value = await inImportWorker(signal, (w) =>
-			w.importFile(bytes, options)
-		);
+		if (entries) {
+			const opened = await openArchive(
+				options.password ?? '',
+				bytes,
+				entries,
+				signal
+			);
+			archive = opened.archive;
+			result.value = opened.result;
+		} else
+			result.value = await inImportWorker(signal, (w) =>
+				w.importFile(bytes, options)
+			);
 		file = undefined;
 		password.value = '';
 		step.value = 'preview';
@@ -230,7 +266,8 @@
 				(p) => {
 					if (!signal.aborted) progress.value = p;
 				},
-				target.value
+				target.value,
+				archive
 			);
 			result.value = null;
 			step.value = 'done';
@@ -240,6 +277,9 @@
 			result.value = null;
 			error.value = errorText(e);
 			step.value = 'file';
+		} finally {
+			archive?.close();
+			archive = undefined;
 		}
 	}
 </script>
@@ -254,7 +294,7 @@
 			ref="upload"
 			variant="button"
 			data-testid="import-file"
-			:max-file-size="MAX_IMPORT_FILE"
+			:max-file-size="MAX_ARCHIVE_FILE"
 			:show-file-list="false"
 			:trigger-label="t('transfer.chooseFile')"
 			@files-change="open"

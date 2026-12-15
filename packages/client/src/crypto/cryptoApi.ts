@@ -692,6 +692,17 @@ export function createImportApi(call: Call) {
 			run<string>('sealExport', password, payload),
 		exportCsv: (payload: ExportPayloadJs) =>
 			run<string>('exportCsv', payload),
+		// A container with attachments: the export key behind a handle of
+		// this worker seals (and opens) the attachment streams and the file.
+		newExportKey: (password: string) =>
+			run<number>('newExportKey', password),
+		sealExportWithKey: (key: number, payload: ExportPayloadJs) =>
+			run<string>('sealExportWithKey', key, payload),
+		openExportKey: (password: string, file: Uint8Array) =>
+			run<number>('openExportKey', password, file),
+		importExportWithKey: (key: number, file: Uint8Array) =>
+			run<ImportResultJs>('importExportWithKey', key, file),
+		...fileStreamApi(run),
 	};
 }
 export type ImportApi = ReturnType<typeof createImportApi>;
