@@ -14,7 +14,7 @@
 
 	// The own Sends and Reverse Send requests. A new link is shown once
 	// (`LinkDialog`): its key is stored nowhere, so the list cannot show it
-	// again, nor a Send's sealed title.
+	// again. Titles and labels come from the owner's sealed `ownerMeta`.
 	const { t, locale } = useI18n();
 	const errorText = useErrorText();
 	const items = useItemsStore();
@@ -113,7 +113,11 @@
 					data-testid="send-row"
 					class="flex flex-wrap items-center gap-2"
 				>
-					<span class="font-medium">{{
+					<span class="font-medium" data-testid="send-row-title">{{
+						sends.owned.get(s.id)?.title ||
+						t(s.kind === 'file' ? 'send.kindFile' : 'send.kindText')
+					}}</span>
+					<span v-if="sends.owned.get(s.id)?.title" class="text-sm">{{
 						t(s.kind === 'file' ? 'send.kindFile' : 'send.kindText')
 					}}</span>
 					<span class="text-sm">{{ size(s.size) }}</span>
@@ -159,7 +163,12 @@
 					data-testid="request-row"
 					class="flex flex-wrap items-center gap-2"
 				>
-					<span class="font-medium">{{ vaultName(r.vaultId) }}</span>
+					<span class="font-medium" data-testid="request-row-label">{{
+						sends.owned.get(r.id)?.label || vaultName(r.vaultId)
+					}}</span>
+					<span v-if="sends.owned.get(r.id)?.label" class="text-sm">{{
+						vaultName(r.vaultId)
+					}}</span>
 					<span class="text-sm">{{
 						t('send.expires', { date: date(r.expiresAt) })
 					}}</span>

@@ -1844,6 +1844,13 @@ export const useItemsStore = defineStore('items', () => {
 
 	/// For the orgs store only: the open key of a vault, if it may be passed
 	/// on (see `writeKey`).
+	/// The user data key (folders, item metas, the owner's Send data), once
+	/// the vault is loaded.
+	function userDataKey() {
+		if (dataKey === undefined) throw new Error('NOT_LOADED');
+		return dataKey;
+	}
+
 	const vaultKey = (id: string) => {
 		const key = vaultKeys.get(id);
 		return key?.writable ? key : undefined;
@@ -2490,6 +2497,7 @@ export const useItemsStore = defineStore('items', () => {
 		deleteFolder,
 		clear,
 		transferContext,
+		userDataKey,
 		vaultKey,
 		openVaultKeys,
 		createVault,

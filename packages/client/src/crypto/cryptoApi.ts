@@ -653,18 +653,27 @@ export function createCryptoApi(call: Call) {
 			run<string>('sealSendMeta', key, id, plaintext),
 		openSendMeta: (key: number, envelope: string, id: string) =>
 			run<Uint8Array>('openSendMeta', key, envelope, id),
-		// Reverse Send: the request key under the target vault key, a
+		// What only the owner reads (a Send's title, a request's label),
+		// under the user data key.
+		sealSendOwnerMeta: (
+			dataKey: number,
+			id: string,
+			plaintext: Uint8Array
+		) => run<string>('sealSendOwnerMeta', dataKey, id, plaintext),
+		openSendOwnerMeta: (dataKey: number, envelope: string, id: string) =>
+			run<Uint8Array>('openSendOwnerMeta', dataKey, envelope, id),
+		// Reverse Send: the request key under the user data key, a
 		// submission's content key wrapped to the request's public key.
 		sealSendRequestKey: (
-			vaultKey: number,
+			dataKey: number,
 			requestKey: number,
 			requestId: string
-		) => run<string>('sealSendRequestKey', vaultKey, requestKey, requestId),
+		) => run<string>('sealSendRequestKey', dataKey, requestKey, requestId),
 		openSendRequestKey: (
-			vaultKey: number,
+			dataKey: number,
 			envelope: string,
 			requestId: string
-		) => run<number>('openSendRequestKey', vaultKey, envelope, requestId),
+		) => run<number>('openSendRequestKey', dataKey, envelope, requestId),
 		wrapSubmissionKey: (
 			contentKey: number,
 			requestPublic: Uint8Array,

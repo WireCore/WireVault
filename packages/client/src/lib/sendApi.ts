@@ -17,6 +17,7 @@ export type SendDto = {
 	kind: SendKind;
 	size: number;
 	meta: string;
+	ownerMeta: string | null;
 	password: boolean;
 	expiresAt: string;
 	maxViews: number | null;
@@ -28,6 +29,7 @@ export type SendRequestDto = {
 	id: string;
 	vaultId: string;
 	privateKey: string;
+	ownerMeta: string | null;
 	expiresAt: string;
 	maxSubmissions: number;
 	submissions: number;
@@ -182,6 +184,7 @@ export const createRequest = (body: {
 	id: string;
 	vaultId: string;
 	privateKey: string;
+	ownerMeta?: string;
 	publicKeyHash: string;
 	expiresAt: string;
 	maxSubmissions: number;
