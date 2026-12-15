@@ -40,6 +40,16 @@ const start = async () => {
 	expireSent();
 	setInterval(expireSent, 300_000).unref();
 
+	// Emergency access: requests whose wait has passed are granted, owners
+	// reminded halfway; now and every 5 minutes.
+	const { tick } = await import('./services/EmergencyService');
+	const emergency = () =>
+		void tick().catch((error: unknown) =>
+			app.log.error(error, 'emergency access timer failed')
+		);
+	emergency();
+	setInterval(emergency, 300_000).unref();
+
 	// The end of WireCloud's read-only time: now and once a day (and after
 	// every snapshot).
 	if (isWireCloud()) {

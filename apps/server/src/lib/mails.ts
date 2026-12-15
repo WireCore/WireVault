@@ -13,10 +13,22 @@ export type MailKind =
 	| 'organisation-invitation'
 	| 'org-key-granted'
 	| 'two-factor-reset'
-	| RecoveryMailKind;
+	| RecoveryMailKind
+	| EmergencyMailKind;
 
 type RecoveryMailKind =
 	'recovery-requested' | 'recovery-request' | 'account-recovered';
+
+export type EmergencyMailKind =
+	| 'emergency-invited'
+	| 'emergency-accepted'
+	| 'emergency-ready'
+	| 'emergency-requested'
+	| 'emergency-reminder'
+	| 'emergency-rejected'
+	| 'emergency-granted'
+	| 'emergency-revoked'
+	| 'emergency-takeover';
 
 const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	'email-verification': {
@@ -55,6 +67,42 @@ const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 		en: 'Your account was recovered',
 		de: 'Dein Konto wurde wiederhergestellt',
 	},
+	'emergency-invited': {
+		en: 'You are asked to be an emergency contact',
+		de: 'Du wirst als Notfallkontakt angefragt',
+	},
+	'emergency-accepted': {
+		en: 'Your emergency contact accepted',
+		de: 'Dein Notfallkontakt hat angenommen',
+	},
+	'emergency-ready': {
+		en: 'Emergency access is set up',
+		de: 'Notfallzugriff ist eingerichtet',
+	},
+	'emergency-requested': {
+		en: 'Urgent: emergency access to your account was requested',
+		de: 'Dringend: Notfallzugriff auf dein Konto angefragt',
+	},
+	'emergency-reminder': {
+		en: 'Reminder: emergency access to your account was requested',
+		de: 'Erinnerung: Notfallzugriff auf dein Konto angefragt',
+	},
+	'emergency-rejected': {
+		en: 'Your request for emergency access was rejected',
+		de: 'Deine Anfrage auf Notfallzugriff wurde abgelehnt',
+	},
+	'emergency-granted': {
+		en: 'Emergency access was granted',
+		de: 'Notfallzugriff wurde freigegeben',
+	},
+	'emergency-revoked': {
+		en: 'Emergency access ended',
+		de: 'Notfallzugriff beendet',
+	},
+	'emergency-takeover': {
+		en: 'A new master password was set through emergency access',
+		de: 'Neues Master-Passwort per Notfallzugriff gesetzt',
+	},
 };
 
 // Next to this file in src/ and in dist/ (the build copies the templates).
@@ -76,7 +124,12 @@ export async function sendTemplatedMail(
 		select: { serviceOrgId: true },
 	});
 	if (user?.serviceOrgId) return;
-	const html = templates.render(`mail/${kind}/${locale}.njk`, data);
+	// The emergency mails share one template per language, by `step`.
+	const step = kind.startsWith('emergency-') ? kind.slice(10) : undefined;
+	const html = templates.render(
+		`mail/${step ? 'emergency' : kind}/${locale}.njk`,
+		{ ...data, step }
+	);
 	// `kind` and `locale` are closed unions, not input.
 	// eslint-disable-next-line security/detect-object-injection
 	await sendMail(to, SUBJECTS[kind][locale], html);
@@ -141,5 +194,18 @@ export async function sendRecoveryMail(
 ) {
 	await sendTemplatedMail(kind, to, locale, data).catch((error: unknown) =>
 		app.log.error(error, 'Recovery mail not sent')
+	);
+}
+
+/// The emergency access mails (`EmergencyService`). Logged, not thrown: the
+/// change is committed, and the audit log has it.
+export async function sendEmergencyMail(
+	kind: EmergencyMailKind,
+	to: string,
+	locale: Locale,
+	data: Record<string, unknown>
+) {
+	await sendTemplatedMail(kind, to, locale, data).catch((error: unknown) =>
+		app.log.error(error, 'Emergency mail not sent')
 	);
 }

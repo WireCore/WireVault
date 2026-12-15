@@ -4,6 +4,7 @@ import attachmentRoutes from 'routes/attachments.route';
 import authRoutes from 'routes/auth.route';
 import breachRoutes from 'routes/breach.route';
 import desktopRoutes from 'routes/desktop.route';
+import emergencyRoutes, { emergencyTestRoutes } from 'routes/emergency.route';
 import extensionRoutes from 'routes/extension.route';
 import folderRoutes from 'routes/folders.route';
 import instanceRoutes from 'routes/instance.route';
@@ -23,7 +24,7 @@ import syncRoutes from 'routes/sync.route';
 import teamRoutes from 'routes/teams.route';
 import vaultRoutes from 'routes/vaults.route';
 import wirecloudRoutes from 'routes/wirecloud.route';
-import { isWireCloud } from 'globals';
+import { isWireCloud, TEST_ROUTES } from 'globals';
 
 // `hide` is read by @fastify/swagger, which is not installed (yet); the route
 // already carries the flag for when the API documentation arrives.
@@ -63,6 +64,9 @@ export default (fastify: FastifyInstance) => {
 	folderRoutes(fastify);
 	sendRoutes(fastify);
 	publicSendRoutes(fastify);
+	emergencyRoutes(fastify);
+	// Absent unless WIREVAULT_TEST_ROUTES=1: a 404 like any unknown path.
+	if (TEST_ROUTES) emergencyTestRoutes(fastify);
 	// Not there at all in `local` mode: a 404 like any unknown path.
 	if (isWireCloud()) wirecloudRoutes(fastify);
 };
