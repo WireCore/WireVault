@@ -14,12 +14,24 @@ const crypto = vi.hoisted(() => ({
 		async () => 80
 	),
 	sealSendMeta: vi.fn(async () => 'wv1.xc20p.meta'),
+	sealSendOwnerMeta: vi.fn<
+		(key: number, id: string, plain: Uint8Array) => Promise<string>
+	>(async () => 'wv1.xc20p.owner'),
+	openSendOwnerMeta: vi.fn(),
+	newKeyPair: vi.fn(async () => ({
+		handle: 90,
+		publicKey: new Uint8Array(32).fill(4),
+	})),
+	sealSendRequestKey: vi.fn(async () => 'wv1.xc20p.request'),
 }));
 const api = vi.hoisted(() => ({
 	listSubmissions: vi.fn(),
 	getSubmission: vi.fn(async () => ({ body: 'stream' })),
 	ackSubmission: vi.fn(),
 	putSend: vi.fn(),
+	createRequest: vi.fn(),
+	listSends: vi.fn(),
+	listRequests: vi.fn(),
 	sendLimit: vi.fn(async () => 10),
 	openMeta: vi.fn(),
 	joinText: (parts: Uint8Array[]) =>
@@ -33,6 +45,7 @@ const items = vi.hoisted(() => ({
 	attachments: new Map<string, unknown[]>(),
 	pending: [] as { itemId: string }[],
 	vaultKey: vi.fn(() => ({ handle: 7, version: 1 })),
+	userDataKey: vi.fn(() => 9),
 	create: vi.fn(async (type: string, vaultId: string) => ({
 		id: 'new-item',
 		vaultId,
@@ -69,6 +82,7 @@ const REQUEST: SendRequestDto = {
 	id: 'req',
 	vaultId: 'v1',
 	privateKey: 'sealed',
+	ownerMeta: null,
 	expiresAt: '2027-01-01T00:00:00Z',
 	maxSubmissions: 2,
 	submissions: 1,
@@ -108,7 +122,8 @@ test('a text submission becomes a note with the submission id, then it is acknow
 	const sends = useSendsStore();
 	sends.requests = [REQUEST];
 	expect(await sends.intake(REQUEST)).toBe(1);
-	expect(crypto.openSendRequestKey).toHaveBeenCalledWith(7, 'sealed', 'req');
+	// The user data key opens the request key, not the vault key.
+	expect(crypto.openSendRequestKey).toHaveBeenCalledWith(9, 'sealed', 'req');
 	expect(crypto.unwrapSubmissionKey).toHaveBeenCalledWith(
 		50,
 		'wrapped',
@@ -260,6 +275,10 @@ test('a password Send sends salt, parameters and proof, never the link key; the 
 	expect(crypto.releaseKey).toHaveBeenCalledWith(70);
 	expect(crypto.releaseKey).toHaveBeenCalledWith(80);
 	expect(sends.sends.map((s) => s.id)).toEqual([id]);
+	// The title for the owner, under the user data key.
+	expect(headers['x-wirevault-send-owner-meta']).toBe('wv1.xc20p.owner');
+	expect(crypto.sealSendOwnerMeta.mock.calls[0].slice(0, 2)).toEqual([9, id]);
+	expect(sends.owned.get(id)).toEqual({ title: 'T' });
 });
 
 test('a file above the server’s limit is refused before anything is sealed', async () => {
@@ -273,4 +292,77 @@ test('a file above the server’s limit is refused before anything is sealed', a
 	).rejects.toMatchObject({ message: 'SEND_TOO_LARGE', limit: 10 });
 	expect(crypto.newSendLinkKey).not.toHaveBeenCalled();
 	expect(sealStream).not.toHaveBeenCalled();
+});
+
+test('a request is sealed under the user data key, so a vault key rotation does not break its intake', async () => {
+	api.createRequest.mockImplementation(async (body: object) => ({
+		...REQUEST,
+		...body,
+	}));
+	const sends = useSendsStore();
+	const link = await sends.createRequest(
+		'v1',
+		new Date('2027-01-01T00:00:00Z'),
+		2,
+		'Verträge'
+	);
+	expect(link).toMatch(/\/r\/[0-9a-f-]{36}#BAQE/);
+	expect(crypto.sealSendRequestKey.mock.calls[0].slice(0, 2)).toEqual([
+		9, 90,
+	]);
+	const body = api.createRequest.mock.calls[0][0] as Record<string, unknown>;
+	expect(body).toMatchObject({
+		vaultId: 'v1',
+		privateKey: 'wv1.xc20p.request',
+		ownerMeta: 'wv1.xc20p.owner',
+		maxSubmissions: 2,
+	});
+	const [key, id, plain] = crypto.sealSendOwnerMeta.mock.calls[0];
+	expect([key, id]).toEqual([9, body.id]);
+	expect(new TextDecoder().decode(plain)).toBe('{"label":"Verträge"}');
+	expect(sends.owned.get(body.id as string)).toEqual({ label: 'Verträge' });
+
+	// The vault's key rotates: a new handle and version. Intake still opens
+	// the request key with the user data key.
+	items.vaultKey.mockReturnValue({ handle: 17, version: 2 });
+	await sends.intake(sends.requests[0]);
+	expect(crypto.openSendRequestKey).toHaveBeenCalledWith(
+		9,
+		'wv1.xc20p.request',
+		body.id
+	);
+	expect(api.ackSubmission).toHaveBeenCalledWith(body.id, 'sub-1');
+});
+
+test('intake needs a write key of the target vault', async () => {
+	items.vaultKey.mockReturnValueOnce(undefined as never);
+	await expect(useSendsStore().intake(REQUEST)).rejects.toThrow(
+		'VAULT_NOT_FOUND'
+	);
+	expect(crypto.openSendRequestKey).not.toHaveBeenCalled();
+});
+
+test('the lists show the owner’s titles and labels; one that does not open is left out', async () => {
+	api.listSends.mockResolvedValue([
+		{ id: 's1', ownerMeta: 'a' },
+		{ id: 's2', ownerMeta: null },
+		{ id: 's3', ownerMeta: 'broken' },
+	]);
+	api.listRequests.mockResolvedValue([{ id: 'r1', ownerMeta: 'b' }]);
+	crypto.openSendOwnerMeta.mockImplementation(
+		async (_k: number, envelope: string) => {
+			if (envelope === 'broken') throw new Error('DECRYPT_FAILED');
+			return new TextEncoder().encode(
+				envelope === 'a' ? '{"title":"WLAN"}' : '{"label":"Verträge"}'
+			);
+		}
+	);
+	const sends = useSendsStore();
+	await sends.load();
+	expect(crypto.openSendOwnerMeta).toHaveBeenCalledWith(9, 'a', 's1');
+	expect([...sends.owned.entries()]).toEqual([
+		['s1', { title: 'WLAN' }],
+		['r1', { label: 'Verträge' }],
+	]);
+	expect(sends.sends).toHaveLength(3);
 });

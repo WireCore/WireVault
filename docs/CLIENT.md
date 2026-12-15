@@ -3636,15 +3636,16 @@ the core.
 
 ### AAD domains (6)
 
-| Domain                      | Fields                                                                          | Used for                                              |
-| --------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `wirevault/file-block/v1`   | `kind` (`send` or `attachment`), object id, `index` (u32), `last` (1 byte: 1/0) | each block of a sealed file                           |
-| `wirevault/send-meta/v1`    | Send id (or request id for a submission)                                        | title and file name, sealed with the content key      |
-| `wirevault/send-request/v1` | request id                                                                      | the request's private key; a submission's content key |
-| `wirevault/attachment/v1`   | `item_id`, `attachment_id`                                                      | attachment metadata, sealed with the item key         |
-| `wirevault/item-grant/v1`   | `item_id`, `item_key_version` (u32)                                             | the item key in an `ItemGrant`                        |
-| `wirevault/emergency/v1`    | `contact_id`, `view`, `vault_id`, `vault_key_version` (u32)                     | a vault key for a `view` contact                      |
-| `wirevault/emergency/v1`    | `contact_id`, `takeover`, `account_key_version` (u32)                           | the account private key for a `takeover` contact      |
+| Domain                         | Fields                                                                          | Used for                                              |
+| ------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `wirevault/file-block/v1`      | `kind` (`send` or `attachment`), object id, `index` (u32), `last` (1 byte: 1/0) | each block of a sealed file                           |
+| `wirevault/send-meta/v1`       | Send id (or request id for a submission)                                        | title and file name, sealed with the content key      |
+| `wirevault/send-request/v1`    | request id                                                                      | the request's private key; a submission's content key |
+| `wirevault/send-owner-meta/v1` | Send id or request id                                                           | the owner's title or label, under the user data key   |
+| `wirevault/attachment/v1`      | `item_id`, `attachment_id`                                                      | attachment metadata, sealed with the item key         |
+| `wirevault/item-grant/v1`      | `item_id`, `item_key_version` (u32)                                             | the item key in an `ItemGrant`                        |
+| `wirevault/emergency/v1`       | `contact_id`, `view`, `vault_id`, `vault_key_version` (u32)                     | a vault key for a `view` contact                      |
+| `wirevault/emergency/v1`       | `contact_id`, `takeover`, `account_key_version` (u32)                           | the account private key for a `takeover` contact      |
 
 ### Sealed files (blocks)
 
@@ -3726,17 +3727,28 @@ kind, objectId)`): `push(block)` takes the next whole sealed block (cut
   Send id (a text of up to 1 MB is a single block).
 - **Metadata:** title and file name (the client's JSON) as a `wv1.xc20p`
   envelope under the content key, AAD `send-meta(send_id)`.
-- Core `send_key`, `send_proof`, `seal_send_meta`, `open_send_meta`;
-  password key `derive_key`. `core-wasm` `newSendLinkKey`, `sendPasswordKey`,
-  `sendProof`, `sendKey`, `sealSendMeta`, `openSendMeta`.
+- **Owner metadata** (optional): what only the owner reads, a Send's title
+  or a request's label (the client's JSON, `{ "title": … }` /
+  `{ "label": … }`), as a `wv1.xc20p` envelope under the owner's
+  [user data key](#personal-data-user_data_key), AAD
+  `send-owner-meta(id)`. The server keeps it as `ownerMeta` and returns it
+  on the owner's signed-in routes only, never on a public one.
+- Core `send_key`, `send_proof`, `seal_send_meta`, `open_send_meta`,
+  `seal_send_owner_meta`, `open_send_owner_meta`; password key
+  `derive_key`. `core-wasm` `newSendLinkKey`, `sendPasswordKey`,
+  `sendProof`, `sendKey`, `sealSendMeta`, `openSendMeta`,
+  `sealSendOwnerMeta`, `openSendOwnerMeta`.
 
 ### Reverse Send
 
 - **Request key:** an X25519 key pair made by the requester's client. The
   public key goes into the URL fragment (`/r/<id>#<pub b64url>`); the private
-  key is stored as a `wv1.xc20p` envelope under the target vault key, AAD
-  `send-request(request_id)` (`seal_send_request_key` /
-  `open_send_request_key`).
+  key is stored as a `wv1.xc20p` envelope under the owner's user data key,
+  AAD `send-request(request_id)` (`seal_send_request_key` /
+  `open_send_request_key`, which take any 32-byte key). It does not depend
+  on the target vault's key, so a rotation of that key leaves open requests
+  working; the write access to the target vault is still checked by the
+  server at intake.
 - **Submission:** the submitter (no account) picks a random 32-byte content
   key and wraps it anonymously to the request's public key
   (`wv1.x25519-xc20p`, AAD `send-request(request_id)`;
@@ -3760,17 +3772,17 @@ the requester's. `GET /api/v1/instance` carries `sendMaxFileBytes`.
 Signed in (unlocked session; a service account is refused as on every other
 route):
 
-| Method | Path                                                  | Body                                                                     | Success                                                                                       | Errors                                                                    |
-| ------ | ----------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| PUT    | `/api/v1/sends/:id`                                   | the sealed stream (`application/octet-stream`), headers below            | `201 { id, kind, size, meta, password, expiresAt, maxViews, views, hideSender, createdAt }`   | `411 V-IP`, `413 SN-SIZE`, `415 V-IP`, `400 V-IP`, `409 SN-QUOTA`/`SN-EX` |
-| GET    | `/api/v1/sends`                                       | none                                                                     | `200 [Send]`, newest first                                                                    |                                                                           |
-| DELETE | `/api/v1/sends/:id`                                   | none                                                                     | `204`                                                                                         | `404 SN-GONE`                                                             |
-| POST   | `/api/v1/send-requests`                               | `{ id, vaultId, privateKey, publicKeyHash, expiresAt, maxSubmissions? }` | `201 { id, vaultId, privateKey, expiresAt, maxSubmissions, submissions, pending, createdAt }` | `400 V-IP`, `404 VA-NF`, `403 A-NATR`/`DV-OP`, `409 SN-EX`                |
-| GET    | `/api/v1/send-requests`                               | none                                                                     | `200 [request]`, newest first                                                                 |                                                                           |
-| DELETE | `/api/v1/send-requests/:id`                           | none                                                                     | `204` (its submissions go too)                                                                | `404 SN-GONE`                                                             |
-| GET    | `/api/v1/send-requests/:id/submissions`               | none                                                                     | `200 [{ id, size, key, meta, createdAt }]`, oldest first                                      | `404 SN-GONE`, `404 VA-NF`, `403 A-NATR`/`DV-OP`                          |
-| GET    | `/api/v1/send-requests/:id/submissions/:submissionId` | none                                                                     | `200` the sealed stream, with length                                                          | `404 SN-GONE`, `404 VA-NF`, `403 A-NATR`/`DV-OP`                          |
-| DELETE | `/api/v1/send-requests/:id/submissions/:submissionId` | none (acknowledge)                                                       | `204`                                                                                         | `404 SN-GONE`                                                             |
+| Method | Path                                                  | Body                                                                                 | Success                                                                                                  | Errors                                                                    |
+| ------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| PUT    | `/api/v1/sends/:id`                                   | the sealed stream (`application/octet-stream`), headers below                        | `201 { id, kind, size, meta, ownerMeta, password, expiresAt, maxViews, views, hideSender, createdAt }`   | `411 V-IP`, `413 SN-SIZE`, `415 V-IP`, `400 V-IP`, `409 SN-QUOTA`/`SN-EX` |
+| GET    | `/api/v1/sends`                                       | none                                                                                 | `200 [Send]`, newest first                                                                               |                                                                           |
+| DELETE | `/api/v1/sends/:id`                                   | none                                                                                 | `204`                                                                                                    | `404 SN-GONE`                                                             |
+| POST   | `/api/v1/send-requests`                               | `{ id, vaultId, privateKey, ownerMeta?, publicKeyHash, expiresAt, maxSubmissions? }` | `201 { id, vaultId, privateKey, ownerMeta, expiresAt, maxSubmissions, submissions, pending, createdAt }` | `400 V-IP`, `404 VA-NF`, `403 A-NATR`/`DV-OP`, `409 SN-EX`                |
+| GET    | `/api/v1/send-requests`                               | none                                                                                 | `200 [request]`, newest first                                                                            |                                                                           |
+| DELETE | `/api/v1/send-requests/:id`                           | none                                                                                 | `204` (its submissions go too)                                                                           | `404 SN-GONE`                                                             |
+| GET    | `/api/v1/send-requests/:id/submissions`               | none                                                                                 | `200 [{ id, size, key, meta, createdAt }]`, oldest first                                                 | `404 SN-GONE`, `404 VA-NF`, `403 A-NATR`/`DV-OP`                          |
+| GET    | `/api/v1/send-requests/:id/submissions/:submissionId` | none                                                                                 | `200` the sealed stream, with length                                                                     | `404 SN-GONE`, `404 VA-NF`, `403 A-NATR`/`DV-OP`                          |
+| DELETE | `/api/v1/send-requests/:id/submissions/:submissionId` | none (acknowledge)                                                                   | `204`                                                                                                    | `404 SN-GONE`                                                             |
 
 - **Send upload** as an attachment upload: `Content-Type:
 application/octet-stream` (else `415 V-IP`), `Content-Length` required
@@ -3780,6 +3792,9 @@ application/octet-stream` (else `415 V-IP`), `Content-Length` required
     - `X-WireVault-Send-Kind`: `text` or `file`;
     - `X-WireVault-Send-Meta`: the sealed metadata (`wv1.xc20p`, at most 2048
       characters);
+    - `X-WireVault-Send-Owner-Meta` (optional): the owner metadata
+      (`wv1.xc20p`, at most 2048 characters), returned as `ownerMeta`
+      (`null` without one) on the owner's routes only;
     - `X-WireVault-Send-Expires-At`: ISO 8601;
     - `X-WireVault-Send-Max-Views` (optional): 1 to 1000;
     - `X-WireVault-Send-Hide-Sender` (optional): `true` or `false` (default);
@@ -3792,7 +3807,8 @@ application/octet-stream` (else `415 V-IP`), `Content-Length` required
   record, nothing stored or charged twice. Anything else under an existing id
   is `409 SN-EX`.
 - `privateKey` is the sealed request key (`wv1.xc20p`, at most 512
-  characters), `publicKeyHash` the SHA-256 of the request's public key
+  characters), `ownerMeta` the optional owner metadata (`wv1.xc20p`, at
+  most 2048 characters), `publicKeyHash` the SHA-256 of the request's public key
   (base64), `maxSubmissions` 1 to 20 (default 1). The requester needs `write`
   on `vaultId` (not a data vault) at creation, for the submission list and
   at each download; `pending`
@@ -3879,8 +3895,9 @@ Without a session (the recipient of a Send, the submitter of a request):
   key, kept by every client); intake finds an existing note by it, so a
   failed acknowledgement retried makes no second note. The acknowledgement
   comes only once the note (and its file) is on the server.
-- **Limits of the owner's list:** a Send's title is sealed under a key the
-  owner does not keep, so the list shows kind, size, expiry and views only.
+- **The owner's lists** show the title or label from `ownerMeta` (opened
+  with the user data key), else the kind or the target vault. A Send's
+  link is shown once only: its key is stored nowhere.
 
 ### Attachments
 

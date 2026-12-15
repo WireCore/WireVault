@@ -153,6 +153,10 @@ test('a text Send opens in a fresh browser; the key leaves the address bar', asy
 	// The owner's list counts the view; the server never saw the plaintext.
 	await reloadSends();
 	await expect(a.getByTestId('send-views').first()).toHaveText('Views: 1');
+	// The title, sealed for the owner, comes back after the reload.
+	await expect(a.getByTestId('send-row-title').first()).toHaveText(
+		'Marker-Title'
+	);
 	const dump = await dumpAllRows();
 	expect(dump).not.toContain('Marker-Send-Text');
 	expect(dump).not.toContain('Marker-Title');
@@ -210,6 +214,7 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 }) => {
 	await a.getByTestId('request-new').click();
 	await a.getByTestId('request-max').fill('2');
+	await a.getByTestId('request-label').fill('Marker-Label');
 	await a.getByTestId('request-create').click();
 	const link = (await a.getByTestId('send-link').textContent()) ?? '';
 	expect(link).toMatch(
@@ -245,9 +250,12 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 	await s.page.goto(link);
 	await expect(s.page.getByTestId('request-error')).toHaveText(GONE);
 	await s.context.close();
-	expect(await dumpAllRows()).not.toContain('Marker-Upload.bin');
+	const dump = await dumpAllRows();
+	expect(dump).not.toContain('Marker-Upload.bin');
+	expect(dump).not.toContain('Marker-Label');
 
 	await reloadSends();
+	await expect(a.getByTestId('request-row-label')).toHaveText('Marker-Label');
 	await expect(a.getByTestId('request-pending')).toHaveText('2 waiting');
 	await a.getByTestId('request-intake').click();
 	await expect(a.getByTestId('sends-notice')).toHaveText('Taken in: 2');

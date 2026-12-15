@@ -32,6 +32,7 @@
 	const vaultId = ref('');
 	const days = ref('7');
 	const max = ref('1');
+	const label = ref('');
 	const error = ref('');
 	const busy = ref(false);
 
@@ -40,6 +41,7 @@
 		vaultId.value = vaults.value[0]?.value ?? '';
 		days.value = '7';
 		max.value = '1';
+		label.value = '';
 		error.value = '';
 	});
 
@@ -61,7 +63,8 @@
 			const link = await sends.createRequest(
 				vaultId.value,
 				new Date(Date.now() + d * 86_400_000),
-				m
+				m,
+				label.value.trim()
 			);
 			open.value = false;
 			emit('created', link);
@@ -86,6 +89,16 @@
 						:items="vaults"
 						:aria-label="t('send.vault')"
 						data-testid="request-vault"
+					/>
+				</label>
+				<label class="flex flex-col gap-1">
+					<span class="text-sm font-medium">{{
+						t('send.label')
+					}}</span>
+					<Input
+						v-model="label"
+						maxlength="200"
+						data-testid="request-label"
 					/>
 				</label>
 				<label class="flex flex-col gap-1">

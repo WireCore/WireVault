@@ -25,23 +25,73 @@ export type NewSend = {
 const NOTE_MAX_BYTES = 60_000;
 const utf8 = new TextEncoder();
 
-/// The own Sends and Reverse Send requests. Nothing here is secret: the
-/// server's records are sealed, and a Send's link key is never stored, so
-/// a Send's link (and its sealed title) is shown once, right after it was
-/// made.
+/// The owner's own view of a Send (`title`) or request (`label`).
+export type OwnerMeta = { title?: string; label?: string };
+
+/// The own Sends and Reverse Send requests. A Send's link key is never
+/// stored, so its link is shown once, right after it was made; title and
+/// label are kept for the owner sealed under the user data key
+/// (`ownerMeta`), as is a request's private key, so a rotation of the
+/// target vault's key does not touch it.
 export const useSendsStore = defineStore('sends', () => {
 	const sends = ref<api.SendDto[]>([]);
 	const requests = ref<api.SendRequestDto[]>([]);
+	// Opened `ownerMeta` by Send or request id; one that does not open is
+	// missing.
+	const owned = ref(new Map<string, OwnerMeta>());
 	const proven = <T>(action: () => Promise<T>) =>
 		useVaultStore().withProof(action);
 	const release = (handle: number) =>
 		void crypto.releaseKey(handle).catch(() => {});
+	const dataKey = () => useItemsStore().userDataKey();
+
+	const sealOwnerMeta = async (id: string, meta: OwnerMeta) =>
+		crypto.sealSendOwnerMeta(
+			dataKey(),
+			id,
+			utf8.encode(JSON.stringify(meta))
+		);
+
+	async function openOwnerMeta(
+		rows: { id: string; ownerMeta: string | null }[]
+	) {
+		const next = new Map<string, OwnerMeta>();
+		await Promise.all(
+			rows.map(async (r) => {
+				if (!r.ownerMeta) return;
+				try {
+					const value = JSON.parse(
+						api.joinText([
+							await crypto.openSendOwnerMeta(
+								dataKey(),
+								r.ownerMeta,
+								r.id
+							),
+						])
+					) as Record<string, unknown>;
+					next.set(r.id, {
+						...(typeof value.title === 'string' && {
+							title: value.title,
+						}),
+						...(typeof value.label === 'string' && {
+							label: value.label,
+						}),
+					});
+				} catch {
+					// Shown without it.
+				}
+			})
+		);
+		return next;
+	}
 
 	async function load() {
-		[sends.value, requests.value] = await Promise.all([
+		const [s, r] = await Promise.all([
 			proven(api.listSends),
 			proven(api.listRequests),
 		]);
+		owned.value = await openOwnerMeta([...s, ...r]);
+		[sends.value, requests.value] = [s, r];
 	}
 
 	/// Seals and uploads a Send; returns its link (with the link key).
@@ -62,6 +112,10 @@ export const useSendsStore = defineStore('sends', () => {
 		};
 		if (input.maxViews)
 			headers['x-wirevault-send-max-views'] = String(input.maxViews);
+		if (input.title)
+			headers['x-wirevault-send-owner-meta'] = await sealOwnerMeta(id, {
+				title: input.title,
+			});
 		let passwordKey: number | undefined;
 		let key: number;
 		try {
@@ -114,6 +168,7 @@ export const useSendsStore = defineStore('sends', () => {
 			const send = await api.retried(() =>
 				proven(() => api.putSend(id, body, headers))
 			);
+			if (input.title) owned.value.set(id, { title: input.title });
 			sends.value = [send, ...sends.value.filter((s) => s.id !== id)];
 			return api.shareLink('s', id, linkKey);
 		} finally {
@@ -126,15 +181,17 @@ export const useSendsStore = defineStore('sends', () => {
 		sends.value = sends.value.filter((s) => s.id !== id);
 	}
 
-	/// A request into `vaultId` (write access): its private key sealed under
-	/// the vault key on the server, its public key only in the link.
+	/// A request into `vaultId` (write access): its private key and optional
+	/// `label` sealed under the user data key on the server, its public key
+	/// only in the link.
 	async function createRequest(
 		vaultId: string,
 		expiresAt: Date,
-		maxSubmissions: number
+		maxSubmissions: number,
+		label = ''
 	) {
-		const vaultKey = useItemsStore().vaultKey(vaultId);
-		if (!vaultKey) throw new Error('VAULT_NOT_FOUND');
+		if (!useItemsStore().vaultKey(vaultId))
+			throw new Error('VAULT_NOT_FOUND');
 		const id = v4();
 		const pair = await crypto.newKeyPair();
 		try {
@@ -142,15 +199,17 @@ export const useSendsStore = defineStore('sends', () => {
 				id,
 				vaultId,
 				privateKey: await crypto.sealSendRequestKey(
-					vaultKey.handle,
+					dataKey(),
 					pair.handle,
 					id
 				),
+				...(label && { ownerMeta: await sealOwnerMeta(id, { label }) }),
 				publicKeyHash: await api.publicKeyHash(pair.publicKey),
 				expiresAt: expiresAt.toISOString(),
 				maxSubmissions,
 			};
 			const request = await proven(() => api.createRequest(body));
+			if (label) owned.value.set(id, { label });
 			requests.value = [request, ...requests.value];
 			return api.shareLink('r', id, pair.publicKey);
 		} finally {
@@ -169,11 +228,12 @@ export const useSendsStore = defineStore('sends', () => {
 	/// acknowledgement failed before) is not made twice: the note carries
 	/// the submission id. Returns how many were taken.
 	async function intake(request: api.SendRequestDto) {
-		const items = useItemsStore();
-		const vaultKey = items.vaultKey(request.vaultId);
-		if (!vaultKey) throw new Error('VAULT_NOT_FOUND');
+		// The note needs a write key of the target vault; the request key
+		// does not depend on it.
+		if (!useItemsStore().vaultKey(request.vaultId))
+			throw new Error('VAULT_NOT_FOUND');
 		const requestKey = await crypto.openSendRequestKey(
-			vaultKey.handle,
+			dataKey(),
 			request.privateKey,
 			request.id
 		);
@@ -269,6 +329,7 @@ export const useSendsStore = defineStore('sends', () => {
 	return {
 		sends,
 		requests,
+		owned,
 		load,
 		createSend,
 		deleteSend,
