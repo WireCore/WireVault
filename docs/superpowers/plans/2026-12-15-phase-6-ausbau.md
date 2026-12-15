@@ -45,7 +45,7 @@ Neu:
     - Ablauf (Pflicht, höchstens 30 Tage, Standard 7), höchstens Abrufe (optional, 1–1000), „Absender verbergen“. Die Anzahl wird beim Ausliefern atomar hochgezählt; danach und nach Ablauf löscht der Server Datensatz und Datei.
     - Titel und Dateiname liegen verschlüsselt im Send.
 - **Reverse Send (`SendRequest`):**
-    - Der Anfragende wählt ein Ziel-Vault (`write`). Sein Client erzeugt ein X25519-Schlüsselpaar; der private Teil wird mit dem Vault Key gewrappt auf dem Server abgelegt, der öffentliche steht im Fragment: `/r/<id>#<pub b64url>`.
+    - Der Anfragende wählt ein Ziel-Vault (`write`). Sein Client erzeugt ein X25519-Schlüsselpaar; der private Teil wird mit dem User Data Key des Anfragenden versiegelt auf dem Server abgelegt (übersteht eine Vault-Key-Rotation; die Übernahme braucht weiter `write` auf dem Ziel-Vault), der öffentliche steht im Fragment: `/r/<id>#<pub b64url>`.
     - Externe öffnen die Seite ohne Login und reichen Text oder eine Datei ein, verschlüsselt im Browser (anonym versiegelt an den öffentlichen Schlüssel, `core-wasm`).
     - Ablauf (höchstens 30 Tage), höchstens Einreichungen (Standard 1, höchstens 20). Der Client des Anfragenden legt aus jeder Einreichung einen Eintrag (Typ `note`, eine eingereichte Datei als Anhang) im Ziel-Vault an und löscht die Einreichung.
 - **Öffentliche Routen:** `/api/v1/public/send/*` und `/api/v1/public/request/*` ohne Sitzung, Rate-Limit je IP 30/min lesend und 10/min schreibend, Größenprüfung vor dem Lesen des Bodys, IDs 128 Bit zufällig. Fehler für nicht vorhanden, abgelaufen und aufgebraucht sind gleich (`404 SN-GONE`).

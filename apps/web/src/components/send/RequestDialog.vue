@@ -9,7 +9,7 @@
 		Input,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
-	import { MAX_DAYS } from '@wirevault/client/lib/sendApi';
+	import { MAX_DAYS, MAX_TITLE_CHARS } from '@wirevault/client/lib/sendApi';
 	import { canWrite } from '@wirevault/client/model';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useSendsStore } from '@wirevault/client/stores/sends';
@@ -57,6 +57,10 @@
 			error.value = t('errors.V-IP');
 			return;
 		}
+		if (label.value.trim().length > MAX_TITLE_CHARS) {
+			error.value = t('send.tooLong', { max: MAX_TITLE_CHARS });
+			return;
+		}
 		busy.value = true;
 		error.value = '';
 		try {
@@ -97,7 +101,7 @@
 					}}</span>
 					<Input
 						v-model="label"
-						maxlength="200"
+						:maxlength="MAX_TITLE_CHARS"
 						data-testid="request-label"
 					/>
 				</label>

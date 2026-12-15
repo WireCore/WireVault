@@ -14,7 +14,7 @@
 		SegmentedControlItem,
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
-	import { MAX_DAYS } from '@wirevault/client/lib/sendApi';
+	import { MAX_DAYS, MAX_TITLE_CHARS } from '@wirevault/client/lib/sendApi';
 	import { useSendsStore } from '@wirevault/client/stores/sends';
 	import { formatBytes } from '@wirevault/ui/attachments';
 	import { useErrorText } from '@wirevault/ui/errorText';
@@ -57,6 +57,10 @@
 		const d = whole(days.value, 1, MAX_DAYS);
 		const views = maxViews.value ? whole(maxViews.value, 1, 1000) : 0;
 		const content = mode.value === 'file' ? file.value : text.value;
+		if (title.value.trim().length > MAX_TITLE_CHARS) {
+			error.value = t('send.tooLong', { max: MAX_TITLE_CHARS });
+			return;
+		}
 		if (d === null || views === null || !content) {
 			error.value = t('errors.V-IP');
 			return;
@@ -116,7 +120,11 @@
 					<span class="text-sm font-medium">{{
 						t('send.sendTitle')
 					}}</span>
-					<Input v-model="title" data-testid="send-title" />
+					<Input
+						v-model="title"
+						:maxlength="MAX_TITLE_CHARS"
+						data-testid="send-title"
+					/>
 				</label>
 				<label v-if="mode === 'text'" class="flex flex-col gap-1">
 					<span class="text-sm font-medium">{{
