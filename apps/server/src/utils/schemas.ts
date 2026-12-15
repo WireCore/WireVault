@@ -44,6 +44,32 @@ export const wrappedFrom = {
 	pattern: `^wv1\\.x25519a-xc20p\\.${base64url}\\.${base64url}\\.${base64url}$`,
 };
 
+/// A private key wrapped under a secret (password, recovery code): the wire
+/// wrap of `KeyService`.
+export const wrap = {
+	type: 'object',
+	required: ['kdfSalt', 'kdfParams', 'envelope'],
+	additionalProperties: false,
+	properties: {
+		kdfSalt: { type: 'string', maxLength: 64 },
+		kdfParams: {
+			type: 'object',
+			required: ['m', 't', 'p'],
+			additionalProperties: false,
+			properties: {
+				m: { type: 'integer' },
+				t: { type: 'integer' },
+				p: { type: 'integer' },
+			},
+		},
+		envelope: {
+			type: 'string',
+			maxLength: 512,
+			pattern: '^wv1\\.xc20p\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$',
+		},
+	},
+};
+
 export const version = { type: 'integer', minimum: 1, maximum: 1_000_000 };
 
 export const ITEM_DATA_MAX = 270_000;

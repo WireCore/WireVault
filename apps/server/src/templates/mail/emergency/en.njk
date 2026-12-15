@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		{% set access = 'take over the account with a new master password' if kind == 'takeover' else 'read the private vaults' %}
+		{% if step == 'invited' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ owner }} asks you to be an emergency contact</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ owner }} wants you to be able to {{ access }} of their WireVault account in an emergency, after a waiting period of {{ waitDays }} days. Sign in to WireVault with this email address to accept or decline.
+		</p>
+		{% elif step == 'accepted' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} is now your emergency contact</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} has accepted. Unlock WireVault once, so that your app can set up the access, and compare the fingerprint of {{ grantee }} shown there.
+		</p>
+		{% elif step == 'ready' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Emergency access for {{ grantee }} is set up</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} can ask for access in an emergency and may {{ access }} if you do not reject within {{ waitDays }} days.
+		</p>
+		{% elif step == 'requested' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} asks for emergency access to your account</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} will be able to {{ access }} of your account on {{ waitEnds }} unless you reject the request before then. If you did not expect this, reject it now.
+		</p>
+		{% elif step == 'reminder' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Reminder: {{ grantee }} asks for emergency access</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Half of the waiting period has passed. {{ grantee }} will be able to {{ access }} of your account on {{ waitEnds }} unless you reject the request before then.
+		</p>
+		{% elif step == 'rejected' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ owner }} rejected your request</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Your request for emergency access to the account of {{ owner }} was rejected. You can ask again later.
+		</p>
+		{% elif step == 'granted' and toOwner %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} received emergency access</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} can now {{ access }} of your account. You can end the access in WireVault at any time.
+		</p>
+		{% elif step == 'granted' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">You received emergency access</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			You can now {{ access }} of the account of {{ owner }} in WireVault.
+		</p>
+		{% elif step == 'revoked' and toOwner %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} is no longer your emergency contact</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} has ended the emergency access to your account.
+		</p>
+		{% elif step == 'revoked' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Emergency access to the account of {{ owner }} ended</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ owner }} has ended your emergency access.
+		</p>
+		{% elif step == 'takeover' and toOwner %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} set a new master password for your account</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Through emergency access, {{ grantee }} has set a new master password for your account. Your old master password and recovery codes no longer work, and every session was signed out. Your login password did not change.
+		</p>
+		{% elif step == 'takeover' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">You set a new master password for {{ owner }}</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			The account of {{ owner }} now unlocks with the new master password. Its login password did not change. Create new recovery codes after the first unlock.
+		</p>
+		{% endif %}
+		<p style="margin: 0 0 24px">
+			<a
+				href="{{ link }}"
+				style="
+					display: inline-block;
+					padding: 10px 18px;
+					background: #1c1c1e;
+					color: #fff;
+					border-radius: 6px;
+					text-decoration: none;
+				"
+				>Open WireVault</a
+			>
+		</p>
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			Emergency access is enforced by the server: if you did not expect this mail, check your emergency contacts in WireVault.
+		</p>
+	</body>
+</html>

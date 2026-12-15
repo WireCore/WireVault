@@ -4189,6 +4189,152 @@ RO-ORD`) until that team's key has rotated.
   `wrap_emergency_account_key`, `unwrap_emergency_account_key`; `core-wasm`
   with the same names in camelCase.
 
+#### States
+
+An `EmergencyContact` has an owner, the invited address, the trusted person
+(once accepted), `kind` (`view` or `takeover`), `waitDays` (1 to 30) and a
+time for every step:
+
+```
+invited ──accept──▶ accepted ──wraps──▶ ready ──request──▶ requested ──▶ granted
+                                          ▲                    │  (wait over, or
+                                          │                    │   owner approves)
+                                       rejected ◀──reject──────┘
+any open state ──revoke (owner) / decline, leave (person)──▶ revoked (final)
+```
+
+- **Invite:** the owner names an address. Any address: whoever signs in with
+  it sees the invitation and accepts, so the owner learns nothing about which
+  accounts exist (the answer is the same for a known and an unknown
+  address). The owner compares the person's [fingerprint](#fingerprint)
+  before the wraps go out, as for item grants (D38). A new invitation to an
+  address replaces an earlier revoked contact of that address.
+- **Accept** binds the contact to the accepting account (it needs account
+  keys, `404 K-NF` otherwise). One open contact per owner and person.
+- **Wraps** (owner, any time from `accepted` until revoked): `view` uploads a
+  [`wv1.x25519a-xc20p`](#wrap-from-a-sender-wv1x25519a-xc20pepknonceciphertext)
+  wrap of every own private vault (not the data vault) at its current key
+  version; they are stored as `VaultGrant` rows (`user`, `read`, state
+  `sealed`, linked to the contact). `takeover` uploads the account private
+  key; it is stored as a `UserKeyWrap` of type `emergency` (state `sealed`).
+  An upload replaces the contact's earlier wraps. The first one makes the
+  contact `ready`; while `granted`, new wraps are `active` at once.
+- **Request** (person, from `ready` or `rejected`) starts the wait; the
+  owner gets a mail at once and a reminder halfway.
+- **Reject** (owner, during the wait): no access, the wraps stay sealed, the
+  person may ask again. **Approve** (owner, during the wait): `granted` at
+  once. Otherwise a timer on the server (every 5 minutes) grants once
+  `requestedAt + waitDays` has passed.
+- **Granted:** the contact's wraps become `active`. `view`: the owner's
+  private vaults come through the person's normal `GET /sync` with role
+  `read` and `emergencyContactId` set on the vault (the grant opens with the
+  emergency AAD of that contact and the owner's public key), with their items,
+  history and attachments; every write is `403 A-NATR`. Org vaults are never
+  part of it. `takeover`: `GET /emergency` carries the wrap (`account`).
+- **Revoke** (owner, any open state) or **decline / leave** (the person, or
+  the invited address): the wraps go at once, sealed or active, and access
+  ends with them. The vaults of a granted `view` contact are marked
+  `keyStale` and exposed (the person had their keys). After a granted
+  `takeover` the person may still hold the account private key: the owner
+  should [rotate the account key](#rotate-the-account-key-settings).
+- **Sealed means invisible.** Before `granted` no route hands out a sealed
+  wrap: not the sync, not `GET /keys/me` or `/keys/me/envelopes` (emergency
+  wraps never appear there, sealed or not: they are the owner's to renew),
+  not the vault grant or rotation routes, and a sealed grant never counts as
+  access. A vault rotation never wraps to the person: emergency grants are
+  not rotation recipients.
+
+#### Renewing the wraps
+
+The owner's own state route reports `stale: true` when the uploaded wraps
+no longer fit: the person's or the owner's account key changed, a private
+vault was added, deleted or rotated, or a takeover wrap is gone. The owner's
+client then uploads them again (on unlock). An account key rotation and an
+account recovery by an org delete the owner's `emergency` wraps (they hold
+the old key); a completed vault rotation deletes the old version's grants.
+New private vaults are not part of a granted `view` until the owner uploads
+again.
+
+#### Takeover
+
+The person with a granted `takeover` contact opens the wrap (checking the
+opened key against the owner's public key), wraps the owner's private key
+under a new master password (core `wrap_private_key` with the owner's
+`user_id` and key id) and proves possession of it:
+
+1. `POST /emergency/contacts/:id/takeover/challenge` answers a challenge
+   for the **owner's** key (same shape and tag as the
+   [proof of possession](#proof-of-possession), bound to the session but
+   kept apart from the session's own proof).
+2. `POST /emergency/contacts/:id/takeover { challengeId, tag, password }`
+   with a fresh sign-in (`403 A-RA`) and the own proof (`403 K-PR`).
+
+It ends like an account recovery: the owner's password and recovery code
+wraps and a pending key are replaced by the new password wrap (the account
+key stays, so no data has to be restored), every session of the owner ends,
+the contact is used up (`revoked`) and both sides get a mail. Sealed keys of
+earlier recoveries stay. **The login password does not change** (as in the
+2c recovery): whoever takes over still signs in with the owner's login (for
+example after a password reset through the owner's mailbox, or with
+WireCloud), unlocks with the new master password and should create new
+recovery codes. Two-factor sign-in stays as it was.
+
+#### Emergency routes
+
+All under `/api/v1`, all need an unlocked session (`403 K-PR`); changes are
+audited (`emergency.invite`, `emergency.accept`, `emergency.ready`,
+`emergency.request`, `emergency.reject`, `emergency.grant` with `early`,
+`emergency.revoke` with `by` and the previous state, `emergency.takeover`),
+never with an envelope.
+
+| Method | Path                                         | Who                     | Body                                                                                     | Success                              | Errors                                                              |
+| ------ | -------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------- |
+| GET    | `/emergency`                                 | any                     | none                                                                                     | `200 { contacts, trusted }`          |                                                                     |
+| POST   | `/emergency/contacts`                        | owner                   | `{ email, kind, waitDays }`                                                              | `201` the contact                    | `403 EM-SELF`, `409 EM-EX`/`EM-LIM`, `404 K-NF`, `400 V-IP`         |
+| POST   | `/emergency/contacts/:id/accept`             | invited address         | none                                                                                     | `204`                                | `404 EM-NF`/`K-NF`, `409 EM-EX`/`EM-STATE`                          |
+| PUT    | `/emergency/contacts/:id/wraps`              | owner                   | `{ granteeKeyId, vaults?: [{ vaultId, keyVersion, envelope }], account?: { envelope } }` | `204`                                | `404 EM-NF`, `409 EM-STATE`/`K-VER`/`K-SET`, `403 K-PR`, `400 V-IP` |
+| POST   | `/emergency/contacts/:id/request`            | person                  | none                                                                                     | `204`                                | `404 EM-NF`, `409 EM-STATE`                                         |
+| POST   | `/emergency/contacts/:id/reject`             | owner                   | none                                                                                     | `204`                                | `404 EM-NF`, `409 EM-STATE`                                         |
+| POST   | `/emergency/contacts/:id/approve`            | owner                   | none                                                                                     | `204`                                | `404 EM-NF`, `409 EM-STATE`                                         |
+| DELETE | `/emergency/contacts/:id`                    | owner, person, invitee  | none                                                                                     | `204`                                | `404 EM-NF`, `409 EM-STATE`                                         |
+| POST   | `/emergency/contacts/:id/takeover/challenge` | person (granted)        | none                                                                                     | `201 { id, serverPublicKey, nonce }` | `404 EM-NF`, `409 EM-STATE`                                         |
+| POST   | `/emergency/contacts/:id/takeover`           | person (granted, fresh) | `{ challengeId, tag, password }` (a wire wrap)                                           | `204`                                | `404 EM-NF`, `409 EM-STATE`, `403 K-PF`/`A-RA`/`K-PR`, `400 V-IP`   |
+
+- A contact in both lists: `{ id, kind, waitDays, state, createdAt,
+acceptedAt, readyAt, requestedAt, waitEndsAt, rejectedAt, grantedAt,
+revokedAt }` (`waitEndsAt` only while `requested`). `contacts[]` (as
+  owner) adds `email`, `grantee: null | { userId, name, email, key: null |
+{ keyId, publicKey } }` and `stale`. `trusted[]` (contacts naming the
+  caller, and open invitations to the caller's address) adds `owner: {
+userId, name, email, key }` and `account: null | { keyId, envelope }`
+  (a granted `takeover` only).
+- `vaults` is exactly the owner's private vaults but the data vault, each at
+  its current key version (`409 K-SET` otherwise); `granteeKeyId` the
+  person's current account key (`409 K-VER`). `vaults` for `view` only,
+  `account` for `takeover` only (`400 V-IP`). Envelopes are
+  `wv1.x25519a-xc20p`.
+- `waitDays` 1 to 30; at most 5 open (not revoked) contacts per owner (`409
+EM-LIM`), one per address and person (`409 EM-EX`), never the own address
+  (`403 EM-SELF`).
+- `id` is a UUIDv4. Anyone who is not owner, person or (for an open
+  invitation) the invited address gets `404 EM-NF`.
+- **Mails** (with SMTP), names and dates only: invited (to the address),
+  accepted and ready (to the owner), requested (to the owner, urgent, with
+  the link to `/emergency` in the web app to reject), reminder halfway (to
+  the owner), rejected (to the person), granted (to both), revoked (to the
+  other side; none for an invitation taken back), takeover (to both).
+- **Test hook:** with `WIREVAULT_TEST_ROUTES=1` (E2E only, never set in
+  production images) `POST /test/emergency/:id/elapse` (owner or person)
+  ends the wait of a request at once and runs the timer. Without the
+  variable the route does not exist (`404 NF`).
+- **WireCloud:** emergency access is per account and works in both modes,
+  like the account recovery: a suspended owner's contacts keep going (the
+  person reads through their own session); a deleted account takes its
+  contacts with it (as owner and as person).
+- **Honest limit:** the waiting period is enforced by the server, not by the
+  cryptography. The sealed wraps are on the server from the upload on; a
+  compromised server could hand them out early (as with Bitwarden).
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -4442,6 +4588,11 @@ requests per minute and user.
 | `RO-SET`                | 409                | The recipient set changed (see [Errors (2b)](#errors-2b)); with `itemId`: a rotated item does not carry exactly its item grants, read it again                                     |
 | `IG-RCP`                | 404                | Not a recipient this item can be shared with: unknown, the sharer, a service account or outside the org (private items: outside the owner's orgs)                                  |
 | `IG-LIM`                | 409                | The item has 100 grants already                                                                                                                                                    |
+| `EM-NF`                 | 404                | No such emergency contact, or the caller is neither its owner, its person nor (for an open invitation) the invited address                                                         |
+| `EM-LIM`                | 409                | The owner has 5 open emergency contacts already                                                                                                                                    |
+| `EM-EX`                 | 409                | An open emergency contact of this owner has this address or person already                                                                                                         |
+| `EM-SELF`               | 403                | Nobody is their own emergency contact                                                                                                                                              |
+| `EM-STATE`              | 409                | The emergency contact is not in a state for this step (see [Emergency access](#emergency-access))                                                                                  |
 | `INTERNAL`              | 500                | Unexpected; no details on the wire                                                                                                                                                 |
 
 Client-side errors of the core, worth mapping to the user: `Decrypt` (wrong

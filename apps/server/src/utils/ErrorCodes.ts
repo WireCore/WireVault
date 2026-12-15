@@ -126,4 +126,10 @@ export enum ErrorCodes {
 	// or the item has as many grants as it may
 	ITEM_GRANT_RECIPIENT = 'IG-RCP',
 	ITEM_GRANT_LIMIT = 'IG-LIM',
+	// Emergency access
+	EMERGENCY_NOT_FOUND = 'EM-NF',
+	EMERGENCY_LIMIT = 'EM-LIM',
+	EMERGENCY_EXISTS = 'EM-EX',
+	EMERGENCY_SELF = 'EM-SELF',
+	EMERGENCY_STATE = 'EM-STATE',
 }

@@ -81,13 +81,10 @@ export async function createChallenge(userId: string, sessionId: string) {
 	return { id, serverPublicKey: serverPublic, nonce };
 }
 
-/// Checks the tag; the challenge is single use, whatever the outcome, but only its own
-/// session consumes it: a foreign verify leaves it in place. The proof names
-/// the key id of the challenge; a challenge for a key that is no longer the
-/// active one fails (K-PF), and `requireUnlockedUser` checks the id again,
-/// for a key switch that commits after this check.
-export async function verifyProof(
-	userId: string,
+/// Checks the tag of challenge `id` of `sessionId` and deletes it; the key
+/// id it was made for (403 K-PF for a wrong, expired or foreign one). Only
+/// its own session consumes it: a foreign verify leaves it in place.
+export async function consumeChallenge(
 	sessionId: string,
 	id: string,
 	tagBase64: string
@@ -105,7 +102,21 @@ export async function verifyProof(
 	) {
 		throw failed();
 	}
-	const { keyId } = challenge;
+	return challenge.keyId;
+}
+
+/// Checks the tag; the challenge is single use, whatever the outcome, but only its own
+/// session consumes it: a foreign verify leaves it in place. The proof names
+/// the key id of the challenge; a challenge for a key that is no longer the
+/// active one fails (K-PF), and `requireUnlockedUser` checks the id again,
+/// for a key switch that commits after this check.
+export async function verifyProof(
+	userId: string,
+	sessionId: string,
+	id: string,
+	tagBase64: string
+) {
+	const keyId = await consumeChallenge(sessionId, id, tagBase64);
 	// The shared lock waits for a key switch in flight; one that starts
 	// later deletes this proof after the commit.
 	await prisma.$transaction(async (tx) => {

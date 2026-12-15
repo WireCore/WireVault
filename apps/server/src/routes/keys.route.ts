@@ -26,31 +26,7 @@ import {
 import { recoveryOrgs } from 'services/RecoveryService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
-import { id, sealed, version, wrapped } from 'utils/schemas';
-
-const wrap = {
-	type: 'object',
-	required: ['kdfSalt', 'kdfParams', 'envelope'],
-	additionalProperties: false,
-	properties: {
-		kdfSalt: { type: 'string', maxLength: 64 },
-		kdfParams: {
-			type: 'object',
-			required: ['m', 't', 'p'],
-			additionalProperties: false,
-			properties: {
-				m: { type: 'integer' },
-				t: { type: 'integer' },
-				p: { type: 'integer' },
-			},
-		},
-		envelope: {
-			type: 'string',
-			maxLength: 512,
-			pattern: '^wv1\\.xc20p\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$',
-		},
-	},
-};
+import { id, sealed, version, wrap, wrapped } from 'utils/schemas';
 
 const recovery = {
 	type: 'array',

@@ -62,6 +62,9 @@ if (!(REGISTRATION_MODES as readonly string[]).includes(registration)) {
 export const REGISTRATION = registration as (typeof REGISTRATION_MODES)[number];
 // How long an invitation stays valid.
 export const INVITE_TTL_HOURS = Number(process.env.INVITE_TTL_HOURS) || 168;
+// `1` adds the test-only routes (E2E: `POST /api/v1/test/emergency/:id/elapse`).
+// Never set in production images.
+export const TEST_ROUTES = process.env.WIREVAULT_TEST_ROUTES === '1';
 // Mail is optional: without `SMTP_HOST` nothing is sent, and invitations come
 // back as a link in the API response.
 export const SMTP_HOST = process.env.SMTP_HOST;

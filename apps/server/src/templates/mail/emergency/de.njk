@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="de">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		{% set access = 'das Konto mit einem neuen Master-Passwort übernehmen' if kind == 'takeover' else 'die privaten Vaults lesen' %}
+		{% if step == 'invited' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ owner }} fragt dich als Notfallkontakt an</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ owner }} möchte, dass du im Notfall nach einer Wartezeit von {{ waitDays }} Tagen {{ access }} kannst (WireVault-Konto von {{ owner }}). Melde dich mit dieser E-Mail-Adresse bei WireVault an, um anzunehmen oder abzulehnen.
+		</p>
+		{% elif step == 'accepted' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} ist jetzt dein Notfallkontakt</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} hat angenommen. Entsperre WireVault einmal, damit deine App den Zugriff einrichten kann, und vergleiche den dort gezeigten Fingerabdruck von {{ grantee }}.
+		</p>
+		{% elif step == 'ready' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Notfallzugriff für {{ grantee }} ist eingerichtet</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} kann im Notfall Zugriff anfragen und darf {{ access }}, wenn du nicht innerhalb von {{ waitDays }} Tagen ablehnst.
+		</p>
+		{% elif step == 'requested' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} fragt Notfallzugriff auf dein Konto an</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} kann am {{ waitEnds }} {{ access }}, wenn du die Anfrage nicht vorher ablehnst. Hast du das nicht erwartet, lehne sie jetzt ab.
+		</p>
+		{% elif step == 'reminder' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Erinnerung: {{ grantee }} fragt Notfallzugriff an</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Die Hälfte der Wartezeit ist vorbei. {{ grantee }} kann am {{ waitEnds }} {{ access }}, wenn du die Anfrage nicht vorher ablehnst.
+		</p>
+		{% elif step == 'rejected' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ owner }} hat deine Anfrage abgelehnt</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Deine Anfrage auf Notfallzugriff auf das Konto von {{ owner }} wurde abgelehnt. Du kannst später erneut anfragen.
+		</p>
+		{% elif step == 'granted' and toOwner %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} hat Notfallzugriff erhalten</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} kann jetzt {{ access }}. Du kannst den Zugriff in WireVault jederzeit beenden.
+		</p>
+		{% elif step == 'granted' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Du hast Notfallzugriff erhalten</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Du kannst jetzt in WireVault {{ access }} (Konto von {{ owner }}).
+		</p>
+		{% elif step == 'revoked' and toOwner %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} ist nicht mehr dein Notfallkontakt</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ grantee }} hat den Notfallzugriff auf dein Konto beendet.
+		</p>
+		{% elif step == 'revoked' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Notfallzugriff auf das Konto von {{ owner }} beendet</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{{ owner }} hat deinen Notfallzugriff beendet.
+		</p>
+		{% elif step == 'takeover' and toOwner %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} hat ein neues Master-Passwort für dein Konto gesetzt</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Per Notfallzugriff hat {{ grantee }} ein neues Master-Passwort für dein Konto gesetzt. Dein altes Master-Passwort und deine Recovery-Codes funktionieren nicht mehr, und alle Sitzungen wurden abgemeldet. Dein Login-Passwort ist unverändert.
+		</p>
+		{% elif step == 'takeover' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Du hast ein neues Master-Passwort für {{ owner }} gesetzt</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Das Konto von {{ owner }} wird jetzt mit dem neuen Master-Passwort entsperrt. Sein Login-Passwort ist unverändert. Erzeuge nach dem ersten Entsperren neue Recovery-Codes.
+		</p>
+		{% endif %}
+		<p style="margin: 0 0 24px">
+			<a
+				href="{{ link }}"
+				style="
+					display: inline-block;
+					padding: 10px 18px;
+					background: #1c1c1e;
+					color: #fff;
+					border-radius: 6px;
+					text-decoration: none;
+				"
+				>WireVault öffnen</a
+			>
+		</p>
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			Den Notfallzugriff setzt der Server durch: Hast du diese Mail nicht erwartet, prüfe deine Notfallkontakte in WireVault.
+		</p>
+	</body>
+</html>
