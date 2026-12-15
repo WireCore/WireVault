@@ -51,6 +51,25 @@ export type RotationItem = {
 	// Every stored attachment, its metadata under the new item key (the
 	// server refuses the batch otherwise: 409 RO-ATT).
 	attachments?: RotationAttachment[];
+	// The item grants under the new item key for exactly the item's
+	// recipients (409 RO-SET with `itemId` otherwise), wrapped from the own
+	// key `senderKeyId`.
+	grants?: RotationItemGrant[];
+	senderKeyId?: number;
+};
+export type RotationItemGrant = {
+	granteeType: 'member' | 'team' | 'user';
+	granteeId: string;
+	keyId: number;
+	envelope: string;
+};
+/// A grantee of an item grant and the key it holds now.
+export type ItemRecipient = {
+	granteeType: 'member' | 'team' | 'user';
+	granteeId: string;
+	role: 'read' | 'write';
+	keyId: number;
+	publicKey: string;
 };
 export type RotationAttachment = {
 	id: string;
@@ -120,6 +139,8 @@ export type PendingItem = {
 	}[];
 	orgMeta: RotationOrgMeta | null;
 	attachments?: RotationAttachment[];
+	// The item's grantees, whose grants move to the new item key.
+	grants?: ItemRecipient[];
 };
 
 /// The items still to rotate by id after `after`: at most 50 and about
@@ -136,6 +157,26 @@ export const rotateItems = (vaultId: string, items: RotationItem[]) =>
 		`${vault(vaultId)}/items`,
 		{ method: 'POST', body: { items } }
 	);
+
+const item = (id: string) => `/api/v1/items/${enc(id)}/rotation`;
+
+/// An item's grantees with their current keys, and whether it is marked.
+export const getItemRotation = (itemId: string) =>
+	apiFetch<{
+		revision: number;
+		itemKeyVersion: number;
+		vaultKeyVersion: number;
+		keyStale: boolean;
+		recipients: ItemRecipient[];
+	}>(item(itemId));
+
+/// A new key for one item only (`manage`): a rotation entry under the
+/// vault's current key.
+export const rotateItemKey = (itemId: string, entry: RotationItem) =>
+	apiFetch<{ revision: number }>(item(itemId), {
+		method: 'POST',
+		body: entry,
+	});
 
 /// The full grant set: created or replaced.
 export const putRotationGrants = (

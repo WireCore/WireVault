@@ -44,6 +44,8 @@ const crypto = vi.hoisted(() => ({
 	publicKeyOf: vi.fn(),
 	openAttachmentMeta: vi.fn(),
 	sealAttachmentMeta: vi.fn(),
+	wrapItemGrant: vi.fn(),
+	unwrapItemGrant: vi.fn(),
 }));
 const attachmentApi = vi.hoisted(() => ({
 	attachmentLimit: vi.fn(),
@@ -76,13 +78,19 @@ const api = vi.hoisted(() => ({
 	createGrant: vi.fn(),
 	renameVault: vi.fn(),
 	deleteVault: vi.fn(),
+	people: vi.fn(),
+	createItemGrant: vi.fn(),
+	revokeItemGrant: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/vaultApi', async (original) => ({
 	...(await original<object>()),
 	...api,
 }));
-const rotationApi = vi.hoisted(() => ({ rotateItems: vi.fn() }));
+const rotationApi = vi.hoisted(() => ({
+	rotateItems: vi.fn(),
+	getItemRotation: vi.fn(),
+}));
 vi.mock('../lib/orgApi', () => orgApi);
 vi.mock('../lib/rotationApi', () => rotationApi);
 vi.mock('../lib/authClient', () => ({ authClient: {} }));
@@ -177,6 +185,8 @@ beforeEach(() => {
 	crypto.releaseKey.mockResolvedValue(undefined);
 	api.sync.mockResolvedValue(syncOf());
 	orgApi.listKeyRequests.mockResolvedValue([]);
+	// No item grants unless a test gives some.
+	rotationApi.getItemRotation.mockResolvedValue({ recipients: [] });
 });
 
 test('load creates the private vault when sync has none, wrapped to the verified public key', async () => {
@@ -1722,4 +1732,248 @@ test('deleting an attachment that is gone already counts as deleted', async () =
 	);
 	await items.deleteAttachment('a', 'y');
 	expect(items.attachments.has('a')).toBe(false);
+});
+
+// ---- Items shared with me (item grants).
+
+const fill = (n: number) => new Uint8Array(32).fill(n);
+const b64of = (n: number) => btoa(String.fromCharCode(...fill(n)));
+/// o1, where the user is member m1 with membership key 1 (handle 20).
+const acme = {
+	id: 'o1',
+	name: 'Acme',
+	slug: 'acme',
+	role: 'member',
+	policy: { adminsSeeAllVaults: true },
+	orgKey: null,
+	membership: {
+		memberId: 'm1',
+		key: { keyId: 1, publicKey: b64of(3), privateWrap: 'mw' },
+	},
+	teams: [],
+	pendingKeyRequests: 0,
+};
+const grantOf = (over: object = {}) => ({
+	id: 'g1',
+	granteeType: 'member',
+	granteeId: 'm1',
+	granteeKeyId: 1,
+	role: 'read',
+	keyVersion: 1,
+	envelope: 'env',
+	senderType: 'member',
+	senderKeyId: 1,
+	createdBy: 'u2',
+	...over,
+});
+const sharedDto = (id: string, grants: object[], over: object = {}) => ({
+	...itemDto(id, { vaultId: 'vx' }),
+	orgId: 'o1',
+	role: 'read',
+	grants,
+	...over,
+});
+
+/// The member list of o1: u2 with membership key fill(5), u3 with fill(6).
+/// A grant opens only with the key it was wrapped from (u2's here).
+function sharedWorld() {
+	crypto.unwrapMembershipKey.mockResolvedValue(20);
+	crypto.publicKeyOf.mockResolvedValue(fill(3));
+	orgApi.listMembers.mockResolvedValue([
+		{
+			memberId: 'm2',
+			userId: 'u2',
+			key: { keyId: 1, publicKey: b64of(5) },
+		},
+		{
+			memberId: 'm3',
+			userId: 'u3',
+			key: { keyId: 1, publicKey: b64of(6) },
+		},
+	]);
+	crypto.unwrapItemGrant.mockImplementation(
+		async (recipient: number, _e, sender: Uint8Array) => {
+			if (recipient !== 20 || sender[0] !== 5)
+				throw new Error('DECRYPT_FAILED');
+			return 300;
+		}
+	);
+}
+
+test('a shared item opens only with the sender key the key routes list; a grant from another key, another key id or the wrong kind of sender does not open', async () => {
+	const items = useItemsStore();
+	sharedWorld();
+	api.sync.mockResolvedValue(
+		syncOf({
+			orgs: [acme],
+			shared: [
+				sharedDto('s1', [grantOf()], { role: 'write' }),
+				// Claims u3 sent it: u3's listed key does not open it.
+				sharedDto('s2', [grantOf({ createdBy: 'u3' })]),
+				// A sender key id the list does not have.
+				sharedDto('s3', [grantOf({ senderKeyId: 2 })]),
+				// Nobody of the org.
+				sharedDto('s4', [grantOf({ createdBy: 'u9' })]),
+				// A member grant on an item of a private vault.
+				sharedDto('s5', [grantOf()], { orgId: null }),
+				// To an old membership key.
+				sharedDto('s6', [grantOf({ granteeKeyId: 2 })]),
+			],
+		})
+	);
+	await items.load();
+	expect([...items.items.keys()]).toEqual(['s1']);
+	expect(items.shared.get('s1')).toEqual({
+		role: 'write',
+		orgId: 'o1',
+		sharedBy: 'u2',
+	});
+	expect(crypto.unwrapItemGrant).toHaveBeenCalledWith(
+		20,
+		'env',
+		fill(5),
+		's1',
+		1
+	);
+	// Tried only where the listed sender key exists: s1 and s2.
+	expect(crypto.unwrapItemGrant).toHaveBeenCalledTimes(2);
+	expect(orgApi.listMembers).toHaveBeenCalledOnce();
+	expect(crypto.openItem).toHaveBeenCalledWith(300, 'data-s1', 's1', 1, 1);
+});
+
+test('an item of a private vault shared to the account key opens with the owner key of the people list', async () => {
+	const items = useItemsStore();
+	api.people.mockResolvedValue([
+		{
+			userId: 'u2',
+			name: 'Ann',
+			email: 'a@x',
+			key: { keyId: 1, publicKey: b64of(5) },
+		},
+	]);
+	crypto.unwrapItemGrant.mockImplementation(
+		async (recipient: number, _e, sender: Uint8Array) => {
+			if (recipient !== 1 || sender[0] !== 5)
+				throw new Error('DECRYPT_FAILED');
+			return 301;
+		}
+	);
+	const person = grantOf({
+		granteeType: 'user',
+		granteeId: 'u1',
+		senderType: 'user',
+	});
+	api.sync.mockResolvedValue(
+		syncOf({
+			shared: [
+				sharedDto('p1', [person], { orgId: null }),
+				// A person grant on an org item.
+				sharedDto('p2', [person]),
+				// To another account.
+				sharedDto('p3', [{ ...person, granteeId: 'u7' }], {
+					orgId: null,
+				}),
+			],
+		})
+	);
+	await items.load();
+	expect([...items.items.keys()]).toEqual(['p1']);
+	expect(items.shared.get('p1')).toMatchObject({
+		orgId: null,
+		sharedBy: 'u2',
+	});
+});
+
+test('a shared item with write saves online under its grant key, without a vault key or the offline queue', async () => {
+	const items = useItemsStore();
+	sharedWorld();
+	api.sync.mockResolvedValue(
+		syncOf({
+			orgs: [acme],
+			shared: [sharedDto('s1', [grantOf()], { role: 'write' })],
+		})
+	);
+	await items.load();
+	api.updateItem.mockResolvedValue({ revision: 2 });
+	const s1 = items.items.get('s1')!;
+	const saved = await items.save(s1, s1.item);
+	expect(crypto.sealItem).toHaveBeenCalledWith(300, 's1', 1, s1.item);
+	expect(api.updateItem).toHaveBeenCalledWith('s1', 1, {
+		data: 'wv1.xc20p.a.b',
+		schemaVersion: 1,
+	});
+	expect(saved.revision).toBe(2);
+});
+
+test('shareItem wraps the item key from the own membership key to the member list key; a private item from the account key to the people list key', async () => {
+	const items = useItemsStore();
+	sharedWorld();
+	const orgVault = { ...vaultDto, id: 'v2', orgId: 'o1', via: 'member' };
+	api.sync.mockResolvedValue(
+		syncOf({
+			orgs: [acme],
+			vaults: [vaultDto, orgVault],
+			items: [itemDto('a'), itemDto('b', { vaultId: 'v2' })],
+		})
+	);
+	crypto.openItemKey.mockImplementation(async (_vk, envelope: string) =>
+		envelope === 'ik-a' ? 401 : 402
+	);
+	crypto.wrapItemGrant.mockResolvedValue('wv1.x25519a-xc20p.e.n.c');
+	api.createItemGrant.mockResolvedValue({ id: 'g' });
+	await items.load();
+
+	await items.shareItem(
+		'b',
+		{ granteeType: 'member', granteeId: 'm2' },
+		'write'
+	);
+	expect(crypto.wrapItemGrant).toHaveBeenLastCalledWith(
+		402,
+		20,
+		fill(5),
+		'b',
+		1
+	);
+	expect(api.createItemGrant).toHaveBeenLastCalledWith('b', {
+		granteeType: 'member',
+		granteeId: 'm2',
+		granteeKeyId: 1,
+		role: 'write',
+		keyVersion: 1,
+		senderKeyId: 1,
+		envelope: 'wv1.x25519a-xc20p.e.n.c',
+	});
+
+	api.people.mockResolvedValue([
+		{
+			userId: 'u2',
+			name: 'Ann',
+			email: 'a@x',
+			key: { keyId: 3, publicKey: b64of(8) },
+		},
+	]);
+	await items.shareItem(
+		'a',
+		{ granteeType: 'user', granteeId: 'u2' },
+		'read'
+	);
+	expect(crypto.wrapItemGrant).toHaveBeenLastCalledWith(
+		401,
+		1,
+		fill(8),
+		'a',
+		1
+	);
+	expect(api.createItemGrant).toHaveBeenLastCalledWith(
+		'a',
+		expect.objectContaining({ granteeKeyId: 3, senderKeyId: 1 })
+	);
+	// Org items never go to an account key, private ones never to members.
+	await expect(
+		items.shareItem('b', { granteeType: 'user', granteeId: 'u2' }, 'read')
+	).rejects.toThrow('SHARE_RECIPIENT');
+	await expect(
+		items.shareItem('a', { granteeType: 'member', granteeId: 'm2' }, 'read')
+	).rejects.toThrow('SHARE_RECIPIENT');
 });

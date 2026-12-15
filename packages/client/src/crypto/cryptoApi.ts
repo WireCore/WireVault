@@ -586,6 +586,39 @@ export function createCryptoApi(call: Call) {
 				itemId,
 				attachmentId
 			),
+		/// The item key wrapped from `sender` (the own membership key in an
+		/// org, the account key otherwise) to `recipientPublic`.
+		wrapItemGrant: (
+			itemKey: number,
+			sender: number,
+			recipientPublic: Uint8Array,
+			itemId: string,
+			version: number
+		) =>
+			run<string>(
+				'wrapItemGrant',
+				itemKey,
+				sender,
+				recipientPublic,
+				itemId,
+				version
+			),
+		/// Opens only with the public key of the sender who made it.
+		unwrapItemGrant: (
+			recipient: number,
+			envelope: string,
+			senderPublic: Uint8Array,
+			itemId: string,
+			version: number
+		) =>
+			run<number>(
+				'unwrapItemGrant',
+				recipient,
+				envelope,
+				senderPublic,
+				itemId,
+				version
+			),
 		resealAttachmentMeta: (
 			oldItemKey: number,
 			newItemKey: number,

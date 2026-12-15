@@ -5,9 +5,13 @@ import { errorCode, type ApiError } from '../lib/errors';
 import * as orgApi from '../lib/orgApi';
 import type { MemberDto } from '../lib/orgApi';
 import * as rotationApi from '../lib/rotationApi';
-import type { PendingItem, RotationItem } from '../lib/rotationApi';
+import type {
+	ItemRecipient,
+	PendingItem,
+	RotationItem,
+} from '../lib/rotationApi';
 import * as api from '../lib/vaultApi';
-import { fromB64, toB64 } from '../lib/vaultApi';
+import { fromB64, toB64, type PersonDto } from '../lib/vaultApi';
 import { useItemsStore, type OpenedVaultKeys, type VaultInfo } from './items';
 import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
@@ -17,7 +21,7 @@ import { useVaultStore } from './vault';
 /// What rotates right now: `done` of `total` items of a vault; an org,
 /// membership or team key counts as one (`id`: the org for membership).
 export type RotationProgress = {
-	kind: 'org' | 'membership' | 'team' | 'vault';
+	kind: 'org' | 'membership' | 'team' | 'vault' | 'item';
 	id: string;
 	done: number;
 	total: number;
@@ -61,10 +65,11 @@ function backoffOf(error: unknown) {
 	const seconds = (error as ApiError).retryAfter;
 	return seconds ? seconds * 1000 : RATE_LIMIT_MS;
 }
-// The item of a batch refused because its attachments changed since the
-// page was read (409 RO-ATT), if that is the error.
+// The item of a batch refused because its attachments (409 RO-ATT) or its
+// item grants (409 RO-SET) changed since the page was read, if that is the
+// error.
 const staleAttachments = (error: unknown) =>
-	errorCode(error) === 'RO-ATT'
+	['RO-ATT', 'RO-SET'].includes(errorCode(error) ?? '')
 		? (error as ApiError).body &&
 			((error as ApiError).body as { itemId?: string }).itemId
 		: undefined;
@@ -93,8 +98,9 @@ export const useRotationStore = defineStore('rotation', () => {
 	let retryAt = 0;
 	// After a 429: no pass before this time (`later` reloads then).
 	let quietUntil = 0;
-	// Each org's members list, once per pass.
+	// Each org's members list and the people of the own orgs, once per pass.
 	let memberLists = new Map<string, Promise<MemberDto[]>>();
+	let people: Promise<PersonDto[]> | undefined;
 	const membersOf = (orgId: string) => {
 		let found = memberLists.get(orgId);
 		if (!found) {
@@ -202,6 +208,47 @@ export const useRotationStore = defineStore('rotation', () => {
 		)
 			throw new Error('ROTATION_RECIPIENTS');
 		return [{ r, to: publicKey }];
+	}
+
+	/// Who the item grants of an item (of a vault of `orgId`, null: private)
+	/// go to, each checked as `targets` does (an org item: members and teams
+	/// of the org) or against the people of the own orgs (a private item:
+	/// account keys), and the own key they are wrapped from: the membership
+	/// key in the org, else the account key.
+	async function grantTargets(
+		orgId: string | null,
+		recipients: ItemRecipient[]
+	) {
+		if (orgId) {
+			const orgs = useOrgsStore();
+			const sender = orgs.membershipHandle(orgId);
+			const senderKeyId = orgs.orgs.find((o) => o.id === orgId)
+				?.membership.key?.keyId;
+			if (sender === undefined || senderKeyId === undefined)
+				throw new Error('ROTATION_KEY_MISSING');
+			const checked = await targets(orgId, recipients, [
+				'member',
+				'team',
+			]);
+			return { checked, sender, senderKeyId };
+		}
+		people ??= proven(() => api.people());
+		const list = await people;
+		const seen = new Set<string>();
+		const checked = recipients.map((r) => {
+			const key = list.find((p) => p.userId === r.granteeId)?.key;
+			if (
+				r.granteeType !== 'user' ||
+				key?.keyId !== r.keyId ||
+				key.publicKey !== r.publicKey ||
+				seen.has(r.granteeId)
+			)
+				throw new Error('ROTATION_RECIPIENTS');
+			seen.add(r.granteeId);
+			return { r, to: fromB64(r.publicKey) };
+		});
+		const own = useVaultStore().unlockedKeys();
+		return { checked, sender: own.handle, senderKeyId: own.keyId };
 	}
 
 	/// The listed vault keys, each opened here through this org's chain in
@@ -729,6 +776,26 @@ export const useRotationStore = defineStore('rotation', () => {
 					itemKeyVersion: version,
 				});
 			}
+			// Every item grant moves to the new item key, wrapped from the
+			// own key to each grantee's current key.
+			if (item.grants?.length) {
+				const wraps = await grantTargets(keys.key.orgId, item.grants);
+				entry.senderKeyId = wraps.senderKeyId;
+				entry.grants = [];
+				for (const { r, to: recipient } of wraps.checked)
+					entry.grants.push({
+						granteeType: r.granteeType,
+						granteeId: r.granteeId,
+						keyId: r.keyId,
+						envelope: await crypto.wrapItemGrant(
+							to,
+							wraps.sender,
+							recipient,
+							item.id,
+							version
+						),
+					});
+			}
 			return { entry, handle: to };
 		} catch (error) {
 			if (to !== undefined) release(to);
@@ -990,6 +1057,84 @@ export const useRotationStore = defineStore('rotation', () => {
 		}
 	}
 
+	/// One item of a sync on new keys (`reseal`), with its history, org meta,
+	/// attachments and the grantees of its item grants as the server lists
+	/// them now.
+	async function resealOne(
+		vaultId: string,
+		keys: OpenedVaultKeys,
+		data: api.SyncDto,
+		item: api.ItemDto & { itemKey: string; data: string }
+	) {
+		const history = await proven(() => api.itemHistory(item.id));
+		const { recipients } = await proven(() =>
+			rotationApi.getItemRotation(item.id)
+		);
+		const orgMeta = data.orgMetas.find((m) => m.itemId === item.id);
+		return reseal(vaultId, keys, {
+			...item,
+			history,
+			orgMeta: orgMeta ?? null,
+			attachments: item.attachments?.map((a) => ({
+				id: a.id,
+				meta: a.meta,
+				itemKeyVersion: a.itemKeyVersion,
+			})),
+			grants: recipients,
+		});
+	}
+
+	/// Step 5: a new key for one item a revoked item grant left stale, in a
+	/// vault this client manages that does not rotate itself (a vault
+	/// rotation gives every item a new key anyway). The vault key stays; the
+	/// item's data, history, org meta, attachment metadata and remaining
+	/// grants move to the new item key.
+	async function rotateItemKey(v: VaultInfo, itemId: string, mine: number) {
+		const info = await proven(() => rotationApi.getItemRotation(itemId));
+		alive(mine);
+		if (!info.keyStale || info.vaultKeyVersion !== v.keyVersion)
+			return false;
+		const data = await proven(() => api.sync());
+		alive(mine);
+		const dto = data.vaults.find((x) => x.id === v.id);
+		const item = data.items.find(
+			(i) => i.id === itemId && i.vaultId === v.id
+		);
+		if (
+			!dto ||
+			dto.rotating ||
+			!item?.itemKey ||
+			item.data === null ||
+			item.vaultKeyVersion !== dto.keyVersion
+		)
+			return false;
+		progress.value = { kind: 'item', id: itemId, done: 0, total: 1 };
+		const opened = await useItemsStore().openVaultKeys(dto);
+		if (!opened || opened.key.version !== dto.keyVersion) {
+			releaseKeys(opened);
+			throw new Error('ROTATION_KEY_MISSING');
+		}
+		try {
+			// The vault key stays: the item moves from it to itself.
+			const { entry, handle } = await resealOne(
+				v.id,
+				{
+					key: opened.key,
+					old: { handle: opened.key.handle, version: dto.keyVersion },
+					linked: true,
+				},
+				data,
+				{ ...item, itemKey: item.itemKey, data: item.data }
+			);
+			release(handle);
+			alive(mine);
+			await proven(() => rotationApi.rotateItemKey(itemId, entry));
+			return true;
+		} finally {
+			releaseKeys(opened);
+		}
+	}
+
 	/// For `items.save`: the item's current key, after rotating the item if
 	/// it is still on the old vault key (a writer may). During a rotation only
 	/// with the new key from the link. `from` is the revision it was at,
@@ -1019,19 +1164,10 @@ export const useRotationStore = defineStore('rotation', () => {
 							item.vaultKeyVersion
 						),
 					};
-				const history = await proven(() => api.itemHistory(itemId));
-				const orgMeta = data.orgMetas.find((m) => m.itemId === itemId);
-				const { entry, handle } = await reseal(vaultId, keys, {
+				const { entry, handle } = await resealOne(vaultId, keys, data, {
 					...item,
 					itemKey: item.itemKey,
 					data: item.data,
-					history,
-					orgMeta: orgMeta ?? null,
-					attachments: item.attachments?.map((a) => ({
-						id: a.id,
-						meta: a.meta,
-						itemKeyVersion: a.itemKeyVersion,
-					})),
 				});
 				const result = await proven(() =>
 					rotationApi.rotateItems(vaultId, [entry])
@@ -1086,6 +1222,7 @@ export const useRotationStore = defineStore('rotation', () => {
 		const teams = useTeamsStore();
 		const items = useItemsStore();
 		memberLists = new Map();
+		people = undefined;
 		// Locked, held off by the rate limit, or an account key rotation in
 		// this tab (it must not race a wrap to the account key): the pass ends.
 		const stopped = () =>
@@ -1178,6 +1315,21 @@ export const useRotationStore = defineStore('rotation', () => {
 						false
 					)) || rotated;
 		}
+		// Items a revoked item grant left stale, in vaults that do not rotate
+		// anyway.
+		for (const id of [...items.staleItems]) {
+			if (stopped()) break;
+			const vaultId = (items.items.get(id) ?? items.unreadable.get(id))
+				?.vaultId;
+			const v = items.vaults.find((x) => x.id === vaultId);
+			if (v?.role === 'manage' && !v.keyStale && !v.rotating)
+				rotated =
+					(await step(
+						`item:${id}`,
+						() => rotateItemKey(v, id, mine),
+						false
+					)) || rotated;
+		}
 		if (rotated && !stopped())
 			await step('reload', async () => {
 				await items.load();
@@ -1228,7 +1380,7 @@ export const useRotationStore = defineStore('rotation', () => {
 		retried = new Set();
 	}
 
-	/// The failure of one org, team or vault, for its own status line.
+	/// The failure of one org, team, vault or item, for its own status line.
 	const errorOf = (kind: RotationProgress['kind'], id: string) =>
 		errors.value.get(`${kind}:${id}`);
 

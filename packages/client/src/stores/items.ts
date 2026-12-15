@@ -21,12 +21,17 @@ import { canWrite } from '../model';
 import type {
 	ItemDto,
 	ItemFields,
+	ItemGrantEnvelopeDto,
 	MetaDto,
 	OrgMetaDto,
+	OrgDto,
+	PersonDto,
+	SharedItemDto,
 	VaultDto,
 	VaultRole,
 	WireCloudState,
 } from '../lib/vaultApi';
+import type { MemberDto } from '../lib/orgApi';
 import { useDataStore } from './data';
 import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
@@ -119,6 +124,21 @@ export type Folder = {
 	revision: number;
 };
 
+/// An item shared with the user through an item grant ("shared with me"):
+/// the role it gives, the org of the item's vault (null: a private vault)
+/// and who wrapped the grant that opened it (a user id).
+export type SharedInfo = {
+	role: 'read' | 'write';
+	orgId: string | null;
+	sharedBy: string;
+};
+/// Whom to share an item with: a member or team of the item vault's org, or
+/// (an item of a private vault) a person of the own orgs (`people`).
+export type ShareTarget =
+	| { granteeType: 'member'; granteeId: string }
+	| { granteeType: 'team'; granteeId: string }
+	| { granteeType: 'user'; granteeId: string };
+
 /// What `save` returns; `conflicts` names the fields that changed on both sides
 /// after a merge (mine won, theirs stays in the history).
 export type SavedItem = DecryptedItem & { conflicts?: string[] };
@@ -193,6 +213,12 @@ export const useItemsStore = defineStore('items', () => {
 	const orgMetas = ref(new Map<string, OrgMeta>());
 	// By item id, oldest first; only items that have any.
 	const attachments = ref(new Map<string, Attachment[]>());
+	// Items shared with the user through item grants: they are in `items`
+	// too, their vault is not in `vaults`.
+	const shared = ref(new Map<string, SharedInfo>());
+	// Items of the user's vaults whose key a revoked item grant left stale
+	// (the rotation engine gives them new keys).
+	const staleItems = ref(new Set<string>());
 	// Data vaults are kept apart: no list, search, health check or picker
 	// sees them or their records.
 	const dataVaults = ref<VaultInfo[]>([]);
@@ -239,6 +265,8 @@ export const useItemsStore = defineStore('items', () => {
 		metas.value = new Map();
 		orgMetas.value = new Map();
 		attachments.value = new Map();
+		shared.value = new Map();
+		staleItems.value = new Set();
 		dataVaults.value = [];
 		records.value = new Map();
 		wirecloud.value = null;
@@ -647,6 +675,12 @@ export const useItemsStore = defineStore('items', () => {
 			metas: new Map<string, Meta>(),
 			orgMetas: new Map<string, OrgMeta>(),
 			attachments: new Map<string, Attachment[]>(),
+			shared: new Map<string, SharedInfo>(),
+			staleItems: new Set(
+				data.items
+					.filter((i) => i.keyStale && !i.purgedAt)
+					.map((i) => i.id)
+			),
 			vaultKeys: new Map<string, StoredVaultKey>(),
 			itemKeys: new Map<string, ItemKeyRef>(),
 			metaRevisions: new Map<string, number>(),
@@ -775,6 +809,53 @@ export const useItemsStore = defineStore('items', () => {
 		);
 
 		oldKeys.forEach((k) => release(k.handle));
+
+		// Shared with me: each opened through its own grant, from a sender
+		// whose public key comes from the key routes, never from the grant.
+		const senders = senderKeys(data.orgs);
+		await Promise.all(
+			(data.shared ?? [])
+				.filter(
+					(i) =>
+						!next.items.has(i.id) &&
+						!next.unreadable.has(i.id) &&
+						!i.purgedAt &&
+						i.data !== null
+				)
+				.map(async (i) => {
+					const opened = await openShared(i, data.orgs, senders);
+					if (!opened) return;
+					try {
+						const item = await crypto.openItem(
+							opened.handle,
+							i.data!,
+							i.id,
+							i.itemKeyVersion,
+							i.schemaVersion
+						);
+						next.itemKeys.set(i.id, {
+							handle: opened.handle,
+							version: i.itemKeyVersion,
+						});
+						next.items.set(i.id, toDecrypted(i, item));
+						next.shared.set(i.id, {
+							role: i.role,
+							orgId: i.orgId,
+							sharedBy: opened.grant.createdBy,
+						});
+						if (i.attachments?.length)
+							next.attachments.set(
+								i.id,
+								await openAttachments(opened.handle, i)
+							);
+					} catch {
+						release(opened.handle);
+						next.itemKeys.delete(i.id);
+						next.items.delete(i.id);
+						next.shared.delete(i.id);
+					}
+				})
+		);
 
 		await Promise.all(
 			data.folders
@@ -974,6 +1055,8 @@ export const useItemsStore = defineStore('items', () => {
 		metas.value = next.metas;
 		orgMetas.value = next.orgMetas;
 		attachments.value = next.attachments;
+		shared.value = next.shared;
+		staleItems.value = next.staleItems;
 		wirecloud.value = data.wirecloud ?? null;
 		pending.value = waiting;
 		// Start and unlock: what waits goes out.
@@ -983,6 +1066,97 @@ export const useItemsStore = defineStore('items', () => {
 		void orgs.afterSync();
 		if ([...records.value.values()].some((r) => r.deletedAt))
 			void useDataStore().purgeTrashed();
+	}
+
+	/// Looks up the public key a grant names as its sender: a member's
+	/// membership key from the member list of the item's org (`member`, only
+	/// for an org item), a person's account key from the people of the own
+	/// orgs (`user`, only for an item of a private vault), each by the key id
+	/// the grant names. Each list is read once per load.
+	function senderKeys(orgs: OrgDto[]) {
+		const memberLists = new Map<string, Promise<MemberDto[]>>();
+		let people: Promise<PersonDto[]> | undefined;
+		return async (g: ItemGrantEnvelopeDto, orgId: string | null) => {
+			let key: { keyId: number; publicKey: string } | null | undefined;
+			if (g.senderType === 'member' && orgId) {
+				if (!orgs.some((o) => o.id === orgId)) return;
+				let list = memberLists.get(orgId);
+				if (!list) {
+					list = proven(() => orgApi.listMembers(orgId));
+					memberLists.set(orgId, list);
+				}
+				key = (await list.catch(() => [])).find(
+					(m) => m.userId === g.createdBy
+				)?.key;
+			} else if (g.senderType === 'user' && !orgId) {
+				people ??= proven(() => api.people());
+				key = (await people.catch(() => [])).find(
+					(p) => p.userId === g.createdBy
+				)?.key;
+			}
+			return key?.keyId === g.senderKeyId
+				? fromB64(key.publicKey)
+				: undefined;
+		};
+	}
+
+	/// The item key of a shared item: the first of its grants (of the item's
+	/// key version) that opens with the own key it names (account key,
+	/// membership key of the item's org, a team key opened through that org)
+	/// and the sender's public key (`senderKeys`). A grant someone else
+	/// wrapped does not open.
+	async function openShared(
+		i: SharedItemDto,
+		orgs: OrgDto[],
+		senders: ReturnType<typeof senderKeys>
+	) {
+		const own = vault().unlockedKeys();
+		for (const g of i.grants) {
+			if (g.keyVersion !== i.itemKeyVersion) continue;
+			let recipient: number | undefined;
+			if (g.granteeType === 'user') {
+				if (
+					!i.orgId &&
+					g.granteeId === userId() &&
+					g.granteeKeyId === own.keyId
+				)
+					recipient = own.handle;
+			} else if (g.granteeType === 'member') {
+				const membership = orgs.find(
+					(o) => o.id === i.orgId
+				)?.membership;
+				if (
+					i.orgId &&
+					membership?.memberId === g.granteeId &&
+					membership.key?.keyId === g.granteeKeyId
+				)
+					recipient = useOrgsStore().membershipHandle(i.orgId);
+			} else {
+				const ref = useTeamsStore().teamKey(g.granteeId);
+				if (
+					ref &&
+					ref.orgId === i.orgId &&
+					ref.keyId === g.granteeKeyId
+				)
+					recipient = ref.handle;
+			}
+			if (recipient === undefined) continue;
+			const sender = await senders(g, i.orgId);
+			if (!sender) continue;
+			try {
+				const handle = await crypto.unwrapItemGrant(
+					recipient,
+					g.envelope,
+					sender,
+					i.id,
+					g.keyVersion
+				);
+				return { handle, grant: g };
+			} catch {
+				// Another grant may open.
+			}
+		}
+		return undefined;
 	}
 
 	function toDecrypted(
@@ -1150,9 +1324,11 @@ export const useItemsStore = defineStore('items', () => {
 		merge = true
 	): Promise<SavedItem> {
 		const mineEpoch = epoch;
+		// Shared with me: the item key came from the grant, no vault key.
+		const viaGrant = shared.value.has(draft.id);
 		// An item key opened through an unverified vault key may be known to
 		// the server: no save into such a vault.
-		writeKey(draft.vaultId);
+		if (!viaGrant) writeKey(draft.vaultId);
 		const item = clean(draft.item);
 		if (draft.revision === 0) return insert(draft, item);
 		const { key, revision } = await currentKey(
@@ -1176,6 +1352,9 @@ export const useItemsStore = defineStore('items', () => {
 			);
 		};
 		try {
+			// A shared item is edited online only: the offline queue keeps
+			// edits of the own vaults.
+			if (viaGrant) return await put(item, revision);
 			const sent = await sendOr(
 				async () => ({
 					kind: 'update',
@@ -1676,6 +1855,78 @@ export const useItemsStore = defineStore('items', () => {
 		};
 	}
 
+	// ---- Item grants (docs/CLIENT.md, Item grants).
+
+	/// Shares item `itemId` of a vault the user manages with `target`: its
+	/// item key, wrapped from the own key (the membership key of the vault's
+	/// org, else the account key) to the target's current key as the key
+	/// routes list it (the org's member list and teams, the people of the own
+	/// orgs). The server checks who may receive it.
+	async function shareItem(
+		itemId: string,
+		target: ShareTarget,
+		role: 'read' | 'write'
+	) {
+		const { vaultId } = current(itemId);
+		const v = vaults.value.find((x) => x.id === vaultId);
+		const key = itemKeys.get(itemId);
+		if (!v || v.role !== 'manage' || !key)
+			throw new Error('ITEM_NOT_FOUND');
+		const orgs = useOrgsStore();
+		let to: { keyId: number; publicKey: string } | null | undefined;
+		let sender: number | undefined;
+		let senderKeyId: number | undefined;
+		if (v.orgId) {
+			const orgId = v.orgId;
+			const org = orgs.orgs.find((o) => o.id === orgId);
+			sender = orgs.membershipHandle(orgId);
+			senderKeyId = org?.membership.key?.keyId;
+			if (target.granteeType === 'member')
+				to = (await proven(() => orgApi.listMembers(orgId))).find(
+					(m) => m.memberId === target.granteeId && !m.service
+				)?.key;
+			else if (target.granteeType === 'team') {
+				const team = org?.teams.find(
+					(t) => t.id === target.granteeId
+				)?.key;
+				to = team && !team.stale ? team : undefined;
+			}
+		} else if (target.granteeType === 'user') {
+			const own = vault().unlockedKeys();
+			sender = own.handle;
+			senderKeyId = own.keyId;
+			to = (await proven(() => api.people())).find(
+				(p) => p.userId === target.granteeId
+			)?.key;
+		}
+		if (!to || sender === undefined || senderKeyId === undefined)
+			throw new Error('SHARE_RECIPIENT');
+		const envelope = await crypto.wrapItemGrant(
+			key.handle,
+			sender,
+			fromB64(to.publicKey),
+			itemId,
+			key.version
+		);
+		return proven(() =>
+			api.createItemGrant(itemId, {
+				...target,
+				granteeKeyId: to.keyId,
+				role,
+				keyVersion: key.version,
+				senderKeyId,
+				envelope,
+			})
+		);
+	}
+
+	/// Revokes a grant: the grantee loses the item at once; the reload runs
+	/// the rotation engine, which gives the item a new key.
+	async function revokeItemGrant(itemId: string, grantId: string) {
+		await proven(() => api.revokeItemGrant(itemId, grantId));
+		await load();
+	}
+
 	// ---- Attachments (docs/CLIENT.md, Attachments).
 
 	/// The attachments of a sync item, opened with its item key `ik`. One
@@ -1741,7 +1992,7 @@ export const useItemsStore = defineStore('items', () => {
 			if (mine !== epoch) throw new Error('LOCKED');
 		};
 		const { vaultId } = current(itemId);
-		writeKey(vaultId);
+		if (!shared.value.has(itemId)) writeKey(vaultId);
 		const offline = (error: unknown) => {
 			throw unreachable(error) ? new Error('ATTACHMENT_OFFLINE') : error;
 		};
@@ -1895,7 +2146,7 @@ export const useItemsStore = defineStore('items', () => {
 
 	async function deleteAttachment(itemId: string, attachmentId: string) {
 		const mine = epoch;
-		writeKey(current(itemId).vaultId);
+		if (!shared.value.has(itemId)) writeKey(current(itemId).vaultId);
 		await proven(() =>
 			attachmentApi.deleteAttachment(itemId, attachmentId)
 		).catch((error: unknown) => {
@@ -2207,6 +2458,10 @@ export const useItemsStore = defineStore('items', () => {
 		metas,
 		orgMetas,
 		attachments,
+		shared,
+		staleItems,
+		shareItem,
+		revokeItemGrant,
 		uploadAttachment,
 		downloadAttachment,
 		deleteAttachment,

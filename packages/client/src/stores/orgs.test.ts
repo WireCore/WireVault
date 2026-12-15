@@ -31,6 +31,7 @@ const items = vi.hoisted(() => ({
 	load: vi.fn(),
 	vaults: [] as { id: string; orgId: string | null; role: string }[],
 	dataVaults: [] as { id: string; orgId: string | null; role: string }[],
+	staleItems: new Set<string>(),
 }));
 const auth = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
