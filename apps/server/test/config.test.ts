@@ -249,3 +249,64 @@ describe('startupLine', () => {
 		expect(startupLine({})).toContain(`WireVault ${version} starting:`);
 	});
 });
+
+describe('file store settings', () => {
+	const load = async (env: Record<string, string>) => {
+		vi.resetModules();
+		for (const name of [
+			'STORAGE_DRIVER',
+			'STORAGE_PATH',
+			'S3_BUCKET',
+			'S3_REGION',
+			'S3_ACCESS_KEY_ID',
+			'S3_SECRET_ACCESS_KEY',
+			'S3_SECRET_ACCESS_KEY_FILE',
+		]) {
+			vi.stubEnv(name, env[name] ?? '');
+		}
+		const globals = await import('../src/globals');
+		const { envProblems } = await import('../src/lib/env');
+		return { globals, envProblems };
+	};
+
+	test('defaults: fs under /data/files', async () => {
+		const { globals, envProblems } = await load({});
+		expect(globals.STORAGE_DRIVER).toBe('fs');
+		expect(globals.STORAGE_PATH).toBe('/data/files');
+		expect(globals.S3_REGION).toBe('us-east-1');
+		expect(envProblems).toEqual([]);
+	});
+	test('an unknown STORAGE_DRIVER is a problem', async () => {
+		const { envProblems } = await load({ STORAGE_DRIVER: 'ftp' });
+		expect(envProblems).toEqual([
+			'STORAGE_DRIVER must be one of fs, s3, got "ftp"',
+		]);
+	});
+	test('s3 needs a bucket and both keys or neither', async () => {
+		let { envProblems } = await load({
+			STORAGE_DRIVER: 's3',
+			S3_ACCESS_KEY_ID: 'id',
+		});
+		expect(envProblems).toEqual([
+			'S3_BUCKET is missing (STORAGE_DRIVER=s3)',
+			'S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set together',
+		]);
+		({ envProblems } = await load({
+			STORAGE_DRIVER: 's3',
+			S3_BUCKET: 'b',
+		}));
+		expect(envProblems).toEqual([]);
+	});
+	test('S3_SECRET_ACCESS_KEY_FILE is read like the other secrets', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'wv-s3-'));
+		writeFileSync(join(dir, 'key'), 'from-file\n');
+		const { globals, envProblems } = await load({
+			STORAGE_DRIVER: 's3',
+			S3_BUCKET: 'b',
+			S3_ACCESS_KEY_ID: 'id',
+			S3_SECRET_ACCESS_KEY_FILE: join(dir, 'key'),
+		});
+		expect(globals.S3_SECRET_ACCESS_KEY).toBe('from-file');
+		expect(envProblems).toEqual([]);
+	});
+});

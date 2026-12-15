@@ -1,5 +1,6 @@
 import app from '../../src/index';
 import router from '../../src/config/routes';
+import { initBlobStore } from '../../src/lib/storage';
 
 let ready: Promise<void> | undefined;
 
@@ -13,6 +14,7 @@ export function getTestApp(): Promise<void> {
 		// As in `server.ts`, load the plugins first, then register the routes:
 		// the rate limit only attaches to routes created after it.
 		await app.after();
+		await initBlobStore();
 		router(app);
 		await app.ready();
 	})();

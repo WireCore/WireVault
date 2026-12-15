@@ -20,6 +20,8 @@ export const SERVER_ENV = {
 	// Three browsers share one address and every load fetches the assets.
 	RATE_LIMIT_MAX: '6000',
 	LOG_LEVEL: 'warn',
+	// The default /data/files does not exist in the e2e container.
+	STORAGE_PATH: '/tmp/wirevault-e2e-files',
 };
 
 // The same server on the same database with mail to maildev (of the dev

@@ -48,12 +48,46 @@ services:
         environment:
             CARGO_BUILD_JOBS: 4
             DATABASE_URL: mysql://wirevault:wirevault@wirevault_db:3306/wirevault
+            # The dev server's file store (gitignored), see apps/server/src/lib/storage.
+            STORAGE_PATH: /workspace/tmp/files
         ports:
             - 8080:8080
         volumes:
             - .:/workspace
             - cargo_registry:/usr/local/cargo/registry
             - cargo_target:/workspace/target
+
+    # S3 for the file store (STORAGE_DRIVER=s3), for the S3 tests in
+    # apps/server/test/integration/blobStore.int.test.ts. Not started by
+    # `docker compose up`; stop it after use (little RAM):
+    # docker compose --profile s3 up -d wirevault_minio
+    # Creates the bucket `wirevault` on start. Data lives in the container only.
+    wirevault_minio:
+        # MinIO no longer publishes pullable images (quay.io and Docker Hub
+        # refuse); this tag works where the image is already present
+        # (RELEASE.2025-09-07T16-13-09Z, with `mc`).
+        image: quay.io/minio/minio:latest
+        pull_policy: never
+        container_name: wirevault_minio
+        profiles: [s3]
+        mem_limit: 256m
+        # MinIO refuses host names with `_`: reach it as `minio`.
+        networks:
+            default:
+                aliases: [minio]
+        environment:
+            MINIO_ROOT_USER: wirevault
+            MINIO_ROOT_PASSWORD: wirevault-minio
+        entrypoint:
+            - sh
+            - -c
+            - |
+                minio server /data --quiet &
+                pid=$$!
+                trap 'kill $$pid' TERM INT
+                until mc alias set local http://127.0.0.1:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do sleep 1; done
+                mc mb --ignore-existing local/wirevault
+                wait $$pid
 
     # Browser tests. Not started by `docker compose up`; do not run it next to
     # heavy builds in wirevault_dev (little RAM):

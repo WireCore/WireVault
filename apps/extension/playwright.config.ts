@@ -34,6 +34,8 @@ export default defineConfig({
 				// Several browsers share one address (vault.spec.ts).
 				RATE_LIMIT_MAX: '6000',
 				LOG_LEVEL: 'warn',
+				// The default /data/files does not exist in the e2e container.
+				STORAGE_PATH: '/tmp/wirevault-e2e-files',
 				PUBLIC_URL: 'http://localhost:8080',
 				SERVER_PORT: '8080',
 			},

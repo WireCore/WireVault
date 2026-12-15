@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -14,7 +16,12 @@ export default defineConfig({
 		},
 		// Needs the real database: `npm run test:int`.
 		exclude: ['**/node_modules/**', 'test/integration/**'],
-		env: { PUBLIC_URL: 'https://vault.example.com' },
+		env: {
+			PUBLIC_URL: 'https://vault.example.com',
+			// The file store of the test app (the default /data/files does
+			// not exist here).
+			STORAGE_PATH: join(tmpdir(), 'wirevault-test-files'),
+		},
 		setupFiles: ['./test/setup.ts'],
 		coverage: { exclude: ['src/generated/**'] },
 	},
