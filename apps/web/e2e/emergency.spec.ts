@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import {
 	expect,
 	type BrowserContext,
@@ -40,6 +41,9 @@ import {
 const THIRD = 'third@example.test';
 const ORG = 'Emergency-Org-Marker';
 const PRIVATE_ITEM = 'Emergency-Private-Item';
+const OWN_ITEM_C = 'Emergency-Own-Item-C';
+const FILE = 'emergency-scan.txt';
+const FILE_CONTENT = Buffer.from('Only for emergencies.\n');
 const MAIL_SERVER = 'http://localhost:8090';
 const MAILDEV = 'http://wirevault_maildev:1080';
 
@@ -160,9 +164,30 @@ test('A, the only org key holder, has a private item; B and C join the org as me
 	await unlock(a, MASTER_PASSWORD);
 	await newItem(a, 'login', PRIVATE_ITEM);
 	await save(a);
+	await a.getByTestId('attachment-input').setInputFiles({
+		name: FILE,
+		mimeType: 'text/plain',
+		buffer: FILE_CONTENT,
+	});
+	await expect(a.getByTestId('attachment-name')).toHaveText([FILE]);
+	// C's own data, which a takeover must not touch.
+	await c.goto('/');
+	await unlock(c, MASTER_PASSWORD);
+	await newItem(c, 'login', OWN_ITEM_C);
+	await save(c);
 });
 
-test("A invites B to view; B accepts; A's next visit uploads the sealed wraps; B asks; A rejects during the wait and B gets nothing", async () => {
+// The owner compares the person's fingerprint once and confirms it: only
+// then do the wraps go out.
+async function confirmKey(email: string) {
+	const row = contact(a, email);
+	await expect(row.getByTestId('contact-key-new')).toBeVisible();
+	await expect(row.getByTestId('fingerprint')).toHaveText(/^[0-9a-f ]{39}$/);
+	await row.getByTestId('contact-confirm-key').click();
+	await confirmDialog(a);
+}
+
+test("A invites B to view; B accepts; nothing goes out before A confirms B's fingerprint, then the sealed wraps; B asks; A rejects during the wait and B gets nothing", async () => {
 	let seen = await seenMails();
 	await openEmergency(a);
 	await a.getByTestId('emergency-email').fill(GUEST);
@@ -187,17 +212,28 @@ test("A invites B to view; B accepts; A's next visit uploads the sealed wraps; B
 	);
 	await expectMails(seen, [`${ADMIN}: Your emergency contact accepted`]);
 
-	// A's visit wraps every private vault key to B's key, sealed.
+	// A's visit sends nothing to a key A has not confirmed; after the
+	// confirmation every private vault key goes to B's key, sealed.
 	seen = await seenMails();
 	await openEmergency(a);
+	const id = await contactId(GUEST);
+	await shot(a, 'emergency-confirm-key');
+	await expect(contact(a, GUEST).getByTestId('contact-state')).toHaveText(
+		'accepted'
+	);
+	expect(
+		await query('SELECT id FROM VaultGrant WHERE emergencyContactId = ?', [
+			id,
+		])
+	).toEqual([]);
+	await confirmKey(GUEST);
 	await expect(contact(a, GUEST).getByTestId('contact-state')).toHaveText(
 		'ready'
 	);
-	await expect(contact(a, GUEST).getByTestId('fingerprint')).toHaveText(
-		/^[0-9a-f ]{39}$/
-	);
+	await expect(
+		contact(a, GUEST).getByTestId('contact-confirm-key')
+	).toHaveCount(0);
 	await shot(a, 'emergency-owner');
-	const id = await contactId(GUEST);
 	const grants = await query<{ state: string; role: string }>(
 		'SELECT state, role FROM VaultGrant WHERE emergencyContactId = ?',
 		[id]
@@ -269,9 +305,46 @@ test("B asks again, the wait ends, and B reads A's private vault read only, apar
 		.filter({ hasText: PRIVATE_ITEM })
 		.click();
 	await expect(b.getByTestId('item-detail')).toContainText(PRIVATE_ITEM);
-	for (const id of ['edit', 'trash', 'item-share', 'new-item'])
+	for (const id of [
+		'edit',
+		'trash',
+		'item-share',
+		'new-item',
+		'attachment-add',
+	])
 		await expect(b.getByTestId(id)).toHaveCount(0);
+	await expect(b.getByTestId('attachment-delete')).toHaveCount(0);
+	// The attachment downloads, opened in B's browser.
+	const download = b.waitForEvent('download');
+	await b.getByTestId('attachment-download').click();
+	const file = await download;
+	expect(file.suggestedFilename()).toBe(FILE);
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- Playwright's download file
+	expect(readFileSync(await file.path()).equals(FILE_CONTENT)).toBe(true);
 	await shot(b, 'emergency-view');
+});
+
+test("A ends B's access: B's sync has no vault of A's any more and the attachment answers 404", async () => {
+	const [attachment] = await query<{ id: string; itemId: string }>(
+		'SELECT id, itemId FROM Attachment'
+	);
+	const path = `${MAIL_SERVER}/api/v1/items/${attachment.itemId}/attachments/${attachment.id}`;
+	expect((await b.request.get(path)).status()).toBe(200);
+
+	const seen = await seenMails();
+	await openEmergency(a);
+	await contact(a, GUEST).getByTestId('contact-revoke').click();
+	await confirmDialog(a);
+	await expect(contact(a, GUEST).getByTestId('contact-state')).toHaveText(
+		'ended'
+	);
+	await expectMails(seen, [`${GUEST}: Emergency access ended`]);
+
+	expect((await b.request.get(path)).status()).toBe(404);
+	expect(await emergencyVaults(b)).toEqual([]);
+	await b.goto(`${MAIL_SERVER}/`);
+	await unlock(b, MASTER_PASSWORD);
+	await expect(b.locator('[data-testid^="emergency-group-"]')).toHaveCount(0);
 });
 
 test("C takes over after the wait: the old master password no longer unlocks A, the new one does, and A's org needs its recovery", async () => {
@@ -293,6 +366,7 @@ test("C takes over after the wait: the old master password no longer unlocks A, 
 		'accepted'
 	);
 	await openEmergency(a);
+	await confirmKey(THIRD);
 	await expect(contact(a, THIRD).getByTestId('contact-state')).toHaveText(
 		'ready'
 	);
@@ -333,9 +407,13 @@ test("C takes over after the wait: the old master password no longer unlocks A, 
 	await expectMails(seen, [
 		`${ADMIN}: A new master password was set through emergency access`,
 		`${THIRD}: A new master password was set through emergency access`,
-		// B's view access ends with the takeover.
-		`${GUEST}: Emergency access ended`,
 	]);
+	// C's own vault is untouched: same key, own item, no area of A's.
+	await c.goto(`${MAIL_SERVER}/`);
+	await unlock(c, MASTER_PASSWORD);
+	await expect(row(c, OWN_ITEM_C)).toBeVisible();
+	await expect(row(c, PRIVATE_ITEM)).toHaveCount(0);
+	await expect(c.locator('[data-testid^="emergency-group-"]')).toHaveCount(0);
 
 	// A's sessions are gone; the login password is still A's.
 	await signIn(a, ADMIN);
@@ -350,11 +428,6 @@ test("C takes over after the wait: the old master password no longer unlocks A, 
 		'no account recovery: ask for a new invitation'
 	);
 	await shot(a, 'emergency-org-recovery');
-
-	// B's view access is over.
-	await b.goto(`${MAIL_SERVER}/`);
-	await unlock(b, MASTER_PASSWORD);
-	expect(await emergencyVaults(b)).toEqual([]);
 });
 
 // Some changes want a fresh session (403 A-RA): the login password once,

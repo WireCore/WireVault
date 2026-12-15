@@ -28,6 +28,7 @@ const crypto = vi.hoisted(() => ({
 const emergencyApi = vi.hoisted(() => ({
 	getEmergency: vi.fn(),
 	putWraps: vi.fn(),
+	putPin: vi.fn(),
 }));
 const orgApi = vi.hoisted(() => ({ listKeyRequests: vi.fn() }));
 const sessionAge = vi.hoisted(() => ({
@@ -136,6 +137,7 @@ function store() {
 beforeEach(() => {
 	vi.resetAllMocks();
 	localStorage.clear();
+	emergencyApi.getEmergency.mockResolvedValue({ contacts: [], trusted: [] });
 	crypto.setupAccount.mockResolvedValue({
 		publicKey: new Uint8Array(32),
 		password: wrap(9),
@@ -1030,6 +1032,37 @@ test('restore with an old recovery code re-wraps grants and membership keys, res
 	expect(vault.status).toBe('unlocked');
 });
 
+test('restore reseals the pins of own emergency contacts with the active data key, so they keep matching', async () => {
+	oldAndNew();
+	serverWith();
+	crypto.openSealedAccount.mockResolvedValue(4);
+	emergencyApi.getEmergency.mockResolvedValue({
+		contacts: [
+			{ id: 'c1', state: 'ready', ownerPin: 'old.pin1' },
+			// Sealed with the active data key already, ended, or none.
+			{ id: 'c2', state: 'granted', ownerPin: 'new.pin2' },
+			{ id: 'c3', state: 'revoked', ownerPin: 'old.pin3' },
+			{ id: 'c4', state: 'invited', ownerPin: null },
+		],
+		trusted: [],
+	});
+	const { vault } = await unlockedWithSealed();
+	await vault.restoreSealed(1, 'old password');
+	expect(crypto.sealUserData).toHaveBeenCalledWith(
+		13,
+		'emergency-pin',
+		'u1',
+		'c1',
+		{ id: 'c1' }
+	);
+	expect(emergencyApi.putPin).toHaveBeenCalledOnce();
+	expect(emergencyApi.putPin).toHaveBeenCalledWith('c1', 'new.c1');
+	// Before the sealed key goes.
+	expect(emergencyApi.putPin.mock.invocationCallOrder[0]).toBeLessThan(
+		keys.deleteSealed.mock.invocationCallOrder[0]
+	);
+});
+
 test('restore with the old master password works the same; a wrong secret changes nothing', async () => {
 	oldAndNew();
 	serverWith();
@@ -1433,6 +1466,7 @@ test('an account key rotation uploads the emergency wraps the server dropped rig
 		kind: 'takeover',
 		state: 'ready',
 		stale: true,
+		ownerPin: 'wv1.xc20p.pin',
 		grantee: {
 			userId: 'u2',
 			name: 'Bo',
@@ -1444,6 +1478,9 @@ test('an account key rotation uploads the emergency wraps the server dropped rig
 		contacts: [contact],
 		trusted: [],
 	});
+	// The owner confirmed this key before (the data key stays the same).
+	vi.spyOn(useItemsStore(), 'userDataKey').mockReturnValue(14);
+	crypto.openUserData.mockResolvedValue(contact.grantee.key);
 	crypto.wrapEmergencyAccountKey.mockResolvedValue('wv1.x25519a-xc20p.e');
 	await vault.rotateAccountKey(STRONG);
 	// The new account key (handle 5, key id 2) to the person's listed key.

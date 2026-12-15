@@ -232,7 +232,8 @@
 		"accountKeyTitle": "Renew account key",
 		"accountKeyNote": "Creates a new account key for your master password, with new recovery codes. Your old recovery codes stop working, and your other devices must unlock again.",
 		"accountKeyBlocked": "Not possible right now: first finish or cancel the waiting account recovery, and restore or give up locked data.",
-		"rotateAccountKey": "Renew account key"
+		"rotateAccountKey": "Renew account key",
+		"accountKeyEmergency": "You are the trusted person of {names}. After the renewal their emergency keys no longer fit your account until they open their vault again."
 	},
 	"admin": {
 		"title": "Administration",
@@ -1086,12 +1087,21 @@
 		"takeoverSubmit": "Take over",
 		"takeoverConfirmTitle": "Take over the account of {name}?",
 		"takeoverConfirmBody": "This cannot be undone: the old master password and recovery codes of the account stop working at once.",
-		"takeoverDone": "Done: the account of {name} now opens with the new master password. To use it, sign in with the account's login password (it did not change; for example after a password reset through its mailbox), unlock with the new master password and create new recovery codes. Its organisation memberships stay locked until each organisation restores access through its account recovery.",
+		"takeoverDone": "Done: the account of {name} now opens with the new master password. Sign in with the account's login password; it did not change. If you do not know it, reset it through the account's mailbox. Then unlock with the new master password and create new recovery codes. Its organisation memberships stay locked until each organisation restores access through its account recovery.",
 		"takeoverDesktop": "Take over the account in the web app.",
 		"viewTitle": "Emergency access: {name}",
 		"viewHint": "Read only: the private vaults of {name}. Nothing can be changed here.",
 		"viewEmpty": "No vaults to show.",
 		"pickItem": "Choose an entry.",
-		"section": "Emergency access: {name}"
+		"section": "Emergency access: {name}",
+		"confirmKey": "Confirm fingerprint",
+		"confirmKeyTitle": "Confirm the fingerprint?",
+		"confirmKeyBody": "Did you talk to {name} and compare the fingerprint?",
+		"keyNew": "Compare this fingerprint with {name} and confirm it. Only then are your keys sent.",
+		"keyChanged": "The key of {name} has changed. Only confirm it after comparing it with {name}.",
+		"approveTakeover": "{name} can then set a new master password for your account at once.",
+		"waitingForOwner": "Waiting until {name} has sent the keys once (the next time they open their vault).",
+		"keysOutdated": "The keys no longer fit your account; {name} has to renew the access.",
+		"soleUnchecked": "For {orgs} it could not be checked whether someone else holds the organisation key."
 	}
 }

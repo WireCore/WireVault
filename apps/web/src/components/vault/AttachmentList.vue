@@ -21,13 +21,26 @@
 
 	// The attachments of a saved item: list, download, preview (images and
 	// plain text, in memory only), and with `writable` upload (click or
-	// drop) and delete.
-	const props = defineProps<{ entry: DecryptedItem; writable: boolean }>();
+	// drop) and delete. `source`: another store's list and download (another
+	// account's item through emergency access, read only).
+	const props = defineProps<{
+		entry: DecryptedItem;
+		writable: boolean;
+		source?: {
+			list: Attachment[];
+			download: (
+				attachmentId: string,
+				progress: (share: number) => void
+			) => Promise<{ name: string; mime: string; data: Blob }>;
+		};
+	}>();
 	const { t, locale } = useI18n();
 	const items = useItemsStore();
 	const errorText = useErrorText();
 
-	const list = computed(() => items.attachments.get(props.entry.id) ?? []);
+	const list = computed(
+		() => props.source?.list ?? items.attachments.get(props.entry.id) ?? []
+	);
 	const error = ref('');
 	// The transfer in progress: its text and share (undefined: unknown).
 	const busy = ref<{ text: string; share?: number } | null>(null);
@@ -97,13 +110,17 @@
 		if (props.writable) void upload(event.dataTransfer?.files);
 	}
 
-	const fetchFile = (a: Attachment) =>
-		items.downloadAttachment(props.entry.id, a.id, (share) => {
+	const fetchFile = (a: Attachment) => {
+		const progress = (share: number) => {
 			busy.value = {
 				text: t('attachments.loading', { name: a.name ?? '' }),
 				share,
 			};
-		});
+		};
+		return props.source
+			? props.source.download(a.id, progress)
+			: items.downloadAttachment(props.entry.id, a.id, progress);
+	};
 
 	const download = (a: Attachment) =>
 		run(async () => {

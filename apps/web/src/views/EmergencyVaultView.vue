@@ -3,6 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import { useRoute } from 'vue-router';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import AttachmentList from '../components/vault/AttachmentList.vue';
 	import FieldView from '../components/vault/FieldView.vue';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
@@ -28,7 +29,14 @@
 	const vaults = computed(() =>
 		emergency.vaults.filter((v) => v.contactId === contactId.value)
 	);
-	const ownerName = computed(() => vaults.value[0]?.ownerName ?? '');
+	const contact = computed(() =>
+		emergency.trusted.find((c) => c.id === contactId.value)
+	);
+	const ownerName = computed(
+		() =>
+			vaults.value[0]?.ownerName ??
+			(contact.value?.owner.name || contact.value?.owner.email || '')
+	);
 	const entries = computed(() =>
 		[...emergency.items.values()]
 			.filter((e) =>
@@ -72,6 +80,12 @@
 			t('emergency.viewHint', { name: ownerName })
 		}}</Alert>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
+		<Alert
+			v-if="emergency.outdated.has(contactId)"
+			status="warn"
+			data-testid="emergency-outdated"
+			>{{ t('emergency.keysOutdated', { name: ownerName }) }}</Alert
+		>
 		<p v-if="loaded && !vaults.length">{{ t('emergency.viewEmpty') }}</p>
 		<div
 			v-else
@@ -126,6 +140,21 @@
 						/>
 					</template>
 				</ItemFields>
+				<!-- Download only: no upload or delete. -->
+				<AttachmentList
+					:key="selected.id"
+					:entry="selected"
+					:writable="false"
+					:source="{
+						list: emergency.attachments.get(selected.id) ?? [],
+						download: (id, progress) =>
+							emergency.downloadAttachment(
+								selected!.id,
+								id,
+								progress
+							),
+					}"
+				/>
 			</article>
 			<p v-else>{{ t('emergency.pickItem') }}</p>
 		</div>

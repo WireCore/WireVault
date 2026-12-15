@@ -26,6 +26,8 @@ import type {
 import { createWorkerClient } from './workerClient';
 
 type Call = <T>(request: object) => Promise<T>;
+/// What the user data key seals; `emergency-pin` with the contact id.
+export type UserDataKind = 'folder' | 'item-meta' | 'emergency-pin';
 
 /// Answers one core request `{ type, args }` (see crypto.worker.ts) with its
 /// result. The web app's backend is a Web Worker (`createWorkerClient`); a
@@ -540,14 +542,14 @@ export function createCryptoApi(call: Call) {
 			run<number>('deriveUserDataKey', account),
 		sealUserData: (
 			dataKey: number,
-			kind: 'folder' | 'item-meta',
+			kind: UserDataKind,
 			userId: string,
 			id: string,
 			value: unknown
 		) => run<string>('sealUserData', dataKey, kind, userId, id, value),
 		openUserData: (
 			dataKey: number,
-			kind: 'folder' | 'item-meta',
+			kind: UserDataKind,
 			userId: string,
 			id: string,
 			envelope: string

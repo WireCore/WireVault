@@ -39,6 +39,8 @@ export type OwnedContactDto = ContactBase & {
 		email: string;
 		key: AccountKeyDto | null;
 	};
+	// The owner's pin of the person's key, sealed with the own user data key.
+	ownerPin: string | null;
 	stale: boolean;
 };
 /// A contact that names the caller (or an open invitation to their
@@ -78,6 +80,10 @@ export const step = (
 /// The owner revokes; the person (or the invited address) declines or leaves.
 export const end = (id: string) =>
 	apiFetch<void>(contact(id), { method: 'DELETE' });
+
+/// The owner's sealed pin of the person's account key.
+export const putPin = (id: string, pin: string) =>
+	apiFetch<void>(`${contact(id)}/pin`, { method: 'PUT', body: { pin } });
 
 export const putWraps = (
 	id: string,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, onMounted, ref, watch } from 'vue';
+	import { computed, onMounted, reactive, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -22,8 +22,12 @@
 		OwnedContactDto,
 		TrustedContactDto,
 	} from '@wirevault/client/lib/emergencyApi';
-	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
+	import {
+		dueContacts,
+		useEmergencyStore,
+	} from '@wirevault/client/stores/emergency';
 	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	// Emergency access: the own trusted people (invite, state, reject,
@@ -34,6 +38,7 @@
 	const emergency = useEmergencyStore();
 	const items = useItemsStore();
 	const session = useSessionStore();
+	const orgs = useOrgsStore();
 	// The takeover needs a fresh cookie session: the desktop app leaves it to
 	// the web app.
 	const desktop = useAppHost().kind === 'desktop';
@@ -46,10 +51,20 @@
 	const busy = ref(false);
 	// Set when the server wants a fresh session (403 A-RA).
 	const pending = ref<(() => Promise<void>) | null>(null);
-	// Orgs only the user holds the org key of (for the takeover warning).
-	const soleOrgs = ref<string[]>([]);
-	const newPassword = ref('');
-	const repeat = ref('');
+	// Orgs only the user holds the org key of (for the takeover warning), and
+	// those that could not be checked.
+	const soleOrgs = ref<{ sole: string[]; unchecked: string[] }>({
+		sole: [],
+		unchecked: [],
+	});
+	// The takeover form of each granted takeover contact.
+	const forms = reactive(
+		new Map<string, { password: string; repeat: string }>()
+	);
+	const form = (id: string) => {
+		if (!forms.has(id)) forms.set(id, { password: '', repeat: '' });
+		return forms.get(id)!;
+	};
 	// The owner whose account was taken over here.
 	const takenOver = ref('');
 	const noMail = computed(() => session.instance?.mail === false);
@@ -91,11 +106,16 @@
 		})
 	);
 
-	watch(kind, async (now) => {
-		soleOrgs.value =
+	// Again once the orgs are there (a page opened from a mail link loads
+	// them after the choice).
+	let checking = 0;
+	watch([kind, () => orgs.orgs.map((o) => o.id).join()], async ([now]) => {
+		const mine = ++checking;
+		const found =
 			now === 'takeover'
-				? await emergency.soleKeyOrgs().catch(() => [])
-				: [];
+				? await emergency.soleKeyOrgs()
+				: { sole: [], unchecked: [] };
+		if (mine === checking) soleOrgs.value = found;
 	});
 
 	const invite = () =>
@@ -112,10 +132,14 @@
 	const contactName = (c: OwnedContactDto) =>
 		c.grantee?.name || c.grantee?.email || c.email;
 	const ownerName = (c: TrustedContactDto) => c.owner.name || c.owner.email;
-	const due = (c: OwnedContactDto) =>
-		c.state !== 'revoked' &&
-		!!c.grantee &&
-		(c.state === 'accepted' || c.stale);
+	const due = computed(
+		() =>
+			new Set(
+				dueContacts(emergency.contacts, emergency.pinned).map(
+					(c) => c.id
+				)
+			)
+	);
 	const remaining = (c: { waitEndsAt: string | null }) =>
 		Math.max(
 			0,
@@ -147,7 +171,12 @@
 		if (
 			await sure(
 				t('emergency.approveTitle'),
-				t('emergency.approveBody', { name })
+				t(
+					c.kind === 'takeover'
+						? 'emergency.approveTakeover'
+						: 'emergency.approveBody',
+					{ name }
+				)
 			)
 		)
 			await run(() => emergency.approve(c.id));
@@ -163,8 +192,22 @@
 			await run(() => emergency.end(c.id));
 	}
 
+	async function confirmKey(c: OwnedContactDto) {
+		const key = c.grantee?.key;
+		if (!key) return;
+		if (
+			await sure(
+				t('emergency.confirmKeyTitle'),
+				t('emergency.confirmKeyBody', { name: contactName(c) }),
+				false
+			)
+		)
+			await run(() => emergency.confirmKey(c.id, key));
+	}
+
 	async function takeover(c: TrustedContactDto) {
-		if (newPassword.value !== repeat.value) {
+		const values = form(c.id);
+		if (values.password !== values.repeat) {
 			error.value = t('vault.mismatch');
 			return;
 		}
@@ -177,8 +220,8 @@
 		)
 			return;
 		await run(async () => {
-			await emergency.takeover(c.id, newPassword.value);
-			newPassword.value = repeat.value = '';
+			await emergency.takeover(c.id, values.password);
+			values.password = values.repeat = '';
 			takenOver.value = name;
 		});
 	}
@@ -253,12 +296,22 @@
 					>{{ t('emergency.takeoverWarning') }}</Alert
 				>
 				<Alert
-					v-if="kind === 'takeover' && soleOrgs.length"
+					v-if="kind === 'takeover' && soleOrgs.sole.length"
 					status="danger"
 					data-testid="emergency-sole-orgs"
 					>{{
 						t('emergency.soleKeyOrgs', {
-							orgs: soleOrgs.join(', '),
+							orgs: soleOrgs.sole.join(', '),
+						})
+					}}</Alert
+				>
+				<Alert
+					v-if="kind === 'takeover' && soleOrgs.unchecked.length"
+					status="warn"
+					data-testid="emergency-sole-unchecked"
+					>{{
+						t('emergency.soleUnchecked', {
+							orgs: soleOrgs.unchecked.join(', '),
 						})
 					}}</Alert
 				>
@@ -328,7 +381,38 @@
 						{{ t('emergency.fingerprint') }}
 						<Fingerprint :public-key="c.grantee.key.publicKey" />
 					</p>
-					<p v-if="due(c)" class="text-sm" data-testid="contact-due">
+					<template v-if="emergency.needsConfirm.get(c.id)">
+						<Alert
+							v-if="
+								emergency.needsConfirm.get(c.id) === 'changed'
+							"
+							status="danger"
+							data-testid="contact-key-changed"
+							>{{
+								t('emergency.keyChanged', {
+									name: contactName(c),
+								})
+							}}</Alert
+						>
+						<p v-else class="text-sm" data-testid="contact-key-new">
+							{{
+								t('emergency.keyNew', { name: contactName(c) })
+							}}
+						</p>
+						<Button
+							size="sm"
+							class="self-start"
+							:loading="busy"
+							data-testid="contact-confirm-key"
+							@click="confirmKey(c)"
+							>{{ t('emergency.confirmKey') }}</Button
+						>
+					</template>
+					<p
+						v-else-if="due.has(c.id)"
+						class="text-sm"
+						data-testid="contact-due"
+					>
 						{{ t('emergency.wrapsDue') }}
 					</p>
 					<div
@@ -408,6 +492,28 @@
 							}})</span
 						>
 					</p>
+					<p
+						v-if="c.state === 'accepted'"
+						class="text-sm"
+						data-testid="trusted-waiting"
+					>
+						{{
+							t('emergency.waitingForOwner', {
+								name: ownerName(c),
+							})
+						}}
+					</p>
+					<Alert
+						v-if="
+							emergency.outdated.has(c.id) &&
+							c.state === 'granted'
+						"
+						status="warn"
+						data-testid="trusted-outdated"
+						>{{
+							t('emergency.keysOutdated', { name: ownerName(c) })
+						}}</Alert
+					>
 					<p v-if="c.owner.key && c.state !== 'revoked'">
 						{{ t('emergency.ownerFingerprint') }}
 						<Fingerprint :public-key="c.owner.key.publicKey" />
@@ -492,14 +598,14 @@
 							</p>
 							<Field :label="t('vault.newMasterPassword')">
 								<PasswordInput
-									v-model="newPassword"
+									v-model="form(c.id).password"
 									autocomplete="new-password"
 									required
 								/>
 							</Field>
 							<Field :label="t('vault.masterConfirm')">
 								<PasswordInput
-									v-model="repeat"
+									v-model="form(c.id).repeat"
 									autocomplete="new-password"
 									required
 								/>

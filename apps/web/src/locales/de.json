@@ -232,7 +232,8 @@
 		"accountKeyTitle": "Kontoschlüssel erneuern",
 		"accountKeyNote": "Erzeugt einen neuen Kontoschlüssel für dein Master-Passwort, mit neuen Recovery-Codes. Deine bisherigen Recovery-Codes gelten dann nicht mehr, und deine anderen Geräte müssen neu entsperren.",
 		"accountKeyBlocked": "Gerade nicht möglich: Schließe zuerst die wartende Kontowiederherstellung ab oder brich sie ab, und hole gesperrte Daten zurück oder gib sie auf.",
-		"rotateAccountKey": "Kontoschlüssel erneuern"
+		"rotateAccountKey": "Kontoschlüssel erneuern",
+		"accountKeyEmergency": "Du bist Vertrauensperson von {names}. Nach dem Erneuern passen ihre Notfall-Schlüssel nicht mehr zu deinem Konto, bis sie ihr Vault wieder öffnen."
 	},
 	"admin": {
 		"title": "Verwaltung",
@@ -1086,12 +1087,21 @@
 		"takeoverSubmit": "Übernehmen",
 		"takeoverConfirmTitle": "Konto von {name} übernehmen?",
 		"takeoverConfirmBody": "Das lässt sich nicht rückgängig machen: Das alte Master-Passwort und die Recovery-Codes des Kontos funktionieren sofort nicht mehr.",
-		"takeoverDone": "Erledigt: Das Konto von {name} öffnet sich jetzt mit dem neuen Master-Passwort. Um es zu nutzen, melde dich mit dem Login-Passwort des Kontos an (es hat sich nicht geändert, zum Beispiel nach einem Zurücksetzen über sein Postfach), entsperre mit dem neuen Master-Passwort und erzeuge neue Recovery-Codes. Die Mitgliedschaften in Organisationen bleiben gesperrt, bis jede Organisation den Zugang über ihre Account-Recovery wiederherstellt.",
+		"takeoverDone": "Erledigt: Das Konto von {name} öffnet sich jetzt mit dem neuen Master-Passwort. Melde dich mit dem Login-Passwort des Kontos an; es hat sich nicht geändert. Kennst du es nicht, setze es über das Postfach des Kontos zurück. Entsperre dann mit dem neuen Master-Passwort und erzeuge neue Recovery-Codes. Die Mitgliedschaften in Organisationen bleiben gesperrt, bis jede Organisation den Zugang über ihre Account-Recovery wiederherstellt.",
 		"takeoverDesktop": "Übernimm das Konto in der Web-App.",
 		"viewTitle": "Notfallzugriff: {name}",
 		"viewHint": "Nur lesen: die privaten Vaults von {name}. Hier lässt sich nichts ändern.",
 		"viewEmpty": "Keine Vaults zum Anzeigen.",
 		"pickItem": "Wähle einen Eintrag.",
-		"section": "Notfallzugriff: {name}"
+		"section": "Notfallzugriff: {name}",
+		"confirmKey": "Fingerprint bestätigen",
+		"confirmKeyTitle": "Fingerprint bestätigen?",
+		"confirmKeyBody": "Hast du mit {name} gesprochen und den Fingerprint verglichen?",
+		"keyNew": "Vergleiche diesen Fingerprint mit {name} und bestätige ihn. Erst dann werden deine Schlüssel gesendet.",
+		"keyChanged": "Der Schlüssel von {name} hat sich geändert. Bestätige ihn erst nach einem Vergleich mit {name}.",
+		"approveTakeover": "{name} kann dann sofort ein neues Master-Passwort für dein Konto setzen.",
+		"waitingForOwner": "Wartet, bis {name} die Schlüssel einmal gesendet hat (beim nächsten Öffnen des Vaults).",
+		"keysOutdated": "Die Schlüssel passen nicht mehr zu deinem Konto; {name} muss den Zugriff erneuern.",
+		"soleUnchecked": "Für {orgs} ließ sich nicht prüfen, ob jemand anderes den Org-Schlüssel hält."
 	}
 }
