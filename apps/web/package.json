@@ -6,7 +6,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"build": "vue-tsc --noEmit && vite build && vite build --mode send",
+		"build": "vue-tsc --noEmit && vite build && vite build --mode send && node ../../scripts/check-send-bundle.mjs",
 		"test": "vitest run --maxWorkers=2",
 		"typecheck": "vue-tsc --noEmit",
 		"e2e": "playwright test"

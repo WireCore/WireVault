@@ -3848,8 +3848,9 @@ Without a session (the recipient of a Send, the submitter of a request):
   download ended (or its token expired unused); an expired one the same way.
   The server checks every 5 minutes.
 - **Submission upload:** `Content-Type`, `Content-Length` and the size limit
-  (`sendMaxFileBytes` plus the block overhead, before the body is read) as for
-  a Send, then `SN-GONE` for an unavailable request. Headers
+  (`maxFileBytes` = the smaller of `sendMaxFileBytes` and
+  `attachmentMaxFileBytes`, as intake makes an attachment of it, plus the
+  block overhead, before the body is read) as for a Send, then `SN-GONE` for an unavailable request. Headers
   `X-WireVault-Submission-Key` (the wrapped content key,
   `wv1.x25519-xc20p`, at most 512 characters) and
   `X-WireVault-Submission-Meta` (`wv1.xc20p`, at most 2048). `maxSubmissions`
@@ -3882,19 +3883,32 @@ Without a session (the recipient of a Send, the submitter of a request):
   `Referrer-Policy: no-referrer` as for every page.
 - **The fragment** is read once at start and the address is replaced
   without it (`history.replaceState`) before anything else runs; the key
-  lives in memory only and never goes into a request.
+  lives in memory only and never goes into a request. After a successful
+  open the page zeroes its copy of the link key.
+- **Limit:** `replaceState` cleans the address bar and this tab's history
+  entry only. The browser's global history (and its sync) or a session
+  restore may keep the full link with the key, as may the place it was
+  sent through (mail, chat). A link for one view (`maxViews` 1) or with a
+  password limits what such a copy can do. A damaged link key is noticed
+  only after `open` (the meta does not open), so it costs a view.
 - **Metadata JSON:** a Send `{ title, name?, type? }`; a submission
   `{ kind: "text" | "file", name?, type? }`. A downloaded file is offered as
   `application/octet-stream` after the block reader's `finish`, never shown.
 - **A request link** is checked first: SHA-256 of the fragment's public key
-  must equal the request's `publicKeyHash`.
+  must equal the request's `publicKeyHash`. A submission may be no larger
+  than `min(sendMaxFileBytes, attachmentMaxFileBytes)` (the request's
+  `maxFileBytes`): it becomes an attachment at intake.
 - **Intake:** each submission becomes a `note` in the request's vault: the
   text in `notes` (a text above 60 000 UTF-8 bytes becomes `text.txt`), a
   file as an attachment, sealed again under a new file key and attachment
   id. The item JSON carries `sendSubmission: "<submission id>"` (an unknown
   key, kept by every client); intake finds an existing note by it, so a
-  failed acknowledgement retried makes no second note. The acknowledgement
-  comes only once the note (and its file) is on the server.
+  failed acknowledgement retried makes no second note (the lookup is limited
+  to the request's vault). The acknowledgement comes only once the note (and
+  its file) is on the server. A submission that fails (it does not open, or
+  its file does not fit the vault owner's quota) is reported and stays; the
+  others are still taken in. The owner may discard a failed one: the client
+  acknowledges it without a note, which deletes it.
 - **The owner's lists** show the title or label from `ownerMeta` (opened
   with the user data key), else the kind or the target vault. A Send's
   link is shown once only: its key is stored nowhere.

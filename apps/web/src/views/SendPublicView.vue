@@ -91,6 +91,10 @@
 					name: opened.meta.name || 'download',
 				};
 			state.value = 'done';
+			// Spent: the view is used. The page's copy is zeroed; the
+			// worker's message copies are left to garbage collection.
+			// eslint-disable-next-line vue/no-mutating-props -- zeroing the key in place on purpose
+			props.linkKey.fill(0);
 		} catch (e) {
 			const gone = errorCode(e) === 'SN-GONE';
 			error.value = publicError(e);

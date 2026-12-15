@@ -23,7 +23,7 @@ import LinkDialog from '../components/send/LinkDialog.vue';
 import RequestPublicView from './RequestPublicView.vue';
 import SendPublicView from './SendPublicView.vue';
 
-const KEY = new Uint8Array(32).fill(5);
+let KEY = new Uint8Array(32).fill(5);
 const crypto = {} as CryptoApi;
 const INFO = {
 	kind: 'text',
@@ -35,7 +35,10 @@ const INFO = {
 };
 const gone = () => new ApiError('SN-GONE', 404);
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+	vi.resetAllMocks();
+	KEY = new Uint8Array(32).fill(5);
+});
 
 const send = (linkKey: Uint8Array | null = KEY) =>
 	mount(SendPublicView, { props: { id: 's1', linkKey, crypto } });
@@ -90,6 +93,8 @@ test('opening waits for the click and warns that it counts; a wrong password kee
 	await w.get('form').trigger('submit');
 	await flushPromises();
 	expect(w.get('[data-testid="send-text"]').text()).toBe('Hallo');
+	// Spent: the page's copy of the link key is zeroed.
+	expect(KEY.every((b) => b === 0)).toBe(true);
 	expect(w.get('[data-testid="send-title"]').text()).toBe('Note');
 	expect(w.find('[data-testid="send-error"]').exists()).toBe(false);
 });
@@ -166,7 +171,7 @@ test('a submission says done, or the neutral text when the request is gone', asy
 	expect(w.find('form').exists()).toBe(false);
 });
 
-test('the new link is shown once; closing drops it', async () => {
+test('the new link is shown once; only Done drops it', async () => {
 	const w = mount(LinkDialog, {
 		props: {
 			link: 'https://v.example/s/x#k',
@@ -183,6 +188,16 @@ test('the new link is shown once; closing drops it', async () => {
 	expect(
 		document.querySelector('[data-testid="send-link"]')?.textContent
 	).toBe('https://v.example/s/x#k');
+	// Escape does not drop the only copy of the link, nor is there a close
+	// button: only Done.
+	document
+		.querySelector('[data-testid="send-link"]')!
+		.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+		);
+	await flushPromises();
+	expect(w.props('link')).toBe('https://v.example/s/x#k');
+	expect(document.querySelectorAll('[role="dialog"] button').length).toBe(2);
 	(
 		document.querySelector('[data-testid="send-link-done"]') as HTMLElement
 	).click();
