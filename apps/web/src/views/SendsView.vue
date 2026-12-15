@@ -2,6 +2,7 @@
 	import { onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
+	import { errorCode } from '@wirevault/client/lib/errors';
 	import type { SendRequestDto } from '@wirevault/client/lib/sendApi';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useSendsStore } from '@wirevault/client/stores/sends';
@@ -76,11 +77,60 @@
 		if (sure) await run(() => sends.deleteRequest(id));
 	}
 
+	// Submissions the last intake could not take in, by request: they stay
+	// on the server until taken in or discarded.
+	const failures = ref(
+		new Map<string, { id: string; createdAt: string; reason: string }[]>()
+	);
+
+	// A submission that does not open (garbage, or sealed for another key)
+	// gets its own text; anything else the usual one.
+	const DAMAGED = [
+		'DECRYPT_FAILED',
+		'INVALID_ENVELOPE',
+		'INVALID_PUBLIC_KEY',
+	];
+	const reason = (e: unknown) =>
+		e instanceof SyntaxError ||
+		(!errorCode(e) && DAMAGED.includes((e as Error | null)?.message ?? ''))
+			? t('send.undecryptable')
+			: errorText(e);
+
 	const intake = (r: SendRequestDto) =>
 		run(async () => {
-			const count = await sends.intake(r);
-			notice.value = t('send.intaken', { count });
+			const { taken, failed } = await sends.intake(r);
+			failures.value.set(
+				r.id,
+				failed.map((f) => ({
+					id: f.id,
+					createdAt: f.createdAt,
+					reason: reason(f.error),
+				}))
+			);
+			notice.value = failed.length
+				? t('send.intakeMixed', { taken, failed: failed.length })
+				: t('send.intaken', { count: taken });
 		});
+
+	async function discard(requestId: string, submissionId: string) {
+		const sure = await confirm({
+			title: t('send.discardTitle'),
+			description: t('send.discardBody'),
+			confirmLabel: t('send.discard'),
+			cancelLabel: t('send.cancel'),
+			status: 'danger',
+		});
+		if (!sure) return;
+		await run(async () => {
+			await sends.discardSubmission(requestId, submissionId);
+			failures.value.set(
+				requestId,
+				(failures.value.get(requestId) ?? []).filter(
+					(f) => f.id !== submissionId
+				)
+			);
+		});
+	}
 </script>
 
 <template>
@@ -196,6 +246,32 @@
 						@click="removeRequest(r.id)"
 						>{{ t('send.delete') }}</Button
 					>
+					<ul
+						v-if="failures.get(r.id)?.length"
+						class="flex w-full flex-col gap-1"
+					>
+						<li
+							v-for="f in failures.get(r.id)"
+							:key="f.id"
+							data-testid="intake-failure"
+							class="flex flex-wrap items-center gap-2 text-sm"
+						>
+							<span>{{
+								t('send.failedSubmission', {
+									date: date(f.createdAt),
+									reason: f.reason,
+								})
+							}}</span>
+							<Button
+								variant="secondary"
+								size="sm"
+								data-testid="intake-discard"
+								:disabled="busy"
+								@click="discard(r.id, f.id)"
+								>{{ t('send.discard') }}</Button
+							>
+						</li>
+					</ul>
 				</li>
 			</ul>
 		</section>

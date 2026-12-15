@@ -25,6 +25,13 @@ export type NewSend = {
 const NOTE_MAX_BYTES = 60_000;
 const utf8 = new TextEncoder();
 
+/// What one intake did: the submissions taken in, and those that failed
+/// (they stay on the server until taken in or discarded).
+export type Intake = {
+	taken: number;
+	failed: { id: string; createdAt: string; error: unknown }[];
+};
+
 /// The owner's own view of a Send (`title`) or request (`label`).
 export type OwnerMeta = { title?: string; label?: string };
 
@@ -225,9 +232,9 @@ export const useSendsStore = defineStore('sends', () => {
 	/// Takes every waiting submission of `request` into its vault as a note
 	/// (a file as its attachment), then acknowledges it, which deletes it on
 	/// the server. A submission whose note already exists (the
-	/// acknowledgement failed before) is not made twice: the note carries
-	/// the submission id. Returns how many were taken.
-	async function intake(request: api.SendRequestDto) {
+	/// acknowledgement failed before) is not made twice: the note in the
+	/// target vault carries the submission id.
+	async function intake(request: api.SendRequestDto): Promise<Intake> {
 		// The note needs a write key of the target vault; the request key
 		// does not depend on it.
 		if (!useItemsStore().vaultKey(request.vaultId))
@@ -238,21 +245,38 @@ export const useSendsStore = defineStore('sends', () => {
 			request.id
 		);
 		let taken = 0;
+		const failed: Intake['failed'] = [];
 		try {
 			const list = await proven(() => api.listSubmissions(request.id));
+			// One that fails (damaged, or too large to store) must not hold
+			// up the others: it is reported and stays on the server.
 			for (const s of list) {
-				await takeOne(request, requestKey, s);
-				taken++;
+				try {
+					await takeOne(request, requestKey, s);
+					taken++;
+				} catch (error) {
+					failed.push({ id: s.id, createdAt: s.createdAt, error });
+				}
 			}
 		} finally {
 			release(requestKey);
-			requests.value = requests.value.map((r) =>
-				r.id === request.id
-					? { ...r, pending: Math.max(0, r.pending - taken) }
-					: r
-			);
+			dropPending(request.id, taken);
 		}
-		return taken;
+		return { taken, failed };
+	}
+
+	function dropPending(requestId: string, count: number) {
+		requests.value = requests.value.map((r) =>
+			r.id === requestId
+				? { ...r, pending: Math.max(0, r.pending - count) }
+				: r
+		);
+	}
+
+	/// Deletes a submission that cannot be taken in, without a note.
+	async function discardSubmission(requestId: string, submissionId: string) {
+		await proven(() => api.ackSubmission(requestId, submissionId));
+		dropPending(requestId, 1);
 	}
 
 	async function takeOne(
@@ -303,7 +327,8 @@ export const useSendsStore = defineStore('sends', () => {
 		}
 
 		let entry = [...items.items.values()].find(
-			(e) => e.item.sendSubmission === s.id
+			(e) =>
+				e.vaultId === request.vaultId && e.item.sendSubmission === s.id
 		);
 		if (!entry) {
 			const draft = await items.create('note', request.vaultId);
@@ -336,5 +361,6 @@ export const useSendsStore = defineStore('sends', () => {
 		createRequest,
 		deleteRequest,
 		intake,
+		discardSubmission,
 	};
 });

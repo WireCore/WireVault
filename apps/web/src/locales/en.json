@@ -1007,6 +1007,13 @@
 		"intaken": "Taken in: {count}",
 		"deleteRequestTitle": "Delete request?",
 		"deleteRequestBody": "The link stops working at once. Submissions not taken in yet are deleted.",
-		"intakeTitle": "Submission"
+		"intakeTitle": "Submission",
+		"intakeMixed": "Taken in: {taken}, failed: {failed}. The failed ones stay until you take them in or discard them.",
+		"failedSubmission": "Submission of {date}: {reason}",
+		"discard": "Discard",
+		"discardTitle": "Discard submission?",
+		"discardBody": "The submission is deleted on the server without becoming a note. This cannot be undone.",
+		"tooLong": "At most {max} characters.",
+		"undecryptable": "It cannot be decrypted: it is damaged or was not made for this request."
 	}
 }

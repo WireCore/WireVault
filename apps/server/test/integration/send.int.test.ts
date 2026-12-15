@@ -207,8 +207,12 @@ beforeEach(async () => {
 	});
 });
 
-afterEach(() => {
+afterEach(async () => {
 	vi.restoreAllMocks();
+	// Limits set by a test must not reach the next test file.
+	await prisma.instanceSetting.deleteMany({
+		where: { key: { contains: '-bytes' } },
+	});
 });
 
 test('create, list, open and download a Send; it goes with its last view; the audit has no meta, proof or key', async () => {
@@ -1053,4 +1057,27 @@ test('the owner meta goes to the owner only, never to a public route', async () 
 		expect(r.body).not.toContain('ownerMeta');
 		expect(r.body).not.toContain(OWNER_META);
 	}
+});
+
+test('a submission may be no larger than an attachment: the request info and the upload use the smaller limit', async () => {
+	const owner = await account('owner');
+	const requestId = await createRequest(owner, await privateVault(owner));
+	await setStorageLimits({
+		sendMaxFileBytes: 4 * MiB,
+		sendQuotaPerAccountBytes:
+			STORAGE_LIMITS.sendQuotaPerAccountBytes.default,
+		attachmentMaxFileBytes: 2 * MiB,
+		attachmentQuotaPerOwnerBytes:
+			STORAGE_LIMITS.attachmentQuotaPerOwnerBytes.default,
+	});
+	const found = await anon('GET', `/api/v1/public/request/${requestId}/info`);
+	expect(found.json()).toMatchObject({ maxFileBytes: 2 * MiB });
+	const putSpy = vi.spyOn(getBlobStore(), 'put');
+	const tooLarge = await submitTo(requestId, Readable.from([]), {
+		'content-length': String(2 * MiB + 2 * 40 + 1),
+	});
+	expect(codeOf(tooLarge)).toEqual([413, 'SN-SIZE']);
+	expect(putSpy).not.toHaveBeenCalled();
+	// A Send of the owner keeps its own, larger limit.
+	await createSend(owner, 3 * MiB);
 });
