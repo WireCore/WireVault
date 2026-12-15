@@ -8,6 +8,7 @@ import {
 	assertKdfParams,
 	assertSet,
 	dropPending,
+	DROPPED_WRAP,
 	lockProvenKey,
 	lockUserKey,
 	replaceWraps,
@@ -28,6 +29,9 @@ type Tx = Prisma.TransactionClient;
 /// wraps become `active`. Only the server enforces the wait.
 
 export const MAX_CONTACTS = 5;
+/// Invitations per owner and 24 hours: each one mails an address of the
+/// owner's choice.
+export const MAX_INVITES_PER_DAY = 10;
 const DAY_MS = 86_400_000;
 /// The states that carry wraps (or may get them).
 const WRAPPABLE = ['accepted', 'ready', 'requested', 'rejected', 'granted'];
@@ -63,7 +67,12 @@ async function dropWraps(tx: Tx, c: EmergencyContact) {
 
 /// One mail of the contact, to the owner or to the trusted person (the
 /// invited address while nobody has accepted). Names and dates only.
-async function notify(kind: EmergencyMailKind, id: string, toOwner: boolean) {
+async function notify(
+	kind: EmergencyMailKind,
+	id: string,
+	toOwner: boolean,
+	extra: Record<string, unknown> = {}
+) {
 	if (!SMTP_HOST) return;
 	const c = await prisma.emergencyContact.findUnique({
 		where: { id },
@@ -86,6 +95,7 @@ async function notify(kind: EmergencyMailKind, id: string, toOwner: boolean) {
 				`${ends.toISOString().slice(0, 16).replace('T', ' ')} UTC`,
 			link: link(),
 			toOwner,
+			...extra,
 		}
 	);
 }
@@ -202,16 +212,29 @@ export async function list(userId: string) {
 /// Any address: whoever signs in with it accepts, so the owner learns
 /// nothing about which accounts exist. 403 EM-SELF for the own address, 409
 /// EM-EX while an open contact has it, 409 EM-LIM at `MAX_CONTACTS` open
-/// contacts. An earlier revoked contact with that address goes.
+/// contacts, 429 RL after `MAX_INVITES_PER_DAY` in 24 hours. 409 EM-MAIL
+/// without SMTP: the mail is the owner's only warning during the wait. An
+/// earlier revoked contact with that address goes.
 export async function invite(
 	ownerId: string,
 	input: { email: string; kind: string; waitDays: number }
 ) {
+	if (!SMTP_HOST) throw new HttpError(409, ErrorCodes.EMERGENCY_MAIL);
 	const email = input.email.trim().toLowerCase();
 	const request = authRequest.getStore();
 	const created = await prisma.$transaction(async (tx) => {
 		// Serializes the owner's invitations (404 K-NF without keys).
 		await lockUserKey(tx, ownerId);
+		const recent = await tx.auditEvent.count({
+			where: {
+				actorUserId: ownerId,
+				action: 'emergency.invite',
+				createdAt: { gt: new Date(Date.now() - DAY_MS) },
+			},
+		});
+		if (recent >= MAX_INVITES_PER_DAY) {
+			throw new HttpError(429, ErrorCodes.RATE_LIMITED);
+		}
 		const owner = await tx.user.findUniqueOrThrow({
 			where: { id: ownerId },
 		});
@@ -423,7 +446,8 @@ export async function putWraps(
 		},
 		{ timeout: 60_000 }
 	);
-	if (first) await notify('emergency-ready', id, true);
+	// The person may now ask for access.
+	if (first) await notify('emergency-ready', id, false);
 }
 
 /// The trusted person asks for access (`ready` or `rejected` → `requested`,
@@ -561,10 +585,10 @@ export async function elapse(userId: string, id: string) {
 /// Ends a contact in any open state: the owner revokes, the person (or the
 /// invited address) declines or leaves. The wraps go at once, sealed or
 /// active; the vaults of a granted `view` contact count as exposed. 409
-/// EM-STATE once revoked.
+/// EM-STATE once revoked. The person (or the invited address) is mailed.
 export async function revoke(userId: string, id: string) {
 	const request = authRequest.getStore();
-	const to = await prisma.$transaction(async (tx) => {
+	const by = await prisma.$transaction(async (tx) => {
 		const c = await lockContact(tx, id);
 		const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
 		const byOwner = c.ownerId === userId;
@@ -586,12 +610,15 @@ export async function revoke(userId: string, id: string) {
 			data: { by: byOwner ? 'owner' : 'grantee', state: c.state },
 			request,
 		});
-		// The other side hears; nobody about an invitation taken back.
-		if (!byOwner) return 'owner';
-		return c.granteeId ? 'grantee' : null;
+		return byOwner ? 'owner' : 'grantee';
 	});
-	if (to) await notify('emergency-revoked', id, to === 'owner');
+	await notify('emergency-revoked', id, false, { cause: by });
 }
+
+/// Where a takeover challenge is kept: bound to the contact (and so to its
+/// owner) and the session, apart from the session's own proof.
+const challengeSession = (id: string, sessionId: string) =>
+	`emergency:${id}:${sessionId}`;
 
 /// The granted `takeover` contact of `userId` (404 EM-NF, 409 EM-STATE).
 function assertTakeover(c: EmergencyContact | null, userId: string) {
@@ -612,15 +639,16 @@ export async function takeoverChallenge(
 		await prisma.emergencyContact.findUnique({ where: { id } }),
 		userId
 	);
-	return createChallenge(c.ownerId, `emergency:${sessionId}`);
+	return createChallenge(c.ownerId, challengeSession(id, sessionId));
 }
 
 /// The person with a granted `takeover` contact sets a new master password
 /// for the owner's account, as an account recovery ends: proof of the
 /// owner's active key (403 K-PF), then the owner's password and recovery
 /// code wraps and pending key are replaced by `password`, every session of
-/// the owner ends, and the contact is used up (`revoked`). The login
-/// password stays.
+/// the owner ends, the membership keys need the orgs' recovery, and this
+/// and every other contact of the owner end (`revoked`). The login password
+/// stays.
 export async function takeover(
 	userId: string,
 	sessionId: string,
@@ -633,12 +661,12 @@ export async function takeover(
 	);
 	assertKdfParams(input.password.kdfParams);
 	const keyId = await consumeChallenge(
-		`emergency:${sessionId}`,
+		challengeSession(id, sessionId),
 		input.challengeId,
 		input.tag
 	);
 	const request = authRequest.getStore();
-	await prisma.$transaction(async (tx) => {
+	const ended = await prisma.$transaction(async (tx) => {
 		const found = await tx.emergencyContact.findUnique({ where: { id } });
 		if (!found) throw notFound();
 		// The owner's key row before the contact, as in `putWraps`.
@@ -652,9 +680,36 @@ export async function takeover(
 		await replaceWraps(tx, c.ownerId, keyId, 'password', [input.password]);
 		await replaceWraps(tx, c.ownerId, keyId, 'recovery_code', []);
 		await dropKeyProofs(tx, c.ownerId, true);
-		await dropWraps(tx, c);
-		await tx.emergencyContact.update({
-			where: { id },
+		// Org data never comes through emergency access: the membership keys
+		// need the org's recovery (2c, to the active key), as after an
+		// account recovery. Team keys, org keys and grants wrapped to them
+		// follow the membership.
+		await tx.membershipKey.updateMany({
+			where: { userId: c.ownerId },
+			data: { privateWrap: DROPPED_WRAP },
+		});
+		// This contact is used up; every other one of the owner ends too.
+		await tx.$queryRaw`
+			SELECT id FROM EmergencyContact
+			WHERE ownerId = ${c.ownerId} AND state <> 'revoked' FOR UPDATE`;
+		const open = await tx.emergencyContact.findMany({
+			where: { ownerId: c.ownerId, state: { not: 'revoked' } },
+		});
+		for (const other of open) {
+			await dropWraps(tx, other);
+			if (other.id === id) continue;
+			await record(tx, {
+				orgId: null,
+				actorUserId: userId,
+				action: 'emergency.revoke',
+				targetType: 'emergency',
+				targetId: other.id,
+				data: { by: 'takeover', state: other.state },
+				request,
+			});
+		}
+		await tx.emergencyContact.updateMany({
+			where: { ownerId: c.ownerId, state: { not: 'revoked' } },
 			data: { state: 'revoked', revokedAt: new Date() },
 		});
 		await record(tx, {
@@ -666,7 +721,11 @@ export async function takeover(
 			data: { contactId: id, keyId },
 			request,
 		});
+		return open.filter((o) => o.id !== id).map((o) => o.id);
 	});
 	await notify('emergency-takeover', id, true);
 	await notify('emergency-takeover', id, false);
+	for (const other of ended) {
+		await notify('emergency-revoked', other, false, { cause: 'takeover' });
+	}
 }

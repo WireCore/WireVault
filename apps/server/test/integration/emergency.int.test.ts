@@ -13,13 +13,21 @@ vi.mock('lib/mailer', async (importOriginal) => ({
 import prisma from '../../src/database';
 import { sendMail } from '../../src/lib/mailer';
 import { elapse, tick } from '../../src/services/EmergencyService';
+import { call } from '../helpers/app';
+import { cookies } from '../helpers/authFlow';
 import {
 	SEALED,
 	WRAP,
 	type Who,
 	account,
 	api,
+	createOrg,
+	createOrgVault,
+	join,
+	pub,
 	resetDatabase,
+	setKeys,
+	setMembershipKey,
 	uuid7,
 } from '../helpers/org';
 import { proofUser } from '../helpers/proof';
@@ -187,7 +195,12 @@ async function reach(ctx: Ctx) {
 	const sync = await api('GET', '/api/v1/sync', grantee);
 	expect(sync.statusCode).toBe(200);
 	const body = sync.json<{
-		vaults: { id: string; role: string; emergencyContactId: string }[];
+		vaults: {
+			id: string;
+			role: string;
+			via: string;
+			emergency: { contactId: string; ownerName: string } | null;
+		}[];
 		items: { id: string }[];
 	}>();
 	const envelopes = await api('GET', '/api/v1/keys/me/envelopes', grantee);
@@ -201,7 +214,7 @@ async function reach(ctx: Ctx) {
 	return {
 		vaults: body.vaults
 			.filter((v) => vaults.includes(v.id))
-			.map((v) => [v.id, v.role, v.emergencyContactId])
+			.map((v) => [v.id, v.role, v.via, v.emergency])
 			.sort(),
 		items: body.items.filter((i) => i.id === itemId).length,
 		history: (await api('GET', `/api/v1/items/${itemId}/history`, grantee))
@@ -355,7 +368,14 @@ test('the timer grants after the wait and reminds halfway', async () => {
 	await tick(new Date(Date.now() + 4 * DAY + 60_000));
 	expect((await emergency(owner)).contacts[0].state).toBe('granted');
 	expect(await reach(ctx)).toEqual({
-		vaults: vaults.map((v) => [v, 'read', id]).sort(),
+		vaults: vaults
+			.map((v) => [
+				v,
+				'read',
+				'emergency',
+				{ contactId: id, ownerName: 'owner' },
+			])
+			.sort(),
 		items: 1,
 		history: 200,
 		attachment: 200,
@@ -485,11 +505,9 @@ test('a revoke in any state ends access and deletes the wraps', async () => {
 		expect(stale.map((v) => v.keyStale)).toEqual(
 			at === 'granted' ? [true, true] : [false, false]
 		);
-		expect(mails()).toEqual(
-			at === 'invited'
-				? []
-				: ['trusted@example.com: Emergency access ended']
-		);
+		expect(mails()).toEqual([
+			'trusted@example.com: Emergency access ended',
+		]);
 	}
 });
 
@@ -506,7 +524,8 @@ test('the person declines or leaves; strangers cannot', async () => {
 	expect((await emergency(stranger)).trusted).toEqual([]);
 	// The invited address declines.
 	expect((await revoke(ctx.grantee, ctx.id)).statusCode).toBe(204);
-	expect(mails()).toContain('owner@example.com: Emergency access ended');
+	// The person hears, also when they decline themselves.
+	expect(mails().at(-1)).toBe('trusted@example.com: Emergency access ended');
 
 	// Granted takeover, then the person leaves: the wrap goes.
 	const again = await invite(ctx.owner, 'trusted@example.com', 'takeover');
@@ -623,6 +642,139 @@ test('takeover sets a new master password like an account recovery', async () =>
 		409,
 		'EM-STATE',
 	]);
+});
+
+/// A granted takeover of `ctx`, through a real proof of the owner's key.
+async function takeOver(ctx: Ctx) {
+	const challenge = await step(ctx.grantee, ctx.id, 'takeover/challenge');
+	expect(challenge.statusCode).toBe(201);
+	const c = challenge.json<{
+		id: string;
+		serverPublicKey: string;
+		nonce: string;
+	}>();
+	return api(
+		'POST',
+		`/api/v1/emergency/contacts/${ctx.id}/takeover`,
+		ctx.grantee,
+		{
+			challengeId: c.id,
+			tag: ctx.ownerKeys.userTag(c.serverPublicKey, c.nonce),
+			password,
+		}
+	);
+}
+
+test('takeover leaves org data to the orgs and ends every other contact', async () => {
+	const ctx = await setup('takeover', 'requested');
+	const { owner, id } = ctx;
+	// An org with recovery on, the owner a member with an org vault.
+	const boss = await account('boss');
+	const orgId = await createOrg(boss);
+	await setKeys(boss, orgId);
+	expect(
+		(
+			await api('PATCH', `/api/v1/orgs/${orgId}/policy`, boss, {
+				recoveryEnabled: true,
+			})
+		).statusCode
+	).toBe(204);
+	await join(boss, orgId, owner, 'member');
+	await setMembershipKey(owner, orgId, pub(4));
+	expect(
+		(
+			await api(
+				'PUT',
+				`/api/v1/orgs/${orgId}/membership-key/recovery`,
+				owner,
+				{ orgKeyId: 1, envelope: 'wv1.x25519-xc20p.AAAA.BBBB.EEEE' }
+			)
+		).statusCode
+	).toBe(204);
+	const orgVault = await createOrgVault(owner, orgId);
+	expect(orgVault.statusCode).toBe(201);
+	// A second person with granted view.
+	const other = await account('other');
+	await keys(other);
+	const second = (await invite(owner, 'other@example.com')).json<{
+		id: string;
+	}>().id;
+	await step(other, second, 'accept');
+	await putWraps(owner, second, viewWraps(ctx.vaults));
+	await step(other, second, 'request');
+	await step(owner, second, 'approve');
+	await step(owner, id, 'approve');
+	const before = await api('GET', '/api/v1/keys/me/envelopes', owner);
+	expect(
+		before.json<{ membershipKeys: unknown[] }>().membershipKeys
+	).toHaveLength(1);
+
+	vi.mocked(sendMail).mockClear();
+	expect((await takeOver(ctx)).statusCode).toBe(204);
+	// Every other contact ended with its wraps.
+	const rows = await prisma.emergencyContact.findMany({
+		where: { ownerId: owner.id },
+	});
+	expect(rows.map((r) => r.state)).toEqual(['revoked', 'revoked']);
+	expect(await contactRows(second)).toEqual([[], []]);
+	expect(await reach({ ...ctx, grantee: other, id: second })).toEqual(none);
+	expect(mails().sort()).toEqual([
+		'other@example.com: Emergency access ended',
+		'owner@example.com: A new master password was set through emergency access',
+		'trusted@example.com: A new master password was set through emergency access',
+	]);
+
+	// The new master password opens no membership key: sign in again.
+	const signedIn = await call('POST', '/api/auth/sign-in/email', {
+		remoteAddress: '10.99.0.1',
+		payload: { email: 'owner@example.com', password: 'correct horse' },
+	});
+	expect(signedIn.statusCode).toBe(200);
+	const again: Who = { ...owner, cookie: cookies(signedIn) };
+	const session = await prisma.session.findFirstOrThrow({
+		where: { userId: owner.id },
+	});
+	await prisma.sessionKeyProof.create({
+		data: { sessionId: session.id, verifiedAt: new Date(), keyId: 1 },
+	});
+	const envelopes = await api('GET', '/api/v1/keys/me/envelopes', again);
+	expect(
+		envelopes.json<{ membershipKeys: unknown[] }>().membershipKeys
+	).toEqual([]);
+	const sync = (await api('GET', '/api/v1/sync', again)).json<{
+		orgs: { membership: { key: { privateWrap: string } } }[];
+		vaults: { id: string; via: string }[];
+	}>();
+	expect(sync.orgs.map((o) => o.membership.key.privateWrap)).toEqual(['']);
+	// The org vault's key stays wrapped to the membership key only.
+	expect(sync.vaults.filter((v) => v.via !== 'user')).toEqual([
+		expect.objectContaining({ via: 'member' }),
+	]);
+
+	// The org recovers the membership (2c) to the unchanged account key.
+	const asked = await api(
+		'POST',
+		`/api/v1/orgs/${orgId}/recovery-requests`,
+		again,
+		{ userKeyId: 1 }
+	);
+	expect(asked.statusCode).toBe(201);
+	expect(
+		(
+			await api(
+				'POST',
+				`/api/v1/recovery-requests/${asked.json<{ id: string }>().id}/approve`,
+				boss,
+				{ privateWrap: WRAP }
+			)
+		).statusCode
+	).toBe(204);
+	const after = await api('GET', '/api/v1/keys/me/envelopes', again);
+	expect(
+		after
+			.json<{ membershipKeys: { privateWrap: string }[] }>()
+			.membershipKeys.map((m) => m.privateWrap)
+	).toEqual([WRAP]);
 });
 
 test('limits and checks of invitations and uploads', async () => {
@@ -774,19 +926,28 @@ test('wraps go stale on vault or key changes and are renewed', async () => {
 	expect((await emergency(t.owner)).contacts[0].stale).toBe(true);
 });
 
-test('every step mails the side concerned', async () => {
+test('every step mails the side that acts or is told', async () => {
 	const ctx = await setup('view', 'requested', 2);
 	await step(ctx.owner, ctx.id, 'reject');
-	expect(mails()).toEqual([
-		'trusted@example.com: You are asked to be an emergency contact',
-		'owner@example.com: Your emergency contact accepted',
-		'owner@example.com: Emergency access is set up',
-		'owner@example.com: Urgent: emergency access to your account was requested',
-		'trusted@example.com: Your request for emergency access was rejected',
-	]);
 	const [, , html] = vi.mocked(sendMail).mock.calls[3];
 	expect(html).toContain('https://vault.example.com/emergency');
 	expect(html).toContain('trusted asks for emergency access');
+	await step(ctx.grantee, ctx.id, 'request');
+	await tick(new Date(Date.now() + DAY + 60_000));
+	await tick(new Date(Date.now() + 2 * DAY + 60_000));
+	await revoke(ctx.owner, ctx.id);
+	expect(mails()).toEqual([
+		'trusted@example.com: You are asked to be an emergency contact',
+		'owner@example.com: Your emergency contact accepted',
+		'trusted@example.com: Emergency access is set up',
+		'owner@example.com: Urgent: emergency access to your account was requested',
+		'trusted@example.com: Your request for emergency access was rejected',
+		'owner@example.com: Urgent: emergency access to your account was requested',
+		'owner@example.com: Reminder: emergency access to your account was requested',
+		'trusted@example.com: Emergency access was granted',
+		'owner@example.com: Emergency access was granted',
+		'trusted@example.com: Emergency access ended',
+	]);
 	const audit = await prisma.auditEvent.findMany({
 		where: { targetId: ctx.id },
 		orderBy: { createdAt: 'asc' },
@@ -797,7 +958,29 @@ test('every step mails the side concerned', async () => {
 		'emergency.ready',
 		'emergency.request',
 		'emergency.reject',
+		'emergency.request',
+		'emergency.grant',
+		'emergency.revoke',
 	]);
+});
+
+test('at most 10 invitations a day per owner', async () => {
+	const owner = await account('owner');
+	await keys(owner);
+	const at = new Date();
+	await prisma.auditEvent.createMany({
+		data: Array.from({ length: 10 }, () => ({
+			actorUserId: owner.id,
+			action: 'emergency.invite',
+			createdAt: at,
+		})),
+	});
+	expect(status(await invite(owner, 'a@example.com'))).toEqual([429, 'RL']);
+	await prisma.auditEvent.updateMany({
+		where: { actorUserId: owner.id },
+		data: { createdAt: new Date(Date.now() - DAY - 60_000) },
+	});
+	expect((await invite(owner, 'a@example.com')).statusCode).toBe(201);
 });
 
 test('the test route to end a wait is absent by default', async () => {

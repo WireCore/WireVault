@@ -20,9 +20,9 @@
 			{{ grantee }} has accepted. Unlock WireVault once, so that your app can set up the access, and compare the fingerprint of {{ grantee }} shown there.
 		</p>
 		{% elif step == 'ready' %}
-		<h1 style="font-size: 20px; margin: 0 0 16px">Emergency access for {{ grantee }} is set up</h1>
+		<h1 style="font-size: 20px; margin: 0 0 16px">Emergency access from {{ owner }} is set up</h1>
 		<p style="margin: 0 0 16px; line-height: 1.5">
-			{{ grantee }} can ask for access in an emergency and may {{ access }} if you do not reject within {{ waitDays }} days.
+			In an emergency you can now ask for access in WireVault. If {{ owner }} does not reject within {{ waitDays }} days, you will be able to {{ access }} of their account.
 		</p>
 		{% elif step == 'requested' %}
 		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} asks for emergency access to your account</h1>
@@ -49,25 +49,20 @@
 		<p style="margin: 0 0 16px; line-height: 1.5">
 			You can now {{ access }} of the account of {{ owner }} in WireVault.
 		</p>
-		{% elif step == 'revoked' and toOwner %}
-		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} is no longer your emergency contact</h1>
-		<p style="margin: 0 0 16px; line-height: 1.5">
-			{{ grantee }} has ended the emergency access to your account.
-		</p>
 		{% elif step == 'revoked' %}
 		<h1 style="font-size: 20px; margin: 0 0 16px">Emergency access to the account of {{ owner }} ended</h1>
 		<p style="margin: 0 0 16px; line-height: 1.5">
-			{{ owner }} has ended your emergency access.
+			{% if cause == 'grantee' %}You are no longer an emergency contact of {{ owner }}.{% elif cause == 'takeover' %}The account of {{ owner }} was taken over through emergency access, which ended every emergency contact of it.{% else %}{{ owner }} has ended your emergency access.{% endif %}
 		</p>
 		{% elif step == 'takeover' and toOwner %}
 		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} set a new master password for your account</h1>
 		<p style="margin: 0 0 16px; line-height: 1.5">
-			Through emergency access, {{ grantee }} has set a new master password for your account. Your old master password and recovery codes no longer work, and every session was signed out. Your login password did not change.
+			Through emergency access, {{ grantee }} has set a new master password for your account. Your old master password and recovery codes no longer work, and every session was signed out. Your login password did not change. Organisations stay locked until an owner or admin of each recovers your membership.
 		</p>
 		{% elif step == 'takeover' %}
 		<h1 style="font-size: 20px; margin: 0 0 16px">You set a new master password for {{ owner }}</h1>
 		<p style="margin: 0 0 16px; line-height: 1.5">
-			The account of {{ owner }} now unlocks with the new master password. Its login password did not change. Create new recovery codes after the first unlock.
+			The account of {{ owner }} now unlocks with the new master password. Its login password did not change. Create new recovery codes after the first unlock. Its organisations stay locked until their owners or admins recover the membership.
 		</p>
 		{% endif %}
 		<p style="margin: 0 0 24px">

@@ -20,9 +20,9 @@
 			{{ grantee }} hat angenommen. Entsperre WireVault einmal, damit deine App den Zugriff einrichten kann, und vergleiche den dort gezeigten Fingerabdruck von {{ grantee }}.
 		</p>
 		{% elif step == 'ready' %}
-		<h1 style="font-size: 20px; margin: 0 0 16px">Notfallzugriff für {{ grantee }} ist eingerichtet</h1>
+		<h1 style="font-size: 20px; margin: 0 0 16px">Notfallzugriff von {{ owner }} ist eingerichtet</h1>
 		<p style="margin: 0 0 16px; line-height: 1.5">
-			{{ grantee }} kann im Notfall Zugriff anfragen und darf {{ access }}, wenn du nicht innerhalb von {{ waitDays }} Tagen ablehnst.
+			Im Notfall kannst du jetzt in WireVault Zugriff anfragen. Lehnt {{ owner }} nicht innerhalb von {{ waitDays }} Tagen ab, kannst du {{ access }} (Konto von {{ owner }}).
 		</p>
 		{% elif step == 'requested' %}
 		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} fragt Notfallzugriff auf dein Konto an</h1>
@@ -49,25 +49,20 @@
 		<p style="margin: 0 0 16px; line-height: 1.5">
 			Du kannst jetzt in WireVault {{ access }} (Konto von {{ owner }}).
 		</p>
-		{% elif step == 'revoked' and toOwner %}
-		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} ist nicht mehr dein Notfallkontakt</h1>
-		<p style="margin: 0 0 16px; line-height: 1.5">
-			{{ grantee }} hat den Notfallzugriff auf dein Konto beendet.
-		</p>
 		{% elif step == 'revoked' %}
 		<h1 style="font-size: 20px; margin: 0 0 16px">Notfallzugriff auf das Konto von {{ owner }} beendet</h1>
 		<p style="margin: 0 0 16px; line-height: 1.5">
-			{{ owner }} hat deinen Notfallzugriff beendet.
+			{% if cause == 'grantee' %}Du bist nicht mehr Notfallkontakt von {{ owner }}.{% elif cause == 'takeover' %}Das Konto von {{ owner }} wurde per Notfallzugriff übernommen; damit enden alle Notfallkontakte dieses Kontos.{% else %}{{ owner }} hat deinen Notfallzugriff beendet.{% endif %}
 		</p>
 		{% elif step == 'takeover' and toOwner %}
 		<h1 style="font-size: 20px; margin: 0 0 16px">{{ grantee }} hat ein neues Master-Passwort für dein Konto gesetzt</h1>
 		<p style="margin: 0 0 16px; line-height: 1.5">
-			Per Notfallzugriff hat {{ grantee }} ein neues Master-Passwort für dein Konto gesetzt. Dein altes Master-Passwort und deine Recovery-Codes funktionieren nicht mehr, und alle Sitzungen wurden abgemeldet. Dein Login-Passwort ist unverändert.
+			Per Notfallzugriff hat {{ grantee }} ein neues Master-Passwort für dein Konto gesetzt. Dein altes Master-Passwort und deine Recovery-Codes funktionieren nicht mehr, und alle Sitzungen wurden abgemeldet. Dein Login-Passwort ist unverändert. Organisationen bleiben gesperrt, bis jeweils ein Owner oder Admin deine Mitgliedschaft wiederherstellt.
 		</p>
 		{% elif step == 'takeover' %}
 		<h1 style="font-size: 20px; margin: 0 0 16px">Du hast ein neues Master-Passwort für {{ owner }} gesetzt</h1>
 		<p style="margin: 0 0 16px; line-height: 1.5">
-			Das Konto von {{ owner }} wird jetzt mit dem neuen Master-Passwort entsperrt. Sein Login-Passwort ist unverändert. Erzeuge nach dem ersten Entsperren neue Recovery-Codes.
+			Das Konto von {{ owner }} wird jetzt mit dem neuen Master-Passwort entsperrt. Sein Login-Passwort ist unverändert. Erzeuge nach dem ersten Entsperren neue Recovery-Codes. Seine Organisationen bleiben gesperrt, bis ihre Owner oder Admins die Mitgliedschaft wiederherstellen.
 		</p>
 		{% endif %}
 		<p style="margin: 0 0 24px">
