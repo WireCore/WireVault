@@ -1,4 +1,9 @@
 //! Encrypted export file (`wirevault-export` v1) and the Bitwarden-style CSV export.
+//!
+//! With attachments the file goes into a ZIP container (built by the client)
+//! next to each attachment as a block stream ([`crate::crypto::block`], kind
+//! `Attachment`, the id the payload names) under the export key itself: the
+//! [`ExportKey`] functions keep that key for the streams.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -6,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::CoreError;
-use crate::crypto::{self, KdfParams, aad, derive_key, random_salt};
+use crate::crypto::{self, KdfParams, Secret32, aad, derive_key, random_salt};
 use crate::item::{self, Item};
 
 const FORMAT: &str = "wirevault-export";
@@ -40,6 +45,21 @@ pub struct ExportItem {
     pub created_at: String,
     pub updated_at: String,
     pub history: Vec<ExportHistory>,
+    /// Only in a ZIP container; absent (empty) otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ExportAttachment>,
+}
+
+/// An attachment of an exported item: its file is the container's entry
+/// `attachments/<id>`, a block stream (kind `Attachment`, object id `id`)
+/// under the export key. `size`: plaintext bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportAttachment {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub mime: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,6 +135,46 @@ pub(crate) fn seal_file(
     nonce: &[u8; crypto::NONCE_LEN],
 ) -> Result<String, CoreError> {
     let key = derive_key(password, &salt, params)?;
+    seal_payload(&key, payload, params, salt, nonce)
+}
+
+/// The key of a new export file, derived once: it seals the payload and the
+/// attachment streams of the container.
+pub struct ExportKey {
+    pub key: Secret32,
+    salt: [u8; SALT_LEN],
+    params: KdfParams,
+}
+
+/// Argon2id of `password` with a fresh salt.
+pub fn export_key(password: &str, params: KdfParams) -> Result<ExportKey, CoreError> {
+    let salt = random_salt()?;
+    Ok(ExportKey {
+        key: derive_key(password, &salt, params)?,
+        salt,
+        params,
+    })
+}
+
+/// [`seal_export`] with a key from [`export_key`].
+pub fn seal_export_with_key(key: &ExportKey, payload: &ExportPayload) -> Result<String, CoreError> {
+    check_items(payload)?;
+    seal_payload(
+        &key.key,
+        payload,
+        key.params,
+        key.salt,
+        &crypto::random_array()?,
+    )
+}
+
+fn seal_payload(
+    key: &[u8; crypto::KEY_LEN],
+    payload: &ExportPayload,
+    params: KdfParams,
+    salt: [u8; SALT_LEN],
+    nonce: &[u8; crypto::NONCE_LEN],
+) -> Result<String, CoreError> {
     let plain = Zeroizing::new(serde_json::to_vec(payload).map_err(|_| CoreError::ExportInvalid)?);
     let file = ExportFile {
         format: FORMAT.into(),
@@ -126,13 +186,18 @@ pub(crate) fn seal_file(
             p: params.p,
             salt: B64.encode(salt),
         },
-        payload: crypto::seal_with_nonce(&key, nonce, &plain, &aad::export(VERSION)),
+        payload: crypto::seal_with_nonce(key, nonce, &plain, &aad::export(VERSION)),
     };
     serde_json::to_string(&file).map_err(|_| CoreError::ExportInvalid)
 }
 
 /// Wrong password gives `Decrypt`; a broken file or invalid items give `ExportInvalid`.
 pub fn open_export(password: &str, file: &[u8]) -> Result<ExportPayload, CoreError> {
+    let key = open_export_key(password, file)?;
+    open_export_with_key(&key, file)
+}
+
+fn read_file(file: &[u8]) -> Result<ExportFile, CoreError> {
     if file.len() > crate::import::MAX_FILE_BYTES {
         return Err(CoreError::ImportTooLarge);
     }
@@ -140,6 +205,14 @@ pub fn open_export(password: &str, file: &[u8]) -> Result<ExportPayload, CoreErr
     if f.format != FORMAT || f.version != VERSION || f.kdf.alg != "argon2id" {
         return Err(CoreError::ExportInvalid);
     }
+    Ok(f)
+}
+
+/// The export key of `file` from `password` (Argon2id with the file's
+/// salt and parameters, checked against the bounds first). Whether it is
+/// the right one shows only when the payload opens.
+pub fn open_export_key(password: &str, file: &[u8]) -> Result<Secret32, CoreError> {
+    let f = read_file(file)?;
     let params = KdfParams {
         m: f.kdf.m,
         t: f.kdf.t,
@@ -151,8 +224,16 @@ pub fn open_export(password: &str, file: &[u8]) -> Result<ExportPayload, CoreErr
         .ok()
         .filter(|s| s.len() == SALT_LEN)
         .ok_or(CoreError::ExportInvalid)?;
-    let key = derive_key(password, &salt, params)?;
-    let plain = crypto::open(&key, &f.payload, &aad::export(f.version)).map_err(|e| match e {
+    derive_key(password, &salt, params)
+}
+
+/// [`open_export`] with the key from [`open_export_key`].
+pub fn open_export_with_key(
+    key: &[u8; crypto::KEY_LEN],
+    file: &[u8],
+) -> Result<ExportPayload, CoreError> {
+    let f = read_file(file)?;
+    let plain = crypto::open(key, &f.payload, &aad::export(f.version)).map_err(|e| match e {
         CoreError::InvalidEnvelope => CoreError::ExportInvalid,
         e => e,
     })?;

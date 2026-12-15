@@ -29,6 +29,7 @@ fn entry(item: Item) -> ExportItem {
         created_at: "2026-01-01T00:00:00Z".into(),
         updated_at: "2026-01-02T00:00:00Z".into(),
         history: vec![],
+        attachments: vec![],
     }
 }
 
@@ -197,4 +198,63 @@ fn csv_skips_trash_and_history() {
     assert_eq!(r.len(), 2);
     assert!(r[1].contains("Mail") && r[1].contains("pw1") && !r[1].contains("old"));
     assert!(!csv.contains("Gone"));
+}
+
+// ---- Attachments in the ZIP container (vector: export-attachment.json).
+
+fn attachment_vector() -> Value {
+    serde_json::from_str(include_str!("vectors/export-attachment.json")).unwrap()
+}
+
+fn hex_bytes(v: &Value) -> Vec<u8> {
+    hex::decode(v.as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn an_export_with_attachments_opens_and_its_stream_opens_with_the_export_key() {
+    use wirevault_core::crypto::block::{BlockKind, BlockReader};
+    use wirevault_core::export::{open_export_key, open_export_with_key};
+
+    let v = attachment_vector();
+    let password = v["password"].as_str().unwrap();
+    let file = v["file"].as_str().unwrap().as_bytes();
+    let want: ExportPayload = serde_json::from_value(v["payload"].clone()).unwrap();
+    assert_eq!(open_export(password, file).unwrap(), want);
+    let att = &want.items[0].attachments[0];
+    assert_eq!(att.name, "deploy.pem");
+
+    let key = open_export_key(password, file).unwrap();
+    assert_eq!(key.to_vec(), hex_bytes(&v["export_key_hex"]));
+    assert_eq!(open_export_with_key(&key, file).unwrap(), want);
+    let mut reader = BlockReader::new(&key, BlockKind::Attachment, &att.id);
+    let plain = reader
+        .push(&hex_bytes(&v["attachment"]["stream_hex"]))
+        .unwrap();
+    reader.finish().unwrap();
+    assert_eq!(*plain, hex_bytes(&v["attachment"]["plaintext_hex"]));
+    assert_eq!(plain.len() as u64, att.size);
+    // The import keeps the list: the client uploads each file.
+    let imported = wirevault_core::import::import_export_with_key(&key, file).unwrap();
+    assert_eq!(imported.items[0].attachments, want.items[0].attachments);
+    // A wrong password derives another key: the payload does not open.
+    let other = open_export_key("nope", file).unwrap();
+    assert_eq!(open_export_with_key(&other, file), Err(CoreError::Decrypt));
+}
+
+#[test]
+fn a_new_export_key_seals_a_file_its_password_opens_and_attachments_survive() {
+    use wirevault_core::export::{export_key, seal_export_with_key};
+
+    let mut p = sample();
+    p.items[0].attachments = serde_json::from_value(json!([
+        { "id": "a1", "name": "x.bin", "size": 3, "mime": "application/octet-stream" }
+    ]))
+    .unwrap();
+    let key = export_key(PW, KdfParams::MIN).unwrap();
+    let file = seal_export_with_key(&key, &p).unwrap();
+    assert_eq!(open_export(PW, file.as_bytes()).unwrap(), p);
+    // Without attachments the payload has no `attachments` key: files of
+    // older versions and this one read the same.
+    let plain = serde_json::to_value(sample()).unwrap();
+    assert!(plain["items"][0].get("attachments").is_none());
 }

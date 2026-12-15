@@ -9,6 +9,8 @@ mod detect;
 mod generic;
 mod wirevault;
 
+pub use wirevault::import_with_key as import_export_with_key;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -54,6 +56,10 @@ pub struct ImportedItem {
     pub trashed: bool,
     pub history: Vec<Item>,
     pub created_at: Option<String>,
+    /// Only from a WireVault export in a ZIP container: the files are its
+    /// entries, opened with the export key.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::export::ExportAttachment>,
 }
 
 /// `row_or_index` is the physical start line (1-based, quoted newlines counted, header
@@ -327,5 +333,6 @@ pub(crate) fn plain(
         trashed: false,
         history: vec![],
         created_at,
+        attachments: vec![],
     }
 }

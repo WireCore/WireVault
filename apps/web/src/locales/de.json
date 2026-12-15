@@ -488,7 +488,8 @@
 			"ITEM_TOO_LARGE": "Ein Eintrag war zu groß und wurde übersprungen",
 			"ITEM_INVALID": "Ein Eintrag war ungültig und wurde übersprungen",
 			"TYPE_UNSUPPORTED": "Ein Eintragstyp wird nicht unterstützt und wurde übersprungen",
-			"HISTORY_TRUNCATED": "Die ältesten Versionen eines Eintrags wurden weggelassen, weil er zu groß war"
+			"HISTORY_TRUNCATED": "Die ältesten Versionen eines Eintrags wurden weggelassen, weil er zu groß war",
+			"ATTACHMENT_NOT_IMPORTED": "Ein Anhang ließ sich nicht importieren (zu groß, kein Speicher frei oder beschädigt)"
 		},
 		"errors": {
 			"IMPORT_FORMAT": "Die Datei konnte nicht gelesen werden: Sie hat kein bekanntes Format oder ist beschädigt.",
@@ -503,7 +504,8 @@
 			"EXPORT_BLOCKED": "Deine Organisation erlaubt Mitgliedern den Export eines gewählten Vaults nicht. Es wurde nichts exportiert.",
 			"EXPORT_EMPTY": "Wähle mindestens ein Vault aus.",
 			"SSH_EXPORT": "Dieser Schlüssel lässt sich nicht im gewählten Format exportieren.",
-			"LOCKED": "Der Tresor wurde gesperrt."
+			"LOCKED": "Der Tresor wurde gesperrt.",
+			"EXPORT_TOO_LARGE": "Der Export mit Anhängen ist für eine Datei zu groß (höchstens 4 GiB). Exportiere weniger Vaults auf einmal."
 		},
 		"ssh": {
 			"export": "Schlüssel exportieren",
@@ -529,7 +531,8 @@
 			"confirm": "Trotzdem verlassen",
 			"stay": "Bleiben"
 		},
-		"target": "In Tresor importieren"
+		"target": "In Tresor importieren",
+		"exportAttachments": "Anhänge mitnehmen (der Export wird eine ZIP-Datei; der CSV-Export enthält sie nie)"
 	},
 	"orgs": {
 		"nav": "Organisationen",

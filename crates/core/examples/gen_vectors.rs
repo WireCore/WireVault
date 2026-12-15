@@ -167,6 +167,7 @@ fn main() {
                 item: older,
                 created_at: "2025-12-01T00:00:00Z".into(),
             }],
+            attachments: vec![],
         }],
     };
     let export_salt = seq::<16>(0x70);

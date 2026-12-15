@@ -59,6 +59,8 @@
 	const busy = ref(false);
 	const csvOpen = ref(false);
 	const acknowledged = ref<boolean | 'indeterminate'>(false);
+	// The encrypted export only: the CSV never carries attachments.
+	const withAttachments = ref<boolean | 'indeterminate'>(false);
 
 	// Lock or leaving the page: forget everything typed.
 	const job = useTransferJob(() => {
@@ -105,7 +107,12 @@
 		}
 		if (signal.aborted) return;
 		await run(async (signal) => {
-			await exportEncrypted(password.value, signal, chosen.value);
+			await exportEncrypted(
+				password.value,
+				signal,
+				chosen.value,
+				withAttachments.value === true
+			);
 			password.value = '';
 			repeat.value = '';
 		}, signal);
@@ -150,6 +157,11 @@
 					autocomplete="new-password"
 				/>
 			</Field>
+			<Checkbox
+				v-model:checked="withAttachments"
+				data-testid="export-attachments"
+				>{{ t('transfer.exportAttachments') }}</Checkbox
+			>
 			<div class="flex flex-wrap gap-2">
 				<Button
 					type="submit"

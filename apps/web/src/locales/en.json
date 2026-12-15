@@ -488,7 +488,8 @@
 			"ITEM_TOO_LARGE": "An item was too large and was skipped",
 			"ITEM_INVALID": "An item was not valid and was skipped",
 			"TYPE_UNSUPPORTED": "An item type is not supported and was skipped",
-			"HISTORY_TRUNCATED": "The oldest versions of an item were left out because the item was too large"
+			"HISTORY_TRUNCATED": "The oldest versions of an item were left out because the item was too large",
+			"ATTACHMENT_NOT_IMPORTED": "An attachment could not be imported (too large, no storage left, or damaged)"
 		},
 		"errors": {
 			"IMPORT_FORMAT": "The file could not be read: it is not in a known format or it is damaged.",
@@ -503,7 +504,8 @@
 			"EXPORT_BLOCKED": "Your organisation does not allow members to export a chosen vault. Nothing was exported.",
 			"EXPORT_EMPTY": "Choose at least one vault.",
 			"SSH_EXPORT": "This key cannot be exported in the chosen format.",
-			"LOCKED": "The vault was locked."
+			"LOCKED": "The vault was locked.",
+			"EXPORT_TOO_LARGE": "The export with attachments is too large for one file (at most 4 GiB). Export fewer vaults at a time."
 		},
 		"ssh": {
 			"export": "Export key",
@@ -529,7 +531,8 @@
 			"confirm": "Leave anyway",
 			"stay": "Stay"
 		},
-		"target": "Import into vault"
+		"target": "Import into vault",
+		"exportAttachments": "Include attachments (the export becomes a ZIP file; the CSV export never contains them)"
 	},
 	"orgs": {
 		"nav": "Organisations",
