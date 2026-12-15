@@ -50,5 +50,6 @@ test('the instance names the mode and WireCloud, registration is closed', async 
 		mail: false,
 		require2fa: false,
 		attachmentMaxFileBytes: 25 * 1024 * 1024,
+		sendMaxFileBytes: 25 * 1024 * 1024,
 	});
 });

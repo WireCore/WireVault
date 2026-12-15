@@ -8,6 +8,14 @@ export const id = {
 		'^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
 };
 
+/// A random id (UUIDv4): Sends, requests and submissions, whose ids are in
+/// public links.
+export const id4 = {
+	type: 'string',
+	pattern:
+		'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+};
+
 export const idParams = {
 	type: 'object',
 	required: ['id'],

@@ -20,9 +20,10 @@ export type Wrap = {
 	label?: string;
 };
 
-function row(userId: string, keyId: number, type: string, wrap: Wrap) {
+/// 400 V-IP for Argon2id parameters outside the core's bounds.
+export function assertKdfParams(params: Wrap['kdfParams']) {
 	for (const [name, [min, max]] of Object.entries(KDF_BOUNDS)) {
-		const value = wrap.kdfParams[name as 'm' | 't' | 'p'];
+		const value = params[name as 'm' | 't' | 'p'];
 		if (value < min || value > max) {
 			throw new HttpError(
 				400,
@@ -31,6 +32,10 @@ function row(userId: string, keyId: number, type: string, wrap: Wrap) {
 			);
 		}
 	}
+}
+
+function row(userId: string, keyId: number, type: string, wrap: Wrap) {
+	assertKdfParams(wrap.kdfParams);
 	return {
 		userId,
 		keyId,

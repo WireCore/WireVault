@@ -3738,6 +3738,110 @@ kind, objectId)`): `push(block)` takes the next whole sealed block (cut
   passes for the other. A submitted file that becomes an attachment is
   sealed again under a new file key and the attachment id.
 
+#### Send and Reverse Send routes
+
+Ids of Sends, requests and submissions are **UUIDv4** chosen by the client
+(random, from a CSPRNG): they are in public links and are the object ids of
+the AAD, so the client needs them before it seals. A Send or request lives at
+most 30 days (`expiresAt` in the future and at most 30 days plus 5 minutes of
+clock slack ahead, else `400 V-IP`). Stored sizes count against the
+**account's send quota** (`sendQuotaPerAccountBytes`), submissions against
+the requester's. `GET /api/v1/instance` carries `sendMaxFileBytes`.
+
+Signed in (unlocked session; a service account is refused as on every other
+route):
+
+| Method | Path                                                  | Body                                                                     | Success                                                                                       | Errors                                                                    |
+| ------ | ----------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| PUT    | `/api/v1/sends/:id`                                   | the sealed stream (`application/octet-stream`), headers below            | `201 { id, kind, size, meta, password, expiresAt, maxViews, views, hideSender, createdAt }`   | `411 V-IP`, `413 SN-SIZE`, `415 V-IP`, `400 V-IP`, `409 SN-QUOTA`/`SN-EX` |
+| GET    | `/api/v1/sends`                                       | none                                                                     | `200 [Send]`, newest first                                                                    |                                                                           |
+| DELETE | `/api/v1/sends/:id`                                   | none                                                                     | `204`                                                                                         | `404 SN-GONE`                                                             |
+| POST   | `/api/v1/send-requests`                               | `{ id, vaultId, privateKey, publicKeyHash, expiresAt, maxSubmissions? }` | `201 { id, vaultId, privateKey, expiresAt, maxSubmissions, submissions, pending, createdAt }` | `400 V-IP`, `404 VA-NF`, `403 A-NATR`/`DV-OP`, `409 SN-EX`                |
+| GET    | `/api/v1/send-requests`                               | none                                                                     | `200 [request]`, newest first                                                                 |                                                                           |
+| DELETE | `/api/v1/send-requests/:id`                           | none                                                                     | `204` (its submissions go too)                                                                | `404 SN-GONE`                                                             |
+| GET    | `/api/v1/send-requests/:id/submissions`               | none                                                                     | `200 [{ id, size, key, meta, createdAt }]`, oldest first                                      | `404 SN-GONE`                                                             |
+| GET    | `/api/v1/send-requests/:id/submissions/:submissionId` | none                                                                     | `200` the sealed stream, with length                                                          | `404 SN-GONE`, `404 VA-NF`, `403 A-NATR`/`DV-OP`                          |
+| DELETE | `/api/v1/send-requests/:id/submissions/:submissionId` | none (acknowledge)                                                       | `204`                                                                                         | `404 SN-GONE`                                                             |
+
+- **Send upload** as an attachment upload: `Content-Type:
+application/octet-stream` (else `415 V-IP`), `Content-Length` required
+  (`411 V-IP`), above the limit `413 SN-SIZE` before the body is read: a
+  `text` is one block (1 MiB plus 40 bytes), a `file` `sendMaxFileBytes` plus
+  40 bytes per started 1 MiB block. Headers:
+    - `X-WireVault-Send-Kind`: `text` or `file`;
+    - `X-WireVault-Send-Meta`: the sealed metadata (`wv1.xc20p`, at most 2048
+      characters);
+    - `X-WireVault-Send-Expires-At`: ISO 8601;
+    - `X-WireVault-Send-Max-Views` (optional): 1 to 1000;
+    - `X-WireVault-Send-Hide-Sender` (optional): `true` or `false` (default);
+    - with a password, all three of: `X-WireVault-Send-Kdf-Salt` (16 bytes,
+      base64), `X-WireVault-Send-Kdf-Params` (`m,t,p`, within the
+      [KDF bounds](#kdf-and-its-bounds)) and `X-WireVault-Send-Proof` (the
+      32-byte proof, base64). The server stores only SHA-256 of the proof.
+- The same upload again (same account, kind, length, metadata and
+  `expiresAt`), e.g. a retry after a lost answer, is `200` with the stored
+  record, nothing stored or charged twice. Anything else under an existing id
+  is `409 SN-EX`.
+- `privateKey` is the sealed request key (`wv1.xc20p`, at most 512
+  characters), `publicKeyHash` the SHA-256 of the request's public key
+  (base64), `maxSubmissions` 1 to 20 (default 1). The requester needs `write`
+  on `vaultId` (not a data vault) at creation and at each download; `pending`
+  counts the submissions not yet acknowledged.
+- **Acknowledge** a submission only after its vault item exists: it deletes
+  record and file and releases the quota. The request's `submissions`
+  counter does not go down.
+- Audit: `send.create`, `send.delete`, `send.request.create`,
+  `send.request.ack`, `send.request.delete` (ids, sizes, `vaultId`; never
+  metadata, proofs or keys).
+
+Without a session (the recipient of a Send, the submitter of a request):
+
+| Method | Path                                                   | Body                             | Success                                                          |
+| ------ | ------------------------------------------------------ | -------------------------------- | ---------------------------------------------------------------- |
+| GET    | `/api/v1/public/send/:id/info`                         | none                             | `200 { kind, size, password, kdfSalt, kdfParams, expiresAt }`    |
+| POST   | `/api/v1/public/send/:id/open`                         | `{ proof? }` (base64, JSON)      | `200 { kind, size, meta, sender, token }`                        |
+| GET    | `/api/v1/public/send/:id/content?token=<token>`        | none                             | `200` the sealed stream, `application/octet-stream`, with length |
+| GET    | `/api/v1/public/request/:id/info`                      | none                             | `200 { publicKeyHash, expiresAt, remaining, maxFileBytes }`      |
+| PUT    | `/api/v1/public/request/:id/submissions/:submissionId` | the sealed stream, headers below | `201 { id, size, createdAt }` (`200` for a repeat)               |
+
+- **Every unavailable case is the same `404 SN-GONE`**, same body and
+  headers: an unknown, malformed or guessed id, an expired, used-up or
+  deleted Send, an expired or full request, a request whose owner lost
+  `write` on the target vault, a wrong or missing proof, a used, expired or
+  foreign token.
+- **Fetching a Send is two steps.** `info` counts no view; `kdfSalt` and
+  `kdfParams` are `null` without a password. `open` checks the proof of a
+  password Send first (SHA-256, constant-time; a wrong or missing proof is
+  `SN-GONE` and counts no view), then counts the view in one conditional
+  statement, so concurrent opens never pass `maxViews`. It answers the
+  metadata, `sender` (the owner's email address, `null` with "hide sender")
+  and a one-time download `token` (32 bytes, base64url) that starts the
+  download within 2 minutes, for this Send only. A download that breaks off
+  has used its view.
+- **Deletion:** a Send whose last view is used goes with its file once that
+  download ended (or its token expired unused); an expired one the same way.
+  The server checks every 5 minutes.
+- **Submission upload:** `Content-Type`, `Content-Length` and the size limit
+  (`sendMaxFileBytes` plus the block overhead, before the body is read) as for
+  a Send, then `SN-GONE` for an unavailable request. Headers
+  `X-WireVault-Submission-Key` (the wrapped content key,
+  `wv1.x25519-xc20p`, at most 512 characters) and
+  `X-WireVault-Submission-Meta` (`wv1.xc20p`, at most 2048). `maxSubmissions`
+  holds under concurrency (one conditional statement); the stored size counts
+  against the requester's send quota (`409 SN-QUOTA`). The same submission
+  again (same request, length, key and metadata) is `200`; anything else under
+  its id is `409 SN-EX`. An expired request is deleted with the submissions it
+  still holds.
+- **Rate limits** per address: 30 a minute for all public reads together
+  (`info`, `open`, `content`, request `info`), 10 a minute for submissions,
+  and 10 opens a minute per address and Send (proof guessing); then `429 RL`.
+- Every public answer carries `Cache-Control: no-store` and
+  `Referrer-Policy: no-referrer`.
+- Audit: `send.open` and `send.request.submit` (ids and size, with the
+  address and user agent as every audit event; no metadata or keys).
+- The orphan sweep keeps Send and submission files (it names them like
+  attachment files).
+
 ### Attachments
 
 - Each attachment has its own random 32-byte file key; the file is a block
@@ -4124,6 +4228,8 @@ requests per minute and user.
 | `DC-CODE`               | 400                | Desktop connect code unknown, expired, used or the verifier does not match; the code is used up either way                                                                         |
 | `SN-SIZE`               | 413                | File larger than the instance limit (Send or attachment), see `GET /api/v1/admin/settings/storage`                                                                                 |
 | `SN-QUOTA`              | 409                | The file would pass the storage quota of the account (Send) or of the account or organisation (attachments)                                                                        |
+| `SN-GONE`               | 404                | Send or request unavailable: unknown, expired, used up, deleted, wrong proof or token; the same answer for all                                                                     |
+| `SN-EX`                 | 409                | A Send, request or submission with this id exists already (and this is not the same upload again)                                                                                  |
 | `AT-NF`                 | 404                | No such attachment on this (readable) item                                                                                                                                         |
 | `AT-EX`                 | 409                | An attachment with this id exists already                                                                                                                                          |
 | `AT-LIM`                | 409                | The item has 100 attachments already                                                                                                                                               |

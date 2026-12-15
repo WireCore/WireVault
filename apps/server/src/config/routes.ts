@@ -13,7 +13,9 @@ import keysRoutes from 'routes/keys.route';
 import orgRoutes from 'routes/orgs.route';
 import provisionerRoutes from 'routes/provisioner.route';
 import recoveryRoutes from 'routes/recovery.route';
+import publicSendRoutes from 'routes/publicSend.route';
 import rotationRoutes from 'routes/rotation.route';
+import sendRoutes from 'routes/send.route';
 import serviceAccountRoutes from 'routes/serviceAccounts.route';
 import sessionRoutes from 'routes/sessions.route';
 import syncRoutes from 'routes/sync.route';
@@ -57,6 +59,8 @@ export default (fastify: FastifyInstance) => {
 	itemRoutes(fastify);
 	attachmentRoutes(fastify);
 	folderRoutes(fastify);
+	sendRoutes(fastify);
+	publicSendRoutes(fastify);
 	// Not there at all in `local` mode: a 404 like any unknown path.
 	if (isWireCloud()) wirecloudRoutes(fastify);
 };

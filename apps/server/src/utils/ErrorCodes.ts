@@ -113,6 +113,10 @@ export enum ErrorCodes {
 	// File store (Send, attachments)
 	SEND_SIZE = 'SN-SIZE',
 	SEND_QUOTA = 'SN-QUOTA',
+	// Send and Reverse Send: unknown, expired, used up, deleted or a wrong
+	// proof all look the same
+	SEND_GONE = 'SN-GONE',
+	SEND_EXISTS = 'SN-EX',
 	// Attachments
 	ATTACHMENT_NOT_FOUND = 'AT-NF',
 	ATTACHMENT_EXISTS = 'AT-EX',

@@ -200,6 +200,7 @@ describe('describe', () => {
 			mail: false,
 			require2fa: false,
 			attachmentMaxFileBytes: 25 * 1024 * 1024,
+			sendMaxFileBytes: 25 * 1024 * 1024,
 		});
 		prismaMock.user.count.mockResolvedValueOnce(2);
 		expect(await describeInstance()).toEqual({
@@ -208,6 +209,7 @@ describe('describe', () => {
 			mail: false,
 			require2fa: false,
 			attachmentMaxFileBytes: 25 * 1024 * 1024,
+			sendMaxFileBytes: 25 * 1024 * 1024,
 		});
 	});
 });

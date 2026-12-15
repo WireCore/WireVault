@@ -30,6 +30,16 @@ const start = async () => {
 	sweep();
 	setInterval(sweep, 86_400_000).unref();
 
+	// Expired and used-up Sends, expired requests: now and every 5 minutes.
+	const { expireSends } = await import('./services/SendService');
+	const { expireRequests } = await import('./services/SendRequestService');
+	const expireSent = () =>
+		void Promise.all([expireSends(), expireRequests()]).catch(
+			(error: unknown) => app.log.error(error, 'send expiry failed')
+		);
+	expireSent();
+	setInterval(expireSent, 300_000).unref();
+
 	// The end of WireCloud's read-only time: now and once a day (and after
 	// every snapshot).
 	if (isWireCloud()) {

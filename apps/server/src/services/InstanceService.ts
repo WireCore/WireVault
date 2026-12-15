@@ -33,7 +33,8 @@ export const registrationScope = new AsyncLocalStorage<RegistrationScope>();
 /// the second factor is WireCloud's business.
 export async function describe() {
 	// Clients check a file against it before they seal and upload it.
-	const { attachmentMaxFileBytes } = await getStorageLimits();
+	const { attachmentMaxFileBytes, sendMaxFileBytes } =
+		await getStorageLimits();
 	if (isWireCloud()) {
 		return {
 			authMode: AUTH_MODE,
@@ -43,6 +44,7 @@ export async function describe() {
 			mail: Boolean(SMTP_HOST),
 			require2fa: false,
 			attachmentMaxFileBytes,
+			sendMaxFileBytes,
 		};
 	}
 	const accounts = await prisma.user.count();
@@ -52,6 +54,7 @@ export async function describe() {
 		mail: Boolean(SMTP_HOST),
 		require2fa: await isRequired(),
 		attachmentMaxFileBytes,
+		sendMaxFileBytes,
 	};
 }
 
