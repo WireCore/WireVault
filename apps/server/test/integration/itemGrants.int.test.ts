@@ -418,6 +418,8 @@ test('after a revoke the grantee gets no item, no attachment and nothing in the 
 		)
 	).toEqual([404, 'G-NF']);
 
+	// The remaining grantee does not learn that someone else's grant went.
+	expect((await sharedOf(dave))[0]).not.toHaveProperty('keyStale');
 	// Marked: the owner's sync says so, the rotation info lists only dave.
 	const sync = await api('GET', '/api/v1/sync', owner);
 	expect(
@@ -672,6 +674,20 @@ test('only who manages the vault shares; never from data vaults, to service acco
 		undefined,
 	]);
 	expect(status(await share(owner, itemId, toCarol))).toEqual([409, 'G-EX']);
+	// An item in the trash is not shared.
+	const trashed = await createItem(owner, vaultId);
+	const binned = await api(
+		'POST',
+		`/api/v1/items/${trashed}/trash`,
+		owner,
+		undefined,
+		{ 'if-match': '"1"' }
+	);
+	expect(binned.statusCode).toBe(200);
+	expect(status(await share(owner, trashed, toCarol))).toEqual([
+		404,
+		'IT-NF',
+	]);
 	// Only authenticated wraps.
 	expect(
 		status(await share(owner, itemId, { ...toCarol, envelope: WRAP }))
@@ -856,5 +872,48 @@ test('a vault rotation carries the item grants to the new item key; an entry wit
 		itemKeyVersion: 2,
 		vaultKeyVersion: 2,
 		grants: [{ keyVersion: 2, envelope: REFROM }],
+	});
+});
+
+test('deleting the only org owner and grantee share ends the access and marks the private item for rotation', async () => {
+	const owner = await account('owner');
+	const carol = await account('carol');
+	const orgId = await createOrg(owner);
+	await setKeys(owner, orgId);
+	await join(owner, orgId, carol, 'member');
+	for (const [who, fill] of [
+		[owner, 2],
+		[carol, 3],
+	] as const) {
+		await prisma.userKeys.create({
+			data: { userId: who.id, publicKey: Buffer.alloc(32, fill) },
+		});
+	}
+	const vault = await api('POST', '/api/v1/vaults', owner, {
+		id: uuid7(),
+		name: SEALED,
+		keyVersion: 1,
+		grant: { envelope: WRAP },
+	});
+	const itemId = await createItem(owner, vault.json<{ id: string }>().id);
+	const created = await share(owner, itemId, {
+		granteeType: 'user',
+		granteeId: carol.id,
+	});
+	expect(created.statusCode).toBe(201);
+	expect((await sharedOf(carol)).map((s) => s.id)).toEqual([itemId]);
+
+	const deleted = await auth('organization/delete', owner, {
+		organizationId: orgId,
+	});
+	expect(deleted.statusCode).toBe(200);
+	expect(await sharedOf(carol)).toEqual([]);
+	expect(
+		status(await api('GET', `/api/v1/items/${itemId}/history`, carol))
+	).toEqual([404, 'IT-NF']);
+	// Marked, and the rotation drops carol: no recipient left.
+	expect(await recipientsOf(owner, itemId)).toMatchObject({
+		keyStale: true,
+		recipients: [],
 	});
 });

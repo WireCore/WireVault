@@ -187,6 +187,70 @@ test('membership.revoked makes the membership dormant', async () => {
 	expect(await auditsOf(e.id)).toContain('member.dormant');
 });
 
+/// Alice's private item shared with bob through their org c1 (rows as the
+/// routes write them).
+async function sharedPrivateItem(alice: Who, bob: Who) {
+	const vaultId = uuid7();
+	const itemId = uuid7();
+	await prisma.vault.create({
+		data: { id: vaultId, ownerUserId: alice.id, name: SEALED },
+	});
+	await prisma.item.create({
+		data: {
+			id: itemId,
+			vaultId,
+			itemKey: SEALED,
+			vaultKeyVersion: 1,
+			schemaVersion: 1,
+			data: SEALED,
+		},
+	});
+	await prisma.itemGrant.create({
+		data: {
+			itemId,
+			granteeType: 'user',
+			granteeId: bob.id,
+			granteeKeyId: 1,
+			role: 'read',
+			keyVersion: 1,
+			envelope: 'wv1.x25519a-xc20p.AAAA.BBBB.CCCC',
+			senderType: 'user',
+			senderKeyId: 1,
+			createdBy: alice.id,
+		},
+	});
+	return itemId;
+}
+const sharedIds = async (who: Who) =>
+	(await api('GET', '/api/v1/sync', who))
+		.json<{ shared: { id: string }[] }>()
+		.shared.map((s) => s.id);
+const keyStale = async (itemId: string) =>
+	(await prisma.item.findUniqueOrThrow({ where: { id: itemId } })).keyStale;
+
+test('membership.revoked and org.deleted end a private item grant through the org and mark the item', async () => {
+	const alice = await person('alice', co('c1', 'owner'), co('c2', 'owner'));
+	const bob = await person('bob', co('c1'), co('c2'));
+	const itemId = await sharedPrivateItem(alice, bob);
+	expect(await sharedIds(bob)).toEqual([itemId]);
+
+	// Bob leaves c1 but still shares c2: access stays, the item is marked.
+	await deliver(
+		event('membership.revoked', { company: 'c1', account: 'bob' })
+	);
+	expect(await keyStale(itemId)).toBe(true);
+	expect(await sharedIds(bob)).toEqual([itemId]);
+
+	// c2 goes: nothing shared any more.
+	await prisma.item.update({
+		where: { id: itemId },
+		data: { keyStale: false },
+	});
+	await deliver(event('org.deleted', { company: 'c2' }));
+	expect(await keyStale(itemId)).toBe(true);
+	expect(await sharedIds(bob)).toEqual([]);
+});
+
 test('membership.role_changed aligns the role, also of the last owner', async () => {
 	const alice = await person('alice', co('c1', 'owner'));
 	const orgId = await orgOf('c1');

@@ -717,6 +717,17 @@ export async function prepareOrgDelete(orgId: string) {
 			dropped.push(...(await dropVaultAttachments(tx, vault)));
 		}
 		await tx.vault.deleteMany({ where: { dataFor: orgId } });
+		// The plugin deletes the members without `revokeMember`: items of
+		// private vaults shared through this org get new keys (as there).
+		const members = await tx.member.findMany({
+			where: { organizationId: orgId },
+			select: { userId: true },
+		});
+		if (members.length) {
+			await exposeItems(tx, {
+				OR: members.map((m) => userGrants(m.userId)),
+			});
+		}
 		await tx.storageUsage.deleteMany({
 			where: { ownerType: 'org', ownerId: orgId },
 		});

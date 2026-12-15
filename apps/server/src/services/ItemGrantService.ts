@@ -8,7 +8,11 @@ import {
 } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
-import { asItemNotFound, notFound as itemNotFound } from './ItemService';
+import {
+	asItemNotFound,
+	notFound as itemNotFound,
+	sharingOrg,
+} from './ItemService';
 import { Prisma, type Vault } from '../generated/prisma/client';
 
 /// Single-item sharing (`ItemGrant`, docs/CLIENT.md "Item grants"): the item
@@ -68,24 +72,6 @@ async function lockItem(tx: Tx, userId: string, itemId: string, vault: Vault) {
 		await tx.$queryRaw`SELECT id FROM Item WHERE id = ${itemId} FOR UPDATE`;
 	}
 	return managed(userId, itemId, tx);
-}
-
-/// Whether `a` and `b` are both active members of one organisation.
-async function shareOrg(client: Tx, a: string, b: string) {
-	const mine = await client.member.findMany({
-		where: { userId: a, dormantAt: null, ...notExpired() },
-		select: { organizationId: true },
-	});
-	if (!mine.length) return false;
-	return (
-		(await client.member.count({
-			where: {
-				userId: b,
-				dormantAt: null,
-				organizationId: { in: mine.map((m) => m.organizationId) },
-			},
-		})) > 0
-	);
 }
 
 /// The key the caller wraps from in this vault: their membership key in an
@@ -165,7 +151,7 @@ async function recipientOf(
 			!user ||
 			id === userId ||
 			user.serviceOrgId ||
-			!(await shareOrg(tx, vault.ownerUserId ?? '', id))
+			!(await sharingOrg(tx, vault.ownerUserId ?? '', [id])).has(id)
 		) {
 			throw notRecipient();
 		}
@@ -272,6 +258,8 @@ export async function create(
 			itemId,
 			vault
 		);
+		// A grant does not reach a trashed item: nothing to share there.
+		if (item.deletedAt) throw itemNotFound();
 		await assertWritable(tx, scopeOf(fresh));
 		if (input.keyVersion !== item.itemKeyVersion) {
 			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
@@ -510,25 +498,10 @@ export async function itemRecipients(
 			if (t.key) keys.set(`team:${t.id}`, t.key);
 		}
 	} else if (vault.ownerUserId) {
-		const owner = vault.ownerUserId;
-		const orgs = (
-			await client.member.findMany({
-				where: { userId: owner, dormantAt: null },
-				select: { organizationId: true },
-			})
-		).map((m) => m.organizationId);
-		const sharing = new Set(
-			(
-				await client.member.findMany({
-					where: {
-						userId: { in: ids('user') },
-						organizationId: { in: orgs },
-						dormantAt: null,
-						user: { serviceOrgId: null },
-					},
-					select: { userId: true },
-				})
-			).map((m) => m.userId)
+		const sharing = await sharingOrg(
+			client,
+			vault.ownerUserId,
+			ids('user')
 		);
 		for (const k of await client.userKeys.findMany({
 			where: { userId: { in: [...sharing] } },
