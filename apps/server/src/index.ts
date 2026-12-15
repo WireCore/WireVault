@@ -105,6 +105,11 @@ app.setNotFoundHandler((request, reply) => {
 		!url.startsWith('/wc/') &&
 		url.split('?')[0] !== '/.well-known/wirecloud-tool.json'
 	) {
+		// A Send or a Reverse Send request: the small page without the vault
+		// app (`send.html`). Helmet's CSP and `Referrer-Policy: no-referrer`
+		// apply as everywhere.
+		if (/^\/[sr]\/[^/?#]+\/?(\?|$)/.test(url))
+			return reply.sendFile('send.html');
 		return reply.sendFile('index.html');
 	}
 	return sendError(reply, new HttpError(404, ErrorCodes.NOT_FOUND));

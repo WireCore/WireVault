@@ -635,6 +635,53 @@ export function createCryptoApi(call: Call) {
 				attachmentId
 			),
 		...fileStreamApi(run),
+		// Send: the link key's bytes go into the link; the password key and
+		// the content key stay behind handles.
+		newSendLinkKey: () => run<Uint8Array>('newSendLinkKey'),
+		sendPasswordKey: (
+			password: string,
+			salt: Uint8Array,
+			m: number,
+			t: number,
+			p: number
+		) => run<number>('sendPasswordKey', password, salt, m, t, p),
+		sendProof: (linkKey: Uint8Array, passwordKey: number) =>
+			run<Uint8Array>('sendProof', linkKey, passwordKey),
+		sendKey: (linkKey: Uint8Array, passwordKey?: number) =>
+			run<number>('sendKey', linkKey, passwordKey),
+		sealSendMeta: (key: number, id: string, plaintext: Uint8Array) =>
+			run<string>('sealSendMeta', key, id, plaintext),
+		openSendMeta: (key: number, envelope: string, id: string) =>
+			run<Uint8Array>('openSendMeta', key, envelope, id),
+		// Reverse Send: the request key under the target vault key, a
+		// submission's content key wrapped to the request's public key.
+		sealSendRequestKey: (
+			vaultKey: number,
+			requestKey: number,
+			requestId: string
+		) => run<string>('sealSendRequestKey', vaultKey, requestKey, requestId),
+		openSendRequestKey: (
+			vaultKey: number,
+			envelope: string,
+			requestId: string
+		) => run<number>('openSendRequestKey', vaultKey, envelope, requestId),
+		wrapSubmissionKey: (
+			contentKey: number,
+			requestPublic: Uint8Array,
+			requestId: string
+		) =>
+			run<string>(
+				'wrapSubmissionKey',
+				contentKey,
+				requestPublic,
+				requestId
+			),
+		unwrapSubmissionKey: (
+			requestKey: number,
+			envelope: string,
+			requestId: string
+		) =>
+			run<number>('unwrapSubmissionKey', requestKey, envelope, requestId),
 		itemTemplates: () => run<TemplateJs[]>('itemTemplates'),
 		newItem: (type: string) => run<ItemJs>('newItem', type),
 		validateItem: (item: ItemJs) => run<void>('validateItem', item),
@@ -683,6 +730,7 @@ export function createCryptoApi(call: Call) {
 			),
 	};
 }
+export type CryptoApi = ReturnType<typeof createCryptoApi>;
 
 /// The block reader and writer of a worker (`fileStreams.ts`): a stream is
 /// an id until `fileStreamFinish` (which checks its end) or

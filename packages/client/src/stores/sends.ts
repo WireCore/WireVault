@@ -1,0 +1,279 @@
+import { defineStore } from 'pinia';
+import { ref } from 'vue';
+import { v4 } from 'uuid';
+import { cryptoApi as crypto } from '../crypto/cryptoApi';
+import { translate } from '../i18n';
+import { openStream, sealStream, sealedSize } from '../lib/attachmentApi';
+import * as api from '../lib/sendApi';
+import { toB64 } from '../lib/vaultApi';
+import { useItemsStore } from './items';
+import { useVaultStore } from './vault';
+
+/// What a new Send holds and how long it lives.
+export type NewSend = {
+	title: string;
+	text?: string;
+	file?: File;
+	expiresAt: Date;
+	maxViews?: number;
+	password?: string;
+	hideSender: boolean;
+};
+
+/// A submission's text goes into the note while it fits an item easily
+/// (fields take 65 536 characters); a longer one becomes an attachment.
+const NOTE_MAX_BYTES = 60_000;
+const utf8 = new TextEncoder();
+
+/// The own Sends and Reverse Send requests. Nothing here is secret: the
+/// server's records are sealed, and a Send's link key is never stored, so
+/// a Send's link (and its sealed title) is shown once, right after it was
+/// made.
+export const useSendsStore = defineStore('sends', () => {
+	const sends = ref<api.SendDto[]>([]);
+	const requests = ref<api.SendRequestDto[]>([]);
+	const proven = <T>(action: () => Promise<T>) =>
+		useVaultStore().withProof(action);
+	const release = (handle: number) =>
+		void crypto.releaseKey(handle).catch(() => {});
+
+	async function load() {
+		[sends.value, requests.value] = await Promise.all([
+			proven(api.listSends),
+			proven(api.listRequests),
+		]);
+	}
+
+	/// Seals and uploads a Send; returns its link (with the link key).
+	/// `SEND_TOO_LARGE` (with `limit`) before anything is sealed.
+	async function createSend(input: NewSend, progress?: (s: number) => void) {
+		const source = input.file ?? new Blob([input.text ?? '']);
+		const kind: api.SendKind = input.file ? 'file' : 'text';
+		const limit =
+			kind === 'file' ? await api.sendLimit() : api.MAX_TEXT_BYTES;
+		if (limit !== undefined && source.size > limit)
+			throw Object.assign(new Error('SEND_TOO_LARGE'), { limit });
+		const id = v4();
+		const linkKey = await crypto.newSendLinkKey();
+		const headers: Record<string, string> = {
+			'x-wirevault-send-kind': kind,
+			'x-wirevault-send-expires-at': input.expiresAt.toISOString(),
+			'x-wirevault-send-hide-sender': String(input.hideSender),
+		};
+		if (input.maxViews)
+			headers['x-wirevault-send-max-views'] = String(input.maxViews);
+		let passwordKey: number | undefined;
+		let key: number;
+		try {
+			if (input.password) {
+				const salt = globalThis.crypto.getRandomValues(
+					new Uint8Array(16)
+				);
+				const { m, t, p } = api.SEND_KDF;
+				passwordKey = await crypto.sendPasswordKey(
+					input.password,
+					salt,
+					m,
+					t,
+					p
+				);
+				headers['x-wirevault-send-kdf-salt'] = toB64(salt);
+				headers['x-wirevault-send-kdf-params'] = `${m},${t},${p}`;
+				headers['x-wirevault-send-proof'] = toB64(
+					await crypto.sendProof(linkKey, passwordKey)
+				);
+			}
+			key = await crypto.sendKey(linkKey, passwordKey);
+		} finally {
+			if (passwordKey !== undefined) release(passwordKey);
+		}
+		try {
+			headers['x-wirevault-send-meta'] = await api.sealMeta(
+				crypto,
+				key,
+				id,
+				{
+					title: input.title,
+					...(input.file && {
+						name: input.file.name,
+						type: input.file.type,
+					}),
+				}
+			);
+			const body = await sealStream(
+				crypto,
+				key,
+				id,
+				source.stream(),
+				source.size,
+				progress,
+				'send'
+			);
+			if (body.size !== sealedSize(source.size))
+				throw new Error('FILE_CHANGED');
+			const send = await api.retried(() =>
+				proven(() => api.putSend(id, body, headers))
+			);
+			sends.value = [send, ...sends.value.filter((s) => s.id !== id)];
+			return api.shareLink('s', id, linkKey);
+		} finally {
+			release(key);
+		}
+	}
+
+	async function deleteSend(id: string) {
+		await proven(() => api.deleteSend(id));
+		sends.value = sends.value.filter((s) => s.id !== id);
+	}
+
+	/// A request into `vaultId` (write access): its private key sealed under
+	/// the vault key on the server, its public key only in the link.
+	async function createRequest(
+		vaultId: string,
+		expiresAt: Date,
+		maxSubmissions: number
+	) {
+		const vaultKey = useItemsStore().vaultKey(vaultId);
+		if (!vaultKey) throw new Error('VAULT_NOT_FOUND');
+		const id = v4();
+		const pair = await crypto.newKeyPair();
+		try {
+			const body = {
+				id,
+				vaultId,
+				privateKey: await crypto.sealSendRequestKey(
+					vaultKey.handle,
+					pair.handle,
+					id
+				),
+				publicKeyHash: await api.publicKeyHash(pair.publicKey),
+				expiresAt: expiresAt.toISOString(),
+				maxSubmissions,
+			};
+			const request = await proven(() => api.createRequest(body));
+			requests.value = [request, ...requests.value];
+			return api.shareLink('r', id, pair.publicKey);
+		} finally {
+			release(pair.handle);
+		}
+	}
+
+	async function deleteRequest(id: string) {
+		await proven(() => api.deleteRequest(id));
+		requests.value = requests.value.filter((r) => r.id !== id);
+	}
+
+	/// Takes every waiting submission of `request` into its vault as a note
+	/// (a file as its attachment), then acknowledges it, which deletes it on
+	/// the server. A submission whose note already exists (the
+	/// acknowledgement failed before) is not made twice: the note carries
+	/// the submission id. Returns how many were taken.
+	async function intake(request: api.SendRequestDto) {
+		const items = useItemsStore();
+		const vaultKey = items.vaultKey(request.vaultId);
+		if (!vaultKey) throw new Error('VAULT_NOT_FOUND');
+		const requestKey = await crypto.openSendRequestKey(
+			vaultKey.handle,
+			request.privateKey,
+			request.id
+		);
+		let taken = 0;
+		try {
+			const list = await proven(() => api.listSubmissions(request.id));
+			for (const s of list) {
+				await takeOne(request, requestKey, s);
+				taken++;
+			}
+		} finally {
+			release(requestKey);
+			requests.value = requests.value.map((r) =>
+				r.id === request.id
+					? { ...r, pending: Math.max(0, r.pending - taken) }
+					: r
+			);
+		}
+		return taken;
+	}
+
+	async function takeOne(
+		request: api.SendRequestDto,
+		requestKey: number,
+		s: api.SubmissionDto
+	) {
+		const items = useItemsStore();
+		const key = await crypto.unwrapSubmissionKey(
+			requestKey,
+			s.key,
+			request.id
+		);
+		let file: { data: Blob; name: string } | undefined;
+		let text = '';
+		try {
+			const meta = await api.openMeta(crypto, key, s.meta, request.id);
+			const response = await proven(() =>
+				api.getSubmission(request.id, s.id)
+			);
+			const parts = await openStream(
+				crypto,
+				key,
+				request.id,
+				response.body!,
+				undefined,
+				'send'
+			);
+			if (meta.kind === 'file')
+				file = {
+					data: new Blob(parts, {
+						type: meta.type || 'application/octet-stream',
+					}),
+					name: meta.name || 'file',
+				};
+			else {
+				text = api.joinText(parts);
+				if (utf8.encode(text).length > NOTE_MAX_BYTES) {
+					file = {
+						data: new Blob([text], { type: 'text/plain' }),
+						name: 'text.txt',
+					};
+					text = '';
+				}
+			}
+		} finally {
+			release(key);
+		}
+
+		let entry = [...items.items.values()].find(
+			(e) => e.item.sendSubmission === s.id
+		);
+		if (!entry) {
+			const draft = await items.create('note', request.vaultId);
+			draft.item.title =
+				file?.name && file.name !== 'text.txt'
+					? file.name
+					: `${translate('send.intakeTitle')} ${new Date(s.createdAt).toLocaleString()}`;
+			draft.item.sendSubmission = s.id;
+			const notes = draft.item.sections
+				.flatMap((section) => section.fields)
+				.find((f) => f.id === 'notes');
+			if (notes) notes.value = text;
+			entry = await items.save(draft, draft.item);
+		}
+		// Waiting in the offline queue: not on the server yet.
+		if (items.pending.some((e) => e.itemId === entry.id))
+			throw new Error('INTAKE_PENDING');
+		if (file && !items.attachments.get(entry.id)?.length)
+			await items.uploadAttachment(entry.id, file.data, file.name);
+		await proven(() => api.ackSubmission(request.id, s.id));
+	}
+
+	return {
+		sends,
+		requests,
+		load,
+		createSend,
+		deleteSend,
+		createRequest,
+		deleteRequest,
+		intake,
+	};
+});
