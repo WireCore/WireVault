@@ -97,6 +97,10 @@ matches more than one item or vault: the error lists the candidates' ids,
 and the CLI never guesses. Use the id then (`wirevault item list` shows
 them).
 
+Items others shared with you are in the vault `shared`:
+`wv://shared/<item>/<field>`. A vault of yours named `shared` wins over it.
+They are read only in the CLI.
+
 ## Commands
 
 ```bash

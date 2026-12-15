@@ -641,7 +641,7 @@ pub fn edit(
     let base = base?;
     let vault = w
         .view
-        .vault(&dto.vault_id)
+        .item_vault(dto)
         .expect("an item's vault is in the view");
     can_write(&w.view, vault)?;
     let (version, _) = write_key(&w.view, vault)?;
@@ -741,7 +741,7 @@ pub fn delete(config: &Config, target: &str, yes: bool, forced: Option<Mode>) ->
     let (dto, item) = find(&w.view, target)?;
     let vault = w
         .view
-        .vault(&dto.vault_id)
+        .item_vault(dto)
         .expect("an item's vault is in the view");
     can_write(&w.view, vault)?;
     if !yes {
