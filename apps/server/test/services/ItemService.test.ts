@@ -120,6 +120,8 @@ test('purge only from trash (IT-TR), clears data and itemKey, deletes history, k
 		item({ deletedAt: new Date() })
 	);
 	prismaMock.item.updateMany.mockResolvedValue({ count: 1 });
+	// No attachments to drop.
+	prismaMock.$queryRaw.mockResolvedValue([]);
 	await purge('u', 'i1', 4);
 	const { data } = prismaMock.item.updateMany.mock.calls[0][0] as {
 		data: Record<string, unknown>;

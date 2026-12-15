@@ -11,6 +11,7 @@ import {
 	leaveTeams,
 	wrapsOutsideTeams,
 } from 'services/TeamService';
+import { deleteBlobs, dropVaultAttachments } from 'services/AttachmentService';
 import { exposeVaults, lockOrg } from 'services/VaultService';
 import { assertNotExpired } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
@@ -681,7 +682,8 @@ export async function roleChanged(
 
 /// The organisation cannot be deleted while it owns vaults other than its
 /// data vault (409 O-VE): the plugin deletes members and invitations before
-/// the vault foreign key would stop it. The data vault goes first.
+/// the vault foreign key would stop it. The data vault goes first, with the
+/// files of its attachments and the org's storage usage.
 export async function prepareOrgDelete(orgId: string) {
 	if (
 		(await prisma.vault.count({
@@ -692,7 +694,25 @@ export async function prepareOrgDelete(orgId: string) {
 	}
 	// Not in one transaction with the plugin's delete: if that fails now, the
 	// data vault is gone already (accepted; the foreign key is Restrict).
-	await prisma.vault.deleteMany({ where: { dataFor: orgId } });
+	const blobIds = await prisma.$transaction(async (tx) => {
+		const vaults = await tx.$queryRaw<
+			{
+				id: string;
+				ownerUserId: string | null;
+				ownerOrgId: string | null;
+			}[]
+		>`SELECT id, ownerUserId, ownerOrgId FROM Vault WHERE dataFor = ${orgId} FOR UPDATE`;
+		const dropped = [];
+		for (const vault of vaults) {
+			dropped.push(...(await dropVaultAttachments(tx, vault)));
+		}
+		await tx.vault.deleteMany({ where: { dataFor: orgId } });
+		await tx.storageUsage.deleteMany({
+			where: { ownerType: 'org', ownerId: orgId },
+		});
+		return dropped;
+	});
+	await deleteBlobs(blobIds);
 }
 
 export async function listMembers(userId: string, orgId: string) {

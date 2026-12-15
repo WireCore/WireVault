@@ -1,4 +1,5 @@
 import prisma from 'database';
+import { deleteBlobs, dropVaultAttachments } from 'services/AttachmentService';
 import { authRequest, record } from 'services/AuditService';
 import { lockProvenKey, lockUserKey } from 'services/KeyService';
 import { isManager, requireMember } from 'services/OrgService';
@@ -604,7 +605,7 @@ export async function remove(
 	const { orgId } = access;
 	const mustBeEmpty = !(withItems && access.vault.ownerUserId === userId);
 	const request = authRequest.getStore();
-	await prisma.$transaction(async (tx) => {
+	const blobIds = await prisma.$transaction(async (tx) => {
 		// The org lock first, as in `create`: a policy switched on meanwhile
 		// cannot ask for an org grant on the vault going away. For a private
 		// vault the account key row, in the order of a key rotation.
@@ -627,6 +628,8 @@ export async function remove(
 		) {
 			throw new HttpError(409, ErrorCodes.VAULT_NOT_EMPTY);
 		}
+		// The cascade would leave their files and usage behind.
+		const dropped = await dropVaultAttachments(tx, access.vault);
 		const { count } = await tx.vault.deleteMany({
 			where: { id, revision },
 		});
@@ -642,5 +645,7 @@ export async function remove(
 				request,
 			});
 		}
+		return dropped;
 	});
+	await deleteBlobs(blobIds);
 }

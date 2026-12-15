@@ -410,7 +410,8 @@ comes with the desktop app); the web app keeps nothing offline.
 
 - `vaults[]`: `{ id, name, keyVersion, revision, role, grant: { envelope,
 keyVersion }, travelSafe, approvalRequired }`.
-- `items[]`: the item row (`data` and `itemKey` are `null` for a tombstone).
+- `items[]`: the item row (`data` and `itemKey` are `null` for a tombstone)
+  with its `attachments` (phase 6, [Attachment routes](#attachment-routes)).
 - `folders[]`: `{ id, parentId, name, revision, deletedAt }`.
 - `metas[]`: `{ itemId, data, revision }`.
 
@@ -1208,14 +1209,14 @@ or the creator's own membership key is stale are `409 RO-ORD`; the client skips 
 
 **Vault rotation N to N+1**
 
-| Method | Path                            | Who    | Body                                                                                         | Success                                    |
-| ------ | ------------------------------- | ------ | -------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| GET    | `/vaults/:id/rotation`          | manage | none                                                                                         | `200` see below                            |
-| POST   | `/vaults/:id/rotation`          | manage | `{ fromVersion, toVersion, name?, link?, grants? }`                                          | `204`                                      |
-| GET    | `/vaults/:id/rotation/items`    | write  | query `limit` (50), `after`                                                                  | `200` the pending items with their history |
-| POST   | `/vaults/:id/rotation/items`    | write  | `{ items: [{ id, revision, vaultKeyVersion, itemKey?, itemKeyVersion?, data?, history? }] }` | `200 { conflicts, remaining }`             |
-| PUT    | `/vaults/:id/rotation/grants`   | manage | `{ toVersion, grants }`                                                                      | `204`                                      |
-| POST   | `/vaults/:id/rotation/complete` | manage | `{ toVersion }`                                                                              | `204`                                      |
+| Method | Path                            | Who    | Body                                                                                                       | Success                                    |
+| ------ | ------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| GET    | `/vaults/:id/rotation`          | manage | none                                                                                                       | `200` see below                            |
+| POST   | `/vaults/:id/rotation`          | manage | `{ fromVersion, toVersion, name?, link?, grants? }`                                                        | `204`                                      |
+| GET    | `/vaults/:id/rotation/items`    | write  | query `limit` (50), `after`                                                                                | `200` the pending items with their history |
+| POST   | `/vaults/:id/rotation/items`    | write  | `{ items: [{ id, revision, vaultKeyVersion, itemKey?, itemKeyVersion?, data?, history?, attachments? }] }` | `200 { conflicts, remaining }`             |
+| PUT    | `/vaults/:id/rotation/grants`   | manage | `{ toVersion, grants }`                                                                                    | `204`                                      |
+| POST   | `/vaults/:id/rotation/complete` | manage | `{ toVersion }`                                                                                            | `204`                                      |
 
 `GET /vaults/:id/rotation` answers `{ fromVersion, toVersion, rotating: null |
 { by, heartbeatAt, link }, keyStale, name, recipients: [{ granteeType,
@@ -1241,7 +1242,8 @@ Order of a fresh rotation:
    `vaultKeyVersion` must be `toVersion` (`409 RO-VER`); the history must be
    exactly the stored revisions (`400 V-IP`); an item whose `revision` changed
    is in `conflicts` and is retried after a sync. The batch body is limited to
-   4 MiB (`413`).
+   4 MiB (`413`). Attachment metadata comes along re-sealed (phase 6,
+   [Attachment routes](#attachment-routes)): `409 RO-ATT` if one is missing.
 5. When `remaining` is 0, `POST complete`: `409 RO-INC` while items remain,
    `409 RO-SET` if a grantee has no grant at `toVersion` (fill them with
    `PUT rotation/grants`, idempotent, full set). It deletes every grant of an
@@ -3704,6 +3706,66 @@ kind, objectId)`): `push(block)` takes the next whole sealed block (cut
   `reseal_attachment_meta`; `core-wasm` `sealAttachmentMeta`,
   `openAttachmentMeta` (the file key behind a handle), `resealAttachmentMeta`.
 
+#### Attachment routes
+
+Rights are those on the item: reading needs `read`, uploading and deleting
+`write` on its vault. An item the caller cannot read (no grant, purged, or
+not there) is `404 IT-NF` on all three, whether the attachment exists or not;
+`read` where `write` is needed is `403 A-NATR`. Writes on an org data vault
+item need an owner or admin (`403 DV-ROLE`), and a suspended WireCloud scope
+refuses them as for items.
+
+| Method | Path                                    | Body                                                    | Success                                                        | Errors                                                                                       |
+| ------ | --------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| PUT    | `/api/v1/items/:itemId/attachments/:id` | the sealed file (`application/octet-stream`), see below | `201 { id, size, meta, itemKeyVersion, createdAt }`            | `411 V-IP`, `413 SN-SIZE`, `409 SN-QUOTA`/`AT-EX`/`AT-LIM`/`RO-VER`, `400 V-IP`, `404 IT-NF` |
+| GET    | `/api/v1/items/:itemId/attachments/:id` | none                                                    | `200` the sealed file, `application/octet-stream`, with length | `404 IT-NF`/`AT-NF`                                                                          |
+| DELETE | `/api/v1/items/:itemId/attachments/:id` | none                                                    | `204`                                                          | `404 IT-NF`/`AT-NF`, `403 A-NATR`                                                            |
+
+- **Upload.** `:id` is a new UUIDv7 chosen by the client, the object id of
+  the block stream and of the metadata AAD. The body is the raw block stream,
+  sent in one request; the metadata goes in headers, so the upload is a
+  single request:
+    - `Content-Type: application/octet-stream` (otherwise `415 V-IP`);
+    - `Content-Length` is required: without it (also chunked) `411 V-IP`.
+      Above the file limit (`attachmentMaxFileBytes` plaintext plus 40 bytes
+      per started 1 MiB block, see `GET /api/v1/admin/settings/storage`) the
+      answer is `413 SN-SIZE` before the body is read. A body longer than
+      declared resets the connection; a body shorter than 40 bytes is
+      `400 V-IP`;
+    - `X-WireVault-Attachment-Meta`: the sealed metadata (`wv1.xc20p`, at
+      most 2048 characters; else `400 V-IP`);
+    - `X-WireVault-Item-Key-Version`: the item key version it is sealed
+      under. It must be the item's current one, and the item must be on the
+      vault's current key version (during a rotation: rotate the item
+      first), otherwise `409 RO-VER`.
+- An existing `:id` is `409 AT-EX`: there is no replace, a changed file is a
+  new attachment (the client deletes the old one). At most 100 attachments per
+  item (`409 AT-LIM`).
+- **Quota.** The stored (sealed) bytes count against the owner of the vault:
+  the account for a private vault, the organisation for an org vault.
+  `409 SN-QUOTA` if the upload would pass it; nothing is stored then.
+- **Download.** The stream as stored, with `Content-Length`. Open it with the
+  block reader and keep the plaintext only after `finish()` (see
+  [Sealed files](#sealed-files-blocks)).
+- Uploading or deleting an attachment does not change the item's revision.
+  The trash keeps attachments (they stay readable); the permanent delete,
+  deleting a vault with its items and deleting an organisation (its data
+  vault) delete them with their files. The server removes files without a
+  record and records without a file once they are an hour old.
+- **Sync.** Every item in `GET /api/v1/sync` carries `attachments: [{ id,
+size, meta, itemKeyVersion, createdAt }]`, oldest first (empty for a
+  tombstone). History versions (`ItemHistory`) have no attachments.
+- **Rotation.** `GET /vaults/:id/rotation/items` lists each pending item's
+  `attachments: [{ id, meta, itemKeyVersion }]`. A live item in `POST
+rotation/items` must carry `attachments` with exactly these ids, each
+  `meta` re-sealed under the new item key (`resealAttachmentMeta`) and
+  `itemKeyVersion` equal to the item's new one (`400 V-IP` otherwise). An
+  attachment left out or unknown (one uploaded or deleted since the page was
+  read) refuses the whole batch with `409 RO-ATT { itemId }`: read the page
+  again and retry. The files are never rewritten.
+- Audit: `item.attachment.create` and `item.attachment.delete` with item id,
+  attachment id and size (never the metadata).
+
 ### Item grants
 
 - The item key wrapped from the sharer's key to the recipient's key with the
@@ -3948,43 +4010,47 @@ requests per minute and user.
 
 ## Errors
 
-| Code                    | HTTP          | Meaning                                                                                                                                   |
-| ----------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `NF`                    | 404           | Not found                                                                                                                                 |
-| `V-IP`                  | 400, 413, 415 | Invalid payload (schema, base64, KDF bounds; `detail` says what), a body too large (413) or of a type the server does not take (415)      |
-| `RL`                    | 429           | Rate limited (`detail` says when to retry)                                                                                                |
-| `A-NA`                  | 401           | Not signed in                                                                                                                             |
-| `A-NATR`                | 403           | Signed in, but not allowed (not the instance admin)                                                                                       |
-| `A-RA`                  | 403           | Session too old for this change: ask for the login password, sign in again, retry                                                         |
-| `A-PK`                  | 403           | Password sign-in refused: this account signs in with a passkey (no session)                                                               |
-| `A-OFF`                 | 403           | This better-auth route is switched off (`change-password`, `get-totp-uri`, `list-sessions`, `revoke-session(s)`, `revoke-other-sessions`) |
-| `A-2FA`                 | 403           | The instance requires a second factor and this account has none                                                                           |
-| `A-2FS`                 | 409           | An admin without his own second factor cannot require it for everyone                                                                     |
-| `A-2FL`                 | 403           | The last second factor cannot be removed while it is required                                                                             |
-| `K-NF`                  | 404           | No keys for this account yet / no such recovery wrap                                                                                      |
-| `K-EX`                  | 409           | Keys exist already                                                                                                                        |
-| `K-PR`                  | 403           | This session has not proven possession of the key yet                                                                                     |
-| `K-PF`                  | 403           | Proof failed: wrong tag, expired, used or foreign challenge                                                                               |
-| `VA-NF`                 | 404           | No such vault, or no active grant on it                                                                                                   |
-| `VA-NE`                 | 409           | Vault is not empty (items that are not purged)                                                                                            |
-| `VA-EX`                 | 409           | A vault with this id exists already                                                                                                       |
-| `IT-NF`                 | 404           | No such item (or purged), or no grant on its vault                                                                                        |
-| `IT-EX`                 | 409           | An item with this id exists already                                                                                                       |
-| `IT-TR`                 | 409           | Only an item in the trash can be deleted for good                                                                                         |
-| `F-NF`                  | 404           | No such folder                                                                                                                            |
-| `F-EX`                  | 409           | A folder with this id exists already                                                                                                      |
-| `F-CY`                  | 400           | The move would put a folder into itself or its own subfolders                                                                             |
-| `S-PR`                  | 428           | `If-Match` header missing                                                                                                                 |
-| `S-CF`                  | 409           | Revision stale; the body carries `current`                                                                                                |
-| `I-RQ`                  | 403           | Registration needs an invitation                                                                                                          |
-| `I-IV`                  | 403           | Invitation invalid, expired or already used                                                                                               |
-| `I-EM`                  | 403           | Invitation was issued for another email address                                                                                           |
-| `R-BUSY`                | 503           | Registration is busy, retry shortly                                                                                                       |
-| `B-UP`, `B-OFF`, `B-NF` | 502, 503, 404 | Leak check: upstream failed, switched off, no such range                                                                                  |
-| `DC-CODE`               | 400           | Desktop connect code unknown, expired, used or the verifier does not match; the code is used up either way                                |
-| `SN-SIZE`               | 413           | File larger than the instance limit (Send or attachment), see `GET /api/v1/admin/settings/storage`                                        |
-| `SN-QUOTA`              | 409           | The file would pass the storage quota of the account (Send) or of the account or organisation (attachments)                               |
-| `INTERNAL`              | 500           | Unexpected; no details on the wire                                                                                                        |
+| Code                    | HTTP               | Meaning                                                                                                                                                                            |
+| ----------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NF`                    | 404                | Not found                                                                                                                                                                          |
+| `V-IP`                  | 400, 411, 413, 415 | Invalid payload (schema, base64, KDF bounds; `detail` says what), a file upload without `Content-Length` (411), a body too large (413) or of a type the server does not take (415) |
+| `RL`                    | 429                | Rate limited (`detail` says when to retry)                                                                                                                                         |
+| `A-NA`                  | 401                | Not signed in                                                                                                                                                                      |
+| `A-NATR`                | 403                | Signed in, but not allowed (not the instance admin)                                                                                                                                |
+| `A-RA`                  | 403                | Session too old for this change: ask for the login password, sign in again, retry                                                                                                  |
+| `A-PK`                  | 403                | Password sign-in refused: this account signs in with a passkey (no session)                                                                                                        |
+| `A-OFF`                 | 403                | This better-auth route is switched off (`change-password`, `get-totp-uri`, `list-sessions`, `revoke-session(s)`, `revoke-other-sessions`)                                          |
+| `A-2FA`                 | 403                | The instance requires a second factor and this account has none                                                                                                                    |
+| `A-2FS`                 | 409                | An admin without his own second factor cannot require it for everyone                                                                                                              |
+| `A-2FL`                 | 403                | The last second factor cannot be removed while it is required                                                                                                                      |
+| `K-NF`                  | 404                | No keys for this account yet / no such recovery wrap                                                                                                                               |
+| `K-EX`                  | 409                | Keys exist already                                                                                                                                                                 |
+| `K-PR`                  | 403                | This session has not proven possession of the key yet                                                                                                                              |
+| `K-PF`                  | 403                | Proof failed: wrong tag, expired, used or foreign challenge                                                                                                                        |
+| `VA-NF`                 | 404                | No such vault, or no active grant on it                                                                                                                                            |
+| `VA-NE`                 | 409                | Vault is not empty (items that are not purged)                                                                                                                                     |
+| `VA-EX`                 | 409                | A vault with this id exists already                                                                                                                                                |
+| `IT-NF`                 | 404                | No such item (or purged), or no grant on its vault                                                                                                                                 |
+| `IT-EX`                 | 409                | An item with this id exists already                                                                                                                                                |
+| `IT-TR`                 | 409                | Only an item in the trash can be deleted for good                                                                                                                                  |
+| `F-NF`                  | 404                | No such folder                                                                                                                                                                     |
+| `F-EX`                  | 409                | A folder with this id exists already                                                                                                                                               |
+| `F-CY`                  | 400                | The move would put a folder into itself or its own subfolders                                                                                                                      |
+| `S-PR`                  | 428                | `If-Match` header missing                                                                                                                                                          |
+| `S-CF`                  | 409                | Revision stale; the body carries `current`                                                                                                                                         |
+| `I-RQ`                  | 403                | Registration needs an invitation                                                                                                                                                   |
+| `I-IV`                  | 403                | Invitation invalid, expired or already used                                                                                                                                        |
+| `I-EM`                  | 403                | Invitation was issued for another email address                                                                                                                                    |
+| `R-BUSY`                | 503                | Registration is busy, retry shortly                                                                                                                                                |
+| `B-UP`, `B-OFF`, `B-NF` | 502, 503, 404      | Leak check: upstream failed, switched off, no such range                                                                                                                           |
+| `DC-CODE`               | 400                | Desktop connect code unknown, expired, used or the verifier does not match; the code is used up either way                                                                         |
+| `SN-SIZE`               | 413                | File larger than the instance limit (Send or attachment), see `GET /api/v1/admin/settings/storage`                                                                                 |
+| `SN-QUOTA`              | 409                | The file would pass the storage quota of the account (Send) or of the account or organisation (attachments)                                                                        |
+| `AT-NF`                 | 404                | No such attachment on this (readable) item                                                                                                                                         |
+| `AT-EX`                 | 409                | An attachment with this id exists already                                                                                                                                          |
+| `AT-LIM`                | 409                | The item has 100 attachments already                                                                                                                                               |
+| `RO-ATT`                | 409                | A rotation batch does not name exactly the item's attachments (`itemId`): read the pending page again                                                                              |
+| `INTERNAL`              | 500                | Unexpected; no details on the wire                                                                                                                                                 |
 
 Client-side errors of the core, worth mapping to the user: `Decrypt` (wrong
 password, wrong code, or altered data: indistinguishable on purpose),

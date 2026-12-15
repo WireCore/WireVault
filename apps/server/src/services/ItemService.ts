@@ -12,6 +12,7 @@ import {
 } from './VaultService';
 import { assertLimit, assertWritable, scopeOf } from './WireCloudPlanService';
 import { Prisma } from '../generated/prisma/client';
+import { deleteBlobs, dropAttachments, ownerOf } from './AttachmentService';
 
 const HISTORY_MAX = 100;
 /// Data plus history of one item, in bytes (base64 text): any item fits alone
@@ -52,7 +53,7 @@ export async function asItemNotFound<T>(run: () => Promise<T>) {
 /// The item for a user who holds `need` on its vault, with that access. A
 /// missing item, a tombstone and a vault without grant all look the same:
 /// 404 IT-NF.
-async function load(userId: string, id: string, need: Role) {
+export async function load(userId: string, id: string, need: Role) {
 	const item = await prisma.item.findUnique({ where: { id } });
 	if (!item || item.purgedAt) throw notFound();
 	const access = await asItemNotFound(() =>
@@ -204,24 +205,34 @@ export const trash = (userId: string, id: string, revision: number) =>
 export const restore = (userId: string, id: string, revision: number) =>
 	change(userId, id, revision, 'write', { deletedAt: null }, undefined, true);
 
-/// Only from the trash. Leaves a tombstone: no data, no key, no history.
+/// Only from the trash. Leaves a tombstone: no data, no key, no history, no
+/// attachments (their files go after the commit).
 export async function purge(userId: string, id: string, revision: number) {
 	const { item } = await load(userId, id, 'write');
 	if (!item.deletedAt) throw new HttpError(409, ErrorCodes.ITEM_NOT_TRASHED);
-	return change(
+	let blobIds: string[] = [];
+	const result = await change(
 		userId,
 		id,
 		revision,
 		'write',
 		{ data: null, itemKey: null, purgedAt: new Date() },
-		async (tx) => {
+		async (tx, _item, fresh) => {
 			await tx.itemHistory.deleteMany({ where: { itemId: id } });
 			// Per-user metadata of a purged item is dead weight.
 			await tx.itemUserMeta.deleteMany({ where: { itemId: id } });
 			// Its org collection assignment too.
 			await tx.itemOrgMeta.deleteMany({ where: { itemId: id } });
+			// Last: it releases the owner's storage usage.
+			blobIds = await dropAttachments(
+				tx,
+				Prisma.sql`itemId = ${id}`,
+				ownerOf(fresh.vault)
+			);
 		}
 	);
+	await deleteBlobs(blobIds);
+	return result;
 }
 
 export async function history(userId: string, id: string) {

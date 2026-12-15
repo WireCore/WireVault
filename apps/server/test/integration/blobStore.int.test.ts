@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -174,4 +174,45 @@ describe.each(drivers)('blob store %s', (_name, enabled, make) => {
 			}
 		}
 	);
+
+	test.skipIf(!enabled)(
+		'list names the blobs written before a time',
+		async () => {
+			const { store } = await make();
+			const { id } = await store.put(source(bytes(10, 1)), MiB);
+			const listed = async (before: Date) => {
+				const ids: string[] = [];
+				for await (const found of store.list(before)) ids.push(found);
+				return ids;
+			};
+			expect(await listed(new Date(Date.now() + 60_000))).toContain(id);
+			expect(await listed(new Date(Date.now() - 60_000))).not.toContain(
+				id
+			);
+			await store.delete(id);
+			expect(await listed(new Date(Date.now() + 60_000))).not.toContain(
+				id
+			);
+		}
+	);
+});
+
+test('fs list removes temp files older than the time, not younger ones', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'wv-blob-'));
+	const store = await fsStore(root);
+	const { id } = await store.put(source(bytes(10, 1)), MiB);
+	const dir = join(root, id.slice(0, 2), id.slice(2, 4));
+	const temp = join(
+		dir,
+		`${id.slice(0, 4)}aaaa-0000-4000-8000-000000000000.tmp`
+	);
+	writeFileSync(temp, 'partial');
+	const drain = async (before: Date) => {
+		for await (const _ of store.list(before)) void _;
+	};
+	await drain(new Date(Date.now() - 60_000));
+	expect(existsSync(temp)).toBe(true);
+	await drain(new Date(Date.now() + 60_000));
+	expect(existsSync(temp)).toBe(false);
+	expect(readdirSync(dir)).toEqual([id]);
 });

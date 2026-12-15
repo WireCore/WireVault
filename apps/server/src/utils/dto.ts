@@ -89,6 +89,21 @@ export const itemDto = (i: {
 	editedAt: i.editedAt,
 });
 
+/// An attachment record; the file itself comes from its own route.
+export const attachmentDto = (a: {
+	id: string;
+	size: number;
+	meta: string;
+	itemKeyVersion: number;
+	createdAt: Date;
+}) => ({
+	id: a.id,
+	size: a.size,
+	meta: a.meta,
+	itemKeyVersion: a.itemKeyVersion,
+	createdAt: a.createdAt,
+});
+
 export const folderDto = (f: {
 	id: string;
 	parentId: string | null;

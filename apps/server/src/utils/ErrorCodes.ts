@@ -81,6 +81,7 @@ export enum ErrorCodes {
 	ROTATION_RUNNING = 'RO-RUN',
 	ROTATION_INCOMPLETE = 'RO-INC',
 	ROTATION_ORDER = 'RO-ORD',
+	ROTATION_ATTACHMENTS = 'RO-ATT',
 	// Account recovery
 	RECOVERY_OFF = 'RC-OFF',
 	RECOVERY_NEEDS_D36 = 'RC-D36',
@@ -112,4 +113,8 @@ export enum ErrorCodes {
 	// File store (Send, attachments)
 	SEND_SIZE = 'SN-SIZE',
 	SEND_QUOTA = 'SN-QUOTA',
+	// Attachments
+	ATTACHMENT_NOT_FOUND = 'AT-NF',
+	ATTACHMENT_EXISTS = 'AT-EX',
+	ATTACHMENT_LIMIT = 'AT-LIM',
 }

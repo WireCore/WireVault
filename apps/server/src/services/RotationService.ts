@@ -39,6 +39,7 @@ export type RotationItem = {
 		revision: number;
 		dropped?: true;
 	};
+	attachments?: { id: string; meta: string; itemKeyVersion: number }[];
 };
 
 const refused = (code: ErrorCodes, body?: object) =>
@@ -371,6 +372,9 @@ export function rotateItems(
 				conflicts.push(e.id);
 				continue;
 			}
+			// Under the item lock just taken: an upload committed meanwhile
+			// is seen here, one waiting comes after.
+			if (live) await resealAttachments(tx, e);
 			for (const h of live ? e.history! : []) {
 				await tx.itemHistory.update({
 					where: {
@@ -413,6 +417,30 @@ export function rotateItems(
 	});
 }
 
+/// Every attachment of the item with its metadata under the new item key:
+/// 409 RO-ATT with `{ itemId }` unless the entry names exactly the stored
+/// attachments (one uploaded or deleted since the client's page; it reads
+/// the page again). The files stay as they are.
+async function resealAttachments(tx: Tx, e: RotationItem) {
+	const stored = await tx.$queryRaw<
+		{ id: string }[]
+	>`SELECT id FROM Attachment WHERE itemId = ${e.id} FOR UPDATE`;
+	const given = new Set(e.attachments?.map((a) => a.id));
+	if (
+		given.size !== (e.attachments?.length ?? 0) ||
+		given.size !== stored.length ||
+		!stored.every((a) => given.has(a.id))
+	) {
+		throw refused(ErrorCodes.ROTATION_ATTACHMENTS, { itemId: e.id });
+	}
+	for (const a of e.attachments ?? []) {
+		await tx.attachment.update({
+			where: { id: a.id },
+			data: { meta: a.meta, itemKeyVersion: a.itemKeyVersion },
+		});
+	}
+}
+
 /// 400 V-IP unless a live item's entry has its key and data, and a history
 /// of exactly the stored revisions, all (and its org meta, unless dropped)
 /// under the new item key.
@@ -427,6 +455,7 @@ function assertComplete(e: RotationItem, stored: { revision: number }[]) {
 		given.size !== stored.length ||
 		!stored.every((h) => given.has(h.revision)) ||
 		e.history.some((h) => h.itemKeyVersion !== e.itemKeyVersion) ||
+		e.attachments?.some((a) => a.itemKeyVersion !== e.itemKeyVersion) ||
 		(e.orgMeta &&
 			(e.orgMeta.dropped
 				? e.orgMeta.data !== undefined
@@ -530,6 +559,8 @@ export function complete(
 /// 50 items and `PAGE_BYTES`. `next` is the id to continue after, null on
 /// the last page. An org meta is always on its item's key version (both
 /// writes check it under the org lock), so it never makes an item pending.
+/// The attachments come with their metadata (to be re-sealed, see
+/// `resealAttachments`).
 export async function pendingItems(
 	userId: string,
 	vaultId: string,
@@ -541,6 +572,8 @@ export async function pendingItems(
 	const rows = await prisma.$queryRaw<{ id: string; size: bigint }[]>`
 		SELECT i.id, LENGTH(i.data) + COALESCE((
 			SELECT SUM(LENGTH(h.data)) FROM ItemHistory h WHERE h.itemId = i.id
+		), 0) + COALESCE((
+			SELECT SUM(LENGTH(a.meta)) FROM Attachment a WHERE a.itemId = i.id
 		), 0) AS size
 		FROM Item i
 		WHERE i.vaultId = ${vaultId} AND i.purgedAt IS NULL AND i.id > ${after}
@@ -556,7 +589,11 @@ export async function pendingItems(
 	const items = await prisma.item.findMany({
 		where: { id: { in: page.map((r) => r.id) } },
 		orderBy: { id: 'asc' },
-		include: { history: { orderBy: { revision: 'asc' } }, orgMeta: true },
+		include: {
+			history: { orderBy: { revision: 'asc' } },
+			orgMeta: true,
+			attachments: { orderBy: { createdAt: 'asc' } },
+		},
 	});
 	return {
 		items: items.map((i) => ({
@@ -578,6 +615,11 @@ export async function pendingItems(
 				itemKeyVersion: i.orgMeta.itemKeyVersion,
 				revision: i.orgMeta.revision,
 			},
+			attachments: i.attachments.map((a) => ({
+				id: a.id,
+				meta: a.meta,
+				itemKeyVersion: a.itemKeyVersion,
+			})),
 		})),
 		next: page.length < rows.length ? page.at(-1)!.id : null,
 	};

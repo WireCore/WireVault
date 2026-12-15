@@ -72,6 +72,16 @@ const item = objectOf(
 			},
 			['revision']
 		),
+		// Every attachment of the item, its metadata under the new item key.
+		attachments: {
+			type: 'array',
+			maxItems: 100,
+			items: objectOf({
+				id,
+				meta: sealed(2048),
+				itemKeyVersion: version,
+			}),
+		},
 	},
 	['id', 'revision', 'vaultKeyVersion']
 );

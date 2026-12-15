@@ -4,7 +4,13 @@ import { parseLimits } from 'lib/wirecloud';
 import { activeManager, isManager, managed } from 'services/OrgService';
 import { ensureAllMembersTeam } from 'services/TeamService';
 import { notExpired, readOnlyUntil } from 'services/WireCloudPlanService';
-import { folderDto, itemDto, metaDto, orgMetaDto } from 'utils/dto';
+import {
+	attachmentDto,
+	folderDto,
+	itemDto,
+	metaDto,
+	orgMetaDto,
+} from 'utils/dto';
 import { toBase64 } from 'utils/http';
 import { listForUser, lockOrg } from './VaultService';
 
@@ -13,7 +19,10 @@ export async function sync(userId: string) {
 	const vaults = await listForUser(userId);
 	const vaultIds = vaults.map((v) => v.id);
 	const [items, folders, metas, orgMetas, orgs] = await Promise.all([
-		prisma.item.findMany({ where: { vaultId: { in: vaultIds } } }),
+		prisma.item.findMany({
+			where: { vaultId: { in: vaultIds } },
+			include: { attachments: { orderBy: { createdAt: 'asc' } } },
+		}),
 		prisma.folder.findMany({ where: { userId } }),
 		prisma.itemUserMeta.findMany({
 			where: { userId, item: { vaultId: { in: vaultIds } } },
@@ -25,7 +34,10 @@ export async function sync(userId: string) {
 	]);
 	return {
 		vaults,
-		items: items.map(itemDto),
+		items: items.map((i) => ({
+			...itemDto(i),
+			attachments: i.attachments.map(attachmentDto),
+		})),
 		folders: folders.map(folderDto),
 		metas: metas.map(metaDto),
 		orgMetas: orgMetas.map(orgMetaDto),

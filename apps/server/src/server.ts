@@ -20,6 +20,16 @@ const start = async () => {
 
 	await app.listen({ port: SERVER_PORT, host: SERVER_HOST });
 
+	// Attachment files without a record and records without a file: now and
+	// once a day.
+	const { sweepAttachments } = await import('./services/AttachmentService');
+	const sweep = () =>
+		void sweepAttachments().catch((error: unknown) =>
+			app.log.error(error, 'attachment sweep failed')
+		);
+	sweep();
+	setInterval(sweep, 86_400_000).unref();
+
 	// The end of WireCloud's read-only time: now and once a day (and after
 	// every snapshot).
 	if (isWireCloud()) {
