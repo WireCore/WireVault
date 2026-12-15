@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig } from 'vitest/config';
 import { assertTestDatabase } from './test/helpers/testDatabase';
 
@@ -15,6 +17,9 @@ export default defineConfig({
 			PUBLIC_URL: 'https://vault.example.com',
 			BETTER_AUTH_SECRET: 'integration-test-secret-0123456789abcdef',
 			REGISTRATION: 'invite',
+			// The file store of the test app (the default /data/files does
+			// not exist here).
+			STORAGE_PATH: join(tmpdir(), 'wirevault-test-files'),
 		},
 		testTimeout: 30_000,
 		hookTimeout: 30_000,

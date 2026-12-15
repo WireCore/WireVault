@@ -1,0 +1,84 @@
+// Every path is STORAGE_PATH plus a validated UUIDv4 (`path`).
+/* eslint-disable security/detect-non-literal-fs-filename */
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, mkdir, open, rename, rm, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { Readable } from 'node:stream';
+import { ConfigError } from 'lib/config';
+import {
+	assertBlobId,
+	BlobNotFoundError,
+	BlobTooLargeError,
+	type BlobStore,
+} from './index';
+
+const notFound = (error: unknown): never => {
+	throw (error as { code?: string }).code === 'ENOENT'
+		? new BlobNotFoundError()
+		: error;
+};
+
+/// Blobs as files below `root`, fanned out by the first four hex digits
+/// (`ab/cd/<uuid>`), files 0600 and directories 0700. A write goes to a temp
+/// file in the target directory, is fsynced and then renamed: a blob is
+/// either complete or not there. Fails with a `ConfigError` if `root` cannot
+/// be created or written.
+export async function fsStore(root: string): Promise<BlobStore> {
+	try {
+		await mkdir(root, { recursive: true, mode: 0o700 });
+		await access(root, constants.W_OK | constants.X_OK);
+	} catch {
+		throw new ConfigError(`STORAGE_PATH ${root} is not writable`);
+	}
+
+	const path = (id: string) => {
+		assertBlobId(id);
+		return join(root, id.slice(0, 2), id.slice(2, 4), id);
+	};
+
+	return {
+		async put(stream: Readable, maxBytes: number) {
+			const id = randomUUID();
+			const file = path(id);
+			const dir = dirname(file);
+			await mkdir(dir, { recursive: true, mode: 0o700 });
+			// shortcut: a crash mid-write leaves the `.tmp` file behind; add a
+			// sweep at start if that ever piles up.
+			const temp = `${file}.tmp`;
+			const handle = await open(temp, 'wx', 0o600);
+			let size = 0;
+			try {
+				for await (const chunk of stream as AsyncIterable<Buffer>) {
+					size += chunk.length;
+					if (size > maxBytes) throw new BlobTooLargeError();
+					await handle.write(chunk);
+				}
+				await handle.sync();
+				await handle.close();
+				await rename(temp, file);
+			} catch (error) {
+				await handle.close().catch(() => {});
+				await rm(temp, { force: true });
+				throw error;
+			}
+			// The rename itself must survive a crash too.
+			const dirHandle = await open(dir, 'r');
+			await dirHandle.sync().finally(() => dirHandle.close());
+			return { id, size };
+		},
+
+		async get(id: string) {
+			const handle = await open(path(id), 'r').catch(notFound);
+			return handle.createReadStream();
+		},
+
+		async delete(id: string) {
+			await rm(path(id), { force: true });
+		},
+
+		async size(id: string) {
+			return (await stat(path(id)).catch(notFound)).size;
+		},
+	};
+}

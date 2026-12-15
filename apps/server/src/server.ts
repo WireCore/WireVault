@@ -1,10 +1,13 @@
 import app from './index';
 import { SERVER_HOST, SERVER_PORT, isWireCloud } from 'globals';
 import { assertConfig, ConfigError, startupLine } from 'lib/config';
+import { initBlobStore } from 'lib/storage';
 
 const start = async () => {
 	assertConfig();
 	app.log.info(startupLine());
+	// Fails fast on a STORAGE_PATH that cannot be written.
+	await initBlobStore();
 	// Loaded only now: the routes pull in better-auth, which must not see a
 	// missing secret before `assertConfig` has named it.
 	const { default: router } = await import('./config/routes');

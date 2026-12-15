@@ -84,6 +84,10 @@ COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY --from=builder /app/apps/web/dist ./web
 COPY .docker/prod/docker-entrypoint.sh .docker/prod/healthcheck.mjs ./
 
+# The file store (STORAGE_PATH): it must belong to node before the volume is
+# mounted, or the volume starts root-owned and the server refuses to start.
+RUN mkdir -p /data/files && chown node:node /data/files && chmod 700 /data/files
+
 # Runs as `node`, not root. Port 80 (the default) is below 1024, so node gets
 # the one capability it takes to bind it — nothing else.
 RUN apk add --no-cache libcap \

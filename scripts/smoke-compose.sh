@@ -39,11 +39,14 @@ up() { dc up -d --wait; }
 backup() {
 	dc exec -T mariadb sh -c 'MYSQL_PWD="$(cat /run/secrets/db_root_password)" mariadb-dump --single-transaction --routines --triggers -uroot wirevault' >backup.sql
 	tar -czf backup-config.tgz secrets .env
+	dc exec -T wirevault tar -czf - -C /data/files . >backup-files.tgz
 }
 restore() {
 	tar -xzf backup-config.tgz
 	dc up -d --wait mariadb
 	dc exec -T mariadb sh -c 'MYSQL_PWD="$(cat /run/secrets/db_root_password)" mariadb -uroot wirevault' <backup.sql
+	dc up -d --wait wirevault
+	dc exec -T wirevault tar -xzf - -C /data/files <backup-files.tgz
 }
 pull_images() { dc pull; }
 update() { # after setting WIREVAULT_VERSION in .env
@@ -147,7 +150,8 @@ echo "ok sign-in works, first account is admin"
 backup || fail "backup"
 [ -s backup.sql ] && grep -q 'CREATE TABLE' backup.sql || fail "backup.sql empty or without tables"
 tar -tzf backup-config.tgz | grep -q '^secrets/auth_secret$' || fail "backup-config.tgz without secrets"
-echo "ok backup ($(wc -c <backup.sql) bytes dump, secrets and .env archived)"
+tar -tzf backup-files.tgz >/dev/null || fail "backup-files.tgz unreadable"
+echo "ok backup ($(wc -c <backup.sql) bytes dump, secrets, .env and files archived)"
 dc down -v || fail "down -v"
 [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ] || fail "volumes remain after down -v"
 rm -rf secrets .env # a new machine: only the backup files are left

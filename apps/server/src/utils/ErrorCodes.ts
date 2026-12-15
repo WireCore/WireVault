@@ -109,4 +109,7 @@ export enum ErrorCodes {
 	WIRECLOUD_SUSPENDED = 'WC-SUS',
 	WIRECLOUD_LIMIT = 'WC-LIM',
 	WIRECLOUD_ENDED = 'WC-END',
+	// File store (Send, attachments)
+	SEND_SIZE = 'SN-SIZE',
+	SEND_QUOTA = 'SN-QUOTA',
 }

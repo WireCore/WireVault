@@ -30,6 +30,8 @@ const ENV = {
 	HIBP_DATA_DIR: 'apps/web/e2e/fixtures/hibp',
 	RATE_LIMIT_MAX: '6000',
 	LOG_LEVEL: 'warn',
+	// The default /data/files does not exist in the desktop container.
+	STORAGE_PATH: '/tmp/wirevault-e2e-files',
 	PUBLIC_URL: SERVER,
 	SERVER_PORT: '8080',
 	// The account switch signs up a second account without an invitation.

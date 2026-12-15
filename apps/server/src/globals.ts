@@ -128,3 +128,33 @@ if (isWireCloud()) {
 			envProblems.push(`${name} is missing (AUTH_MODE=wirecloud)`);
 	}
 }
+// File store for Send files and attachments (ciphertext only, named by a
+// random UUID): `fs` (default) writes below `STORAGE_PATH`, `s3` into an S3
+// bucket (`S3_*`). The fs path is checked for writing at start.
+const STORAGE_DRIVERS = ['fs', 's3'] as const;
+const storageDriver = process.env.STORAGE_DRIVER || 'fs';
+if (!(STORAGE_DRIVERS as readonly string[]).includes(storageDriver)) {
+	envProblems.push(
+		`STORAGE_DRIVER must be one of ${STORAGE_DRIVERS.join(', ')}, got "${storageDriver}"`
+	);
+}
+export const STORAGE_DRIVER = storageDriver as (typeof STORAGE_DRIVERS)[number];
+export const STORAGE_PATH = process.env.STORAGE_PATH || '/data/files';
+// Empty endpoint: AWS itself. MinIO and most other S3 services need
+// `S3_FORCE_PATH_STYLE=true`. Without both keys the AWS SDK's own credential
+// chain applies (IAM role, ~/.aws).
+export const S3_ENDPOINT = process.env.S3_ENDPOINT || undefined;
+export const S3_REGION = process.env.S3_REGION || 'us-east-1';
+export const S3_BUCKET = process.env.S3_BUCKET || undefined;
+export const S3_FORCE_PATH_STYLE = process.env.S3_FORCE_PATH_STYLE === 'true';
+export const S3_ACCESS_KEY_ID = secret('S3_ACCESS_KEY_ID');
+export const S3_SECRET_ACCESS_KEY = secret('S3_SECRET_ACCESS_KEY');
+if (STORAGE_DRIVER === 's3') {
+	if (!S3_BUCKET)
+		envProblems.push('S3_BUCKET is missing (STORAGE_DRIVER=s3)');
+	if (!S3_ACCESS_KEY_ID !== !S3_SECRET_ACCESS_KEY) {
+		envProblems.push(
+			'S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set together'
+		);
+	}
+}

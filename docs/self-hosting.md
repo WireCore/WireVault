@@ -216,42 +216,63 @@ noted):
 | `WIREVAULT_PORT`                      | `8080`                         | Mode B: port on `127.0.0.1`.                                                                                                |
 | `SMTP_PASSWORD_PATH`                  | none                           | Path of the file holding the SMTP password, e.g. `./secrets/smtp_password`.                                                 |
 | `WIRECLOUD_OIDC_CLIENT_SECRET_PATH`   | none                           | WireCloud mode: path of the file holding the OIDC client secret, e.g. `./secrets/wirecloud_client_secret`.                  |
+| `S3_SECRET_ACCESS_KEY_PATH`           | none                           | `STORAGE_DRIVER=s3`: path of the file holding the S3 secret key, e.g. `./secrets/s3_secret_access_key`.                     |
 | `MIGRATE_ON_START`                    | `true`                         | Image entrypoint: `false` skips the migration at start (see below). Not passed by compose; add it to the service to use it. |
 
 The server itself reads these variables (`apps/server/src/globals.ts`). The
 compose files pass through only those marked "compose"; for the others add an
 `environment:` entry in your own override file.
 
-| Variable                       | Default      | Meaning                                                                                                                                   |
-| ------------------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `SERVER_HOST`                  | `0.0.0.0`    | Listen address.                                                                                                                           |
-| `SERVER_PORT`                  | `80`         | Listen port.                                                                                                                              |
-| `LOG_LEVEL`                    | `info`       | `fatal`, `error`, `warn`, `info` (logs every request), `debug`, `trace`, `silent`.                                                        |
-| `TRUST_PROXY`                  | empty        | Who may set `X-Forwarded-For`: empty (nobody), `true`, a hop count or addresses/networks. Compose: fixed `1` in mode A, `.env` in mode B. |
-| `RATE_LIMIT_MAX`               | `600`        | API requests (`/api/`) per minute and address before 429. Compose passes it on.                                                           |
-| `HIBP_MODE`                    | `online`     | Leak check: `online`, `offline` or `off`. Other values abort the start. Compose passes it on.                                             |
-| `HIBP_CACHE_MAX_BYTES`         | `52428800`   | Upper bound (50 MiB) of the online cache.                                                                                                 |
-| `HIBP_DATA_DIR`                | `/data/hibp` | Directory of the range files for `offline` (the `hibp-data` volume).                                                                      |
-| `WEB_ROOT`                     | `/app/web`   | Built web app. Set to that value in the image; empty means the server serves no web app.                                                  |
-| `DATABASE_URL` (`_FILE`)       | required     | `mysql://user:password@host:3306/database`. Compose: `DATABASE_URL_FILE` from `secrets/database_url`.                                     |
-| `DATABASE_SSL`                 | `false`      | `true`: TLS-only database connection with certificate check.                                                                              |
-| `DATABASE_SSL_CA`              | empty        | Path of the CA file to trust for `DATABASE_SSL`.                                                                                          |
-| `DATABASE_CONNECTION_LIMIT`    | `5`          | Size of the connection pool.                                                                                                              |
-| `PUBLIC_URL`                   | required     | Public address; base of invite links and the cookie. `https://`, or `http://` for exactly `localhost`/`127.0.0.1`. Compose passes it on.  |
-| `BETTER_AUTH_SECRET` (`_FILE`) | required     | Signs sessions, at least 32 characters. Compose: from `secrets/auth_secret`.                                                              |
-| `REGISTRATION`                 | `invite`     | After the first account: `invite` or `open`. Other values abort the start. Compose passes it on.                                          |
-| `INVITE_TTL_HOURS`             | `168`        | How long an invitation stays valid.                                                                                                       |
-| `SMTP_HOST`                    | empty        | Optional mail server. Compose passes it on.                                                                                               |
-| `SMTP_PORT`                    | `587`        | Compose passes it on.                                                                                                                     |
-| `SMTP_SECURE`                  | `false`      | `true` for implicit TLS. Compose passes it on.                                                                                            |
-| `SMTP_USER`                    | empty        | Compose passes it on.                                                                                                                     |
-| `SMTP_PASSWORD` (`_FILE`)      | empty        | Compose: `SMTP_PASSWORD_FILE` is set when `SMTP_PASSWORD_PATH` is.                                                                        |
-| `SMTP_FROM`                    | empty        | Sender; required when `SMTP_HOST` is set. Compose passes it on.                                                                           |
-| `AUTH_MODE`, `WIRECLOUD_*`     | `local`      | `wirecloud`: sign-in through WireCloud, see [wirecloud.md](wirecloud.md). Compose passes them on (the secret by `_PATH`).                 |
+| Variable                         | Default       | Meaning                                                                                                                                   |
+| -------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVER_HOST`                    | `0.0.0.0`     | Listen address.                                                                                                                           |
+| `SERVER_PORT`                    | `80`          | Listen port.                                                                                                                              |
+| `LOG_LEVEL`                      | `info`        | `fatal`, `error`, `warn`, `info` (logs every request), `debug`, `trace`, `silent`.                                                        |
+| `TRUST_PROXY`                    | empty         | Who may set `X-Forwarded-For`: empty (nobody), `true`, a hop count or addresses/networks. Compose: fixed `1` in mode A, `.env` in mode B. |
+| `RATE_LIMIT_MAX`                 | `600`         | API requests (`/api/`) per minute and address before 429. Compose passes it on.                                                           |
+| `HIBP_MODE`                      | `online`      | Leak check: `online`, `offline` or `off`. Other values abort the start. Compose passes it on.                                             |
+| `HIBP_CACHE_MAX_BYTES`           | `52428800`    | Upper bound (50 MiB) of the online cache.                                                                                                 |
+| `HIBP_DATA_DIR`                  | `/data/hibp`  | Directory of the range files for `offline` (the `hibp-data` volume).                                                                      |
+| `WEB_ROOT`                       | `/app/web`    | Built web app. Set to that value in the image; empty means the server serves no web app.                                                  |
+| `DATABASE_URL` (`_FILE`)         | required      | `mysql://user:password@host:3306/database`. Compose: `DATABASE_URL_FILE` from `secrets/database_url`.                                     |
+| `DATABASE_SSL`                   | `false`       | `true`: TLS-only database connection with certificate check.                                                                              |
+| `DATABASE_SSL_CA`                | empty         | Path of the CA file to trust for `DATABASE_SSL`.                                                                                          |
+| `DATABASE_CONNECTION_LIMIT`      | `5`           | Size of the connection pool.                                                                                                              |
+| `PUBLIC_URL`                     | required      | Public address; base of invite links and the cookie. `https://`, or `http://` for exactly `localhost`/`127.0.0.1`. Compose passes it on.  |
+| `BETTER_AUTH_SECRET` (`_FILE`)   | required      | Signs sessions, at least 32 characters. Compose: from `secrets/auth_secret`.                                                              |
+| `REGISTRATION`                   | `invite`      | After the first account: `invite` or `open`. Other values abort the start. Compose passes it on.                                          |
+| `INVITE_TTL_HOURS`               | `168`         | How long an invitation stays valid.                                                                                                       |
+| `SMTP_HOST`                      | empty         | Optional mail server. Compose passes it on.                                                                                               |
+| `SMTP_PORT`                      | `587`         | Compose passes it on.                                                                                                                     |
+| `SMTP_SECURE`                    | `false`       | `true` for implicit TLS. Compose passes it on.                                                                                            |
+| `SMTP_USER`                      | empty         | Compose passes it on.                                                                                                                     |
+| `SMTP_PASSWORD` (`_FILE`)        | empty         | Compose: `SMTP_PASSWORD_FILE` is set when `SMTP_PASSWORD_PATH` is.                                                                        |
+| `SMTP_FROM`                      | empty         | Sender; required when `SMTP_HOST` is set. Compose passes it on.                                                                           |
+| `AUTH_MODE`, `WIRECLOUD_*`       | `local`       | `wirecloud`: sign-in through WireCloud, see [wirecloud.md](wirecloud.md). Compose passes them on (the secret by `_PATH`).                 |
+| `STORAGE_DRIVER`                 | `fs`          | File store for Send and attachments: `fs` or `s3`, see below. Other values abort the start. Compose passes it on.                         |
+| `STORAGE_PATH`                   | `/data/files` | `fs`: directory of the files (the `files` volume). Must be writable, or the server does not start.                                        |
+| `S3_ENDPOINT`                    | empty         | `s3`: endpoint URL; empty means AWS. Compose passes it on.                                                                                |
+| `S3_REGION`                      | `us-east-1`   | `s3`: region. Compose passes it on.                                                                                                       |
+| `S3_BUCKET`                      | required      | `s3`: bucket, must exist. Compose passes it on.                                                                                           |
+| `S3_FORCE_PATH_STYLE`            | `false`       | `s3`: `true` for MinIO and most S3 services other than AWS. Compose passes it on.                                                         |
+| `S3_ACCESS_KEY_ID` (`_FILE`)     | empty         | `s3`: set together with the secret key; without both the AWS SDK's own credentials (IAM role) apply. Compose passes it on.                |
+| `S3_SECRET_ACCESS_KEY` (`_FILE`) | empty         | `s3`: Compose: `S3_SECRET_ACCESS_KEY_FILE` is set when `S3_SECRET_ACCESS_KEY_PATH` is.                                                    |
 
 For secrets, `<NAME>_FILE` names a file whose trimmed content is the value; if
 both are set the file wins. An unreadable or empty file aborts the start, and
 the log names the file, never its content.
+
+**File store.** Send files and attachments are stored as ciphertext under
+random names (UUIDs), never under their file names. With `fs` (the default)
+they lie in the `files` volume, which the image prepares for its `node` user;
+a `STORAGE_PATH` of your own must be writable by uid 1000. With `s3` they go
+into `S3_BUCKET` instead: create the bucket first, the server does not.
+
+The instance admin sets the limits in the admin area under "File storage"
+(defaults in brackets): largest Send file (25 MiB, at most 100 MiB), Send
+storage per account (500 MiB, at most 1 GiB), largest attachment (25 MiB, at
+most 100 MiB) and attachment storage per account or organisation (1 GiB, at
+most 1 TiB). Changes apply to new uploads.
 
 **`MIGRATE_ON_START=false`**: the container then starts without migrating, even
 on an empty database, and the API answers with 500 until the schema exists. You
@@ -288,15 +309,24 @@ is not covered (the test image is local).
 
 ## 7. Backup and restore
 
-A backup is two things: a database dump and an archive of `secrets/` and
-`.env`.
+A backup is three things: a database dump, an archive of `secrets/` and
+`.env`, and an archive of the file store (the `files` volume with Send files
+and attachments). Back up the files together with the database: a dump
+without them restores attachments that cannot be opened.
 
 ```bash
 docker compose exec -T mariadb sh -c 'MYSQL_PWD="$(cat /run/secrets/db_root_password)" mariadb-dump --single-transaction --routines --triggers -uroot wirevault' >backup.sql
 tar -czf backup-config.tgz secrets .env
+docker compose exec -T wirevault tar -czf - -C /data/files . >backup-files.tgz
 ```
 
-Keep both files off the server. They contain secrets: protect them like the
+The files archive is taken after the dump, so it holds every file the dump
+knows, except one deleted between the two steps: take the backup at a quiet
+time. With `STORAGE_DRIVER=s3` the archive is empty: back up the bucket with
+your S3 provider's means (versioning, replication), at the same time as the
+dump.
+
+Keep the files off the server. They contain secrets: protect them like the
 secrets themselves. The vault content in the dump is ciphertext, but
 `auth_secret` and the database password are in the archive.
 
@@ -313,6 +343,8 @@ and `deploy/caddy`):
 tar -xzf backup-config.tgz
 docker compose up -d --wait mariadb
 docker compose exec -T mariadb sh -c 'MYSQL_PWD="$(cat /run/secrets/db_root_password)" mariadb -uroot wirevault' <backup.sql
+docker compose up -d --wait wirevault
+docker compose exec -T wirevault tar -xzf - -C /data/files <backup-files.tgz
 docker compose up -d --wait
 ```
 
@@ -324,7 +356,7 @@ limits apply). Remove only the database volume (not tested):
 
 ```bash
 docker compose down
-docker volume rm <project>_mariadb-data   # <project> is the directory name, see `docker volume ls`
+docker volume rm <project>_mariadb-data <project>_files   # <project> is the directory name, see `docker volume ls`
 ```
 
 then run the restore steps above. Test a restore on a spare machine before you
