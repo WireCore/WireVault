@@ -5,7 +5,9 @@ import type { SendRequestDto } from '../lib/sendApi';
 
 const crypto = vi.hoisted(() => ({
 	openSendRequestKey: vi.fn(async () => 50),
-	unwrapSubmissionKey: vi.fn(async () => 60),
+	unwrapSubmissionKey: vi.fn<
+		(key: number, envelope: string, id: string) => Promise<number>
+	>(async () => 60),
 	releaseKey: vi.fn(async () => {}),
 	newSendLinkKey: vi.fn(async () => new Uint8Array(32).fill(251)),
 	sendPasswordKey: vi.fn(async () => 70),
@@ -39,7 +41,7 @@ const api = vi.hoisted(() => ({
 }));
 const openStream = vi.hoisted(() => vi.fn());
 const sealStream = vi.hoisted(() => vi.fn());
-type Entry = { id: string; item: Record<string, unknown> };
+type Entry = { id: string; vaultId?: string; item: Record<string, unknown> };
 const items = vi.hoisted(() => ({
 	items: new Map<string, Entry>(),
 	attachments: new Map<string, unknown[]>(),
@@ -121,7 +123,7 @@ beforeEach(() => {
 test('a text submission becomes a note with the submission id, then it is acknowledged', async () => {
 	const sends = useSendsStore();
 	sends.requests = [REQUEST];
-	expect(await sends.intake(REQUEST)).toBe(1);
+	expect(await sends.intake(REQUEST)).toEqual({ taken: 1, failed: [] });
 	// The user data key opens the request key, not the vault key.
 	expect(crypto.openSendRequestKey).toHaveBeenCalledWith(9, 'sealed', 'req');
 	expect(crypto.unwrapSubmissionKey).toHaveBeenCalledWith(
@@ -145,8 +147,13 @@ test('a text submission becomes a note with the submission id, then it is acknow
 
 test('no acknowledgement when the note cannot be made', async () => {
 	items.save.mockRejectedValue(apiError('VA-NF', 404));
-	await expect(useSendsStore().intake(REQUEST)).rejects.toMatchObject({
-		code: 'VA-NF',
+	const result = await useSendsStore().intake(REQUEST);
+	expect(result.taken).toBe(0);
+	expect(result.failed).toHaveLength(1);
+	expect(result.failed[0]).toMatchObject({
+		id: 'sub-1',
+		createdAt: SUB.createdAt,
+		error: { code: 'VA-NF' },
 	});
 	expect(api.ackSubmission).not.toHaveBeenCalled();
 });
@@ -154,7 +161,9 @@ test('no acknowledgement when the note cannot be made', async () => {
 test('a failed acknowledgement retried makes no second note', async () => {
 	api.ackSubmission.mockRejectedValueOnce(new TypeError('offline'));
 	const sends = useSendsStore();
-	await expect(sends.intake(REQUEST)).rejects.toThrow('offline');
+	expect((await sends.intake(REQUEST)).failed[0].error).toBeInstanceOf(
+		TypeError
+	);
 	expect(items.save).toHaveBeenCalledTimes(1);
 
 	// The submission is still on the server; the note is already here.
@@ -173,7 +182,7 @@ test('a file submission becomes the note’s attachment, uploaded once', async (
 	openStream.mockResolvedValue([new Uint8Array([1, 2, 3])]);
 	items.uploadAttachment.mockRejectedValueOnce(apiError('SN-QUOTA', 409));
 	const sends = useSendsStore();
-	await expect(sends.intake(REQUEST)).rejects.toMatchObject({
+	expect((await sends.intake(REQUEST)).failed[0].error).toMatchObject({
 		code: 'SN-QUOTA',
 	});
 	expect(api.ackSubmission).not.toHaveBeenCalled();
@@ -210,8 +219,8 @@ test('a note still waiting in the offline queue is not acknowledged', async () =
 		items.pending = [{ itemId: draft.id }];
 		return draft;
 	});
-	await expect(useSendsStore().intake(REQUEST)).rejects.toThrow(
-		'INTAKE_PENDING'
+	expect((await useSendsStore().intake(REQUEST)).failed[0].error).toEqual(
+		new Error('INTAKE_PENDING')
 	);
 	expect(api.ackSubmission).not.toHaveBeenCalled();
 });
@@ -365,4 +374,42 @@ test('the lists show the owner’s titles and labels; one that does not open is 
 		['r1', { label: 'Verträge' }],
 	]);
 	expect(sends.sends).toHaveLength(3);
+});
+
+test('a submission that does not open is reported and kept; the next one is still taken in', async () => {
+	api.listSubmissions.mockResolvedValue([
+		{ ...SUB, id: 'bad', key: 'garbage' },
+		{ ...SUB, id: 'good' },
+	]);
+	crypto.unwrapSubmissionKey.mockImplementation(async (_k, envelope) => {
+		if (envelope === 'garbage') throw new Error('DECRYPT_FAILED');
+		return 60;
+	});
+	const sends = useSendsStore();
+	sends.requests = [{ ...REQUEST, pending: 2 }];
+	const result = await sends.intake(REQUEST);
+	expect(result.taken).toBe(1);
+	expect(
+		result.failed.map((f) => [f.id, (f.error as Error).message])
+	).toEqual([['bad', 'DECRYPT_FAILED']]);
+	expect(api.ackSubmission.mock.calls).toEqual([['req', 'good']]);
+	expect(items.save).toHaveBeenCalledTimes(1);
+	expect(sends.requests[0].pending).toBe(1);
+
+	// Discarded on purpose: deleted on the server without a note.
+	await sends.discardSubmission('req', 'bad');
+	expect(api.ackSubmission).toHaveBeenLastCalledWith('req', 'bad');
+	expect(sends.requests[0].pending).toBe(0);
+	expect(items.save).toHaveBeenCalledTimes(1);
+});
+
+test('a note with the submission id in another vault does not count', async () => {
+	items.items.set('elsewhere', {
+		id: 'elsewhere',
+		vaultId: 'other',
+		item: { sendSubmission: 'sub-1' },
+	});
+	await useSendsStore().intake(REQUEST);
+	expect(items.save).toHaveBeenCalledTimes(1);
+	expect(api.ackSubmission).toHaveBeenCalledWith('req', 'sub-1');
 });

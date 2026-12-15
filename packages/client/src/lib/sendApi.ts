@@ -69,6 +69,9 @@ export type SendMeta = {
 /// The master password's parameters for new wraps (KDF and its bounds).
 export const SEND_KDF: KdfParams = { m: 65536, t: 3, p: 1 };
 export const MAX_DAYS = 30;
+/// Title and label: short enough that their sealed JSON fits the server's
+/// 2048-character envelopes.
+export const MAX_TITLE_CHARS = 200;
 /// A text Send is one block.
 export const MAX_TEXT_BYTES = 1024 * 1024;
 
@@ -81,8 +84,10 @@ export const fromB64url = (text: string) =>
 	fromB64(text.replace(/-/g, '+').replace(/_/g, '/'));
 
 /// The 32-byte key of the page's fragment (`#<b64url>`), or null. The
-/// fragment leaves the address bar and the history at once, before anything
-/// else runs; the key lives in memory only.
+/// fragment leaves the address bar and this tab's history entry at once,
+/// before anything else runs; the key lives in memory only. The browser's
+/// global history (and its sync, a session restore) may already hold the
+/// full URL: that is out of the page's reach.
 export function takeFragmentKey(): Uint8Array | null {
 	const hash = location.hash.slice(1);
 	history.replaceState(

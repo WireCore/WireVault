@@ -27,6 +27,13 @@ const minute = 60_000;
 
 /// The key of the proof limit: the address (IPv6 by its /64, as the plugin's
 /// own keys) and the Send.
+/// A submission becomes an attachment at intake: it may be no larger than
+/// either limit, or the requester could never take it in.
+const submissionMax = (limits: {
+	sendMaxFileBytes: number;
+	attachmentMaxFileBytes: number;
+}) => Math.min(limits.sendMaxFileBytes, limits.attachmentMaxFileBytes);
+
 export const proofKey = (request: Pick<FastifyRequest, 'ip' | 'params'>) =>
 	`${normalizeIP(request.ip)}|${(request.params as Params).id}`;
 
@@ -122,8 +129,10 @@ export default (fastify: FastifyInstance) => {
 			{ config, onRequest: reads },
 			async (request) => {
 				known(request.params.id);
-				const limits = await getStorageLimits();
-				return requestInfo(request.params.id, limits.sendMaxFileBytes);
+				return requestInfo(
+					request.params.id,
+					submissionMax(await getStorageLimits())
+				);
 			}
 		);
 
@@ -165,7 +174,7 @@ export default (fastify: FastifyInstance) => {
 					const limits = await getStorageLimits();
 					const length = assertUploadLength(
 						request,
-						sealedSize(limits.sendMaxFileBytes)
+						sealedSize(submissionMax(limits))
 					);
 					assertSealedLength(length);
 					const { id, submissionId } = request.params;

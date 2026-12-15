@@ -1007,6 +1007,13 @@
 		"intaken": "Übernommen: {count}",
 		"deleteRequestTitle": "Anfrage löschen?",
 		"deleteRequestBody": "Der Link funktioniert dann sofort nicht mehr. Noch nicht übernommene Einreichungen werden gelöscht.",
-		"intakeTitle": "Einreichung"
+		"intakeTitle": "Einreichung",
+		"intakeMixed": "Übernommen: {taken}, fehlgeschlagen: {failed}. Die fehlgeschlagenen bleiben, bis du sie übernimmst oder verwirfst.",
+		"failedSubmission": "Einreichung vom {date}: {reason}",
+		"discard": "Verwerfen",
+		"discardTitle": "Einreichung verwerfen?",
+		"discardBody": "Die Einreichung wird auf dem Server gelöscht, ohne dass daraus eine Notiz wird. Das lässt sich nicht rückgängig machen.",
+		"tooLong": "Höchstens {max} Zeichen.",
+		"undecryptable": "Sie lässt sich nicht entschlüsseln: Sie ist beschädigt oder nicht für diese Anfrage gemacht."
 	}
 }
