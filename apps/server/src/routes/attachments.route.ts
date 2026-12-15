@@ -29,7 +29,9 @@ export default (fastify: FastifyInstance) => {
 	// Encapsulated: the stream parser applies to the upload only.
 	fastify.register(async (scoped) => {
 		// The body is the sealed file, passed on as a stream and never
-		// buffered: `assertUploadLength` checks it before it is read.
+		// buffered: `assertUploadLength` checks it before it is read. No
+		// JSON or text parser: any other type is 415 before anything runs.
+		scoped.removeAllContentTypeParsers();
 		scoped.addContentTypeParser(
 			'application/octet-stream',
 			(_request, payload, done) => done(null, payload)
@@ -75,17 +77,22 @@ export default (fastify: FastifyInstance) => {
 					);
 				}
 				const { itemId, attachmentId } = request.params;
-				const created = await authRequest.run(request, () =>
-					upload(userId, itemId, attachmentId, {
-						meta: request.headers['x-wirevault-attachment-meta'],
-						itemKeyVersion:
-							request.headers['x-wirevault-item-key-version'],
-						length,
-						body: request.body,
-						quota: limits.attachmentQuotaPerOwnerBytes,
-					})
+				const { created, attachment } = await authRequest.run(
+					request,
+					() =>
+						upload(userId, itemId, attachmentId, {
+							meta: request.headers[
+								'x-wirevault-attachment-meta'
+							],
+							itemKeyVersion:
+								request.headers['x-wirevault-item-key-version'],
+							length,
+							body: request.body,
+							quota: limits.attachmentQuotaPerOwnerBytes,
+						})
 				);
-				return reply.status(201).send(created);
+				// 200: a retry of an upload that went through.
+				return reply.status(created ? 201 : 200).send(attachment);
 			}
 		);
 	});

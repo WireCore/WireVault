@@ -58,8 +58,9 @@ const running = (v: Vault) =>
 		? null
 		: { by: v.rotationBy, heartbeatAt: v.rotationHeartbeatAt };
 
-/// One page of the items still to rotate: at most this many bytes of data
-/// and history (one item always fits alone, it is at most 3.5 MiB).
+/// One page of the items still to rotate: at most this many bytes of data,
+/// history and attachment metadata (one item always fits alone: at most
+/// 3.5 MiB plus 100 attachments of at most 2048 characters, about 3.7 MiB).
 const PAGE_BYTES = 3.75 * 1024 * 1024;
 
 /// `need` on the vault; a private one only for its owner (404 VA-NF), an org

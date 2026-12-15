@@ -23,9 +23,14 @@ const SERVICE_ROUTES = new Set([
 ]);
 
 /// An automation account's session (proven at its token sign-in) reads only
-/// these; any other write is 403 SA-RO, any other read 403 PV-SVC. It ends
-/// itself through `DELETE /sessions/:id`, which needs no session check.
-const AUTOMATION_ROUTES = new Set(['GET /api/v1/sync', 'GET /api/v1/keys/me']);
+/// these (attachment files through its grants, like any reader); any other
+/// write is 403 SA-RO, any other read 403 PV-SVC. It ends itself through
+/// `DELETE /sessions/:id`, which needs no session check.
+const AUTOMATION_ROUTES = new Set([
+	'GET /api/v1/sync',
+	'GET /api/v1/keys/me',
+	'GET /api/v1/items/:itemId/attachments/:attachmentId',
+]);
 
 /// One lookup per request, however many checks and rate limit keys ask.
 function perRequest<T>(load: (request: FastifyRequest) => Promise<T>) {

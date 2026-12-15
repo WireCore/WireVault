@@ -274,7 +274,11 @@ multipart uploads after one day (`AbortIncompleteMultipartUpload`,
 `DaysAfterInitiation: 1`): an upload that fails is aborted by the server, but
 if that abort request itself fails, the parts stay in the bucket and use (and
 on AWS bill) space. Any S3 service works; the repository's tests use Versity
-Gateway (compose profile `s3`).
+Gateway (compose profile `s3`). A `STORAGE_PATH` or `S3_BUCKET` belongs to
+one WireVault instance (one database): never share it. Once a day the server
+deletes every file in it older than an hour that its own database does not
+know, so a second instance on the same store would delete the first one's
+files.
 
 The instance admin sets the limits in the admin area under "File storage"
 (defaults in brackets): largest Send file (25 MiB, at most 100 MiB), Send
