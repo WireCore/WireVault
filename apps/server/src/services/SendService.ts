@@ -60,6 +60,7 @@ const sendDto = (s: SendRow) => ({
 	kind: s.kind,
 	size: s.size,
 	meta: s.meta,
+	ownerMeta: s.ownerMeta,
 	password: s.proofHash !== null,
 	expiresAt: s.expiresAt,
 	maxViews: s.maxViews,
@@ -71,6 +72,7 @@ const sendDto = (s: SendRow) => ({
 export type SendInput = {
 	kind: 'text' | 'file';
 	meta: string;
+	ownerMeta: string | null;
 	expiresAt: Date;
 	maxViews: number | null;
 	hideSender: boolean;
@@ -116,6 +118,7 @@ export async function create(userId: string, id: string, input: SendInput) {
 						blobId: blob.id,
 						size: blob.size,
 						meta: input.meta,
+						ownerMeta: input.ownerMeta,
 						kdfSalt: input.password?.kdfSalt,
 						kdfParams: input.password?.kdfParams,
 						proofHash:
