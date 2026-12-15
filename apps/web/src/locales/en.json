@@ -102,7 +102,7 @@
 		},
 		"readOnly": "You can only read this vault. Changes are not possible.",
 		"rotationRecommended": "Rotation recommended",
-		"rotationBody": "Someone who could read this vault lost access. They may still hold a copy of its key. Rotating the key is planned for a later version.",
+		"rotationBody": "Someone who could read this vault lost access and may still hold a copy of its key. The vault gets a new key the next time someone who manages it unlocks WireVault.",
 		"share": {
 			"title": "Share vault",
 			"button": "Share",
@@ -133,7 +133,10 @@
 		"badge": "shared",
 		"originOrg": "Shared by {name} from {org}",
 		"originPrivate": "Shared by {name} from a private vault",
-		"sharerKey": "Fingerprint of their key:"
+		"sharerKey": "Fingerprint of their key:",
+		"keyChanged": "This person's key changed; the item will be re-keyed",
+		"revokeFor": "Revoke access for {name}",
+		"addFor": "Share with {name}"
 	},
 	"health": {
 		"nav": "Security report",

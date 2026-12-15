@@ -387,7 +387,10 @@ test('an org item: grants with the fingerprint of the key they are wrapped to; m
 	const fp = (sel: string) =>
 		q(`${sel} [data-testid=fingerprint]`)!.textContent;
 	expect(fp('[data-testid=item-grant-m2]')).toBe('fp-10');
-	expect(fp('[data-testid=item-grant-m3]')).toBe('–');
+	// A changed key is a warning, never a bare dash (see the next test).
+	expect(
+		q('[data-testid=item-grant-m3] [data-testid=item-grant-key-changed]')
+	).not.toBeNull();
 	expect(fp('[data-testid=item-grant-t1]')).toBe('fp-50');
 	expect(
 		q<HTMLSelectElement>(
@@ -401,6 +404,41 @@ test('an org item: grants with the fingerprint of the key they are wrapped to; m
 	expect(
 		q<HTMLButtonElement>('[data-testid=item-candidate-m5] button')!.disabled
 	).toBe(true);
+});
+
+test('a grant whose key changed warns instead of showing a fingerprint; a grantee without a listed key shows none', async () => {
+	const entry = put('v2', 'Org item');
+	vaultApi.listItemGrants.mockResolvedValue([
+		itemGrant('m2'),
+		itemGrant('m3'),
+		itemGrant('m6'),
+	]);
+	orgApi.listMembers.mockResolvedValue([
+		member('m2', 1),
+		member('m3', 2),
+		member('m6', null),
+	]);
+	useTeamsStore().teams = vi.fn(() => []);
+	await mountDialog(entry);
+	const changed = (id: string) =>
+		q(
+			`[data-testid=item-grant-${id}] [data-testid=item-grant-key-changed]`
+		);
+	const fp = (id: string) =>
+		q(`[data-testid=item-grant-${id}] [data-testid=fingerprint]`)
+			?.textContent;
+	expect(changed('m2')).toBeNull();
+	expect(fp('m2')).toBe('fp-10');
+	expect(changed('m3')!.textContent).toContain(en.itemShare.keyChanged);
+	expect(fp('m3')).toBeUndefined();
+	expect(changed('m6')).toBeNull();
+	expect(fp('m6')).toBe('–');
+	// Each row's buttons name their person for screen readers.
+	expect(
+		q(
+			'[data-testid=item-grant-m2] [data-testid=item-grant-remove]'
+		)!.getAttribute('aria-label')
+	).toBe('Revoke access for Name m2 (m2@x.y)');
 });
 
 test('a private item offers the people of my orgs and shares through the store with the chosen role', async () => {
@@ -425,6 +463,9 @@ test('a private item offers the people of my orgs and shares through the store w
 		q('[data-testid=item-candidate-u7] [data-testid=fingerprint]')!
 			.textContent
 	).toBe('fp-70');
+	expect(
+		q('[data-testid=item-candidate-u7] button')!.getAttribute('aria-label')
+	).toBe('Share with Seven (7@x.y)');
 	await choose('[data-testid=item-share-role]', 'write');
 	await click('[data-testid=item-candidate-u7] button');
 	expect(share).toHaveBeenCalledWith(

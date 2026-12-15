@@ -102,7 +102,7 @@
 		},
 		"readOnly": "Dieser Tresor ist nur lesbar. Änderungen sind nicht möglich.",
 		"rotationRecommended": "Rotation empfohlen",
-		"rotationBody": "Jemand, der diesen Tresor lesen konnte, hat den Zugriff verloren und hat vielleicht noch eine Kopie des Schlüssels. Die Rotation des Schlüssels folgt in einer späteren Version.",
+		"rotationBody": "Jemand, der diesen Tresor lesen konnte, hat den Zugriff verloren und hat vielleicht noch eine Kopie des Schlüssels. Der Tresor bekommt einen neuen Schlüssel, sobald jemand, der ihn verwaltet, WireVault das nächste Mal entsperrt.",
 		"share": {
 			"title": "Tresor teilen",
 			"button": "Teilen",
@@ -133,7 +133,10 @@
 		"badge": "geteilt",
 		"originOrg": "Geteilt von {name} aus {org}",
 		"originPrivate": "Geteilt von {name} aus einem privaten Tresor",
-		"sharerKey": "Fingerabdruck des Schlüssels:"
+		"sharerKey": "Fingerabdruck des Schlüssels:",
+		"keyChanged": "Der Schlüssel dieser Person hat sich geändert, der Eintrag wird neu verschlüsselt",
+		"revokeFor": "Zugriff für {name} zurücknehmen",
+		"addFor": "Mit {name} teilen"
 	},
 	"health": {
 		"nav": "Sicherheitsbericht",
