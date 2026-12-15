@@ -1783,6 +1783,8 @@ function sharedWorld() {
 		{
 			memberId: 'm2',
 			userId: 'u2',
+			name: 'Bea',
+			email: 'b@x',
 			key: { keyId: 1, publicKey: b64of(5) },
 		},
 		{
@@ -1827,6 +1829,7 @@ test('a shared item opens only with the sender key the key routes list; a grant 
 		role: 'write',
 		orgId: 'o1',
 		sharedBy: 'u2',
+		sharer: { name: 'Bea', email: 'b@x', publicKey: b64of(5) },
 	});
 	expect(crypto.unwrapItemGrant).toHaveBeenCalledWith(
 		20,
@@ -1881,7 +1884,25 @@ test('an item of a private vault shared to the account key opens with the owner 
 	expect(items.shared.get('p1')).toMatchObject({
 		orgId: null,
 		sharedBy: 'u2',
+		sharer: { name: 'Ann', email: 'a@x', publicKey: b64of(5) },
 	});
+});
+
+test('an item the user also sees through a vault is not repeated as shared', async () => {
+	const items = useItemsStore();
+	sharedWorld();
+	api.sync.mockResolvedValue(
+		syncOf({
+			orgs: [acme],
+			items: [itemDto('s1')],
+			shared: [sharedDto('s1', [grantOf()], { role: 'write' })],
+		})
+	);
+	await items.load();
+	expect([...items.items.keys()]).toEqual(['s1']);
+	expect(items.items.get('s1')!.vaultId).toBe('v1');
+	expect(items.shared.has('s1')).toBe(false);
+	expect(crypto.unwrapItemGrant).not.toHaveBeenCalled();
 });
 
 test('a shared item with write saves online under its grant key, without a vault key or the offline queue', async () => {
