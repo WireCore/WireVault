@@ -14,22 +14,22 @@
 	"author": "WireCore GmbH",
 	"license": "AGPL-3.0-only",
 	"devDependencies": {
-		"@playwright/test": "1.65.2",
+		"@playwright/test": "1.66.0",
 		"@tailwindcss/vite": "^4.3.5",
-		"@types/node": "^26.6.11",
+		"@types/node": "^26.6.12",
 		"@vitejs/plugin-vue": "^6.1.1",
 		"@vue/test-utils": "^2.6.0",
-		"jsdom": "^31.0.1",
-		"mariadb": "^3.5.4",
+		"jsdom": "^31.3.0",
+		"mariadb": "^3.5.5",
 		"tailwindcss": "^4.3.5",
-		"vite": "^8.4.2",
+		"vite": "^8.4.4",
 		"vitest": "^5.0.5",
 		"vue-tsc": "^3.4.1"
 	},
 	"dependencies": {
 		"@better-auth/passkey": "^1.7.30",
 		"@better-auth/sso": "1.7.30",
-		"@lucide/vue": "^1.59.0",
+		"@lucide/vue": "^1.92.0",
 		"@wirecore/wirelayer-recipes": "^0.18.0",
 		"@wirecore/wirelayer-vue": "^0.20.0",
 		"@wirevault/client": "*",
@@ -39,7 +39,7 @@
 		"jsqr": "^1.4.0",
 		"pinia": "^4.1.0",
 		"vue": "^3.5.47",
-		"vue-i18n": "^11.4.27",
-		"vue-router": "^5.6.1"
+		"vue-i18n": "^11.5.1",
+		"vue-router": "^5.7.1"
 	}
 }
