@@ -116,7 +116,7 @@ test('paste: a click shows the code with a copy button and does not redirect', a
 	);
 	expect(assign).not.toHaveBeenCalled();
 	expect(code(wrapper).text()).toBe('the-code_-');
-	expect(wrapper.text()).toContain(en.connectCli.pasteHint);
+	expect(wrapper.text()).toContain(en.connectCli.validFor);
 	expect(router.currentRoute.value.fullPath).not.toContain('the-code');
 	await wrapper.get('[data-testid="connect-copy"]').trigger('click');
 	expect(writeText).toHaveBeenCalledExactlyOnceWith('the-code_-');

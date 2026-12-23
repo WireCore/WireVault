@@ -431,8 +431,8 @@ test('A approves after comparing the fingerprint; B unlocks with the new passwor
 	await vaultButton(b, ORG_VAULT).click();
 	await row(b, ORG_ITEM).click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
-	await expect(b.getByTestId('locked-vault')).toHaveText(
-		/Private vault \(1 items\)/
+	await expect(b.getByTestId('locked-vault')).toContainText(
+		/Private vault\s*1 items/
 	);
 	await expect(row(b, PRIVATE_ITEM)).toHaveCount(0);
 	await shot(b, 'locked-vaults');
@@ -640,8 +640,8 @@ test('B forgets the master password again and A approves through the server with
 	await b.reload();
 	await expect(b).toHaveURL(`${MAIL_SERVER}/unlock?recovered=1`);
 	await begin(b, THIRD_MASTER_PASSWORD);
-	await expect(b.getByTestId('locked-vault').first()).toHaveText(
-		/Private vault \(\d+ items\)/
+	await expect(b.getByTestId('locked-vault').first()).toContainText(
+		/Private vault\s*\d+ items/
 	);
 	await b.getByTestId('locked-give-up').click();
 	await b

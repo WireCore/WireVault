@@ -231,7 +231,9 @@ test('wirecloud mode: a refusal reason from WireCloud is shown in words, an unkn
 		'de',
 		wirecloud
 	);
-	expect(no.get('[role=alert]').text()).toBe(de.wirecloud.errors.no_grant);
+	expect(no.get('[role=alert]').text()).toContain(
+		de.wirecloud.errors.no_grant
+	);
 	for (const reason of Object.keys(en.wirecloud.errors)) {
 		const w = await mountView(
 			LoginView,
@@ -239,7 +241,7 @@ test('wirecloud mode: a refusal reason from WireCloud is shown in words, an unkn
 			'en',
 			wirecloud
 		);
-		expect(w.get('[role=alert]').text()).toBe(
+		expect(w.get('[role=alert]').text()).toContain(
 			en.wirecloud.errors[reason as keyof typeof en.wirecloud.errors]
 		);
 	}
@@ -273,4 +275,31 @@ test('local mode: the login page has no WireCloud button and ignores wc_error', 
 	expect(wrapper.find('input[type=email]').exists()).toBe(true);
 	expect(wrapper.text()).not.toContain(en.wirecloud.signIn);
 	expect(wrapper.text()).not.toContain(en.wirecloud.errors.no_grant);
+});
+
+test('RegisterView without an invitation shows the "invitation no longer valid" screen of the board', async () => {
+	const wrapper = await mountView(RegisterView, '/register', 'de');
+	expect(wrapper.get('h1').text()).toBe(de.auth.inviteInvalidTitle);
+	expect(wrapper.get('[data-testid=invite-invalid]').text()).toContain(
+		de.auth.inviteInvalidBody
+	);
+	expect(wrapper.find('form').exists()).toBe(false);
+});
+
+test('LoginView: the second step takes over the heading, the backup code its own', async () => {
+	signIn.mockResolvedValue({
+		data: { twoFactorRedirect: true },
+		error: null,
+	});
+	const wrapper = await mountView(LoginView, '/login', 'de');
+	expect(wrapper.get('h1').text()).toBe(de.auth.loginTitle);
+	await submit(wrapper);
+	await flushPromises();
+	expect(wrapper.get('h1').text()).toBe(de.twoFactor.stepTitle);
+	const toggle = wrapper
+		.findAll('button')
+		.find((b) => b.text() === de.twoFactor.useBackup)!;
+	await toggle.trigger('click');
+	expect(wrapper.get('h1').text()).toBe(de.twoFactor.backupTitle);
+	expect(wrapper.text()).toContain(de.twoFactor.notRecoveryTitle);
 });

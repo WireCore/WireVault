@@ -3,7 +3,9 @@
 	import { useI18n } from 'vue-i18n';
 	import { useRoute, useRouter } from 'vue-router';
 	import { Alert, Button, Checkbox, Field } from '@wirecore/wirelayer-vue';
+	import { Copy, Download } from '@lucide/vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import AuthSteps from '../components/AuthSteps.vue';
 	import { returnTo } from '../lib/returnTo';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 
@@ -45,26 +47,38 @@
 
 <template>
 	<AuthLayout
+		:width="460"
 		:title="t('vault.codesTitle')"
 		:subtitle="t('vault.codesSubtitle')"
 	>
 		<div class="flex flex-col gap-4">
-			<Alert status="warn">{{ t('vault.codesWarning') }}</Alert>
-			<ul class="grid grid-cols-1 gap-1 font-mono">
+			<AuthSteps :current="2" />
+			<ul
+				class="m-0 grid list-none grid-cols-2 gap-x-4 gap-y-2 rounded-xl border border-line bg-bg-2 p-4 font-mono text-[13px]"
+			>
 				<li v-for="code in codes" :key="code">{{ code }}</li>
 			</ul>
 			<div class="flex gap-2">
-				<Button variant="secondary" @click="download">{{
-					t('vault.codesDownload')
-				}}</Button>
-				<Button variant="secondary" @click="copy">{{
-					t('vault.codesCopy')
-				}}</Button>
+				<Button
+					variant="secondary"
+					:leading-icon="Download"
+					@click="download"
+					>{{ t('vault.codesDownload') }}</Button
+				>
+				<Button
+					variant="secondary"
+					:leading-icon="Copy"
+					@click="copy"
+					>{{ t('vault.codesCopy') }}</Button
+				>
 			</div>
+			<Alert status="warn" :title="t('vault.codesWarningTitle')">{{
+				t('vault.codesWarning')
+			}}</Alert>
 			<Field :label="t('vault.codesSaved')">
 				<Checkbox v-model:checked="saved" />
 			</Field>
-			<Button :disabled="saved !== true" block @click="next">{{
+			<Button size="lg" :disabled="saved !== true" block @click="next">{{
 				t('vault.codesContinue')
 			}}</Button>
 		</div>

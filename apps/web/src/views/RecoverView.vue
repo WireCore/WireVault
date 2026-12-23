@@ -117,6 +117,7 @@
 
 <template>
 	<AuthLayout
+		:width="420"
 		:title="t('vault.recoverTitle')"
 		:subtitle="t('vault.recoverSubtitle')"
 	>
@@ -125,7 +126,7 @@
 			<Alert v-if="unmarked" status="warn">{{
 				t('vault.recoveredUnmarked')
 			}}</Alert>
-			<Button block @click="router.push({ name: 'home' })">{{
+			<Button size="lg" block @click="router.push({ name: 'home' })">{{
 				t('vault.recoveredContinue')
 			}}</Button>
 		</div>
@@ -139,6 +140,30 @@
 			class="flex flex-col gap-4"
 			@submit.prevent="request"
 		>
+			<div
+				v-if="orgs.length"
+				role="group"
+				class="flex gap-0.5 rounded-full border border-line-2 p-[3px]"
+			>
+				<Button
+					type="button"
+					size="sm"
+					class="flex-1"
+					:variant="throughOrg ? 'text' : 'primary'"
+					:aria-pressed="!throughOrg"
+					@click="throughOrg = false"
+					>{{ t('vault.recoveryCode') }}</Button
+				>
+				<Button
+					type="button"
+					size="sm"
+					class="flex-1"
+					:variant="throughOrg ? 'primary' : 'text'"
+					:aria-pressed="throughOrg"
+					@click="throughOrg = true"
+					>{{ t('recovery.throughOrg') }}</Button
+				>
+			</div>
 			<Alert status="info">{{ t('recovery.lockedHint') }}</Alert>
 			<Field
 				v-for="o in orgs"
@@ -168,6 +193,7 @@
 			<Alert v-if="error" status="danger">{{ error }}</Alert>
 			<Button
 				type="submit"
+				size="lg"
 				block
 				:loading="busy"
 				:disabled="!chosen.size"
@@ -178,11 +204,32 @@
 				:to="{ name: 'recovery-wait' }"
 				>{{ t('recovery.showWaiting') }}</RouterLink
 			>
-			<Button variant="secondary" @click="throughOrg = false">{{
-				t('vault.recoveryCode')
-			}}</Button>
 		</form>
 		<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
+			<div
+				v-if="orgs.length"
+				role="group"
+				class="flex gap-0.5 rounded-full border border-line-2 p-[3px]"
+			>
+				<Button
+					type="button"
+					size="sm"
+					class="flex-1"
+					:variant="throughOrg ? 'text' : 'primary'"
+					:aria-pressed="!throughOrg"
+					@click="throughOrg = false"
+					>{{ t('vault.recoveryCode') }}</Button
+				>
+				<Button
+					type="button"
+					size="sm"
+					class="flex-1"
+					:variant="throughOrg ? 'primary' : 'text'"
+					:aria-pressed="throughOrg"
+					@click="throughOrg = true"
+					>{{ t('recovery.throughOrg') }}</Button
+				>
+			</div>
 			<Field :label="t('vault.recoveryCode')">
 				<Input v-model="code" autocomplete="off" required />
 			</Field>
@@ -204,15 +251,12 @@
 				t('vault.serverMismatch')
 			}}</Alert>
 			<Alert v-if="error" status="danger">{{ error }}</Alert>
-			<Button type="submit" block :loading="busy">{{
+			<p class="m-0 text-[13px] text-muted">
+				{{ t('vault.recoverNote') }}
+			</p>
+			<Button type="submit" size="lg" block :loading="busy">{{
 				t('vault.recoverSubmit')
 			}}</Button>
-			<Button
-				v-if="orgs.length"
-				variant="secondary"
-				@click="throughOrg = true"
-				>{{ t('recovery.throughOrg') }}</Button
-			>
 		</form>
 		<template #footer>
 			<RouterLink :to="{ name: 'unlock' }">{{

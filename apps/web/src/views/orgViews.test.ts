@@ -135,8 +135,8 @@ test('a keyless organisation says that its keys are not set up yet', async () =>
 test('an unknown, used or expired invitation (404 I-IV) is invalid, signed out or in', async () => {
 	orgApi.getOrgInvitation.mockRejectedValue(gone);
 	const out = await mountView(OrgInviteView, '/invite/org/inv1');
-	expect(out.wrapper.find('[data-testid=invite-invalid]').text()).toBe(
-		en.errors['I-IV']
+	expect(out.wrapper.find('[data-testid=invite-invalid]').text()).toContain(
+		en.auth.inviteInvalidBody
 	);
 	expect(out.wrapper.find('form').exists()).toBe(false);
 	useSessionStore().user = { id: 'u', email: 'me@x.y' };

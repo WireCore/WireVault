@@ -1,8 +1,9 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
 	import { useRoute } from 'vue-router';
+	import { AppWindow } from '@lucide/vue';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import AuthLayout from '../components/AuthLayout.vue';
+	import ConnectLayout from '../components/ConnectLayout.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import { createDesktopCode } from '@wirevault/client/lib/sessionApi';
 	import {
@@ -26,7 +27,8 @@
 </script>
 
 <template>
-	<AuthLayout
+	<ConnectLayout
+		:icon="AppWindow"
 		:title="t('connectDesktop.title')"
 		:subtitle="t('connectDesktop.hint')"
 	>
@@ -57,6 +59,7 @@
 				>
 				<Button
 					v-else
+					size="lg"
 					block
 					:loading="busy"
 					data-testid="connect-desktop"
@@ -65,5 +68,5 @@
 				>
 			</template>
 		</div>
-	</AuthLayout>
+	</ConnectLayout>
 </template>

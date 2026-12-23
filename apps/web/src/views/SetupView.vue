@@ -8,6 +8,7 @@
 
 <template>
 	<AuthLayout
+		:width="420"
 		:title="t('auth.setupTitle')"
 		:subtitle="t('auth.setupSubtitle')"
 	>
