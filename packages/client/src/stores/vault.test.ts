@@ -519,6 +519,23 @@ test('unlockWithKey refuses a key that is not the account key, and a failed proo
 	);
 });
 
+test('unlockWithHandle opens the vault with a handle opened elsewhere, with the proof; a foreign key is freed', async () => {
+	const vault = store();
+	await vault.unlockWithHandle(5, { ...adopted(), dataKeyWrap: 'dk' });
+	expect(crypto.unlockAccount).not.toHaveBeenCalled();
+	expect(vaultApi.sendProof).toHaveBeenCalled();
+	expect(vault.status).toBe('unlocked');
+	expect(vault.unlockedKeys().handle).toBe(5);
+	await vault.lock();
+
+	crypto.publicKeyOf.mockResolvedValue(new Uint8Array(32).fill(8));
+	await expect(vault.unlockWithHandle(6, adopted())).rejects.toThrow(
+		'KEY_MISMATCH'
+	);
+	expect(crypto.releaseKey).toHaveBeenCalledWith(6);
+	expect(vault.status).toBe('locked');
+});
+
 test('a failed proof releases the handle and leaves the vault locked', async () => {
 	const vault = store();
 	keys.getMyKeys.mockResolvedValue(passwordWrap());

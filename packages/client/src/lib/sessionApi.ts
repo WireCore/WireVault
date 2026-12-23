@@ -46,10 +46,17 @@ export const createDesktopCode = async (
 /// its PKCE `verifier` (no sign-in). `400 DC-CODE` for a used, expired or
 /// unknown code or a wrong verifier.
 export const exchangeDesktopCode = (code: string, verifier: string) =>
-	apiFetch<{ token: string; sessionId: string; userId: string }>(
-		'/api/v1/desktop/sessions',
-		{ method: 'POST', body: { code, verifier } }
-	);
+	apiFetch<{
+		token: string;
+		sessionId: string;
+		userId: string;
+		// Only for the mobile app's session: whose vault it opens.
+		name?: string;
+		email?: string;
+	}>('/api/v1/desktop/sessions', {
+		method: 'POST',
+		body: { code, verifier },
+	});
 
 /// The browser extension's, the desktop app's and the CLI's sessions start
 /// their user agent with these (the server's,

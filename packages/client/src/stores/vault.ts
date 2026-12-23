@@ -271,7 +271,14 @@ export const useVaultStore = defineStore('vault', () => {
 	async function unlockWithKey(accountKey: Uint8Array) {
 		const keys = await keysApi.getMyKeys();
 		if (!keys) throw new Error('K-NF');
-		const handle = await cryptoApi.importKey(accountKey);
+		await unlockWithHandle(await cryptoApi.importKey(accountKey), keys);
+	}
+
+	/// Unlocks with an account key handle the backend opened itself (the
+	/// mobile app's biometric unlock, `openBiometric`), for the account's
+	/// `keys`: the same check of the public key and the proof as
+	/// `unlockWithKey`. The handle is handed over: freed if this fails.
+	async function unlockWithHandle(handle: number, keys: StoredKeys) {
 		const key = await cryptoApi.publicKeyOf(handle).catch(() => undefined);
 		if (!key || vaultApi.toB64(key) !== vaultApi.toB64(keys.publicKey)) {
 			await Promise.resolve(cryptoApi.releaseKey(handle)).catch(() => {});
@@ -1045,6 +1052,7 @@ export const useVaultStore = defineStore('vault', () => {
 		setup,
 		unlock,
 		unlockWithKey,
+		unlockWithHandle,
 		adopt,
 		recover,
 		changeMasterPassword,

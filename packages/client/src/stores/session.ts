@@ -14,6 +14,9 @@ export type Instance = {
 	registration: 'setup' | 'invite' | 'open' | 'closed';
 	mail: boolean;
 	require2fa?: boolean;
+	// The server's version and the oldest mobile app that may write.
+	version?: string;
+	minMobileVersion?: string;
 };
 /// The form that ends the WireCloud session (posted, see endSession).
 export type EndSession = { endpoint: string; params: Record<string, string> };

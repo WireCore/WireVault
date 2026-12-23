@@ -63,6 +63,11 @@ const agentOf = async (created: Created) =>
 test('kind mobile gives a mobile session and records session.mobile.create', async () => {
 	const created = await connected(alice, 'mobile');
 	expect(created.userId).toBe(alice.id);
+	// The app names the account on its unlock screen.
+	const user = await prisma.user.findUniqueOrThrow({
+		where: { id: alice.id },
+	});
+	expect(created).toMatchObject({ name: user.name, email: user.email });
 	expect(await agentOf(created)).toBe(`WireVault mobile; ${APP}`);
 	const event = await prisma.auditEvent.findFirstOrThrow({
 		where: { action: 'session.mobile.create' },

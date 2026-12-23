@@ -7,7 +7,7 @@ beforeEach(() => {
 	logout();
 });
 
-test('GET /api/v1/instance reports setup, invite, the mail flag and the attachment limit', async () => {
+test('GET /api/v1/instance reports setup, invite, the mail flag, the attachment limit and the versions', async () => {
 	prismaMock.instanceSetting.findMany.mockResolvedValue([]);
 	prismaMock.user.count.mockResolvedValueOnce(0);
 	let response = await call('GET', '/api/v1/instance');
@@ -19,6 +19,8 @@ test('GET /api/v1/instance reports setup, invite, the mail flag and the attachme
 		require2fa: false,
 		attachmentMaxFileBytes: 25 * 1024 * 1024,
 		sendMaxFileBytes: 25 * 1024 * 1024,
+		version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+		minMobileVersion: '0.1.0',
 	});
 
 	prismaMock.user.count.mockResolvedValueOnce(3);
@@ -30,6 +32,8 @@ test('GET /api/v1/instance reports setup, invite, the mail flag and the attachme
 		require2fa: false,
 		attachmentMaxFileBytes: 25 * 1024 * 1024,
 		sendMaxFileBytes: 25 * 1024 * 1024,
+		version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+		minMobileVersion: '0.1.0',
 	});
 });
 
