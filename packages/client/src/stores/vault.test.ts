@@ -718,8 +718,7 @@ test('without the page auto-lock (desktop), unlocking starts no idle timer and a
 	}
 });
 
-test('an injected app-state source drives the idle timer and background lock without a DOM', async () => {
-	vi.useFakeTimers();
+function appState() {
 	let activity = () => {};
 	let state: (s: 'active' | 'background') => void = () => {};
 	const off = vi.fn();
@@ -727,20 +726,76 @@ test('an injected app-state source drives the idle timer and background lock wit
 		onActivity: (l) => ((activity = l), off),
 		onState: (l) => ((state = l), off),
 	});
+	return {
+		activity: () => activity(),
+		state: (s: 'active' | 'background') => state(s),
+		off,
+	};
+}
+
+test('an injected app-state source drives the idle timer without a DOM', async () => {
+	vi.useFakeTimers();
+	const src = appState();
 	try {
 		const vault = store();
 		localStorage.setItem('wirevault.autoLockMinutes', '2');
 		await vault.setup(STRONG);
 		vi.advanceTimersByTime(119_000);
-		activity();
+		src.activity();
 		vi.advanceTimersByTime(2_000);
 		expect(crypto.lockAll).not.toHaveBeenCalled();
-		state('background');
-		vi.advanceTimersByTime(121_000);
-		state('active');
+		await vault.lock();
+		expect(src.off).toHaveBeenCalledTimes(2);
+	} finally {
+		setAppStateSource(null);
+	}
+});
+
+test('coming back after longer than the timeout locks, shorter does not; the idle timer is not what fires', async () => {
+	vi.useFakeTimers();
+	const src = appState();
+	try {
+		const vault = store();
+		localStorage.setItem('wirevault.autoLockMinutes', '2');
+		await vault.setup(STRONG);
+		// Short stay in the background: no lock.
+		src.state('background');
+		vi.advanceTimersByTime(60_000);
+		src.state('active');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(crypto.lockAll).not.toHaveBeenCalled();
+		// Long stay: activity at 100 s moves the idle timer to 220 s, so only
+		// the background path can lock at 125 s.
+		src.state('background');
+		vi.advanceTimersByTime(100_000);
+		src.activity();
+		vi.advanceTimersByTime(25_000);
+		src.state('active');
 		await vi.advanceTimersByTimeAsync(0);
 		expect(crypto.lockAll).toHaveBeenCalled();
-		expect(off).toHaveBeenCalledTimes(2);
+	} finally {
+		setAppStateSource(null);
+	}
+});
+
+test('a background stay before a lock does not lock the next unlock on its first active event', async () => {
+	vi.useFakeTimers();
+	const src = appState();
+	try {
+		const vault = store();
+		localStorage.setItem('wirevault.autoLockMinutes', '2');
+		await vault.setup(STRONG);
+		src.state('background');
+		await vault.lock();
+		vi.advanceTimersByTime(10 * 60_000);
+		keys.getMyKeys.mockResolvedValue(passwordWrap());
+		crypto.unlockAccount.mockResolvedValue(3);
+		await vault.unlock('x');
+		crypto.lockAll.mockClear();
+		src.state('active');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(crypto.lockAll).not.toHaveBeenCalled();
+		expect(vault.status).toBe('unlocked');
 	} finally {
 		setAppStateSource(null);
 	}

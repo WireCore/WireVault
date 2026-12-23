@@ -23,17 +23,26 @@ const indexedDbStore: KeyValueStore = {
 };
 
 let store: KeyValueStore = indexedDbStore;
-export const setKeyValueStore = (next: KeyValueStore) => void (store = next);
+/// null: back to IndexedDB.
+export const setKeyValueStore = (next: KeyValueStore | null) =>
+	void (store = next ?? indexedDbStore);
 
 /// Like `idbItem`, over the host's `KeyValueStore`: values are JSON text.
-/// Fits `KeptStore` and `PendingStore`.
+/// Fits `KeptStore` and `PendingStore`. Not interchangeable with `idbItem`
+/// (structured clone): the same key holds a different format in each.
+/// A value that is not valid JSON counts as absent.
 export const kvItem = <T>(key: string) => ({
 	getValue: async (): Promise<T | null> => {
 		const raw = await store.get(key);
 		if (raw === undefined) return null;
-		return JSON.parse(
-			typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
-		) as T;
+		try {
+			return JSON.parse(
+				typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+			) as T;
+		} catch {
+			// Never log the value: it may be sealed or secret.
+			return null;
+		}
 	},
 	setValue: (value: T) => store.set(key, JSON.stringify(value)),
 	removeValue: () => store.delete(key),

@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { createClient } from '../index';
 import { createOfflineCache, type Kept } from './offlineCache';
 import type { PendingEntry } from './pendingQueue';
 import { keyValueKeys, kvItem, setKeyValueStore } from './storage';
@@ -72,4 +73,54 @@ test('biometric methods send the native requests', async () => {
 		type: 'openBiometric',
 		args: ['wv1.x', secret, 'https://o', 'u', secret],
 	});
+});
+
+test('corrupt JSON reads as absent', async () => {
+	map.set('bad', '{nope');
+	expect(await kvItem('bad').getValue()).toBeNull();
+});
+
+test('createClient({ keyValueStore }) feeds the offline cache; a new client over the same store restarts with the copy', async () => {
+	const mem = new Map<string, string | Uint8Array>();
+	const kv = {
+		get: async (k: string) => mem.get(k),
+		set: async (k: string, v: string | Uint8Array) => void mem.set(k, v),
+		delete: async (k: string) => void mem.delete(k),
+		keys: async (p: string) =>
+			[...mem.keys()].filter((k) => k.startsWith(p)),
+	};
+	const config = {
+		baseUrl: 'http://localhost:8080',
+		auth: {} as never,
+		onUnauthenticated: () => {},
+		authClient: {} as never,
+		translate: (k: string) => k,
+		createCryptoBackend: (() => {}) as never,
+		keyValueStore: kv,
+	};
+	const url = 'http://localhost:8080/api/v1/sync';
+	createClient(config);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ items: ['y'] }))
+	);
+	await createOfflineCache(kvItem<Kept>('offline')).cachedFetch(url);
+	expect(await keyValueKeys('off')).toEqual(['offline']);
+	// Restart: a new client, the same store.
+	createClient(config);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => {
+			throw new TypeError('down');
+		})
+	);
+	vi.useFakeTimers({ now: Date.now() + 31_000 });
+	const cache = createOfflineCache(kvItem<Kept>('offline'));
+	expect(await (await cache.cachedFetch(url)).json()).toEqual({
+		items: ['y'],
+	});
+	expect(cache.isOffline()).toBe(true);
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+	createClient({ ...config, keyValueStore: undefined });
 });

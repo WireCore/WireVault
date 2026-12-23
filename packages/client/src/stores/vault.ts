@@ -1023,12 +1023,12 @@ export const useVaultStore = defineStore('vault', () => {
 		clearTimeout(idleTimer);
 		unsubscribeAppState?.();
 		unsubscribeAppState = undefined;
+		hiddenAt = undefined;
 		// The extension's service worker has no page (and no listeners).
 		if (typeof document === 'undefined') return;
 		document.removeEventListener('pointerdown', onActivity, true);
 		document.removeEventListener('keydown', onActivity, true);
 		document.removeEventListener('visibilitychange', onVisibility);
-		hiddenAt = undefined;
 	}
 
 	return {
