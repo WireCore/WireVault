@@ -47,8 +47,8 @@
 		...new Set([...items.metas.values()].flatMap((m) => m.tags)),
 	]);
 	const writable = computed(() => canEditItem(items, props.entry));
-	// Shared with me: no folder, tags, trash or sharing of my own (only the
-	// vault's managers have those).
+	// Shared with me: no folder, tags, trash, history or sharing of my own
+	// (only the vault's members have those).
 	const shared = computed(() => items.shared.has(props.entry.id));
 	const vault = computed(() =>
 		items.vaults.find((v) => v.id === props.entry.vaultId)
@@ -109,7 +109,9 @@
 						@click="emit('edit')"
 						>{{ t('editor.edit') }}</Button
 					>
+					<!-- Shared with me: the current version only (BAUPLAN 6.3). -->
 					<Button
+						v-if="!shared"
 						variant="secondary"
 						data-testid="history"
 						@click="historyOpen = true"
