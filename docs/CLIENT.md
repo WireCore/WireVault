@@ -378,6 +378,42 @@ default, `rsa3072`, `rsa4096`, `ecdsa256`, `ecdsa384`, `ecdsa521`; error
 item's `ItemUserMeta` rows. The row stays as a **tombstone** so that other
 clients learn about the deletion. The trash is never emptied automatically.
 
+**Moving an item.** `POST /items/:id/move` `{ vaultId, itemKey,
+itemKeyVersion, vaultKeyVersion }` (`If-Match`) puts the item into another
+vault. The client opens the item key with the old vault key and seals it
+with the target vault's current key (AAD `item_key(targetVaultId, version)`,
+`vaultKeyVersion` that version, `409 RO-VER` otherwise); `itemKeyVersion`
+names the item key it wrapped (`409 RO-VER` if the item key changed). Data,
+history and attachments stay as they are: they are sealed with the item key,
+whose AAD names no vault. The caller needs `write` on both vaults through a
+vault grant: an item grant ("shared with me") is `404 IT-NF`, an emergency
+grant `403 A-NATR`, a data vault on either side `403 DV-OP`, the same vault
+`400 V-IP`, an item in the trash `409 IT-DEL` (it is restored first). In
+`wirecloud` mode both areas must be writable (`409 WC-SUS`) and a move into
+another area counts against its item limit (`409 WC-LIM`). Moving out of
+an org vault into a vault outside that org follows the org's
+[export policy](#export-policy): with `exportAllowed` false a member gets
+`403 IT-EXP`, owners and admins may. The web app asks before a move that
+leaves the org or the private area would delete grants or collection
+assignments.
+
+- **Storage owner changes** (another org, or between an org and a private
+  vault): the attachments' bytes move to the new owner's usage (`409
+SN-QUOTA` if it is full) and the item's grants are deleted, since they
+  reached the item through the old owner's org or people.
+- **Same owner** (two vaults of one org, or the own private vaults): the
+  item grants stay valid as they are; the item key, which they wrap, does
+  not change.
+- **Item key:** marked stale (`keyStale`) on every move except between
+  private vaults of one owner. The readers of the source vault held the item
+  key, as on a revoke; the next client with `manage` on the target vault
+  rotates this item (and re-wraps the remaining grants).
+- A new org drops the item's org collection assignment (`ItemOrgMeta`); the
+  caller's own meta (folder, tags, favourite) stays.
+- Each move is audited (`item.move` with item id and both vault ids) in
+  every org involved. The revision goes up; other clients see the new
+  `vaultId` in the next sync.
+
 **History.** Every change of `data` stores the previous state as `ItemHistory`
 (at most 100 per item, the oldest drops). The server copies the ciphertext; it
 works because the AAD does not contain the revision. `GET /items/:id/history`
@@ -2308,7 +2344,9 @@ does not let a **member** pick that org's vaults for the encrypted or CSV
 export; owners and admins always can. An org vault whose org is missing
 from the sync counts as blocked. The export chooses vaults (all readable
 ones by default) and takes only the folders its items use. The block works in
-the client only: the server cannot tell an export from reading.
+the client only: the server cannot tell an export from reading. Moving an
+item out of the org is the exception: the server refuses it to members
+(`403 IT-EXP`, see [Moving an item](#items-format-v1)).
 
 ### Endpoints (2d)
 
@@ -4241,6 +4279,28 @@ RO-ORD`) until that team's key has rotated.
   remaining grant carries the new key version, wrapped from the rotating
   client's key.
 
+### Duplicates and bulk actions
+
+The web app (and the desktop app, which shows the same pages) finds
+duplicates on the decrypted items, on the device only
+(`packages/client/src/lib/duplicates.ts`): live items of the same vault
+(writable, not shared with the user) with the same user name (role
+`username`, trimmed, any case) on the same registrable domain of a `url`
+field (private suffixes count, a host without one stands for itself, `regex`
+fields are no domain), or with the same password (role `password`). Chains
+form one group. Merging keeps one item and saves it through the normal save
+(a newer server version is merged field by field, the old one goes into the
+history): an empty field is filled, a missing field, URL, TOTP, passkey or
+field of an unknown type is added with its label, and a value that differs
+from the keeper's stays in a section "From <title>" per other item. Then the
+others go to the trash; nothing is trashed if the save fails. Attachments
+are not copied: they stay with their item in the trash (the preview says
+so). The list selects several items (check box, Ctrl/Cmd+click, Shift+click
+or Shift+arrows, Space, Ctrl/Cmd+A, Escape) for a folder, the favourites, a
+collection, the trash or another vault
+([Moving an item](#items-format-v1)), also by dragging them onto a folder or
+vault of the sidebar; each item goes on its own request.
+
 ### Emergency access
 
 - `view`: each vault key of the owner's private vaults, `takeover`: the
@@ -4625,24 +4685,25 @@ with `{ code, current }`). Unknown body properties are silently stripped (not
 rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 `401 A-NA`, `403 K-PR`.
 
-| Method | Path                              | Body                                                                                 | If-Match | Success                                                              | Errors                                            |
-| ------ | --------------------------------- | ------------------------------------------------------------------------------------ | -------- | -------------------------------------------------------------------- | ------------------------------------------------- |
-| GET    | `/api/v1/sync`                    | none                                                                                 |          | `200 { vaults, items, folders, metas }`                              |                                                   |
-| POST   | `/api/v1/vaults`                  | `{ id, name, keyVersion: 1, grant: { envelope } }`                                   |          | `201` vault                                                          | `409 VA-EX`                                       |
-| PATCH  | `/api/v1/vaults/:id`              | `{ name }`                                                                           | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`             |
-| DELETE | `/api/v1/vaults/:id`              | none                                                                                 | yes      | `204`                                                                | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`     |
-| POST   | `/api/v1/vaults/:id/items/import` | `{ items[≤100] }`, see [Import and history routes](#import-and-history-routes-1c)    |          | `201 { imported }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`            |
-| GET    | `/api/v1/vaults/:id/history`      | query `after?`, `limit` (1 to 500)                                                   |          | `200 { entries, next }`                                              | `404 VA-NF`                                       |
-| POST   | `/api/v1/vaults/:id/items`        | `{ id, itemKey, itemKeyVersion, vaultKeyVersion, schemaVersion, data }`              |          | `201 { revision: 1 }`                                                | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`            |
-| PUT    | `/api/v1/items/:id`               | `{ data, schemaVersion, itemKey?, itemKeyVersion?, vaultKeyVersion? }`               | yes      | `200 { revision }`                                                   | `404 IT-NF`, `403 A-NATR`, `409 S-CF`             |
-| POST   | `/api/v1/items/:id/trash`         | none                                                                                 | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`             |
-| POST   | `/api/v1/items/:id/restore`       | none                                                                                 | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`             |
-| DELETE | `/api/v1/items/:id`               | none (only from the trash)                                                           | yes      | `204`                                                                | `403 A-NATR`, `404 IT-NF`, `409 IT-TR`/`S-CF`     |
-| GET    | `/api/v1/items/:id/history`       | none                                                                                 |          | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]` | `404 IT-NF`                                       |
-| PUT    | `/api/v1/items/:id/meta`          | `{ data }` (sealed meta)                                                             | optional | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF` (`current` may be `null`) |
-| POST   | `/api/v1/folders`                 | `{ id, parentId?, name }` (sealed name)                                              |          | `201 { revision: 1 }`                                                | `409 F-EX`, `404 F-NF`                            |
-| PUT    | `/api/v1/folders/:id`             | `{ parentId?, name }` (omitted `parentId` keeps the parent, `null` moves to the top) | yes      | `200 { revision }`                                                   | `404 F-NF`, `400 F-CY`, `409 S-CF`                |
-| DELETE | `/api/v1/folders/:id`             | none (marks the folder and its subfolders deleted)                                   | yes      | `204`                                                                | `404 F-NF`, `409 S-CF`                            |
+| Method | Path                              | Body                                                                                            | If-Match | Success                                                              | Errors                                                                                                                    |
+| ------ | --------------------------------- | ----------------------------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/sync`                    | none                                                                                            |          | `200 { vaults, items, folders, metas }`                              |                                                                                                                           |
+| POST   | `/api/v1/vaults`                  | `{ id, name, keyVersion: 1, grant: { envelope } }`                                              |          | `201` vault                                                          | `409 VA-EX`                                                                                                               |
+| PATCH  | `/api/v1/vaults/:id`              | `{ name }`                                                                                      | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`                                                                                     |
+| DELETE | `/api/v1/vaults/:id`              | none                                                                                            | yes      | `204`                                                                | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`                                                                             |
+| POST   | `/api/v1/vaults/:id/items/import` | `{ items[≤100] }`, see [Import and history routes](#import-and-history-routes-1c)               |          | `201 { imported }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`                                                                                    |
+| GET    | `/api/v1/vaults/:id/history`      | query `after?`, `limit` (1 to 500)                                                              |          | `200 { entries, next }`                                              | `404 VA-NF`                                                                                                               |
+| POST   | `/api/v1/vaults/:id/items`        | `{ id, itemKey, itemKeyVersion, vaultKeyVersion, schemaVersion, data }`                         |          | `201 { revision: 1 }`                                                | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`                                                                                    |
+| PUT    | `/api/v1/items/:id`               | `{ data, schemaVersion, itemKey?, itemKeyVersion?, vaultKeyVersion? }`                          | yes      | `200 { revision }`                                                   | `404 IT-NF`, `403 A-NATR`, `409 S-CF`                                                                                     |
+| POST   | `/api/v1/items/:id/trash`         | none                                                                                            | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`                                                                                     |
+| POST   | `/api/v1/items/:id/restore`       | none                                                                                            | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`                                                                                     |
+| DELETE | `/api/v1/items/:id`               | none (only from the trash)                                                                      | yes      | `204`                                                                | `403 A-NATR`, `404 IT-NF`, `409 IT-TR`/`S-CF`                                                                             |
+| POST   | `/api/v1/items/:id/move`          | `{ vaultId, itemKey, itemKeyVersion, vaultKeyVersion }`, see [Moving an item](#items-format-v1) | yes      | `200 { revision }`                                                   | `400 V-IP`, `403 A-NATR`/`DV-OP`/`IT-EXP`, `404 IT-NF`/`VA-NF`, `409 S-CF`/`RO-VER`/`IT-DEL`/`SN-QUOTA`/`WC-SUS`/`WC-LIM` |
+| GET    | `/api/v1/items/:id/history`       | none                                                                                            |          | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]` | `404 IT-NF`                                                                                                               |
+| PUT    | `/api/v1/items/:id/meta`          | `{ data }` (sealed meta)                                                                        | optional | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF` (`current` may be `null`)                                                                         |
+| POST   | `/api/v1/folders`                 | `{ id, parentId?, name }` (sealed name)                                                         |          | `201 { revision: 1 }`                                                | `409 F-EX`, `404 F-NF`                                                                                                    |
+| PUT    | `/api/v1/folders/:id`             | `{ parentId?, name }` (omitted `parentId` keeps the parent, `null` moves to the top)            | yes      | `200 { revision }`                                                   | `404 F-NF`, `400 F-CY`, `409 S-CF`                                                                                        |
+| DELETE | `/api/v1/folders/:id`             | none (marks the folder and its subfolders deleted)                                              | yes      | `204`                                                                | `404 F-NF`, `409 S-CF`                                                                                                    |
 
 - A vault the caller has no grant on is `404 VA-NF`; a weak role on a visible
   vault is `403 A-NATR`.
@@ -4717,6 +4778,8 @@ requests per minute and user.
 | `IT-NF`                 | 404                | No such item (or purged), or no grant on its vault                                                                                                                                 |
 | `IT-EX`                 | 409                | An item with this id exists already                                                                                                                                                |
 | `IT-TR`                 | 409                | Only an item in the trash can be deleted for good                                                                                                                                  |
+| `IT-EXP`                | 403                | The org's export policy keeps a member from moving its items into a vault outside the org                                                                                          |
+| `IT-DEL`                | 409                | The item is in the trash: restore it before moving it to another vault                                                                                                             |
 | `F-NF`                  | 404                | No such folder                                                                                                                                                                     |
 | `F-EX`                  | 409                | A folder with this id exists already                                                                                                                                               |
 | `F-CY`                  | 400                | The move would put a folder into itself or its own subfolders                                                                                                                      |

@@ -1501,6 +1501,75 @@ export const useItemsStore = defineStore('items', () => {
 	const trash = (id: string) => move(id, 'trash', new Date().toISOString());
 	const restore = (id: string) => move(id, 'restore', null);
 
+	/// Moves item `id` of an own vault to vault `vaultId`: its item key is
+	/// sealed for that vault's write key, nothing else is sealed again (the
+	/// server checks both rights, docs/CLIENT.md "Moving an item"). A change
+	/// of the item meanwhile (409 S-CF): the newer version is stored, then the
+	/// move goes once more at its revision, as long as the item key is the
+	/// same.
+	async function moveToVault(id: string, vaultId: string) {
+		const mine = epoch;
+		const entry = current(id);
+		if (shared.value.has(id) || entry.vaultId === vaultId)
+			throw new Error('ITEM_NOT_FOUND');
+		const from = vaults.value.find((v) => v.id === entry.vaultId);
+		const key = itemKeys.get(id);
+		if (!key) throw new Error('ITEM_UNREADABLE');
+		const vk = writeKey(vaultId);
+		const body = {
+			vaultId,
+			itemKey: await crypto.sealItemKey(
+				vk.handle,
+				key.handle,
+				vaultId,
+				vk.version
+			),
+			itemKeyVersion: key.version,
+			vaultKeyVersion: vk.version,
+		};
+		const send = (revision: number) =>
+			proven(() => api.moveItem(id, revision, body));
+		let result;
+		try {
+			result = await send(entry.revision);
+		} catch (error) {
+			const now = ((error as ApiError).body as { current?: ItemDto })
+				?.current;
+			if (
+				errorCode(error) !== 'S-CF' ||
+				!now?.data ||
+				now.itemKeyVersion !== key.version
+			)
+				throw error;
+			// The newer version replaces the stored one first, as in `save`:
+			// no old content may carry the new revision.
+			const theirs = toDecrypted(
+				now,
+				await crypto.openItem(
+					key.handle,
+					now.data,
+					id,
+					now.itemKeyVersion,
+					now.schemaVersion
+				)
+			);
+			if (mine === epoch) items.value.set(id, theirs);
+			result = await send(now.revision);
+		}
+		if (mine !== epoch) return;
+		items.value.set(id, {
+			...(items.value.get(id) ?? entry),
+			vaultId,
+			revision: result.revision,
+		});
+		itemKeys.set(id, { ...key, vaultVersion: vk.version });
+		// The server dropped the assignment to the old org's collections.
+		if (from?.orgId !== vaults.value.find((v) => v.id === vaultId)?.orgId) {
+			orgMetas.value.delete(id);
+			orgMetaRevisions.delete(id);
+		}
+	}
+
 	/// For the data store only: seals `record` as item `id` of data vault
 	/// `vaultId`, new when `revision` is 0, else with If-Match `revision` (a
 	/// 409 S-CF goes to the caller). The worker checks the record first.
@@ -2489,6 +2558,7 @@ export const useItemsStore = defineStore('items', () => {
 		save,
 		trash,
 		restore,
+		moveToVault,
 		purge,
 		emptyTrash,
 		history,

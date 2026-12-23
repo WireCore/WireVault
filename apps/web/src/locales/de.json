@@ -468,9 +468,10 @@
 		"csvAcknowledge": "Ich weiß, dass die Datei nicht verschlüsselt ist",
 		"csvConfirm": "CSV exportieren",
 		"importTitle": "Import",
-		"importHint": "Import aus WireVault, Bitwarden (JSON oder CSV), Chrome, Edge, Firefox oder einer beliebigen CSV-Datei. Alles wird auf diesem Gerät gelesen. Die Einträge kommen in dein privates Vault.",
+		"importHint": "Importiere aus WireVault, 1Password (.1pux), KeePass (KDBX 4), Bitwarden (JSON oder CSV), Chrome, Edge, Firefox oder einer beliebigen CSV-Datei. Alles wird auf diesem Gerät gelesen. Die Einträge kommen in dein privates Vault.",
 		"chooseFile": "Datei wählen",
 		"working": "Datei wird gelesen …",
+		"keyFile": "Schlüsseldatei (optional)",
 		"importPassword": "Passwort der Datei",
 		"continue": "Weiter",
 		"mapHint": "Sag WireVault, welche Spalte was enthält. Unten stehen die ersten Zeilen der Datei.",
@@ -494,6 +495,7 @@
 		"untitled": "Ohne Titel",
 		"progress": {
 			"seal": "Verschlüsseln",
+			"files": "Anhänge",
 			"send": "Speichern",
 			"count": "{done} von {total}"
 		},
@@ -512,14 +514,16 @@
 			"ITEM_INVALID": "Ein Eintrag war ungültig und wurde übersprungen",
 			"TYPE_UNSUPPORTED": "Ein Eintragstyp wird nicht unterstützt und wurde übersprungen",
 			"HISTORY_TRUNCATED": "Die ältesten Versionen eines Eintrags wurden weggelassen, weil er zu groß war",
-			"ATTACHMENT_NOT_IMPORTED": "Ein Anhang ließ sich nicht importieren (zu groß, kein Speicher frei oder beschädigt)"
+			"ATTACHMENT_NOT_IMPORTED": "Ein Anhang ließ sich nicht importieren (zu groß, kein Speicher frei oder beschädigt)",
+			"ATTACHMENT_TOO_LARGE": "Ein Anhang ist größer, als dieser Server erlaubt, und wurde nicht importiert",
+			"ATTACHMENT_MISSING": "Ein Anhang fehlt in der Datei und wurde nicht importiert"
 		},
 		"errors": {
 			"IMPORT_FORMAT": "Die Datei konnte nicht gelesen werden: Sie hat kein bekanntes Format oder ist beschädigt.",
 			"IMPORT_FORMAT_ROW": "Die Datei konnte nicht gelesen werden: Sie hat kein bekanntes Format oder ist beschädigt (Zeile {row}).",
 			"IMPORT_ENCODING": "Die Datei hat eine nicht unterstützte Zeichenkodierung. Speichere sie als UTF-8 und versuche es noch einmal.",
-			"IMPORT_UNSUPPORTED": "Diese Art von Datei lässt sich nicht importieren, zum Beispiel ein Bitwarden-Export, der an ein Konto gebunden ist. Exportiere ihn noch einmal mit einem Passwort.",
-			"IMPORT_TOO_LARGE": "Die Datei ist zu groß (höchstens 64 MiB und 50.000 Einträge).",
+			"IMPORT_UNSUPPORTED": "Diese Art von Datei lässt sich nicht importieren, zum Beispiel ein Bitwarden-Export, der an ein Konto gebunden ist (exportiere ihn noch einmal mit einem Passwort), oder eine KeePass-Datei älter als KDBX 4 (speichere sie zuerst in KeePass als KDBX 4).",
+			"IMPORT_TOO_LARGE": "Die Datei ist zu groß (höchstens 64 MiB, bei 1Password- und KeePass-Dateien 50 MiB, und 50.000 Einträge).",
 			"KDF_PARAMS": "Die Datei nutzt nicht unterstützte Einstellungen zur Schlüsselableitung und wird abgelehnt.",
 			"KDF_FAILED": "Aus dem Passwort konnte kein Schlüssel abgeleitet werden.",
 			"DECRYPT_FAILED": "Falsches Passwort oder die Datei ist beschädigt.",
@@ -706,7 +710,8 @@
 			"service_account_create": "Service-Konto angelegt",
 			"service_account_delete": "Service-Konto gelöscht",
 			"service_account_token_create": "Service-Token angelegt",
-			"service_account_token_revoke": "Service-Token widerrufen"
+			"service_account_token_revoke": "Service-Token widerrufen",
+			"item_move": "Eintrag verschoben"
 		},
 		"joinTitle": "Organisation beitreten",
 		"joinSubtitle": "Du wurdest in eine Organisation eingeladen.",
@@ -1123,5 +1128,60 @@
 		"waitingForOwner": "Wartet, bis {name} die Schlüssel einmal gesendet hat (beim nächsten Öffnen des Vaults).",
 		"keysOutdated": "Die Schlüssel passen nicht mehr zu deinem Konto; {name} muss den Zugriff erneuern.",
 		"soleUnchecked": "Für {orgs} ließ sich nicht prüfen, ob jemand anderes den Org-Schlüssel hält."
+	},
+	"bulk": {
+		"label": "Aktionen für die Auswahl",
+		"pick": "„{title}“ auswählen",
+		"count": "{n} Eintrag ausgewählt | {n} Einträge ausgewählt",
+		"folder": "In Ordner verschieben",
+		"vault": "In Vault verschieben",
+		"favorite": "Zu Favoriten",
+		"unfavorite": "Aus Favoriten entfernen",
+		"collection": "Collection",
+		"collectionAdd": "Zur Collection hinzufügen",
+		"collectionRemove": "Aus Collection entfernen",
+		"failed": "{failed} von {total} Einträgen sind fehlgeschlagen:",
+		"skipped": "{n} Eintrag passt nicht zu dieser Aktion und wurde übersprungen. | {n} Einträge passen nicht zu dieser Aktion und wurden übersprungen.",
+		"moveLossTitle": "{n} Eintrag in einen anderen Bereich verschieben? | {n} Einträge in einen anderen Bereich verschieben?",
+		"moveLoss": "Das Ziel gehört nicht zur selben Organisation. Dabei werden {shares} Einzelfreigaben und die Collection-Zuordnungen von {collections} Einträgen endgültig entfernt; ein Zurückschieben stellt sie nicht wieder her.",
+		"moveLossUnseen": "Bei {n} Eintrag kannst du die Einzelfreigaben nicht sehen; vorhandene werden ebenfalls entfernt. | Bei {n} Einträgen kannst du die Einzelfreigaben nicht sehen; vorhandene werden ebenfalls entfernt."
+	},
+	"duplicates": {
+		"nav": "Duplikate",
+		"title": "Duplikate",
+		"subtitle": "Einträge im selben Vault mit gleicher Domain und gleichem Benutzernamen oder mit gleichem Passwort. Der Vergleich läuft nur auf diesem Gerät.",
+		"none": "Keine Duplikate gefunden.",
+		"reason": {
+			"login": "Gleiche Domain und Benutzername",
+			"password": "Gleiches Passwort"
+		},
+		"keep": "Welcher Eintrag bleibt?",
+		"include": "zusammenführen",
+		"preview": "Vorschau",
+		"previewTitle": "So sieht „{title}“ danach aus",
+		"trashed": "{titles} kommt danach in den Papierkorb. | {titles} kommen danach in den Papierkorb.",
+		"change": {
+			"added": "{label} aus „{title}“ wird übernommen.",
+			"filled": "{label} wird aus „{title}“ ergänzt.",
+			"kept": "{label} aus „{title}“ hat einen anderen Wert und bleibt in einem eigenen Abschnitt erhalten."
+		},
+		"nothingNew": "Die anderen Einträge enthalten nichts, was hier fehlt.",
+		"mergedFrom": "Aus „{title}“",
+		"merge": "Zusammenführen",
+		"mergedDone": "Zusammengeführt. Die anderen Einträge liegen im Papierkorb.",
+		"mergedPartial": "Zusammengeführt, aber {n} Eintrag konnte nicht in den Papierkorb gelegt werden. | Zusammengeführt, aber {n} Einträge konnten nicht in den Papierkorb gelegt werden.",
+		"open": "Eintrag öffnen",
+		"quoted": "„{title}“",
+		"staysTitle": "Diese Angaben werden nicht übernommen. Sie bleiben am Eintrag im Papierkorb, bis du ihn endgültig löschst:",
+		"stays": {
+			"title": "Titel",
+			"attachments": "Anhänge",
+			"tags": "Tags",
+			"folder": "Ordner",
+			"favorite": "Favorit",
+			"collections": "Collections",
+			"extra": "weitere Daten"
+		},
+		"stale": "Ein Eintrag hat sich inzwischen geändert. Die Vorschau ist neu erstellt, prüfe sie bitte noch einmal."
 	}
 }

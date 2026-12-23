@@ -36,6 +36,8 @@
 		"FOLDER_NAME_TOO_LONG": "The folder name is too long (at most 200 characters).",
 		"F-CY": "A folder cannot be moved into itself or one of its subfolders.",
 		"IT-TR": "Only items in the trash can be deleted permanently.",
+		"IT-EXP": "The organisation's export policy does not let you move its items into a vault outside it.",
+		"IT-DEL": "The item is in the trash. Restore it first.",
 		"S-CF": "This was just changed elsewhere. Please reload and try again.",
 		"A-PK": "This account signs in with a passkey.",
 		"O-NF": "This organisation does not exist or you are not a member.",

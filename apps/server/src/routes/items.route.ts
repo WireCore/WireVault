@@ -5,6 +5,7 @@ import {
 	exportHistory,
 	history,
 	importItems,
+	move,
 	purge,
 	restore,
 	trash,
@@ -12,6 +13,8 @@ import {
 } from 'services/ItemService';
 import { putMeta } from 'services/FolderService';
 import { putOrgMeta } from 'services/ItemOrgMetaService';
+import { getStorageLimits } from 'services/StorageService';
+import { authRequest } from 'services/AuditService';
 import { parseIfMatch } from 'utils/revision';
 import {
 	id,
@@ -220,6 +223,51 @@ export default (fastify: FastifyInstance) => {
 			}
 		);
 	}
+
+	fastify.post<{
+		Params: { id: string };
+		Body: Pick<Fields, 'itemKey' | 'itemKeyVersion' | 'vaultKeyVersion'> & {
+			vaultId: string;
+		};
+	}>(
+		'/api/v1/items/:id/move',
+		{
+			schema: {
+				params: idParams,
+				body: {
+					type: 'object',
+					required: [
+						'vaultId',
+						'itemKey',
+						'itemKeyVersion',
+						'vaultKeyVersion',
+					],
+					additionalProperties: false,
+					properties: {
+						vaultId: id,
+						itemKey: fields.itemKey,
+						itemKeyVersion: version,
+						vaultKeyVersion: version,
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			const revision = parseIfMatch(request.headers['if-match']);
+			const { attachmentQuotaPerOwnerBytes } = await getStorageLimits();
+			const result = await authRequest.run(request, () =>
+				move(
+					userId,
+					request.params.id,
+					revision,
+					request.body,
+					attachmentQuotaPerOwnerBytes
+				)
+			);
+			return withEtag(reply, result.revision).send(result);
+		}
+	);
 
 	fastify.delete<{ Params: { id: string } }>(
 		'/api/v1/items/:id',

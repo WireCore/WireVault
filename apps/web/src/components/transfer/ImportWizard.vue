@@ -15,10 +15,12 @@
 	import type {
 		CsvMappingJs,
 		ImportDetectedJs,
+		ImportOptionsJs,
 		ImportResultJs,
 		ImportWarningJs,
 	} from '@wirevault/core-wasm';
 	import {
+		EXPORT_ENTRY,
 		MAX_ARCHIVE_FILE,
 		MAX_IMPORT_FILE,
 		inImportWorker,
@@ -31,6 +33,7 @@
 		type ImportProgress,
 	} from '../../lib/transfer';
 	import { isZip, readZip } from '../../lib/zip';
+	import { attachmentLimit } from '@wirevault/client/lib/attachmentApi';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
@@ -41,6 +44,8 @@
 	type Step =
 		'file' | 'password' | 'mapping' | 'preview' | 'running' | 'done';
 	const PREVIEW_ROWS = 5;
+	// A KeePass key file is a few hundred bytes; anything bigger is not one.
+	const MAX_KEY_FILE = 1024 * 1024;
 
 	const i18n = useI18n();
 	const { t } = i18n;
@@ -65,6 +70,9 @@
 	const error = ref('');
 	const busy = ref(false);
 	const password = ref('');
+	const kind = ref<ImportDetectedJs['kind']>();
+	const keyFile = ref<File>();
+	const keyInput = ref<HTMLInputElement>();
 	const headers = ref<string[]>([]);
 	const rows = ref<string[][]>([]);
 	const progress = ref<ImportProgress>({ phase: 'seal', done: 0, total: 0 });
@@ -87,6 +95,8 @@
 		result.value = null;
 		outcome.value = null;
 		password.value = '';
+		kind.value = undefined;
+		keyFile.value = undefined;
 		headers.value = [];
 		rows.value = [];
 		error.value = '';
@@ -147,11 +157,14 @@
 			async (signal) => {
 				let found: Map<string, Blob> | undefined;
 				let bytes: Uint8Array;
-				if (await isZip(chosen)) {
-					// An export with attachments: its file is one entry.
-					found = await readZip(chosen);
+				// An export with attachments (stored entries, one is the export
+				// file). Any other ZIP (a 1PUX is deflated) is read whole.
+				if (await isZip(chosen))
+					found = await readZip(chosen).catch(() => undefined);
+				if (found?.has(EXPORT_ENTRY))
 					bytes = await readExportEntry(found);
-				} else {
+				else {
+					found = undefined;
 					if (chosen.size > MAX_IMPORT_FILE)
 						throw new Error('IMPORT_TOO_LARGE');
 					bytes = new Uint8Array(await chosen.arrayBuffer());
@@ -165,8 +178,10 @@
 				);
 				if (found && detected.kind !== 'wireVault')
 					throw new Error('IMPORT_FORMAT');
+				kind.value = detected.kind;
 				if (
 					detected.kind === 'wireVault' ||
+					detected.kind === 'kdbx' ||
 					(detected.kind === 'bitwardenJson' &&
 						detected.passwordProtected)
 				)
@@ -184,10 +199,7 @@
 		);
 	}
 
-	async function convert(
-		options: { password?: string; mapping?: CsvMappingJs },
-		signal: AbortSignal
-	) {
+	async function convert(options: ImportOptionsJs, signal: AbortSignal) {
 		const bytes = file!;
 		if (entries) {
 			const opened = await openArchive(
@@ -198,12 +210,27 @@
 			);
 			archive = opened.archive;
 			result.value = opened.result;
-		} else
+		} else {
+			const withFiles = kind.value === 'onePux' || kind.value === 'kdbx';
+			if (withFiles)
+				options.maxAttachmentBytes = await attachmentLimit().catch(
+					() => undefined
+				);
+			if (kind.value === 'kdbx' && keyFile.value) {
+				if (keyFile.value.size > MAX_KEY_FILE)
+					throw new Error('IMPORT_TOO_LARGE');
+				options.keyFile = new Uint8Array(
+					await keyFile.value.arrayBuffer()
+				);
+			}
 			result.value = await inImportWorker(signal, (w) =>
 				w.importFile(bytes, options)
 			);
+		}
 		file = undefined;
 		password.value = '';
+		keyFile.value = undefined;
+		if (keyInput.value) keyInput.value.value = '';
 		step.value = 'preview';
 	}
 
@@ -315,6 +342,19 @@
 					autocomplete="off"
 				/>
 			</Field>
+			<label v-if="kind === 'kdbx'" class="flex flex-col gap-1">
+				<span class="text-sm font-medium">{{
+					t('transfer.keyFile')
+				}}</span>
+				<input
+					ref="keyInput"
+					type="file"
+					data-testid="import-keyfile"
+					@change="
+						keyFile = ($event.target as HTMLInputElement).files?.[0]
+					"
+				/>
+			</label>
 			<Button
 				type="submit"
 				:loading="busy"

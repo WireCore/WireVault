@@ -305,3 +305,61 @@ test('an attachment above the server limit is not opened; one of another size th
 	]);
 	expect(store.uploadAttachment).not.toHaveBeenCalled();
 });
+
+test('files of a 1pux or kdbx item are uploaded with a clean name and a guessed type; a refused one is counted', async () => {
+	const file = (name: string) => ({
+		name,
+		mime: 'application/octet-stream',
+		data: Uint8Array.of(1, 2, 3),
+	});
+	const progress: unknown[] = [];
+	store.uploadAttachment.mockImplementation(
+		async (_id: string, _blob: Blob, name: string) => {
+			if (name === 'big.bin')
+				throw Object.assign(new Error('ATTACHMENT_TOO_LARGE'));
+			if (name === 'quota.bin') throw new Error('AT-QUOTA');
+		}
+	);
+	const outcome = await runImport(
+		{
+			folders: [],
+			warnings: [],
+			items: [
+				{
+					item: {
+						type: 'note',
+						templateVersion: 1,
+						title: 'T',
+						sections: [],
+					},
+					folder: null,
+					tags: [],
+					favorite: false,
+					trashed: false,
+					history: [],
+					createdAt: null,
+					files: [
+						file('..\\x/scan\u0000.PDF'),
+						file('big.bin'),
+						file('quota.bin'),
+					],
+				},
+			],
+		},
+		new AbortController().signal,
+		(p) => progress.push(p),
+		'v1'
+	);
+	expect(outcome.items).toBe(1);
+	const [, blob, name] = store.uploadAttachment.mock.calls[0] as [
+		string,
+		Blob,
+		string,
+	];
+	expect([name, blob.type]).toEqual(['scan_.PDF', 'application/pdf']);
+	expect(outcome.warnings).toEqual([
+		{ rowOrIndex: 0, code: 'ATTACHMENT_TOO_LARGE', detail: 'big.bin' },
+		{ rowOrIndex: 0, code: 'ATTACHMENT_NOT_IMPORTED', detail: 'quota.bin' },
+	]);
+	expect(progress.at(-1)).toEqual({ phase: 'files', done: 3, total: 3 });
+});

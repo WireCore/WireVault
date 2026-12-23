@@ -3,6 +3,7 @@ import type {
 	ExportHistoryJs,
 	ExportItemJs,
 	ExportPayloadJs,
+	ImportedFileJs,
 	ImportResultJs,
 	ImportWarningJs,
 	ItemJs,
@@ -27,6 +28,7 @@ import { errorCode } from '@wirevault/client/lib/errors';
 import { uuidv7 } from '@wirevault/client/lib/uuid';
 import * as api from '@wirevault/client/lib/vaultApi';
 import type { ImportItem } from '@wirevault/client/lib/vaultApi';
+import { attachmentName, guessMime } from './importFiles';
 import { writeZip } from './zip';
 
 const MIB = 1024 * 1024;
@@ -42,6 +44,8 @@ const BATCH_BYTES = 6 * MIB;
 // The server's body limit is 8 MiB; a little room for the JSON around the items.
 const BODY_BYTES = 8 * MIB - 64 * 1024;
 const MAX_HISTORY = 100;
+// The server's limit per item (`ATTACHMENTS_PER_ITEM`).
+const MAX_ATTACHMENTS = 100;
 const MAX_FOLDER_NAME = 200;
 const FIRST_VERSION = 1;
 const SCHEMA_VERSION = 1;
@@ -462,7 +466,7 @@ export class ImportBatchError extends Error {
 }
 
 export type ImportProgress = {
-	phase: 'seal' | 'send';
+	phase: 'seal' | 'send' | 'files';
 	done: number;
 	total: number;
 };
@@ -501,8 +505,8 @@ export async function runImport(
 	const vk = ctx.vaultKeys.get(vaultId)!;
 	const dataKey = ctx.dataKey;
 	const warnings = [...result.warnings];
-	const warn = (rowOrIndex: number, code: string) =>
-		warnings.push({ rowOrIndex, code, detail: '' });
+	const warn = (rowOrIndex: number, code: string, detail = '') =>
+		warnings.push({ rowOrIndex, code, detail });
 
 	// Folders by path: reuse what exists, create the rest, parents first.
 	const folderIds = new Map<string, string>();
@@ -533,6 +537,8 @@ export async function runImport(
 		entry: ImportItem;
 		index: number;
 		files: ExportAttachmentJs[];
+		// Files of a 1PUX or KDBX entry, in memory.
+		loose: ImportedFileJs[];
 	}[] = [];
 	for (const [index, imported] of result.items.entries()) {
 		guard();
@@ -592,7 +598,12 @@ export async function runImport(
 			// The server caps a sealed meta at 4096 characters.
 			if (sealedMeta.length > 4096) sealedMeta = await sealMeta([]);
 			entry.meta = sealedMeta;
-			sealed.push({ entry, index, files: imported.attachments ?? [] });
+			sealed.push({
+				entry,
+				index,
+				files: imported.attachments ?? [],
+				loose: imported.files ?? [],
+			});
 		} finally {
 			void cryptoApi.releaseKey(key).catch(() => {});
 		}
@@ -656,12 +667,11 @@ export async function runImport(
 			);
 		}
 		savedItems += batch.length;
-		if (archive)
-			withFiles.push(
-				...batch
-					.map((e) => byId.get(e.id)!)
-					.filter((s) => s.files.length)
-			);
+		withFiles.push(
+			...batch
+				.map((e) => byId.get(e.id)!)
+				.filter((s) => (archive && s.files.length) || s.loose.length)
+		);
 	}
 	guard();
 	// Show the new items; the result is stored either way.
@@ -672,23 +682,60 @@ export async function runImport(
 	const limit = withFiles.length
 		? await attachmentLimit().catch(() => undefined)
 		: undefined;
-	for (const { entry, index, files } of withFiles) {
-		for (const a of files) {
+	const total = withFiles.reduce(
+		(n, s) => n + (archive ? s.files.length : 0) + s.loose.length,
+		0
+	);
+	let done = 0;
+	const step = () => onProgress({ phase: 'files', done: ++done, total });
+	onProgress({ phase: 'files', done, total });
+	for (const { entry, index, files, loose } of withFiles) {
+		if (archive)
+			for (const a of files) {
+				guard();
+				if (limit !== undefined && a.size > limit) {
+					warn(index, 'ATTACHMENT_NOT_IMPORTED');
+					step();
+					continue;
+				}
+				try {
+					await store.uploadAttachment(
+						entry.id,
+						await openArchived(archive, a),
+						a.name
+					);
+				} catch (error) {
+					if ((error as Error)?.message === 'LOCKED') throw error;
+					warn(index, 'ATTACHMENT_NOT_IMPORTED');
+				}
+				step();
+			}
+		for (const [n, f] of loose.entries()) {
 			guard();
-			if (limit !== undefined && a.size > limit) {
-				warn(index, 'ATTACHMENT_NOT_IMPORTED');
-				continue;
-			}
-			try {
-				await store.uploadAttachment(
-					entry.id,
-					await openArchived(archive!, a),
-					a.name
-				);
-			} catch (error) {
-				if ((error as Error)?.message === 'LOCKED') throw error;
-				warn(index, 'ATTACHMENT_NOT_IMPORTED');
-			}
+			const name = attachmentName(f.name);
+			if (n >= MAX_ATTACHMENTS)
+				warn(index, 'ATTACHMENT_NOT_IMPORTED', name);
+			else
+				try {
+					await store.uploadAttachment(
+						entry.id,
+						new Blob([f.data as Uint8Array<ArrayBuffer>], {
+							type: guessMime(name),
+						}),
+						name
+					);
+				} catch (error) {
+					if ((error as Error)?.message === 'LOCKED') throw error;
+					// Too large for this server, over a quota, refused.
+					warn(
+						index,
+						(error as Error)?.message === 'ATTACHMENT_TOO_LARGE'
+							? 'ATTACHMENT_TOO_LARGE'
+							: 'ATTACHMENT_NOT_IMPORTED',
+						name
+					);
+				}
+			step();
 		}
 	}
 	return { items: savedItems, folders: folderIds.size, warnings };
