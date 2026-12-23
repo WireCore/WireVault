@@ -1,11 +1,18 @@
 import type { AppStateSource } from '@wirevault/client';
-import { AppState } from 'react-native';
+import { AppState, type ViewProps } from 'react-native';
 
 const activity = new Set<() => void>();
 
-/// A touch anywhere in the app (the root view's `onTouchStart`): restarts
-/// the client's idle timer.
+/// Restarts the client's idle timer.
 export const reportActivity = () => activity.forEach((listener) => listener());
+
+/// For the root view: any touch, and typing. A TextInput's change event
+/// bubbles up to it, from the soft keyboard and from a hardware keyboard
+/// without touches (checked on the emulator; key presses do not bubble).
+export const activityProps = {
+	onTouchStart: reportActivity,
+	onChange: reportActivity,
+} as ViewProps;
 
 /// The client's auto-lock input without a DOM (`createClient({ appState })`).
 export const appStateSource: AppStateSource = {

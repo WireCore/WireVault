@@ -10,16 +10,28 @@ export function useStore<S, T>(store: S, selector: (s: S) => T): T {
 	// changed in place (`push`). For those the snapshot is a token that every
 	// change (watched deep) replaces; a primitive is its own snapshot.
 	const changed = useRef({});
+	const subscribed = useRef(false);
 	const subscribe = useCallback(
-		(onChange: () => void) =>
-			watch(
+		(onChange: () => void) => {
+			const stop = watch(
 				() => selector(store),
 				() => {
 					changed.current = {};
 					onChange();
 				},
 				{ flush: 'sync', deep: true }
-			),
+			);
+			// React subscribes after the first render; an object changed in
+			// place in between left no trace. A new token makes React's check
+			// after subscribing render once more (objects only, a primitive
+			// compares itself; only the first time, or an inline selector
+			// would loop).
+			const value = selector(store);
+			if (!subscribed.current && typeof value === 'object' && value)
+				changed.current = {};
+			subscribed.current = true;
+			return stop;
+		},
 		[store, selector]
 	);
 	useSyncExternalStore(subscribe, () => {

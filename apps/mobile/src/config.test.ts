@@ -5,7 +5,11 @@ const { expo } = JSON.parse(
 	readFileSync(new URL('../app.json', import.meta.url), 'utf8')
 ) as {
 	expo: Record<string, unknown> & {
-		android: { package: string; blockedPermissions: string[] };
+		android: {
+			package: string;
+			allowBackup: boolean;
+			blockedPermissions: string[];
+		};
 		ios: { bundleIdentifier: string };
 	};
 };
@@ -19,13 +23,21 @@ it('names the app as the global constraints say', () => {
 	expect(expo.userInterfaceStyle).toBe('automatic');
 });
 
-// DETECT_SCREEN_CAPTURE stays: expo-screen-capture registers its observer on
-// Android 14+ at start and throws without it; it reads no user data.
-it('keeps the photo and storage permissions of expo-screen-capture out', () => {
-	expect(expo.android.blockedPermissions).toEqual(
-		expect.arrayContaining([
-			'android.permission.READ_EXTERNAL_STORAGE',
-			'android.permission.READ_MEDIA_IMAGES',
-		])
-	);
+// Expo's template asks for overlay, vibration and storage; expo-screen-capture
+// for photos. The app needs none of them. DETECT_SCREEN_CAPTURE stays:
+// expo-screen-capture registers its observer on Android 14+ at start and
+// throws without it; it reads no user data.
+it('removes every permission the app does not need', () => {
+	expect([...expo.android.blockedPermissions].sort()).toEqual([
+		'android.permission.READ_EXTERNAL_STORAGE',
+		'android.permission.READ_MEDIA_IMAGES',
+		'android.permission.SYSTEM_ALERT_WINDOW',
+		'android.permission.VIBRATE',
+		'android.permission.WRITE_EXTERNAL_STORAGE',
+	]);
+	expect(expo.android).not.toHaveProperty('permissions');
+});
+
+it('keeps local data out of cloud backups', () => {
+	expect(expo.android.allowBackup).toBe(false);
 });

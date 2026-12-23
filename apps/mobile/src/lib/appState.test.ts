@@ -10,7 +10,8 @@ vi.mock('react-native', () => ({
 	},
 }));
 
-const { appStateSource, reportActivity } = await import('./appState');
+const { activityProps, appStateSource, reportActivity } =
+	await import('./appState');
 const emit = (state: string) => changes.forEach((l) => l(state));
 
 beforeEach(() => changes.clear());
@@ -37,4 +38,14 @@ it('passes touches as activity until unsubscribed', () => {
 	stop();
 	reportActivity();
 	expect(listener).toHaveBeenCalledTimes(1);
+});
+
+it('counts typing as activity, not only touches', () => {
+	const listener = vi.fn();
+	const stop = appStateSource.onActivity(listener);
+	const props = activityProps as { onTouchStart(): void; onChange(): void };
+	props.onTouchStart();
+	props.onChange();
+	expect(listener).toHaveBeenCalledTimes(2);
+	stop();
 });

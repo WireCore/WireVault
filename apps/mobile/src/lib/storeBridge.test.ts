@@ -55,11 +55,12 @@ it('does not render for a change it did not select', () => {
 it('renders a list changed in place', () => {
 	const { seen } = mount((s) => s.items.join(','));
 	const list = mount((s) => s.items);
+	const renders = list.seen.length;
 	act(() => void store.items.push('x'));
 	expect(seen).toEqual(['', 'x']);
 	// Same array, new render: the component sees the pushed entry.
-	expect(list.seen).toHaveLength(2);
-	expect(list.seen[1]).toEqual(['x']);
+	expect(list.seen).toHaveLength(renders + 1);
+	expect(list.seen.at(-1)).toEqual(['x']);
 });
 
 it('stops watching the store on unmount', () => {
@@ -69,4 +70,31 @@ it('stops watching the store on unmount', () => {
 	selector.mockClear();
 	act(() => void (store.email = 'gone@example.com'));
 	expect(selector).not.toHaveBeenCalled();
+});
+
+it('catches a list changed between render and subscribe', () => {
+	const seen: string[] = [];
+	function Probe() {
+		seen.push(useStore(store, (s) => s.items).join(','));
+		return null;
+	}
+	let done = false;
+	// Renders after Probe and before the effects subscribe it.
+	function Writer() {
+		if (!done) store.items.push('late');
+		done = true;
+		return null;
+	}
+	const root = createRoot(document.createElement('div'));
+	act(() =>
+		root.render(
+			createElement(
+				'div',
+				null,
+				createElement(Probe),
+				createElement(Writer)
+			)
+		)
+	);
+	expect(seen.at(-1)).toBe('late');
 });
