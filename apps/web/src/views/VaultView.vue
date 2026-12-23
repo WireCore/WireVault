@@ -355,9 +355,9 @@
 	// vault opened.
 	watch(
 		() => nav.action,
-		(next) => {
+		() => {
+			const next = nav.take();
 			if (!next) return;
-			nav.action = null;
 			if (next.kind === 'folder') void folderAction(next.action);
 			else if (next.kind === 'createVault')
 				vaultDialog.value = {
