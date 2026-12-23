@@ -15,6 +15,9 @@ export default defineConfig(
 		'db-data/**',
 		'packages/core-wasm/pkg/**',
 		'apps/server/src/generated/**',
+		'apps/mobile/modules/core/src/**',
+		// Git-ignored scratch space (e.g. the mobile spike app).
+		'tmp/**',
 	]),
 	js.configs.recommended,
 	// Rules that know the types — they catch an un-awaited promise in a route,
