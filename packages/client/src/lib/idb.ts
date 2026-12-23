@@ -1,7 +1,7 @@
 /// Values in the app's own IndexedDB (database `wirevault-local`): the
 /// extension's pages and background, the desktop app's WebView.
 
-function run<T>(
+export function run<T>(
 	mode: IDBTransactionMode,
 	op: (store: IDBObjectStore) => IDBRequest
 ) {

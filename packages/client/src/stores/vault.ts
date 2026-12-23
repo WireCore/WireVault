@@ -2,7 +2,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { cryptoApi, type UserDataKind } from '../crypto/cryptoApi';
 import { authClient } from '../lib/authClient';
-import { pageAutoLock } from '../lib/autoLock';
+import { appStateSource, pageAutoLock } from '../lib/autoLock';
 import * as emergencyApi from '../lib/emergencyApi';
 import { ApiError, errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
@@ -101,6 +101,7 @@ export const useVaultStore = defineStore('vault', () => {
 	let dataKeyWrap: string | null = null;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	let hiddenAt: number | undefined;
+	let unsubscribeAppState: (() => void) | undefined;
 
 	const user = () => useSessionStore().user!;
 
@@ -988,7 +989,11 @@ export const useVaultStore = defineStore('vault', () => {
 	}
 
 	function onVisibility() {
-		if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+		onAppState(document.visibilityState === 'hidden');
+	}
+
+	function onAppState(hidden: boolean) {
+		if (hidden) hiddenAt = Date.now();
 		else if (
 			hiddenAt !== undefined &&
 			Date.now() - hiddenAt > autoLockMinutes() * 60_000
@@ -999,6 +1004,16 @@ export const useVaultStore = defineStore('vault', () => {
 	function startAutoLock() {
 		stopAutoLock();
 		onActivity();
+		// A host without a page (the mobile app) feeds activity and state.
+		const source = appStateSource();
+		if (source) {
+			const offs = [
+				source.onActivity(onActivity),
+				source.onState((state) => onAppState(state === 'background')),
+			];
+			unsubscribeAppState = () => offs.forEach((off) => off());
+			return;
+		}
 		document.addEventListener('pointerdown', onActivity, true);
 		document.addEventListener('keydown', onActivity, true);
 		document.addEventListener('visibilitychange', onVisibility);
@@ -1006,6 +1021,8 @@ export const useVaultStore = defineStore('vault', () => {
 
 	function stopAutoLock() {
 		clearTimeout(idleTimer);
+		unsubscribeAppState?.();
+		unsubscribeAppState = undefined;
 		// The extension's service worker has no page (and no listeners).
 		if (typeof document === 'undefined') return;
 		document.removeEventListener('pointerdown', onActivity, true);

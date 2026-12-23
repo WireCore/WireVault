@@ -1,7 +1,11 @@
 import { setCryptoBackend, type CryptoBackend } from './crypto/cryptoApi';
 import { setTranslate } from './i18n';
 import { setAuthClient, type AuthClient } from './lib/authClient';
-import { setPageAutoLock } from './lib/autoLock';
+import {
+	setAppStateSource,
+	setPageAutoLock,
+	type AppStateSource,
+} from './lib/autoLock';
 import {
 	setFetch,
 	setTransport,
@@ -10,9 +14,18 @@ import {
 	type ClientAuth,
 } from './lib/http';
 import { setOfflineUnlock } from './lib/offlineCache';
+import { setKeyValueStore, type KeyValueStore } from './lib/storage';
 import { setPendingStore, type PendingStore } from './lib/pendingQueue';
 
-export type { AuthClient, ClientAuth, CryptoBackend, PendingStore };
+export type {
+	AppStateSource,
+	AuthClient,
+	ClientAuth,
+	CryptoBackend,
+	KeyValueStore,
+	PendingStore,
+};
+export { kvItem } from './lib/storage';
 
 /// What the host app (web app, extension) gives the client at startup.
 export type ClientConfig = {
@@ -44,6 +57,10 @@ export type ClientConfig = {
 	// Unlocking starts the page's idle timer (default). The desktop app
 	// turns it off: Rust locks there.
 	autoLock?: boolean;
+	// The mobile app: where `kvItem` keeps values (default: IndexedDB).
+	keyValueStore?: KeyValueStore;
+	// The mobile app: idle timer input without a DOM (`lib/autoLock.ts`).
+	appState?: AppStateSource;
 };
 
 /// Configures the client once, before the stores are used.
@@ -53,6 +70,8 @@ export function createClient(config: ClientConfig) {
 	setOfflineUnlock(!!config.offlineUnlock);
 	setPendingStore((config.offlineEdits && config.pendingStore) || null);
 	setPageAutoLock(config.autoLock ?? true);
+	if (config.keyValueStore) setKeyValueStore(config.keyValueStore);
+	setAppStateSource(config.appState ?? null);
 	setUnauthenticatedHandler(config.onUnauthenticated);
 	if (config.onTwoFactorRequired)
 		setTwoFactorRequiredHandler(config.onTwoFactorRequired);
