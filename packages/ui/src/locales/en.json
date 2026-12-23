@@ -145,8 +145,9 @@
 		"WH-NF": "This webhook does not exist (any more).",
 		"WH-URL": "The URL must start with https:// and carry no user name or password.",
 		"WH-DNS": "The host name of this URL cannot be resolved.",
-		"WH-PRIV": "This URL points to a private or local address. The server operator can allow that with WEBHOOK_ALLOW_PRIVATE=1.",
-		"WH-LIM": "There are already five webhooks here."
+		"WH-PRIV": "This URL points to a private or local address. The server operator can allow private addresses with WEBHOOK_ALLOW_PRIVATE=1; link-local addresses (169.254.x.x, fe80::) are never allowed.",
+		"WH-LIM": "There are already five webhooks here.",
+		"WH-PORT": "Use port 443 or a port from 1024 to 65535."
 	},
 	"templates": {
 		"login": {

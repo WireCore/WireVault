@@ -176,3 +176,15 @@ test('switching off and deleting (after asking)', async () => {
 	await flushPromises();
 	expect(api.deleteWebhook).toHaveBeenCalledWith('o1', 'h1');
 });
+
+test('an unreadable secret is named as such', async () => {
+	const [d] = hook().deliveries;
+	api.listWebhooks.mockResolvedValue([
+		hook({ deliveries: [{ ...d, status: null, error: 'secret' }] }),
+	]);
+	const w = await mountIt();
+	expect(w.find('[data-testid=wh-delivery]').text()).toContain(
+		en.webhooks.errors.secret
+	);
+	expect(de.webhooks.errors.secret).toContain('BETTER_AUTH_SECRET');
+});

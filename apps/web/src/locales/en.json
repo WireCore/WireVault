@@ -1233,6 +1233,9 @@
 			"pending": "Retrying",
 			"delivered": "Delivered",
 			"failed": "Given up"
+		},
+		"errors": {
+			"secret": "secret unreadable (BETTER_AUTH_SECRET changed): delete the webhook and add it again"
 		}
 	}
 }

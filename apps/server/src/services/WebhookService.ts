@@ -119,6 +119,7 @@ export async function enqueue(tx: Tx, event: Event) {
 const notFound = () => new HttpError(404, ErrorCodes.WEBHOOK_NOT_FOUND);
 const TARGET_CODES = {
 	url: ErrorCodes.WEBHOOK_URL,
+	port: ErrorCodes.WEBHOOK_PORT,
 	dns: ErrorCodes.WEBHOOK_DNS,
 	private: ErrorCodes.WEBHOOK_PRIVATE,
 } as const;
@@ -343,6 +344,9 @@ async function attempt(deliveryId: string, now: Date) {
 		const secret = await symmetricDecrypt({
 			key: BETTER_AUTH_SECRET!,
 			data: d.webhook.secret,
+		}).catch(() => {
+			// BETTER_AUTH_SECRET changed: an error class of its own.
+			throw Object.assign(new Error('secret'), { code: 'secret' });
 		});
 		const timestamp = String(Math.floor(Date.now() / 1000));
 		status = await post(
@@ -380,6 +384,16 @@ async function attempt(deliveryId: string, now: Date) {
 	if (!error) {
 		await prisma.webhook.updateMany({
 			where: { id: d.webhookId, failingSince: { not: null } },
+			data: { failingSince: null },
+		});
+	} else if (!next && !off) {
+		// Given up and nothing else pending: the failing time ends here, so
+		// that a quiet scope does not carry it over days without events.
+		await prisma.webhook.updateMany({
+			where: {
+				id: d.webhookId,
+				deliveries: { none: { state: 'pending' } },
+			},
 			data: { failingSince: null },
 		});
 	}

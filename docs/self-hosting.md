@@ -234,7 +234,7 @@ compose files pass through only those marked "compose"; for the others add an
 | `HIBP_CACHE_MAX_BYTES`           | `52428800`    | Upper bound (50 MiB) of the online cache.                                                                                                                                                                                                                                                       |
 | `HIBP_DATA_DIR`                  | `/data/hibp`  | Directory of the range files for `offline` (the `hibp-data` volume).                                                                                                                                                                                                                            |
 | `TWOFACTOR_DIRECTORY`            | `online`      | 2FA hints: `online` loads the public list of api.2fa.directory (v3 `totp.json`, 10 s timeout, 5 MiB cap) once a day and serves it to clients at `GET /api/v1/twofactor-directory`; `off` never connects (air-gapped), the list stays empty. Other values abort the start. Compose passes it on. |
-| `WEBHOOK_ALLOW_PRIVATE`          | empty         | `1` lets SIEM webhooks post to private, loopback and link-local addresses (a SIEM in your own network). Empty: public `https` targets only, checked after the DNS lookup on every delivery (see [SIEM webhooks](#13-siem-webhooks)). Compose passes it on.                                      |
+| `WEBHOOK_ALLOW_PRIVATE`          | empty         | `1` lets SIEM webhooks post to private and loopback addresses (a SIEM in your own network); link-local and `0.0.0.0/8` stay refused. Empty: public `https` targets only, checked after the DNS lookup on every delivery (see [SIEM webhooks](#13-siem-webhooks)). Compose passes it on.         |
 | `WEB_ROOT`                       | `/app/web`    | Built web app. Set to that value in the image; empty means the server serves no web app.                                                                                                                                                                                                        |
 | `DATABASE_URL` (`_FILE`)         | required      | `mysql://user:password@host:3306/database`. Compose: `DATABASE_URL_FILE` from `secrets/database_url`.                                                                                                                                                                                           |
 | `DATABASE_SSL`                   | `false`       | `true`: TLS-only database connection with certificate check.                                                                                                                                                                                                                                    |
@@ -664,10 +664,12 @@ for the instance.
     			.update(`${timestamp}.${rawBody}`)
     			.digest('hex');
     	const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
+    	const given = Buffer.from(signature);
+    	const wanted = Buffer.from(expected);
     	return (
     		fresh &&
-    		signature.length === expected.length &&
-    		timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+    		given.length === wanted.length &&
+    		timingSafeEqual(given, wanted)
     	);
     }
     ```
@@ -688,21 +690,28 @@ for the instance.
   endpoint and a rolled-back change sends nothing. The server posts every 10
   seconds what is due, at most 10 seconds per request (after the DNS lookup). Any `2xx` answer
   counts as delivered; anything else, a redirect too (never followed), a
-  timeout or a TLS error is retried after 1, 5, 15, 60, 120 minutes and then
+  timeout, a TLS error or a secret that cannot be read (error `secret`, see
+  below) is retried after 1, 5, 15, 60, 120 minutes and then
   every 4 hours, until 24 hours after the event; then it is given up.
 - **Switched off:** when a webhook has failed for three days without a single
-  success, it is switched off, its pending events are given up and the
+  success (counted while events keep coming: when the last pending event is
+  given up, the count starts anew with the next failure), it is switched off, its pending events are given up and the
   owners and admins (or the instance admins) get a mail. Switch it on again
   in the settings; the three days start anew. The settings show the last 20
   deliveries with time, status or error and attempts; finished deliveries
   are deleted after a week.
-- **Targets:** only `https`, without user name or password in the URL. The
-  host is resolved on every delivery, every address it has must be public
-  (no private, loopback, link-local, CGNAT, multicast or reserved ranges, no
-  IPv4 in IPv6 forms), and the request goes to exactly the address checked.
-  For a SIEM inside your own network set `WEBHOOK_ALLOW_PRIVATE=1`. The
-  certificate must be valid for the host name (`NODE_EXTRA_CA_CERTS` adds an
-  own CA).
+- **Targets:** only `https`, without user name or password in the URL, on
+  port 443 or 1024 to 65535. The host is resolved on every delivery (given
+  up after 5 seconds), every address it has must be public (no private,
+  loopback, link-local, CGNAT, multicast or reserved ranges, no IPv4 in IPv6
+  forms), and the request goes to exactly the address checked. For a SIEM
+  inside your own network set `WEBHOOK_ALLOW_PRIVATE=1`; link-local
+  addresses (`169.254.0.0/16` with the cloud metadata service, `fe80::/10`)
+  and `0.0.0.0/8` stay refused even then. Webhook requests never use a proxy
+  from `HTTPS_PROXY`/`NODE_USE_ENV_PROXY` (a proxy would resolve the host
+  itself). The certificate must be valid for the host name
+  (`NODE_EXTRA_CA_CERTS` adds an own CA).
 - **Secret at rest:** stored encrypted with `BETTER_AUTH_SECRET` (like the 2FA
   secrets). Changing `BETTER_AUTH_SECRET` makes the stored secrets
-  unreadable: delete and add the webhooks again afterwards.
+  unreadable: deliveries then fail with the error `secret`; delete and add
+  the webhooks again afterwards.

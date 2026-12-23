@@ -26,7 +26,8 @@
 
 	// SIEM webhooks of an org, or of the instance without `orgId`.
 	const props = defineProps<{ orgId?: string }>();
-	const { t } = useI18n();
+	const i18n = useI18n();
+	const { t } = i18n;
 	const errorText = useErrorText();
 
 	const hooks = ref<WebhookDto[]>([]);
@@ -99,8 +100,16 @@
 	}
 
 	// The HTTP status, or the class of the error (`timeout`, `private`, ...).
+	// A known class has a text (`secret`: the stored secret cannot be read).
 	const result = (d: WebhookDeliveryDto) =>
-		[d.status, d.error].filter((x) => x !== null).join(' ') || '–';
+		[
+			d.status,
+			d.error && i18n.te(`webhooks.errors.${d.error}`)
+				? t(`webhooks.errors.${d.error}`)
+				: d.error,
+		]
+			.filter((x) => x !== null)
+			.join(' ') || '–';
 </script>
 
 <template>
