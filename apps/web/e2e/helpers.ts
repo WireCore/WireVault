@@ -22,6 +22,18 @@ export const SERVER_ENV = {
 	LOG_LEVEL: 'warn',
 	// The default /data/files does not exist in the e2e container.
 	STORAGE_PATH: '/tmp/wirevault-e2e-files',
+	// E2E_STORAGE=s3 runs the file specs (send, attachments) over the S3
+	// driver against the compose service `wirevault_s3` (profile `s3`).
+	...(process.env.E2E_STORAGE === 's3'
+		? {
+				STORAGE_DRIVER: 's3',
+				S3_ENDPOINT: 'http://s3:9000',
+				S3_BUCKET: 'wirevault',
+				S3_ACCESS_KEY_ID: 'wirevault',
+				S3_SECRET_ACCESS_KEY: 'wirevault-s3',
+				S3_FORCE_PATH_STYLE: 'true',
+			}
+		: {}),
 	// The test route that ends an emergency wait (emergency.spec.ts).
 	WIREVAULT_TEST_ROUTES: '1',
 };
