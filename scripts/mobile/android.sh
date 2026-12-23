@@ -46,6 +46,11 @@ build)
 	# installs the locked versions and resolves only what package.json changed.
 	win_cmd "npm install --no-audit --no-fund"
 	win_cmd "npx expo prebuild --platform android --no-install"
+	# The default CMake 3.22.1 ships ninja 1.10, which fails on object paths
+	# over 260 characters (the codegen of react-native-safe-area-context);
+	# the SDK's CMake 4.1.2 (ninja 1.12) handles long paths.
+	printf 'cmake.dir=%s/cmake/4.1.2\n' "$(echo "$sdk" | tr '\\' /)" \
+		>"$(wslpath -u "$win")/android/local.properties"
 	# sdkDownload=false: a missing SDK part fails the build instead of being
 	# installed into the Windows SDK; only the Gradle cache may grow.
 	win_cmd "cd android && gradlew.bat assembleDebug -PreactNativeArchitectures=x86_64 -PreactNativeDevServerPort=8087 -Pandroid.builder.sdkDownload=false"
