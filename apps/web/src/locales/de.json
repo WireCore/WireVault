@@ -849,6 +849,12 @@
 		"changed": "Deine Daten haben sich zwischendurch geändert. Versuche es erneut.",
 		"cancel": "Abbrechen"
 	},
+	"securityMails": {
+		"title": "Sicherheits-Mails",
+		"hint": "Wir schreiben dir bei einer Anmeldung von einem neuen Gerät oder Netz, bei einem Export und bei wiederholt fehlgeschlagenen Entsperrversuchen. Die letzte Mail lässt sich nicht abschalten. Dieselbe Mail kommt höchstens einmal pro Stunde.",
+		"newDevice": "Mail bei Anmeldung von einem neuen Gerät",
+		"export": "Mail, wenn meine Daten exportiert werden"
+	},
 	"sessions": {
 		"title": "Sitzungen",
 		"hint": "Hier bist du angemeldet. \"Zuletzt aktiv\" ist nur auf den Tag genau. Eine beendete Sitzung ist sofort abgemeldet.",

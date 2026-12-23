@@ -12,6 +12,7 @@
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import LockedVaults from '../components/vault/LockedVaults.vue';
+	import SecurityMails from '../components/settings/SecurityMails.vue';
 	import SessionList from '../components/settings/SessionList.vue';
 	import TemplateList from '../components/types/TemplateList.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
@@ -246,6 +247,8 @@
 		</template>
 
 		<SessionList />
+
+		<SecurityMails />
 
 		<section class="flex flex-col gap-4">
 			<h2 class="text-lg font-semibold">

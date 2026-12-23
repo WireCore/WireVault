@@ -24,6 +24,7 @@ import {
 	openStream,
 	sealStream,
 } from '@wirevault/client/lib/attachmentApi';
+import { reportExport } from '@wirevault/client/lib/auditApi';
 import { errorCode } from '@wirevault/client/lib/errors';
 import { uuidv7 } from '@wirevault/client/lib/uuid';
 import * as api from '@wirevault/client/lib/vaultApi';
@@ -314,6 +315,7 @@ export async function exportEncrypted(
 			w.sealExport(password, payload)
 		);
 		if (signal.aborted) throw new Error('LOCKED');
+		await reportExport();
 		download(
 			`wirevault-export-${today()}.wvx.json`,
 			file,
@@ -364,6 +366,7 @@ export async function exportEncrypted(
 		]);
 	});
 	if (signal.aborted) throw new Error('LOCKED');
+	await reportExport();
 	saveFile(`wirevault-export-${today()}.wvx.zip`, archive);
 	return { skipped };
 }
@@ -449,6 +452,7 @@ export async function exportCsvFile(signal: AbortSignal, vaultIds: string[]) {
 	);
 	const csv = await inImportWorker(signal, (w) => w.exportCsv(payload));
 	if (signal.aborted) throw new Error('LOCKED');
+	await reportExport();
 	download(`wirevault-export-${today()}.csv`, csv, 'text/csv');
 }
 

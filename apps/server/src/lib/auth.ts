@@ -30,6 +30,7 @@ import {
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { takeVerifyAttempt } from 'lib/verifyLimit';
+import { noteSignIn } from 'services/SecurityMailService';
 import { FRESH_MS, passkeyOptions } from 'lib/passkey';
 import { isClientSession } from 'lib/clientSession';
 import { hasSecondFactor, isRequired } from 'services/TwoFactorPolicyService';
@@ -635,6 +636,18 @@ export const auth = betterAuth({
 		},
 	},
 	databaseHooks: {
+		session: {
+			create: {
+				// Not awaited: a slow mail server must not delay a sign-in.
+				after: async (created) => {
+					void noteSignIn(
+						created.userId,
+						created.ipAddress,
+						created.userAgent
+					);
+				},
+			},
+		},
 		user: {
 			create: {
 				// The registration rule (D39). Runs inside the transaction of

@@ -10,6 +10,7 @@ import {
 } from 'node:crypto';
 import prisma from 'database';
 import { ErrorCodes } from 'utils/ErrorCodes';
+import { noteProofFailure } from 'services/SecurityMailService';
 import { fromBase64, HttpError } from 'utils/http';
 
 const CHALLENGE_MS = 2 * 60 * 1000;
@@ -90,6 +91,24 @@ export async function consumeChallenge(
 	tagBase64: string
 ) {
 	const tag = fromBase64(tagBase64, 'tag', 32);
+	try {
+		return await consume(sessionId, id, tag);
+	} catch (error) {
+		if (
+			error instanceof HttpError &&
+			error.code === ErrorCodes.KEY_PROOF_FAILED
+		) {
+			const owner = await prisma.session.findUnique({
+				where: { id: sessionId },
+				select: { userId: true },
+			});
+			if (owner) await noteProofFailure(owner.userId);
+		}
+		throw error;
+	}
+}
+
+async function consume(sessionId: string, id: string, tag: Uint8Array) {
 	const challenge = await prisma.keyChallenge.findUnique({ where: { id } });
 	if (!challenge) throw failed();
 	const { count } = await prisma.keyChallenge.deleteMany({

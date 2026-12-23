@@ -77,9 +77,48 @@ model User {
   sendRequests     SendRequest[]
   emergencyOwned   EmergencyContact[]   @relation("EmergencyOwner")
   emergencyTrusted EmergencyContact[]   @relation("EmergencyGrantee")
+  /// Security mail (a): sign-in from a new device. (c) cannot be switched off.
+  notifyNewDevice  Boolean              @default(true)
+  /// Security mail (b): an export was reported.
+  notifyExport     Boolean              @default(true)
+  seenDevices      SeenDevice[]
+  securityMails    SecurityMailState[]
+  proofFailures    KeyProofFailure[]
 
   @@unique([email])
   @@index([serviceOrgId])
+}
+
+/// A user agent family (`kind` ua) or network (`net`) a sign-in came from,
+/// as a salted hash, for the "new device" mail; pruned after 90 days.
+model SeenDevice {
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind     String   @db.VarChar(3)
+  hash     String   @db.Char(64)
+  lastSeen DateTime
+
+  @@id([userId, kind, hash])
+}
+
+/// When a security mail of `kind` last went out to the account (one an hour).
+model SecurityMailState {
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind       String   @db.VarChar(32)
+  lastSentAt DateTime
+
+  @@id([userId, kind])
+}
+
+/// A failed key proof, kept 15 minutes.
+model KeyProofFailure {
+  id     String   @id @default(uuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  at     DateTime @default(now())
+
+  @@index([userId, at])
 }
 
 /// A token of a service account: a provisioner's `setup` (once, 24 h) or

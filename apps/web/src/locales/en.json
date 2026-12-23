@@ -849,6 +849,12 @@
 		"changed": "Your data changed in the meantime. Try again.",
 		"cancel": "Cancel"
 	},
+	"securityMails": {
+		"title": "Security mails",
+		"hint": "We email you about a sign-in from a new device or network, about an export, and about repeated failed unlock attempts. The last one cannot be switched off. The same mail is sent at most once an hour.",
+		"newDevice": "Email me about sign-ins from a new device",
+		"export": "Email me when my data is exported"
+	},
 	"sessions": {
 		"title": "Sessions",
 		"hint": "Where you are signed in. \"Last active\" is only accurate to the day. Ending a session signs it out immediately.",

@@ -93,6 +93,7 @@ export type AuditAction =
 	| 'service_account.token.create'
 	| 'service_account.token.revoke'
 	| 'session.revoke'
+	| 'user.export'
 	| 'session.extension.create'
 	| 'session.desktop.create'
 	| 'session.cli.create'
