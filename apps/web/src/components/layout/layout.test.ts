@@ -173,6 +173,29 @@ test('a filter chosen on another page opens the vault with it', async () => {
 	expect(useNavStore().filter).toEqual({ kind: 'vault', value: 'v1' });
 });
 
+test('exactly one link is current: the filter on the vault page, the page elsewhere', async () => {
+	const router = await mountFrame();
+	const current = () =>
+		[...body().querySelectorAll('[aria-current=page]')].map((e) =>
+			e.textContent?.trim()
+		);
+	expect(current()).toEqual([en.vault.filterAll]);
+	await router.push('/settings');
+	await flushPromises();
+	expect(current()).toEqual([en.home.settings]);
+	expect(q('[data-testid=vault-v1]')!.getAttribute('aria-pressed')).toBe(
+		'false'
+	);
+});
+
+test('an action of the sidebar chosen on another page opens the vault, which runs it', async () => {
+	const router = await mountFrame('/settings');
+	q<HTMLButtonElement>('[data-testid=folder-new]')!.click();
+	await flushPromises();
+	expect(router.currentRoute.value.name).toBe('home');
+	expect(useNavStore().action).toEqual({ kind: 'folder', action: 'new' });
+});
+
 test('Ctrl K opens the quick search; an item opens, the lock action locks', async () => {
 	const router = await mountFrame();
 	document.dispatchEvent(

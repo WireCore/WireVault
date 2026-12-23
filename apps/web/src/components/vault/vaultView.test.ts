@@ -30,6 +30,7 @@ import { useItemsStore, type Meta } from '@wirevault/client/stores/items';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
+import { useNavStore } from '../layout/nav';
 
 type F = {
 	id: string;
@@ -110,6 +111,7 @@ async function mountVault(url = '/', locale = 'en', host?: AppHost) {
 			provide: host ? { [appHostKey as symbol]: host } : {},
 		},
 	});
+	mounted.push(wrapper);
 	await flushPromises();
 	return { wrapper, router };
 }
@@ -154,7 +156,10 @@ beforeEach(() => {
 		clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
 	});
 });
+// Unmounted, so no menu or dialog of an earlier test updates afterwards.
+const mounted: { unmount(): void }[] = [];
 afterEach(() => {
+	for (const w of mounted.splice(0)) w.unmount();
 	document.body.innerHTML = '';
 });
 
@@ -223,6 +228,15 @@ test('sort by name, modified, created and last used', async () => {
 	// Created comes from the UUIDv7 timestamp, newest first.
 	expect(await order('created')).toEqual(['Bravo', 'Charlie', 'Alpha']);
 	expect(await order('lastUsed')).toEqual(['Charlie', 'Bravo', 'Alpha']);
+});
+
+test('an action the sidebar chose on another page runs once the vault opens', async () => {
+	useNavStore().action = { kind: 'folder', action: 'new' };
+	await mountVault();
+	expect(document.body.querySelector('[data-testid=folder-name]')).not.toBe(
+		null
+	);
+	expect(useNavStore().action).toBeNull();
 });
 
 test('folder filter includes items of subfolders', async () => {
@@ -663,7 +677,7 @@ test('signing out goes through the injected host', async () => {
 test('the header names the account only when its email is known (the desktop app knows only the id)', async () => {
 	const { wrapper } = await mountVault();
 	expect(await accountMenuText(wrapper)).toContain('Signed in as a@b.c');
-	wrapper.unmount();
+	mounted.pop()!.unmount();
 	useSessionStore().user = { id: 'u1', email: '' };
 	const desktop = await mountVault();
 	expect(await accountMenuText(desktop.wrapper)).not.toContain(

@@ -5,21 +5,20 @@ import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { assertE2eDatabase } from './database';
 import {
 	ADMIN,
+	LOGIN_PASSWORD,
 	MASTER_PASSWORD,
+	pace,
 	quietStart,
-	readCodesAndContinue,
-	setMasterPassword,
-	submitCredentials,
-	submitUnlock,
 	test,
-	unlock,
 	vaultLoaded,
 } from './helpers';
 
 // Screenshots for Phase 7: one per board of docs/design/boards.md that the
 // app has a screen for, light and dark, at the board's size. Where the board
 // files of the plan workspace are at hand, a render of the board itself goes
-// next to them (`<Board>-board-<mode>.png`). Later tasks add their screens.
+// next to them (`<Board>-board-<mode>.png`). In German, like the boards (the
+// app follows the browser's language); the helpers of the other specs speak
+// English, so the steps are written out here. Later tasks add their screens.
 const OUT = 'test-results/design';
 const DESIGN = resolve(process.cwd(), '../../.superpowers/sdd/design');
 const FIXTURES = resolve(
@@ -47,16 +46,19 @@ test.beforeAll(async ({ browser }) => {
 		cwd: '../server',
 		stdio: 'pipe',
 	});
-	context = await browser.newContext();
+	context = await browser.newContext({ locale: 'de-DE' });
 	page = await context.newPage();
 });
 test.afterAll(() => context.close());
 
 // The board's screen, light and dark (no reload: that would lock the vault);
 // transitions finished, or a switch of the colour scheme shows half done.
-async function shot(board: string) {
+async function shot(
+	board: string,
+	modes: readonly ('light' | 'dark')[] = ['light', 'dark']
+) {
 	await page.setViewportSize(sizeOf(board));
-	for (const mode of ['light', 'dark'] as const) {
+	for (const mode of modes) {
 		await page.emulateMedia({ colorScheme: mode });
 		await page.screenshot({
 			path: `${OUT}/${board}-${mode}.png`,
@@ -92,6 +94,10 @@ async function reference(board: string, mode: 'light' | 'dark') {
 }
 
 const navLink = (name: string) => page.getByRole('link', { name, exact: true });
+async function unlock(password: string) {
+	await page.getByLabel('Master-Passwort', { exact: true }).fill(password);
+	await page.getByRole('button', { name: 'Entsperren' }).click();
+}
 async function back() {
 	await page.goBack();
 	await vaultLoaded(page);
@@ -101,17 +107,31 @@ test('setup, keys and the empty vault', async () => {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/setup$/);
 	await shot('Einrichten');
-	await submitCredentials(page, ADMIN, 'Create account');
+	await pace();
+	await page.getByLabel('E-Mail').fill(ADMIN);
+	await page
+		.getByLabel('Login-Passwort', { exact: true })
+		.fill(LOGIN_PASSWORD);
+	await page.getByRole('button', { name: 'Konto anlegen' }).click();
 	await expect(page).toHaveURL(/\/master-password$/);
 	await shot('Master-Passwort');
-	await setMasterPassword(page, MASTER_PASSWORD);
+	await page
+		.getByLabel('Master-Passwort', { exact: true })
+		.fill(MASTER_PASSWORD);
+	await page.getByLabel('Master-Passwort wiederholen').fill(MASTER_PASSWORD);
+	await page
+		.getByRole('button', { name: 'Master-Passwort festlegen' })
+		.click();
+	await expect(page).toHaveURL(/\/recovery-codes$/);
 	await shot('Recovery-Codes');
-	await readCodesAndContinue(page);
+	await page.getByText('Ich habe die Codes sicher aufbewahrt').click();
+	await page.getByRole('button', { name: 'Weiter' }).click();
+	await vaultLoaded(page);
 	await shot('Leerer-Tresor');
 });
 
 test('import, then the vault with items of every imported type', async () => {
-	await navLink('Export and import').click();
+	await navLink('Export und Import').click();
 	await expect(page.getByTestId('export-panel')).toBeVisible();
 	await shot('Import');
 	await page
@@ -130,7 +150,8 @@ test('import, then the vault with items of every imported type', async () => {
 	};
 	await open('Mail');
 	await shot('Main');
-	await shot('Tresor-dunkel');
+	// The same screen; its board is the dark one.
+	await shot('Tresor-dunkel', ['dark']);
 	await open('Deploy key');
 	await shot('Tresor-SSH');
 	await open('Visa');
@@ -143,7 +164,7 @@ test('import, then the vault with items of every imported type', async () => {
 
 test('quick search with and without results', async () => {
 	await page.keyboard.press('ControlOrMeta+k');
-	const search = page.getByRole('dialog').getByPlaceholder('Search');
+	const search = page.getByRole('dialog').getByPlaceholder('Suchen');
 	await search.fill('Ma');
 	await shot('Suche');
 	await search.fill('zzzz');
@@ -152,26 +173,26 @@ test('quick search with and without results', async () => {
 });
 
 test('filters of the sidebar', async () => {
-	await navLink('Shared with me').click();
+	await navLink('Mit mir geteilt').click();
 	await shot('Geteilt');
-	await navLink('Trash').click();
+	await navLink('Papierkorb').click();
 	await shot('Papierkorb');
 	await page.getByTestId('folder-new').click();
 	await page.getByTestId('folder-name').fill('Leer');
 	await page.getByTestId('folder-submit').click();
 	await page.getByRole('treeitem', { name: 'Leer' }).click();
 	await shot('Ordner-leer');
-	await navLink('All items').click();
+	await navLink('Alle Einträge').click();
 });
 
 test('the pages of the sidebar', async () => {
 	for (const [link, board] of [
-		['Security report', 'Sicherheit'],
+		['Sicherheitsbericht', 'Sicherheit'],
 		['Send', 'Send-leer'],
-		['Emergency access', 'Notfallzugriff'],
-		['Settings', 'Einstellungen'],
-		['Administration', 'Verwaltung'],
-		['Organisations', 'Organisationen'],
+		['Notfallzugriff', 'Notfallzugriff'],
+		['Einstellungen', 'Einstellungen'],
+		['Verwaltung', 'Verwaltung'],
+		['Organisationen', 'Organisationen'],
 	]) {
 		await navLink(link).click();
 		await expect(page).not.toHaveURL(/\/$/);
@@ -196,7 +217,7 @@ test('the frame at 360 px: the sidebar folds into a drawer', async () => {
 			path: `${OUT}/Rahmen-360-${mode}.png`,
 			animations: 'disabled',
 		});
-		await page.getByRole('button', { name: 'Open navigation' }).click();
+		await page.getByRole('button', { name: 'Navigation öffnen' }).click();
 		await expect(page.getByRole('dialog')).toBeVisible();
 		await page.screenshot({
 			path: `${OUT}/Rahmen-360-offen-${mode}.png`,
@@ -210,15 +231,16 @@ test('the frame at 360 px: the sidebar folds into a drawer', async () => {
 
 test('lock, a wrong master password, sign out', async () => {
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.getByRole('button', { name: 'Lock' }).click();
+	await page.getByTestId('lock').click();
 	await expect(page).toHaveURL(/\/unlock$/);
 	await shot('Entsperren');
-	await submitUnlock(page, 'Wrong-Pw#0000000000');
-	await expect(page.getByText('Wrong master password.')).toBeVisible();
+	await unlock('Wrong-Pw#0000000000');
+	await expect(page.getByText('Master-Passwort falsch.')).toBeVisible();
 	await shot('Falsches-Passwort');
-	await unlock(page, MASTER_PASSWORD);
+	await unlock(MASTER_PASSWORD);
+	await vaultLoaded(page);
 	await page.getByTestId('account-menu').click();
-	await page.getByRole('menuitem', { name: 'Sign out' }).click();
+	await page.getByRole('menuitem', { name: 'Abmelden' }).click();
 	await expect(page).toHaveURL(/\/login$/);
 	await shot('Anmelden');
 });

@@ -10,9 +10,7 @@
 	// The frame of the signed-in pages (boards Main, Tresor-dunkel): the
 	// sidebar runs the full height, the header with the quick search and the
 	// account sits above the content. Below `lg` the sidebar is a drawer.
-	// `navbar`: the sidebar with listeners for its dialogs (the vault page);
-	// other pages get it as it is.
-	defineSlots<{ navbar?(): unknown; default(): unknown }>();
+
 	const { t } = useI18n();
 	const route = useRoute();
 	const nav = useNavStore();
@@ -31,9 +29,7 @@
 		:navbar-label="t('vault.navLabel')"
 	>
 		<template #header><AppHeader /></template>
-		<template #navbar
-			><slot name="navbar"><AppSidebar /></slot
-		></template>
+		<template #navbar><AppSidebar /></template>
 		<slot />
 	</AppShell>
 </template>
