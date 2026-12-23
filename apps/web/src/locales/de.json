@@ -468,9 +468,10 @@
 		"csvAcknowledge": "Ich weiß, dass die Datei nicht verschlüsselt ist",
 		"csvConfirm": "CSV exportieren",
 		"importTitle": "Import",
-		"importHint": "Import aus WireVault, Bitwarden (JSON oder CSV), Chrome, Edge, Firefox oder einer beliebigen CSV-Datei. Alles wird auf diesem Gerät gelesen. Die Einträge kommen in dein privates Vault.",
+		"importHint": "Importiere aus WireVault, 1Password (.1pux), KeePass (KDBX 4), Bitwarden (JSON oder CSV), Chrome, Edge, Firefox oder einer beliebigen CSV-Datei. Alles wird auf diesem Gerät gelesen. Die Einträge kommen in dein privates Vault.",
 		"chooseFile": "Datei wählen",
 		"working": "Datei wird gelesen …",
+		"keyFile": "Schlüsseldatei (optional)",
 		"importPassword": "Passwort der Datei",
 		"continue": "Weiter",
 		"mapHint": "Sag WireVault, welche Spalte was enthält. Unten stehen die ersten Zeilen der Datei.",
@@ -494,6 +495,7 @@
 		"untitled": "Ohne Titel",
 		"progress": {
 			"seal": "Verschlüsseln",
+			"files": "Anhänge",
 			"send": "Speichern",
 			"count": "{done} von {total}"
 		},
@@ -512,14 +514,16 @@
 			"ITEM_INVALID": "Ein Eintrag war ungültig und wurde übersprungen",
 			"TYPE_UNSUPPORTED": "Ein Eintragstyp wird nicht unterstützt und wurde übersprungen",
 			"HISTORY_TRUNCATED": "Die ältesten Versionen eines Eintrags wurden weggelassen, weil er zu groß war",
-			"ATTACHMENT_NOT_IMPORTED": "Ein Anhang ließ sich nicht importieren (zu groß, kein Speicher frei oder beschädigt)"
+			"ATTACHMENT_NOT_IMPORTED": "Ein Anhang ließ sich nicht importieren (zu groß, kein Speicher frei oder beschädigt)",
+			"ATTACHMENT_TOO_LARGE": "Ein Anhang ist größer, als dieser Server erlaubt, und wurde nicht importiert",
+			"ATTACHMENT_MISSING": "Ein Anhang fehlt in der Datei und wurde nicht importiert"
 		},
 		"errors": {
 			"IMPORT_FORMAT": "Die Datei konnte nicht gelesen werden: Sie hat kein bekanntes Format oder ist beschädigt.",
 			"IMPORT_FORMAT_ROW": "Die Datei konnte nicht gelesen werden: Sie hat kein bekanntes Format oder ist beschädigt (Zeile {row}).",
 			"IMPORT_ENCODING": "Die Datei hat eine nicht unterstützte Zeichenkodierung. Speichere sie als UTF-8 und versuche es noch einmal.",
-			"IMPORT_UNSUPPORTED": "Diese Art von Datei lässt sich nicht importieren, zum Beispiel ein Bitwarden-Export, der an ein Konto gebunden ist. Exportiere ihn noch einmal mit einem Passwort.",
-			"IMPORT_TOO_LARGE": "Die Datei ist zu groß (höchstens 64 MiB und 50.000 Einträge).",
+			"IMPORT_UNSUPPORTED": "Diese Art von Datei lässt sich nicht importieren, zum Beispiel ein Bitwarden-Export, der an ein Konto gebunden ist (exportiere ihn noch einmal mit einem Passwort), oder eine KeePass-Datei älter als KDBX 4 (speichere sie zuerst in KeePass als KDBX 4).",
+			"IMPORT_TOO_LARGE": "Die Datei ist zu groß (höchstens 64 MiB, bei 1Password- und KeePass-Dateien 50 MiB, und 50.000 Einträge).",
 			"KDF_PARAMS": "Die Datei nutzt nicht unterstützte Einstellungen zur Schlüsselableitung und wird abgelehnt.",
 			"KDF_FAILED": "Aus dem Passwort konnte kein Schlüssel abgeleitet werden.",
 			"DECRYPT_FAILED": "Falsches Passwort oder die Datei ist beschädigt.",

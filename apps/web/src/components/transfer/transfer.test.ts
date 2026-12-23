@@ -1093,3 +1093,55 @@ test('the import goes to the chosen vault; only vaults with write are offered', 
 	expect(api.importItems.mock.calls[0][0]).toBe('v2');
 	expect(crypto.sealItemKey.mock.calls[0][2]).toBe('v2');
 });
+
+test('a 1pux goes straight to the import with the instance attachment limit', async () => {
+	const file = (name: string, content: Uint8Array) =>
+		new File([content as Uint8Array<ArrayBuffer>], name);
+	// Local ZIP header, then padding: a ZIP that is not a stored WireVault container.
+	const zip = new Uint8Array(64);
+	zip.set([0x50, 0x4b, 3, 4]);
+	const w = mountIt(ImportWizard);
+	importApi.detectImport.mockResolvedValue({ kind: 'onePux' });
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: [imported('one')],
+		warnings: [],
+	});
+	w.findComponent(FileUpload).vm.$emit('filesChange', [file('a.1pux', zip)]);
+	await flushPromises();
+	expect(importApi.detectImport).toHaveBeenCalledTimes(1);
+	expect(importApi.importFile.mock.calls[0][1]).toHaveProperty(
+		'maxAttachmentBytes'
+	);
+	expect(q('[data-testid=import-preview]')).not.toBeNull();
+});
+
+test('a kdbx asks for password and key file and passes both to the import', async () => {
+	const file = (name: string, content: Uint8Array) =>
+		new File([content as Uint8Array<ArrayBuffer>], name);
+	const w = mountIt(ImportWizard);
+	importApi.importFile.mockResolvedValue({
+		folders: [],
+		items: [imported('one')],
+		warnings: [],
+	});
+	importApi.detectImport.mockResolvedValue({ kind: 'kdbx' });
+	w.findComponent(FileUpload).vm.$emit('filesChange', [
+		file('a.kdbx', bytes),
+	]);
+	await flushPromises();
+	expect(q('[data-testid=import-keyfile]')).not.toBeNull();
+	const input = q<HTMLInputElement>('[data-testid=import-keyfile]')!;
+	Object.defineProperty(input, 'files', {
+		value: [file('k.key', Uint8Array.of(9, 9))],
+	});
+	input.dispatchEvent(new Event('change'));
+	await type('[data-testid=import-password]', 'pw');
+	await click('[data-testid=import-password-submit]');
+	const options = importApi.importFile.mock.calls[0][1] as {
+		password: string;
+		keyFile: Uint8Array;
+	};
+	expect(options.password).toBe('pw');
+	expect([...options.keyFile]).toEqual([9, 9]);
+});

@@ -266,6 +266,82 @@ test('import a Bitwarden JSON, the protected one with a wrong and the right pass
 	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
 });
 
+// The three KDBX fixtures hold the same entries; only the way in differs.
+test('import a 1Password 1PUX: items, folders, files and the report', async () => {
+	await begin(guest);
+	await toTransfer(guest);
+	await importFile(guest, 'onepux.1pux');
+	await expect(guest.getByTestId('import-preview')).toContainText('folders');
+	await runImport(guest);
+	const report = guest.getByTestId('import-done');
+	await expect(report).toContainText('15 items imported');
+	await expect(report).toContainText('A passkey was not imported');
+	await shot(guest, 'import-1pux-report');
+	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await expect(
+		guest.getByRole('treeitem', { name: 'Personal' })
+	).toBeVisible();
+	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
+	await row(guest, 'Passport scan').click();
+	await expect(guest.getByTestId('attachment-name')).toHaveText(['scan.txt']);
+});
+
+test('import a KeePass KDBX 4 with a password: items, folders, an attachment and the report', async () => {
+	await toTransfer(guest);
+	await importFile(guest, 'kdbx4-aes-argon2d.kdbx');
+	await expect(guest.getByTestId('import-keyfile')).toBeVisible();
+	// A wrong password is refused and the page stays on the password step.
+	await guest.getByTestId('import-password').fill('wrong');
+	await guest.getByTestId('import-password-submit').click();
+	await expect(guest.getByTestId('import-error')).toContainText(
+		'Wrong password, or the file is damaged.'
+	);
+	await guest.getByTestId('import-password').fill('correct horse');
+	await guest.getByTestId('import-password-submit').click();
+	await runImport(guest);
+	await expect(guest.getByTestId('import-done')).toContainText(
+		'6 items imported'
+	);
+	await expect(guest.getByTestId('import-done')).toContainText(
+		'A passkey was not imported'
+	);
+	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
+	// The 1PUX has a GitLab login, too: its file is report.txt.
+	await expect(row(guest, 'GitLab')).toHaveCount(2);
+	const names: string[] = [];
+	for (const i of [0, 1]) {
+		await row(guest, 'GitLab').nth(i).click();
+		await expect(guest.getByTestId('attachment-name')).toHaveCount(1);
+		names.push(await guest.getByTestId('attachment-name').innerText());
+	}
+	expect(names.sort()).toEqual(['readme.txt', 'report.txt']);
+});
+
+test('import a KeePass KDBX 4 with a password and a key file', async () => {
+	await toTransfer(guest);
+	await importFile(guest, 'kdbx4-chacha20-argon2id-keyfile.kdbx');
+	await guest.getByTestId('import-password').fill('correct horse');
+	// Without the key file the file does not open.
+	await guest.getByTestId('import-password-submit').click();
+	await expect(guest.getByTestId('import-error')).toContainText(
+		'Wrong password, or the file is damaged.'
+	);
+	await guest
+		.getByTestId('import-keyfile')
+		.setInputFiles(`${FIXTURES}/kdbx4-keyfile-v2.keyx`);
+	await guest.getByTestId('import-password-submit').click();
+	await runImport(guest);
+	await expect(guest.getByTestId('import-done')).toContainText(
+		'6 items imported'
+	);
+	await expect(guest.getByTestId('import-done')).toContainText(
+		'A passkey was not imported'
+	);
+	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await expect(row(guest, 'GitLab')).toHaveCount(3);
+});
+
 test('SSH key: export as PPK v3 with a passphrase and upload it again', async () => {
 	await begin(guest);
 	await newItem(guest, 'sshKey', 'Ssh-Export-Marker');
