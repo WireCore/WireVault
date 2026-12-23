@@ -733,7 +733,11 @@
 			"service_account_delete": "Service-Konto gelöscht",
 			"service_account_token_create": "Service-Token angelegt",
 			"service_account_token_revoke": "Service-Token widerrufen",
-			"item_move": "Eintrag verschoben"
+			"item_move": "Eintrag verschoben",
+			"webhook_create": "Webhook hinzugefügt",
+			"webhook_update": "Webhook an- oder abgeschaltet",
+			"webhook_delete": "Webhook gelöscht",
+			"webhook_disable": "Webhook nach Fehlschlägen abgeschaltet"
 		},
 		"joinTitle": "Organisation beitreten",
 		"joinSubtitle": "Du wurdest in eine Organisation eingeladen.",
@@ -1196,5 +1200,39 @@
 			"extra": "weitere Daten"
 		},
 		"stale": "Ein Eintrag hat sich inzwischen geändert. Die Vorschau ist neu erstellt, prüfe sie bitte noch einmal."
+	},
+	"webhooks": {
+		"title": "SIEM-Webhook",
+		"hint": "Sendet jedes Audit-Ereignis {scope} als JSON an einen https-Endpunkt (Art, Zeit, Akteur-ID, Ziel-IDs, IP; nie Eintragsdaten). Jede Anfrage ist signiert: X-WireVault-Signature ist sha256= und der HMAC-SHA256 aus Zeitstempel, Punkt und Body mit dem Geheimnis; der Zeitstempel steht in X-WireVault-Timestamp. Fehlgeschlagene Zustellungen werden 24 Stunden lang wiederholt; nach drei Tagen Fehlschlag wird der Webhook abgeschaltet und die Admins bekommen eine Mail.",
+		"scopeOrg": "dieser Organisation",
+		"scopeInstance": "der Instanz (Ereignisse ohne Organisation)",
+		"url": "Endpunkt-URL (https)",
+		"create": "Webhook hinzufügen",
+		"secretOnce": "Das Signatur-Geheimnis, nur jetzt sichtbar. Hinterlege es in deinem SIEM.",
+		"copy": "Geheimnis kopieren",
+		"done": "Fertig",
+		"on": "An",
+		"off": "Aus",
+		"enabled": "Ereignisse senden",
+		"failingSince": "Fehlschläge seit",
+		"test": "Test-Ereignis senden",
+		"testOk": "Test-Ereignis zugestellt ({status}).",
+		"testFailed": "Test-Ereignis nicht zugestellt: {result}. Es wird wiederholt.",
+		"delete": "Löschen",
+		"deleteTitle": "Webhook löschen?",
+		"deleteBody": "Audit-Ereignisse gehen dann nicht mehr an {url}.",
+		"cancel": "Abbrechen",
+		"noDeliveries": "Noch keine Zustellungen.",
+		"deliveries": "Letzte Zustellungen",
+		"time": "Zeit",
+		"kind": "Ereignis",
+		"state": "Status",
+		"result": "Ergebnis",
+		"attempts": "Versuche",
+		"states": {
+			"pending": "Wird wiederholt",
+			"delivered": "Zugestellt",
+			"failed": "Aufgegeben"
+		}
 	}
 }

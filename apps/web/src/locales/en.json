@@ -733,7 +733,11 @@
 			"service_account_delete": "Service account deleted",
 			"service_account_token_create": "Service token created",
 			"service_account_token_revoke": "Service token revoked",
-			"item_move": "Item moved"
+			"item_move": "Item moved",
+			"webhook_create": "Webhook added",
+			"webhook_update": "Webhook switched on or off",
+			"webhook_delete": "Webhook deleted",
+			"webhook_disable": "Webhook switched off after failures"
 		},
 		"joinTitle": "Join an organisation",
 		"joinSubtitle": "You were invited to an organisation.",
@@ -1196,5 +1200,39 @@
 			"extra": "further data"
 		},
 		"stale": "An item changed in the meantime. The preview was made again: please check it once more."
+	},
+	"webhooks": {
+		"title": "SIEM webhook",
+		"hint": "Sends every audit event of {scope} as JSON to an https endpoint (kind, time, actor id, target ids, IP; never item data). Each request is signed: X-WireVault-Signature is sha256= and the HMAC-SHA256 of timestamp, a dot and the body, with the secret; the timestamp is in X-WireVault-Timestamp. Failed deliveries are retried for 24 hours; after three days of failures the webhook is switched off and the admins are mailed.",
+		"scopeOrg": "this organisation",
+		"scopeInstance": "the instance (events without an organisation)",
+		"url": "Endpoint URL (https)",
+		"create": "Add webhook",
+		"secretOnce": "The signing secret, shown only now. Store it in your SIEM.",
+		"copy": "Copy secret",
+		"done": "Done",
+		"on": "On",
+		"off": "Off",
+		"enabled": "Send events",
+		"failingSince": "Failing since",
+		"test": "Send test event",
+		"testOk": "Test event delivered ({status}).",
+		"testFailed": "Test event not delivered: {result}. It is retried.",
+		"delete": "Delete",
+		"deleteTitle": "Delete webhook?",
+		"deleteBody": "Audit events are no longer sent to {url}.",
+		"cancel": "Cancel",
+		"noDeliveries": "No deliveries yet.",
+		"deliveries": "Last deliveries",
+		"time": "Time",
+		"kind": "Event",
+		"state": "State",
+		"result": "Result",
+		"attempts": "Attempts",
+		"states": {
+			"pending": "Retrying",
+			"delivered": "Delivered",
+			"failed": "Given up"
+		}
 	}
 }
