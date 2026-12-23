@@ -2,6 +2,7 @@ import AVFoundation
 import CoreImage
 import ExpoModulesCore
 import UIKit
+import UniformTypeIdentifiers
 
 // Written for iOS, never built or run here (no Mac): AVFoundation and
 // Core Image decode QR codes on the device, no network.
@@ -25,6 +26,13 @@ public class WirevaultDeviceModule: Module {
         options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
       let found = detector?.features(in: image).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
       return found?.first
+    }
+
+    // Copied secrets stay on this device (no Handoff) and expire.
+    Function("copySensitive") { (text: String, seconds: Double) in
+      UIPasteboard.general.setItems(
+        [[UTType.plainText.identifier: text]],
+        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(seconds)])
     }
 
     View(QrScannerView.self) {

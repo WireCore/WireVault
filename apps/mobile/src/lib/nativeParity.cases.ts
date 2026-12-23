@@ -410,6 +410,35 @@ export async function parityCases(step: Step) {
 	await step('exportSshKey', [openssh.privateOpenssh, 'pkcs8', null, 'c']);
 	await step('exportSshKey', [openssh.privateOpenssh, 'pem', null, 'c']);
 
+	// OpenSSH certificates of a stored key: valid, expired, not yet valid, of
+	// another key, a host certificate, and ones that do not parse.
+	const text = (dir: string, name: string) =>
+		readFileSync(
+			resolve(root, 'crates/core/tests/fixtures', dir, name),
+			'utf8'
+		);
+	const ed25519 = text('ssh', 'openssh_ed25519.pub');
+	for (const [cert, at] of [
+		['ed25519-cert.pub', 1_798_000_000],
+		['expired-cert.pub', 1_798_000_000],
+		['future-cert.pub', 1_798_000_000],
+		['window-cert.pub', 1_798_000_000.7],
+		['foreign-cert.pub', 1_798_000_000],
+		['host-cert.pub', 1_798_000_000],
+	] as const)
+		await step('sshCertificate', [text('ssh-cert', cert), ed25519, at]);
+	await step('sshCertificate', [
+		text('ssh-cert', 'rsa3072-cert.pub'),
+		text('ssh', 'openssh_rsa3072.pub'),
+		0,
+	]);
+	await step('sshCertificate', ['not a certificate', ed25519, 0]);
+	await step('sshCertificate', [
+		text('ssh-cert', 'ed25519-cert.pub'),
+		'ssh-ed25519 broken',
+		0,
+	]);
+
 	// Organisations, teams, recovery and service accounts.
 	const org = vector('org.json');
 	const mk = org.membership_key;

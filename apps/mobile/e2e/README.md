@@ -33,13 +33,30 @@ docker exec -w /workspace wirevault_mobile_dev node apps/mobile/e2e/seed.mjs mob
 Then Metro on 8087, `scripts/mobile/android.sh install` (also forwards 8087
 and 8088) and, through the heavy lock, `apps/mobile/e2e/run.sh`.
 
-| Flow                     | Checks                                                                                                                                                                                                               |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `errors.yaml`            | no WireVault at the address, a forbidden http address, camera refused (M-Verbinden-Fehler, M-Kamera-aus)                                                                                                             |
-| `connect.yaml`           | connect in the browser: web sign-in in a Chrome custom tab, "Connect mobile app", back to the app's unlock screen                                                                                                    |
-| `unlock.yaml`            | wrong master password, the right one, M-Biometrie turns the fingerprint on                                                                                                                                           |
-| `lock.yaml`              | the tabs, "Lock now", unlock with the fingerprint                                                                                                                                                                    |
-| `background.yaml`        | "Lock when leaving" locks in the background, a restart and a deep link land on the unlock screen                                                                                                                     |
-| `restart/reboot.yaml`    | after `adb reboot` (run.sh, PIN 1111): no fingerprint, the master password once, then the fingerprint again                                                                                                          |
-| `switch/switch.yaml`     | run.sh puts one waiting change into the app's database and ends the account's sessions; another account connects: M-Trennen asks, "Stay connected" keeps the old account, "Discard and disconnect" takes the new one |
-| `switch/disconnect.yaml` | disconnect: back to connecting, also after a restart                                                                                                                                                                 |
+The vault flows (`vault/`) need items: `run.sh` writes them with
+`npx tsx apps/mobile/e2e/items.mjs mobile@example.com` (the client's stores
+in Node, core-wasm in process; it adds only what is missing). For the list
+speed, `items.mjs <email> bulk 10000` adds 10 000 logins to a vault "Masse".
+Phase 5 restarts the dev server in `wirecloud` mode (placeholder WireCloud
+settings) with the account's private area suspended, and back afterwards.
+
+| Flow                      | Checks                                                                                                                                                                                                               |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `errors.yaml`             | no WireVault at the address, a forbidden http address, camera refused (M-Verbinden-Fehler, M-Kamera-aus)                                                                                                             |
+| `connect.yaml`            | connect in the browser: web sign-in in a Chrome custom tab, "Connect mobile app", back to the app's unlock screen                                                                                                    |
+| `unlock.yaml`             | wrong master password, the right one, M-Biometrie turns the fingerprint on                                                                                                                                           |
+| `lock.yaml`               | the tabs, "Lock now", unlock with the fingerprint                                                                                                                                                                    |
+| `background.yaml`         | "Lock when leaving" locks in the background, a restart and a deep link land on the unlock screen                                                                                                                     |
+| `restart/reboot.yaml`     | after `adb reboot` (run.sh, PIN 1111): no fingerprint, the master password once, then the fingerprint again                                                                                                          |
+| `switch/switch.yaml`      | run.sh puts one waiting change into the app's database and ends the account's sessions; another account connects: M-Trennen asks, "Stay connected" keeps the old account, "Discard and disconnect" takes the new one |
+| `switch/disconnect.yaml`  | disconnect: back to connecting, also after a restart                                                                                                                                                                 |
+| `vault/open.yaml`         | a fresh connect, the master password, no fingerprint                                                                                                                                                                 |
+| `vault/list.yaml`         | M-Tresor: "Recently used" first, then all others with the line below the title                                                                                                                                       |
+| `vault/switch.yaml`       | M-Tresor-wechseln: a vault, favorites, a folder, back to all items                                                                                                                                                   |
+| `vault/search.yaml`       | M-Suche and M-Suche-leer: hits with their vault, the type chips, nothing found, no concealed value found                                                                                                             |
+| `vault/security.yaml`     | M-Sicherheit: the check on this device, leaked, weak, reused, expiring                                                                                                                                               |
+| `vault/items.yaml`        | every type: labels and values, leak and expiry notes, hidden values shown and hidden, TOTP, SSH key with certificate and linked server, the Wi-Fi QR code                                                            |
+| `vault/copy.yaml`         | a copied password can be pasted, and 75 s later (app in the background) it no longer pastes                                                                                                                          |
+| `vault/codes.yaml`        | M-Codes: codes, time left, copy                                                                                                                                                                                      |
+| `vault/generator.yaml`    | M-Generator: entropy, a new value, options, passphrase, copy                                                                                                                                                         |
+| `suspended/readonly.yaml` | M-Nur-lesen (run.sh phase 5): a suspended area reads and copies, no favorite                                                                                                                                         |

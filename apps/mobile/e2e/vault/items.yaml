@@ -1,0 +1,136 @@
+# M-Eintrag, M-Karte, M-SSH and every other type: labels and values, the
+# leak and expiry notes, hidden values, the linked server, the Wi-Fi code.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: item-GitHub
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 10000
+- assertVisible: 'Infrastruktur'
+- assertVisible: 'Found in 4242 data breaches'
+- assertVisible: 'Change the password at GitHub first.'
+- assertVisible: 'Username'
+- assertVisible: 'jona@nordlicht.example'
+- assertVisible: '••••••••••••'
+- assertNotVisible: 'Xk9#mQ2.vL7wRt4Zb'
+- tapOn:
+      id: reveal-password
+- assertVisible: 'Xk9#mQ2.vL7wRt4Zb'
+- tapOn:
+      id: reveal-password
+- assertNotVisible: 'Xk9#mQ2.vL7wRt4Zb'
+- assertVisible: 'One-time password'
+- assertVisible: '\d{3} \d{3}'
+- assertVisible: '\d+ s left'
+- assertVisible: 'https://github.com'
+- assertVisible: 'Open website'
+- assertVisible: 'Konto der Organisation.'
+- assertVisible: 'Modified on.*'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Firmenkarte
+- assertVisible: 'Card, Buchhaltung'
+- assertVisible: 'Expires in .*'
+- assertVisible: '•••• •••• •••• 4417'
+- assertVisible: '\d{2}/\d{4}'
+- assertVisible: '•••'
+- tapOn:
+      id: reveal-number
+- assertVisible: '4111 1111 1111 4417'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: web-01 Deploy
+- assertVisible: 'SSH key, Infrastruktur'
+- assertVisible: 'Key type'
+- assertVisible: 'SHA256:.*'
+- assertVisible: 'ssh-ed25519 .*'
+- assertVisible: 'Certificate valid until.*'
+- assertVisible: 'Linked server'
+- assertVisible: 'The SSH agent runs in the desktop app and in the CLI.'
+- tapOn:
+      id: reveal-private-key
+- assertVisible: '.*BEGIN OPENSSH PRIVATE KEY.*'
+- tapOn: 'Open item'
+- extendedWaitUntil:
+      visible: 'Server, Infrastruktur'
+      timeout: 10000
+- assertVisible: 'web-01.nordlicht.example'
+- assertVisible: 'SSH key reference'
+- tapOn:
+      id: item-back
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Büro-WLAN
+- assertVisible: 'Network name \(SSID\)'
+- assertVisible: 'Nordlicht-Gast'
+- tapOn:
+      id: wifi-qr
+- assertVisible: 'Hide QR code'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Reisepass
+- assertVisible: 'Identity, Privat'
+- assertVisible: 'Hafenweg 1.*'
+- assertVisible: 'Date of birth'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Notiz Router
+- assertVisible: 'Router im Keller, Schrank 2.'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Mail-API
+- assertVisible: 'API credential, Infrastruktur'
+- assertVisible: 'Token'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Kundendatenbank
+- assertVisible: 'MariaDB'
+- assertVisible: '3306'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Grafikprogramm
+- assertVisible: 'License key'
+- assertVisible: 'Valid until'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: TLS web-01
+- assertVisible: 'Certificate \(PEM\)'
+- tapOn:
+      id: item-back
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Cluster prod
+- assertVisible: 'Context'
+- assertVisible: 'prod'
+- tapOn:
+      id: item-back

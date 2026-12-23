@@ -1,0 +1,21 @@
+# M-Tresor: the last used items first, then all others by title, with the
+# line below each title.
+appId: net.wirecore.wirevault
+---
+- extendedWaitUntil:
+      visible: 'Recently used'
+      timeout: 30000
+- assertVisible: 'All items'
+- assertVisible:
+      id: item-GitHub
+- assertVisible: 'jona@nordlicht.example'
+- assertVisible:
+      id: item-Grafana
+- assertVisible: 'All'
+- assertVisible: '•••• 4417'
+# The server's line below its title (its host), further down.
+- scrollUntilVisible:
+      element: 'web-01.nordlicht.example'
+      direction: DOWN
+- assertVisible:
+      id: item-web-01

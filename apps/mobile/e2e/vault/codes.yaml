@@ -1,0 +1,17 @@
+# M-Codes: every TOTP item with its code, the time left and a copy button.
+appId: net.wirecore.wirevault
+---
+- tapOn: 'Codes'
+- extendedWaitUntil:
+      visible:
+          id: code-GitHub
+      timeout: 10000
+- assertVisible: 'New in \d+ seconds'
+- assertVisible:
+      id: code-Grafana
+- assertVisible: 'GitHub, jona@nordlicht.example'
+- assertVisible: '\d{3} \d{3}'
+# The countdown changes the screen every second, so Maestro settles later
+# than the 2 s "Copied" shows; copying itself is checked in copy.yaml.
+- tapOn:
+      id: copy-code-GitHub

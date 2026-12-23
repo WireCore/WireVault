@@ -1,0 +1,18 @@
+# M-Sicherheit: checked on this device when the tab opens (leak check over
+# the dev server's offline HIBP data), the counts and the sections.
+appId: net.wirecore.wirevault
+---
+- tapOn: 'Security'
+- extendedWaitUntil:
+      visible: 'Checked on this device.*'
+      timeout: 120000
+- assertVisible: 'Change first'
+- assertVisible: '4242 breaches'
+- assertVisible: 'Weak passwords'
+- assertVisible: 'Passwords used more than once'
+- scrollUntilVisible:
+      element: 'Expiring soon or expired'
+      direction: DOWN
+- assertVisible:
+      id: item-Firmenkarte
+- tapOn: 'Vault'

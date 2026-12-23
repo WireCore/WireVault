@@ -1,0 +1,46 @@
+# M-Nur-lesen: run.sh restarts the dev server in `wirecloud` mode with the
+# account's private area suspended. Items stay readable and copyable; the
+# favorite is gone and the item says it only reads.
+appId: net.wirecore.wirevault
+---
+- launchApp:
+      stopApp: true
+# A development build loads its bundle from Metro first.
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 120000
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- tapOn:
+      id: unlock
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 30000
+- runFlow:
+      file: ../vault/steps/open-item.yaml
+      env:
+          TITLE: Newsletter
+- assertVisible: 'Read only'
+- assertVisible: 'Your subscription in WireCloud has ended. Copying and filling still work.'
+- assertVisible: 'read only'
+- assertNotVisible:
+      id: item-favorite
+- tapOn:
+      id: copy-password
+- tapOn:
+      id: item-back
+# Back on the search: the copied password pastes.
+- tapOn:
+      id: search-clear
+- tapOn:
+      id: search-input
+- longPressOn:
+      id: search-input
+- tapOn: 'Paste'
+- extendedWaitUntil:
+      visible: 'Hafen-Lotse!2026'
+      timeout: 5000
+- tapOn:
+      id: search-cancel

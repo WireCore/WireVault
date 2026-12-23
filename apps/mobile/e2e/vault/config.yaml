@@ -1,0 +1,14 @@
+# Task 7, reading the vault: the flows build on each other (connected and
+# unlocked by open.yaml, the items from items.mjs; see ../README.md).
+executionOrder:
+    continueOnFailure: false
+    flowsOrder:
+        - open
+        - list
+        - switch
+        - search
+        - security
+        - items
+        - copy
+        - codes
+        - generator

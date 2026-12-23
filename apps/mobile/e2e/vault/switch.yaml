@@ -1,0 +1,52 @@
+# M-Tresor-wechseln: favorites, a vault and a folder with their counts.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: vault-switch
+- extendedWaitUntil:
+      visible:
+          id: vault-switch-sheet
+      timeout: 10000
+- assertVisible: 'Favorites'
+- assertVisible: 'Vaults'
+- assertVisible: 'Infrastruktur'
+- assertVisible: 'Folders'
+- assertVisible: 'Arbeit'
+- tapOn:
+      id: scope-Buchhaltung
+- extendedWaitUntil:
+      visible:
+          id: item-Firmenkarte
+      timeout: 10000
+- assertVisible:
+      id: item-Steuerportal
+- assertNotVisible:
+      id: item-GitHub
+- tapOn:
+      id: vault-switch
+- tapOn:
+      id: scope-Favorites
+- extendedWaitUntil:
+      visible:
+          id: item-Steuerportal
+      timeout: 10000
+- assertNotVisible:
+      id: item-Firmenkarte
+- tapOn:
+      id: vault-switch
+- tapOn:
+      id: scope-Arbeit
+- extendedWaitUntil:
+      visible:
+          id: item-Newsletter
+      timeout: 10000
+- assertNotVisible:
+      id: item-Steuerportal
+- tapOn:
+      id: vault-switch
+- tapOn:
+      id: scope-All items
+- extendedWaitUntil:
+      visible:
+          id: item-GitHub
+      timeout: 10000
