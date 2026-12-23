@@ -117,7 +117,7 @@ wirevault run --env-file .env.tpl -- npm start
 wirevault inject -i config.yml.tpl -o config.yml
 
 wirevault item list [--json]
-wirevault item get "wv://Private/Mail" [--json]
+wirevault item get "wv://Private/Mail" [--json] [--raw]   # --raw: control characters unescaped
 wirevault item attachment get "wv://Private/Mail" cert.pem -o cert.pem
 wirevault item create --vault Private --type login --title Mail \
     --field username=me@example.com --field password=-
