@@ -1,0 +1,29 @@
+{
+	"expo": {
+		"name": "WireVault",
+		"slug": "wirevault",
+		"scheme": "wirevault",
+		"version": "0.1.0",
+		"orientation": "portrait",
+		"userInterfaceStyle": "automatic",
+		"icon": "./assets/icon.png",
+		"ios": {
+			"bundleIdentifier": "net.wirecore.wirevault",
+			"buildNumber": "1",
+			"supportsTablet": true
+		},
+		"android": {
+			"package": "net.wirecore.wirevault",
+			"versionCode": 1,
+			"adaptiveIcon": {
+				"foregroundImage": "./assets/adaptive-icon.png",
+				"backgroundColor": "#0B0E14"
+			},
+			"blockedPermissions": [
+				"android.permission.READ_EXTERNAL_STORAGE",
+				"android.permission.READ_MEDIA_IMAGES"
+			]
+		},
+		"plugins": ["expo-router"]
+	}
+}
