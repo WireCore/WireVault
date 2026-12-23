@@ -24,6 +24,14 @@ const crypto = vi.hoisted(() => ({
 	openUserData: vi.fn(),
 	sealUserData: vi.fn(),
 	wrapEmergencyAccountKey: vi.fn(),
+	openSendOwnerMeta: vi.fn(),
+	sealSendOwnerMeta: vi.fn(),
+	openSendRequestKey: vi.fn(),
+	sealSendRequestKey: vi.fn(),
+}));
+const sendApi = vi.hoisted(() => ({
+	listSends: vi.fn(),
+	listRequests: vi.fn(),
 }));
 const emergencyApi = vi.hoisted(() => ({
 	getEmergency: vi.fn(),
@@ -61,6 +69,10 @@ vi.mock('../lib/vaultApi', async (original) => ({
 }));
 vi.mock('../lib/orgApi', () => orgApi);
 vi.mock('../lib/emergencyApi', () => emergencyApi);
+vi.mock('../lib/sendApi', async (original) => ({
+	...(await original<object>()),
+	...sendApi,
+}));
 vi.mock('../lib/authClient', () => ({
 	authClient: {
 		getSession: (options?: {
@@ -96,6 +108,7 @@ import { useSessionStore } from './session';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
 import { useRotationStore } from './rotation';
+import { useSendsStore } from './sends';
 import { setOfflineUnlock } from '../lib/offlineCache';
 import { setPageAutoLock } from '../lib/autoLock';
 import { useVaultStore } from './vault';
@@ -138,6 +151,8 @@ beforeEach(() => {
 	vi.resetAllMocks();
 	localStorage.clear();
 	emergencyApi.getEmergency.mockResolvedValue({ contacts: [], trusted: [] });
+	sendApi.listSends.mockResolvedValue([]);
+	sendApi.listRequests.mockResolvedValue([]);
 	crypto.setupAccount.mockResolvedValue({
 		publicKey: new Uint8Array(32),
 		password: wrap(9),
@@ -456,6 +471,21 @@ test('adopt opens the vault with a key unlocked elsewhere: no proof, no page aut
 	}
 	expect(vault.status).toBe('locked');
 	listen.mockRestore();
+});
+
+test('lock forgets the own Sends and requests with their titles', async () => {
+	const vault = store();
+	await vault.adopt(3, adopted());
+	const sends = useSendsStore();
+	sends.sends = [{ id: 's1' } as never];
+	sends.requests = [{ id: 'r1' } as never];
+	sends.owned.set('s1', { title: 'WLAN' });
+	await vault.lock();
+	expect([sends.sends, sends.requests, [...sends.owned]]).toEqual([
+		[],
+		[],
+		[],
+	]);
 });
 
 test('adopt refuses a key that is not the account key and frees its handle', async () => {
@@ -972,6 +1002,8 @@ const restoredBatch = {
 	membershipKeys: [{ memberId: 'm1', keyId: 1, privateWrap: 'new.m1' }],
 	folders: [{ id: 'f1', name: 'new.f1', revision: 1 }],
 	metas: [{ itemId: 'i1', data: 'new.i1', revision: 1 }],
+	sends: [],
+	requests: [],
 };
 
 test('restore with an old recovery code re-wraps grants and membership keys, reseals folders and metas, then deletes the sealed key', async () => {
@@ -1061,6 +1093,58 @@ test('restore reseals the pins of own emergency contacts with the active data ke
 	expect(emergencyApi.putPin.mock.invocationCallOrder[0]).toBeLessThan(
 		keys.deleteSealed.mock.invocationCallOrder[0]
 	);
+});
+
+test('restore reseals Send titles, request labels and request keys with the active data key', async () => {
+	oldAndNew();
+	serverWith();
+	crypto.openSealedAccount.mockResolvedValue(4);
+	const opens = (dataKey: number, envelope: string) =>
+		envelope.startsWith(dataKey === 14 ? 'old.' : 'new.')
+			? Promise.resolve(dataKey === 14 ? 70 : 71)
+			: Promise.reject(new Error('DECRYPT_FAILED'));
+	crypto.openSendOwnerMeta.mockImplementation(
+		async (dataKey: number, envelope: string) =>
+			opens(dataKey, envelope).then(() => new Uint8Array([1]))
+	);
+	crypto.sealSendOwnerMeta.mockImplementation(
+		async (_k: number, id: string) => `new.meta.${id}`
+	);
+	crypto.openSendRequestKey.mockImplementation(
+		async (dataKey: number, envelope: string) => opens(dataKey, envelope)
+	);
+	crypto.sealSendRequestKey.mockImplementation(
+		async (_k: number, _key: number, id: string) => `new.key.${id}`
+	);
+	sendApi.listSends.mockResolvedValue([
+		{ id: 's1', ownerMeta: 'old.s1' },
+		{ id: 's2', ownerMeta: 'new.s2' },
+		{ id: 's3', ownerMeta: null },
+	]);
+	sendApi.listRequests.mockResolvedValue([
+		{ id: 'r1', privateKey: 'old.r1', ownerMeta: 'old.l1' },
+		{ id: 'r2', privateKey: 'old.r2', ownerMeta: null },
+		{ id: 'r3', privateKey: 'new.r3', ownerMeta: 'new.l3' },
+	]);
+	const { vault } = await unlockedWithSealed();
+	await vault.restoreSealed(1, 'old password');
+	expect(keys.mergeSealed).toHaveBeenCalledWith(
+		1,
+		expect.objectContaining({
+			sends: [{ id: 's1', ownerMeta: 'new.meta.s1' }],
+			requests: [
+				{
+					id: 'r1',
+					privateKey: 'new.key.r1',
+					ownerMeta: 'new.meta.r1',
+				},
+				{ id: 'r2', privateKey: 'new.key.r2', ownerMeta: null },
+			],
+		})
+	);
+	expect(crypto.sealSendRequestKey).toHaveBeenCalledWith(13, 70, 'r1');
+	const freed = crypto.releaseKey.mock.calls.map((c) => c[0] as number);
+	expect(freed).toEqual(expect.arrayContaining([70, 71]));
 });
 
 test('restore with the old master password works the same; a wrong secret changes nothing', async () => {
@@ -1185,6 +1269,8 @@ test('an interrupted restore resumes and only sends what is still locked', async
 		membershipKeys: [],
 		folders: [],
 		metas: second.metas,
+		sends: [],
+		requests: [],
 	});
 	expect(server.metas.every((m) => m.data.startsWith('new.'))).toBe(true);
 	expect(server.grants.every((g) => g.envelope.startsWith('new.'))).toBe(
