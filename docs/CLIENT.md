@@ -2702,7 +2702,7 @@ with `kind: 'cli'`, see [CLI sessions](#cli-sessions-5).
    `{ challenge, kind? }`. This needs a cookie session signed in at most 10 minutes
    ago, else `403 A-RA` (the page then asks to sign in again). A challenge of
    the wrong length or with other characters, or a `kind` other than
-   `desktop` (the default) or `cli`, is `400 V-IP`.
+   `desktop` (the default), `cli` or `mobile`, is `400 V-IP`.
    `201 { code }`: 32 random bytes, base64url without padding. The server
    keeps only SHA-256(`code`), the challenge, the kind and the account, for
    60 seconds.
@@ -2735,6 +2735,25 @@ The session:
   account key for its own session, as the web app does.
 - In `wirecloud` mode the 12-hour limit applies from the desktop session's
   own creation: then `401 A-NA` and the session is deleted.
+
+### Mobile sessions (8)
+
+The mobile app (Android, iOS) connects like the desktop app, through the same
+two endpoints, with `kind: 'mobile'` in `POST /api/v1/desktop/codes`. The kind
+is stored with the code and taken from it at the exchange, as for the CLI.
+
+- **Sign-in:** the app opens `<server>/connect/mobile?state&challenge` (state
+  22 to 64, challenge exactly 43 characters of `[A-Za-z0-9_-]`) in the
+  browser. On the user's click the page asks for the code and sends the
+  browser to `wirevault://connect?code=…&state=…`; the app checks `state`
+  and exchanges the code with its verifier.
+- The session's user agent starts with `WireVault mobile` (then the app's
+  own); the session list shows "WireVault mobile (Android|iOS)". At most 10
+  mobile sessions per account, counted apart from the other kinds; audit
+  event `session.mobile.create` with `data.ended`. Otherwise it is a client
+  session like the desktop one.
+- **Server address:** Settings, "Connect a phone", shows a QR code that holds
+  only the server's public base URL (no token, no code).
 
 ### CLI sessions (5)
 

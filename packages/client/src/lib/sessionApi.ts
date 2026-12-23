@@ -30,10 +30,10 @@ export const createExtensionSession = () =>
 
 /// A one-time code for the desktop app, bound to its PKCE `challenge` (needs a
 /// fresh sign-in, else 403 A-RA). Valid 60 seconds, once. `kind` is `desktop`
-/// unless the CLI asks.
+/// unless the CLI or the mobile app asks.
 export const createDesktopCode = async (
 	challenge: string,
-	kind?: 'desktop' | 'cli'
+	kind?: 'desktop' | 'cli' | 'mobile'
 ) =>
 	(
 		await apiFetch<{ code: string }>('/api/v1/desktop/codes', {
@@ -57,12 +57,16 @@ export const exchangeDesktopCode = (code: string, verifier: string) =>
 export const EXTENSION_AGENT = 'WireVault extension';
 export const DESKTOP_AGENT = 'WireVault desktop';
 export const CLI_AGENT = 'WireVault CLI';
+export const MOBILE_AGENT = 'WireVault mobile';
 
 export const isExtensionAgent = (userAgent: string | null) =>
 	userAgent?.startsWith(EXTENSION_AGENT) ?? false;
 
 export const isDesktopAgent = (userAgent: string | null) =>
 	userAgent?.startsWith(DESKTOP_AGENT) ?? false;
+
+export const isMobileAgent = (userAgent: string | null) =>
+	userAgent?.startsWith(MOBILE_AGENT) ?? false;
 
 export const isCliAgent = (userAgent: string | null) =>
 	userAgent?.startsWith(CLI_AGENT) ?? false;

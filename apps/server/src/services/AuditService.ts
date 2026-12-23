@@ -94,7 +94,8 @@ export type AuditAction =
 	| 'session.revoke'
 	| 'session.extension.create'
 	| 'session.desktop.create'
-	| 'session.cli.create';
+	| 'session.cli.create'
+	| 'session.mobile.create';
 
 /// The Fastify request behind a better-auth call (set by `routes/auth.route.ts`),
 /// so that the plugin's hooks can record where a change came from.

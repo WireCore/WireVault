@@ -7,6 +7,7 @@
 		isCliAgent,
 		isDesktopAgent,
 		isExtensionAgent,
+		isMobileAgent,
 		listSessions,
 		revokeOtherSessions,
 		revokeSession,
@@ -44,6 +45,9 @@
 		const agent = describeAgent(item.userAgent) || t('sessions.unknown');
 		if (isExtensionAgent(item.userAgent)) {
 			return t('sessions.extension', { device: agent });
+		}
+		if (isMobileAgent(item.userAgent)) {
+			return t('sessions.mobile', { device: agent });
 		}
 		if (isCliAgent(item.userAgent)) {
 			return t('sessions.cli', { device: agent });

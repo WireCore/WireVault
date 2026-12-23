@@ -147,6 +147,12 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				name: 'connect-cli',
 				component: () => import('./views/ConnectCliView.vue'),
 			},
+			{
+				// Opened by the mobile app; hands it a one-time code.
+				path: '/connect/mobile',
+				name: 'connect-mobile',
+				component: () => import('./views/ConnectMobileView.vue'),
+			},
 			{ path: '/', name: 'home', component: vaultView },
 			{ path: '/items/:id', name: 'item', component: vaultView },
 			{ path: '/:rest(.*)*', redirect: '/' },
@@ -187,6 +193,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 						// The desktop app's port, state and challenge must survive.
 						query:
 							to.name === 'connect-desktop' ||
+							to.name === 'connect-mobile' ||
 							to.name === 'connect-cli'
 								? { to: to.fullPath }
 								: {},
@@ -211,6 +218,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			to.name === 'two-factor-setup' ||
 			to.name === 'connect-extension' ||
 			to.name === 'connect-desktop' ||
+			to.name === 'connect-mobile' ||
 			to.name === 'connect-cli'
 		)
 			return true;

@@ -3,17 +3,20 @@ import {
 	CLI_AGENT as SERVER_CLI,
 	DESKTOP_AGENT as SERVER_DESKTOP,
 	EXTENSION_AGENT as SERVER_AGENT,
+	MOBILE_AGENT as SERVER_MOBILE,
 } from '../../../../apps/server/src/lib/clientSession';
 import {
 	CLI_AGENT,
 	DESKTOP_AGENT,
 	EXTENSION_AGENT,
+	MOBILE_AGENT,
 	createDesktopCode,
 	describeAgent,
 	exchangeDesktopCode,
 	isCliAgent,
 	isDesktopAgent,
 	isExtensionAgent,
+	isMobileAgent,
 } from './sessionApi';
 
 test('the extension agent is the one the server gives extension sessions', () => {
@@ -38,6 +41,18 @@ test('the CLI agent is the one the server gives CLI sessions', () => {
 		false
 	);
 	expect(isCliAgent(null)).toBe(false);
+});
+
+test('the mobile agent is the one the server gives mobile sessions', () => {
+	expect(MOBILE_AGENT).toBe(SERVER_MOBILE);
+	expect(isMobileAgent(`${SERVER_MOBILE}; WireVault mobile/0.1.0`)).toBe(
+		true
+	);
+	expect(isMobileAgent(`${SERVER_CLI}; WireVault CLI/0.1.0 (linux)`)).toBe(
+		false
+	);
+	expect(isCliAgent(`${SERVER_MOBILE}; WireVault mobile/0.1.0`)).toBe(false);
+	expect(isMobileAgent(null)).toBe(false);
 });
 
 test('the CLI agent names its operating system', () => {
