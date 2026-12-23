@@ -234,6 +234,7 @@ compose files pass through only those marked "compose"; for the others add an
 | `HIBP_CACHE_MAX_BYTES`           | `52428800`    | Upper bound (50 MiB) of the online cache.                                                                                                                                                                                                                                                       |
 | `HIBP_DATA_DIR`                  | `/data/hibp`  | Directory of the range files for `offline` (the `hibp-data` volume).                                                                                                                                                                                                                            |
 | `TWOFACTOR_DIRECTORY`            | `online`      | 2FA hints: `online` loads the public list of api.2fa.directory (v3 `totp.json`, 10 s timeout, 5 MiB cap) once a day and serves it to clients at `GET /api/v1/twofactor-directory`; `off` never connects (air-gapped), the list stays empty. Other values abort the start. Compose passes it on. |
+| `WEBHOOK_ALLOW_PRIVATE`          | empty         | `1` lets SIEM webhooks post to private, loopback and link-local addresses (a SIEM in your own network). Empty: public `https` targets only, checked after the DNS lookup on every delivery (see [SIEM webhooks](#13-siem-webhooks)). Compose passes it on.                                      |
 | `WEB_ROOT`                       | `/app/web`    | Built web app. Set to that value in the image; empty means the server serves no web app.                                                                                                                                                                                                        |
 | `DATABASE_URL` (`_FILE`)         | required      | `mysql://user:password@host:3306/database`. Compose: `DATABASE_URL_FILE` from `secrets/database_url`.                                                                                                                                                                                           |
 | `DATABASE_SSL`                   | `false`       | `true`: TLS-only database connection with certificate check.                                                                                                                                                                                                                                    |
@@ -609,3 +610,99 @@ docker run --rm --network "$(basename "$PWD")_default" \
 Keep the token out of compose files and images: pass it from the
 environment or a secrets store, and revoke it in the web app when it
 leaks.
+
+## 13. SIEM webhooks
+
+Owners and admins of an organisation (organisation settings) and the instance
+admin (admin page) can have the audit events sent to an `https` endpoint, for
+example a SIEM's HTTP collector. Up to five webhooks per organisation and five
+for the instance.
+
+- **Which events:** an organisation's webhook gets the events of that
+  organisation (the ones in its audit log). The instance webhook gets the
+  events without an organisation: account events such as `user.export`,
+  `user.key.rotate`, `session.*`, `send.*`, `emergency.*`. No webhook gets
+  another organisation's events. In `AUTH_MODE=wirecloud` there is no
+  instance admin and so no instance webhook.
+- **Payload:** one JSON object per event, `POST` with
+  `Content-Type: application/json`:
+
+    ```json
+    {
+    	"id": "6f1c…",
+    	"kind": "vault.delete",
+    	"time": "2026-12-23T10:00:00.000Z",
+    	"orgId": "org id or null",
+    	"actorId": "user id or null",
+    	"target": { "type": "vault", "id": "…" },
+    	"related": { "vaultId": "…" },
+    	"ip": "203.0.113.7"
+    }
+    ```
+
+    `related` holds only these ids from the event, when present: `itemId`,
+    `attachmentId`, `vaultId`, `teamId`, `memberId`, `tokenId`, `contactId`,
+    `submissionId`. Nothing else of the event goes out: no names, no free
+    text, no user agent, never item data (the server has none in plaintext).
+    `id` is the audit event's id: use it to drop duplicates. Events can
+    arrive out of order and, after a retry, more than once. The button "Send
+    test event" sends `kind: "webhook.test"`.
+
+- **Signature:** the webhook's secret (`wvh_…`) is shown once when you add
+  it. Every request carries `X-WireVault-Timestamp` (Unix seconds, set per
+  attempt) and `X-WireVault-Signature: sha256=<hex>`, the HMAC-SHA256 of
+  `<timestamp>.<raw body>` with the secret as key. Check it over the raw
+  body, compare in constant time, and refuse old timestamps (say, older than
+  five minutes) against replays. Node:
+
+    ```js
+    const { createHmac, timingSafeEqual } = require('node:crypto');
+    function verify(secret, timestamp, rawBody, signature) {
+    	const expected =
+    		'sha256=' +
+    		createHmac('sha256', secret)
+    			.update(`${timestamp}.${rawBody}`)
+    			.digest('hex');
+    	const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
+    	return (
+    		fresh &&
+    		signature.length === expected.length &&
+    		timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+    	);
+    }
+    ```
+
+    Python:
+
+    ```python
+    import hashlib, hmac, time
+
+    def verify(secret: str, timestamp: str, raw_body: bytes, signature: str) -> bool:
+        mac = hmac.new(secret.encode(), timestamp.encode() + b"." + raw_body, hashlib.sha256)
+        fresh = abs(time.time() - int(timestamp)) < 300
+        return fresh and hmac.compare_digest("sha256=" + mac.hexdigest(), signature)
+    ```
+
+- **Delivery:** the events are written to an outbox in the database in the
+  same transaction as the audit event, so a request never waits for the
+  endpoint and a rolled-back change sends nothing. The server posts every 10
+  seconds what is due, at most 10 seconds per request (after the DNS lookup). Any `2xx` answer
+  counts as delivered; anything else, a redirect too (never followed), a
+  timeout or a TLS error is retried after 1, 5, 15, 60, 120 minutes and then
+  every 4 hours, until 24 hours after the event; then it is given up.
+- **Switched off:** when a webhook has failed for three days without a single
+  success, it is switched off, its pending events are given up and the
+  owners and admins (or the instance admins) get a mail. Switch it on again
+  in the settings; the three days start anew. The settings show the last 20
+  deliveries with time, status or error and attempts; finished deliveries
+  are deleted after a week.
+- **Targets:** only `https`, without user name or password in the URL. The
+  host is resolved on every delivery, every address it has must be public
+  (no private, loopback, link-local, CGNAT, multicast or reserved ranges, no
+  IPv4 in IPv6 forms), and the request goes to exactly the address checked.
+  For a SIEM inside your own network set `WEBHOOK_ALLOW_PRIVATE=1`. The
+  certificate must be valid for the host name (`NODE_EXTRA_CA_CERTS` adds an
+  own CA).
+- **Secret at rest:** stored encrypted with `BETTER_AUTH_SECRET` (like the 2FA
+  secrets). Changing `BETTER_AUTH_SECRET` makes the stored secrets
+  unreadable: delete and add the webhooks again afterwards.

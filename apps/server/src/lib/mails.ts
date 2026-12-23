@@ -15,7 +15,8 @@ export type MailKind =
 	| 'two-factor-reset'
 	| RecoveryMailKind
 	| EmergencyMailKind
-	| SecurityMailKind;
+	| SecurityMailKind
+	| 'webhook-disabled';
 
 export type SecurityMailKind =
 	'security-new-device' | 'security-export' | 'security-key-proof';
@@ -114,6 +115,10 @@ const SUBJECTS: Record<MailKind, Record<Locale, string>> = {
 	'security-key-proof': {
 		en: 'Repeated failed unlock attempts on your WireVault account',
 		de: 'Wiederholt fehlgeschlagene Entsperrversuche in deinem WireVault-Konto',
+	},
+	'webhook-disabled': {
+		en: 'A WireVault webhook was switched off',
+		de: 'Ein WireVault-Webhook wurde abgeschaltet',
 	},
 	'emergency-takeover': {
 		en: 'A new master password was set through emergency access',

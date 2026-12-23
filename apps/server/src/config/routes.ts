@@ -25,6 +25,7 @@ import syncRoutes from 'routes/sync.route';
 import teamRoutes from 'routes/teams.route';
 import twoFactorDirectoryRoutes from 'routes/twoFactorDirectory.route';
 import vaultRoutes from 'routes/vaults.route';
+import webhookRoutes from 'routes/webhooks.route';
 import wirecloudRoutes from 'routes/wirecloud.route';
 import { isWireCloud, TEST_ROUTES } from 'globals';
 
@@ -58,6 +59,7 @@ export default (fastify: FastifyInstance) => {
 	recoveryRoutes(fastify);
 	sessionRoutes(fastify);
 	securityMailRoutes(fastify);
+	webhookRoutes(fastify);
 	syncRoutes(fastify);
 	twoFactorDirectoryRoutes(fastify);
 	vaultRoutes(fastify);

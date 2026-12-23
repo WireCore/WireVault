@@ -15,6 +15,7 @@ test('ensureAllMembersTeam reads the members with a shared lock', async () => {
 		teamMember: { createMany },
 		member: { findMany: vi.fn(async () => []) },
 		auditEvent: { create: vi.fn(async () => ({})) },
+		webhook: { findMany: vi.fn(async () => []) },
 		$queryRaw: queryRaw,
 		$executeRaw: vi.fn(async () => 0),
 	};

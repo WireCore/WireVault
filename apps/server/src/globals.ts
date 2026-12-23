@@ -42,6 +42,11 @@ if (!(TFA_MODES as readonly string[]).includes(tfaMode)) {
 	);
 }
 export const TWOFACTOR_DIRECTORY = tfaMode as (typeof TFA_MODES)[number];
+// SIEM webhooks post to public `https` addresses only; `1` also allows
+// private and loopback targets (a SIEM inside your own network). Read on
+// every check.
+export const webhookAllowPrivate = () =>
+	process.env.WEBHOOK_ALLOW_PRIVATE === '1';
 // Directory of the built web app (`apps/web/dist`). Empty: the server serves
 // no web app.
 export const WEB_ROOT = process.env.WEB_ROOT || '';
