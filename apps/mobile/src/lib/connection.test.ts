@@ -371,3 +371,33 @@ test('"Verwerfen und trennen" drops the old changes and takes the new account', 
 	expect(connection).toMatchObject({ state: 'connected', userId: 'u2' });
 	expect(secure.get('wirevault.token')).toBe('token-u2');
 });
+
+test('"Verbunden bleiben" puts the old account\'s session back: its calls carry its token again', async () => {
+	let { state } = await browse();
+	await finishConnect('C'.repeat(43), state);
+	await waitingChange();
+	({ state } = await browse());
+	answer = () => created('u2');
+	await finishConnect('C'.repeat(43), state);
+	expect(connecting.switching).toHaveLength(1);
+	answer = () => new Response(null, { status: 204 });
+	await resolveSwitch(false);
+	expect(connection).toMatchObject({ state: 'connected', userId: 'u1' });
+	answer = () => json(200, []);
+	await apiFetch('/api/v1/sessions');
+	expect(calls.at(-1)!.url).toBe(`${SERVER}/api/v1/sessions`);
+	expect(calls.at(-1)!.headers.get('authorization')).toBe('Bearer token-u1');
+});
+
+test('a failed exchange leaves the current session in place', async () => {
+	let { state } = await browse();
+	await finishConnect('C'.repeat(43), state);
+	({ state } = await browse());
+	answer = () => json(400, { code: 'DC-CODE' });
+	await expect(finishConnect('C'.repeat(43), state)).rejects.toThrow(
+		'timeout'
+	);
+	answer = () => json(200, []);
+	await apiFetch('/api/v1/sessions');
+	expect(calls.at(-1)!.headers.get('authorization')).toBe('Bearer token-u1');
+});

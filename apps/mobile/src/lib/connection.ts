@@ -171,12 +171,19 @@ async function exchange(code: string, state: string) {
 	await SecureStore.deleteItemAsync(PENDING).catch(() => {});
 	if (Date.now() - pending.at > PENDING_MS) throw new Error('timeout');
 	const { server } = pending;
+	// The current account's session, back in place if nothing replaces it.
+	const previous = { token, server: connection.server };
+	const restorePrevious = () => {
+		token = previous.token;
+		if (previous.server) use(previous.server);
+	};
 	token = null;
 	use(server);
 	let created: Awaited<ReturnType<typeof exchangeDesktopCode>>;
 	try {
 		created = await exchangeDesktopCode(code, pending.verifier);
 	} catch (error) {
+		restorePrevious();
 		if (errorCode(error) === 'DC-CODE')
 			throw new Error('timeout', { cause: error });
 		throw new Error(unreachable(error) ? 'unreachable' : 'failed', {
@@ -199,7 +206,7 @@ async function exchange(code: string, state: string) {
 	// goes before the user decides (the M-Trennen sheet, `resolveSwitch`).
 	const waiting = other ? ((await pendingOf(other).getValue()) ?? []) : [];
 	if (other && waiting.length) {
-		held = { saved, token: created.token, old: other };
+		held = { saved, token: created.token, old: other, restorePrevious };
 		connecting.switching = waiting;
 		return;
 	}
@@ -208,7 +215,12 @@ async function exchange(code: string, state: string) {
 
 // A new account's session while the user decides about the old one's
 // waiting changes.
-let held: { saved: Saved; token: string; old: Saved } | null = null;
+let held: {
+	saved: Saved;
+	token: string;
+	old: Saved;
+	restorePrevious: () => void;
+} | null = null;
 
 async function adopt(saved: Saved, next: string, old: Saved | null) {
 	token = next;
@@ -238,8 +250,7 @@ export async function resolveSwitch(discard: boolean) {
 	token = decision.token;
 	use(decision.saved.server);
 	await withTimeout(revokeSession(decision.saved.sessionId)).catch(() => {});
-	token = null;
-	use(decision.old.server);
+	decision.restorePrevious();
 }
 
 /// A server that does not answer must not hold the app: 10 seconds.

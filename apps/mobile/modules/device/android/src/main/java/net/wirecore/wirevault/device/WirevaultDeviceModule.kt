@@ -2,6 +2,7 @@ package net.wirecore.wirevault.device
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -13,11 +14,14 @@ class WirevaultDeviceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("WirevaultDevice")
 
-    // Counts the phone's restarts; changes with every boot.
+    // Changes with every restart of the phone: `count:<BOOT_COUNT>`, or,
+    // where the system has no boot count, `time:<boot time in ms>` (wall clock
+    // minus the time since boot; JS compares it with a tolerance).
     Function("bootId") {
-      val resolver = appContext.reactContext?.contentResolver ?: return@Function null
-      Settings.Global.getInt(resolver, Settings.Global.BOOT_COUNT, -1)
-        .takeIf { it >= 0 }?.toString()
+      val resolver = appContext.reactContext?.contentResolver
+      val count = resolver?.let { Settings.Global.getInt(it, Settings.Global.BOOT_COUNT, -1) } ?: -1
+      if (count >= 0) "count:$count"
+      else "time:${System.currentTimeMillis() - SystemClock.elapsedRealtime()}"
     }
 
     // The QR code in a picked image ("Aus Fotos"), or null.

@@ -5,7 +5,8 @@ import type { ViewProps } from 'react-native';
 // Google ML Kit (ZXing on Android, AVFoundation on iOS, unverified) and the
 // boot id.
 type Device = {
-	/// Changes with every restart of the phone; null if unknown.
+	/// Changes with every restart of the phone: `count:<n>` (Android's boot
+	/// count) or `time:<boot time in ms>`; null if unknown.
 	bootId(): string | null;
 	/// The QR code's text in the image at `uri`, or null.
 	decodeQrImage(uri: string): Promise<string | null>;
