@@ -8,7 +8,9 @@
 //!   `--reveal-private`, in the desktop mode each value after approval in
 //!   the app (a `totp` field as its current code, an SSH key as its public
 //!   key only). Attachments by name, size and id, never their content
-//!   (`item attachment get`); the desktop mode does not list them.
+//!   (`item attachment get`); the desktop mode does not list them. Control
+//!   characters in a value (terminal escape sequences: a Reverse Send note
+//!   comes from a stranger) are shown escaped, as is, only with `--raw`.
 
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -173,6 +175,7 @@ pub fn get(
     text: &str,
     json: bool,
     reveal_private: bool,
+    raw: bool,
     insecure_http: bool,
     forced: Option<Mode>,
 ) -> Result<(), Error> {
@@ -285,7 +288,10 @@ pub fn get(
     for (f, value) in r.fields.iter().zip(&got.values) {
         let name = clean(f.label.as_deref().unwrap_or(&f.id));
         match value {
-            Some(v) => text.push_str(&format!("{name}: {}\n", v.replace('\n', "\n  "))),
+            Some(v) => {
+                let v = if raw { v.clone() } else { escape(v) };
+                text.push_str(&format!("{name}: {}\n", v.replace('\n', "\n  ")));
+            }
             None => text.push_str(&format!("{name}: (not shown)\n")),
         }
     }
@@ -305,11 +311,31 @@ pub fn get(
     print(&text)
 }
 
-/// No control characters from a title or name on the terminal.
+/// No control characters from a title or name on the terminal, nor the
+/// invisible ones that reorder or hide text (`a\u{202E}fdp.exe` would show
+/// as `aexe.pdf`).
 pub fn clean(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            let invisible = matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}');
+            if c.is_control() || invisible { '?' } else { c }
+        })
         .collect()
+}
+
+/// A value for the terminal: control characters (escape sequences, a
+/// carriage return) escaped as `\u{1b}`, `\r`; line breaks and tabs kept.
+fn escape(value: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(value.len()));
+    for c in value.chars() {
+        if c.is_control() && c != '\n' && c != '\t' {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn print(text: &str) -> Result<(), Error> {
@@ -325,4 +351,21 @@ fn print(text: &str) -> Result<(), Error> {
         })
         .and_then(|()| out.flush())
         .map_err(|e| Error::Other(format!("cannot write the output: {}", e.kind())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_lose_escape_sequences_and_names_their_invisible_characters() {
+        let hostile = "pw\u{1b}]8;;https://evil\u{7}x\u{1b}[2J\rok\u{9b}1m\n\tnext";
+        assert_eq!(
+            escape(hostile).as_str(),
+            "pw\\u{1b}]8;;https://evil\\u{7}x\\u{1b}[2J\\rok\\u{9b}1m\n\tnext"
+        );
+        assert_eq!(escape("plain ü").as_str(), "plain ü");
+        assert_eq!(clean("rechnung\u{202E}fdp.exe"), "rechnung?fdp.exe");
+        assert_eq!(clean("a\u{200B}b\u{FEFF}\u{1b}"), "a?b??");
+    }
 }

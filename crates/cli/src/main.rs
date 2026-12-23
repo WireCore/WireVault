@@ -214,6 +214,10 @@ enum ItemCommand {
         /// For an SSH key: the private key instead of the public key.
         #[arg(long)]
         reveal_private: bool,
+        /// Values exactly as stored: control characters (terminal escape
+        /// sequences) are otherwise shown escaped, e.g. `\u{1b}`.
+        #[arg(long)]
+        raw: bool,
     },
     /// Creates an item and prints its id (standalone mode only).
     Create {
@@ -430,11 +434,13 @@ fn standalone(command: Command, insecure_http: bool, mode: Option<Mode>) -> Resu
             reference,
             json,
             reveal_private,
+            raw,
         }) => item::get(
             &config,
             &reference,
             json,
             reveal_private,
+            raw,
             insecure_http,
             mode,
         ),
