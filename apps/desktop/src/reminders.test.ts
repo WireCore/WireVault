@@ -58,3 +58,34 @@ test('another account has its own day; nothing to say sends nothing and does not
 	expiring.mockResolvedValue([{ itemId: 'a' }]);
 	expect(await remindOnce(account, now)).toBe(true);
 });
+
+test('two triggers at once show one notification', async () => {
+	const now = new Date(2026, 11, 23, 8);
+	const both = await Promise.all([
+		remindOnce(account, now),
+		remindOnce(account, now),
+	]);
+	expect(both).toEqual([true, true]);
+	expect(sent).toHaveLength(1);
+});
+
+test('a failed send gives the day back', async () => {
+	const now = new Date(2026, 11, 23, 8);
+	mockIPC(() => {
+		throw new Error('no notifications');
+	});
+	expect(await remindOnce(account, now)).toBe(false);
+	mockIPC((cmd, args) => void sent.push(args));
+	expect(await remindOnce(account, now)).toBe(true);
+});
+
+test('items that are still loading say nothing and do not use up the day', async () => {
+	const now = new Date(2026, 11, 23, 8);
+	useItemsStore().items = new Map() as never;
+	useHealthStore().stale = () => [];
+	expiring.mockResolvedValue([]);
+	expect(await remindOnce(account, now)).toBe(false);
+	expect(sent).toHaveLength(0);
+	expiring.mockResolvedValue([{ itemId: 'a' }]);
+	expect(await remindOnce(account, now)).toBe(true);
+});

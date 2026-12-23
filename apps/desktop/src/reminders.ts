@@ -33,7 +33,15 @@ export function reminderBody(
 
 /// Shows the notification unless it was shown today (local date) or there is
 /// nothing to say; returns whether it was shown. Never throws.
-export async function remindOnce(account: Account, now = new Date()) {
+export function remindOnce(account: Account, now = new Date()) {
+	// One run at a time: a second trigger joins the first instead of showing
+	// a second notification.
+	running ??= send(account, now).finally(() => (running = null));
+	return running;
+}
+let running: Promise<boolean> | null = null;
+
+async function send(account: Account, now: Date) {
 	if (localStorage.getItem(key(account)) === day(now)) return false;
 	try {
 		const { items } = useItemsStore();
@@ -44,19 +52,27 @@ export async function remindOnce(account: Account, now = new Date()) {
 			(k, count) => i18n.global.t(k, { count }, count)
 		);
 		if (!body) return false;
-		await invoke('notify', {
-			title: i18n.global.t('desktop.reminder.title'),
-			body,
-		});
+		// Marked before sending: nothing can slip in between. A failed send
+		// gives the day back.
 		localStorage.setItem(key(account), day(now));
+		try {
+			await invoke('notify', {
+				title: i18n.global.t('desktop.reminder.title'),
+				body,
+			});
+		} catch (error) {
+			localStorage.removeItem(key(account));
+			throw error;
+		}
 		return true;
 	} catch {
 		return false;
 	}
 }
 
-/// Checks once the vault is open and its items are loaded, and every hour
-/// after, so a day that turns while the app runs is caught.
+/// Checks when the vault is open and its items were (re)loaded (`load`
+/// replaces the map, an edit does not), and every hour after, so a day that
+/// turns while the app runs is caught.
 export function startReminders() {
 	const vault = useVaultStore();
 	const items = useItemsStore();
@@ -65,6 +81,6 @@ export function startReminders() {
 		if (vault.status === 'unlocked' && server && userId && items.items.size)
 			void remindOnce({ server, userId });
 	};
-	watch(() => [vault.status, items.items.size], check, { immediate: true });
+	watch(() => [vault.status, items.items], check, { immediate: true });
 	setInterval(check, 3_600_000);
 }
