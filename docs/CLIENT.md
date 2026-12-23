@@ -688,8 +688,9 @@ All computed in the client; the server sees none of it.
   certificate on an `sshKey` field (`validBefore` from core `ssh_certificate`;
   a certificate for another key, a host certificate or one without an end is
   left out). Listed from 30 days before; passed dates are listed as expired.
-- **Not changed in a long time** (`findStale`): password fields whose item was
-  last saved (`editedAt`) more than the vault's period ago. The period (off,
+- **Not edited in a long time** (`findStale`): items with a password field
+  last saved (`editedAt`, any field: an edit of the title also resets it, so
+  this is not the exact age of the password) more than the vault's period ago. The period (off,
   90, 180 or 365 days) is stored per vault in `localStorage` on the device
   (`wirevault:staleDays:<vault id>`), not synced. Default off.
 - **Desktop notification**: once per local day and account, after unlock when
@@ -699,7 +700,9 @@ All computed in the client; the server sees none of it.
   domain is in the list of `GET /api/v1/twofactor-directory` (the whole list
   in one request, `{ domains: string[] }`, ETag, `private, max-age=86400`).
   The server loads `https://api.2fa.directory/v3/totp.json` once a day (10 s
-  timeout, 5 MiB cap), keeps the last good copy and logs a failure once.
+  timeout, 5 MiB cap, redirects refused), keeps the last good copy and logs a
+  failure once; after a failed load it retries after 5 min, 15 min, then
+  hourly.
   `TWOFACTOR_DIRECTORY=off` or no internet: the list stays empty and the hint
   does not show.
 

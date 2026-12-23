@@ -5,7 +5,10 @@ vi.stubGlobal('fetch', fetchMock);
 
 import { call } from '../helpers/app';
 import { loginAs, logout } from '../helpers/auth';
-import { refreshDirectory } from '../../src/services/TwoFactorDirectoryService';
+import {
+	refreshDirectory,
+	scheduleDirectory,
+} from '../../src/services/TwoFactorDirectoryService';
 
 // Shape of https://api.2fa.directory/v3/totp.json, cut down.
 const FIXTURE = JSON.stringify([
@@ -78,4 +81,60 @@ test.each([
 	expect(log).toHaveBeenCalledTimes(1);
 	const r = await call('GET', '/api/v1/twofactor-directory');
 	expect(r.json().domains).toHaveLength(3);
+});
+
+test('fetch is made with a timeout signal and redirects as errors', async () => {
+	await load(FIXTURE);
+	const init = fetchMock.mock.calls[0][1] as RequestInit;
+	expect(init.signal).toBeInstanceOf(AbortSignal);
+	expect(init.redirect).toBe('error');
+});
+
+test('the timeout signal aborts the fetch and keeps the list', async () => {
+	await load(FIXTURE);
+	const timeout = new AbortController();
+	const spy = vi
+		.spyOn(AbortSignal, 'timeout')
+		.mockReturnValue(timeout.signal);
+	fetchMock.mockImplementation(
+		(_url: string, init: RequestInit) =>
+			new Promise((_resolve, reject) =>
+				init.signal!.addEventListener('abort', () =>
+					reject(new Error('aborted'))
+				)
+			)
+	);
+	const done = refreshDirectory(log);
+	expect(spy).toHaveBeenCalledWith(10_000);
+	timeout.abort();
+	expect(await done).toBe(false);
+	spy.mockRestore();
+	expect(
+		(await call('GET', '/api/v1/twofactor-directory')).json().domains
+	).toHaveLength(3);
+});
+
+test('concurrent refreshes share one fetch', async () => {
+	fetchMock.mockImplementation(async () => new Response(FIXTURE));
+	await Promise.all([refreshDirectory(log), refreshDirectory(log)]);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test('a failed start is retried after 5 and 15 minutes, then daily after success', async () => {
+	vi.useFakeTimers();
+	fetchMock.mockRejectedValueOnce(new Error('network down'));
+	fetchMock.mockRejectedValueOnce(new Error('network down'));
+	fetchMock.mockImplementation(async () => new Response(FIXTURE));
+	scheduleDirectory(log);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(5 * 60_000);
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	await vi.advanceTimersByTimeAsync(15 * 60_000);
+	expect(fetchMock).toHaveBeenCalledTimes(3);
+	await vi.advanceTimersByTimeAsync(23 * 3_600_000);
+	expect(fetchMock).toHaveBeenCalledTimes(3);
+	await vi.advanceTimersByTimeAsync(3_600_000);
+	expect(fetchMock).toHaveBeenCalledTimes(4);
+	vi.useRealTimers();
 });

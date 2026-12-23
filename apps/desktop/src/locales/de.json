@@ -7,7 +7,7 @@
 		"reminder": {
 			"title": "WireVault",
 			"expiring": "{count} Eintrag läuft bald ab oder ist abgelaufen | {count} Einträge laufen bald ab oder sind abgelaufen",
-			"stale": "{count} Passwort wurde lange nicht geändert | {count} Passwörter wurden lange nicht geändert"
+			"stale": "{count} Eintrag mit Passwort wurde lange nicht bearbeitet | {count} Einträge mit Passwort wurden lange nicht bearbeitet"
 		}
 	},
 	"connect": {

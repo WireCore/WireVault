@@ -67,20 +67,46 @@ async function readCapped(response: Response) {
 
 /// Loads the list once; the last good copy stays on any failure. Errors are
 /// logged once (until the next success), never thrown.
-export async function refreshDirectory(
+export function refreshDirectory(
 	log?: (error: unknown) => void
-): Promise<void> {
-	if (TWOFACTOR_DIRECTORY === 'off') return;
+): Promise<boolean> {
+	// One fetch at a time; a second caller gets the running one's result.
+	inFlight ??= load(log).finally(() => (inFlight = null));
+	return inFlight;
+}
+let inFlight: Promise<boolean> | null = null;
+
+async function load(log?: (error: unknown) => void): Promise<boolean> {
+	if (TWOFACTOR_DIRECTORY === 'off') return true;
 	try {
 		const response = await fetch(URL_TOTP, {
 			headers: { 'User-Agent': 'WireVault' },
+			// The one host: a redirect is an error, not a second destination.
+			redirect: 'error',
 			signal: AbortSignal.timeout(TIMEOUT_MS),
 		});
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
 		current = build(parseDirectory(await readCapped(response)));
 		failedBefore = false;
+		return true;
 	} catch (error) {
 		if (!failedBefore) log?.(error);
 		failedBefore = true;
+		return false;
 	}
 }
+
+/// Loads now, then once a day; after a failure again after 5 min, 15 min,
+/// then every hour until it works. One timer, never overlapping.
+export function scheduleDirectory(log?: (error: unknown) => void) {
+	let failures = 0;
+	const next = async () => {
+		const ok = await refreshDirectory(log);
+		failures = ok ? 0 : failures + 1;
+		const wait = ok ? DAY_MS : RETRY_MS[Math.min(failures - 1, 2)];
+		setTimeout(() => void next(), wait).unref();
+	};
+	void next();
+}
+const DAY_MS = 86_400_000;
+const RETRY_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000];
