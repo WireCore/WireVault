@@ -755,6 +755,8 @@ server only receives sealed items through the [import route](#import-and-history
 | Bitwarden CSV                  | the Bitwarden header                                | columns as in the CSV export                                                              |
 | Chrome / Edge CSV, Firefox CSV | `name,url,username,password,note` / Firefox columns | logins only                                                                               |
 | Any other CSV                  | none of the above                                   | the client maps columns: title, username, password, URL, one-time password, notes, folder |
+| 1Password 1PUX                 | a ZIP with `export.data`                            | vaults become folders; files become attachments                                           |
+| KeePass KDBX 4                 | the KeePass signature, version 4                    | needs the password and/or key file (`keyFile`); KDBX 3 and older: `IMPORT_UNSUPPORTED`    |
 
 `;` separates the columns when the header line has more of them than commas;
 a UTF-8 BOM is stripped. UTF-16 gives `IMPORT_ENCODING`; other binary files
@@ -785,9 +787,37 @@ decrypted; a wrong password or damaged file is `DECRYPT_FAILED`.
 Account-restricted exports (`encrypted: true` without a password) are not
 supported (`IMPORT_UNSUPPORTED`).
 
+**1PUX mapping** (categories): login and password → login (username and
+password fields, all URLs, the first one-time password), credit card → card,
+identity → identity, software license → license, database → database,
+wireless router → wifi (security as `WPA`, `WEP` or `nopass`), server →
+server, API credential → API credential, SSH key → SSH key; notes, documents
+and every other category become notes. Section fields that fill no template
+field become custom fields in a section of the same title; dates and month
+fields become `YYYY-MM-DD` / `YYYY-MM`. Tags, favorites, creation time and the
+password history are kept; passkeys are not (`PASSKEY_NOT_IMPORTED`).
+
+**KDBX 4**: AES-256 or ChaCha20, KDF Argon2d, Argon2id or AES-KDF; a key file
+is read as KeePass does (XML v1/v2, 32 bytes, 64 hex digits, else its
+SHA-256), an empty password counts as none. Argon2 memory above 1 GiB,
+iterations above 1000, parallelism above 64 or more than 100 000 000 AES-KDF
+rounds give `KDF_PARAMS`. A wrong password or key file is `DECRYPT_FAILED`
+(header HMAC); a damaged or truncated file is `IMPORT_FORMAT`. Groups below
+the root group become folders, entries in the recycle bin come back trashed,
+`otp` becomes the one-time password, other strings become custom fields
+(protected ones concealed), history entries and KeePassXC passkeys
+(`PASSKEY_NOT_IMPORTED`) are not imported.
+
+**Attachments (1PUX, KDBX).** Each item lists `files` (`name`, `mime` =
+`application/octet-stream`, `data` as bytes) for the client to upload as
+attachments. A file above `maxAttachmentBytes` (at most 100 MB) is left out
+(`ATTACHMENT_TOO_LARGE`), one the file only names is `ATTACHMENT_MISSING`.
+
 **Limits.** Exceeding one fails the whole file with `IMPORT_TOO_LARGE`: file
 64 MiB, 50 000 items, rows or folders, 1000 columns in one CSV record,
-2 000 000 cells in one CSV, 2 000 000 nodes in a Bitwarden JSON, folder depth 100. Folder names are cut to 200 characters and a path to 1000
+2 000 000 cells in one CSV, 2 000 000 nodes in a Bitwarden or 1PUX JSON, folder depth 100.
+1PUX and KDBX files: 50 MiB, unpacked (`export.data`, the KDBX payload, all
+attachments together) 200 MiB each. Folder names are cut to 200 characters and a path to 1000
 (`FOLDER_TRUNCATED`); values are cut to 65 536 characters, titles to 1000
 (`FIELD_TRUNCATED`).
 
@@ -797,7 +827,7 @@ the header is line 1), the 1-based position for JSON. Codes: `SKIPPED_EMPTY`,
 `LINKED_FIELD`, `PASSKEY_NOT_IMPORTED`, `SSH_KEY_INVALID` (the text is kept),
 `FIELD_TRUNCATED`, `FIELD_INVALID`, `FOLDER_TRUNCATED`, `ITEM_TOO_LARGE` and
 `ITEM_INVALID` (that entry is skipped, the rest imports), `TYPE_UNSUPPORTED`,
-`HISTORY_TRUNCATED`. Error codes of the call: `IMPORT_FORMAT` (also with the
+`HISTORY_TRUNCATED`, `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_MISSING`. Error codes of the call: `IMPORT_FORMAT` (also with the
 line for CSV), `IMPORT_ENCODING`, `IMPORT_UNSUPPORTED`, `IMPORT_TOO_LARGE`,
 `KDF_PARAMS`, `KDF_FAILED`, `DECRYPT_FAILED`, `EXPORT_INVALID`.
 

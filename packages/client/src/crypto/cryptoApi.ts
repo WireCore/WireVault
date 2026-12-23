@@ -4,11 +4,11 @@ import type {
 	BlockKind,
 	BreachQuery,
 	ChangeTypeTargetJs,
-	CsvMappingJs,
 	DataRecordJs,
 	ExportPayloadJs,
 	GeneratedJs,
 	ImportDetectedJs,
+	ImportOptionsJs,
 	ImportResultJs,
 	ItemJs,
 	NewKeyPair,
@@ -840,10 +840,8 @@ export function createImportApi(call: Call) {
 	return {
 		detectImport: (file: Uint8Array) =>
 			run<ImportDetectedJs>('detectImport', file),
-		importFile: (
-			file: Uint8Array,
-			options: { password?: string; mapping?: CsvMappingJs }
-		) => run<ImportResultJs>('importFile', file, options),
+		importFile: (file: Uint8Array, options: ImportOptionsJs) =>
+			run<ImportResultJs>('importFile', file, options),
 		previewCsv: (file: Uint8Array, delimiter: string, rows: number) =>
 			run<string[][]>('previewCsv', file, delimiter, rows),
 		sealExport: (password: string, payload: ExportPayloadJs) =>
