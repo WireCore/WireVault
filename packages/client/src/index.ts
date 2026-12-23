@@ -25,7 +25,7 @@ export type {
 	KeyValueStore,
 	PendingStore,
 };
-export { kvItem } from './lib/storage';
+export { keyValueKeys, kvItem } from './lib/storage';
 
 /// What the host app (web app, extension) gives the client at startup.
 export type ClientConfig = {
@@ -70,7 +70,7 @@ export function createClient(config: ClientConfig) {
 	setOfflineUnlock(!!config.offlineUnlock);
 	setPendingStore((config.offlineEdits && config.pendingStore) || null);
 	setPageAutoLock(config.autoLock ?? true);
-	if (config.keyValueStore) setKeyValueStore(config.keyValueStore);
+	setKeyValueStore(config.keyValueStore ?? null);
 	setAppStateSource(config.appState ?? null);
 	setUnauthenticatedHandler(config.onUnauthenticated);
 	if (config.onTwoFactorRequired)
