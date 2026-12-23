@@ -138,7 +138,7 @@ The same recipe as WireTerm's `scripts/keyring-linux`. Its `describe()` already 
 **Evidence:**
 
 - Windows: 64 GB RAM (35 GB free), Rust 1.98.1 `stable-x86_64-pc-windows-msvc` (no 1.96.0 toolchain), Visual Studio 2019 build tools, git 2.45.1, Node 22.16.0, npm 8.5.5.
-- `git clone -b phase-4 //wsl.localhost/Ubuntu-22.04/home/wiifree/Projects/WireCore/WireVault C:\Projekte\Wirecore\WireVault` works (the distribution is `Ubuntu-22.04`, not `Ubuntu`; no `safe.directory` entry needed).
+- `git clone -b phase-4 //wsl.localhost/Ubuntu-22.04/home/wiifree/Projects/WireCore/Intern/WireVault/WireVault C:\Projekte\Wirecore\WireVault` works (the distribution is `Ubuntu-22.04`, not `Ubuntu`; no `safe.directory` entry needed).
 - The spike (the Rust crate plus the `dist` built in the container) copied into the checkout, then `set RUSTUP_TOOLCHAIN=stable && set CARGO_BUILD_JOBS=4 && cargo build --release --features tauri/custom-protocol`: `Finished release`, `desktop-spike.exe` 9.3 MB, about 5 minutes (145 s until the first error, 156 s for the rest).
 - The first run failed: `icons/icon.ico not found; required for generating a Windows Resource file during tauri-build`. A `.ico` next to the `.png` fixed it.
 - `cargo tree` on Windows: no `aws-lc-sys`; `ring` 0.17.14 under `rustls`; `keyring-core` with `windows-native-keyring-store` 1.1.0.
