@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="de">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		{% if step == 'new-device' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Neue Anmeldung in deinem Konto</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">Dein WireVault-Konto wurde von einem Gerät und Netz angemeldet, die wir in den letzten 90 Tagen nicht gesehen haben.</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Gerät: {{ device or '?' }}<br />Netz: {{ network or '?' }}<br />Zeit: {{ time }}
+		</p>
+		{% elif step == 'export' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Deine Daten wurden exportiert</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">Ein Export deiner WireVault-Daten wurde gestartet. Die Exportdatei ist mit dem dafür gewählten Passwort geschützt; diese Mail enthält keine Daten daraus.</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">Zeit: {{ time }}</p>
+		{% else %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Wiederholt fehlgeschlagene Entsperrversuche</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">Der Schlüsselbeweis deines Kontos ist {{ count }}-mal innerhalb von 15 Minuten fehlgeschlagen. Jemand mit deiner Login-Sitzung könnte dein Master-Passwort erraten.</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">Zeit: {{ time }}</p>
+		{% endif %}
+		<p style="margin: 0 0 16px; line-height: 1.5">Warst du das, kannst du diese Mail ignorieren. Wenn nicht, beende die unbekannten Sitzungen und ändere deine Passwörter.</p>
+		{% if link %}
+		<p style="margin: 0 0 24px">
+			<a
+				href="{{ link }}"
+				style="
+					display: inline-block;
+					padding: 10px 18px;
+					background: #1c1c1e;
+					color: #fff;
+					border-radius: 6px;
+					text-decoration: none;
+				"
+				>Sitzungen prüfen</a
+			>
+		</p>
+		{% endif %}
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			{% if step == 'key-proof' %}Die Mails zu neuen Geräten und Exporten kannst du in den Einstellungen abschalten. Diese Mail lässt sich nicht abschalten.{% else %}Diese Mails kannst du in den Einstellungen abschalten.{% endif %} Du bekommst diese Mail höchstens einmal pro Stunde.
+		</p>
+	</body>
+</html>

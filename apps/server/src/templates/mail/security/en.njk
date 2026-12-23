@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		{% if step == 'new-device' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">New sign-in to your account</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">Your WireVault account was signed in to from a device and network we have not seen in the last 90 days.</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			Device: {{ device or '?' }}<br />Network: {{ network or '?' }}<br />Time: {{ time }}
+		</p>
+		{% elif step == 'export' %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Your data was exported</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">An export of your WireVault data was started. The export file is protected by the password chosen for it; this mail has no data from it.</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">Time: {{ time }}</p>
+		{% else %}
+		<h1 style="font-size: 20px; margin: 0 0 16px">Repeated failed unlock attempts</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">Your account key proof failed {{ count }} times within 15 minutes. Someone with your login session may be guessing your master password.</p>
+		<p style="margin: 0 0 16px; line-height: 1.5">Time: {{ time }}</p>
+		{% endif %}
+		<p style="margin: 0 0 16px; line-height: 1.5">If this was you, you can ignore this mail. If not, end the unknown sessions and change your passwords.</p>
+		{% if link %}
+		<p style="margin: 0 0 24px">
+			<a
+				href="{{ link }}"
+				style="
+					display: inline-block;
+					padding: 10px 18px;
+					background: #1c1c1e;
+					color: #fff;
+					border-radius: 6px;
+					text-decoration: none;
+				"
+				>Review sessions</a
+			>
+		</p>
+		{% endif %}
+		<p style="margin: 0; line-height: 1.5; color: #6b6b70; font-size: 13px">
+			{% if step == 'key-proof' %}You can switch off the mails for new devices and exports in your settings. This mail cannot be switched off.{% else %}You can switch off these mails in your settings.{% endif %} You get this mail at most once an hour.
+		</p>
+	</body>
+</html>

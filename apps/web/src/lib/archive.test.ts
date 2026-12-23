@@ -14,6 +14,10 @@ import {
 // core (one in-process WASM for both workers): the ZIP, the export key, the
 // attachment streams. Only the stores and the server are fakes.
 
+const audit = vi.hoisted(() => ({ at: [] as number[], report: vi.fn() }));
+vi.mock('@wirevault/client/lib/auditApi', () => ({
+	reportExport: audit.report,
+}));
 vi.mock('../i18n', () => ({ i18n: { global: { t: (k: string) => k } } }));
 vi.mock('./authClient', () => ({ authClient: {} }));
 const store = vi.hoisted(() => ({
@@ -94,6 +98,10 @@ let saved: Blob[];
 beforeEach(async () => {
 	vi.clearAllMocks();
 	saved = [];
+	audit.at = [];
+	audit.report.mockImplementation(async () => {
+		audit.at.push(saved.length);
+	});
 	URL.createObjectURL = (blob: Blob) => (saved.push(blob), 'blob:x');
 	URL.revokeObjectURL = () => {};
 	vi.stubGlobal('document', { createElement: () => ({ click() {} }) });
@@ -157,6 +165,8 @@ test('an export with attachments is a ZIP that imports again with its files', as
 	);
 	// The one whose metadata does not open is named in the report.
 	expect(report.skipped).toEqual([{ title: 'Deploy', name: null }]);
+	// Reported once, before the file was offered.
+	expect(audit.at).toEqual([0]);
 	const entries = await readZip(saved[0]);
 	expect(entries.size).toBe(2);
 	// Encrypted: the plaintext is nowhere in the container.

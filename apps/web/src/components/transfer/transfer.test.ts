@@ -45,6 +45,7 @@ const importApi = vi.hoisted(() => ({
 		vi.fn<(pw: string, payload: ExportPayloadJs) => Promise<string>>(),
 	exportCsv: vi.fn<(payload: ExportPayloadJs) => Promise<string>>(),
 }));
+const audit = vi.hoisted(() => ({ at: [] as number[], report: vi.fn() }));
 const terminate = vi.hoisted(() => vi.fn());
 const api = vi.hoisted(() => ({
 	sync: vi.fn(),
@@ -74,6 +75,9 @@ vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 vi.mock('@wirevault/client/lib/vaultApi', async (original) => ({
 	...(await original<object>()),
 	...api,
+}));
+vi.mock('@wirevault/client/lib/auditApi', () => ({
+	reportExport: audit.report,
 }));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('@wirevault/client/stores/vault', async () => {
@@ -191,6 +195,10 @@ beforeEach(async () => {
 	await items.load();
 
 	downloads = [];
+	audit.at = [];
+	audit.report.mockImplementation(async () => {
+		audit.at.push(downloads.length);
+	});
 	let n = 0;
 	const blobs = new Map<string, Blob>();
 	URL.createObjectURL = vi.fn((blob: Blob) => {
@@ -284,6 +292,8 @@ test('encrypted export asks the password twice, checks strength and downloads a 
 		/^wirevault-export-\d{4}-\d{2}-\d{2}\.wvx\.json$/
 	);
 	expect(await downloads[0].blob.text()).toBe('SEALED');
+	// Reported once, before the file was offered.
+	expect(audit.at).toEqual([0]);
 	// The object URL dies after the download started, not before.
 	expect(downloads[0].revoked).toBe(false);
 	await vi.waitFor(() => expect(downloads[0].revoked).toBe(true), {
@@ -383,6 +393,7 @@ test('csv export needs the checkbox in the warning dialog', async () => {
 		/^wirevault-export-\d{4}-\d{2}-\d{2}\.csv$/
 	);
 	expect(await downloads[0].blob.text()).toBe('csv,data');
+	expect(audit.at).toEqual([0]);
 });
 
 // --- export: vault choice -----------------------------------------------
@@ -916,6 +927,8 @@ test('ssh export: pkcs1 hidden for non-rsa keys; passphrase asked twice; downloa
 	);
 	expect(downloads.at(-1)!.name).toBe('My_Server_ key.ppk');
 	expect(await downloads.at(-1)!.blob.text()).toBe('PPK-TEXT');
+	// Only the private export reports, once, before its file.
+	expect(audit.at).toEqual([0]);
 
 	// The public key needs no confirmation and keeps its .pub name.
 	await click('[data-testid=ssh-export]');
