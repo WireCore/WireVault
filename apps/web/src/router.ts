@@ -149,7 +149,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			},
 			{
 				// Opened by the mobile app; hands it a one-time code.
-				path: '/connect/mobile',
+				path: '/connect-mobile',
 				name: 'connect-mobile',
 				component: () => import('./views/ConnectMobileView.vue'),
 			},

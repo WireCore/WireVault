@@ -2742,7 +2742,7 @@ The mobile app (Android, iOS) connects like the desktop app, through the same
 two endpoints, with `kind: 'mobile'` in `POST /api/v1/desktop/codes`. The kind
 is stored with the code and taken from it at the exchange, as for the CLI.
 
-- **Sign-in:** the app opens `<server>/connect/mobile?state&challenge` (state
+- **Sign-in:** the app opens `<server>/connect-mobile?state&challenge` (state
   22 to 64, challenge exactly 43 characters of `[A-Za-z0-9_-]`) in the
   browser. On the user's click the page asks for the code and sends the
   browser to `wirevault://connect?code=…&state=…`; the app checks `state`

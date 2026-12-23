@@ -947,10 +947,10 @@
 		"invalid": "Dieser Link ist nicht gültig. Starte das Verbinden noch einmal mit `wirevault login`."
 	},
 	"connectMobile": {
-		"title": "Mobile App verbinden",
+		"title": "Mobile-App verbinden",
 		"hint": "Die WireVault-App auf deinem Handy bekommt eine eigene Sitzung für dieses Konto. Du siehst sie in deiner Sitzungsliste und kannst sie dort beenden. Ohne dein Master-Passwort öffnet sie keine Daten.",
-		"connect": "Mobile App verbinden",
-		"done": "Du wirst zur Mobile App zurückgeleitet. Du kannst diesen Tab schließen.",
+		"connect": "Mobile-App verbinden",
+		"done": "Du wirst zur Mobile-App zurückgeleitet. Du kannst diesen Tab schließen.",
 		"invalid": "Dieser Link ist nicht gültig. Starte das Verbinden in der WireVault Mobile-App neu."
 	},
 	"mobileSettings": {
