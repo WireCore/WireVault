@@ -1856,12 +1856,17 @@ With the old master password or an old recovery code:
    own user grants and membership key wraps from `GET
 /api/v1/keys/me/envelopes` (`{ grants: [{ vaultId, keyVersion, envelope }],
 membershipKeys: [{ memberId, orgId, keyId, privateWrap }] }`, key proof),
-   folders and metas from the sync. Re-wrap them to the active key, re-seal
-   them with the active data key.
+   folders and metas from the sync, the own Sends' `ownerMeta` and the
+   requests' `privateKey` and `ownerMeta` from `GET /sends` and
+   `GET /send-requests`. Re-wrap them to the active key, re-seal them with the
+   active data key.
 4. `POST /api/v1/keys/me/sealed/:keyId/merge { grants: [{ vaultId,
 keyVersion, envelope }], membershipKeys: [{ memberId, keyId, privateWrap }],
-folders: [{ id, name, revision }], metas: [{ itemId, data, revision }] }` (key proof; all four
-   arrays required, exactly these fields: entries of `GET /keys/me/envelopes`
+folders: [{ id, name, revision }], metas: [{ itemId, data, revision }],
+sends?: [{ id, ownerMeta }], requests?: [{ id, privateKey, ownerMeta }] }`
+   (key proof; the first four arrays required, `sends` and `requests`
+   optional; a Send or request that is gone or not the caller's is skipped,
+   they expire on their own; exactly these fields: entries of `GET /keys/me/envelopes`
    carry `orgId` and must be reduced to `{ memberId, keyId, privateWrap }`,
    any other field is `400 V-IP`; at most 500 entries per batch together, `400 V-IP`
    beyond; `204`). An id that is not the caller's is `404` (`VA-NF`, `K-NF`,
@@ -1954,7 +1959,7 @@ not run in the same tab during an account rotation.
 | POST   | `/recovery-requests/:id/approve`                  | owner, admin with the org key; proof, fresh            | `{ privateWrap }`                                                                  | `204`                            |
 | DELETE | `/recovery-requests/:id`                          | the member (no proof); a holder of the org key (proof) | none                                                                               | `204`                            |
 | GET    | `/keys/me/envelopes`                              | proof                                                  | none                                                                               | `200 { grants, membershipKeys }` |
-| POST   | `/keys/me/sealed/:keyId/merge`                    | proof                                                  | `{ grants, membershipKeys, folders, metas }`                                       | `204`                            |
+| POST   | `/keys/me/sealed/:keyId/merge`                    | proof                                                  | `{ grants, membershipKeys, folders, metas, sends?, requests? }`                    | `204`                            |
 | DELETE | `/keys/me/sealed/:keyId`                          | proof, fresh                                           | none                                                                               | `204`                            |
 | POST   | `/keys/me/rotate`                                 | proof, fresh                                           | `{ keyId, publicKey, password, recovery[8], dataKeyWrap, grants, membershipKeys }` | `204`                            |
 | DELETE | `/vaults/:id?withItems=1`                         | owner of a private vault; proof                        | none (`If-Match`)                                                                  | `204`                            |
@@ -2981,10 +2986,14 @@ edit` and `delete` refuse the vault `shared`). A service account never
   vault (`<org>/<vault>` for an org vault), type and field names (id,
   label, type), never a value; a table or JSON. In the desktop mode the
   app's `list` (approved there), which names no item type.
-- **`wirevault item get <wv://vault/item> [--json] [--reveal-private]`**
-  (`wv://<org>/<vault>/<item>` for an org vault) shows an item's fields
-  with values by the rules of `read`: a `passkey` without a value, an
+- **`wirevault item get <wv://vault/item> [--json] [--reveal-private]
+[--raw]`** (`wv://<org>/<vault>/<item>` for an org vault) shows an item's
+  fields with values by the rules of `read`: a `passkey` without a value, an
   `sshKey` its public key, the private key only with `--reveal-private`.
+  Control characters in a value (terminal escape sequences, e.g. from a
+  Reverse Send note) are shown escaped (`\u{1b}`, `\r`); `--raw` prints
+  values exactly as stored. Titles, labels and attachment names never
+  carry control, bidi or zero-width characters (`?` instead).
   In the desktop mode each value is an approved `read` of the app (a
   `totp` as its current code), and `--reveal-private` on an item with an
   SSH key is exit code 6. Standalone and token mode also list the item's
@@ -4178,10 +4187,13 @@ rotation/items` must carry `attachments` with exactly these ids, each
 IG-LIM`).
 - Role `read` or `write`. A `write` grantee edits the item
   (`PUT /items/:id`, the item key stays) and uploads or deletes its
-  attachments; any grantee reads the item, its history
-  (`GET /items/:id/history`) and downloads its attachments. Nobody moves,
-  trashes, restores, purges, re-shares or rotates an item through a grant
-  (`404 IT-NF`), and a grant never reaches the vault or another item.
+  attachments; any grantee reads the item and downloads its attachments.
+  A grant shares the current version only: its history
+  (`GET /items/:id/history`) stays with the vault's members, so old
+  passwords do not travel along (`404 IT-NF`, clients hide the history of a
+  shared item). Nobody moves, trashes, restores, purges, re-shares or
+  rotates an item through a grant (`404 IT-NF`), and a grant never reaches
+  the vault or another item.
 - A grant counts while it still holds: a `member` grant while the member is
   in the org and not dormant (WireCloud), a `team` grant for the members of
   the team (not dormant) while they are in it, a `user` grant while grantee
@@ -4475,8 +4487,11 @@ It ends like an account recovery:
   even if the real owner comes back. Org owners and admins should know that
   a recovery request may follow an emergency takeover (the server does not
   tell them; the request looks like any other): compare the fingerprint and
-  talk to the member before approving. Item grants to the owner's account
-  key (private sharing) are personal data and stay.
+  talk to the member before approving.
+- **Item grants others gave the owner end:** every `user` grant to the
+  owner is deleted and its item marked for a new key (`keyStale`); the
+  sharers share again if they want to. The owner's own items and the grants
+  the owner gave stay.
 - This contact and **every other contact of the owner** end (`revoked`, their
   wraps sealed or active deleted, each person mailed).
 - Both sides get a mail.
@@ -4574,7 +4589,9 @@ Mails to the account itself (needs SMTP; without it nothing is sent):
 - The same mail goes out at most once an hour per account; a failed send gives
   the slot back and never fails the action.
 - `GET /api/v1/account/security-mails` answers `{ newDevice, export }`
-  (booleans, default `true`); `PUT` with any of the two sets them.
+  (booleans, default `true`); `PUT` with any of the two sets them. Switching
+  one off needs a fresh sign-in (`403 A-RA`, as for other account-security
+  changes; never a client session), switching on does not.
 - **Export notice:** before it hands a file to the user, a client (the web
   app's exports of encrypted JSON, ZIP with attachments, CSV and SSH private
   keys; the desktop app uses the same pages) calls `POST /api/v1/audit/export`
