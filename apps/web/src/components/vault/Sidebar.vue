@@ -13,6 +13,7 @@
 	import type { Filter } from './model';
 	import { BUILTIN_TYPES } from '@wirevault/ui/itemTypes';
 	import RotationStatus from './RotationStatus.vue';
+	import { DRAG_TYPE, droppedIds } from './selection';
 	import {
 		useDataStore,
 		type DataScope,
@@ -39,6 +40,7 @@
 		folder: [action: 'new' | 'rename' | 'move' | 'delete'];
 		createVault: [orgId: string];
 		collection: [action: 'new' | 'rename' | 'delete', scope: DataScope];
+		drop: [target: { kind: 'folder' | 'vault'; id: string }, ids: string[]];
 	}>();
 	const { t } = useI18n();
 	const rotation = useRotationStore();
@@ -172,6 +174,20 @@
 	const isCollection = (id: string) =>
 		props.filter.kind === 'collection' && props.filter.id === id;
 
+	// Entries of the list dragged onto a folder or a vault (the bulk bar
+	// skips what the vault does not take).
+	function over(event: DragEvent) {
+		if (!event.dataTransfer?.types.includes(DRAG_TYPE)) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = 'move';
+	}
+	function drop(event: DragEvent, kind: 'folder' | 'vault', id: string) {
+		const ids = droppedIds(event);
+		if (!ids.length) return;
+		event.preventDefault();
+		emit('drop', { kind, id }, ids);
+	}
+
 	const pick = (item: SidebarNavItem, event: MouseEvent) => {
 		event.preventDefault();
 		const f = item.href && filters.get(item.href);
@@ -215,6 +231,8 @@
 					:data-testid="`vault-${v.id}`"
 					:aria-pressed="isVault(v.id)"
 					@click="emit('select', { kind: 'vault', value: v.id })"
+					@dragover="over"
+					@drop="drop($event, 'vault', v.id)"
 					>{{ v.name
 					}}<template v-if="rotating(v)">
 						(<RotationStatus
@@ -350,12 +368,22 @@
 						emit('select', { kind: 'folder', value: ids[0] })
 				"
 			>
+				<template #node="{ node }">
+					<span
+						:data-testid="`folder-drop-${node.id}`"
+						@dragover="over"
+						@drop="drop($event, 'folder', node.id)"
+						>{{ node.label }}</span
+					>
+				</template>
 			</Tree>
 		</div>
 		<nav class="flex flex-col gap-1 px-3">
 			<RouterLink :to="{ name: 'health' }">{{
 				t('health.nav')
 			}}</RouterLink>
+			<!-- A path: routers without the page (tests) only warn. -->
+			<RouterLink to="/duplicates">{{ t('duplicates.nav') }}</RouterLink>
 			<RouterLink :to="{ name: 'transfer' }">{{
 				t('transfer.nav')
 			}}</RouterLink>

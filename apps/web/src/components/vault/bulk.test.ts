@@ -1,0 +1,280 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { createI18n } from 'vue-i18n';
+import { h } from 'vue';
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
+import type { ItemJs } from '@wirevault/core-wasm';
+import { de, en } from '../../locales';
+
+/// Multi-selection and bulk actions of the item list (phase 6, task 14).
+
+const crypto = vi.hoisted(() => ({
+	totpCode: vi.fn(),
+	lockAll: vi.fn().mockResolvedValue(undefined),
+	newItem: vi.fn(),
+	validateItem: vi.fn(),
+}));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+vi.mock('../../lib/authClient', () => ({ authClient: {} }));
+vi.mock('@wirevault/client/lib/keysApi', () => ({}));
+
+import VaultView from '../../views/VaultView.vue';
+import { useItemsStore } from '@wirevault/client/stores/items';
+import { useSessionStore } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
+import { DRAG_TYPE } from './selection';
+
+const item = (title: string): ItemJs => ({
+	type: 'note',
+	templateVersion: 1,
+	title,
+	sections: [],
+});
+const vault = (id: string, name: string, role = 'manage') => ({
+	id,
+	name,
+	role,
+	orgId: null,
+	revision: 1,
+	keyVersion: 1,
+	keyStale: false,
+	exposedAt: null,
+	rotating: null,
+});
+function put(id: string, title: string, vaultId = 'v1') {
+	useItemsStore().items.set(id, {
+		id,
+		vaultId,
+		revision: 1,
+		item: item(title),
+		deletedAt: null,
+		updatedAt: '2026-01-01T00:00:00Z',
+	});
+}
+
+let mounted: ReturnType<typeof mount> | undefined;
+async function mountVault() {
+	const stub = { template: '<div />' };
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'home', component: VaultView },
+			{ path: '/items/:id', name: 'item', component: VaultView },
+			...['settings', 'health', 'transfer', 'sends', 'admin'].map(
+				(name) => ({ path: `/${name}`, name, component: stub })
+			),
+		],
+	});
+	await router.push('/');
+	const wrapper = mount(() => h(RouterView), {
+		attachTo: document.body,
+		global: {
+			plugins: [
+				router,
+				createI18n({
+					legacy: false,
+					locale: 'en',
+					messages: { en, de },
+				}),
+			],
+		},
+	});
+	await flushPromises();
+	mounted = wrapper;
+	return { wrapper, router };
+}
+const q = <T extends Element = HTMLElement>(sel: string) =>
+	document.body.querySelector<T>(sel);
+const link = (title: string) =>
+	[...document.body.querySelectorAll<HTMLElement>('li[data-id] a')].find(
+		(a) => a.textContent.includes(title)
+	)!;
+const picked = () =>
+	[...document.body.querySelectorAll<HTMLElement>('li[data-picked]')].map(
+		(li) => li.dataset.id
+	);
+const count = () => q('[data-testid=bulk-count]')!.textContent.trim();
+async function press(el: HTMLElement, key: string, extra: object = {}) {
+	el.dispatchEvent(
+		new KeyboardEvent('keydown', { key, bubbles: true, ...extra })
+	);
+	await flushPromises();
+}
+async function clickWith(el: HTMLElement, extra: object = {}) {
+	el.dispatchEvent(
+		new MouseEvent('click', { bubbles: true, cancelable: true, ...extra })
+	);
+	await flushPromises();
+}
+async function choose(sel: string, value: string) {
+	const select = q<HTMLSelectElement>(sel)!;
+	select.value = value;
+	select.dispatchEvent(new Event('change', { bubbles: true }));
+	await flushPromises();
+}
+
+beforeEach(() => {
+	setActivePinia(createPinia());
+	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
+	useItemsStore().vaults = [
+		vault('v1', 'Private'),
+		vault('v2', 'Work'),
+		vault('v3', 'Read only', 'read'),
+	];
+	useVaultStore().status = 'unlocked';
+	// Sorted by name: A, B, C, D.
+	put('a', 'A');
+	put('b', 'B');
+	put('c', 'C');
+	put('d', 'D', 'v3');
+});
+afterEach(() => {
+	mounted?.unmount();
+	document.body.innerHTML = '';
+});
+
+test('Ctrl/Cmd+click toggles and Shift+click selects a range, without opening an item; the count is announced', async () => {
+	const { router } = await mountVault();
+	expect(q('[data-testid=bulk-count]')!.getAttribute('role')).toBe('status');
+	await clickWith(link('A'), { ctrlKey: true });
+	await clickWith(link('C'), { metaKey: true });
+	expect(picked()).toEqual(['a', 'c']);
+	expect(count()).toBe('2 items selected');
+	await clickWith(link('C'), { ctrlKey: true });
+	expect(picked()).toEqual(['a']);
+	expect(count()).toBe('1 item selected');
+	// From the anchor (C, the last toggled) up to A.
+	await clickWith(link('A'), { shiftKey: true });
+	expect(picked()).toEqual(['a', 'b', 'c']);
+	expect(router.currentRoute.value.name).toBe('home');
+	// A plain click still opens the item.
+	await clickWith(link('B'));
+	expect(router.currentRoute.value.params.id).toBe('b');
+
+	// The check boxes say the same and toggle, too.
+	const boxes = [
+		...document.body.querySelectorAll<HTMLInputElement>(
+			'[data-testid=item-pick]'
+		),
+	];
+	expect(boxes.map((b) => b.checked)).toEqual([true, true, true, false]);
+	expect(boxes[3].getAttribute('aria-label')).toBe('Select “D”');
+	boxes[0].click();
+	await flushPromises();
+	expect(picked()).toEqual(['b', 'c']);
+});
+
+test('keyboard: Space toggles, Shift+arrows extend, Ctrl+A selects all, Escape clears', async () => {
+	await mountVault();
+	const a = link('A');
+	a.focus();
+	await press(a, ' ');
+	expect(picked()).toEqual(['a']);
+	await press(a, 'ArrowDown', { shiftKey: true });
+	expect(document.activeElement).toBe(link('B'));
+	await press(link('B'), 'ArrowDown', { shiftKey: true });
+	expect(picked()).toEqual(['a', 'b', 'c']);
+	// A plain arrow only moves the focus.
+	await press(link('C'), 'ArrowUp');
+	expect(document.activeElement).toBe(link('B'));
+	expect(picked()).toEqual(['a', 'b', 'c']);
+	await press(link('B'), 'Escape');
+	expect(picked()).toEqual([]);
+	await press(link('B'), 'a', { ctrlKey: true });
+	expect(picked()).toEqual(['a', 'b', 'c', 'd']);
+	expect(count()).toBe('4 items selected');
+});
+
+test('bulk actions go item by item, skip what they do not fit and report failures', async () => {
+	const items = useItemsStore();
+	items.folders.push({ id: 'f1', parentId: null, name: 'Work', revision: 1 });
+	const setMeta = vi.spyOn(items, 'setMeta').mockResolvedValue(undefined);
+	const move = vi
+		.spyOn(items, 'moveToVault')
+		.mockResolvedValue(undefined)
+		.mockResolvedValueOnce(undefined)
+		.mockRejectedValueOnce(
+			Object.assign(new Error('IT-EXP'), {
+				code: 'IT-EXP',
+				status: 403,
+				body: null,
+			})
+		);
+	const trash = vi.spyOn(items, 'trash').mockResolvedValue(undefined);
+	await mountVault();
+	await press(link('A'), 'a', { ctrlKey: true });
+
+	await choose('[data-testid=bulk-folder]', 'f1');
+	expect(setMeta.mock.calls).toEqual(
+		['a', 'b', 'c', 'd'].map((id) => [id, { folderId: 'f1' }])
+	);
+	await choose('[data-testid=bulk-folder]', '-');
+	expect(setMeta).toHaveBeenLastCalledWith('d', { folderId: null });
+	q('[data-testid=bulk-favorite]')!.click();
+	await flushPromises();
+	expect(setMeta).toHaveBeenLastCalledWith('d', { favorite: true });
+
+	// Only writable vaults are offered; the read-only item is skipped, the
+	// one already there too.
+	const offered = [
+		...document.body.querySelectorAll('[data-testid=bulk-vault] option'),
+	].map((o) => o.getAttribute('value'));
+	expect(offered).not.toContain('v3');
+	await choose('[data-testid=bulk-vault]', 'v2');
+	expect(move.mock.calls).toEqual([
+		['a', 'v2'],
+		['b', 'v2'],
+		['c', 'v2'],
+	]);
+	const result = q('[data-testid=bulk-result]')!.textContent;
+	expect(result).toContain('1 of 3 items failed');
+	expect(result).toContain(en.errors['IT-EXP']);
+	expect(result).toContain('1 item does not fit this action');
+
+	q('[data-testid=bulk-trash]')!.click();
+	await flushPromises();
+	expect(trash.mock.calls).toEqual([['a'], ['b'], ['c']]);
+});
+
+test('dragging an entry onto a vault or folder of the sidebar moves it, with the rest of the selection if it is picked', async () => {
+	const items = useItemsStore();
+	items.folders.push({ id: 'f1', parentId: null, name: 'Work', revision: 1 });
+	const move = vi.spyOn(items, 'moveToVault').mockResolvedValue(undefined);
+	const setMeta = vi.spyOn(items, 'setMeta').mockResolvedValue(undefined);
+	await mountVault();
+	const data = new Map<string, string>();
+	const transfer = {
+		setData: (t: string, v: string) => data.set(t, v),
+		getData: (t: string) => data.get(t) ?? '',
+		get types() {
+			return [...data.keys()];
+		},
+		effectAllowed: '',
+		dropEffect: '',
+	};
+	const drag = async (from: HTMLElement, to: HTMLElement) => {
+		data.clear();
+		for (const [el, type] of [
+			[from, 'dragstart'],
+			[to, 'dragover'],
+			[to, 'drop'],
+		] as const) {
+			const event = new Event(type, { bubbles: true, cancelable: true });
+			Object.assign(event, { dataTransfer: transfer });
+			el.dispatchEvent(event);
+		}
+		await flushPromises();
+	};
+	await drag(link('A'), q('[data-testid=vault-v2]')!);
+	expect(JSON.parse(data.get(DRAG_TYPE)!)).toEqual(['a']);
+	expect(move.mock.calls).toEqual([['a', 'v2']]);
+
+	await clickWith(link('B'), { ctrlKey: true });
+	await clickWith(link('C'), { ctrlKey: true });
+	await drag(link('C'), q('[data-testid=folder-drop-f1]')!);
+	expect(setMeta.mock.calls).toEqual([
+		['b', { folderId: 'f1' }],
+		['c', { folderId: 'f1' }],
+	]);
+});
