@@ -39,8 +39,16 @@ const fn main(fields: &'static [TemplateField]) -> TemplateSection {
 }
 
 const NOTES: TemplateField = f("notes", "multiline");
+const USERNAME: TemplateField = TemplateField {
+    role: Some("username"),
+    ..f("username", "text")
+};
+const PASSWORD: TemplateField = TemplateField {
+    role: Some("password"),
+    ..f("password", "concealed")
+};
 
-static TEMPLATES: [Template; 6] = [
+static TEMPLATES: [Template; 12] = [
     Template {
         r#type: "login",
         version: 1,
@@ -110,6 +118,76 @@ static TEMPLATES: [Template; 6] = [
                 fields: &[],
             },
         ],
+    },
+    Template {
+        r#type: "server",
+        version: 1,
+        sections: &[main(&[
+            f("host", "text"),
+            f("port", "number"),
+            USERNAME,
+            PASSWORD,
+            f("sshKeyRef", "reference"),
+            // A plain reference for WireTerm, never resolved by the core.
+            f("wireTermProfile", "text"),
+            NOTES,
+        ])],
+    },
+    Template {
+        r#type: "database",
+        version: 1,
+        sections: &[main(&[
+            f("dbType", "text"),
+            f("host", "text"),
+            f("port", "number"),
+            f("database", "text"),
+            USERNAME,
+            PASSWORD,
+            f("connectionUrl", "concealed"),
+            NOTES,
+        ])],
+    },
+    Template {
+        r#type: "wifi",
+        version: 1,
+        // `security`: WPA, WEP or nopass (the QR payload's `T`).
+        sections: &[main(&[
+            f("ssid", "text"),
+            PASSWORD,
+            f("security", "text"),
+            NOTES,
+        ])],
+    },
+    Template {
+        r#type: "license",
+        version: 1,
+        sections: &[main(&[
+            f("product", "text"),
+            f("licenseKey", "concealed"),
+            f("licensedTo", "text"),
+            f("validUntil", "date"),
+            NOTES,
+        ])],
+    },
+    Template {
+        r#type: "certificate",
+        version: 1,
+        sections: &[main(&[
+            f("certificate", "multiline"),
+            f("privateKey", "concealed"),
+            f("chain", "multiline"),
+            f("validUntil", "date"),
+            NOTES,
+        ])],
+    },
+    Template {
+        r#type: "kubeconfig",
+        version: 1,
+        sections: &[main(&[
+            f("context", "text"),
+            f("kubeconfig", "concealed"),
+            NOTES,
+        ])],
     },
 ];
 

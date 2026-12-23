@@ -74,7 +74,7 @@ fn val<'a>(i: &'a Item, id: &str) -> &'a Value {
 
 #[test]
 fn every_template_creates_a_valid_item() {
-    assert_eq!(templates().len(), 6);
+    assert_eq!(templates().len(), 12);
     for t in templates() {
         let i = new_item(t.r#type).unwrap();
         assert_eq!(i.template_version, t.version);
