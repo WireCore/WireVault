@@ -192,12 +192,22 @@ test('WEBHOOK_ALLOW_PRIVATE=1 still refuses link-local and 0.0.0.0/8; ports 443 
 		'https://[::ffff:169.254.169.254]/latest',
 		'https://[fe80::1]/hook',
 		'https://0.0.0.0:8443/hook',
+		// The same carried in IPv6: NAT64, 6to4, IPv4-compatible, `::`.
+		'https://[64:ff9b::a9fe:a9fe]/latest',
+		'https://[64:ff9b::a00:1]/hook',
+		'https://[2002:a9fe:a9fe::1]/latest',
+		'https://[::a9fe:a9fe]/latest',
+		'https://[::]:8443/hook',
 	]) {
 		const res = await api('POST', orgUrl(), alice, { url });
 		expect(res.statusCode, url).toBe(400);
 		expect(res.json().code, url).toBe('WH-PRIV');
 	}
-	for (const url of ['https://10.0.0.1/hook', 'https://10.0.0.1:1024/x']) {
+	for (const url of [
+		'https://10.0.0.1/hook',
+		'https://10.0.0.1:1024/x',
+		'https://[::1]:8443/hook',
+	]) {
 		expect(
 			(await api('POST', orgUrl(), alice, { url })).statusCode,
 			url
@@ -418,6 +428,10 @@ test('after three days of failures the webhook is switched off and the admins ar
 	});
 	await event(orgId);
 	await event(orgId);
+	// Both events have used up their 24 hours of retries.
+	await prisma.webhookDelivery.updateMany({
+		data: { createdAt: new Date(Date.now() - GIVE_UP_MS + 30_000) },
+	});
 	await deliverLocal();
 	const hook = await prisma.webhook.findUniqueOrThrow({ where: { id } });
 	expect(hook.enabled).toBe(false);
@@ -537,54 +551,80 @@ test('an unreadable secret (BETTER_AUTH_SECRET changed) is its own error class, 
 	expect(row).toMatchObject({ state: 'pending', error: 'secret' });
 });
 
-test('a quiet scope: giving up the last pending event ends the failing time, so a later failure does not switch off at once', async () => {
+const DAY = 24 * 3_600_000;
+const age = (ms: number) =>
+	prisma.webhookDelivery.updateMany({
+		where: { state: 'pending' },
+		data: { createdAt: new Date(Date.now() - ms) },
+	});
+
+test('a dead webhook with an event every two days is switched off once an event runs out of retries after three days', async () => {
 	const { id } = await createHook();
 	await prisma.webhookDelivery.deleteMany();
 	reply = (res) => res.writeHead(503).end();
+	// Day 0: the first event fails until its retries are used up.
+	await event(orgId);
+	await age(GIVE_UP_MS - 30_000);
+	await deliverLocal();
+	let hook = await prisma.webhook.findUniqueOrThrow({ where: { id } });
+	expect(hook).toMatchObject({ enabled: true });
+	expect(hook.failingSince).not.toBeNull();
+	// Given up, the failing time stays: back-date it to day 0.
 	await prisma.webhook.update({
 		where: { id },
-		data: { failingSince: new Date(Date.now() - 2 * 24 * 3_600_000) },
+		data: { failingSince: new Date(Date.now() - 4 * DAY) },
 	});
-	await event(orgId);
-	await prisma.webhookDelivery.updateMany({
-		data: { createdAt: new Date(Date.now() - GIVE_UP_MS + 30_000) },
-	});
-	await deliverLocal();
-	expect((await deliveries(id)).map((d) => d.state)).toEqual(['failed']);
-	expect(
-		await prisma.webhook.findUniqueOrThrow({ where: { id } })
-	).toMatchObject({ enabled: true, failingSince: null });
-	// Days later one transient failure: the failing time starts anew.
+	// Day 2-4: the next event; its first failure does not switch off.
 	await event(orgId);
 	await deliverLocal();
-	const hook = await prisma.webhook.findUniqueOrThrow({ where: { id } });
+	hook = await prisma.webhook.findUniqueOrThrow({ where: { id } });
 	expect(hook.enabled).toBe(true);
-	expect(Date.now() - +hook.failingSince!).toBeLessThan(60_000);
+	expect(mail).not.toHaveBeenCalled();
+	// It runs out of retries: off, one mail each to owner and admin.
+	await age(GIVE_UP_MS - 30_000);
+	await prisma.webhookDelivery.updateMany({
+		where: { state: 'pending' },
+		data: { nextAt: new Date() },
+	});
+	await deliverLocal();
+	hook = await prisma.webhook.findUniqueOrThrow({ where: { id } });
+	expect(hook.enabled).toBe(false);
+	expect(mail.mock.calls.map((c) => c[0]).sort()).toEqual([
+		'alice@example.com',
+		'bob@example.com',
+	]);
+});
+
+test('after a quiet time with an old failing time, a failure that a retry heals switches nothing off and ends the failing time', async () => {
+	const { id } = await createHook();
+	await prisma.webhookDelivery.deleteMany();
+	await prisma.webhook.update({
+		where: { id },
+		data: { failingSince: new Date(Date.now() - 5 * DAY) },
+	});
+	reply = (res) => res.writeHead(500).end();
+	await event(orgId);
+	await deliverLocal();
+	let hook = await prisma.webhook.findUniqueOrThrow({ where: { id } });
+	expect(hook.enabled).toBe(true);
+	expect((await deliveries(id))[0]).toMatchObject({ state: 'pending' });
+	reply = (res) => res.writeHead(200).end();
+	await prisma.webhookDelivery.updateMany({ data: { nextAt: new Date() } });
+	await deliverLocal();
+	hook = await prisma.webhook.findUniqueOrThrow({ where: { id } });
+	expect(hook).toMatchObject({ enabled: true, failingSince: null });
+	expect((await deliveries(id))[0]).toMatchObject({ state: 'delivered' });
 	expect(mail).not.toHaveBeenCalled();
 });
 
-test('a given-up event keeps the failing time while others are still pending', async () => {
+test('a failed test event on a webhook switched off by hand is given up, not retried', async () => {
 	const { id } = await createHook();
-	await prisma.webhookDelivery.deleteMany();
-	reply = (res) => res.writeHead(503).end();
-	const since = new Date(Date.now() - 2 * 24 * 3_600_000);
-	await prisma.webhook.update({
-		where: { id },
-		data: { failingSince: since },
-	});
-	await event(orgId);
-	await prisma.webhookDelivery.updateMany({
-		data: { createdAt: new Date(Date.now() - GIVE_UP_MS + 30_000) },
-	});
-	// A newer event, not due yet.
-	await event(orgId);
-	const rows = await deliveries(id);
-	await prisma.webhookDelivery.update({
-		where: { id: rows[1].id },
-		data: { nextAt: new Date(Date.now() + 3_600_000) },
-	});
-	await deliverLocal();
+	vi.stubEnv('WEBHOOK_ALLOW_PRIVATE', '1');
 	expect(
-		(await prisma.webhook.findUniqueOrThrow({ where: { id } })).failingSince
-	).toEqual(since);
+		(await api('PATCH', `${orgUrl()}/${id}`, alice, { enabled: false }))
+			.statusCode
+	).toBe(204);
+	reply = (res) => res.writeHead(500).end();
+	const res = await api('POST', `${orgUrl()}/${id}/test`, alice);
+	expect(res.json()).toMatchObject({ state: 'failed', status: 500 });
 });
