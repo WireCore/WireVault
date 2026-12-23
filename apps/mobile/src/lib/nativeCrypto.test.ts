@@ -21,6 +21,13 @@ test('bytes travel as base64, also larger than one spread', () => {
 	});
 });
 
+test('a lone surrogate goes as U+FFFD, like wasm-bindgen converts it', () => {
+	expect(encode(['a\uD800b', { ['k\uDC00']: 'x\uD83D' }])).toEqual([
+		'a\uFFFDb',
+		{ ['k\uFFFD']: 'x\uFFFD' },
+	]);
+});
+
 test('only a `bytes` answer turns into byte arrays; user JSON stays as it is', async () => {
 	const call = createNativeBackend();
 	vi.mocked(dispatch)

@@ -127,3 +127,121 @@ fn blocks_take_the_byte_path_like_the_json_path() {
         json!({ "bytes": { "$b64": "aGVsbG8=" } })
     );
 }
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn b64(bytes: &[u8]) -> Value {
+    json!({ "$b64": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes) })
+}
+
+/// core-wasm has no biometric requests, so the core's vectors stand in for
+/// the parity transcript.
+#[test]
+fn the_biometric_unlock_opens_the_vectors_and_its_own_seal() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/tests/vectors/biometric-unlock.json"
+    ))
+    .unwrap();
+    let vectors: Value = serde_json::from_str(&text).unwrap();
+    for v in vectors["seal"].as_array().unwrap() {
+        let key: [u8; 32] = unhex(v["key_hex"].as_str().unwrap()).try_into().unwrap();
+        let public = b64(&wirevault_core::crypto::public_key_of(&key));
+        let secret = b64(&unhex(v["signature_hex"].as_str().unwrap()));
+        let (origin, user) = (&v["origin"], &v["user_id"]);
+        let open = |envelope: &Value, secret: &Value, public: &Value| {
+            call(json!({
+                "type": "openBiometric",
+                "args": [envelope, secret, origin, user, public],
+            }))
+        };
+
+        let handle = open(&v["envelope"], &secret, &public)["result"].clone();
+        assert!(handle.is_u64(), "{handle}");
+        assert_eq!(
+            call(json!({ "type": "publicKeyOf", "args": [handle] }))["bytes"],
+            public
+        );
+        let sealed = call(json!({
+            "type": "sealBiometric",
+            "args": [handle, secret, origin, user],
+        }))["result"]
+            .clone();
+        assert!(open(&sealed, &secret, &public)["result"].is_u64());
+
+        let other = b64(&[7; 32]);
+        assert_eq!(
+            open(&sealed, &other, &public),
+            json!({ "error": "DECRYPT_FAILED" })
+        );
+        assert_eq!(
+            open(&sealed, &secret, &other),
+            json!({ "error": "KEY_MISMATCH" })
+        );
+        assert_eq!(
+            open(&sealed, &b64(&[7; 31]), &public),
+            json!({ "error": "KEY_LENGTH" })
+        );
+    }
+}
+
+/// 3.5 MiB through the byte path, block by block as the client pushes them,
+/// against the core's whole-stream functions in both directions.
+#[test]
+fn a_file_of_several_blocks_streams_both_ways() {
+    use wirevault_core::crypto::block::{
+        BLOCK_SIZE, BlockKind, SEALED_BLOCK_SIZE, open_blocks, seal_blocks,
+    };
+    let file: Vec<u8> = (0..BLOCK_SIZE * 7 / 2).map(|i| (i % 251) as u8).collect();
+    let k = key(11);
+    let open = |ty: &str| {
+        call(json!({ "type": ty, "args": [k, "attachment", "a3"] }))["result"]
+            .as_u64()
+            .unwrap() as u32
+    };
+
+    let writer = open("fileWriterOpen");
+    let chunks: Vec<&[u8]> = file.chunks(BLOCK_SIZE).collect();
+    let mut sealed = Vec::new();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let reply = stream_push("fileWriterPush", writer, chunk, i + 1 == chunks.len());
+        assert_eq!(reply.error, None, "block {i}");
+        sealed.extend(reply.data);
+    }
+    assert_eq!(
+        call(json!({ "type": "fileStreamFinish", "args": [writer] })),
+        json!({})
+    );
+    let opened = open_blocks(&[11; 32], BlockKind::Attachment, "a3", &sealed).unwrap();
+    assert!(*opened == file);
+
+    let theirs = seal_blocks(&[11; 32], BlockKind::Attachment, "a3", &file).unwrap();
+    let reader = open("fileReaderOpen");
+    let mut plain = Vec::new();
+    for block in theirs.chunks(SEALED_BLOCK_SIZE) {
+        let reply = stream_push("fileReaderPush", reader, block, false);
+        assert_eq!(reply.error, None);
+        plain.extend(reply.data);
+    }
+    assert!(plain == file);
+    assert_eq!(
+        call(json!({ "type": "fileStreamFinish", "args": [reader] })),
+        json!({})
+    );
+
+    // A stream cut after a full block does not finish.
+    let cut = open("fileReaderOpen");
+    assert_eq!(
+        stream_push("fileReaderPush", cut, &theirs[..SEALED_BLOCK_SIZE], false).error,
+        None
+    );
+    assert_eq!(
+        call(json!({ "type": "fileStreamFinish", "args": [cut] })),
+        json!({ "error": "DECRYPT_FAILED" })
+    );
+}

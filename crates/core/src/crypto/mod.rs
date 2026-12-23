@@ -52,3 +52,10 @@ pub fn random_key() -> Result<Secret32, CoreError> {
 pub fn random_salt() -> Result<[u8; 16], CoreError> {
     random_array()
 }
+
+/// SHA-256 (FIPS 180-4) of `data`, e.g. the Reverse Send request's public
+/// key the server compares (`publicKeyHash`).
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data).into()
+}

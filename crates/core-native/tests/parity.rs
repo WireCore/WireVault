@@ -13,7 +13,6 @@ use std::path::Path;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use wirevault_core_native::answer;
 
 /// Numbers compare by value (JSON `64` and `64.0` are the same JS number).
@@ -117,7 +116,7 @@ fn core_native_answers_the_transcript_as_core_wasm_does() {
     }
 
     if std::env::var("PARITY_RECORD").as_deref() == Ok("1") {
-        let hash: String = Sha256::digest(text.as_bytes())
+        let hash: String = wirevault_core::crypto::sha256(text.as_bytes())
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();

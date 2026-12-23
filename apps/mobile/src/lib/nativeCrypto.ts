@@ -26,13 +26,16 @@ function toB64(bytes: Uint8Array) {
 const isPlain = (v: unknown): v is Record<string, unknown> =>
 	typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/// Arguments for the wire: byte arrays as `{ $b64 }`.
+/// Arguments for the wire: byte arrays as `{ $b64 }`. A lone UTF-16
+/// surrogate (text cut inside an emoji) becomes U+FFFD, as wasm-bindgen
+/// converts it for core-wasm; JSON could not carry it to Rust.
 export function encode(v: unknown): unknown {
+	if (typeof v === 'string') return v.toWellFormed();
 	if (v instanceof Uint8Array) return { $b64: toB64(v) };
 	if (Array.isArray(v)) return v.map(encode);
 	if (isPlain(v))
 		return Object.fromEntries(
-			Object.entries(v).map(([k, x]) => [k, encode(x)])
+			Object.entries(v).map(([k, x]) => [k.toWellFormed(), encode(x)])
 		);
 	return v;
 }
