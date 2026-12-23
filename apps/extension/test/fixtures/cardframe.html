@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Shop with a payment frame</title>
+	</head>
+	<body>
+		<p>A card form in a frame from another site:</p>
+		<iframe id="frame" width="500" height="400"></iframe>
+		<script>
+			document.getElementById('frame').src =
+				`${location.protocol}//pay.test:${location.port}/card.html`;
+		</script>
+	</body>
+</html>

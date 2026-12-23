@@ -1,6 +1,7 @@
 import { chromium, expect, type BrowserContext } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type RequestListener } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 
@@ -12,9 +13,10 @@ const FIXTURES = resolve(import.meta.dirname, '../test/fixtures');
 
 // The fixture pages under every host name: Chromium resolves them all to
 // this machine (`--host-resolver-rules`), the port tells them apart from the
-// WireVault server.
-export async function serveFixtures() {
-	const server = createServer((req, res) => {
+// WireVault server. With `tls` (a test certificate, which the browser then
+// must accept: `--ignore-certificate-errors`) over https.
+export async function serveFixtures(tls?: { key: Buffer; cert: Buffer }) {
+	const serve: RequestListener = (req, res) => {
 		const name = basename(new URL(req.url ?? '/', 'http://x').pathname);
 		// No favicon: nothing in the console.
 		if (!name.endsWith('.html')) return void res.writeHead(204).end();
@@ -25,7 +27,8 @@ export async function serveFixtures() {
 		} catch {
 			res.writeHead(404).end();
 		}
-	});
+	};
+	const server = tls ? createTlsServer(tls, serve) : createServer(serve);
 	await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
 	return {
 		port: (server.address() as AddressInfo).port,

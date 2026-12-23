@@ -1,20 +1,51 @@
 import type { Answer } from '@@/utils/candidates';
-import { detectForms, type DetectedForm } from '@@/utils/forms/detect';
+import {
+	detectForms,
+	type DetectedForm,
+	type Field,
+} from '@@/utils/forms/detect';
 import { watchPage } from '@@/utils/forms/watch';
-import { fill, fillable, setValue, type Values } from '@@/utils/forms/fill';
+import {
+	fill,
+	fillable,
+	fillSlots,
+	setValue,
+	type Values,
+} from '@@/utils/forms/fill';
 import { watchSubmit } from '@@/utils/forms/submit';
 import type { Offer } from '@@/utils/saving';
+import type { SlotValues } from '@@/utils/wallet';
 import type { Menu } from './inline-menu.content';
 
-const name = (el?: HTMLInputElement) => (el ? el.id || el.name : undefined);
+const name = (el?: Field) => (el ? el.id || el.name : undefined);
 
-// The forms the overlay fills from entries, and those it offers the
-// generator in (their new password fields).
-const FILLED = new Set(['login', 'username', 'password', 'code']);
+// The forms the overlay fills from entries (sign-in, card and address), and
+// those it offers the generator in (their new password fields).
+const FILLED = new Set([
+	'login',
+	'username',
+	'password',
+	'code',
+	'card',
+	'address',
+]);
 const GENERATED = new Set(['register', 'change']);
 
 type Filled =
-	{ state: 'locked' } | (Values & { hasCode?: boolean }) | undefined;
+	| { state: 'locked' }
+	| (Values & { hasCode?: boolean })
+	| SlotValues
+	| undefined;
+
+// A form's fields the overlay belongs to.
+const fieldsOf = (f: DetectedForm): (Field | undefined)[] =>
+	f.fields
+		? Object.values(f.fields)
+		: FILLED.has(f.kind)
+			? [f.username, f.password, f.code]
+			: GENERATED.has(f.kind)
+				? [f.newPassword, f.repeat]
+				: [];
 
 // The focused element, inside the page's open shadow roots too.
 function focused() {
@@ -42,7 +73,7 @@ export default defineContentScript({
 		let menu: Promise<Menu | undefined> | undefined;
 		let shown: Menu | undefined;
 		// The field the overlay belongs to.
-		let anchor: { form: DetectedForm; field: HTMLInputElement } | undefined;
+		let anchor: { form: DetectedForm; field: Field } | undefined;
 		// This page sent a sign-in form and stays (a script signs in): the
 		// question comes once the form is gone.
 		let sent = false;
@@ -67,19 +98,18 @@ export default defineContentScript({
 				return Promise.resolve(undefined);
 			}
 		};
+		// What the background is asked for: a code, cards or addresses
+		// (`kind`), else logins.
 		const code = (form: DetectedForm) =>
-			form.kind === 'code' ? { code: true } : {};
+			form.kind === 'code'
+				? { code: true }
+				: form.fields
+					? { kind: form.kind }
+					: {};
 
 		const formOf = (el: unknown) =>
-			el instanceof HTMLInputElement
-				? forms.find((f) =>
-						(FILLED.has(f.kind)
-							? [f.username, f.password, f.code]
-							: GENERATED.has(f.kind)
-								? [f.newPassword, f.repeat]
-								: []
-						).includes(el)
-					)
+			el instanceof HTMLInputElement || el instanceof HTMLSelectElement
+				? forms.find((f) => fieldsOf(f).includes(el))
 				: undefined;
 
 		// What the user sent; `mark` notes a field the generator filled.
@@ -125,7 +155,7 @@ export default defineContentScript({
 		}
 
 		// The icon on the field.
-		function attach(field: HTMLInputElement) {
+		function attach(field: Field) {
 			const form = formOf(field);
 			if (!form) return;
 			anchor = { form, field };
@@ -210,10 +240,13 @@ export default defineContentScript({
 				void send({ type: 'wirevault:unlock' });
 				return;
 			}
-			const { filled, missed } = fill(at.form, values, shown?.host);
+			const { filled, missed } = at.form.fields
+				? fillSlots(at.form, values as SlotValues, shown?.host)
+				: fill(at.form, values as Values, shown?.host);
 			// The code only for a login that went in.
 			const copied =
 				!!filled &&
+				'hasCode' in values &&
 				!!values.hasCode &&
 				(await send<boolean>({ type: 'wirevault:copy-code', id })) ===
 					true;
@@ -262,7 +295,7 @@ export default defineContentScript({
 			// Without a focused field: the first form shown in the window
 			// now (never scrolled to: that could bring a decoy into view).
 			const first = (f: DetectedForm) =>
-				(f.username ?? f.password ?? f.code)!;
+				fieldsOf(f).find((field) => field !== undefined)!;
 			const own = formOf(active);
 			const form =
 				(own && FILLED.has(own.kind) ? own : undefined) ??
@@ -271,9 +304,7 @@ export default defineContentScript({
 				);
 			if (!form) return;
 			const field =
-				formOf(active) === form
-					? (active as HTMLInputElement)
-					: first(form);
+				formOf(active) === form ? (active as Field) : first(form);
 			anchor = { form, field };
 			const reply = await send<Answer>({
 				type: 'wirevault:candidates',
@@ -288,7 +319,12 @@ export default defineContentScript({
 
 		function scan(roots: (Document | ShadowRoot)[]) {
 			try {
-				forms = detectForms(roots);
+				// Card forms only on https: a card number and check code
+				// never go into an http page (the background and the fill
+				// refuse them there too).
+				forms = detectForms(roots).filter(
+					(f) => f.kind !== 'card' || location.protocol === 'https:'
+				);
 			} catch {
 				forms = [];
 			}
@@ -317,7 +353,7 @@ export default defineContentScript({
 			// A field focused before it was found (autofocus).
 			const active = focused();
 			if (formOf(active) && anchor?.field !== active)
-				attach(active as HTMLInputElement);
+				attach(active as Field);
 			// The e2e build only: what the frame is offered, read by the
 			// specs (`wirevault:forms`); a store build asks on the click.
 			if (
@@ -357,9 +393,13 @@ export default defineContentScript({
 					const target = event.composedPath()[0];
 					if (inMenu(event)) return;
 					// A field in a shadow root no scan has seen yet.
-					if (target instanceof HTMLInputElement && !formOf(target))
+					if (
+						(target instanceof HTMLInputElement ||
+							target instanceof HTMLSelectElement) &&
+						!formOf(target)
+					)
 						rescan();
-					if (formOf(target)) attach(target as HTMLInputElement);
+					if (formOf(target)) attach(target as Field);
 					else shown?.hide();
 				},
 				true
@@ -374,8 +414,10 @@ export default defineContentScript({
 						event.composedPath()[0] !== anchor?.field
 					)
 						return;
+					// A select keeps its own arrow keys.
 					if (
 						event.key === 'ArrowDown' &&
+						!(anchor.field instanceof HTMLSelectElement) &&
 						!event.altKey &&
 						!event.ctrlKey &&
 						!event.metaKey &&
@@ -421,6 +463,14 @@ export default defineContentScript({
 							password: name(f.password),
 							newPassword: name(f.newPassword),
 							code: name(f.code),
+							fields:
+								f.fields &&
+								Object.fromEntries(
+									Object.entries(f.fields).map(([s, el]) => [
+										s,
+										name(el),
+									])
+								),
 						})),
 						answer,
 					});

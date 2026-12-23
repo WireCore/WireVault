@@ -14,6 +14,12 @@ import {
 import { clearClipboardLater, copyText } from './clipboard';
 import { onServer } from './session';
 import { isHttpDowngrade, opened, urlMatches } from './vault';
+import {
+	walletCandidates,
+	walletValues,
+	type SlotValues,
+	type WalletKind,
+} from './wallet';
 
 /// Background: the autofill routes of a frame's sign-in form (entries,
 /// filling, the one-time code), always for the frame the browser names as
@@ -123,5 +129,64 @@ export async function copyCode(
 		return true;
 	} catch {
 		return false;
+	}
+}
+
+/// The cards or addresses (utils/wallet.ts) a frame's card or address form
+/// is offered, for the frame the browser names as the sender. Locked or
+/// failing: nothing; none on the WireVault web app itself.
+export async function answerWallet(
+	sender: Browser.runtime.MessageSender,
+	kind: WalletKind
+): Promise<Answer> {
+	try {
+		if (await onServer(sender))
+			return { state: 'unlocked', candidates: [] };
+		if (!(await opened())) return { state: 'locked' };
+		const store = useItemsStore();
+		return {
+			state: 'unlocked',
+			candidates: await walletCandidates(
+				store.items.values(),
+				store.metas,
+				kind,
+				pagesOf(sender),
+				checks
+			),
+		};
+	} catch {
+		return { state: 'locked' };
+	}
+}
+
+/// Only after the user picked entry `id` in the frame (click or shortcut),
+/// and only if it is one of the frame's candidates (walletValues). The
+/// entry counts as used (the list's order), not one shared with the user.
+export async function fillWallet(
+	sender: Browser.runtime.MessageSender,
+	kind: WalletKind,
+	id: unknown
+): Promise<SlotValues | { state: 'locked' } | Record<string, never>> {
+	try {
+		if (await onServer(sender)) return {};
+		if (!(await opened())) return { state: 'locked' };
+		const store = useItemsStore();
+		const values = await walletValues(
+			store.items,
+			store.metas,
+			kind,
+			id,
+			pagesOf(sender),
+			checks
+		);
+		if (!values) return {};
+		void touch();
+		if (!store.shared.has(id as string))
+			void store
+				.setMeta(id as string, { lastUsedAt: new Date().toISOString() })
+				.catch(() => {});
+		return values;
+	} catch {
+		return {};
 	}
 }

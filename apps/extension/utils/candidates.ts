@@ -12,9 +12,10 @@ export type Candidate = {
 	id: string;
 	title: string;
 	user: string;
-	// On an http page, filling asks first: for an https entry (true) or for
-	// a regex entry, which does not say its scheme ('regex').
-	downgrade: boolean | 'regex';
+	// On an http page, filling asks first: for an https entry (true), for
+	// a regex entry, which does not say its scheme ('regex'), or for an
+	// address, which is no site's (utils/wallet.ts, 'http').
+	downgrade: boolean | 'regex' | 'http';
 };
 /// Locked or not connected: nothing.
 export type Answer =
