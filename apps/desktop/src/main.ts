@@ -10,6 +10,7 @@ import { createDesktopApp } from './app';
 import { startIpc } from './ipc/ipcStore';
 import { startAutoLock } from './autoLock';
 import { copyThroughRust } from './clipboard';
+import { startReminders } from './reminders';
 import { startClient } from './client';
 import { onTrayLock } from './host';
 import { offlineFetch, typeErrors } from './offline';
@@ -34,6 +35,7 @@ void restore().finally(() => {
 	createDesktopApp().app.mount('#app');
 	void onTrayLock();
 	startAutoLock();
+	startReminders();
 	void startAgent();
 	void startIpc();
 	void startBiometric();
