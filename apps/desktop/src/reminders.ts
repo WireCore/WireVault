@@ -5,17 +5,21 @@ import { useHealthStore } from '@wirevault/client/stores/health';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import { i18n } from './i18n';
-import { session, type Account } from './session';
+import { onDisconnect, session, type Account } from './session';
 
 /// One system notification per day for expiring and old passwords. It says
 /// how many, never which: a notification can show on a locked screen, so
-/// titles and values stay out. Not a secret, so the day stays after
-/// disconnecting; another account never reads it.
+/// titles and values stay out. The day is forgotten on disconnect: the key
+/// names the account, and nothing of a disconnected account stays behind.
 
 const key = (account: Account) =>
 	`wirevault:reminder:${account.server}|${account.userId}`;
 const day = (now: Date) =>
 	`${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+
+/// Drops the day of `account` (on disconnect).
+export const forgetReminder = (account: Account) =>
+	localStorage.removeItem(key(account));
 
 /// The notification's text for the counts, or null when there is nothing to
 /// say.
@@ -74,6 +78,7 @@ async function send(account: Account, now: Date) {
 /// replaces the map, an edit does not), and every hour after, so a day that
 /// turns while the app runs is caught.
 export function startReminders() {
+	onDisconnect('Reminders', forgetReminder);
 	const vault = useVaultStore();
 	const items = useItemsStore();
 	const check = () => {
