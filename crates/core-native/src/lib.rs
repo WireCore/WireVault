@@ -12,7 +12,9 @@
 //!   `{ "error": "<core error code>" }`. Optional fields the worker leaves
 //!   `undefined` are left out; `null` stays where core-wasm gives `null`.
 //!
-//! Keys stay behind `u32` handles in this library, as in core-wasm. Every
+//! Keys stay behind `u32` handles in this library, as in core-wasm; no
+//! request hands raw key bytes to JS (`importKey`/`exportKey` exist only
+//! with the `test-keys` feature, for the parity tests). Every
 //! request runs on one background thread, in order, like the worker: the
 //! JS thread never waits for Argon2id.
 

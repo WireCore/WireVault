@@ -1,6 +1,6 @@
 //! Known-answer tests from the published sources, so that the vectors in
 //! crypto-v1.json are not only checked against ourselves. Values are copied
-//! from the texts at rfc-editor.org and ietf.org.
+//! from the texts at rfc-editor.org and ietf.org (SHA-256: NIST FIPS 180-2).
 
 use argon2::{Algorithm, Argon2, AssociatedData, ParamsBuilder, Version};
 use base64::Engine;
@@ -122,5 +122,23 @@ fn argon2id_rfc9106_5_3() {
     assert_eq!(
         tag,
         h::<32>("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659")
+    );
+}
+
+/// FIPS 180-2, appendix B.1 and B.2, and the empty message.
+#[test]
+fn sha256_fips180() {
+    use wirevault_core::crypto::sha256;
+    assert_eq!(
+        sha256(b"abc"),
+        h::<32>("ba7816bf 8f01cfea 414140de 5dae2223 b00361a3 96177a9c b410ff61 f20015ad")
+    );
+    assert_eq!(
+        sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        h::<32>("248d6a61 d20638b8 e5c02693 0c3e6039 a33ce459 64ff2167 f6ecedd4 19db06c1")
+    );
+    assert_eq!(
+        sha256(b""),
+        h::<32>("e3b0c442 98fc1c14 9afbf4c8 996fb924 27ae41e4 649b934c a495991b 7852b855")
     );
 }

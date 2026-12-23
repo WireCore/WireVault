@@ -6,7 +6,6 @@ use base64::engine::general_purpose::STANDARD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use wirevault_core::account::{self, SecretWrap, WrapKind};
 use wirevault_core::crypto::attachment::{self, AttachmentMeta};
 use wirevault_core::crypto::block::{BlockKind, BlockReader, BlockWriter};
@@ -253,6 +252,16 @@ fn parse_json(plain: &[u8]) -> Res {
     js_json(&v)
 }
 
+/// The device secret of the biometric unlock: at least 32 bytes, so a short
+/// PIN-like value cannot stand in for a key.
+fn device_secret(a: &Args, i: usize) -> Result<Zeroizing<Vec<u8>>, Fail> {
+    let secret = a.bytes(i)?;
+    if secret.len() < 32 {
+        return Err(code(CoreError::KeyLength));
+    }
+    Ok(secret)
+}
+
 /// A template record that passes the core's checks, else `ITEM_INVALID`.
 fn template(a: &Args, i: usize) -> Result<item::TemplateDef, Fail> {
     match a.json(i, CoreError::ItemInvalid)? {
@@ -359,12 +368,37 @@ fn handle(ty: &str, a: &Args) -> Res {
                 proof::possession_tag(k, &epk, &nonce)
             })?)
         }
-        // The mobile app's own requests (as the desktop app's worker): the
-        // account key in and out of a handle (biometric unlock), and SHA-256
-        // (`publicKeyHash` without `crypto.subtle`).
+        // The mobile app's own requests. The biometric unlock: the account
+        // key sealed under a device secret (the app keeps the secret behind
+        // the Android Keystore / iOS Keychain, the envelope anywhere), as the
+        // desktop app's Windows Hello unlock; the raw key never reaches JS.
+        "sealBiometric" => {
+            let (secret, origin, user_id) = (device_secret(a, 1)?, a.str(2)?, a.str(3)?);
+            string(with_key(s, a.u32(0)?, |k| {
+                crypto::seal_biometric(k, &secret, origin, user_id)
+            }))
+        }
+        // `sealBiometric` backwards: the account handle, checked against the
+        // account's public key and kept like `unlockAccount`'s.
+        "openBiometric" => {
+            let (envelope, secret) = (a.str(0)?, device_secret(a, 1)?);
+            let (origin, user_id, expected) = (a.str(2)?, a.str(3)?, a.key32(4)?);
+            let key = crypto::open_biometric(envelope, &secret, origin, user_id).map_err(code)?;
+            if crypto::public_key_of(&key) != *expected {
+                return Err(code(CoreError::KeyMismatch));
+            }
+            let handle = s.insert(key);
+            keep(s, handle);
+            num(handle)
+        }
+        // `publicKeyHash` without `crypto.subtle`.
+        "sha256" => bytes(&crypto::sha256(&a.bytes(0)?)),
+        // Raw key bytes in and out of a handle: only for the parity tests
+        // (as core-wasm's `unsafeKeyHandle` / `unsafeExportKey`).
+        #[cfg(feature = "test-keys")]
         "importKey" => num(s.insert(a.key32(0)?)),
+        #[cfg(feature = "test-keys")]
         "exportKey" => bytes(&with_key(s, a.u32(0)?, |k| Ok(Zeroizing::new(*k)))?[..]),
-        "sha256" => bytes(&Sha256::digest(&a.bytes(0)?[..])),
 
         // Vault keys, item keys, items.
         "newSymmetricKey" => num(s.insert(crypto::random_key().map_err(code)?)),
@@ -951,7 +985,12 @@ pub fn answer(request_json: &str) -> String {
             o.insert("error".into(), e.into());
         }
     }
-    Value::Object(o).to_string()
+    // The answer may hold plaintext (items, Send text, generated passwords):
+    // its JSON tree is wiped; the string itself goes to JS.
+    let mut reply = Value::Object(o);
+    let text = reply.to_string();
+    wipe(&mut reply);
+    text
 }
 
 /// `fileWriterPush` / `fileReaderPush` (`push`) with raw bytes (`dispatch_stream`).
@@ -970,7 +1009,7 @@ pub fn stream_push(push_type: &str, stream_id: u32, data: &[u8], last: bool) -> 
     }
 }
 
-/// Overwrites every string in a request.
+/// Overwrites every string in a request or an answer tree.
 fn wipe(v: &mut Value) {
     match v {
         Value::String(s) => s.zeroize(),

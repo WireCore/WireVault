@@ -339,6 +339,34 @@ export async function parityCases(step: Step) {
 	await step('openUserData', [dataKey, 'folder', 'u1', 'f1', folder]);
 	await step('openUserData', [dataKey, 'item-meta', 'u1', 'f1', folder]);
 	await step('sealUserData', [dataKey, 'secret', 'u1', 'f1', {}]);
+
+	// A lone surrogate (text cut inside an emoji) counts as U+FFFD, as
+	// wasm-bindgen converts it.
+	const cutName = await step(
+		'sealVaultName',
+		[vaultKey, 'v1', 3, 'Urlaub \uD83C'],
+		R
+	);
+	expect(await step('openVaultName', [vaultKey, 'v1', 3, cutName])).toBe(
+		'Urlaub \uFFFD'
+	);
+	const cutFolder = await step(
+		'sealUserData',
+		[dataKey, 'folder', 'u1', 'f3', { ['n\uD800']: 'x\uDBFF' }],
+		R
+	);
+	await step('openUserData', [dataKey, 'folder', 'u1', 'f3', cutFolder]);
+	const cutPassword = await step('sendPasswordKey', [
+		'pass\uDC00wort',
+		hex('606162636465666768696a6b6c6d6e6f'),
+		19456,
+		2,
+		1,
+	]);
+	await step('sendProof', [
+		hex('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'),
+		cutPassword,
+	]);
 	for (const pin of vector('emergency.json').pins) {
 		const key = await step('importKey', [hex(pin.data_key_hex)]);
 		expect(
