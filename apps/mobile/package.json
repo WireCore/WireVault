@@ -1,0 +1,21 @@
+{
+	"name": "@wirevault/mobile",
+	"version": "0.1.0",
+	"private": true,
+	"description": "WireVault for Android and iOS (React Native, Expo).",
+	"type": "module",
+	"scripts": {
+		"test": "vitest run --maxWorkers=2",
+		"typecheck": "tsc --noEmit"
+	},
+	"author": "WireCore GmbH",
+	"license": "AGPL-3.0-only",
+	"dependencies": {
+		"@wirevault/client": "*"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.11",
+		"@wirevault/core-wasm": "*",
+		"vitest": "^5.0.5"
+	}
+}

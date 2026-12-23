@@ -1,0 +1,8 @@
+# uniffi-bindgen-react-native 0.31 (jsi2): the crate as lib<name>.so per ABI,
+# TypeScript in src/, a small Android library around jniLibs/. Built by
+# scripts/mobile/build-native.sh in the mobile container.
+rust:
+    directory: ../../../../crates/core-native
+    manifestPath: Cargo.toml
+jsi2:
+    androidTargets: [arm64-v8a, x86_64]

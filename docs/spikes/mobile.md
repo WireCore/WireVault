@@ -222,9 +222,9 @@ cd /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault
 .superpowers/sdd/heavy docker compose build wirevault_mobile_dev
 docker compose up -d --no-deps wirevault_mobile_dev
 
-# Native libraries (container, heavy) — apps/mobile/modules/core from Task 3
+# Native libraries and bindings (container, heavy) — crates/core-native, apps/mobile/modules/core
 .superpowers/sdd/heavy docker compose exec -T wirevault_mobile_dev sh -c \
-  'cd /workspace/apps/mobile/modules/core && ubrn build jsi2 android --release --and-generate'
+  'cd /workspace && scripts/mobile/build-native.sh'
 
 # Metro on 8087 (container) — apps/mobile from Task 5
 docker exec -d wirevault_mobile_dev sh -c 'cd /workspace/apps/mobile && exec npx expo start --port 8087 > /workspace/tmp/metro.log 2>&1'
