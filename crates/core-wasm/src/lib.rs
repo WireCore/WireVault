@@ -86,6 +86,16 @@ export interface SshKey {
     securityKey: boolean;
     sourceFormat: string;
 }
+export type SshCertificateStatus = 'valid' | 'expired' | 'notYetValid' | 'otherKey' | 'hostCertificate';
+export interface SshCertificate {
+    status: SshCertificateStatus;
+    keyId: string;
+    principals: string[];
+    /** Unix seconds; null: no start. */
+    validAfter: number | null;
+    /** Unix seconds, the first one it is no longer valid; null: forever. */
+    validBefore: number | null;
+}
 "#;
 
 #[wasm_bindgen(js_name = unsafeGenerateKeyPair, unchecked_return_type = "KeyPair")]
@@ -122,6 +132,21 @@ pub fn aad_item_key(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
 pub fn import_ssh_key(data: &[u8], passphrase: Option<String>) -> Result<JsValue, JsError> {
     let key = ssh::import(data, passphrase.as_deref()).map_err(|e| JsError::new(e.code()))?;
     to_js(&key)
+}
+
+/// The OpenSSH certificate `certificate` of the key `public_openssh` at
+/// `unix_seconds`, as the SSH agents judge it. Throws an `SSH_*` code when
+/// either does not parse.
+#[wasm_bindgen(js_name = sshCertificate, unchecked_return_type = "SshCertificate")]
+pub fn ssh_certificate(
+    certificate: &str,
+    public_openssh: &str,
+    unix_seconds: f64,
+) -> Result<JsValue, JsError> {
+    let err = |e: ssh::SshError| JsError::new(e.code());
+    let blob = ssh::agent_public_blob(public_openssh).map_err(err)?;
+    let cert = ssh::read_certificate(certificate, &blob, unix_seconds as u64).map_err(err)?;
+    vault::to_js_json(&cert)
 }
 
 #[wasm_bindgen(js_name = breachQuery, unchecked_return_type = "BreachQuery")]

@@ -146,6 +146,38 @@ fn wrong_value_shape_is_invalid() {
 }
 
 #[test]
+fn an_ssh_key_may_carry_a_certificate_string_and_nothing_else() {
+    let key = |extra: Value| {
+        let mut v =
+            json!({"privateKey":null,"publicKey":"p","fingerprint":"f","keyType":"t","comment":""});
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        doc(json!([{"id":"a","type":"sshKey","role":null,"label":null,"value":v}]))
+    };
+    assert!(parse(&key(json!({}))).is_ok());
+    assert!(parse(&key(json!({"certificate": ""}))).is_ok());
+    assert!(
+        parse(&key(
+            json!({"certificate": "ssh-ed25519-cert-v01@openssh.com AAAA"})
+        ))
+        .is_ok()
+    );
+    for bad in [
+        json!({"certificate": 1}),
+        json!({"certificate": null}),
+        json!({"other": ""}),
+        json!({"certificate": "", "other": ""}),
+    ] {
+        assert_eq!(
+            parse(&key(bad.clone())),
+            Err(CoreError::ItemInvalid),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn limits() {
     let many: Vec<Value> = (0..501)
         .map(|n| json!({"id":format!("f{n}"),"type":"text","role":null,"label":null,"value":""}))

@@ -15,6 +15,7 @@ import {
 	releaseKey,
 	rewrapPassword,
 	setupAccount,
+	sshCertificate,
 	unlockAccount,
 	unsafeOpen,
 	unsafeUnwrapKey,
@@ -157,6 +158,35 @@ test('encrypted ssh key without passphrase throws SSH_PASSPHRASE_REQUIRED', () =
 	expect(importSshKey(enc, 'wirevault-test').fingerprintSha256).toMatch(
 		/^SHA256:/
 	);
+});
+
+test('judges an ssh certificate of a stored key as the agents do', () => {
+	const text = (path: string) =>
+		readFileSync(new URL(`tests/fixtures/${path}`, core), 'utf8');
+	const ed = text('ssh/openssh_ed25519.pub');
+	const now = Date.UTC(2026, 11, 23) / 1000;
+	expect(sshCertificate(text('ssh-cert/window-cert.pub'), ed, now)).toEqual({
+		status: 'valid',
+		keyId: 'wirevault-window',
+		principals: ['tester', 'admin'],
+		validAfter: 1735689600,
+		validBefore: 2366841600,
+	});
+	const forever = sshCertificate(text('ssh-cert/ed25519-cert.pub'), ed, now);
+	expect([forever.validAfter, forever.validBefore]).toEqual([null, null]);
+	expect(
+		sshCertificate(text('ssh-cert/expired-cert.pub'), ed, now).status
+	).toBe('expired');
+	expect(
+		sshCertificate(
+			text('ssh-cert/ed25519-cert.pub'),
+			text('ssh/openssh_rsa3072.pub'),
+			now
+		).status
+	).toBe('otherKey');
+	expect(() =>
+		sshCertificate('ssh-ed25519-cert-v01@openssh.com AAAA', ed, now)
+	).toThrow('SSH_MALFORMED');
 });
 
 test('breach query and count', () => {
