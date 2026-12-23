@@ -68,7 +68,7 @@ export interface ExportPayloadJs {
     items: ExportItemJs[];
 }
 export type ImportDetectedJs =
-    | { kind: 'wireVault' | 'bitwardenCsv' | 'chromeCsv' | 'firefoxCsv' }
+    | { kind: 'wireVault' | 'bitwardenCsv' | 'chromeCsv' | 'firefoxCsv' | 'onePux' | 'kdbx' }
     | { kind: 'bitwardenJson'; passwordProtected: boolean }
     | { kind: 'genericCsv'; headers: string[]; delimiter: string };
 export interface CsvMappingJs {
@@ -80,7 +80,17 @@ export interface CsvMappingJs {
     notes?: number | null;
     folder?: number | null;
 }
+export interface ImportOptionsJs {
+    password?: string;
+    mapping?: CsvMappingJs;
+    /** KDBX key file. */
+    keyFile?: Uint8Array;
+    /** 1PUX and KDBX: larger files are left out (ATTACHMENT_TOO_LARGE); at most 100 MB. */
+    maxAttachmentBytes?: number;
+}
 export interface ImportWarningJs { rowOrIndex: number; code: string; detail: string }
+/** A file of a 1PUX or KDBX entry, to upload as an attachment. */
+export interface ImportedFileJs { name: string; mime: string; data: Uint8Array }
 export interface ImportedItemJs {
     item: ItemJs;
     folder: string | null;
@@ -90,6 +100,7 @@ export interface ImportedItemJs {
     history: ItemJs[];
     createdAt: string | null;
     attachments?: ExportAttachmentJs[];
+    files?: ImportedFileJs[];
 }
 export interface ImportResultJs {
     folders: string[];
@@ -173,8 +184,7 @@ pub fn detect_import(file: &[u8]) -> Result<JsValue, JsValue> {
 #[wasm_bindgen(js_name = importFile, unchecked_return_type = "ImportResultJs")]
 pub fn import_file(
     file: &[u8],
-    #[wasm_bindgen(unchecked_param_type = "{ password?: string; mapping?: CsvMappingJs }")]
-    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "ImportOptionsJs")] options: JsValue,
 ) -> Result<JsValue, JsValue> {
     let options: ImportOptions = if options.is_undefined() || options.is_null() {
         ImportOptions::default()

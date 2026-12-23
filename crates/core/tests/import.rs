@@ -1102,3 +1102,492 @@ fn bitwarden_scalar_custom_field_values_are_kept_as_text() {
     assert_eq!(v("no"), json!("false"));
     assert_eq!(v("obj"), json!(""));
 }
+
+// --- 1Password 1PUX and KeePass KDBX 4 (fixtures: scripts/vectors/import-fixtures.py) ---
+
+const KDBX_PW: &str = "correct horse";
+
+fn with_key(pw: Option<&str>, key_file: Option<&str>) -> ImportOptions {
+    ImportOptions {
+        password: pw.map(Into::into),
+        key_file: key_file.map(fixture),
+        ..Default::default()
+    }
+}
+
+fn warned(r: &ImportResult, code: &str) -> Vec<String> {
+    r.warnings
+        .iter()
+        .filter(|w| w.code == code)
+        .map(|w| w.detail.clone())
+        .collect()
+}
+
+fn crc(data: &[u8]) -> u32 {
+    let mut c = flate2::Crc::new();
+    c.update(data);
+    c.sum()
+}
+
+/// A ZIP built byte by byte, so sizes and CRCs can lie:
+/// (name, method 0 = stored or 8 = deflate, data as stored, claimed size, crc).
+fn raw_zip(entries: &[(&str, u16, &[u8], u32, u32)]) -> Vec<u8> {
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for &(name, method, data, size, crc) in entries {
+        let offset = out.len() as u32;
+        let common = |v: &mut Vec<u8>| {
+            for x in [20u16, 0, method, 0, 0] {
+                v.extend(x.to_le_bytes());
+            }
+            for x in [crc, data.len() as u32, size] {
+                v.extend(x.to_le_bytes());
+            }
+            v.extend((name.len() as u16).to_le_bytes());
+            v.extend(0u16.to_le_bytes());
+        };
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        common(&mut out);
+        out.extend(name.as_bytes());
+        out.extend(data);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend(20u16.to_le_bytes());
+        common(&mut central);
+        central.extend([0u8; 10]); // comment length, disk, internal and external attributes
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let (cd_offset, cd_len, n) = (out.len() as u32, central.len() as u32, entries.len() as u16);
+    out.extend(central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0u8; 4]);
+    out.extend(n.to_le_bytes());
+    out.extend(n.to_le_bytes());
+    out.extend(cd_len.to_le_bytes());
+    out.extend(cd_offset.to_le_bytes());
+    out.extend([0u8; 2]);
+    out
+}
+
+fn stored<'a>(name: &'a str, data: &'a [u8]) -> (&'a str, u16, &'a [u8], u32, u32) {
+    (name, 0, data, data.len() as u32, crc(data))
+}
+
+/// Raw deflate of `mib` MiB of zeros, a few hundred KiB: one sync-flushed MiB repeated,
+/// then an empty final block.
+fn deflate_bomb(mib: usize) -> Vec<u8> {
+    let mut c = flate2::Compress::new(flate2::Compression::fast(), false);
+    let mut chunk = Vec::with_capacity(1 << 16);
+    c.compress_vec(&vec![0u8; 1 << 20], &mut chunk, flate2::FlushCompress::Sync)
+        .unwrap();
+    let mut out = chunk.repeat(mib);
+    out.extend([0x03, 0x00]);
+    out
+}
+
+fn onepux_of(data: &str) -> Vec<u8> {
+    raw_zip(&[stored("export.data", data.as_bytes())])
+}
+
+#[test]
+fn detects_onepux_and_kdbx_and_refuses_older_keepass() {
+    assert_eq!(detect(&fixture("onepux.1pux")).unwrap(), Detected::OnePux);
+    for f in [
+        "kdbx4-aes-argon2d.kdbx",
+        "kdbx4-chacha20-argon2id-keyfile.kdbx",
+        "kdbx4-aes-aeskdf-keyfile-only.kdbx",
+    ] {
+        assert_eq!(detect(&fixture(f)).unwrap(), Detected::Kdbx, "{f}");
+    }
+    let mut v3 = fixture("kdbx4-aes-argon2d.kdbx");
+    v3[8..12].copy_from_slice(&[1, 0, 3, 0]); // KDBX 3.1
+    assert_eq!(detect(&v3), Err(CoreError::ImportUnsupported));
+    assert_eq!(
+        import(&v3, with_key(Some(KDBX_PW), None)).err(),
+        Some(CoreError::ImportUnsupported)
+    );
+    let kdb1 = [0x03, 0xd9, 0xa2, 0x9a, 0x65, 0xfb, 0x4b, 0xb5, 0, 0, 0, 0];
+    assert_eq!(detect(&kdb1), Err(CoreError::ImportUnsupported));
+    // A ZIP without `export.data` is not a 1PUX.
+    let other = raw_zip(&[stored("other.txt", b"x")]);
+    assert_eq!(detect(&other), Err(CoreError::ImportFormat(None)));
+}
+
+#[test]
+fn onepux_maps_vaults_categories_fields_and_files() {
+    let r = run("onepux.1pux");
+    assert_eq!(r.folders, ["Personal", "Work"]);
+    assert_eq!(r.items.len(), 14);
+    for i in &r.items {
+        item::to_json(&i.item).unwrap();
+    }
+
+    let g = by_title(&r, "GitLab");
+    assert_eq!(g.item.r#type, "login");
+    assert_eq!((g.folder.as_deref(), g.favorite), (Some("Personal"), true));
+    assert_eq!(g.tags, ["dev", "work"]);
+    assert_eq!(g.created_at.as_deref(), Some("2024-01-02T03:04:05Z"));
+    assert_eq!(field(&g.item, "username"), "alice");
+    assert_eq!(field(&g.item, "password"), "hunter2");
+    assert_eq!(field(&g.item, "url"), "https://gitlab.com");
+    assert_eq!(
+        labelled(&g.item, "URL 2").unwrap().value,
+        Some(json!("https://gitlab.example.com"))
+    );
+    assert_eq!(
+        field(&g.item, "totp"),
+        "otpauth://totp/GitLab:alice?secret=JBSWY3DPEHPK3PXP"
+    );
+    assert_eq!(field(&g.item, "notes"), "line one\nline two");
+    assert_eq!(
+        labelled(&g.item, "team").unwrap().value,
+        Some(json!("acme"))
+    );
+    let rec = g
+        .item
+        .sections
+        .iter()
+        .find(|s| s.label.as_deref() == Some("Recovery"))
+        .unwrap();
+    let got: Vec<(&str, &str, &Value)> = rec
+        .fields
+        .iter()
+        .map(|f| {
+            let label = f.label.as_deref().unwrap();
+            (label, f.r#type.as_str(), f.value.as_ref().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("recovery code", "concealed", &json!("abcd-efgh")),
+            ("backup mail", "email", &json!("alice@example.com")),
+            ("since", "date", &json!("2024-01-01")),
+        ]
+    );
+    let hist = g
+        .item
+        .sections
+        .iter()
+        .find(|s| s.id == "passwordHistory")
+        .unwrap();
+    assert_eq!(hist.fields[0].value, Some(json!("old-pass")));
+    assert_eq!(hist.fields[0].label.as_deref(), Some("2023-11-14"));
+    assert_eq!(g.files.len(), 1);
+    assert_eq!(g.files[0].name, "report.txt");
+    assert_eq!(g.files[0].data, b"report bytes");
+
+    let p = by_title(&r, "Passkey site");
+    assert_eq!(field(&p.item, "username"), "bob");
+    assert_eq!(warned(&r, "PASSKEY_NOT_IMPORTED"), ["Passkey site"]);
+
+    let c = &by_title(&r, "Visa").item;
+    assert_eq!(c.r#type, "card");
+    assert_eq!(field(c, "cardholder"), "Alice Doe");
+    assert_eq!(field(c, "number"), "4111111111111111");
+    assert_eq!(field(c, "cvv"), "123");
+    assert_eq!(field(c, "expiry"), "2028-12");
+    assert_eq!(field(c, "pin"), "4321");
+    assert_eq!(labelled(c, "type").unwrap().value, Some(json!("visa")));
+
+    let me = &by_title(&r, "Me").item;
+    assert_eq!(me.r#type, "identity");
+    assert_eq!(field(me, "firstName"), "Alice");
+    assert_eq!(field(me, "lastName"), "Doe");
+    assert_eq!(field(me, "birthDate"), "1990-01-01");
+    assert_eq!(field(me, "company"), "ACME");
+    assert_eq!(field(me, "phone"), "+49 30 123");
+    assert_eq!(field(me, "email"), "alice@example.com");
+    assert_eq!(
+        field(me, "address"),
+        &json!({"street": "Main St 1", "city": "Berlin", "postalCode": "10115",
+                "region": "BE", "country": "de"})
+    );
+
+    let n = &by_title(&r, "Secret note").item;
+    assert_eq!(
+        (n.r#type.as_str(), field(n, "notes")),
+        ("note", &json!("just text"))
+    );
+    let pw = &by_title(&r, "Router admin").item;
+    assert_eq!(
+        (pw.r#type.as_str(), field(pw, "password")),
+        ("login", &json!("pw-only"))
+    );
+    let doc = by_title(&r, "Passport scan");
+    assert_eq!(doc.item.r#type, "note");
+    assert_eq!(
+        (doc.files[0].name.as_str(), doc.files[0].data.as_slice()),
+        ("scan.txt", &b"scan-bytes!"[..])
+    );
+    assert_eq!(doc.files[0].mime, "application/octet-stream");
+
+    let lic = by_title(&r, "Editor Pro");
+    assert_eq!(lic.folder.as_deref(), Some("Work"));
+    assert_eq!(lic.item.r#type, "license");
+    assert_eq!(field(&lic.item, "product"), "Editor Pro");
+    assert_eq!(field(&lic.item, "licenseKey"), "KEY-123");
+    assert_eq!(field(&lic.item, "licensedTo"), "Alice Doe");
+    assert_eq!(
+        labelled(&lic.item, "version").unwrap().value,
+        Some(json!("7"))
+    );
+
+    let db = &by_title(&r, "Prod DB").item;
+    assert_eq!(db.r#type, "database");
+    for (id, v) in [
+        ("dbType", "postgresql"),
+        ("host", "db.example.com"),
+        ("port", "5432"),
+        ("database", "app"),
+        ("username", "app"),
+        ("password", "dbpass"),
+    ] {
+        assert_eq!(field(db, id), v, "{id}");
+    }
+
+    let wifi = &by_title(&r, "Home WiFi").item;
+    assert_eq!(wifi.r#type, "wifi");
+    assert_eq!(field(wifi, "ssid"), "HomeNet");
+    assert_eq!(field(wifi, "password"), "wifipass");
+    assert_eq!(field(wifi, "security"), "WPA");
+
+    let srv = &by_title(&r, "Web server").item;
+    assert_eq!(srv.r#type, "server");
+    assert_eq!(field(srv, "host"), "web.example.com");
+    assert_eq!(field(srv, "username"), "root");
+    assert_eq!(field(srv, "password"), "srvpass");
+
+    let api = &by_title(&r, "Stripe").item;
+    assert_eq!(api.r#type, "apiCredential");
+    assert_eq!(field(api, "token"), "sk_test_1");
+    assert_eq!(field(api, "username"), "acct");
+    assert_eq!(field(api, "url"), "https://api.stripe.com");
+    assert_eq!(field(api, "expires"), "2030-01-01");
+
+    let ssh = &by_title(&r, "Deploy key").item;
+    assert_eq!(ssh.r#type, "sshKey");
+    assert_eq!(field(ssh, "key")["keyType"], "ssh-ed25519");
+    assert!(field(ssh, "key")["privateKey"].is_string());
+    assert!(warned(&r, "SSH_KEY_INVALID").is_empty());
+
+    let bank = &by_title(&r, "Bank").item;
+    assert_eq!(bank.r#type, "note");
+    assert_eq!(
+        labelled(bank, "IBAN").unwrap().value,
+        Some(json!("DE00 0000"))
+    );
+}
+
+#[test]
+fn onepux_attachments_over_the_limit_are_counted_not_imported() {
+    let options = ImportOptions {
+        max_attachment_bytes: Some(11),
+        ..Default::default()
+    };
+    let r = import(&fixture("onepux.1pux"), options).unwrap();
+    assert_eq!(by_title(&r, "Passport scan").files.len(), 1); // 11 bytes
+    assert!(by_title(&r, "GitLab").files.is_empty()); // 12 bytes
+    assert_eq!(warned(&r, "ATTACHMENT_TOO_LARGE"), ["report.txt"]);
+}
+
+#[test]
+fn onepux_zip_bombs_hit_the_unpacked_limit() {
+    let bomb = deflate_bomb(201);
+    let big = 201 << 20;
+    // Honest sizes: refused before anything is inflated.
+    let honest = raw_zip(&[("export.data", 8, &bomb, big, 0)]);
+    assert_eq!(
+        import(&honest, ImportOptions::default()).err(),
+        Some(CoreError::ImportTooLarge)
+    );
+    // A lying size never lets more than the claim (or the limit) out.
+    let lying = raw_zip(&[("export.data", 8, &bomb, 100, 0)]);
+    assert_eq!(
+        import(&lying, ImportOptions::default()).err(),
+        Some(CoreError::ImportFormat(None))
+    );
+    // A bomb as a file is only counted as too large; the item still imports.
+    let data = r#"{"accounts":[{"attrs":{},"vaults":[{"attrs":{"name":"V"},"items":[
+        {"categoryUuid":"006","overview":{"title":"Doc"},
+         "details":{"documentAttributes":{"fileName":"big.bin","documentId":"d1"}}}]}]}]}"#;
+    let file = raw_zip(&[
+        stored("export.data", data.as_bytes()),
+        ("files/d1__big.bin", 8, &bomb, big, 0),
+    ]);
+    let r = import(&file, ImportOptions::default()).unwrap();
+    assert_eq!(r.items.len(), 1);
+    assert!(r.items[0].files.is_empty());
+    assert_eq!(warned(&r, "ATTACHMENT_TOO_LARGE"), ["big.bin"]);
+}
+
+#[test]
+fn onepux_with_more_than_50000_items_is_refused_whole() {
+    let item = r#"{"categoryUuid":"003","overview":{"title":"n"},"details":{"notesPlain":"x"}}"#;
+    let vault = |n: usize| {
+        format!(
+            r#"{{"attrs":{{"name":"V"}},"items":[{}]}}"#,
+            vec![item; n].join(",")
+        )
+    };
+    for vaults in [vec![vault(100_000)], vec![vault(50_000), vault(1)]] {
+        let data = format!(
+            r#"{{"accounts":[{{"attrs":{{}},"vaults":[{}]}}]}}"#,
+            vaults.join(",")
+        );
+        assert_eq!(
+            import(&onepux_of(&data), ImportOptions::default()).err(),
+            Some(CoreError::ImportTooLarge)
+        );
+    }
+}
+
+#[test]
+fn broken_onepux_files_are_format_errors() {
+    let f = fixture("onepux.1pux");
+    for bad in [
+        onepux_of("{not json"),
+        onepux_of(r#"{"accounts":[{"vaults":[{"items":[{"overview":"#),
+        raw_zip(&[stored("export.data", &[0xff, 0xfe, 0x00])]),
+        f[..f.len() / 2].to_vec(),
+        f[..f.len() - 10].to_vec(),
+    ] {
+        assert_eq!(
+            import(&bad, ImportOptions::default()).err(),
+            Some(CoreError::ImportFormat(None))
+        );
+    }
+}
+
+fn check_kdbx(r: &ImportResult) {
+    assert_eq!(r.folders, ["Work", "Work/Servers"]);
+    assert_eq!(r.items.len(), 6);
+    for i in &r.items {
+        item::to_json(&i.item).unwrap();
+    }
+    let root = by_title(r, "Root login");
+    assert_eq!(
+        (root.item.r#type.as_str(), root.folder.as_deref()),
+        ("login", None)
+    );
+    assert_eq!(field(&root.item, "url"), "https://root.example.com");
+
+    let g = by_title(r, "GitLab");
+    assert_eq!(g.folder.as_deref(), Some("Work"));
+    assert_eq!(field(&g.item, "username"), "alice");
+    // The current password, not the one in the history entry.
+    assert_eq!(field(&g.item, "password"), "hunter2");
+    assert_eq!(field(&g.item, "url"), "https://gitlab.com");
+    assert_eq!(field(&g.item, "notes"), "line one\nline two");
+    assert_eq!(
+        field(&g.item, "totp"),
+        "otpauth://totp/GitLab:alice?secret=JBSWY3DPEHPK3PXP"
+    );
+    assert_eq!(g.tags, ["dev", "work"]);
+    assert_eq!(g.created_at.as_deref(), Some("2024-01-02T03:04:05Z"));
+    let rc = labelled(&g.item, "Recovery code").unwrap();
+    assert_eq!(
+        (rc.r#type.as_str(), rc.value.as_ref()),
+        ("concealed", Some(&json!("abcd-efgh")))
+    );
+    let dep = labelled(&g.item, "Department").unwrap();
+    assert_eq!(
+        (dep.r#type.as_str(), dep.value.as_ref()),
+        ("text", Some(&json!("R&D <ops>")))
+    );
+    assert_eq!(g.files.len(), 1);
+    assert_eq!(
+        (g.files[0].name.as_str(), g.files[0].data.as_slice()),
+        ("readme.txt", &b"readme bytes"[..])
+    );
+
+    assert_eq!(by_title(r, "db01").folder.as_deref(), Some("Work/Servers"));
+    let pk = &by_title(r, "Passkey site").item;
+    assert!(
+        pk.sections.iter().flat_map(|s| &s.fields).all(|f| !f
+            .label
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("KPEX_"))
+    );
+    assert_eq!(warned(r, "PASSKEY_NOT_IMPORTED"), ["Passkey site"]);
+    assert_eq!(by_title(r, "Only a note").item.r#type, "note");
+    let old = by_title(r, "Old account");
+    assert_eq!((old.trashed, old.folder.as_deref()), (true, None));
+}
+
+#[test]
+fn kdbx4_imports_every_cipher_kdf_and_key_file_variant() {
+    for (file, pw, key) in [
+        ("kdbx4-aes-argon2d.kdbx", Some(KDBX_PW), None),
+        (
+            "kdbx4-chacha20-argon2id-keyfile.kdbx",
+            Some(KDBX_PW),
+            Some("kdbx4-keyfile-v2.keyx"),
+        ),
+        (
+            "kdbx4-aes-aeskdf-keyfile-only.kdbx",
+            None,
+            Some("kdbx4-keyfile-other.key"),
+        ),
+    ] {
+        check_kdbx(
+            &import(&fixture(file), with_key(pw, key)).unwrap_or_else(|e| panic!("{file}: {e}")),
+        );
+    }
+    // An empty password is no password (KeePassXC).
+    import(
+        &fixture("kdbx4-aes-aeskdf-keyfile-only.kdbx"),
+        with_key(Some(""), Some("kdbx4-keyfile-other.key")),
+    )
+    .unwrap();
+}
+
+#[test]
+fn kdbx4_wrong_password_or_key_file_is_decrypt_failed() {
+    let aes = fixture("kdbx4-aes-argon2d.kdbx");
+    let chacha = fixture("kdbx4-chacha20-argon2id-keyfile.kdbx");
+    let only_key = fixture("kdbx4-aes-aeskdf-keyfile-only.kdbx");
+    for (file, opts) in [
+        (&aes, with_key(Some("wrong"), None)),
+        (&aes, with_key(None, None)),
+        (
+            &aes,
+            with_key(Some(KDBX_PW), Some("kdbx4-keyfile-other.key")),
+        ),
+        (&chacha, with_key(Some(KDBX_PW), None)),
+        (
+            &chacha,
+            with_key(Some(KDBX_PW), Some("kdbx4-keyfile-other.key")),
+        ),
+        (
+            &only_key,
+            with_key(Some(KDBX_PW), Some("kdbx4-keyfile-other.key")),
+        ),
+        (&only_key, with_key(None, Some("kdbx4-keyfile-v2.keyx"))),
+    ] {
+        assert_eq!(import(file, opts).err(), Some(CoreError::Decrypt));
+    }
+}
+
+#[test]
+fn kdbx4_truncated_or_tampered_files_are_format_errors() {
+    let f = fixture("kdbx4-aes-argon2d.kdbx");
+    let opts = || with_key(Some(KDBX_PW), None);
+    for cut in [11, 12, 40, 200, 260, f.len() / 2, f.len() - 1] {
+        assert_eq!(
+            import(&f[..cut], opts()).err(),
+            Some(CoreError::ImportFormat(None)),
+            "cut at {cut}"
+        );
+    }
+    // A flipped bit in the header (its SHA-256) or in a block (its HMAC).
+    for at in [20, f.len() - 40] {
+        let mut t = f.clone();
+        t[at] ^= 1;
+        assert_eq!(
+            import(&t, opts()).err(),
+            Some(CoreError::ImportFormat(None)),
+            "flip at {at}"
+        );
+    }
+}

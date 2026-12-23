@@ -63,6 +63,7 @@ fn convert(p: ExportPayload) -> Result<ImportResult, CoreError> {
                 history: e.history.into_iter().map(|h| h.item).collect(),
                 created_at: Some(e.created_at),
                 attachments: e.attachments,
+                files: vec![],
                 item: e.item,
             })
         })
