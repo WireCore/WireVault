@@ -16,6 +16,16 @@ const crypto = vi.hoisted(() => ({
 	validateItem: vi.fn(),
 }));
 vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock('@wirecore/wirelayer-vue', async (original) => ({
+	...(await original<object>()),
+	confirm: ui.confirm,
+}));
+const vaultApi = vi.hoisted(() => ({ listItemGrants: vi.fn() }));
+vi.mock('@wirevault/client/lib/vaultApi', async (original) => ({
+	...(await original<object>()),
+	...vaultApi,
+}));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
@@ -277,4 +287,50 @@ test('dragging an entry onto a vault or folder of the sidebar moves it, with the
 		['b', { folderId: 'f1' }],
 		['c', { folderId: 'f1' }],
 	]);
+});
+
+test('a move into another org or the private area asks first, naming the shares and collection assignments that go', async () => {
+	const items = useItemsStore();
+	items.vaults.push(
+		{ ...vault('o1', 'Org A'), orgId: 'org1' },
+		{ ...vault('o2', 'Org B', 'write'), orgId: 'org1' }
+	);
+	put('e', 'E', 'o1');
+	put('f', 'F', 'o2');
+	items.orgMetas.set('e', { collections: ['c1'] });
+	vaultApi.listItemGrants.mockResolvedValue([{ id: 'g1' }, { id: 'g2' }]);
+	const move = vi.spyOn(items, 'moveToVault').mockResolvedValue(undefined);
+	await mountVault();
+	await clickWith(link('E'), { ctrlKey: true });
+	await clickWith(link('F'), { ctrlKey: true });
+
+	// Declined: nothing moves.
+	ui.confirm.mockResolvedValueOnce(false);
+	await choose('[data-testid=bulk-vault]', 'v1');
+	expect(ui.confirm).toHaveBeenCalledTimes(1);
+	const asked = ui.confirm.mock.calls[0][0] as {
+		title: string;
+		description: string;
+	};
+	expect(asked.title).toBe('Move 2 items to another area?');
+	expect(asked.description).toContain('2 individual shares');
+	expect(asked.description).toContain('collection assignments of 1 items');
+	// F's vault is not managed here: its grants cannot be listed.
+	expect(asked.description).toContain('shares of 1 item;');
+	expect(vaultApi.listItemGrants).toHaveBeenCalledWith('e');
+	expect(move).not.toHaveBeenCalled();
+
+	ui.confirm.mockResolvedValueOnce(true);
+	await choose('[data-testid=bulk-vault]', 'v1');
+	expect(move.mock.calls).toEqual([
+		['e', 'v1'],
+		['f', 'v1'],
+	]);
+
+	// Within the org nothing is lost: no question.
+	move.mockClear();
+	await clickWith(link('F'), { ctrlKey: true });
+	await choose('[data-testid=bulk-vault]', 'o2');
+	expect(ui.confirm).toHaveBeenCalledTimes(2);
+	expect(move.mock.calls).toEqual([['e', 'o2']]);
 });

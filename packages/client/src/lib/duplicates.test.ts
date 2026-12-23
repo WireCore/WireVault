@@ -147,11 +147,17 @@ test('merge fills empty fields, adds missing fields, URLs and the TOTP, and keep
 		['new-1', 'new-3', 'theirs'],
 	]);
 	expect(item.sections[1].label).toBe('From Mail (2)');
-	// Copied fields carry their label: the template's would not fit.
-	expect(item.sections[1].fields.map((f) => f.label)).toEqual([
-		'L:password',
-		'L:notes',
+	// Copied fields carry their label: the template's would not fit. Kept
+	// copies lose their role: the keeper's password stays the password.
+	expect(item.sections[1].fields.map((f) => [f.label, f.role])).toEqual([
+		['L:password', null],
+		['L:notes', null],
 	]);
+	expect(
+		item.sections
+			.flatMap((s) => s.fields)
+			.filter((f) => f.role === 'password')
+	).toEqual([pass('old')]);
 	expect(changes).toEqual([
 		{ kind: 'kept', label: 'L:password', from: 0 },
 		{ kind: 'added', label: 'L:u2', from: 0 },
@@ -203,6 +209,14 @@ test('merge loses nothing: passkeys, custom sections, unknown types and other it
 	expect(all.find((f) => f.value === 'clash')?.id).not.toBe('s2');
 	expect(all.find((f) => f.value === 'v')).toMatchObject({ label: 'KEY' });
 	expect(all.find((f) => f.value === '4111')?.label).toBe('L:number');
+	// A role the keeper lacks comes along.
+	const { item: withPassword } = merge(
+		login('N', []),
+		login('P', [pass('x')])
+	);
+	expect(withPassword.sections[0].fields).toMatchObject([
+		{ role: 'password', value: 'x' },
+	]);
 	// Every value of the other item is somewhere in the result.
 	for (const f of other.sections.flatMap((s) => s.fields))
 		expect(

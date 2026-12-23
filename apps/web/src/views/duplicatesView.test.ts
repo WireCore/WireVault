@@ -127,6 +127,13 @@ afterEach(() => {
 });
 
 test('a group shows its items, keeps the newest by default and previews what the merge keeps and trashes', async () => {
+	useItemsStore().metas.set('old', {
+		folderId: null,
+		tags: ['work'],
+		favorite: false,
+		lastUsedAt: null,
+		collections: [],
+	});
 	await mountView();
 	expect(qa('[data-testid=duplicate-group]')).toHaveLength(1);
 	expect(
@@ -147,8 +154,9 @@ test('a group shows its items, keeps the newest by default and previews what the
 	).toEqual([
 		'Password from “Mail” has another value and is kept in a section of its own.',
 	]);
-	expect(q('[data-testid=duplicate-attachments]')!.textContent).toContain(
-		'“Mail”'
+	// What stays only on the trashed item is named.
+	expect(q('[data-testid=duplicate-stays]')!.textContent).toContain(
+		'“Mail”: title, attachments, tags'
 	);
 	expect(preview).toContain('From “Mail”');
 });
@@ -206,4 +214,42 @@ test('items of another vault, of a read-only vault or shared with me are no dupl
 	await mountView();
 	expect(qa('[data-testid=duplicate-group]')).toHaveLength(0);
 	expect(q('[data-testid=duplicates-none]')).not.toBeNull();
+});
+
+test('a change after the preview makes it again instead of merging; fields changed on both sides are named', async () => {
+	const items = useItemsStore();
+	const save = vi.spyOn(items, 'save').mockImplementation(async (draft) => ({
+		...draft,
+		conflicts: ['password'],
+	}));
+	const trash = vi.spyOn(items, 'trash').mockResolvedValue(undefined);
+	await mountView();
+	q('[data-testid=duplicate-preview]')!.click();
+	await flushPromises();
+	// Another device changed "Other" meanwhile.
+	items.items.set('other', {
+		...items.items.get('other')!,
+		revision: 3,
+		item: login('Other', 'four'),
+	});
+	q('[data-testid=duplicate-merge]')!.click();
+	await flushPromises();
+	expect(save).not.toHaveBeenCalled();
+	expect(q('[data-testid=duplicate-stale]')).not.toBeNull();
+	expect(q('[data-testid=duplicate-merge-preview]')!.textContent).toContain(
+		'From “Other”'
+	);
+
+	q('[data-testid=duplicate-merge]')!.click();
+	await flushPromises();
+	const values = save.mock.calls[0][0].item.sections.flatMap((s) =>
+		s.fields.map((f) => f.value)
+	);
+	expect(values).toContain('four');
+	expect(trash).toHaveBeenCalledTimes(2);
+	const done = q('[data-testid=duplicates-merged]')!.textContent;
+	expect(done).toContain('Merged.');
+	expect(done).toContain(
+		en.editor.conflictBody.replace('{fields}', 'Password')
+	);
 });

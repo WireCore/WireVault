@@ -93,22 +93,35 @@
 
 	// The merge as it will be saved, made when the preview opens.
 	const preview = ref<{
-		key: string;
+		group: DuplicateGroup;
 		keeper: DecryptedItem;
 		others: DecryptedItem[];
 		item: ItemJs;
 		changes: MergeChange[];
 	} | null>(null);
 	const error = ref('');
-	const merged = ref<{ id: string; failed: number } | null>(null);
+	// The items changed after the preview was made: it was made again.
+	const stale = ref(false);
+	const merged = ref<{
+		id: string;
+		failed: number;
+		conflicts: string;
+	} | null>(null);
 	const busy = ref(false);
 
 	function openPreview(g: DuplicateGroup) {
 		error.value = '';
+		stale.value = false;
 		merged.value = null;
 		const keeper = entry(keeperOf(g));
-		const others = othersOf(g).flatMap((id) => entry(id) ?? []);
-		if (!keeper || !others.length) return;
+		const others = othersOf(g).flatMap((id) => {
+			const e = entry(id);
+			return e && !e.deletedAt ? [e] : [];
+		});
+		if (!keeper || keeper.deletedAt || !others.length) {
+			preview.value = null;
+			return;
+		}
 		const byItem = new Map(others.map((o) => [o.item, o]));
 		const result = mergeDuplicates(
 			keeper.item,
@@ -122,7 +135,7 @@
 					}),
 			}
 		);
-		preview.value = { key: keyOf(g), keeper, others, ...result };
+		preview.value = { group: g, keeper, others, ...result };
 	}
 	const previewEntry = computed(
 		() =>
@@ -131,24 +144,64 @@
 				item: preview.value.item,
 			}
 	);
-	// Attachments are not copied: they stay with their item in the trash.
-	const withAttachments = computed(
-		() =>
-			preview.value?.others.filter(
-				(o) => items.attachments.get(o.id)?.length
-			) ?? []
-	);
+	// What the merge does not carry over: it stays only on the item in the
+	// trash (restoring it brings it back).
+	const ITEM_KEYS = ['type', 'templateVersion', 'title', 'sections'];
+	const staysBehind = computed(() => {
+		const p = preview.value;
+		if (!p) return [];
+		return p.others.flatMap((o) => {
+			const meta = items.metas.get(o.id);
+			const parts = [
+				o.item.title !== p.keeper.item.title && 'title',
+				items.attachments.get(o.id)?.length && 'attachments',
+				meta?.tags.length && 'tags',
+				meta?.folderId && 'folder',
+				meta?.favorite && 'favorite',
+				(meta?.collections.length ||
+					items.orgMetas.get(o.id)?.collections.length) &&
+					'collections',
+				Object.keys(o.item).some((k) => !ITEM_KEYS.includes(k)) &&
+					'extra',
+			].filter((x): x is string => typeof x === 'string');
+			return parts.length
+				? [
+						{
+							title: titleOf(o),
+							parts: parts
+								.map((x) => t(`duplicates.stays.${x}`))
+								.join(', '),
+						},
+					]
+				: [];
+		});
+	});
 
 	/// Saves the merge on the keeper (a newer version on the server is merged
 	/// field by field, the old one goes into the history), then trashes the
-	/// others. Nothing is trashed if the save fails.
+	/// others. Nothing is trashed if the save fails. If any of the items
+	/// changed since the preview, the preview is made again instead.
 	async function merge() {
 		const p = preview.value;
 		if (!p) return;
+		const changed = [p.keeper, ...p.others].some((e) => {
+			const now = entry(e.id);
+			return now?.revision !== e.revision || !!now.deletedAt;
+		});
+		if (changed) {
+			openPreview(p.group);
+			stale.value = true;
+			return;
+		}
 		busy.value = true;
 		error.value = '';
+		let conflicts: string[];
 		try {
-			await items.save({ ...p.keeper, item: p.item }, p.keeper.item);
+			const saved = await items.save(
+				{ ...p.keeper, item: p.item },
+				p.keeper.item
+			);
+			conflicts = saved.conflicts ?? [];
 		} catch (e) {
 			error.value = errorText(e);
 			busy.value = false;
@@ -163,7 +216,19 @@
 			}
 		busy.value = false;
 		preview.value = null;
-		merged.value = { id: p.keeper.id, failed };
+		// Changed on both sides meanwhile: said as the editor says it.
+		const field = (id: string) =>
+			p.item.sections.flatMap((s) => s.fields).find((f) => f.id === id);
+		merged.value = {
+			id: p.keeper.id,
+			failed,
+			conflicts: conflicts
+				.map((id) => {
+					const f = field(id);
+					return f ? labelOf(p.keeper, f) : id;
+				})
+				.join(', '),
+		};
 	}
 </script>
 
@@ -181,7 +246,7 @@
 		}}</Alert>
 		<Alert
 			v-if="merged"
-			:status="merged.failed ? 'warn' : 'success'"
+			:status="merged.failed || merged.conflicts ? 'warn' : 'success'"
 			role="status"
 			data-testid="duplicates-merged"
 		>
@@ -190,6 +255,9 @@
 					? t('duplicates.mergedPartial', { n: merged.failed })
 					: t('duplicates.mergedDone')
 			}}
+			<template v-if="merged.conflicts">
+				{{ t('editor.conflictBody', { fields: merged.conflicts }) }}
+			</template>
 			<RouterLink :to="{ name: 'item', params: { id: merged.id } }">{{
 				t('duplicates.open')
 			}}</RouterLink>
@@ -265,8 +333,16 @@
 					>{{ t('duplicates.preview') }}</Button
 				>
 			</div>
+			<Alert
+				v-if="stale && preview && keyOf(preview.group) === keyOf(g)"
+				status="warn"
+				data-testid="duplicate-stale"
+				>{{ t('duplicates.stale') }}</Alert
+			>
 			<div
-				v-if="preview?.key === keyOf(g) && previewEntry"
+				v-if="
+					preview && keyOf(preview.group) === keyOf(g) && previewEntry
+				"
 				class="flex flex-col gap-3"
 				data-testid="duplicate-merge-preview"
 			>
@@ -313,21 +389,18 @@
 				</ul>
 				<p v-else>{{ t('duplicates.nothingNew') }}</p>
 				<Alert
-					v-if="withAttachments.length"
+					v-if="staysBehind.length"
 					status="info"
-					data-testid="duplicate-attachments"
-					>{{
-						t('duplicates.attachments', {
-							titles: withAttachments
-								.map((o) =>
-									t('duplicates.quoted', {
-										title: titleOf(o),
-									})
-								)
-								.join(', '),
-						})
-					}}</Alert
+					data-testid="duplicate-stays"
 				>
+					<p>{{ t('duplicates.staysTitle') }}</p>
+					<ul class="list-disc pl-6">
+						<li v-for="(s, i) in staysBehind" :key="i">
+							{{ t('duplicates.quoted', { title: s.title }) }}:
+							{{ s.parts }}
+						</li>
+					</ul>
+				</Alert>
 				<ItemFields :entry="previewEntry">
 					<template #field="{ field, label }">
 						<FieldView

@@ -131,7 +131,7 @@ const same = (a: FieldJs, b: FieldJs) =>
 /// TOTP, passkey, custom field, an unknown type) is added, a value the
 /// keeper has the same somewhere is skipped, and a value that differs from
 /// the keeper's stays in a new section per other item (`sectionLabel` with
-/// its title). Copied fields carry their label (`labelOf`), since the
+/// its title), without its role. Copied fields carry their label (`labelOf`), since the
 /// keeper's template would not name them; ids stay unique (`newId`). Item
 /// limits (fields, size) are the core's to check when it is saved.
 export function mergeDuplicates(
@@ -172,9 +172,22 @@ export function mergeDuplicates(
 					continue;
 				const label = opts.labelOf(other, f);
 				const copy = (into: SectionJs, kind: MergeChange['kind']) => {
+					// A role only if the keeper has no field of it yet: autofill,
+					// the health report and the next scan must not take a kept
+					// copy for the live user name or password.
+					const role =
+						kind !== 'kept' &&
+						!fieldsOf(item).some((g) => g.role && g.role === f.role)
+							? f.role
+							: null;
 					into.fields.push(
 						JSON.parse(
-							JSON.stringify({ ...f, id: freeId(f.id), label })
+							JSON.stringify({
+								...f,
+								id: freeId(f.id),
+								label,
+								role,
+							})
 						) as FieldJs
 					);
 					changes.push({ kind, label, from });

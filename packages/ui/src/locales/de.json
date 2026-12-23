@@ -37,6 +37,7 @@
 		"F-CY": "Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner verschoben werden.",
 		"IT-TR": "Nur Einträge im Papierkorb können endgültig gelöscht werden.",
 		"IT-EXP": "Die Export-Richtlinie der Organisation erlaubt dir nicht, ihre Einträge in ein Vault außerhalb zu verschieben.",
+		"IT-DEL": "Der Eintrag liegt im Papierkorb. Stelle ihn zuerst wieder her.",
 		"S-CF": "Das wurde gerade woanders geändert. Bitte neu laden und erneut versuchen.",
 		"A-PK": "Dieses Konto meldet sich mit einem Passkey an.",
 		"O-NF": "Diese Organisation gibt es nicht, oder du bist kein Mitglied.",

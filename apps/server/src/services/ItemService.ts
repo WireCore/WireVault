@@ -448,7 +448,8 @@ export async function purge(userId: string, id: string, revision: number) {
 /// item key is wrapped anew for the target vault (`itemKey`, under its
 /// current key `vaultKeyVersion`); data, history and attachments stay under
 /// the unchanged item key. Out of an org vault into a vault outside that
-/// org only as the export policy allows (403 IT-EXP). When the owner of the
+/// org only as the export policy allows (403 IT-EXP); a trashed item not at
+/// all (409 IT-DEL). When the owner of the
 /// storage changes, the attachments' usage moves along and the item grants
 /// go; a new org drops the old org's collection assignment. The item key is
 /// marked stale (a manager's client rotates it), except between private
@@ -469,6 +470,8 @@ export async function move(
 	if (input.vaultId === item.vaultId) {
 		throw new HttpError(400, ErrorCodes.INVALID_PAYLOAD, 'same vault');
 	}
+	// Restored first: the trash stays with its vault.
+	if (item.deletedAt) throw new HttpError(409, ErrorCodes.ITEM_TRASHED);
 	const target = await requireAccess(userId, input.vaultId, 'write');
 	for (const a of [access as Access, target]) {
 		assertNotDataVault(a.vault);
@@ -502,10 +505,7 @@ export async function move(
 			const [source, dest] = [scopeOf(from.vault), scopeOf(to.vault)];
 			await assertWritable(tx, source);
 			await assertWritable(tx, dest);
-			if (
-				!item.deletedAt &&
-				JSON.stringify(source) !== JSON.stringify(dest)
-			) {
+			if (JSON.stringify(source) !== JSON.stringify(dest)) {
 				await assertLimit(tx, dest, 'items', 1);
 			}
 			const { count } = await tx.item.updateMany({

@@ -1126,7 +1126,10 @@
 		"collectionAdd": "Zur Collection hinzufügen",
 		"collectionRemove": "Aus Collection entfernen",
 		"failed": "{failed} von {total} Einträgen sind fehlgeschlagen:",
-		"skipped": "{n} Eintrag passt nicht zu dieser Aktion und wurde übersprungen. | {n} Einträge passen nicht zu dieser Aktion und wurden übersprungen."
+		"skipped": "{n} Eintrag passt nicht zu dieser Aktion und wurde übersprungen. | {n} Einträge passen nicht zu dieser Aktion und wurden übersprungen.",
+		"moveLossTitle": "{n} Eintrag in einen anderen Bereich verschieben? | {n} Einträge in einen anderen Bereich verschieben?",
+		"moveLoss": "Das Ziel gehört nicht zur selben Organisation. Dabei werden {shares} Einzelfreigaben und die Collection-Zuordnungen von {collections} Einträgen endgültig entfernt; ein Zurückschieben stellt sie nicht wieder her.",
+		"moveLossUnseen": "Bei {n} Eintrag kannst du die Einzelfreigaben nicht sehen; vorhandene werden ebenfalls entfernt. | Bei {n} Einträgen kannst du die Einzelfreigaben nicht sehen; vorhandene werden ebenfalls entfernt."
 	},
 	"duplicates": {
 		"nav": "Duplikate",
@@ -1148,12 +1151,22 @@
 			"kept": "{label} aus „{title}“ hat einen anderen Wert und bleibt in einem eigenen Abschnitt erhalten."
 		},
 		"nothingNew": "Die anderen Einträge enthalten nichts, was hier fehlt.",
-		"attachments": "Anhänge werden nicht übernommen: Die Anhänge von {titles} bleiben am Eintrag im Papierkorb, bis du ihn endgültig löschst.",
 		"mergedFrom": "Aus „{title}“",
 		"merge": "Zusammenführen",
 		"mergedDone": "Zusammengeführt. Die anderen Einträge liegen im Papierkorb.",
 		"mergedPartial": "Zusammengeführt, aber {n} Eintrag konnte nicht in den Papierkorb gelegt werden. | Zusammengeführt, aber {n} Einträge konnten nicht in den Papierkorb gelegt werden.",
 		"open": "Eintrag öffnen",
-		"quoted": "„{title}“"
+		"quoted": "„{title}“",
+		"staysTitle": "Diese Angaben werden nicht übernommen. Sie bleiben am Eintrag im Papierkorb, bis du ihn endgültig löschst:",
+		"stays": {
+			"title": "Titel",
+			"attachments": "Anhänge",
+			"tags": "Tags",
+			"folder": "Ordner",
+			"favorite": "Favorit",
+			"collections": "Collections",
+			"extra": "weitere Daten"
+		},
+		"stale": "Ein Eintrag hat sich inzwischen geändert. Die Vorschau ist neu erstellt, prüfe sie bitte noch einmal."
 	}
 }

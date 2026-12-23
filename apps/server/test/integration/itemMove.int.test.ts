@@ -299,6 +299,19 @@ test('both vaults need write through a vault grant; item grants, data vaults, em
 	expect(status(await move(bob, readOnly, mine))).toEqual([403, 'A-NATR']);
 	const unseen = await createItem(owner, hidden);
 	expect(status(await move(bob, unseen, mine))).toEqual([404, 'IT-NF']);
+	// A trashed item stays in its vault until it is restored.
+	const trashed = await createItem(owner, a);
+	const binned = await api(
+		'POST',
+		`/api/v1/items/${trashed}/trash`,
+		bob,
+		undefined,
+		{
+			'if-match': '"1"',
+		}
+	);
+	expect(binned.statusCode).toBe(200);
+	expect(status(await move(bob, trashed, b, 2))).toEqual([409, 'IT-DEL']);
 	// Same vault, stale revision, missing If-Match, other key versions.
 	expect(status(await move(bob, itemId, a))).toEqual([400, 'V-IP']);
 	expect(status(await move(bob, itemId, b, 7))).toEqual([409, 'S-CF']);
@@ -371,6 +384,7 @@ test('both vaults need write through a vault grant; item grants, data vaults, em
 	// Nothing moved.
 	for (const [id, vaultId] of [
 		[itemId, a],
+		[trashed, a],
 		[readOnly, reader],
 		[unseen, hidden],
 		[record, data],

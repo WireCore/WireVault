@@ -465,15 +465,23 @@ test('moveToVault seals only the item key for the target vault and keeps it; a n
 	expect(crypto.sealItem).not.toHaveBeenCalled();
 	expect(items.items.get('a')).toMatchObject({ vaultId: 'v2', revision: 2 });
 
-	// Changed elsewhere, same item key: once more at the new revision.
+	// Changed elsewhere, same item key: the newer content is stored, then
+	// the move goes once more at its revision.
+	expect(items.items.get('b')?.item.title).toBe('data-b');
 	api.moveItem
 		.mockRejectedValueOnce(
-			apiError('S-CF', 409, { current: itemDto('b', { revision: 5 }) })
+			apiError('S-CF', 409, {
+				current: itemDto('b', { revision: 5, data: 'theirs-b' }),
+			})
 		)
 		.mockResolvedValueOnce({ revision: 6 });
 	await items.moveToVault('b', 'v2');
 	expect(api.moveItem).toHaveBeenLastCalledWith('b', 5, expect.anything());
-	expect(items.items.get('b')).toMatchObject({ vaultId: 'v2', revision: 6 });
+	expect(items.items.get('b')).toMatchObject({
+		vaultId: 'v2',
+		revision: 6,
+		item: { title: 'theirs-b' },
+	});
 
 	// A new item key meanwhile: the wrap is stale, the 409 goes up.
 	api.moveItem.mockReset();

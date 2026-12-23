@@ -1,13 +1,20 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, NativeSelect } from '@wirecore/wirelayer-vue';
+	import {
+		Alert,
+		Button,
+		NativeSelect,
+		confirm,
+	} from '@wirecore/wirelayer-vue';
+	import { listItemGrants } from '@wirevault/client/lib/vaultApi';
 	import { useDataStore } from '@wirevault/client/stores/data';
 	import {
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { canWrite, folderOptions } from './model';
 
@@ -75,6 +82,50 @@
 		)
 	);
 
+	/// A move that changes the owner (another org, or between an org and
+	/// the private area) deletes the item grants and org collection
+	/// assignments for good: asked first, with what goes. Grants are listed
+	/// where the vault is managed here; elsewhere they cannot be seen.
+	async function confirmMove(targets: DecryptedItem[], vaultId: string) {
+		const leaving = targets.filter(
+			(e) => orgOf(e.vaultId) !== orgOf(vaultId)
+		);
+		let shares = 0;
+		let unseen = 0;
+		for (const e of leaving) {
+			const managed =
+				items.vaults.find((v) => v.id === e.vaultId)?.role === 'manage';
+			try {
+				if (!managed) throw new Error('NOT_MANAGED');
+				shares += (
+					await useVaultStore().withProof(() => listItemGrants(e.id))
+				).length;
+			} catch {
+				unseen++;
+			}
+		}
+		const collections = leaving.filter(
+			(e) => items.orgMetas.get(e.id)?.collections.length
+		).length;
+		if (!shares && !collections && !unseen) return true;
+		return confirm({
+			title: t(
+				'bulk.moveLossTitle',
+				{ n: leaving.length },
+				leaving.length
+			),
+			description: [
+				t('bulk.moveLoss', { shares, collections }),
+				unseen ? t('bulk.moveLossUnseen', { n: unseen }, unseen) : '',
+			]
+				.filter(Boolean)
+				.join(' '),
+			confirmLabel: t('bulk.vault'),
+			cancelLabel: t('organize.cancel'),
+			status: 'danger',
+		});
+	}
+
 	async function apply(action: BulkAction, ids = props.ids) {
 		const list = ids.flatMap((id) => items.items.get(id) ?? []);
 		const collectionOrg = collections.value.find(
@@ -92,6 +143,7 @@
 				case 'vault':
 					return (
 						writable(e) &&
+						!e.deletedAt &&
 						e.vaultId !== action.vaultId &&
 						canWrite(items.vaults, action.vaultId)
 					);
@@ -116,6 +168,13 @@
 		const targets = list.filter(applies);
 		busy.value = true;
 		result.value = null;
+		if (
+			action.kind === 'vault' &&
+			!(await confirmMove(targets, action.vaultId))
+		) {
+			busy.value = false;
+			return;
+		}
 		let failed = 0;
 		let error = '';
 		// One after the other: the store's meta queue and the server's locks

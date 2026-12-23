@@ -1126,7 +1126,10 @@
 		"collectionAdd": "Add to collection",
 		"collectionRemove": "Remove from collection",
 		"failed": "{failed} of {total} items failed:",
-		"skipped": "{n} item does not fit this action and was skipped. | {n} items do not fit this action and were skipped."
+		"skipped": "{n} item does not fit this action and was skipped. | {n} items do not fit this action and were skipped.",
+		"moveLossTitle": "Move {n} item to another area? | Move {n} items to another area?",
+		"moveLoss": "The target does not belong to the same organisation. {shares} individual shares and the collection assignments of {collections} items are removed for good; moving them back does not restore them.",
+		"moveLossUnseen": "You cannot see the individual shares of {n} item; any it has are removed too. | You cannot see the individual shares of {n} items; any they have are removed too."
 	},
 	"duplicates": {
 		"nav": "Duplicates",
@@ -1148,12 +1151,22 @@
 			"kept": "{label} from “{title}” has another value and is kept in a section of its own."
 		},
 		"nothingNew": "The other items hold nothing that is missing here.",
-		"attachments": "Attachments are not copied: the attachments of {titles} stay with that item in the trash until you delete it for good.",
 		"mergedFrom": "From “{title}”",
 		"merge": "Merge",
 		"mergedDone": "Merged. The other items are in the trash.",
 		"mergedPartial": "Merged, but {n} item could not be moved to the trash. | Merged, but {n} items could not be moved to the trash.",
 		"open": "Open item",
-		"quoted": "“{title}”"
+		"quoted": "“{title}”",
+		"staysTitle": "These are not carried over. They stay with the item in the trash until you delete it for good:",
+		"stays": {
+			"title": "title",
+			"attachments": "attachments",
+			"tags": "tags",
+			"folder": "folder",
+			"favorite": "favorite",
+			"collections": "collections",
+			"extra": "further data"
+		},
+		"stale": "An item changed in the meantime. The preview was made again: please check it once more."
 	}
 }
