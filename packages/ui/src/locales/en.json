@@ -12,6 +12,7 @@
 		"sshFingerprint": "Fingerprint",
 		"sshPublic": "Public key",
 		"sshPrivate": "Private key",
+		"sshCertificate": "Certificate",
 		"passkey": "Passkey",
 		"passkeyRp": "Website",
 		"passkeyUser": "User name",

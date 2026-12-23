@@ -1,9 +1,11 @@
 <script setup lang="ts">
 	import type { FieldJs } from '@wirevault/core-wasm';
 	import SharedFieldView from '@wirevault/ui/FieldView.vue';
+	import SshCertificateStatus from './SshCertificateStatus.vue';
 	import SshExport from './SshExport.vue';
 
-	// The shared field view plus the web's SSH key export.
+	// The shared field view plus the web's SSH key export and certificate
+	// status.
 	defineProps<{
 		field: FieldJs;
 		label: string;
@@ -21,6 +23,12 @@
 		:leak="leak"
 		@copied="emit('copied')"
 	>
+		<template #ssh-certificate="{ ssh }">
+			<SshCertificateStatus
+				:certificate="ssh.certificate ?? ''"
+				:public-key="ssh.publicKey"
+			/>
+		</template>
 		<template #ssh-export="{ ssh }">
 			<SshExport :ssh="ssh" :title="title ?? ''" />
 		</template>

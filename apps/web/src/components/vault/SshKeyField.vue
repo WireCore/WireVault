@@ -12,6 +12,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import type { SshKey } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import SshCertificateStatus from './SshCertificateStatus.vue';
 
 	type Value = {
 		privateKey: string | null;
@@ -19,6 +20,8 @@
 		fingerprint: string;
 		keyType: string;
 		comment: string;
+		// An OpenSSH certificate of the key; absent when there is none.
+		certificate?: string;
 	};
 	const model = defineModel<Value>({ required: true });
 	// The id of the "required" note while this required field is empty.
@@ -52,6 +55,17 @@
 	const MAX_KEY_BYTES = 1024 * 1024;
 
 	const hasKey = computed(() => model.value.fingerprint !== '');
+
+	// A certificate belongs to its key: a new or replaced key drops it.
+	const certificate = computed({
+		get: () => model.value.certificate ?? '',
+		set: (text: string) => {
+			const key = { ...model.value };
+			delete key.certificate;
+			if (text.trim()) key.certificate = text;
+			model.value = key;
+		},
+	});
 
 	const fail = (e: unknown) => {
 		const code = e instanceof Error ? e.message : '';
@@ -159,6 +173,22 @@
 			<span v-if="converted" data-testid="ssh-converted">{{
 				t('editor.sshConverted', { format: converted })
 			}}</span>
+			<label class="text-sm font-medium">{{
+				t('editor.sshCertificate')
+			}}</label>
+			<Textarea
+				v-model="certificate"
+				data-testid="ssh-certificate-input"
+				:aria-label="t('editor.sshCertificate')"
+				placeholder="ssh-ed25519-cert-v01@openssh.com AAAA…"
+				autocomplete="off"
+				spellcheck="false"
+			/>
+			<SshCertificateStatus
+				v-if="certificate.trim()"
+				:certificate="certificate"
+				:public-key="model.publicKey"
+			/>
 			<Button
 				variant="secondary"
 				data-testid="ssh-replace"

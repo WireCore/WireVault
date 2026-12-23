@@ -332,6 +332,7 @@
 		"sshComment": "Kommentar",
 		"sshGenerate": "Neuen Schlüssel erzeugen",
 		"sshReplace": "Schlüssel ersetzen",
+		"sshCertificate": "OpenSSH-Zertifikat (optional)",
 		"sshPublicOnly": "Nur öffentlicher Schlüssel, dieser Eintrag enthält keinen privaten Schlüssel.",
 		"sshConverted": "Aus {format} umgewandelt.",
 		"sshGeneratingRsa": "Ein RSA-Schlüssel wird erzeugt, das kann einige Sekunden dauern.",
@@ -384,6 +385,16 @@
 			"regex": "Regulärer Ausdruck (ganze URL)",
 			"never": "Nie ausfüllen"
 		}
+	},
+	"sshCertificate": {
+		"validUntil": "Zertifikat gültig bis {date}",
+		"validForever": "Zertifikat ohne Ablaufdatum",
+		"principals": "Prinzipale: {principals}",
+		"expired": "Das Zertifikat ist am {date} abgelaufen. Der SSH-Agent bietet es nicht an.",
+		"notYetValid": "Das Zertifikat gilt erst ab {date}. Der SSH-Agent bietet es bis dahin nicht an.",
+		"otherKey": "Das Zertifikat gehört zu einem anderen Schlüssel. Der SSH-Agent bietet es nicht an.",
+		"hostCertificate": "Das ist ein Host-Zertifikat. Der SSH-Agent bietet es nicht an.",
+		"unreadable": "Das ist kein lesbares OpenSSH-Zertifikat. Der SSH-Agent bietet es nicht an."
 	},
 	"wifi": {
 		"showQr": "QR-Code zeigen",
