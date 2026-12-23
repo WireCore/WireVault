@@ -1,6 +1,7 @@
 import { createApp, reactive } from 'vue';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import type { Candidate } from '@@/utils/candidates';
+import type { Field } from '@@/utils/forms/detect';
 import type { PasskeyAsk } from '@@/utils/passkeys';
 import type { Offer } from '@@/utils/saving';
 import { i18n } from '@@/utils/i18n';
@@ -21,10 +22,10 @@ export type Hint = 'unseen' | 'copied';
 /// the passkey question (null: none); `enter` counts the requests to move
 /// the focus into the list or the generator (keyboard).
 export type View = {
-	field: HTMLInputElement | null;
+	field: Field | null;
 	candidates: Candidate[] | null;
 	generate: boolean;
-	hint: { field: HTMLInputElement; hints: readonly Hint[] } | null;
+	hint: { field: Field; hints: readonly Hint[] } | null;
 	offer: Offer | null;
 	passkey: PasskeyAsk | null;
 	enter: number;
@@ -51,12 +52,12 @@ export type MenuEvents = {
 export type Menu = {
 	// The overlay's element in the page, once mounted.
 	readonly host: HTMLElement | undefined;
-	show(field: HTMLInputElement): void;
+	show(field: Field): void;
 	list(candidates: Candidate[]): void;
 	generator(): void;
 	// The focus into the list or the generator, once shown.
 	enter(): void;
-	hint(field: HTMLInputElement, hints: readonly Hint[]): void;
+	hint(field: Field, hints: readonly Hint[]): void;
 	// The list or the generator closed, the icon stays.
 	close(): void;
 	hide(): void;

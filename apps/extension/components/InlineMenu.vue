@@ -190,7 +190,9 @@
 					t(
 						asking.downgrade === 'regex'
 							? 'menu.downgradeRegex'
-							: 'menu.downgrade',
+							: asking.downgrade === 'http'
+								? 'menu.insecure'
+								: 'menu.downgrade',
 						{ title: asking.title }
 					)
 				}}</Alert>

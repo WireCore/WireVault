@@ -171,11 +171,12 @@ export default defineConfig({
 			gecko_android: { strict_min_version: '142.0' },
 		},
 		action: { default_title: 'WireVault' },
-		// Fills the sign-in form of the page (utils/forms/fill.ts).
+		// Fills the sign-in, card or address form of the page
+		// (utils/forms/fill.ts).
 		commands: {
 			'fill-login': {
 				suggested_key: { default: 'Ctrl+Shift+L' },
-				description: 'Fill the sign-in form',
+				description: 'Fill the sign-in, card or address form',
 			},
 		},
 	}),
