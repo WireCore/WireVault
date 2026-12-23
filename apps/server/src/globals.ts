@@ -32,6 +32,16 @@ export const HIBP_MODE = hibpMode as (typeof HIBP_MODES)[number];
 export const HIBP_CACHE_MAX_BYTES =
 	Number(process.env.HIBP_CACHE_MAX_BYTES) || 50 * 1024 * 1024;
 export const HIBP_DATA_DIR = process.env.HIBP_DATA_DIR || '/data/hibp';
+// 2FA hints: `online` loads the public list from api.2fa.directory once a
+// day, `off` never connects (air-gapped instances) and serves an empty list.
+const TFA_MODES = ['online', 'off'] as const;
+const tfaMode = process.env.TWOFACTOR_DIRECTORY || 'online';
+if (!(TFA_MODES as readonly string[]).includes(tfaMode)) {
+	envProblems.push(
+		`TWOFACTOR_DIRECTORY must be one of ${TFA_MODES.join(', ')}, got "${tfaMode}"`
+	);
+}
+export const TWOFACTOR_DIRECTORY = tfaMode as (typeof TFA_MODES)[number];
 // Directory of the built web app (`apps/web/dist`). Empty: the server serves
 // no web app.
 export const WEB_ROOT = process.env.WEB_ROOT || '';
