@@ -264,6 +264,13 @@ For secrets, `<NAME>_FILE` names a file whose trimmed content is the value; if
 both are set the file wins. An unreadable or empty file aborts the start, and
 the log names the file, never its content.
 
+**Rotating `BETTER_AUTH_SECRET`.** It signs sessions and also encrypts what the
+server must read back: two-factor (TOTP) secrets and SIEM webhook secrets.
+Changing it signs everyone out, makes the stored TOTP secrets unreadable (users
+set up their second factor again, an admin can reset it, see section 3) and
+makes webhook secrets unreadable (delete and add the webhooks again). Vault
+data is not affected: it never depends on this secret.
+
 **File store.** Send files and attachments are stored as ciphertext under
 random names (UUIDs), never under their file names. With `fs` (the default)
 they lie in the `files` volume, which the image prepares for its `node` user;
@@ -415,10 +422,26 @@ Set the mode in `.env` (`HIBP_MODE=offline`) and run `docker compose up -d`.
 - The server sets its own CSP and HSTS headers; do not override them in your
   proxy.
 - No telemetry: the only outgoing connections are the optional leak-check
-  request (`online` mode, hash prefix only) and your SMTP server. The Prisma
+  request (`online` mode, hash prefix only), the daily 2FA list (see below), the SIEM webhooks you add and your SMTP server. The Prisma
   CLI that migrates at start has its update checkpoint and npm its update
   notifier disabled in the image (`CHECKPOINT_DISABLE=1`,
   `NPM_CONFIG_UPDATE_NOTIFIER=false`).
+- **Security mails** (need SMTP, see section 3): to the account on a sign-in
+  from a new device (a browser, app and system family and a network, /24 or
+  /64, that the account has not used in 90 days; the first sign-in sends
+  nothing), when a client reports an export (no content, `POST
+/api/v1/audit/export`), and after five failed key proofs within 15
+  minutes. The same mail goes out at most once an hour. Each account can switch
+  off the first two in its settings, the third is always on. The server keeps
+  only hashes of the device and network it compared, for 90 days. The mails
+  carry no vault or item data.
+- **Emergency access** needs SMTP: without it the owner could not hear of a
+  request during the waiting period, so invitations are refused (`EM-MAIL`).
+  The waiting period is enforced by the server, not by the cryptography, see
+  [CLIENT.md](CLIENT.md#emergency-access).
+- **2FA hints** load a public list from `api.2fa.directory` once a day (the
+  second outgoing connection besides the leak check); `TWOFACTOR_DIRECTORY=off`
+  stops it.
 - Emergency 2FA reset: `reset-2fa.js`, see section 3.
 - Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
 

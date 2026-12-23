@@ -6,9 +6,12 @@ keys, recovery; 1b: vaults, items, folders, sync; 1c: second factor, vault
 health, export and import; 2a: organisations; 2b: teams and rotation; 2c:
 account recovery and key changes; 2c2: the provisioner; 2d: types,
 collections, sessions and export; 2e: WireCloud mode; 3: the browser
-extension) and has been played
-through in the browser; it is not a statement of intent. Sharing with other users happens only inside
-organisations (see [Organisations (2a)](#organisations-2a)).
+extension; 4: the desktop app; 5: CLI, service accounts and MCP; 6: files, Send,
+sharing, emergency access and more) and has been played
+through in the browser; it is not a statement of intent. Sharing with other users happens inside
+organisations (see [Organisations (2a)](#organisations-2a)), per item and with
+an emergency contact (see [Files, Send, sharing and emergency access (6)](#files-send-sharing-and-emergency-access-6)).
+A Send is for people without an account.
 
 Sources: `crates/core` (formats and flows, the single implementation of every
 cryptographic step; the web app uses it as WebAssembly), `apps/server/src`
@@ -4554,6 +4557,61 @@ EM-LIM`), one per address and person (`409 EM-EX`), never the own address
   cryptography. The sealed wraps are on the server from the upload on; a
   compromised server could hand them out early (as with Bitwarden).
 
+### Security mails and the export notice
+
+Mails to the account itself (needs SMTP; without it nothing is sent):
+
+| Trigger                                                                      | Switch off  |
+| ---------------------------------------------------------------------------- | ----------- |
+| Sign-in from a new device: device family and network both unseen for 90 days | `newDevice` |
+| A client reported an export                                                  | `export`    |
+| Five failed key proofs (`K-PF`) within 15 minutes                            | never       |
+
+- **Device family** is the client app (if any), browser and operating system
+  without versions; **network** is the IPv4 /24 or IPv6 /64. The first
+  sign-in of an account sends nothing. The server keeps only a hash of each
+  (per account, 90 days), never the raw values.
+- The same mail goes out at most once an hour per account; a failed send gives
+  the slot back and never fails the action.
+- `GET /api/v1/account/security-mails` answers `{ newDevice, export }`
+  (booleans, default `true`); `PUT` with any of the two sets them.
+- **Export notice:** before it hands a file to the user, a client (the web
+  app's exports of encrypted JSON, ZIP with attachments, CSV and SSH private
+  keys; the desktop app uses the same pages) calls `POST /api/v1/audit/export`
+  without a body. The server records the audit event `user.export`
+  (no content), mails the owner unless switched off and answers `204` without
+  waiting for the mail. Rate limit 10 per minute. A client sends it
+  best-effort (a failure never blocks the export). The server cannot see what
+  was exported, only that the client said so.
+
+### SIEM webhooks
+
+Audit events go to an `https` endpoint, signed. Scope: an organisation
+(owners and admins) or the instance (instance admin, not in
+`AUTH_MODE=wirecloud`). Payload, signature check, retries and the
+`WEBHOOK_ALLOW_PRIVATE` rule are described for operators in
+[docs/self-hosting.md](self-hosting.md#13-siem-webhooks).
+
+| Method | Path                                    | Answer                                                                               |
+| ------ | --------------------------------------- | ------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/orgs/:orgId/webhooks`          | `200 [Webhook]` with the last 20 deliveries each; never the secret                   |
+| POST   | `/api/v1/orgs/:orgId/webhooks`          | `{ url }` (at most 2048 characters); fresh session; `201 Webhook` with `secret` once |
+| PATCH  | `/api/v1/orgs/:orgId/webhooks/:id`      | `{ enabled }`; fresh session; `204` (switching on resets `failingSince`)             |
+| DELETE | `/api/v1/orgs/:orgId/webhooks/:id`      | fresh session; `204`                                                                 |
+| POST   | `/api/v1/orgs/:orgId/webhooks/:id/test` | `200 Delivery` of a `webhook.test` event sent at once; 10 per minute                 |
+| \*     | `/api/v1/admin/webhooks[/:id[/test]]`   | the same for the instance, instance admin                                            |
+
+`Webhook` is `{ id, url, enabled, failingSince, createdAt, deliveries }`,
+`Delivery` is `{ id, kind, state: pending | done | failed, attempts, status,
+error, lastAt, nextAt, createdAt }`. At most five webhooks per scope
+(`409 WH-LIM`). The URL is checked when it is added and again at every
+delivery: `400 WH-URL` (not `https`, credentials in the URL, not a URL),
+`WH-PORT` (a port other than 443 or 1024 to 65535), `WH-DNS` (the name does
+not resolve), `WH-PRIV` (a private, loopback, link-local or otherwise
+non-public address); `404 WH-NF`. Audit actions: `webhook.create`,
+`webhook.update`, `webhook.delete` and `webhook.disable` (the server switched
+it off after three days of failures and mailed the admins).
+
 ## Endpoints
 
 Organisation, member and invitation management is the better-auth
@@ -4816,6 +4874,10 @@ requests per minute and user.
 | `EM-SELF`               | 403                | Nobody is their own emergency contact                                                                                                                                              |
 | `EM-STATE`              | 409                | The emergency contact is not in a state for this step (see [Emergency access](#emergency-access))                                                                                  |
 | `EM-MAIL`               | 409                | Emergency access needs mail (SMTP): the owner must hear of a request during the wait                                                                                               |
+| `WH-NF`                 | 404                | No such webhook in this scope                                                                                                                                                      |
+| `WH-URL`, `WH-PORT`     | 400                | Webhook URL refused: not `https`, credentials in it, not a URL, or a port outside 443 and 1024 to 65535                                                                            |
+| `WH-DNS`, `WH-PRIV`     | 400                | Webhook target does not resolve, or resolves to a private, loopback, link-local or otherwise non-public address                                                                    |
+| `WH-LIM`                | 409                | The scope has five webhooks already                                                                                                                                                |
 | `INTERNAL`              | 500                | Unexpected; no details on the wire                                                                                                                                                 |
 
 Client-side errors of the core, worth mapping to the user: `Decrypt` (wrong

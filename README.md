@@ -22,6 +22,9 @@ The design is in [BAUPLAN.md](BAUPLAN.md).
 - Browser extension for Chrome, Edge and Firefox: connects through the web app, fills logins after a click or shortcut, saves new and changed logins, generates passwords and stores passkeys in the vault. See [apps/extension/README.md](apps/extension/README.md).
 - Desktop app for Windows, Linux and macOS: connects through the web app, works offline with merged edits, and adds an SSH agent, a local socket for other programs, unlocking of the browser extension and Windows Hello. See [docs/desktop.md](docs/desktop.md).
 - WireCloud mode (`AUTH_MODE=wirecloud`): sign-in through WireCloud, companies as managed organisations with their roles and teams, revocations and suspensions from WireCloud's events (access is taken, data stays), and the plan's limits on vaults, items and members. Set-up in [docs/wirecloud.md](docs/wirecloud.md).
+- Files and sharing: attachments on items (own key per file, file store on disk or S3), Send and Reverse Send (text or file through a link whose key stays in the URL fragment, with expiry, view limit and password), sharing a single item with a person or team, and emergency access (view or takeover after a waiting period).
+- More types and import: server, database, Wi-Fi, license, certificate and kubeconfig items; import of 1Password `.1pux` and KeePass KDBX 4; SSH certificates in the desktop and CLI agent.
+- Housekeeping: duplicate finder and bulk actions, reminders for expiring and long unedited items, 2FA hints, autofill of cards and addresses in the extension, security mails (new device, export, failed key proofs) and signed SIEM webhooks.
 - Self-hosting with Docker Compose, MariaDB and optional Caddy for HTTPS.
 
 The protocol for clients (formats, KDF bounds, flows, endpoints) is in [docs/CLIENT.md](docs/CLIENT.md).
