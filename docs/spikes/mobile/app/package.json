@@ -1,0 +1,29 @@
+{
+	"name": "wv-spike",
+	"version": "0.1.0",
+	"private": true,
+	"main": "index.js",
+	"scripts": {
+		"start": "expo start --port 8087"
+	},
+	"dependencies": {
+		"@ubjs/core": "0.31.0-8",
+		"@ubjs/react-native": "0.31.0-8",
+		"@zxcvbn-ts/core": "^4.3.0",
+		"@zxcvbn-ts/language-common": "^4.2.0",
+		"@zxcvbn-ts/language-de": "^4.1.2",
+		"@zxcvbn-ts/language-en": "^4.1.2",
+		"expo": "~58.1.5",
+		"pinia": "^4.1.0",
+		"react": "19.3.0",
+		"react-native": "0.88.2",
+		"uuid": "^14.0.3",
+		"vue": "^3.5.47",
+		"wv-spike-core": "file:./modules/core"
+	},
+	"devDependencies": {
+		"@types/react": "~19.3.0",
+		"typescript": "~6.0.3",
+		"uniffi-bindgen-react-native": "0.31.0-8"
+	}
+}

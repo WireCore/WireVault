@@ -1,0 +1,5 @@
+rust:
+    directory: rust
+    manifestPath: Cargo.toml
+jsi2:
+    androidTargets: [arm64-v8a, x86_64]

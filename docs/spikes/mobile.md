@@ -1,6 +1,6 @@
 # Mobile app spike (Phase 8, Task 1)
 
-Whether and how the React Native (Expo) app gets the Rust core, builds its Android dev build and is tested, measured before the app is built. The spike was a throwaway Expo SDK 58 app (`tmp/spike/app`, git-ignored, not kept): a mini crate `wv_spike` (one uniffi function over `wirevault_core::crypto::derive_key`) as a React Native library in `modules/core`, a local Expo module in Kotlin (`modules/autofill`: autofill service and credential provider stubs), and a screen that runs Argon2id, the `session` store of `packages/client` under Pinia and a few platform probes. Only this document, `.docker/mobile/Dockerfile` and `scripts/mobile/` are kept; the `wirevault_mobile_dev` service lives in the main checkout's local `docker-compose.override.yml`.
+Whether and how the React Native (Expo) app gets the Rust core, builds its Android dev build and is tested, measured before the app is built. The spike was a throwaway Expo SDK 58 app (`tmp/spike/app`, git-ignored; its source files are kept as a reference in [`mobile/`](mobile/README.md), with the steps to run it again): a mini crate `wv_spike` (one uniffi function over `wirevault_core::crypto::derive_key`) as a React Native library in `modules/core`, a local Expo module in Kotlin (`modules/autofill`: autofill service and credential provider stubs), and a screen that runs Argon2id, the `session` store of `packages/client` under Pinia and a few platform probes. Kept: this document, the reference files in `docs/spikes/mobile/`, `.docker/mobile/Dockerfile` and `scripts/mobile/`; the `wirevault_mobile_dev` service lives in the main checkout's local `docker-compose.override.yml`.
 
 Setup:
 
@@ -25,7 +25,7 @@ Nothing found blocks the plan: Rust reaches React Native and the Windows Gradle 
 
 ## 1. Mobile container
 
-**Answer:** `.docker/mobile/Dockerfile` builds on the dev image (`wirevault-wirevault_dev`, build it first) and adds `unzip`, OpenJDK 17 (Maestro), the Linux NDK r27b = 27.1.12297006 (the version Windows has and React Native 0.88 asks for, SHA-256 checked), Maestro 2.14.0 (SHA-256 checked, analytics off), the Rust targets `aarch64-linux-android` and `x86_64-linux-android` and `cargo-ndk` 4.1.2. The service in the main checkout's `docker-compose.override.yml` (not versioned):
+**Answer:** `.docker/mobile/Dockerfile` builds on the dev image (`wirevault-wirevault_dev`, build it first) and adds `unzip`, `procps`, OpenJDK 17 (Maestro), the Linux NDK r27b = 27.1.12297006 (the version Windows has and React Native 0.88 asks for, SHA-256 checked), Maestro 2.14.0 (SHA-256 checked, analytics off), the Rust targets `aarch64-linux-android` and `x86_64-linux-android` `cargo-ndk` 4.1.2 and the uniffi-bindgen-react-native CLI 0.31.0-8, prebuilt as `ubrn` (without its wasm feature), so no build compiles it inside the 4 GiB container. The service in the main checkout's `docker-compose.override.yml` (not versioned):
 
 ```yaml
 services:
@@ -61,12 +61,12 @@ No `depends_on`: `docker compose up -d --no-deps wirevault_mobile_dev` never tou
 
 **Evidence:**
 
-- `docker compose build wirevault_mobile_dev` (through `heavy`): 3 min 40 s; image 4.32 GB on Docker Desktop's disk (C:), the container's writable layer 0.44 GB after the spike.
+- `docker compose build wirevault_mobile_dev` (through `heavy`): 3 min 40 s; image 4.32 GB on Docker Desktop's disk (C:), the container's writable layer 0.44 GB after the spike. With the prebuilt ubrn CLI (and `procps`) the cold image build takes 8 min 48 s (the CLI compiles in about 5 min of it, outside the container's 4 GiB limit), image 4.34 GB.
 - In the container: `Pkg.Revision = 27.1.12297006`, `rustup target list --installed` gives `aarch64-linux-android`, `wasm32-unknown-unknown`, `x86_64-linux-android`, `x86_64-unknown-linux-gnu`; `cargo ndk --version` 4.1.2; `openjdk 17.0.21.1`; `maestro --version` 2.14.0.
-- Memory (`docker stats` every 5 s): the first `ubrn build` (the ubrn CLI from source plus `wirevault-core` for two ABIs, `CARGO_BUILD_JOBS=4`) reached 3.99 GiB of 4 GiB; `docker stats` counts page cache, and the build did not fail. Lowest `MemAvailable` in WSL during the spike: 3.6 GiB (with the other strand busy).
+- Memory (`docker stats` every 5 s): the first `ubrn build` of the spike (the ubrn CLI from source, before it moved into the image, plus `wirevault-core` for two ABIs, `CARGO_BUILD_JOBS=4`) reached 3.99 GiB of 4 GiB; `docker stats` counts page cache, and the build did not fail. Lowest `MemAvailable` in WSL during the spike: 3.6 GiB (with the other strand busy).
 - Disk: `cargo_target_mobile` 2.0 GB after the spike, the shared `cargo_registry` 1.1 GB; the spike's `node_modules` 430 MB on the WSL disk.
 
-**Entscheidung:** Der Mobile-Container bleibt bei `mem_limit: 4g` und `CARGO_BUILD_JOBS=4`; schwere Schritte darin laufen nur über `heavy`, Ports 8087 (Metro) und 8088 (Server), eigenes Target-Volume `cargo_target_mobile`, Start mit `docker compose up -d --no-deps wirevault_mobile_dev`.
+**Entscheidung:** Der Mobile-Container bleibt bei `mem_limit: 4g` und `CARGO_BUILD_JOBS=4`; schwere Schritte darin laufen nur über `heavy`, Ports 8087 (Metro) und 8088 (Server), eigenes Target-Volume `cargo_target_mobile`, Start mit `docker compose up -d --no-deps wirevault_mobile_dev`; die ubrn-CLI ist im Image vorgebaut (`ubrn`), ein erster `ubrn build` kompiliert sie also nicht mehr im Container.
 
 ## 2. Rust to React Native
 
@@ -75,7 +75,7 @@ No `depends_on`: `docker compose up -d --no-deps wirevault_mobile_dev` never tou
 **Evidence:**
 
 - The library: `modules/core/package.json` with `name`, `react-native: ./src/index.tsx`, `repository` (required by ubrn) and `codegenConfig.android.javaPackageName`; `ubrn.config.yaml` with `rust.directory`, `rust.manifestPath` and `jsi2.androidTargets: [arm64-v8a, x86_64]`. The crate: `crate-type = ["lib", "cdylib"]`, `uniffi = "=0.31"`, `wirevault-core` by path.
-- Build in the container (through `heavy`): `CARGO_TARGET_DIR=/workspace/target/spike ../../node_modules/.bin/ubrn build jsi2 android --release --and-generate`. First run 4 min 37 s (about 3 min of it compiling the ubrn CLI itself, which `bin/cli.cjs` does with `cargo run` on first use; it lands in `CARGO_TARGET_DIR`), then `arm64-v8a` 46 s and `x86_64` 34 s for the crate with `wirevault-core`. A rebuild after changing the crate: 3.5 s. ubrn passes `-Wl,-z,max-page-size=16384` (16 KB pages for Android 15+) and a soname.
+- Build in the container (through `heavy`): `CARGO_TARGET_DIR=/workspace/target/spike ../../node_modules/.bin/ubrn build jsi2 android --release --and-generate`. First run 4 min 37 s (about 3 min of it compiling the ubrn CLI itself, which the npm package's `bin/cli.cjs` does with `cargo run` on first use; the image now ships it prebuilt as `ubrn`, see question 1), then `arm64-v8a` 46 s and `x86_64` 34 s for the crate with `wirevault-core`. A rebuild after changing the crate: 3.5 s. The image's prebuilt `ubrn` regenerates byte-identical TypeScript (`diff -r` of `src/` empty) in 1.8 s. ubrn passes `-Wl,-z,max-page-size=16384` (16 KB pages for Android 15+) and a soname.
 - Output: `libwv_spike.so` 1.0 MB (arm64) / 0.92 MB (x86_64) unstripped, 0.72 MB stripped in the APK; `src/generated/*.ts`, `src/index.tsx` (imports `@ubjs/react-native`, throws if it is missing). The app needs `@ubjs/react-native` and `@ubjs/core` as **direct** dependencies (autolinking reads only the app's `package.json`). The generated TypeScript is not formatted ("No prettier found").
 - The generated `android/build.gradle` declares an AGP 8.7.2 `buildscript` classpath; the app's AGP 9.2.1 build accepts it.
 - Argon2id with the core's defaults (`m = 65536`, `t = 3`, `p = 1`), password and salt of `crates/core/tests/vectors/crypto-v1.json`, on the emulator (x86_64 guest on the Windows host), release build of the crate, first value a warm-up:
@@ -86,7 +86,7 @@ No `depends_on`: `docker compose up -d --no-deps wirevault_mobile_dev` never tou
     | same, second run                  | same                         | 294, 242, 244, 245, 231, 211 | blocked, 1.47 s                                       |
     | `argon2idVectorAsync(5)` (thread) | same                         | 261, 249, 264, 218, 218, 211 | free: a 10 ms `setInterval` ticked 86 times in 1.43 s |
 
-    The async variant is an `#[uniffi::export] async fn` that runs the work on a `std::thread` and resolves through a `Waker`; the player delivers the wake-up back on the JS thread. The emulator is an x86_64 guest on a desktop CPU; a mid-range phone will be slower (the web spike measured about 230 ms in desktop browsers).
+    The async variant (`mobile/app/modules/core/rust/src/lib.rs`) is an `#[uniffi::export] async fn` that runs the work on a `std::thread` and resolves through a `Waker`; the player delivers the wake-up back on the JS thread. The emulator is an x86_64 guest on a desktop CPU; a mid-range phone will be slower (the web spike measured about 230 ms in desktop browsers).
 
 **Entscheidung:** `crates/core-native` wird mit der `jsi2`-Variante von uniffi-bindgen-react-native 0.31.0-8 gebaut (`cdylib`, `uniffi = "=0.31"`, App mit `@ubjs/react-native` und `@ubjs/core` 0.31.0-8 als direkte Abhängigkeiten); `dispatch` wird als `async fn` exportiert, die auf einem eigenen Thread rechnet, damit Argon2id und Anhänge den JS-Thread nie blockieren.
 
@@ -99,7 +99,7 @@ No `depends_on`: `docker compose up -d --no-deps wirevault_mobile_dev` never tou
 | Step                                                                                                                                   | Time       | Memory          |
 | -------------------------------------------------------------------------------------------------------------------------------------- | ---------- | --------------- |
 | `scripts/mobile/sync-windows.sh tmp/spike/app`                                                                                         | 0.7 s      | –               |
-| `npm install` on Windows (500 packages)                                                                                                | 12 s       | –               |
+| `npm install` on Windows (500 packages, lockfile from the container)                                                                   | 12 s       | –               |
 | `npx expo prebuild --platform android --no-install` (`CI=1`)                                                                           | 2 s        | –               |
 | `gradlew assembleDebug -PreactNativeArchitectures=x86_64`, cold (the Gradle cache on Windows already held downloads of other projects) | 3 min 12 s | 8.0–8.5 GB peak |
 | same after changing only JS or the `.so`                                                                                               | 8 s        | –               |
@@ -110,8 +110,10 @@ No `depends_on`: `docker compose up -d --no-deps wirevault_mobile_dev` never tou
 - The debug build asks Metro on `10.0.2.2:<port>` on the emulator (Windows' localhost), so the port is baked in with `-PreactNativeDevServerPort=8087`; Docker Desktop publishes 8087 on Windows' localhost. A first build without it showed "Unable to load script".
 - Gradle runs on Windows' memory (64 GB, about 25 GB free), not WSL's; it does not need the `heavy` lock, but the Rust build before it does.
 - Windows folder after the spike: 2.9 GB (`node_modules`, `android/` build output).
+- Gradle runs with `-Pandroid.builder.sdkDownload=false`: AGP would otherwise install a missing platform, build-tools or NDK into the Windows SDK. With it, a version bump fails the build with a message instead; only the Gradle cache may grow.
+- Lockfile: `sync-windows.sh` never overwrites or deletes `package-lock.json` in the Windows folder. The first `npm install` there writes it; later runs install the locked versions and only resolve what `package.json` changed. It is a Windows-local lock, not the monorepo's root lock: T5 pins the native packages (`expo*`, `react-native*`, `@ubjs/*`) to exact versions in `apps/mobile/package.json`, so the native code Gradle builds and the JS Metro bundles in the container come from the same versions. `@wirevault/*` packages and `workspace:` specs are removed from `dependencies`, `devDependencies` and `peerDependencies` of the copy.
 
-**Entscheidung:** Gradle, Emulator und adb laufen unter Windows in `C:\Projekte\Wirecore\WireVault-mobile`; der Weg ist `scripts/mobile/android.sh build` (Sync, `npm install`, `expo prebuild`, `assembleDebug` nur für x86_64 mit `reactNativeDevServerPort=8087`) und `scripts/mobile/android.sh install`; Rust wird vorher im Container gebaut.
+**Entscheidung:** Gradle, Emulator und adb laufen unter Windows in `C:\Projekte\Wirecore\WireVault-mobile`; der Weg ist `scripts/mobile/android.sh build` (Sync, `npm install`, `expo prebuild`, `assembleDebug` nur für x86_64 mit `reactNativeDevServerPort=8087`) und `scripts/mobile/android.sh install`; Gradle lädt nie SDK-Teile nach (`android.builder.sdkDownload=false`), die Lockdatei bleibt unter Windows; Rust wird vorher im Container gebaut.
 
 ## 4. Pinia stores under Hermes
 
@@ -159,7 +161,7 @@ What `packages/client` needs and the seam it gets:
 
 ## 6. WireLayer Native
 
-**Answer:** compared the 39 `M-*.dc.html` boards (structure, roles, ARIA labels, texts) with the components of `@wirecore/wirelayer-native` 0.13.2. Covered: `BottomNavigation` (5 items with badge), `PageHeader` (back, actions), `SearchField`, `Input`/`PasswordInput`/`Textarea`/`Field`, `Select`, `Switch` (label and description), `SegmentedControl`, `Slider`, `ChipGroup`, `Avatar`/`Persona`, `Badge`, `Banner`, `Alert`, `EmptyState`, `Drawer` (`placement="bottom"` as sheet) and `Dialog`, `Countdown`/`RingProgress` (TOTP), `Progress`/`MeterGroup` (strength), `Timeline` (history), `Stepper`, `SelectionCard`/`RadioGroup` (conflict), `Toast`, `Spinner`, `QrCode`.
+**Answer:** compared the 39 `M-*.dc.html` boards of the design folder (the acceptance list is these 39; the plan's "40" is off by one) (structure, roles, ARIA labels, texts) with the components of `@wirecore/wirelayer-native` 0.13.2. Covered: `BottomNavigation` (5 items with badge), `PageHeader` (back, actions), `SearchField`, `Input`/`PasswordInput`/`Textarea`/`Field`, `Select`, `Switch` (label and description), `SegmentedControl`, `Slider`, `ChipGroup`, `Avatar`/`Persona`, `Badge`, `Banner`, `Alert`, `EmptyState`, `Drawer` (`placement="bottom"` as sheet) and `Dialog`, `Countdown`/`RingProgress` (TOTP), `Progress`/`MeterGroup` (strength), `Timeline` (history), `Stepper`, `SelectionCard`/`RadioGroup` (conflict), `Toast`, `Spinner`, `QrCode`.
 
 Missing (written to `WIRELAYER-LUECKEN.md` in the main checkout):
 
@@ -175,7 +177,7 @@ Not WireLayer's job: the camera view with the scan frame and torch (M-QR, `expo-
 
 ## 7. Autofill and passkeys
 
-**Answer:** both run as a local Expo module (`modules/<name>/` with `expo-module.config.json`, `android/build.gradle` with `expo-module-gradle-plugin` and a `version`, a library `AndroidManifest.xml` whose services merge into the app). The spike module `modules/autofill` built in the same Gradle run:
+**Answer:** both run as a local Expo module (`modules/<name>/` with `expo-module.config.json`, `android/build.gradle` with `expo-module-gradle-plugin` and a `version`, a library `AndroidManifest.xml` whose services merge into the app). The spike module [`mobile/app/modules/autofill`](mobile/app/modules/autofill) built in the same Gradle run:
 
 - `WvAutofillService` (`BIND_AUTOFILL_SERVICE`, `@xml/autofill_service`): walks the `AssistStructure`, collects password and username fields and `webDomain`, and answers with one **authenticated** response (`FillResponse.setAuthentication` with a `PendingIntent` to the app). Set as the emulator's service (`settings put secure autofill_service …`), focusing a password field logged `WvAutofill: fill request app=net.wirecore.wirevault.spike webDomain=null fields=1` and showed the "WV Spike: …" suggestion (screenshot in the run). The system also attaches the credential manager as secondary provider (`AutofillSession: Primary service component name: … WvAutofillService, secondary … CredentialAutofillService`).
 - `WvCredentialService` (`androidx.credentials:credentials:1.5.0`, `CredentialProviderService`, `BIND_CREDENTIAL_PROVIDER_SERVICE`, capabilities password and public key) is registered (`dumpsys package` lists it under `android.service.credentials.CredentialProviderService`). Enabling it in the system settings and a real `get` request (Chrome and a WebAuthn page) were not tried.
@@ -193,8 +195,9 @@ How the service gets the unlocked key: the service runs in the app's process but
 **Evidence:**
 
 - From the container, ports 5037 and 5555 on `host.docker.internal` are open (with `host-gateway`; without the `extra_hosts` entry the name does not resolve in the Compose container).
+- Flows: [`mobile/e2e/flow.yaml`](mobile/e2e/flow.yaml), [`mobile/e2e/autofill.yaml`](mobile/e2e/autofill.yaml).
 - `maestro --host host.docker.internal hierarchy` printed the emulator's view tree in 9.8 s.
-- `maestro --host host.docker.internal test flow.yaml`: launch, Argon2id sync and async (asserts the vector key), four store changes, the `expo/fetch` stream: 16 steps, all `COMPLETED`, 35 s wall time. React Native's `testID` is Maestro's `id`. `takeScreenshot` writes below `~/.maestro/tests/<run>/` (absolute paths are refused).
+- `maestro --host host.docker.internal test flow.yaml`: launch, Argon2id sync and async (asserts the vector key), four store changes, the `expo/fetch` stream: 16 steps, all `COMPLETED`, 35 s wall time; again after the layout change of the reference app (17 steps, a `scrollUntilVisible` added), 40 s, Argon2id 201–330 ms per run. React Native's `testID` is Maestro's `id`. `takeScreenshot` writes below `~/.maestro/tests/<run>/` (absolute paths are refused).
 - Appium was not needed (the order was Maestro first).
 
 **Entscheidung:** E2E läuft mit Maestro 2.14.0 im Mobile-Container gegen den adb-Server unter Windows: `maestro --host host.docker.internal test <flows>`, immer über `heavy`; Flows referenzieren `testID`s.
@@ -211,25 +214,31 @@ How the service gets the unlocked key: the service runs in the app's process but
 
 ## Commands
 
+The paths under `apps/mobile` exist from the task named in each comment; before that, run the spike under `tmp/spike` ([mobile/README.md](mobile/README.md)).
+
 ```bash
-# Image and container (from the main checkout, heavy for the build)
+# Image and container (from the main checkout, heavy for the build) — exists now
 cd /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault
 .superpowers/sdd/heavy docker compose build wirevault_mobile_dev
 docker compose up -d --no-deps wirevault_mobile_dev
 
-# Native libraries (container, heavy), in the library directory
+# Native libraries (container, heavy) — apps/mobile/modules/core from Task 3
 .superpowers/sdd/heavy docker compose exec -T wirevault_mobile_dev sh -c \
-  'cd /workspace/apps/mobile/modules/core && npx ubrn build jsi2 android --release --and-generate'
+  'cd /workspace/apps/mobile/modules/core && ubrn build jsi2 android --release --and-generate'
 
-# Metro on 8087 (container)
+# Metro on 8087 (container) — apps/mobile from Task 5
 docker exec -d wirevault_mobile_dev sh -c 'cd /workspace/apps/mobile && exec npx expo start --port 8087 > /workspace/tmp/metro.log 2>&1'
+docker exec wirevault_mobile_dev pkill -f 'expo start'   # stop it
 
-# Windows: emulator, dev build, install (WSL, not in the container)
-scripts/mobile/android.sh emulator
-scripts/mobile/android.sh build      # sync, npm install, prebuild, assembleDebug
+# Windows: emulator, dev build, install (WSL, not in the container) — scripts exist now,
+# the default app dir apps/mobile from Task 5 (pass tmp/spike/app before)
+scripts/mobile/android.sh emulator   # starts the AVD unless ANDROID_SERIAL (emulator-5554) is up; 3 + 5 min timeouts
+scripts/mobile/android.sh build      # sync, npm install, prebuild, assembleDebug (sdkDownload=false)
 scripts/mobile/android.sh install    # adb install, adb reverse 8087 and 8088
 
-# E2E (container, heavy)
+# E2E (container, heavy) — apps/mobile/e2e from Task 6
 .superpowers/sdd/heavy docker compose exec -T wirevault_mobile_dev sh -c \
   'cd /workspace/apps/mobile/e2e && maestro --host host.docker.internal test .'
 ```
+
+`scripts/mobile/android.sh` takes the Windows paths from `WV_ANDROID_SDK`, `WV_JAVA_HOME` and `WV_WIN_DIR` (defaults: this machine's SDK, Android Studio's JBR, `C:\Projekte\Wirecore\WireVault-mobile`) and the device from `ANDROID_SERIAL`.
