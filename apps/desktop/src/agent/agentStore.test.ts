@@ -36,7 +36,8 @@ function item(
 	id: string,
 	keyType: string,
 	privateKey: string | null,
-	deletedAt: string | null = null
+	deletedAt: string | null = null,
+	certificate?: string
 ): DecryptedItem {
 	return {
 		id,
@@ -64,6 +65,9 @@ function item(
 								fingerprint: `SHA256:${id}`,
 								keyType,
 								comment: '',
+								...(certificate === undefined
+									? {}
+									: { certificate }),
 							},
 						},
 						{
@@ -111,7 +115,14 @@ function unlock() {
 	items.items = new Map(
 		[
 			item('ed', 'ssh-ed25519', PLAIN),
-			item('rsa', 'ssh-rsa', PLAIN),
+			item(
+				'rsa',
+				'ssh-rsa',
+				PLAIN,
+				null,
+				' ssh-rsa-cert-v01@openssh.com AAAArsa\n'
+			),
+			item('blank', 'ssh-ed25519', PLAIN, null, ' \n'),
 			item('enc', 'ssh-ed25519', ENCRYPTED),
 			item('dsa', 'ssh-dss', PLAIN),
 			item('sk', 'sk-ssh-ed25519@openssh.com', PLAIN),
@@ -154,7 +165,7 @@ afterEach(() => {
 
 test('only unencrypted OpenSSH keys of items not in the trash can be offered; no DSA, no security keys', () => {
 	unlock();
-	expect(sshKeys().map((k) => k.itemId)).toEqual(['ed', 'rsa']);
+	expect(sshKeys().map((k) => k.itemId)).toEqual(['ed', 'rsa', 'blank']);
 	expect(sshKeys()[0]).toMatchObject({
 		itemId: 'ed',
 		fieldId: 'key',
@@ -183,12 +194,22 @@ test('Rust gets the offered keys while unlocked and loaded, and null while locke
 			fieldId: 'key',
 			title: 'Title ed',
 			publicKey: 'ssh-ed25519 AAAAed',
+			certificate: null,
 		},
 	]);
 	setOffered('rsa', 'key', true);
+	setOffered('blank', 'key', true);
 	setOffered('ed', 'key', false);
 	await nextTick();
-	expect(offered().at(-1)).toEqual(['rsa']);
+	expect(offered().at(-1)).toEqual(['rsa', 'blank']);
+	// Rust judges the certificate; a blank one is none.
+	expect(
+		(
+			calls.findLast((c) => c.cmd === 'agent_offer')!.args.keys as {
+				certificate: string | null;
+			}[]
+		).map((k) => k.certificate)
+	).toEqual(['ssh-rsa-cert-v01@openssh.com AAAArsa', null]);
 	useVaultStore().status = 'locked';
 	await nextTick();
 	expect(offered().at(-1)).toBeNull();

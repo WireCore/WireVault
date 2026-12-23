@@ -1,0 +1,10 @@
+[
+  {"file":"ed25519-cert.pub","certType":"user","keyId":"wirevault-ed25519","principals":["tester"],"validAfter":null,"validBefore":null},
+  {"file":"ecdsa256-cert.pub","certType":"user","keyId":"wirevault-ecdsa256","principals":["tester"],"validAfter":null,"validBefore":null},
+  {"file":"rsa3072-cert.pub","certType":"user","keyId":"wirevault-rsa3072","principals":["tester"],"validAfter":null,"validBefore":null},
+  {"file":"window-cert.pub","certType":"user","keyId":"wirevault-window","principals":["tester","admin"],"validAfter":1735689600,"validBefore":2366841600},
+  {"file":"expired-cert.pub","certType":"user","keyId":"wirevault-expired","principals":["tester"],"validAfter":1577836800,"validBefore":1609459200},
+  {"file":"future-cert.pub","certType":"user","keyId":"wirevault-future","principals":["tester"],"validAfter":4070908800,"validBefore":4102444800},
+  {"file":"host-cert.pub","certType":"host","keyId":"wirevault-host","principals":["host.example"],"validAfter":null,"validBefore":null},
+  {"file":"foreign-cert.pub","certType":"user","keyId":"wirevault-foreign","principals":["tester"],"validAfter":null,"validBefore":null}
+]

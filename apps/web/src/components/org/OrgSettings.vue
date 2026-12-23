@@ -17,6 +17,7 @@
 	import Fingerprint from './Fingerprint.vue';
 	import ProvisionerSettings from './ProvisionerSettings.vue';
 	import ServiceAccounts from './ServiceAccounts.vue';
+	import SiemWebhooks from '../settings/SiemWebhooks.vue';
 	import TemplateList from '../types/TemplateList.vue';
 
 	const props = defineProps<{ org: OrgInfo }>();
@@ -204,6 +205,11 @@
 		/>
 
 		<ServiceAccounts
+			v-if="org.role !== 'member' && !desktop"
+			:org-id="org.id"
+		/>
+
+		<SiemWebhooks
 			v-if="org.role !== 'member' && !desktop"
 			:org-id="org.id"
 		/>

@@ -1,6 +1,7 @@
 //! `wirevault ssh-agent` of the binary against the stub server of `common`:
 //! it lists only the named keys and signs with them (raw messages, and real
-//! OpenSSH: `ssh-add -L`, `ssh-keygen -Y sign` and `-Y verify`), refuses
+//! OpenSSH: `ssh-add -L`, `ssh-keygen -Y sign` and `-Y verify`), with a
+//! valid certificate too (never an expired one), refuses
 //! adding and removing, ends with its socket on SIGTERM (0), after
 //! `wirevault lock` (4), at the token session's expiry or a revoked token
 //! (3), and never listens when a key does not resolve. Linux only
@@ -19,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
-use common::{ACCOUNT, PUBLIC_KEY, SESSION_TOKEN, Server, fixture, home, stub, vector};
+use common::{
+    ACCOUNT, PUBLIC_KEY, SESSION_TOKEN, Server, certificate_fixture, fixture, home, stub, vector,
+};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use sha2::{Digest, Sha256};
@@ -337,6 +340,120 @@ fn openssh_sees_only_the_named_keys_and_signs_and_lock_ends_the_agent() {
     let signed = if openssh_ran { 2 } else { 0 };
     assert_eq!(stderr.matches("signed with").count(), signed, "{stderr}");
     assert!(!socket.exists());
+}
+
+#[test]
+fn a_valid_certificate_is_listed_and_signs_an_expired_one_gets_a_note() {
+    let (origin, _seen) = stub(Server::Standalone);
+    let home = standalone_home("agent-certificate", &origin);
+    let socket = home.join("run/agent.sock");
+    let mut agent = Agent::start(standalone(
+        &home,
+        &[
+            "ssh-agent",
+            "--socket",
+            socket.to_str().unwrap(),
+            "--key",
+            "wv://Keys/Certified",
+            "--key",
+            "wv://Keys/Stale",
+        ],
+    ));
+    let cert_blob = |name: &str| {
+        let text = certificate_fixture(name);
+        base64::engine::general_purpose::STANDARD
+            .decode(text.split_whitespace().nth(1).unwrap())
+            .unwrap()
+    };
+    let rsa = agent_public_blob(&public("openssh_rsa3072")).unwrap();
+    let ed = agent_public_blob(&public("openssh_ed25519")).unwrap();
+    let mut client = agent.connect();
+    let listed = roundtrip(&mut client, &message(11, &[]));
+    let certified = cert_blob("rsa3072");
+    let want = ssh_agent_proto::identities(
+        [
+            (rsa.as_slice(), "Certified"),
+            (certified.as_slice(), "Certified"),
+            (ed.as_slice(), "Stale"),
+        ]
+        .into_iter(),
+    );
+    assert_eq!(listed, want[4..]);
+    // The certificate signs with its key; the expired one does not sign.
+    let answer = roundtrip(&mut client, &sign_request(&certified, b"data", 4));
+    assert_eq!(answer[0], 14);
+    assert!(agent_verify(&rsa, b"data", &answer[5..]));
+    let expired = sign_request(&cert_blob("expired"), b"data", 0);
+    assert_eq!(roundtrip(&mut client, &expired), [5]);
+
+    let openssh_ran = openssh();
+    if openssh_ran {
+        let cert_line = |name: &str| {
+            let text = certificate_fixture(name);
+            let parts: Vec<&str> = text.split_whitespace().take(2).collect();
+            parts.join(" ")
+        };
+        let listed = sh(&socket, &home, "ssh-add -L");
+        assert!(listed.status.success(), "{listed:?}");
+        let listed = String::from_utf8(listed.stdout).unwrap();
+        assert_eq!(
+            listed.lines().collect::<Vec<_>>(),
+            [
+                format!("{} Certified", public("openssh_rsa3072")),
+                format!("{} Certified", cert_line("rsa3072")),
+                format!("{} Stale", public("openssh_ed25519")),
+            ],
+            "{listed}"
+        );
+        // Only the CA is trusted for `tester`.
+        std::fs::write(
+            home.join("allowed"),
+            format!(
+                "tester cert-authority {}",
+                fixture("../ssh-cert/ca.pub").trim_end()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("certified-cert.pub"),
+            certificate_fixture("rsa3072"),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("expired-cert.pub"),
+            certificate_fixture("expired"),
+        )
+        .unwrap();
+        std::fs::write(home.join("message"), "a commit\n").unwrap();
+        let out = sh(
+            &socket,
+            &home,
+            "ssh-keygen -Y sign -n git -f certified-cert.pub message && \
+             ssh-keygen -Y verify -f allowed -I tester -n git -s message.sig < message",
+        );
+        assert!(out.status.success(), "{out:?}");
+        let refused = sh(
+            &socket,
+            &home,
+            "ssh-keygen -Y sign -n git -f expired-cert.pub message",
+        );
+        assert!(!refused.status.success());
+    }
+
+    kill(Pid::from_raw(agent.child.id() as i32), Signal::SIGTERM).unwrap();
+    let (code, stderr) = agent.ended(Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stderr.contains("note: the certificate of \"Stale\" is not offered: it has expired"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("certificate of \"Certified\""), "{stderr}");
+    let signed = if openssh_ran { 2 } else { 1 };
+    assert_eq!(
+        stderr.matches("signed with \"Certified\"").count(),
+        signed,
+        "{stderr}"
+    );
 }
 
 #[test]

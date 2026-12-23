@@ -45,6 +45,11 @@ pub fn fixture(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+/// `<name>-cert.pub` of the core's SSH certificate fixtures (`ssh-cert/`).
+pub fn certificate_fixture(name: &str) -> String {
+    fixture(&format!("../ssh-cert/{name}-cert.pub"))
+}
+
 /// Token 0 of `crates/core/tests/vectors/service-token.json`.
 pub fn vector() -> Value {
     let text = include_str!("../../../core/tests/vectors/service-token.json");
@@ -122,7 +127,9 @@ pub fn sync_body() -> String {
 
 /// What `GET /sync` gives the standalone user `u1` ([`ACCOUNT`]): the
 /// private vault `Keys` with the SSH keys `Deploy` (ed25519), `Backup` (RSA
-/// 3072) and `Other` (ECDSA P-256), the core's fixtures.
+/// 3072) and `Other` (ECDSA P-256), the core's fixtures, and `Certified`
+/// (RSA 3072 with its valid certificate) and `Stale` (ed25519 with an
+/// expired one).
 pub fn standalone_sync_body() -> String {
     let vault_key = [0x31u8; 32];
     let item_key = [0x32u8; 32];
@@ -130,15 +137,26 @@ pub fn standalone_sync_body() -> String {
         ("k1", "Deploy", "openssh_ed25519"),
         ("k2", "Backup", "openssh_rsa3072"),
         ("k3", "Other", "openssh_ecdsa256"),
+        ("k4", "Certified", "openssh_rsa3072"),
+        ("k5", "Stale", "openssh_ed25519"),
     ]
     .iter()
     .map(|(id, title, file)| {
         let mut key = item::new_item("sshKey").unwrap();
         key.title = (*title).into();
-        key.sections[0].fields[0].value = Some(json!({
+        let mut value = json!({
             "privateKey": fixture(file), "publicKey": fixture(&format!("{file}.pub")).trim_end(),
             "fingerprint": "SHA256:x", "keyType": "x", "comment": file
-        }));
+        });
+        let certificate = match *id {
+            "k4" => Some("rsa3072"),
+            "k5" => Some("expired"),
+            _ => None,
+        };
+        if let Some(name) = certificate {
+            value["certificate"] = json!(certificate_fixture(name));
+        }
+        key.sections[0].fields[0].value = Some(value);
         json!({
             "id": id, "vaultId": "v1",
             "itemKey": cv::seal_item_key(&vault_key, &item_key, "v1", 1).unwrap(),

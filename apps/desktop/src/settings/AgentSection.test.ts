@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { createPinia, setActivePinia } from 'pinia';
@@ -7,14 +7,22 @@ import {
 	type DecryptedItem,
 } from '@wirevault/client/stores/items';
 import AgentSection from './AgentSection.vue';
+import de from '@web/locales/de.json';
 import { agent, type AgentStatus } from '../agent/agentStore';
 import { i18n } from '../i18n';
 import { resetForTests, session } from '../session';
 
+const crypto = vi.hoisted(() => ({ sshCertificate: vi.fn() }));
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: crypto }));
+
 const PLAIN =
 	'-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\n-----END OPENSSH PRIVATE KEY-----\n';
 
-const key = (id: string, title: string): DecryptedItem => ({
+const key = (
+	id: string,
+	title: string,
+	certificate?: string
+): DecryptedItem => ({
 	id,
 	vaultId: 'v1',
 	revision: 1,
@@ -40,6 +48,7 @@ const key = (id: string, title: string): DecryptedItem => ({
 							fingerprint: `SHA256:${id}`,
 							keyType: 'ssh-ed25519',
 							comment: '',
+							...(certificate ? { certificate } : {}),
 						},
 					},
 				],
@@ -184,6 +193,37 @@ test('keys are offered one by one, per account and device; the note names what i
 	await page.get('[data-testid="agent-offer-i2"]').trigger('click');
 	await flushPromises();
 	expect(stored().offered).toEqual([]);
+	page.unmount();
+});
+
+test('a certificate the agent does not offer says why', async () => {
+	useItemsStore().items = new Map(
+		[
+			key('i1', 'GitHub', 'ssh-ed25519-cert-v01@openssh.com AAAAold'),
+			key('i2', 'Server'),
+		].map((i) => [i.id, i])
+	);
+	crypto.sshCertificate.mockResolvedValue({
+		status: 'expired',
+		keyId: 'id',
+		principals: [],
+		validAfter: null,
+		validBefore: 1609459200,
+	});
+	const page = await mountSection();
+	const shown = page.findAll('[data-testid="ssh-certificate-status"]');
+	expect(shown).toHaveLength(1);
+	expect(shown[0].text()).toBe(
+		de.sshCertificate.expired.replace(
+			'{date}',
+			new Date(1609459200 * 1000).toLocaleDateString()
+		)
+	);
+	expect(crypto.sshCertificate).toHaveBeenCalledWith(
+		'ssh-ed25519-cert-v01@openssh.com AAAAold',
+		'ssh-ed25519 AAAA',
+		expect.any(Number)
+	);
 	page.unmount();
 });
 

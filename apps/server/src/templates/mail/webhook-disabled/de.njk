@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+	<body
+		style="
+			margin: 0;
+			padding: 24px;
+			font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+			color: #1c1c1e;
+		"
+	>
+		<h1 style="font-size: 20px; margin: 0 0 16px">Ein Webhook wurde abgeschaltet</h1>
+		<p style="margin: 0 0 16px; line-height: 1.5">
+			{% if organisation %}Der SIEM-Webhook der Organisation {{ organisation }}{% else %}Der SIEM-Webhook dieser WireVault-Instanz{% endif %} an {{ host }} ist drei Tage lang fehlgeschlagen und wurde abgeschaltet. Audit-Ereignisse gehen dort nicht mehr hin.
+		</p>
+		<p style="margin: 0; line-height: 1.5">
+			Prüfe den Endpunkt, schalte den Webhook dann wieder ein und sende ein Test-Ereignis{% if link %}: <a href="{{ link }}">{{ link }}</a>{% endif %}.
+		</p>
+	</body>
+</html>

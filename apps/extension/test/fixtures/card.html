@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Checkout</title>
+	</head>
+	<body>
+		<!-- A card form with selects for the expiry; invisible decoys
+		     between the real fields stay empty. -->
+		<form action="card.html">
+			<input
+				id="trap-number"
+				autocomplete="cc-number"
+				style="display: none"
+			/>
+			<label for="name">Name on card</label>
+			<input id="name" autocomplete="cc-name" />
+			<label for="number">Card number</label>
+			<input id="number" autocomplete="cc-number" />
+			<label for="month">Month</label>
+			<select id="month" autocomplete="cc-exp-month">
+				<option value="">MM</option>
+			</select>
+			<label for="year">Year</label>
+			<select id="year" autocomplete="cc-exp-year">
+				<option value="">YYYY</option>
+			</select>
+			<input id="trap-csc" autocomplete="cc-csc" style="opacity: 0" />
+			<label for="csc">CVC</label>
+			<input id="csc" autocomplete="cc-csc" />
+			<button>Pay</button>
+		</form>
+		<script>
+			for (let m = 1; m <= 12; m++) {
+				const mm = String(m).padStart(2, '0');
+				document.getElementById('month').append(new Option(mm, mm));
+			}
+			for (let y = 2026; y <= 2032; y++)
+				document.getElementById('year').append(new Option(y, y));
+		</script>
+	</body>
+</html>

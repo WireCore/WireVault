@@ -17,12 +17,15 @@ import provisionerRoutes from 'routes/provisioner.route';
 import recoveryRoutes from 'routes/recovery.route';
 import publicSendRoutes from 'routes/publicSend.route';
 import rotationRoutes from 'routes/rotation.route';
+import securityMailRoutes from 'routes/securityMails.route';
 import sendRoutes from 'routes/send.route';
 import serviceAccountRoutes from 'routes/serviceAccounts.route';
 import sessionRoutes from 'routes/sessions.route';
 import syncRoutes from 'routes/sync.route';
 import teamRoutes from 'routes/teams.route';
+import twoFactorDirectoryRoutes from 'routes/twoFactorDirectory.route';
 import vaultRoutes from 'routes/vaults.route';
+import webhookRoutes from 'routes/webhooks.route';
 import wirecloudRoutes from 'routes/wirecloud.route';
 import { isWireCloud, TEST_ROUTES } from 'globals';
 
@@ -55,7 +58,10 @@ export default (fastify: FastifyInstance) => {
 	keyRequestRoutes(fastify);
 	recoveryRoutes(fastify);
 	sessionRoutes(fastify);
+	securityMailRoutes(fastify);
+	webhookRoutes(fastify);
 	syncRoutes(fastify);
+	twoFactorDirectoryRoutes(fastify);
 	vaultRoutes(fastify);
 	rotationRoutes(fastify);
 	itemRoutes(fastify);

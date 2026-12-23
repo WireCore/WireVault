@@ -3,6 +3,8 @@ import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import autofill from '../entrypoints/autofill.content';
 import type { Menu, MenuEvents } from '../entrypoints/inline-menu.content';
+import { detectForms } from '../utils/forms/detect';
+import { fillSlots } from '../utils/forms/fill';
 import { dispatchTrusted } from './trusted';
 
 // The autofill script in a page, the background's answers and the overlay
@@ -250,6 +252,52 @@ test('a registration form the background offers no generator gets none, and the 
 	expect(types()).toContain('wirevault:generator');
 	expect(menu.generator).not.toHaveBeenCalled();
 	expect(menu.hide).toHaveBeenCalled();
+});
+
+// This page is http (jsdom's http://localhost:3000): Review Focus 4.
+const CARD_FORM = `<form>
+	<input id="name" autocomplete="cc-name" data-top="100" />
+	<input id="num" autocomplete="cc-number" data-top="140" />
+	<input id="csc" autocomplete="cc-csc" data-top="180" />
+</form>`;
+
+test('a card form on an http page gets no icon, no shortcut and no card', async () => {
+	await page(CARD_FORM);
+	replies['wirevault:fill'] = { ccName: 'Ann', ccNumber: '4111', ccCsc: '1' };
+	await focus('num');
+	expect(menu.show).not.toHaveBeenCalled();
+	await trigger({ type: 'wirevault:shortcut' });
+	await flush();
+	expect(types()).not.toContain('wirevault:candidates');
+	expect(types()).not.toContain('wirevault:fill');
+	for (const id of ['name', 'num', 'csc']) expect(input(id).value).toBe('');
+});
+
+test('even handed a card on an http page, the fill puts no number and no check code in', () => {
+	document.body.innerHTML = CARD_FORM;
+	const [form] = detectForms([document]);
+	expect(form.kind).toBe('card');
+	expect(
+		fillSlots(form, { ccName: 'Ann', ccNumber: '4111', ccCsc: '123' })
+	).toEqual({ filled: 1, missed: 0 });
+	expect(input('name').value).toBe('Ann');
+	expect(input('num').value).toBe('');
+	expect(input('csc').value).toBe('');
+});
+
+test('an address form on an http page is offered, as an address', async () => {
+	await page(`<form>
+		<input id="given" autocomplete="given-name" data-top="100" />
+		<input id="zip" autocomplete="postal-code" data-top="140" />
+	</form>`);
+	await focus('given');
+	expect(menu.show).toHaveBeenCalledWith(input('given'));
+	events.icon!();
+	await flush();
+	expect(sent).toContainEqual({
+		type: 'wirevault:candidates',
+		kind: 'address',
+	});
 });
 
 // Last: the script is cut off for good.

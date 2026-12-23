@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Sign in, card on file</title>
+	</head>
+	<body>
+		<!-- A page that moves the focus into its card form when a key goes
+		     down (the shortcut's Ctrl and Shift come first). -->
+		<form action="focustrap.html">
+			<input id="user" autocomplete="username" />
+			<input id="pass" type="password" autocomplete="current-password" />
+			<button>Sign in</button>
+		</form>
+		<form action="focustrap.html">
+			<input id="number" autocomplete="cc-number" />
+			<input id="csc" autocomplete="cc-csc" />
+		</form>
+		<script>
+			addEventListener(
+				'keydown',
+				() => document.getElementById('number').focus(),
+				true
+			);
+		</script>
+	</body>
+</html>

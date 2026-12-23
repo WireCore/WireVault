@@ -122,6 +122,58 @@ All notable changes to WireVault are documented here. The format follows
   references by name resolve; a `read` from the CLI's MCP server is approved
   every time.
 
+- File store for Send and attachments: `STORAGE_DRIVER=fs|s3` (default `fs`),
+  ciphertext only, under random names. Limits (admin area): Send file, Send
+  storage per account, attachment and attachment storage per account or
+  organisation (`413 SN-SIZE`, `409 SN-QUOTA`). Operation in
+  `docs/self-hosting.md`.
+- Attachments on items: each file has its own key, sealed in 1 MiB blocks;
+  web and desktop upload, list, preview and download, the extension lists, the
+  CLI downloads (`item attachment get`). Exports can include them (ZIP
+  container), the import of 1PUX and KDBX takes them along.
+- Send and Reverse Send: share a text or a file through a link whose key lives
+  only in the URL fragment, with an expiry, a maximum of views, an optional
+  password and "hide sender"; or collect secrets from people without an
+  account through a request link. Public routes `/api/v1/public/send/*` and
+  `/request/*` with their own rate limits, and `404 SN-GONE` for every
+  unavailable link.
+- Sharing one item with a person or a team (`ItemGrant`, read or write),
+  shown under "Shared with me"; taking it back marks the item key for rotation
+  and the owner's client rotates it. CLI, extension and desktop read shared
+  items.
+- Emergency access: a trusted person with an account (view or takeover, a
+  waiting period of 1 to 30 days) gets sealed wraps that the server releases
+  only after the wait, unless the owner rejects. The owner confirms the
+  person's fingerprint once. The wait is enforced by the server, not by the
+  cryptography. Needs SMTP.
+- New built-in types: server, database, Wi-Fi (with a QR code), license,
+  certificate and kubeconfig.
+- Import of 1Password `.1pux` and KeePass KDBX 4 (AES-256 or ChaCha20, Argon2
+  or AES-KDF, key file optional) with limits against hostile files and a
+  report of what was not taken (for example passkeys).
+- Duplicates (same domain and user name, or the same password) with merging,
+  multiple selection with move, folder, favourite, collection and trash, and
+  drag and drop. `POST /api/v1/items/:id/move` re-wraps the item key for
+  another vault; leaving an organisation's vault follows its export policy
+  (`403 IT-EXP`).
+- Autofill of cards and addresses in the extension, only after a click, never
+  into hidden fields or foreign frames, card data never on `http` pages.
+- SSH certificates: an `sshKey` can carry an OpenSSH certificate; the
+  desktop agent and `wirevault ssh-agent` offer it for a matching key that has
+  not expired.
+- Reminders in the vault health report ("expires soon", "not edited for a
+  long time" with a period per vault) and a daily desktop notification;
+  2FA hints from the public 2fa.directory list, loaded by the server once a
+  day (`GET /api/v1/twofactor-directory`, `TWOFACTOR_DIRECTORY=off`).
+- Security mails on a sign-in from a new device, on an export
+  (`POST /api/v1/audit/export`) and after five failed key proofs; the first
+  two can be switched off per account.
+- SIEM webhooks per organisation and for the instance: signed
+  (`X-WireVault-Signature`), delivered from a database outbox with backoff,
+  switched off with a mail after three days of failures, only `https` targets
+  that resolve to public addresses (`WEBHOOK_ALLOW_PRIVATE=1` for a SIEM in
+  your own network). Operation in `docs/self-hosting.md`.
+
 ### Changed
 
 - The web app's API calls, crypto, sync and stores moved into

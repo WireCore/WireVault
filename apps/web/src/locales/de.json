@@ -160,6 +160,17 @@
 		"exposed": "Nach Austritt ändern",
 		"exposedHeading": "Ändern, nachdem jemand den Zugriff verloren hat",
 		"exposedHint": "Jemand, der diese Tresore lesen konnte, hat den Zugriff verloren. Die Person kennt vielleicht die Passwörter unten: Ändere sie und markiere den Tresor dann als erledigt.",
+		"expiring": "Läuft ab",
+		"expiringHeading": "Läuft bald ab oder ist abgelaufen",
+		"expired": "abgelaufen am {date}",
+		"expiresOn": "läuft ab am {date}",
+		"stale": "Lange nicht bearbeitet",
+		"staleHeading": "Einträge mit Passwort, zuletzt vor langer Zeit bearbeitet",
+		"staleHint": "Stelle pro Tresor ein, nach wie vielen Tagen seit der letzten Bearbeitung ein Eintrag mit Passwort hier erscheint. Gezählt wird ab der letzten Änderung am Eintrag, nicht ab der letzten Passwortänderung. Die Einstellung gilt nur auf diesem Gerät.",
+		"staleOff": "Aus",
+		"staleDays": "nach {count} Tagen",
+		"twoFactor": "2FA möglich",
+		"twoFactorHeading": "2FA möglich, aber kein TOTP gespeichert",
 		"exposedDone": "Als erledigt markieren"
 	},
 	"organize": {
@@ -332,6 +343,7 @@
 		"sshComment": "Kommentar",
 		"sshGenerate": "Neuen Schlüssel erzeugen",
 		"sshReplace": "Schlüssel ersetzen",
+		"sshCertificate": "OpenSSH-Zertifikat (optional)",
 		"sshPublicOnly": "Nur öffentlicher Schlüssel, dieser Eintrag enthält keinen privaten Schlüssel.",
 		"sshConverted": "Aus {format} umgewandelt.",
 		"sshGeneratingRsa": "Ein RSA-Schlüssel wird erzeugt, das kann einige Sekunden dauern.",
@@ -384,6 +396,16 @@
 			"regex": "Regulärer Ausdruck (ganze URL)",
 			"never": "Nie ausfüllen"
 		}
+	},
+	"sshCertificate": {
+		"validUntil": "Zertifikat gültig bis {date}",
+		"validForever": "Zertifikat ohne Ablaufdatum",
+		"principals": "Prinzipale: {principals}",
+		"expired": "Das Zertifikat ist am {date} abgelaufen. Der SSH-Agent bietet es nicht an.",
+		"notYetValid": "Das Zertifikat gilt erst ab {date}. Der SSH-Agent bietet es bis dahin nicht an.",
+		"otherKey": "Das Zertifikat gehört zu einem anderen Schlüssel. Der SSH-Agent bietet es nicht an.",
+		"hostCertificate": "Das ist ein Host-Zertifikat. Der SSH-Agent bietet es nicht an.",
+		"unreadable": "Das ist kein lesbares OpenSSH-Zertifikat. Der SSH-Agent bietet es nicht an."
 	},
 	"wifi": {
 		"showQr": "QR-Code zeigen",
@@ -711,7 +733,11 @@
 			"service_account_delete": "Service-Konto gelöscht",
 			"service_account_token_create": "Service-Token angelegt",
 			"service_account_token_revoke": "Service-Token widerrufen",
-			"item_move": "Eintrag verschoben"
+			"item_move": "Eintrag verschoben",
+			"webhook_create": "Webhook hinzugefügt",
+			"webhook_update": "Webhook an- oder abgeschaltet",
+			"webhook_delete": "Webhook gelöscht",
+			"webhook_disable": "Webhook nach Fehlschlägen abgeschaltet"
 		},
 		"joinTitle": "Organisation beitreten",
 		"joinSubtitle": "Du wurdest in eine Organisation eingeladen.",
@@ -826,6 +852,12 @@
 		"giveUpData": "Deine eigenen Eintragstypen und persönlichen Collections werden ebenfalls gelöscht.",
 		"changed": "Deine Daten haben sich zwischendurch geändert. Versuche es erneut.",
 		"cancel": "Abbrechen"
+	},
+	"securityMails": {
+		"title": "Sicherheits-Mails",
+		"hint": "Wir schreiben dir bei einer Anmeldung von einem neuen Gerät oder Netz, bei einem Export und bei wiederholt fehlgeschlagenen Entsperrversuchen. Die letzte Mail lässt sich nicht abschalten. Dieselbe Mail kommt höchstens einmal pro Stunde.",
+		"newDevice": "Mail bei Anmeldung von einem neuen Gerät",
+		"export": "Mail, wenn meine Daten exportiert werden"
 	},
 	"sessions": {
 		"title": "Sitzungen",
@@ -1183,5 +1215,42 @@
 			"extra": "weitere Daten"
 		},
 		"stale": "Ein Eintrag hat sich inzwischen geändert. Die Vorschau ist neu erstellt, prüfe sie bitte noch einmal."
+	},
+	"webhooks": {
+		"title": "SIEM-Webhook",
+		"hint": "Sendet jedes Audit-Ereignis {scope} als JSON an einen https-Endpunkt (Art, Zeit, Akteur-ID, Ziel-IDs, IP; nie Eintragsdaten). Jede Anfrage ist signiert: X-WireVault-Signature ist sha256= und der HMAC-SHA256 aus Zeitstempel, Punkt und Body mit dem Geheimnis; der Zeitstempel steht in X-WireVault-Timestamp. Fehlgeschlagene Zustellungen werden 24 Stunden lang wiederholt; nach drei Tagen Fehlschlag wird der Webhook abgeschaltet und die Admins bekommen eine Mail.",
+		"scopeOrg": "dieser Organisation",
+		"scopeInstance": "der Instanz (Ereignisse ohne Organisation)",
+		"url": "Endpunkt-URL (https)",
+		"create": "Webhook hinzufügen",
+		"secretOnce": "Das Signatur-Geheimnis, nur jetzt sichtbar. Hinterlege es in deinem SIEM.",
+		"copy": "Geheimnis kopieren",
+		"done": "Fertig",
+		"on": "An",
+		"off": "Aus",
+		"enabled": "Ereignisse senden",
+		"failingSince": "Fehlschläge seit",
+		"test": "Test-Ereignis senden",
+		"testOk": "Test-Ereignis zugestellt ({status}).",
+		"testFailed": "Test-Ereignis nicht zugestellt: {result}. Es wird wiederholt.",
+		"delete": "Löschen",
+		"deleteTitle": "Webhook löschen?",
+		"deleteBody": "Audit-Ereignisse gehen dann nicht mehr an {url}.",
+		"cancel": "Abbrechen",
+		"noDeliveries": "Noch keine Zustellungen.",
+		"deliveries": "Letzte Zustellungen",
+		"time": "Zeit",
+		"kind": "Ereignis",
+		"state": "Status",
+		"result": "Ergebnis",
+		"attempts": "Versuche",
+		"states": {
+			"pending": "Wird wiederholt",
+			"delivered": "Zugestellt",
+			"failed": "Aufgegeben"
+		},
+		"errors": {
+			"secret": "Geheimnis nicht lesbar (BETTER_AUTH_SECRET geändert): lösche den Webhook und lege ihn neu an"
+		}
 	}
 }

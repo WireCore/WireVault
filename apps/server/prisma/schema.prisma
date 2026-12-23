@@ -77,9 +77,48 @@ model User {
   sendRequests     SendRequest[]
   emergencyOwned   EmergencyContact[]   @relation("EmergencyOwner")
   emergencyTrusted EmergencyContact[]   @relation("EmergencyGrantee")
+  /// Security mail (a): sign-in from a new device. (c) cannot be switched off.
+  notifyNewDevice  Boolean              @default(true)
+  /// Security mail (b): an export was reported.
+  notifyExport     Boolean              @default(true)
+  seenDevices      SeenDevice[]
+  securityMails    SecurityMailState[]
+  proofFailures    KeyProofFailure[]
 
   @@unique([email])
   @@index([serviceOrgId])
+}
+
+/// A user agent family (`kind` ua) or network (`net`) a sign-in came from,
+/// as a salted hash, for the "new device" mail; pruned after 90 days.
+model SeenDevice {
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind     String   @db.VarChar(3)
+  hash     String   @db.Char(64)
+  lastSeen DateTime
+
+  @@id([userId, kind, hash])
+}
+
+/// When a security mail of `kind` last went out to the account (one an hour).
+model SecurityMailState {
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind       String   @db.VarChar(32)
+  lastSentAt DateTime
+
+  @@id([userId, kind])
+}
+
+/// A failed key proof, kept 15 minutes.
+model KeyProofFailure {
+  id     String   @id @default(uuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  at     DateTime @default(now())
+
+  @@index([userId, at])
 }
 
 /// A token of a service account: a provisioner's `setup` (once, 24 h) or
@@ -542,6 +581,7 @@ model Organization {
   serviceAccounts  User[]
   wcPlan           WcPlan?
   wcSeatRefusals   WcSeatRefusal[]
+  webhooks         Webhook[]
 
   @@unique([slug])
 }
@@ -984,4 +1024,47 @@ model EmergencyContact {
   @@index([granteeId])
   @@index([email])
   @@index([state])
+}
+
+/// SIEM webhook (phase 6, `services/WebhookService.ts`): the audit events of
+/// an organisation (`orgId`), or of the instance (`orgId` null: the events
+/// without an organisation), go to `url`, signed with `secret`. The secret is
+/// encrypted with BETTER_AUTH_SECRET, like the 2FA secrets.
+model Webhook {
+  id           String            @id @default(uuid())
+  orgId        String?
+  org          Organization?     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  url          String            @db.VarChar(2048)
+  secret       String            @db.Text
+  enabled      Boolean           @default(true)
+  /// The first failed attempt since the last success; three days of it
+  /// switch the webhook off.
+  failingSince DateTime?
+  createdAt    DateTime          @default(now())
+  deliveries   WebhookDelivery[]
+
+  @@index([orgId])
+}
+
+/// The outbox: one row per audit event and webhook, written in the
+/// transaction of the event. `body` is the signed JSON, never item data.
+model WebhookDelivery {
+  id          String    @id @default(uuid())
+  webhookId   String
+  webhook     Webhook   @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  body        String    @db.Text
+  /// `pending`, `delivered` or `failed` (given up).
+  state       String    @default("pending") @db.VarChar(16)
+  attempts    Int       @default(0)
+  nextAt      DateTime  @default(now())
+  /// A worker holds the row until then.
+  lockedUntil DateTime?
+  /// The last attempt: the HTTP status, or the class of the error.
+  status      Int?
+  error       String?   @db.VarChar(32)
+  lastAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([state, nextAt])
+  @@index([webhookId, createdAt])
 }
