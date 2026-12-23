@@ -74,8 +74,10 @@ async function claim(userId: string, kind: SecurityMailKind, now: Date) {
 			data: { userId, kind, lastSentAt: now },
 		});
 		return true;
-	} catch {
-		return false; // the row exists and is younger than an hour
+	} catch (error) {
+		// The row exists and is younger than an hour; anything else is real.
+		if ((error as { code?: string }).code === 'P2002') return false;
+		throw error;
 	}
 }
 
@@ -90,15 +92,37 @@ async function send(
 ) {
 	if (!SMTP_HOST || user.serviceOrgId) return;
 	if (!(await claim(user.id, kind, now))) return;
-	await sendTemplatedMail(kind, user.email, toLocale(user.locale) ?? 'en', {
-		time: stamp(now),
-		link: PUBLIC_URL ? `${PUBLIC_URL.replace(/\/$/, '')}/settings` : '',
-		...data,
-	});
+	try {
+		await sendTemplatedMail(
+			kind,
+			user.email,
+			toLocale(user.locale) ?? 'en',
+			{
+				time: stamp(now),
+				link: PUBLIC_URL
+					? `${PUBLIC_URL.replace(/\/$/, '')}/settings`
+					: '',
+				...data,
+			}
+		);
+	} catch (error) {
+		// Give the slot back, so that the next trigger retries.
+		await prisma.securityMailState
+			.deleteMany({ where: { userId: user.id, kind } })
+			.catch(() => undefined);
+		throw error;
+	}
 }
 
-const failed = (error: unknown) =>
-	app.log.error(error, 'Security mail not sent');
+/// Logs the kind and a non-identifying error code only: a mail error can
+/// carry the recipient's address.
+const failed = (kind: SecurityMailKind, error: unknown) => {
+	const code = (error as { code?: unknown } | null)?.code;
+	app.log.error(
+		{ kind, code: typeof code === 'string' ? code : 'unknown' },
+		'Security mail not sent'
+	);
+};
 
 const userOf = (userId: string) =>
 	prisma.user.findUnique({
@@ -151,7 +175,7 @@ export async function noteSignIn(
 		if (!all.length || known || !user.notifyNewDevice) return;
 		await send(user, 'security-new-device', { device, network }, now);
 	} catch (error) {
-		failed(error);
+		failed('security-new-device', error);
 	}
 }
 
@@ -162,7 +186,7 @@ export async function noteExport(userId: string, now = new Date()) {
 		if (!user?.notifyExport) return;
 		await send(user, 'security-export', {}, now);
 	} catch (error) {
-		failed(error);
+		failed('security-export', error);
 	}
 }
 
@@ -180,7 +204,7 @@ export async function noteProofFailure(userId: string, now = new Date()) {
 		const user = await userOf(userId);
 		if (user) await send(user, 'security-key-proof', { count }, now);
 	} catch (error) {
-		failed(error);
+		failed('security-key-proof', error);
 	}
 }
 

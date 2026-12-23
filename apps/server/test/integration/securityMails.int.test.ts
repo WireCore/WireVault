@@ -11,6 +11,7 @@ vi.mock('lib/mailer', async (importOriginal) => ({
 	sendMail: vi.fn(async () => undefined),
 }));
 
+import app from '../../src/index';
 import prisma from '../../src/database';
 import { sendMail } from '../../src/lib/mailer';
 import {
@@ -182,15 +183,64 @@ test('switched off, an export is audited but not mailed', async () => {
 	expect(get.json()).toEqual({ newDevice: true, export: false });
 });
 
-test('a failing or missing mail server does not fail the report', async () => {
-	mail.mockRejectedValue(new Error('smtp down'));
+const smtpError = () =>
+	Object.assign(
+		new Error('all recipients were rejected: alice@example.com'),
+		{
+			code: 'EENVELOPE',
+			rejected: ['alice@example.com'],
+		}
+	);
+
+test('a failing mail server does not fail the report and the log has no address', async () => {
+	const log = vi.spyOn(app.log, 'error').mockImplementation(() => undefined);
+	mail.mockRejectedValue(smtpError());
 	const response = await api('POST', '/api/v1/audit/export', alice);
 	expect(response.statusCode).toBe(204);
-	await vi.waitFor(() => expect(mail).toHaveBeenCalled());
+	await vi.waitFor(() => expect(log).toHaveBeenCalled());
 	await expect(
 		noteSignIn(alice.id, '198.51.100.9', CHROME)
 	).resolves.toBeUndefined();
-	await expect(noteProofFailure(alice.id)).resolves.toBeUndefined();
+	const logged = JSON.stringify(log.mock.calls);
+	expect(logged).toContain('EENVELOPE');
+	expect(logged).not.toMatch(/alice|example\.com|198\.51/);
+	log.mockRestore();
+});
+
+test('the key proof mail failing leaves the action alone and is retried on the next failure', async () => {
+	const log = vi.spyOn(app.log, 'error').mockImplementation(() => undefined);
+	mail.mockRejectedValue(smtpError());
+	const fail = () =>
+		api('POST', '/api/v1/keys/me/proof', alice, {
+			id: 'nope',
+			tag: Buffer.alloc(32).toString('base64'),
+		});
+	for (let i = 0; i < 5; i++) expect((await fail()).statusCode).toBe(403);
+	await vi.waitFor(() => expect(mail).toHaveBeenCalledTimes(1));
+	await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1));
+	expect(JSON.stringify(log.mock.calls)).not.toMatch(/alice|example\.com/);
+	// The slot was given back: the next failure sends again.
+	expect(await prisma.securityMailState.count()).toBe(0);
+	mail.mockResolvedValue(undefined);
+	expect((await fail()).statusCode).toBe(403);
+	await vi.waitFor(() => expect(mail).toHaveBeenCalledTimes(2));
+	log.mockRestore();
+});
+
+test('the export report is rate limited per route', async () => {
+	const codes: number[] = [];
+	for (let i = 0; i < 12; i++) {
+		codes.push(
+			(
+				await call('POST', '/api/v1/audit/export', {
+					remoteAddress: '192.0.2.99',
+					headers: { cookie: alice.cookie },
+				})
+			).statusCode
+		);
+	}
+	expect(codes.slice(0, 10)).toEqual(Array(10).fill(204));
+	expect(codes.slice(10)).toEqual([429, 429]);
 });
 
 test('five failed key proofs in 15 minutes send one mail that cannot be switched off', async () => {
