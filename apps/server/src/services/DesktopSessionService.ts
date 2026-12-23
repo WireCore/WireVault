@@ -73,5 +73,17 @@ export async function exchangeDesktopCode(
 		throw new HttpError(400, ErrorCodes.DESKTOP_CODE);
 	}
 	// The kind chosen with the code: the exchange cannot change it.
-	return createClientSession(found.userId, request, found.kind);
+	const session = await createClientSession(
+		found.userId,
+		request,
+		found.kind
+	);
+	if (found.kind !== 'mobile') return session;
+	// The mobile app names the account on its unlock screen; its token
+	// cannot ask /api/auth.
+	const user = await prisma.user.findUniqueOrThrow({
+		where: { id: found.userId },
+		select: { name: true, email: true },
+	});
+	return { ...session, ...user };
 }

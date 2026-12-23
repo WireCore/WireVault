@@ -201,6 +201,8 @@ describe('describe', () => {
 			require2fa: false,
 			attachmentMaxFileBytes: 25 * 1024 * 1024,
 			sendMaxFileBytes: 25 * 1024 * 1024,
+			version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+			minMobileVersion: '0.1.0',
 		});
 		prismaMock.user.count.mockResolvedValueOnce(2);
 		expect(await describeInstance()).toEqual({
@@ -210,6 +212,8 @@ describe('describe', () => {
 			require2fa: false,
 			attachmentMaxFileBytes: 25 * 1024 * 1024,
 			sendMaxFileBytes: 25 * 1024 * 1024,
+			version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+			minMobileVersion: '0.1.0',
 		});
 	});
 });

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { readFileSync } from 'node:fs';
 import prisma from 'database';
 import type { Prisma } from '../generated/prisma/client';
 import {
@@ -28,6 +29,17 @@ export type RegistrationScope = {
 
 export const registrationScope = new AsyncLocalStorage<RegistrationScope>();
 
+/// The server's version (one for all parts, D16) and the oldest mobile app
+/// that may still write: an older one shows "please update" and only reads.
+const versions = {
+	version: (
+		JSON.parse(
+			readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
+		) as { version: string }
+	).version,
+	minMobileVersion: '0.1.0',
+};
+
 /// `GET /api/v1/instance`: `setup` while there is no account yet. In
 /// `wirecloud` mode accounts come from WireCloud: no registration here, and
 /// the second factor is WireCloud's business.
@@ -45,6 +57,7 @@ export async function describe() {
 			require2fa: false,
 			attachmentMaxFileBytes,
 			sendMaxFileBytes,
+			...versions,
 		};
 	}
 	const accounts = await prisma.user.count();
@@ -55,6 +68,7 @@ export async function describe() {
 		require2fa: await isRequired(),
 		attachmentMaxFileBytes,
 		sendMaxFileBytes,
+		...versions,
 	};
 }
 
