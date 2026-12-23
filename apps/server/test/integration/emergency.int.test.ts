@@ -377,7 +377,8 @@ test('the timer grants after the wait and reminds halfway', async () => {
 			])
 			.sort(),
 		items: 1,
-		history: 200,
+		// The current versions only (BAUPLAN: no history).
+		history: 404,
 		attachment: 200,
 	});
 	expect(mails()).toContain(
@@ -393,6 +394,26 @@ test('the timer grants after the wait and reminds halfway', async () => {
 	expect((await emergency(grantee)).trusted[0].state).toBe('granted');
 });
 
+test('a granted view reads no history, neither of an item nor of a vault; the owner does', async () => {
+	const ctx = await setup('view', 'requested');
+	const { owner, grantee, vaults, itemId, id } = ctx;
+	expect((await step(owner, id, 'approve')).statusCode).toBe(204);
+	const histories = (who: Who) =>
+		Promise.all([
+			api('GET', `/api/v1/items/${itemId}/history`, who),
+			api('GET', `/api/v1/vaults/${vaults[0]}/history`, who),
+		]);
+	expect((await histories(grantee)).map(status)).toEqual([
+		[404, 'IT-NF'],
+		[404, 'VA-NF'],
+	]);
+	expect((await histories(owner)).map((r) => r.statusCode)).toEqual([
+		200, 200,
+	]);
+	// The item itself is there.
+	expect((await reach(ctx)).items).toBe(1);
+});
+
 test('the owner approves early; the test hook ends the wait', async () => {
 	const ctx = await setup('view', 'requested', 30);
 	expect(status(await step(ctx.grantee, ctx.id, 'approve'))).toEqual([
@@ -400,7 +421,7 @@ test('the owner approves early; the test hook ends the wait', async () => {
 		'EM-NF',
 	]);
 	expect((await step(ctx.owner, ctx.id, 'approve')).statusCode).toBe(204);
-	expect((await reach(ctx)).history).toBe(200);
+	expect((await reach(ctx)).attachment).toBe(200);
 	expect(status(await step(ctx.owner, ctx.id, 'approve'))).toEqual([
 		409,
 		'EM-STATE',

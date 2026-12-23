@@ -4389,8 +4389,9 @@ any open state ──revoke (owner) / decline, leave (person)──▶ revoked (
   of the caller's own: its `grant` opens with the emergency AAD of that
   contact and the owner's public key, never with the caller's account key,
   and it does not count as an own private vault (nor as one locked by a
-  sealed key). Its items, history and attachments come along; every write is
-  `403 A-NATR`. Org vaults are never part of it. `takeover`: `GET /emergency` carries the wrap (`account`).
+  sealed key). Its items and attachments come along, never their history
+  (`GET /items/:id/history` `404 IT-NF`, `GET /vaults/:id/history`
+  `404 VA-NF`); every write is `403 A-NATR`. Org vaults are never part of it. `takeover`: `GET /emergency` carries the wrap (`account`).
 - **Revoke** (owner, any open state) or **decline / leave** (the person, or
   the invited address): the wraps go at once, sealed or active, and access
   ends with them. The vaults of a granted `view` contact are marked
