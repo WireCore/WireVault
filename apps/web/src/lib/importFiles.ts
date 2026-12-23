@@ -1,16 +1,5 @@
 /// Helpers for files that come out of a 1PUX or KDBX import (`ImportedFileJs`).
 
-const MAX_NAME = 255;
-
-/// A name the attachment upload takes: no path, no control characters, at
-/// most 255 characters, never empty.
-export function attachmentName(raw: string): string {
-	const base = raw.split(/[\\/]/).pop() ?? '';
-	// eslint-disable-next-line no-control-regex
-	const clean = base.replace(/[\u0000-\u001f\u007f]/g, '_').trim();
-	return [...clean].slice(0, MAX_NAME).join('') || 'file';
-}
-
 const MIME: Record<string, string> = {
 	pdf: 'application/pdf',
 	txt: 'text/plain',
