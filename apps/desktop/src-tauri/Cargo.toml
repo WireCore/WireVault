@@ -24,6 +24,8 @@ tauri-plugin-single-instance = "2.5"
 tauri-plugin-opener = "2.7"
 # Copies from Rust: kept out of clipboard histories, cleared after 30 s.
 tauri-plugin-clipboard-manager = "2.5"
+# The daily reminder (notify.rs): called from Rust only, no capability grants it.
+tauri-plugin-notification = "2"
 # The session token in the system's keyring (Secret Service over zbus with
 # pure-Rust crypto on Linux), as WireTerm.
 keyring = "4.2"
