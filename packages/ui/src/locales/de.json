@@ -141,7 +141,12 @@
 		"TAKEOVER_VERIFY": "Das neue Master-Passwort ließ sich nicht prüfen. Es wurde nichts geändert.",
 		"EMERGENCY_VAULT_LOCKED": "Eines deiner privaten Vaults lässt sich gerade nicht öffnen (gesperrt oder in Rotation), darum konnte sein Schlüssel nicht gesendet werden. Es wird später erneut versucht.",
 		"KEY_MISMATCH": "Die Schlüssel passen nicht zum Konto. Es wurde nichts geändert.",
-		"EMERGENCY_KEYS_OUTDATED": "Die Notfall-Schlüssel passen nicht mehr zu deinem Konto; die Person muss den Zugriff erneuern."
+		"EMERGENCY_KEYS_OUTDATED": "Die Notfall-Schlüssel passen nicht mehr zu deinem Konto; die Person muss den Zugriff erneuern.",
+		"WH-NF": "Diesen Webhook gibt es nicht (mehr).",
+		"WH-URL": "Die URL muss mit https:// beginnen und darf keinen Benutzernamen oder kein Passwort enthalten.",
+		"WH-DNS": "Der Hostname dieser URL lässt sich nicht auflösen.",
+		"WH-PRIV": "Diese URL zeigt auf eine private oder lokale Adresse. Der Betreiber des Servers kann das mit WEBHOOK_ALLOW_PRIVATE=1 erlauben.",
+		"WH-LIM": "Hier gibt es schon fünf Webhooks."
 	},
 	"templates": {
 		"login": {

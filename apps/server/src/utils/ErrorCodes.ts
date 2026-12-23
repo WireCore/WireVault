@@ -135,4 +135,11 @@ export enum ErrorCodes {
 	EMERGENCY_SELF = 'EM-SELF',
 	EMERGENCY_STATE = 'EM-STATE',
 	EMERGENCY_MAIL = 'EM-MAIL',
+	// SIEM webhooks: not an https URL (or with credentials), a host that does
+	// not resolve, a private or loopback target, five per scope already
+	WEBHOOK_NOT_FOUND = 'WH-NF',
+	WEBHOOK_URL = 'WH-URL',
+	WEBHOOK_DNS = 'WH-DNS',
+	WEBHOOK_PRIVATE = 'WH-PRIV',
+	WEBHOOK_LIMIT = 'WH-LIM',
 }

@@ -141,7 +141,12 @@
 		"TAKEOVER_VERIFY": "The new master password could not be checked. Nothing was changed.",
 		"EMERGENCY_VAULT_LOCKED": "One of your private vaults cannot be opened right now (locked or rotating), so its key could not be sent. It is tried again later.",
 		"KEY_MISMATCH": "The keys do not fit the account. Nothing was changed.",
-		"EMERGENCY_KEYS_OUTDATED": "The emergency keys no longer fit your account; the owner has to renew the access."
+		"EMERGENCY_KEYS_OUTDATED": "The emergency keys no longer fit your account; the owner has to renew the access.",
+		"WH-NF": "This webhook does not exist (any more).",
+		"WH-URL": "The URL must start with https:// and carry no user name or password.",
+		"WH-DNS": "The host name of this URL cannot be resolved.",
+		"WH-PRIV": "This URL points to a private or local address. The server operator can allow that with WEBHOOK_ALLOW_PRIVATE=1.",
+		"WH-LIM": "There are already five webhooks here."
 	},
 	"templates": {
 		"login": {
