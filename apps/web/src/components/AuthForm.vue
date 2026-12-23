@@ -18,16 +18,24 @@
 
 	// `setup` and `register` create an account (register with an invite
 	// token), `login` signs in. All three use the login password.
-	const props = defineProps<{
-		kind: 'setup' | 'register' | 'login';
-		inviteToken?: string;
-		// An open organisation invitation: sign-up carries it, and after
-		// signing in or up the user lands on its page. `email` locks the field.
-		orgInvitationId?: string;
-		email?: string;
-		// The page shows the headings of the second step itself (`step`).
-		headings?: boolean;
-	}>();
+	const props = withDefaults(
+		defineProps<{
+			kind: 'setup' | 'register' | 'login';
+			inviteToken?: string;
+			// An open organisation invitation: sign-up carries it, and after
+			// signing in or up the user lands on its page. `email` locks the field.
+			orgInvitationId?: string;
+			email?: string;
+			// The page shows the headings of the second step itself (`step`).
+			headings?: boolean;
+		}>(),
+		{
+			inviteToken: undefined,
+			orgInvitationId: undefined,
+			email: undefined,
+			headings: true,
+		}
+	);
 	// Which form is on screen, for the page's own heading.
 	const emit = defineEmits<{ step: ['login' | 'totp' | 'backup'] }>();
 
@@ -113,7 +121,7 @@
 <template>
 	<TotpStep
 		v-if="secondStep"
-		:headings="headings ?? true"
+		:headings="headings"
 		@done="finish"
 		@cancel="secondStep = false"
 		@backup="emit('step', $event ? 'backup' : 'totp')"

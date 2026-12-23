@@ -15,7 +15,6 @@
 		"registerTitle": "Create your account",
 		"registerSubtitle": "You were invited to this WireVault instance.",
 		"registerSubmit": "Create account",
-		"missingInvite": "This page needs an invitation link.",
 		"verifyMail": "We sent you an email. Confirm your address, then sign in.",
 		"verified": "Your email address is confirmed. Please sign in.",
 		"signedOut": "The confirmation was cancelled and you are signed out. Please sign in again.",
@@ -46,7 +45,7 @@
 	"vault": {
 		"masterTitle": "Set your master password",
 		"masterSubtitle": "The master password encrypts your vault. Nobody can reset it for you.",
-		"masterDistinct": "Choose a master password that is different from your login password. We cannot check this for you, because the login password never reaches this part of the app.",
+		"masterDistinct": "We cannot check this, because the login password is not known here.",
 		"masterPassword": "Master password",
 		"masterConfirm": "Repeat master password",
 		"masterSubmit": "Set master password",
@@ -54,13 +53,12 @@
 		"weak": "This master password is too weak. Use at least 12 characters that are hard to guess, and nothing that contains your email or name.",
 		"codesTitle": "Your recovery codes",
 		"codesSubtitle": "Each code can restore access once if you forget your master password.",
-		"codesWarning": "These codes are shown only now. Store them somewhere safe, apart from this device.",
+		"codesWarning": "Store them apart from this device.",
 		"codesDownload": "Download as text file",
 		"codesCopy": "Copy",
 		"codesSaved": "I have stored the codes safely",
 		"codesContinue": "Continue",
 		"unlockTitle": "Unlock your vault",
-		"unlockSubtitle": "Enter your master password.",
 		"unlockSubmit": "Unlock",
 		"forgot": "Forgot your master password? Use a recovery code",
 		"wrongPassword": "Wrong master password.",
@@ -314,7 +312,7 @@
 	"reset": {
 		"title": "Reset your login password",
 		"subtitle": "Choose a new login password.",
-		"hint": "This resets only your login password, not your master password. Without your master password or a recovery code your data stays locked.",
+		"hint": "Without the master password or a recovery code your data stays locked.",
 		"newPassword": "New login password",
 		"submit": "Reset login password",
 		"done": "Your login password was changed. Sign in with the new one.",
@@ -459,11 +457,11 @@
 		"codesSaved": "I have stored the backup codes safely",
 		"codesDone": "Done",
 		"stepTitle": "Second step",
-		"stepSubtitle": "Enter the 6-digit code from your authenticator app to finish signing in.",
+		"stepSubtitle": "Enter the six-digit code from your authenticator app.",
 		"codeLabel": "Code from your app",
-		"backupLabel": "Backup code for signing in",
+		"backupLabel": "Backup code",
 		"useBackup": "Use a backup code",
-		"useApp": "Use the app code instead",
+		"useApp": "Use the authenticator app",
 		"stepSubmit": "Verify",
 		"invalidCode": "This code is not valid. Please try again.",
 		"rateLimited": "Too many attempts. Wait a minute and try again.",
@@ -867,7 +865,6 @@
 		"title": "Part of your data is still locked",
 		"hint": "After the recovery you have a new account key. This data only opens with the old one.",
 		"privateVault": "Private vault ({count} items)",
-		"oldKey": "Old key from",
 		"secret": "Old master password or old recovery code",
 		"restore": "Restore",
 		"restored": "Your locked data is back.",
@@ -888,7 +885,9 @@
 		"locked": "locked",
 		"bothLostTitle": "Lost both?",
 		"bothLost": "Then everything only the old key opens stays locked for good.",
-		"vaultName": "Private vault"
+		"vaultName": "Private vault",
+		"oldKey": "Old key from",
+		"entryCount": "{count} items"
 	},
 	"securityMails": {
 		"title": "Security mails",
@@ -972,7 +971,7 @@
 		"loginSubtitle": "With your WireCloud account. Then you unlock the vault with the master password.",
 		"failed": "Signing in with WireCloud did not work. Please try again.",
 		"errors": {
-			"no_grant": "Your WireCloud account has no access to WireVault. Ask your administrator in WireCloud.",
+			"no_grant": "Your WireCloud account is not enabled for it. Ask your administrator in WireCloud.",
 			"mfa_required": "WireCloud wants a second factor for this sign-in. Set it up in WireCloud, then sign in again.",
 			"account_suspended": "Your WireCloud account is suspended.",
 			"subscription_required": "There is no active WireVault subscription for your account in WireCloud.",
@@ -1011,7 +1010,7 @@
 	},
 	"connectCli": {
 		"title": "Connect the CLI",
-		"hint": "A WireVault CLI on this or another computer gets its own session for this account. You can see it in your session list and end it there. It opens no data without your master password.",
+		"hint": "Only paste the code into your own CLI.",
 		"connect": "Connect CLI",
 		"done": "Going back to the CLI. You can close this tab.",
 		"codeLabel": "Your code",
@@ -1288,7 +1287,6 @@
 		"nothingFound": "Nothing found for “{query}”"
 	},
 	"connect": {
-		"account": "Account",
 		"note": "You see the session in the settings and can end it there. Without the master password it opens no data."
 	}
 }

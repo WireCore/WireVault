@@ -270,7 +270,7 @@ test('a refused sign-in shows wc_error=no_grant on the login page', async ({
 	await signIn(page);
 	await expect(page).toHaveURL(/\/login\?wc_error=no_grant$/);
 	await expect(
-		page.getByText('Your WireCloud account has no access to WireVault.')
+		page.getByText('Your WireCloud account is not enabled for it.')
 	).toBeVisible();
 	await shot(page, 'wirecloud-no-grant');
 });
