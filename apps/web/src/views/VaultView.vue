@@ -16,7 +16,6 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import AppFrame from '../components/layout/AppFrame.vue';
-	import AppSidebar from '../components/layout/AppSidebar.vue';
 	import { useNavStore } from '../components/layout/nav';
 	import BulkBar from '../components/vault/BulkBar.vue';
 	import CollectionDialog from '../components/vault/CollectionDialog.vue';
@@ -56,7 +55,8 @@
 	const vault = useVaultStore();
 
 	// The sidebar's filter; back to all items when the page is left.
-	const { filter } = storeToRefs(useNavStore());
+	const nav = useNavStore();
+	const { filter } = storeToRefs(nav);
 	onUnmounted(() => (filter.value = { kind: 'all' }));
 	const query = ref('');
 	const sort = ref<Sort>('name');
@@ -351,6 +351,31 @@
 		}
 	}
 
+	// The sidebar's actions, also those chosen on another page before the
+	// vault opened.
+	watch(
+		() => nav.action,
+		(next) => {
+			if (!next) return;
+			nav.action = null;
+			if (next.kind === 'folder') void folderAction(next.action);
+			else if (next.kind === 'createVault')
+				vaultDialog.value = {
+					mode: 'new',
+					open: true,
+					orgId: next.orgId,
+				};
+			else if (next.kind === 'collection')
+				collectionDialog.value = {
+					mode: next.action,
+					open: true,
+					scope: next.scope,
+				};
+			else dropped(next.target, next.ids);
+		},
+		{ immediate: true }
+	);
+
 	// Another filter starts without a selection or an old error.
 	watch(filter, () => {
 		picked.value = [];
@@ -372,20 +397,6 @@
 
 <template>
 	<AppFrame>
-		<template #navbar>
-			<AppSidebar
-				@drop="dropped"
-				@folder="folderAction"
-				@create-vault="
-					vaultDialog = { mode: 'new', open: true, orgId: $event }
-				"
-				@collection="
-					(mode, scope) =>
-						(collectionDialog = { mode, open: true, scope })
-				"
-			/>
-		</template>
-
 		<Alert v-if="error" status="danger">
 			{{ t('vault.loadFailed') }}
 			<Button

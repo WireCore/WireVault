@@ -50,14 +50,8 @@
 	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';
-	import { useNavStore } from './nav';
+	import { useNavStore, type NavAction } from './nav';
 
-	const emit = defineEmits<{
-		folder: [action: 'new' | 'rename' | 'move' | 'delete'];
-		createVault: [orgId: string];
-		collection: [action: 'new' | 'rename' | 'delete', scope: DataScope];
-		drop: [target: { kind: 'folder' | 'vault'; id: string }, ids: string[]];
-	}>();
 	const { t } = useI18n();
 	const route = useRoute();
 	const router = useRouter();
@@ -68,7 +62,13 @@
 	const orgStore = useOrgsStore();
 	const session = useSessionStore();
 	const nav = useNavStore();
-	const filter = computed(() => nav.filter);
+	// Only the vault page shows the filter as current; elsewhere the page is.
+	const onVault = computed(
+		() => route.name === 'home' || route.name === 'item'
+	);
+	const filter = computed<Filter | { kind: 'none' }>(() =>
+		onVault.value ? nav.filter : { kind: 'none' }
+	);
 
 	const admin = computed(
 		() => session.user?.instanceRole === 'admin' && !session.wirecloud
@@ -99,8 +99,12 @@
 	// Chosen on another page: the vault opens with it.
 	function select(next: Filter) {
 		nav.filter = next;
-		if (route.name !== 'home' && route.name !== 'item')
-			void router.push({ name: 'home' });
+		if (!onVault.value) void router.push({ name: 'home' });
+	}
+	// The dialogs live on the vault page: it runs the action, opened first.
+	function act(next: NavAction) {
+		nav.action = next;
+		if (!onVault.value) void router.push({ name: 'home' });
 	}
 
 	// Other accounts' vaults through emergency access: their own area per
@@ -125,20 +129,20 @@
 		!!v.rotating ||
 		(rotation.progress?.kind === 'vault' && rotation.progress.id === v.id);
 
-	const key = (f: Filter) => `#${f.kind}:${'value' in f ? f.value : ''}`;
-	const filters = new Map<string, Filter>();
-	const link = (
-		label: string,
-		f: Filter,
-		icon?: SidebarNavItem['icon']
-	): SidebarNavItem => {
-		filters.set(key(f), f);
-		return { label, href: key(f), icon };
-	};
-
-	const filterItems = computed<SidebarNavItem[]>(() => {
-		filters.clear();
-		return [
+	const key = (f: Filter | { kind: 'none' }) =>
+		`#${f.kind}:${'value' in f ? f.value : ''}`;
+	// The links and, by their href, the filters they choose.
+	const filterNav = computed(() => {
+		const filters = new Map<string, Filter>();
+		const link = (
+			label: string,
+			f: Filter,
+			icon?: SidebarNavItem['icon']
+		): SidebarNavItem => {
+			filters.set(key(f), f);
+			return { label, href: key(f), icon };
+		};
+		const items: SidebarNavItem[] = [
 			link(t('vault.filterAll'), { kind: 'all' }, Layers),
 			link(t('vault.filterFavorites'), { kind: 'favorites' }, Star),
 			link(t('vault.filterShared'), { kind: 'shared' }, Users),
@@ -166,6 +170,7 @@
 					]
 				: []),
 		];
+		return { items, filters };
 	});
 
 	// The pages below the vault: those of the boards first, then the ones
@@ -277,12 +282,12 @@
 		const ids = droppedIds(event);
 		if (!ids.length) return;
 		event.preventDefault();
-		emit('drop', { kind, id }, ids);
+		act({ kind: 'drop', target: { kind, id }, ids });
 	}
 
 	const pick = (item: SidebarNavItem, event: MouseEvent) => {
 		event.preventDefault();
-		const f = item.href && filters.get(item.href);
+		const f = item.href && filterNav.value.filters.get(item.href);
 		if (f) select(f);
 	};
 	// A row of the sidebar: a text button like the SidebarNav's links.
@@ -293,22 +298,30 @@
 </script>
 
 <template>
-	<div class="flex min-h-full flex-col gap-1 p-3">
+	<div class="flex min-h-full flex-col gap-1">
 		<SidebarNav
-			:items="filterItems"
+			:items="filterNav.items"
 			:label="t('vault.navLabel')"
 			:is-current="(i) => i.href === key(filter)"
 			@navigate="pick"
 		>
 			<template #header>
+				<!-- Custom: the logo is no current page (one per route). -->
 				<RouterLink
+					v-slot="{ href, navigate }"
 					:to="{ name: 'home' }"
-					class="mb-2 flex h-9 items-center gap-2.5 px-2"
+					custom
 				>
-					<WvLogo :size="32" />
-					<span class="text-base font-bold tracking-tight">{{
-						t('app.name')
-					}}</span>
+					<a
+						:href="href"
+						class="mb-2 flex h-9 items-center gap-2.5 px-2"
+						@click="navigate"
+					>
+						<WvLogo :size="32" />
+						<span class="text-base font-bold tracking-tight">{{
+							t('app.name')
+						}}</span>
+					</a>
 				</RouterLink>
 			</template>
 		</SidebarNav>
@@ -387,7 +400,7 @@
 					:leading-icon="Plus"
 					:class="[...row(false), 'ps-7 text-muted']"
 					:data-testid="`vault-new-${group.id}`"
-					@click="emit('createVault', group.id)"
+					@click="act({ kind: 'createVault', orgId: group.id })"
 					>{{ t('vault.newVault') }}</Button
 				>
 			</div>
@@ -399,7 +412,8 @@
 			class="flex flex-col gap-0.5"
 		>
 			<h2
-				class="flex h-7 items-center px-2.5 pt-2 text-xs font-semibold text-muted"
+				class="truncate px-2.5 pt-2 text-xs font-semibold text-muted"
+				:title="t('emergency.section', { name: group.ownerName })"
 			>
 				{{ t('emergency.section', { name: group.ownerName }) }}
 			</h2>
@@ -412,8 +426,11 @@
 					query: { vault: v.id },
 				}"
 				:title="v.name"
-				class="flex h-8 items-center truncate rounded-md px-2.5 text-sm"
-				>{{ v.name }}</RouterLink
+				class="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-bg-2"
+				><Vault
+					class="size-4 shrink-0 text-muted"
+					aria-hidden="true"
+				/><span class="min-w-0 truncate">{{ v.name }}</span></RouterLink
 			>
 		</section>
 		<section class="flex flex-col gap-0.5">
@@ -461,7 +478,13 @@
 						:leading-icon="Plus"
 						class="text-muted"
 						:data-testid="`collection-new-${group.id}`"
-						@click="emit('collection', 'new', group.scope)"
+						@click="
+							act({
+								kind: 'collection',
+								action: 'new',
+								scope: group.scope,
+							})
+						"
 						>{{ t('collections.new') }}</Button
 					>
 					<template
@@ -473,7 +496,13 @@
 							size="sm"
 							variant="text"
 							:data-testid="`collection-${action}`"
-							@click="emit('collection', action, group.scope)"
+							@click="
+								act({
+									kind: 'collection',
+									action,
+									scope: group.scope,
+								})
+							"
 							>{{ t(`collections.${action}`) }}</Button
 						>
 					</template>
@@ -491,7 +520,7 @@
 					:icon="Plus"
 					:label="t('organize.newFolder')"
 					data-testid="folder-new"
-					@click="emit('folder', 'new')"
+					@click="act({ kind: 'folder', action: 'new' })"
 				/>
 			</div>
 			<div
@@ -504,7 +533,7 @@
 					size="sm"
 					variant="text"
 					:data-testid="`folder-${action}`"
-					@click="emit('folder', action)"
+					@click="act({ kind: 'folder', action })"
 					>{{ t(`organize.${action}Folder`) }}</Button
 				>
 			</div>
