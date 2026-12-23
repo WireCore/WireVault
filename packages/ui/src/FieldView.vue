@@ -153,7 +153,7 @@
 			v-else-if="field.type === 'concealed'"
 			class="flex items-center gap-2"
 		>
-			<span class="font-mono break-all">{{
+			<span class="font-mono break-all whitespace-pre-wrap">{{
 				revealed ? text : '••••••••'
 			}}</span>
 			<Button variant="secondary" @click="revealed = !revealed">{{

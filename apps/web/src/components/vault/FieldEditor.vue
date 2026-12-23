@@ -88,6 +88,15 @@
 	);
 
 	const generating = ref(false);
+	// Secrets that span lines (a single-line password input would drop the
+	// line breaks): a text area, hidden until asked for.
+	const MULTILINE_SECRETS = ['privateKey', 'kubeconfig'];
+	const multilineSecret = computed(
+		() =>
+			field.value.type === 'concealed' &&
+			MULTILINE_SECRETS.includes(field.value.id)
+	);
+	const secretShown = ref(!text.value);
 
 	// TOTP: the core is the judge, so the preview and the error come from it.
 	const totpCode = ref('');
@@ -194,6 +203,26 @@
 		<p v-else-if="!known" class="text-sm">
 			{{ t('editor.unsupportedField') }}
 		</p>
+
+		<div v-else-if="multilineSecret" class="flex flex-col gap-2">
+			<Textarea
+				v-if="secretShown"
+				:model-value="text"
+				:data-testid="`value-${field.id}`"
+				:aria-label="label"
+				v-bind="required"
+				auto-resize
+				class="font-mono"
+				@update:model-value="setValue"
+			/>
+			<span v-else>••••••••</span>
+			<Button
+				variant="secondary"
+				:data-testid="`reveal-${field.id}`"
+				@click="secretShown = !secretShown"
+				>{{ secretShown ? t('vault.hide') : t('vault.show') }}</Button
+			>
+		</div>
 
 		<template v-else-if="field.type === 'concealed'">
 			<div class="flex gap-2">

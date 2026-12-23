@@ -42,6 +42,18 @@ export function subtitle(item: ItemJs): string {
 		}
 		case 'apiCredential':
 			return str(byId(item, 'url'));
+		case 'server':
+			return str(byId(item, 'host'));
+		case 'database':
+			return [str(byId(item, 'host')), str(byId(item, 'database'))]
+				.filter(Boolean)
+				.join(' / ');
+		case 'wifi':
+			return str(byId(item, 'ssid'));
+		case 'license':
+			return str(byId(item, 'product'));
+		case 'kubeconfig':
+			return str(byId(item, 'context'));
 		case 'note':
 			return str(byId(item, 'notes')).split('\n')[0];
 		default:
