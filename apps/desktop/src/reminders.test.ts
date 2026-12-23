@@ -90,10 +90,12 @@ test('items that are still loading say nothing and do not use up the day', async
 	expect(await remindOnce(account, now)).toBe(true);
 });
 
-test('forgetting an account takes its day out of the storage', async () => {
+test('forgetting an account takes its day out of the storage and leaves the other account alone', async () => {
 	const now = new Date(2026, 11, 23, 8);
 	await remindOnce(account, now);
-	expect(Object.keys(localStorage)).toHaveLength(1);
+	await remindOnce({ ...account, userId: 'B' }, now);
+	expect(Object.keys(localStorage)).toHaveLength(2);
 	forgetReminder(account);
-	expect(Object.keys(localStorage)).toHaveLength(0);
+	expect(Object.keys(localStorage)).toHaveLength(1);
+	expect(Object.keys(localStorage)[0]).toContain('|B');
 });

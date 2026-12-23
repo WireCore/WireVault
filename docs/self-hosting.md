@@ -429,8 +429,8 @@ Set the mode in `.env` (`HIBP_MODE=offline`) and run `docker compose up -d`.
 - **Security mails** (need SMTP, see section 3): to the account on a sign-in
   from a new device (a browser, app and system family and a network, /24 or
   /64, that the account has not used in 90 days; the first sign-in sends
-  nothing), when a client reports an export (no content, `POST
-/api/v1/audit/export`), and after five failed key proofs within 15
+  nothing), when a client reports an export (no content, via
+  `/api/v1/audit/export`), and after five failed key proofs within 15
   minutes. The same mail goes out at most once an hour. Each account can switch
   off the first two in its settings, the third is always on. The server keeps
   only hashes of the device and network it compared, for 90 days. The mails
@@ -439,9 +439,8 @@ Set the mode in `.env` (`HIBP_MODE=offline`) and run `docker compose up -d`.
   request during the waiting period, so invitations are refused (`EM-MAIL`).
   The waiting period is enforced by the server, not by the cryptography, see
   [CLIENT.md](CLIENT.md#emergency-access).
-- **2FA hints** load a public list from `api.2fa.directory` once a day (the
-  second outgoing connection besides the leak check); `TWOFACTOR_DIRECTORY=off`
-  stops it.
+- **2FA hints** load a public list from `api.2fa.directory` once a day (one more outgoing connection);
+  `TWOFACTOR_DIRECTORY=off` stops it.
 - Emergency 2FA reset: `reset-2fa.js`, see section 3.
 - Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
 
