@@ -1,11 +1,12 @@
 import { Alert, Button, Field, Input, Text } from '@wirecore/wirelayer-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { ExternalLink, Info, QrCode, Server } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, StatusBar, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gate } from '../components/Gate';
+import { PendingSheet } from '../components/PendingSheet';
 import { ConnectHero } from '../components/connect/ConnectHero';
 import { Note } from '../components/ui/Note';
 import { t, useLocale, type TextKey } from '../i18n';
@@ -16,6 +17,7 @@ import {
 	connecting,
 	connection,
 	describeServer,
+	resolveSwitch,
 	serverOrigin,
 	startConnect,
 	type ConnectError,
@@ -35,6 +37,8 @@ const FIELD = new Set<ConnectError>(['address', 'unreachable']);
 const selectBusy = (c: typeof connecting) => c.busy;
 const selectError = (c: typeof connecting) => c.error;
 const selectState = (c: typeof connection) => c.state;
+const selectScanned = (c: typeof connecting) => c.scanned;
+const selectSwitching = (c: typeof connecting) => c.switching;
 
 /// Checks the address, opens the web app's connect page in the browser
 /// (`/connect-mobile`, PKCE) and finishes with its redirect.
@@ -69,14 +73,16 @@ export default function Connect() {
 	const error = useStore(connecting, selectError);
 	const expired = useStore(connection, selectState) === 'expired';
 	const [input, setInput] = useState(connection.server ?? '');
-	// The address from the QR code (scan.tsx).
-	const { server: scanned } = useLocalSearchParams<{ server?: string }>();
+	// The address from the QR code (scan.tsx), shown in the field: nothing
+	// connects before the user taps the button.
+	const scanned = useStore(connecting, selectScanned);
 	useEffect(() => {
 		if (scanned) {
 			setInput(scanned);
-			connecting.error = null;
+			Object.assign(connecting, { scanned: null, error: null });
 		}
 	}, [scanned]);
+	const switching = useStore(connecting, selectSwitching);
 
 	return (
 		<Gate at="/connect">
@@ -168,6 +174,11 @@ export default function Connect() {
 						</Button>
 					</View>
 				</View>
+				<PendingSheet
+					entries={switching}
+					onStay={() => void resolveSwitch(false)}
+					onDiscard={() => void resolveSwitch(true)}
+				/>
 			</KeyboardAvoidingView>
 		</Gate>
 	);

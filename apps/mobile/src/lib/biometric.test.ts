@@ -6,6 +6,8 @@ import {
 	biometric,
 	disableBiometric,
 	enableBiometric,
+	notePasswordUnlock,
+	refreshBiometric,
 	markBiometricAsked,
 	shouldOfferBiometric,
 	stampOf,
@@ -60,6 +62,11 @@ vi.mock('expo-secure-store', () => ({
 }));
 vi.mock('expo-crypto', () => ({
 	getRandomValues: (bytes: Uint8Array) => bytes.fill(5),
+}));
+// The phone's boot id (modules/device): changes with a restart.
+const boot = vi.hoisted((): { id: string | null } => ({ id: '7' }));
+vi.mock('../../modules/device', () => ({
+	device: { bootId: () => boot.id },
 }));
 vi.mock('./nativeCrypto', () => ({
 	createNativeBackend:
@@ -121,7 +128,9 @@ beforeEach(async () => {
 		available: false,
 		enabled: false,
 		notice: null,
+		restarted: false,
 	});
+	boot.id = '7';
 	Object.assign(store, { finger: 'ok', prompts: 0, options: [] });
 	store.values.clear();
 	keys.current = storedKeys(1, 'wv1.argon.one');
@@ -169,6 +178,7 @@ test('switching it on seals the open key under a 32-byte secret behind the finge
 	expect(JSON.parse((await keyValueStore.get(SEALED)) as string)).toEqual({
 		envelope: 'sealed-envelope',
 		stamp: await stampOf(keys.current!),
+		boot: '7',
 	});
 	expect(biometric.enabled).toBe(true);
 });
@@ -264,4 +274,26 @@ test('M-Biometrie is offered after the master password until it was answered', a
 	localStorage.removeItem('wirevault.biometricAsked');
 	biometric.enabled = true;
 	expect(shouldOfferBiometric()).toBe(false);
+});
+
+test('after a restart of the phone only the master password opens, once; then the fingerprint again', async () => {
+	await enableBiometric('p');
+	store.prompts = 0;
+	boot.id = '8';
+	await refreshBiometric();
+	expect(biometric).toMatchObject({ enabled: true, restarted: true });
+	expect(await unlockWithBiometric('p')).toBe(false);
+	// No prompt, and it stays on: no "changed" notice.
+	expect(store.prompts).toBe(0);
+	expect(biometric).toMatchObject({ enabled: true, notice: null });
+	expect(vault.unlockWithHandle).not.toHaveBeenCalled();
+
+	await notePasswordUnlock();
+	expect(biometric.restarted).toBe(false);
+	const sealed = JSON.parse((await keyValueStore.get(SEALED)) as string) as {
+		boot: string;
+	};
+	expect(sealed.boot).toBe('8');
+	expect(await unlockWithBiometric('p')).toBe(true);
+	expect(store.prompts).toBe(1);
 });

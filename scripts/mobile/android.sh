@@ -5,6 +5,8 @@
 #   emulator  start the AVD (WireVault_Test, else Pixel_9_Pro) unless it runs; wait for boot
 #   build     sync, npm install, expo prebuild, gradlew assembleDebug (x86_64)
 #   install   install the debug APK, forward Metro (8087) and the server (8088)
+#   deps      fail if Google ML Kit, Firebase or datatransport is in the app's
+#             runtime classpath (no telemetry); build runs it after Gradle
 # The native Rust libraries must be built first (container, via heavy).
 # Windows paths can be overridden: WV_ANDROID_SDK, WV_JAVA_HOME, WV_WIN_DIR;
 # the device with ANDROID_SERIAL (default emulator-5554).
@@ -54,6 +56,23 @@ build)
 	# sdkDownload=false: a missing SDK part fails the build instead of being
 	# installed into the Windows SDK; only the Gradle cache may grow.
 	win_cmd "cd android && gradlew.bat assembleDebug -PreactNativeArchitectures=x86_64 -PreactNativeDevServerPort=8087 -Pandroid.builder.sdkDownload=false"
+	"$repo/scripts/mobile/android.sh" deps "$app"
+	;;
+deps)
+	# "Keine Telemetrie": none of Google's analytics carriers may ship.
+	for configuration in releaseRuntimeClasspath debugRuntimeClasspath; do
+		list=$(win_cmd "cd android && gradlew.bat -q :app:dependencies --configuration $configuration -Pandroid.builder.sdkDownload=false" | tr -d '\r')
+		[ -n "$list" ] || {
+			echo "deps: no dependency list for $configuration" >&2
+			exit 1
+		}
+		found=$(printf '%s\n' "$list" | grep -E 'com\.google\.mlkit|com\.google\.android\.datatransport|com\.google\.firebase|play-services-(code-scanner|mlkit)' | sort -u || true)
+		if [ -n "$found" ]; then
+			printf 'deps: forbidden in %s:\n%s\n' "$configuration" "$found" >&2
+			exit 1
+		fi
+		echo "deps: $configuration has no ML Kit, Firebase or datatransport ($(printf '%s\n' "$list" | grep -c -- '--- ') entries)"
+	done
 	;;
 install)
 	"$adb" -s "$serial" install -r "$win\\android\\app\\build\\outputs\\apk\\debug\\app-debug.apk"

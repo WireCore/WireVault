@@ -22,8 +22,10 @@ appId: net.wirecore.wirevault
           visible: 'Email'
       commands:
           - tapOn: 'Email'
+          - eraseText: 60
           - inputText: ${EMAIL}
-          - tapOn: 'Login password'
+          # The keyboard covers the password field: Tab moves there.
+          - pressKey: Tab
           - inputText: ${LOGIN_PASSWORD}
           - pressKey: Enter
 - extendedWaitUntil:

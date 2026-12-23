@@ -1,7 +1,7 @@
 // Test accounts for the mobile E2E on the mobile dev server (port 8088,
 // database wirevault_mobile; see README.md): signs up through the API and
 // sets up the keys with core-wasm, as the web app does. Test values only.
-// Usage (container): node apps/mobile/e2e/seed.mjs <email>
+// Usage (container): node apps/mobile/e2e/seed.mjs <email> [name]
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import {
@@ -46,7 +46,7 @@ const email = process.argv[2] ?? 'mobile@example.com';
 const signedUp = await call('', 'POST', '/api/auth/sign-up/email', {
 	email,
 	password: LOGIN_PASSWORD,
-	name: 'Jona Beck',
+	name: process.argv[3] ?? 'Jona Beck',
 });
 const userId = (await signedUp.json()).user.id;
 const cookie = signedUp.headers

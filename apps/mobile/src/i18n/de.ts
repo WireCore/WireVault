@@ -77,6 +77,9 @@ export const de = {
 	'settings.security': 'Sicherheit',
 	'settings.biometric': 'Mit Fingerabdruck entsperren',
 	'settings.biometricText': 'Das Master-Passwort geht weiterhin.',
+	// Not on the boards.
+	'settings.biometricFailed':
+		'Der Fingerabdruck ließ sich nicht einschalten.',
 	'settings.lockOnLeave': 'Sperren beim Verlassen',
 	'settings.lockOnLeaveText': 'Sonst nach 5 Minuten.',
 	'settings.disconnect': 'App von diesem Konto trennen',

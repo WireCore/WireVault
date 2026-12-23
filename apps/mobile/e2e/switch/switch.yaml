@@ -1,0 +1,73 @@
+# Another account connects while the old one has a change waiting (run.sh
+# put one into the app's database and ended the old account's sessions):
+# M-Trennen asks. "Stay connected" keeps the old account; "Discard and
+# disconnect" takes the new one.
+appId: net.wirecore.wirevault
+---
+- launchApp:
+      stopApp: false
+- extendedWaitUntil:
+      visible: 'Unlock your vault|The session for localhost:8088 has ended. Connect again.'
+      timeout: 60000
+# Still connected as far as the app knows: the next request finds the
+# session ended.
+- runFlow:
+      when:
+          visible:
+              id: master-password
+      commands:
+          - tapOn:
+                id: master-password
+          - inputText: ${MASTER_PASSWORD}
+          - pressKey: Enter
+- extendedWaitUntil:
+      visible: 'The session for localhost:8088 has ended. Connect again.'
+      timeout: 60000
+- tapOn:
+      id: connect
+- extendedWaitUntil:
+      visible: 'Sign in'
+      timeout: 30000
+- tapOn: 'Email'
+- eraseText: 60
+- inputText: ${EMAIL2}
+# The keyboard covers the password field: Tab moves there.
+- pressKey: Tab
+- inputText: ${LOGIN_PASSWORD}
+- pressKey: Enter
+- extendedWaitUntil:
+      visible: 'Connect mobile app'
+      timeout: 30000
+- tapOn: 'Connect mobile app'
+- extendedWaitUntil:
+      visible: '1 change is not on the server yet'
+      timeout: 30000
+- assertVisible: 'If you disconnect now, they are lost.'
+- tapOn:
+      id: disconnect-stay
+- extendedWaitUntil:
+      visible: 'The session for localhost:8088 has ended. Connect again.'
+      timeout: 15000
+- tapOn:
+      id: connect
+- extendedWaitUntil:
+      visible: 'Connect mobile app'
+      timeout: 30000
+- tapOn: 'Connect mobile app'
+- runFlow:
+      when:
+          visible: 'Login password'
+      commands:
+          - tapOn: 'Login password'
+          - inputText: ${LOGIN_PASSWORD}
+          - pressKey: Enter
+- extendedWaitUntil:
+      visible: '1 change is not on the server yet'
+      timeout: 30000
+- tapOn:
+      id: disconnect-discard
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 30000
+- assertVisible: 'Mira Sommer'

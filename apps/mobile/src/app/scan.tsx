@@ -1,9 +1,4 @@
 import { Button, IconButton, Text } from '@wirecore/wirelayer-native';
-import {
-	CameraView,
-	scanFromURLAsync,
-	useCameraPermissions,
-} from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import {
@@ -19,24 +14,27 @@ import { Linking, Pressable, StatusBar, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useResolveClassNames } from 'uniwind';
 import { t, useLocale } from '../i18n';
-import { serverOrigin } from '../lib/connection';
+import { QrScanner, device } from '../../modules/device';
+import { connecting, serverOrigin } from '../lib/connection';
 
 // Dark in both modes, as the board.
 const LIGHT = '#F4F4F4';
 
 /// Back to the connect screen with the server address of a QR code from the
-/// web app; anything else (no address) is not taken.
+/// web app, handed over in memory (never as a route parameter, which a link
+/// could set); anything else (no address) is not taken.
 function take(data: string) {
 	const server = serverOrigin(data);
 	if (!server) return false;
-	router.dismissTo({ pathname: '/connect', params: { server } });
+	connecting.scanned = server;
+	router.back();
 	return true;
 }
 
 /// M-QR, and M-Kamera-aus without the camera permission.
 export default function Scan() {
 	useLocale();
-	const [permission, request] = useCameraPermissions();
+	const [permission, request] = ImagePicker.useCameraPermissions();
 	// Asked once on the way in; a refusal shows M-Kamera-aus.
 	const asked = useRef(false);
 	const [asking, setAsking] = useState(false);
@@ -73,18 +71,16 @@ function Camera() {
 		});
 		const uri = picked.assets?.[0]?.uri;
 		if (!uri) return;
-		const found = await scanFromURLAsync(uri, ['qr']).catch(() => []);
-		for (const code of found) if (take(code.data)) return;
+		const found = await device.decodeQrImage(uri).catch(() => null);
+		if (found) onCode(found);
 	}
 	return (
 		<View className="flex-1" style={{ backgroundColor: '#050505' }}>
 			<StatusBar barStyle="light-content" />
-			<CameraView
+			<QrScanner
 				style={{ position: 'absolute', inset: 0 }}
-				facing="back"
-				enableTorch={torch}
-				barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-				onBarcodeScanned={({ data }) => onCode(data)}
+				torch={torch}
+				onCode={({ nativeEvent }) => onCode(nativeEvent.data)}
 			/>
 			<View
 				className="flex-1 px-3"
