@@ -15,6 +15,7 @@ import { clearClipboardLater, copyText } from './clipboard';
 import { onServer } from './session';
 import { isHttpDowngrade, opened, urlMatches } from './vault';
 import {
+	forSlots,
 	walletCandidates,
 	walletValues,
 	type SlotValues,
@@ -160,12 +161,13 @@ export async function answerWallet(
 }
 
 /// Only after the user picked entry `id` in the frame (click or shortcut),
-/// and only if it is one of the frame's candidates (walletValues). The
-/// entry counts as used (the list's order), not one shared with the user.
+/// and only if it is one of the frame's candidates (walletValues); only
+/// what the form's `slots` take.
 export async function fillWallet(
 	sender: Browser.runtime.MessageSender,
 	kind: WalletKind,
-	id: unknown
+	id: unknown,
+	slots: unknown
 ): Promise<SlotValues | { state: 'locked' } | Record<string, never>> {
 	try {
 		if (await onServer(sender)) return {};
@@ -181,12 +183,37 @@ export async function fillWallet(
 		);
 		if (!values) return {};
 		void touch();
-		if (!store.shared.has(id as string))
-			void store
-				.setMeta(id as string, { lastUsedAt: new Date().toISOString() })
-				.catch(() => {});
-		return values;
+		return forSlots(values, slots);
 	} catch {
 		return {};
+	}
+}
+
+/// After the frame filled entry `id`: it counts as used (the list's order),
+/// if it is one of the frame's candidates and not shared with the user.
+export async function markUsed(
+	sender: Browser.runtime.MessageSender,
+	kind: WalletKind,
+	id: unknown
+) {
+	try {
+		if ((await onServer(sender)) || !(await opened())) return;
+		const store = useItemsStore();
+		if (
+			typeof id !== 'string' ||
+			store.shared.has(id) ||
+			!(await walletValues(
+				store.items,
+				store.metas,
+				kind,
+				id,
+				pagesOf(sender),
+				checks
+			))
+		)
+			return;
+		await store.setMeta(id, { lastUsedAt: new Date().toISOString() });
+	} catch {
+		// Only the order of the list.
 	}
 }

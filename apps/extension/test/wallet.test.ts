@@ -4,7 +4,7 @@ import { beforeAll, expect, test } from 'vitest';
 import { initSync, type FieldJs } from '@wirevault/core-wasm';
 import type { DecryptedItem, Meta } from '@wirevault/client/stores/items';
 import { extras } from '../utils/extras';
-import { walletCandidates, walletValues } from '../utils/wallet';
+import { forSlots, walletCandidates, walletValues } from '../utils/wallet';
 
 // The background's cards and addresses (global constraints, "Karten und
 // Adressen im Autofill"; Review Focus 4), with the real core's matching.
@@ -200,4 +200,36 @@ test('filling gives the entry of the asked type only, never one picked by a forg
 		['card', 42],
 	] as const)
 		expect(await values(kind, id), `${kind} ${id}`).toBe(null);
+});
+
+test("the fill reply carries only what the form's slots take", async () => {
+	const card = (await walletValues(
+		items,
+		metas,
+		'card',
+		'visa',
+		[SHOP],
+		check
+	))!;
+	// A form with only a holder field gets no number and no check code.
+	expect(forSlots(card, ['ccName'])).toEqual({ ccName: 'Ann Example' });
+	expect(forSlots(card, ['ccNumber', 'ccExpMonth', 'ccExpYear'])).toEqual({
+		ccNumber: '4111 1111 1111 1111',
+		ccExp: '2027-03',
+	});
+	const home = (await walletValues(
+		items,
+		metas,
+		'address',
+		'home',
+		[SHOP],
+		check
+	))!;
+	expect(forSlots(home, ['line1', 'line2', 'email'])).toEqual({
+		street: 'Hauptstraße 1\nHinterhaus',
+		email: 'ann@example.test',
+	});
+	// Nothing named, or not a list: nothing.
+	for (const slots of [undefined, 'ccNumber', {}, [], [42, null]])
+		expect(forSlots(card, slots)).toEqual({});
 });

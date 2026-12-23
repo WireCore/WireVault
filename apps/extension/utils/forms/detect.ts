@@ -124,6 +124,23 @@ export function visible(el: HTMLElement) {
 	);
 }
 
+/// A card or address field also has a size to type in and is not faint
+/// (ancestors' opacity included): a 2×2 px field or one at 1 % opacity
+/// next to a shown newsletter box would get the whole address.
+export function plain(el: HTMLElement) {
+	if (!visible(el)) return false;
+	const r = el.getBoundingClientRect();
+	if (r.width < 8 || r.height < 8) return false;
+	let opacity = 1;
+	for (
+		let at: Element | null = el;
+		at;
+		at = at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null
+	)
+		opacity *= Number(getComputedStyle(at).opacity || 1);
+	return opacity >= 0.1;
+}
+
 /// The open shadow roots in `node` (its own too), nested ones included.
 export function shadowRoots(node: ParentNode): ShadowRoot[] {
 	const found: ShadowRoot[] = [];
@@ -228,13 +245,11 @@ const CARD_SLOTS = new Set<Slot>([
 	'ccCsc',
 ]);
 // Without `autocomplete`: words of name, id, label and placeholder, English
-// and German, the first match wins (an "E-Mail-Adresse" is no street, a
+// and German, strongest first: the card's own words, then e-mail, phone and
+// postal code (an "Enter a valid e-mail" or "gültige PLZ" is no expiry),
+// then the expiry, then the rest (an "E-Mail-Adresse" is no street, a
 // "Bundesland" no country). The check code only by a clear name.
-const EXPIRY = /exp|ablauf|gültig|valid|verfall/i;
-const CARD = /card|karte|\bcc/i;
-const MONTH = /month|monat|\bmm\b/i;
-const YEAR = /year|jahr|\b(yy|jj){1,2}\b/i;
-const NAMED: [Slot, RegExp][] = [
+const FIRST: [Slot, RegExp][] = [
 	[
 		'ccCsc',
 		/cvc|cvv|csc|cvn|security.?code|sicherheitscode|prüf(nummer|ziffer|code)/i,
@@ -243,19 +258,46 @@ const NAMED: [Slot, RegExp][] = [
 	['ccName', /(card|cc|karten).?(holder|owner|name|inhaber)|name.?on.?card/i],
 	['email', MAIL],
 	['tel', /phone|telefon|\btel\b|mobil|handy/i],
+	['postalCode', /zip|postal|post.?code|\bplz\b|postleitzahl/i],
+];
+const THEN: [Slot, RegExp][] = [
 	['givenName', /first.?name|given.?name|vorname|fname/i],
 	['familyName', /last.?name|family.?name|surname|nachname|lname/i],
 	['name', /full.?name|vollständiger.?name/i],
 	['organization', /company|organi[sz]ation|firma|unternehmen/i],
 	['line2', /address.?(line)?.?2|adresszusatz/i],
-	['postalCode', /zip|postal|post.?code|\bplz\b|postleitzahl/i],
 	['city', /city|town|\bort\b|stadt|wohnort/i],
 	['region', /state|province|region|bundesland|county/i],
 	['country', /country|\bland\b/i],
 	['street', /street|address|stra(ss|ß)e|adresse|anschrift/i],
 ];
+// "exp" as a word of its own or before month and year (exp_month, not
+// "express" or "export").
+const EXPIRY =
+	/exp(?:iry|iration|ires|ire|)(?![a-z])|ablauf|gültig.?bis|valid.?(thru|through|until|to)\b|verfall/i;
+const CARD = /card|karte|\bcc/i;
+const MONTH = /month|monat|\bmm\b/i;
+const YEAR = /year|jahr|\b(yy|jj){1,2}\b/i;
+// Other cards and numbers: never the payment card's slots.
+const NOT_PAYMENT =
+	/gift|geschenk|voucher|promo|loyalty|bonus|kunden|customer|member|mitglied|library|bibliothek/i;
 // The input types a card or address field has (selects too).
 const WALLET_TYPES = new Set(['text', 'email', 'tel', 'number']);
+
+// What the words of a field without `autocomplete` say it takes.
+function slotNamed(text: string): Slot | undefined {
+	const first = FIRST.find(([, words]) => words.test(text));
+	if (first) return first[0];
+	const month = MONTH.test(text);
+	const year = YEAR.test(text);
+	if (EXPIRY.test(text) || (CARD.test(text) && (month || year)))
+		return month && !year
+			? 'ccExpMonth'
+			: year && !month
+				? 'ccExpYear'
+				: 'ccExp';
+	return THEN.find(([, words]) => words.test(text))?.[0];
+}
 
 // What a field takes; `strong`: its `autocomplete` says so.
 function slotOf(el: Field): { slot: Slot; strong: boolean } | undefined {
@@ -267,20 +309,10 @@ function slotOf(el: Field): { slot: Slot; strong: boolean } | undefined {
 	}
 	const text = words(el);
 	if (SKIP.test(text)) return undefined;
-	const month = MONTH.test(text);
-	const year = YEAR.test(text);
-	if (EXPIRY.test(text) || (CARD.test(text) && (month || year)))
-		return {
-			slot:
-				month && !year
-					? 'ccExpMonth'
-					: year && !month
-						? 'ccExpYear'
-						: 'ccExp',
-			strong: false,
-		};
-	const named = NAMED.find(([, words]) => words.test(text));
-	return named && { slot: named[0], strong: false };
+	const slot = slotNamed(text);
+	if (!slot || (CARD_SLOTS.has(slot) && NOT_PAYMENT.test(text)))
+		return undefined;
+	return { slot, strong: false };
 }
 
 // One group's card and address forms. A card form needs a card number or
@@ -357,7 +389,7 @@ export function detectForms(
 		.map((el) => [el, slotOf(el)] as const)
 		.filter(
 			(found): found is [Field, { slot: Slot; strong: boolean }] =>
-				!!found[1] && visible(found[0])
+				!!found[1] && plain(found[0])
 		);
 	return [
 		...group(usable, (el) => el)

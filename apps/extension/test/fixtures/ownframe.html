@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Shop with its own payment frame</title>
+	</head>
+	<body>
+		<!-- A card form in a frame of the shop's own site (pay.<host>); with
+		     `?tls=<port>` the frame is https under this page's scheme. -->
+		<iframe id="frame" width="500" height="400"></iframe>
+		<script>
+			const tls = new URLSearchParams(location.search).get('tls');
+			document.getElementById('frame').src = tls
+				? `https://pay.${location.hostname}:${tls}/card.html`
+				: `${location.protocol}//pay.${location.hostname}:${location.port}/card.html`;
+		</script>
+	</body>
+</html>

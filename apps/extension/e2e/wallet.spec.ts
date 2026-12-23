@@ -212,26 +212,94 @@ test('fills cards and addresses only after a pick, never on http, into foreign f
 		await expect(value('csc')).toHaveValue('123');
 		await empty('trap-number', 'trap-csc');
 
-		// Only one card field: the shortcut fills the only card into that
-		// field and nothing else.
+		// Only one card field: the shortcut opens the list (never a card
+		// without a pick), and the card goes into that field only.
 		await page.goto(https('shop.test', 'single.html'));
 		await expect
 			.poll(() => found(worker, page.url()))
 			.toEqual({ 'shop.test': ['card'] });
 		await shortcut(worker, page.url());
+		await expect(items).toHaveCount(1);
+		await page.waitForTimeout(500);
+		await empty('cardnumber', 'note');
+		await press(items.first());
 		await expect(value('cardnumber')).toHaveValue('4111111111111111');
 		await empty('note');
-
-		// A card form in a foreign frame: no icon, nothing offered or
-		// filled, even when the frame's script asks for the card by id;
-		// the shop's own frame would get it.
+		// The card's id, as the shop's frame is offered it.
 		const top = await forged(worker, page.url(), {
 			type: 'wirevault:candidates',
 			kind: 'card',
 		});
 		const visa = (top['shop.test'] as { candidates: { id: string }[] })
 			.candidates[0].id;
-		const fill = { type: 'wirevault:fill', kind: 'card', id: visa };
+
+		// The page moves the focus into its card form on the shortcut's
+		// keys: the list opens there, nothing goes in until the pick.
+		await page.goto(https('shop.test', 'focustrap.html'));
+		await expect
+			.poll(() => found(worker, page.url()))
+			.toEqual({ 'shop.test': ['login', 'card'] });
+		await value('user').click();
+		await page.keyboard.down('Control');
+		await page.keyboard.down('Shift');
+		await expect(value('number')).toBeFocused();
+		await shortcut(worker, page.url());
+		await page.keyboard.up('Shift');
+		await page.keyboard.up('Control');
+		await expect(items).toHaveCount(1);
+		await page.waitForTimeout(500);
+		await empty('number', 'csc', 'user');
+		await press(items.first());
+		await expect(value('number')).toHaveValue('4111111111111111');
+		await expect(value('csc')).toHaveValue('123');
+
+		// A card form in a frame of the shop's own site: filled through the
+		// frame's own overlay.
+		await page.goto(https('shop.test', 'ownframe.html'));
+		await expect
+			.poll(() => found(worker, page.url()))
+			.toEqual({ 'shop.test': [], 'pay.shop.test': ['card'] });
+		const own = page.frameLocator('#frame');
+		const ownMenu = (id: string) =>
+			own.locator(`wirevault-menu [data-testid="${id}"]`);
+		await own.locator('#number').click();
+		await ownMenu('menu-icon').waitFor();
+		await page.waitForTimeout(350);
+		await ownMenu('menu-icon').click();
+		await ownMenu('menu-item').waitFor();
+		await page.waitForTimeout(350);
+		await ownMenu('menu-item').click();
+		await expect(own.locator('#number')).toHaveValue('4111111111111111');
+		await expect(own.locator('#csc')).toHaveValue('123');
+
+		// The same https frame under an http page of the shop: the list
+		// stays empty, nothing goes in.
+		await page.goto(
+			`${http('shop.test', 'ownframe.html')}?tls=${tls.port}`
+		);
+		await expect
+			.poll(() => found(worker, page.url()))
+			.toEqual({ 'shop.test': [], 'pay.shop.test': ['card'] });
+		await own.locator('#number').click();
+		await ownMenu('menu-icon').waitFor();
+		await page.waitForTimeout(350);
+		await ownMenu('menu-icon').click();
+		await expect(ownMenu('menu-empty')).toBeVisible();
+		await expect(ownMenu('menu-item')).toHaveCount(0);
+		await shortcut(worker, page.url());
+		await page.waitForTimeout(1000);
+		await expect(own.locator('#number')).toHaveValue('');
+		await expect(own.locator('#csc')).toHaveValue('');
+
+		// A card form in a foreign frame: no icon, nothing offered or
+		// filled, even when the frame's script asks for the card by id;
+		// the shop's own frame would get it.
+		const fill = {
+			type: 'wirevault:fill',
+			kind: 'card',
+			id: visa,
+			slots: ['ccName', 'ccNumber', 'ccExp', 'ccCsc'],
+		};
 		await page.goto(https('shop.test', 'cardframe.html'));
 		await expect
 			.poll(() => found(worker, page.url()))

@@ -1,6 +1,12 @@
 import { fold } from '@wirevault/ui/itemText';
 import type { SlotValues } from '../wallet';
-import { visible, type DetectedForm, type Field, type Slot } from './detect';
+import {
+	plain,
+	visible,
+	type DetectedForm,
+	type Field,
+	type Slot,
+} from './detect';
 
 /// Puts what the background sent into a detected form, as typing would, and
 /// never into a field the user cannot see right now (global constraints,
@@ -160,11 +166,13 @@ export function expiry(
 	const shape = /mm(\s*[/.-]?\s*)(yyyy|jjjj|aaaa|yy|jj|aa)\b/i.exec(
 		hint(field)
 	);
-	if (shape) return `${mm}${shape[1]}${shape[2].length === 4 ? yyyy : yy}`;
 	const max = field.maxLength;
-	const fits = forms.filter(
-		(f) => (max <= 0 || f.length <= max) && passes(field, f)
-	);
+	const fit = (f: string) =>
+		(max <= 0 || f.length <= max) && passes(field, f);
+	const shaped =
+		shape && `${mm}${shape[1]}${shape[2].length === 4 ? yyyy : yy}`;
+	if (shaped && fit(shaped)) return shaped;
+	const fits = forms.filter(fit);
 	return fits.find((f) => f.length === max) ?? fits[0];
 }
 
@@ -191,26 +199,44 @@ function slotValue(field: Field, slot: Slot, values: SlotValues) {
 	return option(field, (t) => t === wanted);
 }
 
+/// Whether a card number or check code may go into `field`: on an https
+/// page, in a form that does not send to anything but https (mixed content).
+/// The attribute, not `form.action`: a field named "action" would stand in
+/// for it.
+export function secure(field: Field) {
+	if (location.protocol !== 'https:') return false;
+	try {
+		return (
+			!field.form ||
+			new URL(field.form.getAttribute('action') ?? '', document.baseURI)
+				.protocol === 'https:'
+		);
+	} catch {
+		return false;
+	}
+}
+
 /// Fills a card or address form's fields that the values have, never a card
-/// number or check code on a page that is not https (the background sends
-/// none there either); how many were filled and how many stayed empty
-/// because they are not shown now.
+/// number or check code where it is not secure (the background sends none
+/// to an http page either), never into a tiny or faint field (plain); how
+/// many were filled and how many stayed empty because they are not shown
+/// now.
 export function fillSlots(
 	form: DetectedForm,
 	values: SlotValues,
 	own?: Element
 ) {
-	const https = location.protocol === 'https:';
 	let filled = 0;
 	let missed = 0;
 	for (const [slot, field] of Object.entries(form.fields ?? {}) as [
 		Slot,
 		Field,
 	][]) {
-		if (!https && (slot === 'ccNumber' || slot === 'ccCsc')) continue;
+		if ((slot === 'ccNumber' || slot === 'ccCsc') && !secure(field))
+			continue;
 		const value = slotValue(field, slot, values);
 		if (!value) continue;
-		if (fillable(field, own)) {
+		if (fillable(field, own) && plain(field)) {
 			setValue(field, value);
 			filled++;
 		} else missed++;
