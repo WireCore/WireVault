@@ -14,6 +14,7 @@ services:
             PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
             REGISTRATION: ${REGISTRATION:-invite}
             HIBP_MODE: ${HIBP_MODE:-online}
+            TWOFACTOR_DIRECTORY: ${TWOFACTOR_DIRECTORY:-online}
             RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-}
             # Caddy is the only peer and replaces a client's X-Forwarded-For.
             TRUST_PROXY: '1'

@@ -45,6 +45,16 @@ const start = async () => {
 	expireSent();
 	setInterval(expireSent, 300_000).unref();
 
+	// The public 2FA list: now and once a day; failures stay in the log.
+	const { refreshDirectory } =
+		await import('./services/TwoFactorDirectoryService');
+	const tfa = () =>
+		void refreshDirectory((error) =>
+			app.log.warn({ err: error }, '2fa directory not loaded')
+		);
+	tfa();
+	setInterval(tfa, 86_400_000).unref();
+
 	// Emergency access: requests whose wait has passed are granted, owners
 	// reminded halfway; now and every 5 minutes.
 	const { tick } = await import('./services/EmergencyService');
