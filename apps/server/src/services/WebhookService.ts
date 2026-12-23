@@ -365,9 +365,11 @@ async function attempt(deliveryId: string, now: Date) {
 	}
 	const at = new Date();
 	const attempts = d.attempts + 1;
-	// A webhook switched off (now or by a parallel attempt) gives up the row.
-	const off = error ? await failed(d.webhook, at) : false;
-	const next = error && !off ? nextAttempt(d.createdAt, attempts, at) : null;
+	const retry = error ? nextAttempt(d.createdAt, attempts, at) : null;
+	// A webhook that is off (now, by a parallel attempt or by hand) gives up
+	// the row.
+	const off = error ? await failed(d.webhook, at, !retry) : false;
+	const next = off ? null : retry;
 	// `updateMany`: the webhook may have been deleted meanwhile.
 	await prisma.webhookDelivery.updateMany({
 		where: { id: deliveryId },
@@ -386,34 +388,37 @@ async function attempt(deliveryId: string, now: Date) {
 			where: { id: d.webhookId, failingSince: { not: null } },
 			data: { failingSince: null },
 		});
-	} else if (!next && !off) {
-		// Given up and nothing else pending: the failing time ends here, so
-		// that a quiet scope does not carry it over days without events.
-		await prisma.webhook.updateMany({
-			where: {
-				id: d.webhookId,
-				deliveries: { none: { state: 'pending' } },
-			},
-			data: { failingSince: null },
-		});
 	}
 }
 
-/// A failed attempt: starts the failing time, and after three days of it
-/// switches the webhook off (once: one audit event, one mail) and gives up
-/// its pending rows. True once the webhook is off.
+/// A failed attempt: starts the failing time (only a success ends it). Once
+/// it is three days old and an event has used up its 24 hours of retries,
+/// the webhook is switched off (once: one audit event, one mail) and its
+/// pending rows are given up; so a dead endpoint is switched off however
+/// rare its events, and one failure after a quiet time never is. True once
+/// the webhook is off.
 async function failed(
 	hook: { id: string; orgId: string | null; failingSince: Date | null },
-	at: Date
+	at: Date,
+	exhausted: boolean
 ) {
 	if (!hook.failingSince) {
 		await prisma.webhook.updateMany({
 			where: { id: hook.id, failingSince: null },
 			data: { failingSince: at },
 		});
-		return false;
 	}
-	if (+at - +hook.failingSince < DISABLE_MS) return false;
+	if (
+		!exhausted ||
+		!hook.failingSince ||
+		+at - +hook.failingSince < DISABLE_MS
+	) {
+		const now = await prisma.webhook.findUnique({
+			where: { id: hook.id },
+			select: { enabled: true },
+		});
+		return now?.enabled === false;
+	}
 	const switched = await prisma.$transaction(async (tx) => {
 		const { count } = await tx.webhook.updateMany({
 			where: { id: hook.id, enabled: true },

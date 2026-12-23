@@ -54,6 +54,13 @@ const neverAllowed = new BlockList();
 neverAllowed.addSubnet('0.0.0.0', 8, 'ipv4');
 neverAllowed.addSubnet('169.254.0.0', 16, 'ipv4');
 neverAllowed.addSubnet('fe80::', 10, 'ipv6');
+// The same carried in IPv6: NAT64 and 6to4 as a whole (no SIEM lives there),
+// the old IPv4-compatible `::a.b.c.d` for 169.254/16 and 0/8 (`::1` aside).
+neverAllowed.addSubnet('64:ff9b::', 96, 'ipv6');
+neverAllowed.addSubnet('64:ff9b:1::', 48, 'ipv6');
+neverAllowed.addSubnet('2002::', 16, 'ipv6');
+neverAllowed.addSubnet('::a9fe:0', 112, 'ipv6');
+neverAllowed.addSubnet('::', 104, 'ipv6');
 
 // IPv6 outside global unicast (loopback, ::, mapped, ULA, link-local,
 // multicast, 64:ff9b::/96 ...) is refused as a whole.
@@ -140,10 +147,11 @@ export async function checkTarget(raw: string): Promise<Target> {
 	if (
 		addresses.some(
 			(a) =>
-				neverAllowed.check(
-					a.address,
-					a.family === 6 ? 'ipv6' : 'ipv4'
-				) ||
+				(a.address !== '::1' &&
+					neverAllowed.check(
+						a.address,
+						a.family === 6 ? 'ipv6' : 'ipv4'
+					)) ||
 				(!allowPrivate && !isPublicAddress(a.address))
 		)
 	) {

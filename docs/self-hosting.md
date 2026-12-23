@@ -693,9 +693,11 @@ for the instance.
   timeout, a TLS error or a secret that cannot be read (error `secret`, see
   below) is retried after 1, 5, 15, 60, 120 minutes and then
   every 4 hours, until 24 hours after the event; then it is given up.
-- **Switched off:** when a webhook has failed for three days without a single
-  success (counted while events keep coming: when the last pending event is
-  given up, the count starts anew with the next failure), it is switched off, its pending events are given up and the
+- **Switched off:** a webhook fails from its first failed attempt until its
+  next successful delivery. Once that is three days or more and an event has
+  used up its 24 hours of retries, the webhook is switched off (so also a
+  dead endpoint with an event only every few days; a single failure after a
+  quiet time never switches it off), its pending events are given up and the
   owners and admins (or the instance admins) get a mail. Switch it on again
   in the settings; the three days start anew. The settings show the last 20
   deliveries with time, status or error and attempts; finished deliveries
@@ -707,7 +709,9 @@ for the instance.
   forms), and the request goes to exactly the address checked. For a SIEM
   inside your own network set `WEBHOOK_ALLOW_PRIVATE=1`; link-local
   addresses (`169.254.0.0/16` with the cloud metadata service, `fe80::/10`)
-  and `0.0.0.0/8` stay refused even then. Webhook requests never use a proxy
+  and `0.0.0.0/8` stay refused even then, also carried in IPv6 (NAT64
+  `64:ff9b::/96`, 6to4 `2002::/16` and `::a.b.c.d` are refused as a whole
+  or for these ranges). Webhook requests never use a proxy
   from `HTTPS_PROXY`/`NODE_USE_ENV_PROXY` (a proxy would resolve the host
   itself). The certificate must be valid for the host name
   (`NODE_EXTRA_CA_CERTS` adds an own CA).

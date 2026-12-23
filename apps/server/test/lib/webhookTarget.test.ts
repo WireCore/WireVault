@@ -109,3 +109,30 @@ test('errorClass keeps codes only, never messages', () => {
 	).toBe('timeout');
 	expect(errorClass(new Error('something with 10.0.0.1'))).toBe('network');
 });
+
+test('WEBHOOK_ALLOW_PRIVATE=1 never opens link-local or 0/8, also not carried in IPv6', async () => {
+	vi.stubEnv('WEBHOOK_ALLOW_PRIVATE', '1');
+	for (const url of [
+		'https://169.254.169.254/',
+		'https://0.0.0.0/',
+		'https://[::ffff:169.254.169.254]/',
+		'https://[fe80::1]/',
+		'https://[64:ff9b::a9fe:a9fe]/',
+		'https://[64:ff9b:1::a9fe:a9fe]/',
+		'https://[2002:a9fe:a9fe::1]/',
+		'https://[2002:0:1::1]/',
+		'https://[::a9fe:a9fe]/',
+		'https://[::]/',
+		'https://[::0.1.2.3]/',
+	]) {
+		expect(await refused(url), url).toBe('private');
+	}
+	for (const url of [
+		'https://[::1]/',
+		'https://127.0.0.1/',
+		'https://10.0.0.1/',
+		'https://[fd00::1]/',
+	]) {
+		await expect(checkTarget(url), url).resolves.toBeDefined();
+	}
+});
