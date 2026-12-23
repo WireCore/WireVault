@@ -468,9 +468,10 @@
 		"csvAcknowledge": "I understand that the file is not encrypted",
 		"csvConfirm": "Export CSV",
 		"importTitle": "Import",
-		"importHint": "Import from WireVault, Bitwarden (JSON or CSV), Chrome, Edge, Firefox or any CSV file. Everything is read on this device. Items are added to your private vault.",
+		"importHint": "Import from WireVault, 1Password (.1pux), KeePass (KDBX 4), Bitwarden (JSON or CSV), Chrome, Edge, Firefox or any CSV file. Everything is read on this device. Items are added to your private vault.",
 		"chooseFile": "Choose a file",
 		"working": "Reading the file …",
+		"keyFile": "Key file (optional)",
 		"importPassword": "Password of the file",
 		"continue": "Continue",
 		"mapHint": "Tell WireVault which column holds what. The first rows of the file are shown below.",
@@ -494,6 +495,7 @@
 		"untitled": "Untitled",
 		"progress": {
 			"seal": "Encrypting",
+			"files": "Attachments",
 			"send": "Saving",
 			"count": "{done} of {total}"
 		},
@@ -512,14 +514,16 @@
 			"ITEM_INVALID": "An item was not valid and was skipped",
 			"TYPE_UNSUPPORTED": "An item type is not supported and was skipped",
 			"HISTORY_TRUNCATED": "The oldest versions of an item were left out because the item was too large",
-			"ATTACHMENT_NOT_IMPORTED": "An attachment could not be imported (too large, no storage left, or damaged)"
+			"ATTACHMENT_NOT_IMPORTED": "An attachment could not be imported (too large, no storage left, or damaged)",
+			"ATTACHMENT_TOO_LARGE": "An attachment is larger than this server takes and was not imported",
+			"ATTACHMENT_MISSING": "An attachment is missing in the file and was not imported"
 		},
 		"errors": {
 			"IMPORT_FORMAT": "The file could not be read: it is not in a known format or it is damaged.",
 			"IMPORT_FORMAT_ROW": "The file could not be read: it is not in a known format or it is damaged (line {row}).",
 			"IMPORT_ENCODING": "The file has an unsupported text encoding. Save it as UTF-8 and try again.",
-			"IMPORT_UNSUPPORTED": "This kind of file cannot be imported, for example a Bitwarden export that is bound to an account. Export it again with a password.",
-			"IMPORT_TOO_LARGE": "The file is too large (at most 64 MiB and 50,000 items).",
+			"IMPORT_UNSUPPORTED": "This kind of file cannot be imported, for example a Bitwarden export that is bound to an account (export it again with a password) or a KeePass file older than KDBX 4 (save it as KDBX 4 in KeePass first).",
+			"IMPORT_TOO_LARGE": "The file is too large (at most 64 MiB, 50 MiB for 1Password and KeePass files, and 50,000 items).",
 			"KDF_PARAMS": "The file uses unsupported key derivation settings and is refused.",
 			"KDF_FAILED": "The key could not be derived from the password.",
 			"DECRYPT_FAILED": "Wrong password, or the file is damaged.",
