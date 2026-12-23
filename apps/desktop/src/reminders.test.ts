@@ -7,7 +7,7 @@ import { useItemsStore } from '@wirevault/client/stores/items';
 const expiring = vi.hoisted(() => vi.fn());
 vi.mock('@wirevault/client/lib/health', () => ({ findExpiring: expiring }));
 
-import { remindOnce, reminderBody } from './reminders';
+import { forgetReminder, remindOnce, reminderBody } from './reminders';
 
 const account = { server: 'https://a.example', userId: 'A' };
 const t = (k: string, n: number) => `${k}:${n}`;
@@ -88,4 +88,12 @@ test('items that are still loading say nothing and do not use up the day', async
 	expect(sent).toHaveLength(0);
 	expiring.mockResolvedValue([{ itemId: 'a' }]);
 	expect(await remindOnce(account, now)).toBe(true);
+});
+
+test('forgetting an account takes its day out of the storage', async () => {
+	const now = new Date(2026, 11, 23, 8);
+	await remindOnce(account, now);
+	expect(Object.keys(localStorage)).toHaveLength(1);
+	forgetReminder(account);
+	expect(Object.keys(localStorage)).toHaveLength(0);
 });
