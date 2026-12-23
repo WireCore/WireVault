@@ -6,6 +6,7 @@
 		Alert,
 		Button,
 		Field,
+		FormatDateTime,
 		PasswordInput,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
@@ -158,10 +159,12 @@
 						t('locked.vaultName')
 					}}</span>
 					<span class="text-[13px] text-muted">{{
-						t('locked.entries', {
-							count: v.items,
-							date: day(vault.sealed[0]!.createdAt),
-						})
+						vault.sealed.length === 1
+							? t('locked.entries', {
+									count: v.items,
+									date: day(vault.sealed[0]!.createdAt),
+								})
+							: t('locked.entryCount', { count: v.items })
 					}}</span>
 				</div>
 				<span class="text-xs text-muted">{{ t('locked.locked') }}</span>
@@ -201,6 +204,9 @@
 			class="flex flex-col gap-4"
 			@submit.prevent="restore(k.keyId)"
 		>
+			<p v-if="vault.sealed.length > 1" class="m-0 text-sm text-muted">
+				{{ t('locked.oldKey') }} <FormatDateTime :value="k.createdAt" />
+			</p>
 			<Field :label="t('locked.secret')">
 				<PasswordInput v-model="secret" autocomplete="off" required />
 			</Field>

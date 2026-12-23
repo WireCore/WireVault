@@ -164,3 +164,26 @@ test('giving up the last key warns that own types and collections go too, also w
 		})
 	);
 });
+
+test('with two sealed keys each restore form names its key date', async () => {
+	useVaultStore().sealed = [
+		...useVaultStore().sealed,
+		{
+			keyId: 2,
+			publicKey: new Uint8Array(32),
+			dataKeyWrap: null,
+			createdAt: '2026-11-01T00:00:00Z',
+			wraps: [],
+		},
+	];
+	const wrapper = mountIt();
+	const forms = wrapper.findAll('[data-testid=locked-restore]');
+	expect(forms).toHaveLength(2);
+	for (const f of forms) expect(f.text()).toContain(en.locked.oldKey);
+	expect(wrapper.get('[data-testid=locked-vault]').text()).toContain(
+		'3 items'
+	);
+	expect(wrapper.get('[data-testid=locked-vault]').text()).not.toContain(
+		'old key from'
+	);
+});

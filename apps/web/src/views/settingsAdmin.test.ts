@@ -292,9 +292,7 @@ test('reset-password page resets the login password with the token and goes to /
 		ResetPasswordView,
 		'/reset-password/TOK'
 	);
-	expect(wrapper.text()).toContain(
-		'This resets only your login password, not your master password. Without your master password or a recovery code your data stays locked.'
-	);
+	expect(wrapper.text()).toContain(en.reset.hint);
 	const [a, b] = wrapper.findAll('input[type=password]');
 	await a.setValue('a-long-new-login-pw');
 	await b.setValue('different');

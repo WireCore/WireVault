@@ -15,7 +15,6 @@
 		"registerTitle": "Konto anlegen",
 		"registerSubtitle": "Du wurdest zu dieser WireVault-Instanz eingeladen.",
 		"registerSubmit": "Konto anlegen",
-		"missingInvite": "Für diese Seite brauchst du einen Einladungslink.",
 		"verifyMail": "Wir haben dir eine E-Mail geschickt. Bestätige deine Adresse und melde dich dann an.",
 		"verified": "Deine E-Mail-Adresse ist bestätigt. Bitte melde dich an.",
 		"signedOut": "Die Bestätigung wurde abgebrochen und du bist abgemeldet. Bitte melde dich erneut an.",
@@ -60,7 +59,6 @@
 		"codesSaved": "Ich habe die Codes sicher aufbewahrt",
 		"codesContinue": "Tresor öffnen",
 		"unlockTitle": "Tresor entsperren",
-		"unlockSubtitle": "Gib dein Master-Passwort ein.",
 		"unlockSubmit": "Entsperren",
 		"forgot": "Master-Passwort vergessen",
 		"wrongPassword": "Master-Passwort falsch.",
@@ -867,7 +865,6 @@
 		"title": "Ein Teil deiner Daten ist noch gesperrt",
 		"hint": "Nach der Wiederherstellung hast du einen neuen Kontoschlüssel. Diese Daten öffnen nur mit dem alten.",
 		"privateVault": "Privates Vault ({count} Einträge)",
-		"oldKey": "Alter Schlüssel vom",
 		"secret": "Altes Master-Passwort oder alter Recovery-Code",
 		"restore": "Zurückholen",
 		"restored": "Deine gesperrten Daten sind zurück.",
@@ -888,7 +885,9 @@
 		"locked": "gesperrt",
 		"bothLostTitle": "Beides verloren?",
 		"bothLost": "Dann bleibt alles, was nur der alte Schlüssel öffnet, für immer gesperrt.",
-		"vaultName": "Privater Tresor"
+		"vaultName": "Privater Tresor",
+		"oldKey": "Alter Schlüssel vom",
+		"entryCount": "{count} Einträge"
 	},
 	"securityMails": {
 		"title": "Sicherheits-Mails",
@@ -1288,7 +1287,6 @@
 		"nothingFound": "Nichts zu „{query}“ gefunden"
 	},
 	"connect": {
-		"account": "Konto",
 		"note": "Du siehst die Sitzung in den Einstellungen und kannst sie dort beenden. Ohne Master-Passwort öffnet sie keine Daten."
 	}
 }

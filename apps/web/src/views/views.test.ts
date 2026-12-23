@@ -303,3 +303,20 @@ test('LoginView: the second step takes over the heading, the backup code its own
 	expect(wrapper.get('h1').text()).toBe(de.twoFactor.backupTitle);
 	expect(wrapper.text()).toContain(de.twoFactor.notRecoveryTitle);
 });
+
+test('AuthForm keeps the second-step heading when the page does not take it over (org invite)', async () => {
+	signIn.mockResolvedValue({
+		data: { twoFactorRedirect: true },
+		error: null,
+	});
+	const { default: AuthForm } = await import('../components/AuthForm.vue');
+	const { h } = await import('vue');
+	const wrapper = await mountView(
+		{ render: () => h(AuthForm, { kind: 'login' }) } as never,
+		'/login',
+		'de'
+	);
+	await submit(wrapper);
+	expect(wrapper.get('h2').text()).toBe(de.twoFactor.stepTitle);
+	expect(wrapper.text()).toContain(de.twoFactor.stepSubtitle);
+});
