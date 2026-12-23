@@ -97,7 +97,7 @@ import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
 import { useRotationStore } from './rotation';
 import { setOfflineUnlock } from '../lib/offlineCache';
-import { setPageAutoLock } from '../lib/autoLock';
+import { setAppStateSource, setPageAutoLock } from '../lib/autoLock';
 import { useVaultStore } from './vault';
 
 const STRONG = 'correct horse battery staple 42!';
@@ -715,6 +715,34 @@ test('without the page auto-lock (desktop), unlocking starts no idle timer and a
 		listen.mockRestore();
 	} finally {
 		setPageAutoLock(true);
+	}
+});
+
+test('an injected app-state source drives the idle timer and background lock without a DOM', async () => {
+	vi.useFakeTimers();
+	let activity = () => {};
+	let state: (s: 'active' | 'background') => void = () => {};
+	const off = vi.fn();
+	setAppStateSource({
+		onActivity: (l) => ((activity = l), off),
+		onState: (l) => ((state = l), off),
+	});
+	try {
+		const vault = store();
+		localStorage.setItem('wirevault.autoLockMinutes', '2');
+		await vault.setup(STRONG);
+		vi.advanceTimersByTime(119_000);
+		activity();
+		vi.advanceTimersByTime(2_000);
+		expect(crypto.lockAll).not.toHaveBeenCalled();
+		state('background');
+		vi.advanceTimersByTime(121_000);
+		state('active');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(crypto.lockAll).toHaveBeenCalled();
+		expect(off).toHaveBeenCalledTimes(2);
+	} finally {
+		setAppStateSource(null);
 	}
 });
 

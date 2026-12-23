@@ -88,6 +88,30 @@ export function createCryptoApi(call: Call) {
 				wrap,
 				expectedPublicKey
 			),
+		// The mobile app's biometric unlock (native backend only; the WASM
+		// backend answers `unsupported`): the account key sealed under a device
+		// secret of at least 32 bytes, and back.
+		sealBiometric: (
+			handle: number,
+			secret: Uint8Array,
+			origin: string,
+			userId: string
+		) => run<string>('sealBiometric', handle, secret, origin, userId),
+		openBiometric: (
+			envelope: string,
+			secret: Uint8Array,
+			origin: string,
+			userId: string,
+			expectedPublicKey: Uint8Array
+		) =>
+			run<number>(
+				'openBiometric',
+				envelope,
+				secret,
+				origin,
+				userId,
+				expectedPublicKey
+			),
 		// A sealed (older) account key: unlike `unlockAccount`, the open
 		// account handle stays alive.
 		openSealedAccount: (

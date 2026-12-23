@@ -1,0 +1,75 @@
+import { expect, test, vi } from 'vitest';
+import { createOfflineCache, type Kept } from './offlineCache';
+import type { PendingEntry } from './pendingQueue';
+import { keyValueKeys, kvItem, setKeyValueStore } from './storage';
+import { createCryptoApi } from '../crypto/cryptoApi';
+
+const map = new Map<string, Uint8Array | string>();
+setKeyValueStore({
+	get: async (k) => map.get(k),
+	set: async (k, v) => void map.set(k, v),
+	delete: async (k) => void map.delete(k),
+	keys: async (p) => [...map.keys()].filter((k) => k.startsWith(p)),
+});
+
+test('offline copy survives a restart over the same store', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ items: ['x'] }))
+	);
+	const url = 'http://localhost:8080/api/v1/sync';
+	await createOfflineCache(kvItem<Kept>('offline')).cachedFetch(url);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => {
+			throw new TypeError('down');
+		})
+	);
+	vi.useFakeTimers({ now: Date.now() + 31_000 });
+	const restarted = createOfflineCache(kvItem<Kept>('offline'));
+	expect(await (await restarted.cachedFetch(url)).json()).toEqual({
+		items: ['x'],
+	});
+	expect(restarted.isOffline()).toBe(true);
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+});
+
+test('pending queue survives a restart; keys lists by prefix', async () => {
+	const entry: PendingEntry = {
+		id: '1',
+		kind: 'trash',
+		itemId: 'i',
+		vaultId: 'v',
+		revision: 2,
+	};
+	await kvItem<PendingEntry[]>('pending:u1').setValue([entry]);
+	await kvItem<PendingEntry[]>('other').setValue([]);
+	expect(await kvItem<PendingEntry[]>('pending:u1').getValue()).toEqual([
+		entry,
+	]);
+	expect(await keyValueKeys('pending:')).toEqual(['pending:u1']);
+	await kvItem('pending:u1').removeValue();
+	expect(await kvItem('pending:u1').getValue()).toBeNull();
+});
+
+test('bytes values read back as JSON text', async () => {
+	map.set('b', new TextEncoder().encode('{"a":1}'));
+	expect(await kvItem('b').getValue()).toEqual({ a: 1 });
+});
+
+test('biometric methods send the native requests', async () => {
+	const call = vi.fn(async () => 'ok');
+	const api = createCryptoApi(call as never);
+	const secret = new Uint8Array(32);
+	await api.sealBiometric(3, secret, 'https://o', 'u');
+	await api.openBiometric('wv1.x', secret, 'https://o', 'u', secret);
+	expect(call).toHaveBeenNthCalledWith(1, {
+		type: 'sealBiometric',
+		args: [3, secret, 'https://o', 'u'],
+	});
+	expect(call).toHaveBeenNthCalledWith(2, {
+		type: 'openBiometric',
+		args: ['wv1.x', secret, 'https://o', 'u', secret],
+	});
+});
