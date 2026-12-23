@@ -9,13 +9,13 @@ public class WirevaultDeviceModule: Module {
   public func definition() -> ModuleDefinition {
     Name("WirevaultDevice")
 
-    // Changes with every restart of the phone: the boot time.
+    // Changes with every restart of the phone: `time:<boot time in ms>`.
     Function("bootId") { () -> String? in
       var boot = timeval()
       var size = MemoryLayout<timeval>.stride
       var mib: [Int32] = [CTL_KERN, KERN_BOOTTIME]
       guard sysctl(&mib, 2, &boot, &size, nil, 0) == 0 else { return nil }
-      return String(boot.tv_sec)
+      return "time:\(Int64(boot.tv_sec) * 1000 + Int64(boot.tv_usec) / 1000)"
     }
 
     AsyncFunction("decodeQrImage") { (uri: String) -> String? in

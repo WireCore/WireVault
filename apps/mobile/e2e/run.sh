@@ -5,9 +5,11 @@
 # on 8087, the debug build installed (scripts/mobile/android.sh install), a
 # PIN 1111 and fingerprint 1 enrolled on the emulator, the second account
 # mobile2@example.com (README.md). Run from WSL; it reboots the emulator.
-# `run.sh 2` starts at the restart, `run.sh 3` at the account switch.
+# `run.sh 2` starts at the restart, `run.sh 3` at the account switch;
+# `run.sh 1 2` stops after the restart.
 set -eu
 from=${1:-1}
+to=${2:-3}
 adb=${ADB:-/mnt/c/Users/Wiifree/AppData/Local/Android/Sdk/platform-tools/adb.exe}
 compose="docker compose -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.yml -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.override.yml"
 # The fingerprint prompts (turning it on, unlocking) get finger 1 once the
@@ -46,7 +48,7 @@ fi
 
 # 2. A restart of the phone: the emulator reboots, the PIN opens it again,
 # the forwards come back; then the master password is needed once.
-if [ "$from" -le 2 ]; then
+if [ "$from" -le 2 ] && [ "$to" -ge 2 ]; then
 "$adb" reboot </dev/null
 "$adb" wait-for-device </dev/null
 until [ "$("$adb" shell getprop sys.boot_completed </dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
@@ -66,6 +68,8 @@ done
 "$adb" reverse tcp:8088 tcp:8088 </dev/null
 flows restart/reboot.yaml
 fi
+
+[ "$to" -ge 3 ] || exit 0
 
 # 3. Another account while a change waits: one change in the app's database
 # (no editing exists yet), the old account's sessions ended at the server.

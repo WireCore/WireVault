@@ -71,14 +71,37 @@ export async function stampOf(keys: StoredKeys) {
 /// Whether the phone has a fingerprint and the account a sealed key.
 export async function refreshBiometric() {
 	const account = accountOf();
-	biometric.available = SecureStore.canUseBiometricAuthentication();
+	// Without a boot id the restart rule cannot hold: no fingerprint.
+	biometric.available =
+		SecureStore.canUseBiometricAuthentication() && device.bootId() !== null;
 	const sealed = account
 		? await sealedOf(account)
 				.getValue()
 				.catch(() => null)
 		: null;
 	biometric.enabled = !!sealed;
-	biometric.restarted = !!sealed && sealed.boot !== device.bootId();
+	biometric.restarted = !!sealed && !sameBoot(sealed.boot, device.bootId());
+}
+
+// How far two readings of the boot time may differ and still be one boot:
+// the wall clock moves (network time, the user), a restart takes longer.
+const BOOT_TIME_TOLERANCE_MS = 60_000;
+
+/// Whether two boot ids (`count:<n>` or `time:<ms>`, modules/device) are the
+/// same boot. Unknown on either side is never the same boot (fail closed);
+/// different kinds are not either.
+export function sameBoot(
+	before: string | null | undefined,
+	now: string | null
+): boolean {
+	if (!before || !now) return false;
+	const [kindBefore, valueBefore] = before.split(':');
+	const [kindNow, valueNow] = now.split(':');
+	if (kindBefore !== kindNow || !valueBefore || !valueNow) return false;
+	if (kindNow === 'count') return valueBefore === valueNow;
+	if (kindNow !== 'time') return false;
+	const difference = Math.abs(Number(valueBefore) - Number(valueNow));
+	return Number.isFinite(difference) && difference <= BOOT_TIME_TOLERANCE_MS;
 }
 
 /// After a master password unlock: the fingerprint works again until the
@@ -88,6 +111,8 @@ export async function notePasswordUnlock() {
 	const sealed = account && (await sealedOf(account).getValue());
 	if (!account || !sealed) return;
 	const boot = device.bootId();
+	// Unknown now: the fingerprint stays off until a boot id can be read.
+	if (boot === null) return;
 	if (sealed.boot !== boot)
 		await sealedOf(account).setValue({ ...sealed, boot });
 	biometric.restarted = false;
@@ -108,6 +133,8 @@ export async function enableBiometric(prompt: string) {
 	const account = accountOf();
 	const vault = useVaultStore();
 	if (!account || vault.status !== 'unlocked') throw new Error('LOCKED');
+	// The restart rule needs a boot id (`refreshBiometric` hides the offer).
+	if (device.bootId() === null) throw new Error('NO_BOOT_ID');
 	const keys = await getMyKeys();
 	if (!keys) throw new Error('K-NF');
 	const secret = getRandomValues(new Uint8Array(32));
@@ -153,7 +180,7 @@ export async function unlockWithBiometric(prompt: string) {
 	}
 	biometric.notice = null;
 	// After a restart only the master password opens the vault, once.
-	if (sealed.boot !== device.bootId()) {
+	if (!sameBoot(sealed.boot, device.bootId())) {
 		biometric.restarted = true;
 		return false;
 	}

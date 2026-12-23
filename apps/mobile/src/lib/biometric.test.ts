@@ -6,6 +6,7 @@ import {
 	biometric,
 	disableBiometric,
 	enableBiometric,
+	sameBoot,
 	notePasswordUnlock,
 	refreshBiometric,
 	markBiometricAsked,
@@ -64,7 +65,7 @@ vi.mock('expo-crypto', () => ({
 	getRandomValues: (bytes: Uint8Array) => bytes.fill(5),
 }));
 // The phone's boot id (modules/device): changes with a restart.
-const boot = vi.hoisted((): { id: string | null } => ({ id: '7' }));
+const boot = vi.hoisted((): { id: string | null } => ({ id: 'count:7' }));
 vi.mock('../../modules/device', () => ({
 	device: { bootId: () => boot.id },
 }));
@@ -130,7 +131,7 @@ beforeEach(async () => {
 		notice: null,
 		restarted: false,
 	});
-	boot.id = '7';
+	boot.id = 'count:7';
 	Object.assign(store, { finger: 'ok', prompts: 0, options: [] });
 	store.values.clear();
 	keys.current = storedKeys(1, 'wv1.argon.one');
@@ -178,7 +179,7 @@ test('switching it on seals the open key under a 32-byte secret behind the finge
 	expect(JSON.parse((await keyValueStore.get(SEALED)) as string)).toEqual({
 		envelope: 'sealed-envelope',
 		stamp: await stampOf(keys.current!),
-		boot: '7',
+		boot: 'count:7',
 	});
 	expect(biometric.enabled).toBe(true);
 });
@@ -279,7 +280,7 @@ test('M-Biometrie is offered after the master password until it was answered', a
 test('after a restart of the phone only the master password opens, once; then the fingerprint again', async () => {
 	await enableBiometric('p');
 	store.prompts = 0;
-	boot.id = '8';
+	boot.id = 'count:8';
 	await refreshBiometric();
 	expect(biometric).toMatchObject({ enabled: true, restarted: true });
 	expect(await unlockWithBiometric('p')).toBe(false);
@@ -293,7 +294,63 @@ test('after a restart of the phone only the master password opens, once; then th
 	const sealed = JSON.parse((await keyValueStore.get(SEALED)) as string) as {
 		boot: string;
 	};
-	expect(sealed.boot).toBe('8');
+	expect(sealed.boot).toBe('count:8');
 	expect(await unlockWithBiometric('p')).toBe(true);
 	expect(store.prompts).toBe(1);
+});
+
+test('boot ids: unknown on either side is never the same boot; boot times match within a minute', () => {
+	expect(sameBoot(null, null)).toBe(false);
+	expect(sameBoot(undefined, 'count:7')).toBe(false);
+	expect(sameBoot('count:7', null)).toBe(false);
+	expect(sameBoot('count:7', 'count:7')).toBe(true);
+	expect(sameBoot('count:7', 'count:8')).toBe(false);
+	expect(sameBoot('time:1000000', 'time:1030000')).toBe(true);
+	expect(sameBoot('time:1000000', 'time:940000')).toBe(true);
+	expect(sameBoot('time:1000000', 'time:1060001')).toBe(false);
+	expect(sameBoot('count:7', 'time:1000000')).toBe(false);
+	// Records of the first version stored the bare boot count.
+	expect(sameBoot('7', 'count:7')).toBe(false);
+});
+
+test('no boot id now: the fingerprint is neither offered nor used, the master password stays needed', async () => {
+	await enableBiometric('p');
+	store.prompts = 0;
+	boot.id = null;
+	await refreshBiometric();
+	expect(biometric).toMatchObject({ available: false, restarted: true });
+	expect(await unlockWithBiometric('p')).toBe(false);
+	expect(store.prompts).toBe(0);
+	await notePasswordUnlock();
+	expect(biometric.restarted).toBe(true);
+	await expect(enableBiometric('p')).rejects.toThrow('NO_BOOT_ID');
+});
+
+test('a seal without a boot id (unknown when it was made) asks for the master password once', async () => {
+	await enableBiometric('p');
+	await keyValueStore.set(
+		SEALED,
+		JSON.stringify({
+			...(JSON.parse(
+				(await keyValueStore.get(SEALED)) as string
+			) as object),
+			boot: null,
+		})
+	);
+	store.prompts = 0;
+	expect(await unlockWithBiometric('p')).toBe(false);
+	expect(store.prompts).toBe(0);
+	await notePasswordUnlock();
+	expect(await unlockWithBiometric('p')).toBe(true);
+});
+
+test('a boot time that moved by less than a minute is the same boot; more is a restart', async () => {
+	boot.id = 'time:5000000';
+	await enableBiometric('p');
+	boot.id = 'time:5040000';
+	expect(await unlockWithBiometric('p')).toBe(true);
+	vault.unlockWithHandle.mockClear();
+	boot.id = 'time:5070000';
+	expect(await unlockWithBiometric('p')).toBe(false);
+	expect(vault.unlockWithHandle).not.toHaveBeenCalled();
 });
