@@ -7,7 +7,7 @@ FROM ${DEV_IMAGE}
 
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip openjdk-17-jre-headless \
+    && apt-get install -y --no-install-recommends unzip procps openjdk-17-jre-headless \
     && rm -rf /var/lib/apt/lists/*
 
 # The NDK Windows has (and React Native 0.88 asks for): r27b = 27.1.12297006.
@@ -29,7 +29,22 @@ ENV PATH=/opt/maestro/bin:$PATH \
     MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true
 
 USER node
+ENV CARGO_BUILD_JOBS=4
 RUN rustup target add aarch64-linux-android x86_64-linux-android \
     && cargo install cargo-ndk --version 4.1.2 --locked \
     && rm -rf /usr/local/cargo/registry \
+    && mkdir /usr/local/cargo/registry
+
+# The uniffi-bindgen-react-native CLI, prebuilt as `ubrn`: the npm package's
+# `npx ubrn` compiles it on first use, inside the 4 GiB container. Same
+# version as the app's `uniffi-bindgen-react-native` and `@ubjs/*` packages;
+# without the wasm feature (the app uses jsi2 only). The package ships no
+# Cargo.lock, so the CLI's dependencies resolve at image build time.
+ARG UBRN_VERSION=0.31.0-8
+RUN cd /tmp \
+    && npm pack --silent uniffi-bindgen-react-native@${UBRN_VERSION} \
+    && tar xzf uniffi-bindgen-react-native-${UBRN_VERSION}.tgz \
+    && cargo install --path package/crates/ubrn_cli --no-default-features \
+    && ln -s uniffi-bindgen-react-native /usr/local/cargo/bin/ubrn \
+    && rm -rf /tmp/package /tmp/*.tgz /usr/local/cargo/registry \
     && mkdir /usr/local/cargo/registry

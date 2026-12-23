@@ -1,0 +1,8 @@
+{
+	"expo": {
+		"name": "WV Spike",
+		"slug": "wv-spike",
+		"version": "0.1.0",
+		"android": { "package": "net.wirecore.wirevault.spike" }
+	}
+}

@@ -1,0 +1,126 @@
+import { createPinia, setActivePinia } from 'pinia';
+import { useCallback, useState, useSyncExternalStore } from 'react';
+import { requireNativeModule } from 'expo';
+import { Button, ScrollView, Text, TextInput } from 'react-native';
+import { watch } from 'vue';
+import { fetch as expoFetch } from 'expo/fetch';
+import { argon2idVector, argon2idVectorAsync } from 'wv-spike-core';
+import { useSessionStore } from '../../../packages/client/src/stores/session';
+
+setActivePinia(createPinia());
+const session = useSessionStore();
+
+// The store bridge under test: Vue's watch feeds React's useSyncExternalStore.
+function useStore<S, T>(store: S, selector: (s: S) => T): T {
+	const subscribe = useCallback(
+		(onChange: () => void) =>
+			watch(() => selector(store), onChange, { flush: 'sync' }),
+		[store, selector]
+	);
+	return useSyncExternalStore(subscribe, () => selector(store));
+}
+
+let signIns = 0;
+
+// What the web code of packages/client expects from the platform.
+const g = globalThis as Record<string, unknown>;
+function probe(run: () => unknown) {
+	try {
+		return String(run());
+	} catch (error) {
+		return `throws ${(error as Error).message}`;
+	}
+}
+const probes = {
+	indexedDB: typeof g.indexedDB,
+	localStorage: typeof g.localStorage,
+	document: typeof g.document,
+	Worker: typeof g.Worker,
+	WebAssembly: typeof g.WebAssembly,
+	ReadableStream: typeof g.ReadableStream,
+	TextEncoder: typeof g.TextEncoder,
+	structuredClone: typeof g.structuredClone,
+	'crypto.getRandomValues': typeof (g.crypto as Crypto | undefined)?.getRandomValues,
+	'crypto.subtle': typeof (g.crypto as Crypto | undefined)?.subtle,
+	'navigator.locks': typeof (g.navigator as { locks?: object } | undefined)?.locks,
+	'Blob(Uint8Array)': probe(() => new Blob([new Uint8Array(4)]).size),
+};
+
+// expo/fetch: does a response body stream in chunks under Hermes?
+async function streamProbe() {
+	const response = await expoFetch('http://10.0.2.2:8087/index.bundle?platform=android&dev=true&minify=false');
+	const reader = response.body!.getReader();
+	let chunks = 0;
+	let bytes = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		chunks++;
+		bytes += value.length;
+	}
+	return `expo/fetch stream: ${chunks} chunks, ${bytes} bytes`;
+}
+const selectEmail = (s: typeof session) => s.user?.email ?? '(none)';
+const selectSecondFactor = (s: typeof session) => s.hasSecondFactor;
+
+export default function App() {
+	const [kdf, setKdf] = useState('');
+	const [stream, setStream] = useState('');
+	const [kdfAsync, setKdfAsync] = useState('');
+	const email = useStore(session, selectEmail);
+	const secondFactor = useStore(session, selectSecondFactor);
+
+	return (
+		<ScrollView contentContainerStyle={{ padding: 24, paddingTop: 64, gap: 12 }}>
+			<Text testID="engine">
+				engine: {(globalThis as { HermesInternal?: object }).HermesInternal ? 'hermes' : 'other'}
+			</Text>
+			<Button
+				testID="kdf"
+				title="argon2id"
+				onPress={() => {
+					const start = Date.now();
+					const result = argon2idVector(5);
+					setKdf(`${result} js=${Date.now() - start}ms`);
+				}}
+			/>
+			<Text testID="kdf-result">kdf: {kdf}</Text>
+			<Button
+				testID="kdf-async"
+				title="argon2id async"
+				onPress={async () => {
+					// Ticks only run while the JS thread is free.
+					let ticks = 0;
+					const timer = setInterval(() => ticks++, 10);
+					const start = Date.now();
+					const result = await argon2idVectorAsync(5);
+					clearInterval(timer);
+					setKdfAsync(`${result} js=${Date.now() - start}ms ticks=${ticks}`);
+				}}
+			/>
+			<Text testID="kdf-async-result">async: {kdfAsync}</Text>
+			<Text testID="email">email: {email}</Text>
+			<Text testID="second-factor">second factor: {String(secondFactor)}</Text>
+			<Button
+				testID="sign-in"
+				title="set user"
+				onPress={() => {
+					// No React state here: only the store bridge may re-render.
+					session.user = { id: 'u1', email: `user${++signIns}@example.com`, twoFactorEnabled: true };
+				}}
+			/>
+			<Button testID="patch" title="patch" onPress={() => session.$patch({ user: null })} />
+			<Text testID="probes">{JSON.stringify(probes, null, 1)}</Text>
+			<Button
+				testID="stream"
+				title="stream"
+				onPress={() => streamProbe().then(setStream, (e: Error) => setStream(`stream failed: ${e.message}`))}
+			/>
+			<Text testID="stream-result">{stream}</Text>
+			<Text testID="autofill">
+				autofill service on: {String(requireNativeModule('WvAutofill').isEnabled())}
+			</Text>
+			<TextInput testID="password" placeholder="password" secureTextEntry autoComplete="password" />
+		</ScrollView>
+	);
+}

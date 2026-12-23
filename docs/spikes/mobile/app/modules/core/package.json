@@ -1,0 +1,24 @@
+{
+	"name": "wv-spike-core",
+	"version": "0.1.0",
+	"private": true,
+	"react-native": "./src/index.tsx",
+	"repository": {
+		"type": "git",
+		"url": "https://example.invalid/wv-spike-core.git"
+	},
+	"codegenConfig": {
+		"android": {
+			"javaPackageName": "net.wirecore.wvspike"
+		}
+	},
+	"peerDependencies": {
+		"@ubjs/react-native": "^0.31.0-8"
+	},
+	"devDependencies": {
+		"@ubjs/react-native": "^0.31.0-8"
+	},
+	"dependencies": {
+		"@ubjs/core": "^0.31.0-8"
+	}
+}

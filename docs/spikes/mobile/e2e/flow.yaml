@@ -1,0 +1,33 @@
+appId: net.wirecore.wirevault.spike
+---
+- launchApp
+- tapOn:
+      id: kdf
+- extendedWaitUntil:
+      visible: 'kdf: 56553a5aa61f9d13fb23aa3c41ccfe48e09b28cce4e927e74cc5d67d6412155c .*'
+      timeout: 120000
+- tapOn:
+      id: kdf-async
+- extendedWaitUntil:
+      visible: 'async: 56553a5aa61f9d13fb23aa3c41ccfe48e09b28cce4e927e74cc5d67d6412155c .*'
+      timeout: 120000
+- tapOn:
+      id: sign-in
+- assertVisible: 'email: user1@example.com'
+- assertVisible: 'second factor: true'
+- tapOn:
+      id: sign-in
+- assertVisible: 'email: user2@example.com'
+- tapOn:
+      id: patch
+- assertVisible: 'email: \(none\)'
+- assertVisible: 'second factor: false'
+- scrollUntilVisible:
+      element:
+          id: stream
+- tapOn:
+      id: stream
+- extendedWaitUntil:
+      visible: 'expo/fetch stream: .*'
+      timeout: 60000
+- takeScreenshot: maestro-end

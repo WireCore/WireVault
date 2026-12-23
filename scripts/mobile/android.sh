@@ -2,42 +2,60 @@
 # Builds and starts the mobile app's Android dev build on Windows (Gradle,
 # emulator, adb) from WSL; see docs/spikes/mobile.md. Not in a container.
 # Usage: scripts/mobile/android.sh <step> [app dir, default apps/mobile]
-#   emulator  start the AVD (WireVault_Test, else Pixel_9_Pro) and wait for it
+#   emulator  start the AVD (WireVault_Test, else Pixel_9_Pro) unless it runs; wait for boot
 #   build     sync, npm install, expo prebuild, gradlew assembleDebug (x86_64)
 #   install   install the debug APK, forward Metro (8087) and the server (8088)
 # The native Rust libraries must be built first (container, via heavy).
+# Windows paths can be overridden: WV_ANDROID_SDK, WV_JAVA_HOME, WV_WIN_DIR;
+# the device with ANDROID_SERIAL (default emulator-5554).
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-step=$1
+step=${1:?usage: scripts/mobile/android.sh emulator|build|install [app dir]}
 app=${2:-apps/mobile}
-sdk='C:\Users\Wiifree\AppData\Local\Android\Sdk'
-win='C:\Projekte\Wirecore\WireVault-mobile'
-adb=/mnt/c/Users/Wiifree/AppData/Local/Android/Sdk/platform-tools/adb.exe
+sdk=${WV_ANDROID_SDK:-'C:\Users\Wiifree\AppData\Local\Android\Sdk'}
+jbr=${WV_JAVA_HOME:-'C:\Program Files\Android\Android Studio\jbr'}
+win=${WV_WIN_DIR:-'C:\Projekte\Wirecore\WireVault-mobile'}
+serial=${ANDROID_SERIAL:-emulator-5554}
+adb="$(wslpath -u "$sdk")/platform-tools/adb.exe"
 # cmd.exe warns about a WSL working directory.
 cd /mnt/c
 win_cmd() {
-	cmd.exe /c "cd /d $win && set ANDROID_HOME=$sdk&& set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr&& $1"
+	cmd.exe /c "cd /d $win && set ANDROID_HOME=$sdk&& set JAVA_HOME=$jbr&& $1"
 }
 case $step in
 emulator)
-	avd=$(/mnt/c/Users/Wiifree/AppData/Local/Android/Sdk/emulator/emulator.exe -list-avds | tr -d '\r' | grep -x WireVault_Test || echo Pixel_9_Pro)
-	timeout 10 cmd.exe /c start "" /min "$sdk\\emulator\\emulator.exe" -avd "$avd" -no-boot-anim || true
-	"$adb" wait-for-device
-	until [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
-	echo "emulator $avd ready"
+	if ! "$adb" devices | tr -d '\r' | grep -qx "$serial	device"; then
+		avd=$("$(wslpath -u "$sdk")/emulator/emulator.exe" -list-avds | tr -d '\r' | grep -x WireVault_Test || echo Pixel_9_Pro)
+		# `start` detaches on Windows; cmd.exe itself does not return.
+		timeout 10 cmd.exe /c start "" /min "$sdk\\emulator\\emulator.exe" -avd "$avd" -no-boot-anim || true
+	fi
+	timeout 180 "$adb" -s "$serial" wait-for-device
+	deadline=$(($(date +%s) + 300))
+	until [ "$("$adb" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do
+		[ "$(date +%s)" -lt "$deadline" ] || {
+			echo "emulator $serial did not boot in 5 min" >&2
+			exit 1
+		}
+		sleep 2
+	done
+	echo "emulator $serial ready"
 	;;
 build)
-	"$repo/scripts/mobile/sync-windows.sh" "$app"
+	WIN_DIR=$(wslpath -u "$win") "$repo/scripts/mobile/sync-windows.sh" "$app"
+	# The lockfile stays on Windows (sync-windows.sh keeps it): npm install
+	# installs the locked versions and resolves only what package.json changed.
 	win_cmd "npm install --no-audit --no-fund"
 	win_cmd "npx expo prebuild --platform android --no-install"
-	win_cmd "cd android && gradlew.bat assembleDebug -PreactNativeArchitectures=x86_64 -PreactNativeDevServerPort=8087"
+	# sdkDownload=false: a missing SDK part fails the build instead of being
+	# installed into the Windows SDK; only the Gradle cache may grow.
+	win_cmd "cd android && gradlew.bat assembleDebug -PreactNativeArchitectures=x86_64 -PreactNativeDevServerPort=8087 -Pandroid.builder.sdkDownload=false"
 	;;
 install)
-	"$adb" install -r "$win\\android\\app\\build\\outputs\\apk\\debug\\app-debug.apk"
+	"$adb" -s "$serial" install -r "$win\\android\\app\\build\\outputs\\apk\\debug\\app-debug.apk"
 	# The emulator reaches Metro (8087) as 10.0.2.2, Windows' localhost; a
 	# phone on USB needs the forward.
-	"$adb" reverse tcp:8087 tcp:8087
-	"$adb" reverse tcp:8088 tcp:8088
+	"$adb" -s "$serial" reverse tcp:8087 tcp:8087
+	"$adb" -s "$serial" reverse tcp:8088 tcp:8088
 	;;
 *)
 	echo "unknown step $step" >&2

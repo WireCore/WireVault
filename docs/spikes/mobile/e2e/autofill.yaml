@@ -1,0 +1,12 @@
+appId: net.wirecore.wirevault.spike
+---
+- launchApp
+- scrollUntilVisible:
+      element:
+          id: password
+- tapOn:
+      id: password
+- takeScreenshot: autofill-own
+- launchApp:
+      appId: com.android.chrome
+- takeScreenshot: chrome

@@ -1,0 +1,15 @@
+[package]
+name = "wv_spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+uniffi = "=0.31"
+wirevault-core = { path = "../../../../../../crates/core" }
+
+# Not part of the repo's workspace.
+[workspace]
