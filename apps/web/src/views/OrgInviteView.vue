@@ -5,6 +5,7 @@
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import AuthForm from '../components/AuthForm.vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import InviteInvalid from '../components/InviteInvalid.vue';
 	import Fingerprint from '../components/org/Fingerprint.vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { authClient } from '../lib/authClient';
@@ -87,10 +88,13 @@
 </script>
 
 <template>
-	<AuthLayout :title="t('orgs.joinTitle')" :subtitle="t('orgs.joinSubtitle')">
-		<Alert v-if="invalid" status="danger" data-testid="invite-invalid">{{
-			t('errors.I-IV')
-		}}</Alert>
+	<AuthLayout
+		:title="invalid ? t('auth.inviteInvalidTitle') : t('orgs.joinTitle')"
+		:subtitle="
+			invalid ? t('auth.inviteInvalidSubtitle') : t('orgs.joinSubtitle')
+		"
+	>
+		<InviteInvalid v-if="invalid" />
 		<div v-else-if="info" class="flex flex-col gap-4">
 			<p data-testid="invite-summary">
 				{{

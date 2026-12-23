@@ -5,12 +5,12 @@
 	"auth": {
 		"email": "Email",
 		"loginPassword": "Login password",
-		"loginPasswordNote": "This is your login password: it signs you in to this server. Your master password, which encrypts your vault, is set after this step.",
+		"loginPasswordNote": "This login password signs you in to the server. You set your master password in the next step.",
 		"setupTitle": "Set up WireVault",
 		"setupSubtitle": "Create the first account. It becomes the administrator of this instance.",
 		"setupSubmit": "Create account",
 		"loginTitle": "Sign in",
-		"loginSubtitle": "Sign in with your login password. Your master password is asked for afterwards to unlock the vault.",
+		"loginSubtitle": "With your login password. Then you unlock the vault with the master password.",
 		"loginSubmit": "Sign in",
 		"registerTitle": "Create your account",
 		"registerSubtitle": "You were invited to this WireVault instance.",
@@ -19,7 +19,23 @@
 		"verifyMail": "We sent you an email. Confirm your address, then sign in.",
 		"verified": "Your email address is confirmed. Please sign in.",
 		"signedOut": "The confirmation was cancelled and you are signed out. Please sign in again.",
-		"toLogin": "Already have an account? Sign in"
+		"toLogin": "Already have an account? Sign in",
+		"inviteEmailNote": "The invitation is only valid for this address.",
+		"inviteInvalidTitle": "This invitation is no longer valid",
+		"inviteInvalidSubtitle": "It has expired or has already been used.",
+		"inviteInvalidBody": "Ask the person who invited you for a new link.",
+		"toLoginPage": "Go to sign-in",
+		"stepsLabel": "Steps",
+		"stepLogin": "Login",
+		"stepMaster": "Master password",
+		"stepCodes": "Recovery codes",
+		"hero1": "Encrypted before it",
+		"hero2": "leaves your device.",
+		"heroBody": "Passwords, SSH keys and access for you and your team.",
+		"heroUnlock1": "Your vault.",
+		"heroUnlock2": "Your key.",
+		"heroUnlockBody": "Not even the server can look inside.",
+		"or": "or"
 	},
 	"home": {
 		"signedInAs": "Signed in as {email}",
@@ -49,8 +65,8 @@
 		"forgot": "Forgot your master password? Use a recovery code",
 		"wrongPassword": "Wrong master password.",
 		"serverMismatch": "The server's answer does not match your key. Do not enter anything else here and contact your administrator: the data on the server may have been tampered with.",
-		"recoverTitle": "Recover with a recovery code",
-		"recoverSubtitle": "Enter one of your recovery codes and choose a new master password.",
+		"recoverTitle": "Get back to your vault",
+		"recoverSubtitle": "Without the master password, a recovery code or your organisation helps.",
 		"recoveryCode": "Recovery code",
 		"newMasterPassword": "New master password",
 		"recoverSubmit": "Recover",
@@ -120,7 +136,13 @@
 			"serviceReadOnly": "Service accounts only get \"Read\"."
 		},
 		"rotatingNote": "The key of this vault is being rotated. Everyone can read it, but anyone who got access during the rotation can only write once it is finished.",
-		"keyChanged": "Your account key was changed. Please unlock again."
+		"keyChanged": "Your account key was changed. Please unlock again.",
+		"masterDistinctTitle": "Do not use your login password",
+		"masterHint": "At least 12 characters that are hard to guess.",
+		"codesWarningTitle": "You only see these codes now",
+		"wrongPasswordTitle": "Not the login password",
+		"wrongPasswordHint": "Here you need the master password that encrypts your vault.",
+		"recoverNote": "The code is used up afterwards. The others stay valid."
 	},
 	"itemShare": {
 		"button": "Share item",
@@ -298,12 +320,14 @@
 		"done": "Your login password was changed. Sign in with the new one.",
 		"toLogin": "Go to sign in",
 		"invalid": "This reset link is invalid or has expired.",
-		"confirm": "Repeat login password"
+		"confirm": "Repeat login password",
+		"hintTitle": "Your master password stays the same"
 	},
 	"offline": {
-		"title": "Server not reachable",
-		"subtitle": "The server did not answer. Check your connection.",
-		"retry": "Try again"
+		"title": "The server is not answering",
+		"subtitle": "{host} is not reachable right now.",
+		"retry": "Try again",
+		"body": "Your data is safe, only the connection is missing. The desktop app opens your vault without a server, too."
 	},
 	"editor": {
 		"title": "Title",
@@ -444,7 +468,11 @@
 		"invalidCode": "This code is not valid. Please try again.",
 		"rateLimited": "Too many attempts. Wait a minute and try again.",
 		"back": "Back",
-		"wrongPassword": "The login password is wrong."
+		"wrongPassword": "The login password is wrong.",
+		"backupTitle": "Use a backup code",
+		"backupSubtitle": "Each code replaces the code from your authenticator app once.",
+		"notRecoveryTitle": "Not the recovery code",
+		"notRecoveryBody": "That opens your vault, not the sign-in."
 	},
 	"passkey": {
 		"title": "Passkeys",
@@ -811,7 +839,7 @@
 		"requestSubmit": "Request recovery",
 		"showWaiting": "Show the waiting recovery",
 		"waitTitle": "Waiting for approval",
-		"waitSubtitle": "An admin of the organisation has to approve the recovery. This page checks every 30 seconds.",
+		"waitSubtitle": "An admin of the organisation has to approve the recovery.",
 		"readFingerprint": "Read this fingerprint of your new key to the admin, so they can compare it:",
 		"requested": "requested",
 		"notRequested": "no open request",
@@ -830,11 +858,14 @@
 		"keyMismatch": "The waiting key on the server does not match the one of this device. Do not read out any fingerprint to the admin, and contact them.",
 		"otherDevice": "This device does not know the new key. Compare the fingerprint on the device where you started the recovery.",
 		"keyNotStored": "This device could not store the new key (storage full or blocked), so you cannot read out the fingerprint here.",
-		"retry": "Request again"
+		"retry": "Request again",
+		"waitPoll": "The page checks every 30 seconds.",
+		"waitLockedTitle": "Private vaults stay locked",
+		"waitLockedBody": "You get them back later with an old recovery code or your old master password."
 	},
 	"locked": {
-		"title": "Locked data",
-		"hint": "These vaults and organisations open only with your old account key. Enter your old master password or an old recovery code to get them back, folders and tags included.",
+		"title": "Part of your data is still locked",
+		"hint": "After the recovery you have a new account key. This data only opens with the old one.",
 		"privateVault": "Private vault ({count} items)",
 		"oldKey": "Old key from",
 		"secret": "Old master password or old recovery code",
@@ -851,7 +882,13 @@
 		"giveUpVaults": "These locked private vaults are deleted with their items: {vaults}.",
 		"giveUpData": "Your own item types and personal collections are deleted too.",
 		"changed": "Your data changed in the meantime. Try again.",
-		"cancel": "Cancel"
+		"cancel": "Cancel",
+		"entries": "{count} items, old key from {date}",
+		"orgNote": "With folders and tags",
+		"locked": "locked",
+		"bothLostTitle": "Lost both?",
+		"bothLost": "Then everything only the old key opens stays locked for good.",
+		"vaultName": "Private vault"
 	},
 	"securityMails": {
 		"title": "Security mails",
@@ -932,7 +969,7 @@
 	},
 	"wirecloud": {
 		"signIn": "Sign in with WireCloud",
-		"loginSubtitle": "You sign in with your WireCloud account. Your master password is asked for afterwards to unlock the vault.",
+		"loginSubtitle": "With your WireCloud account. Then you unlock the vault with the master password.",
 		"failed": "Signing in with WireCloud did not work. Please try again.",
 		"errors": {
 			"no_grant": "Your WireCloud account has no access to WireVault. Ask your administrator in WireCloud.",
@@ -954,11 +991,12 @@
 		"suspendedPrivate": "WireCloud has suspended your private area: you can read and export, but not change anything.",
 		"suspendedOrg": "WireCloud has suspended the organisation {name}: read-only until {date}. You can read and export, but not change anything.",
 		"suspendedOrgNoDate": "WireCloud has suspended the organisation {name}: you can read and export, but not change anything.",
-		"refusedOrg": "No room in organisation {name}: its plan has no free seat for you."
+		"refusedOrg": "No room in organisation {name}: its plan has no free seat for you.",
+		"noGrantTitle": "No access to WireVault"
 	},
 	"connectExtension": {
 		"title": "Connect the browser extension",
-		"hint": "The WireVault extension on this browser gets its own session for this account. It opens no data without your master password.",
+		"hint": "The WireVault extension in this browser gets its own session.",
 		"connect": "Connect extension",
 		"waiting": "Waiting for the extension. Keep this tab open; if nothing happens, start the connection again from the extension.",
 		"done": "The extension is connected. You can close this tab.",
@@ -966,7 +1004,7 @@
 	},
 	"connectDesktop": {
 		"title": "Connect the desktop app",
-		"hint": "The WireVault desktop app on this device gets its own session for this account. You can see it in your session list and end it there. It opens no data without your master password.",
+		"hint": "The WireVault app on this device gets its own session.",
 		"connect": "Connect desktop app",
 		"done": "Going back to the desktop app. You can close this tab.",
 		"invalid": "This link is not valid. Start connecting again from the WireVault desktop app."
@@ -978,9 +1016,9 @@
 		"done": "Going back to the CLI. You can close this tab.",
 		"codeLabel": "Your code",
 		"copy": "Copy code",
-		"pasteHint": "Only paste this code into your own CLI. It is valid for 60 seconds.",
 		"expired": "The code has expired and was removed from this page. Start connecting again in the CLI.",
-		"invalid": "This link is not valid. Start connecting again with `wirevault login`."
+		"invalid": "This link is not valid. Start connecting again with `wirevault login`.",
+		"validFor": "Valid for 60 seconds"
 	},
 	"host": {
 		"openWebApp": "Open in the web app",
@@ -1248,5 +1286,9 @@
 		"groupActions": "Actions",
 		"lockVault": "Lock the vault",
 		"nothingFound": "Nothing found for “{query}”"
+	},
+	"connect": {
+		"account": "Account",
+		"note": "You see the session in the settings and can end it there. Without the master password it opens no data."
 	}
 }

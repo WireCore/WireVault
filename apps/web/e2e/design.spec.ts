@@ -5,6 +5,7 @@ import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { assertE2eDatabase } from './database';
 import {
 	ADMIN,
+	freshTotp,
 	LOGIN_PASSWORD,
 	MASTER_PASSWORD,
 	pace,
@@ -93,6 +94,9 @@ async function reference(board: string, mode: 'light' | 'dark') {
 	await board_.close();
 }
 
+// Past the guards and the first load: the heading of the screen is there.
+const ready = () =>
+	expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 const navLink = (name: string) => page.getByRole('link', { name, exact: true });
 async function unlock(password: string) {
 	await page.getByLabel('Master-Passwort', { exact: true }).fill(password);
@@ -119,13 +123,11 @@ test('setup, keys and the empty vault', async () => {
 		.getByLabel('Master-Passwort', { exact: true })
 		.fill(MASTER_PASSWORD);
 	await page.getByLabel('Master-Passwort wiederholen').fill(MASTER_PASSWORD);
-	await page
-		.getByRole('button', { name: 'Master-Passwort festlegen' })
-		.click();
+	await page.getByRole('button', { name: 'Weiter' }).click();
 	await expect(page).toHaveURL(/\/recovery-codes$/);
 	await shot('Recovery-Codes');
 	await page.getByText('Ich habe die Codes sicher aufbewahrt').click();
-	await page.getByRole('button', { name: 'Weiter' }).click();
+	await page.getByRole('button', { name: 'Tresor öffnen' }).click();
 	await vaultLoaded(page);
 	await shot('Leerer-Tresor');
 });
@@ -243,4 +245,128 @@ test('lock, a wrong master password, sign out', async () => {
 	await page.getByRole('menuitem', { name: 'Abmelden' }).click();
 	await expect(page).toHaveURL(/\/login$/);
 	await shot('Anmelden');
+});
+
+// The signed-out screens that need no account (the instance answers like a
+// WireCloud one for two of them).
+test('signed-out screens: WireCloud, invitation, reset, no server', async () => {
+	await page.route('**/api/v1/instance', async (route) => {
+		const real = await route.fetch();
+		await route.fulfill({
+			response: real,
+			json: {
+				...((await real.json()) as Record<string, unknown>),
+				authMode: 'wirecloud',
+				wirecloudUrl: 'http://127.0.0.1:1',
+			},
+		});
+	});
+	await page.goto('/login');
+	await expect(
+		page.getByRole('button', { name: 'Mit WireCloud anmelden' })
+	).toBeVisible();
+	await shot('Anmelden-WireCloud');
+	await page.goto('/login?wc_error=no_grant');
+	await expect(page.getByText('Kein Zugang zu WireVault')).toBeVisible();
+	await shot('WireCloud-Fehler');
+	await page.unroute('**/api/v1/instance');
+
+	await page.goto('/register?invite=einladung-nordlicht-0123456789');
+	await expect(
+		page.getByText('Die Einladung gilt nur für diese Adresse.')
+	).toBeVisible();
+	await shot('Registrieren');
+	await page.goto('/register');
+	await expect(
+		page.getByText('Diese Einladung gilt nicht mehr')
+	).toBeVisible();
+	await shot('Einladung-ungueltig');
+	await page.goto('/reset-password/abc');
+	await expect(
+		page.getByText('Dein Master-Passwort bleibt gleich')
+	).toBeVisible();
+	await shot('Passwort-zuruecksetzen');
+	await page.goto('/offline');
+	await expect(page.getByText('ist gerade nicht erreichbar.')).toBeVisible();
+	await shot('Kein-Server');
+});
+
+test('signed in: connect pages, recovery, two-factor setup', async () => {
+	await page.goto('/login');
+	await page.getByLabel('E-Mail').fill(ADMIN);
+	await page
+		.getByLabel('Login-Passwort', { exact: true })
+		.fill(LOGIN_PASSWORD);
+	await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+	await expect(page).toHaveURL(/\/unlock$/);
+	await unlock(MASTER_PASSWORD);
+	await vaultLoaded(page);
+
+	// A one-time code without asking the server for one.
+	await page.route('**/api/v1/desktop/codes', (route) =>
+		route.fulfill({ json: { code: 'wvc_7tQm2LxR9bKe4HsZ' } })
+	);
+	const state = 'st4te_abcdefghijklmnopqrstuvwx';
+	const challenge = 'c'.repeat(43);
+	await page.goto(
+		`/connect-cli?mode=paste&state=${state}&challenge=${challenge}`
+	);
+	await page.getByTestId('connect-cli').click();
+	await expect(page.getByTestId('connect-code')).toBeVisible();
+	await shot('CLI-verbinden');
+	await page.goto('/connect-extension');
+	await ready();
+	await shot('Extension-verbinden');
+	await page.goto(
+		`/connect-desktop?port=41234&state=${state}&challenge=${challenge}`
+	);
+	await ready();
+	await shot('Desktop-bestaetigen');
+	await page.unroute('**/api/v1/desktop/codes');
+
+	await page.goto('/recover');
+	await ready();
+	await shot('Wiederherstellen');
+	await page.goto('/recovery-wait');
+	await ready();
+	await shot('Wiederherstellen-warten');
+});
+
+test('two-factor: setup, second step and backup code', async () => {
+	await page.goto('/two-factor-setup');
+	await ready();
+	await shot('Zwei-Faktor-einrichten');
+	await page.goto('/');
+	await unlock(MASTER_PASSWORD);
+	await vaultLoaded(page);
+	await navLink('Einstellungen').click();
+	const section = page.getByTestId('two-factor');
+	await section
+		.getByRole('button', { name: 'Einschalten', exact: true })
+		.click();
+	await section.getByLabel('Login-Passwort').fill(LOGIN_PASSWORD);
+	await section.getByRole('button', { name: 'Bestätigen' }).click();
+	await expect(section.locator('svg[role=img]')).toBeVisible();
+	const key = (await section.locator('code').innerText()).replace(/\s/g, '');
+	await section.getByLabel('Code aus deiner App').fill(await freshTotp(key));
+	await section
+		.getByRole('button', { name: 'Zwei-Faktor-Anmeldung einschalten' })
+		.click();
+	await section
+		.getByText('Ich habe die Backup-Codes sicher aufbewahrt')
+		.click();
+	await section.getByRole('button', { name: 'Fertig' }).click();
+	// The settings page has its own button until it takes the frame (Task 6).
+	await page.getByRole('button', { name: 'Abmelden' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	await page.getByLabel('E-Mail').fill(ADMIN);
+	await page
+		.getByLabel('Login-Passwort', { exact: true })
+		.fill(LOGIN_PASSWORD);
+	await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+	await expect(page.getByTestId('totp-form')).toBeVisible();
+	await shot('Zwei-Faktor-Code');
+	await page.getByRole('button', { name: 'Backup-Code verwenden' }).click();
+	await expect(page.getByText('Nicht der Recovery-Code')).toBeVisible();
+	await shot('Backup-Code');
 });

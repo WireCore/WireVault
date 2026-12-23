@@ -5,12 +5,12 @@
 	"auth": {
 		"email": "E-Mail",
 		"loginPassword": "Login-Passwort",
-		"loginPasswordNote": "Das ist dein Login-Passwort: Damit meldest du dich an diesem Server an. Dein Master-Passwort, das deinen Tresor verschlüsselt, legst du danach fest.",
+		"loginPasswordNote": "Damit meldest du dich am Server an. Dein Master-Passwort legst du im nächsten Schritt fest.",
 		"setupTitle": "WireVault einrichten",
 		"setupSubtitle": "Lege das erste Konto an. Es wird Administrator dieser Instanz.",
 		"setupSubmit": "Konto anlegen",
 		"loginTitle": "Anmelden",
-		"loginSubtitle": "Melde dich mit deinem Login-Passwort an. Danach wirst du nach dem Master-Passwort gefragt, um den Tresor zu entsperren.",
+		"loginSubtitle": "Mit deinem Login-Passwort. Danach entsperrst du den Tresor mit dem Master-Passwort.",
 		"loginSubmit": "Anmelden",
 		"registerTitle": "Konto anlegen",
 		"registerSubtitle": "Du wurdest zu dieser WireVault-Instanz eingeladen.",
@@ -19,7 +19,23 @@
 		"verifyMail": "Wir haben dir eine E-Mail geschickt. Bestätige deine Adresse und melde dich dann an.",
 		"verified": "Deine E-Mail-Adresse ist bestätigt. Bitte melde dich an.",
 		"signedOut": "Die Bestätigung wurde abgebrochen und du bist abgemeldet. Bitte melde dich erneut an.",
-		"toLogin": "Schon ein Konto? Anmelden"
+		"toLogin": "Schon ein Konto? Anmelden",
+		"inviteEmailNote": "Die Einladung gilt nur für diese Adresse.",
+		"inviteInvalidTitle": "Diese Einladung gilt nicht mehr",
+		"inviteInvalidSubtitle": "Sie ist abgelaufen oder wurde schon benutzt.",
+		"inviteInvalidBody": "Bitte die Person, die dich eingeladen hat, um einen neuen Link.",
+		"toLoginPage": "Zur Anmeldung",
+		"stepsLabel": "Schritte",
+		"stepLogin": "Login",
+		"stepMaster": "Master-Passwort",
+		"stepCodes": "Recovery-Codes",
+		"hero1": "Verschlüsselt, bevor es",
+		"hero2": "dein Gerät verlässt.",
+		"heroBody": "Passwörter, SSH-Schlüssel und Zugänge für dich und dein Team.",
+		"heroUnlock1": "Dein Tresor.",
+		"heroUnlock2": "Dein Schlüssel.",
+		"heroUnlockBody": "Auch der Server kann nicht hineinsehen.",
+		"or": "oder"
 	},
 	"home": {
 		"signedInAs": "Angemeldet als {email}",
@@ -29,28 +45,28 @@
 	},
 	"vault": {
 		"masterTitle": "Master-Passwort festlegen",
-		"masterSubtitle": "Das Master-Passwort verschlüsselt deinen Tresor. Niemand kann es für dich zurücksetzen.",
-		"masterDistinct": "Wähle ein Master-Passwort, das sich von deinem Login-Passwort unterscheidet. Wir können das nicht prüfen, weil das Login-Passwort diesen Teil der App nie erreicht.",
+		"masterSubtitle": "Es verschlüsselt deinen Tresor und verlässt nie dieses Gerät. Niemand kann es für dich zurücksetzen.",
+		"masterDistinct": "Wir können das nicht prüfen, weil das Login-Passwort hier nicht bekannt ist.",
 		"masterPassword": "Master-Passwort",
 		"masterConfirm": "Master-Passwort wiederholen",
-		"masterSubmit": "Master-Passwort festlegen",
+		"masterSubmit": "Weiter",
 		"mismatch": "Die beiden Passwörter sind nicht gleich.",
 		"weak": "Dieses Master-Passwort ist zu schwach. Nimm mindestens 12 schwer zu erratende Zeichen und nichts, was deine E-Mail oder deinen Namen enthält.",
 		"codesTitle": "Deine Recovery-Codes",
-		"codesSubtitle": "Mit jedem Code kannst du einmal wieder Zugriff bekommen, wenn du dein Master-Passwort vergisst.",
-		"codesWarning": "Diese Codes werden nur jetzt angezeigt. Bewahre sie sicher auf, getrennt von diesem Gerät.",
-		"codesDownload": "Als Textdatei herunterladen",
+		"codesSubtitle": "Mit jedem Code kommst du einmal wieder an deinen Tresor, wenn du das Master-Passwort vergisst.",
+		"codesWarning": "Bewahre sie getrennt von diesem Gerät auf.",
+		"codesDownload": "Herunterladen",
 		"codesCopy": "Kopieren",
 		"codesSaved": "Ich habe die Codes sicher aufbewahrt",
-		"codesContinue": "Weiter",
+		"codesContinue": "Tresor öffnen",
 		"unlockTitle": "Tresor entsperren",
 		"unlockSubtitle": "Gib dein Master-Passwort ein.",
 		"unlockSubmit": "Entsperren",
-		"forgot": "Master-Passwort vergessen? Recovery-Code verwenden",
+		"forgot": "Master-Passwort vergessen",
 		"wrongPassword": "Master-Passwort falsch.",
 		"serverMismatch": "Die Antwort des Servers passt nicht zu deinem Schlüssel. Gib hier nichts weiter ein und wende dich an deinen Administrator: Die Daten auf dem Server könnten manipuliert worden sein.",
-		"recoverTitle": "Mit Recovery-Code wiederherstellen",
-		"recoverSubtitle": "Gib einen deiner Recovery-Codes ein und wähle ein neues Master-Passwort.",
+		"recoverTitle": "Wieder an den Tresor kommen",
+		"recoverSubtitle": "Ohne Master-Passwort hilft ein Recovery-Code oder deine Organisation.",
 		"recoveryCode": "Recovery-Code",
 		"newMasterPassword": "Neues Master-Passwort",
 		"recoverSubmit": "Wiederherstellen",
@@ -120,7 +136,13 @@
 			"serviceReadOnly": "Service-Konten bekommen nur „Lesen“."
 		},
 		"rotatingNote": "Der Schlüssel dieses Tresors wird gerade rotiert. Alle können lesen, wer während der Rotation Zugriff bekommen hat, kann aber erst schreiben, wenn sie fertig ist.",
-		"keyChanged": "Dein Kontoschlüssel wurde geändert. Bitte neu entsperren."
+		"keyChanged": "Dein Kontoschlüssel wurde geändert. Bitte neu entsperren.",
+		"masterDistinctTitle": "Nimm nicht dein Login-Passwort",
+		"masterHint": "Mindestens 12 schwer zu erratende Zeichen.",
+		"codesWarningTitle": "Du siehst diese Codes nur jetzt",
+		"wrongPasswordTitle": "Nicht das Login-Passwort",
+		"wrongPasswordHint": "Hier brauchst du das Master-Passwort, das deinen Tresor verschlüsselt.",
+		"recoverNote": "Der Code ist danach verbraucht. Die übrigen gelten weiter."
 	},
 	"itemShare": {
 		"button": "Eintrag teilen",
@@ -292,18 +314,20 @@
 	"reset": {
 		"title": "Login-Passwort zurücksetzen",
 		"subtitle": "Wähle ein neues Login-Passwort.",
-		"hint": "Das setzt nur dein Login-Passwort zurück, nicht dein Master-Passwort. Ohne Master-Passwort oder Recovery-Code bleiben deine Daten verschlossen.",
+		"hint": "Ohne Master-Passwort oder Recovery-Code bleiben deine Daten verschlossen.",
 		"newPassword": "Neues Login-Passwort",
 		"submit": "Login-Passwort zurücksetzen",
 		"done": "Dein Login-Passwort wurde geändert. Melde dich mit dem neuen an.",
 		"toLogin": "Zur Anmeldung",
 		"invalid": "Dieser Reset-Link ist ungültig oder abgelaufen.",
-		"confirm": "Login-Passwort wiederholen"
+		"confirm": "Login-Passwort wiederholen",
+		"hintTitle": "Dein Master-Passwort bleibt gleich"
 	},
 	"offline": {
-		"title": "Server nicht erreichbar",
-		"subtitle": "Der Server hat nicht geantwortet. Prüfe deine Verbindung.",
-		"retry": "Erneut versuchen"
+		"title": "Der Server antwortet nicht",
+		"subtitle": "{host} ist gerade nicht erreichbar.",
+		"retry": "Erneut versuchen",
+		"body": "Deine Daten sind sicher, es fehlt nur die Verbindung. Die Desktop-App öffnet deinen Tresor auch ohne Server."
 	},
 	"editor": {
 		"title": "Titel",
@@ -435,16 +459,20 @@
 		"codesSaved": "Ich habe die Backup-Codes sicher aufbewahrt",
 		"codesDone": "Fertig",
 		"stepTitle": "Zweiter Schritt",
-		"stepSubtitle": "Gib den 6-stelligen Code aus deiner Authenticator-App ein, um die Anmeldung abzuschließen.",
+		"stepSubtitle": "Gib den sechsstelligen Code aus deiner Authenticator-App ein.",
 		"codeLabel": "Code aus deiner App",
-		"backupLabel": "Backup-Code für die Anmeldung",
+		"backupLabel": "Backup-Code",
 		"useBackup": "Backup-Code verwenden",
-		"useApp": "Stattdessen den App-Code verwenden",
+		"useApp": "Authenticator-App verwenden",
 		"stepSubmit": "Prüfen",
 		"invalidCode": "Dieser Code ist ungültig. Bitte versuche es erneut.",
 		"rateLimited": "Zu viele Versuche. Warte eine Minute und versuche es erneut.",
 		"back": "Zurück",
-		"wrongPassword": "Das Login-Passwort ist falsch."
+		"wrongPassword": "Das Login-Passwort ist falsch.",
+		"backupTitle": "Backup-Code verwenden",
+		"backupSubtitle": "Jeder Code ersetzt einmal den Code aus deiner Authenticator-App.",
+		"notRecoveryTitle": "Nicht der Recovery-Code",
+		"notRecoveryBody": "Der öffnet deinen Tresor, nicht die Anmeldung."
 	},
 	"passkey": {
 		"title": "Passkeys",
@@ -466,7 +494,7 @@
 	},
 	"twoFactorSetup": {
 		"title": "Zwei-Faktor-Anmeldung einrichten",
-		"subtitle": "Dieser Server verlangt einen zweiten Faktor. Schalte eine Authenticator-App ein oder füge einen Passkey hinzu, um weiterzumachen.",
+		"subtitle": "Dieser Server verlangt einen zweiten Faktor. Er schützt deine Anmeldung, das Master-Passwort bleibt, wie es ist.",
 		"ready": "Ein zweiter Faktor ist eingerichtet. Du kannst jetzt weitermachen.",
 		"continue": "Weiter"
 	},
@@ -811,8 +839,8 @@
 		"requestSubmit": "Wiederherstellung anfragen",
 		"showWaiting": "Wartende Wiederherstellung ansehen",
 		"waitTitle": "Warten auf Bestätigung",
-		"waitSubtitle": "Ein Admin der Organisation muss die Wiederherstellung bestätigen. Diese Seite prüft alle 30 Sekunden.",
-		"readFingerprint": "Lies dem Admin diesen Fingerprint deines neuen Schlüssels vor, damit er ihn vergleichen kann:",
+		"waitSubtitle": "Ein Admin der Organisation muss die Wiederherstellung bestätigen.",
+		"readFingerprint": "Lies einem Admin der Organisation diesen Fingerprint vor:",
 		"requested": "angefragt",
 		"notRequested": "keine offene Anfrage",
 		"noPending": "Es wartet keine Wiederherstellung.",
@@ -830,11 +858,14 @@
 		"keyMismatch": "Der wartende Schlüssel auf dem Server stimmt nicht mit dem dieses Geräts überein. Gib dem Admin keinen Fingerprint durch und wende dich an ihn.",
 		"otherDevice": "Dieses Gerät kennt den neuen Schlüssel nicht. Vergleiche den Fingerprint auf dem Gerät, auf dem du die Wiederherstellung begonnen hast.",
 		"keyNotStored": "Dieses Gerät konnte den neuen Schlüssel nicht speichern (Speicher voll oder gesperrt). Darum kannst du den Fingerprint hier nicht vorlesen.",
-		"retry": "Erneut anfragen"
+		"retry": "Erneut anfragen",
+		"waitPoll": "Die Seite prüft alle 30 Sekunden.",
+		"waitLockedTitle": "Private Tresore bleiben gesperrt",
+		"waitLockedBody": "Du holst sie später mit einem alten Recovery-Code oder deinem alten Master-Passwort zurück."
 	},
 	"locked": {
-		"title": "Gesperrte Daten",
-		"hint": "Diese Vaults und Organisationen öffnen nur mit deinem alten Kontoschlüssel. Gib dein altes Master-Passwort oder einen alten Recovery-Code ein, um sie samt Ordnern und Tags zurückzuholen.",
+		"title": "Ein Teil deiner Daten ist noch gesperrt",
+		"hint": "Nach der Wiederherstellung hast du einen neuen Kontoschlüssel. Diese Daten öffnen nur mit dem alten.",
 		"privateVault": "Privates Vault ({count} Einträge)",
 		"oldKey": "Alter Schlüssel vom",
 		"secret": "Altes Master-Passwort oder alter Recovery-Code",
@@ -851,7 +882,13 @@
 		"giveUpVaults": "Diese gesperrten privaten Vaults werden samt Einträgen gelöscht: {vaults}.",
 		"giveUpData": "Deine eigenen Eintragstypen und persönlichen Collections werden ebenfalls gelöscht.",
 		"changed": "Deine Daten haben sich zwischendurch geändert. Versuche es erneut.",
-		"cancel": "Abbrechen"
+		"cancel": "Abbrechen",
+		"entries": "{count} Einträge, alter Schlüssel vom {date}",
+		"orgNote": "Samt Ordnern und Tags",
+		"locked": "gesperrt",
+		"bothLostTitle": "Beides verloren?",
+		"bothLost": "Dann bleibt alles, was nur der alte Schlüssel öffnet, für immer gesperrt.",
+		"vaultName": "Privater Tresor"
 	},
 	"securityMails": {
 		"title": "Sicherheits-Mails",
@@ -932,10 +969,10 @@
 	},
 	"wirecloud": {
 		"signIn": "Mit WireCloud anmelden",
-		"loginSubtitle": "Du meldest dich mit deinem WireCloud-Konto an. Danach fragen wir nach deinem Master-Passwort, um den Tresor zu entsperren.",
+		"loginSubtitle": "Mit deinem WireCloud-Konto. Danach entsperrst du den Tresor mit dem Master-Passwort.",
 		"failed": "Die Anmeldung mit WireCloud hat nicht geklappt. Bitte versuch es noch einmal.",
 		"errors": {
-			"no_grant": "Dein WireCloud-Konto hat keinen Zugang zu WireVault. Frag deine Administration in WireCloud.",
+			"no_grant": "Dein WireCloud-Konto ist dafür nicht freigeschaltet. Frag deine Administration in WireCloud.",
 			"mfa_required": "WireCloud verlangt für diese Anmeldung einen zweiten Faktor. Richte ihn in WireCloud ein und melde dich dann noch einmal an.",
 			"account_suspended": "Dein WireCloud-Konto ist gesperrt.",
 			"subscription_required": "Für dein Konto gibt es in WireCloud kein aktives WireVault-Abo.",
@@ -954,33 +991,34 @@
 		"suspendedPrivate": "WireCloud hat deinen privaten Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
 		"suspendedOrg": "WireCloud hat die Organisation {name} gesperrt: Nur lesbar bis {date}. Du kannst lesen und exportieren, aber nichts ändern.",
 		"suspendedOrgNoDate": "WireCloud hat die Organisation {name} gesperrt: Du kannst lesen und exportieren, aber nichts ändern.",
-		"refusedOrg": "Kein Platz in Organisation {name}: Der Tarif der Organisation hat keinen freien Platz für dich."
+		"refusedOrg": "Kein Platz in Organisation {name}: Der Tarif der Organisation hat keinen freien Platz für dich.",
+		"noGrantTitle": "Kein Zugang zu WireVault"
 	},
 	"connectExtension": {
-		"title": "Browser-Erweiterung verbinden",
-		"hint": "Die WireVault-Erweiterung in diesem Browser bekommt eine eigene Sitzung für dieses Konto. Ohne dein Master-Passwort öffnet sie keine Daten.",
-		"connect": "Erweiterung verbinden",
+		"title": "Browser-Extension verbinden",
+		"hint": "Die WireVault-Extension in diesem Browser bekommt eine eigene Sitzung.",
+		"connect": "Extension verbinden",
 		"waiting": "Warte auf die Erweiterung. Lass diesen Tab offen; wenn nichts passiert, starte das Verbinden in der Erweiterung neu.",
 		"done": "Die Erweiterung ist verbunden. Du kannst diesen Tab schließen.",
 		"notFound": "Erweiterung nicht gefunden. Starte das Verbinden in der WireVault-Erweiterung dieses Browsers; sie öffnet diese Seite neu."
 	},
 	"connectDesktop": {
 		"title": "Desktop-App verbinden",
-		"hint": "Die WireVault-Desktop-App auf diesem Gerät bekommt eine eigene Sitzung für dieses Konto. Du siehst sie in deiner Sitzungsliste und kannst sie dort beenden. Ohne dein Master-Passwort öffnet sie keine Daten.",
+		"hint": "Die WireVault-App auf diesem Gerät bekommt eine eigene Sitzung.",
 		"connect": "Desktop-App verbinden",
 		"done": "Du wirst zur Desktop-App zurückgeleitet. Du kannst diesen Tab schließen.",
 		"invalid": "Dieser Link ist nicht gültig. Starte das Verbinden in der WireVault-Desktop-App noch einmal."
 	},
 	"connectCli": {
 		"title": "CLI verbinden",
-		"hint": "Eine WireVault-CLI auf diesem oder einem anderen Rechner bekommt eine eigene Sitzung für dieses Konto. Du siehst sie in deiner Sitzungsliste und kannst sie dort beenden. Ohne dein Master-Passwort öffnet sie keine Daten.",
+		"hint": "Füge den Code nur in deine eigene CLI ein.",
 		"connect": "CLI verbinden",
 		"done": "Du wirst zur CLI zurückgeleitet. Du kannst diesen Tab schließen.",
 		"codeLabel": "Dein Code",
 		"copy": "Code kopieren",
-		"pasteHint": "Füge diesen Code nur in deine eigene CLI ein. Er gilt 60 Sekunden.",
 		"expired": "Der Code ist abgelaufen und wurde von dieser Seite entfernt. Starte das Verbinden in der CLI noch einmal.",
-		"invalid": "Dieser Link ist nicht gültig. Starte das Verbinden noch einmal mit `wirevault login`."
+		"invalid": "Dieser Link ist nicht gültig. Starte das Verbinden noch einmal mit `wirevault login`.",
+		"validFor": "Gilt 60 Sekunden"
 	},
 	"host": {
 		"openWebApp": "In der Web-App öffnen",
@@ -1248,5 +1286,9 @@
 		"groupActions": "Aktionen",
 		"lockVault": "Tresor sperren",
 		"nothingFound": "Nichts zu „{query}“ gefunden"
+	},
+	"connect": {
+		"account": "Konto",
+		"note": "Du siehst die Sitzung in den Einstellungen und kannst sie dort beenden. Ohne Master-Passwort öffnet sie keine Daten."
 	}
 }

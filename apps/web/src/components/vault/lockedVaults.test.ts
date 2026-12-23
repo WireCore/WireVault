@@ -52,7 +52,8 @@ test('a locked private vault is deleted with its items after confirmation', asyn
 	const del = vi.spyOn(items, 'deleteLockedVault').mockResolvedValue();
 	const wrapper = mountIt();
 	const row = wrapper.find('[data-testid=locked-vault]');
-	expect(row.text()).toContain('Private vault (3 items)');
+	expect(row.text()).toContain('Private vault');
+	expect(row.text()).toContain('3 items');
 
 	ui.confirm.mockResolvedValueOnce(false);
 	await row.find('button').trigger('click');

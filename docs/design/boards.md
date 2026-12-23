@@ -131,14 +131,24 @@ Tables in German, like the boards.
 
 Weggelassen, bis es die Funktion gibt (keine neuen Funktionen in Phase 7):
 
-| Board             | Was fehlt                                                                                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Registrieren      | Feld „Name“ beim Anlegen des Kontos                                                                                                              |
-| Einst-Darstellung | Farbschema „Wie das System / Hell / Dunkel“; die App folgt dem System                                                                            |
-| Netzwerk-neu      | Typ „Netzwerkgerät“; nächstliegender Typ ist `server`                                                                                            |
-| Main, Suche       | Zahlen hinter den Einträgen der Seitenleiste für Ordner, Collections und Tresore, solange die Liste sie nicht ohnehin zählt (Task 3 entscheidet) |
-| Suche             | Kurzbefehle in der Schnellsuche (Strg C kopiert das Passwort, Alt N/G/L); Task 3 prüft, welche es schon gibt                                     |
-| Main, Generator   | Knopf „Passwort erzeugen“ in der Kopfzeile: der Generator öffnet heute nur aus dem Editor (Task 4)                                               |
+| Board                                     | Was fehlt                                                                                                                                                         |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registrieren                              | Feld „Name“ beim Anlegen des Kontos                                                                                                                               |
+| Einst-Darstellung                         | Farbschema „Wie das System / Hell / Dunkel“; die App folgt dem System                                                                                             |
+| Netzwerk-neu                              | Typ „Netzwerkgerät“; nächstliegender Typ ist `server`                                                                                                             |
+| Main, Suche                               | Zahlen hinter den Einträgen der Seitenleiste für Ordner, Collections und Tresore, solange die Liste sie nicht ohnehin zählt (Task 3 entscheidet)                  |
+| Suche                                     | Kurzbefehle in der Schnellsuche (Strg C kopiert das Passwort, Alt N/G/L); Task 3 prüft, welche es schon gibt                                                      |
+| Main, Generator                           | Knopf „Passwort erzeugen“ in der Kopfzeile: der Generator öffnet heute nur aus dem Editor (Task 4)                                                                |
+| Einrichten, Registrieren, Master-Passwort | Stärkeanzeige („Stark.“) unter dem Master-Passwort und das Feld „Name“; die Hinweiszeile „Mindestens 12 schwer zu erratende Zeichen“ steht als Hilfetext dort     |
+| Zwei-Faktor-Code, Backup-Code             | Sechs Einzelfelder für den Code und „Mit Passkey bestätigen“ im zweiten Schritt; die App hat ein Feld und keinen Passkey-Knopf an dieser Stelle                   |
+| Zwei-Faktor-einrichten                    | Umschalter „Authenticator-App / Passkey“, Code in sechs Feldern: der Abschnitt ist TwoFactorSettings (auch in den Einstellungen, Task 6) und behält seinen Aufbau |
+| Recovery-Codes                            | Knopf „Drucken“                                                                                                                                                   |
+| Entsperren                                | Zustand „Offen. Willkommen zurück, Jona.“ mit „Zum Tresor“: die App öffnet den Tresor sofort                                                                      |
+| Anmelden-WireCloud, WireCloud-Fehler      | „Mit anderem Konto anmelden“; der Knopf heißt auch nach einer Ablehnung „Mit WireCloud anmelden“, nicht „Erneut anmelden“                                         |
+| Wiederherstellen-warten                   | „Wiederherstellung abbrechen“ und die Namen der Admins („Ruf Jona oder Ada an“): die App kennt sie auf dieser Seite nicht                                         |
+| Kein-Server                               | „Nächster Versuch in 12 Sekunden“: kein automatischer Wiederholversuch                                                                                            |
+| CLI-verbinden                             | Rückwärtszählender Countdown „Gilt noch 48 Sekunden“: die Seite zeigt „Gilt 60 Sekunden“                                                                          |
+| Gesperrte-Daten                           | Zahl der Tresore und Einträge der Organisation („1 Tresor“): die App kennt sie nicht                                                                              |
 
 ### Ansichten ohne Board
 

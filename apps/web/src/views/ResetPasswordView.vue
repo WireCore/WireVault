@@ -57,12 +57,11 @@
 	<AuthLayout :title="t('reset.title')" :subtitle="t('reset.subtitle')">
 		<div v-if="done" class="flex flex-col gap-4">
 			<Alert status="success">{{ t('reset.done') }}</Alert>
-			<Button block @click="router.push({ name: 'login' })">{{
+			<Button size="lg" block @click="router.push({ name: 'login' })">{{
 				t('reset.toLogin')
 			}}</Button>
 		</div>
 		<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
-			<Alert status="info">{{ t('reset.hint') }}</Alert>
 			<Field :label="t('reset.newPassword')">
 				<PasswordInput
 					v-model="password"
@@ -77,8 +76,11 @@
 					required
 				/>
 			</Field>
+			<Alert status="info" :title="t('reset.hintTitle')">{{
+				t('reset.hint')
+			}}</Alert>
 			<Alert v-if="error" status="danger">{{ error }}</Alert>
-			<Button type="submit" block :loading="busy">{{
+			<Button type="submit" size="lg" block :loading="busy">{{
 				t('reset.submit')
 			}}</Button>
 		</form>

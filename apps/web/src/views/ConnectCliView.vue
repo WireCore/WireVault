@@ -2,8 +2,9 @@
 	import { onBeforeUnmount, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRoute } from 'vue-router';
-	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import AuthLayout from '../components/AuthLayout.vue';
+	import { Clock, Copy, SquareTerminal } from '@lucide/vue';
+	import { Alert, Button, IconButton } from '@wirecore/wirelayer-vue';
+	import ConnectLayout from '../components/ConnectLayout.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import { createDesktopCode } from '@wirevault/client/lib/sessionApi';
 	import {
@@ -51,7 +52,11 @@
 </script>
 
 <template>
-	<AuthLayout :title="t('connectCli.title')" :subtitle="t('connectCli.hint')">
+	<ConnectLayout
+		:icon="SquareTerminal"
+		:title="t('connectCli.title')"
+		:subtitle="t('connectCli.hint')"
+	>
 		<div class="flex flex-col gap-4">
 			<Alert v-if="!ok" status="danger" data-testid="connect-error">{{
 				t('connectCli.invalid')
@@ -68,20 +73,32 @@
 					@done="connect(true)"
 					@cancel="reauth = false"
 				/>
-				<template v-else-if="code">
-					<code
-						class="break-all rounded bg-surface-2 p-3 font-mono"
-						data-testid="connect-code"
-						>{{ code }}</code
+				<div v-else-if="code" class="flex flex-col gap-1.5">
+					<span class="text-[13px] font-medium">{{
+						t('connectCli.codeLabel')
+					}}</span>
+					<div
+						class="flex items-center gap-2 rounded-xl border border-line bg-bg-2 py-2.5 pe-1.5 ps-3.5"
 					>
-					<Alert status="warn">{{ t('connectCli.pasteHint') }}</Alert>
-					<Button
-						variant="secondary"
-						data-testid="connect-copy"
-						@click="copy"
-						>{{ t('connectCli.copy') }}</Button
+						<code
+							class="min-w-0 flex-1 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere]"
+							data-testid="connect-code"
+							>{{ code }}</code
+						>
+						<IconButton
+							variant="text"
+							:icon="Copy"
+							:label="t('connectCli.copy')"
+							data-testid="connect-copy"
+							@click="copy"
+						/>
+					</div>
+					<span class="flex items-center gap-1.5 text-xs text-muted"
+						><Clock aria-hidden="true" class="size-3.5" />{{
+							t('connectCli.validFor')
+						}}</span
 					>
-				</template>
+				</div>
 				<Alert
 					v-else-if="expired"
 					status="warn"
@@ -96,6 +113,7 @@
 				>
 				<Button
 					v-else
+					size="lg"
 					block
 					:loading="busy"
 					data-testid="connect-cli"
@@ -104,5 +122,5 @@
 				>
 			</template>
 		</div>
-	</AuthLayout>
+	</ConnectLayout>
 </template>

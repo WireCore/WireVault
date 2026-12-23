@@ -170,7 +170,7 @@ test('not connected, the app shows the connect page', async () => {
 	localStorage.clear();
 	resetForTests();
 	await open('/');
-	expect(document.body.querySelector('h2')?.textContent).toBe('WireVault');
+	expect(document.body.querySelector('h1')?.textContent).toBe('WireVault');
 	expect(button('Im Browser verbinden')).toBeTruthy();
 });
 
@@ -178,7 +178,7 @@ test('connected and locked, the app asks for the master password; a forgotten on
 	await open('/');
 	expect(router.currentRoute.value.name).toBe('unlock');
 	expect(text()).toContain('Tresor entsperren');
-	button('Master-Passwort vergessen? Recovery-Code verwenden').click();
+	button('Master-Passwort vergessen').click();
 	await flushPromises();
 	expect(opened()).toEqual([{ path: '/recover' }]);
 	expect(cookieCalls()).toEqual([]);
