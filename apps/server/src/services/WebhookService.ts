@@ -7,6 +7,7 @@ import { toLocale } from 'lib/locale';
 import { sendTemplatedMail } from 'lib/mails';
 import { checkTarget, errorClass, post, TargetError } from 'lib/webhookTarget';
 import { authRequest, record } from 'services/AuditService';
+import { assertWritable } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import type { Prisma } from '../generated/prisma/client';
@@ -214,6 +215,8 @@ export async function create(
 	const hook = await prisma.$transaction(async (tx) => {
 		// The scope's rows locked, so that two creates cannot pass the limit.
 		await tx.$queryRaw`SELECT id FROM Webhook WHERE orgId <=> ${orgId} FOR UPDATE`;
+		// A suspended org adds no outbound target (409 WC-SUS).
+		if (orgId) await assertWritable(tx, { orgId });
 		if ((await tx.webhook.count({ where: { orgId } })) >= MAX_HOOKS) {
 			throw new HttpError(409, ErrorCodes.WEBHOOK_LIMIT);
 		}
@@ -252,6 +255,8 @@ export async function setEnabled(
 ) {
 	await find(orgId, webhookId);
 	await prisma.$transaction(async (tx) => {
+		// Off and delete stay allowed while suspended, on does not.
+		if (orgId && enabled) await assertWritable(tx, { orgId });
 		await tx.webhook.update({
 			where: { id: webhookId },
 			data: { enabled, failingSince: null },

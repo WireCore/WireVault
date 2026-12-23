@@ -532,7 +532,9 @@ export async function move(
 			}
 			// The source vault's readers hold the item key: a new one, as
 			// when a reader leaves a vault. Not between the own private
-			// vaults, which nobody else reaches differently.
+			// vaults: the only other readers there are the owner's emergency
+			// `view` contacts, chosen by the owner, whose grant stays on the
+			// source vault (accepted, no new key for that).
 			if (!sameOwner || owner.type === 'org') {
 				await tx.item.update({
 					where: { id },
@@ -571,7 +573,9 @@ async function assertMayExport(tx: Tx, userId: string, orgId: string) {
 }
 
 export async function history(userId: string, id: string) {
-	await load(userId, id, 'read');
+	// Through the vault only: an item grant shares the current version, not
+	// the values it replaced.
+	await load(userId, id, 'read', true);
 	return prisma.itemHistory.findMany({
 		where: { itemId: id },
 		orderBy: { revision: 'desc' },

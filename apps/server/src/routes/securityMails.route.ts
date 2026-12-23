@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import prisma from 'database';
 import { record } from 'services/AuditService';
-import { requireUser } from 'services/AuthService';
+import { requireFreshUser, requireUser } from 'services/AuthService';
 import {
 	getSettings,
 	noteExport,
@@ -47,6 +47,14 @@ export default (fastify: FastifyInstance) => {
 				},
 			},
 		},
-		async (request) => setSettings(await requireUser(request), request.body)
+		async (request) => {
+			// Switching a warning off is what a session thief would do first:
+			// only a fresh sign-in (403 A-RA); switching on needs none.
+			const off = Object.values(request.body).includes(false);
+			const userId = await (off ? requireFreshUser : requireUser)(
+				request
+			);
+			return setSettings(userId, request.body);
+		}
 	);
 };

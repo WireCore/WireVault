@@ -15,7 +15,8 @@ import {
 	type Wrap,
 } from 'services/KeyService';
 import { dropKeyProofs } from 'services/RecoveryService';
-import { exposeVaults } from 'services/VaultService';
+import { exposeItems, exposeVaults } from 'services/VaultService';
+import { assertWritable } from 'services/WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import type { EmergencyContact, Prisma } from '../generated/prisma/client';
@@ -227,6 +228,7 @@ export async function invite(
 	const created = await prisma.$transaction(async (tx) => {
 		// Serializes the owner's invitations (404 K-NF without keys).
 		await lockUserKey(tx, ownerId);
+		await assertWritable(tx, { userId: ownerId });
 		const recent = await tx.auditEvent.count({
 			// `orgId` null: the `(orgId, createdAt)` index serves the count.
 			where: {
@@ -680,7 +682,8 @@ export async function takeoverChallenge(
 /// for the owner's account, as an account recovery ends: proof of the
 /// owner's active key (403 K-PF), then the owner's password and recovery
 /// code wraps and pending key are replaced by `password`, every session of
-/// the owner ends, the membership keys need the orgs' recovery, and this
+/// the owner ends, the membership keys need the orgs' recovery, item grants
+/// others gave the owner go (their items marked `keyStale`), and this
 /// and every other contact of the owner end (`revoked`). The login password
 /// stays.
 export async function takeover(
@@ -729,6 +732,14 @@ export async function takeover(
 			where: { userId: c.ownerId },
 			data: { privateWrap: DROPPED_WRAP },
 		});
+		// Items others shared with the owner were their choice, not the
+		// owner's to hand on: the grants go, the sharers share again.
+		const toOwner: Prisma.ItemGrantWhereInput = {
+			granteeType: 'user',
+			granteeId: c.ownerId,
+		};
+		await exposeItems(tx, toOwner);
+		await tx.itemGrant.deleteMany({ where: toOwner });
 		// This contact is used up; every other one of the owner ends too.
 		const open = await tx.emergencyContact.findMany({
 			where: { ownerId: c.ownerId, state: { not: 'revoked' } },

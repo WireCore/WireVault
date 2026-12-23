@@ -10,6 +10,7 @@ import {
 	releaseStorage,
 } from './StorageService';
 import { assertNotDataVault, requireAccess } from './VaultService';
+import { assertWritable, scopeOf } from './WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
@@ -23,6 +24,7 @@ const exists = () => new HttpError(409, ErrorCodes.SEND_EXISTS);
 async function assertTarget(userId: string, vaultId: string) {
 	const access = await requireAccess(userId, vaultId, 'write');
 	assertNotDataVault(access.vault);
+	return access;
 }
 
 /// Creates request `id` of the account into `vaultId` (`write`).
@@ -39,10 +41,14 @@ export async function create(
 	}
 ) {
 	assertExpiry(input.expiresAt);
-	await assertTarget(userId, input.vaultId);
+	const { vault } = await assertTarget(userId, input.vaultId);
 	const request = authRequest.getStore();
 	try {
 		const created = await prisma.$transaction(async (tx) => {
+			// Submissions use the account's storage and become items of the
+			// target vault: neither may be suspended (409 WC-SUS).
+			await assertWritable(tx, { userId });
+			if (vault.ownerOrgId) await assertWritable(tx, scopeOf(vault));
 			const row = await tx.sendRequest.create({
 				data: { ...input, ownerId: userId },
 			});
