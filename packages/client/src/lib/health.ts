@@ -1,5 +1,6 @@
 import type { ItemJs } from '@wirevault/core-wasm';
 import { cryptoApi } from '../crypto/cryptoApi';
+import { domainOf } from './duplicates';
 import { errorCode } from './errors';
 import { apiFetch } from './http';
 
@@ -147,4 +148,149 @@ export async function leakCheck(
 		Array.from({ length: opts.concurrency ?? 4 }, () => worker())
 	);
 	return result;
+}
+
+const DAY_MS = 86_400_000;
+/// "Läuft bald ab": this many days before the date.
+export const EXPIRY_WARN_DAYS = 30;
+
+export type Expiring = {
+	itemId: string;
+	fieldId: string;
+	// Unix milliseconds of the first moment it no longer holds.
+	at: number;
+	expired: boolean;
+};
+
+/// Items with a date that has passed or comes within `days` days: a card's
+/// `monthYear` (valid through the end of that month), a `validUntil` date
+/// (through that day, UTC) and the certificate on an `sshKey` field. Soonest
+/// first. A certificate that does not read (wrong key, host certificate,
+/// malformed) or has no end is left out.
+export async function findExpiring(
+	entries: Entry[],
+	now: number,
+	days = EXPIRY_WARN_DAYS
+): Promise<Expiring[]> {
+	const found: Expiring[] = [];
+	const add = (itemId: string, fieldId: string, at: number) => {
+		if (Number.isFinite(at) && at <= now + days * DAY_MS)
+			found.push({ itemId, fieldId, at, expired: at <= now });
+	};
+	for (const e of entries)
+		for (const f of e.item.sections.flatMap((s) => s.fields)) {
+			const v = f.value;
+			if (f.type === 'monthYear' && typeof v === 'string') {
+				const m = /^(\d{4})-(\d{2})$/.exec(v);
+				if (m) add(e.id, f.id, Date.UTC(+m[1], +m[2], 1));
+			} else if (
+				f.type === 'date' &&
+				f.id === 'validUntil' &&
+				typeof v === 'string' &&
+				/^\d{4}-\d{2}-\d{2}$/.test(v)
+			)
+				add(e.id, f.id, Date.parse(v) + DAY_MS);
+			else if (f.type === 'sshKey' && v && typeof v === 'object') {
+				const { certificate, publicKey } = v as Record<string, unknown>;
+				if (
+					typeof certificate !== 'string' ||
+					typeof publicKey !== 'string' ||
+					!certificate
+				)
+					continue;
+				try {
+					const c = await cryptoApi.sshCertificate(
+						certificate,
+						publicKey,
+						Math.floor(now / 1000)
+					);
+					if (
+						c.validBefore !== null &&
+						c.status !== 'otherKey' &&
+						c.status !== 'hostCertificate'
+					)
+						add(e.id, f.id, c.validBefore * 1000);
+				} catch {
+					// Not a certificate: nothing to remind of.
+				}
+			}
+		}
+	return found.sort((a, b) => a.at - b.at);
+}
+
+/// Items with a password field last saved more than the vault's period ago
+/// (`days` by vault id; 0 or missing: off). `editedAt` is the last save of
+/// any field, the only age the client has without opening the history.
+export function findStale(
+	entries: (Entry & { vaultId: string; editedAt?: string })[],
+	now: number,
+	days: (vaultId: string) => number
+): string[] {
+	return entries
+		.filter((e) => {
+			const period = days(e.vaultId);
+			return (
+				period > 0 &&
+				e.editedAt &&
+				now - Date.parse(e.editedAt) > period * DAY_MS &&
+				checkedFields(e).some((f) => f.role === 'password')
+			);
+		})
+		.map((e) => e.id);
+}
+
+/// Login items on a site of `directory` (domains with TOTP support) that
+/// keep no TOTP secret. Matched by registrable domain, never per request.
+export function findTwoFactorHints(
+	entries: Entry[],
+	directory: ReadonlySet<string>
+): string[] {
+	return entries
+		.filter((e) => {
+			if (e.item.type !== 'login') return false;
+			const fields = e.item.sections.flatMap((s) => s.fields);
+			return (
+				!fields.some(
+					(f) =>
+						f.type === 'totp' &&
+						typeof f.value === 'string' &&
+						f.value
+				) &&
+				fields.some((f) => {
+					const d = domainOf(f);
+					return d !== null && directory.has(d);
+				})
+			);
+		})
+		.map((e) => e.id);
+}
+
+const STALE_KEY = (vaultId: string) => `wirevault:staleDays:${vaultId}`;
+const STALE_MAX = 3650;
+
+/// The "lange nicht geändert" period of a vault in days, 0 = off (default).
+/// Per device: it is a view setting, not vault data (nothing goes to the
+/// server). shortcut: not synced between devices; seal it as user data when
+/// that is wanted.
+export function staleDays(vaultId: string) {
+	const n = Number(localStorage.getItem(STALE_KEY(vaultId)));
+	return Number.isInteger(n) && n > 0 && n <= STALE_MAX ? n : 0;
+}
+export function setStaleDays(vaultId: string, days: number) {
+	if (Number.isInteger(days) && days > 0 && days <= STALE_MAX)
+		localStorage.setItem(STALE_KEY(vaultId), String(days));
+	else localStorage.removeItem(STALE_KEY(vaultId));
+}
+
+/// The whole 2FA list from the server (one request, never per website).
+/// Empty on any failure or when the server has none.
+export async function fetchTwoFactorDirectory(): Promise<Set<string>> {
+	try {
+		const { domains } = await apiFetch<{ domains: string[] }>(
+			'/api/v1/twofactor-directory'
+		);
+		return new Set(domains);
+	} catch {
+		return new Set();
+	}
 }

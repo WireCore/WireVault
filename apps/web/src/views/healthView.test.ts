@@ -15,7 +15,11 @@ vi.mock('@wirevault/client/stores/items', () => ({
 		clearExposure,
 	}),
 }));
-vi.mock('@wirevault/client/lib/health', () => ({}));
+const setStaleDays = vi.hoisted(() => vi.fn());
+vi.mock('@wirevault/client/lib/health', () => ({
+	staleDays: () => 0,
+	setStaleDays,
+}));
 vi.mock('@wirevault/client/lib/passwordStrength', () => ({}));
 
 import HealthView from './HealthView.vue';
@@ -32,8 +36,18 @@ test('shows the three counts, links to the items and the B-OFF note', async () =
 			weak: ['a'],
 			reused: [],
 			unchecked: 0,
+			expiring: [
+				{
+					itemId: 'a',
+					fieldId: 'expiry',
+					at: Date.UTC(2026, 11, 31),
+					expired: false,
+				},
+			],
+			twoFactor: ['a'],
 		};
 	});
+	health.stale = () => ['a'];
 	const router = createRouter({
 		history: createMemoryHistory(),
 		routes: [
@@ -56,6 +70,14 @@ test('shows the three counts, links to the items and the B-OFF note', async () =
 	expect(w.get('[data-testid="list-weak"] a').attributes('href')).toBe(
 		'/items/a'
 	);
+	expect(w.get('[data-testid="count-expiring"]').text()).toBe('1');
+	expect(w.get('[data-testid="list-expiring"]').text()).toContain(
+		'expires on'
+	);
+	expect(w.get('[data-testid="count-stale"]').text()).toBe('1');
+	expect(w.get('[data-testid="count-twoFactor"]').text()).toBe('1');
+	await w.get('[data-testid="stale-period-v"]').setValue('180');
+	expect(setStaleDays).toHaveBeenCalledWith('v', 180);
 	expect(w.find('[data-testid="health-off"]').exists()).toBe(true);
 	await w.get('[data-testid="health-rerun"]').trigger('click');
 	expect(run).toHaveBeenCalledTimes(2);
@@ -64,7 +86,15 @@ test('shows the three counts, links to the items and the B-OFF note', async () =
 const mountHealth = async () => {
 	const health = useHealthStore();
 	health.run = run.mockImplementation(async () => {
-		health.results = { leaked: [], weak: [], reused: [], unchecked: 0 };
+		health.results = {
+			leaked: [],
+			weak: [],
+			reused: [],
+			unchecked: 0,
+			expiring: [],
+			twoFactor: [],
+		};
+		health.stale = () => [];
 	});
 	health.exposed = () => [{ vaultId: 'v', itemIds: ['a', 'a2'] }];
 	const router = createRouter({

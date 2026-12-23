@@ -160,6 +160,17 @@
 		"exposed": "Nach Austritt ändern",
 		"exposedHeading": "Ändern, nachdem jemand den Zugriff verloren hat",
 		"exposedHint": "Jemand, der diese Tresore lesen konnte, hat den Zugriff verloren. Die Person kennt vielleicht die Passwörter unten: Ändere sie und markiere den Tresor dann als erledigt.",
+		"expiring": "Läuft ab",
+		"expiringHeading": "Läuft bald ab oder ist abgelaufen",
+		"expired": "abgelaufen am {date}",
+		"expiresOn": "läuft ab am {date}",
+		"stale": "Lange nicht geändert",
+		"staleHeading": "Lange nicht geändert",
+		"staleHint": "Stelle pro Tresor ein, nach wie vielen Tagen ein Passwort als alt gilt. Die Einstellung gilt nur auf diesem Gerät.",
+		"staleOff": "Aus",
+		"staleDays": "nach {count} Tagen",
+		"twoFactor": "2FA möglich",
+		"twoFactorHeading": "2FA möglich, aber kein TOTP gespeichert",
 		"exposedDone": "Als erledigt markieren"
 	},
 	"organize": {

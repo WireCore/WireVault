@@ -93,7 +93,12 @@ test('run reports leaked, weak and reused items and never sends more than the pr
 	]);
 	expect(health.results!.weak.sort()).toEqual(['b', 'c', 'd']);
 	expect(health.results!.reused).toEqual([['b', 'c']]);
-	for (const [path] of http.apiFetch.mock.calls)
+	// The 2FA list comes whole, once; every other request is one prefix.
+	const paths = http.apiFetch.mock.calls.map(([path]) => path as string);
+	expect(
+		paths.filter((p) => p === '/api/v1/twofactor-directory')
+	).toHaveLength(1);
+	for (const path of paths.filter((p) => !p.includes('twofactor')))
 		expect(path).toMatch(/^\/api\/v1\/breach\/range\/.{5}$/);
 	expect(health.progress.done).toBe(health.progress.total);
 	// The e-mail and title reach zxcvbn as user inputs.
@@ -179,13 +184,17 @@ test('lock during the rate-limit backoff ends the wait at once', async () => {
 	let finished = false;
 	const running = health.run().then(() => (finished = true));
 	await vi.advanceTimersByTimeAsync(1000); // inside the 2 s backoff
-	expect(http.apiFetch).toHaveBeenCalledOnce();
+	expect(
+		http.apiFetch.mock.calls.filter(([p]) =>
+			(p as string).includes('/breach/')
+		)
+	).toHaveLength(1);
 	health.clear();
 	await vi.advanceTimersByTimeAsync(0);
 	expect(finished).toBe(true);
 	expect(vi.getTimerCount()).toBe(0);
 	await running;
-	expect(http.apiFetch).toHaveBeenCalledOnce();
+	expect(http.apiFetch).toHaveBeenCalledTimes(2); // the 2FA list and the prefix
 	expect(health.results).toBeNull();
 });
 
