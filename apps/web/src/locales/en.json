@@ -710,7 +710,8 @@
 			"service_account_create": "Service account created",
 			"service_account_delete": "Service account deleted",
 			"service_account_token_create": "Service token created",
-			"service_account_token_revoke": "Service token revoked"
+			"service_account_token_revoke": "Service token revoked",
+			"item_move": "Item moved"
 		},
 		"joinTitle": "Join an organisation",
 		"joinSubtitle": "You were invited to an organisation.",
@@ -1112,5 +1113,47 @@
 		"waitingForOwner": "Waiting until {name} has sent the keys once (the next time they open their vault).",
 		"keysOutdated": "The keys no longer fit your account; {name} has to renew the access.",
 		"soleUnchecked": "For {orgs} it could not be checked whether someone else holds the organisation key."
+	},
+	"bulk": {
+		"label": "Actions for the selection",
+		"pick": "Select “{title}”",
+		"count": "{n} item selected | {n} items selected",
+		"folder": "Move to folder",
+		"vault": "Move to vault",
+		"favorite": "Add to favorites",
+		"unfavorite": "Remove from favorites",
+		"collection": "Collection",
+		"collectionAdd": "Add to collection",
+		"collectionRemove": "Remove from collection",
+		"failed": "{failed} of {total} items failed:",
+		"skipped": "{n} item does not fit this action and was skipped. | {n} items do not fit this action and were skipped."
+	},
+	"duplicates": {
+		"nav": "Duplicates",
+		"title": "Duplicates",
+		"subtitle": "Items of the same vault with the same domain and user name, or with the same password. They are compared on this device only.",
+		"none": "No duplicates found.",
+		"reason": {
+			"login": "Same domain and user name",
+			"password": "Same password"
+		},
+		"keep": "Which item stays?",
+		"include": "merge",
+		"preview": "Preview",
+		"previewTitle": "This is how “{title}” will look",
+		"trashed": "{titles} then goes to the trash. | {titles} then go to the trash.",
+		"change": {
+			"added": "{label} from “{title}” is added.",
+			"filled": "{label} is filled in from “{title}”.",
+			"kept": "{label} from “{title}” has another value and is kept in a section of its own."
+		},
+		"nothingNew": "The other items hold nothing that is missing here.",
+		"attachments": "Attachments are not copied: the attachments of {titles} stay with that item in the trash until you delete it for good.",
+		"mergedFrom": "From “{title}”",
+		"merge": "Merge",
+		"mergedDone": "Merged. The other items are in the trash.",
+		"mergedPartial": "Merged, but {n} item could not be moved to the trash. | Merged, but {n} items could not be moved to the trash.",
+		"open": "Open item",
+		"quoted": "“{title}”"
 	}
 }

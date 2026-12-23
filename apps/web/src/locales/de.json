@@ -710,7 +710,8 @@
 			"service_account_create": "Service-Konto angelegt",
 			"service_account_delete": "Service-Konto gelöscht",
 			"service_account_token_create": "Service-Token angelegt",
-			"service_account_token_revoke": "Service-Token widerrufen"
+			"service_account_token_revoke": "Service-Token widerrufen",
+			"item_move": "Eintrag verschoben"
 		},
 		"joinTitle": "Organisation beitreten",
 		"joinSubtitle": "Du wurdest in eine Organisation eingeladen.",
@@ -1112,5 +1113,47 @@
 		"waitingForOwner": "Wartet, bis {name} die Schlüssel einmal gesendet hat (beim nächsten Öffnen des Vaults).",
 		"keysOutdated": "Die Schlüssel passen nicht mehr zu deinem Konto; {name} muss den Zugriff erneuern.",
 		"soleUnchecked": "Für {orgs} ließ sich nicht prüfen, ob jemand anderes den Org-Schlüssel hält."
+	},
+	"bulk": {
+		"label": "Aktionen für die Auswahl",
+		"pick": "„{title}“ auswählen",
+		"count": "{n} Eintrag ausgewählt | {n} Einträge ausgewählt",
+		"folder": "In Ordner verschieben",
+		"vault": "In Vault verschieben",
+		"favorite": "Zu Favoriten",
+		"unfavorite": "Aus Favoriten entfernen",
+		"collection": "Collection",
+		"collectionAdd": "Zur Collection hinzufügen",
+		"collectionRemove": "Aus Collection entfernen",
+		"failed": "{failed} von {total} Einträgen sind fehlgeschlagen:",
+		"skipped": "{n} Eintrag passt nicht zu dieser Aktion und wurde übersprungen. | {n} Einträge passen nicht zu dieser Aktion und wurden übersprungen."
+	},
+	"duplicates": {
+		"nav": "Duplikate",
+		"title": "Duplikate",
+		"subtitle": "Einträge im selben Vault mit gleicher Domain und gleichem Benutzernamen oder mit gleichem Passwort. Der Vergleich läuft nur auf diesem Gerät.",
+		"none": "Keine Duplikate gefunden.",
+		"reason": {
+			"login": "Gleiche Domain und Benutzername",
+			"password": "Gleiches Passwort"
+		},
+		"keep": "Welcher Eintrag bleibt?",
+		"include": "zusammenführen",
+		"preview": "Vorschau",
+		"previewTitle": "So sieht „{title}“ danach aus",
+		"trashed": "{titles} kommt danach in den Papierkorb. | {titles} kommen danach in den Papierkorb.",
+		"change": {
+			"added": "{label} aus „{title}“ wird übernommen.",
+			"filled": "{label} wird aus „{title}“ ergänzt.",
+			"kept": "{label} aus „{title}“ hat einen anderen Wert und bleibt in einem eigenen Abschnitt erhalten."
+		},
+		"nothingNew": "Die anderen Einträge enthalten nichts, was hier fehlt.",
+		"attachments": "Anhänge werden nicht übernommen: Die Anhänge von {titles} bleiben am Eintrag im Papierkorb, bis du ihn endgültig löschst.",
+		"mergedFrom": "Aus „{title}“",
+		"merge": "Zusammenführen",
+		"mergedDone": "Zusammengeführt. Die anderen Einträge liegen im Papierkorb.",
+		"mergedPartial": "Zusammengeführt, aber {n} Eintrag konnte nicht in den Papierkorb gelegt werden. | Zusammengeführt, aber {n} Einträge konnten nicht in den Papierkorb gelegt werden.",
+		"open": "Eintrag öffnen",
+		"quoted": "„{title}“"
 	}
 }
