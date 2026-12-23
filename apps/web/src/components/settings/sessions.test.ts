@@ -132,6 +132,22 @@ test('a CLI session is named with its operating system', async () => {
 	expect(items[2].text()).toContain('WireVault CLI (Unknown device)');
 });
 
+test('a mobile session is named with its system', async () => {
+	api.listSessions.mockResolvedValue([
+		row('a', true, FIREFOX),
+		row(
+			'b',
+			false,
+			'WireVault mobile; WireVault mobile/0.1.0 (Android 15)'
+		),
+		row('c', false, 'WireVault mobile'),
+	]);
+	const wrapper = await mountList();
+	const items = wrapper.findAll('[data-testid="session"]');
+	expect(items[1].text()).toContain('WireVault mobile (Android)');
+	expect(items[2].text()).toContain('WireVault mobile (Unknown device)');
+});
+
 test('user agent shows browser and system coarsely', () => {
 	expect(
 		describeAgent(

@@ -12,6 +12,7 @@
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import LockedVaults from '../components/vault/LockedVaults.vue';
+	import ConnectMobile from '../components/settings/ConnectMobile.vue';
 	import SessionList from '../components/settings/SessionList.vue';
 	import TemplateList from '../components/types/TemplateList.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
@@ -244,6 +245,8 @@
 
 			<PasskeySettings />
 		</template>
+
+		<ConnectMobile />
 
 		<SessionList />
 

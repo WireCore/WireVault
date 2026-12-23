@@ -11,14 +11,14 @@ const CODE_MS = 60_000;
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
-/// A one-time code for the desktop app or the CLI (`kind`), bound to its
+/// A one-time code for the desktop app, the CLI or the mobile app (`kind`), bound to its
 /// PKCE `challenge` (the base64url SHA-256 of its verifier). Only the code's
 /// hash is stored, with the kind; the code itself is in this answer only.
 /// Expired codes go first.
 export async function createDesktopCode(
 	userId: string,
 	challenge: string,
-	kind: Extract<ClientKind, 'desktop' | 'cli'>
+	kind: Extract<ClientKind, 'desktop' | 'cli' | 'mobile'>
 ) {
 	const code = randomBytes(32).toString('base64url');
 	await prisma.desktopConnectCode.deleteMany({
@@ -51,7 +51,7 @@ export async function exchangeDesktopCode(
 			{
 				id: string;
 				challenge: string;
-				kind: 'desktop' | 'cli';
+				kind: 'desktop' | 'cli' | 'mobile';
 				userId: string;
 				expiresAt: Date;
 			}[]

@@ -835,7 +835,8 @@
 		"revokeOthers": "End all other sessions",
 		"extension": "WireVault extension ({device})",
 		"desktop": "WireVault desktop app ({device})",
-		"cli": "WireVault CLI ({device})"
+		"cli": "WireVault CLI ({device})",
+		"mobile": "WireVault mobile ({device})"
 	},
 	"types": {
 		"title": "Custom types",
@@ -944,6 +945,20 @@
 		"pasteHint": "Only paste this code into your own CLI. It is valid for 60 seconds.",
 		"expired": "The code has expired and was removed from this page. Start connecting again in the CLI.",
 		"invalid": "This link is not valid. Start connecting again with `wirevault login`."
+	},
+	"connectMobile": {
+		"title": "Connect the mobile app",
+		"hint": "The WireVault app on your phone gets its own session for this account. You can see it in your session list and end it there. It opens no data without your master password.",
+		"connect": "Connect mobile app",
+		"done": "Going back to the mobile app. You can close this tab.",
+		"invalid": "This link is not valid. Start connecting again from the WireVault mobile app."
+	},
+	"mobileSettings": {
+		"title": "Connect a phone",
+		"hint": "Scan this code in the WireVault app to enter the address of this server. It contains only the address, no password and no key.",
+		"show": "Show QR code",
+		"hide": "Hide QR code",
+		"qrLabel": "QR code with the address of this server"
 	},
 	"host": {
 		"openWebApp": "Open in the web app",
