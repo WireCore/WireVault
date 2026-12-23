@@ -2,7 +2,7 @@
 # tools (pykeepass for KDBX, Python's zipfile for 1PUX). Run in a throwaway container:
 #   docker run --rm -v "$PWD":/w -w /w python:3.12-slim sh -c \
 #     'pip install -q pykeepass==4.2.0 && python scripts/vectors/import-fixtures.py'
-# Writes crates/core/tests/fixtures/import/{onepux.1pux,kdbx4-*.kdbx,kdbx4-*.key*}.
+# Writes crates/core/tests/fixtures/import/{onepux.1pux,kdbx4-*.kdbx,kdbx4-keyfile-*}.
 # Seeds are random, so every run gives new bytes with the same content.
 # KDBX password: "correct horse"; the KDF costs are tiny so the tests stay fast.
 import hashlib
@@ -22,13 +22,13 @@ def onepux():
     def field(title, value, fid=None):
         return {'title': title, 'id': fid or title.lower(), 'value': value}
 
-    def item(uuid, category, title, details, overview=None, fav=0):
+    def item(uuid, category, title, details, overview=None, fav=0, state='active'):
         return {
             'uuid': uuid,
             'favIndex': fav,
             'createdAt': 1704164645,  # 2024-01-02T03:04:05Z
             'updatedAt': 1704164645,
-            'state': 'active',
+            'state': state,
             'categoryUuid': category,
             'details': {'loginFields': [], 'notesPlain': '', 'sections': [], 'passwordHistory': [], **details},
             'overview': {'title': title, 'subtitle': '', 'url': '', 'urls': [], 'tags': [], **(overview or {})},
@@ -120,6 +120,7 @@ def onepux():
         item('ssh1', '114', 'Deploy key', {'sections': [{'title': '', 'name': 's', 'fields': [
             field('private key', {'sshKey': {'privateKey': SSH_KEY, 'metadata': {}}}, 'private_key'),
         ]}]}),
+        item('arch1', '003', 'Archived note', {'notesPlain': 'old'}, state='archived'),
         item('bank1', '101', 'Bank', {'sections': [{'title': '', 'name': 's', 'fields': [
             field('bank name', {'string': 'Example Bank'}, 'bankName'),
             field('IBAN', {'string': 'DE00 0000'}, 'iban'),
@@ -139,7 +140,7 @@ def onepux():
         z.writestr('files/doc2__report.txt', b'report bytes')
 
 
-def kdbx(name, cipher, kdf, keyfile=None, password=PASSWORD, compress=True):
+def kdbx(name, cipher, kdf, keyfile=None, password=PASSWORD, compress=True, argon_version=0x13):
     path = f'{OUT}/{name}'
     kp = create_database(path, password=password, keyfile=keyfile)
     h = kp.kdbx.header.value.dynamic_header
@@ -156,6 +157,7 @@ def kdbx(name, cipher, kdf, keyfile=None, password=PASSWORD, compress=True):
         params['M'].value = 1024 * 1024
         params['I'].value = 2
         params['P'].value = 2
+        params['V'].value = argon_version
     params['$UUID'].value = kdf_uuids[kdf]
 
     work = kp.add_group(kp.root_group, 'Work')
@@ -202,6 +204,15 @@ def main():
     kdbx('kdbx4-aes-argon2d.kdbx', 'aes256', 'argon2')
     kdbx('kdbx4-chacha20-argon2id-keyfile.kdbx', 'chacha20', 'argon2id', keyfile=v2, compress=False)
     kdbx('kdbx4-aes-aeskdf-keyfile-only.kdbx', 'aes256', 'aeskdf', keyfile=other, password=None)
+    # A 32-byte key file is used as is, 64 hex digits are decoded.
+    raw = f'{OUT}/kdbx4-keyfile-32.key'
+    with open(raw, 'wb') as f:
+        f.write(bytes(range(200, 232)))
+    hexfile = f'{OUT}/kdbx4-keyfile-hex.key'
+    with open(hexfile, 'w', newline='') as f:
+        f.write('0123456789abcdef' * 4)
+    kdbx('kdbx4-aes-argon2d-v10-keyfile-32.kdbx', 'aes256', 'argon2', keyfile=raw, argon_version=0x10)
+    kdbx('kdbx4-chacha20-argon2id-keyfile-hex.kdbx', 'chacha20', 'argon2id', keyfile=hexfile)
 
 
 main()

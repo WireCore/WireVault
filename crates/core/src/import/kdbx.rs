@@ -39,10 +39,15 @@ const AES_KDF: [u8; 16] = uuid(0xc9d9f39a_628a_4460_bf74_0d08c18a4fea);
 const AES_KDF_3: [u8; 16] = uuid(0x7c02bb82_79a7_4ac0_927d_114a00648238);
 
 /// KDF bounds (`KDF_PARAMS` beyond them): memory could crash the worker, the
-/// others would keep it busy for many minutes.
+/// others would keep it busy for many minutes. The defaults are far below:
+/// KeePassXC Argon2 64 MiB x a few iterations, KeePass 2 AES-KDF tuned to about 1 s.
 const MAX_ARGON_MEMORY: u64 = 1 << 30;
 const MAX_ARGON_ITERATIONS: u64 = 1000;
 const MAX_ARGON_PARALLELISM: u64 = 64;
+/// Memory (KiB) x iterations: 16 GiB of passes, e.g. 1 GiB x 16 or 64 MiB x 256;
+/// about 4 to 10 minutes in a single-threaded WASM worker at the worst.
+const MAX_ARGON_WORK: u64 = 16 << 20;
+/// 2 x 100 M AES block encryptions in software AES: roughly 1 to 2 minutes in WASM.
 const MAX_AES_ROUNDS: u64 = 100_000_000;
 /// Strings and binaries kept per entry: beyond `MAX_FIELDS` (500) the item is invalid anyway.
 const MAX_ENTRY_PARTS: usize = 600;
@@ -340,6 +345,18 @@ fn variant_dict(b: &[u8]) -> Result<Vec<(&str, &[u8])>, CoreError> {
     }
 }
 
+/// Lanes split the memory, so the work is memory x iterations.
+fn argon_bounds(m: u64, t: u64, p: u64) -> Result<(), CoreError> {
+    if m > MAX_ARGON_MEMORY
+        || t > MAX_ARGON_ITERATIONS
+        || p > MAX_ARGON_PARALLELISM
+        || (m / 1024) * t > MAX_ARGON_WORK
+    {
+        return Err(CoreError::KdfParams);
+    }
+    Ok(())
+}
+
 /// The transformed key; parameters are checked before anything is derived.
 fn transform(params: &[u8], composite: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>, CoreError> {
     let d = variant_dict(params)?;
@@ -354,9 +371,7 @@ fn transform(params: &[u8], composite: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>,
     let mut out = Zeroizing::new([0u8; 32]);
     if uuid == ARGON2D || uuid == ARGON2ID {
         let (m, t, p) = (num("M")?, num("I")?, num("P")?);
-        if m > MAX_ARGON_MEMORY || t > MAX_ARGON_ITERATIONS || p > MAX_ARGON_PARALLELISM {
-            return Err(CoreError::KdfParams);
-        }
+        argon_bounds(m, t, p)?;
         let version = match num("V")? {
             0x10 => Version::V0x10,
             0x13 => Version::V0x13,
@@ -496,7 +511,11 @@ fn parse(
         items: vec![],
         warnings: vec![],
     };
-    let (mut ids, mut seen, mut files) = (Ids::new()?, HashSet::new(), Files::new(max_attachment));
+    let (mut ids, mut seen, mut files) = (
+        Ids::new()?,
+        HashSet::new(),
+        Files::new(max_attachment, xml.len()),
+    );
     let mut path: Vec<String> = vec![];
     let (mut text, mut protected) = (String::new(), false);
     // (name, in the recycle bin); the first one is the root group.
@@ -645,8 +664,8 @@ fn parse(
                 for (name, r) in &e.binaries {
                     match r.and_then(|r| binaries.get(r)) {
                         Some(d) => {
-                            let data = (d.len() as u64 <= files.max).then(|| d.to_vec());
-                            files.add(&mut imported, &mut out.warnings, idx, name, data)?;
+                            let data = (d.len() <= files.room()).then(|| d.to_vec());
+                            files.add(&mut imported, &mut out.warnings, idx, name, data);
                         }
                         None => out.warnings.push(ImportWarning {
                             row_or_index: idx,
@@ -778,20 +797,29 @@ mod tests {
     #[test]
     fn kdf_parameters_beyond_the_bounds_are_refused_before_deriving() {
         let salt = [7u8; 32];
-        let argon = |m: u64| {
+        let argon = |m: u64, i: u64| {
             dict(&[
                 ("$UUID", &ARGON2ID),
                 ("S", &salt),
                 ("M", &m.to_le_bytes()),
-                ("I", &2u64.to_le_bytes()),
+                ("I", &i.to_le_bytes()),
                 ("P", &1u32.to_le_bytes()),
                 ("V", &0x13u32.to_le_bytes()),
             ])
         };
         assert_eq!(
-            transform(&argon(2 << 30), &[0; 32]).err(),
+            transform(&argon(2 << 30, 2), &[0; 32]).err(),
             Some(CoreError::KdfParams)
         );
+        // Each bound alone holds, together they are too much work.
+        assert_eq!(
+            transform(&argon(1 << 30, 1000), &[0; 32]).err(),
+            Some(CoreError::KdfParams)
+        );
+        assert_eq!(argon_bounds(1 << 30, 16, 4), Ok(()));
+        assert_eq!(argon_bounds(1 << 30, 17, 4), Err(CoreError::KdfParams));
+        assert_eq!(argon_bounds(64 << 20, 256, 8), Ok(()));
+        assert_eq!(argon_bounds(64 << 20, 1000, 8), Err(CoreError::KdfParams));
         let aes = dict(&[
             ("$UUID", &AES_KDF),
             ("S", &salt),

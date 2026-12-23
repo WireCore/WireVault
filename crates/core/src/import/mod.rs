@@ -108,13 +108,17 @@ pub struct ImportWarning {
 }
 
 pub fn import(file: &[u8], options: ImportOptions) -> Result<ImportResult, CoreError> {
+    // `detect` would open the archive a second time.
+    if onepux::is_zip(file) {
+        return onepux::import(file, options.max_attachment());
+    }
     match detect(file)? {
         Detected::WireVault => wirevault::import(file, options.password.as_deref()),
         Detected::BitwardenJson { .. } => bitwarden::import_json(file, options.password.as_deref()),
         Detected::BitwardenCsv => bitwarden::import_csv(file),
         Detected::ChromeCsv | Detected::FirefoxCsv => browser::import(file),
         Detected::GenericCsv { .. } => generic::import(file, options.mapping.as_ref()),
-        Detected::OnePux => onepux::import(file, options.max_attachment()),
+        Detected::OnePux => unreachable!("handled above"),
         Detected::Kdbx => kdbx::import(
             file,
             options.password.as_deref(),
@@ -124,20 +128,29 @@ pub fn import(file: &[u8], options: ImportOptions) -> Result<ImportResult, CoreE
     }
 }
 
-/// The attachments of one item; a file over `max` is only reported. Over all items
-/// they stay within `MAX_UNPACKED_BYTES` (one file referenced many times), or the
-/// whole import fails.
+/// The attachments handed out. Each file is at most `max`, and with the unpacked
+/// document (`used`) all stay within `MAX_UNPACKED_BYTES`; a file beyond either is
+/// only reported (`ATTACHMENT_TOO_LARGE`).
 pub(crate) struct Files {
-    max: u64,
-    total: usize,
+    max: usize,
+    used: usize,
 }
 
 impl Files {
-    pub fn new(max: u64) -> Self {
-        Self { max, total: 0 }
+    /// `max` is at most `MAX_ATTACHMENT_BYTES` (`ImportOptions::max_attachment`).
+    pub fn new(max: u64, used: usize) -> Self {
+        Self {
+            max: max as usize,
+            used,
+        }
     }
 
-    /// `data` is `None` when the file was larger than `max` (not read).
+    /// The most bytes the next file may have.
+    pub fn room(&self) -> usize {
+        self.max.min(MAX_UNPACKED_BYTES.saturating_sub(self.used))
+    }
+
+    /// `data` is `None` when the file was larger than `room()` (not read).
     pub fn add(
         &mut self,
         item: &mut ImportedItem,
@@ -145,26 +158,22 @@ impl Files {
         idx: usize,
         name: &str,
         data: Option<Vec<u8>>,
-    ) -> Result<(), CoreError> {
-        let Some(data) = data.filter(|d| d.len() as u64 <= self.max) else {
+    ) {
+        let Some(data) = data.filter(|d| d.len() <= self.room()) else {
             w.push(ImportWarning {
                 row_or_index: idx,
                 code: "ATTACHMENT_TOO_LARGE".into(),
                 detail: name.into(),
             });
-            return Ok(());
+            return;
         };
-        self.total += data.len();
-        if self.total > MAX_UNPACKED_BYTES {
-            return Err(CoreError::ImportTooLarge);
-        }
+        self.used += data.len();
         item.files.push(ImportedFile {
             name: name.into(),
             // shortcut: no type sniffing; the client may guess from the name.
             mime: "application/octet-stream".into(),
             data,
         });
-        Ok(())
     }
 }
 
@@ -445,5 +454,32 @@ pub(crate) fn plain(
         created_at,
         attachments: vec![],
         files: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachments_beyond_the_unpacked_budget_are_counted_not_fatal() {
+        let mut item = plain(blank("note", "n"), "", false, None);
+        let mut w = vec![];
+        let mut files = Files::new(100, MAX_UNPACKED_BYTES - 150);
+        for (name, n) in [("a", 60), ("b", 60), ("c", 60), ("big", 101)] {
+            files.add(&mut item, &mut w, 1, name, Some(vec![0; n]));
+        }
+        assert_eq!(item.files.len(), 2);
+        let skipped: Vec<(&str, &str)> = w
+            .iter()
+            .map(|x| (x.code.as_str(), x.detail.as_str()))
+            .collect();
+        assert_eq!(
+            skipped,
+            [
+                ("ATTACHMENT_TOO_LARGE", "c"),
+                ("ATTACHMENT_TOO_LARGE", "big")
+            ]
+        );
     }
 }

@@ -147,7 +147,7 @@ pub fn detect(file: &[u8]) -> Result<Detected, CoreError> {
         super::kdbx::check_version(file)?;
         return Ok(Detected::Kdbx);
     }
-    if file.starts_with(b"PK\x03\x04") {
+    if super::onepux::is_zip(file) {
         super::onepux::open(file)?;
         return Ok(Detected::OnePux);
     }

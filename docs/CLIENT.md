@@ -795,13 +795,17 @@ server, API credential → API credential, SSH key → SSH key; notes, documents
 and every other category become notes. Section fields that fill no template
 field become custom fields in a section of the same title; dates and month
 fields become `YYYY-MM-DD` / `YYYY-MM`. Tags, favorites, creation time and the
-password history are kept; passkeys are not (`PASSKEY_NOT_IMPORTED`).
+password history are kept; archived items come back trashed; passkeys are not
+(`PASSKEY_NOT_IMPORTED`).
 
 **KDBX 4**: AES-256 or ChaCha20, KDF Argon2d, Argon2id or AES-KDF; a key file
 is read as KeePass does (XML v1/v2, 32 bytes, 64 hex digits, else its
-SHA-256), an empty password counts as none. Argon2 memory above 1 GiB,
-iterations above 1000, parallelism above 64 or more than 100 000 000 AES-KDF
-rounds give `KDF_PARAMS`. A wrong password or key file is `DECRYPT_FAILED`
+SHA-256). An empty password counts as no password (as in KeePassXC), so a
+KeePass 2 database with an empty master password plus a key file opens with
+the key file alone. Argon2 memory above 1 GiB, iterations above 1000,
+parallelism above 64, memory × iterations above 16 GiB (e.g. 1 GiB × 16,
+64 MiB × 256) or more than 100 000 000 AES-KDF rounds give `KDF_PARAMS`; at
+these bounds the KDF alone takes minutes in the worker. A wrong password or key file is `DECRYPT_FAILED`
 (header HMAC); a damaged or truncated file is `IMPORT_FORMAT`. Groups below
 the root group become folders, entries in the recycle bin come back trashed,
 `otp` becomes the one-time password, other strings become custom fields
@@ -810,14 +814,16 @@ the root group become folders, entries in the recycle bin come back trashed,
 
 **Attachments (1PUX, KDBX).** Each item lists `files` (`name`, `mime` =
 `application/octet-stream`, `data` as bytes) for the client to upload as
-attachments. A file above `maxAttachmentBytes` (at most 100 MB) is left out
-(`ATTACHMENT_TOO_LARGE`), one the file only names is `ATTACHMENT_MISSING`.
+attachments. A file above `maxAttachmentBytes` (at most 100 MB), or one that
+would take the unpacked total past 200 MiB, is left out (`ATTACHMENT_TOO_LARGE`);
+one the file only names is `ATTACHMENT_MISSING`.
 
 **Limits.** Exceeding one fails the whole file with `IMPORT_TOO_LARGE`: file
 64 MiB, 50 000 items, rows or folders, 1000 columns in one CSV record,
 2 000 000 cells in one CSV, 2 000 000 nodes in a Bitwarden or 1PUX JSON, folder depth 100.
-1PUX and KDBX files: 50 MiB, unpacked (`export.data`, the KDBX payload, all
-attachments together) 200 MiB each. Folder names are cut to 200 characters and a path to 1000
+1PUX and KDBX files: 50 MiB; unpacked 200 MiB (`export.data` or the KDBX
+payload; the attachments handed out count against the same 200 MiB with the
+document, see above); a ZIP with more than 100 016 entries. Folder names are cut to 200 characters and a path to 1000
 (`FOLDER_TRUNCATED`); values are cut to 65 536 characters, titles to 1000
 (`FIELD_TRUNCATED`).
 

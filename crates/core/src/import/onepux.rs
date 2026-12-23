@@ -63,6 +63,7 @@ const LOGIN_FIELD: Shape = Obj(&[
 const ITEM: Shape = Obj(&[
     ("favIndex", Leaf),
     ("createdAt", Leaf),
+    ("state", Leaf),
     ("categoryUuid", Leaf),
     (
         "details",
@@ -98,9 +99,23 @@ static ROOT: Shape = Obj(&[(
     Arr(&Obj(&[("vaults", Arr(&VAULT, MANY))]), MANY),
 )]);
 
+/// Central directory headers allowed: `export.data`, `export.attributes` and a few
+/// more, plus one file per attachment of at most `MAX_ITEMS` items, twice over.
+const MAX_ENTRIES: usize = 2 * MAX_ITEMS + 16;
+
+pub(crate) fn is_zip(file: &[u8]) -> bool {
+    file.starts_with(b"PK\x03\x04")
+}
+
 /// The archive, if it is one with `export.data`.
 pub(crate) fn open(file: &[u8]) -> Result<Zip<'_>, CoreError> {
     if file.len() > MAX_ARCHIVE_BYTES {
+        return Err(CoreError::ImportTooLarge);
+    }
+    // `ZipArchive::new` builds an entry for every central directory header; each
+    // starts with this signature, so the count bounds them before anything is built.
+    let headers = file.windows(4).filter(|w| w == b"PK\x01\x02").count();
+    if headers > MAX_ENTRIES {
         return Err(CoreError::ImportTooLarge);
     }
     let zip = ZipArchive::new(Cursor::new(file)).map_err(|_| CoreError::ImportFormat(None))?;
@@ -169,7 +184,7 @@ pub(crate) fn import(file: &[u8], max_attachment: u64) -> Result<ImportResult, C
         warnings: vec![],
     };
     let (mut ids, mut seen) = (Ids::new()?, HashSet::new());
-    let mut files = Files::new(max_attachment);
+    let mut files = Files::new(max_attachment, data.len());
     let mut idx = 0;
     for vault in vaults {
         let folder = s(&vault["attrs"], "name");
@@ -187,6 +202,7 @@ pub(crate) fn import(file: &[u8], max_attachment: u64) -> Result<ImportResult, C
             let fav = it["favIndex"].as_i64().is_some_and(|n| n > 0);
             let created = it["createdAt"].as_i64().and_then(unix_timestamp);
             let mut imported = plain(item, folder, fav, created);
+            imported.trashed = s(it, "state") == "archived";
             imported.tags = arr(&it["overview"]["tags"])
                 .iter()
                 .filter_map(Value::as_str)
@@ -195,8 +211,8 @@ pub(crate) fn import(file: &[u8], max_attachment: u64) -> Result<ImportResult, C
             for (id, name) in docs {
                 match entries.get(id) {
                     Some(entry) => {
-                        let data = read(&mut zip, entry, files.max as usize)?;
-                        files.add(&mut imported, &mut out.warnings, idx, name, data)?;
+                        let data = read(&mut zip, entry, files.room())?;
+                        files.add(&mut imported, &mut out.warnings, idx, name, data);
                     }
                     None => warn(&mut out.warnings, idx, "ATTACHMENT_MISSING", name),
                 }
@@ -332,6 +348,8 @@ fn fits(item: &mut Item, id: &str, ty: &str, val: &Value) -> bool {
     let f = field_mut(item, id);
     let ok = match f.r#type.as_str() {
         "date" | "monthYear" | "address" => f.r#type == ty,
+        // A secret never lands in a field that shows it.
+        _ if ty == "concealed" => f.r#type == "concealed",
         _ => val.is_string(),
     };
     ok && f.value.as_ref().is_none_or(blank_value)
