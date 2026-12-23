@@ -3,8 +3,11 @@ import { ErrorCodes } from 'utils/ErrorCodes';
 import { itemDto } from 'utils/dto';
 import { HttpError } from 'utils/http';
 import { assertRevision, conflict } from 'utils/revision';
+import { authRequest, record } from './AuditService';
+import { isManager } from './OrgService';
 import {
 	assertDataWriter,
+	assertNotDataVault,
 	lockOrg,
 	recheckLocked,
 	requireAccess,
@@ -18,7 +21,13 @@ import {
 	scopeOf,
 } from './WireCloudPlanService';
 import { Prisma } from '../generated/prisma/client';
-import { deleteBlobs, dropAttachments, ownerOf } from './AttachmentService';
+import {
+	deleteBlobs,
+	dropAttachments,
+	moveAttachmentUsage,
+	ownerOf,
+	retried,
+} from './AttachmentService';
 
 const HISTORY_MAX = 100;
 /// Data plus history of one item, in bytes (base64 text): any item fits alone
@@ -431,6 +440,134 @@ export async function purge(userId: string, id: string, revision: number) {
 	);
 	await deleteBlobs(blobIds);
 	return result;
+}
+
+/// Moves the item to vault `vaultId` (docs/CLIENT.md "Moving an item"):
+/// `write` on both vaults through vault grants (never an item grant or
+/// emergency access), no data vault on either side (403 DV-OP). Only the
+/// item key is wrapped anew for the target vault (`itemKey`, under its
+/// current key `vaultKeyVersion`); data, history and attachments stay under
+/// the unchanged item key. Out of an org vault into a vault outside that
+/// org only as the export policy allows (403 IT-EXP). When the owner of the
+/// storage changes, the attachments' usage moves along and the item grants
+/// go; a new org drops the old org's collection assignment. The item key is
+/// marked stale (a manager's client rotates it), except between private
+/// vaults of one owner.
+export async function move(
+	userId: string,
+	id: string,
+	revision: number,
+	input: {
+		vaultId: string;
+		itemKey: string;
+		itemKeyVersion: number;
+		vaultKeyVersion: number;
+	},
+	quota: number
+) {
+	const { item, access } = await load(userId, id, 'write', true);
+	if (input.vaultId === item.vaultId) {
+		throw new HttpError(400, ErrorCodes.INVALID_PAYLOAD, 'same vault');
+	}
+	const target = await requireAccess(userId, input.vaultId, 'write');
+	for (const a of [access as Access, target]) {
+		assertNotDataVault(a.vault);
+		// Emergency grants are `read`; refused here whatever they say.
+		if (a.grant.emergencyContactId) {
+			throw new HttpError(403, ErrorCodes.AUTH_NO_ACCESS_TO_RESOURCE);
+		}
+	}
+	assertRevision(item.revision, revision, itemDto(item));
+	if (input.itemKeyVersion !== item.itemKeyVersion) {
+		throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+	}
+	const request = authRequest.getStore();
+	await retried(() =>
+		prisma.$transaction(async (tx) => {
+			// Both org locks, in a fixed order, then both rights again.
+			const orgs = [
+				...new Set(
+					[access.orgId, target.orgId].flatMap((o) => o ?? [])
+				),
+			].sort();
+			for (const org of orgs) await lockOrg(tx, org);
+			const from = await asItemNotFound(() =>
+				requireAccess(userId, item.vaultId, 'write', tx)
+			);
+			const to = await requireAccess(userId, input.vaultId, 'write', tx);
+			assertKeyVersion(input.vaultKeyVersion, to);
+			if (from.orgId && from.orgId !== to.orgId) {
+				await assertMayExport(tx, userId, from.orgId);
+			}
+			const [source, dest] = [scopeOf(from.vault), scopeOf(to.vault)];
+			await assertWritable(tx, source);
+			await assertWritable(tx, dest);
+			if (
+				!item.deletedAt &&
+				JSON.stringify(source) !== JSON.stringify(dest)
+			) {
+				await assertLimit(tx, dest, 'items', 1);
+			}
+			const { count } = await tx.item.updateMany({
+				where: { id, revision },
+				data: {
+					vaultId: input.vaultId,
+					itemKey: input.itemKey,
+					vaultKeyVersion: input.vaultKeyVersion,
+					revision: { increment: 1 },
+				},
+			});
+			if (count === 0) {
+				const current = await tx.item.findUnique({ where: { id } });
+				throw current && !current.purgedAt
+					? conflict(itemDto(current))
+					: notFound();
+			}
+			const [owner, newOwner] = [ownerOf(from.vault), ownerOf(to.vault)];
+			const sameOwner =
+				owner.type === newOwner.type && owner.id === newOwner.id;
+			if (!sameOwner) {
+				await moveAttachmentUsage(tx, id, owner, newOwner, quota);
+				await tx.itemGrant.deleteMany({ where: { itemId: id } });
+			}
+			// The source vault's readers hold the item key: a new one, as
+			// when a reader leaves a vault. Not between the own private
+			// vaults, which nobody else reaches differently.
+			if (!sameOwner || owner.type === 'org') {
+				await tx.item.update({
+					where: { id },
+					data: { keyStale: true },
+				});
+			}
+			if (from.orgId !== to.orgId) {
+				await tx.itemOrgMeta.deleteMany({ where: { itemId: id } });
+			}
+			for (const orgId of orgs) {
+				await record(tx, {
+					orgId,
+					actorUserId: userId,
+					action: 'item.move',
+					targetType: 'item',
+					targetId: id,
+					data: { itemId: id, from: item.vaultId, to: input.vaultId },
+					request,
+				});
+			}
+		})
+	);
+	return { revision: revision + 1 };
+}
+
+/// Moving an item out of org `orgId` follows its export policy: members
+/// only while `exportAllowed`, owners and admins always (403 IT-EXP).
+async function assertMayExport(tx: Tx, userId: string, orgId: string) {
+	const key = await tx.orgKey.findUnique({ where: { orgId } });
+	const member = await tx.member.findFirst({
+		where: { userId, organizationId: orgId },
+	});
+	if (key?.exportAllowed === false && !(member && isManager(member.role))) {
+		throw new HttpError(403, ErrorCodes.ITEM_EXPORT_BLOCKED);
+	}
 }
 
 export async function history(userId: string, id: string) {
