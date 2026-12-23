@@ -17,6 +17,7 @@ import type {
 	PasswordOptionsJs,
 	RecoveryCodeJs,
 	SshExportFormat,
+	SshCertificate,
 	SshKey,
 	TemplateDefJs,
 	TemplateJs,
@@ -792,6 +793,17 @@ export function createCryptoApi(call: Call) {
 			run<SshKey>('generateSshKey', kind, comment),
 		importSshKey: (data: Uint8Array, passphrase?: string) =>
 			run<SshKey>('importSshKey', data, passphrase),
+		sshCertificate: (
+			certificate: string,
+			publicKey: string,
+			unixSeconds: number
+		) =>
+			run<SshCertificate>(
+				'sshCertificate',
+				certificate,
+				publicKey,
+				unixSeconds
+			),
 		exportSshKey: (
 			privateOpenssh: string,
 			format: SshExportFormat,

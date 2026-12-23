@@ -10,6 +10,7 @@ import init, {
 	generatePassword,
 	generateSshKey,
 	importSshKey,
+	sshCertificate,
 	itemTemplates,
 	lockAll,
 	mergeItems,
@@ -196,6 +197,7 @@ const handlers = {
 	generatePassphrase,
 	generateSshKey,
 	importSshKey,
+	sshCertificate,
 	// Attachments: the metadata under the item key, the file as a block
 	// stream (`fileStreams.ts`).
 	sealAttachmentMeta,
