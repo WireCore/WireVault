@@ -6,6 +6,7 @@ import { useVaultStore } from '@wirevault/client/stores/vault';
 import { getRandomValues } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { reactive } from 'vue';
+import { device } from '../../modules/device';
 import { accountOf, onAccountGone, type Account } from './connection';
 import { createNativeBackend } from './nativeCrypto';
 
@@ -31,10 +32,15 @@ export const biometric = reactive({
 	// The connected account has a sealed key on this phone.
 	enabled: false,
 	notice: null as Notice | null,
+	// The phone restarted since the last master password: M-Biometrie
+	// promises the master password once after a restart.
+	restarted: false,
 });
 
 const SECRET = 'wirevault.biometric';
-type Sealed = { envelope: string; stamp: string };
+// `boot`: the phone's boot id at the last master password (or when it was
+// switched on).
+type Sealed = { envelope: string; stamp: string; boot: string | null };
 const sealedOf = (account: Account) =>
 	kvItem<Sealed>(`biometric ${account.server} ${account.userId}`);
 
@@ -66,11 +72,25 @@ export async function stampOf(keys: StoredKeys) {
 export async function refreshBiometric() {
 	const account = accountOf();
 	biometric.available = SecureStore.canUseBiometricAuthentication();
-	biometric.enabled =
-		!!account &&
-		!!(await sealedOf(account)
-			.getValue()
-			.catch(() => null));
+	const sealed = account
+		? await sealedOf(account)
+				.getValue()
+				.catch(() => null)
+		: null;
+	biometric.enabled = !!sealed;
+	biometric.restarted = !!sealed && sealed.boot !== device.bootId();
+}
+
+/// After a master password unlock: the fingerprint works again until the
+/// next restart of the phone.
+export async function notePasswordUnlock() {
+	const account = accountOf();
+	const sealed = account && (await sealedOf(account).getValue());
+	if (!account || !sealed) return;
+	const boot = device.bootId();
+	if (sealed.boot !== boot)
+		await sealedOf(account).setValue({ ...sealed, boot });
+	biometric.restarted = false;
 }
 
 /// Deletes the seal and the device secret (of `account`, by default the
@@ -106,11 +126,13 @@ export async function enableBiometric(prompt: string) {
 		await sealedOf(account).setValue({
 			envelope,
 			stamp: await stampOf(keys),
+			boot: device.bootId(),
 		});
 	} finally {
 		secret.fill(0);
 	}
 	biometric.enabled = true;
+	biometric.restarted = false;
 	biometric.notice = null;
 }
 
@@ -130,6 +152,11 @@ export async function unlockWithBiometric(prompt: string) {
 		return false;
 	}
 	biometric.notice = null;
+	// After a restart only the master password opens the vault, once.
+	if (sealed.boot !== device.bootId()) {
+		biometric.restarted = true;
+		return false;
+	}
 	const keys = await getMyKeys();
 	if (!keys) throw new Error('K-NF');
 	if (sealed.stamp !== (await stampOf(keys))) return off(account);
@@ -137,7 +164,10 @@ export async function unlockWithBiometric(prompt: string) {
 	try {
 		text = await SecureStore.getItemAsync(SECRET, secretOptions(prompt));
 	} catch (error) {
-		if (/cancel/i.test((error as Error).message)) return false;
+		// Closed by the user or the system (the app left the screen, a
+		// timeout): nothing to say.
+		if (/cancel|timeout|code: 5\)/i.test((error as Error).message))
+			return false;
 		biometric.notice = 'failed';
 		return false;
 	}

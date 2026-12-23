@@ -1,6 +1,5 @@
-import { createClient, kvItem, type AuthClient } from '@wirevault/client';
+import { createClient, type AuthClient } from '@wirevault/client';
 import { apiFetch } from '@wirevault/client/lib/http';
-import type { PendingEntry } from '@wirevault/client/lib/pendingQueue';
 import {
 	useSessionStore,
 	type Instance,
@@ -10,7 +9,13 @@ import { dictionaries, t, type TextKey } from '../i18n';
 import { appStateSource } from './appState';
 import { startBiometric } from './biometric';
 import { checkCompat } from './compat';
-import { accountOf, connection, expire, restore } from './connection';
+import {
+	accountOf,
+	connection,
+	expire,
+	pendingOf,
+	restore,
+} from './connection';
 import { lockVault, startLocking } from './locking';
 import { createNativeBackend } from './nativeCrypto';
 import { keyValueStore } from './storage';
@@ -27,12 +32,8 @@ const anyPath: ProxyHandler<typeof refused> = {
 const authClient = new Proxy(refused, anyPath) as unknown as AuthClient;
 
 /// The connected account's queue of offline edits (one per account).
-export const pendingQueue = () => {
-	const account = accountOf();
-	return kvItem<PendingEntry[]>(
-		account ? `pending ${account.server} ${account.userId}` : 'pending none'
-	);
-};
+export const pendingQueue = () =>
+	pendingOf(accountOf() ?? { server: 'none', userId: 'none' });
 
 /// Asks the connected server about itself: the "app too old" check
 /// (M-Update). Unreachable: nothing changes.

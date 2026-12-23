@@ -1,5 +1,6 @@
 import { createHash, getRandomValues } from 'node:crypto';
 import { apiFetch } from '@wirevault/client/lib/http';
+import { setKeyValueStore } from '@wirevault/client/lib/storage';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
 	completeConnect,
@@ -12,6 +13,7 @@ import {
 	finishConnect,
 	onAccountGone,
 	resetForTests,
+	resolveSwitch,
 	restore,
 	serverOrigin,
 	startConnect,
@@ -57,6 +59,7 @@ const created = (userId = 'u1') =>
 
 beforeEach(() => {
 	globalThis.localStorage = localStorageShim as unknown as Storage;
+	setKeyValueStore(keyValueStore);
 	resetForTests();
 	secure.clear();
 	calls = [];
@@ -223,12 +226,12 @@ test('a restart finds the connection again; without its token the session counts
 	});
 });
 
-test('an ended session keeps the local data for the same account; another account wipes it', async () => {
+test('an ended session keeps the local data for the same account; another account without waiting changes wipes it', async () => {
 	const gone = vi.fn(async () => {});
 	onAccountGone(gone);
 	let { state } = await browse();
 	await finishConnect('C'.repeat(43), state);
-	await keyValueStore.set('pending https://vault.example u1', '[1]');
+	await keyValueStore.set('offline https://vault.example u1', '[1]');
 	localStorage.setItem('wirevault.autoLockMinutes', '5');
 
 	expire();
@@ -238,7 +241,7 @@ test('an ended session keeps the local data for the same account; another accoun
 	await finishConnect('C'.repeat(43), state);
 	expect(gone).not.toHaveBeenCalled();
 	expect(await keyValueStore.keys('')).toEqual([
-		'pending https://vault.example u1',
+		'offline https://vault.example u1',
 	]);
 
 	({ state } = await browse());
@@ -296,7 +299,7 @@ test('a redirect URL finishes the connect; its failure lands in the connect stat
 	await completeConnect(
 		`wirevault://connect?code=${'C'.repeat(43)}&state=${state}`
 	);
-	expect(connecting).toEqual({ busy: false, error: null });
+	expect(connecting).toMatchObject({ busy: false, error: null });
 	expect(connection.state).toBe('connected');
 
 	await browse();
@@ -304,4 +307,67 @@ test('a redirect URL finishes the connect; its failure lands in the connect stat
 	expect(connecting.error).toBe('failed');
 	await completeConnect('wirevault://connect');
 	expect(calls).toHaveLength(1);
+});
+
+// The old account's changes that wait for the server, as the client queues
+// them (`kvItem`: JSON text).
+const waitingChange = () =>
+	keyValueStore.set(
+		'pending https://vault.example u1',
+		JSON.stringify([
+			{ id: '0190f6a0-0000-7000-8000-000000000000', kind: 'update' },
+		])
+	);
+
+async function expiredWithChanges() {
+	const gone = vi.fn(async () => {});
+	onAccountGone(gone);
+	let { state } = await browse();
+	await finishConnect('C'.repeat(43), state);
+	await waitingChange();
+	expire();
+	({ state } = await browse());
+	answer = () => created('u2');
+	await finishConnect('C'.repeat(43), state);
+	return gone;
+}
+
+test('another account while changes wait asks first and deletes nothing', async () => {
+	const gone = await expiredWithChanges();
+	expect(connecting.switching).toHaveLength(1);
+	expect(connection).toMatchObject({ state: 'expired', userId: 'u1' });
+	expect(secure.has('wirevault.token')).toBe(false);
+	expect(gone).not.toHaveBeenCalled();
+	expect(await keyValueStore.keys('pending')).toEqual([
+		'pending https://vault.example u1',
+	]);
+});
+
+test('"Verbunden bleiben" ends the new session at the server and keeps the old account and its changes', async () => {
+	const gone = await expiredWithChanges();
+	answer = () => new Response(null, { status: 204 });
+	await resolveSwitch(false);
+	expect(calls.at(-1)).toMatchObject({
+		url: `${SERVER}/api/v1/sessions/s-u2`,
+		method: 'DELETE',
+	});
+	expect(calls.at(-1)!.headers.get('authorization')).toBe('Bearer token-u2');
+	expect(connecting.switching).toBeNull();
+	expect(connection).toMatchObject({ state: 'expired', userId: 'u1' });
+	expect(gone).not.toHaveBeenCalled();
+	expect(await keyValueStore.keys('pending')).toHaveLength(1);
+	resetForTests();
+	await restore();
+	expect(connection).toMatchObject({ state: 'expired', userId: 'u1' });
+});
+
+test('"Verwerfen und trennen" drops the old changes and takes the new account', async () => {
+	const gone = await expiredWithChanges();
+	await resolveSwitch(true);
+	expect(gone).toHaveBeenCalledWith(
+		expect.objectContaining({ userId: 'u1' })
+	);
+	expect(await keyValueStore.keys('')).toEqual([]);
+	expect(connection).toMatchObject({ state: 'connected', userId: 'u2' });
+	expect(secure.get('wirevault.token')).toBe('token-u2');
 });

@@ -1,0 +1,30 @@
+# After a restart of the phone (run.sh reboots the emulator): the
+# fingerprint is not offered, the master password opens once, and after
+# "Lock now" the fingerprint works again.
+appId: net.wirecore.wirevault
+---
+- launchApp:
+      stopApp: false
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 90000
+- assertNotVisible: 'Unlock with fingerprint'
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- pressKey: Enter
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 30000
+- tapOn: 'More'
+- tapOn:
+      id: lock-now
+- extendedWaitUntil:
+      visible: 'Unlock with fingerprint'
+      timeout: 10000
+- tapOn:
+      id: unlock-biometric
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 20000

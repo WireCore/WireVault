@@ -1,0 +1,47 @@
+# Disconnect (the account from switch.yaml, no waiting changes): the
+# session ends at the server, the local data goes, and the app shows the
+# connect screen with the server.
+appId: net.wirecore.wirevault
+---
+- launchApp:
+      stopApp: false
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 60000
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- tapOn:
+      id: unlock
+- extendedWaitUntil:
+      visible: 'Unlock faster|Codes'
+      timeout: 30000
+# A new account on this phone: M-Biometrie comes once.
+- runFlow:
+      when:
+          visible: 'Unlock faster'
+      commands:
+          - tapOn:
+                id: biometric-later
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 30000
+- tapOn: 'More'
+- tapOn:
+      id: more-settings
+- tapOn:
+      id: disconnect
+- extendedWaitUntil:
+      visible:
+          id: server
+      timeout: 15000
+- assertVisible: 'Connect to your server'
+- assertVisible: 'http://localhost:8088'
+- stopApp
+- launchApp:
+      stopApp: false
+- extendedWaitUntil:
+      visible:
+          id: server
+      timeout: 30000

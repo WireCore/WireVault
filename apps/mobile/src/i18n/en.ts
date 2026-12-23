@@ -72,6 +72,7 @@ export const en: Record<keyof typeof de, string> = {
 	'settings.security': 'Security',
 	'settings.biometric': 'Unlock with fingerprint',
 	'settings.biometricText': 'The master password still works.',
+	'settings.biometricFailed': 'The fingerprint could not be turned on.',
 	'settings.lockOnLeave': 'Lock when leaving',
 	'settings.lockOnLeaveText': 'Otherwise after 5 minutes.',
 	'settings.disconnect': 'Disconnect the app from this account',

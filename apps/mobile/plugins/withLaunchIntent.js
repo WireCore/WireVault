@@ -15,10 +15,16 @@ const OVERRIDE = `
 module.exports = (config) =>
 	withMainActivity(config, (mod) => {
 		const source = mod.modResults.contents;
-		if (!source.includes('setIntent(intent)'))
-			mod.modResults.contents = source.replace(
-				/\n {2}override fun getMainComponentName/,
-				`${OVERRIDE}\n  override fun getMainComponentName`
+		if (source.includes('setIntent(intent)')) return mod;
+		const changed = source.replace(
+			/\n {2}override fun getMainComponentName/,
+			`${OVERRIDE}\n  override fun getMainComponentName`
+		);
+		// A changed template must not lose the fix without a word.
+		if (changed === source)
+			throw new Error(
+				'withLaunchIntent: MainActivity has no getMainComponentName'
 			);
+		mod.modResults.contents = changed;
 		return mod;
 	});

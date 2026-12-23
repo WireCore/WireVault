@@ -23,6 +23,7 @@ import { ConnectHero } from '../components/connect/ConnectHero';
 import { t, useLocale, type TextKey } from '../i18n';
 import {
 	biometric,
+	notePasswordUnlock,
 	refreshBiometric,
 	shouldOfferBiometric,
 	unlockWithBiometric,
@@ -30,7 +31,8 @@ import {
 import { connection } from '../lib/connection';
 import { useStore } from '../lib/storeBridge';
 
-const selectEnabled = (b: typeof biometric) => b.enabled;
+// After a restart of the phone only the master password, once.
+const selectEnabled = (b: typeof biometric) => b.enabled && !b.restarted;
 const selectNotice = (b: typeof biometric) => b.notice;
 
 // What a failed master password unlock says.
@@ -81,6 +83,7 @@ function UnlockSheet({ onPassword }: { onPassword: () => void }) {
 		onPassword();
 		try {
 			await vault.unlock(password);
+			void notePasswordUnlock().catch(() => {});
 		} catch (failed) {
 			const text = failure(failed);
 			// A wrong password is typed anew.

@@ -1,9 +1,10 @@
 # Mobile E2E (Maestro)
 
 The flows run in the container `wirevault_mobile_dev` against the Windows
-emulator (`maestro --host host.docker.internal`); `run.sh` runs them in
-one Maestro run in the order of `config.yaml` and keeps touching the
-emulator's fingerprint sensor over adb, which answers the system prompts. Screens behind the lock are FLAG_SECURE, so
+emulator (`maestro --host host.docker.internal`); `run.sh` runs the
+folder in the order of `config.yaml`, reboots the emulator for `restart/`,
+prepares `switch/`, and keeps touching the emulator's fingerprint sensor
+over adb whenever the system prompt has the focus. Screens behind the lock are FLAG_SECURE, so
 screenshots of them are black: the flows check the view hierarchy.
 
 Once per emulator (test values only):
@@ -26,16 +27,19 @@ docker exec -d -w /workspace/apps/server -e BETTER_AUTH_SECRET=<dev value> \
   -e RATE_LIMIT_MAX=6000 -e PUBLIC_URL=http://localhost:8088 -e SERVER_PORT=8088 \
   -e REGISTRATION=open wirevault_mobile_dev sh -c 'exec npx tsx src/server.ts > /workspace/tmp/server.log 2>&1'
 docker exec -w /workspace wirevault_mobile_dev node apps/mobile/e2e/seed.mjs mobile@example.com
+docker exec -w /workspace wirevault_mobile_dev node apps/mobile/e2e/seed.mjs mobile2@example.com 'Mira Sommer'
 ```
 
 Then Metro on 8087, `scripts/mobile/android.sh install` (also forwards 8087
 and 8088) and, through the heavy lock, `apps/mobile/e2e/run.sh`.
 
-| Flow              | Checks                                                                                                            |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `errors.yaml`     | no WireVault at the address, a forbidden http address, camera refused (M-Verbinden-Fehler, M-Kamera-aus)          |
-| `connect.yaml`    | connect in the browser: web sign-in in a Chrome custom tab, "Connect mobile app", back to the app's unlock screen |
-| `unlock.yaml`     | wrong master password, the right one, M-Biometrie turns the fingerprint on                                        |
-| `lock.yaml`       | the tabs, "Lock now", unlock with the fingerprint                                                                 |
-| `background.yaml` | "Lock when leaving" locks in the background, a restart and a deep link land on the unlock screen                  |
-| `disconnect.yaml` | disconnect: back to connecting, also after a restart                                                              |
+| Flow                     | Checks                                                                                                                                                                                                               |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `errors.yaml`            | no WireVault at the address, a forbidden http address, camera refused (M-Verbinden-Fehler, M-Kamera-aus)                                                                                                             |
+| `connect.yaml`           | connect in the browser: web sign-in in a Chrome custom tab, "Connect mobile app", back to the app's unlock screen                                                                                                    |
+| `unlock.yaml`            | wrong master password, the right one, M-Biometrie turns the fingerprint on                                                                                                                                           |
+| `lock.yaml`              | the tabs, "Lock now", unlock with the fingerprint                                                                                                                                                                    |
+| `background.yaml`        | "Lock when leaving" locks in the background, a restart and a deep link land on the unlock screen                                                                                                                     |
+| `restart/reboot.yaml`    | after `adb reboot` (run.sh, PIN 1111): no fingerprint, the master password once, then the fingerprint again                                                                                                          |
+| `switch/switch.yaml`     | run.sh puts one waiting change into the app's database and ends the account's sessions; another account connects: M-Trennen asks, "Stay connected" keeps the old account, "Discard and disconnect" takes the new one |
+| `switch/disconnect.yaml` | disconnect: back to connecting, also after a restart                                                                                                                                                                 |

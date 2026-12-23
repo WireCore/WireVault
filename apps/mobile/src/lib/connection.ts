@@ -1,6 +1,8 @@
+import { kvItem } from '@wirevault/client';
 import { errorCode } from '@wirevault/client/lib/errors';
 import { setTransport } from '@wirevault/client/lib/http';
 import { unreachable } from '@wirevault/client/lib/offlineCache';
+import type { PendingEntry } from '@wirevault/client/lib/pendingQueue';
 import {
 	exchangeDesktopCode,
 	revokeSession,
@@ -19,6 +21,10 @@ import { DEVICE_SETTINGS, wipeLocal } from './storage';
 
 export type Account = { server: string; userId: string };
 type Saved = Account & { sessionId: string; name?: string; email?: string };
+
+/// An account's queue of offline edits (`createClient({ pendingStore })`).
+export const pendingOf = (account: Account) =>
+	kvItem<PendingEntry[]>(`pending ${account.server} ${account.userId}`);
 // A browser connect in progress: kept in the key store, so a redirect that
 // starts the app anew (Android ended it while the browser was open) can
 // still finish it.
@@ -177,9 +183,6 @@ async function exchange(code: string, state: string) {
 			cause: error,
 		});
 	}
-	const old = load();
-	token = created.token;
-	await SecureStore.setItemAsync(TOKEN, created.token);
 	const saved: Saved = {
 		server,
 		userId: created.userId,
@@ -187,21 +190,76 @@ async function exchange(code: string, state: string) {
 		name: created.name,
 		email: created.email,
 	};
+	const old = load();
+	const other =
+		old && (old.server !== server || old.userId !== created.userId)
+			? old
+			: null;
+	// Another account while the old one still has changes waiting: nothing
+	// goes before the user decides (the M-Trennen sheet, `resolveSwitch`).
+	const waiting = other ? ((await pendingOf(other).getValue()) ?? []) : [];
+	if (other && waiting.length) {
+		held = { saved, token: created.token, old: other };
+		connecting.switching = waiting;
+		return;
+	}
+	await adopt(saved, created.token, other);
+}
+
+// A new account's session while the user decides about the old one's
+// waiting changes.
+let held: { saved: Saved; token: string; old: Saved } | null = null;
+
+async function adopt(saved: Saved, next: string, old: Saved | null) {
+	token = next;
+	await SecureStore.setItemAsync(TOKEN, next);
 	// The record names the new account together with its token, before
 	// anything asks: a restart in between never pairs the old account's local
 	// data with the new token.
 	localStorage.setItem(SAVED, JSON.stringify(saved));
 	Object.assign(connection, { ...initial(), ...saved, state: 'connected' });
 	// Another account: the old one's local data goes (one account per app).
-	if (old && (old.server !== server || old.userId !== created.userId))
-		await forget(old);
+	if (old) await forget(old);
 }
+
+/// The answer on the M-Trennen sheet after another account connected:
+/// `discard` drops the old account's waiting changes and takes the new
+/// account; otherwise the new session ends at the server and the app stays
+/// with the old account (its session still ended: it connects again).
+export async function resolveSwitch(discard: boolean) {
+	const decision = held;
+	held = null;
+	connecting.switching = null;
+	if (!decision) return;
+	if (discard) {
+		await adopt(decision.saved, decision.token, decision.old);
+		return;
+	}
+	token = decision.token;
+	use(decision.saved.server);
+	await withTimeout(revokeSession(decision.saved.sessionId)).catch(() => {});
+	token = null;
+	use(decision.old.server);
+}
+
+/// A server that does not answer must not hold the app: 10 seconds.
+const withTimeout = <T>(work: Promise<T>) =>
+	Promise.race([
+		work,
+		new Promise<never>((_, fail) =>
+			setTimeout(() => fail(new Error('timeout')), 10_000)
+		),
+	]);
 
 /// The connect screen's state of a redirect being finished, whichever way
 /// it came (the browser's result, or the deep link after a restart).
 export const connecting = reactive({
 	busy: false,
 	error: null as ConnectError | null,
+	// The server address from the QR code (scan.tsx), in memory only.
+	scanned: null as string | null,
+	// Another account connected while the old one has these changes waiting.
+	switching: null as PendingEntry[] | null,
 });
 
 /// Finishes the connect a redirect URL (`wirevault://connect?code&state`)
@@ -250,7 +308,7 @@ export async function disconnect() {
 	const saved = load();
 	if (saved && token) {
 		// Already ended or unreachable: forget it locally all the same.
-		await revokeSession(saved.sessionId).catch(() => {});
+		await withTimeout(revokeSession(saved.sessionId)).catch(() => {});
 	}
 	token = null;
 	await SecureStore.deleteItemAsync(TOKEN).catch(() => {});
@@ -278,6 +336,12 @@ export function resetForTests() {
 	Object.assign(connection, initial());
 	token = null;
 	finishing = null;
+	held = null;
 	cleanups.clear();
-	Object.assign(connecting, { busy: false, error: null });
+	Object.assign(connecting, {
+		busy: false,
+		error: null,
+		scanned: null,
+		switching: null,
+	});
 }
