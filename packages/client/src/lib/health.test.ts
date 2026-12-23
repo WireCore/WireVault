@@ -4,10 +4,20 @@ import type { ItemJs } from '@wirevault/core-wasm';
 const crypto = vi.hoisted(() => ({
 	breachQuery: vi.fn(),
 	breachCount: vi.fn(),
+	sshCertificate: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 
-import { checkedFields, findReused, leakCheck } from './health';
+import {
+	checkedFields,
+	findExpiring,
+	findReused,
+	findStale,
+	findTwoFactorHints,
+	leakCheck,
+	setStaleDays,
+	staleDays,
+} from './health';
 import { ApiError } from './errors';
 
 const field = (
@@ -209,4 +219,135 @@ test('leakCheck marks a prefix with a network or 5xx error unchecked and keeps g
 	});
 	expect(out.get('ABCDEfoo')).toBe('unchecked');
 	expect(out.get('FGHIJbar')).toBe(3);
+});
+
+const NOW = Date.parse('2026-12-23T12:00:00Z');
+const DAY = 86_400_000;
+
+test('findExpiring: card month, validUntil, ssh certificate; expired and soon, soonest first', async () => {
+	crypto.sshCertificate.mockResolvedValue({
+		status: 'valid',
+		validBefore: (NOW + 10 * DAY) / 1000,
+	});
+	const e = (id: string, i: ItemJs) => ({ id, item: i });
+	const found = await findExpiring(
+		[
+			// valid through the end of December: 8 days left
+			e('card', item('card', [field('expiry', 'monthYear', '2026-12')])),
+			e(
+				'cardPast',
+				item('card', [field('expiry', 'monthYear', '2026-11')])
+			),
+			e(
+				'cardFar',
+				item('card', [field('expiry', 'monthYear', '2027-06')])
+			),
+			// valid through the day itself
+			e(
+				'lic',
+				item('license', [field('validUntil', 'date', '2026-12-23')])
+			),
+			e('cert', item('certificate', [field('validUntil', 'date', 'x')])),
+			e(
+				'ssh',
+				item('sshKey', [
+					field('key', 'sshKey', {
+						publicKey: 'p',
+						certificate: 'c',
+					}),
+				])
+			),
+			e(
+				'sshPlain',
+				item('sshKey', [field('key', 'sshKey', { publicKey: 'p' })])
+			),
+		],
+		NOW
+	);
+	expect(found.map((f) => [f.itemId, f.expired])).toEqual([
+		['cardPast', true],
+		['lic', false],
+		['card', false],
+		['ssh', false],
+	]);
+});
+
+test('findExpiring: certificates that do not read or never end are left out', async () => {
+	const ssh = (certificate = 'c') => ({
+		id: 'a',
+		item: item('sshKey', [
+			field('key', 'sshKey', { publicKey: 'p', certificate }),
+		]),
+	});
+	crypto.sshCertificate.mockResolvedValueOnce({
+		status: 'valid',
+		validBefore: null,
+	});
+	crypto.sshCertificate.mockResolvedValueOnce({
+		status: 'otherKey',
+		validBefore: NOW / 1000,
+	});
+	crypto.sshCertificate.mockRejectedValueOnce(new Error('malformed'));
+	expect(await findExpiring([ssh(), ssh(), ssh()], NOW)).toEqual([]);
+});
+
+test('findStale: only vaults with a period, only passwords older than it', () => {
+	const pw = item('login', [field('password', 'concealed', 'x', 'password')]);
+	const entry = (id: string, vaultId: string, days: number | null) => ({
+		id,
+		vaultId,
+		item: pw,
+		editedAt:
+			days === null
+				? undefined
+				: new Date(NOW - days * DAY).toISOString(),
+	});
+	const stale = findStale(
+		[
+			entry('old', 'v1', 200),
+			entry('new', 'v1', 10),
+			entry('offVault', 'v2', 900),
+			entry('draft', 'v1', null),
+			{ ...entry('note', 'v1', 500), item: item('note', []) },
+		],
+		NOW,
+		(v) => (v === 'v1' ? 180 : 0)
+	);
+	expect(stale).toEqual(['old']);
+});
+
+test('findTwoFactorHints: login with a listed site and no totp, matched by registrable domain', () => {
+	const login = (id: string, url: string, totp = '') => ({
+		id,
+		item: item('login', [
+			field('url', 'url', url),
+			...(totp ? [field('totp', 'totp', totp)] : []),
+		]),
+	});
+	const list = new Set(['github.com', 'example.co.uk']);
+	expect(
+		findTwoFactorHints(
+			[
+				login('hit', 'https://gist.github.com/login'),
+				login('co', 'example.co.uk/a'),
+				login('has', 'https://github.com', 'otpauth://x'),
+				login('other', 'https://nope.org'),
+				{
+					id: 'card',
+					item: item('card', [field('u', 'url', 'github.com')]),
+				},
+			],
+			list
+		)
+	).toEqual(['hit', 'co']);
+});
+
+test('staleDays is per vault, off by default, and rejects nonsense', () => {
+	expect(staleDays('v')).toBe(0);
+	setStaleDays('v', 90);
+	expect(staleDays('v')).toBe(90);
+	setStaleDays('v', 0);
+	expect(staleDays('v')).toBe(0);
+	setStaleDays('v', 1.5);
+	expect(staleDays('v')).toBe(0);
 });

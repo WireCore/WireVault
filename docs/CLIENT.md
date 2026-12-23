@@ -679,6 +679,30 @@ RL` a prefix is retried after 2, 4 and 8 seconds, then reported as
   that prefix, which is not "safe". `B-OFF` (`HIBP_MODE=off`) disables the
   leak part and the report says so; weak and reused still work.
 
+### Reminders and 2FA hints
+
+All computed in the client; the server sees none of it.
+
+- **Expiring** (`findExpiring`): a card's `monthYear` (valid through the end
+  of that month), a `validUntil` date (through that day, UTC) and the
+  certificate on an `sshKey` field (`validBefore` from core `ssh_certificate`;
+  a certificate for another key, a host certificate or one without an end is
+  left out). Listed from 30 days before; passed dates are listed as expired.
+- **Not changed in a long time** (`findStale`): password fields whose item was
+  last saved (`editedAt`) more than the vault's period ago. The period (off,
+  90, 180 or 365 days) is stored per vault in `localStorage` on the device
+  (`wirevault:staleDays:<vault id>`), not synced. Default off.
+- **Desktop notification**: once per local day and account, after unlock when
+  the items are loaded (`reminders.ts`, Rust command `notify`). The text has
+  counts only, never titles or values. Nothing to report: no notification.
+- **2FA hint**: login items without a TOTP field whose URL's registrable
+  domain is in the list of `GET /api/v1/twofactor-directory` (the whole list
+  in one request, `{ domains: string[] }`, ETag, `private, max-age=86400`).
+  The server loads `https://api.2fa.directory/v3/totp.json` once a day (10 s
+  timeout, 5 MiB cap), keeps the last good copy and logs a failure once.
+  `TWOFACTOR_DIRECTORY=off` or no internet: the list stays empty and the hint
+  does not show.
+
 ## Export format v1 (1c)
 
 The encrypted export is one JSON file, `wirevault-export-<date>.wvx.json`:

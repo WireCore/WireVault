@@ -160,6 +160,17 @@
 		"exposed": "Change after exit",
 		"exposedHeading": "Change after someone lost access",
 		"exposedHint": "Someone who could read these vaults lost access. They may know the passwords below: change them, then mark the vault as done.",
+		"expiring": "Expiring",
+		"expiringHeading": "Expiring soon or expired",
+		"expired": "expired on {date}",
+		"expiresOn": "expires on {date}",
+		"stale": "Not changed in a long time",
+		"staleHeading": "Not changed in a long time",
+		"staleHint": "Set per vault after how many days a password counts as old. The setting applies to this device only.",
+		"staleOff": "Off",
+		"staleDays": "after {count} days",
+		"twoFactor": "2FA possible",
+		"twoFactorHeading": "2FA possible, but no TOTP stored",
 		"exposedDone": "Mark as done"
 	},
 	"organize": {

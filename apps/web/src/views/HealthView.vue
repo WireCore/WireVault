@@ -2,6 +2,7 @@
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import { setStaleDays, staleDays } from '@wirevault/client/lib/health';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 
@@ -28,6 +29,20 @@
 			doneError.value = true;
 		}
 	}
+	const expiring = computed(() => health.results?.expiring ?? []);
+	const twoFactor = computed(() => health.results?.twoFactor ?? []);
+	// A changed period shows at once; the setting is not reactive.
+	const periods = ref(0);
+	const stale = computed(() => {
+		void periods.value;
+		return health.stale();
+	});
+	function period(vaultId: string, value: string) {
+		setStaleDays(vaultId, Number(value));
+		periods.value++;
+	}
+	const date = (at: number) =>
+		new Date(at).toLocaleDateString(undefined, { timeZone: 'UTC' });
 	const reused = computed(() => [...new Set(health.results?.reused.flat())]);
 
 	async function run() {
@@ -102,6 +117,33 @@
 						}}
 					</dd>
 				</div>
+				<div>
+					<dt>{{ t('health.expiring') }}</dt>
+					<dd
+						class="text-2xl font-semibold"
+						data-testid="count-expiring"
+					>
+						{{ expiring.length }}
+					</dd>
+				</div>
+				<div>
+					<dt>{{ t('health.stale') }}</dt>
+					<dd
+						class="text-2xl font-semibold"
+						data-testid="count-stale"
+					>
+						{{ stale.length }}
+					</dd>
+				</div>
+				<div>
+					<dt>{{ t('health.twoFactor') }}</dt>
+					<dd
+						class="text-2xl font-semibold"
+						data-testid="count-twoFactor"
+					>
+						{{ twoFactor.length }}
+					</dd>
+				</div>
 				<div v-if="exposedCount">
 					<dt>{{ t('health.exposed') }}</dt>
 					<dd
@@ -140,6 +182,65 @@
 				<p v-if="!reused.length">{{ t('health.none') }}</p>
 				<RouterLink
 					v-for="id in reused"
+					:key="id"
+					:to="{ name: 'item', params: { id } }"
+					>{{ title(id) }}</RouterLink
+				>
+			</section>
+			<section data-testid="list-expiring" class="flex flex-col gap-1">
+				<h2 class="font-semibold">{{ t('health.expiringHeading') }}</h2>
+				<p v-if="!expiring.length">{{ t('health.none') }}</p>
+				<RouterLink
+					v-for="x in expiring"
+					:key="x.itemId + x.fieldId"
+					:to="{ name: 'item', params: { id: x.itemId } }"
+					>{{ title(x.itemId) }} ({{
+						t(x.expired ? 'health.expired' : 'health.expiresOn', {
+							date: date(x.at),
+						})
+					}})</RouterLink
+				>
+			</section>
+			<section data-testid="list-stale" class="flex flex-col gap-2">
+				<h2 class="font-semibold">{{ t('health.staleHeading') }}</h2>
+				<p>{{ t('health.staleHint') }}</p>
+				<label
+					v-for="v in items.vaults"
+					:key="v.id"
+					class="flex items-center gap-2"
+				>
+					<span>{{ v.name }}</span>
+					<select
+						:data-testid="`stale-period-${v.id}`"
+						:value="staleDays(v.id)"
+						@change="
+							period(
+								v.id,
+								($event.target as HTMLSelectElement).value
+							)
+						"
+					>
+						<option value="0">{{ t('health.staleOff') }}</option>
+						<option v-for="d in [90, 180, 365]" :key="d" :value="d">
+							{{ t('health.staleDays', { count: d }) }}
+						</option>
+					</select>
+				</label>
+				<p v-if="!stale.length">{{ t('health.none') }}</p>
+				<RouterLink
+					v-for="id in stale"
+					:key="id"
+					:to="{ name: 'item', params: { id } }"
+					>{{ title(id) }}</RouterLink
+				>
+			</section>
+			<section data-testid="list-twoFactor" class="flex flex-col gap-1">
+				<h2 class="font-semibold">
+					{{ t('health.twoFactorHeading') }}
+				</h2>
+				<p v-if="!twoFactor.length">{{ t('health.none') }}</p>
+				<RouterLink
+					v-for="id in twoFactor"
 					:key="id"
 					:to="{ name: 'item', params: { id } }"
 					>{{ title(id) }}</RouterLink

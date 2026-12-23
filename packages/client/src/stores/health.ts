@@ -2,7 +2,17 @@ import type { ItemJs } from '@wirevault/core-wasm';
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { errorCode } from '../lib/errors';
-import { checkedFields, findReused, leakCheck } from '../lib/health';
+import {
+	checkedFields,
+	fetchTwoFactorDirectory,
+	findExpiring,
+	findReused,
+	findStale,
+	findTwoFactorHints,
+	leakCheck,
+	staleDays,
+	type Expiring,
+} from '../lib/health';
 import { score } from '../lib/passwordStrength';
 import { useItemsStore } from './items';
 import { useSessionStore } from './session';
@@ -14,6 +24,10 @@ export type HealthResults = {
 	reused: string[][];
 	// Values the leak check could not reach (rate limit, upstream error).
 	unchecked: number;
+	// Dates that passed or come within 30 days.
+	expiring: Expiring[];
+	// Logins on a site with TOTP support and no TOTP stored.
+	twoFactor: string[];
 };
 
 const MIN_LENGTH = 8;
@@ -92,6 +106,11 @@ export const useHealthStore = defineStore('health', () => {
 				weak,
 				reused,
 				unchecked: 0,
+				expiring: await findExpiring(entries, Date.now()),
+				twoFactor: findTwoFactorHints(
+					entries,
+					await fetchTwoFactorDirectory()
+				),
 			};
 			let off = false;
 			let counts = new Map<string, number | 'unchecked'>();
@@ -127,6 +146,17 @@ export const useHealthStore = defineStore('health', () => {
 		} finally {
 			if (mine === epoch) running.value = false;
 		}
+	}
+
+	/// "Lange nicht geändert": live items whose password is older than the
+	/// period set for their vault. Computed from the store, not part of `run`,
+	/// so a changed period shows at once.
+	function stale() {
+		return findStale(
+			[...useItemsStore().items.values()].filter((e) => !e.deletedAt),
+			Date.now(),
+			staleDays
+		);
 	}
 
 	/// "Change after exit": live items with a password field that were last
@@ -194,6 +224,7 @@ export const useHealthStore = defineStore('health', () => {
 		notices,
 		run,
 		exposed,
+		stale,
 		checkSaved,
 		clear,
 	};
