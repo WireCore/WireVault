@@ -1,0 +1,22 @@
+# Unlocked (after the fingerprint): the tabs; "Lock now" unmounts them and
+# shows the unlock screen with the fingerprint button, which unlocks again
+# (run.sh touches the sensor).
+appId: net.wirecore.wirevault
+---
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 15000
+- tapOn: 'More'
+- tapOn:
+      id: lock-now
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 10000
+- assertNotVisible: 'Codes'
+- assertVisible: 'Unlock with fingerprint'
+- tapOn:
+      id: unlock-biometric
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 20000

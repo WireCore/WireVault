@@ -49,7 +49,8 @@ const ARMS = Array.from({ length: 6 }, (_, i) => {
 	];
 });
 
-export function ConnectHero() {
+/// `tagline`: only M-Verbinden has it (not its error state, not M-Entsperren).
+export function ConnectHero({ tagline = true }: { tagline?: boolean }) {
 	return (
 		<View
 			className="flex-1 overflow-hidden"
@@ -174,12 +175,14 @@ export function ConnectHero() {
 				</Defs>
 				<Rect width="100%" height="100%" fill="url(#fade)" />
 			</Svg>
-			<Text
-				className="absolute inset-x-6 bottom-12 text-center font-sans-semibold text-[26px] leading-[30px] tracking-[-1.04px]"
-				style={{ color: '#F4F4F4' }}
-			>
-				{t('connect.tagline')}
-			</Text>
+			{tagline && (
+				<Text
+					className="absolute inset-x-6 bottom-12 text-center font-sans-semibold text-[26px] leading-[30px] tracking-[-1.04px]"
+					style={{ color: '#F4F4F4' }}
+				>
+					{t('connect.tagline')}
+				</Text>
+			)}
 		</View>
 	);
 }

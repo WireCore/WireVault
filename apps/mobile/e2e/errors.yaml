@@ -1,0 +1,44 @@
+# M-Verbinden-Fehler and M-Kamera-aus: no WireVault at the address, an
+# address that is not allowed, and the camera refused.
+appId: net.wirecore.wirevault
+---
+- launchApp:
+      clearState: true
+      permissions:
+          all: deny
+- extendedWaitUntil:
+      visible:
+          id: server
+      timeout: 60000
+- tapOn:
+      id: server
+- inputText: http://localhost:9
+- tapOn:
+      id: connect
+- extendedWaitUntil:
+      visible: 'No WireVault answers at this address.'
+      timeout: 30000
+- assertVisible: 'Is the address right?'
+- assertVisible: 'Try again'
+- tapOn:
+      id: server
+- eraseText: 30
+- inputText: http://vault.example
+- tapOn: 'Try again'
+- extendedWaitUntil:
+      visible: 'This is not a valid server address. Use https; http only in your own network.'
+      timeout: 10000
+- tapOn:
+      id: scan
+- runFlow:
+      when:
+          visible: 'Don.t allow'
+      commands:
+          - tapOn: 'Don.t allow'
+- extendedWaitUntil:
+      visible: 'WireVault may not use the camera'
+      timeout: 10000
+- assertVisible: 'Open settings'
+- tapOn: 'Enter by hand'
+- assertVisible:
+      id: server
