@@ -9,6 +9,7 @@ import {
 	fill,
 	fillable,
 	fillSlots,
+	secure,
 	setValue,
 	type Values,
 } from '@@/utils/forms/fill';
@@ -229,10 +230,15 @@ export default defineContentScript({
 		async function pick(id: string) {
 			const at = anchor;
 			if (!at) return;
+			// A card or address form names its slots: the reply carries
+			// only those.
 			const values = await send<Filled>({
 				type: 'wirevault:fill',
 				id,
 				...code(at.form),
+				...(at.form.fields
+					? { slots: Object.keys(at.form.fields) }
+					: {}),
 			});
 			shown?.hide();
 			if (!values) return;
@@ -243,6 +249,10 @@ export default defineContentScript({
 			const { filled, missed } = at.form.fields
 				? fillSlots(at.form, values as SlotValues, shown?.host)
 				: fill(at.form, values as Values, shown?.host);
+			// A card or address that went in counts as used (the list's
+			// order).
+			if (filled && at.form.fields)
+				void send({ type: 'wirevault:used', id, kind: at.form.kind });
 			// The code only for a login that went in.
 			const copied =
 				!!filled &&
@@ -286,8 +296,9 @@ export default defineContentScript({
 			);
 		}
 
-		// Ctrl+Shift+L, in the frame with the focus: the only entry fills
-		// right away (unless it asks first), several open the list.
+		// Ctrl+Shift+L, in the frame with the focus: the only login fills
+		// right away (unless it asks first); several, cards and addresses
+		// open the list.
 		async function shortcut() {
 			const active = focused();
 			if (!document.hasFocus() || active instanceof HTMLIFrameElement)
@@ -312,18 +323,24 @@ export default defineContentScript({
 			});
 			const [only, ...more] =
 				reply?.state === 'unlocked' ? reply.candidates : [];
-			if (only && !only.downgrade && !more.length) return pick(only.id);
+			// Never a card or address without the user's pick: the page sees
+			// the shortcut's keys and could move the focus into its own
+			// card form first.
+			if (only && !only.downgrade && !form.fields && !more.length)
+				return pick(only.id);
 			(await loadMenu())?.show(field);
 			await open(reply);
 		}
 
 		function scan(roots: (Document | ShadowRoot)[]) {
 			try {
-				// Card forms only on https: a card number and check code
-				// never go into an http page (the background and the fill
-				// refuse them there too).
+				// Card forms only where it is secure (https, a form that
+				// sends to https): a card number and check code never go
+				// elsewhere (the background and the fill refuse them too).
 				forms = detectForms(roots).filter(
-					(f) => f.kind !== 'card' || location.protocol === 'https:'
+					(f) =>
+						f.kind !== 'card' ||
+						Object.values(f.fields ?? {}).every(secure)
 				);
 			} catch {
 				forms = [];

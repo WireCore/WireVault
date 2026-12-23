@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizePath, type Plugin } from 'vite';
 import type { UnimportPluginOptions } from 'unimport/unplugin';
@@ -103,6 +105,19 @@ const sharedStaysShared: Plugin = {
 	},
 };
 
+// The content scripts' size limits: those on every page small, the overlay
+// (Vue) below what it would weigh with the client or the strength meter. An
+// auto-import of a name the code only uses locally (a parameter `pair`)
+// once pulled the whole client into autofill.js (3 MB, which Chrome
+// refused to register).
+const CONTENT_LIMITS: Record<string, number> = {
+	'autofill.js': 100_000,
+	'connect.js': 100_000,
+	'passkey-main.js': 100_000,
+	'passkey-relay.js': 100_000,
+	'inline-menu.js': 1_200_000,
+};
+
 // The overlay's CSS in px: in a page, rem follows the page's root font size
 // (spike Q1). Values only, never selectors or data URLs (fonts).
 const remToPx = {
@@ -186,6 +201,20 @@ export default defineConfig({
 	hooks: {
 		'build:publicAssets': (_, files) => {
 			files.push({ absoluteSrc: WASM, relativeDest: 'core_bg.wasm' });
+		},
+		// Builds only (`wxt dev` is not minified).
+		'build:done': (wxt) => {
+			if (wxt.config.mode !== 'production') return;
+			for (const [file, limit] of Object.entries(CONTENT_LIMITS)) {
+				// eslint-disable-next-line security/detect-non-literal-fs-filename -- a file of this build
+				const { size } = statSync(
+					join(wxt.config.outDir, 'content-scripts', file)
+				);
+				if (size > limit)
+					throw new Error(
+						`content-scripts/${file}: ${size} bytes, the limit is ${limit} (an auto-import that slipped in?)`
+					);
+			}
 		},
 	},
 	// `wirelayer()` before Tailwind, as in the web app, with the shared

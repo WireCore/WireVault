@@ -103,3 +103,22 @@ export async function walletValues(
 		country: part('country'),
 	};
 }
+
+// The value each slot comes from: month and year from the expiry, the
+// street lines from the street.
+const SOURCE = new Map<unknown, Slot>([
+	['ccExpMonth', 'ccExp'],
+	['ccExpYear', 'ccExp'],
+	['line1', 'street'],
+	['line2', 'street'],
+]);
+
+/// Only what a form's slots take (`slots` as the page's script sends them;
+/// anything else counts for nothing).
+export function forSlots(values: SlotValues, slots: unknown): SlotValues {
+	if (!Array.isArray(slots)) return {};
+	const wanted = new Set(slots.map((s: unknown) => SOURCE.get(s) ?? s));
+	return Object.fromEntries(
+		Object.entries(values).filter(([slot]) => wanted.has(slot))
+	);
+}

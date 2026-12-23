@@ -5,23 +5,27 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import autofill from '../entrypoints/autofill.content';
 import type { MenuEvents } from '../entrypoints/inline-menu.content';
 import { detectForms } from '../utils/forms/detect';
-import { expiry, fillSlots } from '../utils/forms/fill';
+import { expiry, fillSlots, secure } from '../utils/forms/fill';
 
 // Card and address forms on an https page (global constraints, "Karten und
 // Adressen im Autofill"; Review Focus 4). jsdom has no layout: every
-// element is 100×20 px at its `data-top` in a 1024×768 window, the topmost
-// one at a point the last field there.
+// element is `data-width`×`data-height` px (100×20 by default) at its
+// `data-top` in a 1024×768 window, the topmost one at a point the last field
+// there, or what `data-cover` names.
 const rect = (el: Element) => {
-	const top = Number((el as HTMLElement).dataset.top ?? 0);
+	const d = (el as HTMLElement).dataset;
+	const top = Number(d.top ?? 0);
+	const width = Number(d.width ?? 100);
+	const height = Number(d.height ?? 20);
 	return {
 		x: 0,
 		y: top,
 		left: 0,
 		top,
-		right: 100,
-		bottom: top + 20,
-		width: 100,
-		height: 20,
+		right: width,
+		bottom: top + height,
+		width,
+		height,
 	} as DOMRect;
 };
 beforeAll(() => {
@@ -42,6 +46,11 @@ beforeAll(() => {
 				const r = rect(el);
 				return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 			})
+			.map((el) =>
+				el instanceof HTMLElement && el.dataset.cover
+					? document.getElementById(el.dataset.cover)!
+					: el
+			)
 			.reverse();
 	};
 	autofill.main(undefined as never);
@@ -240,6 +249,42 @@ test('not a card form without a number or cc autocomplete; no address form from 
 	).toEqual(['login']);
 });
 
+test('no false card fields: "valid" e-mail and postal code, express, gift, loyalty and customer cards', () => {
+	expect(
+		shapes(`<form>
+			<input id="gift" name="giftcard_number" data-top="0" />
+			<label for="kk">Kundenkartennummer</label><input id="kk" data-top="30" />
+			<label for="gk">Geschenkkartennummer</label><input id="gk" data-top="60" />
+			<input id="mail" placeholder="Enter a valid e-mail" data-top="90" />
+			<input id="plz" placeholder="Bitte gültige PLZ" data-top="120" />
+			<input id="ship" name="express_shipping" data-top="150" />
+			<input id="num" name="cardnumber" data-top="180" />
+			<input id="exp" name="cc-exp" placeholder="MM/YY" data-top="210" />
+		</form>`)
+	).toEqual([
+		{ kind: 'card', ccNumber: 'num', ccExp: 'exp' },
+		{ kind: 'address', email: 'mail', postalCode: 'plz' },
+	]);
+	// A loyalty card alone is no card form.
+	expect(
+		shapes(`<form>
+			<label for="l">Loyalty card number</label><input id="l" data-top="0" />
+			<label for="m">Membership card no</label><input id="m" data-top="30" />
+		</form>`)
+	).toEqual([]);
+	// "exp" only as a word of its own or before month and year.
+	expect(
+		shapes(`<form>
+			<input id="num" autocomplete="cc-number" data-top="0" />
+			<input id="xp" name="experience" data-top="30" />
+			<input id="xm" name="exp_month" data-top="60" />
+			<input id="xy" name="expiry-year" data-top="90" />
+		</form>`)
+	).toEqual([
+		{ kind: 'card', ccNumber: 'num', ccExpMonth: 'xm', ccExpYear: 'xy' },
+	]);
+});
+
 test('only one card field: a card form with that field and nothing else', () => {
 	expect(
 		shapes(`<input id="num" autocomplete="cc-number" data-top="0" />`)
@@ -292,6 +337,58 @@ const select = (options: string[]) => {
 	return el<HTMLSelectElement>('f');
 };
 
+test('tiny, faint, covered or clipped card and address fields are neither found nor filled', () => {
+	shapes(`<form>
+		<input id="g" autocomplete="given-name" data-top="0" />
+		<input id="e" autocomplete="email" data-top="30" />
+		<input id="tiny" autocomplete="street-address" data-width="4" data-height="4" data-top="60" />
+		<input id="faint" autocomplete="postal-code" style="opacity: 0.05" data-top="90" />
+		<div style="opacity: 0.2"><div style="opacity: 0.3">
+			<input id="nested" autocomplete="tel" data-top="120" />
+		</div></div>
+		<input id="city" autocomplete="address-level2" data-top="150" data-cover="cover" />
+		<div id="cover"></div>
+	</form>`);
+	const [form] = detectForms([document]);
+	expect(Object.keys(form.fields!)).toEqual(['givenName', 'email', 'city']);
+	// The covered (or clipped) field fails the fill-time hit test.
+	expect(
+		fillSlots(form, {
+			givenName: 'Ann',
+			email: 'ann@example.test',
+			city: 'Berlin',
+			street: 'Hauptstraße 1',
+			postalCode: '10115',
+			tel: '+49 30 123',
+		})
+	).toEqual({ filled: 2, missed: 1 });
+	for (const id of ['tiny', 'faint', 'nested', 'city'])
+		expect(el(id).value, id).toBe('');
+});
+
+test('a card form that sends to http gets no number and no check code, even through a field named "action"', () => {
+	shapes(`<form action="http://shop.test/pay">
+		<input id="num" autocomplete="cc-number" data-top="0" />
+		<input id="name" autocomplete="cc-name" data-top="30" />
+		<input id="csc" autocomplete="cc-csc" data-top="60" />
+	</form>`);
+	expect(secure(el('num'))).toBe(false);
+	const [form] = detectForms([document]);
+	expect(fillSlots(form, CARD)).toEqual({ filled: 1, missed: 0 });
+	expect(el('num').value).toBe('');
+	expect(el('csc').value).toBe('');
+	expect(el('name').value).toBe('Ann Example');
+	document.body.innerHTML = `<form action="http://shop.test/pay">
+		<input name="action" value="https://shop.test/" />
+		<input id="num" autocomplete="cc-number" />
+	</form>`;
+	expect(secure(el('num'))).toBe(false);
+	document.body.innerHTML = `<form action="/pay"><input id="num" /></form>`;
+	expect(secure(el('num'))).toBe(true);
+	document.body.innerHTML = `<input id="num" />`;
+	expect(secure(el('num'))).toBe(true);
+});
+
 test('the expiry in one field, as the field asks for it', () => {
 	const at = (attrs: string) => expiry(input(attrs), 'ccExp', '2027-03');
 	expect(at('')).toBe('03/27');
@@ -305,6 +402,11 @@ test('the expiry in one field, as the field asks for it', () => {
 	expect(at('maxlength="4"')).toBe('0327');
 	expect(at('maxlength="5"')).toBe('03/27');
 	expect(at('maxlength="7"')).toBe('03/2027');
+	expect(at('placeholder="MM / YY" maxlength="7"')).toBe('03 / 27');
+	// A placeholder the field's limit or pattern does not take.
+	expect(at('placeholder="MM/YY" maxlength="4"')).toBe('0327');
+	expect(at('placeholder="MM/YYYY" maxlength="5"')).toBe('03/27');
+	expect(at('placeholder="MM/YY" pattern="\\d{2}/\\d{4}"')).toBe('03/2027');
 	expect(at('pattern="\\d{2}/\\d{4}"')).toBe('03/2027');
 	expect(at('pattern="\\d{4}"')).toBe('0327');
 	expect(at('pattern="\\d{2} / \\d{2}"')).toBe('03 / 27');
@@ -409,16 +511,36 @@ test('nothing is filled until the user picks a card; then the card goes in, aske
 		type: 'wirevault:fill',
 		id: 'visa',
 		kind: 'card',
+		slots: ['ccNumber', 'ccExp', 'ccCsc'],
 	});
 	expect(el('num').value).toBe('4111111111111111');
 	expect(el('exp').value).toBe('03 / 27');
 	expect(el('csc').value).toBe('123');
+	// Counted as used once it went in.
+	expect(sent.at(-1)).toEqual({
+		type: 'wirevault:used',
+		id: 'visa',
+		kind: 'card',
+	});
 });
 
-test('the shortcut fills the only card right away; a refused fill puts nothing in', async () => {
-	document.body.innerHTML = CHECKOUT;
+test('the shortcut opens the list even for the only card, also when the page moved the focus there; a refused fill puts nothing in', async () => {
+	document.body.innerHTML = `<form>
+		<input id="user" autocomplete="username" data-top="300" />
+		<input id="pass" type="password" data-top="330" />
+	</form>${CHECKOUT}`;
 	await settle();
+	el('user').focus();
+	// The page sees the shortcut's keys first and moves the focus.
+	addEventListener('keydown', () => el('num').focus(), { once: true });
+	dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' }));
 	void shortcut();
+	await flush();
+	expect(sent).toContainEqual({ type: 'wirevault:candidates', kind: 'card' });
+	expect(menu.list).toHaveBeenCalled();
+	expect(sent.map((m) => m.type)).not.toContain('wirevault:fill');
+	for (const id of ['num', 'exp', 'csc']) expect(el(id).value).toBe('');
+	events.pick!('visa');
 	await flush();
 	expect(el('num').value).toBe('4111111111111111');
 
@@ -453,4 +575,27 @@ test('an address that asks first (the background says the page is http): the sho
 	expect(sent.map((m) => m.type)).not.toContain('wirevault:fill');
 	expect(menu.list).toHaveBeenCalled();
 	expect(el('g').value).toBe('');
+});
+
+test('the shortcut opens the list for the only address too, and nothing counts as used when nothing went in', async () => {
+	document.body.innerHTML = `<form>
+		<input id="g" autocomplete="given-name" data-top="0" />
+		<input id="f" autocomplete="family-name" data-top="30" />
+	</form>`;
+	await settle();
+	replies['wirevault:candidates'] = {
+		state: 'unlocked',
+		candidates: [
+			{ id: 'home', title: 'Home', user: 'Ann', downgrade: false },
+		],
+	};
+	replies['wirevault:fill'] = {};
+	void shortcut();
+	await flush();
+	expect(menu.list).toHaveBeenCalled();
+	expect(sent.map((m) => m.type)).not.toContain('wirevault:fill');
+	events.pick!('home');
+	await flush();
+	expect(sent.map((m) => m.type)).toContain('wirevault:fill');
+	expect(sent.map((m) => m.type)).not.toContain('wirevault:used');
 });

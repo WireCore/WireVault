@@ -9,6 +9,7 @@ import {
 	copyCode,
 	fillFrame,
 	fillWallet,
+	markUsed,
 } from '@@/utils/autofill';
 import { forget, ownFrame, pagesOf, remember } from '@@/utils/candidates';
 import { CLIPBOARD, clearClipboard } from '@@/utils/clipboard';
@@ -282,10 +283,11 @@ export default defineBackground(() => {
 			void receiveConnect(msg, sender).then(reply);
 			return true;
 		}
-		const { id, code, kind } = msg as {
+		const { id, code, kind, slots } = msg as {
 			id?: unknown;
 			code?: unknown;
 			kind?: unknown;
+			slots?: unknown;
 		};
 		// A card or address form (`kind`), else a sign-in form.
 		if (type === 'wirevault:candidates') {
@@ -299,10 +301,14 @@ export default defineBackground(() => {
 		if (type === 'wirevault:fill') {
 			void (
 				isWalletKind(kind)
-					? fillWallet(sender, kind, id)
+					? fillWallet(sender, kind, id, slots)
 					: fillFrame(sender, id, code === true)
 			).then(reply);
 			return true;
+		}
+		if (type === 'wirevault:used') {
+			if (isWalletKind(kind)) void markUsed(sender, kind, id);
+			return false;
 		}
 		if (type === 'wirevault:copy-code') {
 			void copyCode(sender, id).then(reply);
