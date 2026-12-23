@@ -12,6 +12,7 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
+	import SiemWebhooks from '../components/settings/SiemWebhooks.vue';
 	import * as adminApi from '@wirevault/client/lib/adminApi';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useSessionStore } from '@wirevault/client/stores/session';
@@ -332,5 +333,7 @@
 				</li>
 			</ul>
 		</section>
+
+		<SiemWebhooks />
 	</main>
 </template>
