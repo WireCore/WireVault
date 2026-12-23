@@ -15,6 +15,7 @@
 		NativeSelect,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
+	import BulkBar from '../components/vault/BulkBar.vue';
 	import CollectionDialog from '../components/vault/CollectionDialog.vue';
 	import FolderDialog from '../components/vault/FolderDialog.vue';
 	import ItemEditor from '../components/vault/ItemEditor.vue';
@@ -84,6 +85,12 @@
 	}>({ mode: 'new', open: false, scope: { kind: 'user' } });
 	const shareOpen = ref(false);
 	const navOpen = ref(false);
+	// Multi-selection of the list; none in the trash and "shared with me".
+	const picked = ref<string[]>([]);
+	const bulk = ref<InstanceType<typeof BulkBar>>();
+	const selectable = computed(
+		() => filter.value.kind !== 'trash' && filter.value.kind !== 'shared'
+	);
 	// The item in the editor: a new draft or the selected item.
 	const editing = ref<DecryptedItem | null>(null);
 	const editor = ref<InstanceType<typeof ItemEditor>>();
@@ -147,6 +154,23 @@
 			items.shared
 		)
 	);
+	// Only what the list shows counts as picked.
+	const pickedVisible = computed(() => {
+		const shown = new Set(entries.value.map((e) => e.id));
+		return picked.value.filter((id) => shown.has(id));
+	});
+	// Dragged entries dropped onto a folder or vault of the sidebar.
+	function dropped(
+		target: { kind: 'folder' | 'vault'; id: string },
+		ids: string[]
+	) {
+		void bulk.value?.apply(
+			target.kind === 'folder'
+				? { kind: 'folder', folderId: target.id }
+				: { kind: 'vault', vaultId: target.id },
+			ids
+		);
+	}
 	// A broken item has no title to filter on: it shows with all items (or
 	// the trash, if it is there) only.
 	const unreadable = computed(() => {
@@ -349,6 +373,7 @@
 
 	function choose(next: Filter) {
 		filter.value = next;
+		picked.value = [];
 		actionError.value = '';
 		partial.value = false;
 		navOpen.value = false;
@@ -402,6 +427,7 @@
 				:vaults="items.vaults"
 				:orgs="orgs.orgs.filter((o) => !orgs.locked.includes(o.id))"
 				@select="choose"
+				@drop="dropped"
 				@folder="folderAction"
 				@create-vault="
 					vaultDialog = { mode: 'new', open: true, orgId: $event }
@@ -538,12 +564,15 @@
 				<p v-if="!entries.length && !unreadable.length">
 					{{ t('vault.empty') }}
 				</p>
+				<BulkBar v-if="selectable" ref="bulk" :ids="pickedVisible" />
 				<ItemList
+					:picked="selectable ? pickedVisible : undefined"
 					:entries="entries"
 					:unreadable="unreadable"
 					:trashed="filter.kind === 'trash'"
 					:selected="selected?.id"
 					:origin="filter.kind === 'shared'"
+					@update:picked="picked = $event"
 					@trash="unreadableAction('trash', $event)"
 					@purge="unreadableAction('purge', $event)"
 				/>

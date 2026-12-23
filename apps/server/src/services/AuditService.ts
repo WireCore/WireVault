@@ -68,6 +68,7 @@ export type AuditAction =
 	| 'item.grant.update'
 	| 'item.grant.delete'
 	| 'item.rotate'
+	| 'item.move'
 	| 'send.create'
 	| 'send.open'
 	| 'send.delete'

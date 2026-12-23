@@ -92,6 +92,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/HealthView.vue'),
 			},
 			{
+				path: '/duplicates',
+				name: 'duplicates',
+				component: () => import('./views/DuplicatesView.vue'),
+			},
+			{
 				path: '/transfer',
 				name: 'transfer',
 				component: () => import('./views/TransferView.vue'),
