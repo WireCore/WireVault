@@ -398,6 +398,23 @@ export const trashItem = (id: string, revision: number) =>
 export const restoreItem = (id: string, revision: number) =>
 	post<Revision>(`/api/v1/items/${enc(id)}/restore`, revision);
 
+/// Moves the item to vault `vaultId`: its item key wrapped for that vault.
+export const moveItem = (
+	id: string,
+	revision: number,
+	body: {
+		vaultId: string;
+		itemKey: string;
+		itemKeyVersion: number;
+		vaultKeyVersion: number;
+	}
+) =>
+	apiFetch<Revision>(`/api/v1/items/${enc(id)}/move`, {
+		method: 'POST',
+		ifMatch: revision,
+		body,
+	});
+
 export const purgeItem = (id: string, revision: number) =>
 	remove(`/api/v1/items/${enc(id)}`, revision);
 

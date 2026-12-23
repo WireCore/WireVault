@@ -71,6 +71,7 @@ const api = vi.hoisted(() => ({
 	updateItem: vi.fn(),
 	trashItem: vi.fn(),
 	restoreItem: vi.fn(),
+	moveItem: vi.fn(),
 	purgeItem: vi.fn(),
 	putMeta: vi.fn(),
 	createFolder: vi.fn(),
@@ -425,6 +426,70 @@ test('trash and restore use the stored revision; purge forgets the item', async 
 	await items.emptyTrash();
 	expect(api.purgeItem).toHaveBeenCalledWith('a', 2);
 	expect(items.items.size).toBe(0);
+});
+
+test('moveToVault seals only the item key for the target vault and keeps it; a newer revision is retried once', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(
+		syncOf({
+			vaults: [
+				vaultDto,
+				{
+					...vaultDto,
+					id: 'v2',
+					keyVersion: 3,
+					grant: { envelope: 'grant', keyVersion: 3 },
+				},
+			],
+			items: [itemDto('a'), itemDto('b', { revision: 4 })],
+		})
+	);
+	await items.load();
+	crypto.unwrapVaultKey.mockClear();
+	crypto.sealItem.mockClear();
+	api.moveItem.mockResolvedValue({ revision: 2 });
+	await items.moveToVault('a', 'v2');
+	expect(crypto.sealItemKey).toHaveBeenLastCalledWith(
+		60,
+		expect.any(Number),
+		'v2',
+		3
+	);
+	expect(api.moveItem).toHaveBeenCalledWith('a', 1, {
+		vaultId: 'v2',
+		itemKey: 'wv1.xc20p.k.k',
+		itemKeyVersion: 1,
+		vaultKeyVersion: 3,
+	});
+	// Data is not sealed again.
+	expect(crypto.sealItem).not.toHaveBeenCalled();
+	expect(items.items.get('a')).toMatchObject({ vaultId: 'v2', revision: 2 });
+
+	// Changed elsewhere, same item key: once more at the new revision.
+	api.moveItem
+		.mockRejectedValueOnce(
+			apiError('S-CF', 409, { current: itemDto('b', { revision: 5 }) })
+		)
+		.mockResolvedValueOnce({ revision: 6 });
+	await items.moveToVault('b', 'v2');
+	expect(api.moveItem).toHaveBeenLastCalledWith('b', 5, expect.anything());
+	expect(items.items.get('b')).toMatchObject({ vaultId: 'v2', revision: 6 });
+
+	// A new item key meanwhile: the wrap is stale, the 409 goes up.
+	api.moveItem.mockReset();
+	api.moveItem.mockRejectedValueOnce(
+		apiError('S-CF', 409, {
+			current: itemDto('b', { revision: 7, itemKeyVersion: 2 }),
+		})
+	);
+	await expect(items.moveToVault('b', 'v1')).rejects.toThrow('S-CF');
+	expect(api.moveItem).toHaveBeenCalledTimes(1);
+	expect(items.items.get('b')?.vaultId).toBe('v2');
+	// Into its own vault: nothing goes out.
+	await expect(items.moveToVault('a', 'v2')).rejects.toThrow(
+		'ITEM_NOT_FOUND'
+	);
+	expect(api.moveItem).toHaveBeenCalledTimes(1);
 });
 
 test('history returns nothing decrypted when the vault locks while it loads', async () => {
