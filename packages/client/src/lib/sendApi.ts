@@ -2,6 +2,7 @@ import { v4 } from 'uuid';
 import type { CryptoApi } from '../crypto/cryptoApi';
 import { openStream, sealStream } from './attachmentApi';
 import { ApiError } from './errors';
+import { safeFileName } from './fileName';
 import { apiFetch, apiStream, apiUrl } from './http';
 import { unreachable } from './offlineCache';
 import { fromB64, toB64 } from './vaultApi';
@@ -159,7 +160,8 @@ export async function openMeta(
 	return {
 		kind: m.kind === 'file' || m.kind === 'text' ? m.kind : undefined,
 		title: text(m.title),
-		name: text(m.name),
+		// The submitter or sender chose it: shown and saved as a file name.
+		name: typeof m.name === 'string' ? safeFileName(m.name) : undefined,
 		type: text(m.type),
 	};
 }

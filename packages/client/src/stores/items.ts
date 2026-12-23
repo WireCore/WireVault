@@ -6,6 +6,7 @@ import { translate } from '../i18n';
 import * as attachmentApi from '../lib/attachmentApi';
 import { downloadOpened } from '../lib/attachmentDownload';
 import { ApiError, errorCode } from '../lib/errors';
+import { safeFileName } from '../lib/fileName';
 import { unreachable } from '../lib/offlineCache';
 import {
 	pendingStore,
@@ -231,7 +232,7 @@ export const openAttachments = (
 				return {
 					id: a.id,
 					createdAt: a.createdAt,
-					name: meta.name,
+					name: safeFileName(meta.name),
 					size: meta.size,
 					mime: meta.mime,
 					sealed,
@@ -2090,6 +2091,7 @@ export const useItemsStore = defineStore('items', () => {
 		name: string,
 		progress?: UploadProgress
 	) {
+		name = safeFileName(name);
 		const mine = epoch;
 		const alive = () => {
 			if (mine !== epoch) throw new Error('LOCKED');

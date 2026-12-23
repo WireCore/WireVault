@@ -26,10 +26,11 @@ import {
 } from '@wirevault/client/lib/attachmentApi';
 import { reportExport } from '@wirevault/client/lib/auditApi';
 import { errorCode } from '@wirevault/client/lib/errors';
+import { safeFileName } from '@wirevault/client/lib/fileName';
 import { uuidv7 } from '@wirevault/client/lib/uuid';
 import * as api from '@wirevault/client/lib/vaultApi';
 import type { ImportItem } from '@wirevault/client/lib/vaultApi';
-import { attachmentName, guessMime } from './importFiles';
+import { guessMime } from './importFiles';
 import { writeZip } from './zip';
 
 const MIB = 1024 * 1024;
@@ -120,7 +121,7 @@ export function saveFile(name: string, file: Blob) {
 	const url = URL.createObjectURL(file);
 	const link = document.createElement('a');
 	link.href = url;
-	link.download = name;
+	link.download = safeFileName(name, 'download');
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -716,7 +717,7 @@ export async function runImport(
 			}
 		for (const [n, f] of loose.entries()) {
 			guard();
-			const name = attachmentName(f.name);
+			const name = safeFileName(f.name);
 			if (n >= MAX_ATTACHMENTS)
 				warn(index, 'ATTACHMENT_NOT_IMPORTED', name);
 			else
