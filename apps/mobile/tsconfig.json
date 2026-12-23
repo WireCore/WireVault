@@ -1,21 +1,17 @@
 {
 	"$schema": "https://json.schemastore.org/tsconfig",
+	"extends": "expo/tsconfig.base.json",
 	"compilerOptions": {
-		"target": "ESNext",
-		"module": "ESNext",
-		"moduleResolution": "Bundler",
-		"lib": ["ESNext", "DOM"],
-		"jsx": "react-jsx",
-		"types": ["node"],
 		"strict": true,
 		"noUnusedLocals": true,
 		"isolatedModules": true,
 		"verbatimModuleSyntax": true,
-		"skipLibCheck": true,
-		"noEmit": true,
-		// The generated modules/core/src/index.tsx imports the player
-		// @ubjs/react-native, which only the app installs (Task 5).
-		"noUncheckedSideEffectImports": false
+		"types": ["node", "uniwind/types"]
 	},
-	"include": ["src/**/*", "modules/core/src/**/*"]
+	"include": [
+		"src",
+		"modules/core/src",
+		"uniwind-types.d.ts",
+		"vitest.config.mts"
+	]
 }
