@@ -240,7 +240,8 @@ test('signing out ends the WireCloud session; signed in again, the woken member 
 	await expect(a.getByTestId(`suspended-${orgId}`)).toContainText(
 		'read-only until'
 	);
-	await a.getByRole('button', { name: 'Sign out' }).click();
+	await a.getByTestId('account-menu').click();
+	await a.getByRole('menuitem', { name: 'Sign out' }).click();
 	// A short ID token: the GET address (a long one is posted).
 	await expect(a).toHaveURL(
 		new RegExp(`^${FAKE}/api/auth/oauth2/end-session\\?id_token_hint=`)

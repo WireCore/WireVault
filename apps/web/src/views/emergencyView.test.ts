@@ -34,7 +34,7 @@ vi.mock('@wirevault/client/lib/keysApi', async (original) => ({
 import EmergencyView from './EmergencyView.vue';
 import EmergencyVaultView from './EmergencyVaultView.vue';
 import MembershipRecovery from '../components/org/MembershipRecovery.vue';
-import Sidebar from '../components/vault/Sidebar.vue';
+import AppSidebar from '../components/layout/AppSidebar.vue';
 import type {
 	OwnedContactDto,
 	TrustedContactDto,
@@ -356,15 +356,7 @@ test('the sidebar shows vaults of emergency access in their own area, never amon
 	emergency.vaults = [
 		{ id: 'ev', name: 'Their vault', contactId: 't1', ownerName: 'Ann' },
 	];
-	const w = mountView(Sidebar, {
-		filter: { kind: 'all' },
-		folders: [],
-		tags: [],
-		customTypes: [],
-		admin: false,
-		vaults: useItemsStore().vaults,
-		orgs: [],
-	});
+	const w = mountView(AppSidebar);
 	await flushPromises();
 	expect(w.get('[data-testid=group-private]').text()).not.toContain(
 		'Their vault'

@@ -52,7 +52,10 @@ test('first account becomes admin, sets a master password, saves recovery codes 
 	await shot(page, 'recovery-codes');
 	recoveryCodes = await readCodesAndContinue(page);
 
+	// The account menu of the header names the account.
+	await page.getByTestId('account-menu').click();
 	await expect(page.getByText(`Signed in as ${ADMIN}`)).toBeVisible();
+	await page.keyboard.press('Escape');
 	await expect(
 		page.getByRole('link', { name: 'Administration' })
 	).toBeVisible();

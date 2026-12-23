@@ -128,6 +128,12 @@ async function open(path: string) {
 	await router.push(path);
 	await flushPromises();
 }
+// jsdom has none; the account menu's positioning asks for it.
+globalThis.ResizeObserver ??= class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
 const text = () => document.body.textContent ?? '';
 const has = (id: string) =>
 	!!document.body.querySelector(`[data-testid="${id}"]`);
@@ -135,6 +141,16 @@ const button = (label: string) =>
 	[...document.body.querySelectorAll('button')].find(
 		(b) => b.textContent?.trim() === label
 	)!;
+// "Trennen" sits in the account menu of the header.
+async function disconnectFromMenu() {
+	document.body
+		.querySelector<HTMLElement>('[data-testid="account-menu"]')!
+		.click();
+	await flushPromises();
+	[...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+		.find((i) => i.textContent?.trim() === 'Trennen')!
+		.click();
+}
 const cookieCalls = () => requests.filter((r) => r.includes('/api/auth'));
 const opened = () =>
 	rust.filter((c) => c.cmd === 'open_web_app').map((c) => c.args);
@@ -339,7 +355,7 @@ test('the vault page offers "Trennen", not the web app\'s "Abmelden"; with edits
 	expect(text()).not.toContain('Abmelden');
 	idb.set(QUEUE, [waiting]);
 
-	button('Trennen').click();
+	await disconnectFromMenu();
 	await flushPromises();
 	expect(text()).toContain('Ausstehende Änderungen verwerfen und trennen?');
 	button('Abbrechen').click();
@@ -348,7 +364,7 @@ test('the vault page offers "Trennen", not the web app\'s "Abmelden"; with edits
 	expect(idb.get(QUEUE)).toEqual([waiting]);
 	expect(requests).not.toContain(`DELETE ${SERVER}/api/v1/sessions/s1`);
 
-	button('Trennen').click();
+	await disconnectFromMenu();
 	await flushPromises();
 	button('Verwerfen und trennen').click();
 	await flushPromises();
