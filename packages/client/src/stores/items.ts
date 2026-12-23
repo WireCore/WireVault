@@ -1504,8 +1504,9 @@ export const useItemsStore = defineStore('items', () => {
 	/// Moves item `id` of an own vault to vault `vaultId`: its item key is
 	/// sealed for that vault's write key, nothing else is sealed again (the
 	/// server checks both rights, docs/CLIENT.md "Moving an item"). A change
-	/// of the item meanwhile (409 S-CF) is retried once at its new revision,
-	/// as long as the item key is the same.
+	/// of the item meanwhile (409 S-CF): the newer version is stored, then the
+	/// move goes once more at its revision, as long as the item key is the
+	/// same.
 	async function moveToVault(id: string, vaultId: string) {
 		const mine = epoch;
 		const entry = current(id);
@@ -1536,10 +1537,23 @@ export const useItemsStore = defineStore('items', () => {
 				?.current;
 			if (
 				errorCode(error) !== 'S-CF' ||
-				!now ||
+				!now?.data ||
 				now.itemKeyVersion !== key.version
 			)
 				throw error;
+			// The newer version replaces the stored one first, as in `save`:
+			// no old content may carry the new revision.
+			const theirs = toDecrypted(
+				now,
+				await crypto.openItem(
+					key.handle,
+					now.data,
+					id,
+					now.itemKeyVersion,
+					now.schemaVersion
+				)
+			);
+			if (mine === epoch) items.value.set(id, theirs);
 			result = await send(now.revision);
 		}
 		if (mine !== epoch) return;
