@@ -2,51 +2,107 @@
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
+		RouterLink,
+		useRoute,
+		useRouter,
+		type RouteLocationRaw,
+	} from 'vue-router';
+	import {
+		Copy,
+		ArrowLeftRight,
+		Building2,
+		Folder as FolderIcon,
+		Layers,
+		LifeBuoy,
+		Lock,
+		Library,
+		Plus,
+		Send,
+		Settings,
+		ShieldCheck,
+		ShieldUser,
+		Star,
+		Trash2,
+		Users,
+		Vault,
+	} from '@lucide/vue';
+	import {
 		Button,
+		IconButton,
 		SidebarNav,
 		Tree,
 		type SidebarNavItem,
 		type TreeNode,
 	} from '@wirecore/wirelayer-vue';
-	import type { Folder, VaultInfo } from '@wirevault/client/stores/items';
+	import WvLogo from '@wirevault/ui/Logo.vue';
+	import type { VaultInfo } from '@wirevault/client/stores/items';
 	import type { OrgInfo } from '@wirevault/client/stores/orgs';
-	import type { Filter } from './model';
+	import type { Filter } from '../vault/model';
 	import { BUILTIN_TYPES } from '@wirevault/ui/itemTypes';
-	import RotationStatus from './RotationStatus.vue';
-	import { DRAG_TYPE, droppedIds } from './selection';
+	import RotationStatus from '../vault/RotationStatus.vue';
+	import { DRAG_TYPE, droppedIds } from '../vault/selection';
 	import {
 		useDataStore,
 		type DataScope,
 	} from '@wirevault/client/stores/data';
+	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useRotationStore } from '@wirevault/client/stores/rotation';
 	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useSessionStore } from '@wirevault/client/stores/session';
+	import { useNavStore } from './nav';
 
-	// The file name is fixed by the plan; the rule wants two words.
-	defineOptions({ name: 'VaultSidebar' });
-
-	const props = defineProps<{
-		filter: Filter;
-		folders: Folder[];
-		tags: string[];
-		// `t:<id>` types of the items, with their template's name.
-		customTypes: { value: string; label: string }[];
-		admin: boolean;
-		vaults: VaultInfo[];
-		orgs: OrgInfo[];
-	}>();
 	const emit = defineEmits<{
-		select: [filter: Filter];
 		folder: [action: 'new' | 'rename' | 'move' | 'delete'];
 		createVault: [orgId: string];
 		collection: [action: 'new' | 'rename' | 'delete', scope: DataScope];
 		drop: [target: { kind: 'folder' | 'vault'; id: string }, ids: string[]];
 	}>();
 	const { t } = useI18n();
+	const route = useRoute();
+	const router = useRouter();
 	const rotation = useRotationStore();
 	const data = useDataStore();
 	const emergency = useEmergencyStore();
+	const items = useItemsStore();
 	const orgStore = useOrgsStore();
+	const session = useSessionStore();
+	const nav = useNavStore();
+	const filter = computed(() => nav.filter);
+
+	const admin = computed(
+		() => session.user?.instanceRole === 'admin' && !session.wirecloud
+	);
+	const folders = computed(() => items.folders);
+	const vaults = computed(() => items.vaults);
+	const orgs = computed(() =>
+		orgStore.orgs.filter((o) => !orgStore.locked.includes(o.id))
+	);
+	const tags = computed(() =>
+		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort()
+	);
+	// Custom types of the items, by template name.
+	const customTypes = computed(() => {
+		const found = new Map<string, string>();
+		for (const e of items.items.values()) {
+			const type = e.item.type;
+			if (!type.startsWith('t:') || e.deletedAt) continue;
+			const name = data.templateFor(type, e.vaultId)?.name;
+			if (name || !found.has(type))
+				found.set(type, name ?? t('types.unknown'));
+		}
+		return [...found]
+			.map(([value, label]) => ({ value, label }))
+			.sort((a, b) => a.label.localeCompare(b.label));
+	});
+
+	// Chosen on another page: the vault opens with it.
+	function select(next: Filter) {
+		nav.filter = next;
+		if (route.name !== 'home' && route.name !== 'item')
+			void router.push({ name: 'home' });
+	}
+
 	// Other accounts' vaults through emergency access: their own area per
 	// owner, never among the own vaults.
 	const emergencyGroups = computed(() => {
@@ -71,17 +127,22 @@
 
 	const key = (f: Filter) => `#${f.kind}:${'value' in f ? f.value : ''}`;
 	const filters = new Map<string, Filter>();
-	const link = (label: string, f: Filter): SidebarNavItem => {
+	const link = (
+		label: string,
+		f: Filter,
+		icon?: SidebarNavItem['icon']
+	): SidebarNavItem => {
 		filters.set(key(f), f);
-		return { label, href: key(f) };
+		return { label, href: key(f), icon };
 	};
 
-	const items = computed<SidebarNavItem[]>(() => {
+	const filterItems = computed<SidebarNavItem[]>(() => {
 		filters.clear();
 		return [
-			link(t('vault.filterAll'), { kind: 'all' }),
-			link(t('vault.filterFavorites'), { kind: 'favorites' }),
-			link(t('vault.filterShared'), { kind: 'shared' }),
+			link(t('vault.filterAll'), { kind: 'all' }, Layers),
+			link(t('vault.filterFavorites'), { kind: 'favorites' }, Star),
+			link(t('vault.filterShared'), { kind: 'shared' }, Users),
+			link(t('vault.filterTrash'), { kind: 'trash' }, Trash2),
 			{
 				label: t('vault.sectionTypes'),
 				children: [
@@ -89,28 +150,59 @@
 						value,
 						label: t(`templates.${value}.name`),
 					})),
-					...props.customTypes,
+					...customTypes.value,
 				].map(({ value, label }) =>
 					link(label, { kind: 'type', value })
 				),
 			},
-			...(props.tags.length
+			...(tags.value.length
 				? [
 						{
 							label: t('vault.sectionTags'),
-							children: props.tags.map((tag) =>
+							children: tags.value.map((tag) =>
 								link(tag, { kind: 'tag', value: tag })
 							),
 						},
 					]
 				: []),
-			link(t('vault.filterTrash'), { kind: 'trash' }),
 		];
 	});
 
+	// The pages below the vault: those of the boards first, then the ones
+	// without (duplicates, transfer, administration).
+	const pageItems = computed<SidebarNavItem[]>(() => [
+		{ label: t('health.nav'), to: { name: 'health' }, icon: ShieldCheck },
+		{ label: t('send.nav'), to: { name: 'sends' }, icon: Send },
+		// Paths: routers without the page (tests) only warn.
+		{ label: t('orgs.nav'), to: '/orgs', icon: Building2 },
+		{ label: t('emergency.nav'), to: '/emergency', icon: LifeBuoy },
+		{ label: t('duplicates.nav'), to: '/duplicates', icon: Copy },
+		{
+			label: t('transfer.nav'),
+			to: { name: 'transfer' },
+			icon: ArrowLeftRight,
+		},
+		{ label: t('home.settings'), to: { name: 'settings' }, icon: Settings },
+		...(admin.value
+			? [
+					{
+						label: t('home.admin'),
+						to: { name: 'admin' },
+						icon: ShieldUser,
+					},
+				]
+			: []),
+	]);
+	// The page or one below it (`/orgs/:id` under Organisations).
+	function currentPage(item: SidebarNavItem) {
+		if (!item.to) return false;
+		const path = router.resolve(item.to as RouteLocationRaw).path;
+		return route.path === path || route.path.startsWith(`${path}/`);
+	}
+
 	const nodes = computed(() => {
 		const build = (parent: string | null): TreeNode[] =>
-			props.folders
+			folders.value
 				.filter((f) => f.parentId === parent)
 				.sort((a, b) => a.name.localeCompare(b.name))
 				.map((f) => ({
@@ -126,18 +218,18 @@
 		{
 			id: 'private',
 			name: t('vault.groupPrivate'),
-			vaults: props.vaults.filter((v) => !v.orgId),
+			vaults: vaults.value.filter((v) => !v.orgId),
 			org: undefined,
 		},
-		...props.orgs.map((o) => ({
+		...orgs.value.map((o) => ({
 			id: o.id,
 			name: o.name,
-			vaults: props.vaults.filter((v) => v.orgId === o.id),
+			vaults: vaults.value.filter((v) => v.orgId === o.id),
 			org: o,
 		})),
 	]);
 	const isVault = (id: string) =>
-		props.filter.kind === 'vault' && props.filter.value === id;
+		filter.value.kind === 'vault' && filter.value.value === id;
 	// Whatever keeps the org from showing vaults, as a text; null: it is ready.
 	const waiting = (o: OrgInfo) =>
 		orgStore.recoveryNeeded.includes(o.id)
@@ -157,7 +249,7 @@
 				scope: { kind: 'user' } as DataScope,
 				ready: true,
 			},
-			...props.orgs.map((o) => ({
+			...orgs.value.map((o) => ({
 				id: o.id,
 				name: o.name,
 				scope: { kind: 'org' as const, orgId: o.id },
@@ -172,7 +264,7 @@
 			.filter((g) => g.entries.length || g.canEdit)
 	);
 	const isCollection = (id: string) =>
-		props.filter.kind === 'collection' && props.filter.id === id;
+		filter.value.kind === 'collection' && filter.value.id === id;
 
 	// Entries of the list dragged onto a folder or a vault (the bulk bar
 	// skips what the vault does not take).
@@ -191,30 +283,61 @@
 	const pick = (item: SidebarNavItem, event: MouseEvent) => {
 		event.preventDefault();
 		const f = item.href && filters.get(item.href);
-		if (f) emit('select', f);
+		if (f) select(f);
 	};
+	// A row of the sidebar: a text button like the SidebarNav's links.
+	const row = (current: boolean) => [
+		'h-9 w-full justify-start gap-2.5 px-2.5 text-sm font-normal',
+		current && 'bg-line font-semibold',
+	];
 </script>
 
 <template>
-	<div class="flex flex-col gap-4 p-2">
+	<div class="flex min-h-full flex-col gap-1 p-3">
 		<SidebarNav
-			:items="items"
+			:items="filterItems"
 			:label="t('vault.navLabel')"
 			:is-current="(i) => i.href === key(filter)"
 			@navigate="pick"
-		/>
-		<section class="flex flex-col gap-2 px-3">
-			<h2 class="text-sm font-semibold">
+		>
+			<template #header>
+				<RouterLink
+					:to="{ name: 'home' }"
+					class="mb-2 flex h-9 items-center gap-2.5 px-2"
+				>
+					<WvLogo :size="32" />
+					<span class="text-base font-bold tracking-tight">{{
+						t('app.name')
+					}}</span>
+				</RouterLink>
+			</template>
+		</SidebarNav>
+		<section class="flex flex-col gap-0.5">
+			<h2
+				class="flex h-7 items-center px-2.5 pt-2 text-xs font-semibold text-muted"
+			>
 				{{ t('vault.sectionVaults') }}
 			</h2>
 			<div
 				v-for="group in groups"
 				:key="group.id"
 				:data-testid="`group-${group.id}`"
-				class="flex flex-col gap-1"
+				class="flex flex-col gap-0.5"
 			>
-				<h3 class="text-sm">{{ group.name }}</h3>
-				<p v-if="group.org && waiting(group.org)" class="text-sm">
+				<h3
+					v-if="group.org"
+					class="flex h-9 items-center gap-2.5 px-2.5 text-sm"
+					:title="group.name"
+				>
+					<Building2
+						class="size-4 shrink-0 text-muted"
+						aria-hidden="true"
+					/><span class="truncate">{{ group.name }}</span>
+				</h3>
+				<p
+					v-if="group.org && waiting(group.org)"
+					class="px-2.5 text-xs text-muted"
+				>
 					{{ waiting(group.org) }}
 				</p>
 				<RotationStatus
@@ -222,26 +345,32 @@
 					:id="group.org.id"
 					kind="org"
 					:stale="!!group.org.orgKey?.stale"
+					class="px-2.5"
 				/>
 				<Button
 					v-for="v in group.vaults"
 					:key="v.id"
 					size="sm"
-					variant="secondary"
+					variant="text"
+					:leading-icon="group.org ? Vault : Lock"
+					:class="[...row(isVault(v.id)), group.org && 'ps-7']"
+					:title="v.name"
 					:data-testid="`vault-${v.id}`"
 					:aria-pressed="isVault(v.id)"
-					@click="emit('select', { kind: 'vault', value: v.id })"
+					@click="select({ kind: 'vault', value: v.id })"
 					@dragover="over"
 					@drop="drop($event, 'vault', v.id)"
-					>{{ v.name
-					}}<template v-if="rotating(v)">
-						(<RotationStatus
-							:id="v.id"
-							kind="vault"
-							:rotating="!!v.rotating"
-						/>)</template
-					><template v-else-if="v.keyStale">
-						({{ t('vault.rotationRecommended') }})</template
+					><span class="min-w-0 truncate"
+						>{{ v.name
+						}}<template v-if="rotating(v)">
+							(<RotationStatus
+								:id="v.id"
+								kind="vault"
+								:rotating="!!v.rotating"
+							/>)</template
+						><template v-else-if="v.keyStale">
+							({{ t('vault.rotationRecommended') }})</template
+						></span
 					></Button
 				>
 				<!-- As the server allows it: any member with a membership key,
@@ -254,6 +383,9 @@
 						!group.org.wirecloud?.suspended
 					"
 					size="sm"
+					variant="text"
+					:leading-icon="Plus"
+					:class="[...row(false), 'ps-7 text-muted']"
 					:data-testid="`vault-new-${group.id}`"
 					@click="emit('createVault', group.id)"
 					>{{ t('vault.newVault') }}</Button
@@ -264,9 +396,11 @@
 			v-for="group in emergencyGroups"
 			:key="group.contactId"
 			:data-testid="`emergency-group-${group.contactId}`"
-			class="flex flex-col gap-1 px-3"
+			class="flex flex-col gap-0.5"
 		>
-			<h2 class="text-sm font-semibold">
+			<h2
+				class="flex h-7 items-center px-2.5 pt-2 text-xs font-semibold text-muted"
+			>
 				{{ t('emergency.section', { name: group.ownerName }) }}
 			</h2>
 			<RouterLink
@@ -277,12 +411,15 @@
 					params: { contactId: group.contactId },
 					query: { vault: v.id },
 				}"
-				class="text-sm"
+				:title="v.name"
+				class="flex h-8 items-center truncate rounded-md px-2.5 text-sm"
 				>{{ v.name }}</RouterLink
 			>
 		</section>
-		<section class="flex flex-col gap-2 px-3">
-			<h2 class="text-sm font-semibold">
+		<section class="flex flex-col gap-0.5">
+			<h2
+				class="flex h-7 items-center px-2.5 pt-2 text-xs font-semibold text-muted"
+			>
 				{{ t('collections.title') }}
 			</h2>
 			<div
@@ -291,28 +428,38 @@
 				:data-testid="`collections-${group.id}`"
 				role="group"
 				:aria-label="group.name"
-				class="flex flex-col gap-1"
+				class="flex flex-col gap-0.5"
 			>
-				<h3 class="text-sm">{{ group.name }}</h3>
+				<h3 class="truncate px-2.5 pt-1 text-sm" :title="group.name">
+					{{ group.name }}
+				</h3>
 				<Button
 					v-for="c in group.entries"
 					:key="c.id"
 					size="sm"
-					variant="secondary"
+					variant="text"
+					:leading-icon="Library"
+					:class="row(isCollection(c.id))"
+					:title="c.def.name"
 					:data-testid="`collection-${c.id}`"
 					:aria-pressed="isCollection(c.id)"
 					@click="
-						emit('select', {
+						select({
 							kind: 'collection',
 							scope: group.scope,
 							id: c.id,
 						})
 					"
-					>{{ c.def.name }}</Button
+					><span class="min-w-0 truncate">{{
+						c.def.name
+					}}</span></Button
 				>
-				<div v-if="group.canEdit" class="flex flex-wrap gap-1">
+				<div v-if="group.canEdit" class="flex flex-wrap gap-1 px-1">
 					<Button
 						size="sm"
+						variant="text"
+						:leading-icon="Plus"
+						class="text-muted"
 						:data-testid="`collection-new-${group.id}`"
 						@click="emit('collection', 'new', group.scope)"
 						>{{ t('collections.new') }}</Button
@@ -324,7 +471,7 @@
 							v-for="action in ['rename', 'delete'] as const"
 							:key="action"
 							size="sm"
-							variant="secondary"
+							variant="text"
 							:data-testid="`collection-${action}`"
 							@click="emit('collection', action, group.scope)"
 							>{{ t(`collections.${action}`) }}</Button
@@ -333,69 +480,65 @@
 				</div>
 			</div>
 		</section>
-		<div>
-			<h2 class="px-3 text-sm font-semibold">
-				{{ t('vault.sectionFolders') }}
-			</h2>
-			<div class="flex flex-wrap gap-1 px-3 py-1">
-				<Button
-					size="sm"
-					variant="secondary"
+		<section class="flex flex-col gap-0.5">
+			<div class="flex h-7 items-center justify-between pt-2 ps-2.5">
+				<h2 class="text-xs font-semibold text-muted">
+					{{ t('vault.sectionFolders') }}
+				</h2>
+				<IconButton
+					size="xs"
+					variant="text"
+					:icon="Plus"
+					:label="t('organize.newFolder')"
 					data-testid="folder-new"
 					@click="emit('folder', 'new')"
-					>{{ t('organize.newFolder') }}</Button
+				/>
+			</div>
+			<div
+				v-if="filter.kind === 'folder'"
+				class="flex flex-wrap gap-1 px-1"
+			>
+				<Button
+					v-for="action in ['rename', 'move', 'delete'] as const"
+					:key="action"
+					size="sm"
+					variant="text"
+					:data-testid="`folder-${action}`"
+					@click="emit('folder', action)"
+					>{{ t(`organize.${action}Folder`) }}</Button
 				>
-				<template v-if="filter.kind === 'folder'">
-					<Button
-						v-for="action in ['rename', 'move', 'delete'] as const"
-						:key="action"
-						size="sm"
-						variant="secondary"
-						:data-testid="`folder-${action}`"
-						@click="emit('folder', action)"
-						>{{ t(`organize.${action}Folder`) }}</Button
-					>
-				</template>
 			</div>
 			<Tree
 				v-if="nodes.length"
 				:items="nodes"
-				:label="t('vault.sectionFolders')"
+				:aria-label="t('vault.sectionFolders')"
 				:selected-value="filter.kind === 'folder' ? [filter.value] : []"
 				@update:selected-value="
 					(ids: string[]) =>
-						ids[0] &&
-						emit('select', { kind: 'folder', value: ids[0] })
+						ids[0] && select({ kind: 'folder', value: ids[0] })
 				"
 			>
 				<template #node="{ node }">
 					<span
 						:data-testid="`folder-drop-${node.id}`"
+						class="flex min-w-0 items-center gap-2"
+						:title="node.label"
 						@dragover="over"
 						@drop="drop($event, 'folder', node.id)"
-						>{{ node.label }}</span
+						><FolderIcon
+							class="size-4 shrink-0 text-muted"
+							aria-hidden="true"
+						/><span class="truncate">{{ node.label }}</span></span
 					>
 				</template>
 			</Tree>
-		</div>
-		<nav class="flex flex-col gap-1 px-3">
-			<RouterLink :to="{ name: 'health' }">{{
-				t('health.nav')
-			}}</RouterLink>
-			<!-- A path: routers without the page (tests) only warn. -->
-			<RouterLink to="/duplicates">{{ t('duplicates.nav') }}</RouterLink>
-			<RouterLink :to="{ name: 'transfer' }">{{
-				t('transfer.nav')
-			}}</RouterLink>
-			<RouterLink :to="{ name: 'sends' }">{{ t('send.nav') }}</RouterLink>
-			<RouterLink to="/orgs">{{ t('orgs.nav') }}</RouterLink>
-			<RouterLink to="/emergency">{{ t('emergency.nav') }}</RouterLink>
-			<RouterLink :to="{ name: 'settings' }">{{
-				t('home.settings')
-			}}</RouterLink>
-			<RouterLink v-if="admin" :to="{ name: 'admin' }">{{
-				t('home.admin')
-			}}</RouterLink>
-		</nav>
+		</section>
+		<SidebarNav
+			class="mt-auto border-t border-line pt-2"
+			:items="pageItems"
+			:label="t('layout.pages')"
+			:link-as="RouterLink"
+			:is-current="currentPage"
+		/>
 	</div>
 </template>

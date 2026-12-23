@@ -1237,5 +1237,16 @@
 		"errors": {
 			"secret": "secret unreadable (BETTER_AUTH_SECRET changed): delete the webhook and add it again"
 		}
+	},
+	"layout": {
+		"search": "Search the vault",
+		"searchLabel": "Search",
+		"pages": "Pages",
+		"account": "Account of {name}",
+		"accountUnknown": "Account",
+		"groupItems": "Items",
+		"groupActions": "Actions",
+		"lockVault": "Lock the vault",
+		"nothingFound": "Nothing found for “{query}”"
 	}
 }

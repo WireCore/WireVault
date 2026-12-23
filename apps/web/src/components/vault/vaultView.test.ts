@@ -115,6 +115,12 @@ async function mountVault(url = '/', locale = 'en', host?: AppHost) {
 }
 const titles = (w: ReturnType<typeof mount>) =>
 	w.findAll('[data-testid=item-title]').map((e) => e.text());
+// The account menu of the header, opened.
+async function accountMenuText(w: ReturnType<typeof mount>) {
+	await w.get('[data-testid=account-menu]').trigger('click');
+	await flushPromises();
+	return document.body.querySelector('[role=menu]')?.textContent ?? '';
+}
 const search = (w: ReturnType<typeof mount>, text: string) =>
 	w.get('input[type=search]').setValue(text);
 
@@ -363,7 +369,7 @@ test('totp shows a code and seconds remaining', async () => {
 
 test('the header and sidebar keep the labels the account tests rely on', async () => {
 	const { wrapper } = await mountVault();
-	expect(wrapper.text()).toContain('Signed in as a@b.c');
+	expect(await accountMenuText(wrapper)).toContain('Signed in as a@b.c');
 	const links = wrapper.findAll('a').map((a) => a.text());
 	expect(links).toContain(en.home.settings);
 	expect(links).toContain(en.home.admin);
@@ -644,10 +650,11 @@ test('signing out goes through the injected host', async () => {
 	const out = vi.fn();
 	useSessionStore().signOut = out;
 	const { wrapper } = await mountVault('/', 'en', host);
-	await wrapper
-		.findAll('button')
-		.find((b) => b.text() === en.home.signOut)!
-		.trigger('click');
+	await wrapper.get('[data-testid=account-menu]').trigger('click');
+	await flushPromises();
+	[...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+		.find((i) => i.textContent?.trim() === en.home.signOut)!
+		.click();
 	await flushPromises();
 	expect(hostSignOut).toHaveBeenCalledOnce();
 	expect(out).not.toHaveBeenCalled();
@@ -655,9 +662,11 @@ test('signing out goes through the injected host', async () => {
 
 test('the header names the account only when its email is known (the desktop app knows only the id)', async () => {
 	const { wrapper } = await mountVault();
-	expect(wrapper.text()).toContain('Signed in as a@b.c');
+	expect(await accountMenuText(wrapper)).toContain('Signed in as a@b.c');
 	wrapper.unmount();
 	useSessionStore().user = { id: 'u1', email: '' };
 	const desktop = await mountVault();
-	expect(desktop.wrapper.text()).not.toContain('Signed in as');
+	expect(await accountMenuText(desktop.wrapper)).not.toContain(
+		'Signed in as'
+	);
 });

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-	import { computed, inject, onMounted, ref, watch } from 'vue';
+	import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+	import { storeToRefs } from 'pinia';
 	import { useI18n } from 'vue-i18n';
 	import {
 		onBeforeRouteLeave,
@@ -9,12 +10,14 @@
 	} from 'vue-router';
 	import {
 		Alert,
-		AppShell,
 		Button,
 		Input,
 		NativeSelect,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
+	import AppFrame from '../components/layout/AppFrame.vue';
+	import AppSidebar from '../components/layout/AppSidebar.vue';
+	import { useNavStore } from '../components/layout/nav';
 	import BulkBar from '../components/vault/BulkBar.vue';
 	import CollectionDialog from '../components/vault/CollectionDialog.vue';
 	import FolderDialog from '../components/vault/FolderDialog.vue';
@@ -27,13 +30,10 @@
 	import ShareDialog from '../components/vault/ShareDialog.vue';
 	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import WireCloudNotices from '../components/vault/WireCloudNotices.vue';
-	import Sidebar from '../components/vault/Sidebar.vue';
-	import { appHostKey, createWebHost } from '../host';
 	import {
 		canWrite,
 		targetVault,
 		visible,
-		type Filter,
 		type Sort,
 	} from '../components/vault/model';
 	import { useErrorText } from '@wirevault/ui/errorText';
@@ -47,19 +47,17 @@
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
-	import { useOrgsStore } from '@wirevault/client/stores/orgs';
-	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 
 	const { t } = useI18n();
 	const route = useRoute();
 	const router = useRouter();
 	const items = useItemsStore();
-	const orgs = useOrgsStore();
-	const session = useSessionStore();
 	const vault = useVaultStore();
 
-	const filter = ref<Filter>({ kind: 'all' });
+	// The sidebar's filter; back to all items when the page is left.
+	const { filter } = storeToRefs(useNavStore());
+	onUnmounted(() => (filter.value = { kind: 'all' }));
 	const query = ref('');
 	const sort = ref<Sort>('name');
 	const errorText = useErrorText();
@@ -84,7 +82,6 @@
 		scope: DataScope;
 	}>({ mode: 'new', open: false, scope: { kind: 'user' } });
 	const shareOpen = ref(false);
-	const navOpen = ref(false);
 	// Multi-selection of the list; none in the trash and "shared with me".
 	const picked = ref<string[]>([]);
 	const bulk = ref<InstanceType<typeof BulkBar>>();
@@ -184,23 +181,6 @@
 	// Trashed items the user may delete for good.
 	const purgeable = computed(() =>
 		entries.value.some((e) => canWrite(items.vaults, e.vaultId))
-	);
-	// Custom types of the items in the list, by template name.
-	const customTypes = computed(() => {
-		const found = new Map<string, string>();
-		for (const e of items.items.values()) {
-			const type = e.item.type;
-			if (!type.startsWith('t:') || e.deletedAt) continue;
-			const name = data.templateFor(type, e.vaultId)?.name;
-			if (name || !found.has(type))
-				found.set(type, name ?? t('types.unknown'));
-		}
-		return [...found]
-			.map(([value, label]) => ({ value, label }))
-			.sort((a, b) => a.label.localeCompare(b.label));
-	});
-	const tags = computed(() =>
-		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort()
 	);
 	const selected = computed(() => {
 		const id = route.params.id;
@@ -371,13 +351,12 @@
 		}
 	}
 
-	function choose(next: Filter) {
-		filter.value = next;
+	// Another filter starts without a selection or an old error.
+	watch(filter, () => {
 		picked.value = [];
 		actionError.value = '';
 		partial.value = false;
-		navOpen.value = false;
-	}
+	});
 
 	// Copying counts as use. It goes into the meta, so the item keeps its revision.
 	function used() {
@@ -389,44 +368,12 @@
 			})
 			.catch(() => {});
 	}
-
-	const host = inject(appHostKey, () => createWebHost(router), true);
-	const signOut = () => host.signOut();
 </script>
 
 <template>
-	<AppShell v-model:navbar-open="navOpen" :navbar-label="t('vault.navLabel')">
-		<template #header>
-			<div
-				class="flex w-full items-center justify-between gap-2 px-4 py-2"
-			>
-				<span class="font-semibold">{{ t('app.name') }}</span>
-				<!-- The desktop app knows the account's id only. -->
-				<span v-if="session.user?.email" class="text-sm">{{
-					t('home.signedInAs', { email: session.user.email })
-				}}</span>
-				<div class="flex gap-2">
-					<Button variant="secondary" @click="vault.lock()">{{
-						t('vault.lock')
-					}}</Button>
-					<Button variant="secondary" @click="signOut">{{
-						t(host.signOutLabel ?? 'home.signOut')
-					}}</Button>
-				</div>
-			</div>
-		</template>
+	<AppFrame>
 		<template #navbar>
-			<Sidebar
-				:filter="filter"
-				:folders="items.folders"
-				:tags="tags"
-				:custom-types="customTypes"
-				:admin="
-					session.user?.instanceRole === 'admin' && !session.wirecloud
-				"
-				:vaults="items.vaults"
-				:orgs="orgs.orgs.filter((o) => !orgs.locked.includes(o.id))"
-				@select="choose"
+			<AppSidebar
 				@drop="dropped"
 				@folder="folderAction"
 				@create-vault="
@@ -617,5 +564,5 @@
 			:folder="folder"
 			:folders="items.folders"
 		/>
-	</AppShell>
+	</AppFrame>
 </template>

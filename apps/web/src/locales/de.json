@@ -1237,5 +1237,16 @@
 		"errors": {
 			"secret": "Geheimnis nicht lesbar (BETTER_AUTH_SECRET geändert): lösche den Webhook und lege ihn neu an"
 		}
+	},
+	"layout": {
+		"search": "Tresor durchsuchen",
+		"searchLabel": "Suchen",
+		"pages": "Seiten",
+		"account": "Konto von {name}",
+		"accountUnknown": "Konto",
+		"groupItems": "Einträge",
+		"groupActions": "Aktionen",
+		"lockVault": "Tresor sperren",
+		"nothingFound": "Nichts zu „{query}“ gefunden"
 	}
 }
