@@ -440,6 +440,24 @@ const postRequest = (who: Who, vaultId: string) =>
 test('suspended: no Sends, Reverse Send requests, emergency invitations or webhooks; deleting and switching off still work', async () => {
 	const { alice, orgId, vaultId: orgVault } = await orgSetup();
 	const own = await created(await privateVault(alice));
+	// An account key: an emergency invitation needs one.
+	const wrap = {
+		kdfSalt: Buffer.alloc(16, 1).toString('base64'),
+		kdfParams: { m: 65536, t: 3, p: 1 },
+		envelope: SEALED,
+	};
+	expect(
+		(
+			await api('POST', '/api/v1/keys/me', alice, {
+				publicKey: pub(5),
+				password: wrap,
+				recovery: Array.from({ length: 8 }, (_, i) => ({
+					...wrap,
+					label: `CODE${i}`,
+				})),
+			})
+		).statusCode
+	).toBe(201);
 	const sendId = randomUUID();
 	expect((await putSend(alice, sendId)).statusCode).toBe(201);
 	const hooks = `/api/v1/orgs/${orgId}/webhooks`;
