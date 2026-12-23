@@ -777,6 +777,52 @@ test('takeover leaves org data to the orgs and ends every other contact', async 
 	).toEqual([WRAP]);
 });
 
+test("takeover drops the item grants others gave the owner, never the owner's own", async () => {
+	const ctx = await setup('takeover', 'requested');
+	const sharer = await account('sharer');
+	await keys(sharer);
+	const theirVault = await privateVault(sharer);
+	const theirItem = uuid7();
+	expect(
+		(
+			await api('POST', `/api/v1/vaults/${theirVault}/items`, sharer, {
+				id: theirItem,
+				...ITEM,
+			})
+		).statusCode
+	).toBe(201);
+	const grant = (itemId: string, granteeId: string, createdBy: string) =>
+		prisma.itemGrant.create({
+			data: {
+				itemId,
+				granteeType: 'user',
+				granteeId,
+				granteeKeyId: 1,
+				role: 'read',
+				keyVersion: 1,
+				envelope: FROM,
+				senderType: 'user',
+				senderKeyId: 1,
+				createdBy,
+			},
+		});
+	await grant(theirItem, ctx.owner.id, sharer.id);
+	await grant(ctx.itemId, sharer.id, ctx.owner.id);
+	await step(ctx.owner, ctx.id, 'approve');
+
+	expect((await takeOver(ctx)).statusCode).toBe(204);
+	expect(
+		await prisma.itemGrant.findMany({
+			select: { itemId: true, granteeId: true },
+		})
+	).toEqual([{ itemId: ctx.itemId, granteeId: sharer.id }]);
+	// The sharer's client gives the item a new key.
+	const stale = async (id: string) =>
+		(await prisma.item.findUniqueOrThrow({ where: { id } })).keyStale;
+	expect(await stale(theirItem)).toBe(true);
+	expect(await stale(ctx.itemId)).toBe(false);
+});
+
 /// Runs `meanwhile` while the owner's account key row is locked: a takeover
 /// started first waits on that lock, so what `meanwhile` commits lands
 /// between the takeover's pre-check and its transaction.

@@ -10,6 +10,7 @@ import {
 	releaseStorage,
 	type StorageOwner,
 } from './StorageService';
+import { assertWritable } from './WireCloudPlanService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
 import { Prisma } from '../generated/prisma/client';
@@ -110,6 +111,9 @@ export async function create(userId: string, id: string, input: SendInput) {
 		const request = authRequest.getStore();
 		return await retried(() =>
 			prisma.$transaction(async (tx) => {
+				// A Send uses the account's storage: not while WireCloud
+				// suspended the private area (409 WC-SUS).
+				await assertWritable(tx, { userId });
 				const created = await tx.send.create({
 					data: {
 						id,
