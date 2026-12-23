@@ -21,6 +21,7 @@
 	import RotationStatus from './RotationStatus.vue';
 	import ShareItemDialog from './ShareItemDialog.vue';
 	import SharedOrigin from './SharedOrigin.vue';
+	import WifiQr from './WifiQr.vue';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
 	import { useTypeLabels } from '@wirevault/ui/itemTypes';
 	import { NO_META, canEditItem, folderOptions } from './model';
@@ -198,6 +199,7 @@
 				/>
 			</template>
 		</ItemFields>
+		<WifiQr v-if="entry.item.type === 'wifi'" :item="entry.item" />
 		<AttachmentList
 			:entry="entry"
 			:writable="writable && !entry.deletedAt"

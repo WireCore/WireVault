@@ -12,6 +12,12 @@ export const BUILTIN_TYPES = [
 	'identity',
 	'sshKey',
 	'apiCredential',
+	'server',
+	'database',
+	'wifi',
+	'license',
+	'certificate',
+	'kubeconfig',
 ];
 
 /// The types an item in vault `vaultId` can take: the built-in ones, the

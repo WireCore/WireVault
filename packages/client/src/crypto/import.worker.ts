@@ -7,8 +7,8 @@ import init, {
 	openExportKey,
 	sealExport,
 	sealExportWithKey,
-	type CsvMappingJs,
 	type ExportPayloadJs,
+	type ImportOptionsJs,
 } from '@wirevault/core-wasm';
 import { csvPreview } from './csvPreview';
 import { fileStreamHandlers } from './fileStreams';
@@ -19,10 +19,8 @@ import { fileStreamHandlers } from './fileStreams';
 // streams under it.
 const handlers = {
 	detectImport: (file: Uint8Array) => detectImport(file),
-	importFile: (
-		file: Uint8Array,
-		options: { password?: string; mapping?: CsvMappingJs }
-	) => importFile(file, options),
+	importFile: (file: Uint8Array, options: ImportOptionsJs) =>
+		importFile(file, options),
 	previewCsv: csvPreview,
 	sealExport: (password: string, payload: ExportPayloadJs) =>
 		sealExport(password, payload),

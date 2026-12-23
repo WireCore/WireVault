@@ -19,6 +19,10 @@ pub enum Detected {
         headers: Vec<String>,
         delimiter: char,
     },
+    /// 1Password `.1pux`.
+    OnePux,
+    /// KeePass KDBX 4; needs the password and/or key file.
+    Kdbx,
 }
 
 pub(crate) const TOO_MANY: &str = "too many elements";
@@ -139,6 +143,14 @@ pub(crate) fn probe(text: &str) -> Result<Probe, CoreError> {
 }
 
 pub fn detect(file: &[u8]) -> Result<Detected, CoreError> {
+    if super::kdbx::is_keepass(file) {
+        super::kdbx::check_version(file)?;
+        return Ok(Detected::Kdbx);
+    }
+    if super::onepux::is_zip(file) {
+        super::onepux::open(file)?;
+        return Ok(Detected::OnePux);
+    }
     let text = csv::text(file)?;
     if text.trim_start().starts_with('{') {
         let p = probe(text)?;

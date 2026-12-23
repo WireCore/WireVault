@@ -97,6 +97,34 @@ test('detectImport recognises every fixture format', () => {
 	expect(detectImport(wv).kind).toBe('wireVault');
 });
 
+test('importFile reads 1PUX and KDBX with a key file; files come as bytes', () => {
+	expect(detectImport(fixture('onepux.1pux')).kind).toBe('onePux');
+	expect(detectImport(fixture('kdbx4-aes-argon2d.kdbx')).kind).toBe('kdbx');
+	const kdbx = importFile(fixture('kdbx4-chacha20-argon2id-keyfile.kdbx'), {
+		password: 'correct horse',
+		keyFile: fixture('kdbx4-keyfile-v2.keyx'),
+	});
+	const gitlab = kdbx.items.find((i) => i.item.title === 'GitLab')!;
+	expect(gitlab.files).toEqual([
+		{
+			name: 'readme.txt',
+			mime: 'application/octet-stream',
+			data: new TextEncoder().encode('readme bytes'),
+		},
+	]);
+	expect(gitlab.files![0].data).toBeInstanceOf(Uint8Array);
+	const pux = importFile(fixture('onepux.1pux'), { maxAttachmentBytes: 11 });
+	for (const i of pux.items) validateItem(i.item);
+	expect(
+		pux.warnings.filter((w) => w.code === 'ATTACHMENT_TOO_LARGE')
+	).toHaveLength(1);
+	expect(
+		thrown(() =>
+			importFile(fixture('kdbx4-aes-argon2d.kdbx'), { password: 'nope' })
+		).message
+	).toBe('DECRYPT_FAILED');
+});
+
 test('importFile of a bitwarden fixture returns items that pass validateItem', () => {
 	const r = importFile(fixture('bitwarden.json'), {});
 	expect(r.items.length).toBeGreaterThan(0);

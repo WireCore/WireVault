@@ -7,6 +7,9 @@ mod browser;
 mod csv;
 mod detect;
 mod generic;
+mod kdbx;
+mod onepux;
+mod shape;
 mod wirevault;
 
 pub use wirevault::import_with_key as import_export_with_key;
@@ -27,6 +30,10 @@ pub(crate) const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_ITEMS: usize = 50_000;
 pub(crate) const MAX_FOLDER_DEPTH: usize = 100;
 const MAX_VALUE_CHARS: usize = 65_536;
+/// 1PUX and KDBX: the file, what it unpacks to and one attachment.
+pub(crate) const MAX_ARCHIVE_BYTES: usize = 50 * 1024 * 1024;
+pub(crate) const MAX_UNPACKED_BYTES: usize = 200 * 1024 * 1024;
+pub(crate) const MAX_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 1000;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -34,6 +41,19 @@ const MAX_TITLE_CHARS: usize = 1000;
 pub struct ImportOptions {
     pub password: Option<String>,
     pub mapping: Option<CsvMapping>,
+    /// KDBX key file, as KeePass reads it (XML v1/v2, 32 bytes, 64 hex, else its SHA-256).
+    #[serde(with = "serde_bytes")]
+    pub key_file: Option<Vec<u8>>,
+    /// Larger attachments are left out (`ATTACHMENT_TOO_LARGE`); at most 100 MB.
+    pub max_attachment_bytes: Option<u64>,
+}
+
+impl ImportOptions {
+    fn max_attachment(&self) -> u64 {
+        self.max_attachment_bytes
+            .unwrap_or(MAX_ATTACHMENT_BYTES)
+            .min(MAX_ATTACHMENT_BYTES)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -60,6 +80,18 @@ pub struct ImportedItem {
     /// entries, opened with the export key.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::export::ExportAttachment>,
+    /// Only from 1PUX and KDBX: files to upload as attachments of the item.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ImportedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedFile {
+    pub name: String,
+    pub mime: String,
+    #[serde(with = "serde_bytes")]
+    pub data: Vec<u8>,
 }
 
 /// `row_or_index` is the physical start line (1-based, quoted newlines counted, header
@@ -70,19 +102,106 @@ pub struct ImportWarning {
     pub row_or_index: usize,
     /// `SKIPPED_EMPTY`, `LINKED_FIELD`, `PASSKEY_NOT_IMPORTED`, `SSH_KEY_INVALID`,
     /// `FIELD_TRUNCATED`, `FIELD_INVALID`, `ITEM_TOO_LARGE`, `ITEM_INVALID`, `FOLDER_TRUNCATED`,
-    /// `TYPE_UNSUPPORTED`.
+    /// `TYPE_UNSUPPORTED`, `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_MISSING`.
     pub code: String,
     pub detail: String,
 }
 
 pub fn import(file: &[u8], options: ImportOptions) -> Result<ImportResult, CoreError> {
+    // `detect` would open the archive a second time.
+    if onepux::is_zip(file) {
+        return onepux::import(file, options.max_attachment());
+    }
     match detect(file)? {
         Detected::WireVault => wirevault::import(file, options.password.as_deref()),
         Detected::BitwardenJson { .. } => bitwarden::import_json(file, options.password.as_deref()),
         Detected::BitwardenCsv => bitwarden::import_csv(file),
         Detected::ChromeCsv | Detected::FirefoxCsv => browser::import(file),
         Detected::GenericCsv { .. } => generic::import(file, options.mapping.as_ref()),
+        Detected::OnePux => unreachable!("handled above"),
+        Detected::Kdbx => kdbx::import(
+            file,
+            options.password.as_deref(),
+            options.key_file.as_deref(),
+            options.max_attachment(),
+        ),
     }
+}
+
+/// The attachments handed out. Each file is at most `max`, and with the unpacked
+/// document (`used`) all stay within `MAX_UNPACKED_BYTES`; a file beyond either is
+/// only reported (`ATTACHMENT_TOO_LARGE`).
+pub(crate) struct Files {
+    max: usize,
+    used: usize,
+}
+
+impl Files {
+    /// `max` is at most `MAX_ATTACHMENT_BYTES` (`ImportOptions::max_attachment`).
+    pub fn new(max: u64, used: usize) -> Self {
+        Self {
+            max: max as usize,
+            used,
+        }
+    }
+
+    /// The most bytes the next file may have.
+    pub fn room(&self) -> usize {
+        self.max.min(MAX_UNPACKED_BYTES.saturating_sub(self.used))
+    }
+
+    /// `data` is `None` when the file was larger than `room()` (not read).
+    pub fn add(
+        &mut self,
+        item: &mut ImportedItem,
+        w: &mut Vec<ImportWarning>,
+        idx: usize,
+        name: &str,
+        data: Option<Vec<u8>>,
+    ) {
+        let Some(data) = data.filter(|d| d.len() <= self.room()) else {
+            w.push(ImportWarning {
+                row_or_index: idx,
+                code: "ATTACHMENT_TOO_LARGE".into(),
+                detail: name.into(),
+            });
+            return;
+        };
+        self.used += data.len();
+        item.files.push(ImportedFile {
+            name: name.into(),
+            // shortcut: no type sniffing; the client may guess from the name.
+            mime: "application/octet-stream".into(),
+            data,
+        });
+    }
+}
+
+/// Days since 1970-01-01 as (year, month, day), proleptic Gregorian (H. Hinnant).
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// `YYYY-MM-DD` of a Unix time, `None` outside the years 0..=9999.
+pub(crate) fn unix_date(secs: i64) -> Option<String> {
+    let (y, m, d) = civil(secs.div_euclid(86_400));
+    (0..=9999)
+        .contains(&y)
+        .then(|| format!("{y:04}-{m:02}-{d:02}"))
+}
+
+/// RFC 3339 (UTC) of a Unix time, `None` outside the years 0..=9999.
+pub(crate) fn unix_timestamp(secs: i64) -> Option<String> {
+    let t = secs.rem_euclid(86_400);
+    unix_date(secs).map(|d| format!("{d}T{:02}:{:02}:{:02}Z", t / 3600, t / 60 % 60, t % 60))
 }
 
 /// Unique ids inside one import run: UUIDv4-shaped, one random seed plus a counter,
@@ -191,7 +310,7 @@ pub(crate) fn login(
     i
 }
 
-fn blank_value(v: &Value) -> bool {
+pub(crate) fn blank_value(v: &Value) -> bool {
     match v {
         Value::Null => true,
         Value::Bool(b) => !b,
@@ -334,5 +453,33 @@ pub(crate) fn plain(
         history: vec![],
         created_at,
         attachments: vec![],
+        files: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachments_beyond_the_unpacked_budget_are_counted_not_fatal() {
+        let mut item = plain(blank("note", "n"), "", false, None);
+        let mut w = vec![];
+        let mut files = Files::new(100, MAX_UNPACKED_BYTES - 150);
+        for (name, n) in [("a", 60), ("b", 60), ("c", 60), ("big", 101)] {
+            files.add(&mut item, &mut w, 1, name, Some(vec![0; n]));
+        }
+        assert_eq!(item.files.len(), 2);
+        let skipped: Vec<(&str, &str)> = w
+            .iter()
+            .map(|x| (x.code.as_str(), x.detail.as_str()))
+            .collect();
+        assert_eq!(
+            skipped,
+            [
+                ("ATTACHMENT_TOO_LARGE", "c"),
+                ("ATTACHMENT_TOO_LARGE", "big")
+            ]
+        );
     }
 }

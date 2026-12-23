@@ -385,6 +385,11 @@
 			"never": "Never fill"
 		}
 	},
+	"wifi": {
+		"showQr": "Show QR code",
+		"hideQr": "Hide QR code",
+		"qrLabel": "QR code to join the Wi-Fi network"
+	},
 	"twoFactor": {
 		"title": "Two-factor sign-in",
 		"intro": "A second step when you sign in to this server. It protects your login, not your vault: your master password stays as it is.",
