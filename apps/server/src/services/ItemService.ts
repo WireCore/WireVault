@@ -574,8 +574,10 @@ async function assertMayExport(tx: Tx, userId: string, orgId: string) {
 
 export async function history(userId: string, id: string) {
 	// Through the vault only: an item grant shares the current version, not
-	// the values it replaced.
-	await load(userId, id, 'read', true);
+	// the values it replaced; neither does an emergency `view` grant.
+	const { access } = await load(userId, id, 'read', true);
+	// `vaultOnly`: always a vault path.
+	if ((access as Access).grant.emergencyContactId) throw notFound();
 	return prisma.itemHistory.findMany({
 		where: { itemId: id },
 		orderBy: { revision: 'desc' },
@@ -707,7 +709,11 @@ export async function exportHistory(
 	after: string | undefined,
 	limit: number
 ) {
-	await requireAccess(userId, vaultId, 'read');
+	const access = await requireAccess(userId, vaultId, 'read');
+	// Emergency `view` access reads the current versions only.
+	if (access.grant.emergencyContactId) {
+		throw new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
+	}
 	const rows = await prisma.itemHistory.findMany({
 		where: {
 			item: { vaultId, purgedAt: null },
