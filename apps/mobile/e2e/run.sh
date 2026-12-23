@@ -1,15 +1,16 @@
 #!/bin/sh
-# The mobile E2E (Task 6): Maestro in the mobile container against the
-# Windows emulator, the fingerprint touched over adb while they run.
+# The mobile E2E (Tasks 6 and 7): Maestro in the mobile container against
+# the Windows emulator, the fingerprint touched over adb while they run.
 # Needs: the mobile dev server on 8088 with the account from seed.mjs, Metro
 # on 8087, the debug build installed (scripts/mobile/android.sh install), a
 # PIN 1111 and fingerprint 1 enrolled on the emulator, the second account
 # mobile2@example.com (README.md). Run from WSL; it reboots the emulator.
-# `run.sh 2` starts at the restart, `run.sh 3` at the account switch;
-# `run.sh 1 2` stops after the restart.
+# `run.sh 2` starts at the restart, `run.sh 3` at the account switch,
+# `run.sh 4` at reading the vault, `run.sh 5` at a suspended WireCloud
+# area; `run.sh 1 2` stops after the restart.
 set -eu
 from=${1:-1}
-to=${2:-3}
+to=${2:-5}
 adb=${ADB:-/mnt/c/Users/Wiifree/AppData/Local/Android/Sdk/platform-tools/adb.exe}
 compose="docker compose -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.yml -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.override.yml"
 # The fingerprint prompts (turning it on, unlocking) get finger 1 once the
@@ -37,6 +38,20 @@ flows() {
 }
 sql() {
 	docker exec wirevault_db mariadb -uwirevault -pwirevault wirevault_mobile -N -e "$1" 2>/dev/null
+}
+# Restarts the dev server on 8088 with extra settings ("$@"), keeping the
+# running one's BETTER_AUTH_SECRET (the app's session stays valid).
+server() {
+	docker exec wirevault_mobile_dev sh -c '
+		# [n] and [s]: the patterns must not match this shell itself.
+		pid=$(pgrep -f "[n]ode .*[s]rc/server.ts" | head -n 1)
+		tr "\0" "\n" < /proc/$pid/environ | grep ^BETTER_AUTH_SECRET= > /tmp/e2e-secret
+		pkill -f "[s]rc/server.ts"; sleep 2'
+	docker exec -d -w /workspace/apps/server wirevault_mobile_dev sh -c \
+		"export \$(cat /tmp/e2e-secret); rm /tmp/e2e-secret; exec env WEB_ROOT=../web/dist HIBP_MODE=offline \
+		HIBP_DATA_DIR=../web/e2e/fixtures/hibp RATE_LIMIT_MAX=6000 PUBLIC_URL=http://localhost:8088 \
+		SERVER_PORT=8088 REGISTRATION=open $* npx tsx src/server.ts > /workspace/tmp/server.log 2>&1"
+	until docker exec wirevault_mobile_dev curl -sf localhost:8088/api/v1/instance >/dev/null; do sleep 2; done
 }
 
 # 1. The flows of config.yaml: connect, unlock, fingerprint, lock, background.
@@ -70,6 +85,7 @@ flows restart/reboot.yaml
 fi
 
 [ "$to" -ge 3 ] || exit 0
+if [ "$from" -le 3 ]; then
 
 # 3. Another account while a change waits: one change in the app's database
 # (no editing exists yet), the old account's sessions ended at the server.
@@ -86,4 +102,29 @@ docker exec -w /workspace wirevault_mobile_dev node apps/mobile/e2e/pending.mjs 
 rm -f "$db"
 sql "DELETE FROM Session WHERE userId = '$user'"
 flows switch
+fi
+
+# 4. Reading the vault (Task 7): items of every type for the first account
+# (items.mjs adds what is missing), then the vault flows; they connect only
+# if the app is not connected (after phase 3).
+if [ "$from" -le 4 ] && [ "$to" -ge 4 ]; then
+	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com
+	# Other accounts' sessions end, so a connect signs the browser in as the first.
+	sql "DELETE FROM Session WHERE userId <> (SELECT id FROM User WHERE email = 'mobile@example.com')"
+	flows vault
+fi
+
+# 5. A suspended WireCloud area (M-Nur-lesen): the server in `wirecloud`
+# mode (placeholder WireCloud settings, nothing is asked there) with the
+# first account's private area suspended; afterwards back to `local`.
+if [ "$to" -ge 5 ]; then
+	server AUTH_MODE=wirecloud WIRECLOUD_URL=http://wirecloud.invalid \
+		WIRECLOUD_OIDC_CLIENT_ID=e2e WIRECLOUD_OIDC_CLIENT_SECRET=e2e
+	sql "INSERT INTO WcPlan (userId, suspendedAt, updatedAt) SELECT id, NOW(3), NOW(3) FROM User WHERE email = 'mobile@example.com'"
+	status=0
+	flows suspended || status=$?
+	sql "DELETE FROM WcPlan"
+	server
+	[ "$status" -eq 0 ] || exit "$status"
+fi
 echo "mobile e2e: all flows passed"

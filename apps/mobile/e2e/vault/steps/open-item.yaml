@@ -1,0 +1,24 @@
+# Opens the item ${TITLE} through the search (not a flow of its own).
+appId: net.wirecore.wirevault
+---
+# Back from an item opened here before: still on the search.
+- runFlow:
+      when:
+          visible:
+              id: search-cancel
+      commands:
+          - tapOn:
+                id: search-cancel
+- tapOn:
+      id: vault-search
+# The field has the focus once the screen is in (autoFocus); tap it first so
+# no letter goes elsewhere.
+- tapOn:
+      id: search-input
+- inputText: ${TITLE}
+- tapOn:
+      id: item-${TITLE}
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 10000

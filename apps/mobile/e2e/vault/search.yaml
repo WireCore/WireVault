@@ -1,0 +1,59 @@
+# M-Suche and M-Suche-leer: hits with their vault, the type chips, nothing
+# found, and never a concealed value.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: vault-search
+# The field has the focus once the screen is in (autoFocus); tap it first so
+# no letter goes elsewhere.
+- tapOn:
+      id: search-input
+- inputText: git
+- extendedWaitUntil:
+      visible: '1 result'
+      timeout: 10000
+- assertVisible:
+      id: item-GitHub
+- assertVisible: 'jona@nordlicht.example, Infrastruktur'
+- assertVisible: 'Copy password of GitHub'
+- tapOn:
+      id: filter-Card
+- extendedWaitUntil:
+      visible: 'Nothing found'
+      timeout: 10000
+- tapOn:
+      id: filter-All
+- tapOn:
+      id: search-clear
+- tapOn:
+      id: search-input
+# A username finds its item (folded: upper case finds lower case).
+- inputText: NORDLICHT-GMBH
+- extendedWaitUntil:
+      visible:
+          id: item-Steuerportal
+      timeout: 10000
+- assertNotVisible:
+      id: item-GitHub
+- tapOn:
+      id: search-clear
+- tapOn:
+      id: search-input
+- inputText: Xk9
+- extendedWaitUntil:
+      visible: 'Nothing found'
+      timeout: 10000
+- tapOn:
+      id: search-clear
+- tapOn:
+      id: search-input
+- inputText: telefonanlage
+- extendedWaitUntil:
+      visible: 'Nothing found'
+      timeout: 10000
+- assertVisible: 'The search looks at title, username, website and tags.'
+- tapOn:
+      id: search-cancel
+- extendedWaitUntil:
+      visible: 'Recently used'
+      timeout: 10000

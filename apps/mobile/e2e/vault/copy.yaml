@@ -1,0 +1,54 @@
+# Copying: the password lands on the clipboard (the search field can paste
+# it) and is gone after 30 seconds, also with the app in the background (the
+# field no longer pastes it). In the background the system's job does
+# it, which on the emulator ran up to a minute late. Copying counts as use.
+appId: net.wirecore.wirevault
+---
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Steuerportal
+- tapOn:
+      id: copy-password
+- tapOn:
+      id: item-back
+- tapOn:
+      id: search-cancel
+- tapOn:
+      id: vault-search
+- longPressOn:
+      id: search-input
+- tapOn: 'Paste'
+- extendedWaitUntil:
+      visible: 'Hafen-Lotse!2026'
+      timeout: 5000
+- tapOn:
+      id: search-cancel
+# Steuerportal is now the last used item.
+- assertVisible:
+      id: item-Steuerportal
+- pressKey: Home
+# 75 seconds in the background (no sleep command: wait for what never comes).
+- extendedWaitUntil:
+      visible: 'never shown'
+      timeout: 75000
+      optional: true
+- launchApp:
+      stopApp: false
+- extendedWaitUntil:
+      visible:
+          id: vault-search
+      timeout: 10000
+- tapOn:
+      id: vault-search
+- tapOn:
+      id: search-input
+# Whatever the field still offers to paste, the password is not it.
+- longPressOn:
+      id: search-input
+- tapOn:
+      text: 'Paste'
+      optional: true
+- assertNotVisible: 'Hafen-Lotse!2026'
+- tapOn:
+      id: search-cancel

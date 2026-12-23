@@ -8,8 +8,8 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 /// What the app needs from the device beyond Expo's modules: the QR scanner
-/// (no Google ML Kit, no telemetry) and the boot count (the fingerprint
-/// needs the master password once after a restart).
+/// (no Google ML Kit, no telemetry), the boot count (the fingerprint needs
+/// the master password once after a restart) and the sensitive clipboard.
 class WirevaultDeviceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("WirevaultDevice")
@@ -40,6 +40,12 @@ class WirevaultDeviceModule : Module() {
       } finally {
         bitmap.recycle()
       }
+    }
+
+    // A copied value: marked sensitive and cleared after `seconds`.
+    Function("copySensitive") { text: String, seconds: Int ->
+      val context = appContext.reactContext ?: return@Function
+      Clipboard.copy(context, text, seconds)
     }
 
     View(QrScannerView::class) {

@@ -1,0 +1,24 @@
+# M-Generator: a password with its entropy, the options, a passphrase.
+appId: net.wirecore.wirevault
+---
+- tapOn: 'Generator'
+- extendedWaitUntil:
+      visible: 'About \d+ bits of entropy'
+      timeout: 10000
+- assertVisible: 'Length'
+- assertVisible: 'Avoid look-alike characters'
+- copyTextFrom:
+      id: generator-value
+- tapOn:
+      id: generator-again
+- assertNotVisible: ${maestro.copiedText}
+- tapOn:
+      id: generator-symbols
+- assertVisible: 'About \d+ bits of entropy'
+- tapOn: 'Passphrase'
+- assertVisible: 'Words'
+- assertVisible: 'Separator'
+- assertVisible: '\w+-\w+-\w+-\w+-\w+'
+- tapOn: 'Password'
+- tapOn:
+      id: generator-copy

@@ -42,3 +42,23 @@ export function useStore<S, T>(store: S, selector: (s: S) => T): T {
 	});
 	return selector(store);
 }
+
+/// A number that changes with every (deep) change of `selector(store)`,
+/// and a render with it: the dependency of a `useMemo` over lists and maps
+/// that change in place. `selector` stable, as for `useStore`.
+export function useStoreVersion<S>(store: S, selector: (s: S) => unknown) {
+	const version = useRef(0);
+	const subscribe = useCallback(
+		(onChange: () => void) =>
+			watch(
+				() => selector(store),
+				() => {
+					version.current++;
+					onChange();
+				},
+				{ flush: 'sync', deep: true }
+			),
+		[store, selector]
+	);
+	return useSyncExternalStore(subscribe, () => version.current);
+}

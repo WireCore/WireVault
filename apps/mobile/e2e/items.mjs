@@ -1,0 +1,333 @@
+// Items of every type for the mobile E2E (Task 7), written as the web app
+// writes them: the client's stores in Node with core-wasm in process, signed
+// in with the seed account's cookie. Test values only.
+// Usage (container, through tsx for the client's TypeScript):
+//   npx tsx apps/mobile/e2e/items.mjs [email]        the typed items
+//   npx tsx apps/mobile/e2e/items.mjs [email] bulk N  N more logins (list speed)
+import { readFileSync } from 'node:fs';
+import process from 'node:process';
+import { createPinia, setActivePinia } from 'pinia';
+import { createClient } from '../../../packages/client/src/index.ts';
+import { cryptoApi } from '../../../packages/client/src/crypto/cryptoApi.ts';
+import { createInProcessBackend } from '../../../packages/client/src/crypto/inProcess.ts';
+import * as api from '../../../packages/client/src/lib/vaultApi.ts';
+import { uuidv7 } from '../../../packages/client/src/lib/uuid.ts';
+import { useItemsStore } from '../../../packages/client/src/stores/items.ts';
+import { useSessionStore } from '../../../packages/client/src/stores/session.ts';
+import { useVaultStore } from '../../../packages/client/src/stores/vault.ts';
+
+const SERVER = process.env.SERVER ?? 'http://localhost:8088';
+// The seed accounts' passwords (seed.mjs, which runs when imported).
+const LOGIN_PASSWORD = 'Login-Pw!4f7Qz9Lm2Xv';
+const MASTER_PASSWORD = 'Master-Pw#8kT3rNw5Yb1';
+const [email = 'mobile@example.com', mode, count = '10000'] =
+	process.argv.slice(2);
+const root = new URL('../../../', import.meta.url);
+const fixture = (path) =>
+	readFileSync(new URL(`crates/core/tests/fixtures/${path}`, root), 'utf8');
+
+// The leaked one has a range file in apps/web/e2e/fixtures/hibp (offline
+// HIBP of the dev server).
+const LEAKED = 'Xk9#mQ2$vL7wRt4Zb';
+const REUSED = 'Hafen-Lotse!2026';
+
+const memory = new Map();
+globalThis.localStorage = {
+	getItem: (k) => memory.get(k) ?? null,
+	setItem: (k, v) => memory.set(k, String(v)),
+	removeItem: (k) => memory.delete(k),
+};
+
+const signIn = await fetch(`${SERVER}/api/auth/sign-in/email`, {
+	method: 'POST',
+	headers: { origin: SERVER, 'content-type': 'application/json' },
+	body: JSON.stringify({ email, password: LOGIN_PASSWORD }),
+});
+if (!signIn.ok) throw new Error(`sign-in: ${signIn.status}`);
+const cookie = signIn.headers
+	.getSetCookie()
+	.map((c) => c.split(';')[0])
+	.join('; ');
+const userId = (await signIn.json()).user.id;
+
+const kv = new Map();
+setActivePinia(createPinia());
+createClient({
+	baseUrl: SERVER,
+	auth: { kind: 'cookie' },
+	fetch: (url, init = {}) =>
+		fetch(url, {
+			...init,
+			headers: { ...init.headers, cookie, origin: SERVER },
+		}),
+	onUnauthenticated: () => {
+		throw new Error('401');
+	},
+	authClient: {},
+	// The web app's names (the private vault is made here if missing).
+	translate: (key) => ({ 'vault.defaultName': 'Privat' })[key] ?? key,
+	createCryptoBackend: () =>
+		createInProcessBackend(
+			readFileSync(new URL('packages/core-wasm/pkg/core_bg.wasm', root))
+		),
+	autoLock: false,
+	keyValueStore: {
+		get: async (k) => kv.get(k),
+		set: async (k, v) => void kv.set(k, v),
+		delete: async (k) => void kv.delete(k),
+		keys: async (prefix) =>
+			[...kv.keys()].filter((k) => k.startsWith(prefix)),
+	},
+	appState: { onActivity: () => () => {}, onState: () => () => {} },
+});
+useSessionStore().user = { id: userId, email };
+await useVaultStore().unlock(MASTER_PASSWORD);
+const items = useItemsStore();
+await items.load();
+
+async function vaultNamed(name) {
+	if (!items.vaults.some((v) => v.name === name)) {
+		await items.createVault(name);
+		await items.load();
+	}
+	return items.vaults.find((v) => v.name === name).id;
+}
+
+if (mode === 'bulk') {
+	// Sealed and sent in batches of 100, as the web app's import does.
+	const vaultId = await vaultNamed('Masse');
+	const ctx = items.transferContext();
+	const vk = ctx.vaultKeys.get(vaultId);
+	let batch = [];
+	for (let i = 0; i < Number(count); i++) {
+		const id = uuidv7();
+		const key = await cryptoApi.newSymmetricKey();
+		const draft = await items.create('login', vaultId);
+		draft.item.title = `Konto ${String(i).padStart(5, '0')}`;
+		draft.item.sections[0].fields.find((f) => f.id === 'username').value =
+			`nutzer${i}@example.com`;
+		batch.push({
+			id,
+			itemKey: await cryptoApi.sealItemKey(
+				vk.handle,
+				key,
+				vaultId,
+				vk.version
+			),
+			itemKeyVersion: 1,
+			vaultKeyVersion: vk.version,
+			schemaVersion: 1,
+			data: await cryptoApi.sealItem(key, id, 1, draft.item),
+		});
+		void cryptoApi.releaseKey(key);
+		if (batch.length === 100 || i === Number(count) - 1) {
+			await useVaultStore().withProof(() =>
+				api.importItems(vaultId, batch)
+			);
+			batch = [];
+		}
+	}
+	console.log(`seeded ${count} logins for ${email}`);
+	process.exit(0);
+}
+
+const privat = items.vaults.find((v) => !v.orgId).id;
+const infra = await vaultNamed('Infrastruktur');
+const buchhaltung = await vaultNamed('Buchhaltung');
+const arbeit =
+	items.folders.find((f) => f.name === 'Arbeit') ??
+	(await items.createFolder('Arbeit'));
+
+const ssh = await cryptoApi.importSshKey(
+	new TextEncoder().encode(fixture('ssh/openssh_ed25519')),
+	undefined
+);
+
+const seeds = [
+	[
+		'login',
+		'GitHub',
+		infra,
+		{
+			username: 'jona@nordlicht.example',
+			password: LEAKED,
+			url: 'https://github.com',
+			totp: 'JBSWY3DPEHPK3PXP',
+			notes: 'Konto der Organisation.',
+		},
+		{ lastUsedAt: new Date().toISOString() },
+	],
+	[
+		'login',
+		'Grafana',
+		infra,
+		{
+			username: 'admin',
+			password: 'sommer',
+			url: 'https://grafana.nordlicht.example',
+			totp: 'otpauth://totp/Grafana:admin?secret=GEZDGNBVGY3TQOJQ&period=30',
+		},
+		{ lastUsedAt: new Date(Date.now() - 60_000).toISOString() },
+	],
+	[
+		'login',
+		'Newsletter',
+		privat,
+		{ username: 'team@nordlicht.example', password: REUSED },
+		{ folderId: arbeit.id },
+	],
+	[
+		'login',
+		'Steuerportal',
+		buchhaltung,
+		{
+			username: 'nordlicht-gmbh',
+			password: REUSED,
+			url: 'https://steuerportal.example',
+		},
+		{ favorite: true },
+	],
+	[
+		'sshKey',
+		'web-01 Deploy',
+		infra,
+		{
+			key: {
+				privateKey: ssh.privateOpenssh,
+				publicKey: ssh.publicOpenssh,
+				fingerprint: ssh.fingerprintSha256,
+				keyType: ssh.algorithm,
+				comment: ssh.comment,
+				certificate: fixture('ssh-cert/window-cert.pub').trim(),
+			},
+		},
+	],
+	[
+		'server',
+		'web-01',
+		infra,
+		{
+			host: 'web-01.nordlicht.example',
+			port: '22',
+			username: 'deploy',
+			password: 'Deploy-Pw!93kd',
+			sshKeyRef: 'web-01 Deploy',
+		},
+	],
+	[
+		'card',
+		'Firmenkarte',
+		buchhaltung,
+		{
+			cardholder: 'Nordlicht GmbH',
+			number: '4111 1111 1111 4417',
+			// This month: within the 30 days of "Läuft bald ab". shortcut: on the
+			// 1st of a 31-day month it is 31 days away and not reminded.
+			expiry: new Date().toISOString().slice(0, 7),
+			cvv: '123',
+			pin: '1234',
+		},
+	],
+	[
+		'identity',
+		'Reisepass',
+		privat,
+		{
+			firstName: 'Jona',
+			lastName: 'Beck',
+			email: 'jona@nordlicht.example',
+			birthDate: '1990-04-12',
+			address: {
+				street: 'Hafenweg 1',
+				city: 'Hamburg',
+				postalCode: '20457',
+				region: '',
+				country: 'DE',
+			},
+		},
+	],
+	['note', 'Notiz Router', privat, { notes: 'Router im Keller, Schrank 2.' }],
+	[
+		'apiCredential',
+		'Mail-API',
+		infra,
+		{
+			token: 'tok_live_4f9a2c',
+			url: 'https://api.mail.example',
+			expires: '2027-06-30',
+		},
+	],
+	[
+		'database',
+		'Kundendatenbank',
+		infra,
+		{
+			dbType: 'MariaDB',
+			host: 'db.nordlicht.example',
+			port: '3306',
+			database: 'kunden',
+			username: 'app',
+			password: 'Db-Pw!77xq',
+		},
+	],
+	[
+		'wifi',
+		'Büro-WLAN',
+		privat,
+		{ ssid: 'Nordlicht-Gast', password: 'Wlan-Pw!2026', security: 'WPA' },
+	],
+	[
+		'license',
+		'Grafikprogramm',
+		privat,
+		{
+			product: 'Grafik Pro',
+			licenseKey: 'GP-1234-5678-9012',
+			licensedTo: 'Jona Beck',
+			validUntil: '2027-12-31',
+		},
+	],
+	[
+		'certificate',
+		'TLS web-01',
+		infra,
+		{
+			certificate:
+				'-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----',
+			privateKey:
+				'-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----',
+			validUntil: '2027-03-01',
+		},
+	],
+	[
+		'kubeconfig',
+		'Cluster prod',
+		infra,
+		{ context: 'prod', kubeconfig: 'apiVersion: v1\nkind: Config' },
+	],
+];
+
+for (const [type, title, vaultId, values, meta] of seeds) {
+	// An item of an earlier run gets this run's values (the card's month).
+	const found = [...items.items.values()].find(
+		(e) => e.item.title === title && !e.deletedAt
+	);
+	const draft = found
+		? { ...found, item: JSON.parse(JSON.stringify(found.item)) }
+		: await items.create(type, vaultId);
+	draft.item.title = title;
+	for (const [id, value] of Object.entries(values)) {
+		const field = draft.item.sections
+			.flatMap((s) => s.fields)
+			.find((f) => f.id === id);
+		if (!field) throw new Error(`${type}: no field ${id}`);
+		field.value = value;
+	}
+	if (found && JSON.stringify(found.item) === JSON.stringify(draft.item))
+		continue;
+	console.log(`${type}: ${title}`);
+	const saved = await items.save(draft, found?.item ?? draft.item);
+	if (meta) await items.setMeta(saved.id, meta);
+}
+console.log(`seeded ${seeds.length} items for ${email}`);
+process.exit(0);

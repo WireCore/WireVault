@@ -1,0 +1,32 @@
+# Connected (../connect.yaml only if the app is not), then the master
+# password; the fingerprint offer is declined.
+appId: net.wirecore.wirevault
+---
+- launchApp:
+      stopApp: true
+- extendedWaitUntil:
+      visible:
+          id: 'master-password|server'
+      timeout: 90000
+- runFlow:
+      when:
+          visible:
+              id: server
+      file: ../connect.yaml
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- tapOn:
+      id: unlock
+- extendedWaitUntil:
+      visible: 'Unlock faster|Codes'
+      timeout: 30000
+- runFlow:
+      when:
+          visible: 'Unlock faster'
+      commands:
+          - tapOn:
+                id: biometric-later
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 20000

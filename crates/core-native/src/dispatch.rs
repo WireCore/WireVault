@@ -751,6 +751,11 @@ fn handle(ty: &str, a: &Args) -> Res {
             let key = ssh::import(&a.bytes(0)?, a.opt_str(1)?).map_err(|e| e.code().to_owned())?;
             js(&key)
         }
+        "sshCertificate" => {
+            let err = |e: ssh::SshError| e.code().to_owned();
+            let blob = ssh::agent_public_blob(a.str(1)?).map_err(err)?;
+            js_json(&ssh::read_certificate(a.str(0)?, &blob, a.f64(2)? as u64).map_err(err)?)
+        }
         "exportSshKey" => {
             let format: ssh::SshExportFormat =
                 serde_json::from_value(json!(a.str(1)?)).map_err(|_| code(CoreError::SshExport))?;
