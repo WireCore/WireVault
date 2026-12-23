@@ -195,7 +195,10 @@ foreground: start it in a terminal or service of its own, and point
 `SSH_AUTH_SOCK` at the path it prints (Windows: the pipe
 `\\.\pipe\wirevault-cli-ssh-agent`). `--confirm` asks on the terminal before
 each signature. It ends with Ctrl-C (exit code 0), `wirevault lock` (4) or
-the end of the token's session (3).
+the end of the token's session (3). A key's OpenSSH certificate is listed
+after the key and signs with it while it is a valid user certificate of that
+key, as in the desktop app; at the start a note on stderr says why a stored
+certificate is not offered.
 
 ## MCP (AI assistants)
 

@@ -3,7 +3,10 @@
 //! after an answer from the app (`approvals.rs`).
 //!
 //! Rust holds only public keys (`agent_offer`: the frontend sends them on
-//! unlock, sync and settings changes, `null` while locked). The private key
+//! unlock, sync and settings changes, `null` while locked), each with its
+//! OpenSSH certificate if it has one: that is listed too while it is a
+//! valid user certificate of the key, and signs as the key does (the same
+//! request and answer). The private key
 //! comes with the answer (`agent_answer`) for one signature and is zeroized
 //! when it is done.
 //!
@@ -26,7 +29,9 @@ use ssh_agent_proto as protocol;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::watch;
-use wirevault_core::ssh::{agent_public_blob, agent_verify, host_key_fingerprint};
+use wirevault_core::ssh::{
+    agent_certificate_blob, agent_public_blob, agent_verify, host_key_fingerprint,
+};
 use zeroize::Zeroizing;
 
 pub use approvals::Frontend;
@@ -45,6 +50,8 @@ pub struct Offer {
     field_id: String,
     title: String,
     public_key: String,
+    #[serde(default)]
+    certificate: Option<String>,
 }
 
 #[derive(Clone)]
@@ -53,6 +60,26 @@ struct Key {
     field_id: String,
     title: String,
     blob: Vec<u8>,
+    certificate: Option<String>,
+}
+
+impl Key {
+    /// The certificate's blob while it is valid (checked at each use: it
+    /// may expire while unlocked).
+    fn certificate_blob(&self) -> Option<Vec<u8>> {
+        agent_certificate_blob(self.certificate.as_deref()?, &self.blob, unix_now())
+    }
+
+    /// The key's blob, then its certificate's while valid.
+    fn blobs(&self) -> impl Iterator<Item = Vec<u8>> {
+        std::iter::once(self.blob.clone()).chain(self.certificate_blob())
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// `agent://request`.
@@ -89,6 +116,7 @@ impl Agent {
                         item_id: offer.item_id,
                         field_id: offer.field_id,
                         title: offer.title,
+                        certificate: offer.certificate,
                     })
                 })
                 .collect()
@@ -105,10 +133,14 @@ impl Agent {
         self.pending.answer(request_id, private_key);
     }
 
-    /// The offered key for `blob`, if unlocked and offered.
+    /// The offered key for `blob` (its own or its valid certificate's), if
+    /// unlocked and offered.
     fn offered(&self, blob: &[u8]) -> Option<Key> {
         let keys = self.keys.borrow();
-        keys.as_ref()?.iter().find(|key| key.blob == blob).cloned()
+        keys.as_ref()?
+            .iter()
+            .find(|key| key.blobs().any(|b| b == blob))
+            .cloned()
     }
 }
 
@@ -131,10 +163,11 @@ async fn serve(
                 let keys = approvals::unlocked(&agent, &*frontend, deadline)
                     .await
                     .unwrap_or_default();
-                protocol::identities(
-                    keys.iter()
-                        .map(|key| (key.blob.as_slice(), key.title.as_str())),
-                )
+                let listed: Vec<(Vec<u8>, &str)> = keys
+                    .iter()
+                    .flat_map(|key| key.blobs().map(|blob| (blob, key.title.as_str())))
+                    .collect();
+                protocol::identities(listed.iter().map(|(blob, title)| (blob.as_slice(), *title)))
             }
             Message::Sign { blob, data, flags } => {
                 let host = bound
@@ -211,7 +244,7 @@ pub async fn agent_enable(app: AppHandle, on: bool) -> Status {
 
 #[cfg(test)]
 mod tests {
-    use super::approvals::tests::{Fake, blob, fixture, offer};
+    use super::approvals::tests::{Fake, blob, certificate, certificate_blob, fixture, offer};
     use super::*;
     use ssh_agent_proto::testing::{message, session_bind, sign_request};
     use std::time::Duration;
@@ -378,6 +411,110 @@ mod tests {
             let signature = &answer[5..];
             assert!(agent_verify(&blob(ED), &data, signature));
         }
+    }
+
+    fn with_certificate(key: &str, name: &str) -> Offer {
+        Offer {
+            certificate: Some(certificate(name)),
+            ..offer(key)
+        }
+    }
+
+    fn identities(keys: &[(Vec<u8>, &str)]) -> Vec<u8> {
+        protocol::identities(keys.iter().map(|(b, t)| (b.as_slice(), *t)))[4..].to_vec()
+    }
+
+    #[tokio::test]
+    async fn a_valid_certificate_is_listed_after_its_key_others_never() {
+        let (agent, fake) = (Arc::new(Agent::default()), Arc::new(Fake::default()));
+        agent.offer(Some(vec![
+            with_certificate(ED, "ed25519"),
+            with_certificate("openssh_rsa3072", "rsa3072"),
+            // Expired, not yet valid, a host's, another key's, not one.
+            with_certificate(ED, "expired"),
+            with_certificate(ED, "future"),
+            with_certificate(ED, "host"),
+            with_certificate(ED, "foreign"),
+            with_certificate("openssh_ecdsa256", "ed25519"),
+            Offer {
+                certificate: Some("ssh-ed25519-cert-v01@openssh.com AAAA".into()),
+                ..offer(ED)
+            },
+        ]));
+        let mut client = connect(&agent, &fake);
+        let (ed, rsa, ec) = (
+            format!("Key {ED}"),
+            "Key openssh_rsa3072".to_string(),
+            "Key openssh_ecdsa256".to_string(),
+        );
+        let mut want = vec![
+            (blob(ED), ed.as_str()),
+            (certificate_blob("ed25519"), ed.as_str()),
+            (blob("openssh_rsa3072"), rsa.as_str()),
+            (certificate_blob("rsa3072"), rsa.as_str()),
+        ];
+        want.extend(std::iter::repeat_n((blob(ED), ed.as_str()), 4));
+        want.push((blob("openssh_ecdsa256"), ec.as_str()));
+        want.push((blob(ED), ed.as_str()));
+        assert_eq!(
+            roundtrip(&mut client, &message(11, &[])).await,
+            identities(&want)
+        );
+
+        // Signing with a certificate that is not listed: no dialog.
+        for name in ["expired", "future", "host", "foreign"] {
+            let request = sign_request(&certificate_blob(name), b"data", 0);
+            assert_eq!(roundtrip(&mut client, &request).await, [5], "{name}");
+        }
+        assert!(fake.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_certificate_signs_with_its_key_after_the_same_dialog() {
+        let (agent, fake) = (Arc::new(Agent::default()), Arc::new(Fake::default()));
+        agent.offer(Some(vec![
+            with_certificate(ED, "ed25519"),
+            with_certificate("openssh_rsa3072", "rsa3072"),
+        ]));
+        let mut client = connect(&agent, &fake);
+        for (key, name, flags) in [(ED, "ed25519", 0), ("openssh_rsa3072", "rsa3072", 4)] {
+            client
+                .write_all(&sign_request(&certificate_blob(name), b"data", flags))
+                .await
+                .unwrap();
+            let request = loop {
+                if let Some(r) = fake.asked.lock().unwrap().pop() {
+                    break r;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            };
+            assert_eq!(
+                (request.item_id.as_str(), request.field_id.as_str()),
+                (format!("item-{key}").as_str(), "ssh")
+            );
+            // Refused: nothing signed.
+            agent.answer(request.request_id, None);
+            assert_eq!(protocol::read(&mut client).await.unwrap().unwrap(), [5]);
+
+            client
+                .write_all(&sign_request(&certificate_blob(name), b"data", flags))
+                .await
+                .unwrap();
+            let request = loop {
+                if let Some(r) = fake.asked.lock().unwrap().pop() {
+                    break r;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            };
+            agent.answer(request.request_id, Some(Zeroizing::new(fixture(key))));
+            let answer = protocol::read(&mut client).await.unwrap().unwrap();
+            assert_eq!(answer[0], 14);
+            assert!(agent_verify(&blob(key), b"data", &answer[5..]), "{key}");
+        }
+        // Not offered any more: the certificate goes with its key.
+        agent.offer(Some(vec![offer("openssh_rsa3072")]));
+        let request = sign_request(&certificate_blob("ed25519"), b"data", 0);
+        assert_eq!(roundtrip(&mut client, &request).await, [5]);
     }
 
     #[test]

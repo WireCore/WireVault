@@ -38,7 +38,7 @@ fn start(
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::super::approvals::tests::{fixture, offer};
+    use super::super::approvals::tests::{certificate, fixture, offer};
     use super::super::{Agent, Request};
     use super::*;
     use std::fs;
@@ -104,16 +104,22 @@ mod tests {
         format!("{} {}", parts.next().unwrap(), parts.next().unwrap())
     }
 
-    #[tokio::test]
-    async fn openssh_lists_only_offered_keys_and_signs_through_the_agent() {
-        if Command::new("ssh-add")
+    fn openssh() -> bool {
+        let found = Command::new("ssh-add")
             .arg("-h")
             .stderr(Stdio::null())
             .status()
-            .is_err()
-        {
+            .is_ok();
+        if !found {
             assert!(std::env::var_os("CI").is_none(), "OpenSSH is not installed");
             eprintln!("skipping: OpenSSH is not installed");
+        }
+        found
+    }
+
+    #[tokio::test]
+    async fn openssh_lists_only_offered_keys_and_signs_through_the_agent() {
+        if !openssh() {
             return;
         }
         let dir: PathBuf =
@@ -200,6 +206,107 @@ mod tests {
         assert_eq!(frontend.asked.lock().unwrap().len(), 2);
         drop(_running);
         assert!(!socket.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn openssh_lists_a_valid_certificate_and_signs_with_it() {
+        if !openssh() {
+            return;
+        }
+        let dir: PathBuf =
+            std::env::temp_dir().join(format!("wv-agent-cert-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let socket = dir.join("run").join("ssh-agent.sock");
+        let agent = Arc::new(Agent::default());
+        let with = |key: &str, cert: &str| crate::agent::Offer {
+            certificate: Some(certificate(cert)),
+            ..offer(key)
+        };
+        agent.offer(Some(vec![
+            with("openssh_ed25519", "ed25519"),
+            with("openssh_rsa3072", "rsa3072"),
+            // The key once more, with an expired certificate.
+            crate::agent::Offer {
+                title: "Expired".into(),
+                ..with("openssh_ed25519", "expired")
+            },
+        ]));
+        let frontend = Arc::new(AutoApprove {
+            agent: agent.clone(),
+            asked: Mutex::default(),
+        });
+        let _running = start(agent.clone(), frontend.clone(), &socket).unwrap();
+
+        let listed = run(&socket, &["ssh-add", "-L"], &dir).await;
+        assert!(listed.status.success(), "{listed:?}");
+        let listed = String::from_utf8(listed.stdout).unwrap();
+        let cert_line = |name: &str| {
+            let text = certificate(name);
+            let mut parts = text.split_whitespace();
+            format!("{} {}", parts.next().unwrap(), parts.next().unwrap())
+        };
+        assert_eq!(
+            listed.lines().collect::<Vec<_>>(),
+            [
+                format!("{} Key openssh_ed25519", public("openssh_ed25519")),
+                format!("{} Key openssh_ed25519", cert_line("ed25519")),
+                format!("{} Key openssh_rsa3072", public("openssh_rsa3072")),
+                format!("{} Key openssh_rsa3072", cert_line("rsa3072")),
+                format!("{} Expired", public("openssh_ed25519")),
+            ],
+            "{listed}"
+        );
+
+        // Signed with the certificate: only the CA is trusted for `tester`.
+        fs::write(
+            dir.join("allowed"),
+            format!("tester cert-authority {}", fixture("../ssh-cert/ca.pub")),
+        )
+        .unwrap();
+        for name in ["ed25519", "rsa3072"] {
+            fs::write(dir.join(format!("{name}-cert.pub")), certificate(name)).unwrap();
+            fs::write(dir.join(format!("message-{name}")), "signed with a cert\n").unwrap();
+            let script = format!(
+                "ssh-keygen -Y sign -n file -f {name}-cert.pub message-{name} && \
+                 ssh-keygen -Y verify -f allowed -I tester -n file -s message-{name}.sig < message-{name}"
+            );
+            let out = run(&socket, &["sh", "-c", &script], &dir).await;
+            assert!(out.status.success(), "{name}: {out:?}");
+        }
+        // Each through the dialog, for the key's item and field.
+        let asked: Vec<String> = frontend
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| format!("{}/{}", r.item_id, r.field_id))
+            .collect();
+        assert_eq!(
+            asked,
+            ["item-openssh_ed25519/ssh", "item-openssh_rsa3072/ssh"]
+        );
+
+        // The expired one is neither listed nor signs.
+        fs::write(dir.join("expired-cert.pub"), certificate("expired")).unwrap();
+        let refused = run(
+            &socket,
+            &[
+                "ssh-keygen",
+                "-Y",
+                "sign",
+                "-n",
+                "file",
+                "-f",
+                "expired-cert.pub",
+                "message-ed25519",
+            ],
+            &dir,
+        )
+        .await;
+        assert!(!refused.status.success());
+        assert_eq!(frontend.asked.lock().unwrap().len(), 2);
+        drop(_running);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

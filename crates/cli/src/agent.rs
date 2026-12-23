@@ -13,6 +13,10 @@
 //! - Key material: the sealed items of the named keys and their vaults'
 //!   keys stay in memory (the other vault keys are dropped); each signature
 //!   opens the private key and wipes it after signing. Public keys stay.
+//! - A key's OpenSSH certificate (`certificate` of the field) is listed
+//!   after the key while it is a valid user certificate of that key
+//!   (checked at each use) and signs as the key does; one that is not is
+//!   left out, with a note on stderr at the start.
 //! - `--confirm` asks on the terminal (`/dev/tty`, on Windows the console)
 //!   before each signature, one question at a time; without a terminal
 //!   every signature is refused.
@@ -35,7 +39,10 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use wirevault_core::item::Item;
-use wirevault_core::ssh::{agent_public_blob, agent_sign, agent_verify, host_key_fingerprint};
+use wirevault_core::ssh::{
+    SshCertificateStatus, agent_certificate_blob, agent_public_blob, agent_sign, agent_verify,
+    host_key_fingerprint, read_certificate,
+};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::api::{Api, Error};
@@ -62,6 +69,36 @@ struct Key {
     name: String,
     item_id: String,
     field_id: String,
+    certificate: Option<String>,
+}
+
+impl Key {
+    /// The key's blob, then its certificate's while valid.
+    fn blobs(&self) -> impl Iterator<Item = Vec<u8>> {
+        let certificate = self
+            .certificate
+            .as_deref()
+            .and_then(|c| agent_certificate_blob(c, &self.blob, now()));
+        std::iter::once(self.blob.clone()).chain(certificate)
+    }
+
+    /// Why its stored certificate is not listed now, if it is not.
+    fn certificate_note(&self) -> Option<String> {
+        let why = match read_certificate(self.certificate.as_deref()?, &self.blob, now()) {
+            Ok(c) => match c.status {
+                SshCertificateStatus::Valid => return None,
+                SshCertificateStatus::Expired => "it has expired",
+                SshCertificateStatus::NotYetValid => "it is not valid yet",
+                SshCertificateStatus::OtherKey => "it certifies another key",
+                SshCertificateStatus::HostCertificate => "it is a host certificate",
+            },
+            Err(_) => "it cannot be read",
+        };
+        Some(format!(
+            "note: the certificate of {:?} is not offered: {why}",
+            self.name
+        ))
+    }
 }
 
 /// What ends the agent besides a signal.
@@ -288,12 +325,14 @@ async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, process: Peer, a
         tokio::time::timeout(local_listen::IDLE, protocol::read(&mut stream)).await
     {
         let reply = match protocol::parse(&body) {
-            Request::Identities => protocol::identities(
-                agent
+            Request::Identities => {
+                let listed: Vec<(Vec<u8>, &str)> = agent
                     .keys
                     .iter()
-                    .map(|key| (key.blob.as_slice(), key.name.as_str())),
-            ),
+                    .flat_map(|key| key.blobs().map(|blob| (blob, key.name.as_str())))
+                    .collect();
+                protocol::identities(listed.iter().map(|(blob, name)| (blob.as_slice(), *name)))
+            }
             Request::Sign { blob, data, flags } => {
                 let host = bound
                     .as_ref()
@@ -328,7 +367,10 @@ async fn sign(
     data: Vec<u8>,
     flags: u32,
 ) -> Option<Vec<u8>> {
-    let index = agent.keys.iter().position(|key| key.blob == blob)?;
+    let index = agent
+        .keys
+        .iter()
+        .position(|key| key.blobs().any(|b| b == blob))?;
     // One question at a time; no turn within WAIT is a refusal.
     let _turn = match agent.confirm {
         Some(_) => Some(agent.queue.turn(Instant::now() + WAIT).await?),
@@ -485,6 +527,9 @@ fn key_in(item: &Item, item_id: String, field: Option<&str>) -> Result<Key, Erro
         name: clean(&item.title),
         item_id,
         field_id: field.id.clone(),
+        certificate: Some(text("certificate"))
+            .filter(|c| !c.trim().is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -644,6 +689,9 @@ pub fn run(
         }
     }
     view.retain_items(&keys.iter().map(|k| k.item_id.as_str()).collect::<Vec<_>>());
+    for note in keys.iter().filter_map(Key::certificate_note) {
+        eprintln!("{note}");
+    }
 
     let terminal = confirm.then(Terminal::own);
     if terminal
@@ -752,6 +800,7 @@ mod tests {
                 name: "Deploy".into(),
                 item_id: "i1".into(),
                 field_id: "key".into(),
+                certificate: None,
             }],
             view,
             // Ended already: a signature is refused and ends the agent.
@@ -773,6 +822,72 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn a_stored_certificate_that_is_not_listed_gets_a_note_why() {
+        let key = |certificate: Option<&str>| Key {
+            blob: agent_public_blob(include_str!(
+                "../../core/tests/fixtures/ssh/openssh_ed25519.pub"
+            ))
+            .unwrap(),
+            name: "Deploy".into(),
+            item_id: "i1".into(),
+            field_id: "key".into(),
+            certificate: certificate.map(Into::into),
+        };
+        let note = |why: &str| {
+            Some(format!(
+                "note: the certificate of \"Deploy\" is not offered: {why}"
+            ))
+        };
+        for (certificate, want, listed) in [
+            (None, None, 1),
+            (
+                Some(include_str!(
+                    "../../core/tests/fixtures/ssh-cert/ed25519-cert.pub"
+                )),
+                None,
+                2,
+            ),
+            (
+                Some(include_str!(
+                    "../../core/tests/fixtures/ssh-cert/expired-cert.pub"
+                )),
+                note("it has expired"),
+                1,
+            ),
+            (
+                Some(include_str!(
+                    "../../core/tests/fixtures/ssh-cert/future-cert.pub"
+                )),
+                note("it is not valid yet"),
+                1,
+            ),
+            (
+                Some(include_str!(
+                    "../../core/tests/fixtures/ssh-cert/foreign-cert.pub"
+                )),
+                note("it certifies another key"),
+                1,
+            ),
+            (
+                Some(include_str!(
+                    "../../core/tests/fixtures/ssh-cert/host-cert.pub"
+                )),
+                note("it is a host certificate"),
+                1,
+            ),
+            (
+                Some("ssh-ed25519-cert-v01@openssh.com AAAA"),
+                note("it cannot be read"),
+                1,
+            ),
+        ] {
+            let key = key(certificate);
+            assert_eq!(key.certificate_note(), want, "{certificate:?}");
+            assert_eq!(key.blobs().count(), listed, "{certificate:?}");
+        }
     }
 
     #[test]
