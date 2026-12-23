@@ -1,6 +1,6 @@
 # WireVault: Bauplan für einen eigenen Passwort- und Secret-Manager
 
-Status: v0.23, 2026-12-14 (Phase 3, das Aufräumen nach Phase 3, Phase 4 (Desktop-App) und Phase 5 (CLI, Service-Konten, MCP) sind umgesetzt, die Desktop-E2E laufen im Compose-Profil `desktop`; offen sind die Prüfungen unter Windows und macOS von Hand (Checklisten „Desktop hand test“ und „CLI hand test“ in `docs/releasing.md`, unter Windows fehlt Node 26) und die Veröffentlichung des Releases 0.1.0. Verlauf der Versionen und Phasen: `CHANGELOG.md`; Entscheidungen in Abschnitt 4, Protokoll in `docs/CLIENT.md`. Firefox und Edge sind nur von Hand zu prüfen, Checkliste in `docs/spikes/extension.md`). Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
+Status: v0.24, 2026-12-23 (Phase 6 läuft, Tasks 1 bis 10 sind umgesetzt; neu geplant sind Phase 7, die Oberfläche nach dem Design-Artifact (D44), und Phase 8, die Mobile-App mit React Native (D20). Davor: Phase 3, das Aufräumen nach Phase 3, Phase 4 (Desktop-App) und Phase 5 (CLI, Service-Konten, MCP) sind umgesetzt, die Desktop-E2E laufen im Compose-Profil `desktop`; offen sind die Prüfungen unter Windows und macOS von Hand (Checklisten „Desktop hand test“ und „CLI hand test“ in `docs/releasing.md`, unter Windows fehlt Node 26) und die Veröffentlichung des Releases 0.1.0. Verlauf der Versionen und Phasen: `CHANGELOG.md`; Entscheidungen in Abschnitt 4, Protokoll in `docs/CLIENT.md`. Firefox und Edge sind nur von Hand zu prüfen, Checkliste in `docs/spikes/extension.md`). Phase 0 ist abgeschlossen (Ergebnisse in `docs/spikes/phase0.md`), D11 ist danach bestätigt. Alle Fragen F1 bis F10, die Feature-Runden R1 bis R8 und die Fragen aus der Prüfung P1 bis P4 sind beantwortet (Abschnitt 15), alle Entscheidungen in Abschnitt 2 sind bestätigt. Entscheidungen, die du schon getroffen hast, stehen in Abschnitt 2 als **gesetzt**. Alles mit **Vorschlag** ist meine Empfehlung und noch nicht abgestimmt.
 
 Aufwandsangaben (S/M/L) sind Schätzungen. Aussagen über Bibliotheken, die vor der Umsetzung geprüft werden müssen, sind mit **Spike** markiert. Grundlage sind die Projekte WireTerm-Server, WireTerm (Tauri), CustomerAccountCenter/Frontend, WireLock/browser-extension und WireCloud sowie eine Recherche vom 2026-12-08 (Quellen in Abschnitt 17).
 
@@ -21,7 +21,7 @@ WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowled
 - Gleiche Konventionen wie WireTerm, damit Wissen und Code wiederverwendbar sind.
 
 **Nicht-Ziele (vorerst, Vorschlag)**
-- Keine Mobile-Apps im ersten Release (F2). Die Browser-Extension ist eingeplant (Phase 3).
+- Keine Mobile-Apps im ersten Release. Sie kommen mit Phase 8 (D20, Android zuerst, dann iOS). Die Browser-Extension ist eingeplant (Phase 3).
 - Passkeys kommen mit der Browser-Extension (Phase 3), nicht in Desktop oder Web.
 - Kein SAML und kein SCIM. Föderation kommt über WireCloud.
 - Kein Klartext-Zugriff des Servers, auch nicht für Admin-Funktionen. Server-seitige Suche, Server-seitiger HIBP-Abgleich gespeicherter Passwörter usw. sind damit ausgeschlossen.
@@ -51,7 +51,7 @@ WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowled
 | D17 | MCP | Lokal in der CLI, gibt Referenzen statt Werten zurück. Klartext nur per Opt-in mit Freigabe in der Desktop-App. Kein MCP auf dem Server. | gesetzt (F4) |
 | D18 | Zielgruppe | Alle Bereiche gleichwertig: Privat, Teams/Firmen, IT/Entwickler | gesetzt (F1) |
 | D19 | Browser-Extension | Eigener Client mit Autofill (Chrome/Edge/Firefox, später Safari), Struktur wie WireLock/browser-extension (WXT + Vue) | gesetzt (F2) |
-| D20 | Mobile-Apps | Nicht im Umfang bis auf Weiteres, Phase „Später“ | gesetzt (F2) |
+| D20 | Mobile-Apps | Eigene App für Android und iOS mit React Native (Expo) und WireLayer Native (`@wirecore/wirelayer-native`); Android zuerst, iOS danach; voller Umfang des Designs (D44) in einer Phase (Phase 8). Vorher F2: „vorerst nein“ | gesetzt (2026-12-23) |
 | D21 | Account-Recovery | Org-Admins können Konten von Mitgliedern wiederherstellen; pro Organisation abschaltbar, nur bei D36 an. Ein anderer Owner oder Admin mit Org Key bestätigt von Hand nach Fingerprint-Vergleich; der alte Kontoschlüssel wird versiegelt und kommt mit altem Master-Passwort oder Recovery-Code zurück | gesetzt (F6, präzisiert in 2c) |
 | D22 | Passwörter | Zwei Passwörter: Login (better-auth bzw. WireCloud) und Master-Passwort, wie WireTerm | gesetzt (F5) |
 | D23 | Reihenfolge | Browser-Extension (Phase 3) vor Desktop (Phase 4) | gesetzt (F10) |
@@ -74,6 +74,7 @@ WireVault ist ein selbst hostbarer Passwort- und Secret-Manager mit Zero-Knowled
 | D41 | 2FA für den Login | TOTP mit Backup-Codes und Passkey-Anmeldung (better-auth). Der Instanz-Admin kann 2FA für alle Konten vorschreiben und die 2FA eines Kontos zurücksetzen | gesetzt |
 | D42 | Import | Bitwarden JSON (auch passwortgeschützt) und CSV, Chrome-/Edge-/Firefox-CSV, generisches CSV mit Spaltenzuordnung, eigener verschlüsselter Export | gesetzt |
 | D43 | Export | Verschlüsseltes JSON mit eigenem Export-Passwort, enthält auch Papierkorb und Versionsverlauf; CSV nur mit Warnung | gesetzt |
+| D44 | Oberflächen-Design | Verbindliche Vorlage für alle Clients ist das Design-Artifact „WireVault Oberfläche: Web, Desktop und Mobile“ (https://claude.ai/artifact/1A5ryNTnBN4rJrLEgQcRJM): Seiten „Web und Desktop“, „Mobile App“, „Browser-Extension“ und „WireLayer-Grundlagen“ (die Seite „Login-Vorschläge“ zählt nicht). Daraus kommen Farben (WireLayer-Tokens `--wc-*`, hell und dunkel), Schrift (Schibsted Grotesk, JetBrains Mono für Werte; eingebunden, nicht von Google Fonts geladen), Logo, Layout und Komponentenwahl. Web, Desktop und Extension werden in Phase 7 angeglichen, die Mobile-App entsteht in Phase 8 direkt danach | gesetzt (2026-12-23) |
 | D25 | Name | „WireVault“ ist fest. Repo `github.com/WireCore/WireVault`, Images `wirecore/wirevault` und `ghcr.io/wirecore/wirevault` | gesetzt (F9) |
 
 ---
@@ -112,7 +113,8 @@ WireVault/
 │   ├── server/        Fastify + Prisma (Layout wie WireTerm-Server: config/, routes/, services/, lib/, utils/, templates/)
 │   ├── web/           Vue 3 + Vite + WireLayer (Layout wie CAC-Frontend)
 │   ├── desktop/       Tauri 2; nutzt die Vue-Oberfläche aus apps/web bzw. packages/ui
-│   └── extension/     Browser-Extension (WXT + Vue, Layout wie WireLock/browser-extension), nutzt core-wasm und packages/ui
+│   ├── extension/     Browser-Extension (WXT + Vue, Layout wie WireLock/browser-extension), nutzt core-wasm und packages/ui
+│   └── mobile/        React Native (Expo) + WireLayer Native für Android und iOS, Kern nativ über eine Rust-Hülle (Phase 8)
 ├── crates/
 │   ├── core/          Rust: Kryptoschema, Item-Modelle, SSH-Key-Parser, Import-Parser, Sync-Logik
 │   ├── core-wasm/     wasm-bindgen-Hülle um core für die Web-App
@@ -199,6 +201,14 @@ WireVault/
 - Passkeys (D32): Ein Script im Seitenkontext ersetzt `navigator.credentials.create/get`, die Extension erzeugt bzw. signiert mit dem Schlüssel aus dem Vault. Rückfall auf den Browser bzw. Sicherheitsschlüssel, wenn der Nutzer das möchte. **Spike** in Phase 0: Verhalten in Chrome, Edge und Firefox, Zusammenspiel mit dem eingebauten Passkey-Dialog des Browsers.
 - Matching per eTLD+1 (Public Suffix List), optional exakter Host, Regex oder „nie ausfüllen“ pro URL.
 - Veröffentlichung im Chrome Web Store, bei Firefox Add-ons und Edge Add-ons. Die Stores prüfen jede Version, das verlängert Releases um Tage. Self-Hoster tragen ihre Server-URL ein.
+
+**Mobile (`apps/mobile`, Phase 8, D20)**
+- React Native mit Expo (Development Builds, keine Expo Go), WireLayer Native (`@wirecore/wirelayer-native`, Uniwind) mit denselben Tokens wie Web und Desktop, Oberfläche nach der Seite „Mobile App“ des Designs (D44).
+- Kern nativ: `crates/core` über eine eigene Hülle für React Native (Turbo Module, z. B. uniffi-bindgen-react-native). **Spike**, gleiche Testvektoren wie nativ und WASM.
+- Logik aus `packages/client`, die nicht an Vue und Pinia hängt (API, Sync, Schlüsselkette, Rotation), wird gemeinsam genutzt; die Vue-Stores bekommen für React eine eigene schlanke Schicht. **Spike:** wie viel sich ohne Umbau teilen lässt.
+- Plattformteile als Expo-Module: Autofill (Android Autofill-Service und Credential Manager für Passkeys; iOS Credential-Provider-Extension), Biometrie mit Schlüssel im Keystore bzw. in der Secure Enclave, Kamera für QR-Codes, Zwischenablage mit Ablauf.
+- Verbinden über die Web-App wie Desktop und CLI (Einmal-Code mit PKCE, Rücksprung per App-Link) oder per QR-Code aus der Web-App; kein eigener Client in WireCloud.
+- Android wird im WSL gebaut und getestet (Emulator nur, wenn KVM verfügbar ist, **Spike**); iOS baut ein macOS-Runner in der CI, geprüft wird von Hand. Veröffentlichung in Google Play und im App Store erst mit den Store-Konten.
 
 **CLI (`crates/cli`)**
 - Rust-Binary, nutzt `crates/core`. Releases für Linux, macOS und Windows über GitHub Releases. Später auch Homebrew, winget, apt.
@@ -515,7 +525,7 @@ Wichtig: Wegen Zero-Knowledge passiert das Parsen im Client (Rust-Kern), nicht i
 | Desktop Windows, macOS, Linux (Tauri) | N |
 | CLI | N |
 | Browser-Extension (siehe 8.9) | N (Phase 3) |
-| Mobile (Tauri 2 Mobile oder nativ über UniFFI; der Kern ist dafür vorbereitet, D34) | S |
+| Mobile Android und iOS (React Native mit Expo, D20; der Kern ist dafür vorbereitet, D34) | N (Phase 8) |
 | Offline lesen: Desktop und Extension halten eine verschlüsselte Kopie | N |
 | Offline bearbeiten mit Zusammenführen auf Feldebene (6.6), Desktop | N (Phase 4) |
 
@@ -531,7 +541,7 @@ Wichtig: Wegen Zero-Knowledge passiert das Parsen im Client (Rust-Kern), nicht i
 | Gemeinsames Entsperren mit der Desktop-App | N |
 | Passkeys speichern und nutzen (WebAuthn-Aufrufe der Seite abfangen, Chrome, Edge, Firefox) | N (Phase 3) |
 | Auto-Type in Desktop-Programmen (KeePass-Stil); bei Bitwarden der meistgewünschte offene Punkt (892 Votes) | S |
-| Autofill auf dem Handy | S (mit Mobile) |
+| Autofill auf dem Handy (Android Autofill-Service, iOS Credential Provider) | N (Phase 8) |
 
 ---
 
@@ -667,7 +677,7 @@ services:
 - Wenig RAM im WSL (etwa 11 GiB): Container haben Speicherlimits, Cargo baut höchstens 4 Jobs parallel, schwere Schritte laufen nacheinander.
 
 ### 11.4 Desktop-Client unter Windows
-- Das Repo liegt im WSL (`/home/wiifree/Projects/WireCore/WireVault`), weil Docker-Mounts unter `/mnt/c` sehr langsam sind.
+- Das Repo liegt im WSL (`/home/wiifree/Projects/WireCore/Intern/WireVault/WireVault`), weil Docker-Mounts unter `/mnt/c` sehr langsam sind.
 - Für den Tauri-Client gibt es einen zweiten Checkout unter Windows (`C:\Projekte\Wirecore\WireVault`), wie bei WireTerm. Remote ist bis zum GitHub-Repo das WSL-Repo (`\\wsl.localhost\Ubuntu\home\wiifree\Projects\WireCore\WireVault`, in Windows-Git als `safe.directory` eintragen), danach GitHub.
 - Unter Windows laufen nur `apps/desktop` und die Rust-Builds für Tauri (Node 26 und Rust 1.96 auch dort). Server und Web laufen weiter in Docker im WSL; die Desktop-App spricht mit dem Server über `localhost`.
 - Zum Durchklicken und für Screenshots wird der vorhandene Ablauf aus WireTerm genutzt (Tauri-Dev-Build unter Windows, WebView2-Debug-Port, playwright-core aus dem WSL).
@@ -746,8 +756,19 @@ Entschieden (D23): Extension vor Desktop, weil Autofill der tägliche Nutzen fü
 - Duplikate, Massenbearbeitung
 - Karten und Adressen im Autofill
 
+### Phase 7: Oberfläche nach dem Design (M bis L)
+- Web, Desktop und Browser-Extension an das Design-Artifact angleichen (D44): Tokens hell und dunkel, Schrift eingebunden, Logo und App-Icons, Layout „AppShell mit Seitenleiste“, Schnellsuche als CommandPalette, Felder mit CopyButton und IconButton, DataTable, Switch, SegmentedControl, Alert mit Aktionen.
+- Alle Boards der Seiten „Web und Desktop“, „Browser-Extension“ und „WireLayer-Grundlagen“ als Abnahmeliste, inklusive Leer-, Fehler- und Sonderzustände; Screens aus Phase 6 eingeschlossen.
+- Keine neuen Funktionen; wo ein Board eine Funktion zeigt, die es noch nicht gibt, wird sie notiert statt gebaut.
+- Lücken in WireLayer gehen in `WIRELAYER-LUECKEN.md`.
+
+### Phase 8: Mobile-App (L+)
+- React Native mit Expo und WireLayer Native (D20), voller Umfang der Seite „Mobile App“ des Designs (D44) in einer Phase: Verbinden (Browser oder QR), Entsperren mit Biometrie, Tresor und Tresorwechsel, Suche, Eintrag ansehen und bearbeiten, Einmalpasswörter, Generator, Sicherheitsbericht, Send und Anfragen, Teilen, Notfallzugriff, Organisation, Einstellungen, Offline mit Zusammenführen, SSH, Karte, Verlauf, Papierkorb, Passkeys und Autofill, samt Leer- und Fehlerzuständen.
+- Android zuerst (Build und Tests im WSL), iOS danach im selben Plan (Build über einen macOS-Runner, Prüfung von Hand).
+- **Spike** am Anfang: Kern über die Rust-Hülle, gemeinsame Nutzung von `packages/client`, Autofill- und Passkey-Schnittstellen beider Systeme, Emulator im WSL.
+
 ### Später
-SSH-CA, FIDO2-Entsperren, Vier-Augen-Freigabe, Mobile-Apps, Auto-Type, Safari-Extension, Travel Mode, Post-Quantum-Grants, externes Sicherheits-Audit vor 1.0.
+SSH-CA, FIDO2-Entsperren, Vier-Augen-Freigabe, Auto-Type, Safari-Extension, Travel Mode, Post-Quantum-Grants, externes Sicherheits-Audit vor 1.0.
 
 ---
 
@@ -757,6 +778,7 @@ SSH-CA, FIDO2-Entsperren, Vier-Augen-Freigabe, Mobile-Apps, Auto-Type, Safari-Ex
 - **Zero-Knowledge-Test:** Ein Integrationstest legt Einträge an und prüft, dass in der Datenbank kein Klartext steht (Suche nach Testwerten im Dump).
 - **Web:** vitest mit @vue/test-utils; End-to-End mit Playwright für die Kernabläufe (Registrieren, Entsperren, Eintrag anlegen, teilen).
 - **Desktop:** wie WireTerm, `cargo test --lib` und Klicktests über den WebView2-Debug-Port.
+- **Mobile:** Jest mit React Native Testing Library für Komponenten und Abläufe, Testvektoren für die Kern-Hülle, Ende-zu-Ende auf dem Android-Emulator (Werkzeug im Spike, z. B. Maestro oder Detox); iOS von Hand.
 
 ---
 
@@ -821,6 +843,15 @@ Eine unabhängige Prüfung aus Sicht eines Entwicklers hat neun Punkte gefunden.
 | P2 | Dürfen Admins alle Org-Vaults lesen? | Ja, pro Org abschaltbar (D36) |
 | P3 | Provisioner erst in Phase 5? | Nein, schlanke Version schon in Phase 2 (D37) |
 | P4 | Vertrauen in den Org Key vom Server | Hinnehmen und sichtbar machen (D38) |
+
+### Geklärt am 2026-12-23
+| # | Frage | Antwort |
+|---|---|---|
+| U1 | Gibt es eine Vorlage für die Oberfläche? | Ja, das Design-Artifact; alle Clients werden angeglichen (D44) |
+| U2 | Wann wird angeglichen? | Nach Abschluss von Phase 6, als eigene Phase 7 |
+| U3 | Mobile-Apps? | Ja, mit React Native (Expo), Phase 8 (D20) |
+| U4 | Plattformen? | Android zuerst, iOS danach |
+| U5 | Umfang der ersten Mobile-Version? | Der ganze Designumfang auf einmal |
 
 ### Offen
 
