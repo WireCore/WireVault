@@ -103,6 +103,8 @@ docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx 
 docker compose --profile e2e run --rm wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/extension playwright test'
 ```
 
+The Send and attachment specs also run over the S3 file store: start `wirevault_s3` (profile `s3`), then pass `-e E2E_STORAGE=s3` to the e2e container and name the specs, for example `docker compose --profile e2e run --rm -e E2E_STORAGE=s3 wirevault_e2e sh -c 'cd /workspace && npx -w @wirevault/web playwright test send attachments'`, and stop the S3 container afterwards.
+
 The WireCloud mode has its own browser tests against a fake WireCloud (Chromium only), for the web app and for the extension. They reset and use the same database as the main suites, and nothing stops them from running together: run them after those, one at a time:
 
 ```bash

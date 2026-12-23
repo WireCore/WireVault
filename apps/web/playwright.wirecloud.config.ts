@@ -53,6 +53,8 @@ export default defineConfig({
 				HIBP_MODE: 'offline',
 				HIBP_DATA_DIR: 'apps/web/e2e/fixtures/hibp',
 				LOG_LEVEL: 'warn',
+				// The default /data/files does not exist in the e2e container.
+				STORAGE_PATH: '/tmp/wirevault-e2e-files',
 				SERVER_PORT: '8080',
 				AUTH_MODE: 'wirecloud',
 				WIRECLOUD_URL: FAKE,
