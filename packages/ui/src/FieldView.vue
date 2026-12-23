@@ -16,6 +16,7 @@
 		fingerprint: string;
 		keyType: string;
 		comment?: string;
+		certificate?: string;
 	};
 
 	const props = defineProps<{
@@ -25,8 +26,12 @@
 	}>();
 	// Fired when the user copies a value.
 	const emit = defineEmits<{ copied: [] }>();
-	// The SSH key export is the caller's (the web app downloads files).
-	defineSlots<{ 'ssh-export'?(props: { ssh: SshKey }): unknown }>();
+	// The SSH key export is the caller's (the web app downloads files), as is
+	// the certificate's status (the core's check).
+	defineSlots<{
+		'ssh-export'?(props: { ssh: SshKey }): unknown;
+		'ssh-certificate'?(props: { ssh: SshKey }): unknown;
+	}>();
 	const { t } = useI18n();
 
 	const revealed = ref(false);
@@ -110,6 +115,17 @@
 					:label="copyLabel(t('vault.sshPublic'))"
 					@click="emit('copied')"
 				/>
+				<template v-if="ssh.certificate">
+					<span class="text-sm">{{ t('vault.sshCertificate') }}</span>
+					<CopyButton
+						:value="ssh.certificate"
+						show-value
+						:label="copyLabel(t('vault.sshCertificate'))"
+						data-testid="ssh-certificate"
+						@click="emit('copied')"
+					/>
+					<slot name="ssh-certificate" :ssh="ssh" />
+				</template>
 				<slot name="ssh-export" :ssh="ssh" />
 				<div v-if="ssh.privateKey" class="flex flex-col gap-1">
 					<span class="text-sm">{{ t('vault.sshPrivate') }}</span>

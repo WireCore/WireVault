@@ -21,6 +21,7 @@ const crypto = vi.hoisted(() => ({
 	generatePassphrase: vi.fn(),
 	generateSshKey: vi.fn(),
 	importSshKey: vi.fn(),
+	sshCertificate: vi.fn(),
 	totpCode: vi.fn(),
 	sealUserData: vi.fn(),
 	openUserData: vi.fn(),
@@ -452,6 +453,132 @@ test('ssh generate stores the key without an "imported" notice', async () => {
 	expect(crypto.generateSshKey).toHaveBeenCalledWith('ed25519', 'c');
 	expect(w.text()).toContain('SHA256:gen');
 	expect(w.find('[data-testid="ssh-converted"]').exists()).toBe(false);
+});
+
+const CERT = 'ssh-ed25519-cert-v01@openssh.com AAAAcert tester';
+const certificate = (over: object = {}) => ({
+	status: 'valid',
+	keyId: 'id',
+	principals: ['tester', 'admin'],
+	validAfter: null,
+	validBefore: Date.UTC(2045, 0, 1) / 1000,
+	...over,
+});
+
+test('an ssh key keeps a certificate, shows what the agent makes of it, and a new key drops it', async () => {
+	const w = await newEditor('sshKey');
+	crypto.generateSshKey.mockResolvedValue({
+		kind: 'private',
+		algorithm: 'ssh-ed25519',
+		comment: 'c',
+		publicOpenssh: 'ssh-ed25519 BBBB c',
+		fingerprintSha256: 'SHA256:gen',
+		privateOpenssh: 'PRIVATE',
+		securityKey: false,
+		sourceFormat: 'openSsh',
+	});
+	await click(w, 'ssh-generate');
+	crypto.sshCertificate.mockResolvedValueOnce(certificate());
+	await id(w, 'ssh-certificate-input').setValue(CERT);
+	await flushPromises();
+	const [text, publicKey, now] = crypto.sshCertificate.mock.lastCall as [
+		string,
+		string,
+		number,
+	];
+	expect([text, publicKey]).toEqual([CERT, 'ssh-ed25519 BBBB c']);
+	expect(Math.abs(now - Date.now() / 1000)).toBeLessThan(5);
+	expect(id(w, 'ssh-certificate-status').text()).toBe(
+		en.sshCertificate.validUntil.replace(
+			'{date}',
+			new Date(Date.UTC(2045, 0, 1)).toLocaleDateString()
+		)
+	);
+	expect(w.text()).toContain('tester, admin');
+
+	crypto.sshCertificate.mockResolvedValueOnce(
+		certificate({ status: 'expired', validBefore: 1609459200 })
+	);
+	await id(w, 'ssh-certificate-input').setValue(`${CERT}\n`);
+	await flushPromises();
+	expect(id(w, 'ssh-certificate-status').text()).toContain(
+		'The certificate expired on'
+	);
+	crypto.sshCertificate.mockRejectedValueOnce(new Error('SSH_MALFORMED'));
+	await id(w, 'ssh-certificate-input').setValue('junk');
+	await flushPromises();
+	expect(id(w, 'ssh-certificate-status').text()).toBe(
+		en.sshCertificate.unreadable
+	);
+
+	await id(w, 'ssh-certificate-input').setValue(CERT);
+	await click(w, 'save');
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	expect(sealed.sections[0].fields[0].value).toMatchObject({
+		publicKey: 'ssh-ed25519 BBBB c',
+		certificate: CERT,
+	});
+
+	// Blank: no certificate at all.
+	const blank = await newEditor('sshKey');
+	await click(blank, 'ssh-generate');
+	await id(blank, 'ssh-certificate-input').setValue(CERT);
+	await id(blank, 'ssh-certificate-input').setValue('  ');
+	expect(has(blank, 'ssh-certificate-status')).toBe(false);
+	await click(blank, 'save');
+	const value = (crypto.sealItem.mock.lastCall![3] as ItemJs).sections[0]
+		.fields[0].value as object;
+	expect(Object.keys(value)).not.toContain('certificate');
+
+	// Another key: the certificate goes with the old one.
+	const replaced = await newEditor('sshKey');
+	await click(replaced, 'ssh-generate');
+	await id(replaced, 'ssh-certificate-input').setValue(CERT);
+	await click(replaced, 'ssh-replace');
+	await click(replaced, 'ssh-generate');
+	expect(
+		(id(replaced, 'ssh-certificate-input').element as HTMLTextAreaElement)
+			.value
+	).toBe('');
+});
+
+test('the item view shows the certificate and why the agent does not offer it', async () => {
+	crypto.sshCertificate.mockResolvedValue(
+		certificate({ status: 'otherKey' })
+	);
+	const w = mount(FieldView, {
+		props: {
+			field: field('key', 'sshKey', {
+				privateKey: null,
+				publicKey: 'ssh-ed25519 AAAA',
+				fingerprint: 'SHA256:x',
+				keyType: 'ssh-ed25519',
+				comment: '',
+				certificate: CERT,
+			}),
+			label: 'Key',
+		},
+		global: {
+			plugins: [
+				createI18n({
+					legacy: false,
+					locale: 'de',
+					messages: { en, de },
+				}),
+			],
+		},
+	});
+	await flushPromises();
+	expect(w.text()).toContain(de.vault.sshCertificate);
+	expect(w.text()).toContain(CERT);
+	expect(w.get('[data-testid="ssh-certificate-status"]').text()).toBe(
+		de.sshCertificate.otherKey
+	);
+	expect(crypto.sshCertificate).toHaveBeenCalledWith(
+		CERT,
+		'ssh-ed25519 AAAA',
+		expect.any(Number)
+	);
 });
 
 test('invalid totp secret shows TOTP_INVALID; QR image with otpauth URI fills the field', async () => {

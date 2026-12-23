@@ -332,6 +332,7 @@
 		"sshComment": "Comment",
 		"sshGenerate": "Generate new key",
 		"sshReplace": "Replace key",
+		"sshCertificate": "OpenSSH certificate (optional)",
 		"sshPublicOnly": "Public key only, there is no private key in this item.",
 		"sshConverted": "Converted from {format}.",
 		"sshGeneratingRsa": "Generating an RSA key, this can take several seconds.",
@@ -384,6 +385,16 @@
 			"regex": "Regular expression (whole URL)",
 			"never": "Never fill"
 		}
+	},
+	"sshCertificate": {
+		"validUntil": "Certificate valid until {date}",
+		"validForever": "Certificate without an expiry date",
+		"principals": "Principals: {principals}",
+		"expired": "The certificate expired on {date}. The SSH agent does not offer it.",
+		"notYetValid": "The certificate is valid from {date}. The SSH agent does not offer it until then.",
+		"otherKey": "The certificate belongs to another key. The SSH agent does not offer it.",
+		"hostCertificate": "This is a host certificate. The SSH agent does not offer it.",
+		"unreadable": "This is not a readable OpenSSH certificate. The SSH agent does not offer it."
 	},
 	"wifi": {
 		"showQr": "Show QR code",

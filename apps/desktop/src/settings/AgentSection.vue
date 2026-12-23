@@ -19,6 +19,7 @@
 		setOffered,
 		sshKeys,
 	} from '../agent/agentStore';
+	import SshCertificateStatus from '@web/components/vault/SshCertificateStatus.vue';
 
 	// Shown only while unlocked: the keys come from the open vault.
 	const { t } = useI18n();
@@ -114,6 +115,12 @@
 				<span class="text-sm break-all opacity-75">{{
 					key.fingerprint
 				}}</span>
+				<!-- Why its certificate is not offered, if it is not. -->
+				<SshCertificateStatus
+					v-if="key.certificate"
+					:certificate="key.certificate"
+					:public-key="key.publicKey"
+				/>
 			</li>
 		</ul>
 		<p class="text-sm">{{ t('desktopSettings.agent.note') }}</p>
