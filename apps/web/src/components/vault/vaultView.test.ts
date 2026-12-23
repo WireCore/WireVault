@@ -231,7 +231,7 @@ test('sort by name, modified, created and last used', async () => {
 });
 
 test('an action the sidebar chose on another page runs once the vault opens', async () => {
-	useNavStore().action = { kind: 'folder', action: 'new' };
+	useNavStore().request({ kind: 'folder', action: 'new' });
 	await mountVault();
 	expect(document.body.querySelector('[data-testid=folder-name]')).not.toBe(
 		null

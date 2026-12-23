@@ -14,7 +14,8 @@ vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import AppFrame from './AppFrame.vue';
-import { useNavStore } from './nav';
+import { ACTION_TTL_MS, useNavStore } from './nav';
+import { DRAG_TYPE } from '../vault/selection';
 import { appHostKey, type AppHost } from '../../host';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { useSessionStore } from '@wirevault/client/stores/session';
@@ -25,6 +26,9 @@ let host: AppHost;
 const signOut = vi.fn();
 const page = { template: '<p data-testid="page" />' };
 
+// Sends the next navigation to the vault page to the unlock page instead,
+// as the app's guard does for a locked vault.
+let redirectHome = false;
 async function mountFrame(url = '/') {
 	const framed = { render: () => h(AppFrame, null, () => h(page)) };
 	const router = createRouter({
@@ -32,11 +36,19 @@ async function mountFrame(url = '/') {
 		routes: [
 			{ path: '/', name: 'home', component: framed },
 			{ path: '/items/:id', name: 'item', component: framed },
-			...['settings', 'health', 'transfer', 'sends', 'admin'].map(
-				(name) => ({ path: `/${name}`, name, component: framed })
-			),
+			...[
+				'settings',
+				'health',
+				'transfer',
+				'sends',
+				'admin',
+				'unlock',
+			].map((name) => ({ path: `/${name}`, name, component: framed })),
 		],
 	});
+	router.beforeEach((to) =>
+		redirectHome && to.name === 'home' ? { name: 'unlock' } : true
+	);
 	await router.push(url);
 	wrapper = mount(() => h(RouterView), {
 		attachTo: document.body,
@@ -62,6 +74,7 @@ const buttonNamed = (name: string) =>
 	);
 
 beforeEach(() => {
+	redirectHome = false;
 	setActivePinia(createPinia());
 	signOut.mockReset();
 	host = { kind: 'web', signOut, openWebApp: vi.fn() };
@@ -194,6 +207,75 @@ test('an action of the sidebar chosen on another page opens the vault, which run
 	await flushPromises();
 	expect(router.currentRoute.value.name).toBe('home');
 	expect(useNavStore().action).toEqual({ kind: 'folder', action: 'new' });
+});
+
+test('a pending action goes when the vault locks before the vault page opens', async () => {
+	await mountFrame('/settings');
+	q<HTMLButtonElement>('[data-testid=folder-new]')!.click();
+	useVaultStore().status = 'locked';
+	await flushPromises();
+	expect(useNavStore().action).toBeNull();
+});
+
+test('a pending action goes when a guard sends the navigation elsewhere', async () => {
+	const router = await mountFrame('/settings');
+	redirectHome = true;
+	q<HTMLButtonElement>('[data-testid=folder-new]')!.click();
+	await flushPromises();
+	expect(router.currentRoute.value.name).toBe('unlock');
+	expect(useNavStore().action).toBeNull();
+});
+
+test('another account drops the pending action and the filter', async () => {
+	await mountFrame();
+	const nav = useNavStore();
+	nav.request({ kind: 'folder', action: 'new' });
+	nav.filter = { kind: 'trash' };
+	useSessionStore().user = { id: 'u2', email: 'bob@example.test' };
+	await flushPromises();
+	expect(nav.action).toBeNull();
+	expect(nav.filter).toEqual({ kind: 'all' });
+});
+
+test('a pending action expires', () => {
+	const nav = useNavStore();
+	vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+	try {
+		nav.request({ kind: 'folder', action: 'new' });
+		vi.setSystemTime(Date.now() + ACTION_TTL_MS);
+		expect(nav.take()).toBeNull();
+		nav.request({ kind: 'folder', action: 'new' });
+		expect(nav.take()).toEqual({ kind: 'folder', action: 'new' });
+		expect(nav.take()).toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+// Drag data of the item list (selection.ts).
+function dropOn(target: Element, ids: string[]) {
+	const event = new Event('drop', { bubbles: true, cancelable: true });
+	Object.defineProperty(event, 'dataTransfer', {
+		value: { types: [DRAG_TYPE], getData: () => JSON.stringify(ids) },
+	});
+	target.dispatchEvent(event);
+}
+
+test('a drop is never pending: it counts only on the vault page', async () => {
+	const router = await mountFrame('/settings');
+	dropOn(q('[data-testid=vault-v1]')!, ['i1']);
+	await flushPromises();
+	expect(useNavStore().action).toBeNull();
+	expect(router.currentRoute.value.name).toBe('settings');
+
+	await router.push('/');
+	await flushPromises();
+	dropOn(q('[data-testid=vault-v1]')!, ['i1']);
+	expect(useNavStore().action).toEqual({
+		kind: 'drop',
+		target: { kind: 'vault', id: 'v1' },
+		ids: ['i1'],
+	});
 });
 
 test('Ctrl K opens the quick search; an item opens, the lock action locks', async () => {

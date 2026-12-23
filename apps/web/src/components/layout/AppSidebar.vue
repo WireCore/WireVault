@@ -102,9 +102,17 @@
 		if (!onVault.value) void router.push({ name: 'home' });
 	}
 	// The dialogs live on the vault page: it runs the action, opened first.
+	// A navigation that ends elsewhere (a guard sent it to the unlock page,
+	// say) drops the action.
 	function act(next: NavAction) {
-		nav.action = next;
-		if (!onVault.value) void router.push({ name: 'home' });
+		nav.request(next);
+		if (onVault.value) return;
+		const done = router.afterEach((to, _from, failure) => {
+			done();
+			if (failure || (to.name !== 'home' && to.name !== 'item'))
+				nav.action = null;
+		});
+		void router.push({ name: 'home' }).catch(() => (nav.action = null));
 	}
 
 	// Other accounts' vaults through emergency access: their own area per
@@ -282,7 +290,10 @@
 		const ids = droppedIds(event);
 		if (!ids.length) return;
 		event.preventDefault();
-		act({ kind: 'drop', target: { kind, id }, ids });
+		// Moving items never waits for another page: only the vault page's
+		// own list can be dropped here.
+		if (onVault.value)
+			nav.request({ kind: 'drop', target: { kind, id }, ids });
 	}
 
 	const pick = (item: SidebarNavItem, event: MouseEvent) => {
