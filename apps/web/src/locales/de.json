@@ -385,6 +385,11 @@
 			"never": "Nie ausfüllen"
 		}
 	},
+	"wifi": {
+		"showQr": "QR-Code zeigen",
+		"hideQr": "QR-Code verbergen",
+		"qrLabel": "QR-Code zum Verbinden mit dem WLAN"
+	},
 	"twoFactor": {
 		"title": "Zwei-Faktor-Anmeldung",
 		"intro": "Ein zweiter Schritt bei der Anmeldung an diesem Server. Er schützt deine Anmeldung, nicht deinen Tresor: Dein Master-Passwort bleibt, wie es ist.",

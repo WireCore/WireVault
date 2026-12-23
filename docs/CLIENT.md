@@ -336,14 +336,28 @@ most 512.
 **Templates** (`templateVersion` 1, data in the core, so every client shows
 the same). All fields are in the section `main`, except `apiCredential.env`:
 
-| Type            | Fields (id: type)                                                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `login`         | username: text (role `username`), password: concealed (role `password`), url: url, totp: totp, notes: multiline                                      |
-| `note`          | notes: multiline                                                                                                                                     |
-| `card`          | cardholder: text, number: concealed, expiry: monthYear, cvv: concealed, pin: concealed, notes: multiline                                             |
-| `identity`      | firstName, lastName: text; email: email; phone: phone; address: address; birthDate: date; company: text; notes: multiline                            |
-| `sshKey`        | key: sshKey, notes: multiline                                                                                                                        |
-| `apiCredential` | token: concealed, username: text, url: url, expires: date, notes: multiline; section `env` (empty; custom `concealed` fields, label = variable name) |
+| Type            | Fields (id: type)                                                                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `login`         | username: text (role `username`), password: concealed (role `password`), url: url, totp: totp, notes: multiline                                                             |
+| `note`          | notes: multiline                                                                                                                                                            |
+| `card`          | cardholder: text, number: concealed, expiry: monthYear, cvv: concealed, pin: concealed, notes: multiline                                                                    |
+| `identity`      | firstName, lastName: text; email: email; phone: phone; address: address; birthDate: date; company: text; notes: multiline                                                   |
+| `sshKey`        | key: sshKey, notes: multiline                                                                                                                                               |
+| `apiCredential` | token: concealed, username: text, url: url, expires: date, notes: multiline; section `env` (empty; custom `concealed` fields, label = variable name)                        |
+| `server`        | host: text, port: number, username: text (role `username`), password: concealed (role `password`), sshKeyRef: reference, wireTermProfile: text, notes: multiline            |
+| `database`      | dbType: text, host: text, port: number, database: text, username: text (role `username`), password: concealed (role `password`), connectionUrl: concealed, notes: multiline |
+| `wifi`          | ssid: text, password: concealed (role `password`), security: text (`WPA`, `WEP` or `nopass`), notes: multiline                                                              |
+| `license`       | product: text, licenseKey: concealed, licensedTo: text, validUntil: date, notes: multiline                                                                                  |
+| `certificate`   | certificate: multiline (PEM), privateKey: concealed, chain: multiline, validUntil: date, notes: multiline                                                                   |
+| `kubeconfig`    | context: text, kubeconfig: concealed, notes: multiline                                                                                                                      |
+
+`wireTermProfile` is a plain
+reference to a WireTerm profile (nothing resolves it). `privateKey` and
+`kubeconfig` are `concealed` but hold several lines: clients show them in a
+text area, never a single-line input. The web app draws a Wi-Fi QR code
+(`WIFI:T:<WPA|WEP|nopass>;S:<ssid>;P:<password>;H:false;;`, the characters
+`\ ; , : "` escaped with a backslash, no `P:` for `nopass` or an empty
+password) locally after a click; nothing is sent anywhere.
 
 **Helpers in the core** (clients call them, they do not reimplement them):
 password and passphrase generator (password: length 4 to 128, default 20,

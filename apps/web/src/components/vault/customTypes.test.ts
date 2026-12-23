@@ -263,7 +263,7 @@ test('new item from a personal template', async () => {
 	// Built-in types first, then the own templates; the private vault gets
 	// no org template.
 	expect(options('[data-testid=new-item]').slice(-2)).toEqual([
-		'API credential',
+		'Kubeconfig',
 		'Router',
 	]);
 	await choose('[data-testid=new-item]', 't:own');
@@ -283,13 +283,13 @@ test("org templates are offered only for that org's vaults, named with the org",
 	await mountVault();
 	await click('[data-testid=vault-v2]');
 	expect(options('[data-testid=new-item]').slice(-3)).toEqual([
-		'API credential',
+		'Kubeconfig',
 		'Router',
 		'Switch (Org o1)',
 	]);
 	await click('[data-testid=vault-v3]');
 	expect(options('[data-testid=new-item]').slice(-3)).toEqual([
-		'API credential',
+		'Kubeconfig',
 		'Router',
 		'Printer (Org o2)',
 	]);

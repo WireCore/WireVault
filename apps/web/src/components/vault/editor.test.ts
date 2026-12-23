@@ -91,13 +91,18 @@ const template = (type: string): ItemJs => ({
 								comment: '',
 							}),
 						]
-					: [
-							field('username', 'text'),
-							field('password', 'concealed'),
-							field('url', 'url'),
-							field('totp', 'totp'),
-							field('notes', 'multiline'),
-						],
+					: type === 'kubeconfig'
+						? [
+								field('context', 'text'),
+								field('kubeconfig', 'concealed'),
+							]
+						: [
+								field('username', 'text'),
+								field('password', 'concealed'),
+								field('url', 'url'),
+								field('totp', 'totp'),
+								field('notes', 'multiline'),
+							],
 		},
 	],
 });
@@ -217,6 +222,21 @@ test('new login item shows template fields and saves via sealItem with a UUIDv7 
 		sealed.sections[0].fields.find((f) => f.id === 'username')?.value
 	).toBe('alice');
 	expect(w.emitted('saved')).toHaveLength(1);
+});
+
+test('a multi-line secret is a text area that keeps its line breaks', async () => {
+	const w = await newEditor('kubeconfig');
+	const area = w.get('textarea[data-testid="value-kubeconfig"]');
+	await area.setValue('apiVersion: v1\nkind: Config\n');
+	await click(w, 'reveal-kubeconfig');
+	expect(has(w, 'value-kubeconfig')).toBe(false);
+	await click(w, 'reveal-kubeconfig');
+	expect(
+		(
+			w.get('textarea[data-testid="value-kubeconfig"]')
+				.element as HTMLTextAreaElement
+		).value
+	).toBe('apiVersion: v1\nkind: Config\n');
 });
 
 test('adding a custom field of each type and removing it again', async () => {

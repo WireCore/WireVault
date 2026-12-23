@@ -198,6 +198,68 @@
 				"notes": "Notizen"
 			}
 		},
+		"server": {
+			"name": "Server",
+			"fields": {
+				"host": "Host",
+				"port": "Port",
+				"username": "Benutzername",
+				"password": "Passwort",
+				"sshKeyRef": "SSH-Schlüssel-Verweis",
+				"wireTermProfile": "WireTerm-Profil",
+				"notes": "Notizen"
+			}
+		},
+		"database": {
+			"name": "Datenbank",
+			"fields": {
+				"dbType": "Typ",
+				"host": "Host",
+				"port": "Port",
+				"database": "Datenbank",
+				"username": "Benutzername",
+				"password": "Passwort",
+				"connectionUrl": "Verbindungs-URL",
+				"notes": "Notizen"
+			}
+		},
+		"wifi": {
+			"name": "WLAN",
+			"fields": {
+				"ssid": "Netzwerkname (SSID)",
+				"password": "Passwort",
+				"security": "Sicherheit (WPA, WEP oder nopass)",
+				"notes": "Notizen"
+			}
+		},
+		"license": {
+			"name": "Lizenz",
+			"fields": {
+				"product": "Produkt",
+				"licenseKey": "Lizenzschlüssel",
+				"licensedTo": "Lizenziert für",
+				"validUntil": "Gültig bis",
+				"notes": "Notizen"
+			}
+		},
+		"certificate": {
+			"name": "Zertifikat",
+			"fields": {
+				"certificate": "Zertifikat (PEM)",
+				"privateKey": "Privater Schlüssel",
+				"chain": "Kette",
+				"validUntil": "Gültig bis",
+				"notes": "Notizen"
+			}
+		},
+		"kubeconfig": {
+			"name": "Kubeconfig",
+			"fields": {
+				"context": "Kontext",
+				"kubeconfig": "Kubeconfig",
+				"notes": "Notizen"
+			}
+		},
 		"sections": {
 			"env": "Umgebungsvariablen"
 		}
