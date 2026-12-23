@@ -7,6 +7,8 @@ assertE2eDatabase();
 
 export default defineConfig({
 	testDir: 'e2e',
+	// The screenshots of Phase 7 run on their own (playwright.design.config.ts).
+	testIgnore: 'design.spec.ts',
 	// One browser at a time: the machine has little RAM.
 	workers: 1,
 	reporter: 'list',
