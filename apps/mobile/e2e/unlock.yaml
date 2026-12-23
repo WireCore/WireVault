@@ -1,0 +1,28 @@
+# A wrong master password, then the right one; M-Biometrie comes once and
+# turns the fingerprint on: run.sh keeps touching the emulator's sensor, so
+# the system prompt is answered and the tabs open.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: master-password
+- inputText: wrong-password-1
+- tapOn:
+      id: unlock
+- extendedWaitUntil:
+      visible: 'Wrong master password.'
+      timeout: 30000
+- assertNotVisible: 'Codes'
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- pressKey: Enter
+- extendedWaitUntil:
+      visible: 'Unlock faster'
+      timeout: 30000
+- waitForAnimationToEnd
+- assertVisible: 'Stays on this device'
+- tapOn:
+      id: biometric-enable
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 20000

@@ -53,8 +53,8 @@ export default defineConfig(
 		extends: [tseslint.configs.disableTypeChecked],
 	},
 	{
-		// Metro loads its config with require().
-		files: ['apps/mobile/metro.config.js'],
+		// Metro and Expo's prebuild load these with require().
+		files: ['apps/mobile/metro.config.js', 'apps/mobile/plugins/*.js'],
 		languageOptions: {
 			sourceType: 'commonjs',
 			globals: { __dirname: 'readonly' },
@@ -143,6 +143,7 @@ export default defineConfig(
 			'scripts/**/*.{ts,mjs}',
 			'.docker/prod/*.mjs',
 			'apps/desktop/e2e/*.mjs',
+			'apps/mobile/e2e/*.mjs',
 		],
 		rules: {
 			'no-console': 0,

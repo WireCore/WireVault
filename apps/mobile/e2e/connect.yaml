@@ -1,0 +1,46 @@
+# Connect in the browser (the web app in a Chrome custom tab, PKCE), from a
+# fresh install. The custom tab may still be signed in from an earlier run:
+# then the web app asks for the login password again (fresh session).
+appId: net.wirecore.wirevault
+---
+- launchApp:
+      clearState: true
+- extendedWaitUntil:
+      visible:
+          id: server
+      timeout: 60000
+- tapOn:
+      id: server
+- inputText: http://localhost:8088
+- tapOn:
+      id: connect
+- extendedWaitUntil:
+      visible: 'Sign in|Connect the mobile app'
+      timeout: 30000
+- runFlow:
+      when:
+          visible: 'Email'
+      commands:
+          - tapOn: 'Email'
+          - inputText: ${EMAIL}
+          - tapOn: 'Login password'
+          - inputText: ${LOGIN_PASSWORD}
+          - pressKey: Enter
+- extendedWaitUntil:
+      visible: 'Connect mobile app'
+      timeout: 30000
+- tapOn: 'Connect mobile app'
+- runFlow:
+      when:
+          visible: 'Login password'
+      commands:
+          - tapOn: 'Login password'
+          - inputText: ${LOGIN_PASSWORD}
+          - pressKey: Enter
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 30000
+- assertVisible: 'Unlock your vault'
+- assertVisible: 'Jona Beck'
+- assertVisible: 'localhost:8088'

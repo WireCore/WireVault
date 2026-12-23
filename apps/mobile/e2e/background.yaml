@@ -1,0 +1,44 @@
+# Unlocked by the fingerprint. "Lock when leaving": the app locks as it goes
+# to the background. A restart (the process ends) never comes back unlocked,
+# and a deep link into the vault lands on the unlock screen.
+appId: net.wirecore.wirevault
+---
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 15000
+- tapOn: 'More'
+- tapOn:
+      id: more-settings
+- assertVisible: 'Lock when leaving'
+- assertVisible: 'Otherwise after 5 minutes.'
+- tapOn:
+      id: setting-lock-on-leave
+- pressKey: Home
+- launchApp:
+      stopApp: false
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 10000
+- assertNotVisible: 'Codes'
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- tapOn:
+      id: unlock
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 30000
+- stopApp
+- launchApp:
+      stopApp: false
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 30000
+- openLink: wirevault://vault
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 10000
+- assertNotVisible: 'Codes'

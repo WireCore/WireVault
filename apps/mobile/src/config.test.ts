@@ -24,13 +24,15 @@ it('names the app as the global constraints say', () => {
 });
 
 // Expo's template asks for overlay, vibration and storage; expo-screen-capture
-// for photos. The app needs none of them. DETECT_SCREEN_CAPTURE stays:
+// for photos, expo-camera for the microphone (videos). The app needs none of
+// them; the camera (QR codes) stays. DETECT_SCREEN_CAPTURE stays:
 // expo-screen-capture registers its observer on Android 14+ at start and
 // throws without it; it reads no user data.
 it('removes every permission the app does not need', () => {
 	expect([...expo.android.blockedPermissions].sort()).toEqual([
 		'android.permission.READ_EXTERNAL_STORAGE',
 		'android.permission.READ_MEDIA_IMAGES',
+		'android.permission.RECORD_AUDIO',
 		'android.permission.SYSTEM_ALERT_WINDOW',
 		'android.permission.VIBRATE',
 		'android.permission.WRITE_EXTERNAL_STORAGE',

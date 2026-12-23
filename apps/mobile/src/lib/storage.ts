@@ -41,6 +41,22 @@ export const keyValueStore: KeyValueStore = {
 		).map((row) => row.key),
 };
 
+// Settings of the device, not of an account: they survive `wipeLocal`.
+// "Sperren beim Verlassen" (M-Einstellungen), and the client's auto-lock
+// minutes (`stores/vault.ts`).
+export const LOCK_ON_LEAVE = 'wirevault.lockOnLeave';
+export const DEVICE_SETTINGS = [LOCK_ON_LEAVE, 'wirevault.autoLockMinutes'];
+
+/// Deletes everything local (disconnect, another account): all of the key
+/// value store and the `localStorage` entries but `keep`.
+export function wipeLocal(keep: string[]) {
+	db.runSync('DELETE FROM kv', []);
+	db.runSync(
+		`DELETE FROM local WHERE key NOT IN (${keep.map(() => '?').join(', ')})`,
+		keep
+	);
+}
+
 /// The part of `localStorage` the client uses, synchronous like the web's.
 export const localStorageShim = {
 	getItem: (key: string) =>

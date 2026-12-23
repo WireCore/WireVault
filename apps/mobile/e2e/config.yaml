@@ -1,0 +1,10 @@
+# The flows build on each other (connected, then unlocked, then locked …).
+executionOrder:
+    continueOnFailure: false
+    flowsOrder:
+        - errors
+        - connect
+        - unlock
+        - lock
+        - background
+        - disconnect

@@ -7,7 +7,7 @@ import { useFonts } from 'expo-font';
 import { getLocales } from 'expo-localization';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { createPinia, setActivePinia } from 'pinia';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { StatusBar, View } from 'react-native';
 import { useResolveClassNames } from 'uniwind';
 import '../../global.css';
@@ -20,6 +20,7 @@ import schibstedRegular from '../../assets/fonts/SchibstedGrotesk-Regular.ttf';
 import schibstedSemiBold from '../../assets/fonts/SchibstedGrotesk-SemiBold.ttf';
 import { pickLocale, setLocale, useLocale } from '../i18n';
 import { activityProps } from '../lib/appState';
+import { startApp } from '../lib/client';
 
 // The client's stores run unchanged under Hermes (docs/spikes/mobile.md,
 // question 4); components read them through `useStore`.
@@ -41,13 +42,16 @@ const fonts = {
 
 export default function RootLayout() {
 	const [loaded] = useFonts(fonts);
+	// The client and the stored connection, before any screen decides.
+	const [started, setStarted] = useState(false);
+	useEffect(() => void startApp().finally(() => setStarted(true)), []);
 	const locale = useLocale();
 	const scheme = useColorScheme();
 	const theme = useNavTheme(scheme === 'dark');
 
 	useEffect(() => setAppearance({ theme: 'wirecore', mode: 'system' }), []);
 
-	if (!loaded) return null;
+	if (!loaded || !started) return null;
 
 	return (
 		<LocaleProvider locale={locale}>
