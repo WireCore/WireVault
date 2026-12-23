@@ -1216,7 +1216,7 @@ fn detects_onepux_and_kdbx_and_refuses_older_keepass() {
 fn onepux_maps_vaults_categories_fields_and_files() {
     let r = run("onepux.1pux");
     assert_eq!(r.folders, ["Personal", "Work"]);
-    assert_eq!(r.items.len(), 14);
+    assert_eq!(r.items.len(), 15);
     for i in &r.items {
         item::to_json(&i.item).unwrap();
     }
@@ -1370,6 +1370,10 @@ fn onepux_maps_vaults_categories_fields_and_files() {
     assert!(field(ssh, "key")["privateKey"].is_string());
     assert!(warned(&r, "SSH_KEY_INVALID").is_empty());
 
+    let arch = by_title(&r, "Archived note");
+    assert!(arch.trashed);
+    assert!(!by_title(&r, "Bank").trashed);
+
     let bank = &by_title(&r, "Bank").item;
     assert_eq!(bank.r#type, "note");
     assert_eq!(
@@ -1418,6 +1422,22 @@ fn onepux_zip_bombs_hit_the_unpacked_limit() {
     assert_eq!(r.items.len(), 1);
     assert!(r.items[0].files.is_empty());
     assert_eq!(warned(&r, "ATTACHMENT_TOO_LARGE"), ["big.bin"]);
+}
+
+#[test]
+fn zip_with_too_many_entries_is_refused_before_it_is_read() {
+    let names: Vec<String> = (0..110_000).map(|n| format!("files/{n}__f")).collect();
+    let mut entries: Vec<_> = names.iter().map(|n| stored(n, b"")).collect();
+    entries.push(stored("export.data", b"{}"));
+    let zip = raw_zip(&entries);
+    assert!(zip.len() < 50 << 20);
+    let started = Instant::now();
+    assert_eq!(detect(&zip), Err(CoreError::ImportTooLarge));
+    assert_eq!(
+        import(&zip, ImportOptions::default()).err(),
+        Some(CoreError::ImportTooLarge)
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 #[test]
@@ -1528,6 +1548,17 @@ fn kdbx4_imports_every_cipher_kdf_and_key_file_variant() {
             "kdbx4-aes-aeskdf-keyfile-only.kdbx",
             None,
             Some("kdbx4-keyfile-other.key"),
+        ),
+        // Argon2 version 0x10 and a 32-byte key file used as is.
+        (
+            "kdbx4-aes-argon2d-v10-keyfile-32.kdbx",
+            Some(KDBX_PW),
+            Some("kdbx4-keyfile-32.key"),
+        ),
+        (
+            "kdbx4-chacha20-argon2id-keyfile-hex.kdbx",
+            Some(KDBX_PW),
+            Some("kdbx4-keyfile-hex.key"),
         ),
     ] {
         check_kdbx(
