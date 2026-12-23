@@ -160,6 +160,17 @@
 		"exposed": "Change after exit",
 		"exposedHeading": "Change after someone lost access",
 		"exposedHint": "Someone who could read these vaults lost access. They may know the passwords below: change them, then mark the vault as done.",
+		"expiring": "Expiring",
+		"expiringHeading": "Expiring soon or expired",
+		"expired": "expired on {date}",
+		"expiresOn": "expires on {date}",
+		"stale": "Not edited in a long time",
+		"staleHeading": "Items with a password, last edited long ago",
+		"staleHint": "Set per vault after how many days since the last edit an item with a password shows up here. It counts from the last change to the item, not from the last password change. The setting applies to this device only.",
+		"staleOff": "Off",
+		"staleDays": "after {count} days",
+		"twoFactor": "2FA possible",
+		"twoFactorHeading": "2FA possible, but no TOTP stored",
 		"exposedDone": "Mark as done"
 	},
 	"organize": {
@@ -332,6 +343,7 @@
 		"sshComment": "Comment",
 		"sshGenerate": "Generate new key",
 		"sshReplace": "Replace key",
+		"sshCertificate": "OpenSSH certificate (optional)",
 		"sshPublicOnly": "Public key only, there is no private key in this item.",
 		"sshConverted": "Converted from {format}.",
 		"sshGeneratingRsa": "Generating an RSA key, this can take several seconds.",
@@ -384,6 +396,16 @@
 			"regex": "Regular expression (whole URL)",
 			"never": "Never fill"
 		}
+	},
+	"sshCertificate": {
+		"validUntil": "Certificate valid until {date}",
+		"validForever": "Certificate without an expiry date",
+		"principals": "Principals: {principals}",
+		"expired": "The certificate expired on {date}. The SSH agent does not offer it.",
+		"notYetValid": "The certificate is valid from {date}. The SSH agent does not offer it until then.",
+		"otherKey": "The certificate belongs to another key. The SSH agent does not offer it.",
+		"hostCertificate": "This is a host certificate. The SSH agent does not offer it.",
+		"unreadable": "This is not a readable OpenSSH certificate. The SSH agent does not offer it."
 	},
 	"wifi": {
 		"showQr": "Show QR code",
@@ -711,7 +733,11 @@
 			"service_account_delete": "Service account deleted",
 			"service_account_token_create": "Service token created",
 			"service_account_token_revoke": "Service token revoked",
-			"item_move": "Item moved"
+			"item_move": "Item moved",
+			"webhook_create": "Webhook added",
+			"webhook_update": "Webhook switched on or off",
+			"webhook_delete": "Webhook deleted",
+			"webhook_disable": "Webhook switched off after failures"
 		},
 		"joinTitle": "Join an organisation",
 		"joinSubtitle": "You were invited to an organisation.",
@@ -826,6 +852,12 @@
 		"giveUpData": "Your own item types and personal collections are deleted too.",
 		"changed": "Your data changed in the meantime. Try again.",
 		"cancel": "Cancel"
+	},
+	"securityMails": {
+		"title": "Security mails",
+		"hint": "We email you about a sign-in from a new device or network, about an export, and about repeated failed unlock attempts. The last one cannot be switched off. The same mail is sent at most once an hour.",
+		"newDevice": "Email me about sign-ins from a new device",
+		"export": "Email me when my data is exported"
 	},
 	"sessions": {
 		"title": "Sessions",
@@ -1183,5 +1215,42 @@
 			"extra": "further data"
 		},
 		"stale": "An item changed in the meantime. The preview was made again: please check it once more."
+	},
+	"webhooks": {
+		"title": "SIEM webhook",
+		"hint": "Sends every audit event of {scope} as JSON to an https endpoint (kind, time, actor id, target ids, IP; never item data). Each request is signed: X-WireVault-Signature is sha256= and the HMAC-SHA256 of timestamp, a dot and the body, with the secret; the timestamp is in X-WireVault-Timestamp. Failed deliveries are retried for 24 hours; after three days of failures the webhook is switched off and the admins are mailed.",
+		"scopeOrg": "this organisation",
+		"scopeInstance": "the instance (events without an organisation)",
+		"url": "Endpoint URL (https)",
+		"create": "Add webhook",
+		"secretOnce": "The signing secret, shown only now. Store it in your SIEM.",
+		"copy": "Copy secret",
+		"done": "Done",
+		"on": "On",
+		"off": "Off",
+		"enabled": "Send events",
+		"failingSince": "Failing since",
+		"test": "Send test event",
+		"testOk": "Test event delivered ({status}).",
+		"testFailed": "Test event not delivered: {result}. It is retried.",
+		"delete": "Delete",
+		"deleteTitle": "Delete webhook?",
+		"deleteBody": "Audit events are no longer sent to {url}.",
+		"cancel": "Cancel",
+		"noDeliveries": "No deliveries yet.",
+		"deliveries": "Last deliveries",
+		"time": "Time",
+		"kind": "Event",
+		"state": "State",
+		"result": "Result",
+		"attempts": "Attempts",
+		"states": {
+			"pending": "Retrying",
+			"delivered": "Delivered",
+			"failed": "Given up"
+		},
+		"errors": {
+			"secret": "secret unreadable (BETTER_AUTH_SECRET changed): delete the webhook and add it again"
+		}
 	}
 }

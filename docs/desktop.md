@@ -102,6 +102,14 @@ It runs while the app runs and offers only keys you marked "Im SSH-Agent
 anbieten" on this device: items with an SSH key field holding a private key
 without a passphrase. DSA and FIDO (`sk-`) keys are not offered.
 
+A key with an OpenSSH certificate (the field "OpenSSH-Zertifikat" of the SSH
+key) is offered twice: the key and, after it, the certificate. The
+certificate signs with the key, after the same dialog. It is offered only
+while it is a user certificate of that very key and valid (its start may be
+up to 5 minutes ahead of the device's clock, its end counts exactly); else
+the settings and the item say why it is not offered. The CA's signature is
+the server's to check.
+
 Its address:
 
 | System  | Address                                                                                              |

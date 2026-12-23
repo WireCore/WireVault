@@ -3,7 +3,12 @@
 		"subtitle": "Desktop-App",
 		"disconnect": "Trennen",
 		"offline": "Offline: Du siehst den zuletzt synchronisierten Stand.",
-		"updateAvailable": "WireVault {version} ist verfügbar. Installieren kannst du es in den Einstellungen unter „Updates“."
+		"updateAvailable": "WireVault {version} ist verfügbar. Installieren kannst du es in den Einstellungen unter „Updates“.",
+		"reminder": {
+			"title": "WireVault",
+			"expiring": "{count} Eintrag läuft bald ab oder ist abgelaufen | {count} Einträge laufen bald ab oder sind abgelaufen",
+			"stale": "{count} Eintrag mit Passwort wurde lange nicht bearbeitet | {count} Einträge mit Passwort wurden lange nicht bearbeitet"
+		}
 	},
 	"connect": {
 		"server": "Server-Adresse",

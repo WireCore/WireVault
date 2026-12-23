@@ -2,7 +2,15 @@ import { createPinia, setActivePinia } from 'pinia';
 import { createInProcessBackend } from '@wirevault/client/crypto/inProcess';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { onAlarm, onIdle, touch } from '@@/utils/autoLock';
-import { answerFrame, checks, copyCode, fillFrame } from '@@/utils/autofill';
+import {
+	answerFrame,
+	answerWallet,
+	checks,
+	copyCode,
+	fillFrame,
+	fillWallet,
+	markUsed,
+} from '@@/utils/autofill';
 import { forget, ownFrame, pagesOf, remember } from '@@/utils/candidates';
 import { CLIPBOARD, clearClipboard } from '@@/utils/clipboard';
 import { extras } from '@@/utils/extras';
@@ -40,6 +48,7 @@ import {
 } from '@@/utils/session';
 import { forgetWaiting, notifyUnlocked, openUnlock } from '@@/utils/unlockFlow';
 import { isUnlocked, watchKey } from '@@/utils/unlocked';
+import { isWalletKind } from '@@/utils/wallet';
 import {
 	lock,
 	opened,
@@ -255,7 +264,7 @@ export default defineBackground(() => {
 		forgetWaiting(tabId);
 	});
 	// The shortcut (`commands`, changeable in the browser): the frame with
-	// the focus fills or opens its list.
+	// the focus fills or opens its list (sign-in, card or address form).
 	browser.commands.onCommand.addListener((command, tab) => {
 		if (command === 'fill-login' && tab?.id !== undefined)
 			void browser.tabs
@@ -274,14 +283,32 @@ export default defineBackground(() => {
 			void receiveConnect(msg, sender).then(reply);
 			return true;
 		}
-		const { id, code } = msg as { id?: unknown; code?: unknown };
+		const { id, code, kind, slots } = msg as {
+			id?: unknown;
+			code?: unknown;
+			kind?: unknown;
+			slots?: unknown;
+		};
+		// A card or address form (`kind`), else a sign-in form.
 		if (type === 'wirevault:candidates') {
-			void answerFrame(sender, code === true).then(reply);
+			void (
+				isWalletKind(kind)
+					? answerWallet(sender, kind)
+					: answerFrame(sender, code === true)
+			).then(reply);
 			return true;
 		}
 		if (type === 'wirevault:fill') {
-			void fillFrame(sender, id, code === true).then(reply);
+			void (
+				isWalletKind(kind)
+					? fillWallet(sender, kind, id, slots)
+					: fillFrame(sender, id, code === true)
+			).then(reply);
 			return true;
+		}
+		if (type === 'wirevault:used') {
+			if (isWalletKind(kind)) void markUsed(sender, kind, id);
+			return false;
 		}
 		if (type === 'wirevault:copy-code') {
 			void copyCode(sender, id).then(reply);

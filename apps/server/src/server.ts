@@ -45,6 +45,14 @@ const start = async () => {
 	expireSent();
 	setInterval(expireSent, 300_000).unref();
 
+	// The public 2FA list: now, then daily (retried sooner after a failure);
+	// failures stay in the log.
+	const { scheduleDirectory } =
+		await import('./services/TwoFactorDirectoryService');
+	scheduleDirectory((error) =>
+		app.log.warn({ err: error }, '2fa directory not loaded')
+	);
+
 	// Emergency access: requests whose wait has passed are granted, owners
 	// reminded halfway; now and every 5 minutes.
 	const { tick } = await import('./services/EmergencyService');
@@ -54,6 +62,28 @@ const start = async () => {
 		);
 	emergency();
 	setInterval(emergency, 300_000).unref();
+
+	// SIEM webhooks: the outbox every 10 seconds (one round at a time), the
+	// finished deliveries older than a week once an hour.
+	const { deliverDue, pruneDeliveries } =
+		await import('./services/WebhookService');
+	let delivering = false;
+	const deliver = () => {
+		if (delivering) return;
+		delivering = true;
+		void deliverDue()
+			.catch((error: unknown) =>
+				app.log.error(error, 'webhook delivery failed')
+			)
+			.finally(() => (delivering = false));
+	};
+	setInterval(deliver, 10_000).unref();
+	const prune = () =>
+		void pruneDeliveries().catch((error: unknown) =>
+			app.log.error(error, 'webhook prune failed')
+		);
+	prune();
+	setInterval(prune, 3_600_000).unref();
 
 	// The end of WireCloud's read-only time: now and once a day (and after
 	// every snapshot).

@@ -56,6 +56,7 @@ export async function sessionReads(run: () => Promise<unknown>) {
 /// Everything the organisation tests create.
 export async function resetDatabase() {
 	assertTestDatabase(process.env.DATABASE_URL);
+	await prisma.webhook.deleteMany();
 	await prisma.auditEvent.deleteMany();
 	await prisma.keyRequest.deleteMany();
 	await prisma.vault.deleteMany();

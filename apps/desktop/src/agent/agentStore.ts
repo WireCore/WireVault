@@ -40,13 +40,15 @@ export type AgentStatus = {
 	error: 'in_use' | 'foreign' | 'failed' | null;
 };
 
-/// An sshKey field the agent can offer.
+/// An sshKey field the agent can offer. Rust lists its certificate too
+/// while it is valid.
 export type SshKey = {
 	itemId: string;
 	fieldId: string;
 	title: string;
 	fingerprint: string;
 	publicKey: string;
+	certificate?: string;
 };
 
 type Settings = {
@@ -62,6 +64,7 @@ type SshValue = {
 	publicKey: string;
 	fingerprint: string;
 	keyType: string;
+	certificate?: string;
 };
 
 const ENABLED = 'wirevault:agent:enabled';
@@ -138,6 +141,7 @@ export function sshKeys(): SshKey[] {
 						title: item.title,
 						fingerprint: value!.fingerprint,
 						publicKey: value!.publicKey,
+						certificate: value!.certificate?.trim() || undefined,
 					});
 			}
 	}
@@ -161,11 +165,12 @@ function offers() {
 		.filter((k) =>
 			agent.settings.offered.includes(ref(k.itemId, k.fieldId))
 		)
-		.map(({ itemId, fieldId, title, publicKey }) => ({
+		.map(({ itemId, fieldId, title, publicKey, certificate }) => ({
 			itemId,
 			fieldId,
 			title,
 			publicKey,
+			certificate: certificate ?? null,
 		}));
 }
 

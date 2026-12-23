@@ -24,6 +24,9 @@ vi.mock('@wirevault/client/lib/sessionApi', () => ({
 	listSessions: vi.fn(async () => []),
 	describeAgent: vi.fn(() => ''),
 }));
+vi.mock('@wirevault/client/lib/auditApi', () => ({
+	getSecurityMails: vi.fn(async () => ({ newDevice: true, export: true })),
+}));
 vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: { lockAll: vi.fn() },
 }));

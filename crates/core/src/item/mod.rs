@@ -176,8 +176,10 @@ fn valid_value(f: &Field) -> bool {
                     .iter()
                     .all(|k| o.get(*k).is_some_and(Value::is_string))
         }),
+        // `certificate` (an OpenSSH certificate of the key) is optional.
         "sshKey" => v.as_object().is_some_and(|o| {
-            o.len() == 5
+            o.len() == 5 + usize::from(o.contains_key("certificate"))
+                && o.get("certificate").is_none_or(Value::is_string)
                 && o.get("privateKey")
                     .is_some_and(|p| p.is_string() || p.is_null())
                 && ["publicKey", "fingerprint", "keyType", "comment"]

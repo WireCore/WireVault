@@ -82,8 +82,9 @@ pub async fn sign(
     });
     let private = timeout(WAIT, &mut answer.0).await.ok()?.ok()??;
     let signature = agent_sign(&private, data, flags).ok()?;
-    // agent_sign takes any key: the one handed over must be the one asked for.
-    agent_verify(blob, data, &signature).then_some(signature)
+    // agent_sign takes any key: the one handed over must be the one asked for
+    // (a certificate's key signs for it).
+    agent_verify(&key.blob, data, &signature).then_some(signature)
 }
 
 #[cfg(test)]
@@ -108,11 +109,28 @@ pub(crate) mod tests {
             field_id: "ssh".into(),
             title: format!("Key {key}"),
             public_key: fixture(&format!("{key}.pub")),
+            certificate: None,
         }
     }
 
     pub fn blob(key: &str) -> Vec<u8> {
         agent_public_blob(&fixture(&format!("{key}.pub"))).unwrap()
+    }
+
+    /// `fixtures/ssh-cert/<name>-cert.pub`: OpenSSH certificates of the
+    /// fixtures (ed25519 unless named after another key).
+    pub fn certificate(name: &str) -> String {
+        fixture(&format!("../ssh-cert/{name}-cert.pub"))
+    }
+
+    /// The certificate's wire blob (its base64).
+    pub fn certificate_blob(name: &str) -> Vec<u8> {
+        use base64::Engine;
+        let text = certificate(name);
+        let b64 = text.split_whitespace().nth(1).unwrap();
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap()
     }
 
     /// Records what the agent asks; answers only when told.

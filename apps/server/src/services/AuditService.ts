@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { FastifyRequest } from 'fastify';
 import type { Prisma } from '../generated/prisma/client';
+import { enqueue } from 'services/WebhookService';
 
 type Tx = Prisma.TransactionClient;
 type From = Pick<FastifyRequest, 'ip' | 'headers'>;
@@ -34,6 +35,7 @@ export type AuditAction =
 	| 'user.key.pending.cancel'
 	| 'user.key.rotate'
 	| 'user.key.restore'
+	| 'user.export'
 	| 'user.key.sealed.delete'
 	| 'user.plan.update'
 	| 'account.suspend'
@@ -96,7 +98,11 @@ export type AuditAction =
 	| 'session.extension.create'
 	| 'session.desktop.create'
 	| 'session.cli.create'
-	| 'session.mobile.create';
+	| 'session.mobile.create'
+	| 'webhook.create'
+	| 'webhook.update'
+	| 'webhook.delete'
+	| 'webhook.disable';
 
 /// The Fastify request behind a better-auth call (set by `routes/auth.route.ts`),
 /// so that the plugin's hooks can record where a change came from.
@@ -106,7 +112,8 @@ export const authRequest = new AsyncLocalStorage<From>();
 const SECRET_FIELDS = new Set(['envelope', 'privateWrap', 'name']);
 
 /// Writes one audit event with `tx`, the client of the change it describes,
-/// so that both commit or neither does.
+/// so that both commit or neither does; the same goes for its rows in the
+/// outbox of the SIEM webhooks.
 export async function record(
 	tx: Tx,
 	event: {
@@ -121,7 +128,7 @@ export async function record(
 ): Promise<void> {
 	const { request, data, ...fields } = event;
 	const userAgent = request?.headers['user-agent'];
-	await tx.auditEvent.create({
+	const created = await tx.auditEvent.create({
 		data: {
 			...fields,
 			data:
@@ -138,4 +145,5 @@ export async function record(
 					: undefined,
 		},
 	});
+	await enqueue(tx, created);
 }

@@ -223,44 +223,53 @@ The server itself reads these variables (`apps/server/src/globals.ts`). The
 compose files pass through only those marked "compose"; for the others add an
 `environment:` entry in your own override file.
 
-| Variable                         | Default       | Meaning                                                                                                                                   |
-| -------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `SERVER_HOST`                    | `0.0.0.0`     | Listen address.                                                                                                                           |
-| `SERVER_PORT`                    | `80`          | Listen port.                                                                                                                              |
-| `LOG_LEVEL`                      | `info`        | `fatal`, `error`, `warn`, `info` (logs every request), `debug`, `trace`, `silent`.                                                        |
-| `TRUST_PROXY`                    | empty         | Who may set `X-Forwarded-For`: empty (nobody), `true`, a hop count or addresses/networks. Compose: fixed `1` in mode A, `.env` in mode B. |
-| `RATE_LIMIT_MAX`                 | `600`         | API requests (`/api/`) per minute and address before 429. Compose passes it on.                                                           |
-| `HIBP_MODE`                      | `online`      | Leak check: `online`, `offline` or `off`. Other values abort the start. Compose passes it on.                                             |
-| `HIBP_CACHE_MAX_BYTES`           | `52428800`    | Upper bound (50 MiB) of the online cache.                                                                                                 |
-| `HIBP_DATA_DIR`                  | `/data/hibp`  | Directory of the range files for `offline` (the `hibp-data` volume).                                                                      |
-| `WEB_ROOT`                       | `/app/web`    | Built web app. Set to that value in the image; empty means the server serves no web app.                                                  |
-| `DATABASE_URL` (`_FILE`)         | required      | `mysql://user:password@host:3306/database`. Compose: `DATABASE_URL_FILE` from `secrets/database_url`.                                     |
-| `DATABASE_SSL`                   | `false`       | `true`: TLS-only database connection with certificate check.                                                                              |
-| `DATABASE_SSL_CA`                | empty         | Path of the CA file to trust for `DATABASE_SSL`.                                                                                          |
-| `DATABASE_CONNECTION_LIMIT`      | `5`           | Size of the connection pool.                                                                                                              |
-| `PUBLIC_URL`                     | required      | Public address; base of invite links and the cookie. `https://`, or `http://` for exactly `localhost`/`127.0.0.1`. Compose passes it on.  |
-| `BETTER_AUTH_SECRET` (`_FILE`)   | required      | Signs sessions, at least 32 characters. Compose: from `secrets/auth_secret`.                                                              |
-| `REGISTRATION`                   | `invite`      | After the first account: `invite` or `open`. Other values abort the start. Compose passes it on.                                          |
-| `INVITE_TTL_HOURS`               | `168`         | How long an invitation stays valid.                                                                                                       |
-| `SMTP_HOST`                      | empty         | Optional mail server. Compose passes it on.                                                                                               |
-| `SMTP_PORT`                      | `587`         | Compose passes it on.                                                                                                                     |
-| `SMTP_SECURE`                    | `false`       | `true` for implicit TLS. Compose passes it on.                                                                                            |
-| `SMTP_USER`                      | empty         | Compose passes it on.                                                                                                                     |
-| `SMTP_PASSWORD` (`_FILE`)        | empty         | Compose: `SMTP_PASSWORD_FILE` is set when `SMTP_PASSWORD_PATH` is.                                                                        |
-| `SMTP_FROM`                      | empty         | Sender; required when `SMTP_HOST` is set. Compose passes it on.                                                                           |
-| `AUTH_MODE`, `WIRECLOUD_*`       | `local`       | `wirecloud`: sign-in through WireCloud, see [wirecloud.md](wirecloud.md). Compose passes them on (the secret by `_PATH`).                 |
-| `STORAGE_DRIVER`                 | `fs`          | File store for Send and attachments: `fs` or `s3`, see below. Other values abort the start. Compose passes it on.                         |
-| `STORAGE_PATH`                   | `/data/files` | `fs`: directory of the files (the `files` volume). Must be writable, or the server does not start.                                        |
-| `S3_ENDPOINT`                    | empty         | `s3`: endpoint URL; empty means AWS. Compose passes it on.                                                                                |
-| `S3_REGION`                      | `us-east-1`   | `s3`: region. Compose passes it on.                                                                                                       |
-| `S3_BUCKET`                      | required      | `s3`: bucket, must exist. Compose passes it on.                                                                                           |
-| `S3_FORCE_PATH_STYLE`            | `false`       | `s3`: `true` for MinIO and most S3 services other than AWS. Compose passes it on.                                                         |
-| `S3_ACCESS_KEY_ID` (`_FILE`)     | empty         | `s3`: set together with the secret key; without both the AWS SDK's own credentials (IAM role) apply. Compose passes it on.                |
-| `S3_SECRET_ACCESS_KEY` (`_FILE`) | empty         | `s3`: Compose: `S3_SECRET_ACCESS_KEY_FILE` is set when `S3_SECRET_ACCESS_KEY_PATH` is.                                                    |
+| Variable                         | Default       | Meaning                                                                                                                                                                                                                                                                                         |
+| -------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVER_HOST`                    | `0.0.0.0`     | Listen address.                                                                                                                                                                                                                                                                                 |
+| `SERVER_PORT`                    | `80`          | Listen port.                                                                                                                                                                                                                                                                                    |
+| `LOG_LEVEL`                      | `info`        | `fatal`, `error`, `warn`, `info` (logs every request), `debug`, `trace`, `silent`.                                                                                                                                                                                                              |
+| `TRUST_PROXY`                    | empty         | Who may set `X-Forwarded-For`: empty (nobody), `true`, a hop count or addresses/networks. Compose: fixed `1` in mode A, `.env` in mode B.                                                                                                                                                       |
+| `RATE_LIMIT_MAX`                 | `600`         | API requests (`/api/`) per minute and address before 429. Compose passes it on.                                                                                                                                                                                                                 |
+| `HIBP_MODE`                      | `online`      | Leak check: `online`, `offline` or `off`. Other values abort the start. Compose passes it on.                                                                                                                                                                                                   |
+| `HIBP_CACHE_MAX_BYTES`           | `52428800`    | Upper bound (50 MiB) of the online cache.                                                                                                                                                                                                                                                       |
+| `HIBP_DATA_DIR`                  | `/data/hibp`  | Directory of the range files for `offline` (the `hibp-data` volume).                                                                                                                                                                                                                            |
+| `TWOFACTOR_DIRECTORY`            | `online`      | 2FA hints: `online` loads the public list of api.2fa.directory (v3 `totp.json`, 10 s timeout, 5 MiB cap) once a day and serves it to clients at `GET /api/v1/twofactor-directory`; `off` never connects (air-gapped), the list stays empty. Other values abort the start. Compose passes it on. |
+| `WEBHOOK_ALLOW_PRIVATE`          | empty         | `1` lets SIEM webhooks post to private and loopback addresses (a SIEM in your own network); link-local and `0.0.0.0/8` stay refused. Empty: public `https` targets only, checked after the DNS lookup on every delivery (see [SIEM webhooks](#13-siem-webhooks)). Compose passes it on.         |
+| `WEB_ROOT`                       | `/app/web`    | Built web app. Set to that value in the image; empty means the server serves no web app.                                                                                                                                                                                                        |
+| `DATABASE_URL` (`_FILE`)         | required      | `mysql://user:password@host:3306/database`. Compose: `DATABASE_URL_FILE` from `secrets/database_url`.                                                                                                                                                                                           |
+| `DATABASE_SSL`                   | `false`       | `true`: TLS-only database connection with certificate check.                                                                                                                                                                                                                                    |
+| `DATABASE_SSL_CA`                | empty         | Path of the CA file to trust for `DATABASE_SSL`.                                                                                                                                                                                                                                                |
+| `DATABASE_CONNECTION_LIMIT`      | `5`           | Size of the connection pool.                                                                                                                                                                                                                                                                    |
+| `PUBLIC_URL`                     | required      | Public address; base of invite links and the cookie. `https://`, or `http://` for exactly `localhost`/`127.0.0.1`. Compose passes it on.                                                                                                                                                        |
+| `BETTER_AUTH_SECRET` (`_FILE`)   | required      | Signs sessions, at least 32 characters. Compose: from `secrets/auth_secret`.                                                                                                                                                                                                                    |
+| `REGISTRATION`                   | `invite`      | After the first account: `invite` or `open`. Other values abort the start. Compose passes it on.                                                                                                                                                                                                |
+| `INVITE_TTL_HOURS`               | `168`         | How long an invitation stays valid.                                                                                                                                                                                                                                                             |
+| `SMTP_HOST`                      | empty         | Optional mail server. Compose passes it on.                                                                                                                                                                                                                                                     |
+| `SMTP_PORT`                      | `587`         | Compose passes it on.                                                                                                                                                                                                                                                                           |
+| `SMTP_SECURE`                    | `false`       | `true` for implicit TLS. Compose passes it on.                                                                                                                                                                                                                                                  |
+| `SMTP_USER`                      | empty         | Compose passes it on.                                                                                                                                                                                                                                                                           |
+| `SMTP_PASSWORD` (`_FILE`)        | empty         | Compose: `SMTP_PASSWORD_FILE` is set when `SMTP_PASSWORD_PATH` is.                                                                                                                                                                                                                              |
+| `SMTP_FROM`                      | empty         | Sender; required when `SMTP_HOST` is set. Compose passes it on.                                                                                                                                                                                                                                 |
+| `AUTH_MODE`, `WIRECLOUD_*`       | `local`       | `wirecloud`: sign-in through WireCloud, see [wirecloud.md](wirecloud.md). Compose passes them on (the secret by `_PATH`).                                                                                                                                                                       |
+| `STORAGE_DRIVER`                 | `fs`          | File store for Send and attachments: `fs` or `s3`, see below. Other values abort the start. Compose passes it on.                                                                                                                                                                               |
+| `STORAGE_PATH`                   | `/data/files` | `fs`: directory of the files (the `files` volume). Must be writable, or the server does not start.                                                                                                                                                                                              |
+| `S3_ENDPOINT`                    | empty         | `s3`: endpoint URL; empty means AWS. Compose passes it on.                                                                                                                                                                                                                                      |
+| `S3_REGION`                      | `us-east-1`   | `s3`: region. Compose passes it on.                                                                                                                                                                                                                                                             |
+| `S3_BUCKET`                      | required      | `s3`: bucket, must exist. Compose passes it on.                                                                                                                                                                                                                                                 |
+| `S3_FORCE_PATH_STYLE`            | `false`       | `s3`: `true` for MinIO and most S3 services other than AWS. Compose passes it on.                                                                                                                                                                                                               |
+| `S3_ACCESS_KEY_ID` (`_FILE`)     | empty         | `s3`: set together with the secret key; without both the AWS SDK's own credentials (IAM role) apply. Compose passes it on.                                                                                                                                                                      |
+| `S3_SECRET_ACCESS_KEY` (`_FILE`) | empty         | `s3`: Compose: `S3_SECRET_ACCESS_KEY_FILE` is set when `S3_SECRET_ACCESS_KEY_PATH` is.                                                                                                                                                                                                          |
 
 For secrets, `<NAME>_FILE` names a file whose trimmed content is the value; if
 both are set the file wins. An unreadable or empty file aborts the start, and
 the log names the file, never its content.
+
+**Rotating `BETTER_AUTH_SECRET`.** It signs sessions and also encrypts what the
+server must read back: two-factor (TOTP) secrets and SIEM webhook secrets.
+Changing it signs everyone out, makes the stored TOTP secrets unreadable (users
+set up their second factor again, an admin can reset it, see section 3) and
+makes webhook secrets unreadable (delete and add the webhooks again). Vault
+data is not affected: it never depends on this secret.
 
 **File store.** Send files and attachments are stored as ciphertext under
 random names (UUIDs), never under their file names. With `fs` (the default)
@@ -413,10 +422,25 @@ Set the mode in `.env` (`HIBP_MODE=offline`) and run `docker compose up -d`.
 - The server sets its own CSP and HSTS headers; do not override them in your
   proxy.
 - No telemetry: the only outgoing connections are the optional leak-check
-  request (`online` mode, hash prefix only) and your SMTP server. The Prisma
+  request (`online` mode, hash prefix only), the daily 2FA list (see below), the SIEM webhooks you add and your SMTP server. The Prisma
   CLI that migrates at start has its update checkpoint and npm its update
   notifier disabled in the image (`CHECKPOINT_DISABLE=1`,
   `NPM_CONFIG_UPDATE_NOTIFIER=false`).
+- **Security mails** (need SMTP, see section 3): to the account on a sign-in
+  from a new device (a browser, app and system family and a network, /24 or
+  /64, that the account has not used in 90 days; the first sign-in sends
+  nothing), when a client reports an export (no content, via
+  `/api/v1/audit/export`), and after five failed key proofs within 15
+  minutes. The same mail goes out at most once an hour. Each account can switch
+  off the first two in its settings, the third is always on. The server keeps
+  only hashes of the device and network it compared, for 90 days. The mails
+  carry no vault or item data.
+- **Emergency access** needs SMTP: without it the owner could not hear of a
+  request during the waiting period, so invitations are refused (`EM-MAIL`).
+  The waiting period is enforced by the server, not by the cryptography, see
+  [CLIENT.md](CLIENT.md#emergency-access).
+- **2FA hints** load a public list from `api.2fa.directory` once a day (one more outgoing connection);
+  `TWOFACTOR_DIRECTORY=off` stops it.
 - Emergency 2FA reset: `reset-2fa.js`, see section 3.
 - Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
 
@@ -608,3 +632,112 @@ docker run --rm --network "$(basename "$PWD")_default" \
 Keep the token out of compose files and images: pass it from the
 environment or a secrets store, and revoke it in the web app when it
 leaks.
+
+## 13. SIEM webhooks
+
+Owners and admins of an organisation (organisation settings) and the instance
+admin (admin page) can have the audit events sent to an `https` endpoint, for
+example a SIEM's HTTP collector. Up to five webhooks per organisation and five
+for the instance.
+
+- **Which events:** an organisation's webhook gets the events of that
+  organisation (the ones in its audit log). The instance webhook gets the
+  events without an organisation: account events such as `user.export`,
+  `user.key.rotate`, `session.*`, `send.*`, `emergency.*`. No webhook gets
+  another organisation's events. In `AUTH_MODE=wirecloud` there is no
+  instance admin and so no instance webhook.
+- **Payload:** one JSON object per event, `POST` with
+  `Content-Type: application/json`:
+
+    ```json
+    {
+    	"id": "6f1c…",
+    	"kind": "vault.delete",
+    	"time": "2026-12-23T10:00:00.000Z",
+    	"orgId": "org id or null",
+    	"actorId": "user id or null",
+    	"target": { "type": "vault", "id": "…" },
+    	"related": { "vaultId": "…" },
+    	"ip": "203.0.113.7"
+    }
+    ```
+
+    `related` holds only these ids from the event, when present: `itemId`,
+    `attachmentId`, `vaultId`, `teamId`, `memberId`, `tokenId`, `contactId`,
+    `submissionId`. Nothing else of the event goes out: no names, no free
+    text, no user agent, never item data (the server has none in plaintext).
+    `id` is the audit event's id: use it to drop duplicates. Events can
+    arrive out of order and, after a retry, more than once. The button "Send
+    test event" sends `kind: "webhook.test"`.
+
+- **Signature:** the webhook's secret (`wvh_…`) is shown once when you add
+  it. Every request carries `X-WireVault-Timestamp` (Unix seconds, set per
+  attempt) and `X-WireVault-Signature: sha256=<hex>`, the HMAC-SHA256 of
+  `<timestamp>.<raw body>` with the secret as key. Check it over the raw
+  body, compare in constant time, and refuse old timestamps (say, older than
+  five minutes) against replays. Node:
+
+    ```js
+    const { createHmac, timingSafeEqual } = require('node:crypto');
+    function verify(secret, timestamp, rawBody, signature) {
+    	const expected =
+    		'sha256=' +
+    		createHmac('sha256', secret)
+    			.update(`${timestamp}.${rawBody}`)
+    			.digest('hex');
+    	const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
+    	const given = Buffer.from(signature);
+    	const wanted = Buffer.from(expected);
+    	return (
+    		fresh &&
+    		given.length === wanted.length &&
+    		timingSafeEqual(given, wanted)
+    	);
+    }
+    ```
+
+    Python:
+
+    ```python
+    import hashlib, hmac, time
+
+    def verify(secret: str, timestamp: str, raw_body: bytes, signature: str) -> bool:
+        mac = hmac.new(secret.encode(), timestamp.encode() + b"." + raw_body, hashlib.sha256)
+        fresh = abs(time.time() - int(timestamp)) < 300
+        return fresh and hmac.compare_digest("sha256=" + mac.hexdigest(), signature)
+    ```
+
+- **Delivery:** the events are written to an outbox in the database in the
+  same transaction as the audit event, so a request never waits for the
+  endpoint and a rolled-back change sends nothing. The server posts every 10
+  seconds what is due, at most 10 seconds per request (after the DNS lookup). Any `2xx` answer
+  counts as delivered; anything else, a redirect too (never followed), a
+  timeout, a TLS error or a secret that cannot be read (error `secret`, see
+  below) is retried after 1, 5, 15, 60, 120 minutes and then
+  every 4 hours, until 24 hours after the event; then it is given up.
+- **Switched off:** a webhook fails from its first failed attempt until its
+  next successful delivery. Once that is three days or more and an event has
+  used up its 24 hours of retries, the webhook is switched off (so also a
+  dead endpoint with an event only every few days; a single failure after a
+  quiet time never switches it off), its pending events are given up and the
+  owners and admins (or the instance admins) get a mail. Switch it on again
+  in the settings; the three days start anew. The settings show the last 20
+  deliveries with time, status or error and attempts; finished deliveries
+  are deleted after a week.
+- **Targets:** only `https`, without user name or password in the URL, on
+  port 443 or 1024 to 65535. The host is resolved on every delivery (given
+  up after 5 seconds), every address it has must be public (no private,
+  loopback, link-local, CGNAT, multicast or reserved ranges, no IPv4 in IPv6
+  forms), and the request goes to exactly the address checked. For a SIEM
+  inside your own network set `WEBHOOK_ALLOW_PRIVATE=1`; link-local
+  addresses (`169.254.0.0/16` with the cloud metadata service, `fe80::/10`)
+  and `0.0.0.0/8` stay refused even then, also carried in IPv6 (NAT64
+  `64:ff9b::/96`, 6to4 `2002::/16` and `::a.b.c.d` are refused as a whole
+  or for these ranges). Webhook requests never use a proxy
+  from `HTTPS_PROXY`/`NODE_USE_ENV_PROXY` (a proxy would resolve the host
+  itself). The certificate must be valid for the host name
+  (`NODE_EXTRA_CA_CERTS` adds an own CA).
+- **Secret at rest:** stored encrypted with `BETTER_AUTH_SECRET` (like the 2FA
+  secrets). Changing `BETTER_AUTH_SECRET` makes the stored secrets
+  unreadable: deliveries then fail with the error `secret`; delete and add
+  the webhooks again afterwards.

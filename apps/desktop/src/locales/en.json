@@ -3,7 +3,12 @@
 		"subtitle": "Desktop app",
 		"disconnect": "Disconnect",
 		"offline": "Offline: you see the last synced state.",
-		"updateAvailable": "WireVault {version} is available. Install it in the settings under \"Updates\"."
+		"updateAvailable": "WireVault {version} is available. Install it in the settings under \"Updates\".",
+		"reminder": {
+			"title": "WireVault",
+			"expiring": "{count} entry expires soon or has expired | {count} entries expire soon or have expired",
+			"stale": "{count} item with a password has not been edited in a long time | {count} items with a password have not been edited in a long time"
+		}
 	},
 	"connect": {
 		"server": "Server address",

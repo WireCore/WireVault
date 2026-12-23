@@ -1,6 +1,7 @@
 /// The sign-in forms of a page, its open shadow roots included: which
 /// visible fields take the user name, the current and the new password, or
-/// a one-time code.
+/// a one-time code; and its card and address forms, which field takes
+/// what (global constraints, "Karten und Adressen im Autofill").
 
 export type FormKind =
 	// User name and password.
@@ -12,7 +13,36 @@ export type FormKind =
 	| 'register'
 	| 'change'
 	// A one-time code (`autocomplete="one-time-code"`).
-	| 'code';
+	| 'code'
+	// A payment card, filled from `card` entries.
+	| 'card'
+	// A postal address, name or contact details, from `identity` entries.
+	| 'address';
+/// What a field of a card or address form takes: the `cc-*` ones the
+/// card's, the rest the address's.
+export type Slot =
+	| 'ccName'
+	| 'ccNumber'
+	// Month and year in one field, or each in its own.
+	| 'ccExp'
+	| 'ccExpMonth'
+	| 'ccExpYear'
+	| 'ccCsc'
+	| 'name'
+	| 'givenName'
+	| 'familyName'
+	| 'organization'
+	// All street lines, or the first and the rest.
+	| 'street'
+	| 'line1'
+	| 'line2'
+	| 'postalCode'
+	| 'city'
+	| 'region'
+	| 'country'
+	| 'email'
+	| 'tel';
+export type Field = HTMLInputElement | HTMLSelectElement;
 export type DetectedForm = {
 	kind: FormKind;
 	username?: HTMLInputElement;
@@ -22,6 +52,8 @@ export type DetectedForm = {
 	// The new password again.
 	repeat?: HTMLInputElement;
 	code?: HTMLInputElement;
+	// A card or address form: the first field for each slot, in page order.
+	fields?: Partial<Record<Slot, Field>>;
 };
 
 // Words of name, id, label and placeholder, English and German.
@@ -32,15 +64,15 @@ const CURRENT = /current|old|bisher|alte/i;
 const SKIP = /search|such|captcha|one-time|otp|coupon|gutschein/i;
 const TEXT = new Set(['text', 'email', 'tel']);
 
-const words = (el: HTMLInputElement) =>
+const words = (el: Field) =>
 	[
 		el.name,
 		el.id,
-		el.placeholder,
+		el.getAttribute('placeholder'),
 		el.getAttribute('aria-label'),
 		...[...(el.labels ?? [])].map((l) => l.textContent),
 	].join(' ');
-const autocomplete = (el: HTMLInputElement, token: string) =>
+const autocomplete = (el: Field, token: string) =>
 	(el.getAttribute('autocomplete') ?? '')
 		.toLowerCase()
 		.split(/\s+/)
@@ -90,6 +122,23 @@ export function visible(el: HTMLElement) {
 		r.right + window.scrollX > 0 &&
 		r.bottom + window.scrollY > 0
 	);
+}
+
+/// A card or address field also has a size to type in and is not faint
+/// (ancestors' opacity included): a 2×2 px field or one at 1 % opacity
+/// next to a shown newsletter box would get the whole address.
+export function plain(el: HTMLElement) {
+	if (!visible(el)) return false;
+	const r = el.getBoundingClientRect();
+	if (r.width < 8 || r.height < 8) return false;
+	let opacity = 1;
+	for (
+		let at: Element | null = el;
+		at;
+		at = at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null
+	)
+		opacity *= Number(getComputedStyle(at).opacity || 1);
+	return opacity >= 0.1;
 }
 
 /// The open shadow roots in `node` (its own too), nested ones included.
@@ -163,38 +212,189 @@ function classify(fields: HTMLInputElement[]): DetectedForm | null {
 	return { kind: username ? 'login' : 'password', username, password };
 }
 
-// Without a `<form>`: the smallest element around the input that holds
+// The `autocomplete` tokens of card and address fields (HTML's
+// autofill field names).
+const AUTOCOMPLETE = new Map<string, Slot>([
+	['cc-name', 'ccName'],
+	['cc-number', 'ccNumber'],
+	['cc-exp', 'ccExp'],
+	['cc-exp-month', 'ccExpMonth'],
+	['cc-exp-year', 'ccExpYear'],
+	['cc-csc', 'ccCsc'],
+	['name', 'name'],
+	['given-name', 'givenName'],
+	['family-name', 'familyName'],
+	['organization', 'organization'],
+	['street-address', 'street'],
+	['address-line1', 'line1'],
+	['address-line2', 'line2'],
+	['postal-code', 'postalCode'],
+	['address-level2', 'city'],
+	['address-level1', 'region'],
+	['country', 'country'],
+	['country-name', 'country'],
+	['email', 'email'],
+	['tel', 'tel'],
+]);
+const CARD_SLOTS = new Set<Slot>([
+	'ccName',
+	'ccNumber',
+	'ccExp',
+	'ccExpMonth',
+	'ccExpYear',
+	'ccCsc',
+]);
+// Without `autocomplete`: words of name, id, label and placeholder, English
+// and German, strongest first: the card's own words, then e-mail, phone and
+// postal code (an "Enter a valid e-mail" or "gültige PLZ" is no expiry),
+// then the expiry, then the rest (an "E-Mail-Adresse" is no street, a
+// "Bundesland" no country). The check code only by a clear name.
+const FIRST: [Slot, RegExp][] = [
+	[
+		'ccCsc',
+		/cvc|cvv|csc|cvn|security.?code|sicherheitscode|prüf(nummer|ziffer|code)/i,
+	],
+	['ccNumber', /(card|cc|kredit|karten).?(num|nr|no\b)|cardnumber/i],
+	['ccName', /(card|cc|karten).?(holder|owner|name|inhaber)|name.?on.?card/i],
+	['email', MAIL],
+	['tel', /phone|telefon|\btel\b|mobil|handy/i],
+	['postalCode', /zip|postal|post.?code|\bplz\b|postleitzahl/i],
+];
+const THEN: [Slot, RegExp][] = [
+	['givenName', /first.?name|given.?name|vorname|fname/i],
+	['familyName', /last.?name|family.?name|surname|nachname|lname/i],
+	['name', /full.?name|vollständiger.?name/i],
+	['organization', /company|organi[sz]ation|firma|unternehmen/i],
+	['line2', /address.?(line)?.?2|adresszusatz/i],
+	['city', /city|town|\bort\b|stadt|wohnort/i],
+	['region', /state|province|region|bundesland|county/i],
+	['country', /country|\bland\b/i],
+	['street', /street|address|stra(ss|ß)e|adresse|anschrift/i],
+];
+// "exp" as a word of its own or before month and year (exp_month, not
+// "express" or "export").
+const EXPIRY =
+	/exp(?:iry|iration|ires|ire|)(?![a-z])|ablauf|gültig.?bis|valid.?(thru|through|until|to)\b|verfall/i;
+const CARD = /card|karte|\bcc/i;
+const MONTH = /month|monat|\bmm\b/i;
+const YEAR = /year|jahr|\b(yy|jj){1,2}\b/i;
+// Other cards and numbers: never the payment card's slots.
+const NOT_PAYMENT =
+	/gift|geschenk|voucher|promo|loyalty|bonus|kunden|customer|member|mitglied|library|bibliothek/i;
+// The input types a card or address field has (selects too).
+const WALLET_TYPES = new Set(['text', 'email', 'tel', 'number']);
+
+// What the words of a field without `autocomplete` say it takes.
+function slotNamed(text: string): Slot | undefined {
+	const first = FIRST.find(([, words]) => words.test(text));
+	if (first) return first[0];
+	const month = MONTH.test(text);
+	const year = YEAR.test(text);
+	if (EXPIRY.test(text) || (CARD.test(text) && (month || year)))
+		return month && !year
+			? 'ccExpMonth'
+			: year && !month
+				? 'ccExpYear'
+				: 'ccExp';
+	return THEN.find(([, words]) => words.test(text))?.[0];
+}
+
+// What a field takes; `strong`: its `autocomplete` says so.
+function slotOf(el: Field): { slot: Slot; strong: boolean } | undefined {
+	for (const token of (el.getAttribute('autocomplete') ?? '')
+		.toLowerCase()
+		.split(/\s+/)) {
+		const slot = AUTOCOMPLETE.get(token);
+		if (slot) return { slot, strong: true };
+	}
+	const text = words(el);
+	if (SKIP.test(text)) return undefined;
+	const slot = slotNamed(text);
+	if (!slot || (CARD_SLOTS.has(slot) && NOT_PAYMENT.test(text)))
+		return undefined;
+	return { slot, strong: false };
+}
+
+// One group's card and address forms. A card form needs a card number or
+// an `autocomplete="cc-*"` field; an address form two fields, not just
+// e-mail and phone.
+function wallet(fields: [Field, { slot: Slot; strong: boolean }][]) {
+	const card = new Map<Slot, Field>();
+	const address = new Map<Slot, Field>();
+	let strong = false;
+	for (const [el, { slot, strong: said }] of fields) {
+		const into = CARD_SLOTS.has(slot) ? card : address;
+		if (into.has(slot)) continue;
+		into.set(slot, el);
+		if (into === card) strong ||= said;
+	}
+	const forms: DetectedForm[] = [];
+	if (card.has('ccNumber') || strong)
+		forms.push({ kind: 'card', fields: Object.fromEntries(card) });
+	const slots = [...address.keys()];
+	if (slots.length >= 2 && slots.some((s) => s !== 'email' && s !== 'tel'))
+		forms.push({ kind: 'address', fields: Object.fromEntries(address) });
+	return forms;
+}
+
+// Without a `<form>`: the smallest element around the field that holds
 // another of `loose`, so a sign-in and a registration side by side in one
 // app stay apart; else its document or shadow root.
-function nearest(el: HTMLInputElement, loose: HTMLInputElement[]) {
+function nearest(el: Field, loose: Field[]) {
 	for (let at = el.parentElement; at; at = at.parentElement)
 		if (loose.some((other) => other !== el && at.contains(other)))
 			return at;
 	return el.getRootNode();
 }
 
+// Fields grouped by their `<form>`, or by nearness without one.
+function group<T>(fields: T[], el: (item: T) => Field) {
+	const loose = fields.map(el).filter((f) => !f.form);
+	const groups = new Map<Node, T[]>();
+	for (const item of fields) {
+		const field = el(item);
+		const at = field.form ?? nearest(field, loose);
+		groups.set(at, [...(groups.get(at) ?? []), item]);
+	}
+	return [...groups.values()];
+}
+
 /// The forms in the page's `roots` (the document and its open shadow
-/// roots, see shadowRoots): visible, usable inputs grouped by their
-/// `<form>`, or by nearness without one.
+/// roots, see shadowRoots): visible, usable fields grouped by their
+/// `<form>`, or by nearness without one. Sign-in forms first: a field in
+/// one of those and in an address form (the e-mail) belongs to the
+/// sign-in.
 export function detectForms(
 	roots: Iterable<Document | ShadowRoot>
 ): DetectedForm[] {
-	const usable = [...roots]
-		.flatMap((root) => [...root.querySelectorAll('input')])
+	const all = [...roots].flatMap((root) => [
+		...root.querySelectorAll<Field>('input, select'),
+	]);
+	const usable = all.filter(
+		(el): el is HTMLInputElement =>
+			el instanceof HTMLInputElement &&
+			!el.disabled &&
+			!el.readOnly &&
+			(isPassword(el) || isText(el) || isCode(el)) &&
+			visible(el)
+	);
+	const slotted = all
 		.filter(
 			(el) =>
 				!el.disabled &&
-				!el.readOnly &&
-				(isPassword(el) || isText(el) || isCode(el)) &&
-				visible(el)
+				(el instanceof HTMLSelectElement
+					? !el.multiple
+					: !el.readOnly && WALLET_TYPES.has(el.type))
+		)
+		.map((el) => [el, slotOf(el)] as const)
+		.filter(
+			(found): found is [Field, { slot: Slot; strong: boolean }] =>
+				!!found[1] && plain(found[0])
 		);
-	const loose = usable.filter((el) => !el.form);
-	const groups = new Map<Node, HTMLInputElement[]>();
-	for (const el of usable) {
-		const group = el.form ?? nearest(el, loose);
-		groups.set(group, [...(groups.get(group) ?? []), el]);
-	}
-	return [...groups.values()]
-		.map(classify)
-		.filter((f): f is DetectedForm => f !== null);
+	return [
+		...group(usable, (el) => el)
+			.map(classify)
+			.filter((f): f is DetectedForm => f !== null),
+		...group(slotted, ([el]) => el).flatMap(wallet),
+	];
 }

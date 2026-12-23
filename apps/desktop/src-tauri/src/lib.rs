@@ -45,6 +45,7 @@ mod listen;
 mod lockwatch;
 mod native_messaging;
 mod navigation;
+mod notify;
 mod secrets;
 mod tray;
 mod update;
@@ -73,6 +74,8 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         // For Rust only (clipboard.rs): no capability grants its commands.
         .plugin(tauri_plugin_clipboard_manager::init())
+        // For Rust only (notify.rs): no capability grants its commands.
+        .plugin(tauri_plugin_notification::init())
         // Without its click script: the WebView may not call the opener; links
         // reach the navigation guard (navigation.rs), which opens them.
         .plugin(
@@ -98,6 +101,7 @@ pub fn run() {
             idle::auto_lock_activity,
             idle::auto_lock_pending,
             clipboard::clipboard_copy,
+            notify::notify,
             update::update_check,
             update::update_install,
             agent::agent_enable,

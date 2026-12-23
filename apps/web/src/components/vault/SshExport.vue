@@ -14,6 +14,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import type { SshExportFormat } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import { reportExport } from '@wirevault/client/lib/auditApi';
 	import { download, fileName } from '../../lib/transfer';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useTransferError } from '../transfer/transferError';
@@ -106,6 +107,7 @@
 				comment.value
 			);
 			if (vault.status !== 'unlocked') return;
+			await reportExport();
 			download(
 				fileName(props.title, EXTENSIONS[format.value]),
 				text,

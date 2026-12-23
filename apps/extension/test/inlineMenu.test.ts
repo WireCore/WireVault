@@ -102,8 +102,12 @@ function overlay(candidates: Candidate[] | null) {
 	return { view, field, wrapper };
 }
 
-test('a regex entry on an http page asks with its own text', async () => {
-	const { wrapper } = overlay([entry('re', 'regex'), entry('tls', true)]);
+test('a regex entry and an address on an http page ask with their own texts', async () => {
+	const { wrapper } = overlay([
+		entry('re', 'regex'),
+		entry('tls', true),
+		entry('home', 'http'),
+	]);
 	const items = wrapper.findAll('[data-testid="menu-item"]');
 	await items[0].trigger('click');
 	expect(wrapper.find('[data-testid="menu-downgrade"]').text()).toContain(
@@ -112,6 +116,10 @@ test('a regex entry on an http page asks with its own text', async () => {
 	await items[1].trigger('click');
 	expect(wrapper.find('[data-testid="menu-downgrade"]').text()).toContain(
 		'is for https'
+	);
+	await items[2].trigger('click');
+	expect(wrapper.find('[data-testid="menu-downgrade"]').text()).toContain(
+		'unencrypted'
 	);
 	wrapper.unmount();
 });

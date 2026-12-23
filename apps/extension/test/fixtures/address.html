@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Shipping address</title>
+	</head>
+	<body>
+		<!-- An address form; the hidden street field stays empty. -->
+		<form action="address.html">
+			<label for="given">First name</label>
+			<input id="given" autocomplete="given-name" />
+			<label for="family">Last name</label>
+			<input id="family" autocomplete="family-name" />
+			<input
+				id="trap-street"
+				autocomplete="street-address"
+				style="visibility: hidden"
+			/>
+			<label for="street">Street</label>
+			<input id="street" autocomplete="address-line1" />
+			<label for="zip">Postal code</label>
+			<input id="zip" autocomplete="postal-code" />
+			<label for="city">City</label>
+			<input id="city" autocomplete="address-level2" />
+			<label for="country">Country</label>
+			<select id="country" autocomplete="country">
+				<option value="">–</option>
+				<option value="AT">Österreich</option>
+				<option value="DE">Deutschland</option>
+			</select>
+			<label for="email">E-mail</label>
+			<input id="email" type="email" autocomplete="email" />
+			<button>Continue</button>
+		</form>
+	</body>
+</html>
