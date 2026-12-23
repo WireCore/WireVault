@@ -1,10 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { createServer, globalAgent, type Server } from 'node:https';
+import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join as joinPath } from 'node:path';
 import {
 	afterAll,
 	afterEach,
@@ -26,6 +22,7 @@ vi.mock('lib/mailer', async (importOriginal) => ({
 
 import prisma from '../../src/database';
 import { sendMail } from '../../src/lib/mailer';
+import { webhookAgent } from '../../src/lib/webhookTarget';
 import { record } from '../../src/services/AuditService';
 import {
 	DISABLE_MS,
@@ -40,6 +37,7 @@ import {
 	join,
 	resetDatabase,
 } from '../helpers/org';
+import { selfSigned } from '../helpers/tlsTarget';
 
 /// Phase 6, task 19 (Review Focus 5): SIEM webhooks. A local https target
 /// with a self-signed certificate stands in for the SIEM; private targets
@@ -59,41 +57,17 @@ let carol: Who; // org member
 let orgId: string;
 
 beforeAll(async () => {
-	const dir = mkdtempSync(joinPath(tmpdir(), 'wv-hook-'));
-	execFileSync('openssl', [
-		'req',
-		'-x509',
-		'-newkey',
-		'ec',
-		'-pkeyopt',
-		'ec_paramgen_curve:prime256v1',
-		'-nodes',
-		'-keyout',
-		joinPath(dir, 'key.pem'),
-		'-out',
-		joinPath(dir, 'cert.pem'),
-		'-days',
-		'1',
-		'-subj',
-		'/CN=localhost',
-		'-addext',
-		'subjectAltName=DNS:localhost,IP:127.0.0.1',
-	]);
-	const cert = readFileSync(joinPath(dir, 'cert.pem'));
-	// The client trusts the test certificate (the agent's options apply to
-	// every request without an own agent).
-	globalAgent.options.ca = cert;
-	server = createServer(
-		{ key: readFileSync(joinPath(dir, 'key.pem')), cert },
-		(req, res) => {
-			let body = '';
-			req.on('data', (c: Buffer) => (body += c.toString()));
-			req.on('end', () => {
-				hits.push({ path: req.url ?? '', headers: req.headers, body });
-				reply(res, req.url ?? '');
-			});
-		}
-	);
+	const { key, cert } = selfSigned(['DNS:localhost', 'IP:127.0.0.1']);
+	// The webhooks' own agent trusts the test certificate.
+	webhookAgent.options.ca = cert;
+	server = createServer({ key, cert }, (req, res) => {
+		let body = '';
+		req.on('data', (c: Buffer) => (body += c.toString()));
+		req.on('end', () => {
+			hits.push({ path: req.url ?? '', headers: req.headers, body });
+			reply(res, req.url ?? '');
+		});
+	});
 	await new Promise<void>((r) => server.listen(0, r));
 	port = (server.address() as AddressInfo).port;
 });
@@ -200,12 +174,35 @@ test('creating refuses http, private and loopback targets and names that resolve
 		['https://169.254.169.254/latest', 'WH-PRIV'],
 		[local(), 'WH-PRIV'],
 		['https://does-not-exist.invalid/hook', 'WH-DNS'],
+		['https://8.8.8.8:22/hook', 'WH-PORT'],
+		['https://8.8.8.8:80/hook', 'WH-PORT'],
+		['https://8.8.8.8:1023/hook', 'WH-PORT'],
 	]) {
 		const res = await api('POST', orgUrl(), alice, { url });
 		expect(res.statusCode, url).toBe(400);
 		expect(res.json().code, url).toBe(code);
 	}
 	expect(await prisma.webhook.count()).toBe(0);
+});
+
+test('WEBHOOK_ALLOW_PRIVATE=1 still refuses link-local and 0.0.0.0/8; ports 443 and 1024+ pass', async () => {
+	vi.stubEnv('WEBHOOK_ALLOW_PRIVATE', '1');
+	for (const url of [
+		'https://169.254.169.254/latest',
+		'https://[::ffff:169.254.169.254]/latest',
+		'https://[fe80::1]/hook',
+		'https://0.0.0.0:8443/hook',
+	]) {
+		const res = await api('POST', orgUrl(), alice, { url });
+		expect(res.statusCode, url).toBe(400);
+		expect(res.json().code, url).toBe('WH-PRIV');
+	}
+	for (const url of ['https://10.0.0.1/hook', 'https://10.0.0.1:1024/x']) {
+		expect(
+			(await api('POST', orgUrl(), alice, { url })).statusCode,
+			url
+		).toBe(201);
+	}
 });
 
 test('five webhooks per scope at most', async () => {
@@ -524,4 +521,70 @@ test('switching off and deleting need a manager and are audited', async () => {
 			})
 		).map((e) => e.action)
 	).toEqual(['webhook.create', 'webhook.update', 'webhook.delete']);
+});
+
+test('an unreadable secret (BETTER_AUTH_SECRET changed) is its own error class, without a request', async () => {
+	const { id } = await createHook();
+	await prisma.webhookDelivery.deleteMany();
+	await prisma.webhook.update({
+		where: { id },
+		data: { secret: 'not-a-ciphertext' },
+	});
+	await event(orgId);
+	await deliverLocal();
+	expect(hits).toEqual([]);
+	const [row] = await deliveries(id);
+	expect(row).toMatchObject({ state: 'pending', error: 'secret' });
+});
+
+test('a quiet scope: giving up the last pending event ends the failing time, so a later failure does not switch off at once', async () => {
+	const { id } = await createHook();
+	await prisma.webhookDelivery.deleteMany();
+	reply = (res) => res.writeHead(503).end();
+	await prisma.webhook.update({
+		where: { id },
+		data: { failingSince: new Date(Date.now() - 2 * 24 * 3_600_000) },
+	});
+	await event(orgId);
+	await prisma.webhookDelivery.updateMany({
+		data: { createdAt: new Date(Date.now() - GIVE_UP_MS + 30_000) },
+	});
+	await deliverLocal();
+	expect((await deliveries(id)).map((d) => d.state)).toEqual(['failed']);
+	expect(
+		await prisma.webhook.findUniqueOrThrow({ where: { id } })
+	).toMatchObject({ enabled: true, failingSince: null });
+	// Days later one transient failure: the failing time starts anew.
+	await event(orgId);
+	await deliverLocal();
+	const hook = await prisma.webhook.findUniqueOrThrow({ where: { id } });
+	expect(hook.enabled).toBe(true);
+	expect(Date.now() - +hook.failingSince!).toBeLessThan(60_000);
+	expect(mail).not.toHaveBeenCalled();
+});
+
+test('a given-up event keeps the failing time while others are still pending', async () => {
+	const { id } = await createHook();
+	await prisma.webhookDelivery.deleteMany();
+	reply = (res) => res.writeHead(503).end();
+	const since = new Date(Date.now() - 2 * 24 * 3_600_000);
+	await prisma.webhook.update({
+		where: { id },
+		data: { failingSince: since },
+	});
+	await event(orgId);
+	await prisma.webhookDelivery.updateMany({
+		data: { createdAt: new Date(Date.now() - GIVE_UP_MS + 30_000) },
+	});
+	// A newer event, not due yet.
+	await event(orgId);
+	const rows = await deliveries(id);
+	await prisma.webhookDelivery.update({
+		where: { id: rows[1].id },
+		data: { nextAt: new Date(Date.now() + 3_600_000) },
+	});
+	await deliverLocal();
+	expect(
+		(await prisma.webhook.findUniqueOrThrow({ where: { id } })).failingSince
+	).toEqual(since);
 });

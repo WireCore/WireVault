@@ -1233,6 +1233,9 @@
 			"pending": "Wird wiederholt",
 			"delivered": "Zugestellt",
 			"failed": "Aufgegeben"
+		},
+		"errors": {
+			"secret": "Geheimnis nicht lesbar (BETTER_AUTH_SECRET geändert): lösche den Webhook und lege ihn neu an"
 		}
 	}
 }

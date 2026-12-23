@@ -1,5 +1,5 @@
 import { lookup } from 'node:dns/promises';
-import { request } from 'node:https';
+import { Agent, request } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { webhookAllowPrivate } from 'globals';
 
@@ -9,6 +9,12 @@ import { webhookAllowPrivate } from 'globals';
 /// followed; the body of the answer is never read.
 
 export const TIMEOUT_MS = 10_000;
+export const LOOKUP_TIMEOUT_MS = 5_000;
+
+/// The webhooks' own agent: never the global one, which follows
+/// `HTTPS_PROXY` under `NODE_USE_ENV_PROXY` (a proxy would resolve the host
+/// itself, past the pin and the range check). No keep-alive.
+export const webhookAgent = new Agent({ keepAlive: false });
 
 /// Not reachable on the internet: private, loopback, link-local, CGNAT,
 /// multicast, reserved and documentation ranges, and the IPv6 forms that
@@ -41,6 +47,14 @@ for (const [net, prefix] of [
 ] as const) {
 	blocked.addSubnet(net, prefix, 'ipv6');
 }
+// Never a target, also not with WEBHOOK_ALLOW_PRIVATE: link-local (cloud
+// metadata at 169.254.169.254) and "this network". IPv4 rules also match the
+// mapped IPv6 form.
+const neverAllowed = new BlockList();
+neverAllowed.addSubnet('0.0.0.0', 8, 'ipv4');
+neverAllowed.addSubnet('169.254.0.0', 16, 'ipv4');
+neverAllowed.addSubnet('fe80::', 10, 'ipv6');
+
 // IPv6 outside global unicast (loopback, ::, mapped, ULA, link-local,
 // multicast, 64:ff9b::/96 ...) is refused as a whole.
 const globalUnicast = new BlockList();
@@ -61,7 +75,7 @@ export function isPublicAddress(address: string): boolean {
 /// Why a target was refused or a request failed; the code is all that is
 /// stored and shown.
 export class TargetError extends Error {
-	constructor(readonly code: 'url' | 'dns' | 'private') {
+	constructor(readonly code: 'url' | 'port' | 'dns' | 'private') {
 		super(code);
 	}
 }
@@ -78,11 +92,25 @@ async function resolve(host: string) {
 	while (lookups >= MAX_LOOKUPS)
 		await new Promise<void>((r) => queue.push(r));
 	lookups++;
-	try {
-		return await lookup(host, { all: true });
-	} finally {
+	// The slot is held until the lookup really ends (the thread stays busy),
+	// the caller gives up after LOOKUP_TIMEOUT_MS.
+	const running = lookup(host, { all: true }).finally(() => {
 		lookups--;
 		queue.shift()?.();
+	});
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		return await Promise.race([
+			running,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(
+					() => reject(new TargetError('dns')),
+					LOOKUP_TIMEOUT_MS
+				);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -98,6 +126,9 @@ export async function checkTarget(raw: string): Promise<Target> {
 	if (url.protocol !== 'https:' || url.username || url.password) {
 		throw new TargetError('url');
 	}
+	// 443 or an unprivileged port: no probing of SSH, SMTP and the like.
+	const port = Number(url.port || 443);
+	if (port !== 443 && port < 1024) throw new TargetError('port');
 	const host = url.hostname.replace(/^\[|\]$/g, '');
 	const addresses = isIP(host)
 		? [{ address: host, family: isIP(host) }]
@@ -105,9 +136,16 @@ export async function checkTarget(raw: string): Promise<Target> {
 				throw new TargetError('dns');
 			});
 	if (!addresses.length) throw new TargetError('dns');
+	const allowPrivate = webhookAllowPrivate();
 	if (
-		!webhookAllowPrivate() &&
-		addresses.some((a) => !isPublicAddress(a.address))
+		addresses.some(
+			(a) =>
+				neverAllowed.check(
+					a.address,
+					a.family === 6 ? 'ipv6' : 'ipv4'
+				) ||
+				(!allowPrivate && !isPublicAddress(a.address))
+		)
 	) {
 		throw new TargetError('private');
 	}
@@ -135,6 +173,7 @@ export function post(
 					'user-agent': 'WireVault-Webhook',
 					...headers,
 				},
+				agent: webhookAgent,
 				lookup: (_host, options, callback) =>
 					options.all
 						? callback(null, [{ address, family }])
