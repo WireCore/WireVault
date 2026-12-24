@@ -176,6 +176,12 @@ All notable changes to WireVault are documented here. The format follows
 
 ### Changed
 
+- The web app, the desktop app and the browser extension are shaped after the
+  design boards (Phase 7): one logo, the sidebar frame with quick search, the
+  new sign-in, vault, editor, sharing, settings, organisation and desktop
+  screens, and the extension's popup, field menu, save and passkey dialogs; light and dark
+  everywhere. No new functions or API changes; what a board shows that the app
+  cannot do yet is listed in `docs/design/boards.md`.
 - The web app's API calls, crypto, sync and stores moved into
   `packages/client`, shared components into `packages/ui`; the web app works
   as before.
