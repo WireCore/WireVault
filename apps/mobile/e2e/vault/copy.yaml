@@ -1,7 +1,7 @@
 # Copying: the password lands on the clipboard (the search field can paste
-# it) and is gone after 30 seconds, also with the app in the background (the
-# field no longer pastes it). In the background the system's job does
-# it, which on the emulator ran up to a minute late. Copying counts as use.
+# it). A second copy restarts the 30 s; with the app in the background the
+# search field no longer pastes it 31 s later (the short foreground service
+# keeps the clear on time). Copying counts as use.
 appId: net.wirecore.wirevault
 ---
 - runFlow:
@@ -27,20 +27,25 @@ appId: net.wirecore.wirevault
 # Steuerportal is now the last used item.
 - assertVisible:
       id: item-Steuerportal
+- runFlow:
+      file: steps/open-item.yaml
+      env:
+          TITLE: Steuerportal
+- tapOn:
+      id: copy-password
 - pressKey: Home
-# 75 seconds in the background (no sleep command: wait for what never comes).
+# 31 seconds in the background (no sleep command: wait for what never comes).
 - extendedWaitUntil:
       visible: 'never shown'
-      timeout: 75000
+      timeout: 31000
       optional: true
 - launchApp:
       stopApp: false
-# Android may have ended the app in the background: then it starts again,
-# locked (a development build loads its bundle first).
 - extendedWaitUntil:
       visible:
-          id: 'vault-search|master-password'
-      timeout: 120000
+          id: 'item-back|vault-search|master-password'
+      timeout: 30000
+# Should Android have ended the app after all, it starts locked.
 - runFlow:
       when:
           visible:
@@ -55,6 +60,15 @@ appId: net.wirecore.wirevault
                 visible:
                     id: vault-search
                 timeout: 60000
+- runFlow:
+      when:
+          visible:
+              id: item-back
+      commands:
+          - tapOn:
+                id: item-back
+          - tapOn:
+                id: search-cancel
 - tapOn:
       id: vault-search
 - tapOn:

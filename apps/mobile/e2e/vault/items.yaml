@@ -76,7 +76,10 @@ appId: net.wirecore.wirevault
 - assertVisible: 'Nordlicht-Gast'
 - tapOn:
       id: wifi-qr
-- assertVisible: 'Hide QR code'
+- assertVisible:
+      id: wifi-qr
+      checked: true
+- assertVisible: 'Wi-Fi QR code'
 - tapOn:
       id: item-back
 - runFlow:
