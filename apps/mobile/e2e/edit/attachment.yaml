@@ -1,0 +1,43 @@
+# "Anhang laden": a small and a 25 MB attachment, streamed, opened in the
+# core and handed to the share sheet with their names (run.sh checks the
+# cache is empty afterwards).
+appId: net.wirecore.wirevault
+---
+- runFlow:
+      file: ../vault/steps/open-item.yaml
+      env:
+          TITLE: Anhänge
+- assertVisible: 'backup-codes.txt'
+- assertVisible: 'gross.bin'
+- tapOn:
+      id: attachment-backup-codes.txt
+- extendedWaitUntil:
+      visible: 'Sharing 1 file'
+      timeout: 30000
+- assertVisible:
+      id: com.android.intentresolver:id/content_preview_filename
+      text: backup-codes.txt
+- back
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 30000
+- tapOn:
+      id: attachment-gross.bin
+- extendedWaitUntil:
+      visible: 'Sharing 1 file'
+      timeout: 180000
+- assertVisible:
+      id: com.android.intentresolver:id/content_preview_filename
+      text: gross.bin
+- back
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 30000
+- assertNotVisible:
+      id: attachment-error
+- tapOn:
+      id: item-back
+- tapOn:
+      id: search-cancel

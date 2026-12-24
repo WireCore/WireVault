@@ -1,4 +1,4 @@
-import { IconButton, QrCode, Text } from '@wirecore/wirelayer-native';
+import { Button, IconButton, QrCode, Text } from '@wirecore/wirelayer-native';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { findExpiring, type Expiring } from '@wirevault/client/lib/health';
 import { useHealthStore } from '@wirevault/client/stores/health';
@@ -15,9 +15,11 @@ import {
 	CalendarClock,
 	ChevronLeft,
 	ChevronRight,
+	Download,
 	Eye,
 	EyeOff,
 	ExternalLink,
+	History,
 	Lock,
 	QrCode as QrIcon,
 	ShieldAlert,
@@ -26,14 +28,17 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { errorText } from '../../../components/edit/FieldEditor';
 import { CardGroup } from '../../../components/ui/CardGroup';
 import { Note } from '../../../components/ui/Note';
 import { useColor } from '../../../components/ui/useColor';
 import { CopyButton } from '../../../components/vault/CopyButton';
 import { ItemTile } from '../../../components/vault/ItemTile';
 import { t, useLocale, type Locale } from '../../../i18n';
+import { shareAttachment } from '../../../lib/attachments';
 import { compat } from '../../../lib/compat';
 import { setFavorite } from '../../../lib/copy';
+import { canEdit } from '../../../lib/editing';
 import {
 	canChangeMeta,
 	formatDay,
@@ -146,7 +151,29 @@ export default function ItemScreen() {
 						testID="item-favorite"
 					/>
 				)}
+				<IconButton
+					icon={History}
+					label={t('item.history')}
+					variant="text"
+					size="lg"
+					onPress={() => router.push(`/history/${entry.id}`)}
+					testID="item-history"
+				/>
 				{(readOnly || !!notice) && <ReadOnlyBadge />}
+				{canEdit(items, entry, readOnly) && (
+					<Button
+						variant="text"
+						onPress={() =>
+							router.push({
+								pathname: '/edit',
+								params: { id: entry.id },
+							})
+						}
+						testID="item-edit"
+					>
+						{t('item.edit')}
+					</Button>
+				)}
 			</View>
 			<ScrollView
 				contentContainerClassName="gap-4 px-4 pt-1"
@@ -226,10 +253,11 @@ export default function ItemScreen() {
 				<CardGroup>
 					{notes.map(field)}
 					{attachments.map((a) => (
-						<Row
+						<Attachment
 							key={a.id}
-							label={t('item.attachment')}
-							value={<Value>{a.name ?? t('item.unnamed')}</Value>}
+							itemId={entry.id}
+							id={a.id}
+							name={a.name ?? t('item.unnamed')}
 						/>
 					))}
 				</CardGroup>
@@ -385,6 +413,60 @@ function Value({
 		>
 			{children}
 		</Text>
+	);
+}
+
+/// "Anhang laden": streamed, opened in the core, handed to the share sheet.
+function Attachment({
+	itemId,
+	id,
+	name,
+}: {
+	itemId: string;
+	id: string;
+	name: string;
+}) {
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState('');
+	async function load() {
+		setBusy(true);
+		setError('');
+		try {
+			await shareAttachment(itemId, id);
+		} catch (e) {
+			setError(errorText(e));
+		} finally {
+			setBusy(false);
+		}
+	}
+	return (
+		<Row
+			label={t('item.attachment')}
+			value={
+				<>
+					<Value>{name}</Value>
+					{!!error && (
+						<Text
+							className="text-[13px] text-danger"
+							testID="attachment-error"
+						>
+							{error}
+						</Text>
+					)}
+				</>
+			}
+		>
+			<IconButton
+				icon={Download}
+				label={t('item.loadAttachment')}
+				variant="text"
+				size="lg"
+				loading={busy}
+				aria-busy={busy}
+				onPress={() => void load()}
+				testID={`attachment-${name}`}
+			/>
+		</Row>
 	);
 }
 

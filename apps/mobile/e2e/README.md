@@ -39,6 +39,11 @@ in Node, core-wasm in process; it adds only what is missing). For the list
 speed, `items.mjs <email> bulk 10000` adds 10 000 logins to a vault "Masse".
 Phase 5 restarts the dev server in `wirecloud` mode (placeholder WireCloud
 settings) with the account's private area suspended, and back afterwards.
+Phases 6 and 7 (Task 8) first run `items.mjs mobile@example.com extras` (a
+custom type "Netzwerkgerät", a note "Anhänge" with a small and a 25 MB
+attachment, the login "Offline-Test"). Phase 7 removes the 8088 forward for
+`offline/edit.yaml`, changes the password of "Offline-Test" at the server
+(`items.mjs … change`), restores the forward and runs `offline/sync.yaml`.
 
 | Flow                      | Checks                                                                                                                                                                                                               |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -59,4 +64,12 @@ settings) with the account's private area suspended, and back afterwards.
 | `vault/copy.yaml`         | a copied password pastes; copied again, 31 s later (app in the background) it no longer pastes                                                                                                                       |
 | `vault/codes.yaml`        | M-Codes: codes, time left, copy                                                                                                                                                                                      |
 | `vault/generator.yaml`    | M-Generator: entropy, a new value, options, passphrase, copy                                                                                                                                                         |
+| `edit/create.yaml`        | M-Typauswahl and M-Neu: a login with a generated password and its strength note, then its view                                                                                                                       |
+| `edit/edit.yaml`          | M-Bearbeiten: a changed value, an added field; Cancel with changes asks, "Discard" keeps the saved item                                                                                                              |
+| `edit/history.yaml`       | M-Verlauf: current and older versions, what the older one has different, restoring it                                                                                                                                |
+| `edit/types.yaml`         | a custom type in M-Typauswahl: its fields, the required one refused when empty, a choice field                                                                                                                       |
+| `edit/trash.yaml`         | M-Papierkorb: trash from the editor, restore, trash again, empty the trash                                                                                                                                           |
+| `edit/attachment.yaml`    | "Anhang laden": a small and a 25 MB attachment reach the share sheet; run.sh checks no decrypted file is left in the cache                                                                                           |
+| `offline/edit.yaml`       | M-Offline: unlock and edit without the server, "1 change is waiting", the app ended and started again offline, the change still there                                                                                |
+| `offline/sync.yaml`       | back online, the running app notices the server within 30 s: the change goes out and is merged; the password changed on both sides shows M-Konflikt, the other version in the history, the own one kept              |
 | `suspended/readonly.yaml` | M-Nur-lesen (run.sh phase 5): a suspended area reads and copies, no favorite                                                                                                                                         |

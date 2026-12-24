@@ -1,0 +1,52 @@
+# Back online (run.sh restored the server and changed the password there
+# meanwhile). The app still runs from edit.yaml: within 30 s it asks the
+# server again, the waiting change goes out and is merged. The password was
+# changed on both sides, so M-Konflikt names it, the own version stays and
+# the other one is in the history.
+appId: net.wirecore.wirevault
+---
+- extendedWaitUntil:
+      visible:
+          id: conflict-notice
+      timeout: 120000
+- assertNotVisible:
+      id: pending-banner
+- assertVisible: '"Offline-Test" was also changed elsewhere and merged.'
+- tapOn:
+      id: conflict-notice
+- assertVisible: 'Changes merged'
+- assertVisible: 'Also changed elsewhere'
+- assertVisible:
+      id: conflict-Password
+- assertVisible: 'The other version stays in the history.'
+- tapOn:
+      id: conflict-history
+- extendedWaitUntil:
+      visible: 'History of Offline-Test'
+      timeout: 40000
+- extendedWaitUntil:
+      visible: 'Version \d+, current'
+      timeout: 40000
+# Many runs make many versions: the differences are further down.
+- scrollUntilVisible:
+      element: 'Show old Password'
+      timeout: 40000
+- assertVisible: 'Different in version .*'
+- tapOn: 'Show old Password'
+- assertVisible: 'Server-Wort-3'
+- tapOn: 'Back'
+# The merged item: both own changes, no conflict note left.
+- assertNotVisible:
+      id: conflict-notice
+- runFlow:
+      file: ../vault/steps/open-item.yaml
+      env:
+          TITLE: Offline-Test
+- assertVisible: 'weg@example.com'
+- tapOn:
+      id: reveal-password
+- assertVisible: 'Offline-Wort-2'
+- tapOn:
+      id: item-back
+- tapOn:
+      id: search-cancel

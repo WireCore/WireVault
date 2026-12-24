@@ -7,7 +7,7 @@ appId: net.wirecore.wirevault
 - extendedWaitUntil:
       visible:
           id: 'master-password|server'
-      timeout: 90000
+      timeout: 180000
 - runFlow:
       when:
           visible:

@@ -1,0 +1,36 @@
+# M-Papierkorb: trash an item, restore it, trash it again and empty the
+# trash (which leaves the account as it was for the next run).
+appId: net.wirecore.wirevault
+---
+- runFlow:
+      file: steps/trash-item.yaml
+- tapOn: 'More'
+- tapOn:
+      id: more-trash
+- assertVisible: 'Mobil-Test'
+- assertVisible: 'Switch Keller'
+- assertVisible: 'deleted on .*'
+- assertVisible: 'Everything stays here until you empty the trash.'
+- tapOn:
+      id: restore-Mobil-Test
+- extendedWaitUntil:
+      notVisible:
+          id: restore-Mobil-Test
+      timeout: 40000
+- tapOn: 'Back'
+- tapOn: 'Vault'
+- runFlow:
+      file: steps/trash-item.yaml
+- tapOn: 'More'
+- tapOn:
+      id: more-trash
+- assertVisible: 'Mobil-Test'
+- tapOn:
+      id: trash-empty
+- assertVisible: 'Empty the trash?'
+- tapOn: 'Empty'
+- extendedWaitUntil:
+      visible: 'The trash is empty'
+      timeout: 20000
+- tapOn: 'Back'
+- tapOn: 'Vault'

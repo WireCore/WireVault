@@ -2,6 +2,7 @@ import {
 	Alert,
 	Button,
 	EmptyState,
+	IconButton,
 	Spinner,
 	Text,
 } from '@wirecore/wirelayer-native';
@@ -11,14 +12,17 @@ import {
 	type DecryptedItem,
 } from '@wirevault/client/stores/items';
 import { router } from 'expo-router';
-import { ChevronDown, KeyRound, Search } from 'lucide-react-native';
+import { ChevronDown, KeyRound, Plus, Search } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColor } from '../../../components/ui/useColor';
 import { ItemRow } from '../../../components/vault/ItemRow';
+import { PendingBanner } from '../../../components/vault/PendingBanner';
 import { VaultSwitch } from '../../../components/vault/VaultSwitch';
 import { t, useLocale } from '../../../i18n';
+import { compat } from '../../../lib/compat';
+import { writableVaults } from '../../../lib/editing';
 import { leakedItems } from '../../../lib/security';
 import { useStore, useStoreVersion } from '../../../lib/storeBridge';
 import { loadVault, selectLists, vaultData } from '../../../lib/vaultData';
@@ -32,6 +36,7 @@ import {
 
 const selectResults = (h: ReturnType<typeof useHealthStore>) => h.results;
 const selectState = (d: typeof vaultData) => d.state;
+const selectReadOnly = (c: typeof compat) => c.readOnly;
 
 type Row = { entry: DecryptedItem; first: boolean; last: boolean };
 
@@ -44,6 +49,7 @@ export default function VaultTab() {
 	const version = useStoreVersion(items, selectLists);
 	const results = useStore(useHealthStore(), selectResults);
 	const state = useStore(vaultData, selectState);
+	const readOnly = useStore(compat, selectReadOnly);
 	const [scope, setScope] = useState<Scope>({ kind: 'all' });
 	const [switching, setSwitching] = useState(false);
 	const [refreshing, setRefreshing] = useState(false);
@@ -96,6 +102,13 @@ export default function VaultTab() {
 	}
 
 	const empty = state === 'done' && total === 0;
+	// M-Typauswahl, into the vault the list shows if it is one.
+	const canCreate = !readOnly && writableVaults(items.vaults).length > 0;
+	const create = () =>
+		router.push({
+			pathname: '/new',
+			params: current.kind === 'vault' ? { vault: current.id } : {},
+		});
 	const header = (
 		<View
 			className="flex-row items-center gap-2 pb-2 pl-5 pr-3"
@@ -118,6 +131,16 @@ export default function VaultTab() {
 				</Text>
 				{!empty && <ChevronDown size={22} color={muted} />}
 			</Pressable>
+			{canCreate && (
+				<IconButton
+					icon={Plus}
+					label={t('vault.new')}
+					variant="primary"
+					size="lg"
+					onPress={create}
+					testID="vault-new"
+				/>
+			)}
 		</View>
 	);
 
@@ -125,12 +148,27 @@ export default function VaultTab() {
 		return (
 			<View className="flex-1 bg-bg">
 				{header}
+				<View className="px-4">
+					<PendingBanner />
+				</View>
 				<EmptyState
 					className="flex-1 justify-center px-6"
 					icon={KeyRound}
 					title={t('vault.emptyTitle')}
 					description={t('vault.emptyText')}
 					headingLevel={2}
+					actions={
+						canCreate && (
+							<Button
+								size="lg"
+								leadingIcon={Plus}
+								onPress={create}
+								testID="vault-create"
+							>
+								{t('vault.create')}
+							</Button>
+						)
+					}
 					testID="vault-empty"
 				/>
 			</View>
@@ -151,6 +189,7 @@ export default function VaultTab() {
 				}
 				ListHeaderComponent={
 					<View className="gap-4 pb-4">
+						<PendingBanner />
 						<Pressable
 							role="button"
 							aria-label={t('vault.search')}

@@ -4,6 +4,8 @@
 // Usage (container, through tsx for the client's TypeScript):
 //   npx tsx apps/mobile/e2e/items.mjs [email]        the typed items
 //   npx tsx apps/mobile/e2e/items.mjs [email] bulk N  N more logins (list speed)
+//   … [email] extras   a custom type and a note with two attachments (Task 8)
+//   … [email] change TITLE FIELD VALUE   a change made elsewhere (conflict)
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import { createPinia, setActivePinia } from 'pinia';
@@ -12,6 +14,7 @@ import { cryptoApi } from '../../../packages/client/src/crypto/cryptoApi.ts';
 import { createInProcessBackend } from '../../../packages/client/src/crypto/inProcess.ts';
 import * as api from '../../../packages/client/src/lib/vaultApi.ts';
 import { uuidv7 } from '../../../packages/client/src/lib/uuid.ts';
+import { useDataStore } from '../../../packages/client/src/stores/data.ts';
 import { useItemsStore } from '../../../packages/client/src/stores/items.ts';
 import { useSessionStore } from '../../../packages/client/src/stores/session.ts';
 import { useVaultStore } from '../../../packages/client/src/stores/vault.ts';
@@ -128,6 +131,110 @@ if (mode === 'bulk') {
 		}
 	}
 	console.log(`seeded ${count} logins for ${email}`);
+	process.exit(0);
+}
+
+if (mode === 'change') {
+	const [title, fieldId, value] = process.argv.slice(4);
+	const found = [...items.items.values()].find(
+		(e) => e.item.title === title && !e.deletedAt
+	);
+	if (!found) throw new Error(`no item ${title}`);
+	const item = JSON.parse(JSON.stringify(found.item));
+	item.sections.flatMap((s) => s.fields).find((f) => f.id === fieldId).value =
+		value;
+	await items.save({ ...found, item }, found.item);
+	console.log(`changed ${fieldId} of ${title}`);
+	process.exit(0);
+}
+
+if (mode === 'extras') {
+	// What the edit flows make, left by an earlier run that failed: gone.
+	for (const e of [...items.items.values()])
+		if (['Mobil-Test', 'Switch Keller'].includes(e.item.title)) {
+			if (!e.deletedAt) await items.trash(e.id);
+			await items.purge(e.id);
+		}
+	// A custom type (M-Typauswahl) and attachments (M-Eintrag "Anhang laden"):
+	// a short text and 25 MB, which the phone must stream.
+	const data = useDataStore();
+	if (
+		!data
+			.templates({ kind: 'user' })
+			.some((e) => e.def.name === 'Netzwerkgerät')
+	)
+		await data.saveTemplate({ kind: 'user' }, null, {
+			kind: 'template',
+			name: 'Netzwerkgerät',
+			icon: 'server',
+			version: 0,
+			sections: [
+				{
+					id: 'main',
+					label: null,
+					fields: [
+						{
+							id: 'hostname',
+							type: 'text',
+							label: 'Hostname',
+							role: null,
+							required: true,
+							default: null,
+							options: null,
+						},
+						{
+							id: 'site',
+							type: 'select',
+							label: 'Standort',
+							role: null,
+							required: false,
+							default: null,
+							options: ['Keller', 'Büro'],
+						},
+					],
+				},
+			],
+		});
+	let note = [...items.items.values()].find(
+		(e) => e.item.title === 'Anhänge' && !e.deletedAt
+	);
+	if (!note) {
+		const draft = await items.create('note');
+		draft.item.title = 'Anhänge';
+		note = await items.save(draft, draft.item);
+	}
+	const have = (items.attachments.get(note.id) ?? []).map((a) => a.id);
+	if (!have.length) {
+		await items.uploadAttachment(
+			note.id,
+			new Blob(['Backup-Codes: 1111 2222 3333\n'], {
+				type: 'text/plain',
+			}),
+			'backup-codes.txt'
+		);
+		const big = new Uint8Array(25 * 1024 * 1024);
+		for (let i = 0; i < big.length; i += 65536)
+			globalThis.crypto.getRandomValues(big.subarray(i, i + 65536));
+		await items.uploadAttachment(
+			note.id,
+			new Blob([big], { type: 'application/octet-stream' }),
+			'gross.bin'
+		);
+	}
+	// The offline edit and its conflict start from these values each run.
+	const offline = [...items.items.values()].find(
+		(e) => e.item.title === 'Offline-Test' && !e.deletedAt
+	);
+	const draft = offline
+		? { ...offline, item: JSON.parse(JSON.stringify(offline.item)) }
+		: await items.create('login');
+	draft.item.title = 'Offline-Test';
+	for (const f of draft.item.sections.flatMap((x) => x.fields)) {
+		if (f.id === 'username') f.value = 'offline@example.com';
+		if (f.id === 'password') f.value = 'Start-Wort-1';
+	}
+	await items.save(draft, offline?.item ?? draft.item);
+	console.log(`extras for ${email}`);
 	process.exit(0);
 }
 

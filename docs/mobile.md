@@ -28,3 +28,36 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   value the user copied in another app within those 30 seconds goes too.
 - **iOS** (not built or tested here): `UIPasteboard` with `localOnly` (no
   Handoff to other devices) and an expiration date 30 seconds ahead.
+
+## Offline and editing
+
+- **Offline copy:** as in the desktop app, the server's sync answer and the
+  own keys (`/api/v1/sync`, `/api/v1/keys/me`, exactly as sent, so sealed)
+  are kept per account in the app's SQLite database. Without the server the
+  vault unlocks with the master password (or the fingerprint) from that copy
+  and reads from it. The keys answer contains the account key wrapped by the
+  master password, the same wrap the server holds. Disconnecting, another
+  account and an ended session delete the copy.
+- **Waiting changes:** an edit, a new item, a trash or a restore made
+  offline waits in the client's queue (`packages/client`, sealed) in the same
+  database; it survives the app being ended. The vault list says "Offline,
+  Stand … Uhr. N Änderungen warten auf den Server." While offline the app
+  asks the server again every 30 seconds and when it comes to the front; the
+  first answer sends the queue.
+- **Merging:** a change made elsewhere meanwhile is merged field by field
+  (the client's three-way merge, as on the desktop). Where both sides
+  changed the same field, the own version is kept and the other one stays in
+  the item's history; the vault list then names the item, and M-Konflikt
+  lists the fields with a way to the history. The note lives in memory
+  only (as on the desktop): a lock or the end of the app drops it, the merge
+  and the history stay.
+- **"Nur lesen"** (M-Update): the app neither shows nor sends the queue; it
+  waits for the update. Nothing can be edited.
+- **Attachments:** "Anhang laden" streams the file, opens it block by block
+  in the Rust core and keeps the plain bytes only once the core has seen the
+  whole file intact. It is then written to `cache/attachments` inside the
+  app's own storage and handed to the system's share sheet; the file is
+  deleted when the sheet returns, at the next start and when the vault locks.
+  Nothing plain goes to shared storage. With "Sperren beim Verlassen" the
+  vault locks as soon as the share sheet covers the app, which also deletes
+  the file: the receiving app may then find it gone.
