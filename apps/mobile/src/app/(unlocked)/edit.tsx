@@ -26,6 +26,7 @@ import { Plus, Trash2 } from 'lucide-react-native';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { autofill } from '../../../modules/autofill';
 import {
 	Choice,
 	FieldEditor,
@@ -33,6 +34,7 @@ import {
 } from '../../components/edit/FieldEditor';
 import { ChoiceBox, TextBox } from '../../components/edit/TextBox';
 import { t, useLocale, type TextKey } from '../../i18n';
+import { applySaved } from '../../lib/autofill';
 import { compat } from '../../lib/compat';
 import {
 	FIELD_TYPES,
@@ -53,7 +55,13 @@ const selectReadOnly = (c: typeof compat) => c.readOnly;
 // A JSON round trip: plain objects for the core, no `undefined`.
 const plain = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-type Params = { id?: string; type?: string; vault?: string; scanned?: string };
+type Params = {
+	id?: string;
+	type?: string;
+	vault?: string;
+	scanned?: string;
+	saved?: string;
+};
 
 /// M-Neu (`type`, from M-Typauswahl) and M-Bearbeiten (`id`): title, type,
 /// vault and the fields; saving goes through the client (offline it waits
@@ -123,6 +131,9 @@ export default function EditItem() {
 						if (f.id === 'username' && !f.value) f.value = account;
 					}
 				}
+				// A login the autofill service handed over (in memory, once).
+				const saved = params.saved ? autofill?.takeSaved() : null;
+				if (saved) applySaved(item, saved);
 				setEntry(created);
 				setVaultId(created.vaultId);
 				setDraft(item);

@@ -1,0 +1,13 @@
+# Task 10, the autofill service: the flows build on each other (unlocked by
+# open.yaml; the login "Autofill-Test" from `items.mjs autofill`; Chrome uses
+# another service for autofill, see ../README.md). run.sh puts the system's
+# autofill setting back afterwards.
+executionOrder:
+    continueOnFailure: false
+    flowsOrder:
+        - open
+        - enable
+        - chrome
+        - fill
+        - other
+        - save

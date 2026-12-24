@@ -1,0 +1,10 @@
+# The suggestion "WireVault" under the Email field. The system's autofill
+# list is not in the view hierarchy Maestro reads (and the page's own title
+# says "WireVault" too), so it is tapped where it shows on this emulator
+# (1280 x 2856: the list's row at x 150-452, y 1554-1698).
+appId: com.android.chrome
+---
+- waitForAnimationToEnd:
+      timeout: 3000
+- tapOn:
+      point: 23%, 57%

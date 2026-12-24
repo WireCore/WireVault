@@ -1,0 +1,97 @@
+package net.wirecore.wirevault.autofill
+
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/// What the service saw of a fill request: the reported domain and scheme,
+/// the requesting package, and whether that package is a browser.
+data class Request(
+  val webDomain: String?,
+  val scheme: String?,
+  val packageName: String,
+  val browser: Boolean,
+)
+
+sealed class Target {
+  data class Web(val scheme: String, val host: String, val port: String?) : Target()
+  data class App(val packageName: String) : Target()
+}
+
+/// A login's `url` field: its value and `match` (null is `domain`).
+data class UrlField(val value: String, val match: String?)
+
+/// The autofill rules (global constraints, "Autofill auf fremden Apps"), the
+/// same as the app's src/lib/autofill.ts; both run the cases of
+/// match-cases.json. A request that reports a web domain (a browser, or an
+/// app posing as one) only gets logins of that site (eTLD+1 with private
+/// suffixes; OkHttp's public suffix list here, tldts in the app); an app
+/// without one only logins that store its `androidapp://<package>`, else
+/// the user is asked. A browser without a domain gets nothing.
+object Matching {
+  private val urlParts = Regex(
+    """^([a-z][a-z0-9+.-]*)://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)(?::(\d*))?(?:[/?#].*)?$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val hasScheme = Regex("""^[a-z][a-z0-9+.-]*://""", RegexOption.IGNORE_CASE)
+  private val androidApp = Regex("""^androidapp://([^/?#\s]+)/?$""", RegexOption.IGNORE_CASE)
+  private val ipv4 = Regex("""^\d+(\.\d+){3}$""")
+  private val defaultPort = mapOf("http" to "80", "https" to "443")
+
+  /// Scheme, host (lower case, no trailing dot) and port (null when default)
+  /// of an http(s) address; a value without a scheme is https.
+  private fun parse(value: String): Target.Web? {
+    val text = value.trim()
+    val parts = urlParts.matchEntire(if (hasScheme.containsMatchIn(text)) text else "https://$text") ?: return null
+    val scheme = parts.groupValues[1].lowercase()
+    val host = parts.groupValues[2].lowercase().removeSuffix(".")
+    if (host.isEmpty() || (scheme != "http" && scheme != "https")) return null
+    val port = parts.groupValues[3].takeIf { it.isNotEmpty() && it != defaultPort[scheme] }
+    return Target.Web(scheme, host, port)
+  }
+
+  fun targetOf(request: Request): Target? {
+    val domain = request.webDomain
+    if (!domain.isNullOrEmpty()) {
+      val scheme = (request.scheme ?: "https").lowercase()
+      if (scheme != "http" && scheme != "https") return null
+      return parse("$scheme://$domain")
+    }
+    return if (request.browser) null else Target.App(request.packageName)
+  }
+
+  /// The registrable domain (private suffixes count), only if it ends the
+  /// host at a label and is no bare suffix; none for IP addresses.
+  fun registrable(host: String): String? {
+    if (host.startsWith("[") || ipv4.matches(host)) return null
+    val domain = "http://$host/".toHttpUrlOrNull()?.topPrivateDomain() ?: return null
+    return domain.takeIf { it.contains('.') && (host == it || host.endsWith(".$it")) }
+  }
+
+  private fun appOf(value: String) = androidApp.matchEntire(value.trim())?.groupValues?.get(1)
+
+  private fun sameHost(target: Target, value: String): Boolean = when (target) {
+    is Target.App -> appOf(value) == target.packageName
+    is Target.Web -> parse(value)?.let { it.host == target.host && it.port == target.port } == true
+  }
+
+  private fun fits(target: Target, url: UrlField): Boolean {
+    val mode = url.match ?: "domain"
+    if (mode == "never" || mode == "regex") return false
+    if (target is Target.App) return appOf(url.value) == target.packageName
+    target as Target.Web
+    val entry = parse(url.value) ?: return false
+    // An https entry never goes to an http page (the extension asks).
+    if (entry.scheme == "https" && target.scheme == "http") return false
+    if (mode == "host") return sameHost(target, url.value)
+    if (entry.host == target.host) return true
+    val site = registrable(entry.host)
+    return site != null && site == registrable(target.host)
+  }
+
+  /// Whether a login with these URL fields may be filled for `target`: one
+  /// fits, and no "never" URL names the requesting host (or app).
+  fun allowed(target: Target?, urls: List<UrlField>): Boolean {
+    if (target == null) return false
+    if (urls.any { it.match == "never" && sameHost(target, it.value) }) return false
+    return urls.any { fits(target, it) }
+  }
+}

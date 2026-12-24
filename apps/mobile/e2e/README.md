@@ -17,6 +17,15 @@ adb.exe -e emu finger touch 1; adb.exe -e emu finger remove 1
 adb.exe shell svc power stayon true
 ```
 
+For the autofill flows (`run.sh 9`), `autofill/chrome.yaml` turns Chrome
+133's flag `chrome://flags/#enable-autofill-virtual-view-structure` on and
+picks "Autofill using another service" in Chrome's settings (Chrome falls
+back to Google whenever it starts without another service chosen in
+Android). `run.sh` turns WireVault's service off before the flows (they
+choose it themselves), and afterwards puts the setting back and the flag to
+Default: with the flag on, Chrome's custom tabs leave the page out of the
+accessibility tree that the connect flows read.
+
 Once per database: the mobile dev server on port 8088 (database
 `wirevault_mobile`, migrated with `npx prisma migrate deploy` in
 `apps/server`, web app built into `apps/web/dist`), then the account:
@@ -48,6 +57,10 @@ vault) shared with nobody; it prints the second account's account and
 membership key fingerprints, which the share flows expect in full. Phase 7 removes the 8088 forward for
 `offline/edit.yaml`, changes the password of "Offline-Test" at the server
 (`items.mjs … change`), restores the forward and runs `offline/sync.yaml`.
+Phase 9 (Task 10) first runs `items.mjs mobile@example.com autofill` (the
+login "Autofill-Test" for `http://localhost:8088`, with a code; a login
+"localhost" of an earlier save flow goes) and ends Chrome's web sessions, so
+the dev server's sign-in page shows its form.
 
 | Flow                      | Checks                                                                                                                                                                                                               |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -78,6 +91,11 @@ membership key fingerprints, which the share flows expect in full. Phase 7 remov
 | `offline/edit.yaml`       | M-Offline: unlock and edit without the server, "1 change is waiting", the app ended and started again offline, the change still there                                                                                |
 | `offline/sync.yaml`       | back online, the running app notices the server within 30 s: the change goes out and is merged; the password changed on both sides shows M-Konflikt, the other version in the history, the own one kept              |
 | `suspended/readonly.yaml` | M-Nur-lesen (run.sh phase 5): a suspended area reads and copies, no favorite                                                                                                                                         |
+| `autofill/enable.yaml`    | M-Einstellungen "Autofill" off, M-Autofill-an, the system's choice of the service, back to the vault, then "on"                                                                                                      |
+| `autofill/chrome.yaml`    | Chrome's "Autofill using another service", Chrome restarted                                                                                                                                                          |
+| `autofill/fill.yaml`      | Chrome on `localhost:8088/login`: the suggestion "WireVault", the sheet (unlocking first if locked) with "Autofill-Test", its code note; a tap fills the form                                                        |
+| `autofill/other.yaml`     | the same page on `127.0.0.1`: "0 matching items", the search finds nothing, closing fills nothing                                                                                                                    |
+| `autofill/save.yaml`      | a sign-in typed by hand: the system's save dialog, M-Neu with the site and the user name, saved                                                                                                                      |
 | `share/more.yaml`         | M-Mehr: account and server, the org's members (M-Organisation), emergency access without anyone (M-Notfall), M-Einstellungen's rows                                                                                  |
 | `share/send.yaml`         | M-Send and M-Send-Link: a text Send with at most 3 views, the link shown once and handed to the share sheet, then listed in M-Sends                                                                                  |
 | `share/file.yaml`         | a file Send: `send-test.txt` (run.sh puts it into Download) through the document picker, its link shown                                                                                                              |

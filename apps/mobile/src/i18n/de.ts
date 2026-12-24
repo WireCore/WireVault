@@ -539,4 +539,28 @@ export const de = {
 		'Richtlinien, Service-Konten und Provisioner verwaltest du in der Web-App.',
 	// Not on the boards.
 	'error.offline': 'Der Server ist gerade nicht erreichbar.',
+	// M-Autofill and M-Autofill-an (Task 10).
+	'autofill.row': 'Automatisch ausfüllen',
+	'autofill.on': 'an',
+	// Not on the boards.
+	'autofill.off': 'aus',
+	'autofill.dialog': 'WireVault füllt aus',
+	'autofill.title': 'Ausfüllen auf {site}',
+	'autofill.count': '{count} passende Einträge',
+	// Not on the boards: the singular.
+	'autofill.countOne': '1 passender Eintrag',
+	'autofill.close': 'Schließen',
+	'autofill.recent': 'zuletzt',
+	'autofill.search': 'Suchen',
+	'autofill.new': 'Neu anlegen',
+	'autofill.code':
+		'Der Code {code} liegt danach 30 Sekunden in der Zwischenablage.',
+	'autofill.enableTitle': 'Logins ausfüllen lassen',
+	'autofill.enableText':
+		'WireVault schlägt dann in Apps und im Browser den passenden Eintrag vor.',
+	'autofill.step1': 'Einstellungen öffnen',
+	'autofill.step2': 'WireVault als Dienst zum Ausfüllen wählen',
+	'autofill.step3': 'Zurück zu WireVault kommen',
+	'autofill.open': 'Einstellungen öffnen',
+	'autofill.later': 'Später',
 };

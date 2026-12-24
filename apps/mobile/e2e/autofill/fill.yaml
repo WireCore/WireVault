@@ -1,0 +1,34 @@
+# M-Autofill on the dev server's sign-in page in Chrome (localhost): the
+# suggestion "WireVault" opens the sheet (unlocking first if the vault
+# locked), which lists "Autofill-Test" with its code; a tap fills the form.
+appId: com.android.chrome
+---
+- openLink: http://localhost:8088/login
+- extendedWaitUntil:
+      visible: 'Email'
+      timeout: 60000
+- tapOn: 'Email'
+- runFlow: steps/suggestion.yaml
+- runFlow:
+      file: steps/unlock-if-locked.yaml
+- extendedWaitUntil:
+      visible:
+          id: fill-sheet
+      timeout: 30000
+- assertVisible: 'Fill in on localhost'
+- extendedWaitUntil:
+      visible: '1 matching item'
+      timeout: 20000
+- assertVisible:
+      id: fill-Autofill-Test
+- assertVisible: 'af-nutzer@example.com'
+- assertVisible: 'The code .* stays on the clipboard for 30 seconds.'
+- tapOn:
+      id: fill-Autofill-Test
+- extendedWaitUntil:
+      notVisible:
+          id: fill-sheet
+      timeout: 10000
+- extendedWaitUntil:
+      visible: 'af-nutzer@example.com'
+      timeout: 10000

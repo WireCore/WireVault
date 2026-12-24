@@ -1,0 +1,17 @@
+# The app's unlock screen when the vault locked meanwhile.
+appId: net.wirecore.wirevault
+---
+- extendedWaitUntil:
+      visible:
+          id: 'item-editor|master-password'
+      timeout: 60000
+- runFlow:
+      when:
+          visible:
+              id: master-password
+      commands:
+          - tapOn:
+                id: master-password
+          - inputText: ${MASTER_PASSWORD}
+          - tapOn:
+                id: unlock

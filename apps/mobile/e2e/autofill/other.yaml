@@ -1,0 +1,33 @@
+# The same page on another host (127.0.0.1): the sheet offers nothing, also
+# when searching; closing leaves the form empty.
+appId: com.android.chrome
+---
+- openLink: http://127.0.0.1:8088/login
+- extendedWaitUntil:
+      visible: 'Email'
+      timeout: 60000
+- tapOn: 'Email'
+- runFlow: steps/suggestion.yaml
+- runFlow:
+      file: steps/unlock-if-locked.yaml
+- extendedWaitUntil:
+      visible:
+          id: fill-sheet
+      timeout: 30000
+- assertVisible: 'Fill in on 127.0.0.1'
+- assertVisible: '0 matching items'
+- assertNotVisible:
+      id: fill-Autofill-Test
+- tapOn:
+      id: fill-search
+- inputText: Autofill
+- assertNotVisible:
+      id: fill-Autofill-Test
+- hideKeyboard
+- tapOn:
+      id: fill-close
+- extendedWaitUntil:
+      notVisible:
+          id: fill-sheet
+      timeout: 10000
+- assertNotVisible: 'af-nutzer@example.com'

@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Which apps are browsers (they open any web address); Android 11+ shows
+       other apps' intents only when declared. -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.BROWSABLE" />
+      <data android:scheme="https" />
+    </intent>
+  </queries>
+  <application>
+    <service
+      android:name="net.wirecore.wirevault.autofill.WirevaultAutofillService"
+      android:exported="true"
+      android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.autofill.AutofillService" />
+      </intent-filter>
+      <meta-data android:name="android.autofill" android:resource="@xml/wirevault_autofill_service" />
+    </service>
+    <activity
+      android:name="net.wirecore.wirevault.autofill.WirevaultAutofillActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:theme="@style/WirevaultAutofillTheme"
+      android:windowSoftInputMode="adjustResize"
+      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize" />
+  </application>
+</manifest>
