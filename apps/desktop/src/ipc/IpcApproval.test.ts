@@ -87,7 +87,7 @@ test('a read shows the process, its path, the item and the field, never the valu
 		'/usr/bin/wirevault',
 		'Firmen-Mail',
 		'Geheime PIN',
-		'Felder dieses Eintrags',
+		'nur für diesen Eintrag und dieses Programm',
 	])
 		expect(text).toContain(part);
 	expect(text).not.toContain('secret-pin');
@@ -172,7 +172,7 @@ test('pairing shows the browser and the code to compare; "Koppeln" or "Ablehnen"
 	for (const part of [
 		'Browser-Extension koppeln?',
 		'Firefox',
-		'042137',
+		'042 137',
 		'Vergleiche den Code',
 	])
 		expect(text).toContain(part);

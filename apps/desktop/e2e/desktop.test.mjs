@@ -83,6 +83,16 @@ async function shot(name) {
 	await b.execute(async () => void (await document.fonts.ready));
 	await sleep(300);
 	await b.saveScreenshot(`${SHOTS}/desktop-${name}.png`);
+	// The same screen in dark mode (`data-mode` as in WireLayer).
+	const mode = (m) =>
+		b.execute((x) => {
+			if (x) document.documentElement.dataset.mode = x;
+			else delete document.documentElement.dataset.mode;
+		}, m);
+	await mode('dark');
+	await sleep(300);
+	await b.saveScreenshot(`${SHOTS}/desktop-${name}-dark.png`);
+	await mode(null);
 }
 // Every CSP violation of the page since the last reload.
 const watchCsp = () =>

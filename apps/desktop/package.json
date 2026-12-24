@@ -17,6 +17,7 @@
 	"author": "WireCore GmbH",
 	"license": "AGPL-3.0-only",
 	"dependencies": {
+		"@lucide/vue": "^1.59.0",
 		"@tauri-apps/api": "^2.13.0",
 		"@tauri-apps/plugin-http": "^2.10.0",
 		"@wirecore/wirelayer-recipes": "^0.18.0",

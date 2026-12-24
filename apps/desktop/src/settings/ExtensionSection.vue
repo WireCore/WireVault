@@ -17,7 +17,7 @@
 	import { session } from '../session';
 	import SettingsCard from '@web/components/settings/SettingsCard.vue';
 
-	// "Mit der Browser-Extension zusammenarbeiten": pairing, unlocking the
+	// "Gemeinsam entsperren": pairing, unlocking the
 	// extension from the app, and how an unlock is approved.
 	const { t } = useI18n();
 	const mode = computed({

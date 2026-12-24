@@ -1,7 +1,7 @@
 {
 	"desktop": {
 		"disconnect": "Trennen",
-		"offline": "Offline: Du siehst den zuletzt synchronisierten Stand.",
+		"offline": "Offline: Du siehst den zuletzt synchronisierten Stand und kannst weiter bearbeiten.",
 		"updateAvailable": "WireVault {version} ist da. Der Tresor wird für den Neustart gesperrt.",
 		"reminder": {
 			"title": "WireVault",
@@ -109,7 +109,7 @@
 		},
 		"tray": {
 			"title": "Schließen ins Tray",
-			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder die Zusammenarbeit mit der Browser-Extension an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
+			"text": "Schließt du das Fenster, läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder „Gemeinsam entsperren“ für die Browser-Extension an ist. Sonst beendet sich die App. Im Tray öffnest, sperrst oder beendest du sie."
 		},
 		"updates": {
 			"title": "Updates",
@@ -148,13 +148,13 @@
 		"switchBody": "Das bisher verbundene Konto hat Änderungen, die noch nicht beim Server sind. Behältst du sie, gehen sie raus, sobald du dieses Konto wieder verbindest. Mit dem neuen Konto werden sie nie gesendet.",
 		"discard": "Verwerfen",
 		"keep": "Behalten",
-		"hint": "Sie gehen raus, sobald der Server erreichbar ist.",
+		"hint": "Sie geht raus, sobald der Server erreichbar ist. | Sie gehen raus, sobald der Server erreichbar ist.",
 		"conflictTitle": "„{title}“ wurde zusammengeführt",
 		"conflictBody": "Auf beiden Seiten geändert: {fields}. Deine Fassung gilt, die andere steht im Verlauf."
 	},
 	"agent": {
 		"title": "SSH-Signatur freigeben?",
-		"text": "Gib sie nur frei, wenn du die Anmeldung gerade selbst ausgelöst hast.",
+		"text": "Gib sie nur frei, wenn du die Anmeldung oder Signatur gerade selbst ausgelöst hast.",
 		"key": "Schlüssel",
 		"fingerprint": "Fingerprint",
 		"process": "Programm",
@@ -175,7 +175,7 @@
 		"item": "Eintrag",
 		"field": "Feld",
 		"untilLockList": "„Bis zum Sperren“ gilt für Listen dieses Programms, bis der Tresor sperrt.",
-		"untilLockRead": "„Bis zum Sperren“ gilt für Felder dieses Eintrags, die dieses Programm liest, bis der Tresor sperrt. Andere Einträge fragen wieder.",
+		"untilLockRead": "„Bis zum Sperren“ gilt nur für diesen Eintrag und dieses Programm.",
 		"browser": "Browser",
 		"code": "Code",
 		"pairTitle": "Browser-Extension koppeln?",

@@ -118,6 +118,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
 	updates.status = null;
+	updates.error = null;
 	app.unmount();
 	clearMocks();
 	vi.unstubAllGlobals();
@@ -335,7 +336,7 @@ test('offline, the app unlocks with the copy of the keys and shows "Offline"', a
 	expect(useVaultStore().status).toBe('unlocked');
 	expect(has('offline')).toBe(true);
 	expect(text()).toContain(
-		'Offline: Du siehst den zuletzt synchronisierten Stand.'
+		'Offline: Du siehst den zuletzt synchronisierten Stand und kannst weiter bearbeiten.'
 	);
 });
 
@@ -468,7 +469,25 @@ test('an update found at start shows a notice with the install button, which ins
 		failed: false,
 	};
 	await open('/');
+	await unlock();
+	await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'));
 	expect(text()).toContain('WireVault 0.2.0 ist da.');
 	expect(button('Installieren und neu starten')).toBeTruthy();
 	expect(rust.map((c) => c.cmd)).not.toContain('update_install');
+});
+
+test('a failed install from the update notice is said in the notice itself', async () => {
+	updates.status = {
+		enabled: true,
+		reason: null,
+		current: '0.1.0',
+		update: { version: '0.2.0', notes: null },
+		failed: false,
+	};
+	updates.error = 'install';
+	await open('/');
+	await unlock();
+	await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'));
+	expect(has('update-error')).toBe(true);
+	expect(text()).toContain('Das Update ließ sich nicht installieren.');
 });
