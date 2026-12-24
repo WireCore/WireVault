@@ -1,10 +1,20 @@
 <script lang="ts" setup>
-	import { onMounted, ref } from 'vue';
+	import { onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, Field, Input } from '@wirecore/wirelayer-vue';
+	import { ArrowLeft, Lock, Settings } from '@lucide/vue';
+	import {
+		Alert,
+		Avatar,
+		Button,
+		Field,
+		IconButton,
+		Input,
+		PasswordInput,
+	} from '@wirecore/wirelayer-vue';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import Logo from '@wirevault/ui/Logo.vue';
 	import { touch } from '@@/utils/autoLock';
 	import { hostPattern, serverOrigin } from '@@/utils/connect';
 	import { isOffline } from '@@/utils/offline';
@@ -16,7 +26,7 @@
 		type Status,
 	} from '@@/utils/session';
 	import { available } from '@@/utils/desktop';
-	import { restore, unlock } from '@@/utils/vault';
+	import { lock, restore, unlock } from '@@/utils/vault';
 	import SiteAccess from './SiteAccess.vue';
 	import VaultView from './VaultView.vue';
 
@@ -34,6 +44,12 @@
 	const offline = ref(false);
 	// Paired and the desktop app answers: "Mit Desktop-App entsperren".
 	const desktop = ref(false);
+	// The settings page of the unlocked popup.
+	const settings = ref(false);
+	watch(
+		() => vault.status,
+		() => (settings.value = false)
+	);
 
 	// Syncs (at most every 30 s, utils/offline.ts) and decrypts here; the
 	// writes that follow a sync are the background's (it syncs on unlock).
@@ -150,70 +166,129 @@
 </script>
 
 <template>
-	<main class="flex w-80 flex-col gap-4 p-4" data-testid="popup">
-		<h1 class="text-lg font-semibold">WireVault</h1>
-		<Alert v-if="error" status="danger" data-testid="popup-error">{{
-			error
-		}}</Alert>
+	<main
+		class="flex h-[580px] w-[380px] flex-col overflow-hidden bg-bg text-fg"
+		data-testid="popup"
+	>
+		<header
+			class="flex items-center gap-2 border-b border-line py-2.5 pr-2.5 pl-3.5"
+		>
+			<Logo :size="24" />
+			<h1 class="flex-1 text-[15px] font-bold tracking-tight">
+				WireVault
+			</h1>
+			<template
+				v-if="
+					current?.state === 'connected' &&
+					vault.status === 'unlocked'
+				"
+			>
+				<IconButton
+					:icon="Lock"
+					:label="t('lock')"
+					variant="text"
+					size="sm"
+					data-testid="lock"
+					@click="lock()"
+				/>
+				<IconButton
+					:icon="settings ? ArrowLeft : Settings"
+					:label="settings ? t('back') : t('settings')"
+					variant="text"
+					size="sm"
+					data-testid="settings"
+					@click="settings = !settings"
+				/>
+			</template>
+		</header>
+		<Alert
+			v-if="error"
+			status="danger"
+			class="m-3"
+			data-testid="popup-error"
+			>{{ error }}</Alert
+		>
 		<template v-if="current?.state === 'connected'">
-			<SiteAccess />
+			<SiteAccess class="mx-3 mt-3" />
 			<VaultView
 				v-if="vault.status === 'unlocked'"
 				:server="current.server ?? ''"
 				:offline="offline"
+				:settings="settings"
 			/>
-			<template v-else>
-				<p data-testid="connected">
-					{{ t('connected', { server: host(current.server) }) }}
-				</p>
+			<div
+				v-else
+				class="flex flex-1 flex-col justify-center gap-4 overflow-y-auto p-6"
+			>
+				<div class="flex flex-col items-center gap-2.5 text-center">
+					<Avatar
+						:name="host(current.server)"
+						size="2xl"
+						aria-hidden="true"
+					/>
+					<p class="text-lg font-semibold" data-testid="connected">
+						{{ t('connected', { server: host(current.server) }) }}
+					</p>
+				</div>
+				<Button
+					v-if="desktop"
+					block
+					size="lg"
+					:loading="busy"
+					data-testid="unlock-desktop"
+					@click="submitDesktop"
+					>{{ t('desktop.unlock') }}</Button
+				>
 				<form
 					class="flex flex-col gap-4"
 					data-testid="unlock-form"
 					@submit.prevent="submit"
 				>
 					<Field :label="t('masterPassword')">
-						<Input
+						<PasswordInput
 							v-model="password"
-							type="password"
 							autocomplete="current-password"
 							required
 						/>
 					</Field>
-					<Button type="submit" :loading="busy">{{
-						t('unlock')
-					}}</Button>
+					<Button
+						type="submit"
+						block
+						size="lg"
+						:variant="desktop ? 'secondary' : 'primary'"
+						:loading="busy"
+						>{{ t('unlock') }}</Button
+					>
 				</form>
 				<Button
-					v-if="desktop"
-					variant="secondary"
-					:loading="busy"
-					data-testid="unlock-desktop"
-					@click="submitDesktop"
-					>{{ t('desktop.unlock') }}</Button
-				>
-				<Button
-					variant="secondary"
+					variant="text"
+					size="sm"
 					:loading="busy"
 					data-testid="disconnect"
 					@click="stop"
 					>{{ t('disconnect') }}</Button
 				>
-			</template>
+			</div>
 		</template>
-		<template v-else-if="current?.state === 'expired'">
+		<div
+			v-else-if="current?.state === 'expired'"
+			class="flex flex-1 flex-col justify-center gap-4 p-6"
+		>
 			<Alert status="warn" data-testid="expired">{{
 				t('expired', { server: host(current.server) })
 			}}</Alert>
 			<Button
+				block
+				size="lg"
 				:loading="busy"
 				data-testid="reconnect"
 				@click="start(current.server ?? '')"
 				>{{ t('reconnect') }}</Button
 			>
-		</template>
+		</div>
 		<form
 			v-else-if="current"
-			class="flex flex-col gap-4"
+			class="flex flex-1 flex-col justify-center gap-4 p-6"
 			data-testid="connect-form"
 			@submit.prevent="start(address)"
 		>
@@ -226,8 +301,10 @@
 					required
 				/>
 			</Field>
-			<p class="text-sm">{{ t('connectHint') }}</p>
-			<Button type="submit" :loading="busy">{{ t('connect') }}</Button>
+			<p class="text-[13px] text-muted">{{ t('connectHint') }}</p>
+			<Button type="submit" block size="lg" :loading="busy">{{
+				t('connect')
+			}}</Button>
 		</form>
 	</main>
 </template>

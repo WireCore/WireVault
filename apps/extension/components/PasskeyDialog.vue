@@ -1,8 +1,16 @@
 <script lang="ts" setup>
 	import { computed, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, NativeSelect } from '@wirecore/wirelayer-vue';
+	import { KeyRound, X } from '@lucide/vue';
+	import {
+		Alert,
+		Avatar,
+		Button,
+		IconButton,
+		NativeSelect,
+	} from '@wirecore/wirelayer-vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import Logo from '@wirevault/ui/Logo.vue';
 	import { useClickGate } from '@@/utils/clickGate';
 	import type { NewEntry, PasskeyAsk } from '@@/utils/passkeys';
 
@@ -89,72 +97,115 @@
 		role="dialog"
 		tabindex="-1"
 		:aria-label="title"
-		class="fixed top-4 right-4 z-[2147483647] flex w-80 flex-col gap-3 rounded-md border border-line bg-card p-3 shadow-lg"
+		class="fixed top-4 right-4 z-[2147483647] flex w-[380px] flex-col rounded-[14px] border border-line-2 bg-card shadow-lg"
 		data-testid="passkey-dialog"
 		@keydown.esc="emit('browser')"
 	>
-		<p class="font-medium">{{ title }}</p>
-		<p class="flex flex-col">
-			<span data-testid="passkey-host">{{ ask.host }}</span>
-			<span v-if="ask.kind === 'create'" class="text-muted">{{
-				ask.user
-			}}</span>
-		</p>
-		<Alert v-if="error" status="danger" data-testid="passkey-error">{{
-			error
-		}}</Alert>
-		<template v-if="ask.kind === 'create'">
-			<NativeSelect
-				v-model="target"
-				:items="targets"
-				:aria-label="t('passkey.entry')"
-				data-testid="passkey-target"
+		<div class="flex items-center gap-2.5 pt-3 pr-2 pl-3.5">
+			<Logo :size="20" />
+			<h2 class="flex-1 text-base font-semibold tracking-tight">
+				{{ title }}
+			</h2>
+			<IconButton
+				:icon="X"
+				:label="t('close')"
+				variant="text"
+				size="sm"
+				@click="emit('browser')"
 			/>
+		</div>
+		<div class="flex flex-col gap-3 px-3.5 pt-3 pb-3.5">
+			<div class="flex items-center gap-3">
+				<Avatar
+					aria-hidden="true"
+					shape="square"
+					:icon="KeyRound"
+					size="lg"
+					class="shrink-0"
+				/>
+				<p class="flex min-w-0 flex-col">
+					<span v-if="ask.kind === 'create'" class="font-semibold">{{
+						ask.user
+					}}</span>
+					<span
+						class="break-all text-[13px] text-muted"
+						data-testid="passkey-host"
+						>{{ ask.host }}</span
+					>
+				</p>
+			</div>
+			<Alert v-if="error" status="danger" data-testid="passkey-error">{{
+				error
+			}}</Alert>
+			<div v-if="ask.kind === 'create'" class="flex flex-col gap-1.5">
+				<span class="text-[13px] font-medium" aria-hidden="true">{{
+					t('passkey.entry')
+				}}</span>
+				<NativeSelect
+					v-model="target"
+					:items="targets"
+					:aria-label="t('passkey.entry')"
+					data-testid="passkey-target"
+				/>
+			</div>
+			<ul
+				v-else-if="ask.kind === 'get' && ask.passkeys.length > 1"
+				class="flex max-h-64 flex-col gap-0.5 overflow-auto"
+			>
+				<li v-for="p in ask.passkeys" :key="p.id">
+					<button
+						type="button"
+						class="flex min-h-[54px] w-full flex-col items-start justify-center rounded-[10px] px-2.5 text-left hover:bg-line focus-visible:bg-line"
+						data-testid="passkey-item"
+						@click="pick(p.id, $event)"
+					>
+						<span class="font-semibold">{{ p.user }}</span>
+						<span class="text-xs text-muted">{{
+							p.title || t('vault.untitled')
+						}}</span>
+					</button>
+				</li>
+			</ul>
+		</div>
+		<div
+			class="flex flex-wrap items-center justify-end gap-2 border-t border-line px-3 py-2.5"
+		>
+			<span class="flex flex-1 flex-wrap gap-1">
+				<Button
+					variant="text"
+					size="sm"
+					data-testid="passkey-browser"
+					@click="emit('browser')"
+					>{{ t('passkey.browser') }}</Button
+				>
+				<Button
+					variant="text"
+					size="sm"
+					data-testid="passkey-off"
+					@click="off"
+					>{{ t('passkey.off') }}</Button
+				>
+			</span>
 			<Button
+				v-if="ask.kind === 'create'"
+				size="sm"
 				data-testid="passkey-confirm"
 				@click="pick(target, $event)"
 				>{{ t('passkey.saveButton') }}</Button
 			>
-		</template>
-		<Button
-			v-else-if="ask.kind === 'exists'"
-			data-testid="passkey-confirm"
-			@click="pick('ok', $event)"
-			>{{ t('passkey.ok') }}</Button
-		>
-		<Button
-			v-else-if="ask.passkeys.length === 1"
-			data-testid="passkey-confirm"
-			@click="pick(ask.passkeys[0].id, $event)"
-			>{{ t('passkey.signIn') }}</Button
-		>
-		<ul v-else class="flex max-h-64 flex-col gap-1 overflow-auto">
-			<li v-for="p in ask.passkeys" :key="p.id">
-				<button
-					type="button"
-					class="flex w-full flex-col items-start rounded p-2 text-left hover:bg-bg-2"
-					data-testid="passkey-item"
-					@click="pick(p.id, $event)"
-				>
-					<span class="font-medium">{{ p.user }}</span>
-					<span class="text-muted">{{
-						p.title || t('vault.untitled')
-					}}</span>
-				</button>
-			</li>
-		</ul>
-		<div class="flex flex-wrap gap-2">
 			<Button
-				variant="secondary"
-				data-testid="passkey-off"
-				@click="off"
-				>{{ t('passkey.off') }}</Button
+				v-else-if="ask.kind === 'exists'"
+				size="sm"
+				data-testid="passkey-confirm"
+				@click="pick('ok', $event)"
+				>{{ t('passkey.ok') }}</Button
 			>
 			<Button
-				variant="secondary"
-				data-testid="passkey-browser"
-				@click="emit('browser')"
-				>{{ t('passkey.browser') }}</Button
+				v-else-if="ask.passkeys.length === 1"
+				size="sm"
+				data-testid="passkey-confirm"
+				@click="pick(ask.passkeys[0].id, $event)"
+				>{{ t('passkey.signIn') }}</Button
 			>
 		</div>
 	</div>

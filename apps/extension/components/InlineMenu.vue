@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 	import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, Input } from '@wirecore/wirelayer-vue';
+	import { Alert, Avatar, Button, Input } from '@wirecore/wirelayer-vue';
 	import { fold } from '@wirevault/ui/itemText';
 	import type { Candidate } from '@@/utils/candidates';
 	import type { View } from '@@/entrypoints/inline-menu.content';
@@ -170,7 +170,7 @@
 			v-if="field && view.candidates"
 			role="dialog"
 			:aria-label="t('menu.title')"
-			class="fixed z-[2147483647] flex w-72 flex-col gap-2 rounded-md border border-line bg-card p-2 shadow-lg"
+			class="fixed z-[2147483647] flex w-[360px] flex-col gap-2 rounded-[14px] border border-line-2 bg-card p-2 shadow-lg"
 			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
 			data-testid="menu-list"
 			@keydown.esc="close"
@@ -200,24 +200,38 @@
 					t('menu.fillAnyway')
 				}}</Button>
 			</template>
-			<ul class="flex max-h-64 flex-col gap-1 overflow-auto">
+			<ul class="flex max-h-64 flex-col gap-0.5 overflow-auto">
 				<li v-for="c in shown" :key="c.id">
 					<button
 						type="button"
-						class="flex w-full flex-col items-start rounded p-2 text-left hover:bg-bg-2"
+						class="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left hover:bg-line focus-visible:bg-line"
 						data-testid="menu-item"
 						@click="choose(c, $event)"
 						@keydown.down.prevent="step($event, 1)"
 						@keydown.up.prevent="step($event, -1)"
 					>
-						<span class="font-medium">{{
-							c.title || t('vault.untitled')
-						}}</span>
-						<span class="text-muted">{{ c.user }}</span>
+						<Avatar
+							aria-hidden="true"
+							shape="square"
+							:name="c.title || t('vault.untitled')"
+							class="shrink-0"
+						/>
+						<span class="flex min-w-0 flex-1 flex-col">
+							<span class="truncate text-sm font-semibold">{{
+								c.title || t('vault.untitled')
+							}}</span>
+							<span class="truncate text-xs text-muted">{{
+								c.user
+							}}</span>
+						</span>
 					</button>
 				</li>
 			</ul>
-			<p v-if="!shown.length" class="p-2" data-testid="menu-empty">
+			<p
+				v-if="!shown.length"
+				class="p-2 text-muted"
+				data-testid="menu-empty"
+			>
 				{{ t('menu.none') }}
 			</p>
 		</div>
@@ -225,7 +239,7 @@
 			v-if="field && view.generate"
 			role="dialog"
 			:aria-label="t('menu.generator')"
-			class="fixed z-[2147483647] flex w-72 flex-col gap-2 rounded-md border border-line bg-card p-2 shadow-lg"
+			class="fixed z-[2147483647] flex w-[360px] flex-col gap-2 rounded-[14px] border border-line-2 bg-card p-2 shadow-lg"
 			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
 			@keydown.esc="close"
 		>
@@ -239,7 +253,7 @@
 		<p
 			v-if="field && refused && !view.candidates && !view.generate"
 			role="status"
-			class="fixed z-[2147483647] w-72 rounded-md border border-line bg-card p-2 shadow-lg"
+			class="fixed z-[2147483647] w-[360px] rounded-[14px] border border-line-2 bg-card p-3 shadow-lg"
 			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
 			data-testid="menu-refused"
 		>
@@ -248,7 +262,7 @@
 		<div
 			v-if="hint && view.hint"
 			role="status"
-			class="fixed z-[2147483647] flex flex-col gap-1 rounded-md border border-line bg-card p-2 shadow-lg"
+			class="fixed z-[2147483647] flex flex-col gap-1 rounded-[14px] border border-line-2 bg-card p-3 shadow-lg"
 			:style="{ left: px(hint.left), top: px(hint.bottom + 4) }"
 			data-testid="menu-hint"
 		>

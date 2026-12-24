@@ -1,4 +1,10 @@
-import { chromium, expect, type BrowserContext } from '@playwright/test';
+import {
+	chromium,
+	expect,
+	type BrowserContext,
+	type Locator,
+	type Page,
+} from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
@@ -34,6 +40,21 @@ export async function serveFixtures(tls?: { key: Buffer; cert: Buffer }) {
 		port: (server.address() as AddressInfo).port,
 		close: () => new Promise((done) => server.close(done)),
 	};
+}
+
+// A board's screenshots, light and dark, in test-results/screenshots (not
+// committed): the popup and the overlay follow the colour scheme.
+export async function boardShot(page: Page, name: string, of?: Locator) {
+	for (const scheme of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme: scheme });
+		await page.evaluate(() => document.fonts.ready);
+		// The buttons' colour transition.
+		await page.waitForTimeout(400);
+		await (of ?? page).screenshot({
+			path: `test-results/screenshots/${name}-${scheme}.png`,
+		});
+	}
+	await page.emulateMedia({ colorScheme: null });
 }
 
 // A browser profile in `dir` (kept for a restart) with the extension;

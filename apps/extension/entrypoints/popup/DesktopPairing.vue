@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 	import { computed, onMounted, onUnmounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Monitor } from '@lucide/vue';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import {
 		askPermission,
@@ -85,28 +86,51 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-2" data-testid="desktop-pairing">
-		<h2 class="font-medium">{{ t('desktop.title') }}</h2>
+	<section
+		class="flex flex-col gap-2.5 rounded-[14px] border border-line-2 p-4"
+		data-testid="desktop-pairing"
+	>
+		<div class="flex items-center gap-2.5">
+			<span
+				aria-hidden="true"
+				class="flex size-[34px] shrink-0 items-center justify-center rounded-[10px] bg-line"
+				><Monitor class="size-4"
+			/></span>
+			<h2 class="font-semibold">{{ t('desktop.title') }}</h2>
+		</div>
 		<Alert v-if="error" status="danger" data-testid="desktop-error">{{
 			error
 		}}</Alert>
 		<template v-if="linked">
-			<p data-testid="desktop-paired">{{ t('desktop.paired') }}</p>
+			<p class="text-[13px] leading-normal" data-testid="desktop-paired">
+				{{ t('desktop.paired') }}
+			</p>
 			<Button
 				variant="secondary"
+				block
 				data-testid="desktop-unpair"
 				@click="stop"
 				>{{ t('desktop.unpair') }}</Button
 			>
 		</template>
 		<template v-else>
-			<p class="text-sm">{{ t('desktop.text') }}</p>
-			<p v-if="code" data-testid="desktop-code">
-				{{ t('desktop.compare') }}
-				<strong class="text-lg tracking-widest">{{ code }}</strong>
+			<p class="text-[13px] leading-normal text-muted">
+				{{ t('desktop.text') }}
 			</p>
+			<template v-if="code">
+				<p class="text-[13px] leading-normal text-muted">
+					{{ t('desktop.compare') }}
+				</p>
+				<p
+					class="rounded-[10px] border border-line bg-bg-2 p-2.5 text-center font-mono text-[26px] tracking-[0.12em]"
+					data-testid="desktop-code"
+				>
+					{{ code }}
+				</p>
+			</template>
 			<Button
 				variant="secondary"
+				block
 				:loading="busy"
 				data-testid="desktop-pair"
 				@click="start"

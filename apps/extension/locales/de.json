@@ -50,7 +50,7 @@
 		"updateButton": "Aktualisieren",
 		"never": "Nie für diese Seite",
 		"notNow": "Nicht jetzt",
-		"vault": "Vault",
+		"vault": "Tresor",
 		"changed": "Der Eintrag wurde inzwischen geändert. Trotzdem mit diesem Passwort aktualisieren?",
 		"downgradeRegex": "Der Eintrag passt nur über ein Muster, das kein https verlangt, und diese Seite nutzt http. Klick noch einmal, um ihn trotzdem zu aktualisieren."
 	},
@@ -73,8 +73,9 @@
 		"untitled": "(ohne Titel)"
 	},
 	"siteAccess": {
-		"hint": "Erlaube WireVault alle Seiten, damit es Logins ausfüllen, neue speichern und Passkeys nutzen kann.",
-		"allow": "Auf allen Seiten erlauben"
+		"hint": "Damit WireVault Logins ausfüllt, neue speichert und Passkeys nutzt.",
+		"allow": "Auf allen Seiten erlauben",
+		"title": "Auf Webseiten arbeiten"
 	},
 	"desktop": {
 		"title": "Desktop-App",
@@ -99,5 +100,9 @@
 		}
 	},
 	"attachments": "Anhänge",
-	"attachmentUnreadable": "Anhang, der sich nicht öffnen lässt"
+	"attachmentUnreadable": "Anhang, der sich nicht öffnen lässt",
+	"settings": "Einstellungen",
+	"searchVault": "Tresor durchsuchen",
+	"openVault": "Tresor öffnen",
+	"close": "Schließen"
 }
