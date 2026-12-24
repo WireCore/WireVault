@@ -148,7 +148,7 @@ fi
 if [ "$from" -le 7 ] && [ "$to" -ge 7 ]; then
 	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com extras
 	# Online once first: the app's offline copy then holds these values.
-	flows vault/open.yaml
+	flows offline/open.yaml
 	"$adb" reverse --remove tcp:8088 </dev/null || true
 	status=0
 	flows offline/edit.yaml || status=$?

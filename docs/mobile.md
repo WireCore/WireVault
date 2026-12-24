@@ -54,10 +54,20 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
 - **"Nur lesen"** (M-Update): the app neither shows nor sends the queue; it
   waits for the update. Nothing can be edited.
 - **Attachments:** "Anhang laden" streams the file, opens it block by block
-  in the Rust core and keeps the plain bytes only once the core has seen the
-  whole file intact. It is then written to `cache/attachments` inside the
-  app's own storage and handed to the system's share sheet; the file is
-  deleted when the sheet returns, at the next start and when the vault locks.
+  in the Rust core and writes each opened block straight to
+  `cache/attachments` inside the app's own storage, so the app holds about
+  one block (1 MiB) at a time. Only when the core has seen the whole file
+  intact and the size matches is it handed to the system's share sheet;
+  otherwise it is deleted. The file is deleted when the sheet returns, at the
+  next start and when the vault locks.
   Nothing plain goes to shared storage. With "Sperren beim Verlassen" the
   vault locks as soon as the share sheet covers the app, which also deletes
   the file: the receiving app may then find it gone.
+
+## Hand tests (not automated)
+
+- **Attachment to a share target:** "Anhang laden", then save it to Files or
+  Drive, and attach it in a mail app and send the mail later. The app deletes
+  its copy when the share sheet returns (and on lock), so check that each
+  target received the whole file; a target that reads the file only later
+  may find it gone. Repeat with "Sperren beim Verlassen" on.

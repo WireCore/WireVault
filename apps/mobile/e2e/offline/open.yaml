@@ -1,0 +1,10 @@
+# Online once before the cut (../vault/open.yaml), so the app's offline copy
+# holds the item's current values. The dev build sometimes stays blank on a
+# start (Metro, emulator): once more.
+appId: net.wirecore.wirevault
+---
+- retry:
+      maxRetries: 1
+      commands:
+          - runFlow:
+                file: ../vault/open.yaml

@@ -352,6 +352,9 @@ export const de = {
 	'offline.title': 'Offline.',
 	'offline.refused':
 		'Der Server hat {count} Änderungen abgelehnt. Sie bleiben, bis du sie verwirfst.',
+	'offline.discardTitle': 'Abgelehnte Änderungen verwerfen?',
+	'offline.discardText':
+		'Sie gehen verloren. Der Tresor zeigt danach, was der Server hat.',
 	'offline.discard': 'Verwerfen',
 	'conflict.title': 'Änderungen zusammengeführt',
 	'conflict.note': 'Die andere Fassung bleibt im Verlauf.',

@@ -1,5 +1,5 @@
 import { createHash, getRandomValues } from 'node:crypto';
-import { apiFetch } from '@wirevault/client/lib/http';
+import { apiFetch, setFetch } from '@wirevault/client/lib/http';
 import { setKeyValueStore } from '@wirevault/client/lib/storage';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
@@ -18,6 +18,7 @@ import {
 	serverOrigin,
 	startConnect,
 } from './connection';
+import { offlineFetch } from './offline';
 import { keyValueStore, localStorageShim } from './storage';
 
 const secure = vi.hoisted(() => new Map<string, string>());
@@ -29,6 +30,13 @@ vi.mock('expo-secure-store', () => ({
 }));
 vi.mock('expo-crypto', () => ({
 	getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => getRandomValues(bytes),
+}));
+// offline.ts (the app's fetch) and what it imports.
+vi.mock('react-native', () => ({
+	AppState: { currentState: 'active', addEventListener: vi.fn() },
+}));
+vi.mock('expo-constants', () => ({
+	default: { expoConfig: { version: '0.1.0' } },
 }));
 // The core's SHA-256, here Node's.
 vi.mock('./nativeCrypto', () => ({
@@ -203,6 +211,27 @@ test('an old or used code is a timeout, a server that is gone unreachable', asyn
 	expect(connection.state).toBe('disconnected');
 	expect(connectError(new Error('timeout'))).toBe('timeout');
 	expect(connectError(new Error('DECRYPT_FAILED'))).toBe('failed');
+});
+
+test("Expo's own fetch error counts as unreachable too, through the app's fetch", async () => {
+	// expo/fetch rejects with a FetchError, not the browser's TypeError.
+	class FetchError extends Error {}
+	answer = () =>
+		Promise.reject(
+			new FetchError('fetch failed: java.net.ConnectException')
+		);
+	// Any failure there is "no WireVault at this address" (one text).
+	await expect(describeServer(SERVER)).rejects.toThrow('unreachable');
+	const { state } = await browse();
+	setFetch(offlineFetch);
+	try {
+		await expect(finishConnect('C'.repeat(43), state)).rejects.toThrow(
+			'unreachable'
+		);
+	} finally {
+		setFetch(undefined);
+	}
+	expect(connection.state).toBe('disconnected');
 });
 
 test('a restart finds the connection again; without its token the session counts as ended', async () => {
