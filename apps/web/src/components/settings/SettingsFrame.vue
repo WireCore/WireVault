@@ -82,9 +82,12 @@
 		<div class="mx-auto flex w-full max-w-[1040px] flex-col gap-5">
 			<header class="flex flex-col gap-1">
 				<h1 class="m-0 text-[26px] font-semibold tracking-tight">
-					{{ title ?? t('settings.title') }}
+					{{
+						title ??
+						(web ? t('settings.title') : t('transfer.title'))
+					}}
 				</h1>
-				<p class="m-0 max-w-2xl text-muted">
+				<p v-if="web" class="m-0 max-w-2xl text-muted">
 					{{
 						subtitle ??
 						t('settings.subtitle', { email: session.user?.email })

@@ -18,6 +18,7 @@
 	import { useTypeLabels } from '@wirevault/ui/itemTypes';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
 	import AppFrame from '../components/layout/AppFrame.vue';
+	import SettingsCard from '../components/settings/SettingsCard.vue';
 	import FieldView from '../components/vault/FieldView.vue';
 	import { canWrite, subtitle } from '../components/vault/model';
 
@@ -268,10 +269,9 @@
 			<p v-if="!groups.length" data-testid="duplicates-none">
 				{{ t('duplicates.none') }}
 			</p>
-			<section
+			<SettingsCard
 				v-for="g in groups"
 				:key="keyOf(g)"
-				class="flex flex-col gap-3 rounded-[20px] border border-line bg-card p-5"
 				data-testid="duplicate-group"
 				:aria-label="
 					g.reasons.map((r) => t(`duplicates.reason.${r}`)).join(', ')
@@ -441,7 +441,7 @@
 						>
 					</div>
 				</div>
-			</section>
+			</SettingsCard>
 		</div>
 	</AppFrame>
 </template>
