@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { assertE2eDatabase } from './database';
@@ -263,6 +264,158 @@ test('new entries, the editor, history and the key export', async () => {
 	await shot('Typ-Editor');
 	await page.getByTestId('template-cancel').click();
 	await back();
+});
+
+// eslint-disable-next-line security/detect-non-literal-fs-filename -- a key this test made
+const readTmp = (path: string) => readFileSync(path, 'utf8');
+
+// The types of Phase 6 have no board of their own: they get the design of
+// the nearest one (the editor of Netzwerk-neu, the detail of API-Zugang).
+test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachment', async () => {
+	const fill = async (values: Record<string, string>) => {
+		for (const [field, value] of Object.entries(values))
+			await page.getByTestId(`value-${field}`).fill(value);
+	};
+	const create = async (
+		type: string,
+		title: string,
+		board: string,
+		values: Record<string, string>
+	) => {
+		await page.getByTestId('new-item').click();
+		await page.getByTestId(`type-${type}`).click();
+		await page.getByTestId('title').fill(title);
+		await fill(values);
+		await shot(`${board}-neu`);
+		await page.getByTestId('save').click();
+		await expect(page.getByTestId('item-detail')).toBeVisible();
+	};
+	await create('database', 'Kundendatenbank', 'Datenbank', {
+		host: 'db-01.nordlicht.example',
+		port: '5432',
+		database: 'kunden',
+		username: 'app',
+		password: 'Anker-Moos-41-Kran',
+		connectionUrl: 'postgres://app@db-01.nordlicht.example/kunden',
+	});
+	await shot('Datenbank-detail');
+	await create('wifi', 'WLAN Büro', 'WLAN', {
+		ssid: 'nordlicht-gast',
+		password: 'Lotse-Fjord-77-Wolke',
+		security: 'WPA',
+	});
+	await page.getByTestId('wifi-qr-toggle').click();
+	await expect(page.getByRole('img', { name: /QR/ })).toBeVisible();
+	await shot('WLAN-detail');
+	await create('certificate', 'Intranet-Zertifikat', 'Zertifikat', {
+		certificate:
+			'-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----',
+		privateKey:
+			'-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----',
+	});
+	await shot('Zertifikat-detail');
+	await create('kubeconfig', 'Cluster Nord', 'Kubeconfig', {
+		context: 'nord-prod',
+		kubeconfig: 'apiVersion: v1\nkind: Config\n',
+	});
+	await shot('Kubeconfig-detail');
+
+	// An attachment on the same item.
+	await page.getByTestId('attachment-input').setInputFiles({
+		name: 'cluster.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('Notizen zum Cluster'),
+	});
+	await expect(page.getByTestId('attachment')).toBeVisible();
+	await shot('Anhang-detail');
+
+	// An SSH key with a certificate from a throwaway CA.
+	const dir = mkdtempSync(`${tmpdir()}/wv-ssh-`);
+	for (const name of ['ca', 'key'])
+		execFileSync('ssh-keygen', [
+			'-q',
+			'-t',
+			'ed25519',
+			'-N',
+			'',
+			'-f',
+			`${dir}/${name}`,
+		]);
+	execFileSync('ssh-keygen', [
+		'-q',
+		'-s',
+		`${dir}/ca`,
+		'-I',
+		'jona',
+		'-n',
+		'jona',
+		'-V',
+		'+52w',
+		`${dir}/key.pub`,
+	]);
+	await page.getByTestId('new-item').click();
+	await page.getByTestId('type-sshKey').click();
+	await page.getByTestId('title').fill('web-01 Deploy');
+	await page.getByTestId('ssh-paste').fill(readTmp(`${dir}/key`));
+	await page.getByTestId('ssh-import').click();
+	await page
+		.getByTestId('ssh-certificate-input')
+		.fill(readTmp(`${dir}/key-cert.pub`));
+	await expect(page.getByTestId('ssh-certificate-status')).toBeVisible();
+	await shot('SSH-Zertifikat-neu');
+	await page.getByTestId('save').click();
+	await expect(page.getByTestId('item-detail')).toBeVisible();
+	await shot('SSH-Zertifikat-detail');
+});
+
+// 360 px: the chooser and the editor stay inside the window.
+test('the type chooser and the editor at 360 px', async () => {
+	// The elements that reach past the window, for the message of a failure.
+	const overflow = () =>
+		page.evaluate(() =>
+			[...document.querySelectorAll('body *')]
+				.filter(
+					(e) =>
+						e.getBoundingClientRect().right > window.innerWidth + 1
+				)
+				.slice(0, 6)
+				.map(
+					(e) =>
+						`${e.tagName}.${String(e.className).slice(0, 60)}[${e.getAttribute('data-testid') ?? ''}]`
+				)
+		);
+	const fits = async () =>
+		(await page.evaluate(
+			() => document.documentElement.scrollWidth <= window.innerWidth
+		)) || (await overflow());
+	await page.setViewportSize({ width: 360, height: 780 });
+	await page.getByTestId('new-item').click();
+	await expect(page.getByTestId('type-chooser')).toBeVisible();
+	const box = await page.getByRole('dialog').boundingBox();
+	expect(box!.x).toBeGreaterThanOrEqual(0);
+	expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+	expect(await fits()).toBe(true);
+	await page.screenshot({
+		path: `${OUT}/Typauswahl-360-light.png`,
+		animations: 'disabled',
+	});
+	await page.getByTestId('type-login').click();
+	await expect(page.getByTestId('item-editor')).toBeVisible();
+	expect(await fits()).toBe(true);
+	await page.screenshot({
+		path: `${OUT}/Eintrag-neu-360-light.png`,
+		animations: 'disabled',
+		fullPage: true,
+	});
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await page.screenshot({
+		path: `${OUT}/Eintrag-neu-360-dark.png`,
+		animations: 'disabled',
+		fullPage: true,
+	});
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.getByTestId('cancel').click();
+	await page.setViewportSize({ width: 1440, height: 900 });
 });
 
 test('quick search with and without results', async () => {

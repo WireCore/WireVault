@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, ref, useId } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Download } from '@lucide/vue';
 	import {
@@ -44,6 +44,7 @@
 	];
 	const kinds = KINDS.map((value) => ({ value, label: value }));
 
+	const uid = useId();
 	// Import or generate: one at a time, as in the board.
 	const mode = ref<'import' | 'generate'>('import');
 	const pasted = ref('');
@@ -248,11 +249,11 @@
 					@files-reject="rejected"
 				/>
 				<div class="flex flex-col gap-1">
-					<label for="ssh-paste" class="text-sm font-medium">{{
+					<label :for="`${uid}-paste`" class="text-sm font-medium">{{
 						t('editor.sshPaste')
 					}}</label>
 					<Textarea
-						id="ssh-paste"
+						:id="`${uid}-paste`"
 						v-model="pasted"
 						data-testid="ssh-paste"
 						:invalid="!!props.missing"
@@ -263,17 +264,17 @@
 					/>
 				</div>
 				<div v-if="needsPassphrase" class="flex flex-col gap-1">
-					<label for="ssh-passphrase" class="text-sm font-medium">{{
+					<label :for="`${uid}-pass`" class="text-sm font-medium">{{
 						t('editor.sshPassphrase')
 					}}</label>
 					<PasswordInput
-						id="ssh-passphrase"
+						:id="`${uid}-pass`"
 						v-model="passphrase"
 						data-testid="ssh-passphrase"
 						autocomplete="off"
-						aria-describedby="ssh-passphrase-note"
+						:aria-describedby="`${uid}-pass-note`"
 					/>
-					<p id="ssh-passphrase-note" class="text-xs text-muted">
+					<p :id="`${uid}-pass-note`" class="text-xs text-muted">
 						{{ t('editor.sshPassphraseNote') }}
 					</p>
 				</div>

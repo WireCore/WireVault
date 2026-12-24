@@ -12,6 +12,7 @@
 	import { useDataStore } from '@wirevault/client/stores/data';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { BUILTIN_TYPES } from '@wirevault/ui/itemTypes';
 	import { typeIcon } from './typeIcons';
 
 	// The type for a new item in vault `vaultId`: the built-in types, then
@@ -19,27 +20,26 @@
 	const props = defineProps<{ vaultId?: string }>();
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ choose: [type: string] }>();
-	const { t } = useI18n();
+	const i18n = useI18n();
+	const { t } = i18n;
 	const router = useRouter();
 	const data = useDataStore();
 	const items = useItemsStore();
 	const orgs = useOrgsStore();
 
-	// The order of the board.
-	const BUILTIN = [
+	// The order of the board; a type it does not list comes last.
+	const BOARD_ORDER = [
 		'login',
 		'sshKey',
 		'apiCredential',
 		'card',
 		'identity',
 		'note',
-		'server',
-		'database',
-		'wifi',
-		'license',
-		'certificate',
-		'kubeconfig',
 	];
+	const rank = (type: string) => {
+		const at = BOARD_ORDER.indexOf(type);
+		return at < 0 ? BOARD_ORDER.length : at;
+	};
 
 	type Card = { value: string; name: string; hint: string; icon: string };
 	const query = ref('');
@@ -64,19 +64,26 @@
 		});
 		return [
 			{
+				key: 'builtin',
 				title: '',
-				cards: BUILTIN.map((value): Card => ({
-					value,
-					name: t(`templates.${value}.name`),
-					icon: '',
-					hint: t(`typeChooser.hints.${value}`),
-				})),
+				cards: [...BUILTIN_TYPES]
+					.sort((x, y) => rank(x) - rank(y))
+					.map((value): Card => ({
+						value,
+						name: t(`templates.${value}.name`),
+						icon: '',
+						hint: i18n.te(`typeChooser.hints.${value}`)
+							? t(`typeChooser.hints.${value}`)
+							: '',
+					})),
 			},
 			{
+				key: 'own',
 				title: t('typeChooser.own'),
 				cards: data.templates({ kind: 'user' }).map(template),
 			},
 			{
+				key: 'org',
 				title: org ? t('typeChooser.ofOrg', { org }) : '',
 				cards: orgId
 					? data.templates({ kind: 'org', orgId }).map(template)
@@ -120,7 +127,7 @@
 				/>
 				<section
 					v-for="group in groups"
-					:key="group.title"
+					:key="group.key"
 					class="flex flex-col gap-2"
 				>
 					<h3

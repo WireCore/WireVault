@@ -196,6 +196,11 @@ Sie bekommen die Gestaltung des nächstliegenden Boards (Task in Klammern):
 | Desktop `/settings` → AutoLockSection, BiometricSection, ServerSection, TraySection                            | Desktop-Integration (8)                                 |
 | Extension Popup → Einstellungen, Verbinden ohne Desktop-App                                                    | X-Seitenzugriff (9)                                     |
 
+Screenshots dieser Ansichten (kein Board zum Vergleichen, Hell und Dunkel, `design:shots`):
+`Datenbank-neu/-detail`, `WLAN-neu/-detail` (mit QR), `Zertifikat-neu/-detail`,
+`Kubeconfig-neu/-detail`, `SSH-Zertifikat-neu/-detail`, `Anhang-detail`; bei
+360 px `Typauswahl-360` und `Eintrag-neu-360` (ohne waagerechten Überlauf).
+
 ## Rahmen und Grundlagen
 
 - Logo: `WvLogo` in `packages/ui/src/Logo.vue` (Sechseck mit Rad aus den Web-Boards).

@@ -199,7 +199,7 @@
 				:model-value="field.label ?? ''"
 				:data-testid="`label-${field.id}`"
 				:aria-label="t('editor.fieldName')"
-				class="grow"
+				class="min-w-0 grow"
 				@update:model-value="set({ label: $event })"
 			/>
 			<span
@@ -260,7 +260,7 @@
 					v-bind="required"
 					autocomplete="off"
 					mono
-					class="grow"
+					class="min-w-0 grow"
 					@update:model-value="setValue"
 				/>
 				<Button
