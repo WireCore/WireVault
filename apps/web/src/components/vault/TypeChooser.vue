@@ -13,6 +13,7 @@
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { BUILTIN_TYPES } from '@wirevault/ui/itemTypes';
+	import { useAppHost } from '../../host';
 	import { typeIcon } from './typeIcons';
 
 	// The type for a new item in vault `vaultId`: the built-in types, then
@@ -105,11 +106,11 @@
 		open.value = false;
 		emit('choose', value);
 	}
-	// Settings hold the editor for own types.
-	const canCreate = computed(() => router.hasRoute('settings'));
+	// The web settings hold the editor for own types; the desktop has none.
+	const canCreate = useAppHost().kind !== 'desktop';
 	function createType() {
 		open.value = false;
-		void router.push({ name: 'settings' });
+		void router.push({ name: 'settings', query: { tab: 'types' } });
 	}
 </script>
 

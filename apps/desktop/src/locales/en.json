@@ -31,8 +31,6 @@
 	"desktopSettings": {
 		"server": {
 			"title": "Server and account",
-			"server": "Server",
-			"account": "Account ID",
 			"accountHint": "You change the master password, the account key, recovery codes, two-factor sign-in, passkeys and sessions in the web app.",
 			"accountWeb": "Manage the account in the web app",
 			"disconnectHint": "Disconnecting locks the vault, ends this app's session and deletes what it stored for this account on this device.",

@@ -3,7 +3,12 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { h } from 'vue';
-import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
+import {
+	createMemoryHistory,
+	createRouter,
+	RouterView,
+	type Router,
+} from 'vue-router';
 import type {
 	FieldJs,
 	ItemJs,
@@ -11,6 +16,7 @@ import type {
 	TemplateDefJs,
 } from '@wirevault/core-wasm';
 import { de, en } from '../../locales';
+import { appHostKey, type AppHost } from '../../host';
 
 const crypto = vi.hoisted(() => ({
 	lockAll: vi.fn().mockResolvedValue(undefined),
@@ -130,7 +136,8 @@ function put(item: ItemJs, vaultId = 'v1') {
 }
 
 let mounted: ReturnType<typeof mount> | undefined;
-async function mountVault(url = '/') {
+let testRouter: Router;
+async function mountVault(url = '/', host?: AppHost) {
 	const stub = { template: '<div />' };
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -149,10 +156,12 @@ async function mountVault(url = '/') {
 			{ path: '/orgs', component: stub },
 		],
 	});
+	testRouter = router;
 	await router.push(url);
 	mounted = mount(() => h(RouterView), {
 		attachTo: document.body,
 		global: {
+			provide: host ? { [appHostKey as symbol]: host } : {},
 			plugins: [
 				router,
 				createI18n({
@@ -345,6 +354,21 @@ test('the type chooser filters by name and links to the own types', async () => 
 	// Settings hold the editor for own types.
 	await click('[data-testid=chooser-create]');
 	expect(q('[data-testid=type-chooser]')).toBeNull();
+	await vi.waitFor(() =>
+		expect(testRouter.currentRoute.value.name).toBe('settings')
+	);
+	expect(testRouter.currentRoute.value.query.tab).toBe('types');
+});
+
+test('the type chooser offers no own-type editor on the desktop', async () => {
+	await mountVault('/', {
+		kind: 'desktop',
+		signOut: async () => {},
+		openWebApp: () => {},
+	});
+	await click('[data-testid=new-item]');
+	expect(q('[data-testid=type-chooser]')).not.toBeNull();
+	expect(q('[data-testid=chooser-create]')).toBeNull();
 });
 
 test('item of an unreadable template shows its own labels', async () => {

@@ -137,6 +137,14 @@
 		() => props.entry.item.type,
 		() => props.entry.vaultId
 	);
+	const typeLine = computed(() =>
+		vault.value
+			? t('vault.typeIn', {
+					type: typeName.value,
+					vault: vault.value.name,
+				})
+			: typeName.value
+	);
 </script>
 
 <template>
@@ -154,15 +162,8 @@
 				>
 					{{ entry.item.title || t('vault.untitled') }}
 				</h2>
-				<p class="truncate text-sm text-muted">
-					{{
-						vault
-							? t('vault.typeIn', {
-									type: typeName,
-									vault: vault.name,
-								})
-							: typeName
-					}}
+				<p class="truncate text-sm text-muted" :title="typeLine">
+					{{ typeLine }}
 				</p>
 			</div>
 			<Badge v-if="!writable && !entry.deletedAt" variant="soft">{{

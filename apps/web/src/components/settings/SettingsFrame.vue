@@ -62,7 +62,8 @@
 		...(web
 			? [
 					tab('appearance', t('settings.tabAppearance'), Palette),
-					...(session.user?.instanceRole === 'admin'
+					...(session.user?.instanceRole === 'admin' &&
+					!session.wirecloud
 						? [
 								{
 									label: t('home.admin'),
