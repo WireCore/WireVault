@@ -1,4 +1,4 @@
-/* global document, location, URLSearchParams, localStorage, navigator, crypto, btoa, atob, TextEncoder, TextDecoder -- a page in Chrome */
+/* global document, location, history, URLSearchParams, localStorage, navigator, crypto, btoa, atob, TextEncoder, TextDecoder -- a page in Chrome */
 // A relying party in the page (mobile E2E, run.sh phase 10): registers a
 // passkey (ES256, attestation none), keeps its public key in localStorage
 // and checks a sign-in's client data, authenticator data and signature
@@ -126,15 +126,23 @@ async function login() {
 	return 'signed in';
 }
 
+// The status also goes into the address (`?status=`): the address bar is
+// always in the accessibility tree, the page at times not (Maestro).
+function show(text, code) {
+	status.textContent = text;
+	params.set('status', code);
+	history.replaceState(null, '', `?${params}`);
+}
+
 for (const [id, run] of [
 	['register', register],
 	['login', login],
 ]) {
 	document.getElementById(id).addEventListener('click', () => {
-		status.textContent = 'busy';
+		show('busy', 'busy');
 		run().then(
-			(text) => (status.textContent = text),
-			(e) => (status.textContent = `error: ${e.name}: ${e.message}`)
+			(text) => show(text, text.replace(' ', '-')),
+			(e) => show(`error: ${e.name}: ${e.message}`, `error-${e.name}`)
 		);
 	});
 }

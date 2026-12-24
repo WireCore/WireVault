@@ -149,6 +149,19 @@ export const withPasskey = (item: ItemJs, value: PasskeyValue): ItemJs => ({
 	),
 });
 
+/// `item` without the passkey `credentialId`.
+export const withoutPasskey = (item: ItemJs, credentialId: string): ItemJs => ({
+	...item,
+	sections: item.sections.map((s) => ({
+		...s,
+		fields: s.fields.filter(
+			(f) =>
+				f.type !== 'passkey' ||
+				(f.value as PasskeyValue | null)?.credentialId !== credentialId
+		),
+	})),
+});
+
 /// The service's answer: the passkeys as the system lists them, or null
 /// while locked.
 export function answerTo(

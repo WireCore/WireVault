@@ -9,6 +9,7 @@ import {
 	signPasskey,
 	valueOf,
 	withPasskey,
+	withoutPasskey,
 	type PasskeyValue,
 } from './passkeys';
 
@@ -211,6 +212,11 @@ test('the field value and the item take the core’s passkey', () => {
 		value,
 	});
 	expect(items[1].item.sections[0].fields).toHaveLength(3);
+	// Taken out again (a refused creation): only that passkey goes.
+	expect(withoutPasskey(item, 'AAEC')).toEqual(items[1].item);
+	expect(withoutPasskey(items[0].item, 'a').sections[0].fields).toHaveLength(
+		2
+	);
 });
 
 test('the core signs with the stored key over the hash’s bytes', async () => {

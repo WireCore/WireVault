@@ -1,0 +1,8 @@
+# The test page's result ${STATUS} (registered, signed-in, error-<name>),
+# read from the address bar: the page writes it into its address, as Chrome
+# leaves the page itself out of the accessibility tree at times.
+appId: com.android.chrome
+---
+- extendedWaitUntil:
+      visible: '.*[?&]status=${STATUS}(&.*)?'
+      timeout: 60000

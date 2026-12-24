@@ -57,8 +57,8 @@ class WirevaultPasskeyActivity : ReactActivity() {
     if (!readable) cancel()
   }
 
-  // A browser's client data hash signs; the client data then is the
-  // browser's own, ours only stands in the answer.
+  // A browser's client data hash signs (ours only stands in the answer);
+  // an app's never does (PasskeyRules.signedHash).
   private fun read(type: String, hash: ByteArray?) {
     val (c, k) = (call ?: return) to (caller ?: return)
     val origin = when (k) {
@@ -66,7 +66,7 @@ class WirevaultPasskeyActivity : ReactActivity() {
       is Caller.App -> k.origin
     }
     clientData = PasskeyRules.clientDataJson(type, c.challenge, origin)
-    clientDataHash = hash ?: PasskeyRules.sha256(clientData.toByteArray())
+    clientDataHash = PasskeyRules.signedHash(k, hash, clientData)
   }
 
   override fun getMainComponentName() = "passkey"
@@ -100,7 +100,7 @@ class WirevaultPasskeyActivity : ReactActivity() {
   /// `unlock`: the vault is open now; the system's list gets its passkeys.
   fun unlocked() {
     val request = PendingIntentHandler.retrieveBeginGetCredentialRequest(intent) ?: return cancel()
-    Passkeys.respond(this, request) { response ->
+    Passkeys.respond(this, request, null) { response ->
       val result = Intent()
       PendingIntentHandler.setBeginGetCredentialResponse(result, response)
       finishWith(result)

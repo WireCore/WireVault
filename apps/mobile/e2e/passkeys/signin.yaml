@@ -9,6 +9,7 @@ appId: com.android.chrome
       visible: 'jona@localhost'
       timeout: 30000
 - tapOn: 'Continue'
-- extendedWaitUntil:
-      visible: 'signed in'
-      timeout: 60000
+- runFlow:
+      file: steps/status.yaml
+      env:
+          STATUS: 'signed-in'

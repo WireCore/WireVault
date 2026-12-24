@@ -32,6 +32,7 @@ appId: com.android.chrome
       id: passkey-entry-new
 - tapOn:
       id: passkey-save
-- extendedWaitUntil:
-      visible: 'registered'
-      timeout: 30000
+- runFlow:
+      file: steps/status.yaml
+      env:
+          STATUS: 'registered'

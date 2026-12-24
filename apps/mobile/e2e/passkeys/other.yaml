@@ -14,6 +14,7 @@ appId: com.android.chrome
 - assertNotVisible: 'WireVault'
 - assertNotVisible: 'jona@localhost'
 - tapOn: 'OK'
-- extendedWaitUntil:
-      visible: 'error: NotAllowedError.*'
-      timeout: 30000
+- runFlow:
+      file: steps/status.yaml
+      env:
+          STATUS: 'error-NotAllowedError'
