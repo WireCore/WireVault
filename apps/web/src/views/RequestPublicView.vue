@@ -8,6 +8,7 @@
 		SegmentedControlItem,
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
+	import { Send } from '@lucide/vue';
 	import type { CryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import {
@@ -18,7 +19,9 @@
 	} from '@wirevault/client/lib/sendApi';
 	import { formatBytes } from '@wirevault/ui/attachments';
 	import { locale, t } from '../send/i18n';
+	import FilePick from '../send/FilePick.vue';
 	import { publicError } from '../send/model';
+	import PublicCard from '../send/PublicCard.vue';
 
 	// `/r/:id` without a session: a text or a file, sealed here to the
 	// public key of the link's fragment and uploaded with its exact length.
@@ -39,6 +42,14 @@
 	const share = ref(0);
 	const max = computed(() =>
 		formatBytes(info.value?.maxFileBytes ?? 0, locale)
+	);
+	const fileHint = computed(() =>
+		file.value
+			? t('fileHint', {
+					size: formatBytes(file.value.size, locale),
+					max: max.value,
+				})
+			: t('fileHintEmpty', { max: max.value })
 	);
 
 	onMounted(async () => {
@@ -64,9 +75,6 @@
 			state.value = errorCode(e) === 'SN-GONE' ? 'gone' : 'ready';
 		}
 	});
-
-	const picked = (event: Event) =>
-		(file.value = (event.target as HTMLInputElement).files?.[0] ?? null);
 
 	async function submit() {
 		if (!info.value || !props.publicKey) return;
@@ -107,64 +115,77 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-4" data-testid="request-public">
-		<p v-if="state === 'loading'" role="status">{{ t('loading') }}</p>
-		<Alert
-			v-if="error"
-			:status="state === 'gone' ? 'info' : 'danger'"
+	<PublicCard
+		v-if="state === 'loading'"
+		:title="t('loading')"
+		role="status"
+	/>
+	<PublicCard v-else-if="state === 'gone'" wide :title="t('goneTitle')">
+		<p
+			class="m-0 text-sm leading-normal text-muted"
 			data-testid="request-error"
-			>{{ error }}</Alert
 		>
-		<Alert
-			v-if="state === 'done'"
-			status="success"
-			data-testid="request-sent"
-			>{{ t('sent') }}</Alert
-		>
-		<form
-			v-if="info && (state === 'ready' || state === 'sending')"
-			class="flex flex-col gap-3"
-			@submit.prevent="submit"
-		>
-			<p>{{ t('requestIntro') }}</p>
-			<p class="text-sm">
-				{{
-					t('expires', {
-						date: new Date(info.expiresAt).toLocaleString(locale),
-					})
-				}}
-				·
-				{{ t('requestRemaining', { count: info.remaining }) }}
-			</p>
+			{{ error }}
+		</p>
+		<span class="text-sm leading-normal text-muted">{{
+			t('goneHint')
+		}}</span>
+	</PublicCard>
+	<PublicCard v-else-if="!info" wide :title="t('requestTitle')">
+		<Alert status="danger" data-testid="request-error">{{ error }}</Alert>
+	</PublicCard>
+	<PublicCard
+		v-else-if="state === 'done'"
+		wide
+		data-testid="request-public"
+		:title="t('requestTitle')"
+	>
+		<Alert status="success" data-testid="request-sent">{{
+			t('sent')
+		}}</Alert>
+	</PublicCard>
+	<PublicCard
+		v-else
+		wide
+		data-testid="request-public"
+		:title="t('requestTitle')"
+		:subtitle="t('requestIntro')"
+	>
+		<Alert v-if="error" status="danger" data-testid="request-error">{{
+			error
+		}}</Alert>
+		<form class="flex flex-col gap-5" @submit.prevent="submit">
 			<SegmentedControl
 				v-model="mode"
 				required
 				:label="t('mode')"
 				data-testid="request-mode"
+				class="w-full"
 			>
-				<SegmentedControlItem value="text">{{
+				<SegmentedControlItem value="text" class="flex-1">{{
 					t('modeText')
 				}}</SegmentedControlItem>
-				<SegmentedControlItem value="file">{{
+				<SegmentedControlItem value="file" class="flex-1">{{
 					t('modeFile')
 				}}</SegmentedControlItem>
 			</SegmentedControl>
-			<label v-if="mode === 'text'" class="flex flex-col gap-1">
-				<span class="text-sm font-medium">{{ t('text') }}</span>
+			<label v-if="mode === 'text'" class="flex flex-col gap-1.5">
+				<span class="text-[13px] font-medium">{{ t('text') }}</span>
 				<Textarea v-model="text" data-testid="request-text" :rows="8" />
 			</label>
-			<label v-else class="flex flex-col gap-1">
-				<span class="text-sm font-medium">{{
-					t('file', { max })
-				}}</span>
-				<input
-					type="file"
-					data-testid="request-file"
-					@change="picked"
-				/>
-			</label>
+			<FilePick
+				v-else
+				v-model="file"
+				testid="request-file"
+				:prompt="t('pickFile')"
+				:other="t('otherFile')"
+				:hint="fileHint"
+			/>
 			<Button
 				type="submit"
+				size="lg"
+				block
+				:leading-icon="Send"
 				data-testid="request-submit"
 				:disabled="
 					state === 'sending' || (mode === 'text' ? !text : !file)
@@ -176,6 +197,17 @@
 				:label="t('sending')"
 				:value="Math.round(share * 100)"
 			/>
+			<span class="text-[13px] leading-normal text-muted">
+				{{
+					t('expires', {
+						date: new Date(info.expiresAt).toLocaleDateString(
+							locale
+						),
+					})
+				}}
+				·
+				{{ t('requestRemaining', { count: info.remaining }) }}
+			</span>
 		</form>
-	</section>
+	</PublicCard>
 </template>

@@ -3,6 +3,9 @@
 	import { useI18n } from 'vue-i18n';
 	import { useRoute } from 'vue-router';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import AppFrame from '../components/layout/AppFrame.vue';
+	import ItemAvatar from '../components/vault/ItemAvatar.vue';
+	import { subtitle } from '../components/vault/model';
 	import AttachmentList from '../components/vault/AttachmentList.vue';
 	import FieldView from '../components/vault/FieldView.vue';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
@@ -64,99 +67,143 @@
 </script>
 
 <template>
-	<main
-		class="mx-auto flex max-w-4xl flex-col gap-6 p-6"
-		:data-loaded="loaded"
-	>
-		<header class="flex flex-col gap-1">
-			<h1 class="text-xl font-semibold">
-				{{ t('emergency.viewTitle', { name: ownerName }) }}
-			</h1>
-			<RouterLink :to="{ name: 'home' }">{{
-				t('emergency.back')
-			}}</RouterLink>
-		</header>
-		<Alert status="info" data-testid="emergency-read-only">{{
-			t('emergency.viewHint', { name: ownerName })
-		}}</Alert>
-		<Alert v-if="error" status="danger">{{ error }}</Alert>
-		<Alert
-			v-if="emergency.outdated.has(contactId)"
-			status="warn"
-			data-testid="emergency-outdated"
-			>{{ t('emergency.keysOutdated', { name: ownerName }) }}</Alert
-		>
-		<p v-if="loaded && !vaults.length">{{ t('emergency.viewEmpty') }}</p>
+	<AppFrame>
 		<div
-			v-else
-			class="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+			class="mx-auto flex w-full max-w-5xl flex-col gap-4"
+			:data-loaded="loaded"
 		>
-			<section class="flex flex-col gap-3">
-				<div class="flex flex-wrap gap-1">
+			<Alert status="info" data-testid="emergency-read-only">
+				{{ t('emergency.viewHint', { name: ownerName }) }}
+				<template #actions>
 					<Button
-						v-for="v in vaults"
-						:key="v.id"
 						size="sm"
-						variant="secondary"
-						:data-testid="`emergency-vault-${v.id}`"
-						:aria-pressed="vaultId === v.id"
-						@click="vaultId = vaultId === v.id ? '' : v.id"
-						>{{ v.name }}</Button
+						variant="outline"
+						as-child
+						data-testid="emergency-leave"
 					>
-				</div>
-				<ul
-					:aria-label="t('vault.listLabel')"
-					class="flex flex-col gap-1"
-				>
-					<li v-for="entry in entries" :key="entry.id">
-						<button
-							type="button"
-							class="w-full rounded p-2 text-left"
-							:aria-current="
-								entry.id === itemId ? 'true' : undefined
-							"
-							data-testid="emergency-item"
-							@click="itemId = entry.id"
-						>
-							{{ entry.item.title || t('vault.untitled') }}
-						</button>
-					</li>
-				</ul>
-			</section>
-			<article
-				v-if="selected"
-				data-testid="item-detail"
-				class="flex flex-col gap-4 p-2"
+						<RouterLink :to="{ name: 'emergency' }">{{
+							t('emergency.leaveView')
+						}}</RouterLink>
+					</Button>
+				</template>
+			</Alert>
+			<header class="flex flex-wrap items-baseline gap-2">
+				<h1 class="m-0 text-2xl font-semibold tracking-tight">
+					{{ t('emergency.viewTitle', { name: ownerName }) }}
+				</h1>
+				<span class="text-sm text-muted">{{ entries.length }}</span>
+			</header>
+			<Alert v-if="error" status="danger">{{ error }}</Alert>
+			<Alert
+				v-if="emergency.outdated.has(contactId)"
+				status="warn"
+				data-testid="emergency-outdated"
+				>{{ t('emergency.keysOutdated', { name: ownerName }) }}</Alert
 			>
-				<h2 class="text-xl font-semibold">
-					{{ selected.item.title || t('vault.untitled') }}
-				</h2>
-				<ItemFields :entry="selected">
-					<template #field="{ field, label }">
-						<FieldView
-							:field="field"
-							:label="label"
+			<p v-if="loaded && !vaults.length" class="m-0 text-muted">
+				{{ t('emergency.viewEmpty') }}
+			</p>
+			<div
+				v-else
+				class="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+			>
+				<section class="flex min-w-0 flex-col gap-3">
+					<div class="flex flex-wrap gap-1">
+						<Button
+							v-for="v in vaults"
+							:key="v.id"
+							size="sm"
+							variant="outline"
+							:data-testid="`emergency-vault-${v.id}`"
+							:aria-pressed="vaultId === v.id"
+							@click="vaultId = vaultId === v.id ? '' : v.id"
+							>{{ v.name }}</Button
+						>
+					</div>
+					<ul
+						:aria-label="t('vault.listLabel')"
+						class="m-0 flex list-none flex-col gap-0.5 p-0"
+					>
+						<li v-for="entry in entries" :key="entry.id">
+							<button
+								type="button"
+								class="flex w-full min-w-0 items-center gap-3 rounded-md p-2 text-left hover:bg-bg-2 aria-[current=true]:bg-line"
+								:aria-current="
+									entry.id === itemId ? 'true' : undefined
+								"
+								data-testid="emergency-item"
+								@click="itemId = entry.id"
+							>
+								<ItemAvatar
+									:type="entry.item.type"
+									:title="entry.item.title"
+								/>
+								<span class="flex min-w-0 flex-col">
+									<span
+										class="truncate font-medium"
+										:title="entry.item.title"
+										>{{
+											entry.item.title ||
+											t('vault.untitled')
+										}}</span
+									>
+									<span
+										class="truncate text-sm text-muted"
+										:title="subtitle(entry.item)"
+										>{{ subtitle(entry.item) }}</span
+									>
+								</span>
+							</button>
+						</li>
+					</ul>
+				</section>
+				<article
+					v-if="selected"
+					data-testid="item-detail"
+					class="flex min-w-0 flex-col gap-4 p-2"
+				>
+					<header class="flex items-center gap-3">
+						<ItemAvatar
+							:type="selected.item.type"
 							:title="selected.item.title"
+							size="lg"
 						/>
-					</template>
-				</ItemFields>
-				<!-- Download only: no upload or delete. -->
-				<AttachmentList
-					:key="selected.id"
-					:entry="selected"
-					:writable="false"
-					:source="{
-						list: emergency.attachments.get(selected.id) ?? [],
-						download: (id, progress) =>
-							emergency.downloadAttachment(
-								selected!.id,
-								id,
-								progress
-							),
-					}"
-				/>
-			</article>
-			<p v-else>{{ t('emergency.pickItem') }}</p>
+						<h2
+							class="m-0 min-w-0 truncate text-xl font-semibold tracking-tight"
+							:title="selected.item.title"
+						>
+							{{ selected.item.title || t('vault.untitled') }}
+						</h2>
+					</header>
+					<ItemFields :entry="selected">
+						<template #field="{ field, label }">
+							<FieldView
+								:field="field"
+								:label="label"
+								:title="selected.item.title"
+							/>
+						</template>
+					</ItemFields>
+					<!-- Download only: no upload or delete. -->
+					<AttachmentList
+						:key="selected.id"
+						:entry="selected"
+						:writable="false"
+						:source="{
+							list: emergency.attachments.get(selected.id) ?? [],
+							download: (id, progress) =>
+								emergency.downloadAttachment(
+									selected!.id,
+									id,
+									progress
+								),
+						}"
+					/>
+				</article>
+				<p v-else class="m-0 text-muted">
+					{{ t('emergency.pickItem') }}
+				</p>
+			</div>
 		</div>
-	</main>
+	</AppFrame>
 </template>
