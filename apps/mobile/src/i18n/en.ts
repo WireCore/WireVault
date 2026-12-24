@@ -328,6 +328,9 @@ export const en: Record<keyof typeof de, string> = {
 	'offline.title': 'Offline.',
 	'offline.refused':
 		'The server refused {count} changes. They stay until you discard them.',
+	'offline.discardTitle': 'Discard the refused changes?',
+	'offline.discardText':
+		'They are lost. The vault then shows what the server has.',
 	'offline.discard': 'Discard',
 	'conflict.title': 'Changes merged',
 	'conflict.note': 'The other version stays in the history.',

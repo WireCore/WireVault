@@ -1,4 +1,4 @@
-import { Button, Text } from '@wirecore/wirelayer-native';
+import { Button, Text, confirm } from '@wirecore/wirelayer-native';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { router } from 'expo-router';
 import { CloudOff, GitMerge, TriangleAlert } from 'lucide-react-native';
@@ -66,6 +66,14 @@ export function PendingBanner() {
 							variant="secondary"
 							onPress={() =>
 								void (async () => {
+									const yes = await confirm({
+										title: t('offline.discardTitle'),
+										description: t('offline.discardText'),
+										confirmLabel: t('offline.discard'),
+										cancelLabel: t('edit.cancel'),
+										status: 'danger',
+									});
+									if (!yes) return;
 									for (const e of refused)
 										await items.discardPending(e.id);
 								})().catch(() => {})

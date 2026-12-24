@@ -39,6 +39,7 @@ import {
 	canEdit,
 	conflictName,
 	newField,
+	saveAndMove,
 	totpLabel,
 	writableVaults,
 } from '../../lib/editing';
@@ -275,13 +276,19 @@ export default function EditItem() {
 			// The core checks the limits first: nothing goes out for an item
 			// that is too large or invalid.
 			await cryptoApi.validateItem(item);
-			const saved = await items.save(
-				{ ...entry!, vaultId: isNew ? vaultId : entry!.vaultId, item },
-				entry!.item
+			const base = entry!.item;
+			const saved = await saveAndMove(
+				items,
+				entry!,
+				item,
+				vaultId,
+				(s) => {
+					setEntry(s);
+					setDraft(plain(s.item));
+					start.current = JSON.stringify(s.item);
+				}
 			);
-			if (!isNew && vaultId !== entry!.vaultId)
-				await items.moveToVault(saved.id, vaultId);
-			void useHealthStore().checkSaved(saved.id, saved.item, entry!.item);
+			void useHealthStore().checkSaved(saved.id, saved.item, base);
 			leave();
 			if (saved.conflicts?.length) {
 				items.conflicts.set(saved.id, saved.conflicts);

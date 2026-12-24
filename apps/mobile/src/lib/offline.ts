@@ -38,7 +38,7 @@ const SYNCED = 'wirevault.syncedAt';
 /// writes wait in the queue. The next answer ends it and sends the queue.
 export const offline = reactive({
 	on: false,
-	syncedAt: Number(localStorage.getItem(SYNCED)) || 0,
+	syncedAt: 0,
 });
 
 const SYNC = '/api/v1/sync';
@@ -126,6 +126,7 @@ const open = () => useVaultStore().status === 'unlocked';
 /// front, which notices the server. Never while the app only reads
 /// (M-Update): the queue waits for the update.
 export function startOffline() {
+	offline.syncedAt = Number(localStorage.getItem(SYNCED)) || 0;
 	watch(
 		() => offline.on,
 		(now, before) => {

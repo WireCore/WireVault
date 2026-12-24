@@ -5,10 +5,12 @@
 # the other one is in the history.
 appId: net.wirecore.wirevault
 ---
+# Usually within 30 s; a request caught in the cut adb forward can hold the
+# reload for minutes on the emulator.
 - extendedWaitUntil:
       visible:
           id: conflict-notice
-      timeout: 120000
+      timeout: 360000
 - assertNotVisible:
       id: pending-banner
 - assertVisible: '"Offline-Test" was also changed elsewhere and merged.'

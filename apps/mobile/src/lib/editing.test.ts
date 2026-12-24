@@ -1,11 +1,17 @@
-import type { SharedInfo, VaultInfo } from '@wirevault/client/stores/items';
+import type {
+	DecryptedItem,
+	SavedItem,
+	SharedInfo,
+	VaultInfo,
+} from '@wirevault/client/stores/items';
 import type { ItemJs } from '@wirevault/core-wasm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	canEdit,
 	conflictName,
 	emptyValue,
 	newField,
+	saveAndMove,
 	totpFromQr,
 	totpLabel,
 	versionDiff,
@@ -127,5 +133,70 @@ describe('editing', () => {
 				conflictName(it_, id, names)
 			)
 		).toEqual(['Titel', 'Typ', 'Zugang', 'Passwort', 'gone']);
+	});
+
+	it('after a failed move stands on the saved item, so saving again only moves', async () => {
+		const entry: DecryptedItem = {
+			id: 'i1',
+			vaultId: 'v1',
+			revision: 3,
+			item: item('Alt', []),
+			deletedAt: null,
+			updatedAt: '2026-01-01T00:00:00Z',
+		};
+		const save = vi.fn<
+			(draft: DecryptedItem, base: ItemJs) => Promise<SavedItem>
+		>(async (draft) => ({
+			...draft,
+			revision: draft.revision + 1,
+		}));
+		const moveToVault = vi
+			.fn()
+			.mockRejectedValueOnce(new TypeError('offline'))
+			.mockResolvedValueOnce(undefined);
+		let base = entry;
+		const edited = item('Neu', []);
+		await expect(
+			saveAndMove({ save, moveToVault }, base, edited, 'v2', (s) => {
+				base = s;
+			})
+		).rejects.toThrow('offline');
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(save.mock.calls[0][1]).toEqual(entry.item);
+		expect(base).toMatchObject({
+			revision: 4,
+			vaultId: 'v1',
+			item: edited,
+		});
+
+		// Save again: nothing changed since, so no second update; the move.
+		await saveAndMove({ save, moveToVault }, base, edited, 'v2', () => {});
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(moveToVault).toHaveBeenLastCalledWith('i1', 'v2');
+	});
+
+	it('saves a new item into the chosen vault and moves nothing', async () => {
+		const save = vi.fn(async (draft: DecryptedItem) => ({
+			...draft,
+			revision: 1,
+		}));
+		const moveToVault = vi.fn();
+		const draft: DecryptedItem = {
+			id: 'n1',
+			vaultId: 'v1',
+			revision: 0,
+			item: item('', []),
+			deletedAt: null,
+			updatedAt: '2026-01-01T00:00:00Z',
+		};
+		await saveAndMove(
+			{ save, moveToVault },
+			draft,
+			draft.item,
+			'v2',
+			() => {}
+		);
+		expect(save.mock.calls[0][0]).toMatchObject({ vaultId: 'v2' });
+		expect(moveToVault).not.toHaveBeenCalled();
 	});
 });

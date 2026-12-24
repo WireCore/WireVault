@@ -2,6 +2,7 @@ import { uuidv7 } from '@wirevault/client/lib/uuid';
 import { canWrite } from '@wirevault/client/model';
 import type {
 	DecryptedItem,
+	SavedItem,
 	SharedInfo,
 	VaultInfo,
 } from '@wirevault/client/stores/items';
@@ -173,4 +174,37 @@ export function conflictName(
 		if (f) return names.fieldLabel(f);
 	}
 	return id;
+}
+
+type Writer = {
+	save: (draft: DecryptedItem, base: ItemJs) => Promise<SavedItem>;
+	moveToVault: (id: string, vaultId: string) => Promise<void>;
+};
+
+/// Saves `item` as a change of `entry` (a new one always, an existing one
+/// only if it changed), then moves it to `vaultId`. `stored` gets the saved
+/// item before the move: after a failed move the editor stands on it, and a
+/// second save does not go out from the old base.
+export async function saveAndMove(
+	store: Writer,
+	entry: DecryptedItem,
+	item: ItemJs,
+	vaultId: string,
+	stored: (saved: SavedItem) => void
+): Promise<SavedItem> {
+	const isNew = entry.revision === 0;
+	const saved =
+		isNew || JSON.stringify(item) !== JSON.stringify(entry.item)
+			? await store.save(
+					{
+						...entry,
+						vaultId: isNew ? vaultId : entry.vaultId,
+						item,
+					},
+					entry.item
+				)
+			: entry;
+	stored(saved);
+	if (saved.vaultId !== vaultId) await store.moveToVault(saved.id, vaultId);
+	return saved;
 }
