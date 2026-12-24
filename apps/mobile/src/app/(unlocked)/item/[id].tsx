@@ -135,6 +135,8 @@ export default function ItemScreen() {
 					<IconButton
 						icon={Star}
 						label={t('item.favorite')}
+						// A toggle: TalkBack reads "on"/"off" for a switch.
+						role="switch"
 						aria-checked={favorite}
 						variant="text"
 						size="lg"
@@ -727,7 +729,8 @@ function WifiQr({ entry }: { entry: DecryptedItem }) {
 			<Row label={t('item.wifiQr')} value={null}>
 				<IconButton
 					icon={QrIcon}
-					label={t(shown ? 'item.hideQr' : 'item.showQr')}
+					label={t('item.showQr')}
+					role="switch"
 					aria-checked={shown}
 					variant="text"
 					size="lg"

@@ -33,15 +33,31 @@ export function VaultSwitch({
 	onChoose: (scope: Scope) => void;
 }) {
 	useLocale();
+	return (
+		<Drawer
+			open={open}
+			onOpenChange={(next) => !next && onClose()}
+			title={t('vault.switch')}
+			hideTitle
+			closable={false}
+		>
+			{/* Counted and watched only while the sheet is open. */}
+			{open && <Choices current={current} onChoose={onChoose} />}
+		</Drawer>
+	);
+}
+
+function Choices({
+	current,
+	onChoose,
+}: {
+	current: Scope;
+	onChoose: (scope: Scope) => void;
+}) {
 	const items = useItemsStore();
 	const version = useStoreVersion(items, selectLists);
-	// Counted only while the sheet is open.
-	const choices = useMemo(
-		() => (open ? scopeChoices(items) : null),
-		// `version` tracks the store.
-		[open, version]
-	);
-
+	// `version` tracks the store.
+	const choices = useMemo(() => scopeChoices(items), [version]);
 	const row = (
 		scope: Scope,
 		name: string,
@@ -58,51 +74,34 @@ export function VaultSwitch({
 		/>
 	);
 	return (
-		<Drawer
-			open={open}
-			onOpenChange={(next) => !next && onClose()}
-			title={t('vault.switch')}
-			hideTitle
-			closable={false}
-		>
-			{choices && (
-				<ScrollView testID="vault-switch-sheet">
-					<View className="gap-0.5">
-						{row(
-							{ kind: 'all' },
-							t('vault.all'),
-							choices.all,
-							Layers
-						)}
-						{row(
-							{ kind: 'favorites' },
-							t('vault.favorites'),
-							choices.favorites,
-							Star
-						)}
-						{choices.shared > 0 &&
-							row(
-								{ kind: 'shared' },
-								t('vault.shared'),
-								choices.shared,
-								Users
-							)}
-						{choices.vaults.length > 0 && (
-							<Heading text={t('vault.vaults')} />
-						)}
-						{choices.vaults.map((c) =>
-							row(c.scope, c.name, c.count, Lock)
-						)}
-						{choices.folders.length > 0 && (
-							<Heading text={t('vault.folders')} />
-						)}
-						{choices.folders.map((c) =>
-							row(c.scope, c.name, c.count, Folder)
-						)}
-					</View>
-				</ScrollView>
-			)}
-		</Drawer>
+		<ScrollView testID="vault-switch-sheet">
+			<View className="gap-0.5">
+				{row({ kind: 'all' }, t('vault.all'), choices.all, Layers)}
+				{row(
+					{ kind: 'favorites' },
+					t('vault.favorites'),
+					choices.favorites,
+					Star
+				)}
+				{choices.shared > 0 &&
+					row(
+						{ kind: 'shared' },
+						t('vault.shared'),
+						choices.shared,
+						Users
+					)}
+				{choices.vaults.length > 0 && (
+					<Heading text={t('vault.vaults')} />
+				)}
+				{choices.vaults.map((c) => row(c.scope, c.name, c.count, Lock))}
+				{choices.folders.length > 0 && (
+					<Heading text={t('vault.folders')} />
+				)}
+				{choices.folders.map((c) =>
+					row(c.scope, c.name, c.count, Folder)
+				)}
+			</View>
+		</ScrollView>
 	);
 }
 

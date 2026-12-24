@@ -43,9 +43,9 @@ class WirevaultDeviceModule : Module() {
     }
 
     // A copied value: marked sensitive and cleared after `seconds`.
-    Function("copySensitive") { text: String, seconds: Int ->
+    Function("copySensitive") { text: String, seconds: Int, notice: String, channel: String ->
       val context = appContext.reactContext ?: return@Function
-      Clipboard.copy(context, text, seconds)
+      Clipboard.copy(context, text, seconds, notice, channel)
     }
 
     View(QrScannerView::class) {

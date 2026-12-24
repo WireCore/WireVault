@@ -3,6 +3,7 @@ import {
 	type DecryptedItem,
 } from '@wirevault/client/stores/items';
 import { device } from '../../modules/device';
+import { t } from '../i18n';
 import { compat } from './compat';
 import { canChangeMeta } from './itemView';
 
@@ -11,9 +12,16 @@ export const CLEAR_AFTER_SECONDS = 30;
 /// Copies `value` marked as sensitive (Android 13+ shows no preview and
 /// keeps it out of the keyboard's clipboard history; iOS keeps it on this
 /// device) and clears it after 30 seconds, also when the app is in the
-/// background. Never logged. Copying from an item counts as its use.
+/// background (Android: a short foreground service with a notification that
+/// names the clear, never the value). Never logged. Copying from an item
+/// counts as its use.
 export function copySecret(value: string, entry?: DecryptedItem) {
-	device.copySensitive(value, CLEAR_AFTER_SECONDS);
+	device.copySensitive(
+		value,
+		CLEAR_AFTER_SECONDS,
+		t('copy.clearing', { seconds: String(CLEAR_AFTER_SECONDS) }),
+		t('copy.channel')
+	);
 	if (entry) markUsed(entry);
 }
 

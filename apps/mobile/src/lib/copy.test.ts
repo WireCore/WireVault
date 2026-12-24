@@ -32,7 +32,13 @@ beforeEach(() => {
 it('copies as sensitive and has it cleared after 30 seconds', () => {
 	copySecret('Kran-7Lotse');
 	expect(CLEAR_AFTER_SECONDS).toBe(30);
-	expect(device.copySensitive).toHaveBeenCalledWith('Kran-7Lotse', 30);
+	// The notification names the clear, never the value.
+	expect(device.copySensitive).toHaveBeenCalledWith(
+		'Kran-7Lotse',
+		30,
+		'Zwischenablage wird in 30 s geleert',
+		'Zwischenablage'
+	);
 	expect(store.setMeta).not.toHaveBeenCalled();
 });
 

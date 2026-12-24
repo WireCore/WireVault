@@ -29,7 +29,7 @@ public class WirevaultDeviceModule: Module {
     }
 
     // Copied secrets stay on this device (no Handoff) and expire.
-    Function("copySensitive") { (text: String, seconds: Double) in
+    Function("copySensitive") { (text: String, seconds: Double, _: String, _: String) in
       UIPasteboard.general.setItems(
         [[UTType.plainText.identifier: text]],
         options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(seconds)])

@@ -4,7 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import { useStore } from './storeBridge';
+import { useStore, useStoreVersion } from './storeBridge';
 
 (
 	globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -97,4 +97,40 @@ it('catches a list changed between render and subscribe', () => {
 		)
 	);
 	expect(seen.at(-1)).toBe('late');
+});
+
+const useMapStore = defineStore('maps', () => {
+	const items = ref(
+		new Map<
+			string,
+			{ title: string; item: { sections: { v: string }[] } }
+		>()
+	);
+	return { items };
+});
+const selectMaps = (s: ReturnType<typeof useMapStore>) => [s.items];
+
+it('counts changes of entries and their fields, not deeper', () => {
+	const maps = useMapStore();
+	maps.items.set('a', { title: 'A', item: { sections: [{ v: 'x' }] } });
+	const seen: number[] = [];
+	function Probe() {
+		seen.push(useStoreVersion(maps, selectMaps));
+		return null;
+	}
+	const root = createRoot(document.createElement('div'));
+	act(() => root.render(createElement(Probe)));
+	const last = () => seen[seen.length - 1];
+	const start = last();
+	// A replaced entry (the items store's way) and an entry's own field.
+	act(() => {
+		maps.items.set('b', { title: 'B', item: { sections: [{ v: 'y' }] } });
+	});
+	expect(last()).toBe(start + 1);
+	act(() => void (maps.items.get('a')!.title = 'A2'));
+	expect(last()).toBe(start + 2);
+	// Deep inside an entry: not watched.
+	act(() => void (maps.items.get('a')!.item.sections[0].v = 'z'));
+	expect(last()).toBe(start + 2);
+	act(() => root.unmount());
 });

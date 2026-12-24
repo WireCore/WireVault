@@ -181,10 +181,11 @@ export const de = {
 		'Das ist kein lesbares OpenSSH-Zertifikat. Der SSH-Agent bietet es nicht an.',
 	'item.wifiQr': 'WLAN-QR-Code',
 	'item.showQr': 'QR-Code anzeigen',
-	'item.hideQr': 'QR-Code verbergen',
+	// Not on the boards: the notification while a copy waits to be cleared.
+	'copy.clearing': 'Zwischenablage wird in {seconds} s geleert',
+	'copy.channel': 'Zwischenablage',
 	'codes.title': 'Codes',
 	'codes.next': 'Neu in {seconds} Sekunden',
-	'codes.scan': 'QR-Code scannen',
 	'codes.copy': 'Code für {title} kopieren',
 	// Not on the boards (M-Leer's layout).
 	'codes.emptyTitle': 'Noch keine Einmalpasswörter',
@@ -216,7 +217,6 @@ export const de = {
 	'security.leakedHeading': 'Zuerst ändern',
 	'security.exposedHeading': 'Nach Austritt ändern',
 	'security.breaches': '{count} Datenlecks',
-	'security.hints': '{count} Hinweise',
 	// Not on the boards: derived from them, or the web app's texts.
 	'security.checkedOne': 'Auf diesem Gerät geprüft, vor 1 Minute',
 	'security.checkedNow': 'Auf diesem Gerät geprüft, gerade eben',

@@ -11,8 +11,15 @@ type Device = {
 	/// The QR code's text in the image at `uri`, or null.
 	decodeQrImage(uri: string): Promise<string | null>;
 	/// Puts `text` on the clipboard marked as sensitive and clears it after
-	/// `seconds`, also when the app is in the background.
-	copySensitive(text: string, seconds: number): void;
+	/// `seconds`, also when the app is in the background (Android: a short
+	/// foreground service whose notification says `notice`, in the
+	/// notification channel `channel`; never the value).
+	copySensitive(
+		text: string,
+		seconds: number,
+		notice: string,
+		channel: string
+	): void;
 };
 
 export const device = requireNativeModule<Device>('WirevaultDevice');
