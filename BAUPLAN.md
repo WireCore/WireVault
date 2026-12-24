@@ -778,6 +778,11 @@ Abweichungen und Entscheidungen beim Bau (gelten als gesetzt):
 
 ### Phase 7: Oberfläche nach dem Design (M bis L)
 
+- Web, Desktop und Browser-Extension an das Design-Artifact angleichen (D44): Tokens hell und dunkel, Schrift eingebunden, Logo und App-Icons, Layout „AppShell mit Seitenleiste“, Schnellsuche als CommandPalette, Felder mit CopyButton und IconButton, DataTable, Switch, SegmentedControl, Alert mit Aktionen.
+- Alle Boards der Seiten „Web und Desktop“, „Browser-Extension“ und „WireLayer-Grundlagen“ als Abnahmeliste, inklusive Leer-, Fehler- und Sonderzustände; Screens aus Phase 6 eingeschlossen.
+- Keine neuen Funktionen; wo ein Board eine Funktion zeigt, die es noch nicht gibt, wird sie notiert statt gebaut.
+- Lücken in WireLayer gehen in `WIRELAYER-LUECKEN.md`.
+
 - **Stand:** umgesetzt (2026-12-24). Web, Desktop und Extension folgen den Boards (Zuordnung aller 110 Boards in `docs/design/boards.md`, dort die Merkliste und die Ansichten ohne Board). Fotos: `npm run design:shots -w @wirevault/web` (Web, Hell und Dunkel, Deutsch; nicht versioniert), Desktop über die Desktop-E2E, Extension mit `WIREVAULT_SHOTS=1` (`WIREVAULT_SHOTS_LOCALE=de` für Deutsch). Handtests stehen noch aus: Desktop-Koppeln und Desktop-Update (kein Foto, nur Komponententest), Windows und macOS.
 
 Abweichungen und Entscheidungen beim Bau (gelten als gesetzt):
@@ -788,11 +793,6 @@ Abweichungen und Entscheidungen beim Bau (gelten als gesetzt):
 - **Extension:** Die Einstellungen liegen hinter dem Zahnrad im Popup; die Größenwächter des Builds sind unverändert grün.
 - **Logo und Tokens:** ein Logo (`packages/ui`), nur WireLayer-Tokens; Lücken in WireLayer stehen in `WIRELAYER-LUECKEN.md` (lokal) für das WireLayer-Projekt.
 - **Prüfung:** Gesamtlauf wie in Phase 6 (siehe Task 10 im Plan-Workspace); der Test „unlocking proves the key“ der Desktop-App ist unter Last zeitempfindlich (Standard-Timeout von `vi.waitFor`), einmal rot, bei Wiederholung grün.
-
-- Web, Desktop und Browser-Extension an das Design-Artifact angleichen (D44): Tokens hell und dunkel, Schrift eingebunden, Logo und App-Icons, Layout „AppShell mit Seitenleiste“, Schnellsuche als CommandPalette, Felder mit CopyButton und IconButton, DataTable, Switch, SegmentedControl, Alert mit Aktionen.
-- Alle Boards der Seiten „Web und Desktop“, „Browser-Extension“ und „WireLayer-Grundlagen“ als Abnahmeliste, inklusive Leer-, Fehler- und Sonderzustände; Screens aus Phase 6 eingeschlossen.
-- Keine neuen Funktionen; wo ein Board eine Funktion zeigt, die es noch nicht gibt, wird sie notiert statt gebaut.
-- Lücken in WireLayer gehen in `WIRELAYER-LUECKEN.md`.
 
 ### Phase 8: Mobile-App (L+)
 - React Native mit Expo und WireLayer Native (D20), voller Umfang der Seite „Mobile App“ des Designs (D44) in einer Phase: Verbinden (Browser oder QR), Entsperren mit Biometrie, Tresor und Tresorwechsel, Suche, Eintrag ansehen und bearbeiten, Einmalpasswörter, Generator, Sicherheitsbericht, Send und Anfragen, Teilen, Notfallzugriff, Organisation, Einstellungen, Offline mit Zusammenführen, SSH, Karte, Verlauf, Papierkorb, Passkeys und Autofill, samt Leer- und Fehlerzuständen.
