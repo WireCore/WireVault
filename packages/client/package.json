@@ -20,14 +20,14 @@
 		"@zxcvbn-ts/language-common": "^4.2.0",
 		"@zxcvbn-ts/language-de": "^4.1.2",
 		"@zxcvbn-ts/language-en": "^4.1.2",
-		"pinia": "^4.1.0",
-		"tldts": "^7.6.6",
+		"pinia": "^4.1.1",
+		"tldts": "^7.6.10",
 		"uuid": "^14.0.3",
-		"vue": "^3.5.47"
+		"vue": "^3.5.48"
 	},
 	"devDependencies": {
-		"@types/node": "^26.6.11",
-		"jsdom": "^31.0.1",
+		"@types/node": "^26.6.12",
+		"jsdom": "^31.3.0",
 		"vitest": "^5.0.5"
 	}
 }

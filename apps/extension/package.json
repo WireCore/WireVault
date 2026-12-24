@@ -19,31 +19,31 @@
 		"postinstall": "wxt prepare"
 	},
 	"dependencies": {
-		"@lucide/vue": "^1.59.0",
+		"@lucide/vue": "^1.94.0",
 		"@tailwindcss/vite": "^4.3.5",
-		"@wirecore/wirelayer-recipes": "^0.18.0",
-		"@wirecore/wirelayer-vue": "^0.20.0",
+		"@wirecore/wirelayer-recipes": "^0.19.0",
+		"@wirecore/wirelayer-vue": "^0.21.2",
 		"@wirevault/client": "*",
 		"@wirevault/core-wasm": "*",
 		"@wirevault/ui": "*",
-		"pinia": "^4.1.0",
+		"pinia": "^4.1.1",
 		"tailwindcss": "^4.3.5",
-		"tldts": "^7.6.6",
-		"vue": "^3.5.47",
-		"vue-i18n": "^11.4.27"
+		"tldts": "^7.6.10",
+		"vue": "^3.5.48",
+		"vue-i18n": "^11.5.3"
 	},
 	"devDependencies": {
-		"@playwright/test": "1.65.2",
+		"@playwright/test": "1.66.1",
 		"@simplewebauthn/browser": "^14.2.0",
-		"@simplewebauthn/server": "^14.2.0",
-		"@vitejs/plugin-vue": "^6.1.1",
+		"@simplewebauthn/server": "^14.2.1",
+		"@vitejs/plugin-vue": "^6.1.2",
 		"@vue/test-utils": "^2.6.0",
 		"@wxt-dev/module-vue": "^1.0.3",
 		"cbor-x": "^1.6.0",
-		"jsdom": "^31.0.1",
+		"jsdom": "^31.3.0",
 		"vitest": "^5.0.5",
-		"vue-tsc": "^3.4.1",
+		"vue-tsc": "^3.4.4",
 		"web-ext": "10.10.0",
-		"wxt": "^0.20.26"
+		"wxt": "^0.21.5"
 	}
 }
