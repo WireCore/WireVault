@@ -110,6 +110,9 @@
 					.map((f) => f.id)
 			)
 	);
+	// Raised when a type change fails: the select starts over from the
+	// draft's type.
+	const typeReset = ref(0);
 	// Previews the draft as type `type`; only saving writes it.
 	async function changeType(type: string) {
 		if (!type || type === draft.value.type) return;
@@ -125,6 +128,7 @@
 			missing.value = [];
 		} catch (e) {
 			error.value = messageOf(e);
+			typeReset.value++;
 		}
 	}
 
@@ -275,6 +279,7 @@
 			</Field>
 			<Field :label="t('editor.itemType')" class="min-w-32 flex-1">
 				<NativeSelect
+					:key="typeReset"
 					:model-value="draft.type"
 					data-testid="change-type"
 					:items="types"
@@ -284,7 +289,7 @@
 			<Field :label="t('editor.vault')" class="min-w-32 flex-1">
 				<NativeSelect
 					:model-value="entry.vaultId"
-					data-testid="vault-name"
+					data-testid="editor-vault"
 					disabled
 					:items="[{ value: entry.vaultId, label: vaultName }]"
 				/>

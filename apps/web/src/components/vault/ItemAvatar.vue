@@ -1,33 +1,17 @@
 <script setup lang="ts">
-	import {
-		Braces,
-		CreditCard,
-		Database,
-		FileText,
-		IdCard,
-		KeyRound,
-		Server,
-		Wifi,
-	} from '@lucide/vue';
 	import { Avatar } from '@wirecore/wirelayer-vue';
+	import { builtinIcon } from './typeIcons';
 
 	// Entries are square, people round: a tile with the type's icon, or the
-	// title's initials for the types without one.
+	// title's initials for logins and custom types.
 	defineProps<{
 		type: string;
 		title: string;
 		size?: 'md' | 'lg';
 	}>();
-	const ICONS = {
-		sshKey: KeyRound,
-		card: CreditCard,
-		identity: IdCard,
-		note: FileText,
-		apiCredential: Braces,
-		wifi: Wifi,
-		server: Server,
-		database: Database,
-	} as Record<string, typeof KeyRound>;
+	// A login shows initials, as in the boards.
+	const iconOf = (type: string) =>
+		type === 'login' ? undefined : builtinIcon(type);
 	const initials = (title: string) =>
 		[...title.replace(/[^\p{L}\p{N}]/gu, '')]
 			.slice(0, 2)
@@ -40,8 +24,8 @@
 		aria-hidden="true"
 		shape="square"
 		:size="size"
-		:icon="ICONS[type]"
-		:initials="ICONS[type] ? undefined : initials(title)"
+		:icon="iconOf(type)"
+		:initials="iconOf(type) ? undefined : initials(title)"
 		class="shrink-0"
 	/>
 </template>

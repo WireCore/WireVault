@@ -864,6 +864,11 @@ test('QR import takes only otpauth://totp/… or a Base32 secret', async () => {
 
 test('totp preview keeps counting and refreshes after the period', async () => {
 	vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+	// The field's countdown is the interval of one second. jsdom keeps
+	// intervals of its own (rendering) once a focused element left the DOM,
+	// so the count of all timers says nothing: follow this one.
+	const started = vi.spyOn(globalThis, 'setInterval');
+	const stopped = vi.spyOn(globalThis, 'clearInterval');
 	try {
 		const w = await newEditor();
 		crypto.totpCode
@@ -883,11 +888,17 @@ test('totp preview keeps counting and refreshes after the period', async () => {
 		await vi.advanceTimersByTimeAsync(1000);
 		await flushPromises();
 		expect(field()).toContain('222222');
-		// The field's timer goes with it (jsdom may keep timers of its own).
-		const running = vi.getTimerCount();
+		const countdowns = started.mock.calls.flatMap((call, i) =>
+			call[1] === 1000
+				? [started.mock.results.at(i)?.value as unknown]
+				: []
+		);
+		expect(countdowns).toHaveLength(1);
 		w.unmount();
-		expect(vi.getTimerCount()).toBe(running - 1);
+		expect(stopped).toHaveBeenCalledWith(countdowns[0]);
 	} finally {
+		started.mockRestore();
+		stopped.mockRestore();
 		vi.useRealTimers();
 	}
 });

@@ -31,6 +31,9 @@ const TYPE_ICONS = new Map<string, Component>([
 	['kubeconfig', Boxes],
 ]);
 
+/// The icon of a built-in type, none for another type.
+export const builtinIcon = (type: string) => TYPE_ICONS.get(type);
+
 /// A custom type carries its template's icon.
 export const typeIcon = (type: string, templateIcon?: string) =>
 	TYPE_ICONS.get(type) ?? iconOf(templateIcon ?? '');

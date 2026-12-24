@@ -628,7 +628,7 @@
 			"exportPrivate": "Export private key",
 			"confirmTitle": "Export the private key?",
 			"confirmBody": "The file holds your private key. Without a passphrase everyone who gets the file can use the key. Store it somewhere safe.",
-			"outsideTitle": "The file lies outside the vault",
+			"outsideTitle": "This file is stored outside the vault",
 			"outsideBody": "Delete it as soon as you no longer need it."
 		},
 		"leave": {

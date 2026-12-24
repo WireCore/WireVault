@@ -283,7 +283,7 @@
 			"upper": "Großbuchstaben",
 			"digits": "Ziffern",
 			"symbols": "Sonderzeichen",
-			"avoidAmbiguous": "Ähnlich aussehende Zeichen vermeiden (0 O 1 l I)",
+			"avoidAmbiguous": "Ähnliche Zeichen vermeiden (0 O 1 l I)",
 			"words": "Wörter",
 			"separator": "Trenner",
 			"capitalize": "Wörter großschreiben",

@@ -9,7 +9,7 @@ import {
 	createOrg,
 	invite,
 	join,
-	newItem,
+	newItemOfType,
 	openOrg,
 	row,
 	save,
@@ -115,7 +115,7 @@ test('B creates an item of the org type: saving without the required field fails
 		.getByRole('button', { name: VAULT })
 		.click();
 	// An org type is offered under its org's heading.
-	await newItem(b, TYPE, ITEM);
+	await newItemOfType(b, TYPE, ITEM);
 	await b.getByTestId('save').click();
 	await expect(b.getByTestId('form-error')).toContainText(
 		'Fill in the required fields: Host'
@@ -158,7 +158,7 @@ test('a personal type works in the private vault', async () => {
 
 	// The list starts at all items: new items go to the private vault.
 	await begin(b);
-	await newItem(b, PERSONAL, PERSONAL_ITEM);
+	await newItemOfType(b, PERSONAL, PERSONAL_ITEM);
 	await b.getByLabel('Serial', { exact: true }).fill(SERIAL);
 	await save(b);
 	await expect(b.getByTestId('item-detail')).toContainText(PERSONAL);
