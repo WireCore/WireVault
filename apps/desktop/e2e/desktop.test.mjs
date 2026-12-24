@@ -425,6 +425,13 @@ step(
 			exists('[data-scope="toast"][data-part="root"]')
 		);
 		await shot('toast');
+		// The warning toast stays; it would cover the picker triggers below.
+		await press('[data-scope="toast"][data-part="root"] button');
+		await until(
+			'toast closed',
+			async () =>
+				!(await exists('[data-scope="toast"][data-part="root"]'))
+		);
 
 		// Month and date pickers open their popovers.
 		for (const [type, title, field] of [
