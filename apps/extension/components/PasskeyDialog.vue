@@ -6,6 +6,7 @@
 		Alert,
 		Avatar,
 		Button,
+		Field,
 		IconButton,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
@@ -97,7 +98,7 @@
 		role="dialog"
 		tabindex="-1"
 		:aria-label="title"
-		class="fixed top-4 right-4 z-[2147483647] flex w-[380px] flex-col rounded-[14px] border border-line-2 bg-card shadow-lg"
+		class="fixed top-4 right-4 z-[2147483647] flex w-[380px] max-w-[calc(100vw-2rem)] flex-col rounded-[14px] border border-line-2 bg-card shadow-lg"
 		data-testid="passkey-dialog"
 		@keydown.esc="emit('browser')"
 	>
@@ -124,9 +125,12 @@
 					class="shrink-0"
 				/>
 				<p class="flex min-w-0 flex-col">
-					<span v-if="ask.kind === 'create'" class="font-semibold">{{
-						ask.user
-					}}</span>
+					<span
+						v-if="ask.kind === 'create'"
+						class="font-semibold break-all"
+						:title="ask.user"
+						>{{ ask.user }}</span
+					>
 					<span
 						class="break-all text-[13px] text-muted"
 						data-testid="passkey-host"
@@ -137,17 +141,13 @@
 			<Alert v-if="error" status="danger" data-testid="passkey-error">{{
 				error
 			}}</Alert>
-			<div v-if="ask.kind === 'create'" class="flex flex-col gap-1.5">
-				<span class="text-[13px] font-medium" aria-hidden="true">{{
-					t('passkey.entry')
-				}}</span>
+			<Field v-if="ask.kind === 'create'" :label="t('passkey.entry')">
 				<NativeSelect
 					v-model="target"
 					:items="targets"
-					:aria-label="t('passkey.entry')"
 					data-testid="passkey-target"
 				/>
-			</div>
+			</Field>
 			<ul
 				v-else-if="ask.kind === 'get' && ask.passkeys.length > 1"
 				class="flex max-h-64 flex-col gap-0.5 overflow-auto"
@@ -155,14 +155,20 @@
 				<li v-for="p in ask.passkeys" :key="p.id">
 					<button
 						type="button"
-						class="flex min-h-[54px] w-full flex-col items-start justify-center rounded-[10px] px-2.5 text-left hover:bg-line focus-visible:bg-line"
+						class="flex min-h-[54px] w-full flex-col items-start justify-center rounded-[10px] px-2.5 text-left hover:bg-line focus-visible:outline-2 focus-visible:outline-fg"
 						data-testid="passkey-item"
 						@click="pick(p.id, $event)"
 					>
-						<span class="font-semibold">{{ p.user }}</span>
-						<span class="text-xs text-muted">{{
-							p.title || t('vault.untitled')
-						}}</span>
+						<span
+							class="max-w-full truncate font-semibold"
+							:title="p.user"
+							>{{ p.user }}</span
+						>
+						<span
+							class="max-w-full truncate text-xs text-muted"
+							:title="p.title"
+							>{{ p.title || t('vault.untitled') }}</span
+						>
 					</button>
 				</li>
 			</ul>

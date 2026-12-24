@@ -96,7 +96,9 @@
 				class="flex size-[34px] shrink-0 items-center justify-center rounded-[10px] bg-line"
 				><Monitor class="size-4"
 			/></span>
-			<h2 class="font-semibold">{{ t('desktop.title') }}</h2>
+			<h3 class="font-semibold">
+				{{ linked ? t('desktop.title') : t('desktop.pair') }}
+			</h3>
 		</div>
 		<Alert v-if="error" status="danger" data-testid="desktop-error">{{
 			error

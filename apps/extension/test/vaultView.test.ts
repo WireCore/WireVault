@@ -299,3 +299,25 @@ test('an item lists its attachments by name and size, without download; the web 
 		url: 'http://localhost:8080/items/a',
 	});
 });
+
+test('the settings open even while an item is shown', async () => {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	useItemsStore().items = new Map([
+		['a', login('a', 'Alpha', 'https://alpha.example')],
+	]);
+	const wrapper = mount(VaultView, {
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: false,
+		},
+		global: { plugins: [pinia, i18n] },
+	});
+	await flushPromises();
+	await wrapper.find('[data-testid="item"]').trigger('click');
+	expect(wrapper.find('[data-testid="item-detail"]').exists()).toBe(true);
+	await wrapper.setProps({ settings: true });
+	expect(wrapper.find('[data-testid="auto-lock"]').exists()).toBe(true);
+	expect(wrapper.find('[data-testid="item-detail"]').exists()).toBe(false);
+});

@@ -226,7 +226,11 @@
 						size="2xl"
 						aria-hidden="true"
 					/>
-					<p class="text-lg font-semibold" data-testid="connected">
+					<p
+						class="max-w-full text-lg font-semibold break-all"
+						data-testid="connected"
+						:title="host(current.server)"
+					>
 						{{ t('connected', { server: host(current.server) }) }}
 					</p>
 				</div>
