@@ -224,14 +224,8 @@ test('booking end: the banner shows, nothing can be saved, reading and export wo
 	await row(a, ITEM).click();
 	await expect(a.getByTestId('item-detail')).toBeVisible();
 	await expect(a.getByTestId('edit')).toHaveCount(0);
-	// The menu may still offer collections, but never the trash.
-	if (await a.getByTestId('item-more').isVisible()) {
-		await a.getByTestId('item-more').click();
-		await expect(
-			a.getByRole('menuitem', { name: 'Move to trash' })
-		).toHaveCount(0);
-		await a.keyboard.press('Escape');
-	}
+	// Read-only: no menu at all, so no trash.
+	await expect(a.getByTestId('item-more')).toHaveCount(0);
 
 	await link(a, 'Export and import').click();
 	await a.getByTestId('export-csv').click();

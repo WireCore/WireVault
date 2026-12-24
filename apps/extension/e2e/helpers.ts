@@ -54,19 +54,23 @@ const MESSAGES: Messages = JSON.parse(
 		'utf8'
 	)
 ) as Messages;
-// A message of the extension in the language of the run, by key (`a.b`).
-export const tx = (key: string, params: Record<string, string> = {}) =>
-	(
-		key.split('.').reduce<string | Messages>(
-			// eslint-disable-next-line security/detect-object-injection -- keys of the test's own calls
-			(message, part) => (message as Messages)[part],
-			MESSAGES
-		) as string
-	).replace(
-		/\{(\w+)\}/g,
+// A message of the extension in the language of the run, by key (`a.b`);
+// a missing key or placeholder throws. WIREVAULT_SHOTS_LOCALE=de is for
+// flow.spec.ts only (autofill.spec and connect.spec keep English literals).
+export const tx = (key: string, params: Record<string, string> = {}) => {
+	let message: string | Messages | undefined = MESSAGES;
+	for (const part of key.split('.')) {
+		// eslint-disable-next-line security/detect-object-injection -- keys of the test's own calls
+		message = (message as Messages | undefined)?.[part];
+	}
+	if (typeof message !== 'string') throw new Error(`no message ${key}`);
+	return message.replace(/\{(\w+)\}/g, (_, name: string) => {
 		// eslint-disable-next-line security/detect-object-injection -- placeholder names of the message
-		(_, name: string) => params[name]
-	);
+		const value = params[name] as string | undefined;
+		if (value === undefined) throw new Error(`no value for {${name}}`);
+		return value;
+	});
+};
 
 // A board's screenshots, light and dark, in design-shots/ (not committed;
 // outside Playwright's output directory, which every run clears): the popup
