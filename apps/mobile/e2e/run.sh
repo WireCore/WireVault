@@ -7,11 +7,11 @@
 # mobile2@example.com (README.md). Run from WSL; it reboots the emulator.
 # `run.sh 2` starts at the restart, `run.sh 3` at the account switch,
 # `run.sh 4` at reading the vault, `run.sh 5` at a suspended WireCloud
-# area, `run.sh 6` at editing, `run.sh 7` at offline editing; `run.sh 1 2`
-# stops after the restart.
+# area, `run.sh 6` at editing, `run.sh 7` at offline editing, `run.sh 8` at
+# Send and sharing; `run.sh 1 2` stops after the restart.
 set -eu
 from=${1:-1}
-to=${2:-7}
+to=${2:-8}
 adb=${ADB:-/mnt/c/Users/Wiifree/AppData/Local/Android/Sdk/platform-tools/adb.exe}
 compose="docker compose -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.yml -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.override.yml"
 # The fingerprint prompts (turning it on, unlocking) get finger 1 once the
@@ -35,7 +35,7 @@ flows() {
 		"cd /workspace/apps/mobile/e2e && maestro --host host.docker.internal test \
 		-e EMAIL=mobile@example.com -e EMAIL2=mobile2@example.com \
 		-e LOGIN_PASSWORD='Login-Pw!4f7Qz9Lm2Xv' \
-		-e MASTER_PASSWORD='Master-Pw#8kT3rNw5Yb1' $1")
+		-e MASTER_PASSWORD='Master-Pw#8kT3rNw5Yb1' ${2:-} $1")
 }
 sql() {
 	docker exec wirevault_db mariadb -uwirevault -pwirevault wirevault_mobile -N -e "$1" 2>/dev/null
@@ -159,5 +159,20 @@ if [ "$from" -le 7 ] && [ "$to" -ge 7 ]; then
 	"$adb" reverse tcp:8088 tcp:8088 </dev/null
 	[ "$status" -eq 0 ] || exit "$status"
 	flows offline/sync.yaml
+fi
+# 8. Send and sharing (Task 9): an org of both accounts and the login
+# "Teilen-Test" shared with nobody (items.mjs org, which prints the second
+# account's key fingerprint the share flow must show in full).
+if [ "$from" -le 8 ] && [ "$to" -ge 8 ]; then
+	fingerprint=$(docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs \
+		mobile@example.com org mobile2@example.com | sed -n 's/^FINGERPRINT=//p')
+	[ -n "$fingerprint" ] || { echo "no fingerprint from items.mjs org" >&2; exit 1; }
+	sql "DELETE FROM Session WHERE userId <> (SELECT id FROM User WHERE email = 'mobile@example.com')"
+	# The file the file Send picks (33 bytes).
+	printf 'Testdatei fuer einen Datei-Send.\n' >/mnt/c/Temp/send-test.txt
+	"$adb" push 'C:\Temp\send-test.txt' /sdcard/Download/send-test.txt </dev/null >/dev/null
+	"$adb" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+		-d file:///sdcard/Download/send-test.txt </dev/null >/dev/null
+	flows share "-e 'FINGERPRINT=$fingerprint'"
 fi
 echo "mobile e2e: all flows passed"

@@ -1,0 +1,34 @@
+# M-Mehr and what it opens: the organisation with its members, emergency
+# access without anyone named, and M-Einstellungen's rows.
+appId: net.wirecore.wirevault
+---
+- tapOn: 'More'
+- assertVisible: 'Jona Beck'
+- assertVisible: 'localhost:8088'
+- assertVisible: 'Send and requests'
+- tapOn:
+      id: more-org-Mobil-Org
+- extendedWaitUntil:
+      visible: 'Mira Sommer'
+      timeout: 20000
+- assertVisible: 'Owner'
+- assertVisible: 'Member'
+- assertVisible: 'ready'
+- assertVisible: 'You manage policies, service accounts and provisioners in the web app.'
+- tapOn: 'Back'
+- tapOn:
+      id: more-emergency
+- extendedWaitUntil:
+      visible: 'You have not named anyone yet.'
+      timeout: 20000
+- assertVisible: 'Nobody has named you yet.'
+- tapOn: 'Back'
+- tapOn:
+      id: more-settings
+- assertVisible: 'Clear clipboard'
+- assertVisible: 'Hide content in the app overview'
+- assertVisible: 'Offline copy'
+- assertVisible: 'Manage the account in the web app'
+- assertVisible: 'Appearance'
+- assertVisible: 'Language'
+- tapOn: 'Back'

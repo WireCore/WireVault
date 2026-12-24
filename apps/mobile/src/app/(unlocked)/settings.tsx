@@ -1,18 +1,28 @@
 import {
 	Alert,
 	Button,
+	Drawer,
 	IconButton,
 	Switch,
 	Text,
 } from '@wirecore/wirelayer-native';
 import type { PendingEntry } from '@wirevault/client/lib/pendingQueue';
 import { router } from 'expo-router';
-import { ArrowLeft } from 'lucide-react-native';
+import {
+	ArrowLeft,
+	CloudOff,
+	ExternalLink,
+	Languages,
+	SunMoon,
+} from 'lucide-react-native';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PendingSheet } from '../../components/PendingSheet';
-import { t, useLocale } from '../../i18n';
+import { Choice } from '../../components/edit/FieldEditor';
+import { CardGroup } from '../../components/ui/CardGroup';
+import { LinkRow } from '../../components/ui/Rows';
+import { t, useLocale, type TextKey } from '../../i18n';
 import {
 	biometric,
 	disableBiometric,
@@ -21,15 +31,28 @@ import {
 import { pendingQueue } from '../../lib/client';
 import { disconnect } from '../../lib/connection';
 import { lockOnLeave, lockVault, setLockOnLeave } from '../../lib/locking';
+import { offline } from '../../lib/offline';
+import {
+	APPEARANCES,
+	LANGUAGES,
+	appearance,
+	language,
+	setAppearanceChoice,
+	setLanguageChoice,
+} from '../../lib/preferences';
 import { useStore } from '../../lib/storeBridge';
+import { openWebApp } from '../../lib/webApp';
 
 const selectAvailable = (b: typeof biometric) => b.available;
 const selectEnabled = (b: typeof biometric) => b.enabled;
+const selectSynced = (o: typeof offline) => o.syncedAt;
 
-/// The security part of M-Einstellungen and the disconnect (M-Trennen);
-/// the rest of the board comes with the other settings.
+/// M-Einstellungen and the disconnect (M-Trennen). Clearing the clipboard
+/// and hiding the content in the app overview are always on (the app's
+/// rules), so their switches only show it. "Automatisch ausfüllen" comes
+/// with the autofill service.
 export default function Settings() {
-	useLocale();
+	const locale = useLocale();
 	const { top, bottom } = useSafeAreaInsets();
 	const available = useStore(biometric, selectAvailable);
 	const enabled = useStore(biometric, selectEnabled);
@@ -37,6 +60,10 @@ export default function Settings() {
 	const [waiting, setWaiting] = useState<PendingEntry[] | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [failed, setFailed] = useState(false);
+	const syncedAt = useStore(offline, selectSynced);
+	const [sheet, setSheet] = useState<'appearance' | 'language' | null>(null);
+	const [look, setLook] = useState(appearance);
+	const [lang, setLang] = useState(language);
 
 	async function toggleBiometric(on: boolean) {
 		setFailed(false);
@@ -120,6 +147,21 @@ export default function Settings() {
 							}}
 							testID="setting-lock-on-leave"
 						/>
+						<View className="ml-4 h-px bg-line" />
+						<Row
+							label={t('settings.clipboard')}
+							text={t('settings.clipboardText')}
+							checked
+							disabled
+							testID="setting-clipboard"
+						/>
+						<View className="ml-4 h-px bg-line" />
+						<Row
+							label={t('settings.overview')}
+							checked
+							disabled
+							testID="setting-overview"
+						/>
 					</View>
 					{failed && (
 						<Alert status="danger" variant="simple">
@@ -127,6 +169,48 @@ export default function Settings() {
 						</Alert>
 					)}
 				</View>
+				<CardGroup title={t('settings.device')}>
+					<LinkRow
+						icon={CloudOff}
+						label={t('settings.offline')}
+						value={
+							syncedAt
+								? t('settings.offlineAt', {
+										time: new Date(
+											syncedAt
+										).toLocaleTimeString(locale, {
+											hour: '2-digit',
+											minute: '2-digit',
+										}),
+									})
+								: t('settings.offlineNone')
+						}
+						onPress={() => router.navigate('/vault')}
+						testID="setting-offline"
+					/>
+				</CardGroup>
+				<CardGroup title={t('settings.account')}>
+					<LinkRow
+						icon={ExternalLink}
+						label={t('settings.webApp')}
+						onPress={() => openWebApp('/settings')}
+						testID="setting-web-app"
+					/>
+					<LinkRow
+						icon={SunMoon}
+						label={t('settings.appearance')}
+						value={t(`settings.appearances.${look}` as TextKey)}
+						onPress={() => setSheet('appearance')}
+						testID="setting-appearance"
+					/>
+					<LinkRow
+						icon={Languages}
+						label={t('settings.language')}
+						value={t(`settings.languages.${lang}` as TextKey)}
+						onPress={() => setSheet('language')}
+						testID="setting-language"
+					/>
+				</CardGroup>
 				<Button
 					size="lg"
 					block
@@ -145,6 +229,48 @@ export default function Settings() {
 				onStay={() => setWaiting(null)}
 				onDiscard={() => void leaveAccount()}
 			/>
+			<Drawer
+				open={!!sheet}
+				onOpenChange={(open) => !open && setSheet(null)}
+				title={
+					sheet === 'language'
+						? t('settings.language')
+						: t('settings.appearance')
+				}
+			>
+				<View>
+					{sheet === 'appearance' &&
+						APPEARANCES.map((a) => (
+							<Choice
+								key={a}
+								label={t(
+									`settings.appearances.${a}` as TextKey
+								)}
+								chosen={a === look}
+								onPress={() => {
+									setAppearanceChoice(a);
+									setLook(a);
+									setSheet(null);
+								}}
+								testID={`appearance-${a}`}
+							/>
+						))}
+					{sheet === 'language' &&
+						LANGUAGES.map((l) => (
+							<Choice
+								key={l}
+								label={t(`settings.languages.${l}` as TextKey)}
+								chosen={l === lang}
+								onPress={() => {
+									setLanguageChoice(l);
+									setLang(l);
+									setSheet(null);
+								}}
+								testID={`language-${l}`}
+							/>
+						))}
+				</View>
+			</Drawer>
 		</View>
 	);
 }
@@ -154,12 +280,14 @@ function Row({
 	text,
 	checked,
 	onChange,
+	disabled,
 	testID,
 }: {
 	label: string;
-	text: string;
+	text?: string;
 	checked: boolean;
-	onChange: (on: boolean) => void;
+	onChange?: (on: boolean) => void;
+	disabled?: boolean;
 	testID: string;
 }) {
 	return (
@@ -168,6 +296,7 @@ function Row({
 				checked={checked}
 				onCheckedChange={onChange}
 				description={text}
+				disabled={disabled}
 				testID={testID}
 			>
 				{label}

@@ -1,0 +1,75 @@
+# M-Eintrag-teilen: "Teilen-Test" goes to the second account (Mira Sommer,
+# a person of the shared org) after its key fingerprint was shown in full
+# (${FINGERPRINT}, from `items.mjs org`); the access changes to write, then
+# the share is taken back (the account is as before for the next run).
+appId: net.wirecore.wirevault
+---
+- tapOn: 'Vault'
+- runFlow:
+      file: ../vault/steps/open-item.yaml
+      env:
+          TITLE: Teilen-Test
+- tapOn:
+      id: item-share
+- extendedWaitUntil:
+      visible:
+          id: share-none
+      timeout: 20000
+- assertVisible: 'Share Teilen-Test'
+- assertVisible: 'Send to someone without an account'
+- tapOn:
+      id: share-search
+- inputText: mira
+- hideKeyboard
+- tapOn:
+      id: candidate-mobile2@example.com
+- extendedWaitUntil:
+      visible:
+          id: share-add-sheet
+      timeout: 10000
+- assertVisible: 'First compare the fingerprint with Mira Sommer.'
+- assertVisible:
+      id: fingerprint
+      text: ${FINGERPRINT}
+- tapOn:
+      id: share-confirm
+- extendedWaitUntil:
+      visible:
+          id: grant-mobile2@example.com
+      timeout: 30000
+- assertVisible: 'Mira Sommer'
+- assertVisible: 'since .*'
+- assertVisible:
+      id: grant-mobile2@example.com
+      text: read
+- tapOn:
+      id: grant-mobile2@example.com
+- extendedWaitUntil:
+      visible:
+          id: share-grant-sheet
+      timeout: 10000
+- assertVisible:
+      id: fingerprint
+      text: ${FINGERPRINT}
+- tapOn:
+      id: grant-role-write
+- extendedWaitUntil:
+      visible:
+          id: grant-mobile2@example.com
+          text: write
+      timeout: 30000
+- tapOn:
+      id: grant-mobile2@example.com
+- tapOn:
+      id: grant-revoke
+- assertVisible: 'Revoke access?'
+- tapOn: 'Revoke'
+- extendedWaitUntil:
+      visible:
+          id: share-none
+      timeout: 40000
+- tapOn: 'Back'
+- tapOn:
+      id: item-back
+- tapOn:
+      id: search-cancel

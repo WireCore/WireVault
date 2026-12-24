@@ -1,0 +1,35 @@
+# A file Send: send-test.txt (run.sh puts it into Download) through the
+# system's document picker, sealed and uploaded; the link sheet shows.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: more-sends
+- tapOn:
+      id: sends-new
+- tapOn: 'File'
+- tapOn:
+      id: send-pick
+- extendedWaitUntil:
+      visible: 'send-test.txt'
+      timeout: 20000
+- tapOn: 'send-test.txt'
+- extendedWaitUntil:
+      visible:
+          id: send-file
+      timeout: 20000
+- assertVisible: 'send-test.txt · 33 .*'
+- tapOn:
+      id: send-create
+- extendedWaitUntil:
+      visible:
+          id: send-link-sheet
+      timeout: 60000
+- assertVisible:
+      id: send-link
+      text: 'http://localhost:8088/s/[0-9a-f-]+#[A-Za-z0-9_-]+'
+- tapOn:
+      id: send-done
+- extendedWaitUntil:
+      visible: 'send-test.txt'
+      timeout: 20000
+- tapOn: 'Back'

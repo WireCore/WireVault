@@ -22,6 +22,7 @@ import {
 	History,
 	Lock,
 	QrCode as QrIcon,
+	Share as ShareIcon,
 	ShieldAlert,
 	Star,
 } from 'lucide-react-native';
@@ -55,6 +56,7 @@ import {
 	type ReadOnlyNotice,
 } from '../../../lib/itemView';
 import { leakedItems } from '../../../lib/security';
+import { canShare } from '../../../lib/sharing';
 import { useStore, useStoreVersion } from '../../../lib/storeBridge';
 import { formatCode } from '../../../lib/totp';
 import { typeText } from '../../../lib/typeText';
@@ -159,6 +161,16 @@ export default function ItemScreen() {
 					onPress={() => router.push(`/history/${entry.id}`)}
 					testID="item-history"
 				/>
+				{canShare(items, entry, readOnly) && (
+					<IconButton
+						icon={ShareIcon}
+						label={t('share.button')}
+						variant="text"
+						size="lg"
+						onPress={() => router.push(`/share/${entry.id}`)}
+						testID="item-share"
+					/>
+				)}
 				{(readOnly || !!notice) && <ReadOnlyBadge />}
 				{canEdit(items, entry, readOnly) && (
 					<Button
