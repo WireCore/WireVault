@@ -140,10 +140,10 @@ test('signing in through WireCloud creates the account; then the master password
 test("the token's company is an org, and the admin client creates the org keys", async () => {
 	await a.getByRole('link', { name: 'Organisations' }).click();
 	await a.getByRole('link', { name: ORG }).click();
-	await expect(a.getByRole('heading', { name: ORG })).toBeVisible();
+	await expect(a.getByRole('heading', { name: ORG, level: 1 })).toBeVisible();
 	orgId = a.url().split('/').pop()!;
 	await expect(a.getByTestId('org-managed')).toBeVisible();
-	await a.getByRole('tab', { name: 'Settings' }).click();
+	await a.getByRole('tab', { name: 'Policies' }).click();
 	await expect(
 		a.locator('[data-testid=fingerprint]:visible').first()
 	).toHaveText(/^[0-9a-f ]{39}$/);
@@ -162,7 +162,11 @@ test('the plan allows one vault: the second is refused with a message', async ()
 	await expect(row(a, ITEM)).toBeVisible();
 	// Before the booking end the item can be changed and trashed.
 	await expect(a.getByTestId('edit')).toBeVisible();
-	await expect(a.getByTestId('trash')).toBeVisible();
+	await a.getByTestId('item-more').click();
+	await expect(
+		a.getByRole('menuitem', { name: 'Move to trash' })
+	).toBeVisible();
+	await a.keyboard.press('Escape');
 
 	await a.getByTestId(`vault-new-${orgId}`).click();
 	await a.getByTestId('vault-name').fill(VAULT_2);
@@ -220,7 +224,14 @@ test('booking end: the banner shows, nothing can be saved, reading and export wo
 	await row(a, ITEM).click();
 	await expect(a.getByTestId('item-detail')).toBeVisible();
 	await expect(a.getByTestId('edit')).toHaveCount(0);
-	await expect(a.getByTestId('trash')).toHaveCount(0);
+	// The menu may still offer collections, but never the trash.
+	if (await a.getByTestId('item-more').isVisible()) {
+		await a.getByTestId('item-more').click();
+		await expect(
+			a.getByRole('menuitem', { name: 'Move to trash' })
+		).toHaveCount(0);
+		await a.keyboard.press('Escape');
+	}
 
 	await link(a, 'Export and import').click();
 	await a.getByTestId('export-csv').click();

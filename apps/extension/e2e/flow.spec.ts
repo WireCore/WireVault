@@ -16,7 +16,13 @@ import {
 	setMasterPassword,
 	submitCredentials,
 } from '../../web/e2e/helpers';
-import { boardShot, connectExtension, launch, serveFixtures } from './helpers';
+import {
+	boardShot,
+	connectExtension,
+	launch,
+	serveFixtures,
+	tx,
+} from './helpers';
 
 // The whole way through in one browser, as a user goes it: connect through
 // the web app, unlock, fill, save, generate, a passkey, lock. The single
@@ -60,8 +66,8 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		const popup = await connectExtension(context, popupUrl);
 		const popupBox = popup.getByTestId('popup');
 		await boardShot(popup, 'X-Gesperrt', popupBox);
-		await popup.getByLabel('Master password').fill(MASTER_PASSWORD);
-		await popup.getByRole('button', { name: 'Unlock' }).click();
+		await popup.getByLabel(tx('masterPassword')).fill(MASTER_PASSWORD);
+		await popup.getByRole('button', { name: tx('unlock') }).click();
 		await expect(popup.getByTestId('vault')).toBeVisible();
 		await boardShot(popup, 'X-Treffer', popupBox);
 		await popup.getByTestId('settings').click();
@@ -115,7 +121,7 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await send('#pass');
 		await expect(overlay('save-dialog')).toHaveAttribute(
 			'aria-label',
-			'Save this login?'
+			tx('save.save')
 		);
 		await boardShot(page, 'X-Speichern');
 		await press(overlay('save-confirm'));
@@ -152,7 +158,7 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await page.getByRole('button', { name: 'Register' }).click();
 		await expect(overlay('passkey-dialog')).toHaveAttribute(
 			'aria-label',
-			'Save the passkey in WireVault?'
+			tx('passkey.save')
 		);
 		await boardShot(page, 'X-Passkey');
 		await press(overlay('passkey-confirm'));
@@ -160,7 +166,7 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await expect(overlay('passkey-dialog')).toHaveAttribute(
 			'aria-label',
-			'Sign in as alice?'
+			tx('passkey.signInAs', { user: 'alice' })
 		);
 		await press(overlay('passkey-confirm'));
 		await expect(status).toHaveText('signed in');

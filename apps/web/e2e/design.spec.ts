@@ -177,10 +177,17 @@ test('setup, keys and the empty vault', async () => {
 		await page.getByTestId('save').click();
 		await expect(page.getByTestId('item-detail')).toBeVisible();
 	}
-	// Healthy passwords only: the report without findings.
+	// Healthy passwords only: the report without findings. The E2E server has
+	// no leak check upstream, so the range query is answered with "no hits";
+	// else the report says the passwords could not be checked.
+	await page.route('**/api/v1/breach/range/*', (route) =>
+		route.fulfill({ status: 200, contentType: 'text/plain', body: '' })
+	);
 	await navLink('Sicherheitsbericht').click();
 	await expect(page.getByTestId('health-clean')).toBeVisible();
+	await expect(page.getByTestId('health-unchecked')).toHaveCount(0);
 	await shot('Sicherheit-gut');
+	await page.unroute('**/api/v1/breach/range/*');
 	await navLink('Duplikate').click();
 	await expect(page.getByTestId('duplicate-group')).toBeVisible();
 	await shot('Duplikate');
@@ -652,6 +659,8 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 // browser without a session, like the recipient's).
 test('sharing, Send, requests and their public pages', async () => {
 	await page.locator('[data-testid^="vault-new-"]').click();
+	await expect(page.getByTestId('vault-name')).toBeVisible();
+	await shot('Tresor-anlegen');
 	await page.getByTestId('vault-name').fill('Buchhaltung');
 	await page.getByTestId('vault-submit').click();
 	await page

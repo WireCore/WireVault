@@ -110,17 +110,34 @@ async function expectMails(seen: string[], expected: string[]) {
 
 // The board's screen for the design run (Phase 7), light and dark at the
 // board's size, into the folder of `npm run design:shots`. This spec speaks
-// English, so these three shots do too. Chromium only.
+// English; the boards are German, so the language of the running app is
+// switched for the shot (the vault stays unlocked), `<Board>-light.png` in
+// German and `<Board>-en-light.png` in English. Chromium only.
 async function designShot(page: Page, board: string) {
 	if (test.info().project.name !== 'chromium') return;
 	const size = page.viewportSize();
 	await page.setViewportSize({ width: 1440, height: 900 });
-	for (const mode of ['light', 'dark'] as const) {
-		await page.emulateMedia({ colorScheme: mode });
-		await page.screenshot({
-			path: `test-results/design/${board}-${mode}.png`,
-			animations: 'disabled',
-		});
+	const setLocale = (code: string) =>
+		page.evaluate((c) => {
+			const host = document.querySelector('#app') as unknown as {
+				__vue_app__: {
+					config: { globalProperties: { $i18n: { locale: string } } };
+				};
+			};
+			host.__vue_app__.config.globalProperties.$i18n.locale = c;
+		}, code);
+	for (const [code, tag] of [
+		['de', ''],
+		['en', '-en'],
+	] as const) {
+		await setLocale(code);
+		for (const mode of ['light', 'dark'] as const) {
+			await page.emulateMedia({ colorScheme: mode });
+			await page.screenshot({
+				path: `test-results/design/${board}${tag}-${mode}.png`,
+				animations: 'disabled',
+			});
+		}
 	}
 	await page.emulateMedia({ colorScheme: 'light' });
 	if (size) await page.setViewportSize(size);

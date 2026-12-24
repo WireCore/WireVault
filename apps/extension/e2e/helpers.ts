@@ -42,10 +42,37 @@ export async function serveFixtures(tls?: { key: Buffer; cert: Buffer }) {
 	};
 }
 
+// The extension's language for a screenshot run: WIREVAULT_SHOTS_LOCALE=de
+// runs the whole browser in German (the boards are German); the web app's
+// steps stay English (`launch` pins its language).
+const GERMAN = process.env.WIREVAULT_SHOTS_LOCALE === 'de';
+type Messages = { [key: string]: string | Messages };
+const MESSAGES: Messages = JSON.parse(
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the extension's own locale file
+	readFileSync(
+		resolve(import.meta.dirname, `../locales/${GERMAN ? 'de' : 'en'}.json`),
+		'utf8'
+	)
+) as Messages;
+// A message of the extension in the language of the run, by key (`a.b`).
+export const tx = (key: string, params: Record<string, string> = {}) =>
+	(
+		key.split('.').reduce<string | Messages>(
+			// eslint-disable-next-line security/detect-object-injection -- keys of the test's own calls
+			(message, part) => (message as Messages)[part],
+			MESSAGES
+		) as string
+	).replace(
+		/\{(\w+)\}/g,
+		// eslint-disable-next-line security/detect-object-injection -- placeholder names of the message
+		(_, name: string) => params[name]
+	);
+
 // A board's screenshots, light and dark, in design-shots/ (not committed;
 // outside Playwright's output directory, which every run clears): the popup
 // and the overlay follow the colour scheme. Only with WIREVAULT_SHOTS=1, so
-// ordinary runs stay lean.
+// ordinary runs stay lean. German ones are `<Board>-<mode>.png`, English
+// ones `<Board>-en-<mode>.png`.
 export async function boardShot(page: Page, name: string, of?: Locator) {
 	if (!process.env.WIREVAULT_SHOTS) return;
 	for (const scheme of ['light', 'dark'] as const) {
@@ -54,7 +81,7 @@ export async function boardShot(page: Page, name: string, of?: Locator) {
 		// The buttons' colour transition.
 		await page.waitForTimeout(400);
 		await (of ?? page).screenshot({
-			path: `design-shots/${name}-${scheme}.png`,
+			path: `design-shots/${name}${GERMAN ? '' : '-en'}-${scheme}.png`,
 		});
 	}
 	await page.emulateMedia({ colorScheme: null });
@@ -66,6 +93,7 @@ export async function launch(dir: string, args: string[] = []) {
 	const context = await chromium.launchPersistentContext(dir, {
 		channel: 'chromium',
 		baseURL: SERVER,
+		...(GERMAN && { locale: 'de-DE' }),
 		args: [
 			`--disable-extensions-except=${extensionPath}`,
 			`--load-extension=${extensionPath}`,
@@ -73,6 +101,12 @@ export async function launch(dir: string, args: string[] = []) {
 			...args,
 		],
 	});
+	// The web app's steps are written in English: its stored language wins
+	// over the browser's.
+	if (GERMAN)
+		await context.addInitScript(() =>
+			localStorage.setItem('wirevault.locale', 'en')
+		);
 	const worker =
 		context.serviceWorkers()[0] ??
 		(await context.waitForEvent('serviceworker'));
@@ -88,10 +122,10 @@ export async function connectExtension(
 ) {
 	const popup = await context.newPage();
 	await popup.goto(popupUrl);
-	await popup.getByLabel('Server address').fill(SERVER);
+	await popup.getByLabel(tx('server')).fill(SERVER);
 	const [tab] = await Promise.all([
 		context.waitForEvent('page'),
-		popup.getByRole('button', { name: 'Connect', exact: true }).click(),
+		popup.getByRole('button', { name: tx('connect'), exact: true }).click(),
 	]);
 	await expect(tab).toHaveURL(`${SERVER}/connect-extension`);
 	await tab.getByTestId('connect-extension').click();
