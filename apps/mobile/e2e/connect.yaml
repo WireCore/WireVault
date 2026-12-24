@@ -5,10 +5,11 @@ appId: net.wirecore.wirevault
 ---
 - launchApp:
       clearState: true
+# A cleared development build loads its whole bundle from Metro again.
 - extendedWaitUntil:
       visible:
           id: server
-      timeout: 60000
+      timeout: 120000
 - tapOn:
       id: server
 - inputText: http://localhost:8088

@@ -35,10 +35,26 @@ appId: net.wirecore.wirevault
       optional: true
 - launchApp:
       stopApp: false
+# Android may have ended the app in the background: then it starts again,
+# locked (a development build loads its bundle first).
 - extendedWaitUntil:
       visible:
-          id: vault-search
-      timeout: 10000
+          id: 'vault-search|master-password'
+      timeout: 120000
+- runFlow:
+      when:
+          visible:
+              id: master-password
+      commands:
+          - tapOn:
+                id: master-password
+          - inputText: ${MASTER_PASSWORD}
+          - tapOn:
+                id: unlock
+          - extendedWaitUntil:
+                visible:
+                    id: vault-search
+                timeout: 60000
 - tapOn:
       id: vault-search
 - tapOn:
