@@ -180,7 +180,7 @@
 		}}</Alert>
 
 		<article
-			v-if="entry"
+			v-if="entry && !settings"
 			class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
 			data-testid="item-detail"
 		>
@@ -330,7 +330,10 @@
 							<button
 								type="button"
 								class="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left hover:bg-line focus-visible:outline-2 focus-visible:outline-fg"
-								:class="g.key === 'page' && 'bg-line'"
+								:class="
+									g.key === 'page' &&
+									'bg-line hover:bg-line-2'
+								"
 								data-testid="item"
 								@click="show(e.id)"
 							>
@@ -348,9 +351,11 @@
 											e.item.title || t('vault.untitled')
 										}}</span
 									>
-									<span class="truncate text-xs text-muted">{{
-										subtitle(e.item)
-									}}</span>
+									<span
+										class="truncate text-xs text-muted"
+										:title="subtitle(e.item)"
+										>{{ subtitle(e.item) }}</span
+									>
 								</span>
 							</button>
 						</li>

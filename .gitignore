@@ -13,6 +13,7 @@ packages/core-wasm/pkg/
 .output/
 .wxt/
 test-results/
+apps/extension/design-shots/
 playwright-report/
 db-data/
 apps/server/src/generated/

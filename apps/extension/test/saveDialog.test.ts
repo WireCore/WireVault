@@ -116,3 +116,15 @@ test('the close button dismisses like "not now"', async () => {
 	await dialog.find('button[aria-label="Close"]').trigger('click');
 	expect(dialog.emitted('dismiss')).toHaveLength(1);
 });
+
+test('a long host and user name without spaces wrap inside the dialog and keep their full text', () => {
+	const long = 'a'.repeat(200);
+	const dialog = mountWith({ ...offer, host: `${long}.example`, user: long });
+	const user = dialog.find('[data-testid="save-user"]');
+	expect(user.classes()).toContain('break-all');
+	expect(user.attributes('title')).toBe(long);
+	expect(dialog.find('[data-testid="save-host"]').attributes('title')).toBe(
+		`${long}.example`
+	);
+	expect(dialog.classes()).toContain('max-w-[calc(100vw-2rem)]');
+});

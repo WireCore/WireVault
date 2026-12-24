@@ -5,6 +5,7 @@
 	import {
 		Alert,
 		Button,
+		Field,
 		IconButton,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
@@ -85,7 +86,7 @@
 		ref="root"
 		role="dialog"
 		:aria-label="t(`save.${offer.kind}`)"
-		class="fixed top-4 right-4 z-[2147483647] flex w-[380px] flex-col rounded-[14px] border border-line-2 bg-card shadow-lg"
+		class="fixed top-4 right-4 z-[2147483647] flex w-[380px] max-w-[calc(100vw-2rem)] flex-col rounded-[14px] border border-line-2 bg-card shadow-lg"
 		data-testid="save-dialog"
 		@keydown.esc="emit('dismiss')"
 	>
@@ -103,13 +104,19 @@
 			/>
 		</div>
 		<div class="flex flex-col gap-3 px-3.5 pt-3 pb-3.5">
-			<p class="flex flex-col">
-				<span class="font-semibold" data-testid="save-host">{{
-					offer.host
-				}}</span>
-				<span class="text-[13px] text-muted" data-testid="save-user">{{
-					offer.user
-				}}</span>
+			<p class="flex min-w-0 flex-col">
+				<span
+					class="font-semibold break-all"
+					:title="offer.host"
+					data-testid="save-host"
+					>{{ offer.host }}</span
+				>
+				<span
+					class="text-[13px] break-all text-muted"
+					:title="offer.user"
+					data-testid="save-user"
+					>{{ offer.user }}</span
+				>
 			</p>
 			<Alert
 				v-if="offer.changed"
@@ -124,19 +131,14 @@
 				error
 			}}</Alert>
 			<!-- Its place kept where there is no choice: the same size. -->
-			<div
-				class="flex flex-col gap-1.5"
-				:class="{ invisible: vaults.length < 2 }"
-			>
-				<span class="text-[13px] font-medium" aria-hidden="true">{{
-					t('save.vault')
-				}}</span>
-				<NativeSelect
-					v-model="vault"
-					:items="vaults"
-					:aria-label="t('save.vault')"
-					data-testid="save-vault"
-				/>
+			<div :class="{ invisible: vaults.length < 2 }">
+				<Field :label="t('save.vault')">
+					<NativeSelect
+						v-model="vault"
+						:items="vaults"
+						data-testid="save-vault"
+					/>
+				</Field>
 			</div>
 		</div>
 		<div

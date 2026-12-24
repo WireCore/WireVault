@@ -127,6 +127,9 @@
 		if (trusted(event)) emit('generate');
 	}
 	const px = (n: number) => `${Math.round(n)}px`;
+	// The 360 px cards stay inside the window.
+	const clampLeft = (left: number) =>
+		Math.max(8, Math.min(left, innerWidth - 368));
 </script>
 
 <template>
@@ -170,8 +173,11 @@
 			v-if="field && view.candidates"
 			role="dialog"
 			:aria-label="t('menu.title')"
-			class="fixed z-[2147483647] flex w-[360px] flex-col gap-2 rounded-[14px] border border-line-2 bg-card p-2 shadow-lg"
-			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
+			class="fixed z-[2147483647] flex w-[360px] max-w-[calc(100vw-1rem)] flex-col gap-2 rounded-[14px] border border-line-2 bg-card p-2 shadow-lg"
+			:style="{
+				left: px(clampLeft(field.left)),
+				top: px(field.bottom + 4),
+			}"
 			data-testid="menu-list"
 			@keydown.esc="close"
 		>
@@ -204,7 +210,7 @@
 				<li v-for="c in shown" :key="c.id">
 					<button
 						type="button"
-						class="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left hover:bg-line focus-visible:bg-line"
+						class="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left hover:bg-line focus-visible:outline-2 focus-visible:outline-fg"
 						data-testid="menu-item"
 						@click="choose(c, $event)"
 						@keydown.down.prevent="step($event, 1)"
@@ -217,12 +223,16 @@
 							class="shrink-0"
 						/>
 						<span class="flex min-w-0 flex-1 flex-col">
-							<span class="truncate text-sm font-semibold">{{
-								c.title || t('vault.untitled')
-							}}</span>
-							<span class="truncate text-xs text-muted">{{
-								c.user
-							}}</span>
+							<span
+								class="truncate text-sm font-semibold"
+								:title="c.title"
+								>{{ c.title || t('vault.untitled') }}</span
+							>
+							<span
+								class="truncate text-xs text-muted"
+								:title="c.user"
+								>{{ c.user }}</span
+							>
 						</span>
 					</button>
 				</li>
@@ -239,8 +249,11 @@
 			v-if="field && view.generate"
 			role="dialog"
 			:aria-label="t('menu.generator')"
-			class="fixed z-[2147483647] flex w-[360px] flex-col gap-2 rounded-[14px] border border-line-2 bg-card p-2 shadow-lg"
-			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
+			class="fixed z-[2147483647] flex w-[360px] max-w-[calc(100vw-1rem)] flex-col gap-2 rounded-[14px] border border-line-2 bg-card p-2 shadow-lg"
+			:style="{
+				left: px(clampLeft(field.left)),
+				top: px(field.bottom + 4),
+			}"
 			@keydown.esc="close"
 		>
 			<p v-if="refused" role="status" data-testid="menu-refused">
@@ -253,8 +266,11 @@
 		<p
 			v-if="field && refused && !view.candidates && !view.generate"
 			role="status"
-			class="fixed z-[2147483647] w-[360px] rounded-[14px] border border-line-2 bg-card p-3 shadow-lg"
-			:style="{ left: px(field.left), top: px(field.bottom + 4) }"
+			class="fixed z-[2147483647] w-[360px] max-w-[calc(100vw-1rem)] rounded-[14px] border border-line-2 bg-card p-3 shadow-lg"
+			:style="{
+				left: px(clampLeft(field.left)),
+				top: px(field.bottom + 4),
+			}"
 			data-testid="menu-refused"
 		>
 			{{ t('menu.refused') }}
