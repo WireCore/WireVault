@@ -58,6 +58,8 @@ test('intake reports what failed with its reason, keeps going, and offers to dis
 	});
 	const w = mount(SendsView, {
 		global: {
+			// The frame needs the app's stores; the page is under test.
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({ legacy: false, locale: 'en', messages: { en } }),
@@ -78,4 +80,55 @@ test('intake reports what failed with its reason, keeps going, and offers to dis
 	expect(confirm).toHaveBeenCalled();
 	expect(sends.discardSubmission).toHaveBeenCalledWith('r1', 'bad');
 	expect(w.find('[data-testid="intake-failure"]').exists()).toBe(false);
+});
+
+test('without Sends and requests both start cards show; with data the rows say kind, date and views', async () => {
+	const mountPage = () => {
+		const router = createRouter({
+			history: createMemoryHistory(),
+			routes: [{ path: '/', name: 'home', component: SendsView }],
+		});
+		return mount(SendsView, {
+			global: {
+				stubs: { AppFrame: { template: '<div><slot /></div>' } },
+				plugins: [
+					router,
+					createI18n({
+						legacy: false,
+						locale: 'en',
+						messages: { en },
+					}),
+				],
+			},
+		});
+	};
+	sends.requests = [];
+	const empty = mountPage();
+	await flushPromises();
+	expect(empty.text()).toContain(en.send.emptySendTitle);
+	expect(empty.text()).toContain(en.send.emptyRequestTitle);
+	expect(empty.find('[data-testid=send-row]').exists()).toBe(false);
+
+	sends.sends = [
+		{
+			id: 's1',
+			kind: 'file',
+			size: 100,
+			expiresAt: '2027-01-01T00:00:00Z',
+			views: 1,
+			maxViews: 5,
+			password: true,
+		},
+	] as never;
+	const full = mountPage();
+	await flushPromises();
+	expect(full.text()).not.toContain(en.send.emptySendTitle);
+	expect(full.get('[data-testid=send-views]').text()).toBe('1 of 5');
+	expect(full.get('[data-testid=send-row]').text()).toContain(
+		'with password'
+	);
+	expect(full.get('[data-testid=send-delete]').attributes('aria-label')).toBe(
+		'Delete File'
+	);
+	sends.sends = [];
 });

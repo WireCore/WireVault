@@ -35,7 +35,7 @@ const FILE = Buffer.from(
 );
 const TEXT = 'Marker-Send-Text äöü ✓';
 const GONE =
-	'This link is not available. It may have expired, been used up or deleted, or the password is wrong.';
+	'It may have expired, been used up or deleted, or the password is wrong.';
 
 let owner: BrowserContext;
 let a: Page;
@@ -152,7 +152,7 @@ test('a text Send opens in a fresh browser; the key leaves the address bar', asy
 
 	// The owner's list counts the view; the server never saw the plaintext.
 	await reloadSends();
-	await expect(a.getByTestId('send-views').first()).toHaveText('Views: 1');
+	await expect(a.getByTestId('send-views').first()).toHaveText('1 view');
 	// The title, sealed for the owner, comes back after the reload.
 	await expect(a.getByTestId('send-row-title').first()).toHaveText(
 		'Marker-Title'
@@ -256,10 +256,10 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 
 	await reloadSends();
 	await expect(a.getByTestId('request-row-label')).toHaveText('Marker-Label');
-	await expect(a.getByTestId('request-pending')).toHaveText('2 waiting');
+	await expect(a.getByTestId('request-pending')).toHaveText('Take in 2');
 	await a.getByTestId('request-intake').click();
 	await expect(a.getByTestId('sends-notice')).toHaveText('Taken in: 2');
-	await expect(a.getByTestId('request-pending')).toHaveText('0 waiting');
+	await expect(a.getByTestId('request-pending')).toHaveText('Take in 0');
 	// Acknowledged: the server holds no submission any more.
 	const db = await connect();
 	try {
@@ -271,7 +271,7 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 		await db.end();
 	}
 
-	await a.getByRole('link', { name: 'Back to the vault' }).click();
+	await a.getByRole('link', { name: 'All items', exact: true }).click();
 	await row(a, 'Marker-Upload.bin').click();
 	await expect(a.getByTestId('attachment-name')).toHaveText([
 		'Marker-Upload.bin',

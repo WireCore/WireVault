@@ -59,19 +59,39 @@ test.afterAll(() => context.close());
 // transitions finished, or a switch of the colour scheme shows half done.
 async function shot(
 	board: string,
-	modes: readonly ('light' | 'dark')[] = ['light', 'dark']
+	modes: readonly ('light' | 'dark')[] = ['light', 'dark'],
+	target: Page = page
 ) {
-	await page.setViewportSize(sizeOf(board));
+	await target.setViewportSize(sizeOf(board));
 	for (const mode of modes) {
-		await page.emulateMedia({ colorScheme: mode });
-		await page.screenshot({
+		await target.emulateMedia({ colorScheme: mode });
+		await target.screenshot({
 			path: `${OUT}/${board}-${mode}.png`,
 			animations: 'disabled',
 		});
 		await reference(board, mode);
 	}
-	await page.emulateMedia({ colorScheme: 'light' });
+	await target.emulateMedia({ colorScheme: 'light' });
 }
+
+// The elements that reach past the window, for the message of a failure.
+const overflow = (target: Page) =>
+	target.evaluate(() =>
+		[...document.querySelectorAll('body *')]
+			.filter(
+				(e) => e.getBoundingClientRect().right > window.innerWidth + 1
+			)
+			.slice(0, 6)
+			.map(
+				(e) =>
+					`${e.tagName}.${String(e.className).slice(0, 60)}[${e.getAttribute('data-testid') ?? ''}]`
+			)
+	);
+// True when nothing is wider than the window, else the offenders.
+const fits = async (target: Page = page) =>
+	(await target.evaluate(
+		() => document.documentElement.scrollWidth <= window.innerWidth
+	)) || (await overflow(target));
 
 // The board file rendered on its own, offline: without the design tool's
 // `support.js` and the web fonts, so only an approximation (system fonts,
@@ -370,24 +390,6 @@ test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachme
 
 // 360 px: the chooser and the editor stay inside the window.
 test('the type chooser and the editor at 360 px', async () => {
-	// The elements that reach past the window, for the message of a failure.
-	const overflow = () =>
-		page.evaluate(() =>
-			[...document.querySelectorAll('body *')]
-				.filter(
-					(e) =>
-						e.getBoundingClientRect().right > window.innerWidth + 1
-				)
-				.slice(0, 6)
-				.map(
-					(e) =>
-						`${e.tagName}.${String(e.className).slice(0, 60)}[${e.getAttribute('data-testid') ?? ''}]`
-				)
-		);
-	const fits = async () =>
-		(await page.evaluate(
-			() => document.documentElement.scrollWidth <= window.innerWidth
-		)) || (await overflow());
 	await page.setViewportSize({ width: 360, height: 780 });
 	await page.getByTestId('new-item').click();
 	await expect(page.getByTestId('type-chooser')).toBeVisible();
@@ -470,7 +472,7 @@ test('the pages of the sidebar', async () => {
 	for (const [link, board] of [
 		['Sicherheitsbericht', 'Sicherheit'],
 		['Send', 'Send-leer'],
-		['Notfallzugriff', 'Notfallzugriff'],
+		['Notfallzugriff', 'Notfallzugriff-leer'],
 		['Einstellungen', 'Einstellungen'],
 		['Verwaltung', 'Verwaltung'],
 		['Organisationen', 'Organisationen'],
@@ -488,6 +490,132 @@ test('the pages of the sidebar', async () => {
 	await shot('Organisation');
 	await page.goBack();
 	await back();
+});
+
+// Sharing, Send and requests: an org vault with an item to share, Sends and
+// a request on the Send page, and the public pages of their links (a
+// browser without a session, like the recipient's).
+test('sharing, Send, requests and their public pages', async () => {
+	await page.locator('[data-testid^="vault-new-"]').click();
+	await page.getByTestId('vault-name').fill('Buchhaltung');
+	await page.getByTestId('vault-submit').click();
+	await page
+		.getByTestId(/^group-(?!private)/)
+		.getByRole('button', { name: /Buchhaltung/ })
+		.click();
+	await page.getByTestId('new-item').click();
+	await page.getByTestId('type-login').click();
+	await page.getByTestId('title').fill('GitHub');
+	await page.getByTestId('save').click();
+	await expect(page.getByTestId('item-detail')).toBeVisible();
+	await page.getByTestId('item-share').click();
+	await expect(page.getByTestId('item-share-role')).toBeVisible();
+	await shot('Eintrag-teilen');
+	await page.keyboard.press('Escape');
+	await page.getByTestId('vault-share').click();
+	await expect(page.getByTestId('share-role')).toBeVisible();
+	await shot('Tresor-teilen');
+	await page.keyboard.press('Escape');
+
+	// A Send with a password, whose link the board shows once.
+	await navLink('Send').click();
+	await page.getByTestId('send-new').click();
+	await page.getByTestId('send-title').fill('VPN-Zugang für Hafenkontor');
+	await page
+		.getByTestId('send-text')
+		.fill('Benutzer: hafenkontor-gast\nPasswort: Moos-Anker-Fjord-28');
+	await page.getByTestId('send-max-views').fill('3');
+	await page.getByTestId('send-password').fill('Schick-es-anders-91');
+	await shot('Neuer-Send', ['light']);
+	await page.getByTestId('send-create').click();
+	await expect(page.getByTestId('send-link')).toBeVisible();
+	await shot('Send-Link');
+	const locked = (await page.getByTestId('send-link').textContent()) ?? '';
+	await page.getByTestId('send-link-done').click();
+	// One without, which the recipient opens.
+	await page.getByTestId('send-new').click();
+	await page.getByTestId('send-title').fill('WLAN für Gäste');
+	await page.getByTestId('send-text').fill('nordlicht-gast / Lotse-Fjord-77');
+	await page.getByTestId('send-create').click();
+	const open = (await page.getByTestId('send-link').textContent()) ?? '';
+	await page.getByTestId('send-link-done').click();
+	// A request into the org vault.
+	await page.getByTestId('request-new').click();
+	await page.getByTestId('request-label').fill('Zertifikat von Hafenkontor');
+	await page.getByTestId('request-max').fill('3');
+	await shot('Anfrage-neu');
+	await page.getByTestId('request-create').click();
+	const request = (await page.getByTestId('send-link').textContent()) ?? '';
+	await page.getByTestId('send-link-done').click();
+	await expect(page.getByTestId('send-row')).toHaveCount(2);
+	await shot('Send');
+
+	// The public pages, in German like the others.
+	const guest = await page
+		.context()
+		.browser()!
+		.newContext({ locale: 'de-DE' });
+	const pub = await guest.newPage();
+	await pub.goto(locked);
+	await expect(pub.getByTestId('send-open')).toBeVisible();
+	await shot('Send-Passwort', ['light', 'dark'], pub);
+	await pub.goto(open);
+	await pub.getByTestId('send-open').click();
+	await expect(pub.getByTestId('send-text')).toBeVisible();
+	await shot('Send-oeffentlich', ['light', 'dark'], pub);
+	// No bar wider than the window, nor in the dark.
+	await pub.setViewportSize({ width: 360, height: 780 });
+	expect(await fits(pub)).toBe(true);
+	for (const mode of ['light', 'dark'] as const) {
+		await pub.emulateMedia({ colorScheme: mode });
+		await pub.screenshot({
+			path: `${OUT}/Send-oeffentlich-360-${mode}.png`,
+			animations: 'disabled',
+		});
+	}
+	await pub.goto(request);
+	await pub.getByTestId('request-mode').getByText('Datei').click();
+	await pub.getByTestId('request-file').setInputFiles({
+		name: 'hafenkontor-zertifikat.p12',
+		mimeType: 'application/octet-stream',
+		buffer: Buffer.alloc(4096, 7),
+	});
+	await expect(pub.getByText('hafenkontor-zertifikat.p12')).toBeVisible();
+	expect(await fits(pub)).toBe(true);
+	await shot('Anfrage-oeffentlich', ['light', 'dark'], pub);
+	// An unknown link: the neutral page.
+	await pub.goto(
+		`/s/${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}#${'A'.repeat(43)}`
+	);
+	await expect(pub.getByTestId('send-error')).toBeVisible();
+	await shot('Send-abgelaufen', ['light', 'dark'], pub);
+	await guest.close();
+
+	// The share dialog stays inside a 360 px window.
+	await navLink('Alle Einträge').click();
+	await page
+		.getByTestId(/^group-(?!private)/)
+		.getByRole('button', { name: /Buchhaltung/ })
+		.click();
+	await page.setViewportSize({ width: 360, height: 780 });
+	await page.getByTestId('vault-share').click();
+	await expect(page.getByTestId('share-role')).toBeVisible();
+	const box = await page.getByRole('dialog').boundingBox();
+	expect(box!.x).toBeGreaterThanOrEqual(0);
+	expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+	expect(await fits()).toBe(true);
+	await page.screenshot({
+		path: `${OUT}/Tresor-teilen-360-light.png`,
+		animations: 'disabled',
+	});
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await page.screenshot({
+		path: `${OUT}/Tresor-teilen-360-dark.png`,
+		animations: 'disabled',
+	});
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.keyboard.press('Escape');
+	await page.setViewportSize({ width: 1440, height: 900 });
 });
 
 test('the frame at 360 px: the sidebar folds into a drawer', async () => {

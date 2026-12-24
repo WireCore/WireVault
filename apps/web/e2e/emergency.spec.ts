@@ -108,6 +108,24 @@ async function expectMails(seen: string[], expected: string[]) {
 		.toEqual([...expected].sort());
 }
 
+// The board's screen for the design run (Phase 7), light and dark at the
+// board's size, into the folder of `npm run design:shots`. This spec speaks
+// English, so these three shots do too. Chromium only.
+async function designShot(page: Page, board: string) {
+	if (test.info().project.name !== 'chromium') return;
+	const size = page.viewportSize();
+	await page.setViewportSize({ width: 1440, height: 900 });
+	for (const mode of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme: mode });
+		await page.screenshot({
+			path: `test-results/design/${board}-${mode}.png`,
+			animations: 'disabled',
+		});
+	}
+	await page.emulateMedia({ colorScheme: 'light' });
+	if (size) await page.setViewportSize(size);
+}
+
 // The vault on the mail server (a page load locks it), then the emergency
 // page through the sidebar.
 async function openEmergency(page: Page, password = MASTER_PASSWORD) {
@@ -255,7 +273,12 @@ test("A invites B to view; B accepts; nothing goes out before A confirms B's fin
 
 	seen = await seenMails();
 	await openEmergency(a);
-	await contact(a, GUEST).getByTestId('contact-reject').click();
+	await expect(a.getByTestId(`contact-request-${GUEST}`)).toBeVisible();
+	await designShot(a, 'Notfallzugriff');
+	await a
+		.getByTestId(`contact-request-${GUEST}`)
+		.getByTestId('contact-reject')
+		.click();
 	await expect(contact(a, GUEST).getByTestId('contact-state')).toHaveText(
 		'rejected'
 	);
@@ -305,6 +328,7 @@ test("B asks again, the wait ends, and B reads A's private vault read only, apar
 		.filter({ hasText: PRIVATE_ITEM })
 		.click();
 	await expect(b.getByTestId('item-detail')).toContainText(PRIVATE_ITEM);
+	await designShot(b, 'Notfall-lesen');
 	for (const id of [
 		'edit',
 		'trash',
@@ -333,7 +357,8 @@ test("A ends B's access: B's sync has no vault of A's any more and the attachmen
 
 	const seen = await seenMails();
 	await openEmergency(a);
-	await contact(a, GUEST).getByTestId('contact-revoke').click();
+	await contact(a, GUEST).getByTestId('contact-more').click();
+	await a.getByRole('menuitem', { name: 'End', exact: true }).click();
 	await confirmDialog(a);
 	await expect(contact(a, GUEST).getByTestId('contact-state')).toHaveText(
 		'ended'
@@ -392,11 +417,14 @@ test("C takes over after the wait: the old master password no longer unlocks A, 
 	await expect(c).toHaveURL(/\/unlock$/);
 	const seen = await seenMails();
 	await openEmergency(c);
+	await trusted(c).getByTestId('trusted-takeover').click();
 	const form = c.getByTestId('takeover-form');
 	await form
 		.getByLabel('New master password', { exact: true })
 		.fill(NEW_MASTER_PASSWORD);
 	await form.getByLabel('Repeat master password').fill(NEW_MASTER_PASSWORD);
+	await form.getByText('I understand').click();
+	await designShot(c, 'Konto-uebernehmen');
 	await form.getByTestId('takeover-submit').click();
 	await confirmDialog(c);
 	await reauthIfAsked(c, c.getByTestId('emergency-takeover-done'));

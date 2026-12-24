@@ -117,11 +117,23 @@ function mountView(component: unknown = EmergencyView, props = {}) {
 				createI18n({ legacy: false, locale: 'en', messages: { en } }),
 			],
 			stubs: {
+				// The frame needs the app's stores; the page is under test.
+				AppFrame: { template: '<div><slot /></div>' },
 				ReauthPrompt: { template: '<div data-testid="reauth" />' },
 			},
 		},
 	});
 }
+
+// The takeover screen of a granted takeover contact; `n`: which one.
+async function openTakeover(w: ReturnType<typeof mountView>, n = 0) {
+	await w.findAll('[data-testid=trusted-takeover]').at(n)!.trigger('click');
+	await flushPromises();
+	return w.get('[data-testid=takeover-form]');
+}
+// "I understand" on that screen.
+const understand = (w: ReturnType<typeof mountView>) =>
+	w.get('[data-testid=takeover-understood]').trigger('click');
 
 let emergency: ReturnType<typeof useEmergencyStore>;
 beforeEach(() => {
@@ -206,21 +218,27 @@ test('a request shows the wait left; reject at once, approve early and end only 
 		'access requested'
 	);
 	expect(row.text()).toContain('3 days left');
-	await row.get('[data-testid=contact-reject]').trigger('click');
+	// The banner at the top has the two answers to a request.
+	const banner = w.get('[data-testid="contact-request-bo@x.y"]');
+	await banner.get('[data-testid=contact-reject]').trigger('click');
 	await flushPromises();
 	expect(reject).toHaveBeenCalledWith('c1');
 
 	ui.confirm.mockResolvedValueOnce(false);
-	await row.get('[data-testid=contact-approve]').trigger('click');
+	await banner.get('[data-testid=contact-approve]').trigger('click');
 	await flushPromises();
 	expect(approve).not.toHaveBeenCalled();
 	ui.confirm.mockResolvedValueOnce(true);
-	await row.get('[data-testid=contact-approve]').trigger('click');
+	await banner.get('[data-testid=contact-approve]').trigger('click');
 	await flushPromises();
 	expect(approve).toHaveBeenCalledWith('c1');
 
 	ui.confirm.mockResolvedValueOnce(true);
-	await row.get('[data-testid=contact-revoke]').trigger('click');
+	await row.get('[data-testid=contact-more]').trigger('click');
+	await flushPromises();
+	[...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+		.find((e) => e.textContent?.includes(en.emergency.revoke))!
+		.click();
 	await flushPromises();
 	expect(end).toHaveBeenCalledWith('c1');
 });
@@ -282,7 +300,7 @@ test('a granted takeover asks to confirm, sets the new master password, asks for
 	ui.confirm.mockResolvedValue(true);
 	const w = mountView();
 	await flushPromises();
-	const form = w.get('[data-testid=takeover-form]');
+	const form = await openTakeover(w);
 	const [password, repeat] = form.findAll('input');
 	await password.setValue('New-Pw!x7Qz9Lm2Xv');
 	await repeat.setValue('different');
@@ -294,6 +312,7 @@ test('a granted takeover asks to confirm, sets the new master password, asks for
 	);
 
 	await repeat.setValue('New-Pw!x7Qz9Lm2Xv');
+	await understand(w);
 	await form.trigger('submit');
 	await flushPromises();
 	expect(takeover).toHaveBeenCalledWith('t1', 'New-Pw!x7Qz9Lm2Xv');
@@ -311,9 +330,10 @@ test('a corrupted new password wrap is reported and nothing claims success', asy
 	ui.confirm.mockResolvedValue(true);
 	const w = mountView();
 	await flushPromises();
-	const form = w.get('[data-testid=takeover-form]');
-	for (const input of form.findAll('input'))
+	const form = await openTakeover(w);
+	for (const input of form.findAll('input[type=password]'))
 		await input.setValue('New-Pw!x7Qz9Lm2Xv');
+	await understand(w);
 	await form.trigger('submit');
 	await flushPromises();
 	expect(w.get('[data-testid=emergency-error]').text()).toBe(
@@ -330,9 +350,10 @@ test('after a takeover the page says the orgs need their recovery and the login 
 	ui.confirm.mockResolvedValue(true);
 	const w = mountView();
 	await flushPromises();
-	const form = w.get('[data-testid=takeover-form]');
-	for (const input of form.findAll('input'))
+	const form = await openTakeover(w);
+	for (const input of form.findAll('input[type=password]'))
 		await input.setValue('New-Pw!x7Qz9Lm2Xv');
+	await understand(w);
 	await form.trigger('submit');
 	await flushPromises();
 	const done = w.get('[data-testid=emergency-takeover-done]').text();
@@ -346,6 +367,7 @@ test('the desktop app leaves the takeover to the web app', async () => {
 	emergency.trusted = [trusted()];
 	const w = mountView();
 	await flushPromises();
+	expect(w.find('[data-testid=trusted-takeover]').exists()).toBe(false);
 	expect(w.find('[data-testid=takeover-form]').exists()).toBe(false);
 	expect(w.get('[data-testid=open-web-app]').text()).toBe(
 		en.emergency.takeoverDesktop
@@ -535,10 +557,28 @@ test('for others: a hint while the owner has not sent keys, a notice when the ke
 	expect(w.get('[data-testid=trusted-outdated]').text()).toBe(
 		en.emergency.keysOutdated.replace('{name}', 'Ann')
 	);
-	const forms = w.findAll('[data-testid=takeover-form]');
-	expect(forms).toHaveLength(2);
-	await forms[0].findAll('input')[0].setValue('only here');
-	expect(
-		(forms[1].findAll('input')[0].element as HTMLInputElement).value
-	).toBe('');
+	// One screen per takeover: what is typed for one is not in the other.
+	const [first, second] = w.findAll('[data-testid=trusted-takeover]');
+	expect(second).toBeDefined();
+	const form = await openTakeover(w, 0);
+	await form.findAll('input')[0].setValue('only here');
+	await w.get('[data-testid=takeover-cancel]').trigger('click');
+	await flushPromises();
+	expect(first.exists()).toBe(true);
+	const other = await openTakeover(w, 1);
+	expect((other.findAll('input')[0].element as HTMLInputElement).value).toBe(
+		''
+	);
+});
+
+test('the takeover button stays off until "I understand" is ticked', async () => {
+	emergency.trusted = [trusted()];
+	const w = mountView();
+	await flushPromises();
+	await openTakeover(w);
+	const submit = () => w.get('[data-testid=takeover-submit]');
+	expect(submit().attributes('disabled')).toBeDefined();
+	await understand(w);
+	await flushPromises();
+	expect(submit().attributes('disabled')).toBeUndefined();
 });

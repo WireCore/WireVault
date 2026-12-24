@@ -1,10 +1,10 @@
 <script setup lang="ts">
-	import { ref, watch } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Link } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
-		Checkbox,
 		Dialog,
 		DialogContent,
 		Input,
@@ -12,17 +12,21 @@
 		Progress,
 		SegmentedControl,
 		SegmentedControlItem,
+		Switch,
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
 	import { MAX_DAYS, MAX_TITLE_CHARS } from '@wirevault/client/lib/sendApi';
 	import { useSendsStore } from '@wirevault/client/stores/sends';
 	import { formatBytes } from '@wirevault/ui/attachments';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import FilePick from '../../send/FilePick.vue';
 
 	// A new Send: a text or a file, how long and how often it can be
 	// opened, an optional password. Emits the link once it is uploaded.
 	const open = defineModel<boolean>('open', { required: true });
-	const emit = defineEmits<{ created: [link: string] }>();
+	const emit = defineEmits<{
+		created: [link: string, details: { label: string; value: string }[]];
+	}>();
 	const { t, locale } = useI18n();
 	const errorText = useErrorText();
 	const sends = useSendsStore();
@@ -37,6 +41,9 @@
 	const hideSender = ref(false);
 	const error = ref('');
 	const share = ref<number | null>(null);
+	const fileHint = computed(() =>
+		file.value ? formatBytes(file.value.size, locale.value) : ''
+	);
 
 	watch(open, (now) => {
 		if (!now) return;
@@ -81,8 +88,35 @@
 				},
 				(done) => (share.value = done)
 			);
+			const until = new Date(
+				Date.now() + d * 86_400_000
+			).toLocaleDateString(locale.value);
 			open.value = false;
-			emit('created', link);
+			emit('created', link, [
+				...(title.value.trim()
+					? [
+							{
+								label: t('send.detailTitle'),
+								value: title.value.trim(),
+							},
+						]
+					: []),
+				{
+					label: t('send.detailAvailable'),
+					value: views
+						? t('send.availableUntilMax', {
+								date: until,
+								max: views,
+							})
+						: t('send.expires', { date: until }),
+				},
+				{
+					label: t('send.detailPassword'),
+					value: t(
+						password.value ? 'send.passwordYes' : 'send.passwordNo'
+					),
+				},
+			]);
 		} catch (e) {
 			const limit = (e as { limit?: number } | null)?.limit;
 			error.value =
@@ -102,22 +136,23 @@
 <template>
 	<Dialog v-model:open="open">
 		<DialogContent :title="t('send.newSend')">
-			<form class="flex flex-col gap-3" @submit.prevent="submit">
+			<form class="flex flex-col gap-4" @submit.prevent="submit">
 				<SegmentedControl
 					v-model="mode"
 					required
 					:label="t('send.mode')"
 					data-testid="send-mode"
+					class="w-full"
 				>
-					<SegmentedControlItem value="text">{{
+					<SegmentedControlItem value="text" class="flex-1">{{
 						t('send.kindText')
 					}}</SegmentedControlItem>
-					<SegmentedControlItem value="file">{{
+					<SegmentedControlItem value="file" class="flex-1">{{
 						t('send.kindFile')
 					}}</SegmentedControlItem>
 				</SegmentedControl>
-				<label class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
+				<label class="flex flex-col gap-1.5">
+					<span class="text-[13px] font-medium">{{
 						t('send.sendTitle')
 					}}</span>
 					<Input
@@ -126,72 +161,67 @@
 						data-testid="send-title"
 					/>
 				</label>
-				<label v-if="mode === 'text'" class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
+				<label v-if="mode === 'text'" class="flex flex-col gap-1.5">
+					<span class="text-[13px] font-medium">{{
 						t('send.text')
 					}}</span>
 					<Textarea
 						v-model="text"
 						data-testid="send-text"
-						:rows="6"
+						:rows="4"
 					/>
 				</label>
-				<label v-else class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
-						t('send.file')
-					}}</span>
-					<input
-						type="file"
-						data-testid="send-file"
-						@change="
-							file =
-								($event.target as HTMLInputElement)
-									.files?.[0] ?? null
-						"
-					/>
-				</label>
-				<label class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
-						t('send.days')
-					}}</span>
-					<Input
-						v-model="days"
-						type="number"
-						min="1"
-						:max="MAX_DAYS"
-						required
-						data-testid="send-days"
-					/>
-				</label>
-				<label class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
-						t('send.maxViews')
-					}}</span>
-					<Input
-						v-model="maxViews"
-						type="number"
-						min="1"
-						max="1000"
-						data-testid="send-max-views"
-					/>
-				</label>
-				<label class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
+				<FilePick
+					v-else
+					v-model="file"
+					testid="send-file"
+					:prompt="t('send.pickFile')"
+					:other="t('send.otherFile')"
+					:hint="fileHint"
+				/>
+				<div class="grid gap-4 sm:grid-cols-2">
+					<label class="flex min-w-0 flex-col gap-1.5">
+						<span class="text-[13px] font-medium">{{
+							t('send.days')
+						}}</span>
+						<Input
+							v-model="days"
+							type="number"
+							min="1"
+							:max="MAX_DAYS"
+							required
+							data-testid="send-days"
+						/>
+					</label>
+					<label class="flex min-w-0 flex-col gap-1.5">
+						<span class="text-[13px] font-medium">{{
+							t('send.maxViews')
+						}}</span>
+						<Input
+							v-model="maxViews"
+							type="number"
+							min="1"
+							max="1000"
+							data-testid="send-max-views"
+						/>
+					</label>
+				</div>
+				<label class="flex flex-col gap-1.5">
+					<span class="text-[13px] font-medium">{{
 						t('send.password')
 					}}</span>
 					<PasswordInput
 						v-model="password"
 						autocomplete="new-password"
+						:placeholder="t('send.passwordPlaceholder')"
 						data-testid="send-password"
 					/>
 				</label>
-				<label class="flex items-center gap-2">
-					<Checkbox
-						v-model:checked="hideSender"
-						data-testid="send-hide-sender"
-					/>
-					<span>{{ t('send.hideSender') }}</span>
-				</label>
+				<Switch
+					v-model:checked="hideSender"
+					data-testid="send-hide-sender"
+					>{{ t('send.hideSender') }}</Switch
+				>
 				<Alert v-if="error" status="danger" data-testid="send-error">{{
 					error
 				}}</Alert>
@@ -200,10 +230,14 @@
 					:label="t('send.sealing')"
 					:value="Math.round(share * 100)"
 				/>
+				<span class="text-[13px] leading-normal text-muted">{{
+					t('send.linkOnce')
+				}}</span>
 				<button type="submit" class="hidden" />
 			</form>
 			<template #footer>
 				<Button
+					:leading-icon="Link"
 					data-testid="send-create"
 					:disabled="share !== null"
 					@click="submit"
