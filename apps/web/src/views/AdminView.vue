@@ -1,24 +1,26 @@
 <script setup lang="ts">
 	import { onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { useRouter } from 'vue-router';
 	import {
 		Alert,
+		Avatar,
+		Badge,
 		Button,
-		Checkbox,
 		CopyButton,
 		Field,
 		Input,
+		Switch,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
+	import SettingsCard from '../components/settings/SettingsCard.vue';
+	import SettingsFrame from '../components/settings/SettingsFrame.vue';
 	import SiemWebhooks from '../components/settings/SiemWebhooks.vue';
 	import * as adminApi from '@wirevault/client/lib/adminApi';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const { t, locale } = useI18n();
-	const router = useRouter();
 	const session = useSessionStore();
 
 	const users = ref<adminApi.AdminUser[]>([]);
@@ -157,16 +159,7 @@
 </script>
 
 <template>
-	<main class="mx-auto flex max-w-3xl flex-col gap-8 p-6">
-		<header class="flex items-center justify-between">
-			<h1 class="text-xl font-semibold">{{ t('admin.title') }}</h1>
-			<Button
-				variant="secondary"
-				@click="router.push({ name: 'home' })"
-				>{{ t('admin.back') }}</Button
-			>
-		</header>
-
+	<SettingsFrame current="admin" :subtitle="t('admin.subtitle')">
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 		<ReauthPrompt
 			v-if="pending"
@@ -174,19 +167,170 @@
 			@cancel="pending = null"
 		/>
 
-		<section class="flex flex-col gap-2">
-			<Checkbox
-				:key="toggleKey"
-				:checked="!!session.instance?.require2fa"
-				@update:checked="setRequire(!!$event)"
-				>{{ t('admin.require2fa') }}</Checkbox
-			>
-			<p>{{ t('admin.require2faHint') }}</p>
-		</section>
+		<SettingsCard :title="t('admin.users')">
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead>
+						<tr class="text-[13px] text-muted">
+							<th class="py-2 pe-3 font-medium">
+								{{ t('admin.account') }}
+							</th>
+							<th class="py-2 pe-3 font-medium">
+								{{ t('admin.role') }}
+							</th>
+							<th class="py-2 pe-3 font-medium">
+								{{ t('admin.keys') }}
+							</th>
+							<th class="py-2 pe-3 font-medium">
+								{{ t('admin.twoFactor') }}
+							</th>
+							<th class="py-2"></th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr
+							v-for="user in users"
+							:key="user.id"
+							class="border-t border-line"
+						>
+							<td class="py-2.5 pe-3">
+								<span class="flex min-w-0 items-center gap-3">
+									<Avatar :name="user.email" />
+									<span class="break-all">{{
+										user.email
+									}}</span>
+								</span>
+							</td>
+							<td class="py-2.5 pe-3">
+								{{
+									user.instanceRole === 'admin'
+										? t('admin.roleAdmin')
+										: t('admin.roleUser')
+								}}
+							</td>
+							<td class="py-2.5 pe-3" data-testid="has-keys">
+								{{
+									user.hasKeys
+										? t('admin.yes')
+										: t('admin.no')
+								}}
+							</td>
+							<td class="py-2.5 pe-3" data-testid="two-factor">
+								<Badge
+									:variant="
+										user.twoFactor ? 'success' : 'warn'
+									"
+									>{{
+										user.twoFactor
+											? t('admin.on')
+											: t('admin.missing')
+									}}</Badge
+								>
+							</td>
+							<td class="py-2.5">
+								<span class="flex flex-wrap justify-end gap-2">
+									<Button
+										size="sm"
+										variant="secondary"
+										@click="createReset(user)"
+										>{{ t('admin.resetLink') }}</Button
+									>
+									<Button
+										v-if="user.id !== session.user?.id"
+										size="sm"
+										variant="secondary"
+										@click="reset2fa(user)"
+										>{{ t('admin.reset2fa') }}</Button
+									>
+								</span>
+							</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+			<div v-if="reset" class="flex flex-col gap-2">
+				<Alert status="warn">{{ t('admin.resetHint') }}</Alert>
+				<Alert v-if="reset.mailed" status="success">{{
+					t('admin.resetSent')
+				}}</Alert>
+				<template v-else>
+					<p class="m-0">
+						{{ t('admin.resetFor', { email: reset.email }) }}
+					</p>
+					<CopyButton :value="reset.link" show-value />
+				</template>
+			</div>
+		</SettingsCard>
 
-		<section v-if="limitMax" class="flex flex-col gap-4">
-			<h2 class="text-lg font-semibold">{{ t('admin.storageTitle') }}</h2>
-			<p>{{ t('admin.storageHint') }}</p>
+		<SettingsCard :title="t('admin.inviteTitle')">
+			<form
+				data-testid="invite-form"
+				class="flex flex-col gap-4"
+				@submit.prevent="createInvite"
+			>
+				<Field :label="t('admin.inviteEmail')">
+					<Input v-model="email" type="email" autocomplete="off" />
+				</Field>
+				<div>
+					<Button type="submit" :loading="busy">{{
+						t('admin.inviteSubmit')
+					}}</Button>
+				</div>
+			</form>
+			<div v-if="invite" class="flex flex-col gap-2">
+				<Alert v-if="invite.mailed" status="success">{{
+					t('admin.inviteSent')
+				}}</Alert>
+				<template v-else>
+					<p class="m-0">{{ t('admin.inviteLink') }}</p>
+					<CopyButton :value="invite.link" show-value />
+				</template>
+			</div>
+			<h3 class="m-0 mt-2 font-semibold">{{ t('admin.openInvites') }}</h3>
+			<p v-if="!invites.length" class="m-0 text-muted">
+				{{ t('admin.noInvites') }}
+			</p>
+			<ul v-else class="m-0 flex list-none flex-col gap-2 p-0">
+				<li
+					v-for="item in invites"
+					:key="item.id"
+					class="flex flex-wrap items-center justify-between gap-2"
+				>
+					<span class="min-w-0 break-all"
+						>{{ item.email ?? t('admin.anyone') }},
+						{{
+							t('admin.expires', {
+								date: new Date(item.expiresAt).toLocaleString(),
+							})
+						}}</span
+					>
+					<Button
+						size="sm"
+						variant="secondary"
+						@click="revoke(item.id)"
+						>{{ t('admin.revoke') }}</Button
+					>
+				</li>
+			</ul>
+		</SettingsCard>
+
+		<SettingsCard :title="t('admin.instance')">
+			<div class="flex flex-col gap-1">
+				<Switch
+					:key="toggleKey"
+					:checked="!!session.instance?.require2fa"
+					@update:checked="setRequire(!!$event)"
+					>{{ t('admin.require2fa') }}</Switch
+				>
+				<p class="m-0 text-muted">{{ t('admin.require2faHint') }}</p>
+			</div>
+		</SettingsCard>
+
+		<SettingsCard
+			v-if="limitMax"
+			:title="t('admin.storageTitle')"
+			:hint="t('admin.storageHint')"
+		>
 			<form
 				data-testid="storage-form"
 				class="flex flex-col gap-4"
@@ -209,14 +353,16 @@
 						:max="limitMax[name] / MiB"
 					/>
 				</Field>
-				<Button type="submit" :loading="busy">{{
-					t('admin.storageSave')
-				}}</Button>
+				<div>
+					<Button type="submit" :loading="busy">{{
+						t('admin.storageSave')
+					}}</Button>
+				</div>
 			</form>
 			<Alert v-if="limitsSaved" status="success">{{
 				t('admin.storageSaved')
 			}}</Alert>
-			<p v-if="sweep" data-testid="storage-sweep">
+			<p v-if="sweep" class="m-0 text-muted" data-testid="storage-sweep">
 				{{
 					sweep.at
 						? t('admin.sweepAt', {
@@ -231,109 +377,8 @@
 				data-testid="storage-missing"
 				>{{ t('admin.sweepMissing', { n: sweep.missingFiles }) }}</Alert
 			>
-		</section>
+		</SettingsCard>
 
-		<section class="flex flex-col gap-4">
-			<h2 class="text-lg font-semibold">{{ t('admin.users') }}</h2>
-			<table class="w-full text-left">
-				<thead>
-					<tr>
-						<th>{{ t('admin.email') }}</th>
-						<th>{{ t('admin.role') }}</th>
-						<th>{{ t('admin.keys') }}</th>
-						<th>{{ t('admin.twoFactor') }}</th>
-						<th></th>
-					</tr>
-				</thead>
-				<tbody>
-					<tr v-for="user in users" :key="user.id">
-						<td>{{ user.email }}</td>
-						<td>{{ user.instanceRole }}</td>
-						<td data-testid="has-keys">
-							{{ user.hasKeys ? t('admin.yes') : t('admin.no') }}
-						</td>
-						<td data-testid="two-factor">
-							{{
-								user.twoFactor ? t('admin.yes') : t('admin.no')
-							}}
-						</td>
-						<td class="flex gap-2">
-							<Button
-								variant="secondary"
-								@click="createReset(user)"
-								>{{ t('admin.resetLink') }}</Button
-							>
-							<Button
-								v-if="user.id !== session.user?.id"
-								variant="secondary"
-								@click="reset2fa(user)"
-								>{{ t('admin.reset2fa') }}</Button
-							>
-						</td>
-					</tr>
-				</tbody>
-			</table>
-			<div v-if="reset" class="flex flex-col gap-2">
-				<Alert status="warn">{{ t('admin.resetHint') }}</Alert>
-				<Alert v-if="reset.mailed" status="success">{{
-					t('admin.resetSent')
-				}}</Alert>
-				<template v-else>
-					<p>{{ t('admin.resetFor', { email: reset.email }) }}</p>
-					<CopyButton :value="reset.link" show-value />
-				</template>
-			</div>
-		</section>
-
-		<section class="flex flex-col gap-4">
-			<h2 class="text-lg font-semibold">{{ t('admin.inviteTitle') }}</h2>
-			<form
-				data-testid="invite-form"
-				class="flex flex-col gap-4"
-				@submit.prevent="createInvite"
-			>
-				<Field :label="t('admin.inviteEmail')">
-					<Input v-model="email" type="email" autocomplete="off" />
-				</Field>
-				<Button type="submit" :loading="busy">{{
-					t('admin.inviteSubmit')
-				}}</Button>
-			</form>
-			<div v-if="invite" class="flex flex-col gap-2">
-				<Alert v-if="invite.mailed" status="success">{{
-					t('admin.inviteSent')
-				}}</Alert>
-				<template v-else>
-					<p>{{ t('admin.inviteLink') }}</p>
-					<CopyButton :value="invite.link" show-value />
-				</template>
-			</div>
-		</section>
-
-		<section class="flex flex-col gap-4">
-			<h2 class="text-lg font-semibold">{{ t('admin.openInvites') }}</h2>
-			<p v-if="!invites.length">{{ t('admin.noInvites') }}</p>
-			<ul v-else class="flex flex-col gap-2">
-				<li
-					v-for="item in invites"
-					:key="item.id"
-					class="flex items-center justify-between gap-2"
-				>
-					<span
-						>{{ item.email ?? t('admin.anyone') }},
-						{{
-							t('admin.expires', {
-								date: new Date(item.expiresAt).toLocaleString(),
-							})
-						}}</span
-					>
-					<Button variant="secondary" @click="revoke(item.id)">{{
-						t('admin.revoke')
-					}}</Button>
-				</li>
-			</ul>
-		</section>
-
-		<SiemWebhooks />
-	</main>
+		<SettingsCard><SiemWebhooks /></SettingsCard>
+	</SettingsFrame>
 </template>

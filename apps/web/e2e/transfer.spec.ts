@@ -73,7 +73,7 @@ test.afterAll(async () => {
 
 // The file picker is gone after an import: open the page again.
 async function again(page: Page) {
-	await page.getByRole('link', { name: 'Back to the vault' }).click();
+	await link(page, 'All items').click();
 	await toTransfer(page);
 }
 
@@ -183,7 +183,7 @@ test('CSV export warns first and is Bitwarden-shaped', async () => {
 });
 
 test('import the encrypted export into a fresh account: everything is the same', async () => {
-	await admin.getByRole('link', { name: 'Back to the vault' }).click();
+	await link(admin, 'All items').click();
 	await admin.getByRole('link', { name: 'Administration' }).click();
 	await admin.getByTestId('invite-form').getByRole('button').click();
 	const invite = (
@@ -206,7 +206,7 @@ test('import the encrypted export into a fresh account: everything is the same',
 	await shot(guest, 'import-preview');
 	await runImport(guest);
 
-	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await link(guest, 'All items').click();
 	await expect(row(guest, TITLE)).toBeVisible();
 	await row(guest, TITLE).click();
 	await expect(guest.getByTestId('field-username')).toContainText(USER_2);
@@ -260,7 +260,7 @@ test('import a Bitwarden JSON, the protected one with a wrong and the right pass
 	).toBeVisible();
 	await shot(guest, 'import-mapping');
 
-	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await link(guest, 'All items').click();
 	for (const title of [/^Mail\b/, /^Example\b/])
 		await expect(
 			list(guest).getByRole('link', { name: title })
@@ -279,7 +279,7 @@ test('import a 1Password 1PUX: items, folders, files and the report', async () =
 	await expect(report).toContainText('15 items imported');
 	await expect(report).toContainText('A passkey was not imported');
 	await shot(guest, 'import-1pux-report');
-	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await link(guest, 'All items').click();
 	await expect(
 		guest.getByRole('treeitem', { name: 'Personal' })
 	).toBeVisible();
@@ -307,7 +307,7 @@ test('import a KeePass KDBX 4 with a password: items, folders, an attachment and
 	await expect(guest.getByTestId('import-done')).toContainText(
 		'A passkey was not imported'
 	);
-	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await link(guest, 'All items').click();
 	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
 	// The 1PUX has a GitLab login, too: its file is report.txt.
 	await expect(row(guest, 'GitLab')).toHaveCount(2);
@@ -340,7 +340,7 @@ test('import a KeePass KDBX 4 with a password and a key file', async () => {
 	await expect(guest.getByTestId('import-done')).toContainText(
 		'A passkey was not imported'
 	);
-	await guest.getByRole('link', { name: 'Back to the vault' }).click();
+	await link(guest, 'All items').click();
 	await expect(row(guest, 'GitLab')).toHaveCount(3);
 });
 

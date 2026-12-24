@@ -14,6 +14,8 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	signOutViaMenu,
+	link,
 } from './helpers';
 
 // Two-factor sign-in end to end. The passkey flow (Chromium only, virtual
@@ -68,10 +70,7 @@ async function enableTotp(page: Page, loginPassword: string) {
 }
 
 async function signOut(page: Page) {
-	const out = page.getByRole('button', { name: 'Sign out' });
-	if (!(await out.isVisible()))
-		await page.getByRole('link', { name: 'Settings' }).click();
-	await out.click();
+	await signOutViaMenu(page);
 	await expect(page).toHaveURL(/\/login$/);
 }
 
@@ -134,7 +133,7 @@ test('required 2FA: admin turns it on, a new account is led to the setup and loc
 	// The visible label takes the click, the input itself is covered.
 	await page.getByText('Require two-factor sign-in for everyone').click();
 	await expect(
-		page.getByRole('checkbox', { name: /Require two-factor sign-in/ })
+		page.getByRole('switch', { name: /Require two-factor sign-in/ })
 	).toBeChecked();
 	await page.getByTestId('invite-form').getByRole('button').click();
 	inviteLink = (
@@ -169,16 +168,16 @@ test('required 2FA: admin turns it on, a new account is led to the setup and loc
 
 test('admin resets the 2FA of the account; its sessions end', async () => {
 	// Reload the list: the guest turned TOTP on after the admin loaded it.
-	await page.getByRole('button', { name: 'Back' }).click();
-	await page.getByRole('link', { name: 'Administration' }).click();
+	await link(page, 'All items').click();
+	await link(page, 'Administration').click();
 	const guestRow = page.getByRole('row', { name: GUEST });
-	await expect(guestRow.getByTestId('two-factor')).toHaveText('Yes');
+	await expect(guestRow.getByTestId('two-factor')).toHaveText('on');
 	await guestRow.getByRole('button', { name: 'Reset 2FA' }).click();
 	await page
 		.getByRole('alertdialog')
 		.getByRole('button', { name: 'Reset 2FA' })
 		.click();
-	await expect(guestRow.getByTestId('two-factor')).toHaveText('No');
+	await expect(guestRow.getByTestId('two-factor')).toHaveText('missing');
 	await shot(page, 'admin-2fa');
 	// The admin's own row has no reset button.
 	await expect(

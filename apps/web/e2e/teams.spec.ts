@@ -137,7 +137,7 @@ test('A creates a team with B and an org vault with an item and one changed vers
 	const dialog = a.getByRole('dialog');
 	await dialog.getByTestId('share-role').selectOption('manage');
 	await dialog
-		.locator('li', { hasText: `${TEAM} (Team)` })
+		.locator('[data-testid^="team-candidate-"]', { hasText: TEAM })
 		.getByRole('button', { name: 'Add' })
 		.click();
 	await expect(
@@ -266,7 +266,7 @@ test('the report shows "Change after exit" with the item at A and B, and it disa
 		await link(page, 'Security report').click();
 		await expect(page.getByTestId('count-exposed')).toHaveText('1');
 		await expect(
-			exposed(page).getByRole('link', { name: ITEM })
+			exposed(page).getByRole('listitem').filter({ hasText: ITEM })
 		).toBeVisible();
 	}
 	await shot(b, 'exposed');
@@ -282,7 +282,7 @@ test('the report shows "Change after exit" with the item at A and B, and it disa
 		await begin(page);
 		await link(page, 'Security report').click();
 		await expect(page.getByTestId('health-summary')).toBeVisible();
-		await expect(page.getByTestId('count-exposed')).toHaveCount(0);
+		await expect(page.getByTestId('count-exposed')).toHaveText('0');
 		await expect(exposed(page)).toHaveCount(0);
 	}
 });

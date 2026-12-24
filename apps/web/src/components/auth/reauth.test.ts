@@ -53,6 +53,7 @@ async function mountView(view: object, url = '/home') {
 	await router.push(url);
 	const wrapper = mount(view, {
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({
@@ -95,7 +96,7 @@ async function settingsAtReauth() {
 		.mockRejectedValueOnce(reauthRequired())
 		.mockResolvedValueOnce(undefined);
 	useVaultStore().changeMasterPassword = change;
-	const mounted = await mountView(SettingsView);
+	const mounted = await mountView(SettingsView, '/home?tab=master');
 	const form = mounted.wrapper.find('form[data-testid=master-form]');
 	for (const input of form.findAll('input[type=password]'))
 		await input.setValue('new master password 1!');
@@ -328,7 +329,10 @@ test('wirecloud mode: settings have no 2fa and no passkeys; the fresh-session st
 		require2fa: false,
 	};
 	authClient.signIn.sso.mockResolvedValue(ok());
-	const { wrapper, change } = await settingsAtReauth();
+	const { wrapper, router, change } = await settingsAtReauth();
+	// The sign-in sections sit on the first tab.
+	await router.push('/home');
+	await flushPromises();
 	expect(wrapper.find('[data-testid=two-factor]').exists()).toBe(false);
 	expect(wrapper.find('[data-testid=passkeys]').exists()).toBe(false);
 	const prompt = wrapper.get('[data-testid=reauth-wirecloud]');
@@ -366,7 +370,9 @@ test('wirecloud mode: from the recovery views (no master password there) the new
 });
 
 test('local mode: settings keep 2fa and passkeys, the fresh-session step asks for the password', async () => {
-	const { wrapper } = await settingsAtReauth();
+	const { wrapper, router } = await settingsAtReauth();
+	await router.push('/home');
+	await flushPromises();
 	expect(wrapper.find('[data-testid=two-factor]').exists()).toBe(true);
 	expect(wrapper.find('[data-testid=passkeys]').exists()).toBe(true);
 	expect(wrapper.find('[data-testid=reauth-wirecloud]').exists()).toBe(false);

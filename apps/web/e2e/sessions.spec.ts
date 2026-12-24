@@ -62,6 +62,7 @@ async function signInAndUnlock(page: Page) {
 async function toSessions(page: Page) {
 	await begin(page);
 	await page.getByRole('link', { name: 'Settings' }).click();
+	await page.getByRole('link', { name: 'Sessions' }).click();
 	await expect(page.getByTestId('sessions')).toBeVisible();
 }
 

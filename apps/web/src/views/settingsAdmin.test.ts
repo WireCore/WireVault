@@ -41,7 +41,6 @@ vi.mock('../lib/authClient', () => ({
 	},
 }));
 
-import { appHostKey, type AppHost } from '../host';
 import SettingsView from './SettingsView.vue';
 import AdminView from './AdminView.vue';
 import ResetPasswordView from './ResetPasswordView.vue';
@@ -57,7 +56,7 @@ const pages = ['home', 'login', 'recovery-codes'].map((name) => ({
 async function mountView(
 	view: object,
 	url = '/home',
-	extra: Partial<{ locale: string; host: AppHost }> = {}
+	extra: Partial<{ locale: string }> = {}
 ) {
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -68,6 +67,7 @@ async function mountView(
 		router,
 		wrapper: mount(view, {
 			global: {
+				stubs: { AppFrame: { template: '<div><slot /></div>' } },
 				plugins: [
 					router,
 					createI18n({
@@ -76,9 +76,6 @@ async function mountView(
 						messages: { en, de },
 					}),
 				],
-				provide: extra.host
-					? { [appHostKey as symbol]: extra.host }
-					: {},
 			},
 		}),
 	};
@@ -125,7 +122,7 @@ test('A-RA triggers a login-password prompt and retries once', async () => {
 		.mockResolvedValueOnce(undefined);
 	vault.changeMasterPassword = change;
 	reauthenticate.mockResolvedValue(true);
-	const { wrapper } = await mountView(SettingsView);
+	const { wrapper } = await mountView(SettingsView, '/home?tab=master');
 
 	const form = wrapper.find('form[data-testid=master-form]');
 	const [a, b] = form.findAll('input[type=password]');
@@ -145,10 +142,21 @@ test('A-RA triggers a login-password prompt and retries once', async () => {
 	expect(wrapper.text()).toContain(en.settings.masterChanged);
 });
 
+test('the tab of the address picks the section', async () => {
+	let { wrapper } = await mountView(SettingsView);
+	expect(wrapper.find('form[data-testid=master-form]').exists()).toBe(false);
+	wrapper.unmount();
+	({ wrapper } = await mountView(SettingsView, '/home?tab=master'));
+	expect(wrapper.find('form[data-testid=master-form]').exists()).toBe(true);
+});
+
 test('regenerate recovery codes goes to the codes view', async () => {
 	const vault = useVaultStore();
 	vault.regenerateRecoveryCodes = vi.fn().mockResolvedValue(undefined);
-	const { wrapper, router } = await mountView(SettingsView);
+	const { wrapper, router } = await mountView(
+		SettingsView,
+		'/home?tab=master'
+	);
 	await button(wrapper, en.settings.newCodes).trigger('click');
 	await flushPromises();
 	expect(vault.regenerateRecoveryCodes).toHaveBeenCalledOnce();
@@ -160,7 +168,10 @@ test('a lost recovery code upload that the server did not store says so', async 
 	vault.regenerateRecoveryCodes = vi
 		.fn()
 		.mockRejectedValue(new TypeError('network'));
-	const { wrapper, router } = await mountView(SettingsView);
+	const { wrapper, router } = await mountView(
+		SettingsView,
+		'/home?tab=master'
+	);
 	await button(wrapper, en.settings.newCodes).trigger('click');
 	await flushPromises();
 	expect(wrapper.text()).toContain(en.vault.recoveryNotSaved);
@@ -169,10 +180,12 @@ test('a lost recovery code upload that the server did not store says so', async 
 });
 
 test('auto-lock time is saved and language switches', async () => {
-	const { wrapper } = await mountView(SettingsView);
+	const { wrapper, router } = await mountView(SettingsView, '/home?tab=lock');
 	await wrapper.find('input[type=number]').setValue('30');
 	expect(localStorage.getItem('wirevault.autoLockMinutes')).toBe('30');
-	await button(wrapper, 'Deutsch').trigger('click');
+	await router.push('/home?tab=appearance');
+	await flushPromises();
+	await wrapper.get('input[type=radio][value=de]').trigger('click');
 	expect(localStorage.getItem('wirevault.locale')).toBe('de');
 	expect(wrapper.text()).toContain(de.settings.title);
 });
@@ -350,22 +363,6 @@ test.each([
 		expect(wrapper.get('[role=alert]').text()).toBe(text);
 	}
 );
-
-test('signing out goes through the injected host', async () => {
-	const hostSignOut = vi.fn().mockResolvedValue(undefined);
-	const host: AppHost = {
-		kind: 'desktop',
-		signOut: hostSignOut,
-		openWebApp: vi.fn(),
-	};
-	const out = vi.fn();
-	useSessionStore().signOut = out;
-	const { wrapper } = await mountView(SettingsView, '/home', { host });
-	await button(wrapper, en.settings.signOut).trigger('click');
-	await flushPromises();
-	expect(hostSignOut).toHaveBeenCalledOnce();
-	expect(out).not.toHaveBeenCalled();
-});
 
 test('the admin sees when the attachment files were last checked and how many are missing', async () => {
 	admin.listUsers.mockResolvedValue([]);
