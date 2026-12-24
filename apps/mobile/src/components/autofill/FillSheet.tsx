@@ -46,8 +46,8 @@ export type SheetProps = FillRequest & { label?: string | null };
 /// M-Autofill: the logins that fit the requesting site or app (lib/autofill),
 /// the last used marked "zuletzt"; a tap fills the form (and copies the
 /// login's TOTP code for 30 seconds). "Suchen" filters the list; for an app
-/// without a match it searches every login (the user is asked instead of a
-/// fill). "Neu anlegen" opens M-Neu in the app with the site.
+/// without a match it searches every login not vetoed by a "never" URL (the
+/// user is asked instead of a fill). "Neu anlegen" opens M-Neu in the app with the site.
 export function FillSheet({ label, ...request }: SheetProps) {
 	useLocale();
 	const { bottom } = useSafeAreaInsets();
@@ -111,10 +111,6 @@ export function FillSheet({ label, ...request }: SheetProps) {
 						() => ''
 					)
 			: '';
-		// Copied while the sheet still shows: Android starts the clipboard's
-		// clear only for a visible app.
-		if (code) copySecret(code, entry);
-		else markUsed(entry);
 		const filled = autofill.fill(
 			username,
 			password,
@@ -122,7 +118,12 @@ export function FillSheet({ label, ...request }: SheetProps) {
 			urls.map((u) => u.match ?? null),
 			asked
 		);
-		if (!filled) setFailed(true);
+		if (!filled) return setFailed(true);
+		// Right away, while the sheet still shows (the fill closes it on the
+		// UI thread): Android starts the clipboard's clear only for a visible
+		// app.
+		if (code) copySecret(code, entry);
+		else markUsed(entry);
 	}
 
 	return (

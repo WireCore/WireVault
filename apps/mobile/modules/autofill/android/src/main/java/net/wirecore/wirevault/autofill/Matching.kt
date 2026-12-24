@@ -59,7 +59,9 @@ object Matching {
   }
 
   /// The registrable domain (private suffixes count), only if it ends the
-  /// host at a label and is no bare suffix; none for IP addresses.
+  /// host at a label and is no bare suffix; none for IP addresses. IDN hosts:
+  /// OkHttp answers in punycode, tldts in Unicode, so a Unicode host matches
+  /// only in the app's list, and this re-check refuses it (Chrome reports ASCII).
   fun registrable(host: String): String? {
     if (host.startsWith("[") || ipv4.matches(host)) return null
     val domain = "http://$host/".toHttpUrlOrNull()?.topPrivateDomain() ?: return null
@@ -68,9 +70,13 @@ object Matching {
 
   private fun appOf(value: String) = androidApp.matchEntire(value.trim())?.groupValues?.get(1)
 
-  private fun sameHost(target: Target, value: String): Boolean = when (target) {
-    is Target.App -> appOf(value) == target.packageName
-    is Target.Web -> parse(value)?.let { it.host == target.host && it.port == target.port } == true
+  /// A "never" URL names the requesting app, or its host whatever the port:
+  /// Chrome reports the domain without one, and vetoing too much is the safe side.
+  fun vetoed(target: Target, urls: List<UrlField>) = urls.any {
+    it.match == "never" && when (target) {
+      is Target.App -> appOf(it.value) == target.packageName
+      is Target.Web -> parse(it.value)?.host == target.host
+    }
   }
 
   private fun fits(target: Target, url: UrlField): Boolean {
@@ -81,17 +87,16 @@ object Matching {
     val entry = parse(url.value) ?: return false
     // An https entry never goes to an http page (the extension asks).
     if (entry.scheme == "https" && target.scheme == "http") return false
-    if (mode == "host") return sameHost(target, url.value)
+    if (mode == "host") return entry.host == target.host && entry.port == target.port
     if (entry.host == target.host) return true
     val site = registrable(entry.host)
     return site != null && site == registrable(target.host)
   }
 
   /// Whether a login with these URL fields may be filled for `target`: one
-  /// fits, and no "never" URL names the requesting host (or app).
+  /// fits, and it is not `vetoed`.
   fun allowed(target: Target?, urls: List<UrlField>): Boolean {
-    if (target == null) return false
-    if (urls.any { it.match == "never" && sameHost(target, it.value) }) return false
+    if (target == null || vetoed(target, urls)) return false
     return urls.any { fits(target, it) }
   }
 }

@@ -165,6 +165,17 @@
 			"fill": true
 		},
 		{
+			"name": "never on the requesting host with a port Chrome does not report",
+			"webDomain": "admin.bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{ "value": "https://bank.example" },
+				{ "value": "https://admin.bank.example:8443", "match": "never" }
+			],
+			"fill": false
+		},
+		{
 			"name": "never on the requesting host",
 			"webDomain": "login.bank.example",
 			"package": "com.android.chrome",

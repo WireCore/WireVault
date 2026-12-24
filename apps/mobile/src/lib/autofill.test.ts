@@ -13,6 +13,7 @@ import {
 
 // The same cases as MatchingTest.kt (Gradle) runs on the Kotlin side.
 const { cases } = JSON.parse(
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the repository's own case file
 	readFileSync(
 		new URL('../../modules/autofill/match-cases.json', import.meta.url),
 		'utf8'
@@ -98,14 +99,15 @@ test('the sheet lists matching logins, the last used first, then by title', () =
 		'1',
 		'2',
 	]);
-	// An app without a match: every login, searched.
+	// An app without a match: every login, searched, but never one whose
+	// "never" URL names the app.
+	const vetoed = login('6', 'Abc', 'androidapp://com.x');
+	vetoed.item.sections[0].fields[2].match = 'never';
 	const app = targetOf({ package: 'com.x', browser: false })!;
-	expect(matchesFor(app, items, metas)).toEqual([]);
-	expect(matchesFor(app, items, metas, true).map((e) => e.id)).toEqual([
-		'1',
-		'3',
-		'2',
-	]);
+	expect(matchesFor(app, [...items, vetoed], metas)).toEqual([]);
+	expect(
+		matchesFor(app, [...items, vetoed], metas, true).map((e) => e.id)
+	).toEqual(['1', '3', '2']);
 });
 
 test('filling takes user name, password and the TOTP secret by role', () => {

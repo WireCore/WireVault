@@ -17,14 +17,15 @@ adb.exe -e emu finger touch 1; adb.exe -e emu finger remove 1
 adb.exe shell svc power stayon true
 ```
 
-For the autofill flows (`run.sh 9`), `autofill/chrome.yaml` turns Chrome
-133's flag `chrome://flags/#enable-autofill-virtual-view-structure` on and
-picks "Autofill using another service" in Chrome's settings (Chrome falls
-back to Google whenever it starts without another service chosen in
-Android). `run.sh` turns WireVault's service off before the flows (they
-choose it themselves), and afterwards puts the setting back and the flag to
-Default: with the flag on, Chrome's custom tabs leave the page out of the
-accessibility tree that the connect flows read.
+For the autofill flows (`run.sh 9`), `run.sh` switches on Chrome 133's
+feature `AutofillVirtualViewStructureAndroid` for the phase only (Chrome's
+command-line file `/data/local/tmp/chrome-command-line`, Chrome as the
+debug app; the flag `#enable-autofill-virtual-view-structure` itself left
+the connect flows' custom tabs without accessibility tree), and
+`autofill/chrome.yaml` picks "Autofill using another service" in Chrome's
+settings. `run.sh` turns WireVault's service off before the flows (they
+choose it themselves) and afterwards, also when cut off, puts the setting
+back and removes the command line.
 
 Once per database: the mobile dev server on port 8088 (database
 `wirevault_mobile`, migrated with `npx prisma migrate deploy` in

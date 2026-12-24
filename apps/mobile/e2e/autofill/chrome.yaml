@@ -1,13 +1,10 @@
-# Chrome hands its forms to WireVault: its flag on (Chrome 133), then
-# "Autofill using another service" (Chrome falls back to Google whenever it
+# Chrome hands its forms to WireVault: "Autofill using another service"
+# (the setting shows with Chrome 133's feature, which run.sh switches on
+# through Chrome's command-line file; Chrome falls back to Google whenever it
 # starts without another service chosen in Android, so this follows
-# enable.yaml in every run). run.sh sets the flag back to Default.
+# enable.yaml in every run).
 appId: com.android.chrome
 ---
-- runFlow:
-      file: steps/chrome-flag.yaml
-      env:
-          STATE: Enabled
 - launchApp
 - runFlow:
       when:

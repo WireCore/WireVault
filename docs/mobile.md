@@ -114,10 +114,11 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   reports a web domain (a browser, or an app that sets one) gets only logins
   with a URL of that site: eTLD+1 with private suffixes (tldts in the app,
   OkHttp's list in Kotlin), exact host and port for `host`, `never` keeps a
-  login off its host, an https login never fills an http page, a `regex` URL
+  login off its host whatever the port, an https login never fills an http page, a `regex` URL
   fills nothing on the phone. An app without a domain gets only logins that
   store `androidapp://<package>`; otherwise the sheet shows none and "Suchen"
-  lets the user pick any login (asking instead of filling). A browser without
+  lets the user pick any login without a `never` URL for that app (asking
+  instead of filling). A browser without
   a domain gets nothing. Only fields of the reported domain's frame are
   filled, never hidden ones. The Kotlin side checks the chosen login's URLs
   again before it fills.
@@ -126,7 +127,11 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   at most 10 minutes) until M-Neu opens with title, user name, password and
   URL (after unlocking), where the vault is chosen; it is saved like any new
   item (offline it waits in the queue). Chrome reports the host without its
-  port, so the saved URL has none (`domain` matching ignores ports). "Neu
+  port, so the saved URL has none (`domain` matching ignores ports), and a
+  `host` URL with a port other than the default never fills in Chrome.
+  Unicode (IDN) hosts compare in Unicode in the app (tldts) but in punycode
+  in Kotlin (OkHttp), so a Unicode entry URL can be listed and then refused
+  at the fill; Chrome reports ASCII domains. "Neu
   anlegen" in the sheet opens M-Neu with the site only.
 - **Trust in the reported domain**: Android lets any app report any web
   domain. The app fills only logins of the reported site, but cannot tell a

@@ -27,6 +27,7 @@ export type Target =
 export type UrlField = { value: string; match?: MatchMode | null };
 
 const URL_PARTS =
+	// eslint-disable-next-line security/detect-unsafe-regex -- anchored, no nested repetition
 	/^([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)(?::(\d*))?(?:[/?#].*)?$/i;
 const DEFAULT_PORT: Record<string, string> = { http: '80', https: '443' };
 
@@ -42,6 +43,7 @@ function parse(value: string) {
 	if (!parts || !host || (scheme !== 'http' && scheme !== 'https'))
 		return null;
 	const port =
+		// eslint-disable-next-line security/detect-object-injection -- scheme is http or https here
 		parts[3] && parts[3] !== DEFAULT_PORT[scheme] ? parts[3] : null;
 	return { scheme, host, port };
 }
@@ -57,6 +59,7 @@ export function targetOf(request: FillRequest): Target | null {
 }
 
 const isIp = (host: string) =>
+	// eslint-disable-next-line security/detect-unsafe-regex -- anchored, a fixed count of groups
 	host.startsWith('[') || /^\d+(\.\d+){3}$/.test(host);
 
 /// The registrable domain (private suffixes count), only if it ends the
@@ -73,12 +76,6 @@ function registrable(host: string) {
 const appOf = (value: string) =>
 	/^androidapp:\/\/([^/?#\s]+)\/?$/i.exec(value.trim())?.[1];
 
-function sameHost(target: Target, value: string) {
-	if (target.kind === 'app') return appOf(value) === target.package;
-	const entry = parse(value);
-	return !!entry && entry.host === target.host && entry.port === target.port;
-}
-
 function fits(target: Target, url: UrlField) {
 	const mode = url.match ?? 'domain';
 	if (mode === 'never' || mode === 'regex') return false;
@@ -87,18 +84,30 @@ function fits(target: Target, url: UrlField) {
 	if (!entry) return false;
 	// An https entry never goes to an http page (the extension asks).
 	if (entry.scheme === 'https' && target.scheme === 'http') return false;
-	if (mode === 'host') return sameHost(target, url.value);
+	if (mode === 'host')
+		return entry.host === target.host && entry.port === target.port;
 	if (entry.host === target.host) return true;
 	const site = registrable(entry.host);
 	return !!site && site === registrable(target.host);
 }
 
+/// A "never" URL names the requesting app, or its host whatever the port:
+/// Chrome reports the domain without one, and vetoing too much is the safe
+/// side.
+export function vetoed(target: Target, urls: UrlField[]) {
+	return urls.some(
+		(u) =>
+			u.match === 'never' &&
+			(target.kind === 'app'
+				? appOf(u.value) === target.package
+				: parse(u.value)?.host === target.host)
+	);
+}
+
 /// Whether a login with these URL fields may be filled for `target`: one
-/// fits, and no "never" URL names the requesting host (or app).
+/// fits, and it is not `vetoed`.
 export function allowed(target: Target | null, urls: UrlField[]) {
-	if (!target) return false;
-	const never = urls.filter((u) => u.match === 'never');
-	if (never.some((u) => sameHost(target, u.value))) return false;
+	if (!target || vetoed(target, urls)) return false;
 	return urls.some((u) => fits(target, u));
 }
 
@@ -111,7 +120,8 @@ const logins = (items: Iterable<DecryptedItem>) =>
 	[...items].filter((e) => !e.deletedAt && e.item.type === 'login');
 
 /// The sheet's list (M-Autofill): the matching logins, the last used first,
-/// then by title. `all`: every login (an app without a match, searched).
+/// then by title. `all`: every login not vetoed for the target (an app
+/// without a match, searched).
 export function matchesFor(
 	target: Target,
 	items: Iterable<DecryptedItem>,
@@ -121,7 +131,11 @@ export function matchesFor(
 	const used = (e: DecryptedItem) =>
 		Date.parse(metas.get(e.id)?.lastUsedAt ?? '') || 0;
 	return logins(items)
-		.filter((e) => all || allowed(target, urlsOf(e.item)))
+		.filter((e) =>
+			all
+				? !vetoed(target, urlsOf(e.item))
+				: allowed(target, urlsOf(e.item))
+		)
 		.sort(
 			(a, b) =>
 				used(b) - used(a) || a.item.title.localeCompare(b.item.title)
