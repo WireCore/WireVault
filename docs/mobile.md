@@ -26,7 +26,7 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   app sees the clipboard and clears only its own clip. In the background
   Android hides the clipboard from the app, so it clears whatever is there: a
   value the user copied in another app within those 30 seconds goes too.
-- **iOS** (not built or tested here): `UIPasteboard` with `localOnly` (no
+- **iOS** (not built or tested here, see "iOS (unchecked)"): `UIPasteboard` with `localOnly` (no
   Handoff to other devices) and an expiration date 30 seconds ahead.
 
 ## Offline and editing
@@ -180,6 +180,137 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   answer. If the system then refuses the answer (the request is gone),
   the passkey is taken out again (a new login goes to the trash). A passkey of the call's exclude list shows the extension's note,
   then the page gets InvalidStateError.
+
+## iOS (unchecked)
+
+Everything iOS is written but has never been built, signed or run: there is
+no Mac here. What runs without one is checked (TypeScript, vitest on the
+config plugin and the hand-over, `expo prebuild --platform ios` on Linux);
+of the Swift code only `Rules.swift` was compiled once (Swift 6.0 on Linux)
+and run against the shared fill cases. The steps below are for the first build on a
+Mac.
+
+- **Info.plist texts** (German, "du"): Face ID (`expo-secure-store`
+  `faceIDPermission`; the same text in the extension), camera (the QR
+  scanner), photo library (a photo for a Send, a QR code from an image) and
+  microphone (expo-image-picker links the video recorder; the app never
+  records). The plugins' English defaults are gone.
+- **Face ID** unlocks the app through the same JS path as the fingerprint
+  on Android (expo-secure-store `requireAuthentication`, a device secret in
+  the Keychain behind biometry of the current enrolment; the Rust core seals
+  the account key under it). The app's texts still say "Fingerabdruck" on
+  iOS.
+- **App Group and Keychain**: `plugins/withCredentialProvider.js` gives the
+  app and the extension the App Group `group.<bundle id>`
+  (`group.net.wirecore.wirevault`); both use it as their shared Keychain
+  access group, which needs no team id in the code. The team id for signing
+  comes from `ios.appleTeamId` in `app.json` (not set in the repo) or the
+  environment variable `WIREVAULT_APPLE_TEAM_ID` at prebuild; both targets
+  get it.
+- **Credential provider extension** (`WireVaultCredentials`,
+  `net.wirecore.wirevault.credentials`, iOS 17; Swift in
+  `modules/autofill/ios-extension`, added by the plugin on every prebuild,
+  like `ios/` itself never committed): passwords and passkeys. It shows a
+  small SwiftUI sheet after M-Autofill and M-Passkey (texts as the app's;
+  React Native does not fit an AutoFill extension's memory limit and has no
+  vault there anyway). It links the Rust core's xcframework (embedded by the
+  app through CocoaPods) and calls it through uniffi's Swift bindings
+  (`dispatch`, the same `passkeyCreate`/`passkeySign` requests as the app).
+- **The hand-over** (the decision): the extension cannot reach the vault, so
+  while "Mit Fingerabdruck entsperren" (Face ID) is on, the unlocked app
+  writes a small list into one Keychain item of the App Group: logins with a
+  password (title, user name, password, URL fields with their match mode)
+  and every item's passkeys (credential id, rpId, user, private key), nothing
+  else (no notes, no TOTP secrets, no other fields), and the phone's boot
+  time. The item is `WhenPasscodeSetThisDeviceOnly` with the access control
+  `biometryCurrentSet`: only Face ID of the current enrolment opens it, in
+  the extension through LocalAuthentication, never in a backup or on another
+  device. The app rewrites it after every change while unlocked and deletes
+  it when Face ID unlock goes off (also when the app finds the master
+  password or the enrolment changed) and when the account goes. Locking the
+  app does not delete it: the extension asks Face ID on every use.
+- **Threat model**: whoever can pass Face ID on this phone could already
+  open the vault through the biometric unlock; the hand-over gives no more
+  than that. It is less than the sealed offline copy in two ways: it is
+  readable plaintext for the app and the extension once Face ID passed, and
+  a master password changed on another device takes effect only when the
+  app notices (until then the extension offers the old list). After a
+  restart of the phone the extension refuses until the app was unlocked
+  with the master password (the boot time in the hand-over, as M-Biometrie
+  promises). Nothing of it is logged. Swift cannot wipe its strings; the
+  extension's process ends with the request.
+- **Filling**: the extension offers only logins the app's fill rules allow
+  for the requesting page (`Rules.swift`, the rules of
+  `src/lib/autofill.ts`: eTLD+1 with private suffixes, exact host and port
+  for `host`, `never` vetoes, no https login on an http page, `regex` never).
+  The registrable domain comes from the public suffix list of the app's
+  tldts, written into the extension by the plugin and looked up the way
+  tldts does (vitest compares every rule with tldts). An app without an
+  associated domain names no site: the sheet shows no match and "Suchen"
+  lists every login (asked instead of filled, as on Android). The system's
+  identity store gets no passwords: iOS would match them by its own rules
+  (no `never`, no https-only), so passwords come from the sheet only.
+- **Passkeys**: iOS lets a page or app ask only for an rpId it may claim
+  (WebKit, associated domains); the extension still offers only passkeys of
+  that exact rpId, in the call's allow list, and in the list path checks the
+  rpId against the page's host (`rpFits`, as on Android). The app keeps the
+  system's identity store in step with the vault's passkeys (credential id,
+  rpId, user name, item id), so QuickType suggests them; picking one asks
+  Face ID, then the core signs. A new passkey: Face ID, then "Passkey
+  anlegen"; the core makes it, it waits in a Keychain item of its own in the
+  App Group (one per passkey, so app and extension never rewrite each
+  other's; this device, while unlocked, without Face ID so the app reads it
+  without a prompt) and the page gets the answer. At the next unlock the app
+  saves it into the site's first writable login with room, else a new login
+  in the default vault (not while "Nur lesen"; a passkey already in the vault
+  is skipped). Until then the extension can sign with it; disconnecting
+  before that loses it. On iOS 18 a passkey of the call's exclude list shows
+  the extension's note.
+
+### Auf einem Mac bauen und von Hand prüfen
+
+1. Xcode 16 or later, CocoaPods, Node as in the dev image, rustup. In
+   `apps/mobile`: `npm install`, then `scripts/mobile/build-native.sh ios`
+   from the repository root (Rust targets, xcframework, Swift bindings;
+   check that `apps/mobile/modules/core/ios/wirevault_core_native.xcframework`
+   and `apps/mobile/modules/core/ios/swift/` exist).
+2. `WIREVAULT_APPLE_TEAM_ID=<team id> npx expo prebuild --platform ios`
+   (or `ios.appleTeamId` in `app.json`), then `cd ios && pod install`. Check
+   in Xcode: target `WireVaultCredentials` exists, is embedded in the app
+   (PlugIns), both targets sign with the team, both have the App Group
+   `group.net.wirecore.wirevault` and the AutoFill Credential Provider
+   capability (register the App Group and both bundle ids in the developer
+   account if automatic signing does not).
+3. Build and run on an iPhone with iOS 17 or later (the simulator lacks
+   Safari's AutoFill for third-party providers in parts). Connect, unlock,
+   turn on Face ID unlock in M-Einstellungen; Face ID asks with the German
+   text.
+4. Settings → General → AutoFill & Passwords (Settings → Passwords →
+   Password Options before iOS 18): turn on WireVault.
+5. Safari, a sign-in page of a stored login: the key in the QuickType bar →
+   WireVault → Face ID → the sheet "Ausfüllen auf …" with the matching
+   logins only → tap → user name and password filled. A page of another site:
+   no match. An http page of an https login: no match.
+6. A WebAuthn test page (e.g. webauthn.io): register → WireVault → Face ID
+   → "Passkey anlegen" → "Speichern" → the page reports success. Open the
+   app: the passkey is now in a login of the site. Sign in on the page: the
+   passkey is suggested; pick it → Face ID → signed in. The same passkey
+   signs in from the browser extension (shared format).
+7. Lock behaviour: lock the app, fill again (Face ID asks, works); turn
+   Face ID unlock off in the app (the extension says to turn it on);
+   restart the phone (the extension says to unlock with the master password
+   once; after that it works); add a new face (the extension says to turn
+   it on again).
+8. The camera permission text when scanning a QR code; the overview cover
+   while the app is unlocked; a copied password leaves the clipboard after
+   30 seconds.
+
+**Unchecked** (all of it): the Swift code of the extension and of the app
+modules (`modules/autofill/ios`, `modules/device/ios`), the Xcode target the
+plugin adds (only its structure is tested), the xcframework script, signing,
+the App Group as Keychain access group, Face ID in app and extension, the
+identity store, the sheet's layout, iOS 17 and 18 behaviour, memory use of
+the extension, and the Rust core on iOS.
 
 ## Hand tests (not automated)
 
