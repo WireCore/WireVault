@@ -18,6 +18,7 @@ import {
 	pendingOf,
 	restore,
 } from './connection';
+import { startCredentials } from './credentials';
 import { lockVault, startLocking } from './locking';
 import { createNativeBackend } from './nativeCrypto';
 import { offlineFetch, startOffline } from './offline';
@@ -80,6 +81,8 @@ export function startApp() {
 		startOffline();
 		// The passkey provider's questions (Android 14+).
 		startPasskeys();
+		// The iOS credential provider's hand-over (iOS only).
+		startCredentials();
 		// No decrypted attachment outlives a share, the app or the lock.
 		clearShared();
 		watch(

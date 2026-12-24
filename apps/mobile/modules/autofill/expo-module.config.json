@@ -1,5 +1,6 @@
 {
-	"platforms": ["android"],
+	"platforms": ["apple", "android"],
+	"apple": { "modules": ["WirevaultCredentialsModule"] },
 	"android": {
 		"modules": [
 			"net.wirecore.wirevault.autofill.WirevaultAutofillModule",

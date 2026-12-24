@@ -31,9 +31,23 @@
 		},
 		"plugins": [
 			"expo-router",
-			"expo-secure-store",
+			[
+				"expo-secure-store",
+				{
+					"faceIDPermission": "Mit Face ID entsperrst du WireVault und füllst Logins und Passkeys aus."
+				}
+			],
 			"expo-web-browser",
-			"./plugins/withLaunchIntent"
+			[
+				"expo-image-picker",
+				{
+					"cameraPermission": "Mit der Kamera scannst du QR-Codes, etwa die Server-Adresse aus der Web-App oder einen Code für die Zwei-Faktor-Anmeldung.",
+					"photosPermission": "Du wählst ein Foto für einen Send oder ein Bild mit einem QR-Code.",
+					"microphonePermission": "WireVault nimmt keinen Ton auf."
+				}
+			],
+			"./plugins/withLaunchIntent",
+			"./plugins/withCredentialProvider"
 		]
 	}
 }
