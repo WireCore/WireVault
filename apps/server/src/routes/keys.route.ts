@@ -26,7 +26,7 @@ import {
 import { recoveryOrgs } from 'services/RecoveryService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError, toBase64 } from 'utils/http';
-import { id, sealed, version, wrap, wrapped } from 'utils/schemas';
+import { id, id4, sealed, version, wrap, wrapped } from 'utils/schemas';
 
 const recovery = {
 	type: 'array',
@@ -217,6 +217,21 @@ export default (fastify: FastifyInstance) => {
 							{ itemId: id, data: sealed(4096), revision },
 							MERGE_MAX
 						),
+						sends: arrayOf(
+							{ id: id4, ownerMeta: sealed(2048) },
+							MERGE_MAX
+						),
+						requests: arrayOf(
+							{
+								id: id4,
+								privateKey: sealed(512),
+								ownerMeta: {
+									...sealed(2048),
+									type: ['string', 'null'],
+								},
+							},
+							MERGE_MAX
+						),
 					},
 				},
 			},
@@ -228,7 +243,9 @@ export default (fastify: FastifyInstance) => {
 				body.grants.length +
 				body.membershipKeys.length +
 				body.folders.length +
-				body.metas.length;
+				body.metas.length +
+				(body.sends?.length ?? 0) +
+				(body.requests?.length ?? 0);
 			if (total > MERGE_MAX) {
 				throw new HttpError(
 					400,

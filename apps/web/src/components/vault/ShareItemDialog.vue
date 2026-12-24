@@ -1,12 +1,14 @@
 <script setup lang="ts">
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Trash2, Users } from '@lucide/vue';
 	import {
 		Alert,
 		Badge,
 		Button,
 		Dialog,
 		DialogContent,
+		IconButton,
 		NativeSelect,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
@@ -26,6 +28,7 @@
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useTeamsStore } from '@wirevault/client/stores/teams';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
+	import ListRow from '../ListRow.vue';
 	import { useOrgErrorText } from '../org/errorText';
 	import Fingerprint from '../org/Fingerprint.vue';
 
@@ -34,7 +37,7 @@
 	// teams of the vault's org, or (a private vault) the people of the own orgs.
 	const props = defineProps<{ entry: DecryptedItem }>();
 	const open = defineModel<boolean>('open', { required: true });
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const errorText = useOrgErrorText();
 	const items = useItemsStore();
 	const proven = <T,>(action: () => Promise<T>) =>
@@ -49,6 +52,9 @@
 	const busy = ref(false);
 	const orgId = computed(
 		() => items.vaults.find((v) => v.id === props.entry.vaultId)?.orgId
+	);
+	const vaultName = computed(
+		() => items.vaults.find((v) => v.id === props.entry.vaultId)?.name ?? ''
 	);
 	const teams = computed(() =>
 		orgId.value ? useTeamsStore().teams(orgId.value) : []
@@ -83,6 +89,15 @@
 		g.granteeType === 'team'
 			? `${teamName(g.granteeId, g.name)} (${t('vault.share.team')})`
 			: `${g.name || g.email} (${g.email})`;
+	// The row's own title and line: a person's name over the address.
+	const grantTitle = (g: ItemGrantDto) =>
+		g.granteeType === 'team'
+			? teamName(g.granteeId, g.name)
+			: g.name || g.email || '';
+	const since = (g: ItemGrantDto) =>
+		t('itemShare.since', {
+			date: new Date(g.createdAt).toLocaleDateString(locale.value),
+		});
 
 	// Everyone who can get it and has no grant yet, except yourself.
 	const candidates = computed(() => {
@@ -190,8 +205,11 @@
 
 <template>
 	<Dialog v-model:open="open">
-		<DialogContent :title="t('itemShare.title')">
-			<div class="flex flex-col gap-4">
+		<DialogContent
+			:title="t('itemShare.title', { name: entry.item.title })"
+			size="lg"
+		>
+			<div class="flex flex-col gap-5">
 				<Alert
 					v-if="error"
 					status="danger"
@@ -199,82 +217,42 @@
 					>{{ error }}</Alert
 				>
 				<section class="flex flex-col gap-2">
-					<h3 class="font-semibold">{{ t('vault.share.access') }}</h3>
-					<p v-if="!grants.length">{{ t('itemShare.none') }}</p>
-					<ul class="flex flex-col gap-2">
-						<li
-							v-for="g in grants"
-							:key="g.id"
-							:data-testid="`item-grant-${g.granteeId}`"
-							class="flex flex-wrap items-center gap-2"
-						>
-							<span>{{ grantName(g) }}</span>
-							<Badge
-								v-if="grantKey(g).changed"
-								variant="warn"
-								data-testid="item-grant-key-changed"
-								>{{ t('itemShare.keyChanged') }}</Badge
-							>
-							<Fingerprint
-								v-else
-								:public-key="grantKey(g).publicKey"
-							/>
+					<div class="flex flex-wrap items-end justify-between gap-2">
+						<h3 class="m-0 text-sm font-semibold">
+							{{ t('itemShare.shareWith') }}
+						</h3>
+						<label class="flex items-center gap-2">
+							<span class="text-[13px] font-medium">{{
+								t('orgs.role')
+							}}</span>
 							<NativeSelect
-								:model-value="g.role"
+								v-model="role"
 								:items="roles"
-								:disabled="busy"
-								:aria-label="t('orgs.role')"
-								data-testid="item-grant-role"
-								@update:model-value="
-									change(g, $event as string)
-								"
+								data-testid="item-share-role"
 							/>
-							<Button
-								variant="secondary"
-								size="sm"
-								:disabled="busy"
-								data-testid="item-grant-remove"
-								:aria-label="
-									t('itemShare.revokeFor', {
-										name: grantName(g),
-									})
-								"
-								@click="remove(g)"
-								>{{ t('itemShare.revoke') }}</Button
-							>
-						</li>
-					</ul>
-				</section>
-				<section class="flex flex-col gap-2">
-					<h3 class="font-semibold">{{ t('vault.share.add') }}</h3>
-					<label class="flex items-center gap-2">
-						<span class="text-sm font-medium">{{
-							t('orgs.role')
-						}}</span>
-						<NativeSelect
-							v-model="role"
-							:items="roles"
-							data-testid="item-share-role"
-						/>
-					</label>
-					<p v-if="!candidates.length" class="text-sm">
+						</label>
+					</div>
+					<p v-if="!candidates.length" class="m-0 text-sm text-muted">
 						{{ t('itemShare.nobody') }}
 					</p>
-					<ul class="flex flex-col gap-2">
-						<li
+					<ul class="m-0 flex list-none flex-col gap-2 p-0">
+						<ListRow
 							v-for="c in candidates"
 							:key="c.id"
 							:data-testid="`item-candidate-${c.id}`"
-							:class="[
-								'flex flex-wrap items-center gap-2',
-								!c.key && 'opacity-60',
-							]"
+							:class="!c.key && 'opacity-60'"
+							:person="c.type === 'team' ? undefined : c.name"
+							:icon="Users"
+							:title="c.name"
+							:subtitle="
+								c.key ? undefined : t('vault.share.noKey')
+							"
 						>
-							<span>{{ c.name }}</span>
-							<Fingerprint :public-key="c.key" />
-							<span v-if="!c.key" class="text-sm">{{
-								t('vault.share.noKey')
-							}}</span>
+							<template #extra
+								><Fingerprint
+									class="font-mono text-xs text-muted [overflow-wrap:anywhere]"
+									:public-key="c.key"
+							/></template>
 							<Button
 								size="sm"
 								:disabled="busy || !c.key"
@@ -282,12 +260,84 @@
 									t('itemShare.addFor', { name: c.name })
 								"
 								@click="add(c.type, c.id)"
-								>{{ t('vault.share.addButton') }}</Button
+								>{{ t('itemShare.shareButton') }}</Button
 							>
-						</li>
+						</ListRow>
 					</ul>
 				</section>
+				<section class="flex flex-col gap-2">
+					<h3 class="m-0 text-sm font-semibold">
+						{{ t('vault.share.access') }}
+					</h3>
+					<p v-if="!grants.length" class="m-0 text-muted">
+						{{ t('itemShare.none') }}
+					</p>
+					<ul class="m-0 flex list-none flex-col gap-2 p-0">
+						<ListRow
+							v-for="g in grants"
+							:key="g.id"
+							:data-testid="`item-grant-${g.granteeId}`"
+							:person="
+								g.granteeType === 'team'
+									? undefined
+									: grantTitle(g)
+							"
+							:icon="Users"
+							:title="grantTitle(g)"
+							:subtitle="since(g)"
+						>
+							<template #extra>
+								<Badge
+									v-if="grantKey(g).changed"
+									variant="warn"
+									class="self-start"
+									data-testid="item-grant-key-changed"
+									>{{ t('itemShare.keyChanged') }}</Badge
+								>
+								<Fingerprint
+									v-else
+									class="font-mono text-xs text-muted [overflow-wrap:anywhere]"
+									:public-key="grantKey(g).publicKey"
+								/>
+							</template>
+							<NativeSelect
+								:model-value="g.role"
+								:items="roles"
+								:disabled="busy"
+								:aria-label="
+									t('vault.share.roleOf', {
+										name: grantTitle(g),
+									})
+								"
+								data-testid="item-grant-role"
+								@update:model-value="
+									change(g, $event as string)
+								"
+							/>
+							<IconButton
+								variant="text"
+								:icon="Trash2"
+								:disabled="busy"
+								data-testid="item-grant-remove"
+								:label="
+									t('itemShare.revokeFor', {
+										name: grantName(g),
+									})
+								"
+								@click="remove(g)"
+							/>
+						</ListRow>
+					</ul>
+				</section>
+				<Alert status="info" :title="t('itemShare.onlyThis')">{{
+					t('itemShare.onlyThisBody', { vault: vaultName })
+				}}</Alert>
 			</div>
+			<template #footer>
+				<Button @click="open = false">{{
+					t('vault.share.done')
+				}}</Button>
+			</template>
 		</DialogContent>
 	</Dialog>
 </template>

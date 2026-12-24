@@ -224,7 +224,7 @@ async function setup() {
 	return { owner, bob, carol, dave, orgId, vaultId, itemId, other, ids };
 }
 
-test('a read grantee reads the item, its history and attachments, sees it in the sync and nothing else', async () => {
+test('a read grantee reads the item and its attachments (never its history), sees it in the sync and nothing else', async () => {
 	const { owner, carol, orgId, vaultId, itemId, other, ids } = await setup();
 	const attached = await upload(owner, itemId);
 	expect(attached.statusCode).toBe(201);
@@ -275,8 +275,12 @@ test('a read grantee reads the item, its history and attachments, sees it in the
 	const sync = await api('GET', '/api/v1/sync', carol);
 	expect(sync.json<{ vaults: { id: string }[] }>().vaults).toEqual([]);
 
+	// The current version only: not the values it replaced.
 	expect(
-		(await api('GET', `/api/v1/items/${itemId}/history`, carol)).statusCode
+		status(await api('GET', `/api/v1/items/${itemId}/history`, carol))
+	).toEqual([404, 'IT-NF']);
+	expect(
+		(await api('GET', `/api/v1/items/${itemId}/history`, owner)).statusCode
 	).toBe(200);
 	const file = await api('GET', attachmentPath(itemId, attachmentId), carol);
 	expect(file.statusCode).toBe(200);
@@ -605,9 +609,7 @@ test('a team grant follows team membership: a member who leaves the team loses t
 	);
 	expect(left.statusCode).toBe(204);
 	expect(await sharedOf(carol)).toEqual([]);
-	expect(
-		status(await api('GET', `/api/v1/items/${itemId}/history`, carol))
-	).toEqual([404, 'IT-NF']);
+	expect(status(await edit(carol, itemId, 1))).toEqual([404, 'IT-NF']);
 	// She held the team key: the team key and the item are marked.
 	const item = await prisma.item.findUniqueOrThrow({ where: { id: itemId } });
 	expect(item.keyStale).toBe(true);
@@ -796,9 +798,7 @@ test('an item of a private vault goes to people who share an org with the owner,
 	});
 	expect(left.statusCode).toBe(200);
 	expect(await sharedOf(carol)).toEqual([]);
-	expect(
-		status(await api('GET', `/api/v1/items/${itemId}/history`, carol))
-	).toEqual([404, 'IT-NF']);
+	expect(status(await edit(carol, itemId, 1))).toEqual([404, 'IT-NF']);
 	const info = await recipientsOf(owner, itemId);
 	expect(info).toMatchObject({ keyStale: true, recipients: [] });
 });
@@ -908,9 +908,7 @@ test('deleting the only org owner and grantee share ends the access and marks th
 	});
 	expect(deleted.statusCode).toBe(200);
 	expect(await sharedOf(carol)).toEqual([]);
-	expect(
-		status(await api('GET', `/api/v1/items/${itemId}/history`, carol))
-	).toEqual([404, 'IT-NF']);
+	expect(status(await edit(carol, itemId, 1))).toEqual([404, 'IT-NF']);
 	// Marked, and the rotation drops carol: no recipient left.
 	expect(await recipientsOf(owner, itemId)).toMatchObject({
 		keyStale: true,

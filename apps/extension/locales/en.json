@@ -18,7 +18,6 @@
 	"noItems": "No items found.",
 	"back": "Back",
 	"openWeb": "Open in WireVault",
-	"thisPage": "This page",
 	"offline": "Offline: you see the last synced state.",
 	"autoLock": "Lock after minutes without use",
 	"autoLockBrowser": "Only when the browser closes",
@@ -73,14 +72,15 @@
 		"untitled": "(untitled)"
 	},
 	"siteAccess": {
-		"hint": "Allow WireVault on all sites so it can fill in logins, save new ones and use passkeys.",
-		"allow": "Allow on all sites"
+		"hint": "So WireVault can fill in logins, save new ones and use passkeys.",
+		"allow": "Allow on all sites",
+		"title": "Work on web pages"
 	},
 	"desktop": {
 		"title": "Desktop app",
 		"text": "Pair the extension with the WireVault app on this computer. While the app is unlocked, you then unlock the extension without the master password. Turn on “Work with the browser extension” in the app for this.",
 		"pair": "Pair with the desktop app",
-		"compare": "Compare the code with the one in the desktop app and confirm it there. If this window closes meanwhile, pairing goes on:",
+		"compare": "Compare this code with the one in the desktop app and confirm it there. If this window closes meanwhile, pairing goes on.",
 		"paired": "Paired with the desktop app.",
 		"unpair": "Unpair",
 		"unlock": "Unlock with the desktop app",
@@ -99,5 +99,9 @@
 		}
 	},
 	"attachments": "Attachments",
-	"attachmentUnreadable": "Attachment that cannot be opened"
+	"attachmentUnreadable": "Attachment that cannot be opened",
+	"settings": "Settings",
+	"searchVault": "Search the vault",
+	"openVault": "Open vault",
+	"close": "Close"
 }

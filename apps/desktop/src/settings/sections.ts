@@ -12,12 +12,12 @@ import UpdateSection from './UpdateSection.vue';
 /// component with its own `<h2>`; later parts of the app (SSH agent, socket,
 /// extension, Windows Hello, updates) add theirs here.
 export const sections: Component[] = [
+	AgentSection,
 	ServerSection,
 	AutoLockSection,
-	AgentSection,
+	BiometricSection,
 	IpcSection,
 	ExtensionSection,
-	BiometricSection,
 	TraySection,
 	UpdateSection,
 ];

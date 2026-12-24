@@ -2,7 +2,7 @@
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRouter } from 'vue-router';
-	import { Alert, Button, Checkbox, confirm } from '@wirecore/wirelayer-vue';
+	import { Alert, Button, Switch, confirm } from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
 	import OpenInWebApp from '../OpenInWebApp.vue';
 	import { useAppHost } from '../../host';
@@ -17,6 +17,7 @@
 	import Fingerprint from './Fingerprint.vue';
 	import ProvisionerSettings from './ProvisionerSettings.vue';
 	import ServiceAccounts from './ServiceAccounts.vue';
+	import SettingsCard from '../settings/SettingsCard.vue';
 	import SiemWebhooks from '../settings/SiemWebhooks.vue';
 	import TemplateList from '../types/TemplateList.vue';
 
@@ -129,7 +130,7 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-6">
+	<section class="flex flex-col gap-5">
 		<Alert v-if="error" status="danger" data-testid="settings-error">{{
 			error
 		}}</Alert>
@@ -144,99 +145,91 @@
 			class="flex flex-col items-start gap-2"
 			data-testid="org-settings-web"
 		>
-			<p>{{ t('host.orgSettings') }}</p>
+			<p class="m-0">{{ t('host.orgSettings') }}</p>
 			<OpenInWebApp :path="`/orgs/${org.id}`" />
 		</div>
 
-		<div
+		<SettingsCard
 			v-if="org.role !== 'member' && !desktop"
-			class="flex flex-col gap-2"
+			:title="t('orgs.policyAccess')"
 		>
-			<Checkbox
-				:key="toggleKey"
-				:checked="org.policy.adminsSeeAllVaults"
-				:disabled="org.policy.recoveryEnabled"
-				data-testid="policy-toggle"
-				@update:checked="setSeeAll(!!$event)"
-				>{{ t('orgs.adminsSeeAll') }}</Checkbox
-			>
-			<p>{{ t('orgs.adminsSeeAllHint') }}</p>
-			<p v-if="org.policy.recoveryEnabled">
-				{{ t('orgs.seeAllNeedsNoRecovery') }}
-			</p>
-		</div>
-
-		<div
-			v-if="org.role !== 'member' && !desktop"
-			class="flex flex-col gap-2"
-		>
-			<Checkbox
-				:key="toggleKey"
-				:checked="org.policy.recoveryEnabled"
-				:disabled="!org.policy.adminsSeeAllVaults"
-				data-testid="recovery-toggle"
-				@update:checked="setRecovery(!!$event)"
-				>{{ t('orgs.recovery') }}</Checkbox
-			>
-			<p>{{ t('orgs.recoveryHint') }}</p>
-			<p v-if="!org.policy.adminsSeeAllVaults">
-				{{ t('orgs.recoveryNeedsSeeAll') }}
-			</p>
-		</div>
-
-		<div
-			v-if="org.role !== 'member' && !desktop"
-			class="flex flex-col gap-2"
-		>
-			<Checkbox
-				:key="toggleKey"
-				:checked="org.policy.exportAllowed"
-				data-testid="export-toggle"
-				@update:checked="setExport(!!$event)"
-				>{{ t('orgs.exportAllowed') }}</Checkbox
-			>
-			<p>{{ t('orgs.exportAllowedHint') }}</p>
-		</div>
-
-		<ProvisionerSettings
-			v-if="org.role !== 'member' && !desktop"
-			:org-id="org.id"
-			@changed="emit('changed')"
-		/>
-
-		<ServiceAccounts
-			v-if="org.role !== 'member' && !desktop"
-			:org-id="org.id"
-		/>
-
-		<SiemWebhooks
-			v-if="org.role !== 'member' && !desktop"
-			:org-id="org.id"
-		/>
-
-		<div class="flex flex-col gap-2">
-			<h3 class="font-semibold">{{ t('types.orgTitle') }}</h3>
-			<p>{{ t('types.orgHint') }}</p>
-			<TemplateList :scope="{ kind: 'org', orgId: org.id }" />
-		</div>
-
-		<div class="flex flex-col gap-2">
-			<h3 class="font-semibold">{{ t('orgs.orgKeyFingerprint') }}</h3>
-			<template v-if="org.orgKey">
-				<Fingerprint :public-key="org.orgKey.publicKey" />
-				<p>
-					{{
-						orgs.orgKeyHandle(org.id)
-							? t('orgs.verified')
-							: t('orgs.notVerified')
-					}}
+			<div class="flex flex-col gap-1">
+				<Switch
+					:key="toggleKey"
+					:checked="org.policy.adminsSeeAllVaults"
+					:disabled="org.policy.recoveryEnabled"
+					data-testid="policy-toggle"
+					@update:checked="setSeeAll(!!$event)"
+					>{{ t('orgs.adminsSeeAll') }}</Switch
+				>
+				<p class="m-0 text-muted">{{ t('orgs.adminsSeeAllHint') }}</p>
+				<p v-if="org.policy.recoveryEnabled" class="m-0 text-muted">
+					{{ t('orgs.seeAllNeedsNoRecovery') }}
 				</p>
+			</div>
+			<div class="flex flex-col gap-1">
+				<Switch
+					:key="toggleKey"
+					:checked="org.policy.recoveryEnabled"
+					:disabled="!org.policy.adminsSeeAllVaults"
+					data-testid="recovery-toggle"
+					@update:checked="setRecovery(!!$event)"
+					>{{ t('orgs.recovery') }}</Switch
+				>
+				<p class="m-0 text-muted">{{ t('orgs.recoveryHint') }}</p>
+				<p v-if="!org.policy.adminsSeeAllVaults" class="m-0 text-muted">
+					{{ t('orgs.recoveryNeedsSeeAll') }}
+				</p>
+			</div>
+			<div class="flex flex-col gap-1">
+				<Switch
+					:key="toggleKey"
+					:checked="org.policy.exportAllowed"
+					data-testid="export-toggle"
+					@update:checked="setExport(!!$event)"
+					>{{ t('orgs.exportAllowed') }}</Switch
+				>
+				<p class="m-0 text-muted">{{ t('orgs.exportAllowedHint') }}</p>
+			</div>
+		</SettingsCard>
+
+		<SettingsCard :title="t('types.orgTitle')" :hint="t('types.orgHint')">
+			<TemplateList :scope="{ kind: 'org', orgId: org.id }" />
+		</SettingsCard>
+
+		<SettingsCard
+			:title="t('orgs.orgKeyFingerprint')"
+			:hint="
+				org.orgKey
+					? orgs.orgKeyHandle(org.id)
+						? t('orgs.verified')
+						: t('orgs.notVerified')
+					: t('orgs.noOrgKey')
+			"
+		>
+			<template v-if="org.orgKey">
+				<div
+					class="rounded-xl border border-line bg-bg-2 px-3.5 py-2.5"
+				>
+					<Fingerprint :public-key="org.orgKey.publicKey" />
+				</div>
 				<Alert v-if="org.orgKey.stale" status="warn">{{
 					t('orgs.rotationRecommended')
 				}}</Alert>
 			</template>
-			<p v-else>{{ t('orgs.noOrgKey') }}</p>
-		</div>
+		</SettingsCard>
+
+		<SettingsCard v-if="org.role !== 'member' && !desktop">
+			<ServiceAccounts :org-id="org.id" />
+		</SettingsCard>
+
+		<SettingsCard v-if="org.role !== 'member' && !desktop">
+			<ProvisionerSettings :org-id="org.id" @changed="emit('changed')" />
+		</SettingsCard>
+
+		<SettingsCard v-if="org.role !== 'member' && !desktop">
+			<SiemWebhooks :org-id="org.id" />
+		</SettingsCard>
 
 		<!-- `wirecloud` mode: memberships and orgs are WireCloud's. -->
 		<div v-if="!session.wirecloud && !desktop" class="flex flex-wrap gap-2">
@@ -249,7 +242,8 @@
 			>
 			<Button
 				v-if="org.role === 'owner'"
-				variant="secondary"
+				variant="outline"
+				color="danger"
 				:loading="busy"
 				data-testid="org-delete"
 				@click="destroy"

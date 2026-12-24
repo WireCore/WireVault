@@ -1,9 +1,7 @@
 <script setup lang="ts">
-	import { watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import { Banner, Button } from '@wirecore/wirelayer-vue';
 	import { useItemsStore } from '@wirevault/client/stores/items';
-	import { offline } from './offline';
 
 	/// Offline edits that wait for the server, and edits that were merged with
 	/// a change made elsewhere. Decrypted titles live in the store's memory
@@ -11,11 +9,6 @@
 	const i18n = useI18n();
 	const { t } = i18n;
 	const items = useItemsStore();
-
-	// Back online: what waits goes out.
-	watch(offline, (now, before) => {
-		if (before && !now) void items.flushPending();
-	});
 
 	const title = (id: string) =>
 		items.items.get(id)?.item.title || t('pending.untitled');
@@ -36,24 +29,51 @@
 </script>
 
 <template>
-	<Alert v-if="items.pending.length" status="info" data-testid="pending">
-		<div class="flex flex-col gap-2">
-			<strong>{{
-				t('pending.title', { count: items.pending.length })
-			}}</strong>
-			<ul class="flex flex-col gap-1">
+	<div
+		v-if="items.pending.length || items.conflicts.size"
+		class="flex flex-col gap-2"
+	>
+		<section
+			v-if="items.pending.length"
+			class="flex flex-col gap-3 rounded-xl border border-line bg-card p-4"
+			data-testid="pending"
+		>
+			<header class="flex flex-wrap items-start gap-x-3 gap-y-2">
+				<div class="flex min-w-0 flex-1 basis-60 flex-col gap-0.5">
+					<h2 class="m-0 text-base font-semibold">
+						{{
+							t('pending.title', { count: items.pending.length })
+						}}
+					</h2>
+					<p class="m-0 text-[13px] text-muted">
+						{{ t('pending.hint', items.pending.length) }}
+					</p>
+				</div>
+				<Button
+					variant="secondary"
+					size="sm"
+					data-testid="pending-send"
+					@click="items.flushPending()"
+					>{{ t('pending.send') }}</Button
+				>
+			</header>
+			<ul
+				class="m-0 flex max-h-40 list-none flex-col gap-1.5 overflow-y-auto p-0"
+			>
 				<li
 					v-for="entry in items.pending"
 					:key="entry.id"
-					class="flex flex-wrap items-center gap-2"
+					class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-bg-2 px-3 py-2"
 					data-testid="pending-entry"
 				>
-					<span
-						>{{ title(entry.itemId) }}:
+					<span class="min-w-0 [overflow-wrap:anywhere]"
+						><strong class="font-semibold">{{
+							title(entry.itemId)
+						}}</strong>
 						{{ t(`pending.kinds.${entry.kind}`) }}</span
 					>
 					<template v-if="entry.error">
-						<span>{{
+						<span class="text-[13px] text-muted">{{
 							t(
 								entry.error === 'KEY_ROTATED'
 									? 'pending.keyRotated'
@@ -69,34 +89,27 @@
 					</template>
 				</li>
 			</ul>
-			<div>
+		</section>
+		<Banner
+			v-for="[id, fields] in items.conflicts"
+			:key="id"
+			variant="warn"
+			:title="t('pending.conflictTitle', { title: title(id) })"
+			data-testid="pending-conflict"
+		>
+			{{
+				t('pending.conflictBody', {
+					fields: fields.map((f) => nameOf(id, f)).join(', '),
+				})
+			}}
+			<template #actions>
 				<Button
 					variant="secondary"
 					size="sm"
-					data-testid="pending-send"
-					@click="items.flushPending()"
-					>{{ t('pending.send') }}</Button
+					@click="items.conflicts.delete(id)"
+					>{{ t('pending.ok') }}</Button
 				>
-			</div>
-		</div>
-	</Alert>
-	<Alert
-		v-for="[id, fields] in items.conflicts"
-		:key="id"
-		status="warn"
-		data-testid="pending-conflict"
-	>
-		{{
-			t('pending.conflict', {
-				title: title(id),
-				fields: fields.map((f) => nameOf(id, f)).join(', '),
-			})
-		}}
-		<Button
-			variant="secondary"
-			size="sm"
-			@click="items.conflicts.delete(id)"
-			>{{ t('pending.ok') }}</Button
-		>
-	</Alert>
+			</template>
+		</Banner>
+	</div>
 </template>

@@ -52,7 +52,8 @@ test('a locked private vault is deleted with its items after confirmation', asyn
 	const del = vi.spyOn(items, 'deleteLockedVault').mockResolvedValue();
 	const wrapper = mountIt();
 	const row = wrapper.find('[data-testid=locked-vault]');
-	expect(row.text()).toContain('Private vault (3 items)');
+	expect(row.text()).toContain('Private vault');
+	expect(row.text()).toContain('3 items');
 
 	ui.confirm.mockResolvedValueOnce(false);
 	await row.find('button').trigger('click');
@@ -161,5 +162,28 @@ test('giving up the last key warns that own types and collections go too, also w
 				'Private vault (3 items)'
 			)} ${en.locked.giveUpData} ${en.locked.giveUpBody}`,
 		})
+	);
+});
+
+test('with two sealed keys each restore form names its key date', async () => {
+	useVaultStore().sealed = [
+		...useVaultStore().sealed,
+		{
+			keyId: 2,
+			publicKey: new Uint8Array(32),
+			dataKeyWrap: null,
+			createdAt: '2026-11-01T00:00:00Z',
+			wraps: [],
+		},
+	];
+	const wrapper = mountIt();
+	const forms = wrapper.findAll('[data-testid=locked-restore]');
+	expect(forms).toHaveLength(2);
+	for (const f of forms) expect(f.text()).toContain(en.locked.oldKey);
+	expect(wrapper.get('[data-testid=locked-vault]').text()).toContain(
+		'3 items'
+	);
+	expect(wrapper.get('[data-testid=locked-vault]').text()).not.toContain(
+		'old key from'
 	);
 });

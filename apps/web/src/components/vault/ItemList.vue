@@ -1,13 +1,16 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { ShieldAlert, Star } from '@lucide/vue';
 	import { Badge, Button } from '@wirecore/wirelayer-vue';
+	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import { subtitle } from './model';
 	import { DRAG_TYPE, nextSelection } from './selection';
+	import ItemAvatar from './ItemAvatar.vue';
 	import SharedOrigin from './SharedOrigin.vue';
 
 	const props = defineProps<{
@@ -28,6 +31,7 @@
 	}>();
 	const { t } = useI18n();
 	const store = useItemsStore();
+	const health = useHealthStore();
 	const list = ref<HTMLUListElement>();
 	// A set: a long list with all of it picked stays fast.
 	const isPicked = computed(() => new Set(props.picked));
@@ -121,7 +125,7 @@
 	<ul
 		ref="list"
 		:aria-label="t('vault.listLabel')"
-		class="flex flex-col gap-1"
+		class="flex flex-col gap-0.5 px-2 pb-3"
 		@keydown="key"
 	>
 		<li
@@ -129,13 +133,13 @@
 			:key="entry.id"
 			:data-id="entry.id"
 			:data-picked="isPicked.has(entry.id) || undefined"
-			class="flex items-start gap-2 rounded"
-			:class="{ 'bg-surface-2': isPicked.has(entry.id) }"
+			class="flex items-center gap-1 rounded-md"
+			:class="{ 'bg-line': isPicked.has(entry.id) }"
 		>
 			<input
 				v-if="picked"
 				type="checkbox"
-				class="mt-3 ml-2"
+				class="ml-2"
 				data-testid="item-pick"
 				:checked="isPicked.has(entry.id)"
 				:aria-label="
@@ -148,37 +152,64 @@
 			<RouterLink
 				:to="{ name: 'item', params: { id: entry.id } }"
 				:aria-current="entry.id === selected ? 'true' : undefined"
-				class="flex grow flex-col rounded p-2"
+				class="flex min-w-0 grow items-center gap-3 rounded-md p-2 hover:bg-bg-2 aria-[current=true]:bg-line"
 				draggable="true"
 				@click="click($event, entry.id)"
 				@dragstart="drag($event, entry.id)"
 			>
-				<span class="flex items-center gap-2"
-					><span data-testid="item-title" class="font-medium">{{
-						entry.item.title || t('vault.untitled')
-					}}</span
-					><Badge
-						v-if="store.shared.has(entry.id)"
-						variant="info"
-						data-testid="item-shared"
-						>{{ t('itemShare.badge') }}</Badge
-					></span
-				>
-				<span class="text-sm">{{ subtitle(entry.item) }}</span>
+				<ItemAvatar :type="entry.item.type" :title="entry.item.title" />
+				<span class="flex min-w-0 grow flex-col">
+					<span
+						data-testid="item-title"
+						class="truncate font-medium"
+						:title="entry.item.title"
+						>{{ entry.item.title || t('vault.untitled') }}</span
+					>
+					<span
+						class="truncate text-sm text-muted"
+						:title="subtitle(entry.item)"
+						>{{ subtitle(entry.item) }}</span
+					>
+					<SharedOrigin v-if="origin" :id="entry.id" />
+				</span>
 				<span
-					v-if="vaultName(entry.vaultId)"
-					data-testid="item-vault"
-					class="text-sm"
-					>{{ vaultName(entry.vaultId) }}</span
+					class="flex shrink-0 flex-col items-end gap-0.5 text-xs text-muted"
 				>
-				<SharedOrigin v-if="origin" :id="entry.id" />
+					<span
+						v-if="vaultName(entry.vaultId)"
+						data-testid="item-vault"
+						class="max-w-28 truncate"
+						:title="vaultName(entry.vaultId)"
+						>{{ vaultName(entry.vaultId) }}</span
+					>
+					<span class="flex items-center gap-1">
+						<Badge
+							v-if="store.shared.has(entry.id)"
+							variant="info"
+							data-testid="item-shared"
+							>{{ t('itemShare.badge') }}</Badge
+						>
+						<ShieldAlert
+							v-if="health.notices.get(entry.id)?.size"
+							class="size-3.5 text-danger"
+							role="img"
+							:aria-label="t('vault.leaked')"
+						/>
+						<Star
+							v-if="store.metas.get(entry.id)?.favorite"
+							class="size-3.5"
+							role="img"
+							:aria-label="t('organize.favorite')"
+						/>
+					</span>
+				</span>
 			</RouterLink>
 		</li>
 		<li
 			v-for="id in unreadable"
 			:key="id"
 			data-testid="unreadable-row"
-			class="flex items-center justify-between gap-2 rounded p-2 text-sm"
+			class="flex items-center justify-between gap-2 rounded-md p-2 text-sm"
 		>
 			{{ t('vault.unreadable') }}
 			<Button

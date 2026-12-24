@@ -1,9 +1,11 @@
 <script setup lang="ts">
-	import { Alert, LocaleProvider } from '@wirecore/wirelayer-vue';
+	import { LocaleProvider } from '@wirecore/wirelayer-vue';
 	import type { CryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import WvLogo from '@wirevault/ui/Logo.vue';
 	import RequestPublicView from '../views/RequestPublicView.vue';
 	import SendPublicView from '../views/SendPublicView.vue';
 	import { locale, t } from './i18n';
+	import PublicCard from './PublicCard.vue';
 
 	defineProps<{
 		kind?: 's' | 'r';
@@ -16,21 +18,37 @@
 
 <template>
 	<LocaleProvider :locale="locale">
-		<main class="mx-auto flex max-w-2xl flex-col gap-6 p-6">
-			<h1 class="text-xl font-semibold">{{ t('title') }}</h1>
-			<SendPublicView
-				v-if="kind === 's'"
-				:id="id"
-				:link-key="linkKey"
-				:crypto="crypto"
-			/>
-			<RequestPublicView
-				v-else-if="kind === 'r'"
-				:id="id"
-				:public-key="linkKey"
-				:crypto="crypto"
-			/>
-			<Alert v-else status="info">{{ t('invalid') }}</Alert>
+		<main
+			class="flex min-h-screen flex-col items-center justify-center gap-7 bg-bg-2 px-5 py-10 text-fg"
+		>
+			<div class="flex items-center gap-2.5">
+				<WvLogo :size="40" />
+				<span class="text-[19px] font-bold tracking-tight"
+					>WireVault</span
+				>
+			</div>
+			<div class="w-full">
+				<SendPublicView
+					v-if="kind === 's'"
+					:id="id"
+					:link-key="linkKey"
+					:crypto="crypto"
+				/>
+				<RequestPublicView
+					v-else-if="kind === 'r'"
+					:id="id"
+					:public-key="linkKey"
+					:crypto="crypto"
+				/>
+				<PublicCard v-else :title="t('goneTitle')">
+					<p class="m-0 text-sm leading-normal text-muted">
+						{{ t('invalid') }}
+					</p>
+				</PublicCard>
+			</div>
+			<span class="text-center text-xs leading-normal text-muted">{{
+				t('footer')
+			}}</span>
 		</main>
 	</LocaleProvider>
 </template>

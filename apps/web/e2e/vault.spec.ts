@@ -6,6 +6,8 @@ import {
 	MASTER_PASSWORD,
 	begin,
 	link,
+	moveToTrash,
+	generateSshKey,
 	newItem,
 	quietStart,
 	readCodesAndContinue,
@@ -127,7 +129,7 @@ test('trash, restore, purge; history restore', async () => {
 	await link(page, 'All items').click();
 
 	await row(page, 'Trash-Me').click();
-	await page.getByTestId('trash').click();
+	await moveToTrash(page);
 	await expect(row(page, 'Trash-Me')).toHaveCount(0);
 	await link(page, 'Trash').click();
 	await row(page, 'Trash-Me').click();
@@ -138,7 +140,7 @@ test('trash, restore, purge; history restore', async () => {
 	await expect(row(page, 'Trash-Me')).toBeVisible();
 
 	await row(page, 'Trash-Me').click();
-	await page.getByTestId('trash').click();
+	await moveToTrash(page);
 	await link(page, 'Trash').click();
 	await row(page, 'Trash-Me').click();
 	await page.getByTestId('purge').click();
@@ -207,7 +209,7 @@ test('folder, tag and favorite filters', async () => {
 test('ssh key generate (ed25519) shows a SHA256 fingerprint', async () => {
 	await begin(page);
 	await newItem(page, 'sshKey', 'Deploy-Key');
-	await page.getByTestId('ssh-generate').click();
+	await generateSshKey(page);
 	await expect(page.getByText(/Fingerprint: SHA256:/)).toBeVisible();
 	await save(page);
 	await expect(page.getByTestId('field-key')).toContainText('ssh-ed25519');
@@ -277,7 +279,7 @@ test('security report lists a leaked, a weak and a reused password', async () =>
 	await link(page, 'Security report').click();
 	await expect(page.getByTestId('count-leaked')).toHaveText('1');
 	const inList = (id: string, title: string) =>
-		page.getByTestId(id).getByRole('link', { name: title });
+		page.getByTestId(id).getByRole('listitem').filter({ hasText: title });
 	await expect(inList('list-leaked', 'Leaky-Login')).toContainText('4242');
 	await expect(inList('list-weak', 'Weak-Login')).toBeVisible();
 	await expect(inList('list-weak', 'Reuse-A')).toHaveCount(0);
@@ -330,8 +332,9 @@ test('no CSP violations on any vault page', async () => {
 	await page.getByTestId('cancel').click();
 	await link(page, 'Trash').click();
 	await page.getByRole('link', { name: 'Settings' }).click();
+	await page.getByRole('link', { name: 'Master password' }).click();
 	await expect(page.getByTestId('master-form')).toBeVisible();
-	await page.getByRole('button', { name: 'Back' }).click();
+	await link(page, 'All items').click();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await shot(page, 'vault-list-mobile');
 	expect(csp).toEqual([]);

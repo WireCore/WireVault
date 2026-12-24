@@ -2,9 +2,9 @@
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { RouterLink, useRoute } from 'vue-router';
-	import { Alert } from '@wirecore/wirelayer-vue';
 	import AuthForm from '../components/AuthForm.vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import InviteInvalid from '../components/InviteInvalid.vue';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const { t } = useI18n();
@@ -23,17 +23,22 @@
 
 <template>
 	<AuthLayout
-		:title="t('auth.registerTitle')"
-		:subtitle="t('auth.registerSubtitle')"
+		:width="needsInvite ? 380 : 420"
+		:title="
+			needsInvite ? t('auth.inviteInvalidTitle') : t('auth.registerTitle')
+		"
+		:subtitle="
+			needsInvite
+				? t('auth.inviteInvalidSubtitle')
+				: t('auth.registerSubtitle')
+		"
 	>
-		<Alert v-if="needsInvite" status="warn">{{
-			t('auth.missingInvite')
-		}}</Alert>
+		<InviteInvalid v-if="needsInvite" />
 		<AuthForm v-else kind="register" :invite-token="invite" />
-		<template #footer>
+		<template v-if="!needsInvite" #footer>
 			<RouterLink
 				:to="{ name: 'login' }"
-				class="text-primary underline"
+				class="text-primary font-semibold underline"
 				>{{ t('auth.toLogin') }}</RouterLink
 			>
 		</template>

@@ -48,3 +48,35 @@ export function emptyValue(type: string): unknown {
 
 export const isEditable = (field: FieldJs) =>
 	(FIELD_TYPES as readonly string[]).includes(field.type);
+
+// Short fields share a row in the editor's six columns, as in the boards
+// (Karte-neu, Identitaet-neu, API-neu, Lizenz-neu). Literal class names, so
+// Tailwind finds them.
+const HALF = 'col-span-6 sm:col-span-3';
+const THIRD = 'col-span-6 sm:col-span-2';
+const SPANS: Record<string, string> = {
+	'card.expiry': THIRD,
+	'card.cvv': THIRD,
+	'card.pin': THIRD,
+	'identity.firstName': HALF,
+	'identity.lastName': HALF,
+	'identity.email': HALF,
+	'identity.phone': HALF,
+	'identity.birthDate': HALF,
+	'identity.company': HALF,
+	'apiCredential.url': HALF,
+	'apiCredential.expires': HALF,
+	'server.host': 'col-span-6 sm:col-span-4',
+	'server.port': THIRD,
+	'database.host': 'col-span-6 sm:col-span-4',
+	'database.port': THIRD,
+	'license.licensedTo': HALF,
+	'license.validUntil': HALF,
+	'certificate.validUntil': HALF,
+};
+const SHORT_TYPES = ['date', 'monthYear', 'number', 'select'];
+
+/// The grid cell of `field` in an item of `itemType`.
+export const fieldSpan = (itemType: string, field: FieldJs) =>
+	SPANS[`${itemType}.${field.id}`] ??
+	(SHORT_TYPES.includes(field.type) ? HALF : 'col-span-6');

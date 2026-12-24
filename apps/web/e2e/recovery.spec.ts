@@ -331,7 +331,7 @@ test('A creates the organisation with a shared org vault; B joins as member and 
 
 test('A turns recovery on; B sees the notice and its recovery wrap is in the database', async () => {
 	await openOrg(a, ORG);
-	await a.getByRole('tab', { name: 'Settings' }).click();
+	await a.getByRole('tab', { name: 'Policies' }).click();
 	await a.getByText('Account recovery', { exact: true }).click();
 	await reauthIfAsked(a, a.getByTestId('recovery-notice'));
 
@@ -431,8 +431,8 @@ test('A approves after comparing the fingerprint; B unlocks with the new passwor
 	await vaultButton(b, ORG_VAULT).click();
 	await row(b, ORG_ITEM).click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
-	await expect(b.getByTestId('locked-vault')).toHaveText(
-		/Private vault \(1 items\)/
+	await expect(b.getByTestId('locked-vault')).toContainText(
+		/Private vault\s*1 items/
 	);
 	await expect(row(b, PRIVATE_ITEM)).toHaveCount(0);
 	await shot(b, 'locked-vaults');
@@ -551,6 +551,7 @@ test('B renews the account key in the settings; a second session of B locks itse
 		(await privateVaults(id)).map((v) => [v.id, v.keyVersion])
 	);
 	await b.getByRole('link', { name: 'Settings' }).click();
+	await b.getByRole('link', { name: 'Master password' }).click();
 	const form = b.getByTestId('account-key-form');
 	await form
 		.getByLabel('Master password', { exact: true })
@@ -640,8 +641,8 @@ test('B forgets the master password again and A approves through the server with
 	await b.reload();
 	await expect(b).toHaveURL(`${MAIL_SERVER}/unlock?recovered=1`);
 	await begin(b, THIRD_MASTER_PASSWORD);
-	await expect(b.getByTestId('locked-vault').first()).toHaveText(
-		/Private vault \(\d+ items\)/
+	await expect(b.getByTestId('locked-vault').first()).toContainText(
+		/Private vault\s*\d+ items/
 	);
 	await b.getByTestId('locked-give-up').click();
 	await b

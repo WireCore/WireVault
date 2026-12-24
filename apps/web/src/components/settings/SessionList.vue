@@ -1,7 +1,8 @@
 <script setup lang="ts">
 	import { onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, Spinner } from '@wirecore/wirelayer-vue';
+	import { MonitorSmartphone } from '@lucide/vue';
+	import { Alert, Badge, Button, Spinner } from '@wirecore/wirelayer-vue';
 	import {
 		describeAgent,
 		isCliAgent,
@@ -14,6 +15,7 @@
 		type SessionDto,
 	} from '@wirevault/client/lib/sessionApi';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import ListRow from '../ListRow.vue';
 
 	const { t } = useI18n();
 	const errorText = useErrorText();
@@ -65,9 +67,22 @@
 </script>
 
 <template>
-	<section data-testid="sessions" class="flex flex-col gap-4">
-		<h2 class="text-lg font-semibold">{{ t('sessions.title') }}</h2>
-		<p>{{ t('sessions.hint') }}</p>
+	<section data-testid="sessions" class="flex flex-col gap-3">
+		<header class="flex flex-wrap items-start justify-between gap-3">
+			<div class="flex min-w-0 flex-col gap-0.5">
+				<h2 class="m-0 text-lg font-semibold tracking-tight">
+					{{ t('sessions.title') }}
+				</h2>
+				<p class="m-0 text-muted">{{ t('sessions.hint') }}</p>
+			</div>
+			<Button
+				variant="outline"
+				size="sm"
+				:disabled="busy || sessions.length < 2"
+				@click="revokeOthers"
+				>{{ t('sessions.revokeOthers') }}</Button
+			>
+		</header>
 		<Alert v-if="error" status="danger" data-testid="sessions-error">{{
 			error
 		}}</Alert>
@@ -76,31 +91,28 @@
 			:label="t('sessions.loading')"
 			data-testid="sessions-loading"
 		/>
-		<ul class="flex flex-col gap-2" :aria-busy="loading">
-			<li
+		<ul class="m-0 flex list-none flex-col gap-2 p-0" :aria-busy="loading">
+			<ListRow
 				v-for="item in sessions"
 				:key="item.id"
 				data-testid="session"
-				class="flex items-center justify-between gap-2"
+				:icon="MonitorSmartphone"
+				:title="device(item)"
+				:subtitle="
+					[
+						item.ipAddress || '-',
+						t('sessions.signedIn', { date: signedIn(item) }),
+						t('sessions.lastActive', { date: lastActive(item) }),
+					].join(' · ')
+				"
 			>
-				<span class="flex flex-col">
-					<strong>
-						{{ device(item) }}
-						<template v-if="item.current">
-							({{ t('sessions.current') }})
-						</template>
-					</strong>
-					<span>{{ item.ipAddress || '-' }}</span>
-					<span>{{
-						t('sessions.signedIn', { date: signedIn(item) })
-					}}</span>
-					<span>{{
-						t('sessions.lastActive', { date: lastActive(item) })
-					}}</span>
-				</span>
+				<Badge v-if="item.current" variant="success">{{
+					t('sessions.current')
+				}}</Badge>
 				<Button
-					v-if="!item.current"
+					v-else
 					variant="secondary"
+					size="sm"
 					:disabled="busy"
 					:aria-label="
 						t('sessions.revokeNamed', {
@@ -111,15 +123,7 @@
 					@click="revoke(item.id)"
 					>{{ t('sessions.revoke') }}</Button
 				>
-			</li>
+			</ListRow>
 		</ul>
-		<div>
-			<Button
-				variant="secondary"
-				:disabled="busy || sessions.length < 2"
-				@click="revokeOthers"
-				>{{ t('sessions.revokeOthers') }}</Button
-			>
-		</div>
 	</section>
 </template>

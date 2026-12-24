@@ -12,6 +12,8 @@ vi.mock('@wirevault/client/lib/auditApi', async (original) => ({
 	...api,
 }));
 
+import { ApiError } from '@wirevault/client/lib/errors';
+import ReauthPrompt from '../auth/ReauthPrompt.vue';
 import SecurityMails from './SecurityMails.vue';
 
 beforeEach(() => {
@@ -29,6 +31,7 @@ async function mountIt() {
 					messages: { en, de },
 				}),
 			],
+			stubs: { ReauthPrompt: true },
 		},
 	});
 	await flushPromises();
@@ -45,6 +48,22 @@ test('two switches, each sends only its own change', async () => {
 	expect(api.setSecurityMails).toHaveBeenCalledExactlyOnceWith({
 		export: false,
 	});
+});
+
+test('switching off after an old sign-in asks for a fresh one, then switches', async () => {
+	api.setSecurityMails
+		.mockRejectedValueOnce(new ApiError('A-RA', 403))
+		.mockResolvedValueOnce({ newDevice: false, export: true });
+	const w = await mountIt();
+	await w.get('[data-testid=security-mail-new-device]').trigger('click');
+	await flushPromises();
+	const prompt = w.findComponent(ReauthPrompt);
+	expect(prompt.exists()).toBe(true);
+	prompt.vm.$emit('done');
+	await flushPromises();
+	expect(api.setSecurityMails).toHaveBeenCalledTimes(2);
+	expect(api.setSecurityMails).toHaveBeenLastCalledWith({ newDevice: false });
+	expect(w.findComponent(ReauthPrompt).exists()).toBe(false);
 });
 
 test('texts exist in en and de', () => {

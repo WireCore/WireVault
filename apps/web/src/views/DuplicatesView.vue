@@ -17,6 +17,8 @@
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { useTypeLabels } from '@wirevault/ui/itemTypes';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
+	import AppFrame from '../components/layout/AppFrame.vue';
+	import SettingsCard from '../components/settings/SettingsCard.vue';
 	import FieldView from '../components/vault/FieldView.vue';
 	import { canWrite, subtitle } from '../components/vault/model';
 
@@ -233,204 +235,213 @@
 </script>
 
 <template>
-	<main class="mx-auto flex max-w-3xl flex-col gap-6 p-6">
-		<header class="flex flex-col gap-1">
-			<h1 class="text-xl font-semibold">{{ t('duplicates.title') }}</h1>
-			<p>{{ t('duplicates.subtitle') }}</p>
-			<RouterLink :to="{ name: 'home' }">{{
-				t('health.back')
-			}}</RouterLink>
-		</header>
-		<Alert v-if="loadFailed" status="danger">{{
-			t('vault.loadFailed')
-		}}</Alert>
-		<Alert
-			v-if="merged"
-			:status="merged.failed || merged.conflicts ? 'warn' : 'success'"
-			role="status"
-			data-testid="duplicates-merged"
-		>
-			{{
-				merged.failed
-					? t('duplicates.mergedPartial', { n: merged.failed })
-					: t('duplicates.mergedDone')
-			}}
-			<template v-if="merged.conflicts">
-				{{ t('editor.conflictBody', { fields: merged.conflicts }) }}
-			</template>
-			<RouterLink :to="{ name: 'item', params: { id: merged.id } }">{{
-				t('duplicates.open')
-			}}</RouterLink>
-		</Alert>
-		<p v-if="!groups.length" data-testid="duplicates-none">
-			{{ t('duplicates.none') }}
-		</p>
-		<section
-			v-for="g in groups"
-			:key="keyOf(g)"
-			class="flex flex-col gap-3 rounded border p-4"
-			data-testid="duplicate-group"
-			:aria-label="
-				g.reasons.map((r) => t(`duplicates.reason.${r}`)).join(', ')
-			"
-		>
-			<p class="text-sm">
-				{{
-					g.reasons.map((r) => t(`duplicates.reason.${r}`)).join(', ')
-				}}
-				· {{ vaultName(g.vaultId) }}
-			</p>
-			<fieldset class="flex flex-col gap-2">
-				<legend class="text-sm font-medium">
-					{{ t('duplicates.keep') }}
-				</legend>
-				<div
-					v-for="id in g.ids"
-					:key="id"
-					class="flex flex-wrap items-center gap-3"
-				>
-					<label class="flex items-center gap-2">
-						<input
-							type="radio"
-							:name="`keep-${keyOf(g)}`"
-							data-testid="duplicate-keep"
-							:checked="keeperOf(g) === id"
-							@change="keep(g, id)"
-						/>
-						<span data-testid="duplicate-title">{{
-							titleOf(entry(id))
-						}}</span>
-						<span class="text-sm">{{
-							entry(id) ? subtitle(entry(id)!.item) : ''
-						}}</span>
-					</label>
-					<label
-						v-if="keeperOf(g) !== id"
-						class="flex items-center gap-2 text-sm"
-					>
-						<input
-							type="checkbox"
-							data-testid="duplicate-include"
-							:checked="!skipped.get(keyOf(g))?.has(id)"
-							@change="
-								toggle(
-									g,
-									id,
-									($event.target as HTMLInputElement).checked
-								)
-							"
-						/>
-						{{ t('duplicates.include') }}
-					</label>
-				</div>
-			</fieldset>
-			<div>
-				<Button
-					variant="secondary"
-					data-testid="duplicate-preview"
-					:disabled="!othersOf(g).length"
-					@click="openPreview(g)"
-					>{{ t('duplicates.preview') }}</Button
-				>
-			</div>
-			<Alert
-				v-if="stale && preview && keyOf(preview.group) === keyOf(g)"
-				status="warn"
-				data-testid="duplicate-stale"
-				>{{ t('duplicates.stale') }}</Alert
-			>
-			<div
-				v-if="
-					preview && keyOf(preview.group) === keyOf(g) && previewEntry
-				"
-				class="flex flex-col gap-3"
-				data-testid="duplicate-merge-preview"
-			>
-				<h2 class="font-semibold">
-					{{
-						t('duplicates.previewTitle', {
-							title: titleOf(preview.keeper),
-						})
-					}}
-				</h2>
-				<p>
-					{{
-						t(
-							'duplicates.trashed',
-							{
-								titles: preview.others
-									.map((o) =>
-										t('duplicates.quoted', {
-											title: titleOf(o),
-										})
-									)
-									.join(', '),
-							},
-							preview.others.length
-						)
-					}}
+	<AppFrame>
+		<div class="mx-auto flex w-full max-w-4xl flex-col gap-5">
+			<header class="flex flex-col gap-1">
+				<h1 class="m-0 text-[26px] font-semibold tracking-tight">
+					{{ t('duplicates.title') }}
+				</h1>
+				<p class="m-0 max-w-2xl text-muted">
+					{{ t('duplicates.subtitle') }}
 				</p>
-				<ul
-					v-if="preview.changes.length"
-					class="list-disc pl-6 text-sm"
-				>
-					<li
-						v-for="(c, i) in preview.changes"
-						:key="i"
-						data-testid="duplicate-change"
+			</header>
+			<Alert v-if="loadFailed" status="danger">{{
+				t('vault.loadFailed')
+			}}</Alert>
+			<Alert
+				v-if="merged"
+				:status="merged.failed || merged.conflicts ? 'warn' : 'success'"
+				role="status"
+				data-testid="duplicates-merged"
+			>
+				{{
+					merged.failed
+						? t('duplicates.mergedPartial', { n: merged.failed })
+						: t('duplicates.mergedDone')
+				}}
+				<template v-if="merged.conflicts">
+					{{ t('editor.conflictBody', { fields: merged.conflicts }) }}
+				</template>
+				<RouterLink :to="{ name: 'item', params: { id: merged.id } }">{{
+					t('duplicates.open')
+				}}</RouterLink>
+			</Alert>
+			<p v-if="!groups.length" data-testid="duplicates-none">
+				{{ t('duplicates.none') }}
+			</p>
+			<SettingsCard
+				v-for="g in groups"
+				:key="keyOf(g)"
+				data-testid="duplicate-group"
+				:aria-label="
+					g.reasons.map((r) => t(`duplicates.reason.${r}`)).join(', ')
+				"
+			>
+				<p class="text-sm">
+					{{
+						g.reasons
+							.map((r) => t(`duplicates.reason.${r}`))
+							.join(', ')
+					}}
+					· {{ vaultName(g.vaultId) }}
+				</p>
+				<fieldset class="flex flex-col gap-2">
+					<legend class="text-sm font-medium">
+						{{ t('duplicates.keep') }}
+					</legend>
+					<div
+						v-for="id in g.ids"
+						:key="id"
+						class="flex flex-wrap items-center gap-3"
 					>
-						{{
-							t(`duplicates.change.${c.kind}`, {
-								label: c.label,
-								title: titleOf(preview.others[c.from]),
-							})
-						}}
-					</li>
-				</ul>
-				<p v-else>{{ t('duplicates.nothingNew') }}</p>
-				<Alert
-					v-if="staysBehind.length"
-					status="info"
-					data-testid="duplicate-stays"
-				>
-					<p>{{ t('duplicates.staysTitle') }}</p>
-					<ul class="list-disc pl-6">
-						<li v-for="(s, i) in staysBehind" :key="i">
-							{{ t('duplicates.quoted', { title: s.title }) }}:
-							{{ s.parts }}
-						</li>
-					</ul>
-				</Alert>
-				<ItemFields :entry="previewEntry">
-					<template #field="{ field, label }">
-						<FieldView
-							:field="field"
-							:label="label"
-							:title="preview.item.title"
-						/>
-					</template>
-				</ItemFields>
-				<Alert
-					v-if="error"
-					status="danger"
-					data-testid="duplicate-error"
-					>{{ error }}</Alert
-				>
-				<div class="flex gap-2">
-					<Button
-						data-testid="duplicate-merge"
-						:disabled="busy"
-						@click="merge"
-						>{{ t('duplicates.merge') }}</Button
-					>
+						<label class="flex items-center gap-2">
+							<input
+								type="radio"
+								:name="`keep-${keyOf(g)}`"
+								data-testid="duplicate-keep"
+								:checked="keeperOf(g) === id"
+								@change="keep(g, id)"
+							/>
+							<span data-testid="duplicate-title">{{
+								titleOf(entry(id))
+							}}</span>
+							<span class="text-sm">{{
+								entry(id) ? subtitle(entry(id)!.item) : ''
+							}}</span>
+						</label>
+						<label
+							v-if="keeperOf(g) !== id"
+							class="flex items-center gap-2 text-sm"
+						>
+							<input
+								type="checkbox"
+								data-testid="duplicate-include"
+								:checked="!skipped.get(keyOf(g))?.has(id)"
+								@change="
+									toggle(
+										g,
+										id,
+										($event.target as HTMLInputElement)
+											.checked
+									)
+								"
+							/>
+							{{ t('duplicates.include') }}
+						</label>
+					</div>
+				</fieldset>
+				<div>
 					<Button
 						variant="secondary"
-						:disabled="busy"
-						@click="preview = null"
-						>{{ t('organize.cancel') }}</Button
+						data-testid="duplicate-preview"
+						:disabled="!othersOf(g).length"
+						@click="openPreview(g)"
+						>{{ t('duplicates.preview') }}</Button
 					>
 				</div>
-			</div>
-		</section>
-	</main>
+				<Alert
+					v-if="stale && preview && keyOf(preview.group) === keyOf(g)"
+					status="warn"
+					data-testid="duplicate-stale"
+					>{{ t('duplicates.stale') }}</Alert
+				>
+				<div
+					v-if="
+						preview &&
+						keyOf(preview.group) === keyOf(g) &&
+						previewEntry
+					"
+					class="flex flex-col gap-3"
+					data-testid="duplicate-merge-preview"
+				>
+					<h2 class="font-semibold">
+						{{
+							t('duplicates.previewTitle', {
+								title: titleOf(preview.keeper),
+							})
+						}}
+					</h2>
+					<p>
+						{{
+							t(
+								'duplicates.trashed',
+								{
+									titles: preview.others
+										.map((o) =>
+											t('duplicates.quoted', {
+												title: titleOf(o),
+											})
+										)
+										.join(', '),
+								},
+								preview.others.length
+							)
+						}}
+					</p>
+					<ul
+						v-if="preview.changes.length"
+						class="list-disc pl-6 text-sm"
+					>
+						<li
+							v-for="(c, i) in preview.changes"
+							:key="i"
+							data-testid="duplicate-change"
+						>
+							{{
+								t(`duplicates.change.${c.kind}`, {
+									label: c.label,
+									title: titleOf(preview.others[c.from]),
+								})
+							}}
+						</li>
+					</ul>
+					<p v-else>{{ t('duplicates.nothingNew') }}</p>
+					<Alert
+						v-if="staysBehind.length"
+						status="info"
+						data-testid="duplicate-stays"
+					>
+						<p>{{ t('duplicates.staysTitle') }}</p>
+						<ul class="list-disc pl-6">
+							<li v-for="(s, i) in staysBehind" :key="i">
+								{{
+									t('duplicates.quoted', { title: s.title })
+								}}:
+								{{ s.parts }}
+							</li>
+						</ul>
+					</Alert>
+					<ItemFields :entry="previewEntry">
+						<template #field="{ field, label }">
+							<FieldView
+								:field="field"
+								:label="label"
+								:title="preview.item.title"
+							/>
+						</template>
+					</ItemFields>
+					<Alert
+						v-if="error"
+						status="danger"
+						data-testid="duplicate-error"
+						>{{ error }}</Alert
+					>
+					<div class="flex gap-2">
+						<Button
+							data-testid="duplicate-merge"
+							:disabled="busy"
+							@click="merge"
+							>{{ t('duplicates.merge') }}</Button
+						>
+						<Button
+							variant="secondary"
+							:disabled="busy"
+							@click="preview = null"
+							>{{ t('organize.cancel') }}</Button
+						>
+					</div>
+				</div>
+			</SettingsCard>
+		</div>
+	</AppFrame>
 </template>

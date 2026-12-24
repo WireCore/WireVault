@@ -7,19 +7,29 @@
 		setSecurityMails,
 		type SecurityMailSettings,
 	} from '@wirevault/client/lib/auditApi';
+	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import ReauthPrompt from '../auth/ReauthPrompt.vue';
 
 	const { t } = useI18n();
 	const errorText = useErrorText();
 	const settings = ref<SecurityMailSettings | null>(null);
 	const error = ref('');
+	// Switching off needs a fresh sign-in (403 A-RA): the change runs again
+	// after it.
+	const pending = ref<(() => Promise<SecurityMailSettings>) | null>(null);
 
-	async function load(action: () => Promise<SecurityMailSettings>) {
+	async function load(
+		action: () => Promise<SecurityMailSettings>,
+		retry = false
+	) {
 		error.value = '';
+		pending.value = null;
 		try {
 			settings.value = await action();
 		} catch (e) {
-			error.value = errorText(e);
+			if (errorCode(e) === 'A-RA' && !retry) pending.value = action;
+			else error.value = errorText(e);
 		}
 	}
 
@@ -46,6 +56,11 @@
 			@update:checked="change({ export: !!$event })"
 			>{{ t('securityMails.export') }}</Checkbox
 		>
+		<ReauthPrompt
+			v-if="pending"
+			@done="load(pending!, true)"
+			@cancel="pending = null"
+		/>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 	</section>
 </template>

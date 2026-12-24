@@ -1,7 +1,13 @@
 <script setup lang="ts">
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, Field, Input } from '@wirecore/wirelayer-vue';
+	import {
+		Alert,
+		Button,
+		Field,
+		Input,
+		Spinner,
+	} from '@wirecore/wirelayer-vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import AuthLayout from '@web/components/AuthLayout.vue';
 	import {
@@ -47,7 +53,7 @@
 </script>
 
 <template>
-	<AuthLayout :title="t('app.name')" :subtitle="t('desktop.subtitle')">
+	<AuthLayout :title="t('connect.title')" :subtitle="t('connect.subtitle')">
 		<div class="flex flex-col gap-4">
 			<template v-if="session.state === 'expired'">
 				<Alert status="info" data-testid="connect-expired">{{
@@ -89,7 +95,11 @@
 						t('connect.insecure', { server: waiting.server })
 					}}</Alert
 				>
-				<Alert status="info">{{ t('connect.waiting') }}</Alert>
+				<p
+					class="m-0 flex items-center justify-center gap-2 text-[13px] text-muted"
+				>
+					<Spinner size="sm" />{{ t('connect.waiting') }}
+				</p>
 				<Button
 					variant="secondary"
 					data-testid="connect-cancel"
@@ -114,8 +124,7 @@
 						required
 					/>
 				</Field>
-				<p class="text-sm">{{ t('connect.hint') }}</p>
-				<Button type="submit" :loading="busy">{{
+				<Button type="submit" size="lg" block :loading="busy">{{
 					t('connect.start')
 				}}</Button>
 			</form>

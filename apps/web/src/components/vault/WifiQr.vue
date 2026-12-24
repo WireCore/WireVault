@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { QrCode as QrIcon } from '@lucide/vue';
 	import { Button, QrCode } from '@wirecore/wirelayer-vue';
 	import type { ItemJs } from '@wirevault/core-wasm';
 	import { str } from '@wirevault/ui/itemText';
@@ -24,7 +25,10 @@
 <template>
 	<section v-if="text('ssid')" class="flex flex-col gap-2">
 		<Button
-			variant="secondary"
+			variant="outline"
+			size="sm"
+			:leading-icon="QrIcon"
+			class="self-start"
 			data-testid="wifi-qr-toggle"
 			:aria-pressed="shown"
 			@click="shown = !shown"

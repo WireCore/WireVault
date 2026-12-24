@@ -9,7 +9,8 @@
 		"build": "vue-tsc --noEmit && vite build && vite build --mode send && node ../../scripts/check-send-bundle.mjs",
 		"test": "vitest run --maxWorkers=2",
 		"typecheck": "vue-tsc --noEmit",
-		"e2e": "playwright test"
+		"e2e": "playwright test",
+		"design:shots": "playwright test -c playwright.design.config.ts"
 	},
 	"author": "WireCore GmbH",
 	"license": "AGPL-3.0-only",

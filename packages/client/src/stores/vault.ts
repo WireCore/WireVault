@@ -6,6 +6,7 @@ import { appStateSource, pageAutoLock } from '../lib/autoLock';
 import * as emergencyApi from '../lib/emergencyApi';
 import { ApiError, errorCode } from '../lib/errors';
 import * as keysApi from '../lib/keysApi';
+import * as sendApi from '../lib/sendApi';
 import type { SealedKey, StoredKeys, StoredWrap } from '../lib/keysApi';
 import { offlineUnlock, unreachable } from '../lib/offlineCache';
 import { score } from '../lib/passwordStrength';
@@ -16,6 +17,7 @@ import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
 import { useRecoveryStore } from './recovery';
 import { useRotationStore } from './rotation';
+import { useSendsStore } from './sends';
 import { useSessionStore } from './session';
 
 export type VaultStatus = 'no-keys' | 'locked' | 'unlocked';
@@ -528,6 +530,8 @@ export const useVaultStore = defineStore('vault', () => {
 					membershipKeys: [],
 					folders: [],
 					metas: [],
+					sends: [],
+					requests: [],
 				};
 				for (const g of envelopes.grants) {
 					const envelope = await rewrap(
@@ -628,6 +632,64 @@ export const useVaultStore = defineStore('vault', () => {
 							revision: m.revision,
 						});
 				}
+				// Sends and Reverse Send requests: titles, labels and request
+				// keys under the data key (a request only the old key opens
+				// takes no submission in).
+				const ownerMeta = async (
+					id: string,
+					envelope: string | null
+				) => {
+					if (!envelope) return;
+					const open = (key: number) =>
+						tryOpen(cryptoApi.openSendOwnerMeta(key, envelope, id));
+					if (await open(newData)) return;
+					const plain = await open(oldData);
+					return (
+						plain && cryptoApi.sealSendOwnerMeta(newData, id, plain)
+					);
+				};
+				const [sends, requests] = await Promise.all([
+					withProof(sendApi.listSends),
+					withProof(sendApi.listRequests),
+				]);
+				for (const s of sends) {
+					const sealedMeta = await ownerMeta(s.id, s.ownerMeta);
+					if (sealedMeta)
+						found.sends.push({ id: s.id, ownerMeta: sealedMeta });
+				}
+				for (const r of requests) {
+					const open = (key: number) =>
+						tryOpen(
+							cryptoApi.openSendRequestKey(
+								key,
+								r.privateKey,
+								r.id
+							)
+						);
+					let privateKey: string | undefined;
+					const probe = await open(newData);
+					if (probe !== undefined) release(probe);
+					else {
+						const key = await open(oldData);
+						if (key !== undefined)
+							try {
+								privateKey = await cryptoApi.sealSendRequestKey(
+									newData,
+									key,
+									r.id
+								);
+							} finally {
+								release(key);
+							}
+					}
+					const label = await ownerMeta(r.id, r.ownerMeta);
+					if (privateKey || label)
+						found.requests.push({
+							id: r.id,
+							privateKey: privateKey ?? r.privateKey,
+							ownerMeta: label ?? r.ownerMeta,
+						});
+				}
 				// Batches of at most MERGE_BATCH entries in all.
 				const lists = Object.values(found) as unknown[][];
 				while (lists.some((list) => list.length)) {
@@ -642,6 +704,8 @@ export const useVaultStore = defineStore('vault', () => {
 						membershipKeys: take(found.membershipKeys),
 						folders: take(found.folders),
 						metas: take(found.metas),
+						sends: take(found.sends),
+						requests: take(found.requests),
 					};
 					alive();
 					await withProof(() =>
@@ -983,6 +1047,7 @@ export const useVaultStore = defineStore('vault', () => {
 		useOrgsStore().clear();
 		useHealthStore().clear();
 		useEmergencyStore().clear();
+		useSendsStore().clear();
 		try {
 			await cryptoApi.lockAll();
 		} finally {

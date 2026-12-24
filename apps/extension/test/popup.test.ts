@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { ApiError } from '@wirevault/client/lib/errors';
 import { useItemsStore } from '@wirevault/client/stores/items';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 import App from '../entrypoints/popup/App.vue';
 import { i18n } from '../utils/i18n';
 
@@ -22,6 +23,7 @@ const session = vi.hoisted(() => ({
 }));
 vi.mock('../utils/session', () => session);
 const vault = vi.hoisted(() => ({
+	lock: vi.fn(),
 	restore: vi.fn(async () => true),
 	unlock: vi.fn(),
 }));
@@ -112,5 +114,36 @@ test('"Mit Desktop-App entsperren" shows only when the paired app answers, and u
 	expect(sendMessage).toHaveBeenCalledTimes(2);
 	expect(vault.restore).toHaveBeenCalled();
 	expect(wrapper.find('[data-testid="popup-error"]').exists()).toBe(false);
+	wrapper.unmount();
+});
+
+test('the gear toggles the settings page of the unlocked popup and a lock closes it', async () => {
+	fakeBrowser.reset();
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	session.status.mockResolvedValue({ server: SERVER, state: 'connected' });
+	const vaultStore = useVaultStore();
+	vaultStore.status = 'unlocked';
+	vi.spyOn(useItemsStore(), 'load').mockResolvedValue();
+	const wrapper = mount(App, {
+		global: {
+			plugins: [pinia, i18n],
+			stubs: { SiteAccess: true, VaultView: true },
+		},
+	});
+	await flushPromises();
+	const settings = (): unknown =>
+		wrapper.findComponent({ name: 'VaultView' }).props('settings');
+	expect(settings()).toBe(false);
+	await wrapper.find('[data-testid="settings"]').trigger('click');
+	expect(settings()).toBe(true);
+	expect(
+		wrapper.find('[data-testid="settings"]').attributes('aria-label')
+	).toBe('Back');
+	vaultStore.status = 'locked';
+	await flushPromises();
+	vaultStore.status = 'unlocked';
+	await flushPromises();
+	expect(settings()).toBe(false);
 	wrapper.unmount();
 });

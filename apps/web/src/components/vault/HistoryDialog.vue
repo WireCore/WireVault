@@ -1,12 +1,13 @@
 <script setup lang="ts">
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Eye, EyeOff, History } from '@lucide/vue';
 	import {
 		Alert,
-		Badge,
 		Button,
 		Dialog,
 		DialogContent,
+		IconButton,
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 	import {
@@ -91,6 +92,13 @@
 	const identical = computed(() =>
 		diffs.value.every((d) => d.kind === 'same')
 	);
+	// What differs goes into the table, the rest is named under it.
+	const changes = computed(() =>
+		diffs.value.filter((d) => d.kind !== 'same')
+	);
+	const unchanged = computed(() =>
+		diffs.value.filter((d) => d.kind === 'same')
+	);
 	const parts = (d: { parts: string[] }) =>
 		d.parts
 			.map((p) => t(`organize.part${p[0].toUpperCase()}${p.slice(1)}`))
@@ -145,95 +153,164 @@
 
 <template>
 	<Dialog v-model:open="open">
-		<DialogContent :title="t('organize.historyTitle')">
-			<div class="flex flex-col gap-3">
+		<DialogContent
+			:title="t('organize.historyTitle', { title: entry.item.title })"
+			size="xl"
+		>
+			<div class="flex flex-col gap-4">
 				<Alert v-if="error" status="danger">{{ error }}</Alert>
 				<p v-if="!versions.length && !error">
 					{{ t('organize.historyEmpty') }}
 				</p>
-				<ul
+				<div
 					v-if="versions.length"
-					:aria-label="t('organize.historyVersions')"
-					class="flex flex-col gap-1"
+					class="grid gap-4 sm:grid-cols-[13rem_minmax(0,1fr)]"
 				>
-					<li v-for="v in versions" :key="v.revision">
-						<Button
-							variant="secondary"
-							data-testid="history-version"
-							:data-revision="v.revision"
-							:aria-pressed="v.revision === chosen"
-							@click="chosen = v.revision"
-							>{{
-								t('organize.historyRevision', {
-									revision: v.revision,
-								})
-							}}
-							·
-							{{ new Date(v.createdAt).toLocaleString() }}</Button
-						>
-					</li>
-				</ul>
-				<template v-if="version">
-					<p class="text-sm">{{ t('organize.historyHint') }}</p>
-					<p v-if="identical">
-						{{ t('organize.historyNoDiff') }}
-					</p>
-					<div
-						v-for="diff in diffs"
-						:key="diff.id"
-						:data-testid="`diff-${diff.id}`"
-						:data-kind="diff.kind"
-						class="flex flex-col gap-1"
+					<ul
+						:aria-label="t('organize.historyVersions')"
+						class="flex min-w-0 flex-col gap-1"
 					>
-						<span class="flex items-center gap-2 font-medium">
-							{{ label(diff) }}
-							<Badge>{{
-								t(
-									`organize.diff${diff.kind[0].toUpperCase()}${diff.kind.slice(1)}`
-								)
-							}}</Badge>
-						</span>
-						<p v-if="diff.kind === 'changed'" class="text-sm">
-							{{
-								t('organize.diffChangedParts', {
-									parts: parts(diff),
-								})
-							}}
-						</p>
-						<p v-if="diff.version" class="break-all">
-							<span class="text-sm"
-								>{{ t('organize.diffVersion') }}:</span
+						<li v-for="v in versions" :key="v.revision">
+							<button
+								type="button"
+								data-testid="history-version"
+								:data-revision="v.revision"
+								:aria-pressed="v.revision === chosen"
+								class="flex w-full flex-col rounded-lg px-3 py-2 text-start hover:bg-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg aria-pressed:bg-line"
+								@click="chosen = v.revision"
 							>
-							{{ shown(diff.version, diff.id) }}
+								<span class="text-sm font-semibold">{{
+									t('organize.historyRevision', {
+										revision: v.revision,
+									})
+								}}</span>
+								<span class="text-xs text-muted">{{
+									new Date(v.createdAt).toLocaleString()
+								}}</span>
+							</button>
+						</li>
+					</ul>
+					<div v-if="version" class="flex min-w-0 flex-col gap-3">
+						<p v-if="identical" class="text-sm">
+							{{ t('organize.historyNoDiff') }}
 						</p>
-						<p v-if="diff.current" class="break-all">
-							<span class="text-sm"
-								>{{ t('organize.diffCurrent') }}:</span
-							>
-							{{ shown(diff.current, diff.id) }}
-						</p>
-						<Button
-							v-if="hasSecret(diff)"
-							variant="secondary"
-							size="sm"
-							data-testid="diff-reveal"
-							@click="toggle(diff.id)"
-							>{{
-								revealed.has(diff.id)
-									? t('vault.hide')
-									: t('vault.show')
-							}}</Button
+						<table v-if="changes.length" class="w-full text-sm">
+							<thead>
+								<tr class="text-start text-muted">
+									<th
+										class="py-2 pe-3 text-start font-normal"
+									>
+										{{ t('organize.diffField') }}
+									</th>
+									<th
+										class="py-2 pe-3 text-start font-normal"
+									>
+										{{
+											t('organize.historyRevision', {
+												revision: version.revision,
+											})
+										}}
+									</th>
+									<th class="py-2 text-start font-normal">
+										{{ t('organize.diffCurrent') }}
+									</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr
+									v-for="diff in changes"
+									:key="diff.id"
+									:data-testid="`diff-${diff.id}`"
+									:data-kind="diff.kind"
+									class="border-t border-line align-top"
+								>
+									<th
+										class="py-3 pe-3 text-start font-normal"
+									>
+										<span class="flex items-center gap-1">
+											{{ label(diff) }}
+											<IconButton
+												v-if="hasSecret(diff)"
+												:icon="
+													revealed.has(diff.id)
+														? EyeOff
+														: Eye
+												"
+												:label="
+													revealed.has(diff.id)
+														? t('vault.hide')
+														: t('vault.show')
+												"
+												variant="text"
+												size="sm"
+												data-testid="diff-reveal"
+												@click="toggle(diff.id)"
+											/>
+										</span>
+										<span
+											v-if="diff.kind === 'changed'"
+											class="text-xs text-muted"
+											>{{
+												t('organize.diffChangedParts', {
+													parts: parts(diff),
+												})
+											}}</span
+										>
+									</th>
+									<td class="py-3 pe-3 break-all">
+										<template v-if="diff.version">{{
+											shown(diff.version, diff.id)
+										}}</template>
+										<span v-else class="text-muted">{{
+											t('organize.diffRemoved')
+										}}</span>
+									</td>
+									<td class="py-3 break-all">
+										<template v-if="diff.current">{{
+											shown(diff.current, diff.id)
+										}}</template>
+										<span v-else class="text-muted">{{
+											t('organize.diffAdded')
+										}}</span>
+									</td>
+								</tr>
+							</tbody>
+						</table>
+						<p
+							v-if="unchanged.length"
+							class="text-xs text-muted"
+							data-testid="history-unchanged"
 						>
+							{{ t('organize.diffSame') }}:
+							{{ unchanged.map(label).join(', ') }}
+						</p>
 					</div>
-				</template>
+				</div>
+				<p v-if="version" class="text-sm text-muted">
+					{{
+						t('organize.historyHint', {
+							revision: version.revision,
+						})
+					}}
+				</p>
 			</div>
 			<template #footer>
+				<Button variant="text" @click="open = false">{{
+					t('organize.historyClose')
+				}}</Button>
 				<Button
 					v-if="canEditItem(items, entry)"
+					:leading-icon="History"
 					data-testid="history-restore"
 					:disabled="!version || busy"
 					@click="restore"
-					>{{ t('organize.historyRestore') }}</Button
+					>{{
+						version
+							? t('organize.historyRestore', {
+									revision: version.revision,
+								})
+							: t('organize.historyRestoreNone')
+					}}</Button
 				>
 			</template>
 		</DialogContent>

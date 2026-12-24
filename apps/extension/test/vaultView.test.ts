@@ -16,7 +16,6 @@ import { idbItem, resetIdb } from './idbMemory';
 vi.mock('../utils/idb', () => import('./idbMemory'));
 
 vi.mock('../utils/vault', () => ({
-	lock: vi.fn(),
 	urlMatches: vi.fn(async (value: string, _mode: string, page: string) =>
 		page.startsWith(value)
 	),
@@ -62,7 +61,11 @@ test('items that arrive after the popup opened still put the current page first'
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const wrapper = mount(VaultView, {
-		props: { server: 'http://localhost:8080', offline: false },
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: false,
+		},
 		global: { plugins: [pinia, i18n] },
 	});
 	await flushPromises();
@@ -78,7 +81,9 @@ test('items that arrive after the popup opened still put the current page first'
 			expect.stringContaining('Bank'),
 			expect.stringContaining('Alpha'),
 		]);
-		expect(rows[0].find('[data-testid="on-page"]').exists()).toBe(true);
+		expect(wrapper.find('[data-testid="on-page"]').text()).toBe(
+			'bank.example'
+		);
 	});
 });
 
@@ -87,7 +92,11 @@ test('the sites that never ask to save are listed and can be taken off', async (
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const wrapper = mount(VaultView, {
-		props: { server: 'http://localhost:8080', offline: false },
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: true,
+		},
 		global: { plugins: [pinia, i18n] },
 	});
 	const hosts = () =>
@@ -107,7 +116,11 @@ test('passkeys with WireVault: on by default, switched off here, and the sites s
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const wrapper = mount(VaultView, {
-		props: { server: 'http://localhost:8080', offline: false },
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: true,
+		},
 		global: { plugins: [pinia, i18n] },
 	});
 	const input = () =>
@@ -139,7 +152,11 @@ test('a copy in the popup schedules emptying the clipboard in 30 s', async () =>
 		['b', login('b', 'Bank', 'https://bank.example')],
 	]);
 	const wrapper = mount(VaultView, {
-		props: { server: 'http://localhost:8080', offline: false },
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: false,
+		},
 		global: { plugins: [pinia, i18n], stubs: { ItemFields: true } },
 	});
 	await flushPromises();
@@ -160,7 +177,11 @@ test('an item saved into the list later is matched against the page too', async 
 		['a', login('a', 'Alpha', 'https://alpha.example')],
 	]);
 	const wrapper = mount(VaultView, {
-		props: { server: 'http://localhost:8080', offline: false },
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: false,
+		},
 		global: { plugins: [pinia, i18n] },
 	});
 	await flushPromises();
@@ -170,7 +191,9 @@ test('an item saved into the list later is matched against the page too', async 
 		await flushPromises();
 		const rows = wrapper.findAll('[data-testid="item"]');
 		expect(rows[0].text()).toContain('Bank');
-		expect(rows[0].find('[data-testid="on-page"]').exists()).toBe(true);
+		expect(wrapper.find('[data-testid="on-page"]').text()).toBe(
+			'bank.example'
+		);
 	});
 });
 
@@ -179,7 +202,11 @@ test('the never list says when it cannot be read or changed', async () => {
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const wrapper = mount(VaultView, {
-		props: { server: 'http://localhost:8080', offline: false },
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: true,
+		},
 		global: { plugins: [pinia, i18n] },
 	});
 	await vi.waitFor(async () => {
@@ -204,7 +231,11 @@ test('the never list says when it cannot be read or changed', async () => {
 		.spyOn(never, 'neverHosts')
 		.mockRejectedValueOnce(new Error('IndexedDB'));
 	const again = mount(VaultView, {
-		props: { server: 'http://localhost:8080', offline: false },
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: true,
+		},
 		global: { plugins: [pinia, i18n] },
 	});
 	await vi.waitFor(async () => {
@@ -224,7 +255,11 @@ test('an item lists its attachments by name and size, without download; the web 
 	setActivePinia(pinia);
 	const create = vi.spyOn(fakeBrowser.tabs, 'create');
 	const wrapper = mount(VaultView, {
-		props: { server: 'http://localhost:8080', offline: false },
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: false,
+		},
 		global: { plugins: [pinia, i18n] },
 	});
 	const items = useItemsStore();
@@ -263,4 +298,49 @@ test('an item lists its attachments by name and size, without download; the web 
 	expect(create).toHaveBeenCalledWith({
 		url: 'http://localhost:8080/items/a',
 	});
+});
+
+test('the settings open even while an item is shown', async () => {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	useItemsStore().items = new Map([
+		['a', login('a', 'Alpha', 'https://alpha.example')],
+	]);
+	const wrapper = mount(VaultView, {
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: false,
+		},
+		global: { plugins: [pinia, i18n] },
+	});
+	await flushPromises();
+	await wrapper.find('[data-testid="item"]').trigger('click');
+	expect(wrapper.find('[data-testid="item-detail"]').exists()).toBe(true);
+	await wrapper.setProps({ settings: true });
+	expect(wrapper.find('[data-testid="auto-lock"]').exists()).toBe(true);
+	expect(wrapper.find('[data-testid="item-detail"]').exists()).toBe(false);
+});
+
+test('a long title without spaces breaks inside the popup and carries its full text', async () => {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const wrapper = mount(VaultView, {
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: false,
+		},
+		global: { plugins: [pinia, i18n] },
+	});
+	const long = 'x'.repeat(200);
+	useItemsStore().items = new Map([
+		['a', login('a', long, 'https://alpha.example')],
+	]);
+	await flushPromises();
+	await wrapper.find('[data-testid="item"]').trigger('click');
+	const heading = wrapper.find('h2');
+	expect(heading.text()).toBe(long);
+	expect(heading.attributes('title')).toBe(long);
+	expect(heading.classes()).toContain('break-words');
 });

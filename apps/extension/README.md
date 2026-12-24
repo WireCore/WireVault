@@ -18,6 +18,17 @@ all sites. Once connected, the popup offers "Allow on all sites"; the browser
 then asks you. Without it the popup still works, and the action stays until
 you allow it.
 
+## The popup
+
+A fixed 380×580 frame. Locked, it shows the server and the unlock form (with
+"Mit Desktop-App entsperren" when the desktop app is paired). Unlocked, it
+searches the vault; matches for the open tab come first, under the tab's host.
+The gear in the header opens the settings: pairing with the desktop app, "Allow
+on all sites", auto-lock, the list of sites that never save logins, and
+passkeys. The lock button in the header locks the vault. The overlay on pages
+(field menu, "Login speichern?", passkey dialogs) follows the popup's look and
+the system's light or dark mode.
+
 ## Development
 
 ```bash

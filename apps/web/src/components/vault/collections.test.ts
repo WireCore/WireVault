@@ -140,6 +140,13 @@ const click = async (sel: string) => {
 	q(sel)!.click();
 	await flushPromises();
 };
+const more = async (label: string) => {
+	await click('[data-testid=item-more]');
+	[...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+		.find((e) => e.textContent.includes(label))!
+		.click();
+	await flushPromises();
+};
 const titles = () =>
 	[...document.body.querySelectorAll('[data-testid=item-title]')].map((e) =>
 		e.textContent.trim()
@@ -208,6 +215,7 @@ test('personal collection groups items across vaults', async () => {
 		.mockResolvedValue(undefined);
 	mounted?.unmount();
 	await mountVault(`/items/${other}`);
+	await more(en.collections.assign);
 	expect(q('[data-testid=assign-c1]')!.ariaPressed).toBe('false');
 	await click('[data-testid=assign-c1]');
 	expect(set).toHaveBeenCalledExactlyOnceWith(other, 'c1', true);
@@ -223,6 +231,7 @@ test('org collection assignment needs write', async () => {
 
 	// Write right on an o1 vault: the o1 collections, no other org's.
 	await mountVault(`/items/${writable}`);
+	await more(en.collections.assign);
 	expect(q('[data-testid=assign-c1]')).not.toBeNull();
 	expect(q('[data-testid=assign-oc2]')).toBeNull();
 	await click('[data-testid=assign-oc1]');
@@ -231,6 +240,7 @@ test('org collection assignment needs write', async () => {
 	// Read only: the assignment is shown, not changed; personal ones stay.
 	mounted?.unmount();
 	await mountVault(`/items/${readOnly}`);
+	await more(en.collections.assign);
 	expect(q('[data-testid=assign-oc1]')).toBeNull();
 	expect(q('[data-testid=assigned-oc1]')!.textContent).toContain('Network');
 	expect(q('[data-testid=assign-c1]')).not.toBeNull();
@@ -238,9 +248,21 @@ test('org collection assignment needs write', async () => {
 	// A private item gets no org collections.
 	mounted?.unmount();
 	await mountVault(`/items/${own}`);
+	await more(en.collections.assign);
 	expect(q('[data-testid=assign-oc1]')).toBeNull();
 	expect(q('[data-testid=assigned-oc1]')).toBeNull();
 	expect(q('[data-testid=assign-oc2]')).toBeNull();
+});
+
+test('a reader gets no "assign" entry for collections they cannot show or change', async () => {
+	const unassigned = put('Core', 'v4');
+	const data = useDataStore();
+	const all = data.collections.bind(data);
+	vi.spyOn(data, 'collections').mockImplementation((scope) =>
+		scope.kind === 'user' ? [] : all(scope)
+	);
+	await mountVault(`/items/${unassigned}`);
+	expect(q('[data-testid=item-more]')).toBeNull();
 });
 
 test('org collections are created, renamed and deleted by owners and admins only', async () => {

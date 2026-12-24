@@ -13,6 +13,7 @@
 		disableBiometric,
 		enableBiometric,
 	} from '../biometric/biometric';
+	import SettingsCard from '@web/components/settings/SettingsCard.vue';
 
 	// "Windows Hello", only where Rust says it is there (not on Linux or
 	// macOS). Switching on asks for the master password first.
@@ -52,15 +53,15 @@
 </script>
 
 <template>
-	<section
+	<SettingsCard
 		v-if="biometric.available"
-		class="flex flex-col gap-3"
 		data-testid="biometric-section"
+		:title="t('desktopSettings.biometric.title')"
+		:hint="t('desktopSettings.biometric.hint')"
 	>
-		<h2 class="text-lg font-semibold">
-			{{ t('desktopSettings.biometric.title') }}
-		</h2>
-		<p>{{ t('desktopSettings.biometric.text') }}</p>
+		<p class="m-0 text-sm text-muted">
+			{{ t('desktopSettings.biometric.text') }}
+		</p>
 		<Switch
 			:checked="biometric.enabled || asking"
 			data-testid="biometric-enabled"
@@ -95,5 +96,5 @@
 		<Alert v-if="error" status="danger" data-testid="biometric-error">{{
 			t(`desktopSettings.biometric.errors.${error}`)
 		}}</Alert>
-	</section>
+	</SettingsCard>
 </template>

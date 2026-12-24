@@ -1,8 +1,16 @@
 <script lang="ts" setup>
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, NativeSelect } from '@wirecore/wirelayer-vue';
+	import { X } from '@lucide/vue';
+	import {
+		Alert,
+		Button,
+		Field,
+		IconButton,
+		NativeSelect,
+	} from '@wirecore/wirelayer-vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import Logo from '@wirevault/ui/Logo.vue';
 	import { useClickGate } from '@@/utils/clickGate';
 	import type { Offer } from '@@/utils/saving';
 
@@ -78,53 +86,87 @@
 		ref="root"
 		role="dialog"
 		:aria-label="t(`save.${offer.kind}`)"
-		class="fixed top-4 right-4 z-[2147483647] flex w-80 flex-col gap-3 rounded-md border border-line bg-card p-3 shadow-lg"
+		class="fixed top-4 right-4 z-[2147483647] flex w-[380px] max-w-[calc(100vw-2rem)] flex-col rounded-[14px] border border-line-2 bg-card shadow-lg"
 		data-testid="save-dialog"
 		@keydown.esc="emit('dismiss')"
 	>
-		<p class="font-medium">{{ t(`save.${offer.kind}`) }}</p>
-		<p class="flex flex-col">
-			<span data-testid="save-host">{{ offer.host }}</span>
-			<span class="text-muted" data-testid="save-user">{{
-				offer.user
-			}}</span>
-		</p>
-		<Alert v-if="offer.changed" status="warn" data-testid="save-changed">{{
-			t('save.changed')
-		}}</Alert>
-		<Alert v-if="asking" status="warn" data-testid="save-downgrade">{{
-			t('save.downgradeRegex')
-		}}</Alert>
-		<Alert v-if="error" status="danger" data-testid="save-error">{{
-			error
-		}}</Alert>
-		<!-- Its place kept where there is no choice: the same size. -->
-		<NativeSelect
-			v-model="vault"
-			:items="vaults"
-			:aria-label="t('save.vault')"
-			:class="{ invisible: vaults.length < 2 }"
-			data-testid="save-vault"
-		/>
-		<div class="flex flex-col gap-2">
+		<div class="flex items-center gap-2.5 pt-3 pr-2 pl-3.5">
+			<Logo :size="20" />
+			<h2 class="flex-1 text-base font-semibold tracking-tight">
+				{{ t(`save.${offer.kind}`) }}
+			</h2>
+			<IconButton
+				:icon="X"
+				:label="t('close')"
+				variant="text"
+				size="sm"
+				@click="emit('dismiss')"
+			/>
+		</div>
+		<div class="flex flex-col gap-3 px-3.5 pt-3 pb-3.5">
+			<p class="flex min-w-0 flex-col">
+				<span
+					class="font-semibold break-all"
+					:title="offer.host"
+					data-testid="save-host"
+					>{{ offer.host }}</span
+				>
+				<span
+					class="text-[13px] break-all text-muted"
+					:title="offer.user"
+					data-testid="save-user"
+					>{{ offer.user }}</span
+				>
+			</p>
+			<Alert
+				v-if="offer.changed"
+				status="warn"
+				data-testid="save-changed"
+				>{{ t('save.changed') }}</Alert
+			>
+			<Alert v-if="asking" status="warn" data-testid="save-downgrade">{{
+				t('save.downgradeRegex')
+			}}</Alert>
+			<Alert v-if="error" status="danger" data-testid="save-error">{{
+				error
+			}}</Alert>
+			<!-- Its place kept where there is no choice: the same size. -->
+			<div :class="{ invisible: vaults.length < 2 }">
+				<Field :label="t('save.vault')">
+					<NativeSelect
+						v-model="vault"
+						:items="vaults"
+						data-testid="save-vault"
+					/>
+				</Field>
+			</div>
+		</div>
+		<div
+			class="flex flex-wrap items-center justify-end gap-2 border-t border-line px-3 py-2.5"
+		>
+			<span class="flex-1">
+				<Button
+					variant="text"
+					size="sm"
+					data-testid="save-never"
+					:disabled="busy"
+					@click="never"
+					>{{ t('save.never') }}</Button
+				>
+			</span>
 			<Button
+				variant="outline"
+				size="sm"
+				data-testid="save-dismiss"
+				@click="emit('dismiss')"
+				>{{ t('save.notNow') }}</Button
+			>
+			<Button
+				size="sm"
 				data-testid="save-confirm"
 				:disabled="busy"
 				@click="confirm"
 				>{{ t(`save.${offer.kind}Button`) }}</Button
-			>
-			<Button
-				variant="secondary"
-				data-testid="save-never"
-				:disabled="busy"
-				@click="never"
-				>{{ t('save.never') }}</Button
-			>
-			<Button
-				variant="secondary"
-				data-testid="save-dismiss"
-				@click="emit('dismiss')"
-				>{{ t('save.notNow') }}</Button
 			>
 		</div>
 	</div>

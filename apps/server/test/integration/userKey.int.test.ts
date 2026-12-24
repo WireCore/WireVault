@@ -170,6 +170,8 @@ type Merge = {
 	membershipKeys?: { memberId: string; keyId: number; privateWrap: string }[];
 	folders?: { id: string; name: string; revision: number }[];
 	metas?: { itemId: string; data: string; revision: number }[];
+	sends?: { id: string; ownerMeta: string }[];
+	requests?: { id: string; privateKey: string; ownerMeta: string | null }[];
 };
 const merge = (who: Who, keyId: number, body: Merge) =>
 	api('POST', `/api/v1/keys/me/sealed/${keyId}/merge`, who, {
@@ -454,6 +456,70 @@ test('merge re-wraps own user grants, membership keys, folders and metas of a se
 		orgId: null,
 		actorUserId: me.id,
 		data: { keyId },
+	});
+});
+
+test('merge re-seals the own Sends and Reverse Send requests; foreign or gone ones stay as they are', async () => {
+	const me = await user('me');
+	const other = await user('other');
+	const vaultId = await privateVault(me);
+	const later = new Date(Date.now() + 86_400_000);
+	const send = (ownerId: string) =>
+		prisma.send.create({
+			data: {
+				id: crypto.randomUUID(),
+				ownerId,
+				kind: 'text',
+				blobId: crypto.randomUUID(),
+				size: 1,
+				meta: SEALED,
+				ownerMeta: SEALED,
+				expiresAt: later,
+			},
+		});
+	const request = (ownerId: string) =>
+		prisma.sendRequest.create({
+			data: {
+				id: crypto.randomUUID(),
+				ownerId,
+				vaultId,
+				privateKey: SEALED,
+				ownerMeta: SEALED,
+				publicKeyHash: Buffer.alloc(32, 3),
+				expiresAt: later,
+			},
+		});
+	const [mySend, foreignSend] = [await send(me.id), await send(other.id)];
+	const [myRequest, foreignRequest] = [
+		await request(me.id),
+		await request(other.id),
+	];
+	const keyId = await seal(me);
+
+	const merged = await merge(me, keyId, {
+		sends: [mySend, foreignSend, { id: crypto.randomUUID() }].map(
+			({ id }) => ({ id, ownerMeta: NEW_SEALED })
+		),
+		requests: [myRequest, foreignRequest].map(({ id }) => ({
+			id,
+			privateKey: NEW_SEALED,
+			ownerMeta: null,
+		})),
+	});
+	expect(merged.statusCode).toBe(204);
+	const sends = await prisma.send.findMany({ orderBy: { ownerId: 'asc' } });
+	expect(Object.fromEntries(sends.map((x) => [x.id, x.ownerMeta]))).toEqual({
+		[mySend.id]: NEW_SEALED,
+		[foreignSend.id]: SEALED,
+	});
+	const requests = await prisma.sendRequest.findMany();
+	expect(
+		Object.fromEntries(
+			requests.map((r) => [r.id, [r.privateKey, r.ownerMeta]])
+		)
+	).toEqual({
+		[myRequest.id]: [NEW_SEALED, null],
+		[foreignRequest.id]: [SEALED, SEALED],
 	});
 });
 

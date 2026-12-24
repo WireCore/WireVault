@@ -20,6 +20,7 @@
 		sshKeys,
 	} from '../agent/agentStore';
 	import SshCertificateStatus from '@web/components/vault/SshCertificateStatus.vue';
+	import SettingsCard from '@web/components/settings/SettingsCard.vue';
 
 	// Shown only while unlocked: the keys come from the open vault.
 	const { t } = useI18n();
@@ -66,11 +67,13 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-3">
-		<h2 class="text-lg font-semibold">
-			{{ t('desktopSettings.agent.title') }}
-		</h2>
-		<p>{{ t('desktopSettings.agent.text') }}</p>
+	<SettingsCard
+		:title="t('desktopSettings.agent.title')"
+		:hint="t('desktopSettings.agent.hint')"
+	>
+		<p class="m-0 text-sm text-muted">
+			{{ t('desktopSettings.agent.text') }}
+		</p>
 		<!-- On while running and after a failed start (with the error), like
 			the socket's switch: a switch that stayed off after the failed click
 			would ignore the next one (its input stays checked). -->
@@ -95,13 +98,13 @@
 			<Code v-for="line in lines" :key="line" :code="line" />
 		</template>
 
-		<h3 class="font-semibold">{{ t('desktopSettings.agent.keys') }}</h3>
+		<h3 class="m-0 font-semibold">{{ t('desktopSettings.agent.keys') }}</h3>
 		<p v-if="!keys.length">{{ t('desktopSettings.agent.noKeys') }}</p>
-		<ul v-else class="flex flex-col gap-2">
+		<ul v-else class="m-0 flex list-none flex-col gap-2 p-0">
 			<li
 				v-for="key in keys"
 				:key="`${key.itemId}/${key.fieldId}`"
-				class="flex flex-col"
+				class="flex flex-col rounded-xl border border-line px-3 py-2.5"
 			>
 				<Checkbox
 					:checked="offered(key.itemId, key.fieldId)"
@@ -112,7 +115,7 @@
 					>{{ t('desktopSettings.agent.offer') }}:
 					{{ key.title }}</Checkbox
 				>
-				<span class="text-sm break-all opacity-75">{{
+				<span class="font-mono text-xs break-all text-muted">{{
 					key.fingerprint
 				}}</span>
 				<!-- Why its certificate is not offered, if it is not. -->
@@ -123,15 +126,21 @@
 				/>
 			</li>
 		</ul>
-		<p class="text-sm">{{ t('desktopSettings.agent.note') }}</p>
+		<p class="m-0 text-sm text-muted">
+			{{ t('desktopSettings.agent.note') }}
+		</p>
 
-		<h3 class="font-semibold">{{ t('desktopSettings.agent.hosts') }}</h3>
-		<p>{{ t('desktopSettings.agent.hostsText') }}</p>
-		<ul class="flex flex-col gap-2">
+		<h3 class="m-0 font-semibold">
+			{{ t('desktopSettings.agent.hosts') }}
+		</h3>
+		<p class="m-0 text-sm text-muted">
+			{{ t('desktopSettings.agent.hostsText') }}
+		</p>
+		<ul class="m-0 flex list-none flex-col gap-2 p-0">
 			<li
 				v-for="(hostName, hostFingerprint) in agent.settings.hosts"
 				:key="hostFingerprint"
-				class="flex flex-wrap items-center gap-2"
+				class="flex flex-wrap items-center gap-2 rounded-xl border border-line px-3 py-2.5"
 			>
 				<span class="break-all"
 					>{{ hostName }} ({{ hostFingerprint }})</span
@@ -160,13 +169,15 @@
 			}}</Button>
 		</form>
 
-		<h3 class="font-semibold">{{ t('desktopSettings.agent.grants') }}</h3>
+		<h3 class="m-0 font-semibold">
+			{{ t('desktopSettings.agent.grants') }}
+		</h3>
 		<p v-if="!grants.length">{{ t('desktopSettings.agent.noGrants') }}</p>
-		<ul v-else class="flex flex-col gap-2">
+		<ul v-else class="m-0 flex list-none flex-col gap-2 p-0">
 			<li
 				v-for="grant in grants"
 				:key="grant.entry"
-				class="flex flex-wrap items-center gap-2"
+				class="flex flex-wrap items-center gap-2 rounded-xl border border-line px-3 py-2.5"
 				data-testid="agent-grant"
 			>
 				<span class="break-all"
@@ -180,5 +191,5 @@
 				>
 			</li>
 		</ul>
-	</section>
+	</SettingsCard>
 </template>

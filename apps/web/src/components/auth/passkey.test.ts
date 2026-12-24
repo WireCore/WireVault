@@ -66,6 +66,7 @@ async function mountView(view: object, url = '/home', props = {}) {
 	const wrapper = mount(view, {
 		props,
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({
@@ -225,7 +226,7 @@ test('admin toggle shows A-2FS message; reset-2fa asks and refreshes the list', 
 	const { wrapper } = await mountView(AdminView);
 	expect(
 		wrapper.findAll('[data-testid=two-factor]').map((e) => e.text())
-	).toEqual([en.admin.no, en.admin.yes]);
+	).toEqual([en.admin.missing, en.admin.on]);
 
 	admin.setRequire2fa.mockRejectedValueOnce(new ApiError('A-2FS', 409));
 	await wrapper.find('input[type=checkbox]').trigger('click');

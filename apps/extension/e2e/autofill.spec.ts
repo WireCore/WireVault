@@ -1041,6 +1041,7 @@ test('generates passwords in registration and change forms and offers exactly th
 		await press(menu('save-never'));
 		await expect(menu('save-dialog')).toHaveCount(0);
 		await popup.reload();
+		await popup.getByTestId('settings').click();
 		await expect(popup.getByTestId('never-host')).toHaveText([
 			'never.test',
 		]);

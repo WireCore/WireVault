@@ -46,6 +46,8 @@ export const useSendsStore = defineStore('sends', () => {
 	// Opened `ownerMeta` by Send or request id; one that does not open is
 	// missing.
 	const owned = ref(new Map<string, OwnerMeta>());
+	// Bumped by `clear()`: a load that started before the lock keeps nothing.
+	let epoch = 0;
 	const proven = <T>(action: () => Promise<T>) =>
 		useVaultStore().withProof(action);
 	const release = (handle: number) =>
@@ -93,12 +95,23 @@ export const useSendsStore = defineStore('sends', () => {
 	}
 
 	async function load() {
+		const mine = epoch;
 		const [s, r] = await Promise.all([
 			proven(api.listSends),
 			proven(api.listRequests),
 		]);
-		owned.value = await openOwnerMeta([...s, ...r]);
+		const opened = await openOwnerMeta([...s, ...r]);
+		if (mine !== epoch) return;
+		owned.value = opened;
 		[sends.value, requests.value] = [s, r];
+	}
+
+	/// On lock: nothing of the account stays in memory.
+	function clear() {
+		epoch++;
+		sends.value = [];
+		requests.value = [];
+		owned.value = new Map();
 	}
 
 	/// Seals and uploads a Send; returns its link (with the link key).
@@ -356,6 +369,7 @@ export const useSendsStore = defineStore('sends', () => {
 		requests,
 		owned,
 		load,
+		clear,
 		createSend,
 		deleteSend,
 		createRequest,

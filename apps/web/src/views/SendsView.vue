@@ -1,13 +1,22 @@
 <script setup lang="ts">
 	import { onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
+	import { File, FileText, Inbox, Plus, Send, Trash2 } from '@lucide/vue';
+	import {
+		Alert,
+		Button,
+		EmptyState,
+		IconButton,
+		confirm,
+	} from '@wirecore/wirelayer-vue';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import type { SendRequestDto } from '@wirevault/client/lib/sendApi';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useSendsStore } from '@wirevault/client/stores/sends';
 	import { formatBytes } from '@wirevault/ui/attachments';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import AppFrame from '../components/layout/AppFrame.vue';
+	import ListRow from '../components/ListRow.vue';
 	import LinkDialog from '../components/send/LinkDialog.vue';
 	import RequestDialog from '../components/send/RequestDialog.vue';
 	import SendDialog from '../components/send/SendDialog.vue';
@@ -24,11 +33,23 @@
 	const error = ref('');
 	const notice = ref('');
 	const busy = ref(false);
+	const loaded = ref(false);
 	const sendOpen = ref(false);
 	const requestOpen = ref(false);
 	const link = ref('');
+	const linkDetails = ref<{ label: string; value: string }[]>([]);
+	const created = (
+		url: string,
+		details: { label: string; value: string }[] = []
+	) => {
+		link.value = url;
+		linkDetails.value = details;
+	};
 
-	const date = (iso: string) => new Date(iso).toLocaleString(locale.value);
+	const date = (iso: string) =>
+		new Date(iso).toLocaleDateString(locale.value);
+	const kind = (k: string) =>
+		t(k === 'file' ? 'send.kindFile' : 'send.kindText');
 	const size = (sealed: number) =>
 		formatBytes(plainSize(sealed), locale.value);
 	const vaultName = (id: string) =>
@@ -52,6 +73,7 @@
 		run(async () => {
 			if (!items.vaults.length) await items.load();
 			await sends.load();
+			loaded.value = true;
 		})
 	);
 
@@ -134,150 +156,259 @@
 </script>
 
 <template>
-	<main class="mx-auto flex max-w-3xl flex-col gap-6 p-6">
-		<header class="flex flex-col gap-1">
-			<h1 class="text-xl font-semibold">{{ t('send.title') }}</h1>
-			<p>{{ t('send.subtitle') }}</p>
-			<RouterLink :to="{ name: 'home' }">{{ t('send.back') }}</RouterLink>
-		</header>
-		<Alert v-if="error" status="danger" data-testid="sends-error">{{
-			error
-		}}</Alert>
-		<Alert v-if="notice" status="success" data-testid="sends-notice">{{
-			notice
-		}}</Alert>
+	<AppFrame>
+		<div class="mx-auto flex w-full max-w-4xl flex-col gap-6">
+			<header class="flex flex-col gap-1">
+				<h1 class="m-0 text-2xl font-semibold tracking-tight">
+					{{ t('send.title') }}
+				</h1>
+				<p class="m-0 text-muted">{{ t('send.subtitle') }}</p>
+			</header>
+			<Alert v-if="error" status="danger" data-testid="sends-error">{{
+				error
+			}}</Alert>
+			<Alert v-if="notice" status="success" data-testid="sends-notice">{{
+				notice
+			}}</Alert>
 
-		<section class="flex flex-col gap-3">
-			<div class="flex items-center justify-between gap-2">
-				<h2 class="font-semibold">{{ t('send.sends') }}</h2>
-				<Button data-testid="send-new" @click="sendOpen = true">{{
-					t('send.newSend')
-				}}</Button>
-			</div>
-			<p class="text-sm">{{ t('send.linkOnce') }}</p>
-			<p v-if="!sends.sends.length">{{ t('send.noSends') }}</p>
-			<ul class="flex flex-col gap-2">
-				<li
-					v-for="s in sends.sends"
-					:key="s.id"
-					data-testid="send-row"
-					class="flex flex-wrap items-center gap-2"
+			<div
+				v-if="loaded && !sends.sends.length && !sends.requests.length"
+				class="grid gap-4 md:grid-cols-2"
+			>
+				<section
+					class="rounded-2xl border border-line"
+					data-testid="send-empty"
 				>
-					<span class="font-medium" data-testid="send-row-title">{{
-						sends.owned.get(s.id)?.title ||
-						t(s.kind === 'file' ? 'send.kindFile' : 'send.kindText')
-					}}</span>
-					<span v-if="sends.owned.get(s.id)?.title" class="text-sm">{{
-						t(s.kind === 'file' ? 'send.kindFile' : 'send.kindText')
-					}}</span>
-					<span class="text-sm">{{ size(s.size) }}</span>
-					<span class="text-sm">{{
-						t('send.expires', { date: date(s.expiresAt) })
-					}}</span>
-					<span class="text-sm" data-testid="send-views">{{
-						s.maxViews
-							? t('send.views', {
-									views: s.views,
-									max: s.maxViews,
-								})
-							: t('send.viewsUnlimited', { views: s.views })
-					}}</span>
-					<span v-if="s.password" class="text-sm">{{
-						t('send.withPassword')
-					}}</span>
-					<Button
-						variant="secondary"
-						size="sm"
-						data-testid="send-delete"
-						:disabled="busy"
-						@click="removeSend(s.id)"
-						>{{ t('send.delete') }}</Button
+					<EmptyState
+						:icon="Send"
+						:title="t('send.emptySendTitle')"
+						:description="t('send.emptySendBody')"
+						:heading-level="2"
 					>
-				</li>
-			</ul>
-		</section>
-
-		<section class="flex flex-col gap-3">
-			<div class="flex items-center justify-between gap-2">
-				<h2 class="font-semibold">{{ t('send.requests') }}</h2>
-				<Button data-testid="request-new" @click="requestOpen = true">{{
-					t('send.newRequest')
-				}}</Button>
-			</div>
-			<p class="text-sm">{{ t('send.requestsHint') }}</p>
-			<p v-if="!sends.requests.length">{{ t('send.noRequests') }}</p>
-			<ul class="flex flex-col gap-2">
-				<li
-					v-for="r in sends.requests"
-					:key="r.id"
-					data-testid="request-row"
-					class="flex flex-wrap items-center gap-2"
-				>
-					<span class="font-medium" data-testid="request-row-label">{{
-						sends.owned.get(r.id)?.label || vaultName(r.vaultId)
-					}}</span>
-					<span v-if="sends.owned.get(r.id)?.label" class="text-sm">{{
-						vaultName(r.vaultId)
-					}}</span>
-					<span class="text-sm">{{
-						t('send.expires', { date: date(r.expiresAt) })
-					}}</span>
-					<span class="text-sm">{{
-						t('send.submissions', {
-							count: r.submissions,
-							max: r.maxSubmissions,
-						})
-					}}</span>
-					<span class="text-sm" data-testid="request-pending">{{
-						t('send.pending', { count: r.pending })
-					}}</span>
-					<Button
-						size="sm"
-						data-testid="request-intake"
-						:disabled="busy"
-						@click="intake(r)"
-						>{{ t('send.intake') }}</Button
-					>
-					<Button
-						variant="secondary"
-						size="sm"
-						data-testid="request-delete"
-						:disabled="busy"
-						@click="removeRequest(r.id)"
-						>{{ t('send.delete') }}</Button
-					>
-					<ul
-						v-if="failures.get(r.id)?.length"
-						class="flex w-full flex-col gap-1"
-					>
-						<li
-							v-for="f in failures.get(r.id)"
-							:key="f.id"
-							data-testid="intake-failure"
-							class="flex flex-wrap items-center gap-2 text-sm"
-						>
-							<span>{{
-								t('send.failedSubmission', {
-									date: date(f.createdAt),
-									reason: f.reason,
-								})
-							}}</span>
+						<template #actions>
 							<Button
-								variant="secondary"
-								size="sm"
-								data-testid="intake-discard"
-								:disabled="busy"
-								@click="discard(r.id, f.id)"
-								>{{ t('send.discard') }}</Button
+								:leading-icon="Plus"
+								data-testid="send-new"
+								@click="sendOpen = true"
+								>{{ t('send.newSend') }}</Button
 							>
-						</li>
+						</template>
+					</EmptyState>
+				</section>
+				<section class="rounded-2xl border border-line">
+					<EmptyState
+						:icon="Inbox"
+						:title="t('send.emptyRequestTitle')"
+						:description="t('send.emptyRequestBody')"
+						:heading-level="2"
+					>
+						<template #actions>
+							<Button
+								:leading-icon="Plus"
+								data-testid="request-new"
+								@click="requestOpen = true"
+								>{{ t('send.newRequest') }}</Button
+							>
+						</template>
+					</EmptyState>
+				</section>
+			</div>
+			<template v-else-if="loaded">
+				<section class="flex flex-col gap-3">
+					<div
+						class="flex flex-wrap items-center justify-between gap-2"
+					>
+						<h2 class="m-0 text-lg font-semibold">
+							{{ t('send.sends') }}
+						</h2>
+						<Button
+							variant="outline"
+							:leading-icon="Plus"
+							data-testid="send-new"
+							@click="sendOpen = true"
+							>{{ t('send.newSend') }}</Button
+						>
+					</div>
+					<p
+						v-if="loaded && !sends.sends.length"
+						class="m-0 text-muted"
+					>
+						{{ t('send.noSends') }}
+					</p>
+					<ul class="m-0 flex list-none flex-col gap-2 p-0">
+						<ListRow
+							v-for="s in sends.sends"
+							:key="s.id"
+							data-testid="send-row"
+							:icon="s.kind === 'file' ? File : FileText"
+							:title="
+								sends.owned.get(s.id)?.title || kind(s.kind)
+							"
+							:subtitle="
+								[
+									...(sends.owned.get(s.id)?.title
+										? [kind(s.kind)]
+										: []),
+									size(s.size),
+									t('send.expires', {
+										date: date(s.expiresAt),
+									}),
+									...(s.password
+										? [t('send.withPassword')]
+										: []),
+								].join(', ')
+							"
+							title-testid="send-row-title"
+						>
+							<span
+								class="text-sm text-muted"
+								data-testid="send-views"
+								>{{
+									s.maxViews
+										? t('send.views', {
+												views: s.views,
+												max: s.maxViews,
+											})
+										: t(
+												'send.viewsUnlimited',
+												{ count: s.views },
+												s.views
+											)
+								}}</span
+							>
+							<IconButton
+								variant="text"
+								:icon="Trash2"
+								:label="
+									t('send.deleteFor', {
+										name:
+											sends.owned.get(s.id)?.title ||
+											kind(s.kind),
+									})
+								"
+								data-testid="send-delete"
+								:disabled="busy"
+								@click="removeSend(s.id)"
+							/>
+						</ListRow>
 					</ul>
-				</li>
-			</ul>
-		</section>
+				</section>
 
-		<SendDialog v-model:open="sendOpen" @created="link = $event" />
-		<RequestDialog v-model:open="requestOpen" @created="link = $event" />
-		<LinkDialog v-model:link="link" />
-	</main>
+				<section class="flex flex-col gap-3">
+					<div
+						class="flex flex-wrap items-start justify-between gap-2"
+					>
+						<div class="flex flex-col gap-0.5">
+							<h2 class="m-0 text-lg font-semibold">
+								{{ t('send.requests') }}
+							</h2>
+							<p class="m-0 text-sm text-muted">
+								{{ t('send.requestsHint') }}
+							</p>
+						</div>
+						<Button
+							variant="outline"
+							:leading-icon="Plus"
+							data-testid="request-new"
+							@click="requestOpen = true"
+							>{{ t('send.newRequest') }}</Button
+						>
+					</div>
+					<p
+						v-if="loaded && !sends.requests.length"
+						class="m-0 text-muted"
+					>
+						{{ t('send.noRequests') }}
+					</p>
+					<ul class="m-0 flex list-none flex-col gap-2 p-0">
+						<ListRow
+							v-for="r in sends.requests"
+							:key="r.id"
+							data-testid="request-row"
+							:icon="Inbox"
+							:title="
+								sends.owned.get(r.id)?.label ||
+								vaultName(r.vaultId)
+							"
+							title-testid="request-row-label"
+							:subtitle="
+								[
+									...(sends.owned.get(r.id)?.label
+										? [
+												t('send.inVault', {
+													vault: vaultName(r.vaultId),
+												}),
+											]
+										: []),
+									t('send.expires', {
+										date: date(r.expiresAt),
+									}),
+									t('send.submissions', {
+										count: r.submissions,
+										max: r.maxSubmissions,
+									}),
+								].join(', ')
+							"
+						>
+							<Button
+								size="sm"
+								:variant="r.pending ? 'primary' : 'outline'"
+								data-testid="request-intake"
+								:disabled="busy"
+								@click="intake(r)"
+								><span data-testid="request-pending">{{
+									t('send.pending', { count: r.pending })
+								}}</span></Button
+							>
+							<IconButton
+								variant="text"
+								:icon="Trash2"
+								:label="
+									t('send.deleteFor', {
+										name:
+											sends.owned.get(r.id)?.label ||
+											vaultName(r.vaultId),
+									})
+								"
+								data-testid="request-delete"
+								:disabled="busy"
+								@click="removeRequest(r.id)"
+							/>
+							<template v-if="failures.get(r.id)?.length" #after>
+								<ul
+									class="m-0 flex list-none flex-col gap-1 p-0"
+								>
+									<li
+										v-for="f in failures.get(r.id)"
+										:key="f.id"
+										data-testid="intake-failure"
+										class="flex flex-wrap items-center gap-2 text-sm"
+									>
+										<span>{{
+											t('send.failedSubmission', {
+												date: date(f.createdAt),
+												reason: f.reason,
+											})
+										}}</span>
+										<Button
+											variant="outline"
+											size="sm"
+											data-testid="intake-discard"
+											:disabled="busy"
+											@click="discard(r.id, f.id)"
+											>{{ t('send.discard') }}</Button
+										>
+									</li>
+								</ul>
+							</template>
+						</ListRow>
+					</ul>
+				</section>
+			</template>
+		</div>
+
+		<SendDialog v-model:open="sendOpen" @created="created" />
+		<RequestDialog v-model:open="requestOpen" @created="created" />
+		<LinkDialog v-model:link="link" :details="linkDetails" />
+	</AppFrame>
 </template>
