@@ -72,6 +72,7 @@ async function mountPage(view: object, url: string, provided = true) {
 	const wrapper = mount(view, {
 		attachTo: document.body,
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({ legacy: false, locale: 'en', messages: { en } }),
@@ -171,10 +172,7 @@ test('org: members, invitations, policies, leaving and recovery approval go to t
 	vi.spyOn(useVaultStore(), 'withProof').mockImplementation((f) => f());
 	await mountPage(OrgView, '/orgs/o1');
 
-	const tabs = [...document.body.querySelectorAll('[role=tab]')].map((e) =>
-		e.textContent?.trim()
-	);
-	expect(tabs).not.toContain(en.orgs.tabInvitations);
+	expect(has('invite-open')).toBe(false);
 	expect(document.body.textContent).toContain('bob@x.y');
 	expect(has('member-role')).toBe(false);
 	expect(has('member-remove')).toBe(false);

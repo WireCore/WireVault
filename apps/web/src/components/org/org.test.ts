@@ -46,6 +46,7 @@ vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 }));
 
 import AuditList from './AuditList.vue';
+import InvitationList from './InvitationList.vue';
 import InviteDialog from './InviteDialog.vue';
 import MemberList from './MemberList.vue';
 import OrgSettings from './OrgSettings.vue';
@@ -272,8 +273,10 @@ test.each([
 
 // Invitations
 
-test('inviting without SMTP shows the link with a copy button', async () => {
-	org.listInvitations.mockResolvedValueOnce([]).mockResolvedValue([
+const dialog = () => document.body.querySelector('[role=dialog]')!;
+
+test('inviting asks for email and role in the dialog; without SMTP it says so, and the list shows the link with a copy button', async () => {
+	org.listInvitations.mockResolvedValue([
 		{
 			id: 'i1',
 			email: 'new@x.y',
@@ -287,23 +290,34 @@ test('inviting without SMTP shows the link with a copy button', async () => {
 		data: { id: 'i1' },
 		error: null,
 	});
-	const { wrapper } = await mountIt(InviteDialog, {
+	const { wrapper: form } = await mountIt(InviteDialog, {
 		orgId: 'o1',
 		mail: false,
+		open: true,
 	});
-	expect(wrapper.text()).toContain(en.orgs.inviteNoMail);
-	await wrapper.find('[data-testid=invite-email]').setValue('new@x.y');
-	await wrapper.find('form').trigger('submit');
+	expect(dialog().textContent).toContain(en.orgs.inviteNoMail);
+	const email = dialog().querySelector<HTMLInputElement>(
+		'[data-testid=invite-email]'
+	)!;
+	email.value = 'new@x.y';
+	email.dispatchEvent(new Event('input'));
+	dialog().querySelector('form')!.dispatchEvent(new Event('submit'));
 	await flushPromises();
 	expect(auth.organization.inviteMember).toHaveBeenCalledWith({
 		email: 'new@x.y',
 		role: 'member',
 		organizationId: 'o1',
 	});
+	expect(form.emitted('invited')).toHaveLength(1);
+	form.unmount();
+	const { wrapper } = await mountIt(InvitationList, {
+		orgId: 'o1',
+		mail: false,
+	});
 	expect(wrapper.text()).toContain('https://v/invite/org/i1');
 });
 
-test('inviting with SMTP shows no link, and withdrawing works', async () => {
+test('with SMTP the list shows no link, and withdrawing works', async () => {
 	org.listInvitations.mockResolvedValue([
 		{
 			id: 'i1',
@@ -315,7 +329,7 @@ test('inviting with SMTP shows no link, and withdrawing works', async () => {
 		},
 	]);
 	auth.organization.cancelInvitation.mockResolvedValue(ok);
-	const { wrapper } = await mountIt(InviteDialog, {
+	const { wrapper } = await mountIt(InvitationList, {
 		orgId: 'o1',
 		mail: true,
 	});

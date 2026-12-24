@@ -78,19 +78,20 @@ test('A creates an organisation and invites B without SMTP; B registers through 
 	await readCodesAndContinue(a);
 
 	await a.getByRole('link', { name: 'Organisations' }).click();
+	await a.getByTestId('org-new').click();
 	await a.getByTestId('org-name').fill(ORG);
 	await a.getByTestId('org-create').click();
 	await expect(a).toHaveURL(/\/orgs\/[^/]+$/);
 	orgId = a.url().split('/').pop()!;
-	await expect(a.getByRole('heading', { name: ORG })).toBeVisible();
+	await expect(a.getByRole('heading', { name: ORG, level: 1 })).toBeVisible();
 	await shot(a, 'org');
 
 	// The org key fingerprint, to compare with what B sees on the join page.
-	await a.getByRole('tab', { name: 'Settings' }).click();
+	await a.getByRole('tab', { name: 'Policies' }).click();
 	await expect(fingerprint(a)).toHaveText(/^[0-9a-f ]{39}$/);
 	const orgFingerprint = (await fingerprint(a).innerText()).trim();
 
-	await a.getByRole('tab', { name: 'Invitations' }).click();
+	await a.getByTestId('invite-open').click();
 	await a.getByTestId('invite-email').fill(GUEST);
 	await a.getByTestId('invite-role').selectOption('member');
 	await a.getByTestId('invite-submit').click();
@@ -129,7 +130,7 @@ test('A creates an organisation and invites B without SMTP; B registers through 
 	await expect(b).toHaveURL(/\/invite\/org\//);
 	await b.getByTestId('invite-join').click();
 	await expect(b).toHaveURL(`http://localhost:8080/orgs/${orgId}`);
-	await expect(b.getByRole('heading', { name: ORG })).toBeVisible();
+	await expect(b.getByRole('heading', { name: ORG, level: 1 })).toBeVisible();
 	// A plain member needs no org key: nothing to wait for.
 	await expect(b.getByTestId('org-wait')).toHaveCount(0);
 });

@@ -1,13 +1,10 @@
 <script setup lang="ts">
 	import { onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Alert,
-		Button,
-		FormatDateTime,
-		confirm,
-	} from '@wirecore/wirelayer-vue';
+	import { ShieldAlert } from '@lucide/vue';
+	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
+	import ListRow from '../ListRow.vue';
 	import OpenInWebApp from '../OpenInWebApp.vue';
 	import { useAppHost } from '../../host';
 	import { errorCode } from '@wirevault/client/lib/errors';
@@ -89,53 +86,54 @@
 
 <template>
 	<section class="flex flex-col gap-2" data-testid="recovery-requests">
-		<h3 class="font-semibold">{{ t('recovery.requestsTitle') }}</h3>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 		<ReauthPrompt
 			v-if="pending"
 			@done="act(pending!, true)"
 			@cancel="pending = null"
 		/>
-		<p v-if="!list.length">{{ t('recovery.noRequests') }}</p>
-		<table v-else class="w-full text-left">
-			<thead>
-				<tr>
-					<th>{{ t('orgs.name') }}</th>
-					<th>{{ t('orgs.email') }}</th>
-					<th>{{ t('recovery.requestedAt') }}</th>
-					<th>{{ t('orgs.fingerprint') }}</th>
-					<th />
-				</tr>
-			</thead>
-			<tbody>
-				<tr
-					v-for="r in list"
-					:key="r.id"
-					data-testid="recovery-request"
-				>
-					<td>{{ r.name }}</td>
-					<td>{{ r.email }}</td>
-					<td><FormatDateTime :value="r.createdAt" /></td>
-					<td><Fingerprint :public-key="r.userKey.publicKey" /></td>
-					<td v-if="r.userId !== userId" class="flex gap-2">
-						<OpenInWebApp
-							v-if="desktop"
-							:path="`/orgs/${orgId}`"
-							:label="t('host.approve')"
-						/>
-						<Button v-else :loading="busy" @click="approve(r)">{{
-							t('recovery.approve')
-						}}</Button>
-						<Button
-							variant="secondary"
-							:loading="busy"
-							@click="reject(r)"
-							>{{ t('recovery.reject') }}</Button
-						>
-					</td>
-					<td v-else>{{ t('recovery.ownRequest') }}</td>
-				</tr>
-			</tbody>
-		</table>
+		<ul v-if="list.length" class="m-0 flex list-none flex-col gap-2 p-0">
+			<ListRow
+				v-for="r in list"
+				:key="r.id"
+				data-testid="recovery-request"
+				:icon="ShieldAlert"
+				:title="t('recovery.requestTitle', { name: r.name })"
+				:subtitle="`${r.email}, ${t('recovery.requestedAt')} ${new Date(r.createdAt).toLocaleString()}`"
+				class="border-warn/40 bg-warn/10"
+			>
+				<template #extra>
+					<span class="text-[13px] text-muted">{{
+						t('recovery.requestHint', { name: r.name })
+					}}</span>
+					<Fingerprint :public-key="r.userKey.publicKey" />
+				</template>
+				<template v-if="r.userId !== userId">
+					<OpenInWebApp
+						v-if="desktop"
+						:path="`/orgs/${orgId}`"
+						:label="t('host.approve')"
+					/>
+					<Button
+						v-else
+						size="sm"
+						:loading="busy"
+						@click="approve(r)"
+						>{{ t('recovery.approve') }}</Button
+					>
+					<Button
+						variant="secondary"
+						size="sm"
+						:loading="busy"
+						@click="reject(r)"
+						>{{ t('recovery.reject') }}</Button
+					>
+				</template>
+				<span v-else class="text-sm text-muted">{{
+					t('recovery.ownRequest')
+				}}</span>
+			</ListRow>
+		</ul>
+		<p v-else class="m-0 text-muted">{{ t('recovery.noRequests') }}</p>
 	</section>
 </template>

@@ -331,7 +331,7 @@ test('A creates the organisation with a shared org vault; B joins as member and 
 
 test('A turns recovery on; B sees the notice and its recovery wrap is in the database', async () => {
 	await openOrg(a, ORG);
-	await a.getByRole('tab', { name: 'Settings' }).click();
+	await a.getByRole('tab', { name: 'Policies' }).click();
 	await a.getByText('Account recovery', { exact: true }).click();
 	await reauthIfAsked(a, a.getByTestId('recovery-notice'));
 

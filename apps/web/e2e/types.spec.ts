@@ -88,7 +88,7 @@ test('A creates the organisation, B joins and both hold the all-members team key
 });
 
 test('A creates an org template with a required field and an org vault B may write to', async () => {
-	await openOrg(a, ORG, 'Settings');
+	await openOrg(a, ORG, 'Policies');
 	await a.getByTestId('template-new').click();
 	await editor(a).getByTestId('template-name').fill(TYPE);
 	await editor(a).getByTestId('template-icon').selectOption('server');
@@ -131,7 +131,7 @@ test('B creates an item of the org type: saving without the required field fails
 });
 
 test('A adds a field to the template: after a reload B sees it empty and the old value stays', async () => {
-	await openOrg(a, ORG, 'Settings');
+	await openOrg(a, ORG, 'Policies');
 	await templateRow(a, TYPE).getByRole('button', { name: 'Edit' }).click();
 	await addTemplateField(a, 'Port');
 	await editor(a).getByTestId('template-save').click();

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
-	import { Button } from '@wirecore/wirelayer-vue';
+	import { Badge, Button } from '@wirecore/wirelayer-vue';
+	import ListRow from '../ListRow.vue';
 	import type { MemberDto } from '@wirevault/client/lib/orgApi';
 	import type { TeamMemberDto } from '@wirevault/client/lib/teamApi';
 	import Fingerprint from './Fingerprint.vue';
@@ -24,24 +25,31 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-2">
-		<h3 class="font-semibold">{{ t('teams.members') }}</h3>
-		<ul class="flex flex-col gap-2">
-			<li
+	<section class="flex flex-col gap-3">
+		<h3 class="m-0 font-semibold">{{ t('teams.members') }}</h3>
+		<ul class="m-0 flex list-none flex-col gap-2 p-0">
+			<ListRow
 				v-for="m in members"
 				:key="m.memberId"
 				:data-testid="`tm-${m.memberId}`"
-				class="flex flex-wrap items-center gap-2"
+				:person="m.name || m.email"
+				:title="m.name || m.email"
+				:subtitle="m.email"
 			>
-				<span>{{ m.name || m.email }} ({{ m.email }})</span>
-				<Fingerprint :public-key="m.key?.publicKey ?? null" />
-				<span data-testid="tm-status">{{
-					t(
-						m.teamKeyGranted
-							? 'teams.member.ready'
-							: 'teams.member.waiting'
-					)
-				}}</span>
+				<template #extra>
+					<Fingerprint :public-key="m.key?.publicKey ?? null" />
+				</template>
+				<Badge
+					:variant="m.teamKeyGranted ? 'success' : 'warn'"
+					data-testid="tm-status"
+					>{{
+						t(
+							m.teamKeyGranted
+								? 'teams.member.ready'
+								: 'teams.member.waiting'
+						)
+					}}</Badge
+				>
 				<Button
 					v-if="
 						editable &&
@@ -55,23 +63,21 @@
 					@click="emit('remove', m.memberId)"
 					>{{ t('orgs.remove') }}</Button
 				>
-			</li>
+			</ListRow>
 		</ul>
 		<template v-if="editable && candidates.length">
-			<h3 class="font-semibold">{{ t('vault.share.add') }}</h3>
-			<ul class="flex flex-col gap-2">
-				<li
+			<h3 class="m-0 font-semibold">{{ t('teams.addTitle') }}</h3>
+			<ul class="m-0 flex list-none flex-col gap-2 p-0">
+				<ListRow
 					v-for="c in candidates"
 					:key="c.memberId"
-					:class="[
-						'flex flex-wrap items-center gap-2',
-						!c.key && 'opacity-60',
-					]"
+					:class="!c.key && 'opacity-60'"
+					:person="c.name || c.email"
+					:title="c.name || c.email"
+					:subtitle="
+						c.key ? c.email : `${c.email}, ${t('teams.noKey')}`
+					"
 				>
-					<span>{{ c.name || c.email }} ({{ c.email }})</span>
-					<span v-if="!c.key" class="text-sm">{{
-						t('teams.noKey')
-					}}</span>
 					<Button
 						size="sm"
 						:disabled="busy || !c.key"
@@ -79,7 +85,7 @@
 						@click="emit('add', c.memberId)"
 						>{{ t('teams.addMember') }}</Button
 					>
-				</li>
+				</ListRow>
 			</ul>
 		</template>
 	</section>

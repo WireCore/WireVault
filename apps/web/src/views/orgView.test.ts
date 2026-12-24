@@ -59,6 +59,7 @@ async function mountOrg(role: string, stale = false, extra: object = {}) {
 	const w = mount(OrgView, {
 		attachTo: document.body,
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({ legacy: false, locale: 'en', messages: { en } }),
@@ -135,10 +136,6 @@ test('recovery approval is offered only to managers with the opened org key', as
 	w.unmount();
 });
 
-const tabs = () =>
-	[...document.body.querySelectorAll('[role=tab]')].map((e) =>
-		e.textContent?.trim()
-	);
 async function openTab(label: string) {
 	(
 		[...document.body.querySelectorAll('[role=tab]')].find(
@@ -200,7 +197,7 @@ test('wirecloud mode: a managed org has no management buttons, points to WireClo
 		document.body.querySelector('[data-testid="org-key-unheld"]')
 			?.textContent
 	).toContain(en.wirecloud.orgKeyUnheld);
-	expect(tabs()).not.toContain(en.orgs.tabInvitations);
+	expect(has('invite-open')).toBe(false);
 	// Members: no role change, no removal.
 	expect(document.body.textContent).toContain('bob@x.y');
 	expect(has('member-role')).toBe(false);
@@ -247,7 +244,7 @@ test('local mode: the owner keeps invitations, leave and delete, and sees no Wir
 	const w = await mountOrg('owner');
 	expect(has('org-managed')).toBe(false);
 	expect(has('org-key-unheld')).toBe(false);
-	expect(tabs()).toContain(en.orgs.tabInvitations);
+	expect(has('invite-open')).toBe(true);
 	await openTab(en.orgs.tabTeams);
 	expect(has('team-create-form')).toBe(true);
 	expect(teamApi.listTeams).not.toHaveBeenCalled();
