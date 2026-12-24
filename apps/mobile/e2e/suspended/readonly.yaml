@@ -1,6 +1,6 @@
 # M-Nur-lesen: run.sh restarts the dev server in `wirecloud` mode with the
 # account's private area suspended. Items stay readable and copyable; the
-# favorite is gone and the item says it only reads.
+# favorite and the share button are gone and the item says it only reads.
 appId: net.wirecore.wirevault
 ---
 - launchApp:
@@ -9,7 +9,7 @@ appId: net.wirecore.wirevault
 - extendedWaitUntil:
       visible:
           id: master-password
-      timeout: 180000
+      timeout: 120000
 - tapOn:
       id: master-password
 - inputText: ${MASTER_PASSWORD}
@@ -27,6 +27,8 @@ appId: net.wirecore.wirevault
 - assertVisible: 'read only'
 - assertNotVisible:
       id: item-favorite
+- assertNotVisible:
+      id: item-share
 - tapOn:
       id: copy-password
 - tapOn:

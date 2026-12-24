@@ -43,8 +43,9 @@ Phases 6 and 7 (Task 8) first run `items.mjs mobile@example.com extras` (a
 custom type "Netzwerkgerät", a note "Anhänge" with a small and a 25 MB
 attachment, the login "Offline-Test"). Phase 8 (Task 9) first runs
 `items.mjs mobile@example.com org mobile2@example.com`: an org of both
-accounts and the login "Teilen-Test" shared with nobody; it prints the second
-account's key fingerprint, which the share flow expects in full. Phase 7 removes the 8088 forward for
+accounts and the logins "Teilen-Test" (private) and "Org-Teilen-Test" (org
+vault) shared with nobody; it prints the second account's account and
+membership key fingerprints, which the share flows expect in full. Phase 7 removes the 8088 forward for
 `offline/edit.yaml`, changes the password of "Offline-Test" at the server
 (`items.mjs … change`), restores the forward and runs `offline/sync.yaml`.
 
@@ -80,4 +81,5 @@ account's key fingerprint, which the share flow expects in full. Phase 7 removes
 | `share/more.yaml`         | M-Mehr: account and server, the org's members (M-Organisation), emergency access without anyone (M-Notfall), M-Einstellungen's rows                                                                                  |
 | `share/send.yaml`         | M-Send and M-Send-Link: a text Send with at most 3 views, the link shown once and handed to the share sheet, then listed in M-Sends                                                                                  |
 | `share/file.yaml`         | a file Send: `send-test.txt` (run.sh puts it into Download) through the document picker, its link shown                                                                                                              |
+| `share/org-item.yaml`     | an org vault item: the all-members team offered, Mira as member with her membership key's fingerprint in full, shared and taken back                                                                                 |
 | `share/item.yaml`         | M-Eintrag-teilen: "Teilen-Test" to the second account after its key fingerprint shows in full, access to write, taken back                                                                                           |

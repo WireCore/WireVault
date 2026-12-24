@@ -9,7 +9,7 @@ appId: net.wirecore.wirevault
 - extendedWaitUntil:
       visible:
           id: server
-      timeout: 300000
+      timeout: 60000
 - tapOn:
       id: server
 - inputText: http://localhost:9

@@ -485,6 +485,7 @@ export const en: Record<keyof typeof de, string> = {
 	'emergency.approveTakeover':
 		'{name} can then set a new master password for your account at once.',
 	'emergency.cancel': 'Cancel',
+	'emergency.confirm': 'Confirm',
 	'org.invite': 'Invite member',
 	'org.recovery': '{name} wants to recover the account',
 	'org.recoveryText': 'First compare the fingerprint with {name}.',

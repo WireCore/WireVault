@@ -209,7 +209,11 @@ export default function NewSend() {
 						<Button
 							variant="outline"
 							leadingIcon={Paperclip}
-							onPress={() => void pick().catch(() => {})}
+							onPress={() =>
+								void pick().catch((e: unknown) =>
+									setError(errorMessage(e))
+								)
+							}
 							testID="send-pick"
 						>
 							{mode === 'file'

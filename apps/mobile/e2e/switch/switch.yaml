@@ -8,7 +8,7 @@ appId: net.wirecore.wirevault
       stopApp: false
 - extendedWaitUntil:
       visible: 'Unlock your vault|The session for localhost:8088 has ended. Connect again.'
-      timeout: 180000
+      timeout: 60000
 # Still connected as far as the app knows: the next request finds the
 # session ended.
 - runFlow:

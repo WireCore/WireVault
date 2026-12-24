@@ -160,19 +160,24 @@ if [ "$from" -le 7 ] && [ "$to" -ge 7 ]; then
 	[ "$status" -eq 0 ] || exit "$status"
 	flows offline/sync.yaml
 fi
-# 8. Send and sharing (Task 9): an org of both accounts and the login
-# "Teilen-Test" shared with nobody (items.mjs org, which prints the second
-# account's key fingerprint the share flow must show in full).
+# 8. Send and sharing (Task 9): an org of both accounts and the logins
+# "Teilen-Test" (private) and "Org-Teilen-Test" (org vault) shared with nobody
+# (items.mjs org, which prints the second account's key fingerprints the
+# share flows must show in full).
 if [ "$from" -le 8 ] && [ "$to" -ge 8 ]; then
-	fingerprint=$(docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs \
-		mobile@example.com org mobile2@example.com | sed -n 's/^FINGERPRINT=//p')
-	[ -n "$fingerprint" ] || { echo "no fingerprint from items.mjs org" >&2; exit 1; }
+	keys=$(docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs \
+		mobile@example.com org mobile2@example.com)
+	fingerprint=$(echo "$keys" | sed -n 's/^FINGERPRINT=//p')
+	member=$(echo "$keys" | sed -n 's/^MEMBER_FINGERPRINT=//p')
+	[ -n "$fingerprint" ] && [ -n "$member" ] || { echo "no fingerprints from items.mjs org" >&2; exit 1; }
 	sql "DELETE FROM Session WHERE userId <> (SELECT id FROM User WHERE email = 'mobile@example.com')"
-	# The file the file Send picks (33 bytes).
-	printf 'Testdatei fuer einen Datei-Send.\n' >/mnt/c/Temp/send-test.txt
-	"$adb" push 'C:\Temp\send-test.txt' /sdcard/Download/send-test.txt </dev/null >/dev/null
+	# The file the file Send picks (33 bytes), through the app's Windows
+	# folder (the only one these runs may write to).
+	printf 'Testdatei fuer einen Datei-Send.\n' >/mnt/c/Projekte/Wirecore/WireVault-mobile/send-test.txt
+	"$adb" push 'C:\Projekte\Wirecore\WireVault-mobile\send-test.txt' /sdcard/Download/send-test.txt </dev/null >/dev/null
+	rm -f /mnt/c/Projekte/Wirecore/WireVault-mobile/send-test.txt
 	"$adb" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
 		-d file:///sdcard/Download/send-test.txt </dev/null >/dev/null
-	flows share "-e 'FINGERPRINT=$fingerprint'"
+	flows share "-e 'FINGERPRINT=$fingerprint' -e 'MEMBER_FINGERPRINT=$member'"
 fi
 echo "mobile e2e: all flows passed"

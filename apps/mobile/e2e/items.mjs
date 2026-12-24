@@ -6,8 +6,9 @@
 //   npx tsx apps/mobile/e2e/items.mjs [email] bulk N  N more logins (list speed)
 //   … [email] extras   a custom type and a note with two attachments (Task 8)
 //   … [email] change TITLE FIELD VALUE   a change made elsewhere (conflict)
-//   … [email] org OTHER   an org with OTHER and a login "Teilen-Test" shared
-//                         with nobody; prints OTHER's key fingerprint (Task 9)
+//   … [email] org OTHER   an org with OTHER, the logins "Teilen-Test" and
+//                         "Org-Teilen-Test" shared with nobody; prints OTHER's
+//                         key fingerprints (Task 9)
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -173,36 +174,48 @@ if (mode === 'change') {
 }
 
 if (mode === 'join') {
-	// OTHER's side of `org`: accepts the invitation, then loads, which
-	// creates its membership key (as the web app's invitation page).
-	await useVaultStore().withProof(async () => {
-		const accepted = await auth('/organization/accept-invitation', {
-			invitationId: process.argv[4],
+	// OTHER's side of `org`: accepts the invitation (`-`: none, already a
+	// member), then loads and creates its membership key, as the web app's
+	// invitation page does (its load starts that without waiting).
+	if (process.argv[4] !== '-')
+		await useVaultStore().withProof(async () => {
+			const accepted = await auth('/organization/accept-invitation', {
+				invitationId: process.argv[4],
+			});
+			if (accepted.error)
+				throw Object.assign(
+					new Error(accepted.error.code),
+					accepted.error
+				);
 		});
-		if (accepted.error)
-			throw Object.assign(new Error(accepted.error.code), accepted.error);
-	});
 	await items.load();
+	await useOrgsStore().afterSync();
 	console.log(`${email} joined`);
 	process.exit(0);
 }
 
 if (mode === 'org') {
 	// Item sharing (Task 9): this account and OTHER share an org, so each is
-	// among the other's people; the login "Teilen-Test" of the private vault
-	// starts shared with nobody.
+	// among the other's people and a member with a membership key; the login
+	// "Teilen-Test" (private vault) and "Org-Teilen-Test" (an org vault)
+	// start shared with nobody. Prints OTHER's account key fingerprint
+	// (FINGERPRINT) and membership key fingerprint (MEMBER_FINGERPRINT).
 	const other = process.argv[4] ?? 'mobile2@example.com';
 	const ORG = 'Mobil-Org';
 	const orgs = useOrgsStore();
 	let orgId = orgs.orgs.find((o) => o.name === ORG)?.id;
 	if (!orgId) orgId = await orgs.createOrg(ORG);
-	const people = () => useVaultStore().withProof(() => api.people());
+	// The org's keys and the all-members team key (the load only starts it).
+	await orgs.afterSync();
+	const proven = (action) => useVaultStore().withProof(action);
+	const people = () => proven(() => api.people());
 	let person = (await people()).find((p) => p.email === other);
+	let invitation = '-';
 	if (!person) {
 		// An invitation of an earlier, cut run still stands.
-		const open = (
-			await useVaultStore().withProof(() => orgApi.listInvitations(orgId))
-		).find((i) => i.email === other && i.status === 'pending');
+		const open = (await proven(() => orgApi.listInvitations(orgId))).find(
+			(i) => i.email === other && i.status === 'pending'
+		);
 		const invited =
 			open ??
 			(await auth('/organization/invite-member', {
@@ -212,38 +225,56 @@ if (mode === 'org') {
 			}));
 		if (invited.error)
 			throw new Error(`invite: ${JSON.stringify(invited.error)}`);
-		// Accepting needs OTHER's own unlocked session (its key proof).
+		invitation = open?.id ?? invited.data.id;
+	}
+	// Accepting and the membership key need OTHER's own unlocked session.
+	const member = async () =>
+		(await proven(() => orgApi.listMembers(orgId))).find(
+			(m) => m.email === other
+		);
+	if (invitation !== '-' || !(await member())?.key)
 		execFileSync(
 			'npx',
-			[
-				'tsx',
-				fileURLToPath(import.meta.url),
-				other,
-				'join',
-				open?.id ?? invited.data.id,
-			],
+			['tsx', fileURLToPath(import.meta.url), other, 'join', invitation],
 			{ stdio: 'inherit' }
 		);
-		person = (await people()).find((p) => p.email === other);
+	person = (await people()).find((p) => p.email === other);
+	const memberKey = (await member())?.key;
+	if (!person?.key || !memberKey) throw new Error(`${other} has no keys`);
+	await items.load();
+	await orgs.afterSync();
+	const vaultOf = async (name, org) => {
+		const found = () =>
+			items.vaults.find(
+				(v) => v.name === name && (v.orgId ?? null) === org
+			);
+		if (!found()) {
+			await items.createVault(name, org ?? undefined);
+			await items.load();
+		}
+		return found().id;
+	};
+	for (const [title, vaultId] of [
+		['Teilen-Test', items.vaults.find((v) => !v.orgId).id],
+		['Org-Teilen-Test', await vaultOf('Mobil-Org-Tresor', orgId)],
+	]) {
+		let entry = [...items.items.values()].find(
+			(e) => e.item.title === title && !e.deletedAt
+		);
+		if (!entry) {
+			const draft = await items.create('login', vaultId);
+			draft.item.title = title;
+			draft.item.sections[0].fields.find(
+				(f) => f.id === 'username'
+			).value = 'teilen@example.com';
+			entry = await items.save(draft, draft.item);
+		}
+		const grants = await proven(() => api.listItemGrants(entry.id));
+		for (const g of grants) await items.revokeItemGrant(entry.id, g.id);
 	}
-	const privat = items.vaults.find((v) => !v.orgId).id;
-	let entry = [...items.items.values()].find(
-		(e) => e.item.title === 'Teilen-Test' && !e.deletedAt
-	);
-	if (!entry) {
-		const draft = await items.create('login', privat);
-		draft.item.title = 'Teilen-Test';
-		draft.item.sections[0].fields.find((f) => f.id === 'username').value =
-			'teilen@example.com';
-		entry = await items.save(draft, draft.item);
-	}
-	const grants = await useVaultStore().withProof(() =>
-		api.listItemGrants(entry.id)
-	);
-	for (const g of grants) await items.revokeItemGrant(entry.id, g.id);
-	console.log(
-		`FINGERPRINT=${await cryptoApi.fingerprint(api.fromB64(person.key.publicKey))}`
-	);
+	const print = async (key) => cryptoApi.fingerprint(api.fromB64(key));
+	console.log(`FINGERPRINT=${await print(person.key.publicKey)}`);
+	console.log(`MEMBER_FINGERPRINT=${await print(memberKey.publicKey)}`);
 	process.exit(0);
 }
 
