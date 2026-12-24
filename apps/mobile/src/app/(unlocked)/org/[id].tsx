@@ -18,8 +18,10 @@ import { ScreenHeader } from '../../../components/ui/ScreenHeader';
 import { t, useLocale, type TextKey } from '../../../i18n';
 import { firstName } from '../../../lib/emergency';
 import { errorMessage } from '../../../lib/errors';
+import { useStore } from '../../../lib/storeBridge';
 import { openWebApp } from '../../../lib/webApp';
 
+const selectOrgs = (o: ReturnType<typeof useOrgsStore>) => o.orgs;
 const proven = <T,>(action: () => Promise<T>) =>
 	useVaultStore().withProof(action);
 
@@ -37,7 +39,9 @@ export default function OrgScreen() {
 	useLocale();
 	const { bottom } = useSafeAreaInsets();
 	const { id } = useLocalSearchParams<{ id: string }>();
-	const org = useOrgsStore().orgs.find((o) => o.id === id);
+	// Renders again when the orgs load (after unlock, a sync).
+	const orgs = useStore(useOrgsStore(), selectOrgs);
+	const org = orgs.find((o) => o.id === id);
 	const manager = !!org && org.role !== 'member';
 	const [members, setMembers] = useState<MemberDto[]>([]);
 	const [recoveries, setRecoveries] = useState<RecoveryRequestDto[]>([]);

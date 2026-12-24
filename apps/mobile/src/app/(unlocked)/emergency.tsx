@@ -68,19 +68,20 @@ export default function EmergencyScreen() {
 		}
 	}
 
+	// As the web page asks (EmergencyView.vue): the takeover's own text.
 	async function approve(c: OwnedContactDto) {
 		const name = contactName(c);
 		const yes = await confirm({
 			title: t('emergency.approveTitle'),
-			description: [
-				t('emergency.approveBody', { name }),
-				...(c.kind === 'takeover'
-					? [t('emergency.approveTakeover', { name })]
-					: []),
-			].join(' '),
-			confirmLabel: t('emergency.approve'),
+			description: t(
+				c.kind === 'takeover'
+					? 'emergency.approveTakeover'
+					: 'emergency.approveBody',
+				{ name }
+			),
+			confirmLabel: t('emergency.confirm'),
 			cancelLabel: t('emergency.cancel'),
-			status: c.kind === 'takeover' ? 'danger' : undefined,
+			status: 'danger',
 		});
 		if (yes) await step(c.id, () => store.approve(c.id));
 	}

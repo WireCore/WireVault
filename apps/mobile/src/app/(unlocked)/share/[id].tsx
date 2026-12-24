@@ -26,6 +26,7 @@ import { useColor } from '../../../components/ui/useColor';
 import { t, useLocale } from '../../../i18n';
 import { errorMessage } from '../../../lib/errors';
 import { formatDay } from '../../../lib/itemView';
+import { useStoreVersion } from '../../../lib/storeBridge';
 import {
 	grantKey,
 	matching,
@@ -52,9 +53,17 @@ export default function ShareItem() {
 	const items = useItemsStore();
 	const entry = items.items.get(id);
 	const orgId = items.vaults.find((v) => v.id === entry?.vaultId)?.orgId;
-	const teams = useMemo(
-		() => (orgId ? useTeamsStore().teams(orgId) : []),
+	// The org's teams as the teams store has them; renders again when they load.
+	const teamsStore = useTeamsStore();
+	const selectTeams = useCallback(
+		(s: typeof teamsStore) => (orgId ? s.teams(orgId) : []),
 		[orgId]
+	);
+	const teamsVersion = useStoreVersion(teamsStore, selectTeams);
+	const teams = useMemo(
+		() => selectTeams(teamsStore),
+		// `teamsVersion` tracks the store.
+		[selectTeams, teamsStore, teamsVersion]
 	);
 	const [grants, setGrants] = useState<ItemGrantDto[]>([]);
 	const [members, setMembers] = useState<MemberDto[]>([]);

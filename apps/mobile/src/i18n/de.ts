@@ -370,9 +370,9 @@ export const de = {
 	'more.sends': 'Send und Anfragen',
 	'more.sendsNew': '{count} neu',
 	'more.emergency': 'Notfallzugriff',
-	'more.emergencyAsks': '{count} Anfragen',
-	// Not on the boards: the singular.
 	'more.emergencyAsk': '1 Anfrage',
+	// Not on the boards: the plural.
+	'more.emergencyAsks': '{count} Anfragen',
 	'settings.clipboard': 'Zwischenablage leeren',
 	'settings.clipboardText': 'Nach 30 Sekunden.',
 	'settings.overview': 'Inhalt in der App-Übersicht verbergen',
@@ -521,6 +521,7 @@ export const de = {
 	'emergency.approveTakeover':
 		'{name} kann dann sofort ein neues Master-Passwort für dein Konto setzen.',
 	'emergency.cancel': 'Abbrechen',
+	'emergency.confirm': 'Bestätigen',
 	'org.invite': 'Mitglied einladen',
 	// The board's „ihr Konto“ guesses a gender the app does not know.
 	'org.recovery': '{name} möchte das Konto wiederherstellen',

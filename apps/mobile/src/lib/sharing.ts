@@ -24,15 +24,17 @@ export type Candidate = {
 };
 
 /// "Teilen" in M-Eintrag: only who manages the item's vault (the server
-/// checks it again), never a trashed item or one shared with the user, and
-/// not while the app only reads.
+/// checks it again), never a trashed item or one shared with the user, not
+/// in a vault WireCloud suspended (as the web app), and not while the app
+/// only reads.
 export function canShare(
 	items: Items,
 	entry: DecryptedItem,
 	readOnly: boolean
 ) {
 	if (readOnly || entry.deletedAt || items.shared.has(entry.id)) return false;
-	return items.vaults.find((v) => v.id === entry.vaultId)?.role === 'manage';
+	const vault = items.vaults.find((v) => v.id === entry.vaultId);
+	return vault?.role === 'manage' && !vault.suspended;
 }
 
 /// Recipients as the key routes list them (as the web app's dialog): the

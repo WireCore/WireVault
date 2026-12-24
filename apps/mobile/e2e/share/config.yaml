@@ -1,6 +1,6 @@
 # Task 9, Send and sharing: the flows build on each other (unlocked by
-# open.yaml; the org with the second account and the login "Teilen-Test"
-# from `items.mjs org`; see ../README.md).
+# open.yaml; the org with the second account and the logins "Teilen-Test" and
+# "Org-Teilen-Test" from `items.mjs org`; see ../README.md).
 executionOrder:
     continueOnFailure: false
     flowsOrder:
@@ -9,3 +9,4 @@ executionOrder:
         - send
         - file
         - item
+        - org-item

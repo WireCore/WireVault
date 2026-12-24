@@ -133,11 +133,12 @@ describe('M-Eintrag-teilen', () => {
 		});
 	});
 
-	it('lets only a manager of the vault share a live item of their own', () => {
+	it('lets only a manager of the vault share a live item of their own, never in a suspended vault', () => {
 		const items = {
 			vaults: [
 				{ id: 'v1', role: 'manage' },
 				{ id: 'v2', role: 'write' },
+				{ id: 'sus', role: 'manage', suspended: true },
 			],
 			shared: new Map([['shared', {}]]),
 		} as unknown as Parameters<typeof canShare>[0];
@@ -149,6 +150,7 @@ describe('M-Eintrag-teilen', () => {
 		expect(canShare(items, entry('a', 'v1'), false)).toBe(true);
 		expect(canShare(items, entry('a', 'v1'), true)).toBe(false);
 		expect(canShare(items, entry('a', 'v2'), false)).toBe(false);
+		expect(canShare(items, entry('a', 'sus'), false)).toBe(false);
 		expect(canShare(items, entry('a', 'v1', '2026-12-01'), false)).toBe(
 			false
 		);

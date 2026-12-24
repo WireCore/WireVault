@@ -8,7 +8,7 @@ appId: net.wirecore.wirevault
 - extendedWaitUntil:
       visible:
           id: master-password
-      timeout: 180000
+      timeout: 90000
 - assertNotVisible: 'Unlock with fingerprint'
 - tapOn:
       id: master-password

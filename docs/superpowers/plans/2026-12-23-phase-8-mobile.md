@@ -169,3 +169,4 @@ Der Spike beantwortet, jeweils mit Messwert oder Befehl als Beleg:
 - Aus Task 9: Organisation: Mitglied einladen, Teams, Audit-Log und die Prüfung einer Kontowiederherstellung (Fingerprint-Vergleich, frische Anmeldung) laufen in der Web-App; Mitglieder haben in der App keine Detailansicht.
 - Aus Task 9: „An jemanden ohne Konto schicken“ (M-Eintrag-teilen) übernimmt nur den Titel des Eintrags in den neuen Send, keine Werte.
 - Aus Task 9: „Zwischenablage leeren“ und „Inhalt in der App-Übersicht verbergen“ (M-Einstellungen) sind feste Regeln der App; ihre Schalter zeigen nur „an“.
+- Aus Task 9: Fehler in Send, Teilen, Notfallzugriff und Organisation nennen nur „Server nicht erreichbar“ oder „Etwas ist schiefgelaufen“; die genauen Gründe der Web-App (z. B. abgelehnter Empfänger, Notfall-Status, Einreichung zu groß) fehlen in der App.
