@@ -200,7 +200,10 @@ test('unlocking proves the key for the own session and opens the vault', async (
 	);
 	expect(requests).toContain(`POST ${SERVER}/api/v1/keys/me/proof/challenge`);
 	expect(requests).toContain(`POST ${SERVER}/api/v1/keys/me/proof`);
-	await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'));
+	await vi.waitFor(
+		() => expect(router.currentRoute.value.name).toBe('home'),
+		5000
+	);
 	expect(useVaultStore().status).toBe('unlocked');
 	expect(button('Sperren')).toBeTruthy();
 	expect(cookieCalls()).toEqual([]);

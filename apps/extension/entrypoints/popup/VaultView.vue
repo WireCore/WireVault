@@ -187,7 +187,10 @@
 			<Button variant="secondary" @click="selected = null">{{
 				t('back')
 			}}</Button>
-			<h2 class="text-lg font-semibold">
+			<h2
+				class="break-words text-lg font-semibold"
+				:title="entry.item.title"
+			>
 				{{ entry.item.title || t('vault.untitled') }}
 			</h2>
 			<ItemFields :entry="entry" @copied="copied" />

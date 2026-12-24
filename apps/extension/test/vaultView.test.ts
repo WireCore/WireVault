@@ -321,3 +321,26 @@ test('the settings open even while an item is shown', async () => {
 	expect(wrapper.find('[data-testid="auto-lock"]').exists()).toBe(true);
 	expect(wrapper.find('[data-testid="item-detail"]').exists()).toBe(false);
 });
+
+test('a long title without spaces breaks inside the popup and carries its full text', async () => {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const wrapper = mount(VaultView, {
+		props: {
+			server: 'http://localhost:8080',
+			offline: false,
+			settings: false,
+		},
+		global: { plugins: [pinia, i18n] },
+	});
+	const long = 'x'.repeat(200);
+	useItemsStore().items = new Map([
+		['a', login('a', long, 'https://alpha.example')],
+	]);
+	await flushPromises();
+	await wrapper.find('[data-testid="item"]').trigger('click');
+	const heading = wrapper.find('h2');
+	expect(heading.text()).toBe(long);
+	expect(heading.attributes('title')).toBe(long);
+	expect(heading.classes()).toContain('break-words');
+});
