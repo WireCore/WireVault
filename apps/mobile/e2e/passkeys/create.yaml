@@ -1,0 +1,37 @@
+# A page on localhost registers a passkey: the system's sheet, WireVault as
+# the place to save it, the app's sheet (unlocking first if the vault
+# locked) with the user and site, "New entry", "Save"; the page checks the
+# answer (client data, rpId hash, flags) and keeps the public key.
+appId: com.android.chrome
+---
+- openLink: http://localhost:8088/e2e-passkeys/passkeys.html
+- extendedWaitUntil:
+      visible: 'Register a passkey'
+      timeout: 60000
+- tapOn: 'Register a passkey'
+- extendedWaitUntil:
+      visible: 'Save another way'
+      timeout: 30000
+- tapOn: 'Save another way'
+- tapOn:
+      text: 'WireVault'
+      index: 0
+- tapOn: 'Continue'
+- runFlow:
+      file: steps/unlock-if-locked.yaml
+- extendedWaitUntil:
+      visible:
+          id: passkey-sheet
+      timeout: 30000
+- assertVisible: 'Create a passkey'
+- assertVisible: 'Save the passkey in WireVault?'
+- assertVisible: 'jona@localhost'
+- assertVisible:
+      id: passkey-entry-Autofill-Test
+- tapOn:
+      id: passkey-entry-new
+- tapOn:
+      id: passkey-save
+- extendedWaitUntil:
+      visible: 'registered'
+      timeout: 30000

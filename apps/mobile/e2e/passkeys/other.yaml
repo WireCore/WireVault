@@ -1,0 +1,19 @@
+# Another site (rp.localhost, a secure context too): WireVault answers with
+# nothing, although it holds a passkey of localhost, a parent domain; the
+# system has none to show.
+appId: com.android.chrome
+---
+- openLink: http://rp.localhost:8088/e2e-passkeys/passkeys.html
+- extendedWaitUntil:
+      visible: 'Sign in with a passkey'
+      timeout: 60000
+- tapOn: 'Sign in with a passkey'
+- extendedWaitUntil:
+      visible: 'No passkeys available'
+      timeout: 30000
+- assertNotVisible: 'WireVault'
+- assertNotVisible: 'jona@localhost'
+- tapOn: 'OK'
+- extendedWaitUntil:
+      visible: 'error: NotAllowedError.*'
+      timeout: 30000

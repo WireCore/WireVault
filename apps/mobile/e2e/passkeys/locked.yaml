@@ -1,0 +1,27 @@
+# With the app's process gone (the vault locked): the system offers
+# "WireVault" to unlock, the app's sheet asks for the master password, then
+# the system lists the passkey and the sign-in works as before.
+appId: com.android.chrome
+---
+- stopApp: net.wirecore.wirevault
+- tapOn: 'Sign in with a passkey'
+- extendedWaitUntil:
+      visible: 'Tap to unlock'
+      timeout: 30000
+- tapOn: 'Continue'
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 60000
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- tapOn:
+      id: unlock
+- extendedWaitUntil:
+      visible: 'jona@localhost'
+      timeout: 60000
+- tapOn: 'Continue'
+- extendedWaitUntil:
+      visible: 'signed in'
+      timeout: 60000

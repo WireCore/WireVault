@@ -21,6 +21,7 @@ import {
 import { lockVault, startLocking } from './locking';
 import { createNativeBackend } from './nativeCrypto';
 import { offlineFetch, startOffline } from './offline';
+import { startPasskeys } from './passkeys';
 import { keyValueStore } from './storage';
 
 /// The app has no cookie client: /api/auth refuses its bearer token
@@ -77,6 +78,8 @@ export function startApp() {
 		});
 		startLocking();
 		startOffline();
+		// The passkey provider's questions (Android 14+).
+		startPasskeys();
 		// No decrypted attachment outlives a share, the app or the lock.
 		clearShared();
 		watch(

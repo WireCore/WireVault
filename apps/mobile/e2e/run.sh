@@ -8,11 +8,11 @@
 # `run.sh 2` starts at the restart, `run.sh 3` at the account switch,
 # `run.sh 4` at reading the vault, `run.sh 5` at a suspended WireCloud
 # area, `run.sh 6` at editing, `run.sh 7` at offline editing, `run.sh 8` at
-# Send and sharing, `run.sh 9` at autofill; `run.sh 1 2` stops after the
-# restart.
+# Send and sharing, `run.sh 9` at autofill, `run.sh 10` at passkeys;
+# `run.sh 1 2` stops after the restart.
 set -eu
 from=${1:-1}
-to=${2:-9}
+to=${2:-10}
 adb=${ADB:-/mnt/c/Users/Wiifree/AppData/Local/Android/Sdk/platform-tools/adb.exe}
 compose="docker compose -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.yml -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.override.yml"
 # The fingerprint prompts (turning it on, unlocking) get finger 1 once the
@@ -40,6 +40,14 @@ flows() {
 }
 sql() {
 	docker exec wirevault_db mariadb -uwirevault -pwirevault wirevault_mobile -N -e "$1" 2>/dev/null
+}
+# A secure setting as it was read before (empty or null: none).
+put_back() {
+	if [ -z "$2" ] || [ "$2" = null ]; then
+		"$adb" shell settings delete secure "$1" </dev/null >/dev/null
+	else
+		"$adb" shell settings put secure "$1" "$2" </dev/null
+	fi
 }
 # Restarts the dev server on 8088 with extra settings ("$@"), keeping the
 # running one's BETTER_AUTH_SECRET (the app's session stays valid).
@@ -185,23 +193,24 @@ fi
 # sign-in page (items.mjs autofill); Chrome's web sessions end, so the page
 # shows its form (the app's session stays). The flows choose WireVault as
 # the autofill service; Chrome gets its autofill feature for the phase only.
-# Afterwards (also when cut off) the setting is what it was and Chrome's
-# command line is gone.
+# Afterwards (also when cut off) the settings are what they were (choosing
+# the autofill service on Android 14+ also makes WireVault the credential
+# provider) and Chrome's command line is gone.
 if [ "$from" -le 9 ] && [ "$to" -ge 9 ]; then
 	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com autofill
 	sql "DELETE FROM Session WHERE userAgent IS NULL OR userAgent NOT LIKE 'WireVault mobile%'"
 	before=$("$adb" shell settings get secure autofill_service </dev/null | tr -d '\r')
+	services=$("$adb" shell settings get secure credential_service </dev/null | tr -d '\r')
+	primary=$("$adb" shell settings get secure credential_service_primary </dev/null | tr -d '\r')
 	status=0
 	# Also when the run is cut off (Ctrl-C, a dead container): the setting
 	# first, then the flag (Chrome then starts with Google's autofill again).
 	restore() {
 		trap 'kill $toucher' EXIT
 		trap - INT TERM
-		if [ "$before" = null ]; then
-			"$adb" shell settings delete secure autofill_service </dev/null >/dev/null
-		else
-			"$adb" shell settings put secure autofill_service "$before" </dev/null
-		fi
+		put_back autofill_service "$before"
+		put_back credential_service "$services"
+		put_back credential_service_primary "$primary"
 		"$adb" shell rm -f /data/local/tmp/chrome-command-line </dev/null
 		"$adb" shell am clear-debug-app </dev/null
 		"$adb" shell am force-stop com.android.chrome </dev/null
@@ -217,6 +226,34 @@ if [ "$from" -le 9 ] && [ "$to" -ge 9 ]; then
 	"$adb" shell am force-stop com.android.chrome </dev/null
 	flows autofill || status=$?
 	restore
+	[ "$status" -eq 0 ] || exit "$status"
+fi
+# 10. Passkeys (Task 11): no login "localhost" of an earlier run (items.mjs
+# autofill), the test page (e2e/passkeys/rp) in the dev server's web root and
+# WireVault as an enabled credential provider for the phase only; afterwards
+# (also when cut off) the providers are what they were and the page is gone.
+if [ "$from" -le 10 ] && [ "$to" -ge 10 ]; then
+	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com autofill
+	web=/home/wiifree/Projects/WireCore/Intern/WireVault/WireVault-mobile/apps/web/dist/e2e-passkeys
+	provider=net.wirecore.wirevault/net.wirecore.wirevault.autofill.WirevaultCredentialService
+	services=$("$adb" shell settings get secure credential_service </dev/null | tr -d '\r')
+	primary=$("$adb" shell settings get secure credential_service_primary </dev/null | tr -d '\r')
+	status=0
+	restore_passkeys() {
+		trap 'kill $toucher' EXIT
+		trap - INT TERM
+		put_back credential_service "$services"
+		put_back credential_service_primary "$primary"
+		rm -rf "$web"
+	}
+	trap 'restore_passkeys; kill $toucher' EXIT
+	trap 'exit 130' INT TERM
+	mkdir -p "$web"
+	cp /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault-mobile/apps/mobile/e2e/passkeys/rp/* "$web/"
+	"$adb" shell settings put secure credential_service "$provider" </dev/null
+	"$adb" shell settings put secure credential_service_primary "$provider" </dev/null
+	flows passkeys || status=$?
+	restore_passkeys
 	[ "$status" -eq 0 ] || exit "$status"
 fi
 echo "mobile e2e: all flows passed"

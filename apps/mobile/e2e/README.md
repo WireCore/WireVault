@@ -62,6 +62,16 @@ Phase 9 (Task 10) first runs `items.mjs mobile@example.com autofill` (the
 login "Autofill-Test" for `http://localhost:8088`, with a code; a login
 "localhost" of an earlier save flow goes) and ends Chrome's web sessions, so
 the dev server's sign-in page shows its form.
+Phase 10 (Task 11) first runs `items.mjs mobile@example.com autofill` (the
+login "localhost" of an earlier passkey run goes), copies the test page
+`passkeys/rp/` into the dev server's web root (`apps/web/dist/e2e-passkeys`)
+and makes WireVault the enabled credential provider (`credential_service`,
+`credential_service_primary`); afterwards, also when cut off, both settings
+are back and the page is gone. Phase 9 puts both back too: choosing the
+autofill service on Android 14+ also makes WireVault the credential
+provider. The page is its own relying party: it keeps
+the registered public key in its local storage and checks a sign-in's
+signature with WebCrypto.
 
 | Flow                      | Checks                                                                                                                                                                                                               |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -97,6 +107,10 @@ the dev server's sign-in page shows its form.
 | `autofill/fill.yaml`      | Chrome on `localhost:8088/login`: the suggestion "WireVault", the sheet (unlocking first if locked) with "Autofill-Test", its code note; a tap fills the form                                                        |
 | `autofill/other.yaml`     | the same page on `127.0.0.1`: "0 matching items", the search finds nothing, closing fills nothing                                                                                                                    |
 | `autofill/save.yaml`      | a sign-in typed by hand: the system's save dialog, M-Neu with the site and the user name, saved                                                                                                                      |
+| `passkeys/create.yaml`    | the test page on `localhost:8088` registers: the system's sheet, "Save another way", WireVault, the app's sheet (user, site, the site's logins), "New entry", saved; the page checks the answer                      |
+| `passkeys/signin.yaml`    | the page signs in: WireVault's passkey in the system's list, the fingerprint (touched by run.sh); the page verifies the signature                                                                                    |
+| `passkeys/locked.yaml`    | the app's process stopped: the system's "WireVault" to unlock, the master password in the app's sheet, then the list and the sign-in                                                                                 |
+| `passkeys/other.yaml`     | `rp.localhost`: WireVault answers with nothing ("No passkeys available"), the page gets NotAllowedError                                                                                                              |
 | `share/more.yaml`         | M-Mehr: account and server, the org's members (M-Organisation), emergency access without anyone (M-Notfall), M-Einstellungen's rows                                                                                  |
 | `share/send.yaml`         | M-Send and M-Send-Link: a text Send with at most 3 views, the link shown once and handed to the share sheet, then listed in M-Sends                                                                                  |
 | `share/file.yaml`         | a file Send: `send-test.txt` (run.sh puts it into Download) through the document picker, its link shown                                                                                                              |

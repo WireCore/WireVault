@@ -1,6 +1,9 @@
 {
 	"platforms": ["android"],
 	"android": {
-		"modules": ["net.wirecore.wirevault.autofill.WirevaultAutofillModule"]
+		"modules": [
+			"net.wirecore.wirevault.autofill.WirevaultAutofillModule",
+			"net.wirecore.wirevault.autofill.WirevaultPasskeysModule"
+		]
 	}
 }

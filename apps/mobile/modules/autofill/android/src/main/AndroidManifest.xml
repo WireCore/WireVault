@@ -25,5 +25,25 @@
       android:theme="@style/WirevaultAutofillTheme"
       android:windowSoftInputMode="adjustResize"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize" />
+    <!-- Passkeys through the Credential Manager, Android 14+ only. -->
+    <service
+      android:name="net.wirecore.wirevault.autofill.WirevaultCredentialService"
+      android:enabled="@bool/wirevault_passkeys"
+      android:exported="true"
+      android:label="@string/wirevault_passkeys_name"
+      android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.credentials.CredentialProviderService" />
+      </intent-filter>
+      <meta-data android:name="android.credentials.provider" android:resource="@xml/wirevault_credential_provider" />
+    </service>
+    <activity
+      android:name="net.wirecore.wirevault.autofill.WirevaultPasskeyActivity"
+      android:enabled="@bool/wirevault_passkeys"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:theme="@style/WirevaultAutofillTheme"
+      android:windowSoftInputMode="adjustResize"
+      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize" />
   </application>
 </manifest>

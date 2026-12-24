@@ -12,6 +12,12 @@ AppRegistry.registerComponent(
 	// eslint-disable-next-line @typescript-eslint/no-require-imports, no-undef
 	() => require('./src/components/autofill/AutofillRoot').AutofillRoot
 );
+// The passkey sheet's activity (Android 14+), the same way.
+AppRegistry.registerComponent(
+	'passkey',
+	// eslint-disable-next-line @typescript-eslint/no-require-imports, no-undef
+	() => require('./src/components/passkeys/PasskeyRoot').PasskeyRoot
+);
 
 // The client's stores import each other (as in the web app); harmless, and
 // the dev warnings would cover the screen. Runs before the first screen

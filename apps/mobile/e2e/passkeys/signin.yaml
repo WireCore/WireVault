@@ -1,0 +1,14 @@
+# The same page signs in: the system's list shows WireVault's passkey
+# ("localhost", the new login's title), the app's sheet confirms with the
+# fingerprint (run.sh touches it); the page verifies the signature with the
+# key it kept.
+appId: com.android.chrome
+---
+- tapOn: 'Sign in with a passkey'
+- extendedWaitUntil:
+      visible: 'jona@localhost'
+      timeout: 30000
+- tapOn: 'Continue'
+- extendedWaitUntil:
+      visible: 'signed in'
+      timeout: 60000

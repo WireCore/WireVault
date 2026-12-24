@@ -190,6 +190,63 @@ fn the_biometric_unlock_opens_the_vectors_and_its_own_seal() {
     }
 }
 
+/// core-wasm has no passkey requests (the extension signs with WebCrypto),
+/// so the core's vectors stand in here too: the vector's sign-in answers
+/// byte for byte, and a new passkey's key signs.
+#[test]
+fn passkeys_sign_the_vectors_and_their_own_keys() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/tests/vectors/passkey.json"
+    ))
+    .unwrap();
+    let vectors: Value = serde_json::from_str(&text).unwrap();
+    let url = |v: &Value| {
+        use base64::Engine;
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(v.as_str().unwrap())
+            .unwrap();
+        b64(&raw)
+    };
+    for c in vectors["cases"].as_array().unwrap() {
+        let get = &c["get"];
+        let answer = call(json!({
+            "type": "passkeySign",
+            "args": [c["privateKey"], c["rpId"], url(&get["clientDataHash"])],
+        }));
+        assert_eq!(
+            answer["result"]["authenticatorData"],
+            get["authenticatorData"]
+        );
+        assert_eq!(answer["result"]["signature"], get["signature"]);
+    }
+
+    let made = call(json!({ "type": "passkeyCreate", "args": ["example.com"] }))["result"].clone();
+    for key in [
+        "credentialId",
+        "privateKey",
+        "authenticatorData",
+        "attestationObject",
+        "publicKey",
+    ] {
+        assert!(made[key].as_str().is_some_and(|s| !s.is_empty()), "{key}");
+    }
+    let hash = b64(&[9; 32]);
+    let signed = call(json!({
+        "type": "passkeySign",
+        "args": [made["privateKey"], "example.com", hash],
+    }));
+    assert!(signed["result"]["signature"].is_string(), "{signed}");
+    assert_eq!(
+        call(json!({ "type": "passkeySign", "args": ["%%", "example.com", hash] })),
+        json!({ "error": "INVALID_INPUT" })
+    );
+    assert_eq!(
+        call(json!({ "type": "passkeyCreate", "args": [""] })),
+        json!({ "error": "INVALID_INPUT" })
+    );
+}
+
 /// 3.5 MiB through the byte path, block by block as the client pushes them,
 /// against the core's whole-stream functions in both directions.
 #[test]

@@ -8,6 +8,7 @@ pub mod export;
 pub mod generator;
 pub mod import;
 pub mod item;
+pub mod passkey;
 pub mod ssh;
 pub mod totp;
 

@@ -16,6 +16,10 @@ dependencies {
   implementation "androidx.appcompat:appcompat:1.7.1"
   // Its public suffix list (topPrivateDomain); React Native ships the same.
   implementation "com.squareup.okhttp3:okhttp:4.12.0"
+  // The passkey provider (Android 14+) and its fingerprint confirmation;
+  // expo-secure-store brings the same biometric.
+  implementation "androidx.credentials:credentials:1.5.0"
+  implementation "androidx.biometric:biometric:1.1.0"
   testImplementation "junit:junit:4.13.2"
   // Android's org.json is a stub in unit tests.
   testImplementation "org.json:json:20240303"
