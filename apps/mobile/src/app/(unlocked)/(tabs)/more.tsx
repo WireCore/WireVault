@@ -1,86 +1,164 @@
-import { Text } from '@wirecore/wirelayer-native';
-import { router } from 'expo-router';
+import { Avatar, Button, Text } from '@wirecore/wirelayer-native';
+import { useEmergencyStore } from '@wirevault/client/stores/emergency';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
+import { useSendsStore } from '@wirevault/client/stores/sends';
+import { router, useFocusEffect } from 'expo-router';
 import {
+	Building2,
 	ChevronRight,
+	LifeBuoy,
 	Lock,
+	Send,
 	Settings,
 	Trash2,
-	type LucideIcon,
 } from 'lucide-react-native';
-import { Pressable, View } from 'react-native';
+import { useCallback } from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useResolveClassNames } from 'uniwind';
+import { CardGroup } from '../../../components/ui/CardGroup';
+import { LinkRow } from '../../../components/ui/Rows';
+import { TabHeader } from '../../../components/ui/TabHeader';
+import { useColor } from '../../../components/ui/useColor';
 import { t, useLocale } from '../../../i18n';
+import { connection } from '../../../lib/connection';
+import { askingContacts } from '../../../lib/emergency';
 import { lockVault } from '../../../lib/locking';
+import { waitingSubmissions } from '../../../lib/sends';
+import { useStore } from '../../../lib/storeBridge';
 
-/// M-Mehr's "Papierkorb", "Einstellungen" and "Jetzt sperren"; the rest of
-/// the board comes with its features.
+type Sends = ReturnType<typeof useSendsStore>;
+type Emergency = ReturnType<typeof useEmergencyStore>;
+const selectWaiting = (s: Sends) => waitingSubmissions(s.requests);
+const selectAsking = (e: Emergency) => askingContacts(e.contacts).length;
+const selectOrgs = (o: ReturnType<typeof useOrgsStore>) => o.orgs;
+const selectName = (c: typeof connection) => c.name || c.email || '';
+const selectServer = (c: typeof connection) => c.server ?? '';
+
+/// M-Mehr: the account, Send and requests, each organisation, emergency
+/// access, the trash, the settings and "Jetzt sperren". The badges count
+/// waiting submissions and emergency requests; they load whenever the tab
+/// shows (offline they stay as they were).
 export default function More() {
 	useLocale();
-	const { top } = useSafeAreaInsets();
+	const { bottom } = useSafeAreaInsets();
+	const sends = useSendsStore();
+	const emergency = useEmergencyStore();
+	const waiting = useStore(sends, selectWaiting);
+	const asking = useStore(emergency, selectAsking);
+	const orgs = useStore(useOrgsStore(), selectOrgs);
+	const name = useStore(connection, selectName);
+	const server = useStore(connection, selectServer);
+	const muted = useColor('text-muted');
+
+	useFocusEffect(
+		useCallback(() => {
+			void sends.load().catch(() => {});
+			void emergency.load().catch(() => {});
+		}, [sends, emergency])
+	);
+
 	return (
-		<View
-			className="flex-1 gap-4 bg-bg px-4"
-			style={{ paddingTop: top + 16 }}
-		>
-			<Text
-				role="heading"
-				className="px-2 font-sans-semibold text-2xl leading-[29px]"
+		<View className="flex-1 bg-bg">
+			<TabHeader title={t('nav.more')} />
+			<ScrollView
+				contentContainerClassName="gap-4 px-4 pt-2"
+				contentContainerStyle={{ paddingBottom: bottom + 20 }}
 			>
-				{t('nav.more')}
-			</Text>
-			<View className="overflow-hidden rounded-2xl border border-line bg-card">
-				<Row
-					icon={Trash2}
-					label={t('trash.title')}
-					onPress={() => router.push('/trash')}
-					testID="more-trash"
-				/>
-			</View>
-			<View className="overflow-hidden rounded-2xl border border-line bg-card">
-				<Row
-					icon={Settings}
-					label={t('more.settings')}
+				<Pressable
+					role="link"
 					onPress={() => router.push('/settings')}
-					testID="more-settings"
-				/>
-				<View className="ml-4 h-px bg-line" />
-				<Row
-					icon={Lock}
-					label={t('more.lock')}
+					testID="more-account"
+					className="min-h-[62px] flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3.5 py-[9px]"
+				>
+					<Avatar name={name} size="lg" />
+					<View className="flex-1 gap-px">
+						<Text
+							numberOfLines={1}
+							className="font-sans-semibold text-base"
+						>
+							{name}
+						</Text>
+						<Text
+							variant="muted"
+							numberOfLines={1}
+							className="text-[13px]"
+						>
+							{server.replace(/^https?:\/\//, '')}
+						</Text>
+					</View>
+					<ChevronRight size={18} color={muted} />
+				</Pressable>
+				<CardGroup>
+					<LinkRow
+						icon={Send}
+						label={t('more.sends')}
+						badge={
+							waiting
+								? {
+										text: t('more.sendsNew', {
+											count: String(waiting),
+										}),
+										variant: 'info',
+									}
+								: undefined
+						}
+						onPress={() => router.push('/sends')}
+						testID="more-sends"
+					/>
+					{orgs.map((org) => (
+						<LinkRow
+							key={org.id}
+							icon={Building2}
+							label={org.name}
+							onPress={() => router.push(`/org/${org.id}`)}
+							testID={`more-org-${org.name}`}
+						/>
+					))}
+					<LinkRow
+						icon={LifeBuoy}
+						label={t('more.emergency')}
+						badge={
+							asking
+								? {
+										text:
+											asking === 1
+												? t('more.emergencyAsk')
+												: t('more.emergencyAsks', {
+														count: String(asking),
+													}),
+										variant: 'warn',
+									}
+								: undefined
+						}
+						onPress={() => router.push('/emergency')}
+						testID="more-emergency"
+					/>
+					<LinkRow
+						icon={Trash2}
+						label={t('trash.title')}
+						onPress={() => router.push('/trash')}
+						testID="more-trash"
+					/>
+				</CardGroup>
+				<CardGroup>
+					<LinkRow
+						icon={Settings}
+						label={t('more.settings')}
+						onPress={() => router.push('/settings')}
+						testID="more-settings"
+					/>
+				</CardGroup>
+				<Button
+					size="lg"
+					block
+					variant="outline"
+					leadingIcon={Lock}
 					onPress={() => void lockVault().catch(() => {})}
 					testID="lock-now"
-				/>
-			</View>
+				>
+					{t('more.lock')}
+				</Button>
+			</ScrollView>
 		</View>
-	);
-}
-
-function Row({
-	icon: Icon,
-	label,
-	onPress,
-	testID,
-}: {
-	icon: LucideIcon;
-	label: string;
-	onPress: () => void;
-	testID: string;
-}) {
-	const { color } = useResolveClassNames('text-fg');
-	const muted = useResolveClassNames('text-muted').color as string;
-	return (
-		<Pressable
-			role="button"
-			onPress={onPress}
-			testID={testID}
-			className="min-h-[52px] flex-row items-center gap-3 px-4 py-2.5"
-		>
-			<View className="size-8 items-center justify-center rounded-lg bg-line">
-				<Icon size={17} color={color} />
-			</View>
-			<Text className="flex-1 font-sans-medium text-[15px]">{label}</Text>
-			<ChevronRight size={18} color={muted} />
-		</Pressable>
 	);
 }

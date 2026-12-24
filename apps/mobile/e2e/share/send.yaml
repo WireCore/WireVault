@@ -1,0 +1,54 @@
+# M-Send and M-Send-Link: a text Send with at most 3 views; the link is
+# shown once and goes to the system share sheet; M-Sends lists the Send.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: more-sends
+- extendedWaitUntil:
+      visible:
+          id: sends-new
+      timeout: 20000
+- tapOn:
+      id: sends-new
+- tapOn:
+      id: send-title
+- inputText: Mobil-Send
+- tapOn:
+      id: send-text
+- inputText: hafenkontor-gast
+- tapOn:
+      id: send-views
+- inputText: '3'
+- hideKeyboard
+- tapOn:
+      id: send-create
+- extendedWaitUntil:
+      visible:
+          id: send-link-sheet
+      timeout: 60000
+- assertVisible: 'Your link is ready'
+- assertVisible:
+      id: send-link
+      text: 'http://localhost:8088/s/[0-9a-f-]+#[A-Za-z0-9_-]+'
+- assertVisible: 'Until .*, at most 3 views'
+- tapOn:
+      id: send-share
+- extendedWaitUntil:
+      visible: 'Sharing link'
+      timeout: 30000
+- assertVisible:
+      id: android:id/content_preview_text
+      text: 'http://localhost:8088/s/.*'
+- back
+- extendedWaitUntil:
+      visible:
+          id: send-done
+      timeout: 30000
+- tapOn:
+      id: send-done
+- extendedWaitUntil:
+      visible: 'Mobil-Send'
+      timeout: 20000
+- assertVisible: '0 of 3'
+- assertVisible: 'until .*'
+- tapOn: 'Back'

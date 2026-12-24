@@ -42,10 +42,17 @@ export const keyValueStore: KeyValueStore = {
 };
 
 // Settings of the device, not of an account: they survive `wipeLocal`.
-// "Sperren beim Verlassen" (M-Einstellungen), and the client's auto-lock
-// minutes (`stores/vault.ts`).
+// "Sperren beim Verlassen", "Darstellung" and "Sprache" (M-Einstellungen),
+// and the client's auto-lock minutes (`stores/vault.ts`).
 export const LOCK_ON_LEAVE = 'wirevault.lockOnLeave';
-export const DEVICE_SETTINGS = [LOCK_ON_LEAVE, 'wirevault.autoLockMinutes'];
+export const APPEARANCE = 'wirevault.appearance';
+export const LANGUAGE = 'wirevault.language';
+export const DEVICE_SETTINGS = [
+	LOCK_ON_LEAVE,
+	APPEARANCE,
+	LANGUAGE,
+	'wirevault.autoLockMinutes',
+];
 
 /// Deletes everything local (disconnect, another account): all of the key
 /// value store and the `localStorage` entries but `keep`.

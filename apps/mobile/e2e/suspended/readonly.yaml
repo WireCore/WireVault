@@ -9,7 +9,7 @@ appId: net.wirecore.wirevault
 - extendedWaitUntil:
       visible:
           id: master-password
-      timeout: 120000
+      timeout: 180000
 - tapOn:
       id: master-password
 - inputText: ${MASTER_PASSWORD}

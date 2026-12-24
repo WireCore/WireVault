@@ -41,7 +41,10 @@ Phase 5 restarts the dev server in `wirecloud` mode (placeholder WireCloud
 settings) with the account's private area suspended, and back afterwards.
 Phases 6 and 7 (Task 8) first run `items.mjs mobile@example.com extras` (a
 custom type "Netzwerkgerät", a note "Anhänge" with a small and a 25 MB
-attachment, the login "Offline-Test"). Phase 7 removes the 8088 forward for
+attachment, the login "Offline-Test"). Phase 8 (Task 9) first runs
+`items.mjs mobile@example.com org mobile2@example.com`: an org of both
+accounts and the login "Teilen-Test" shared with nobody; it prints the second
+account's key fingerprint, which the share flow expects in full. Phase 7 removes the 8088 forward for
 `offline/edit.yaml`, changes the password of "Offline-Test" at the server
 (`items.mjs … change`), restores the forward and runs `offline/sync.yaml`.
 
@@ -74,3 +77,7 @@ attachment, the login "Offline-Test"). Phase 7 removes the 8088 forward for
 | `offline/edit.yaml`       | M-Offline: unlock and edit without the server, "1 change is waiting", the app ended and started again offline, the change still there                                                                                |
 | `offline/sync.yaml`       | back online, the running app notices the server within 30 s: the change goes out and is merged; the password changed on both sides shows M-Konflikt, the other version in the history, the own one kept              |
 | `suspended/readonly.yaml` | M-Nur-lesen (run.sh phase 5): a suspended area reads and copies, no favorite                                                                                                                                         |
+| `share/more.yaml`         | M-Mehr: account and server, the org's members (M-Organisation), emergency access without anyone (M-Notfall), M-Einstellungen's rows                                                                                  |
+| `share/send.yaml`         | M-Send and M-Send-Link: a text Send with at most 3 views, the link shown once and handed to the share sheet, then listed in M-Sends                                                                                  |
+| `share/file.yaml`         | a file Send: `send-test.txt` (run.sh puts it into Download) through the document picker, its link shown                                                                                                              |
+| `share/item.yaml`         | M-Eintrag-teilen: "Teilen-Test" to the second account after its key fingerprint shows in full, access to write, taken back                                                                                           |

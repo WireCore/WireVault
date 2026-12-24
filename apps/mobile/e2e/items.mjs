@@ -6,16 +6,22 @@
 //   npx tsx apps/mobile/e2e/items.mjs [email] bulk N  N more logins (list speed)
 //   … [email] extras   a custom type and a note with two attachments (Task 8)
 //   … [email] change TITLE FIELD VALUE   a change made elsewhere (conflict)
+//   … [email] org OTHER   an org with OTHER and a login "Teilen-Test" shared
+//                         with nobody; prints OTHER's key fingerprint (Task 9)
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { createPinia, setActivePinia } from 'pinia';
 import { createClient } from '../../../packages/client/src/index.ts';
 import { cryptoApi } from '../../../packages/client/src/crypto/cryptoApi.ts';
 import { createInProcessBackend } from '../../../packages/client/src/crypto/inProcess.ts';
+import * as orgApi from '../../../packages/client/src/lib/orgApi.ts';
 import * as api from '../../../packages/client/src/lib/vaultApi.ts';
 import { uuidv7 } from '../../../packages/client/src/lib/uuid.ts';
 import { useDataStore } from '../../../packages/client/src/stores/data.ts';
 import { useItemsStore } from '../../../packages/client/src/stores/items.ts';
+import { useOrgsStore } from '../../../packages/client/src/stores/orgs.ts';
 import { useSessionStore } from '../../../packages/client/src/stores/session.ts';
 import { useVaultStore } from '../../../packages/client/src/stores/vault.ts';
 
@@ -52,6 +58,22 @@ const cookie = signIn.headers
 	.map((c) => c.split(';')[0])
 	.join('; ');
 const userId = (await signIn.json()).user.id;
+// better-auth's routes as its client calls them (organizations).
+const auth = async (path, body) => {
+	const reply = await fetch(`${SERVER}/api/auth${path}`, {
+		method: 'POST',
+		headers: {
+			cookie,
+			origin: SERVER,
+			'content-type': 'application/json',
+		},
+		body: JSON.stringify(body),
+	});
+	const data = await reply.json().catch(() => null);
+	return reply.ok
+		? { data, error: null }
+		: { data: null, error: { ...data, status: reply.status } };
+};
 
 const kv = new Map();
 setActivePinia(createPinia());
@@ -66,7 +88,9 @@ createClient({
 	onUnauthenticated: () => {
 		throw new Error('401');
 	},
-	authClient: {},
+	authClient: {
+		organization: { create: (body) => auth('/organization/create', body) },
+	},
 	// The web app's names (the private vault is made here if missing).
 	translate: (key) => ({ 'vault.defaultName': 'Privat' })[key] ?? key,
 	createCryptoBackend: () =>
@@ -145,6 +169,81 @@ if (mode === 'change') {
 		value;
 	await items.save({ ...found, item }, found.item);
 	console.log(`changed ${fieldId} of ${title}`);
+	process.exit(0);
+}
+
+if (mode === 'join') {
+	// OTHER's side of `org`: accepts the invitation, then loads, which
+	// creates its membership key (as the web app's invitation page).
+	await useVaultStore().withProof(async () => {
+		const accepted = await auth('/organization/accept-invitation', {
+			invitationId: process.argv[4],
+		});
+		if (accepted.error)
+			throw Object.assign(new Error(accepted.error.code), accepted.error);
+	});
+	await items.load();
+	console.log(`${email} joined`);
+	process.exit(0);
+}
+
+if (mode === 'org') {
+	// Item sharing (Task 9): this account and OTHER share an org, so each is
+	// among the other's people; the login "Teilen-Test" of the private vault
+	// starts shared with nobody.
+	const other = process.argv[4] ?? 'mobile2@example.com';
+	const ORG = 'Mobil-Org';
+	const orgs = useOrgsStore();
+	let orgId = orgs.orgs.find((o) => o.name === ORG)?.id;
+	if (!orgId) orgId = await orgs.createOrg(ORG);
+	const people = () => useVaultStore().withProof(() => api.people());
+	let person = (await people()).find((p) => p.email === other);
+	if (!person) {
+		// An invitation of an earlier, cut run still stands.
+		const open = (
+			await useVaultStore().withProof(() => orgApi.listInvitations(orgId))
+		).find((i) => i.email === other && i.status === 'pending');
+		const invited =
+			open ??
+			(await auth('/organization/invite-member', {
+				email: other,
+				role: 'member',
+				organizationId: orgId,
+			}));
+		if (invited.error)
+			throw new Error(`invite: ${JSON.stringify(invited.error)}`);
+		// Accepting needs OTHER's own unlocked session (its key proof).
+		execFileSync(
+			'npx',
+			[
+				'tsx',
+				fileURLToPath(import.meta.url),
+				other,
+				'join',
+				open?.id ?? invited.data.id,
+			],
+			{ stdio: 'inherit' }
+		);
+		person = (await people()).find((p) => p.email === other);
+	}
+	const privat = items.vaults.find((v) => !v.orgId).id;
+	let entry = [...items.items.values()].find(
+		(e) => e.item.title === 'Teilen-Test' && !e.deletedAt
+	);
+	if (!entry) {
+		const draft = await items.create('login', privat);
+		draft.item.title = 'Teilen-Test';
+		draft.item.sections[0].fields.find((f) => f.id === 'username').value =
+			'teilen@example.com';
+		entry = await items.save(draft, draft.item);
+	}
+	const grants = await useVaultStore().withProof(() =>
+		api.listItemGrants(entry.id)
+	);
+	for (const g of grants) await items.revokeItemGrant(entry.id, g.id);
+	console.log(
+		`FINGERPRINT=${await cryptoApi.fingerprint(api.fromB64(person.key.publicKey))}`
+	);
 	process.exit(0);
 }
 

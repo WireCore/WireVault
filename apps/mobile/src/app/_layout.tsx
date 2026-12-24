@@ -5,7 +5,6 @@ import {
 	useColorScheme,
 } from '@wirecore/wirelayer-native';
 import { useFonts } from 'expo-font';
-import { getLocales } from 'expo-localization';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { createPinia, setActivePinia } from 'pinia';
 import { useEffect, useState } from 'react';
@@ -19,14 +18,15 @@ import schibstedBold from '../../assets/fonts/SchibstedGrotesk-Bold.ttf';
 import schibstedMedium from '../../assets/fonts/SchibstedGrotesk-Medium.ttf';
 import schibstedRegular from '../../assets/fonts/SchibstedGrotesk-Regular.ttf';
 import schibstedSemiBold from '../../assets/fonts/SchibstedGrotesk-SemiBold.ttf';
-import { pickLocale, setLocale, useLocale } from '../i18n';
+import { useLocale } from '../i18n';
 import { activityProps } from '../lib/appState';
 import { startApp } from '../lib/client';
+import { appearance, applyLanguage } from '../lib/preferences';
 
 // The client's stores run unchanged under Hermes (docs/spikes/mobile.md,
 // question 4); components read them through `useStore`.
 setActivePinia(createPinia());
-setLocale(pickLocale(getLocales()[0]?.languageTag));
+applyLanguage();
 
 // Bundled with the app, never loaded from Google; named as WireLayer's
 // `font-*` classes expect (nativeFonts of @wirecore/wirelayer-tokens). Mono
@@ -50,7 +50,10 @@ export default function RootLayout() {
 	const scheme = useColorScheme();
 	const theme = useNavTheme(scheme === 'dark');
 
-	useEffect(() => setAppearance({ theme: 'wirecore', mode: 'system' }), []);
+	useEffect(
+		() => setAppearance({ theme: 'wirecore', mode: appearance() }),
+		[]
+	);
 
 	if (!loaded || !started) return null;
 

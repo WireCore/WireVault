@@ -64,6 +64,34 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   vault locks as soon as the share sheet covers the app, which also deletes
   the file: the receiving app may then find it gone.
 
+## Send, sharing, emergency access and organisations
+
+- **Send** (M-Send): text, a file (the system's document picker) or a
+  photo (the photo picker), sealed in the Rust core and uploaded by the
+  client's `createSend`, as in the web app. React Native's `Blob` holds no
+  bytes, so the app replaces the global `Blob` with a small in-memory one
+  (`src/lib/bytesBlob.ts`); the sealed Send is held in memory until it is
+  uploaded. The pickers copy the file into the app's cache; the copy is
+  deleted when the screen closes. The link is shown once in a sheet:
+  "Kopieren" clears the clipboard after 30 seconds; "Link teilen" hands it
+  to the system share sheet, and what the receiving app (or the sheet's own
+  "Copy") does with it is outside the app.
+- **Requests** (M-Sends, "Anfragen"): listed; "Ansehen" takes the waiting
+  submissions into their vault as notes (the client's intake). New
+  requests, deleting Sends and requests and discarding a failed submission
+  open the web app.
+- **Sharing an item** (M-Eintrag-teilen): only for who manages the vault.
+  The recipient's key fingerprint is shown in full before the item key is
+  wrapped to it, and again on each existing share.
+- **Emergency access** (M-Notfall): a request can be rejected or approved
+  (approving asks first). Everything else opens the web app; a takeover is
+  not possible from the phone at all, because the server wants a fresh
+  sign-in (A-RA) and an app session never is one.
+- **Organisations** (M-Organisation): members with role and key state; the
+  rest of the administration opens the web app.
+- **Darstellung and Sprache** (M-Einstellungen) are settings of the device;
+  they survive disconnecting.
+
 ## Hand tests (not automated)
 
 - **Attachment to a share target:** "Anhang laden", then save it to Files or
@@ -71,3 +99,7 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   its copy when the share sheet returns (and on lock), so check that each
   target received the whole file; a target that reads the file only later
   may find it gone. Repeat with "Sperren beim Verlassen" on.
+- **Send of a file or photo:** pick a large file (near the server's limit)
+  and a photo, create the Send and open the link in a browser. The file is
+  picked through the system picker (a `content://` address); the emulator
+  run covers text Sends only.
