@@ -1,0 +1,67 @@
+# M-Offline (run.sh has cut the server off): unlock from the offline copy,
+# edit, the change waits; the app ends and starts again offline, the change
+# is still there and still waiting.
+appId: net.wirecore.wirevault
+---
+# The dev build sometimes stays blank on a start (Metro, emulator): once more.
+- retry:
+      maxRetries: 1
+      commands:
+          - runFlow:
+                file: ../vault/open.yaml
+- extendedWaitUntil:
+      visible: 'Offline, as of .*'
+      timeout: 20000
+- runFlow:
+      file: ../vault/steps/open-item.yaml
+      env:
+          TITLE: Offline-Test
+- tapOn:
+      id: item-edit
+- extendedWaitUntil:
+      visible:
+          id: item-editor
+      timeout: 30000
+- tapOn:
+      id: edit-username
+- eraseText: 40
+- inputText: weg@example.com
+- tapOn:
+      id: edit-password
+- eraseText: 40
+- inputText: Offline-Wort-2
+- hideKeyboard
+- tapOn:
+      id: edit-save
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 40000
+- assertVisible: 'weg@example.com'
+- tapOn:
+      id: item-back
+- tapOn:
+      id: search-cancel
+- assertVisible: 'Offline, as of .*\. 1 change is waiting for the server\.'
+# The app ends; offline it starts and unlocks again, the change waits.
+# The dev build sometimes stays blank on a start (Metro, emulator): once more.
+- retry:
+      maxRetries: 1
+      commands:
+          - runFlow:
+                file: ../vault/open.yaml
+- extendedWaitUntil:
+      visible: 'Offline, as of .*\. 1 change is waiting for the server\.'
+      timeout: 20000
+- runFlow:
+      file: ../vault/steps/open-item.yaml
+      env:
+          TITLE: Offline-Test
+- assertVisible: 'weg@example.com'
+- tapOn:
+      id: reveal-password
+- assertVisible: 'Offline-Wort-2'
+- tapOn:
+      id: item-back
+- tapOn:
+      id: search-cancel

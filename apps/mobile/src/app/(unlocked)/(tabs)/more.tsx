@@ -4,6 +4,7 @@ import {
 	ChevronRight,
 	Lock,
 	Settings,
+	Trash2,
 	type LucideIcon,
 } from 'lucide-react-native';
 import { Pressable, View } from 'react-native';
@@ -12,8 +13,8 @@ import { useResolveClassNames } from 'uniwind';
 import { t, useLocale } from '../../../i18n';
 import { lockVault } from '../../../lib/locking';
 
-/// M-Mehr's "Einstellungen" and "Jetzt sperren"; the rest of the board comes
-/// with its features.
+/// M-Mehr's "Papierkorb", "Einstellungen" and "Jetzt sperren"; the rest of
+/// the board comes with its features.
 export default function More() {
 	useLocale();
 	const { top } = useSafeAreaInsets();
@@ -28,6 +29,14 @@ export default function More() {
 			>
 				{t('nav.more')}
 			</Text>
+			<View className="overflow-hidden rounded-2xl border border-line bg-card">
+				<Row
+					icon={Trash2}
+					label={t('trash.title')}
+					onPress={() => router.push('/trash')}
+					testID="more-trash"
+				/>
+			</View>
 			<View className="overflow-hidden rounded-2xl border border-line bg-card">
 				<Row
 					icon={Settings}

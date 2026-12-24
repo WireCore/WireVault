@@ -20,7 +20,7 @@ import { useColor } from '../ui/useColor';
 
 // A login shows letters of its title (no logos of other sites), the other
 // types an icon (M-Tresor).
-const ICONS: Record<string, LucideIcon> = {
+export const ICONS: Record<string, LucideIcon> = {
 	note: FileText,
 	card: CreditCard,
 	identity: IdCard,

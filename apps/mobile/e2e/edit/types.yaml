@@ -1,0 +1,57 @@
+# A custom type in M-Typauswahl: its fields, the required one, a choice.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: vault-new
+- scrollUntilVisible:
+      element: 'Netzwerkgerät'
+- assertVisible: 'Your templates'
+- tapOn: 'Netzwerkgerät'
+- extendedWaitUntil:
+      visible:
+          id: item-editor
+      timeout: 30000
+- assertVisible: 'Hostname'
+- assertVisible: 'Standort'
+- tapOn:
+      id: edit-title
+- inputText: Switch Keller
+- hideKeyboard
+- tapOn:
+      id: edit-save
+- extendedWaitUntil:
+      visible: 'Fill in the required fields: Hostname'
+      timeout: 30000
+- tapOn:
+      id: edit-hostname
+- inputText: sw-01
+- hideKeyboard
+- tapOn:
+      id: edit-site
+- tapOn: 'Keller'
+- tapOn:
+      id: edit-save
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 40000
+- assertVisible: 'Switch Keller'
+- assertVisible: 'sw-01'
+- assertVisible: 'Keller'
+# Into the trash, for trash.yaml.
+- tapOn:
+      id: item-edit
+- extendedWaitUntil:
+      visible:
+          id: item-editor
+      timeout: 30000
+- scrollUntilVisible:
+      element:
+          id: edit-trash
+- tapOn:
+      id: edit-trash
+- tapOn: 'Move'
+- extendedWaitUntil:
+      visible:
+          id: vault-list
+      timeout: 40000

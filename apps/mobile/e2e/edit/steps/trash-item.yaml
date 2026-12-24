@@ -1,0 +1,27 @@
+# Mobil-Test into the trash through its editor (not a flow of its own).
+appId: net.wirecore.wirevault
+---
+- runFlow:
+      file: ../../vault/steps/open-item.yaml
+      env:
+          TITLE: Mobil-Test
+- assertVisible: 'mobil@example.com'
+- tapOn:
+      id: item-edit
+- extendedWaitUntil:
+      visible:
+          id: item-editor
+      timeout: 30000
+- scrollUntilVisible:
+      element:
+          id: edit-trash
+- tapOn:
+      id: edit-trash
+- assertVisible: 'Move this item to the trash?'
+- tapOn: 'Move'
+- extendedWaitUntil:
+      visible:
+          id: vault-list
+      timeout: 40000
+- assertNotVisible:
+      id: item-Mobil-Test

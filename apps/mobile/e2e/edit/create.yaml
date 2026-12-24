@@ -1,0 +1,45 @@
+# M-Typauswahl and M-Neu: a login with a generated password, its strength,
+# and the new item's view.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: vault-new
+- assertVisible: 'New item'
+- assertVisible: 'Scan QR code'
+- tapOn:
+      id: type-login
+- extendedWaitUntil:
+      visible:
+          id: item-editor
+      timeout: 30000
+- assertVisible: 'Title'
+- assertVisible: 'Type: Login'
+# The vault sheet: into "Privat".
+- tapOn:
+      id: edit-vault
+- tapOn:
+      id: choose-vault-Privat
+- assertVisible: 'Vault: Privat'
+- tapOn:
+      id: edit-title
+- inputText: Mobil-Test
+- tapOn:
+      id: edit-username
+- inputText: mobil@example.com
+- tapOn:
+      id: edit-password-generate
+- extendedWaitUntil:
+      visible: 'Strong.*'
+      timeout: 20000
+- assertVisible: 'Paste the secret'
+- hideKeyboard
+- tapOn:
+      id: edit-save
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 40000
+- assertVisible: 'Mobil-Test'
+- assertVisible: 'mobil@example.com'
+- tapOn:
+      id: item-back

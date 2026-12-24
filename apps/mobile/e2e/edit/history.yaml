@@ -1,0 +1,32 @@
+# M-Verlauf: the versions, what the older one has different, restore it.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: item-history
+- extendedWaitUntil:
+      visible: 'History of Mobil-Test'
+      timeout: 30000
+- extendedWaitUntil:
+      visible: 'Version 2, current'
+      timeout: 40000
+- assertVisible: 'Version 1'
+- assertVisible: 'Different in version 1'
+- assertVisible: 'mobil@example.com'
+- tapOn:
+      id: history-restore
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 40000
+- assertVisible: 'mobil@example.com'
+- assertNotVisible: 'Kundennummer 4711'
+- tapOn:
+      id: item-history
+- extendedWaitUntil:
+      visible: 'Version 3, current'
+      timeout: 40000
+- tapOn: 'Back'
+- tapOn:
+      id: item-back
+- tapOn:
+      id: search-cancel

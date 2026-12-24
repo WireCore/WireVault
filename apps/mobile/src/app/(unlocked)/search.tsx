@@ -9,7 +9,7 @@ import {
 	type DecryptedItem,
 } from '@wirevault/client/stores/items';
 import { router } from 'expo-router';
-import { Search as SearchIcon, SearchX, X } from 'lucide-react-native';
+import { Plus, Search as SearchIcon, SearchX, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,7 +17,9 @@ import { useColor } from '../../components/ui/useColor';
 import { CopyButton } from '../../components/vault/CopyButton';
 import { ItemRow } from '../../components/vault/ItemRow';
 import { t, useLocale } from '../../i18n';
-import { useStoreVersion } from '../../lib/storeBridge';
+import { compat } from '../../lib/compat';
+import { writableVaults } from '../../lib/editing';
+import { useStore, useStoreVersion } from '../../lib/storeBridge';
 import { builtinTypeName } from '../../lib/typeText';
 import { selectLists } from '../../lib/vaultData';
 import {
@@ -27,6 +29,8 @@ import {
 	searchIndex,
 	searchTypes,
 } from '../../lib/vaultList';
+
+const selectReadOnly = (c: typeof compat) => c.readOnly;
 
 /// M-Suche and M-Suche-leer: searched in memory over an index built once
 /// per change of the items; the type chips narrow it.
@@ -39,6 +43,20 @@ export default function SearchScreen() {
 	const [type, setType] = useState<string | null>(null);
 	const fg = useColor('text-fg');
 	const muted = useColor('text-muted');
+	const readOnly = useStore(compat, selectReadOnly);
+	// M-Suche-leer: "Eintrag anlegen" opens M-Typauswahl.
+	const create =
+		!readOnly && writableVaults(items.vaults).length > 0 ? (
+			<Button
+				size="lg"
+				variant="secondary"
+				leadingIcon={Plus}
+				onPress={() => router.replace('/new')}
+				testID="search-create"
+			>
+				{t('vault.create')}
+			</Button>
+		) : null;
 
 	// `version` tracks the store.
 	const index = useMemo(() => searchIndex(items), [version]);
@@ -97,6 +115,7 @@ export default function SearchScreen() {
 					icon={SearchX}
 					title={t('search.emptyTitle')}
 					description={t('search.emptyText')}
+					actions={create}
 					headingLevel={2}
 					testID="search-empty"
 				/>
@@ -184,6 +203,7 @@ export default function SearchScreen() {
 							icon={SearchX}
 							title={t('search.emptyTitle')}
 							description={t('search.emptyText')}
+							actions={create}
 							headingLevel={2}
 							testID="search-empty"
 						/>

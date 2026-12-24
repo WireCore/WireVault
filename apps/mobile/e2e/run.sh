@@ -1,5 +1,5 @@
 #!/bin/sh
-# The mobile E2E (Tasks 6 and 7): Maestro in the mobile container against
+# The mobile E2E (Tasks 6 to 8): Maestro in the mobile container against
 # the Windows emulator, the fingerprint touched over adb while they run.
 # Needs: the mobile dev server on 8088 with the account from seed.mjs, Metro
 # on 8087, the debug build installed (scripts/mobile/android.sh install), a
@@ -7,10 +7,11 @@
 # mobile2@example.com (README.md). Run from WSL; it reboots the emulator.
 # `run.sh 2` starts at the restart, `run.sh 3` at the account switch,
 # `run.sh 4` at reading the vault, `run.sh 5` at a suspended WireCloud
-# area; `run.sh 1 2` stops after the restart.
+# area, `run.sh 6` at editing, `run.sh 7` at offline editing; `run.sh 1 2`
+# stops after the restart.
 set -eu
 from=${1:-1}
-to=${2:-5}
+to=${2:-7}
 adb=${ADB:-/mnt/c/Users/Wiifree/AppData/Local/Android/Sdk/platform-tools/adb.exe}
 compose="docker compose -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.yml -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.override.yml"
 # The fingerprint prompts (turning it on, unlocking) get finger 1 once the
@@ -117,7 +118,7 @@ fi
 # 5. A suspended WireCloud area (M-Nur-lesen): the server in `wirecloud`
 # mode (placeholder WireCloud settings, nothing is asked there) with the
 # first account's private area suspended; afterwards back to `local`.
-if [ "$to" -ge 5 ]; then
+if [ "$from" -le 5 ] && [ "$to" -ge 5 ]; then
 	server AUTH_MODE=wirecloud WIRECLOUD_URL=http://wirecloud.invalid \
 		WIRECLOUD_OIDC_CLIENT_ID=e2e WIRECLOUD_OIDC_CLIENT_SECRET=e2e
 	sql "INSERT INTO WcPlan (userId, suspendedAt, updatedAt) SELECT id, NOW(3), NOW(3) FROM User WHERE email = 'mobile@example.com'"
@@ -126,5 +127,37 @@ if [ "$to" -ge 5 ]; then
 	sql "DELETE FROM WcPlan"
 	server
 	[ "$status" -eq 0 ] || exit "$status"
+fi
+# 6. Editing (Task 8): a custom type, a note with a small and a 25 MB
+# attachment and the item of the offline edit (items.mjs extras), then the
+# edit flows. Afterwards no decrypted attachment may be left in the cache.
+if [ "$from" -le 6 ] && [ "$to" -ge 6 ]; then
+	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com extras
+	sql "DELETE FROM Session WHERE userId <> (SELECT id FROM User WHERE email = 'mobile@example.com')"
+	flows edit
+	left=$("$adb" shell run-as net.wirecore.wirevault ls cache/attachments </dev/null 2>/dev/null | tr -d '\r' || true)
+	if [ -n "$left" ]; then
+		echo "decrypted attachments left in the cache: $left" >&2
+		exit 1
+	fi
+fi
+
+# 7. Offline (Task 8): the server cut off (the forward removed) for the
+# offline edit and a restart; meanwhile the same item changes at the
+# server; with the forward back the change goes out and is merged.
+if [ "$from" -le 7 ] && [ "$to" -ge 7 ]; then
+	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com extras
+	# Online once first: the app's offline copy then holds these values.
+	flows vault/open.yaml
+	"$adb" reverse --remove tcp:8088 </dev/null || true
+	status=0
+	flows offline/edit.yaml || status=$?
+	if [ "$status" -eq 0 ]; then
+		docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs \
+			mobile@example.com change Offline-Test password Server-Wort-3 || status=$?
+	fi
+	"$adb" reverse tcp:8088 tcp:8088 </dev/null
+	[ "$status" -eq 0 ] || exit "$status"
+	flows offline/sync.yaml
 fi
 echo "mobile e2e: all flows passed"

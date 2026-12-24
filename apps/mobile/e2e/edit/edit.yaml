@@ -1,0 +1,58 @@
+# M-Bearbeiten: change a value, add a field, leave unsaved changes only
+# after asking.
+appId: net.wirecore.wirevault
+---
+- runFlow:
+      file: ../vault/steps/open-item.yaml
+      env:
+          TITLE: Mobil-Test
+- tapOn:
+      id: item-edit
+- extendedWaitUntil:
+      visible:
+          id: item-editor
+      timeout: 30000
+- assertVisible: 'Edit'
+- tapOn:
+      id: edit-username
+- eraseText: 40
+- inputText: neu@example.com
+- hideKeyboard
+- tapOn:
+      id: edit-add-field
+- tapOn:
+      id: add-text
+# The added field's value (its id is a fresh UUID; `-label` is its name).
+- tapOn:
+      id: 'edit-[0-9a-f]{8}-[0-9a-f-]{27}'
+- inputText: Kundennummer 4711
+- hideKeyboard
+- tapOn:
+      id: edit-save
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 40000
+- assertVisible: 'neu@example.com'
+- assertVisible: 'Kundennummer 4711'
+# Unsaved changes: Cancel asks; discarding keeps the saved item.
+- tapOn:
+      id: item-edit
+- extendedWaitUntil:
+      visible:
+          id: item-editor
+      timeout: 30000
+- tapOn:
+      id: edit-title
+- inputText: ' verworfen'
+- hideKeyboard
+- tapOn:
+      id: edit-cancel
+- assertVisible: 'Discard changes?'
+- tapOn: 'Discard'
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 30000
+- assertNotVisible: 'Mobil-Test verworfen'
+- assertVisible: 'Mobil-Test'

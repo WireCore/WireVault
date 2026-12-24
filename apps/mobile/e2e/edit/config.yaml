@@ -1,0 +1,12 @@
+# Task 8, editing: the flows build on each other (unlocked by open.yaml, the
+# custom type and attachments from `items.mjs extras`; see ../README.md).
+executionOrder:
+    continueOnFailure: false
+    flowsOrder:
+        - open
+        - create
+        - edit
+        - history
+        - types
+        - trash
+        - attachment

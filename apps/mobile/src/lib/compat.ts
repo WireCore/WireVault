@@ -1,3 +1,4 @@
+import type { PendingStore } from '@wirevault/client';
 import type { Instance } from '@wirevault/client/stores/session';
 import Constants from 'expo-constants';
 import { reactive } from 'vue';
@@ -36,3 +37,18 @@ export function checkCompat(instance: Instance, app = APP_VERSION) {
 	compat.tooOld = !!compat.min && compareVersions(app, compat.min) < 0;
 	if (!compat.tooOld) compat.readOnly = false;
 }
+
+// Nothing waits, and nothing may be added.
+const READ_ONLY: PendingStore = {
+	getValue: async () => null,
+	setValue: async () => {
+		throw new Error('READ_ONLY');
+	},
+	removeValue: async () => {},
+};
+
+/// The client's queue (`createClient({ pendingStore })`): while the app
+/// only reads ("Nur lesen"), the client neither shows nor sends it (it
+/// waits for the update), and a write that would wait is refused.
+export const readOnlyAware = (queue: () => PendingStore) => () =>
+	compat.readOnly ? READ_ONLY : queue();

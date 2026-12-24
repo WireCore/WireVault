@@ -16,14 +16,21 @@ import { useResolveClassNames } from 'uniwind';
 import { t, useLocale } from '../i18n';
 import { QrScanner, device } from '../../modules/device';
 import { connecting, serverOrigin } from '../lib/connection';
+import { scanned, takeTotp } from '../lib/scanned';
 
 // Dark in both modes, as the board.
 const LIGHT = '#F4F4F4';
 
 /// Back to the connect screen with the server address of a QR code from the
 /// web app, handed over in memory (never as a route parameter, which a link
-/// could set); anything else (no address) is not taken.
+/// could set); anything else (no address) is not taken. Opened by the
+/// editor: only a TOTP secret, back to the editor.
 function take(data: string) {
+	if (scanned.wanted) {
+		if (!takeTotp(data)) return false;
+		router.back();
+		return true;
+	}
 	const server = serverOrigin(data);
 	if (!server) return false;
 	connecting.scanned = server;

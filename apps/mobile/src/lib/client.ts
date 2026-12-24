@@ -4,11 +4,13 @@ import {
 	useSessionStore,
 	type Instance,
 } from '@wirevault/client/stores/session';
+import { useVaultStore } from '@wirevault/client/stores/vault';
 import { watch } from 'vue';
 import { dictionaries, t, type TextKey } from '../i18n';
 import { appStateSource } from './appState';
+import { clearShared } from './attachments';
 import { startBiometric } from './biometric';
-import { checkCompat } from './compat';
+import { checkCompat, readOnlyAware } from './compat';
 import {
 	accountOf,
 	connection,
@@ -18,6 +20,7 @@ import {
 } from './connection';
 import { lockVault, startLocking } from './locking';
 import { createNativeBackend } from './nativeCrypto';
+import { offlineFetch, startOffline } from './offline';
 import { keyValueStore } from './storage';
 
 /// The app has no cookie client: /api/auth refuses its bearer token
@@ -65,10 +68,21 @@ export function startApp() {
 			createCryptoBackend: createNativeBackend,
 			keyValueStore,
 			appState: appStateSource,
+			// The offline copy (M-Offline), as the desktop app: unlocking and
+			// reading work without the server, edits wait in the queue.
+			fetch: offlineFetch,
+			offlineUnlock: true,
 			offlineEdits: true,
-			pendingStore: pendingQueue,
+			pendingStore: readOnlyAware(pendingQueue),
 		});
 		startLocking();
+		startOffline();
+		// No decrypted attachment outlives a share, the app or the lock.
+		clearShared();
+		watch(
+			() => useVaultStore().status,
+			(status) => status !== 'unlocked' && clearShared()
+		);
 		await restore();
 		await startBiometric();
 		// The stores read the account from the session store; the app's

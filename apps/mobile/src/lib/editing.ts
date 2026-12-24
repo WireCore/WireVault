@@ -1,0 +1,176 @@
+import { uuidv7 } from '@wirevault/client/lib/uuid';
+import { canWrite } from '@wirevault/client/model';
+import type {
+	DecryptedItem,
+	SharedInfo,
+	VaultInfo,
+} from '@wirevault/client/stores/items';
+import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
+
+// Editing on the phone (M-Neu, M-Bearbeiten, M-Verlauf, M-Konflikt): what
+// may change, new fields, the history's differences and the names of a
+// merge's conflicts.
+
+/// The built-in types, in the web app's order (`@wirevault/ui/itemTypes`).
+export const BUILTIN_TYPES = [
+	'login',
+	'note',
+	'card',
+	'identity',
+	'sshKey',
+	'apiCredential',
+	'server',
+	'database',
+	'wifi',
+	'license',
+	'certificate',
+	'kubeconfig',
+];
+
+/// What "Feld hinzufügen" offers: the web app's field types without those
+/// that need an editor of their own here (a choice list, a reference, an
+/// SSH key; Merkliste).
+export const FIELD_TYPES = [
+	'text',
+	'concealed',
+	'url',
+	'email',
+	'phone',
+	'number',
+	'multiline',
+	'totp',
+	'date',
+	'monthYear',
+	'boolean',
+	'address',
+] as const;
+
+/// What the core puts into a new field of `type` (the web app's
+/// `editorModel.ts`).
+export function emptyValue(type: string): unknown {
+	if (type === 'boolean') return false;
+	if (type === 'address')
+		return {
+			street: '',
+			city: '',
+			postalCode: '',
+			region: '',
+			country: '',
+		};
+	return '';
+}
+
+export const newField = (type: string, label: string): FieldJs => ({
+	id: uuidv7(),
+	type,
+	role: null,
+	label,
+	value: emptyValue(type),
+});
+
+type Access = { vaults: VaultInfo[]; shared: Map<string, SharedInfo> };
+
+/// An item may change: shared with me to write, or in an own vault with
+/// `write` or `manage` that WireCloud did not suspend; never while the app
+/// only reads (M-Update "Nur lesen").
+export const canEdit = (
+	access: Access,
+	entry: Pick<DecryptedItem, 'id' | 'vaultId'>,
+	readOnly: boolean
+) =>
+	!readOnly &&
+	(access.shared.get(entry.id)?.role === 'write' ||
+		canWrite(access.vaults, entry.vaultId));
+
+/// The vaults a new item can go to.
+export const writableVaults = (vaults: VaultInfo[]) =>
+	vaults.filter((v) => canWrite(vaults, v.id));
+
+const TOTP_URI = /^otpauth:\/\/totp\//i;
+
+/// A scanned QR code as a TOTP secret: an otpauth://totp/ link (the core
+/// wants the prefix in lower case) or a Base32 secret of 16 characters or
+/// more; null for anything else (never arbitrary QR text).
+export function totpFromQr(text: string) {
+	const found = text.trim();
+	if (TOTP_URI.test(found)) return found.replace(TOTP_URI, 'otpauth://totp/');
+	return /^[A-Z2-7]{16,}=*$/i.test(found.replace(/ /g, '')) ? found : null;
+}
+
+/// The issuer and account of an otpauth link, for a new login from a QR
+/// code ("QR-Code scannen" in M-Typauswahl).
+export function totpLabel(uri: string) {
+	try {
+		const url = new URL(uri);
+		const label = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+		const [first, ...rest] = label.split(':');
+		const account = rest.length ? rest.join(':').trim() : first.trim();
+		const issuer =
+			url.searchParams.get('issuer')?.trim() ||
+			(rest.length ? first.trim() : '');
+		return { issuer, account };
+	} catch {
+		return { issuer: '', account: '' };
+	}
+}
+
+const fields = (item: ItemJs) => item.sections.flatMap((s) => s.fields);
+const titleField = (item: ItemJs): FieldJs => ({
+	id: 'title',
+	type: 'text',
+	role: null,
+	label: null,
+	value: item.title,
+});
+const json = (v: unknown) => JSON.stringify(v ?? null);
+
+export type VersionDiff = {
+	id: string;
+	// The version's field; the current one's when the version lacks it.
+	field: FieldJs;
+	kind: 'changed' | 'added' | 'removed';
+};
+
+/// M-Verlauf "In Version N anders": the fields whose value differs between
+/// `version` and `current` (the title first), those only the version has,
+/// and those only the current item has.
+export function versionDiff(version: ItemJs, current: ItemJs): VersionDiff[] {
+	const now = new Map(
+		[titleField(current), ...fields(current)].map((f) => [f.id, f])
+	);
+	const then = [titleField(version), ...fields(version)];
+	const out: VersionDiff[] = [];
+	for (const field of then) {
+		const c = now.get(field.id);
+		if (!c) out.push({ id: field.id, field, kind: 'added' });
+		else if (json(c.value) !== json(field.value))
+			out.push({ id: field.id, field, kind: 'changed' });
+	}
+	const old = new Set(then.map((f) => f.id));
+	for (const [id, field] of now)
+		if (!old.has(id)) out.push({ id, field, kind: 'removed' });
+	return out;
+}
+
+/// What a conflict entry (`title`, `type`, a section or a field id) is
+/// called in `item` (M-Konflikt's list); `fieldLabel` and `sectionLabel`
+/// name the item's own fields and sections.
+export function conflictName(
+	item: ItemJs,
+	id: string,
+	names: {
+		title: string;
+		type: string;
+		fieldLabel: (f: FieldJs) => string;
+		sectionLabel: (s: ItemJs['sections'][number]) => string;
+	}
+) {
+	if (id === 'title') return names.title;
+	if (id === 'type') return names.type;
+	for (const s of item.sections) {
+		if (s.id === id) return names.sectionLabel(s) || id;
+		const f = s.fields.find((x) => x.id === id);
+		if (f) return names.fieldLabel(f);
+	}
+	return id;
+}

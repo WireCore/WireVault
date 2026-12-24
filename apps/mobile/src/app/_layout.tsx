@@ -1,4 +1,5 @@
 import {
+	ConfirmDialog,
 	LocaleProvider,
 	setAppearance,
 	useColorScheme,
@@ -65,6 +66,7 @@ export default function RootLayout() {
 				<View className="flex-1" {...activityProps}>
 					<Stack screenOptions={{ headerShown: false }} />
 				</View>
+				<ConfirmDialog />
 			</ThemeProvider>
 		</LocaleProvider>
 	);
