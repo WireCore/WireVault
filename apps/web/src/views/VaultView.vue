@@ -8,7 +8,7 @@
 		useRoute,
 		useRouter,
 	} from 'vue-router';
-	import { Trash2, Users, Vault } from '@lucide/vue';
+	import { Plus, Trash2, Users, Vault } from '@lucide/vue';
 	import {
 		Alert,
 		Badge,
@@ -30,6 +30,7 @@
 	import MembershipRecovery from '../components/org/MembershipRecovery.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import ShareDialog from '../components/vault/ShareDialog.vue';
+	import TypeChooser from '../components/vault/TypeChooser.vue';
 	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import WireCloudNotices from '../components/vault/WireCloudNotices.vue';
 	import {
@@ -96,7 +97,7 @@
 	// The item in the editor: a new draft or the selected item.
 	const editing = ref<DecryptedItem | null>(null);
 	const editor = ref<InstanceType<typeof ItemEditor>>();
-	const newType = ref('');
+	const chooserOpen = ref(false);
 	const choices = useTypeChoices();
 	const typeItems = computed(() => choices(target.value));
 	const data = useDataStore();
@@ -234,8 +235,6 @@
 	onBeforeRouteUpdate(closeEditor);
 
 	async function startNew(type: string) {
-		newType.value = '';
-		if (!type) return;
 		if (!(await closeEditor())) return;
 		try {
 			editing.value = await items.create(type, target.value);
@@ -581,16 +580,15 @@
 							:placeholder="t('vault.search')"
 							class="min-w-0 basis-40 grow"
 						/>
-						<NativeSelect
-							v-model="newType"
+						<Button
+							variant="primary"
+							:leading-icon="Plus"
 							data-testid="new-item"
-							class="min-w-0 basis-40 grow"
+							class="shrink-0"
 							:disabled="!target"
-							:items="typeItems"
-							:placeholder="t('editor.newItem')"
-							:aria-label="t('editor.newItemType')"
-							@update:model-value="startNew"
-						/>
+							@click="chooserOpen = true"
+							>{{ t('editor.newItem') }}</Button
+						>
 					</div>
 					<div
 						v-if="
@@ -715,6 +713,11 @@
 			:mode="vaultDialog.mode"
 			:org-id="vaultDialog.orgId"
 			:vault="chosen"
+		/>
+		<TypeChooser
+			v-model:open="chooserOpen"
+			:vault-id="target"
+			@choose="startNew"
 		/>
 		<ShareDialog
 			v-if="managed"

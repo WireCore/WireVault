@@ -91,7 +91,7 @@ test('A creates an org template with a required field and an org vault B may wri
 	await openOrg(a, ORG, 'Settings');
 	await a.getByTestId('template-new').click();
 	await editor(a).getByTestId('template-name').fill(TYPE);
-	await editor(a).getByTestId('template-icon-server').click();
+	await editor(a).getByTestId('template-icon').selectOption('server');
 	await addTemplateField(a, 'Host', true);
 	await shot(a, 'template-editor');
 	await editor(a).getByTestId('template-save').click();
@@ -114,8 +114,8 @@ test('B creates an item of the org type: saving without the required field fails
 		.getByTestId(`group-${orgId}`)
 		.getByRole('button', { name: VAULT })
 		.click();
-	// An org type is offered with its org's name.
-	await newItem(b, `${TYPE} (${ORG})`, ITEM);
+	// An org type is offered under its org's heading.
+	await newItem(b, TYPE, ITEM);
 	await b.getByTestId('save').click();
 	await expect(b.getByTestId('form-error')).toContainText(
 		'Fill in the required fields: Host'
@@ -166,9 +166,12 @@ test('a personal type works in the private vault', async () => {
 
 	// A does not see B's personal type.
 	await begin(a);
+	await a.getByTestId('new-item').click();
+	await expect(a.getByTestId('type-chooser')).toBeVisible();
 	await expect(
-		a.getByTestId('new-item').locator('option', { hasText: PERSONAL })
+		a.getByTestId('type-chooser').getByRole('button', { name: PERSONAL })
 	).toHaveCount(0);
+	await a.keyboard.press('Escape');
 });
 
 test('zero knowledge: no type name or value reaches the database', async () => {

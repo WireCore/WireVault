@@ -417,14 +417,18 @@ test('new item with a dirty draft asks first and keeps the draft on "no"', async
 	await wrapper.get('[data-testid=edit]').trigger('click');
 	await wrapper.get('[data-testid=title]').setValue('changed');
 	ui.confirm.mockResolvedValueOnce(false);
-	await wrapper.get('select[data-testid=new-item]').setValue('note');
+	await wrapper.get('[data-testid=new-item]').trigger('click');
+	await flushPromises();
+	document.querySelector<HTMLElement>('[data-testid="type-note"]')!.click();
 	await flushPromises();
 	expect(ui.confirm).toHaveBeenCalledTimes(1);
 	expect(
 		wrapper.get<HTMLInputElement>('[data-testid=title]').element.value
 	).toBe('changed');
 	ui.confirm.mockResolvedValueOnce(true);
-	await wrapper.get('select[data-testid=new-item]').setValue('note');
+	await wrapper.get('[data-testid=new-item]').trigger('click');
+	await flushPromises();
+	document.querySelector<HTMLElement>('[data-testid="type-note"]')!.click();
 	await flushPromises();
 	expect(
 		wrapper.get<HTMLInputElement>('[data-testid=title]').element.value

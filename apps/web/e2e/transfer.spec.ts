@@ -12,6 +12,7 @@ import {
 	link,
 	list,
 	moveToTrash,
+	generateSshKey,
 	newItem,
 	readCodesAndContinue,
 	row,
@@ -346,7 +347,7 @@ test('import a KeePass KDBX 4 with a password and a key file', async () => {
 test('SSH key: export as PPK v3 with a passphrase and upload it again', async () => {
 	await begin(guest);
 	await newItem(guest, 'sshKey', 'Ssh-Export-Marker');
-	await guest.getByTestId('ssh-generate').click();
+	await generateSshKey(guest);
 	await expect(guest.getByText(/Fingerprint: SHA256:/)).toBeVisible();
 	await save(guest);
 	const fingerprint = /SHA256:\S+/.exec(

@@ -1,13 +1,18 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Link, Pencil, Plus, Rows3 } from '@lucide/vue';
 	import {
 		Alert,
+		Avatar,
 		Button,
+		Field,
 		Input,
+		Menu,
 		NativeSelect,
 		confirm,
 		toast,
+		type MenuEntry,
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs, ItemJs, SectionJs } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
@@ -19,7 +24,7 @@
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
-	import { FIELD_TYPES, emptyValue } from './editorModel';
+	import { FIELD_TYPES, emptyValue, fieldSpan } from './editorModel';
 	import {
 		plain,
 		useTypeChoices,
@@ -28,6 +33,8 @@
 	import { canEditItem } from './model';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldEditor from './FieldEditor.vue';
+	import ItemAvatar from './ItemAvatar.vue';
+	import { typeIcon } from './typeIcons';
 
 	// A draft (revision 0) or an item to edit.
 	const props = defineProps<{ entry: DecryptedItem }>();
@@ -44,7 +51,7 @@
 	const base = copy(props.entry.item);
 	const draft = ref<ItemJs>(copy(base));
 	// The draft as opened, for "anything changed?".
-	let startJson = JSON.stringify(base);
+	const startJson = ref(JSON.stringify(base));
 	const { template, fromTemplate, fieldLabel, sectionLabel, typeName } =
 		useTypeLabels(
 			() => draft.value.type,
@@ -58,7 +65,7 @@
 			.reconcileItem(copy(base), copy(template.value))
 			.then((item) => {
 				draft.value = item;
-				startJson = JSON.stringify(item);
+				startJson.value = JSON.stringify(item);
 			})
 			.catch(() => {})
 			.finally(() => {
@@ -71,22 +78,41 @@
 	const writable = computed(() => canEditItem(items, props.entry));
 	const busy = ref(false);
 	const error = ref('');
-	const newType = ref<string>('text');
+	const dirty = computed(
+		() => JSON.stringify(draft.value) !== startJson.value
+	);
 
-	const typeItems = FIELD_TYPES.map((value) => ({
+	// The field types of the "add field" menu.
+	const fieldMenu: MenuEntry[] = FIELD_TYPES.map((value) => ({
 		value,
 		label: t(`editor.fieldTypes.${value}`),
 	}));
 
 	const choices = useTypeChoices();
-	const changeTo = ref('');
-	const targets = computed(() =>
-		choices(props.entry.vaultId).filter((c) => c.value !== draft.value.type)
+	// All types, the current one (the select shows it) even if it is not
+	// offered any more (a template that is gone).
+	const types = computed(() => {
+		const all = choices(props.entry.vaultId);
+		return all.some((c) => c.value === draft.value.type)
+			? all
+			: [{ value: draft.value.type, label: typeName.value }, ...all];
+	});
+	const vaultName = computed(
+		() => items.vaults.find((v) => v.id === props.entry.vaultId)?.name ?? ''
+	);
+	// Required fields of the item's template.
+	const required = computed(
+		() =>
+			new Set(
+				(template.value?.sections ?? [])
+					.flatMap((s) => s.fields)
+					.filter((f) => f.required)
+					.map((f) => f.id)
+			)
 	);
 	// Previews the draft as type `type`; only saving writes it.
 	async function changeType(type: string) {
-		changeTo.value = '';
-		if (!type) return;
+		if (!type || type === draft.value.type) return;
 		error.value = '';
 		const def = data.templateFor(type, props.entry.vaultId);
 		try {
@@ -199,13 +225,19 @@
 	/// Whether the editor may be left: true if nothing changed or the user
 	/// agrees to discard the changes.
 	async function leave() {
-		if (JSON.stringify(draft.value) === startJson) return true;
+		if (!dirty.value) return true;
 		return confirm({
 			title: t('editor.discardTitle'),
-			description: t('editor.discardBody'),
+			description: draft.value.title
+				? t('editor.discardBodyNamed', { title: draft.value.title })
+				: t('editor.discardBody'),
 			confirmLabel: t('editor.discard'),
 			cancelLabel: t('editor.keepEditing'),
 			status: 'danger',
+			icon: Pencil,
+			// Keeping the edit is the safe choice: it is the filled button.
+			confirmButton: { variant: 'text', color: 'danger' },
+			cancelButton: { variant: 'primary' },
 		});
 	}
 	defineExpose({ leave });
@@ -216,93 +248,156 @@
 </script>
 
 <template>
-	<article
-		v-if="ready"
-		data-testid="item-editor"
-		class="flex flex-col gap-4 p-2"
-	>
-		<header class="flex flex-col gap-2">
-			<div class="flex flex-wrap items-center gap-2">
-				<p class="text-sm">{{ typeName }}</p>
+	<article v-if="ready" data-testid="item-editor" class="flex flex-col gap-5">
+		<header class="flex flex-wrap items-end gap-3">
+			<ItemAvatar
+				v-if="draft.title"
+				:type="draft.type"
+				:title="draft.title"
+			/>
+			<Avatar
+				v-else
+				aria-hidden="true"
+				shape="square"
+				:icon="typeIcon(draft.type, template?.icon)"
+				class="shrink-0"
+			/>
+			<Field :label="t('editor.title')" class="min-w-40 flex-[2]">
+				<Input
+					v-model="draft.title"
+					data-testid="title"
+					:placeholder="
+						draft.type === 'login'
+							? t('editor.titleExample')
+							: t('editor.title')
+					"
+				/>
+			</Field>
+			<Field :label="t('editor.itemType')" class="min-w-32 flex-1">
 				<NativeSelect
-					v-model="changeTo"
+					:model-value="draft.type"
 					data-testid="change-type"
-					:items="targets"
-					:placeholder="t('editor.changeType')"
-					:aria-label="t('editor.changeType')"
+					:items="types"
 					@update:model-value="changeType"
 				/>
-			</div>
-			<Input
-				v-model="draft.title"
-				data-testid="title"
-				:aria-label="t('editor.title')"
-				:placeholder="t('editor.title')"
-			/>
+			</Field>
+			<Field :label="t('editor.vault')" class="min-w-32 flex-1">
+				<NativeSelect
+					:model-value="entry.vaultId"
+					data-testid="vault-name"
+					disabled
+					:items="[{ value: entry.vaultId, label: vaultName }]"
+				/>
+			</Field>
 		</header>
 
-		<section
-			v-for="section in draft.sections"
-			:key="section.id"
-			class="flex flex-col gap-3"
+		<div
+			class="flex flex-col gap-5 rounded-xl border border-line bg-card p-5"
 		>
-			<Input
-				v-if="section.label !== null && !fromTemplate(section.id)"
-				v-model="section.label"
-				:data-testid="`section-label-${section.id}`"
-				:aria-label="t('editor.sectionName')"
-			/>
-			<h3 v-else-if="sectionLabel(section)" class="font-semibold">
-				{{ sectionLabel(section) }}
-			</h3>
-			<template v-for="(field, index) in section.fields" :key="field.id">
-				<FieldEditor
-					:model-value="field"
-					:label="fieldLabel(field)"
-					:fixed="fromTemplate(field.id)"
-					:missing="
-						missing.includes(field.id)
-							? `missing-${field.id}`
-							: undefined
-					"
-					@update:model-value="section.fields[index] = $event"
-					@remove="removeField(section, field.id)"
+			<section
+				v-for="(section, at) in draft.sections"
+				:key="section.id"
+				class="grid grid-cols-6 gap-x-3 gap-y-4"
+			>
+				<Input
+					v-if="section.label !== null && !fromTemplate(section.id)"
+					v-model="section.label"
+					:data-testid="`section-label-${section.id}`"
+					:aria-label="t('editor.sectionName')"
+					class="col-span-6"
 				/>
-				<p
-					v-if="missing.includes(field.id)"
-					:id="`missing-${field.id}`"
-					:data-testid="`missing-${field.id}`"
-					class="text-sm"
+				<h3
+					v-else-if="sectionLabel(section)"
+					class="col-span-6 text-sm font-semibold"
 				>
-					{{ t('editor.required') }}
-				</p>
-			</template>
-			<div class="flex gap-2">
-				<NativeSelect
-					v-model="newType"
-					data-testid="add-field-type"
-					:items="typeItems"
-					:aria-label="t('editor.fieldType')"
-				/>
+					{{ sectionLabel(section) }}
+				</h3>
+				<div
+					v-for="(field, index) in section.fields"
+					:key="field.id"
+					:class="fieldSpan(draft.type, field)"
+					class="flex min-w-0 flex-col gap-1"
+				>
+					<FieldEditor
+						:model-value="field"
+						:label="fieldLabel(field)"
+						:fixed="fromTemplate(field.id)"
+						:hint="
+							draft.type === 'note' && field.type === 'multiline'
+								? t('editor.markdownHint')
+								: undefined
+						"
+						:missing="
+							missing.includes(field.id)
+								? `missing-${field.id}`
+								: undefined
+						"
+						@update:model-value="section.fields[index] = $event"
+						@remove="removeField(section, field.id)"
+					/>
+					<p
+						v-if="missing.includes(field.id)"
+						:id="`missing-${field.id}`"
+						:data-testid="`missing-${field.id}`"
+						class="text-xs text-danger"
+					>
+						{{ t('editor.required') }}
+					</p>
+					<p
+						v-else-if="required.has(field.id)"
+						class="text-xs text-muted"
+					>
+						{{ t('editor.required') }}
+					</p>
+				</div>
+				<div v-if="at < draft.sections.length - 1" class="col-span-6">
+					<Menu
+						:items="fieldMenu"
+						placement="bottom-start"
+						@select="addField(section, $event)"
+					>
+						<Button
+							variant="outline"
+							size="sm"
+							:leading-icon="Plus"
+							data-testid="add-field"
+							>{{ t('editor.addField') }}</Button
+						>
+					</Menu>
+				</div>
+			</section>
+		</div>
+
+		<div class="flex flex-wrap gap-2">
+			<Menu
+				v-if="draft.sections.length"
+				:items="fieldMenu"
+				placement="bottom-start"
+				@select="
+					addField(draft.sections[draft.sections.length - 1], $event)
+				"
+			>
 				<Button
-					variant="secondary"
+					variant="outline"
+					size="sm"
+					:leading-icon="Plus"
 					data-testid="add-field"
-					@click="addField(section, newType)"
 					>{{ t('editor.addField') }}</Button
 				>
-			</div>
-		</section>
-
-		<div class="flex gap-2">
+			</Menu>
 			<Button
 				v-if="draft.type === 'login'"
-				variant="secondary"
+				variant="outline"
+				size="sm"
+				:leading-icon="Link"
 				data-testid="add-url"
 				@click="addUrl"
 				>{{ t('editor.addUrl') }}</Button
 			>
 			<Button
-				variant="secondary"
+				variant="outline"
+				size="sm"
+				:leading-icon="Rows3"
 				data-testid="add-section"
 				@click="addSection"
 				>{{ t('editor.addSection') }}</Button
@@ -313,7 +408,23 @@
 			error
 		}}</Alert>
 		<Alert v-if="!writable" status="info">{{ t('vault.readOnly') }}</Alert>
-		<div class="flex gap-2">
+		<footer
+			class="sticky bottom-0 z-10 -mx-4 -mb-4 flex items-center justify-end gap-3 border-t border-line bg-bg px-4 py-3 lg:-mx-6 lg:-mb-6 lg:px-6"
+		>
+			<span
+				v-if="dirty"
+				role="status"
+				class="me-auto text-sm text-muted"
+				data-testid="unsaved"
+				>{{ t('editor.unsaved') }}</span
+			>
+			<Button
+				variant="text"
+				data-testid="cancel"
+				:disabled="busy"
+				@click="cancel"
+				>{{ t('editor.cancel') }}</Button
+			>
 			<Button
 				v-if="writable"
 				data-testid="save"
@@ -321,13 +432,6 @@
 				@click="save"
 				>{{ t('editor.save') }}</Button
 			>
-			<Button
-				variant="secondary"
-				data-testid="cancel"
-				:disabled="busy"
-				@click="cancel"
-				>{{ t('editor.cancel') }}</Button
-			>
-		</div>
+		</footer>
 	</article>
 </template>

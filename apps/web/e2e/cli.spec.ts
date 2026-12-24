@@ -16,6 +16,7 @@ import {
 	MASTER_PASSWORD,
 	begin,
 	createOrg,
+	generateSshKey,
 	newItem,
 	openOrg,
 	quietStart,
@@ -137,7 +138,7 @@ test('the admin makes an org vault with a login and an SSH key in the web app', 
 	await a.getByTestId('value-password').fill(SECRET);
 	await save(a);
 	await newItem(a, 'sshKey', KEY);
-	await a.getByTestId('ssh-generate').click();
+	await generateSshKey(a);
 	await expect(a.getByText(/Fingerprint: SHA256:/)).toBeVisible();
 	await save(a);
 });

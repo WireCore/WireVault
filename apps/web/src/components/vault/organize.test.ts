@@ -416,7 +416,11 @@ test('history diff marks changed, added and removed fields', async () => {
 	expect(kind('url')).toBe('added');
 	expect(kind('password')).toBe('changed');
 	expect(kind('notes')).toBe('removed');
-	expect(kind('username')).toBe('same');
+	// What is equal is only named under the table.
+	expect(kind('username')).toBeUndefined();
+	expect(q('[data-testid=history-unchanged]')!.textContent).toContain(
+		'Username'
+	);
 	// Concealed values stay hidden until revealed.
 	expect(body().textContent).not.toContain('OLD-SECRET');
 	expect(body().textContent).not.toContain('NEW-SECRET');
@@ -485,7 +489,7 @@ test('locking drops the decrypted history from the screen', async () => {
 	expect(body().textContent).not.toContain('https://bank.example');
 });
 
-test('history version view shows all fields; a label-only change shows as changed', async () => {
+test('history version view names the unchanged fields; a label-only change shows as changed', async () => {
 	const items = useItemsStore();
 	const old = item('login', 'Bank', [
 		{ id: 'username', type: 'text', value: 'alice', label: 'User' },
@@ -507,11 +511,11 @@ test('history version view shows all fields; a label-only change shows as change
 	const row = (f: string) => q(`[data-testid=diff-${f}]`) as HTMLElement;
 	expect(row('username').dataset.kind).toBe('changed');
 	expect(row('username').textContent).toContain(en.organize.partLabel);
-	expect(row('password').dataset.kind).toBe('same');
-	// Unchanged fields are listed with their value; concealed ones stay hidden.
-	expect(row('title').textContent).toContain('Bank');
-	expect(row('password').textContent).not.toContain('OLD-SECRET');
-	await click('[data-testid=diff-password] [data-testid=diff-reveal]');
-	expect(row('password').textContent).toContain('OLD-SECRET');
+	// Unchanged fields are named, not shown with a value.
+	expect(row('password')).toBeNull();
+	expect(q('[data-testid=history-unchanged]')!.textContent).toContain(
+		'Password'
+	);
+	expect(body().textContent).not.toContain('OLD-SECRET');
 	expect(body().textContent).not.toContain(en.organize.historyNoDiff);
 });
