@@ -7,6 +7,7 @@
 		type AuditEventDto,
 		type MemberDto,
 	} from '@wirevault/client/lib/orgApi';
+	import SettingsCard from '../settings/SettingsCard.vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
 
 	const PAGE = 50;
@@ -49,55 +50,86 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-4">
+	<SettingsCard>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
-		<table class="w-full text-left">
-			<thead>
-				<tr>
-					<th>{{ t('orgs.auditTime') }}</th>
-					<th>{{ t('orgs.auditActor') }}</th>
-					<th>{{ t('orgs.auditAction') }}</th>
-					<th>{{ t('orgs.auditTarget') }}</th>
-					<th></th>
-				</tr>
-			</thead>
-			<tbody>
-				<template v-for="e in events" :key="e.id">
-					<tr data-testid="audit-row">
-						<td><FormatDateTime :value="e.createdAt" /></td>
-						<td>{{ actor(e) }}</td>
-						<td>{{ action(e) }}</td>
-						<td>{{ e.targetType }} {{ e.targetId }}</td>
-						<td>
-							<Button
-								variant="secondary"
-								data-testid="audit-details"
-								:aria-expanded="open === e.id"
-								@click="open = open === e.id ? null : e.id"
-								>{{ t('orgs.auditDetails') }}</Button
-							>
-						</td>
+		<div class="overflow-x-auto">
+			<table class="w-full border-collapse text-left">
+				<thead>
+					<tr class="text-sm text-muted">
+						<th class="pb-2 pe-3 font-medium">
+							{{ t('orgs.auditTime') }}
+						</th>
+						<th class="pb-2 pe-3 font-medium">
+							{{ t('orgs.auditActor') }}
+						</th>
+						<th class="pb-2 pe-3 font-medium">
+							{{ t('orgs.auditAction') }}
+						</th>
+						<th class="pb-2 pe-3 font-medium">
+							{{ t('orgs.auditTarget') }}
+						</th>
+						<th class="pb-2"></th>
 					</tr>
-					<tr v-if="open === e.id" data-testid="audit-detail">
-						<td colspan="5">
-							<dl>
-								<dt>{{ t('orgs.auditIp') }}</dt>
-								<dd>{{ e.ip ?? '–' }}</dd>
-								<dt>{{ t('orgs.auditUserAgent') }}</dt>
-								<dd>{{ e.userAgent ?? '–' }}</dd>
-							</dl>
-						</td>
-					</tr>
-				</template>
-			</tbody>
-		</table>
-		<Button
-			v-if="more"
-			variant="secondary"
-			:loading="busy"
-			data-testid="audit-more"
-			@click="load"
-			>{{ t('orgs.auditMore') }}</Button
-		>
-	</section>
+				</thead>
+				<tbody>
+					<template v-for="e in events" :key="e.id">
+						<tr
+							data-testid="audit-row"
+							class="border-t border-line align-top"
+						>
+							<td class="py-2.5 pe-3">
+								<FormatDateTime :value="e.createdAt" />
+							</td>
+							<td class="py-2.5 pe-3 [overflow-wrap:anywhere]">
+								{{ actor(e) }}
+							</td>
+							<td class="py-2.5 pe-3">{{ action(e) }}</td>
+							<td class="py-2.5 pe-3 [overflow-wrap:anywhere]">
+								{{ e.targetType }} {{ e.targetId }}
+							</td>
+							<td class="py-2.5 text-end">
+								<Button
+									variant="secondary"
+									size="sm"
+									data-testid="audit-details"
+									:aria-expanded="open === e.id"
+									@click="open = open === e.id ? null : e.id"
+									>{{ t('orgs.auditDetails') }}</Button
+								>
+							</td>
+						</tr>
+						<tr v-if="open === e.id" data-testid="audit-detail">
+							<td colspan="5" class="pb-3">
+								<dl
+									class="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm"
+								>
+									<dt class="text-muted">
+										{{ t('orgs.auditIp') }}
+									</dt>
+									<dd class="m-0 [overflow-wrap:anywhere]">
+										{{ e.ip ?? '–' }}
+									</dd>
+									<dt class="text-muted">
+										{{ t('orgs.auditUserAgent') }}
+									</dt>
+									<dd class="m-0 [overflow-wrap:anywhere]">
+										{{ e.userAgent ?? '–' }}
+									</dd>
+								</dl>
+							</td>
+						</tr>
+					</template>
+				</tbody>
+			</table>
+		</div>
+		<div v-if="more">
+			<Button
+				variant="secondary"
+				:loading="busy"
+				data-testid="audit-more"
+				@click="load"
+				>{{ t('orgs.auditMore') }}</Button
+			>
+		</div>
+	</SettingsCard>
 </template>

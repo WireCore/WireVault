@@ -89,7 +89,13 @@
 
 <template>
 	<AuthLayout
-		:title="invalid ? t('auth.inviteInvalidTitle') : t('orgs.joinTitle')"
+		:title="
+			invalid
+				? t('auth.inviteInvalidTitle')
+				: info
+					? t('orgs.joinTitleOrg', { org: info.orgName })
+					: t('orgs.joinTitle')
+		"
 		:subtitle="
 			invalid ? t('auth.inviteInvalidSubtitle') : t('orgs.joinSubtitle')
 		"

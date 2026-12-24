@@ -2,6 +2,7 @@
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRoute, useRouter } from 'vue-router';
+	import { UserPlus } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -10,7 +11,9 @@
 		TabsList,
 		TabsTrigger,
 	} from '@wirecore/wirelayer-vue';
+	import AppFrame from '../components/layout/AppFrame.vue';
 	import AuditList from '../components/org/AuditList.vue';
+	import InvitationList from '../components/org/InvitationList.vue';
 	import InviteDialog from '../components/org/InviteDialog.vue';
 	import MemberList from '../components/org/MemberList.vue';
 	import OrgSettings from '../components/org/OrgSettings.vue';
@@ -47,7 +50,31 @@
 		() => manager.value && !session.wirecloud && !desktop
 	);
 	const members = ref<MemberDto[]>([]);
-	const tab = ref('members');
+	// The tab is part of the address (`?tab=`), like the settings; the members
+	// tab without it. A tab the user may not see falls back to it.
+	const tabs = computed(() => [
+		'members',
+		'teams',
+		'settings',
+		...(manager.value ? ['audit'] : []),
+	]);
+	const tab = computed({
+		get: () => {
+			const value = String(route.query.tab ?? '');
+			return tabs.value.includes(value) ? value : 'members';
+		},
+		set: (value: string) =>
+			void router.replace({
+				query: value === 'members' ? {} : { tab: value },
+			}),
+	});
+	const inviteOpen = ref(false);
+	const invitationList = ref<InstanceType<typeof InvitationList>>();
+	// A new invitation shows in the members tab.
+	function invited() {
+		tab.value = 'members';
+		void invitationList.value?.reload();
+	}
 	const error = ref('');
 	const loaded = ref(false);
 
@@ -73,126 +100,152 @@
 </script>
 
 <template>
-	<main class="mx-auto flex max-w-4xl flex-col gap-6 p-6">
-		<header class="flex items-center justify-between">
-			<h1 class="text-xl font-semibold">
-				{{ org?.name ?? t('orgs.title') }}
-			</h1>
-			<Button
-				variant="secondary"
-				@click="router.push({ name: 'orgs' })"
-				>{{ t('orgs.back') }}</Button
-			>
-		</header>
-		<Alert v-if="error" status="danger">{{ error }}</Alert>
-		<Alert v-if="loaded && !org" status="warn" data-testid="org-missing">{{
-			t('orgs.notFound')
-		}}</Alert>
-		<template v-if="org">
-			<Alert
-				v-if="org.status !== 'ready'"
-				status="info"
-				data-testid="org-wait"
-				>{{ t(`orgs.wait.${org.status}`) }}</Alert
-			>
-			<Alert
-				v-if="org.wirecloud?.managed"
-				status="info"
-				data-testid="org-managed"
-				>{{ t('wirecloud.managedNote') }}
-				<a
-					:href="session.instance?.wirecloudAppUrl"
-					class="text-primary underline"
-					>{{ t('wirecloud.open') }}</a
-				></Alert
-			>
-			<SuspendedOrgAlert v-if="org.wirecloud?.suspended" :org="org" />
-			<Alert
-				v-if="org.keyHeldByActive === false"
-				status="warn"
-				data-testid="org-key-unheld"
-				>{{ t('wirecloud.orgKeyUnheld') }}</Alert
-			>
-			<MembershipRecovery :org-id="org.id" />
-			<RecoveryNotice :org="org" />
-			<RotationStatus
-				:id="org.id"
-				kind="org"
-				:stale="!!org.orgKey?.stale"
-				show-error
-			/>
-			<RotationStatus
-				:id="org.id"
-				kind="membership"
-				:stale="!!org.membership.key?.stale"
-				show-error
-			/>
-			<Tabs v-model="tab" :label="org.name">
-				<TabsList>
-					<TabsTrigger value="members">{{
-						t('orgs.tabMembers')
-					}}</TabsTrigger>
-					<TabsTrigger value="teams">{{
-						t('orgs.tabTeams')
-					}}</TabsTrigger>
-					<TabsTrigger v-if="invites" value="invitations">{{
-						t('orgs.tabInvitations')
-					}}</TabsTrigger>
-					<TabsTrigger value="settings">{{
-						t('orgs.tabSettings')
-					}}</TabsTrigger>
-					<TabsTrigger v-if="manager" value="audit">{{
-						t('orgs.tabAudit')
-					}}</TabsTrigger>
-				</TabsList>
-				<TabsContent value="members">
-					<MemberList
-						:org-id="org.id"
-						:role="org.role"
-						:members="members"
-						:user-id="session.user!.id"
-						:managed="session.wirecloud || desktop"
-						@changed="refresh"
-					/>
-					<div
-						v-if="desktop && manager && !session.wirecloud"
-						class="flex flex-col items-start gap-2"
+	<AppFrame>
+		<div class="mx-auto flex w-full max-w-[1040px] flex-col gap-5">
+			<header class="flex flex-wrap items-start gap-3">
+				<div class="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+					<h1
+						class="m-0 text-[26px] font-semibold tracking-tight [overflow-wrap:anywhere]"
 					>
-						<p>{{ t('host.orgManage') }}</p>
-						<OpenInWebApp :path="`/orgs/${org.id}`" />
-					</div>
-					<!-- Only with the org key this client opened. -->
-					<RecoveryRequests
-						v-if="
-							manager && orgs.orgKeyHandle(org.id) !== undefined
-						"
-						:org-id="org.id"
-						:members="members"
-						:user-id="session.user!.id"
-					/>
-				</TabsContent>
-				<TabsContent value="teams">
-					<TeamList
-						:org-id="org.id"
-						:role="org.role"
-						:members="members"
-						:user-id="session.user!.id"
-						:managed="!!org.wirecloud?.managed"
-					/>
-				</TabsContent>
-				<TabsContent v-if="invites" value="invitations">
-					<InviteDialog
-						:org-id="org.id"
-						:mail="!!session.instance?.mail"
-					/>
-				</TabsContent>
-				<TabsContent value="settings">
-					<OrgSettings :org="org" @changed="refresh" />
-				</TabsContent>
-				<TabsContent v-if="manager" value="audit">
-					<AuditList :org-id="org.id" :members="members" />
-				</TabsContent>
-			</Tabs>
-		</template>
-	</main>
+						{{ org?.name ?? t('orgs.title') }}
+					</h1>
+					<p v-if="org" class="m-0 max-w-2xl text-muted">
+						{{
+							t('orgs.subtitle', {
+								role: t(`orgs.roles.${org.role}`),
+							})
+						}}
+					</p>
+				</div>
+				<Button
+					v-if="invites"
+					:leading-icon="UserPlus"
+					data-testid="invite-open"
+					@click="inviteOpen = true"
+					>{{ t('orgs.inviteTitle') }}</Button
+				>
+			</header>
+			<Alert v-if="error" status="danger">{{ error }}</Alert>
+			<Alert
+				v-if="loaded && !org"
+				status="warn"
+				data-testid="org-missing"
+				>{{ t('orgs.notFound') }}</Alert
+			>
+			<template v-if="org">
+				<Alert
+					v-if="org.status !== 'ready'"
+					status="info"
+					data-testid="org-wait"
+					>{{ t(`orgs.wait.${org.status}`) }}</Alert
+				>
+				<Alert
+					v-if="org.wirecloud?.managed"
+					status="info"
+					data-testid="org-managed"
+					>{{ t('wirecloud.managedNote') }}
+					<a
+						:href="session.instance?.wirecloudAppUrl"
+						class="text-primary underline"
+						>{{ t('wirecloud.open') }}</a
+					></Alert
+				>
+				<SuspendedOrgAlert v-if="org.wirecloud?.suspended" :org="org" />
+				<Alert
+					v-if="org.keyHeldByActive === false"
+					status="warn"
+					data-testid="org-key-unheld"
+					>{{ t('wirecloud.orgKeyUnheld') }}</Alert
+				>
+				<MembershipRecovery :org-id="org.id" />
+				<RecoveryNotice :org="org" />
+				<RotationStatus
+					:id="org.id"
+					kind="org"
+					:stale="!!org.orgKey?.stale"
+					show-error
+				/>
+				<RotationStatus
+					:id="org.id"
+					kind="membership"
+					:stale="!!org.membership.key?.stale"
+					show-error
+				/>
+				<Tabs v-model="tab" :label="org.name">
+					<TabsList>
+						<TabsTrigger value="members">{{
+							t('orgs.tabMembers')
+						}}</TabsTrigger>
+						<TabsTrigger value="teams">{{
+							t('orgs.tabTeams')
+						}}</TabsTrigger>
+						<TabsTrigger value="settings">{{
+							t('orgs.tabSettings')
+						}}</TabsTrigger>
+						<TabsTrigger v-if="manager" value="audit">{{
+							t('orgs.tabAudit')
+						}}</TabsTrigger>
+					</TabsList>
+					<TabsContent
+						value="members"
+						class="flex flex-col gap-4 pt-4"
+					>
+						<!-- Only with the org key this client opened. -->
+						<RecoveryRequests
+							v-if="
+								manager &&
+								orgs.orgKeyHandle(org.id) !== undefined
+							"
+							:org-id="org.id"
+							:members="members"
+							:user-id="session.user!.id"
+						/>
+						<MemberList
+							:org-id="org.id"
+							:role="org.role"
+							:members="members"
+							:user-id="session.user!.id"
+							:managed="session.wirecloud || desktop"
+							@changed="refresh"
+						/>
+						<InvitationList
+							v-if="invites"
+							ref="invitationList"
+							:org-id="org.id"
+							:mail="!!session.instance?.mail"
+						/>
+						<div
+							v-if="desktop && manager && !session.wirecloud"
+							class="flex flex-col items-start gap-2"
+						>
+							<p class="m-0">{{ t('host.orgManage') }}</p>
+							<OpenInWebApp :path="`/orgs/${org.id}`" />
+						</div>
+					</TabsContent>
+					<TabsContent value="teams" class="pt-4">
+						<TeamList
+							:org-id="org.id"
+							:role="org.role"
+							:members="members"
+							:user-id="session.user!.id"
+							:managed="!!org.wirecloud?.managed"
+						/>
+					</TabsContent>
+					<TabsContent value="settings" class="pt-4">
+						<OrgSettings :org="org" @changed="refresh" />
+					</TabsContent>
+					<TabsContent v-if="manager" value="audit" class="pt-4">
+						<AuditList :org-id="org.id" :members="members" />
+					</TabsContent>
+				</Tabs>
+				<InviteDialog
+					v-if="invites"
+					v-model:open="inviteOpen"
+					:org-id="org.id"
+					:mail="!!session.instance?.mail"
+					@invited="invited"
+				/>
+			</template>
+		</div>
+	</AppFrame>
 </template>

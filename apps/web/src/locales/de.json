@@ -669,7 +669,6 @@
 	"orgs": {
 		"nav": "Organisationen",
 		"title": "Organisationen",
-		"back": "Zurück",
 		"empty": "Du bist noch in keiner Organisation.",
 		"create": "Organisation anlegen",
 		"nameNote": "Der Name einer Organisation ist für den Server sichtbar. Vault-Namen bleiben verschlüsselt.",
@@ -704,10 +703,13 @@
 			"lastSeen": "Zuletzt gesehen",
 			"never": "nie",
 			"copyCommand": "Befehl kopieren",
-			"tokenHint": "Das Token gilt 24 Stunden und ist nur jetzt sichtbar. Führe diesen Befehl auf dem Rechner des Provisioners aus:",
+			"tokenHint": "Das Token gilt 24 Stunden und ist nur jetzt sichtbar.",
 			"expired": "abgelaufen",
 			"expiredHint": "Das Einrichtungs-Token ist abgelaufen. Entferne den Provisioner in der Mitgliederliste und lege ihn neu an.",
-			"done": "Fertig"
+			"done": "Fertig",
+			"intro": "Er gibt neuen Teammitgliedern den Zugriff rund um die Uhr, auch wenn kein Admin online ist.",
+			"setupTitle": "Provisioner einrichten",
+			"stepCommand": "Diesen Befehl auf eurem Server ausführen"
 		},
 		"serviceAccounts": {
 			"title": "Service-Konten",
@@ -719,7 +721,7 @@
 			"expiryHint": "Pflicht, höchstens ein Jahr. Standard: 90 Tage.",
 			"expiryInvalid": "Wähle ein Ablaufdatum zwischen morgen und in einem Jahr.",
 			"newToken": "Neues Token",
-			"tokenOnce": "Das Token ist nur jetzt sichtbar. Kopiere es und gib es dem Dienst als WIREVAULT_TOKEN.",
+			"tokenOnce": "Kopiere das Token jetzt und gib es dem Dienst als WIREVAULT_TOKEN. Danach lässt es sich nicht mehr anzeigen.",
 			"copy": "Token kopieren",
 			"done": "Fertig",
 			"notCopiedTitle": "Token nicht kopiert – wirklich schließen?",
@@ -738,13 +740,17 @@
 			"revokeBody": "Dienste mit diesem Token kommen danach nicht mehr hinein.",
 			"delete": "Löschen",
 			"deleteTitle": "Service-Konto „{name}“ löschen?",
-			"deleteBody": "Seine Tokens enden sofort, und es verliert den Zugriff auf alle Vaults."
+			"deleteBody": "Seine Tokens enden sofort, und es verliert den Zugriff auf alle Vaults.",
+			"tokenFor": "Token für {name}",
+			"expiresLabel": "Läuft ab",
+			"copied": "Kopiert",
+			"copyFailed": "Kopieren nicht möglich",
+			"active": "aktiv"
 		},
 		"remove": "Entfernen",
 		"removeTitle": "Mitglied entfernen?",
 		"removeBody": "{name} verliert den Zugriff auf alle Vaults dieser Organisation.",
 		"lastManagerVaults": "Danach hätten diese Vaults niemanden mehr, der sie verwaltet: {vaults}. Gib zuerst jemand anderem Verwaltungsrechte.",
-		"invite": "Einladen",
 		"inviteNoMail": "Dieser Server verschickt keine E-Mails. Schick den Link einer Einladung selbst an die Person.",
 		"cancelInvitation": "Zurückziehen",
 		"invitation": {
@@ -781,8 +787,7 @@
 		"deleteBody": "Das lässt sich nicht rückgängig machen. Vorher müssen alle Vaults der Organisation gelöscht sein.",
 		"notFound": "Diese Organisation gibt es nicht, oder du bist kein Mitglied.",
 		"tabMembers": "Mitglieder",
-		"tabInvitations": "Einladungen",
-		"tabSettings": "Einstellungen",
+		"tabSettings": "Richtlinien",
 		"tabAudit": "Audit-Log",
 		"auditTime": "Zeit",
 		"auditActor": "Akteur",
@@ -824,7 +829,7 @@
 		"joinTitle": "Organisation beitreten",
 		"joinSubtitle": "Du wurdest in eine Organisation eingeladen.",
 		"joinSummary": "{org} als {role} beitreten.",
-		"joinCompare": "Vergleiche nach dem Beitritt den Fingerprint des Organisationsschlüssels in den Einstellungen mit dem, den ein Admin dir über einen anderen Kanal nennt.",
+		"joinCompare": "Vergleiche den Fingerprint des Organisationsschlüssels mit dem, den dir ein Admin über einen anderen Kanal nennt.",
 		"join": "Beitreten",
 		"toRegister": "Noch kein Konto? Registrieren",
 		"wrongAccount": "Du bist als {email} angemeldet, aber die Einladung gilt für eine andere Adresse. Melde dich ab und nimm das richtige Konto.",
@@ -843,7 +848,22 @@
 		"recoveryNeededShort": "Der Zugang muss von der Organisation wiederhergestellt werden (Account-Recovery).",
 		"recoveryAsk": "Wiederherstellung anfragen",
 		"recoveryAsked": "angefragt",
-		"recoveryNoHelp": "keine Account-Recovery: bitte um eine neue Einladung"
+		"recoveryNoHelp": "keine Account-Recovery: bitte um eine neue Einladung",
+		"listSubtitle": "Mitglieder einer Organisation teilen Tresore, Vorlagen und Collections.",
+		"subtitle": "Du bist {role}. Der Name der Organisation ist für den Server sichtbar, Tresornamen bleiben verschlüsselt.",
+		"open": "Öffnen",
+		"cancel": "Abbrechen",
+		"createSubmit": "Anlegen",
+		"inviteTitle": "Mitglied einladen",
+		"inviteSend": "Einladung senden",
+		"roleHintMember": "Sieht die Tresore seiner Teams",
+		"roleHintAdmin": "Verwaltet Mitglieder, Teams und alle Tresore",
+		"invitationsTitle": "Offene Einladungen",
+		"invitationExpires": "{role}, läuft am {date} ab",
+		"memberColumn": "Mitglied",
+		"policyAccess": "Zugriff",
+		"joinTitleOrg": "{org} beitreten",
+		"copyLink": "Link kopieren"
 	},
 	"teams": {
 		"title": "Teams",
@@ -873,7 +893,10 @@
 			"waiting": "wartet auf den Team-Schlüssel"
 		},
 		"lastKeyHolder": "Danach hätten diese Teams niemanden mehr, der ihren Schlüssel öffnen kann: {teams}.",
-		"close": "Schließen"
+		"close": "Fertig",
+		"manage": "Mitglieder verwalten",
+		"view": "Ansehen",
+		"addTitle": "Mitglied hinzufügen"
 	},
 	"rotation": {
 		"pending": "Rotation ausstehend",
@@ -915,7 +938,9 @@
 		"retry": "Erneut anfragen",
 		"waitPoll": "Die Seite prüft alle 30 Sekunden.",
 		"waitLockedTitle": "Private Tresore bleiben gesperrt",
-		"waitLockedBody": "Du holst sie später mit einem alten Recovery-Code oder deinem alten Master-Passwort zurück."
+		"waitLockedBody": "Du holst sie später mit einem alten Recovery-Code oder deinem alten Master-Passwort zurück.",
+		"requestTitle": "{name} möchte das Konto wiederherstellen",
+		"requestHint": "Vergleiche zuerst den Fingerprint mit {name}, am besten am Telefon."
 	},
 	"locked": {
 		"title": "Ein Teil deiner Daten ist noch gesperrt",

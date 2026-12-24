@@ -3,6 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
+		Badge,
 		Button,
 		CopyButton,
 		Dialog,
@@ -85,8 +86,13 @@
 </script>
 
 <template>
-	<div class="flex flex-col gap-2" data-testid="provisioner">
-		<h3 class="font-semibold">{{ t('orgs.provisioner.title') }}</h3>
+	<div class="flex flex-col gap-3" data-testid="provisioner">
+		<div class="flex flex-col gap-0.5">
+			<h3 class="m-0 text-lg font-semibold tracking-tight">
+				{{ t('orgs.provisioner.title') }}
+			</h3>
+			<p class="m-0 text-muted">{{ t('orgs.provisioner.intro') }}</p>
+		</div>
 		<Alert v-if="error" status="danger" data-testid="provisioner-error">{{
 			error
 		}}</Alert>
@@ -97,14 +103,33 @@
 		/>
 
 		<Dialog :open="!!token" @update:open="$event || (token = '')">
-			<DialogContent :title="t('orgs.provisioner.title')">
-				<div class="flex flex-col gap-2">
-					<p>{{ t('orgs.provisioner.tokenHint') }}</p>
-					<code data-testid="provisioner-command">{{ command }}</code>
-					<CopyButton
-						:value="command"
-						:label="t('orgs.provisioner.copyCommand')"
-					/>
+			<DialogContent :title="t('orgs.provisioner.setupTitle')">
+				<div class="flex flex-col gap-3">
+					<p class="m-0 text-muted">
+						{{ t('orgs.provisioner.intro') }}
+					</p>
+					<p class="m-0 font-medium">
+						{{ t('orgs.provisioner.stepCommand') }}
+					</p>
+					<div
+						class="flex items-center gap-2 rounded-xl border border-line bg-bg-2 py-2 ps-3.5 pe-2"
+					>
+						<code
+							data-testid="provisioner-command"
+							class="min-w-0 flex-1 font-mono text-[13px] leading-normal [overflow-wrap:anywhere]"
+							>{{ command }}</code
+						>
+						<CopyButton
+							:value="command"
+							:label="t('orgs.provisioner.copyCommand')"
+						/>
+					</div>
+					<p class="m-0 text-sm text-muted">
+						{{ t('orgs.provisioner.tokenHint') }}
+					</p>
+					<Alert status="warn">{{
+						t('orgs.provisioner.hint')
+					}}</Alert>
 				</div>
 				<template #footer>
 					<Button @click="token = ''">{{
@@ -115,15 +140,20 @@
 		</Dialog>
 
 		<template v-if="provisioner">
-			<p data-testid="provisioner-status">
-				{{ t('orgs.provisioner.status') }}:
-				{{
+			<p
+				class="m-0 flex items-center gap-2"
+				data-testid="provisioner-status"
+			>
+				<span class="text-muted"
+					>{{ t('orgs.provisioner.status') }}:</span
+				>
+				<Badge :variant="provisioner.setUp ? 'success' : 'warn'">{{
 					provisioner.setUp
 						? t('orgs.provisioner.setUp')
 						: provisioner.setupExpired
 							? t('orgs.provisioner.expired')
 							: t('orgs.provisioner.waiting')
-				}}
+				}}</Badge>
 			</p>
 			<Alert
 				v-if="provisioner.setupExpired"
@@ -131,12 +161,16 @@
 				data-testid="provisioner-expired"
 				>{{ t('orgs.provisioner.expiredHint') }}</Alert
 			>
-			<p>
-				{{ t('orgs.provisioner.fingerprint') }}:
+			<p class="m-0 flex flex-col gap-1">
+				<span class="text-muted"
+					>{{ t('orgs.provisioner.fingerprint') }}:</span
+				>
 				<Fingerprint :public-key="provisioner.membershipPublicKey" />
 			</p>
-			<p data-testid="provisioner-seen">
-				{{ t('orgs.provisioner.lastSeen') }}:
+			<p class="m-0" data-testid="provisioner-seen">
+				<span class="text-muted"
+					>{{ t('orgs.provisioner.lastSeen') }}:</span
+				>
 				{{
 					provisioner.lastSeenAt
 						? new Date(provisioner.lastSeenAt).toLocaleString()
@@ -145,7 +179,7 @@
 			</p>
 		</template>
 		<template v-else>
-			<p>{{ t('orgs.provisioner.hint') }}</p>
+			<Alert status="warn">{{ t('orgs.provisioner.hint') }}</Alert>
 			<div>
 				<Button
 					variant="secondary"

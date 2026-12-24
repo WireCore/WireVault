@@ -88,6 +88,8 @@ async function mountList(
 			...extra,
 		},
 		global: {
+			// The team opens in a dialog: render it in place.
+			stubs: { teleport: true },
 			plugins: [
 				createI18n({
 					legacy: false,

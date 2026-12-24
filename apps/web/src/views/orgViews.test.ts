@@ -58,6 +58,11 @@ async function mountView(view: object, url: string) {
 	await router.push(url);
 	const wrapper = mount(view, {
 		global: {
+			// The create form is a dialog: render it in place.
+			stubs: {
+				AppFrame: { template: '<div><slot /></div>' },
+				teleport: true,
+			},
 			plugins: [
 				router,
 				createI18n({
@@ -217,6 +222,7 @@ test('the org list shows roles and status; creating goes to the new org', async 
 	});
 	const { wrapper, router } = await mountView(OrgsView, '/orgs');
 	expect(wrapper.find('[data-testid=org-o1]').text()).toContain('Acme');
+	await wrapper.get('[data-testid=org-new]').trigger('click');
 	await wrapper.find('[data-testid=org-name]').setValue('New one');
 	await wrapper.find('form').trigger('submit');
 	await flushPromises();
@@ -236,5 +242,5 @@ test("wirecloud mode: the org list links to WireCloud's app, not its API", async
 	const link = wrapper.get('[data-testid=orgs-managed] a');
 	expect(link.text()).toBe(en.wirecloud.open);
 	expect(link.attributes('href')).toBe('https://app.cloud.example.com');
-	expect(wrapper.find('[data-testid=org-name]').exists()).toBe(false);
+	expect(wrapper.find('[data-testid=org-new]').exists()).toBe(false);
 });

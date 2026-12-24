@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Bot, Check, Copy } from '@lucide/vue';
 	import {
 		Alert,
 		Badge,
@@ -14,6 +15,8 @@
 		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
+	import ListRow from '../ListRow.vue';
+	import { useCopy } from '../../send/useCopy';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import {
 		deleteServiceAccount,
@@ -60,6 +63,16 @@
 	// Shown once, in memory only, until the dialog closes.
 	const token = ref('');
 	const copied = ref(false);
+	const tokenExpiry = ref('');
+	const tokenAccount = ref('');
+	const {
+		state: copyState,
+		status: copyStatus,
+		copy,
+	} = useCopy(() => token.value, {
+		copied: t('orgs.serviceAccounts.copied'),
+		failed: t('orgs.serviceAccounts.copyFailed'),
+	});
 	const open = computed(() => !!form.value || !!token.value);
 	// Only a holder of the org key creates accounts and tokens.
 	const holdsOrgKey = () => !!orgs.openedOrgKey(props.orgId);
@@ -120,6 +133,8 @@
 				expiresAt
 			);
 			copied.value = false;
+			tokenExpiry.value = expiresAt.toLocaleDateString();
+			tokenAccount.value = account.name;
 			form.value = null;
 			await load();
 		});
@@ -187,6 +202,10 @@
 		});
 	}
 
+	// Active while a token is live; otherwise the state of the last one.
+	const accountState = (a: ServiceAccountDto) =>
+		a.tokens.some(live) ? 'active' : 'expired';
+
 	const live = (tok: ServiceTokenDto) =>
 		!tok.revokedAt && new Date(tok.expiresAt).getTime() > Date.now();
 	const tokenState = (tok: ServiceTokenDto) =>
@@ -200,9 +219,17 @@
 </script>
 
 <template>
-	<div class="flex flex-col gap-2" data-testid="service-accounts">
-		<h3 class="font-semibold">{{ t('orgs.serviceAccounts.title') }}</h3>
-		<p>{{ t('orgs.serviceAccounts.hint') }}</p>
+	<div class="flex flex-col gap-3" data-testid="service-accounts">
+		<div class="flex items-start gap-3">
+			<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+				<h3 class="m-0 text-lg font-semibold tracking-tight">
+					{{ t('orgs.serviceAccounts.title') }}
+				</h3>
+				<p class="m-0 text-muted">
+					{{ t('orgs.serviceAccounts.hint') }}
+				</p>
+			</div>
+		</div>
 		<Alert
 			v-if="!holdsOrgKey()"
 			status="info"
@@ -220,67 +247,77 @@
 			/>
 		</template>
 
-		<ul class="flex flex-col gap-4">
-			<li
+		<ul class="m-0 flex list-none flex-col gap-2 p-0">
+			<ListRow
 				v-for="a in accounts"
 				:key="a.id"
 				:data-testid="`sa-${a.id}`"
-				class="flex flex-col gap-2"
+				:icon="Bot"
+				:title="a.name"
 			>
-				<div class="flex flex-wrap items-center gap-2">
-					<span class="font-medium">{{ a.name }}</span>
-					<Tooltip
-						v-if="a.keyExposedAt"
-						:content="t('orgs.serviceAccounts.exposedHint')"
+				<Tooltip
+					v-if="a.keyExposedAt"
+					:content="t('orgs.serviceAccounts.exposedHint')"
+				>
+					<Badge
+						variant="warn"
+						data-testid="sa-exposed"
+						tabindex="0"
+						>{{ t('orgs.serviceAccounts.exposed') }}</Badge
 					>
-						<Badge data-testid="sa-exposed" tabindex="0">{{
-							t('orgs.serviceAccounts.exposed')
-						}}</Badge>
-					</Tooltip>
-					<Button
-						size="sm"
-						variant="secondary"
-						:disabled="busy || !holdsOrgKey() || !a.orgWrap"
-						data-testid="sa-new-token"
-						@click="start(a)"
-						>{{ t('orgs.serviceAccounts.newToken') }}</Button
-					>
-					<Button
-						size="sm"
-						variant="secondary"
-						:disabled="busy"
-						data-testid="sa-delete"
-						@click="remove(a)"
-						>{{ t('orgs.serviceAccounts.delete') }}</Button
-					>
-				</div>
-				<p v-if="!a.orgWrap" class="text-sm">
-					{{ t('orgs.serviceAccounts.noWrap') }}
-				</p>
-				<p v-if="!a.tokens.length" class="text-sm">
-					{{ t('orgs.serviceAccounts.noTokens') }}
-				</p>
-				<ul class="flex flex-col gap-1 text-sm">
-					<li
-						v-for="tok in a.tokens"
-						:key="tok.id"
-						:data-testid="`sa-token-${tok.id}`"
-						class="flex flex-wrap items-center gap-2"
-					>
-						<span>{{ tok.name || tok.id.slice(0, 8) }}</span>
-						<span>{{ tokenState(tok) }}</span>
-						<Button
-							v-if="live(tok)"
-							size="sm"
-							variant="secondary"
-							:disabled="busy"
-							data-testid="sa-revoke"
-							@click="revoke(a, tok)"
-							>{{ t('orgs.serviceAccounts.revoke') }}</Button
+				</Tooltip>
+				<Badge
+					v-else-if="a.tokens.length"
+					:variant="accountState(a) === 'active' ? 'success' : 'warn'"
+					>{{ t(`orgs.serviceAccounts.${accountState(a)}`) }}</Badge
+				>
+				<Button
+					size="sm"
+					variant="secondary"
+					:disabled="busy || !holdsOrgKey() || !a.orgWrap"
+					data-testid="sa-new-token"
+					@click="start(a)"
+					>{{ t('orgs.serviceAccounts.newToken') }}</Button
+				>
+				<Button
+					size="sm"
+					variant="secondary"
+					:disabled="busy"
+					data-testid="sa-delete"
+					@click="remove(a)"
+					>{{ t('orgs.serviceAccounts.delete') }}</Button
+				>
+				<template #after>
+					<p v-if="!a.orgWrap" class="m-0 text-sm text-muted">
+						{{ t('orgs.serviceAccounts.noWrap') }}
+					</p>
+					<p v-if="!a.tokens.length" class="m-0 text-sm text-muted">
+						{{ t('orgs.serviceAccounts.noTokens') }}
+					</p>
+					<ul class="m-0 flex list-none flex-col gap-1 p-0 text-sm">
+						<li
+							v-for="tok in a.tokens"
+							:key="tok.id"
+							:data-testid="`sa-token-${tok.id}`"
+							class="flex flex-wrap items-center gap-2"
 						>
-					</li>
-				</ul>
-			</li>
+							<span>{{ tok.name || tok.id.slice(0, 8) }}</span>
+							<span class="text-muted">{{
+								tokenState(tok)
+							}}</span>
+							<Button
+								v-if="live(tok)"
+								size="sm"
+								variant="secondary"
+								:disabled="busy"
+								data-testid="sa-revoke"
+								@click="revoke(a, tok)"
+								>{{ t('orgs.serviceAccounts.revoke') }}</Button
+							>
+						</li>
+					</ul>
+				</template>
+			</ListRow>
 		</ul>
 		<div>
 			<Button
@@ -293,17 +330,41 @@
 		</div>
 
 		<Dialog :open="open" @update:open="$event || close()">
-			<DialogContent :title="t('orgs.serviceAccounts.title')">
-				<div v-if="token" class="flex flex-col gap-2">
-					<p>{{ t('orgs.serviceAccounts.tokenOnce') }}</p>
-					<code data-testid="sa-token" class="break-all">{{
-						token
-					}}</code>
-					<CopyButton
-						:value="token"
-						:label="t('orgs.serviceAccounts.copy')"
-						@click="copied = true"
-					/>
+			<DialogContent
+				:title="
+					token
+						? t('orgs.serviceAccounts.tokenFor', {
+								name: tokenAccount,
+							})
+						: t('orgs.serviceAccounts.title')
+				"
+			>
+				<div v-if="token" class="flex flex-col gap-3">
+					<p class="m-0 text-muted">
+						{{ t('orgs.serviceAccounts.tokenOnce') }}
+					</p>
+					<div
+						class="flex items-center gap-2 rounded-xl border border-line bg-bg-2 py-2 ps-3.5 pe-2"
+					>
+						<code
+							data-testid="sa-token"
+							class="min-w-0 flex-1 font-mono text-[13px] leading-normal [overflow-wrap:anywhere]"
+							>{{ token }}</code
+						>
+						<CopyButton
+							:value="token"
+							:label="t('orgs.serviceAccounts.copy')"
+							@click="copied = true"
+						/>
+					</div>
+					<dl
+						class="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm"
+					>
+						<dt class="text-muted">
+							{{ t('orgs.serviceAccounts.expiresLabel') }}
+						</dt>
+						<dd class="m-0">{{ tokenExpiry }}</dd>
+					</dl>
 				</div>
 				<form
 					v-else
@@ -337,7 +398,7 @@
 							"
 						/>
 					</label>
-					<p class="text-sm">
+					<p class="m-0 text-sm text-muted">
 						{{ t('orgs.serviceAccounts.expiryHint') }}
 					</p>
 					<Alert
@@ -353,9 +414,33 @@
 					/>
 				</form>
 				<template #footer>
-					<Button v-if="token" data-testid="sa-done" @click="close">{{
-						t('orgs.serviceAccounts.done')
-					}}</Button>
+					<template v-if="token">
+						<Button
+							variant="outline"
+							data-testid="sa-done"
+							@click="close"
+							>{{ t('orgs.serviceAccounts.done') }}</Button
+						>
+						<Button
+							:leading-icon="
+								copyState === 'copied' ? Check : Copy
+							"
+							@click="
+								copy();
+								copied = true;
+							"
+							>{{
+								copyState === 'copied'
+									? t('orgs.serviceAccounts.copied')
+									: copyState === 'failed'
+										? t('orgs.serviceAccounts.copyFailed')
+										: t('orgs.serviceAccounts.copy')
+							}}</Button
+						>
+						<span class="sr-only" role="status">{{
+							copyStatus
+						}}</span>
+					</template>
 					<Button
 						v-else
 						:loading="busy"

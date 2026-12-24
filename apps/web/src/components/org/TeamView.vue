@@ -1,7 +1,14 @@
 <script setup lang="ts">
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button, Input, confirm } from '@wirecore/wirelayer-vue';
+	import {
+		Alert,
+		Button,
+		Dialog,
+		DialogContent,
+		Input,
+		confirm,
+	} from '@wirecore/wirelayer-vue';
 	import type { MemberDto } from '@wirevault/client/lib/orgApi';
 	import {
 		listTeamMembers,
@@ -91,66 +98,88 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-4 rounded border p-4">
-		<header class="flex items-center justify-between">
-			<h2 class="text-lg font-semibold" data-testid="team-name">
-				{{ team.kind === 'all' ? t('teams.allMembers') : team.name }}
-			</h2>
-			<Button variant="secondary" size="sm" @click="emit('close')">{{
-				t('teams.close')
-			}}</Button>
-		</header>
-		<Alert v-if="error" status="danger" data-testid="team-error">{{
-			error
-		}}</Alert>
-		<Alert v-if="!custom" status="info" data-testid="team-all-note">{{
-			t('teams.allNote')
-		}}</Alert>
-		<form
-			v-if="manager && own"
-			class="flex flex-wrap items-end gap-2"
-			data-testid="team-rename-form"
-			@submit.prevent="rename"
+	<Dialog :open="true" @update:open="$event || emit('close')">
+		<DialogContent
+			:title="team.kind === 'all' ? t('teams.allMembers') : team.name"
+			hide-title
+			size="lg"
 		>
-			<label class="flex flex-col gap-1">
-				<span class="text-sm font-medium">{{ t('teams.name') }}</span>
-				<Input v-model="name" required data-testid="team-rename-name" />
-			</label>
-			<Button
-				type="submit"
-				variant="secondary"
-				:disabled="busy || !name.trim()"
-				data-testid="team-rename"
-				>{{ t('teams.rename') }}</Button
-			>
-		</form>
-		<Button
-			v-if="manager && own"
-			type="button"
-			variant="secondary"
-			:disabled="busy"
-			data-testid="team-delete"
-			@click="remove"
-			>{{ t('teams.delete') }}</Button
-		>
-		<Button
-			v-if="own && team.isMember"
-			type="button"
-			variant="secondary"
-			:disabled="busy"
-			data-testid="team-leave"
-			@click="leave"
-			>{{ t('teams.leave') }}</Button
-		>
-		<TeamMembers
-			:members="list"
-			:candidates="candidates"
-			:editable="manager && custom"
-			:removable="team.managed ? services : undefined"
-			:user-id="userId"
-			:busy="busy"
-			@add="(id) => run(() => teams.addMember(team.id, id))"
-			@remove="(id) => run(() => teams.removeMember(team.id, id))"
-		/>
-	</section>
+			<div class="flex flex-col gap-4">
+				<h2
+					class="m-0 text-lg font-semibold tracking-tight [overflow-wrap:anywhere]"
+					data-testid="team-name"
+				>
+					{{
+						team.kind === 'all' ? t('teams.allMembers') : team.name
+					}}
+				</h2>
+				<Alert v-if="error" status="danger" data-testid="team-error">{{
+					error
+				}}</Alert>
+				<Alert
+					v-if="!custom"
+					status="info"
+					data-testid="team-all-note"
+					>{{ t('teams.allNote') }}</Alert
+				>
+				<form
+					v-if="manager && own"
+					class="flex flex-wrap items-end gap-2"
+					data-testid="team-rename-form"
+					@submit.prevent="rename"
+				>
+					<label class="flex min-w-0 flex-1 flex-col gap-1">
+						<span class="text-sm font-medium">{{
+							t('teams.name')
+						}}</span>
+						<Input
+							v-model="name"
+							required
+							data-testid="team-rename-name"
+						/>
+					</label>
+					<Button
+						type="submit"
+						variant="secondary"
+						:disabled="busy || !name.trim()"
+						data-testid="team-rename"
+						>{{ t('teams.rename') }}</Button
+					>
+				</form>
+				<TeamMembers
+					:members="list"
+					:candidates="candidates"
+					:editable="manager && custom"
+					:removable="team.managed ? services : undefined"
+					:user-id="userId"
+					:busy="busy"
+					@add="(id) => run(() => teams.addMember(team.id, id))"
+					@remove="(id) => run(() => teams.removeMember(team.id, id))"
+				/>
+			</div>
+			<template #footer>
+				<Button
+					v-if="manager && own"
+					type="button"
+					variant="outline"
+					color="danger"
+					class="me-auto"
+					:disabled="busy"
+					data-testid="team-delete"
+					@click="remove"
+					>{{ t('teams.delete') }}</Button
+				>
+				<Button
+					v-if="own && team.isMember"
+					type="button"
+					variant="outline"
+					:disabled="busy"
+					data-testid="team-leave"
+					@click="leave"
+					>{{ t('teams.leave') }}</Button
+				>
+				<Button @click="emit('close')">{{ t('teams.close') }}</Button>
+			</template>
+		</DialogContent>
+	</Dialog>
 </template>

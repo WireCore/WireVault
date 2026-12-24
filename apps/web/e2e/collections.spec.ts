@@ -233,10 +233,10 @@ test('a personal collection holds items of the private vault and of the org vaul
 });
 
 test('with exports blocked, a member cannot pick the org vault and the CSV holds only own items', async () => {
-	await openOrg(a, ORG, 'Settings');
+	await openOrg(a, ORG, 'Policies');
 	await a.getByText('Members may export org vaults').click();
 	await expect(
-		a.getByRole('checkbox', { name: 'Members may export org vaults' })
+		a.getByRole('switch', { name: 'Members may export org vaults' })
 	).not.toBeChecked();
 
 	await begin(b);

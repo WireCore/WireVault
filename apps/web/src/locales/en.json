@@ -669,7 +669,6 @@
 	"orgs": {
 		"nav": "Organisations",
 		"title": "Organisations",
-		"back": "Back",
 		"empty": "You are not a member of any organisation yet.",
 		"create": "Create organisation",
 		"nameNote": "The name of an organisation is visible to the server. Vault names stay encrypted.",
@@ -704,10 +703,13 @@
 			"lastSeen": "Last seen",
 			"never": "never",
 			"copyCommand": "Copy command",
-			"tokenHint": "The token is valid for 24 hours and is only shown now. Run this command on the machine of the provisioner:",
+			"tokenHint": "The token is valid for 24 hours and is only shown now.",
 			"expired": "expired",
 			"expiredHint": "The setup token has expired. Remove the provisioner in the member list and create it again.",
-			"done": "Done"
+			"done": "Done",
+			"intro": "It gives new team members access around the clock, even when no admin is online.",
+			"setupTitle": "Set up the provisioner",
+			"stepCommand": "Run this command on your server"
 		},
 		"serviceAccounts": {
 			"title": "Service accounts",
@@ -719,7 +721,7 @@
 			"expiryHint": "Required, at most one year. Default: 90 days.",
 			"expiryInvalid": "Pick an expiry date between tomorrow and one year from now.",
 			"newToken": "New token",
-			"tokenOnce": "The token is only shown now. Copy it and give it to the service as WIREVAULT_TOKEN.",
+			"tokenOnce": "Copy the token now and give it to the service as WIREVAULT_TOKEN. It cannot be shown again afterwards.",
 			"copy": "Copy token",
 			"done": "Done",
 			"notCopiedTitle": "Token not copied – close anyway?",
@@ -738,13 +740,17 @@
 			"revokeBody": "Services using this token can no longer sign in.",
 			"delete": "Delete",
 			"deleteTitle": "Delete service account \"{name}\"?",
-			"deleteBody": "Its tokens end at once, and it loses access to all vaults."
+			"deleteBody": "Its tokens end at once, and it loses access to all vaults.",
+			"tokenFor": "Token for {name}",
+			"expiresLabel": "Expires",
+			"copied": "Copied",
+			"copyFailed": "Copy failed",
+			"active": "active"
 		},
 		"remove": "Remove",
 		"removeTitle": "Remove member?",
 		"removeBody": "{name} loses access to all vaults of this organisation.",
 		"lastManagerVaults": "This would leave these vaults without anyone who can manage them: {vaults}. Give someone else manage access first.",
-		"invite": "Invite",
 		"inviteNoMail": "This server sends no emails. Send the link of an invitation to the person yourself.",
 		"cancelInvitation": "Withdraw",
 		"invitation": {
@@ -781,8 +787,7 @@
 		"deleteBody": "This cannot be undone. All vaults of the organisation must be deleted first.",
 		"notFound": "This organisation does not exist or you are not a member.",
 		"tabMembers": "Members",
-		"tabInvitations": "Invitations",
-		"tabSettings": "Settings",
+		"tabSettings": "Policies",
 		"tabAudit": "Audit log",
 		"auditTime": "Time",
 		"auditActor": "Actor",
@@ -824,7 +829,7 @@
 		"joinTitle": "Join an organisation",
 		"joinSubtitle": "You were invited to an organisation.",
 		"joinSummary": "Join {org} as {role}.",
-		"joinCompare": "After you join, compare the organisation key fingerprint in the settings with the one an admin tells you over another channel.",
+		"joinCompare": "Compare the fingerprint of the organisation key with the one an admin tells you over another channel.",
 		"join": "Join",
 		"toRegister": "No account yet? Register",
 		"wrongAccount": "You are signed in as {email}, but this invitation is for another address. Sign out and use the right account.",
@@ -843,7 +848,22 @@
 		"recoveryNeededShort": "Access must be restored by the organisation (account recovery).",
 		"recoveryAsk": "Ask for recovery",
 		"recoveryAsked": "asked",
-		"recoveryNoHelp": "no account recovery: ask for a new invitation"
+		"recoveryNoHelp": "no account recovery: ask for a new invitation",
+		"listSubtitle": "Members of an organisation share vaults, templates and collections.",
+		"subtitle": "You are {role}. The name of the organisation is visible to the server, vault names stay encrypted.",
+		"open": "Open",
+		"cancel": "Cancel",
+		"createSubmit": "Create",
+		"inviteTitle": "Invite member",
+		"inviteSend": "Send invitation",
+		"roleHintMember": "Sees the vaults of their teams",
+		"roleHintAdmin": "Manages members, teams and all vaults",
+		"invitationsTitle": "Open invitations",
+		"invitationExpires": "{role}, expires on {date}",
+		"memberColumn": "Member",
+		"policyAccess": "Access",
+		"joinTitleOrg": "Join {org}",
+		"copyLink": "Copy link"
 	},
 	"teams": {
 		"title": "Teams",
@@ -873,7 +893,10 @@
 			"waiting": "waiting for the team key"
 		},
 		"lastKeyHolder": "This would leave these teams without anyone who can open their key: {teams}.",
-		"close": "Close"
+		"close": "Done",
+		"manage": "Manage members",
+		"view": "View",
+		"addTitle": "Add member"
 	},
 	"rotation": {
 		"pending": "Rotation pending",
@@ -915,7 +938,9 @@
 		"retry": "Request again",
 		"waitPoll": "The page checks every 30 seconds.",
 		"waitLockedTitle": "Private vaults stay locked",
-		"waitLockedBody": "You get them back later with an old recovery code or your old master password."
+		"waitLockedBody": "You get them back later with an old recovery code or your old master password.",
+		"requestTitle": "{name} wants to recover the account",
+		"requestHint": "Compare the fingerprint with {name} first, preferably by phone."
 	},
 	"locked": {
 		"title": "Part of your data is still locked",

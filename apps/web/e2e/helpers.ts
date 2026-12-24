@@ -292,14 +292,15 @@ export async function createOrg(page: Page, name: string) {
 	await setMasterPassword(page, MASTER_PASSWORD);
 	await readCodesAndContinue(page);
 	await page.getByRole('link', { name: 'Organisations' }).click();
+	await page.getByTestId('org-new').click();
 	await page.getByTestId('org-name').fill(name);
 	await page.getByTestId('org-create').click();
 	await expect(page).toHaveURL(/\/orgs\/[^/]+$/);
-	await page.getByRole('tab', { name: 'Settings' }).click();
+	await page.getByRole('tab', { name: 'Policies' }).click();
 	await expect(
 		page.locator('[data-testid=fingerprint]:visible').first()
 	).toHaveText(/^[0-9a-f ]{39}$/);
-	return page.url().split('/').pop()!;
+	return page.url().split('/').pop()!.split('?')[0];
 }
 
 // No SMTP on the e2e server: the invitation link is shown instead of mailed.
@@ -308,7 +309,7 @@ export async function invite(
 	email: string,
 	role: 'admin' | 'member' = 'member'
 ) {
-	await page.getByRole('tab', { name: 'Invitations' }).click();
+	await page.getByTestId('invite-open').click();
 	await page.getByTestId('invite-email').fill(email);
 	await page.getByTestId('invite-role').selectOption(role);
 	await page.getByTestId('invite-submit').click();
@@ -357,18 +358,21 @@ export async function join(
 export async function openOrg(page: Page, name: string, tab?: string) {
 	await page.getByRole('link', { name: 'Organisations' }).click();
 	await page.getByRole('link', { name }).click();
-	await expect(page.getByRole('heading', { name })).toBeVisible();
+	await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 	if (tab) await page.getByRole('tab', { name: tab }).click();
 }
 export async function openTeam(page: Page, org: string, team: string) {
 	await openOrg(page, org, 'Teams');
-	await page.getByRole('button', { name: team, exact: true }).click();
+	await page
+		.locator('li[data-testid^="team-"]')
+		.filter({ hasText: team })
+		.getByRole('button')
+		.click();
 	await expect(page.getByTestId('team-name')).toHaveText(team);
 }
 // Org page, then the org list, then the vault.
 export async function backToVault(page: Page) {
-	await page.getByRole('button', { name: 'Back', exact: true }).click();
-	await page.getByRole('button', { name: 'Back', exact: true }).click();
+	await page.getByRole('link', { name: 'All items' }).click();
 }
 
 // The org data vault (templates, collections) reaches members through the
@@ -386,9 +390,7 @@ export async function allMembersKey(
 		await expect(
 			page
 				.locator('li[data-testid^="team-"]')
-				.filter({
-					has: page.getByRole('button', { name: 'All members' }),
-				})
+				.filter({ hasText: 'All members' })
 				.getByTestId('team-status')
 		).toHaveText('ready', { timeout: 2_000 });
 	}).toPass({ timeout: 90_000 });

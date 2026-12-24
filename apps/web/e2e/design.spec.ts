@@ -79,7 +79,10 @@ const overflow = (target: Page) =>
 	target.evaluate(() =>
 		[...document.querySelectorAll('body *')]
 			.filter(
-				(e) => e.getBoundingClientRect().right > window.innerWidth + 1
+				(e) =>
+					e.getBoundingClientRect().right > window.innerWidth + 1 &&
+					// A table in its own scroller is clipped, not an overflow.
+					!e.parentElement?.closest('.overflow-x-auto')
 			)
 			.slice(0, 6)
 			.map(
@@ -507,7 +510,6 @@ test('the pages of the sidebar', async () => {
 		['Notfallzugriff', 'Notfallzugriff-leer'],
 		['Einstellungen', 'Einstellungen'],
 		['Verwaltung', 'Verwaltung'],
-		['Organisationen', 'Organisationen'],
 	]) {
 		await navLink(link).click();
 		await expect(page).not.toHaveURL(/\/$/);
@@ -529,15 +531,118 @@ test('the pages of the sidebar', async () => {
 			}
 			await navLink('Alle Einträge').click();
 			await vaultLoaded(page);
-		} else if (board !== 'Organisationen') await back();
+		} else await back();
 	}
+});
+
+// The organisation screens: list, create dialog, members with an open
+// invitation, teams, policies with service account and provisioner, audit,
+// the join page of the invitation, and the 360 px checks.
+test('organisations: list, members, teams, policies, audit, invitation', async () => {
+	await navLink('Organisationen').click();
+	await page.getByTestId('org-new').click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await shot('Org-anlegen');
 	await page.getByTestId('org-name').fill('Nordlicht GmbH');
 	await page.getByTestId('org-create').click();
 	await expect(page).toHaveURL(/\/orgs\/[^/]+$/);
+	await expect(page.getByTestId(`member-${ADMIN}`)).toBeVisible();
 	await page.waitForLoadState('networkidle');
 	await shot('Organisation');
-	await page.goBack();
-	await back();
+
+	await page.getByTestId('invite-open').click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await shot('Mitglied-einladen');
+	await page.getByTestId('invite-email').fill('kim@nordlicht.example');
+	await page.getByTestId('invite-submit').click();
+	const invitation = page.getByTestId('invitation-kim@nordlicht.example');
+	await expect(invitation).toBeVisible();
+	const inviteLink = (
+		await page
+			.getByText(/\/invite\/org\//)
+			.first()
+			.innerText()
+	).trim();
+
+	await page.getByRole('tab', { name: 'Teams' }).click();
+	await page.getByTestId('team-create-name').fill('Betrieb');
+	await page.getByTestId('team-create').click();
+	await expect(page.getByTestId('team-name')).toHaveText('Betrieb');
+	await shot('Team-bearbeiten');
+	await page.getByRole('button', { name: 'Fertig', exact: true }).click();
+	await shot('Org-Teams');
+
+	await page.getByRole('tab', { name: 'Richtlinien' }).click();
+	await expect(page.getByTestId('policy-toggle')).toBeVisible();
+	await expect(page.getByTestId('sa-create')).toBeEnabled();
+	await page.getByTestId('sa-create').click();
+	await page.getByTestId('sa-name').fill('ci-runner');
+	await page.getByTestId('sa-submit').click();
+	await expect(page.getByTestId('sa-token')).toBeVisible();
+	await shot('Service-Token');
+	await page.getByRole('button', { name: 'Token kopieren' }).last().click();
+	await page.getByTestId('sa-done').click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await page.getByTestId('provisioner-create').click();
+	await expect(page.getByTestId('provisioner-command')).toBeVisible();
+	await shot('Provisioner');
+	await page.getByRole('button', { name: 'Fertig', exact: true }).click();
+	await page
+		.getByRole('tab', { name: 'Richtlinien' })
+		.scrollIntoViewIfNeeded();
+	await shot('Org-Richtlinien');
+
+	await page.getByRole('tab', { name: 'Mitglieder' }).click();
+	await page
+		.locator('[data-testid^="member-provisioner-"]')
+		.getByTestId('member-remove')
+		.click();
+	await expect(page.getByRole('alertdialog')).toBeVisible();
+	await shot('Mitglied-entfernen');
+	await page.getByRole('button', { name: 'Abbrechen' }).click();
+
+	await page.getByRole('tab', { name: 'Audit-Log' }).click();
+	await expect(page.getByTestId('audit-row').first()).toBeVisible();
+	await shot('Org-Audit');
+
+	// What the invited person sees.
+	const guest = await (
+		await context.browser()!.newContext({ locale: 'de-DE' })
+	).newPage();
+	await guest.goto(inviteLink);
+	await expect(guest.getByTestId('invite-summary')).toBeVisible();
+	await shot('Org-Einladung', ['light', 'dark'], guest);
+	await guest.context().close();
+
+	// 360 px: the page and the invite dialog fit.
+	await page.getByRole('tab', { name: 'Mitglieder' }).click();
+	await page.setViewportSize({ width: 360, height: 780 });
+	expect(await fits()).toBe(true);
+	await page.screenshot({
+		path: `${OUT}/Organisation-360-light.png`,
+		animations: 'disabled',
+	});
+	await page.getByTestId('invite-open').click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	expect(await fits()).toBe(true);
+	await page.screenshot({
+		path: `${OUT}/Mitglied-einladen-360-light.png`,
+		animations: 'disabled',
+	});
+	await page.keyboard.press('Escape');
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await page.screenshot({
+		path: `${OUT}/Organisation-360-dark.png`,
+		animations: 'disabled',
+	});
+	await page.emulateMedia({ colorScheme: 'light' });
+
+	await navLink('Organisationen').click();
+	await expect(page.getByTestId(/^org-/).first()).toBeVisible();
+	await shot('Organisationen');
+	await navLink('Alle Einträge').click();
+	await vaultLoaded(page);
 });
 
 // Sharing, Send and requests: an org vault with an item to share, Sends and
