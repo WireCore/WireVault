@@ -110,7 +110,7 @@ test('sign in with a backup code; it works once', async ({ browser }) => {
 		await p.goto('/login');
 		await submitCredentials(p, ADMIN, 'Sign in');
 		await p.getByRole('button', { name: 'Use a backup code' }).click();
-		await p.getByLabel('Backup code for signing in').fill(code);
+		await p.getByLabel('Backup code', { exact: true }).fill(code);
 		await p.getByRole('button', { name: 'Verify' }).click();
 	};
 	await signIn(page, backupCodes[0]);
