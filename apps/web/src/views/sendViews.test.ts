@@ -249,6 +249,34 @@ test('the link dialog lists what the link was made with', async () => {
 	w.unmount();
 });
 
+test('a denied clipboard says so instead of failing silently', async () => {
+	Object.assign(navigator, {
+		clipboard: {
+			writeText: vi.fn().mockRejectedValue(new Error('denied')),
+		},
+	});
+	const w = mount(LinkDialog, {
+		props: { link: 'https://v.example/s/x#k' },
+		attachTo: document.body,
+		global: {
+			plugins: [
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+		},
+	});
+	await flushPromises();
+	(
+		document.querySelector('[data-testid="send-link-copy"]') as HTMLElement
+	).click();
+	await flushPromises();
+	expect(
+		[...document.querySelectorAll('[role="status"]')].map(
+			(e) => e.textContent
+		)
+	).toContain(en.send.copyFailed);
+	w.unmount();
+});
+
 test('the public page has every text in German and English', () => {
 	expect(Object.keys(dePublic).sort()).toEqual(Object.keys(enPublic).sort());
 	expect(Object.keys(en.send).sort()).toEqual(Object.keys(de.send).sort());

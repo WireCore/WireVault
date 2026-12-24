@@ -1160,7 +1160,8 @@
 		"vaultFor": "Tresor für die Einreichungen",
 		"vaultHint": "Jede Einreichung wird dort eine Notiz, sobald du sie übernimmst.",
 		"pickFile": "Datei wählen",
-		"otherFile": "Andere Datei"
+		"otherFile": "Andere Datei",
+		"copyFailed": "Kopieren fehlgeschlagen"
 	},
 	"emergency": {
 		"nav": "Notfallzugriff",
@@ -1212,7 +1213,7 @@
 		"confirm": "Bestätigen",
 		"cancel": "Abbrechen",
 		"trustedTitle": "Für andere",
-		"trustedHint": "Personen, die dich als Vertrauensperson benannt haben.",
+		"trustedHint": "Personen, die dich benannt haben.",
 		"noTrusted": "Niemand hat dich bisher benannt.",
 		"accept": "Annehmen",
 		"decline": "Ablehnen",

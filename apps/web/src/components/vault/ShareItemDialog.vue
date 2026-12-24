@@ -250,7 +250,7 @@
 						>
 							<template #extra
 								><Fingerprint
-									class="truncate font-mono text-xs text-muted"
+									class="font-mono text-xs text-muted [overflow-wrap:anywhere]"
 									:public-key="c.key"
 							/></template>
 							<Button
@@ -296,7 +296,7 @@
 								>
 								<Fingerprint
 									v-else
-									class="truncate font-mono text-xs text-muted"
+									class="font-mono text-xs text-muted [overflow-wrap:anywhere]"
 									:public-key="grantKey(g).publicKey"
 								/>
 							</template>

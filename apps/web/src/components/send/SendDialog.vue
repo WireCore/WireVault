@@ -74,6 +74,7 @@
 		}
 		error.value = '';
 		share.value = 0;
+		const expiresAt = new Date(Date.now() + d * 86_400_000);
 		try {
 			const link = await sends.createSend(
 				{
@@ -81,16 +82,14 @@
 					...(mode.value === 'file'
 						? { file: file.value! }
 						: { text: text.value }),
-					expiresAt: new Date(Date.now() + d * 86_400_000),
+					expiresAt,
 					maxViews: views || undefined,
 					password: password.value || undefined,
 					hideSender: hideSender.value,
 				},
 				(done) => (share.value = done)
 			);
-			const until = new Date(
-				Date.now() + d * 86_400_000
-			).toLocaleDateString(locale.value);
+			const until = expiresAt.toLocaleDateString(locale.value);
 			open.value = false;
 			emit('created', link, [
 				...(title.value.trim()

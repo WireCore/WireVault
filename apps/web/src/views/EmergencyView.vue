@@ -86,7 +86,9 @@
 	};
 	// Requests in their waiting time: the banner (board Notfallzugriff).
 	const requested = computed(() =>
-		emergency.contacts.filter((c) => c.state === 'requested')
+		emergency.contacts.filter(
+			(c) => c.state === 'requested' && c.waitEndsAt
+		)
 	);
 	const kindLine = (c: { kind: EmergencyKind; waitDays: number }) =>
 		`${t(`emergency.kinds.${c.kind}`)}, ${t('emergency.days', { count: c.waitDays }, c.waitDays)}`;
