@@ -58,6 +58,7 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 import { FileUpload } from '@wirecore/wirelayer-vue';
 import ItemEditor from './ItemEditor.vue';
 import FieldView from './FieldView.vue';
+import ItemFields from '@wirevault/ui/ItemFields.vue';
 import {
 	useItemsStore,
 	type DecryptedItem,
@@ -200,6 +201,17 @@ const click = async (w: Mounted, testid: string) => {
 	await id(w, testid).trigger('click');
 	await flushPromises();
 };
+// The key field offers import or generate, one at a time.
+const pickGenerate = async (w: Mounted) => {
+	w.get<HTMLInputElement>(
+		'[data-testid="ssh-mode"] input[value="generate"]'
+	).element.click();
+	await flushPromises();
+};
+const generateKey = async (w: Mounted) => {
+	await pickGenerate(w);
+	await click(w, 'ssh-generate');
+};
 
 test('new login item shows template fields and saves via sealItem with a UUIDv7 id', async () => {
 	const w = await newEditor();
@@ -242,8 +254,11 @@ test('a multi-line secret is a text area that keeps its line breaks', async () =
 
 test('adding a custom field of each type and removing it again', async () => {
 	const w = await newEditor();
-	const select = w.get('select[data-testid="add-field-type"]');
-	const offered = select.findAll('option').map((o) => o.element.value);
+	await click(w, 'add-field');
+	const menu = () => [
+		...document.body.querySelectorAll<HTMLElement>('[role=menuitem]'),
+	];
+	const offered = menu().map((e) => e.dataset.value);
 	expect(offered).not.toContain('file');
 	expect(offered).not.toContain('passkey');
 	expect(offered).toEqual(
@@ -267,9 +282,13 @@ test('adding a custom field of each type and removing it again', async () => {
 	);
 	const count = () => w.findAll('[data-testid^="field-"]').length;
 	const before = count();
-	for (const type of offered) {
-		await select.setValue(type);
-		await click(w, 'add-field');
+	for (const [i, type] of offered.entries()) {
+		// The menu is open for the first type already.
+		if (i) await click(w, 'add-field');
+		menu()
+			.find((e) => e.dataset.value === type)!
+			.click();
+		await flushPromises();
 		expect(count()).toBe(before + 1);
 		const added = w
 			.findAll('[data-testid^="field-"]')
@@ -287,6 +306,7 @@ test('adding a custom field of each type and removing it again', async () => {
 	await click(w, 'save');
 	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
 	expect(sealed.sections[0].fields).toHaveLength(before);
+	w.unmount();
 });
 
 test('adds an extra URL field and a section, both with UUIDv7 ids', async () => {
@@ -371,14 +391,21 @@ test('ITEM_TOO_LARGE shown before any request', async () => {
 test('generator applies a password with the chosen length into the field', async () => {
 	const w = await newEditor();
 	await click(w, 'generate-password');
-	const length = document.body.querySelector<HTMLInputElement>(
-		'[data-testid="gen-length"]'
+	// The slider's thumb: End goes to the longest password.
+	const thumb = document.body.querySelector<HTMLElement>(
+		'[data-testid="gen-length"] [role=slider]'
 	)!;
-	length.value = '32';
-	length.dispatchEvent(new Event('input'));
+	thumb.focus();
+	thumb.dispatchEvent(
+		new KeyboardEvent('keydown', {
+			key: 'End',
+			bubbles: true,
+			cancelable: true,
+		})
+	);
 	await flushPromises();
 	expect(crypto.generatePassword).toHaveBeenLastCalledWith(
-		expect.objectContaining({ length: 32 })
+		expect.objectContaining({ length: 128 })
 	);
 	expect(
 		document.body.querySelector('[data-testid="gen-entropy"]')?.textContent
@@ -388,7 +415,7 @@ test('generator applies a password with the chosen length into the field', async
 		.click();
 	await flushPromises();
 	expect((id(w, 'value-password').element as HTMLInputElement).value).toBe(
-		'x'.repeat(32)
+		'x'.repeat(128)
 	);
 });
 
@@ -448,6 +475,7 @@ test('ssh generate stores the key without an "imported" notice', async () => {
 		securityKey: false,
 		sourceFormat: 'openSsh',
 	});
+	await pickGenerate(w);
 	await id(w, 'ssh-comment').setValue('c');
 	await click(w, 'ssh-generate');
 	expect(crypto.generateSshKey).toHaveBeenCalledWith('ed25519', 'c');
@@ -477,7 +505,7 @@ test('an ssh key keeps a certificate, shows what the agent makes of it, and a ne
 		securityKey: false,
 		sourceFormat: 'openSsh',
 	});
-	await click(w, 'ssh-generate');
+	await generateKey(w);
 	crypto.sshCertificate.mockResolvedValueOnce(certificate());
 	await id(w, 'ssh-certificate-input').setValue(CERT);
 	await flushPromises();
@@ -521,7 +549,7 @@ test('an ssh key keeps a certificate, shows what the agent makes of it, and a ne
 
 	// Blank: no certificate at all.
 	const blank = await newEditor('sshKey');
-	await click(blank, 'ssh-generate');
+	await generateKey(blank);
 	await id(blank, 'ssh-certificate-input').setValue(CERT);
 	await id(blank, 'ssh-certificate-input').setValue('  ');
 	expect(has(blank, 'ssh-certificate-status')).toBe(false);
@@ -532,14 +560,53 @@ test('an ssh key keeps a certificate, shows what the agent makes of it, and a ne
 
 	// Another key: the certificate goes with the old one.
 	const replaced = await newEditor('sshKey');
-	await click(replaced, 'ssh-generate');
+	await generateKey(replaced);
 	await id(replaced, 'ssh-certificate-input').setValue(CERT);
 	await click(replaced, 'ssh-replace');
-	await click(replaced, 'ssh-generate');
+	await generateKey(replaced);
 	expect(
 		(id(replaced, 'ssh-certificate-input').element as HTMLTextAreaElement)
 			.value
 	).toBe('');
+});
+
+test('the item view leaves out a section with nothing to show', async () => {
+	const w = mount(ItemFields, {
+		props: {
+			entry: {
+				id: 'i1',
+				vaultId: 'v1',
+				revision: 1,
+				deletedAt: null,
+				updatedAt: '',
+				item: {
+					type: 'apiCredential',
+					templateVersion: 1,
+					title: 'Token',
+					sections: [
+						{
+							id: 'main',
+							label: null,
+							fields: [field('token', 'concealed', 's3cret')],
+						},
+						{ id: 'env', label: 'Environment', fields: [] },
+					],
+				},
+			},
+		},
+		global: {
+			plugins: [
+				createI18n({
+					legacy: false,
+					locale: 'en',
+					messages: { en, de },
+				}),
+			],
+		},
+	});
+	await flushPromises();
+	expect(w.findAll('section')).toHaveLength(1);
+	expect(w.text()).not.toContain('Environment');
 });
 
 test('the item view shows the certificate and why the agent does not offer it', async () => {
@@ -816,8 +883,10 @@ test('totp preview keeps counting and refreshes after the period', async () => {
 		await vi.advanceTimersByTimeAsync(1000);
 		await flushPromises();
 		expect(field()).toContain('222222');
+		// The field's timer goes with it (jsdom may keep timers of its own).
+		const running = vi.getTimerCount();
 		w.unmount();
-		expect(vi.getTimerCount()).toBe(0);
+		expect(vi.getTimerCount()).toBe(running - 1);
 	} finally {
 		vi.useRealTimers();
 	}

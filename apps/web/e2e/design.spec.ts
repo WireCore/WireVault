@@ -30,6 +30,8 @@ const FIXTURES = resolve(
 const SIZES = new Map([
 	['Sicherheit', { width: 1440, height: 1200 }],
 	['Import', { width: 1440, height: 970 }],
+	['SSH-anlegen', { width: 1440, height: 920 }],
+	['Typ-Editor', { width: 1440, height: 960 }],
 ]);
 const sizeOf = (board: string) =>
 	SIZES.get(board) ?? { width: 1440, height: 900 };
@@ -162,6 +164,105 @@ test('import, then the vault with items of every imported type', async () => {
 	await shot('Identitaet');
 	await open('Memo');
 	await shot('Notiz');
+});
+
+test('new entries, the editor, history and the key export', async () => {
+	const open = async (title: string) => {
+		await page
+			.getByTestId('item-title')
+			.getByText(title, { exact: true })
+			.click();
+		await expect(page.getByTestId('item-detail')).toBeVisible();
+	};
+	// The type chooser, then an empty editor of each board's type.
+	await page.getByTestId('new-item').click();
+	await expect(page.getByTestId('type-chooser')).toBeVisible();
+	await shot('Typauswahl');
+	await page.getByTestId('type-login').click();
+	await expect(page.getByTestId('item-editor')).toBeVisible();
+	await shot('Eintrag-neu');
+	await page.getByTestId('generate-password').click();
+	await expect(page.getByTestId('gen-value')).toBeVisible();
+	await shot('Generator');
+	await page.keyboard.press('Escape');
+	await page.getByTestId('cancel').click();
+	for (const [type, board] of [
+		['note', 'Notiz-neu'],
+		['card', 'Karte-neu'],
+		['identity', 'Identitaet-neu'],
+		['apiCredential', 'API-neu'],
+		['server', 'Netzwerk-neu'],
+		['license', 'Lizenz-neu'],
+		['sshKey', 'SSH-anlegen'],
+	] as const) {
+		await page.getByTestId('new-item').click();
+		await page.getByTestId(`type-${type}`).click();
+		await expect(page.getByTestId('item-editor')).toBeVisible();
+		if (board === 'Netzwerk-neu') {
+			// The required marks show on a template; saving empty shows the error.
+			await page.getByTestId('title').fill('router-01');
+		}
+		if (board === 'SSH-anlegen') {
+			await page.getByTestId('title').fill('backup-01');
+			await page
+				.getByTestId('ssh-paste')
+				.fill(
+					[
+						'PuTTY-User-Key-File-3: ssh-ed25519',
+						'Encryption: aes256-cbc',
+					].join('\n')
+				);
+		}
+		await shot(board);
+		await page.getByTestId('cancel').click();
+		// A draft with a title asks first.
+		const sure = page.getByRole('alertdialog');
+		if (await sure.isVisible().catch(() => false))
+			await sure.getByRole('button', { name: 'Verwerfen' }).click();
+		await expect(page.getByTestId('item-editor')).toHaveCount(0);
+	}
+
+	// An API credential, saved, for its detail board.
+	await page.getByTestId('new-item').click();
+	await page.getByTestId('type-apiCredential').click();
+	await page.getByTestId('title').fill('Registry-Token CI');
+	await page.getByTestId('value-token').fill('wv-registry-token-0123456789');
+	await page.getByTestId('save').click();
+	await expect(page.getByTestId('item-detail')).toBeVisible();
+	await shot('API-Zugang');
+
+	// The editor of a login, the question when leaving it, then history.
+	await open('Mail');
+	await page.getByTestId('edit').click();
+	await expect(page.getByTestId('item-editor')).toBeVisible();
+	await shot('Eintrag-bearbeiten');
+	await page.getByTestId('value-notes').fill('Konto der Familie.');
+	await page.getByTestId('cancel').click();
+	await expect(page.getByRole('alertdialog')).toBeVisible();
+	await shot('Ungespeichert');
+	await page.getByRole('button', { name: 'Weiter bearbeiten' }).click();
+	await page.getByTestId('save').click();
+	await expect(page.getByTestId('item-detail')).toBeVisible();
+	await page.getByTestId('history').click();
+	await page.getByTestId('history-version').first().click();
+	await expect(page.getByTestId('history-restore')).toBeEnabled();
+	await shot('Verlauf');
+	await page.keyboard.press('Escape');
+
+	await open('Deploy key');
+	await page.getByTestId('ssh-export').click();
+	await expect(page.getByTestId('ssh-export-private')).toBeVisible();
+	await shot('SSH-exportieren');
+	await page.keyboard.press('Escape');
+
+	// Own types live in the settings.
+	await navLink('Einstellungen').click();
+	await page.getByTestId('template-new').click();
+	await page.getByTestId('template-name').fill('Netzwerkgerät');
+	await page.getByTestId('add-field-main').click();
+	await shot('Typ-Editor');
+	await page.getByTestId('template-cancel').click();
+	await back();
 });
 
 test('quick search with and without results', async () => {

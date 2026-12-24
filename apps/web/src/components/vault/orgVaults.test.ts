@@ -162,6 +162,10 @@ const choose = async (sel: string, value: string) => {
 	select.dispatchEvent(new Event('change', { bubbles: true }));
 	await flushPromises();
 };
+const newItem = async (type: string) => {
+	await click('[data-testid=new-item]');
+	await click(`[data-testid="type-${type}"]`);
+};
 const titles = () =>
 	qa('[data-testid=item-title]').map((e) => e.textContent.trim());
 const apiError = (code: string, body: unknown = null) =>
@@ -339,10 +343,10 @@ test('new items go to the chosen vault if it allows writing, else to a writable 
 	});
 	await mountVault();
 	await click('[data-testid=vault-v2]');
-	await choose('[data-testid=new-item]', 'note');
+	await newItem('note');
 	expect(create).toHaveBeenLastCalledWith('note', 'v2');
 	await click('[data-testid=vault-v3]');
-	await choose('[data-testid=new-item]', 'note');
+	await newItem('note');
 	expect(create).toHaveBeenLastCalledWith('note', 'v1');
 });
 

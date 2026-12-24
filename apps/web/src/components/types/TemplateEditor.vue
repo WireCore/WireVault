@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, nextTick, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Plus, Rows3, Trash2 } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -37,6 +38,10 @@
 	const { t } = useI18n();
 	const errorText = useErrorText();
 	const data = useDataStore();
+	const iconItems = [...TEMPLATE_ICONS.keys()].map((value) => ({
+		value,
+		label: t(`types.icons.${value}`),
+	}));
 
 	// A JSON round trip: plain objects the worker can receive.
 	const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -247,41 +252,37 @@
 	<article
 		ref="root"
 		data-testid="template-editor"
-		class="flex flex-col gap-4"
+		class="flex flex-col gap-5 rounded-xl border border-line bg-card p-5"
 	>
-		<Field :label="t('types.name')" :invalid="invalid.has('name')">
-			<template v-if="invalid.has('name')" #error>
-				<span data-testid="name-error">{{
-					t('types.nameInvalid')
-				}}</span>
-			</template>
-			<Input v-model="draft.name" data-testid="template-name" />
-		</Field>
+		<header class="flex flex-col gap-1">
+			<h3 class="truncate text-lg font-semibold">
+				{{ draft.name || t('types.new') }}
+			</h3>
+			<p class="text-sm text-muted">{{ t('types.editorHint') }}</p>
+		</header>
 
-		<div class="flex flex-col gap-2">
-			<span class="text-sm font-semibold">{{ t('types.icon') }}</span>
-			<div
-				class="flex flex-wrap gap-1"
-				role="group"
-				:aria-label="t('types.icon')"
-			>
-				<IconButton
-					v-for="[name, icon] in TEMPLATE_ICONS"
-					:key="name"
-					:icon="icon"
-					:label="t(`types.icons.${name}`)"
-					:variant="draft.icon === name ? 'primary' : 'text'"
-					:aria-pressed="draft.icon === name"
-					:data-testid="`template-icon-${name}`"
-					@click="draft.icon = name"
+		<div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
+			<Field :label="t('types.name')" :invalid="invalid.has('name')">
+				<template v-if="invalid.has('name')" #error>
+					<span data-testid="name-error">{{
+						t('types.nameInvalid')
+					}}</span>
+				</template>
+				<Input v-model="draft.name" data-testid="template-name" />
+			</Field>
+			<Field :label="t('types.icon')">
+				<NativeSelect
+					v-model="draft.icon"
+					data-testid="template-icon"
+					:items="iconItems"
 				/>
-			</div>
+			</Field>
 		</div>
 
 		<section
 			v-for="section in draft.sections"
 			:key="section.id"
-			class="flex flex-col gap-3 rounded border p-3"
+			class="flex flex-col gap-3"
 		>
 			<Field
 				:label="t('editor.sectionName')"
@@ -304,7 +305,7 @@
 				v-for="field in section.fields"
 				:key="field.id"
 				:data-testid="`template-field-${field.id}`"
-				class="flex flex-col gap-2 border-t pt-2"
+				class="flex flex-col gap-2 rounded-lg border border-line p-2"
 			>
 				<div class="flex flex-wrap items-end gap-2">
 					<Field
@@ -315,6 +316,7 @@
 								? t('types.duplicateLabel')
 								: undefined
 						"
+						class="min-w-40 flex-1"
 					>
 						<template v-if="invalid.has(field.id)" #error>
 							<span :data-testid="`field-error-${field.id}`">{{
@@ -326,7 +328,7 @@
 							:data-testid="`field-label-${field.id}`"
 						/>
 					</Field>
-					<Field :label="t('editor.fieldType')">
+					<Field :label="t('editor.fieldType')" class="w-40">
 						<NativeSelect
 							:model-value="field.type"
 							:items="typeItems"
@@ -336,28 +338,26 @@
 							"
 						/>
 					</Field>
-					<Button
-						variant="secondary"
-						size="sm"
-						:data-testid="`field-remove-${field.id}`"
-						@click="removeField(section, field.id)"
-						>{{ t('types.removeField') }}</Button
-					>
-				</div>
-				<div class="flex flex-wrap gap-4">
 					<Checkbox
 						v-model:checked="field.required"
 						:data-testid="`field-required-${field.id}`"
 						>{{ t('types.required') }}</Checkbox
 					>
-					<Checkbox
-						v-if="ROLES[field.type]"
-						:checked="field.role !== null"
-						:data-testid="`field-role-${field.id}`"
-						@update:checked="setRole(field, !!$event)"
-						>{{ t(`types.role.${ROLES[field.type]}`) }}</Checkbox
-					>
+					<IconButton
+						:icon="Trash2"
+						:label="t('types.removeField')"
+						variant="text"
+						:data-testid="`field-remove-${field.id}`"
+						@click="removeField(section, field.id)"
+					/>
 				</div>
+				<Checkbox
+					v-if="ROLES[field.type]"
+					:checked="field.role !== null"
+					:data-testid="`field-role-${field.id}`"
+					@update:checked="setRole(field, !!$event)"
+					>{{ t(`types.role.${ROLES[field.type]}`) }}</Checkbox
+				>
 				<Textarea
 					v-if="field.type === 'select'"
 					:model-value="
@@ -403,16 +403,20 @@
 				/>
 			</div>
 
-			<div class="flex gap-2">
+			<div class="flex flex-wrap gap-2">
 				<Button
-					variant="secondary"
+					variant="outline"
+					size="sm"
+					:leading-icon="Plus"
 					:data-testid="`add-field-${section.id}`"
 					@click="addField(section)"
 					>{{ t('editor.addField') }}</Button
 				>
 				<Button
 					v-if="draft.sections.length > 1"
-					variant="secondary"
+					variant="text"
+					size="sm"
+					color="danger"
 					:data-testid="`section-remove-${section.id}`"
 					@click="removeSection(section.id)"
 					>{{ t('types.removeSection') }}</Button
@@ -422,7 +426,9 @@
 
 		<div>
 			<Button
-				variant="secondary"
+				variant="outline"
+				size="sm"
+				:leading-icon="Rows3"
 				data-testid="add-section"
 				@click="addSection"
 				>{{ t('editor.addSection') }}</Button
@@ -432,17 +438,17 @@
 		<Alert v-if="error" status="danger" data-testid="form-error">{{
 			error
 		}}</Alert>
-		<div class="flex gap-2">
-			<Button data-testid="template-save" :loading="busy" @click="save">{{
-				t('editor.save')
-			}}</Button>
+		<div class="flex justify-end gap-2">
 			<Button
-				variant="secondary"
+				variant="text"
 				data-testid="template-cancel"
 				:disabled="busy"
 				@click="emit('cancel')"
 				>{{ t('editor.cancel') }}</Button
 			>
+			<Button data-testid="template-save" :loading="busy" @click="save">{{
+				t('editor.save')
+			}}</Button>
 		</div>
 	</article>
 </template>

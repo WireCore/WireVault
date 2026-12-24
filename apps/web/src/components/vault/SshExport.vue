@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Download } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -131,7 +132,10 @@
 			>{{ t('transfer.ssh.export') }}</Button
 		>
 		<Dialog v-model:open="open">
-			<DialogContent :title="t('transfer.ssh.title')">
+			<DialogContent
+				:title="t('transfer.ssh.title', { title })"
+				size="lg"
+			>
 				<div class="flex flex-col gap-3">
 					<Field :label="t('transfer.ssh.format')">
 						<NativeSelect
@@ -163,6 +167,12 @@
 						/>
 					</Field>
 					<Alert
+						v-if="ssh.privateKey"
+						status="warn"
+						:title="t('transfer.ssh.outsideTitle')"
+						>{{ t('transfer.ssh.outsideBody') }}</Alert
+					>
+					<Alert
 						v-if="error"
 						status="danger"
 						data-testid="ssh-export-error"
@@ -170,19 +180,27 @@
 					>
 				</div>
 				<template #footer>
-					<Button
-						variant="secondary"
-						data-testid="ssh-export-public"
-						@click="exportPublic"
-						>{{ t('transfer.ssh.exportPublic') }}</Button
-					>
-					<Button
-						v-if="ssh.privateKey"
-						:loading="busy"
-						data-testid="ssh-export-private"
-						@click="exportPrivate"
-						>{{ t('transfer.ssh.exportPrivate') }}</Button
-					>
+					<div class="flex w-full flex-wrap items-center gap-2">
+						<Button
+							variant="text"
+							data-testid="ssh-export-public"
+							@click="exportPublic"
+							>{{ t('transfer.ssh.exportPublic') }}</Button
+						>
+						<div class="ms-auto flex items-center gap-2">
+							<Button variant="text" @click="open = false">{{
+								t('organize.cancel')
+							}}</Button>
+							<Button
+								v-if="ssh.privateKey"
+								:leading-icon="Download"
+								:loading="busy"
+								data-testid="ssh-export-private"
+								@click="exportPrivate"
+								>{{ t('transfer.ssh.exportPrivate') }}</Button
+							>
+						</div>
+					</div>
 				</template>
 			</DialogContent>
 		</Dialog>

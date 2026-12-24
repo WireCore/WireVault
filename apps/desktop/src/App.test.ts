@@ -217,7 +217,7 @@ test('a 401 while unlocking ends the session: back to connecting, marked expired
 
 test.each([
 	['/', 'Sperren'],
-	['/items/i1', 'Wähle einen Eintrag'],
+	['/items/i1', 'Dein Tresor ist bereit'],
 	['/health', 'Sicherheitsbericht'],
 	['/transfer', 'Export und Import'],
 	['/orgs', 'Organisationen'],

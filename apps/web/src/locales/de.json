@@ -238,12 +238,12 @@
 		"reload": "Neu laden",
 		"cancel": "Abbrechen",
 		"history": "Verlauf",
-		"historyTitle": "Verlauf des Eintrags",
+		"historyTitle": "Verlauf von {title}",
 		"historyVersions": "Versionen",
 		"historyEmpty": "Es gibt keine älteren Versionen.",
 		"historyRevision": "Version {revision}",
-		"historyRestore": "Diese Version wiederherstellen",
-		"historyHint": "Unterschiede zwischen dieser Version und dem aktuellen Eintrag. Beim Wiederherstellen wird sie der neue aktuelle Stand; der bisherige Stand landet im Verlauf.",
+		"historyRestore": "Version {revision} wiederherstellen",
+		"historyHint": "Beim Wiederherstellen wird Version {revision} der neue Stand. Der jetzige bleibt im Verlauf.",
 		"historyNoDiff": "Diese Version ist gleich dem aktuellen Eintrag.",
 		"diffSame": "Unverändert",
 		"diffChangedParts": "Geändert: {parts}",
@@ -251,15 +251,16 @@
 		"partLabel": "Name",
 		"partType": "Typ",
 		"partSection": "Abschnitt",
-		"diffChanged": "Geändert",
 		"diffAdded": "Nicht im aktuellen Eintrag",
-		"diffRemoved": "Nur im aktuellen Eintrag",
-		"diffVersion": "Diese Version",
+		"diffRemoved": "Gab es noch nicht",
 		"diffCurrent": "Aktuell",
 		"diffTitle": "Titel",
 		"trashed": "Er zählt nicht im Sicherheitsbericht und wird nicht ausgefüllt.",
 		"trashedTitle": "Dieser Eintrag liegt im Papierkorb",
-		"more": "Mehr"
+		"more": "Mehr",
+		"historyRestoreNone": "Version wiederherstellen",
+		"historyClose": "Schließen",
+		"diffField": "Feld"
 	},
 	"settings": {
 		"title": "Einstellungen",
@@ -358,7 +359,6 @@
 		"save": "Speichern",
 		"cancel": "Abbrechen",
 		"newItem": "Neuer Eintrag",
-		"newItemType": "Eintragstyp",
 		"edit": "Bearbeiten",
 		"generate": "Erzeugen",
 		"options": "Optionen, eine pro Zeile",
@@ -371,12 +371,12 @@
 		"discardBody": "Deine Änderungen an diesem Eintrag sind nicht gespeichert.",
 		"discard": "Verwerfen",
 		"keepEditing": "Weiter bearbeiten",
-		"totpQr": "Oder ein Bild mit QR-Code wählen",
+		"totpQr": "QR-Code",
 		"totpQrNone": "In diesem Bild wurde kein QR-Code gefunden.",
 		"totpQrUnsupported": "Dieser QR-Code ist kein Einmalpasswort für einen zeitbasierten Code.",
 		"itemType": "Typ",
-		"sshPaste": "Privaten Schlüssel einfügen",
-		"sshFile": "Oder eine Schlüsseldatei wählen",
+		"sshPaste": "Oder privaten Schlüssel einfügen",
+		"sshFile": "Datei wählen",
 		"sshPassphrase": "Passphrase des Schlüssels",
 		"sshImport": "Schlüssel importieren",
 		"sshKind": "Schlüsseltyp",
@@ -426,7 +426,6 @@
 			"FILE_INVALID_TYPE": "Dieser Dateityp wird nicht akzeptiert.",
 			"TOO_MANY_FILES": "Wähle nur eine Datei."
 		},
-		"changeType": "Typ ändern",
 		"required": "Pflichtfeld",
 		"requiredMissing": "Füll die Pflichtfelder aus: {fields}",
 		"match": "URL-Abgleich",
@@ -435,7 +434,19 @@
 			"host": "Nur dieser Host",
 			"regex": "Regulärer Ausdruck (ganze URL)",
 			"never": "Nie ausfüllen"
-		}
+		},
+		"vault": "Tresor",
+		"unsaved": "Nicht gespeichert",
+		"titleExample": "Zum Beispiel GitHub",
+		"totpPlaceholder": "Geheimnis oder otpauth-Link",
+		"markdownHint": "Überschriften, Listen und Fettdruck gehen mit Markdown.",
+		"discardBodyNamed": "Deine Änderungen an „{title}“ sind nicht gespeichert.",
+		"sshMode": "Schlüssel",
+		"sshModeImport": "Importieren",
+		"sshModeGenerate": "Neu erzeugen",
+		"sshDrop": "Schlüsseldatei hierher ziehen",
+		"sshFormats": "OpenSSH, PEM, PKCS#8, PuTTY PPK, DSA",
+		"sshPassphraseNote": "Im Tresor liegt der Schlüssel ohne Passphrase, dafür mit deinem Tresor verschlüsselt."
 	},
 	"sshCertificate": {
 		"validUntil": "Zertifikat gültig bis {date}",
@@ -602,7 +613,7 @@
 		},
 		"ssh": {
 			"export": "Schlüssel exportieren",
-			"title": "SSH-Schlüssel exportieren",
+			"title": "{title} exportieren",
 			"format": "Format",
 			"formats": {
 				"openssh": "OpenSSH",
@@ -616,7 +627,9 @@
 			"exportPublic": "Öffentlichen Schlüssel exportieren",
 			"exportPrivate": "Privaten Schlüssel exportieren",
 			"confirmTitle": "Privaten Schlüssel exportieren?",
-			"confirmBody": "Die Datei enthält deinen privaten Schlüssel. Ohne Passphrase kann jeder, der die Datei bekommt, den Schlüssel benutzen. Bewahre sie sicher auf."
+			"confirmBody": "Die Datei enthält deinen privaten Schlüssel. Ohne Passphrase kann jeder, der die Datei bekommt, den Schlüssel benutzen. Bewahre sie sicher auf.",
+			"outsideTitle": "Die Datei liegt außerhalb des Tresors",
+			"outsideBody": "Lösche sie, sobald du sie nicht mehr brauchst."
 		},
 		"leave": {
 			"title": "Ein Import läuft noch",
@@ -957,7 +970,7 @@
 			"file-text": "Dokument"
 		},
 		"fieldLabel": "Beschriftung",
-		"required": "Pflichtfeld",
+		"required": "Pflicht",
 		"default": "Standardwert",
 		"role": {
 			"username": "Ist der Benutzername",
@@ -972,7 +985,8 @@
 		"duplicateLabel": "Ein anderes Feld heißt genauso.",
 		"invalid": "Dieser Typ hat zu viele Teile: höchstens 20 Abschnitte und 100 Felder.",
 		"tooLarge": "Dieser Typ ist zu groß: Ein Standardwert hat höchstens 65.536 Zeichen, der ganze Typ höchstens 192 KiB.",
-		"conflict": "Jemand hat diesen Typ inzwischen geändert. Er wurde neu geladen: öffne ihn erneut."
+		"conflict": "Jemand hat diesen Typ inzwischen geändert. Er wurde neu geladen: öffne ihn erneut.",
+		"editorHint": "Neue Felder erscheinen in allen Einträgen dieses Typs. Entfernte Felder bleiben dort als eigene Felder erhalten."
 	},
 	"collections": {
 		"title": "Collections",
@@ -1310,5 +1324,27 @@
 	},
 	"connect": {
 		"note": "Du siehst die Sitzung in den Einstellungen und kannst sie dort beenden. Ohne Master-Passwort öffnet sie keine Daten."
+	},
+	"typeChooser": {
+		"search": "Typ suchen",
+		"own": "Eigene Vorlagen",
+		"ofOrg": "Vorlagen von {org}",
+		"fields": "{count} Feld | {count} Felder",
+		"create": "Eigenen Typ anlegen",
+		"none": "Kein Typ gefunden.",
+		"hints": {
+			"login": "Benutzername, Passwort, Webseite, Einmalpasswort",
+			"note": "Freier Text",
+			"card": "Nummer, Ablaufdatum, Sicherheitscode",
+			"identity": "Name, Adresse, Kontakt",
+			"sshKey": "Erzeugen oder importieren, auch PuTTY",
+			"apiCredential": "Token und Umgebungsvariablen",
+			"server": "Host, Port, Benutzername, Passwort",
+			"database": "Datenbank, Host, Zugang",
+			"wifi": "Netzwerkname, Passwort, QR-Code",
+			"license": "Produkt, Lizenzschlüssel, Gültigkeit",
+			"certificate": "Zertifikat, Schlüssel, Kette",
+			"kubeconfig": "Kontext und Konfigurationsdatei"
+		}
 	}
 }

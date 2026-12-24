@@ -61,26 +61,28 @@
 </script>
 
 <template>
-	<section
-		v-for="section in item.sections"
-		:key="section.id"
-		class="flex flex-col gap-2"
-	>
-		<h3 v-if="sectionLabel(section)" class="text-sm font-semibold">
-			{{ sectionLabel(section) }}
-		</h3>
-		<div
-			class="divide-y divide-line overflow-hidden rounded-lg border border-line"
-		>
-			<template v-for="field in shown(section)" :key="field.id">
-				<slot name="field" :field="field" :label="fieldLabel(field)">
-					<FieldView
+	<template v-for="section in item.sections" :key="section.id">
+		<section v-if="shown(section).length" class="flex flex-col gap-2">
+			<h3 v-if="sectionLabel(section)" class="text-sm font-semibold">
+				{{ sectionLabel(section) }}
+			</h3>
+			<div
+				class="divide-y divide-line overflow-hidden rounded-lg border border-line"
+			>
+				<template v-for="field in shown(section)" :key="field.id">
+					<slot
+						name="field"
 						:field="field"
 						:label="fieldLabel(field)"
-						@copied="emit('copied')"
-					/>
-				</slot>
-			</template>
-		</div>
-	</section>
+					>
+						<FieldView
+							:field="field"
+							:label="fieldLabel(field)"
+							@copied="emit('copied')"
+						/>
+					</slot>
+				</template>
+			</div>
+		</section>
+	</template>
 </template>

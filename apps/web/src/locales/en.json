@@ -238,12 +238,12 @@
 		"reload": "Reload",
 		"cancel": "Cancel",
 		"history": "History",
-		"historyTitle": "Item history",
+		"historyTitle": "History of {title}",
 		"historyVersions": "Versions",
 		"historyEmpty": "There are no older versions.",
 		"historyRevision": "Version {revision}",
-		"historyRestore": "Restore this version",
-		"historyHint": "Differences between this version and the current item. Restoring saves it as the new current version; the current one goes into the history.",
+		"historyRestore": "Restore version {revision}",
+		"historyHint": "Restoring makes version {revision} the new current state. The current one stays in the history.",
 		"historyNoDiff": "This version is the same as the current item.",
 		"diffSame": "Unchanged",
 		"diffChangedParts": "Changed: {parts}",
@@ -251,15 +251,16 @@
 		"partLabel": "name",
 		"partType": "type",
 		"partSection": "section",
-		"diffChanged": "Changed",
 		"diffAdded": "Not in the current item",
-		"diffRemoved": "Only in the current item",
-		"diffVersion": "This version",
+		"diffRemoved": "Did not exist yet",
 		"diffCurrent": "Current",
 		"diffTitle": "Title",
 		"trashed": "It does not count in the security report and is not filled in.",
 		"trashedTitle": "This item is in the trash",
-		"more": "More"
+		"more": "More",
+		"historyRestoreNone": "Restore version",
+		"historyClose": "Close",
+		"diffField": "Field"
 	},
 	"settings": {
 		"title": "Settings",
@@ -358,7 +359,6 @@
 		"save": "Save",
 		"cancel": "Cancel",
 		"newItem": "New item",
-		"newItemType": "Item type",
 		"edit": "Edit",
 		"generate": "Generate",
 		"options": "Options, one per line",
@@ -371,12 +371,12 @@
 		"discardBody": "Your changes to this item are not saved.",
 		"discard": "Discard",
 		"keepEditing": "Keep editing",
-		"totpQr": "Or choose an image with a QR code",
+		"totpQr": "QR code",
 		"totpQrNone": "No QR code found in this image.",
 		"totpQrUnsupported": "This QR code is not a one-time password for a time-based code.",
 		"itemType": "Type",
-		"sshPaste": "Paste a private key",
-		"sshFile": "Or choose a key file",
+		"sshPaste": "Or paste a private key",
+		"sshFile": "Choose file",
 		"sshPassphrase": "Passphrase of the key",
 		"sshImport": "Import key",
 		"sshKind": "Key type",
@@ -426,7 +426,6 @@
 			"FILE_INVALID_TYPE": "This file type is not accepted.",
 			"TOO_MANY_FILES": "Choose one file only."
 		},
-		"changeType": "Change type",
 		"required": "Required",
 		"requiredMissing": "Fill in the required fields: {fields}",
 		"match": "URL matching",
@@ -435,7 +434,19 @@
 			"host": "This host only",
 			"regex": "Regular expression (whole URL)",
 			"never": "Never fill"
-		}
+		},
+		"vault": "Vault",
+		"unsaved": "Not saved",
+		"titleExample": "For example GitHub",
+		"totpPlaceholder": "Secret or otpauth link",
+		"markdownHint": "Headings, lists and bold text work with Markdown.",
+		"discardBodyNamed": "Your changes to “{title}” are not saved.",
+		"sshMode": "Key",
+		"sshModeImport": "Import",
+		"sshModeGenerate": "Generate new",
+		"sshDrop": "Drop a key file here",
+		"sshFormats": "OpenSSH, PEM, PKCS#8, PuTTY PPK, DSA",
+		"sshPassphraseNote": "In the vault the key is stored without its passphrase, encrypted with your vault instead."
 	},
 	"sshCertificate": {
 		"validUntil": "Certificate valid until {date}",
@@ -602,7 +613,7 @@
 		},
 		"ssh": {
 			"export": "Export key",
-			"title": "Export SSH key",
+			"title": "Export {title}",
 			"format": "Format",
 			"formats": {
 				"openssh": "OpenSSH",
@@ -616,7 +627,9 @@
 			"exportPublic": "Export public key",
 			"exportPrivate": "Export private key",
 			"confirmTitle": "Export the private key?",
-			"confirmBody": "The file holds your private key. Without a passphrase everyone who gets the file can use the key. Store it somewhere safe."
+			"confirmBody": "The file holds your private key. Without a passphrase everyone who gets the file can use the key. Store it somewhere safe.",
+			"outsideTitle": "The file lies outside the vault",
+			"outsideBody": "Delete it as soon as you no longer need it."
 		},
 		"leave": {
 			"title": "An import is still running",
@@ -972,7 +985,8 @@
 		"duplicateLabel": "Another field has the same name.",
 		"invalid": "This type has too many parts: at most 20 sections and 100 fields.",
 		"tooLarge": "This type is too large: a default has at most 65,536 characters, the whole type at most 192 KiB.",
-		"conflict": "Someone changed this type meanwhile. It was reloaded: open it again."
+		"conflict": "Someone changed this type meanwhile. It was reloaded: open it again.",
+		"editorHint": "New fields appear in all items of this type. Removed fields stay there as fields of their own."
 	},
 	"collections": {
 		"title": "Collections",
@@ -1310,5 +1324,27 @@
 	},
 	"connect": {
 		"note": "You see the session in the settings and can end it there. Without the master password it opens no data."
+	},
+	"typeChooser": {
+		"search": "Search types",
+		"own": "Your templates",
+		"ofOrg": "Templates of {org}",
+		"fields": "{count} field | {count} fields",
+		"create": "Create a type",
+		"none": "No type found.",
+		"hints": {
+			"login": "Username, password, website, one-time password",
+			"note": "Free text",
+			"card": "Number, expiry date, security code",
+			"identity": "Name, address, contact",
+			"sshKey": "Generate or import, PuTTY too",
+			"apiCredential": "Token and environment variables",
+			"server": "Host, port, username, password",
+			"database": "Database, host, access",
+			"wifi": "Network name, password, QR code",
+			"license": "Product, license key, validity",
+			"certificate": "Certificate, key, chain",
+			"kubeconfig": "Context and config file"
+		}
 	}
 }

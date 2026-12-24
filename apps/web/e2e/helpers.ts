@@ -249,9 +249,39 @@ export async function begin(page: Page, password = MASTER_PASSWORD) {
 	await page.goto('/');
 	await unlock(page, password);
 }
+const BUILTIN_TYPES = [
+	'login',
+	'note',
+	'card',
+	'identity',
+	'sshKey',
+	'apiCredential',
+	'server',
+	'database',
+	'wifi',
+	'license',
+	'certificate',
+	'kubeconfig',
+];
 export async function newItem(page: Page, type: string, title: string) {
-	await page.getByTestId('new-item').selectOption(type);
+	await page.getByTestId('new-item').click();
+	// A built-in type by its key, an own or org type by its name.
+	if (BUILTIN_TYPES.includes(type))
+		await page.getByTestId(`type-${type}`).click();
+	else
+		await page
+			.getByTestId('type-chooser')
+			.getByRole('button', { name: type })
+			.click();
 	await page.getByTestId('title').fill(title);
+}
+// The SSH key field offers import or generate, one at a time.
+export async function generateSshKey(page: Page) {
+	await page
+		.getByTestId('ssh-mode')
+		.getByText('Generate new', { exact: true })
+		.click();
+	await page.getByTestId('ssh-generate').click();
 }
 // The "more" menu of the open entry.
 export async function moveToTrash(page: Page) {

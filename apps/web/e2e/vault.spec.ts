@@ -7,6 +7,7 @@ import {
 	begin,
 	link,
 	moveToTrash,
+	generateSshKey,
 	newItem,
 	quietStart,
 	readCodesAndContinue,
@@ -208,7 +209,7 @@ test('folder, tag and favorite filters', async () => {
 test('ssh key generate (ed25519) shows a SHA256 fingerprint', async () => {
 	await begin(page);
 	await newItem(page, 'sshKey', 'Deploy-Key');
-	await page.getByTestId('ssh-generate').click();
+	await generateSshKey(page);
 	await expect(page.getByText(/Fingerprint: SHA256:/)).toBeVisible();
 	await save(page);
 	await expect(page.getByTestId('field-key')).toContainText('ssh-ed25519');
