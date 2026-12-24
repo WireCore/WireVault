@@ -2,12 +2,29 @@
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
+		Ellipsis,
+		History,
+		Library,
+		Pencil,
+		Star,
+		Trash2,
+		Undo2,
+		Users,
+	} from '@lucide/vue';
+	import {
 		Alert,
+		Badge,
 		Button,
+		Dialog,
+		DialogContent,
+		IconButton,
+		Menu,
 		NativeSelect,
 		TagsInput,
 		confirm,
+		type MenuEntry,
 	} from '@wirecore/wirelayer-vue';
+	import { useDataStore } from '@wirevault/client/stores/data';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
 		useItemsStore,
@@ -18,6 +35,7 @@
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldView from './FieldView.vue';
 	import HistoryDialog from './HistoryDialog.vue';
+	import ItemAvatar from './ItemAvatar.vue';
 	import RotationStatus from './RotationStatus.vue';
 	import ShareItemDialog from './ShareItemDialog.vue';
 	import SharedOrigin from './SharedOrigin.vue';
@@ -62,6 +80,7 @@
 			!vault.value.suspended
 	);
 	const error = ref('');
+	const collectionsOpen = ref(false);
 	const historyOpen = ref(false);
 	const shareOpen = ref(false);
 
@@ -87,6 +106,42 @@
 		if (sure) await run(() => items.purge(props.entry.id));
 	};
 
+	// Collections the item can be assigned to (CollectionAssign hides
+	// the ones it may not change).
+	const data = useDataStore();
+	const hasCollections = computed(
+		() =>
+			data.collections({ kind: 'user' }).length > 0 ||
+			(!!vault.value?.orgId &&
+				data.collections({ kind: 'org', orgId: vault.value.orgId })
+					.length > 0)
+	);
+	const menu = computed<MenuEntry[]>(() => [
+		...(!shared.value && hasCollections.value
+			? [
+					{
+						value: 'collections',
+						label: t('collections.assign'),
+						icon: Library,
+					},
+				]
+			: []),
+		...(writable.value && !shared.value
+			? [
+					{
+						value: 'trash',
+						label: t('organize.moveToTrash'),
+						icon: Trash2,
+						danger: true,
+					},
+				]
+			: []),
+	]);
+	function more(value: string) {
+		if (value === 'collections') collectionsOpen.value = true;
+		else void run(() => items.trash(props.entry.id));
+	}
+
 	const { typeName } = useTypeLabels(
 		() => props.entry.item.type,
 		() => props.entry.vaultId
@@ -94,102 +149,124 @@
 </script>
 
 <template>
-	<article data-testid="item-detail" class="flex flex-col gap-4 p-2">
-		<header>
-			<h2 class="text-xl font-semibold">
-				{{ entry.item.title || t('vault.untitled') }}
-			</h2>
-			<p class="text-sm">{{ typeName }}</p>
-			<div class="mt-2 flex flex-wrap gap-2">
+	<article data-testid="item-detail" class="flex flex-col gap-4">
+		<header class="flex flex-wrap items-center gap-3">
+			<ItemAvatar
+				:type="entry.item.type"
+				:title="entry.item.title"
+				size="lg"
+			/>
+			<div class="min-w-0 grow">
+				<h2
+					class="truncate text-xl font-semibold tracking-tight"
+					:title="entry.item.title"
+				>
+					{{ entry.item.title || t('vault.untitled') }}
+				</h2>
+				<p class="truncate text-sm text-muted">
+					{{
+						vault
+							? t('vault.typeIn', {
+									type: typeName,
+									vault: vault.name,
+								})
+							: typeName
+					}}
+				</p>
+			</div>
+			<Badge v-if="!writable && !entry.deletedAt" variant="soft">{{
+				t('vault.roles.read')
+			}}</Badge>
+			<div class="flex flex-wrap items-center gap-1">
 				<template v-if="!entry.deletedAt">
-					<Button
-						v-if="writable"
-						variant="secondary"
-						data-testid="edit"
-						@click="emit('edit')"
-						>{{ t('editor.edit') }}</Button
-					>
-					<!-- Shared with me: the current version only (BAUPLAN 6.3). -->
-					<Button
+					<IconButton
 						v-if="!shared"
-						variant="secondary"
-						data-testid="history"
-						@click="historyOpen = true"
-						>{{ t('organize.history') }}</Button
-					>
+						variant="text"
+						:icon="Star"
+						:icon-props="
+							meta.favorite ? { fill: 'currentColor' } : {}
+						"
+						:label="t('organize.favorite')"
+						data-testid="item-favorite"
+						:aria-pressed="meta.favorite"
+						@click="setMeta({ favorite: !meta.favorite })"
+					/>
 					<Button
 						v-if="canShare"
 						variant="secondary"
+						:leading-icon="Users"
 						data-testid="item-share"
 						@click="shareOpen = true"
 						>{{ t('itemShare.button') }}</Button
 					>
 					<Button
-						v-if="writable && !shared"
+						v-if="writable"
 						variant="secondary"
-						data-testid="trash"
-						@click="run(() => items.trash(entry.id))"
-						>{{ t('organize.moveToTrash') }}</Button
+						:leading-icon="Pencil"
+						data-testid="edit"
+						@click="emit('edit')"
+						>{{ t('editor.edit') }}</Button
 					>
+					<!-- Shared with me: the current version only (BAUPLAN 6.3). -->
+					<IconButton
+						v-if="!shared"
+						variant="text"
+						:icon="History"
+						:label="t('organize.history')"
+						data-testid="history"
+						@click="historyOpen = true"
+					/>
+					<Menu
+						v-if="menu.length"
+						:items="menu"
+						placement="bottom-end"
+						@select="more"
+					>
+						<IconButton
+							variant="text"
+							:icon="Ellipsis"
+							:label="t('organize.more')"
+							data-testid="item-more"
+						/>
+					</Menu>
 				</template>
 				<template v-else-if="writable && !shared">
 					<Button
 						variant="secondary"
+						:leading-icon="Undo2"
 						data-testid="restore"
 						@click="run(() => items.restore(entry.id))"
 						>{{ t('organize.restore') }}</Button
 					>
 					<Button
-						variant="secondary"
+						variant="danger"
+						:leading-icon="Trash2"
 						data-testid="purge"
 						@click="purge"
 						>{{ t('organize.purge') }}</Button
 					>
 				</template>
 			</div>
-			<RotationStatus
-				v-if="vault?.role === 'manage'"
-				:id="entry.id"
-				kind="item"
-				:stale="items.staleItems.has(entry.id)"
-				show-error
-			/>
 		</header>
+		<RotationStatus
+			v-if="vault?.role === 'manage'"
+			:id="entry.id"
+			kind="item"
+			:stale="items.staleItems.has(entry.id)"
+			show-error
+		/>
 		<SharedOrigin v-if="shared" :id="entry.id" />
 		<Alert v-if="error" status="danger" data-testid="organize-error">{{
 			error
 		}}</Alert>
-		<p v-if="entry.deletedAt">{{ t('organize.trashed') }}</p>
-		<section v-else-if="!shared" class="flex flex-col gap-2">
-			<div class="flex flex-wrap items-center gap-2">
-				<NativeSelect
-					data-testid="item-folder"
-					:model-value="folderId"
-					:items="folders"
-					:placeholder="t('organize.noFolder')"
-					:aria-label="t('organize.folder')"
-					@update:model-value="
-						(id: string) => setMeta({ folderId: id || null })
-					"
-				/>
-				<Button
-					variant="secondary"
-					data-testid="item-favorite"
-					:aria-pressed="meta.favorite"
-					@click="setMeta({ favorite: !meta.favorite })"
-					>{{ t('organize.favorite') }}</Button
-				>
-			</div>
-			<TagsInput
-				:model-value="meta.tags"
-				:suggestions="allTags"
-				open-on-focus
-				:placeholder="t('organize.tagsPlaceholder')"
-				:aria-label="t('organize.tags')"
-				@update:model-value="(tags: string[]) => setMeta({ tags })"
-			/>
-			<CollectionAssign :entry="entry" />
-		</section>
+		<Alert v-if="entry.deletedAt" status="info"
+			><strong>{{ t('organize.trashedTitle') }}</strong>
+			{{ t('organize.trashed') }}</Alert
+		>
+		<Alert v-else-if="vault?.role === 'read' && !shared" status="info"
+			><strong>{{ t('vault.readOnlyTitle') }}</strong>
+			{{ t('vault.readOnlyBody') }}</Alert
+		>
 		<ItemFields :entry="entry">
 			<template #field="{ field, label }">
 				<FieldView
@@ -206,6 +283,27 @@
 			:entry="entry"
 			:writable="writable && !entry.deletedAt"
 		/>
+		<section v-if="!entry.deletedAt && !shared" class="flex flex-col gap-2">
+			<NativeSelect
+				data-testid="item-folder"
+				class="max-w-64"
+				:model-value="folderId"
+				:items="folders"
+				:placeholder="t('organize.noFolder')"
+				:aria-label="t('organize.folder')"
+				@update:model-value="
+					(id: string) => setMeta({ folderId: id || null })
+				"
+			/>
+			<TagsInput
+				:model-value="meta.tags"
+				:suggestions="allTags"
+				open-on-focus
+				:placeholder="t('organize.tagsPlaceholder')"
+				:aria-label="t('organize.tags')"
+				@update:model-value="(tags: string[]) => setMeta({ tags })"
+			/>
+		</section>
 		<HistoryDialog
 			v-if="!entry.deletedAt"
 			v-model:open="historyOpen"
@@ -216,5 +314,19 @@
 			v-model:open="shareOpen"
 			:entry="entry"
 		/>
+		<Dialog v-model:open="collectionsOpen">
+			<DialogContent
+				:title="
+					t('collections.assignTitle', {
+						title: entry.item.title || t('vault.untitled'),
+					})
+				"
+			>
+				<CollectionAssign :entry="entry" />
+				<p class="mt-3 text-sm text-muted">
+					{{ t('collections.assignHint') }}
+				</p>
+			</DialogContent>
+		</Dialog>
 	</article>
 </template>

@@ -52,6 +52,7 @@ async function mountOrg(role: string, stale = false, extra: object = {}) {
 		routes: [
 			{ path: '/orgs', name: 'orgs', component: OrgView },
 			{ path: '/orgs/:orgId', name: 'org', component: OrgView },
+			{ path: '/transfer', name: 'transfer', component: OrgView },
 		],
 	});
 	await router.push('/orgs/o1');

@@ -171,7 +171,7 @@ test('A creates an org vault with an item and gives B read; B sees the item and 
 	await row(b, ITEM).click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
 	await expect(b.getByTestId('edit')).toHaveCount(0);
-	await expect(b.getByTestId('trash')).toHaveCount(0);
+	await expect(b.getByTestId('item-more')).toHaveCount(0);
 	await expect(b.getByTestId('vault-share')).toHaveCount(0);
 	await shot(b, 'org-read-only');
 });

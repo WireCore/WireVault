@@ -253,6 +253,11 @@ export async function newItem(page: Page, type: string, title: string) {
 	await page.getByTestId('new-item').selectOption(type);
 	await page.getByTestId('title').fill(title);
 }
+// The "more" menu of the open entry.
+export async function moveToTrash(page: Page) {
+	await page.getByTestId('item-more').click();
+	await page.getByRole('menuitem', { name: 'Move to trash' }).click();
+}
 export async function save(page: Page) {
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('item-detail')).toBeVisible();

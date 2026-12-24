@@ -8,9 +8,12 @@
 		useRoute,
 		useRouter,
 	} from 'vue-router';
+	import { Trash2, Users, Vault } from '@lucide/vue';
 	import {
 		Alert,
+		Badge,
 		Button,
+		EmptyState,
 		Input,
 		NativeSelect,
 		confirm,
@@ -46,6 +49,7 @@
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 
 	const { t } = useI18n();
@@ -53,6 +57,7 @@
 	const router = useRouter();
 	const items = useItemsStore();
 	const vault = useVaultStore();
+	const orgs = useOrgsStore();
 
 	// The sidebar's filter; back to all items when the page is left.
 	const nav = useNavStore();
@@ -137,6 +142,10 @@
 		!chosen.value.suspended
 			? chosen.value
 			: undefined
+	);
+
+	const chosenOrg = computed(
+		() => orgs.orgs.find((o) => o.id === chosen.value?.orgId)?.name ?? ''
 	);
 
 	const entries = computed(() =>
@@ -282,6 +291,44 @@
 			: undefined
 	);
 
+	// The list's title: what the filter shows.
+	const heading = computed(() => {
+		const f = filter.value;
+		switch (f.kind) {
+			case 'all':
+			case 'favorites':
+			case 'shared':
+			case 'trash':
+				return t(
+					`vault.filter${f.kind[0].toUpperCase()}${f.kind.slice(1)}`
+				);
+			case 'vault':
+				return chosen.value?.name ?? '';
+			case 'folder':
+				return folder.value?.name ?? '';
+			case 'collection':
+				return collection.value?.def.name ?? '';
+			case 'type':
+				return (
+					typeItems.value.find((i) => i.value === f.value)?.label ??
+					f.value
+				);
+			default:
+				return f.value;
+		}
+	});
+	// Nothing in the vault yet (not while searching or after a failed load).
+	const welcome = computed(
+		() =>
+			loaded.value &&
+			!error.value &&
+			filter.value.kind === 'all' &&
+			!query.value.trim() &&
+			!entries.value.length &&
+			!unreadable.value.length &&
+			!editing.value
+	);
+
 	async function folderAction(action: 'new' | 'rename' | 'move' | 'delete') {
 		actionError.value = '';
 		partial.value = false;
@@ -396,8 +443,8 @@
 </script>
 
 <template>
-	<AppFrame>
-		<Alert v-if="error" status="danger">
+	<AppFrame flush>
+		<Alert v-if="error" status="danger" class="m-4">
 			{{ t('vault.loadFailed') }}
 			<Button
 				variant="secondary"
@@ -407,7 +454,12 @@
 				>{{ t('vault.retry') }}</Button
 			>
 		</Alert>
-		<Alert v-if="actionError" status="danger" data-testid="action-error">
+		<Alert
+			v-if="actionError"
+			status="danger"
+			class="m-4"
+			data-testid="action-error"
+		>
 			{{ actionError }}
 			<Button
 				v-if="partial"
@@ -420,137 +472,238 @@
 		</Alert>
 		<LockedVaults class="px-4 pt-4" />
 		<MembershipRecovery class="mx-4 mt-4" />
-		<WireCloudNotices v-if="items.wirecloud" class="px-4 pt-4" />
-		<div
-			class="grid gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
-			:data-loaded="loaded"
-		>
-			<section class="flex flex-col gap-3">
-				<div
-					v-if="chosen"
-					data-testid="vault-bar"
-					class="flex flex-col gap-2"
+		<WireCloudNotices v-if="items.wirecloud" />
+		<div :data-loaded="loaded">
+			<div
+				class="grid min-w-0 lg:min-h-[calc(100dvh-3.5rem)] lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]"
+			>
+				<section
+					class="flex min-w-0 flex-col gap-3 pb-3 lg:border-e lg:border-line"
 				>
-					<div class="flex flex-wrap items-center gap-2">
-						<h2 class="font-semibold">{{ chosen.name }}</h2>
-						<span class="text-sm"
-							>({{
+					<div
+						class="flex h-[52px] items-center justify-between gap-2 ps-4 pe-2"
+					>
+						<div class="flex min-w-0 items-baseline gap-2">
+							<h1
+								class="truncate text-base font-semibold tracking-tight"
+								:title="heading"
+							>
+								{{ heading }}
+							</h1>
+							<span class="font-mono text-xs text-muted">{{
+								entries.length
+							}}</span>
+						</div>
+						<NativeSelect
+							v-model="sort"
+							data-testid="sort"
+							class="w-40 shrink-0"
+							:items="sortItems"
+							:aria-label="t('vault.sortBy')"
+						/>
+					</div>
+					<div
+						v-if="chosen"
+						data-testid="vault-bar"
+						class="flex flex-col gap-2 px-4"
+					>
+						<div class="flex flex-wrap items-center gap-2">
+							<Badge variant="soft">{{
 								t(`vault.roles.${chosen.role as 'read'}`)
-							}})</span
+							}}</Badge>
+							<span
+								v-if="chosenOrg"
+								class="min-w-0 truncate text-sm text-muted"
+								:title="chosenOrg"
+								>{{
+									t('vault.ownedBy', { org: chosenOrg })
+								}}</span
+							>
+							<template v-if="managed">
+								<Button
+									variant="secondary"
+									size="sm"
+									:leading-icon="Users"
+									data-testid="vault-share"
+									@click="shareOpen = true"
+									>{{ t('vault.share.button') }}</Button
+								>
+								<Button
+									variant="text"
+									size="sm"
+									data-testid="vault-rename"
+									@click="
+										vaultDialog = {
+											mode: 'rename',
+											open: true,
+										}
+									"
+									>{{ t('vault.rename') }}</Button
+								>
+								<Button
+									variant="text"
+									size="sm"
+									data-testid="vault-delete"
+									@click="deleteVault"
+									>{{ t('organize.deleteConfirm') }}</Button
+								>
+							</template>
+						</div>
+						<RotationStatus
+							:id="chosen.id"
+							kind="vault"
+							:stale="chosen.keyStale"
+							:rotating="!!chosen.rotating"
+							show-error
+						/>
+						<Alert
+							v-if="chosen.rotating"
+							status="info"
+							data-testid="vault-rotating"
+							>{{ t('vault.rotatingNote') }}</Alert
 						>
-						<template v-if="managed">
+						<Alert
+							v-if="chosen.keyStale"
+							status="warn"
+							data-testid="vault-stale"
+							><strong>{{
+								t('vault.rotationRecommended')
+							}}</strong>
+							{{ t('vault.rotationBody') }}</Alert
+						>
+					</div>
+					<div class="flex flex-wrap items-center gap-2 px-4">
+						<Input
+							v-model="query"
+							type="search"
+							:aria-label="t('vault.search')"
+							:placeholder="t('vault.search')"
+							class="min-w-0 basis-40 grow"
+						/>
+						<NativeSelect
+							v-model="newType"
+							data-testid="new-item"
+							class="min-w-0 basis-40 grow"
+							:disabled="!target"
+							:items="typeItems"
+							:placeholder="t('editor.newItem')"
+							:aria-label="t('editor.newItemType')"
+							@update:model-value="startNew"
+						/>
+					</div>
+					<div
+						v-if="
+							filter.kind === 'trash' &&
+							(purgeable || unreadable.length)
+						"
+						class="px-4"
+					>
+						<Button
+							variant="secondary"
+							:leading-icon="Trash2"
+							data-testid="empty-trash"
+							@click="emptyTrash"
+							>{{ t('organize.emptyTrash') }}</Button
+						>
+					</div>
+					<EmptyState
+						v-if="!welcome && !entries.length && !unreadable.length"
+						size="sm"
+						:title="
+							folder && !query.trim()
+								? t('vault.folderEmptyTitle')
+								: t('vault.empty')
+						"
+						:description="
+							folder && !query.trim()
+								? t('vault.folderEmptyBody')
+								: undefined
+						"
+						:heading-level="2"
+					>
+						<template v-if="folder && !query.trim()" #actions>
 							<Button
 								variant="secondary"
 								size="sm"
-								data-testid="vault-share"
-								@click="shareOpen = true"
-								>{{ t('vault.share.button') }}</Button
-							>
-							<Button
-								variant="secondary"
-								size="sm"
-								data-testid="vault-rename"
-								@click="
-									vaultDialog = { mode: 'rename', open: true }
-								"
-								>{{ t('vault.rename') }}</Button
-							>
-							<Button
-								variant="secondary"
-								size="sm"
-								data-testid="vault-delete"
-								@click="deleteVault"
-								>{{ t('organize.deleteConfirm') }}</Button
+								data-testid="show-all"
+								@click="filter = { kind: 'all' }"
+								>{{ t('vault.showAll') }}</Button
 							>
 						</template>
+					</EmptyState>
+					<div v-if="selectable" class="px-4">
+						<BulkBar ref="bulk" :ids="pickedVisible" />
 					</div>
-					<RotationStatus
-						:id="chosen.id"
-						kind="vault"
-						:stale="chosen.keyStale"
-						:rotating="!!chosen.rotating"
-						show-error
+					<ItemList
+						:picked="selectable ? pickedVisible : undefined"
+						:entries="entries"
+						:unreadable="unreadable"
+						:trashed="filter.kind === 'trash'"
+						:selected="selected?.id"
+						:origin="filter.kind === 'shared'"
+						@update:picked="picked = $event"
+						@trash="unreadableAction('trash', $event)"
+						@purge="unreadableAction('purge', $event)"
 					/>
-					<Alert
-						v-if="chosen.rotating"
-						status="info"
-						data-testid="vault-rotating"
-						>{{ t('vault.rotatingNote') }}</Alert
+				</section>
+				<section class="min-w-0 p-4 lg:p-6">
+					<ItemEditor
+						v-if="editing"
+						ref="editor"
+						:key="editing.id"
+						:entry="editing"
+						@saved="saved"
+						@cancel="editing = null"
+					/>
+					<ItemDetail
+						v-else-if="selected"
+						:key="selected.id"
+						:entry="selected"
+						@copied="used"
+						@edit="editing = selected"
+					/>
+					<EmptyState
+						v-else-if="welcome"
+						:title="t('vault.welcomeTitle')"
+						:description="t('vault.welcomeBody')"
+						:icon="Vault"
+						:heading-level="2"
+						class="mx-auto my-16 max-w-xl"
+						data-testid="vault-welcome"
 					>
-					<Alert
-						v-if="chosen.keyStale"
-						status="warn"
-						data-testid="vault-stale"
-						><strong>{{ t('vault.rotationRecommended') }}</strong>
-						{{ t('vault.rotationBody') }}</Alert
-					>
-				</div>
-				<div class="flex gap-2">
-					<Input
-						v-model="query"
-						type="search"
-						:aria-label="t('vault.search')"
-						:placeholder="t('vault.search')"
-						class="grow"
-					/>
-					<NativeSelect
-						v-model="newType"
-						data-testid="new-item"
-						:disabled="!target"
-						:items="typeItems"
-						:placeholder="t('editor.newItem')"
-						:aria-label="t('editor.newItemType')"
-						@update:model-value="startNew"
-					/>
-					<NativeSelect
-						v-model="sort"
-						data-testid="sort"
-						:items="sortItems"
-						:aria-label="t('vault.sortBy')"
-					/>
-				</div>
-				<Button
-					v-if="
-						filter.kind === 'trash' &&
-						(purgeable || unreadable.length)
-					"
-					variant="secondary"
-					data-testid="empty-trash"
-					@click="emptyTrash"
-					>{{ t('organize.emptyTrash') }}</Button
-				>
-				<p v-if="!entries.length && !unreadable.length">
-					{{ t('vault.empty') }}
-				</p>
-				<BulkBar v-if="selectable" ref="bulk" :ids="pickedVisible" />
-				<ItemList
-					:picked="selectable ? pickedVisible : undefined"
-					:entries="entries"
-					:unreadable="unreadable"
-					:trashed="filter.kind === 'trash'"
-					:selected="selected?.id"
-					:origin="filter.kind === 'shared'"
-					@update:picked="picked = $event"
-					@trash="unreadableAction('trash', $event)"
-					@purge="unreadableAction('purge', $event)"
-				/>
-			</section>
-			<ItemEditor
-				v-if="editing"
-				ref="editor"
-				:key="editing.id"
-				:entry="editing"
-				@saved="saved"
-				@cancel="editing = null"
-			/>
-			<ItemDetail
-				v-else-if="selected"
-				:key="selected.id"
-				:entry="selected"
-				@copied="used"
-				@edit="editing = selected"
-			/>
-			<p v-else>{{ t('vault.pickItem') }}</p>
+						<template #actions>
+							<div class="flex flex-wrap justify-center gap-2">
+								<Button as-child variant="secondary">
+									<RouterLink
+										:to="{ name: 'transfer' }"
+										data-testid="welcome-import"
+										>{{
+											t('vault.welcomeImport')
+										}}</RouterLink
+									>
+								</Button>
+								<Button
+									variant="primary"
+									:disabled="!target"
+									data-testid="welcome-new"
+									@click="startNew('login')"
+									>{{ t('vault.welcomeNew') }}</Button
+								>
+								<Button as-child variant="secondary">
+									<RouterLink
+										:to="{ name: 'connect-extension' }"
+										data-testid="welcome-extension"
+										>{{
+											t('vault.welcomeExtension')
+										}}</RouterLink
+									>
+								</Button>
+							</div>
+						</template>
+					</EmptyState>
+					<p v-else class="text-muted">{{ t('vault.pickItem') }}</p>
+				</section>
+			</div>
 		</div>
 		<VaultDialog
 			v-model:open="vaultDialog.open"

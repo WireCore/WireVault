@@ -11,6 +11,7 @@ import {
 	begin,
 	link,
 	list,
+	moveToTrash,
 	newItem,
 	readCodesAndContinue,
 	row,
@@ -136,7 +137,7 @@ test('encrypted export holds items, trash, history, folder, tag and favorite', a
 
 	await newItem(admin, 'note', TRASHED);
 	await save(admin);
-	await admin.getByTestId('trash').click();
+	await moveToTrash(admin);
 	await expect(row(admin, TRASHED)).toHaveCount(0);
 
 	await toTransfer(admin);

@@ -6,6 +6,7 @@ import {
 	MASTER_PASSWORD,
 	begin,
 	link,
+	moveToTrash,
 	newItem,
 	quietStart,
 	readCodesAndContinue,
@@ -127,7 +128,7 @@ test('trash, restore, purge; history restore', async () => {
 	await link(page, 'All items').click();
 
 	await row(page, 'Trash-Me').click();
-	await page.getByTestId('trash').click();
+	await moveToTrash(page);
 	await expect(row(page, 'Trash-Me')).toHaveCount(0);
 	await link(page, 'Trash').click();
 	await row(page, 'Trash-Me').click();
@@ -138,7 +139,7 @@ test('trash, restore, purge; history restore', async () => {
 	await expect(row(page, 'Trash-Me')).toBeVisible();
 
 	await row(page, 'Trash-Me').click();
-	await page.getByTestId('trash').click();
+	await moveToTrash(page);
 	await link(page, 'Trash').click();
 	await row(page, 'Trash-Me').click();
 	await page.getByTestId('purge').click();
