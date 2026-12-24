@@ -25,7 +25,7 @@
 		members: MemberDto[];
 		userId: string;
 	}>();
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const errorText = useOrgErrorText();
 	const vault = useVaultStore();
 	const recovery = useRecoveryStore();
@@ -86,6 +86,9 @@
 
 <template>
 	<section class="flex flex-col gap-2" data-testid="recovery-requests">
+		<h2 class="m-0 text-lg font-semibold tracking-tight">
+			{{ t('recovery.requestsTitle') }}
+		</h2>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 		<ReauthPrompt
 			v-if="pending"
@@ -99,8 +102,8 @@
 				data-testid="recovery-request"
 				:icon="ShieldAlert"
 				:title="t('recovery.requestTitle', { name: r.name })"
-				:subtitle="`${r.email}, ${t('recovery.requestedAt')} ${new Date(r.createdAt).toLocaleString()}`"
-				class="border-warn/40 bg-warn/10"
+				:subtitle="`${r.email}, ${t('recovery.requestedAt')} ${new Date(r.createdAt).toLocaleString(locale)}`"
+				class="border-warn/40! bg-warn/10"
 			>
 				<template #extra>
 					<span class="text-[13px] text-muted">{{

@@ -6,7 +6,6 @@
 		Alert,
 		Badge,
 		Button,
-		CopyButton,
 		DatePicker,
 		Dialog,
 		DialogContent,
@@ -140,6 +139,12 @@
 		});
 	};
 
+	// Only a successful write counts as copied (a denied clipboard does not).
+	async function copyToken() {
+		await copy();
+		if (copyState.value === 'copied') copied.value = true;
+	}
+
 	async function close() {
 		if (
 			token.value &&
@@ -202,9 +207,13 @@
 		});
 	}
 
-	// Active while a token is live; otherwise the state of the last one.
+	// Active while a token is live; all revoked, or else expired.
 	const accountState = (a: ServiceAccountDto) =>
-		a.tokens.some(live) ? 'active' : 'expired';
+		a.tokens.some(live)
+			? 'active'
+			: a.tokens.every((tok) => tok.revokedAt)
+				? 'revoked'
+				: 'expired';
 
 	const live = (tok: ServiceTokenDto) =>
 		!tok.revokedAt && new Date(tok.expiresAt).getTime() > Date.now();
@@ -220,15 +229,13 @@
 
 <template>
 	<div class="flex flex-col gap-3" data-testid="service-accounts">
-		<div class="flex items-start gap-3">
-			<div class="flex min-w-0 flex-1 flex-col gap-0.5">
-				<h3 class="m-0 text-lg font-semibold tracking-tight">
-					{{ t('orgs.serviceAccounts.title') }}
-				</h3>
-				<p class="m-0 text-muted">
-					{{ t('orgs.serviceAccounts.hint') }}
-				</p>
-			</div>
+		<div class="flex min-w-0 flex-col gap-0.5">
+			<h2 class="m-0 text-lg font-semibold tracking-tight">
+				{{ t('orgs.serviceAccounts.title') }}
+			</h2>
+			<p class="m-0 text-muted">
+				{{ t('orgs.serviceAccounts.hint') }}
+			</p>
 		</div>
 		<Alert
 			v-if="!holdsOrgKey()"
@@ -351,11 +358,6 @@
 							class="min-w-0 flex-1 font-mono text-[13px] leading-normal [overflow-wrap:anywhere]"
 							>{{ token }}</code
 						>
-						<CopyButton
-							:value="token"
-							:label="t('orgs.serviceAccounts.copy')"
-							@click="copied = true"
-						/>
 					</div>
 					<dl
 						class="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm"
@@ -425,10 +427,7 @@
 							:leading-icon="
 								copyState === 'copied' ? Check : Copy
 							"
-							@click="
-								copy();
-								copied = true;
-							"
+							@click="copyToken"
 							>{{
 								copyState === 'copied'
 									? t('orgs.serviceAccounts.copied')

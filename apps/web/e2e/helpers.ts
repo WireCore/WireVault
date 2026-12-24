@@ -366,7 +366,7 @@ export async function openTeam(page: Page, org: string, team: string) {
 	await page
 		.locator('li[data-testid^="team-"]')
 		.filter({ hasText: team })
-		.getByRole('button')
+		.getByTestId(/^team-open-/)
 		.click();
 	await expect(page.getByTestId('team-name')).toHaveText(team);
 }

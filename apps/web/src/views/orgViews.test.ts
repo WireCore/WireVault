@@ -230,6 +230,24 @@ test('the org list shows roles and status; creating goes to the new org', async 
 	expect(router.currentRoute.value.path).toBe('/orgs/o9');
 });
 
+test('a failed create shows its error inside the dialog and keeps it open', async () => {
+	useSessionStore().user = { id: 'u', email: 'me@x.y' };
+	const orgs = useOrgsStore();
+	orgs.createOrg = vi.fn().mockRejectedValue(new Error('boom'));
+	Object.defineProperty(orgs, 'orgs', { value: [] });
+	const { wrapper } = await mountView(OrgsView, '/orgs');
+	await wrapper.get('[data-testid=org-new]').trigger('click');
+	await wrapper.find('[data-testid=org-name]').setValue('New one');
+	await wrapper.find('form').trigger('submit');
+	await flushPromises();
+	expect(wrapper.find('form').exists()).toBe(true);
+	expect(
+		wrapper
+			.find('form')
+			.element.parentElement?.querySelector('[role=alert]')
+	).not.toBeNull();
+});
+
 test("wirecloud mode: the org list links to WireCloud's app, not its API", async () => {
 	useSessionStore().instance = {
 		authMode: 'wirecloud',

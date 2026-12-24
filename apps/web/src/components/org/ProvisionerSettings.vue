@@ -88,9 +88,9 @@
 <template>
 	<div class="flex flex-col gap-3" data-testid="provisioner">
 		<div class="flex flex-col gap-0.5">
-			<h3 class="m-0 text-lg font-semibold tracking-tight">
+			<h2 class="m-0 text-lg font-semibold tracking-tight">
 				{{ t('orgs.provisioner.title') }}
-			</h3>
+			</h2>
 			<p class="m-0 text-muted">{{ t('orgs.provisioner.intro') }}</p>
 		</div>
 		<Alert v-if="error" status="danger" data-testid="provisioner-error">{{

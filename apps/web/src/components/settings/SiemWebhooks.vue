@@ -114,9 +114,9 @@
 
 <template>
 	<section class="flex flex-col gap-3" data-testid="webhooks">
-		<h3 class="m-0 text-lg font-semibold tracking-tight">
+		<h2 class="m-0 text-lg font-semibold tracking-tight">
 			{{ t('webhooks.title') }}
-		</h3>
+		</h2>
 		<p>
 			{{
 				t('webhooks.hint', {
