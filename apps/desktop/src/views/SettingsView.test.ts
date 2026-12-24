@@ -111,7 +111,7 @@ test('auto-lock: 15 minutes by default, 1 to 240 or only on quit, stored per acc
 test('close to tray: says when the app keeps running in the tray', async () => {
 	const page = await mountView();
 	expect(page.text()).toContain(
-		'läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder die Zusammenarbeit mit der Browser-Extension an ist'
+		'läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder „Gemeinsam entsperren“ für die Browser-Extension an ist'
 	);
 	page.unmount();
 });

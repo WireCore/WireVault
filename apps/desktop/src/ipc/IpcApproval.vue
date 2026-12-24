@@ -116,6 +116,8 @@
 			...what,
 		];
 	});
+	// "304718" as "304 718"; display only.
+	const grouped = (code: string) => code.replace(/^(\d{3})(\d{3})$/, '$1 $2');
 	const path = computed(
 		() => ipc.request?.process.path ?? t('agent.unknown')
 	);
@@ -150,9 +152,11 @@
 						></template
 					>
 					<template #value-code="{ item }"
-						><span class="font-mono text-base tracking-wider">{{
-							item.value
-						}}</span></template
+						><span
+							class="font-mono text-base tracking-wider"
+							:aria-label="String(item.value)"
+							>{{ grouped(String(item.value)) }}</span
+						></template
 					>
 				</Descriptions>
 				<div class="flex flex-col gap-2">
@@ -163,7 +167,7 @@
 						>{{ t('agent.validFor') }}</span
 					>
 					<div
-						role="group"
+						:role="kind ? undefined : 'group'"
 						:aria-labelledby="kind ? undefined : 'ipc-valid'"
 						class="flex flex-wrap gap-2"
 					>

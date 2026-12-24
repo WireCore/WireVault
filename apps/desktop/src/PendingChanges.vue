@@ -1,9 +1,7 @@
 <script setup lang="ts">
-	import { watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Banner, Button } from '@wirecore/wirelayer-vue';
 	import { useItemsStore } from '@wirevault/client/stores/items';
-	import { offline } from './offline';
 
 	/// Offline edits that wait for the server, and edits that were merged with
 	/// a change made elsewhere. Decrypted titles live in the store's memory
@@ -11,11 +9,6 @@
 	const i18n = useI18n();
 	const { t } = i18n;
 	const items = useItemsStore();
-
-	// Back online: what waits goes out.
-	watch(offline, (now, before) => {
-		if (before && !now) void items.flushPending();
-	});
 
 	const title = (id: string) =>
 		items.items.get(id)?.item.title || t('pending.untitled');
@@ -38,7 +31,7 @@
 <template>
 	<div
 		v-if="items.pending.length || items.conflicts.size"
-		class="mx-auto flex w-full max-w-[1040px] flex-col gap-3 px-4 pt-3"
+		class="flex flex-col gap-2"
 	>
 		<section
 			v-if="items.pending.length"
@@ -53,7 +46,7 @@
 						}}
 					</h2>
 					<p class="m-0 text-[13px] text-muted">
-						{{ t('pending.hint') }}
+						{{ t('pending.hint', items.pending.length) }}
 					</p>
 				</div>
 				<Button

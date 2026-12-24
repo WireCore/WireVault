@@ -1,7 +1,7 @@
 {
 	"desktop": {
 		"disconnect": "Disconnect",
-		"offline": "Offline: you see the last synced state.",
+		"offline": "Offline: you see the last synced state and can keep editing.",
 		"updateAvailable": "WireVault {version} is here. The vault is locked for the restart.",
 		"reminder": {
 			"title": "WireVault",
@@ -109,7 +109,7 @@
 		},
 		"tray": {
 			"title": "Close to tray",
-			"text": "When you close the window, WireVault keeps running in the tray while the SSH agent, the desktop integration or the work with the browser extension is on. Otherwise the app quits. In the tray you open, lock or quit it."
+			"text": "When you close the window, WireVault keeps running in the tray while the SSH agent, the desktop integration or \"Unlock together\" for the browser extension is on. Otherwise the app quits. In the tray you open, lock or quit it."
 		},
 		"updates": {
 			"title": "Updates",
@@ -148,13 +148,13 @@
 		"switchBody": "The account connected before has changes the server does not have yet. If you keep them, they go out when you connect that account again. They are never sent with the new account.",
 		"discard": "Discard",
 		"keep": "Keep",
-		"hint": "They go out as soon as the server is reachable.",
+		"hint": "It goes out as soon as the server is reachable. | They go out as soon as the server is reachable.",
 		"conflictTitle": "\"{title}\" was merged",
 		"conflictBody": "Changed on both sides: {fields}. Your version applies, the other one is in the history."
 	},
 	"agent": {
 		"title": "Allow the SSH signature?",
-		"text": "Only allow it if you just started the login yourself.",
+		"text": "Only allow it if you just started the login or signature yourself.",
 		"key": "Key",
 		"fingerprint": "Fingerprint",
 		"process": "Program",
@@ -175,7 +175,7 @@
 		"item": "Item",
 		"field": "Field",
 		"untilLockList": "“Until locked” covers lists by this program until the vault locks.",
-		"untilLockRead": "“Until locked” covers fields of this item that this program reads, until the vault locks. Other items ask again.",
+		"untilLockRead": "\"Until locked\" applies only to this item and this program.",
 		"browser": "Browser",
 		"code": "Code",
 		"pairTitle": "Pair the browser extension?",
