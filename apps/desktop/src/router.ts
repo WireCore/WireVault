@@ -96,12 +96,16 @@ export function createDesktopRouter(
 	);
 
 	// The web stores read the account from the session store. The app's
-	// session cannot ask /api/auth for the email: the id is all it knows.
+	// session cannot ask /api/auth for the email: the id is all it knows. The
+	// server's host stands in for the name (unlock screen, account menu).
 	watch(
 		() => session.userId,
 		(id) => {
 			const store = useSessionStore();
-			store.user = id ? { id, email: '' } : null;
+			const host = session.server ? new URL(session.server).host : '';
+			store.user = id
+				? { id, email: '', ...(host && { name: host }) }
+				: null;
 			if (id)
 				void apiFetch<Instance>('/api/v1/instance')
 					.then((instance) => (store.instance = instance))

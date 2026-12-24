@@ -15,6 +15,7 @@
 		setTrust,
 	} from '../ipc/extension';
 	import { session } from '../session';
+	import SettingsCard from '@web/components/settings/SettingsCard.vue';
 
 	// "Mit der Browser-Extension zusammenarbeiten": pairing, unlocking the
 	// extension from the app, and how an unlock is approved.
@@ -26,11 +27,13 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-3">
-		<h2 class="text-lg font-semibold">
-			{{ t('desktopSettings.extension.title') }}
-		</h2>
-		<p>{{ t('desktopSettings.extension.text') }}</p>
+	<SettingsCard
+		:title="t('desktopSettings.extension.title')"
+		:hint="t('desktopSettings.extension.hint')"
+	>
+		<p class="m-0 text-sm text-muted">
+			{{ t('desktopSettings.extension.text') }}
+		</p>
 		<Alert
 			v-if="session.noKeystore"
 			status="warn"
@@ -66,10 +69,10 @@
 					t('desktopSettings.extension.trust')
 				}}</RadioGroupItem>
 			</RadioGroup>
-			<p class="text-sm">
+			<p class="m-0 text-sm text-muted">
 				{{ t('desktopSettings.extension.trustNote') }}
 			</p>
-			<h3 class="font-medium">
+			<h3 class="m-0 font-semibold">
 				{{ t('desktopSettings.extension.paired') }}
 			</h3>
 			<p
@@ -78,14 +81,17 @@
 			>
 				{{ t('desktopSettings.extension.none') }}
 			</p>
-			<ul class="flex flex-col gap-1">
+			<ul class="m-0 flex list-none flex-col gap-2 p-0">
 				<li
 					v-for="pairing in extension.settings.pairings"
 					:key="pairing.id"
-					class="flex items-center justify-between gap-2"
+					class="flex items-center justify-between gap-2 rounded-xl border border-line px-3 py-2.5"
 					data-testid="extension-pairing"
 				>
-					<span>{{ pairing.label }}</span>
+					<span
+						class="min-w-0 font-semibold [overflow-wrap:anywhere]"
+						>{{ pairing.label }}</span
+					>
 					<Button
 						variant="secondary"
 						data-testid="extension-unpair"
@@ -95,5 +101,5 @@
 				</li>
 			</ul>
 		</template>
-	</section>
+	</SettingsCard>
 </template>

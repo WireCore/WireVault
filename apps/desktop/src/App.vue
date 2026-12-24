@@ -1,7 +1,8 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
 	import {
-		Alert,
+		Banner,
+		Button,
 		ConfirmDialog,
 		LocaleProvider,
 		Toaster,
@@ -13,7 +14,7 @@
 	import ConnectView from './views/ConnectView.vue';
 	import { offline } from './offline';
 	import { session } from './session';
-	import { updates } from './updates';
+	import { installUpdate, updates } from './updates';
 
 	const { locale, t } = useI18n();
 </script>
@@ -23,19 +24,28 @@
 		<ConnectView v-if="session.state !== 'connected'" />
 		<template v-else>
 			<RecoveryBanner />
-			<Alert v-if="offline" status="warn" data-testid="offline">{{
+			<Banner v-if="offline" variant="warn" data-testid="offline">{{
 				t('desktop.offline')
-			}}</Alert>
-			<Alert
+			}}</Banner>
+			<Banner
 				v-if="updates.status?.update"
-				status="info"
+				variant="info"
 				data-testid="update-notice"
-				>{{
+			>
+				{{
 					t('desktop.updateAvailable', {
 						version: updates.status.update.version,
 					})
-				}}</Alert
-			>
+				}}
+				<template #actions>
+					<Button
+						size="sm"
+						:loading="updates.installing"
+						@click="installUpdate"
+						>{{ t('desktopSettings.updates.install') }}</Button
+					>
+				</template>
+			</Banner>
 			<PendingChanges />
 			<RouterView />
 		</template>

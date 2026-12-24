@@ -1,9 +1,8 @@
 {
 	"desktop": {
-		"subtitle": "Desktop app",
 		"disconnect": "Disconnect",
 		"offline": "Offline: you see the last synced state.",
-		"updateAvailable": "WireVault {version} is available. Install it in the settings under \"Updates\".",
+		"updateAvailable": "WireVault {version} is here. The vault is locked for the restart.",
 		"reminder": {
 			"title": "WireVault",
 			"expiring": "{count} entry expires soon or has expired | {count} entries expire soon or have expired",
@@ -14,8 +13,7 @@
 		"server": "Server address",
 		"serverHint": "The address of your WireVault, e.g. https://vault.example.com",
 		"start": "Connect in the browser",
-		"hint": "Your browser opens the web app. Sign in there and confirm \"Connect desktop app\".",
-		"waiting": "Waiting for the confirmation in the browser …",
+		"waiting": "Waiting for the confirmation in the browser",
 		"cancel": "Cancel",
 		"insecure": "The connection to {server} is not encrypted. Use http only in your own network.",
 		"expired": "The session for {server} has ended. Connect again.",
@@ -26,7 +24,9 @@
 			"timeout": "The time ran out. Start connecting again.",
 			"browser": "The browser could not be opened.",
 			"failed": "Connecting failed. Try again."
-		}
+		},
+		"title": "Connect to your server",
+		"subtitle": "You sign in in the browser and confirm \"Connect desktop app\" there."
 	},
 	"desktopSettings": {
 		"server": {
@@ -35,7 +35,8 @@
 			"account": "Account ID",
 			"accountHint": "You change the master password, the account key, recovery codes, two-factor sign-in, passkeys and sessions in the web app.",
 			"accountWeb": "Manage the account in the web app",
-			"disconnectHint": "Disconnecting locks the vault, ends this app's session and deletes what it stored for this account on this device."
+			"disconnectHint": "Disconnecting locks the vault, ends this app's session and deletes what it stored for this account on this device.",
+			"connectedAs": "Connected as"
 		},
 		"autoLock": {
 			"title": "Auto-lock",
@@ -44,7 +45,7 @@
 		},
 		"agent": {
 			"title": "SSH agent",
-			"text": "The SSH agent gives ssh and git the keys from your vault that you offer here. Every signature asks you first. It runs only while the app runs. While the vault is locked it brings the window forward so you can unlock; without an unlock it offers nothing after 60 seconds.",
+			"text": "It runs only while the app runs. While the vault is locked it brings the window forward so you can unlock; without an unlock it offers nothing after 60 seconds.",
 			"enable": "Turn on the SSH agent",
 			"use": "So that ssh finds the agent, set the environment variable or add the line to ~/.ssh/config:",
 			"errors": {
@@ -64,10 +65,11 @@
 			"remove": "Remove",
 			"grants": "Saved approvals “Always for this host”",
 			"noGrants": "None.",
-			"delete": "Delete"
+			"delete": "Delete",
+			"hint": "Gives ssh and git the keys from your vault. Every signature asks you first."
 		},
 		"ipc": {
-			"title": "Desktop integration",
+			"title": "Programs on this computer",
 			"text": "Through a local socket, programs such as the WireVault CLI or WireTerm read items from your vault: the list without values and single fields. Every request asks you first; passkeys are never handed out. While the vault is locked they only get the answer “locked”. It runs only while the app runs.",
 			"enable": "Turn on the desktop integration",
 			"address": "Programs reach it at:",
@@ -75,12 +77,13 @@
 				"in_use": "Another WireVault app already runs at {address}. Quit it and turn the desktop integration on again.",
 				"foreign": "At {address} there is a file that is not from WireVault. It stays as it is; delete it yourself if you do not need it.",
 				"failed": "The desktop integration could not start ({address})."
-			}
+			},
+			"hint": "The WireVault CLI and WireTerm read items through the app. Every request asks you first."
 		},
 		"extension": {
 			"title": "Browser extension",
 			"text": "While the app is unlocked, the WireVault extension in your browser unlocks through it, without the master password. Pair the extension with the app once: start pairing in the extension, both show the same six-digit code, and you confirm it here. When you lock the app, an extension unlocked this way locks too.",
-			"enable": "Work with the browser extension",
+			"enable": "Unlock together",
 			"noKeystore": "This system has no keyring. Without one the app cannot store its pairing key safely, so you cannot pair the extension.",
 			"mode": "Unlocking the extension",
 			"ask": "Ask every time",
@@ -88,7 +91,8 @@
 			"trustNote": "With “Trust the paired extension” a paired extension unlocks without asking while the app is unlocked. A program that can read your browser profile then gets your account key without asking too. Choose this only on a device you trust; “Ask every time” is safer. The setting and the pairings apply only on this device and for this account.",
 			"paired": "Paired extensions",
 			"none": "None yet.",
-			"unpair": "Unpair"
+			"unpair": "Unpair",
+			"hint": "While the app is open, the extension unlocks too."
 		},
 		"biometric": {
 			"title": "Windows Hello",
@@ -100,7 +104,8 @@
 				"DECRYPT_FAILED": "The master password is wrong.",
 				"canceled": "You cancelled Windows Hello. It stays off.",
 				"failed": "Windows Hello could not be set up. Try again."
-			}
+			},
+			"hint": "Face, fingerprint or PIN instead of the master password."
 		},
 		"tray": {
 			"title": "Close to tray",
@@ -108,7 +113,7 @@
 		},
 		"updates": {
 			"title": "Updates",
-			"current": "Installed version: {version}",
+			"current": "Version {version}",
 			"off": "The updater is off in this build (development or test). Install new versions by hand.",
 			"broken": "The update settings of this version are broken, so the updater is off. Install the next version by hand.",
 			"check": "Check for updates",
@@ -117,10 +122,11 @@
 			"install": "Install and restart",
 			"checkFailed": "No connection to the update server. Try again later.",
 			"installFailed": "The update could not be installed. Try again later."
-		}
+		},
+		"subtitle": "Only in the desktop app. Everything here is off until you turn it on."
 	},
 	"pending": {
-		"title": "Pending changes ({count})",
+		"title": "{count} change is waiting | {count} changes are waiting",
 		"kinds": {
 			"create": "created",
 			"update": "changed",
@@ -133,35 +139,37 @@
 		"keyRotated": "The vault key was renewed meanwhile – this change can no longer be sent.",
 		"drop": "Discard",
 		"send": "Send now",
-		"conflict": "\"{title}\" was also changed elsewhere and merged. Changed on both sides, your version was kept: {fields}. The other version stays in the item's history.",
 		"ok": "Got it",
-		"disconnectTitle": "Discard pending changes and disconnect?",
-		"disconnectBody": "You have changes the server does not have yet. If you disconnect now, they are lost.",
+		"disconnectTitle": "Discard {count} change and disconnect? | Discard {count} changes and disconnect?",
+		"disconnectBody": "The server does not have it yet. If you disconnect now, it is lost. | The server does not have them yet. If you disconnect now, they are lost.",
 		"disconnect": "Discard and disconnect",
-		"cancel": "Cancel",
+		"cancel": "Stay connected",
 		"switchTitle": "Discard the previous account's pending changes?",
 		"switchBody": "The account connected before has changes the server does not have yet. If you keep them, they go out when you connect that account again. They are never sent with the new account.",
 		"discard": "Discard",
-		"keep": "Keep"
+		"keep": "Keep",
+		"hint": "They go out as soon as the server is reachable.",
+		"conflictTitle": "\"{title}\" was merged",
+		"conflictBody": "Changed on both sides: {fields}. Your version applies, the other one is in the history."
 	},
 	"agent": {
 		"title": "Allow the SSH signature?",
-		"text": "A program wants to sign with a key from your vault. Only allow it if you just started the login or signature yourself.",
+		"text": "Only allow it if you just started the login yourself.",
 		"key": "Key",
 		"fingerprint": "Fingerprint",
 		"process": "Program",
-		"path": "Path",
 		"host": "Host",
 		"noHost": "no host known (not an ssh login)",
 		"unknown": "unknown",
 		"once": "Once",
 		"untilLock": "Until locked",
 		"always": "Always for this host",
-		"deny": "Deny"
+		"deny": "Deny",
+		"validFor": "Allowed for"
 	},
 	"ipc": {
 		"title": "Allow access to your vault?",
-		"text": "A program wants to access your vault through the desktop integration. Only allow it if you just started this yourself.",
+		"text": "Only allow it if you just started this yourself.",
 		"what": "Request",
 		"list": "List of your items with titles and field names, without values",
 		"item": "Item",
@@ -172,7 +180,7 @@
 		"code": "Code",
 		"pairTitle": "Pair the browser extension?",
 		"pairText": "Compare the code with the one the extension shows. Only pair if both are the same and you just started pairing yourself.",
-		"pair": "Pair",
+		"pair": "Code matches, pair",
 		"unlockTitle": "Unlock the browser extension?",
 		"unlockText": "Your paired extension wants to unlock with your account key. Only allow it if you just started this yourself.",
 		"unlock": "Unlock"

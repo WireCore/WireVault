@@ -2,16 +2,19 @@
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Code, Switch } from '@wirecore/wirelayer-vue';
 	import { ipc, setIpcEnabled } from '../ipc/ipcStore';
+	import SettingsCard from '@web/components/settings/SettingsCard.vue';
 
 	const { t } = useI18n();
 </script>
 
 <template>
-	<section class="flex flex-col gap-3">
-		<h2 class="text-lg font-semibold">
-			{{ t('desktopSettings.ipc.title') }}
-		</h2>
-		<p>{{ t('desktopSettings.ipc.text') }}</p>
+	<SettingsCard
+		:title="t('desktopSettings.ipc.title')"
+		:hint="t('desktopSettings.ipc.hint')"
+	>
+		<p class="m-0 text-sm text-muted">
+			{{ t('desktopSettings.ipc.text') }}
+		</p>
 		<Switch
 			:checked="ipc.enabled"
 			data-testid="ipc-enabled"
@@ -29,5 +32,5 @@
 			<p>{{ t('desktopSettings.ipc.address') }}</p>
 			<Code :code="ipc.status.address" data-testid="ipc-address" />
 		</template>
-	</section>
+	</SettingsCard>
 </template>

@@ -136,27 +136,27 @@ async function lock() {
 async function newItem(type, title) {
 	await go('#/');
 	await until('vault', () => exists('[data-testid="new-item"]'));
-	// The picker may still show the last type: a change event chooses it.
-	await b.execute((t) => {
-		const picker = document.querySelector('[data-testid="new-item"]');
-		picker.value = t;
-		picker.dispatchEvent(new Event('change', { bubbles: true }));
-	}, type);
+	await click('[data-testid="new-item"]');
+	await click(`[data-testid="type-${type}"]`);
 	await until('editor', () => exists('[data-testid="title"]'));
 	await fill('title', title);
 }
 async function save() {
-	await click('[data-testid="save"]');
+	// A DOM click: a toast may cover the button.
+	await press('[data-testid="save"]');
 	await until('saved', () => exists('[data-testid="item-detail"]'));
 }
 async function openItem(title) {
 	await go('#/');
-	const row = await until(`row ${title}`, async () => {
-		for (const r of await b.$$('[data-testid="item-title"]'))
-			if ((await r.getText()) === title) return r;
-		return null;
-	});
-	await row.click();
+	await until(`row ${title}`, () =>
+		b.execute((t) => {
+			const row = [
+				...document.querySelectorAll('[data-testid="item-title"]'),
+			].find((e) => e.textContent.trim() === t);
+			row?.closest('a')?.click();
+			return !!row;
+		}, title)
+	);
 	await until('detail', () => exists('[data-testid="item-detail"]'));
 }
 // A field's value in the item view (its label is the first child).
@@ -315,6 +315,7 @@ step(
 		const opened = await startConnect();
 		assert.equal(opened.origin, SERVER);
 		assert.equal(opened.pathname, '/connect-desktop');
+		await shot('connect-waiting');
 		const driver = spawn('WebKitWebDriver', ['--port=4446'], {
 			stdio: 'ignore',
 		});
@@ -372,6 +373,7 @@ step(
 			() => exists('input[type="password"]'),
 			30_000
 		);
+		await shot('unlock');
 	}
 );
 
@@ -390,6 +392,7 @@ step(
 		await save();
 		assert.equal(await shown('username'), 'alice');
 		assert.equal(await text('[data-testid="field-notes"] strong'), 'fett');
+		await shot('vault');
 
 		await click('[data-testid="edit"]');
 		await until('editor', () => exists('[data-testid="item-editor"]'));
@@ -492,6 +495,30 @@ step(
 			);
 		await shot('offline-pending');
 
+		// Disconnecting asks first while changes wait; "Verbunden bleiben"
+		// leaves everything as it is.
+		await go('#/settings');
+		await until('disconnect', () => exists('[data-testid="disconnect"]'));
+		await click('[data-testid="disconnect"]');
+		await until('disconnect dialog', () =>
+			b.execute(() =>
+				document.body.innerText.includes(
+					'Änderung verwerfen und trennen?'
+				)
+			)
+		);
+		await shot('disconnect-pending');
+		await b.execute(() =>
+			[...document.querySelectorAll('button')]
+				.find((x) => x.textContent.trim() === 'Verbunden bleiben')
+				?.click()
+		);
+		await until(
+			'dialog closed',
+			async () => !(await pageText()).includes('verwerfen und trennen?')
+		);
+		await go('#/');
+
 		// Review Focus 1: another client changes the same item meanwhile, one
 		// field the same, one another.
 		await startServer();
@@ -569,6 +596,11 @@ step(
 		rmSync(WORK, { recursive: true, force: true });
 		mkdirSync(WORK);
 		await newItem('sshKey', 'Deploy key');
+		await b.execute(() =>
+			[...document.querySelectorAll('[data-testid="ssh-mode"] *')]
+				.find((x) => x.textContent.trim() === 'Neu erzeugen')
+				?.click()
+		);
 		await click('[data-testid="ssh-generate"]');
 		await until(
 			'generated',
@@ -602,6 +634,7 @@ step(
 		await toggleAgent();
 		await until('agent on', agentRunning);
 		assert.ok(!(await exists('[data-testid="agent-error"]')));
+		await shot('settings');
 
 		const offer = await until('offer switch', () =>
 			b.execute(
@@ -719,6 +752,8 @@ step('socket: read with approval in the app, locked while locked', async () => {
 	assert.ok(bank, 'Bank listed');
 
 	running = client('read', bank.itemId, 'username');
+	await until('read dialog', requestId, 15_000);
+	await shot('program-dialog');
 	const dialog = await answer('ipc', 'ipc-once');
 	assert.match(dialog, /Bank/);
 	got = await running;

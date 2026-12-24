@@ -4,6 +4,7 @@
 	import { Checkbox, Field, Input } from '@wirecore/wirelayer-vue';
 	import { autoLockMinutes, setAutoLockMinutes } from '../autoLock';
 	import { session } from '../session';
+	import SettingsCard from '@web/components/settings/SettingsCard.vue';
 
 	// Shown only while connected: server and account are set.
 	const { t } = useI18n();
@@ -20,10 +21,7 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-3">
-		<h2 class="text-lg font-semibold">
-			{{ t('desktopSettings.autoLock.title') }}
-		</h2>
+	<SettingsCard :title="t('desktopSettings.autoLock.title')">
 		<Field :label="t('desktopSettings.autoLock.minutes')">
 			<Input
 				v-model="minutes"
@@ -37,5 +35,5 @@
 		<Checkbox v-model:checked="onlyOnQuit" data-testid="auto-lock-quit">{{
 			t('desktopSettings.autoLock.quit')
 		}}</Checkbox>
-	</section>
+	</SettingsCard>
 </template>
