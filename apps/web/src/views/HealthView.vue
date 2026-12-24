@@ -12,7 +12,7 @@
 		Copy,
 		KeyRound,
 	} from '@lucide/vue';
-	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import { Alert, Button, NativeSelect } from '@wirecore/wirelayer-vue';
 	import AppFrame from '../components/layout/AppFrame.vue';
 	import ReportRow from '../components/health/ReportRow.vue';
 	import ReportSection from '../components/health/ReportSection.vue';
@@ -147,7 +147,7 @@
 
 			<template v-if="health.results">
 				<dl
-					class="m-0 flex flex-wrap gap-3"
+					class="m-0 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-3"
 					data-testid="health-summary"
 				>
 					<div
@@ -161,14 +161,14 @@
 							['twoFactor', twoFactor.length, ''],
 						]"
 						:key="tile[0] as string"
-						class="flex min-w-[150px] flex-1 flex-col-reverse gap-0.5 rounded-2xl border border-line bg-card px-5 py-4"
+						class="flex flex-col gap-0.5 rounded-2xl border border-line bg-card px-4 py-4"
 					>
-						<dt class="text-[13px] text-muted">
+						<dt class="order-2 min-h-9 text-[13px] text-muted">
 							{{ t(`health.${tile[0]}`) }}
 						</dt>
 						<dd
-							class="m-0 text-[32px] font-semibold tracking-tighter"
-							:class="tile[2]"
+							class="order-1 m-0 text-[32px] font-semibold tracking-tighter"
+							:class="tile[1] ? tile[2] : ''"
 							:data-testid="`count-${tile[0]}`"
 						>
 							{{ tile[1] }}
@@ -337,28 +337,19 @@
 						<span class="min-w-0 truncate" :title="v.name">{{
 							v.name
 						}}</span>
-						<select
+						<NativeSelect
+							class="w-44"
 							:data-testid="`stale-period-${v.id}`"
-							:value="staleDays(v.id)"
-							class="h-8 rounded-lg border border-line-2 bg-card px-2 text-[13px]"
-							@change="
-								period(
-									v.id,
-									($event.target as HTMLSelectElement).value
-								)
-							"
-						>
-							<option value="0">
-								{{ t('health.staleOff') }}
-							</option>
-							<option
-								v-for="d in [90, 180, 365]"
-								:key="d"
-								:value="d"
-							>
-								{{ t('health.staleDays', { count: d }) }}
-							</option>
-						</select>
+							:model-value="staleDays(v.id)"
+							:items="[
+								{ value: 0, label: t('health.staleOff') },
+								...[90, 180, 365].map((d) => ({
+									value: d,
+									label: t('health.staleDays', { count: d }),
+								})),
+							]"
+							@update:model-value="period(v.id, String($event))"
+						/>
 					</label>
 					<ul class="m-0 list-none p-0">
 						<ReportRow

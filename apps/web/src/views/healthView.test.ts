@@ -11,7 +11,9 @@ const role = vi.hoisted(() => ({ value: 'manage' }));
 vi.mock('@wirevault/client/stores/items', () => ({
 	useItemsStore: () => ({
 		vaults: [{ id: 'v', name: 'Ops', role: role.value }],
-		items: new Map([['a', { item: { title: 'Mail' } }]]),
+		items: new Map([
+			['a', { item: { title: 'Mail', type: 'login', sections: [] } }],
+		]),
 		clearExposure,
 	}),
 }));
@@ -136,4 +138,19 @@ test('only a manager gets the done button, and it clears the exposure', async ()
 	await w.get('[data-testid="exposed-done-v"]').trigger('click');
 	await flushPromises();
 	expect(clearExposure).toHaveBeenCalledWith('v');
+});
+
+test('without findings and without passwords the report says there is nothing to check', async () => {
+	role.value = 'write';
+	const health = useHealthStore();
+	health.exposed = () => [];
+	const w = await mountHealth();
+	health.exposed = () => [];
+	await flushPromises();
+	expect(w.get('[data-testid="health-clean"]').text()).toContain(
+		en.health.allFine.split(' | ')[0]
+	);
+	expect(w.get('[data-testid="count-leaked"]').classes()).not.toContain(
+		'text-danger'
+	);
 });

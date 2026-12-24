@@ -154,10 +154,33 @@ test('setup, keys and the empty vault', async () => {
 	await vaultLoaded(page);
 	await shot('Leerer-Tresor');
 
-	// No password, nothing to find: the report without findings.
+	// Three healthy logins (two of them a pair for the duplicates page).
+	for (const [title, user, url, password] of [
+		[
+			'Stromanbieter',
+			'jona.beck',
+			'stromanbieter.example',
+			'Gx7!pQ2v-Lm9#Zr4kT',
+		],
+		['Nextcloud', 'jona', 'cloud.example', 'Hw3$nB8c-Vd5&Ye1sU'],
+		['Nextcloud alt', 'jona', 'cloud.example', 'Kq6%mF4t-Xa2*Pj9rD'],
+	]) {
+		await page.getByTestId('new-item').click();
+		await page.getByTestId('type-login').click();
+		await page.getByTestId('title').fill(title);
+		await page.getByTestId('value-username').fill(user);
+		await page.getByTestId('value-url').fill(url);
+		await page.getByTestId('value-password').fill(password);
+		await page.getByTestId('save').click();
+		await expect(page.getByTestId('item-detail')).toBeVisible();
+	}
+	// Healthy passwords only: the report without findings.
 	await navLink('Sicherheitsbericht').click();
 	await expect(page.getByTestId('health-clean')).toBeVisible();
 	await shot('Sicherheit-gut');
+	await navLink('Duplikate').click();
+	await expect(page.getByTestId('duplicate-group')).toBeVisible();
+	await shot('Duplikate');
 	await navLink('Alle Einträge').click();
 	await vaultLoaded(page);
 });

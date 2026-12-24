@@ -22,7 +22,7 @@
 
 <template>
 	<li
-		class="flex items-center gap-3 border-b border-line py-2.5 last:border-b-0"
+		class="flex flex-wrap items-center gap-3 border-b border-line py-2.5 last:border-b-0"
 	>
 		<ItemAvatar :type="entry?.item.type ?? 'login'" :title="title" />
 		<div class="flex min-w-0 flex-1 flex-col">
@@ -36,13 +36,17 @@
 				>{{ vault }}</span
 			>
 		</div>
-		<span v-if="detail" class="text-[13px] text-muted max-sm:hidden">{{
-			detail
-		}}</span>
+		<span
+			v-if="detail"
+			class="text-[13px] text-muted max-sm:order-last max-sm:basis-full max-sm:ps-[3.25rem]"
+			>{{ detail }}</span
+		>
 		<Button as-child variant="secondary" size="sm"
-			><RouterLink :to="{ name: 'item', params: { id: itemId } }">{{
-				t('health.change')
-			}}</RouterLink></Button
+			><RouterLink
+				:to="{ name: 'item', params: { id: itemId } }"
+				:aria-label="t('health.changeNamed', { title })"
+				>{{ t('health.change') }}</RouterLink
+			></Button
 		>
 	</li>
 </template>

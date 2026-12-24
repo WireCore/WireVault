@@ -187,7 +187,7 @@ test('auto-lock time is saved and language switches', async () => {
 	await flushPromises();
 	await wrapper.get('input[type=radio][value=de]').trigger('click');
 	expect(localStorage.getItem('wirevault.locale')).toBe('de');
-	expect(wrapper.text()).toContain(de.settings.title);
+	expect(wrapper.text()).toContain(de.settings.languageTitle);
 });
 
 test('invite without SMTP shows a copyable link; with SMTP shows "sent"', async () => {
