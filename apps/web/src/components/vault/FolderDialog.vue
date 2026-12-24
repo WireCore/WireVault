@@ -92,14 +92,27 @@
 					data-testid="folder-error"
 					>{{ error }}</Alert
 				>
+				<p class="text-sm text-muted">{{ t('organize.folderHint') }}</p>
 				<button type="submit" class="hidden" />
 			</form>
 			<template #footer>
 				<Button
+					variant="secondary"
+					data-testid="folder-cancel"
+					@click="open = false"
+					>{{ t('organize.cancel') }}</Button
+				>
+				<Button
 					data-testid="folder-submit"
 					:disabled="busy || (mode !== 'move' && !name.trim())"
 					@click="submit"
-					>{{ t('organize.folderSave') }}</Button
+					>{{
+						t(
+							mode === 'new'
+								? 'organize.createFolder'
+								: 'organize.folderSave'
+						)
+					}}</Button
 				>
 			</template>
 		</DialogContent>

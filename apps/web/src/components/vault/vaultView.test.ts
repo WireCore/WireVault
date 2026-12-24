@@ -93,6 +93,11 @@ async function mountVault(url = '/', locale = 'en', host?: AppHost) {
 			{ path: '/settings', name: 'settings', component: stub },
 			{ path: '/health', name: 'health', component: stub },
 			{ path: '/transfer', name: 'transfer', component: stub },
+			{
+				path: '/connect-extension',
+				name: 'connect-extension',
+				component: stub,
+			},
 			{ path: '/sends', name: 'sends', component: stub },
 			{ path: '/admin', name: 'admin', component: stub },
 			{ path: '/login', name: 'login', component: stub },
@@ -293,13 +298,15 @@ test('concealed field is hidden until revealed; copy sets lastUsedAt via meta', 
 
 	await detail
 		.findAll('button')
-		.find((b) => b.text() === en.vault.show)!
+		.find((b) => b.attributes('aria-label') === en.vault.show)!
 		.trigger('click');
 	expect(detail.text()).toContain('hunter2');
 
 	expect(setMeta).not.toHaveBeenCalled();
 	await detail
-		.get('[data-testid=field-password] button[aria-label]')
+		.get(
+			`[data-testid=field-password] button[aria-label="${en.vault.copy.replace('{label}', en.templates.login.fields.password)}"]`
+		)
 		.trigger('click');
 	await flushPromises();
 	expect(setMeta).toHaveBeenCalledWith(id, {
@@ -632,11 +639,17 @@ test('wirecloud: without anything to say the notices take no space', async () =>
 
 test('a suspended org without its read-only end says so without a date', () => {
 	const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } });
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'transfer', component: { template: '<p />' } },
+		],
+	});
 	const alert = mount(SuspendedOrgAlert, {
 		props: { org: { id: 'o1', name: 'Acme' } },
-		global: { plugins: [i18n] },
+		global: { plugins: [i18n, router] },
 	});
-	expect(alert.text()).toBe(
+	expect(alert.get('[data-testid=suspended-o1]').text()).toBe(
 		en.wirecloud.suspendedOrgNoDate.replace('{name}', 'Acme')
 	);
 	expect(alert.text()).not.toContain('Invalid Date');
@@ -683,4 +696,58 @@ test('the header names the account only when its email is known (the desktop app
 	expect(await accountMenuText(desktop.wrapper)).not.toContain(
 		'Signed in as'
 	);
+});
+
+test('an empty vault welcomes with import, a first item and the extension; the toolbar stays', async () => {
+	const { wrapper } = await mountVault();
+	expect(wrapper.get('h1').text()).toBe(en.vault.filterAll);
+	const welcome = wrapper.get('[data-testid=vault-welcome]');
+	expect(welcome.text()).toContain(en.vault.welcomeTitle);
+	expect(welcome.get('[data-testid=welcome-import]').attributes('href')).toBe(
+		'/transfer'
+	);
+	expect(
+		welcome.get('[data-testid=welcome-extension]').attributes('href')
+	).toBe('/connect-extension');
+	expect(wrapper.find('[data-testid=new-item]').exists()).toBe(true);
+	// The list has no second "nothing here" on top of it.
+	expect(wrapper.text()).not.toContain(en.vault.empty);
+});
+
+test('the list is titled by its filter, with the number of entries', async () => {
+	put(item('login', 'Mail'));
+	put(item('login', 'Bank'));
+	const { wrapper } = await mountVault();
+	expect(wrapper.find('[data-testid=vault-welcome]').exists()).toBe(false);
+	expect(wrapper.get('h1').text()).toBe(en.vault.filterAll);
+	expect(wrapper.get('h1').element.nextElementSibling?.textContent).toBe('2');
+	await search(wrapper, 'zzzz');
+	expect(wrapper.text()).toContain(en.vault.empty);
+	expect(wrapper.find('[data-testid=vault-welcome]').exists()).toBe(false);
+});
+
+test('a vault you may only read says so next to the entry', async () => {
+	useItemsStore().vaults = [
+		{
+			id: 'v1',
+			name: 'Team',
+			role: 'read',
+			revision: 1,
+			keyVersion: 1,
+			orgId: null,
+			keyStale: false,
+			exposedAt: null,
+			rotating: null,
+		},
+	];
+	const id = put(item('login', 'Router'));
+	const { wrapper } = await mountVault(`/items/${id}`);
+	const detail = wrapper.get('[data-testid=item-detail]');
+	expect(detail.text()).toContain(en.vault.readOnlyTitle);
+	expect(detail.text()).toContain(
+		en.vault.typeIn
+			.replace('{type}', en.templates.login.name)
+			.replace('{vault}', 'Team')
+	);
+	expect(detail.find('[data-testid=edit]').exists()).toBe(false);
 });

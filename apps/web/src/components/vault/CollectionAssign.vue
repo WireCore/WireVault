@@ -66,7 +66,6 @@
 		class="flex flex-col gap-1"
 		data-testid="item-collections"
 	>
-		<h3 class="text-sm font-medium">{{ t('collections.title') }}</h3>
 		<div
 			v-for="group in groups"
 			:key="group.id"

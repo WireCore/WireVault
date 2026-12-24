@@ -112,6 +112,7 @@ async function mountVault() {
 				'settings',
 				'health',
 				'transfer',
+				'connect-extension',
 				'sends',
 				'admin',
 				'login',
@@ -278,7 +279,7 @@ test.each([
 		await router.push({ name: 'item', params: { id: entry.id } });
 		await flushPromises();
 		expect(q('[data-testid=edit]') !== null).toBe(writes);
-		expect(q('[data-testid=trash]') !== null).toBe(writes);
+		expect(q('[data-testid=item-more]') !== null).toBe(writes);
 		// Readers may still look at the history, but not restore from it.
 		vi.spyOn(useItemsStore(), 'history').mockResolvedValue([]);
 		await click('[data-testid=history]');

@@ -99,13 +99,20 @@ async function newCollection(page: Page, scope: string, name: string) {
 	await page.getByTestId('collection-submit').click();
 	await expect(collectionButton(page, scope, name)).toBeVisible();
 }
+// The assignment lives in a dialog behind the "more" menu of the entry.
+async function openAssign(page: Page) {
+	await page.getByTestId('item-more').click();
+	await page.getByRole('menuitem', { name: 'Assign to collection' }).click();
+}
 async function toggle(page: Page, title: string, collection: string) {
 	await row(page, title).click();
+	await openAssign(page);
 	await assign(page, collection).click();
 	await expect(assign(page, collection)).toHaveAttribute(
 		'aria-pressed',
 		'true'
 	);
+	await page.keyboard.press('Escape');
 }
 
 test('A creates the organisation, B and C join and hold the all-members team key', async () => {
@@ -144,11 +151,13 @@ test('B assigns an org item to the collection; C sees it there', async () => {
 	await expect(row(c, ORG_ITEM)).toBeVisible();
 	// Read access: the assignment shows, but cannot be changed.
 	await row(c, ORG_ITEM).click();
+	await openAssign(c);
 	await expect(
 		c.getByTestId('item-collections').getByText(COLLECTION)
 	).toBeVisible();
 	await expect(assign(c, COLLECTION)).toHaveCount(0);
 	await shot(c, 'collection-read');
+	await c.keyboard.press('Escape');
 });
 
 test('after a rotation of the vault the assignment is still there', async () => {

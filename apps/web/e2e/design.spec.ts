@@ -174,16 +174,41 @@ test('quick search with and without results', async () => {
 	await page.keyboard.press('Escape');
 });
 
-test('filters of the sidebar', async () => {
+test('empty states, dialogs, the menu of an entry and the trash', async () => {
 	await navLink('Mit mir geteilt').click();
 	await shot('Geteilt');
-	await navLink('Papierkorb').click();
-	await shot('Papierkorb');
 	await page.getByTestId('folder-new').click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await shot('Ordner');
 	await page.getByTestId('folder-name').fill('Leer');
 	await page.getByTestId('folder-submit').click();
 	await page.getByRole('treeitem', { name: 'Leer' }).click();
 	await shot('Ordner-leer');
+	await navLink('Alle Einträge').click();
+
+	await page
+		.getByTestId('item-title')
+		.getByText('Mail', { exact: true })
+		.click();
+	await page.getByTestId('item-more').click();
+	await shot('Eintrag-Menue');
+	await page.keyboard.press('Escape');
+
+	// Memo goes to the trash; the confirmation of "empty trash" is the board.
+	await page
+		.getByTestId('item-title')
+		.getByText('Memo', { exact: true })
+		.click();
+	await page.getByTestId('item-more').click();
+	await page.getByRole('menuitem', { name: 'In den Papierkorb' }).click();
+	await navLink('Papierkorb').click();
+	await page.getByTestId('item-title').getByText('Memo').click();
+	await shot('Papierkorb');
+	await page.getByTestId('empty-trash').click();
+	await expect(page.getByRole('alertdialog')).toBeVisible();
+	await shot('Endgueltig-loeschen');
+	await page.getByRole('button', { name: 'Abbrechen' }).click();
+	await page.getByTestId('restore').click();
 	await navLink('Alle Einträge').click();
 });
 

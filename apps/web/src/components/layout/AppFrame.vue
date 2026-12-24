@@ -11,6 +11,9 @@
 	// sidebar runs the full height, the header with the quick search and the
 	// account sits above the content. Below `lg` the sidebar is a drawer.
 
+	// `flush`: the page lays out the main area itself (list and detail
+	// pane of the vault), without the shell's padding.
+	defineProps<{ flush?: boolean }>();
 	const { t } = useI18n();
 	const route = useRoute();
 	const nav = useNavStore();
@@ -27,6 +30,7 @@
 		v-model:navbar-open="navOpen"
 		layout="navbar-first"
 		:navbar-label="t('vault.navLabel')"
+		:classes="flush ? { main: 'p-0' } : undefined"
 	>
 		<template #header><AppHeader /></template>
 		<template #navbar><AppSidebar /></template>

@@ -89,6 +89,11 @@ async function mountVault(url = '/', locale = 'en') {
 			{ path: '/settings', name: 'settings', component: stub },
 			{ path: '/health', name: 'health', component: stub },
 			{ path: '/transfer', name: 'transfer', component: stub },
+			{
+				path: '/connect-extension',
+				name: 'connect-extension',
+				component: stub,
+			},
 			{ path: '/sends', name: 'sends', component: stub },
 			{ path: '/admin', name: 'admin', component: stub },
 			{ path: '/login', name: 'login', component: stub },
@@ -119,6 +124,13 @@ const q = <T extends Element = HTMLElement>(sel: string) =>
 const qa = (sel: string) => [...body().querySelectorAll<HTMLElement>(sel)];
 const click = async (sel: string) => {
 	q(sel)!.click();
+	await flushPromises();
+};
+const more = async (label: string) => {
+	await click('[data-testid=item-more]');
+	[...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+		.find((e) => e.textContent.includes(label))!
+		.click();
 	await flushPromises();
 };
 const apiError = (code: string) =>
@@ -290,7 +302,7 @@ test('folder and favorite are set through the meta; a too long tag shows its err
 	await click('[data-testid=item-favorite]');
 	expect(setMeta).toHaveBeenLastCalledWith(id, { favorite: true });
 
-	await click('[data-testid=trash]');
+	await more(en.organize.moveToTrash);
 	expect(trash).toHaveBeenCalledWith(id);
 
 	setMeta.mockRejectedValueOnce(new Error('META_TOO_LARGE'));

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert } from '@wirecore/wirelayer-vue';
+	import { Banner } from '@wirecore/wirelayer-vue';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import SuspendedOrgAlert from '../org/SuspendedOrgAlert.vue';
@@ -21,22 +21,22 @@
 </script>
 
 <template>
-	<div v-if="any" class="flex flex-col gap-2">
-		<Alert
+	<div v-if="any" class="flex flex-col">
+		<Banner
 			v-if="items.wirecloud?.privateSuspended"
-			status="warn"
+			variant="warn"
 			data-testid="suspended-private"
-			>{{ t('wirecloud.suspendedPrivate') }}</Alert
+			>{{ t('wirecloud.suspendedPrivate') }}</Banner
 		>
 		<template v-for="o in orgs.orgs" :key="o.id">
 			<SuspendedOrgAlert v-if="o.wirecloud?.suspended" :org="o" />
 		</template>
-		<Alert
+		<Banner
 			v-for="r in items.wirecloud?.refusedOrgs ?? []"
 			:key="r.orgId"
-			status="info"
+			variant="info"
 			:data-testid="`refused-${r.orgId}`"
-			>{{ t('wirecloud.refusedOrg', { name: r.name }) }}</Alert
+			>{{ t('wirecloud.refusedOrg', { name: r.name }) }}</Banner
 		>
 	</div>
 </template>

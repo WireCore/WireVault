@@ -138,7 +138,7 @@ test('B finds it under "Shared with me" with its origin, reads it, edits a field
 	await row(b, ITEM).click();
 	await expect(b.getByTestId('field-username')).toContainText(USER_A);
 	// A grantee never trashes, reshares or files the item.
-	await expect(b.getByTestId('trash')).toHaveCount(0);
+	await expect(b.getByTestId('item-more')).toHaveCount(0);
 	await expect(b.getByTestId('item-share')).toHaveCount(0);
 	await expect(b.getByTestId('item-favorite')).toHaveCount(0);
 	await b.getByTestId('edit').click();
@@ -230,7 +230,7 @@ test('B reads it without edit or upload, and the server refuses a write', async 
 	await expect(b.getByTestId('attachments')).toBeVisible();
 	await expect(b.getByTestId('edit')).toHaveCount(0);
 	await expect(b.getByTestId('attachment-add')).toHaveCount(0);
-	await expect(b.getByTestId('trash')).toHaveCount(0);
+	await expect(b.getByTestId('item-more')).toHaveCount(0);
 
 	// The UI only hides it: the server is what refuses.
 	const item = (await sync(b)).shared?.find((i) => i.id === itemId);

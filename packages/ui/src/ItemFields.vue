@@ -64,19 +64,23 @@
 	<section
 		v-for="section in item.sections"
 		:key="section.id"
-		class="flex flex-col gap-3"
+		class="flex flex-col gap-2"
 	>
-		<h3 v-if="sectionLabel(section)" class="font-semibold">
+		<h3 v-if="sectionLabel(section)" class="text-sm font-semibold">
 			{{ sectionLabel(section) }}
 		</h3>
-		<template v-for="field in shown(section)" :key="field.id">
-			<slot name="field" :field="field" :label="fieldLabel(field)">
-				<FieldView
-					:field="field"
-					:label="fieldLabel(field)"
-					@copied="emit('copied')"
-				/>
-			</slot>
-		</template>
+		<div
+			class="divide-y divide-line overflow-hidden rounded-lg border border-line"
+		>
+			<template v-for="field in shown(section)" :key="field.id">
+				<slot name="field" :field="field" :label="fieldLabel(field)">
+					<FieldView
+						:field="field"
+						:label="fieldLabel(field)"
+						@copied="emit('copied')"
+					/>
+				</slot>
+			</template>
+		</div>
 	</section>
 </template>

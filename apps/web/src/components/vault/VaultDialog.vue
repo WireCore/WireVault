@@ -66,14 +66,29 @@
 				<Alert v-if="error" status="danger" data-testid="vault-error">{{
 					error
 				}}</Alert>
+				<p v-if="mode === 'new'" class="text-sm text-muted">
+					{{ t('vault.newVaultHint') }}
+				</p>
 				<button type="submit" class="hidden" />
 			</form>
 			<template #footer>
 				<Button
+					variant="secondary"
+					data-testid="vault-cancel"
+					@click="open = false"
+					>{{ t('organize.cancel') }}</Button
+				>
+				<Button
 					data-testid="vault-submit"
 					:disabled="busy || !name.trim()"
 					@click="submit"
-					>{{ t('organize.folderSave') }}</Button
+					>{{
+						t(
+							mode === 'new'
+								? 'vault.newVault'
+								: 'organize.folderSave'
+						)
+					}}</Button
 				>
 			</template>
 		</DialogContent>

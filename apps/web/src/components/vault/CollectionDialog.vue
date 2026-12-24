@@ -90,6 +90,12 @@
 			</form>
 			<template #footer>
 				<Button
+					variant="secondary"
+					data-testid="collection-cancel"
+					@click="open = false"
+					>{{ t('organize.cancel') }}</Button
+				>
+				<Button
 					data-testid="collection-submit"
 					:color="mode === 'delete' ? 'danger' : undefined"
 					:disabled="busy || !name.trim()"
