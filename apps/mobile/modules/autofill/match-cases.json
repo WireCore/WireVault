@@ -1,0 +1,344 @@
+{
+	"about": "Which logins a fill request gets (global constraints, Autofill auf fremden Apps). Read by src/lib/autofill.test.ts (vitest) and MatchingTest.kt (Gradle); both sides use the real public suffix list (tldts, OkHttp).",
+	"cases": [
+		{
+			"name": "a subdomain of the entry's site",
+			"webDomain": "login.bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://bank.example" }],
+			"fill": true
+		},
+		{
+			"name": "an entry without a scheme is https",
+			"webDomain": "bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "bank.example", "match": "domain" }],
+			"fill": true
+		},
+		{
+			"name": "the entry's site inside another site",
+			"webDomain": "bank.example.evil.test",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://bank.example" }],
+			"fill": false
+		},
+		{
+			"name": "a look-alike site",
+			"webDomain": "bank-example.test",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://bank.example" }],
+			"fill": false
+		},
+		{
+			"name": "two sites under a private suffix",
+			"webDomain": "b.github.io",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://a.github.io" }],
+			"fill": false
+		},
+		{
+			"name": "a subdomain of a site under a private suffix",
+			"webDomain": "x.a.github.io",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://a.github.io" }],
+			"fill": true
+		},
+		{
+			"name": "two sites under co.uk",
+			"webDomain": "bank.co.uk",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://shop.co.uk" }],
+			"fill": false
+		},
+		{
+			"name": "a host without a registrable domain, other port",
+			"webDomain": "localhost",
+			"scheme": "http",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "http://localhost:3000" }],
+			"fill": true
+		},
+		{
+			"name": "another IP address",
+			"webDomain": "192.168.0.2",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://192.168.0.1" }],
+			"fill": false
+		},
+		{
+			"name": "the same IP address",
+			"webDomain": "192.168.0.1",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://192.168.0.1:8443" }],
+			"fill": true
+		},
+		{
+			"name": "localhost is not 127.0.0.1",
+			"webDomain": "127.0.0.1",
+			"scheme": "http",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "http://localhost:8088" }],
+			"fill": false
+		},
+		{
+			"name": "host: same host and port",
+			"webDomain": "admin.bank.example:8443",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{ "value": "https://admin.bank.example:8443", "match": "host" }
+			],
+			"fill": true
+		},
+		{
+			"name": "host: another port",
+			"webDomain": "admin.bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{ "value": "https://admin.bank.example:8443", "match": "host" }
+			],
+			"fill": false
+		},
+		{
+			"name": "host: the default port written out",
+			"webDomain": "admin.bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{ "value": "https://admin.bank.example:443", "match": "host" }
+			],
+			"fill": true
+		},
+		{
+			"name": "host: another subdomain",
+			"webDomain": "www.bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://bank.example", "match": "host" }],
+			"fill": false
+		},
+		{
+			"name": "a regex does not fill on the phone",
+			"webDomain": "portal.bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{
+					"value": "https://portal\\.bank\\.example/.*",
+					"match": "regex"
+				}
+			],
+			"fill": false
+		},
+		{
+			"name": "never keeps the entry off its host",
+			"webDomain": "bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{ "value": "https://bank.example" },
+				{ "value": "https://bank.example", "match": "never" }
+			],
+			"fill": false
+		},
+		{
+			"name": "never on another host of the site",
+			"webDomain": "bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{ "value": "https://bank.example" },
+				{ "value": "https://login.bank.example", "match": "never" }
+			],
+			"fill": true
+		},
+		{
+			"name": "never on the requesting host",
+			"webDomain": "login.bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{ "value": "https://bank.example" },
+				{ "value": "https://login.bank.example", "match": "never" }
+			],
+			"fill": false
+		},
+		{
+			"name": "an https entry on an http page",
+			"webDomain": "bank.example",
+			"scheme": "http",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://bank.example" }],
+			"fill": false
+		},
+		{
+			"name": "an entry without a scheme on an http page",
+			"webDomain": "bank.example",
+			"scheme": "http",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "bank.example" }],
+			"fill": false
+		},
+		{
+			"name": "an http entry on an http page",
+			"webDomain": "bank.example",
+			"scheme": "http",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "http://bank.example" }],
+			"fill": true
+		},
+		{
+			"name": "an http entry on an https page",
+			"webDomain": "bank.example",
+			"scheme": "https",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "http://bank.example" }],
+			"fill": true
+		},
+		{
+			"name": "a page that is no web page",
+			"webDomain": "bank.example",
+			"scheme": "file",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://bank.example" }],
+			"fill": false
+		},
+		{
+			"name": "upper case and a trailing dot",
+			"webDomain": "Login.Bank.Example.",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "HTTPS://BANK.example/" }],
+			"fill": true
+		},
+		{
+			"name": "a user name in the entry",
+			"webDomain": "bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "https://me@bank.example/login" }],
+			"fill": true
+		},
+		{
+			"name": "an entry of another scheme",
+			"webDomain": "bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [
+				{ "value": "ftp://bank.example" },
+				{ "value": "androidapp://com.android.chrome" }
+			],
+			"fill": false
+		},
+		{
+			"name": "no URL",
+			"webDomain": "bank.example",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [],
+			"fill": false
+		},
+		{
+			"name": "an app with its androidapp URL",
+			"package": "com.bank.app",
+			"browser": false,
+			"urls": [{ "value": "androidapp://com.bank.app" }],
+			"fill": true
+		},
+		{
+			"name": "the androidapp scheme in upper case",
+			"package": "com.bank.app",
+			"browser": false,
+			"urls": [{ "value": " AndroidApp://com.bank.app " }],
+			"fill": true
+		},
+		{
+			"name": "an app with a longer package name",
+			"package": "com.bank.app.evil",
+			"browser": false,
+			"urls": [{ "value": "androidapp://com.bank.app" }],
+			"fill": false
+		},
+		{
+			"name": "an app with a shorter package name",
+			"package": "com.bank",
+			"browser": false,
+			"urls": [{ "value": "androidapp://com.bank.app" }],
+			"fill": false
+		},
+		{
+			"name": "an app without its androidapp URL asks",
+			"package": "com.bank.app",
+			"browser": false,
+			"urls": [{ "value": "https://bank.example" }],
+			"fill": false
+		},
+		{
+			"name": "an app whose androidapp URL is never",
+			"package": "com.bank.app",
+			"browser": false,
+			"urls": [
+				{ "value": "androidapp://com.bank.app" },
+				{ "value": "androidapp://com.bank.app", "match": "never" }
+			],
+			"fill": false
+		},
+		{
+			"name": "a regex never fills an app",
+			"package": "com.bank.app",
+			"browser": false,
+			"urls": [
+				{ "value": "androidapp://com\\.bank\\.app", "match": "regex" }
+			],
+			"fill": false
+		},
+		{
+			"name": "a browser without a domain gets nothing",
+			"package": "com.android.chrome",
+			"browser": true,
+			"urls": [{ "value": "androidapp://com.android.chrome" }],
+			"fill": false
+		},
+		{
+			"name": "an empty domain counts as none",
+			"webDomain": "",
+			"package": "com.bank.app",
+			"browser": false,
+			"urls": [{ "value": "androidapp://com.bank.app" }],
+			"fill": true
+		},
+		{
+			"name": "an app that reports a domain gets that site",
+			"webDomain": "bank.example",
+			"package": "com.evil.app",
+			"browser": false,
+			"urls": [{ "value": "https://bank.example" }],
+			"fill": true
+		},
+		{
+			"name": "an app that reports a domain is not matched by package",
+			"webDomain": "evil.test",
+			"package": "com.evil.app",
+			"browser": false,
+			"urls": [{ "value": "androidapp://com.evil.app" }],
+			"fill": false
+		}
+	]
+}

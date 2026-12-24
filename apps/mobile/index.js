@@ -1,8 +1,17 @@
-import { LogBox } from 'react-native';
+import { AppRegistry, LogBox } from 'react-native';
 // The polyfills first: the screens load the client's stores, which expect
 // crypto.getRandomValues and localStorage.
 import './src/lib/polyfills';
 import 'expo-router/entry';
+
+// The autofill sheet's own activity (modules/autofill), on the same runtime.
+// Required when it opens: an import would load the stores before LogBox
+// below ignores their warnings.
+AppRegistry.registerComponent(
+	'autofill',
+	// eslint-disable-next-line @typescript-eslint/no-require-imports, no-undef
+	() => require('./src/components/autofill/AutofillRoot').AutofillRoot
+);
 
 // The client's stores import each other (as in the web app); harmless, and
 // the dev warnings would cover the screen. Runs before the first screen

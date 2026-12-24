@@ -1,0 +1,41 @@
+# Saving: a sign-in typed by hand on localhost; the system's dialog saves to
+# WireVault, whose M-Neu opens with the site and the user name; saved, the
+# new login is in the vault.
+appId: com.android.chrome
+---
+- openLink: http://localhost:8088/login
+- extendedWaitUntil:
+      visible: 'Email'
+      timeout: 60000
+- tapOn: 'Email'
+- inputText: ${EMAIL}
+# Tab past the suggestion list to the password field.
+- pressKey: Tab
+- inputText: ${LOGIN_PASSWORD}
+# Enter submits (the page's title is "Sign in" too).
+- pressKey: Enter
+- extendedWaitUntil:
+      visible: 'Save.*WireVault.*'
+      timeout: 30000
+- takeScreenshot: autofill-save-dialog
+- tapOn: 'Save'
+- runFlow:
+      file: steps/unlock-app-if-locked.yaml
+- extendedWaitUntil:
+      visible:
+          id: item-editor
+      timeout: 40000
+- assertVisible: 'localhost'
+# The typed user name (the suggestion list opening has swallowed a typed
+# letter on the emulator, so not the exact text).
+- assertVisible: '.*@example\.com'
+- tapOn:
+      id: edit-save
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 40000
+- assertVisible: 'localhost'
+# Chrome reports the host without its port.
+- assertVisible: 'http://localhost'
+- assertVisible: 'Privat'

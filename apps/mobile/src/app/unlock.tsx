@@ -61,7 +61,8 @@ export default function Unlock() {
 	);
 }
 
-function UnlockSheet({ onPassword }: { onPassword: () => void }) {
+/// Also the autofill sheet's unlock (components/autofill/AutofillRoot.tsx).
+export function UnlockSheet({ onPassword }: { onPassword: () => void }) {
 	useLocale();
 	const { bottom } = useSafeAreaInsets();
 	const vault = useVaultStore();

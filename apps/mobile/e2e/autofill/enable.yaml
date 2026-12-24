@@ -1,0 +1,52 @@
+# M-Mehr and M-Einstellungen: "Autofill" is off; M-Autofill-an opens the
+# system's choice, WireVault is chosen there, the app goes on to the vault
+# and the setting says "on".
+appId: net.wirecore.wirevault
+---
+- tapOn: 'More'
+- tapOn:
+      id: more-settings
+- assertVisible:
+      id: setting-autofill
+- assertVisible: 'off'
+- tapOn:
+      id: setting-autofill
+- assertVisible: 'Let WireVault fill in logins'
+- assertVisible: 'WireVault then suggests the matching item in apps and in the browser.'
+- assertVisible: 'Choose WireVault as the autofill service'
+- assertVisible: 'Come back to WireVault'
+- takeScreenshot: autofill-an
+- tapOn:
+      id: autofill-open
+- extendedWaitUntil:
+      visible: 'WireVault'
+      timeout: 15000
+- tapOn: 'WireVault'
+# The system asks to change the preferred service (Android 16: "Change").
+- extendedWaitUntil:
+      visible: 'Change|OK'
+      timeout: 10000
+- tapOn: 'Change|OK'
+# The system's page stays; back to the app.
+- runFlow:
+      when:
+          notVisible: 'Codes'
+      commands:
+          - pressKey: back
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 20000
+- tapOn: 'More'
+- tapOn:
+      id: more-autofill
+- assertVisible: 'Let WireVault fill in logins'
+- tapOn:
+      id: autofill-later
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 10000
+- tapOn: 'More'
+- tapOn:
+      id: more-settings
+- assertVisible: 'on'
+- tapOn: 'Back'

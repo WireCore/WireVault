@@ -1,0 +1,51 @@
+# Chrome 133's flag for "Autofill using another service" to STATE (Enabled
+# for the autofill flows, Default afterwards: with it on, Chrome's custom
+# tabs leave the page out of the accessibility tree, which the connect
+# flows read; the same while Chrome hands forms to another service, so
+# Chrome starts anew here). Chrome relaunches.
+appId: com.android.chrome
+---
+- launchApp:
+      stopApp: true
+- runFlow:
+      when:
+          visible: 'No thanks'
+      commands:
+          - tapOn: 'No thanks'
+- runFlow:
+      when:
+          visible: 'Got it'
+      commands:
+          - tapOn: 'Got it'
+- tapOn:
+      id: 'com.android.chrome:id/url_bar'
+- inputText: 'chrome://flags/#enable-autofill-virtual-view-structure'
+- pressKey: Enter
+# Chrome builds the page's accessibility tree lazily, sometimes only after
+# a reload.
+- extendedWaitUntil:
+      visible: 'Enable the setting to provide a virtual view structure for Autofill'
+      timeout: 20000
+      optional: true
+- runFlow:
+      when:
+          notVisible: 'Enable the setting to provide a virtual view structure for Autofill'
+      commands:
+          - tapOn:
+                id: 'com.android.chrome:id/url_bar'
+          - inputText: 'chrome://flags/#enable-autofill-virtual-view-structure'
+          - pressKey: Enter
+- extendedWaitUntil:
+      visible: 'Enable the setting to provide a virtual view structure for Autofill'
+      timeout: 60000
+- tapOn:
+      text: '(Default|Enabled|Disabled)'
+      below: 'Enable the setting to provide a virtual view structure for Autofill'
+- tapOn: ${STATE}
+- runFlow:
+      when:
+          visible: 'Relaunch'
+      commands:
+          - tapOn: 'Relaunch'
+          - waitForAnimationToEnd:
+                timeout: 5000

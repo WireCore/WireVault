@@ -9,6 +9,7 @@
 //   … [email] org OTHER   an org with OTHER, the logins "Teilen-Test" and
 //                         "Org-Teilen-Test" shared with nobody; prints OTHER's
 //                         key fingerprints (Task 9)
+//   … [email] autofill   the login "Autofill-Test" for localhost:8088 (Task 10)
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -365,6 +366,34 @@ if (mode === 'extras') {
 	}
 	await items.save(draft, offline?.item ?? draft.item);
 	console.log(`extras for ${email}`);
+	process.exit(0);
+}
+
+if (mode === 'autofill') {
+	// The autofill flows (Task 10): a login for the dev server's sign-in page
+	// on localhost, with a code; the login an earlier save flow made goes.
+	for (const e of [...items.items.values()])
+		if (e.item.title === 'localhost') {
+			if (!e.deletedAt) await items.trash(e.id);
+			await items.purge(e.id);
+		}
+	const found = [...items.items.values()].find(
+		(e) => e.item.title === 'Autofill-Test' && !e.deletedAt
+	);
+	const draft = found
+		? { ...found, item: JSON.parse(JSON.stringify(found.item)) }
+		: await items.create('login', items.vaults.find((v) => !v.orgId).id);
+	draft.item.title = 'Autofill-Test';
+	const values = {
+		username: 'af-nutzer@example.com',
+		password: 'Af-Wort-7Hq2',
+		url: 'http://localhost:8088',
+		totp: 'JBSWY3DPEHPK3PXP',
+	};
+	for (const f of draft.item.sections.flatMap((s) => s.fields))
+		if (f.id in values) f.value = values[f.id];
+	await items.save(draft, found?.item ?? draft.item);
+	console.log(`autofill items for ${email}`);
 	process.exit(0);
 }
 

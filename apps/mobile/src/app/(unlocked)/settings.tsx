@@ -14,11 +14,14 @@ import {
 	ExternalLink,
 	Languages,
 	SunMoon,
+	TextCursorInput,
 } from 'lucide-react-native';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { autofill } from '../../../modules/autofill';
 import { PendingSheet } from '../../components/PendingSheet';
+import { useAutofillOn } from '../../components/autofill/useAutofillOn';
 import { Choice } from '../../components/edit/FieldEditor';
 import { CardGroup } from '../../components/ui/CardGroup';
 import { LinkRow } from '../../components/ui/Rows';
@@ -49,8 +52,9 @@ const selectSynced = (o: typeof offline) => o.syncedAt;
 
 /// M-Einstellungen and the disconnect (M-Trennen). Clearing the clipboard
 /// and hiding the content in the app overview are always on (the app's
-/// rules), so their switches only show it. "Automatisch ausfüllen" comes
-/// with the autofill service.
+/// rules), so their switches only show it. "Automatisch ausfüllen" (Android)
+/// shows whether WireVault is the system's autofill service and leads to
+/// M-Autofill-an.
 export default function Settings() {
 	const locale = useLocale();
 	const { top, bottom } = useSafeAreaInsets();
@@ -64,6 +68,7 @@ export default function Settings() {
 	const [sheet, setSheet] = useState<'appearance' | 'language' | null>(null);
 	const [look, setLook] = useState(appearance);
 	const [lang, setLang] = useState(language);
+	const autofillOn = useAutofillOn();
 
 	async function toggleBiometric(on: boolean) {
 		setFailed(false);
@@ -170,6 +175,17 @@ export default function Settings() {
 					)}
 				</View>
 				<CardGroup title={t('settings.device')}>
+					{autofill && (
+						<LinkRow
+							icon={TextCursorInput}
+							label={t('autofill.row')}
+							value={t(
+								autofillOn ? 'autofill.on' : 'autofill.off'
+							)}
+							onPress={() => router.push('/autofill')}
+							testID="setting-autofill"
+						/>
+					)}
 					<LinkRow
 						icon={CloudOff}
 						label={t('settings.offline')}

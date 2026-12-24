@@ -10,11 +10,13 @@ import {
 	Lock,
 	Send,
 	Settings,
+	TextCursorInput,
 	Trash2,
 } from 'lucide-react-native';
 import { useCallback } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { autofill } from '../../../../modules/autofill';
 import { CardGroup } from '../../../components/ui/CardGroup';
 import { LinkRow } from '../../../components/ui/Rows';
 import { TabHeader } from '../../../components/ui/TabHeader';
@@ -35,7 +37,8 @@ const selectName = (c: typeof connection) => c.name || c.email || '';
 const selectServer = (c: typeof connection) => c.server ?? '';
 
 /// M-Mehr: the account, Send and requests, each organisation, emergency
-/// access, the trash, the settings and "Jetzt sperren". The badges count
+/// access, the trash, the settings, "Automatisch ausfüllen" (Android, to
+/// M-Autofill-an) and "Jetzt sperren". The badges count
 /// waiting submissions and emergency requests; they load whenever the tab
 /// shows (offline they stay as they were).
 export default function More() {
@@ -147,6 +150,14 @@ export default function More() {
 						onPress={() => router.push('/settings')}
 						testID="more-settings"
 					/>
+					{autofill && (
+						<LinkRow
+							icon={TextCursorInput}
+							label={t('autofill.row')}
+							onPress={() => router.push('/autofill')}
+							testID="more-autofill"
+						/>
+					)}
 				</CardGroup>
 				<Button
 					size="lg"

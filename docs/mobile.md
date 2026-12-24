@@ -92,6 +92,47 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
 - **Darstellung and Sprache** (M-Einstellungen) are settings of the device;
   they survive disconnecting.
 
+## Autofill (Android)
+
+- **Turning it on** ("Automatisch ausfüllen" in M-Mehr and M-Einstellungen,
+  M-Autofill-an): "Einstellungen öffnen" opens the system's choice of the
+  autofill service (`ACTION_REQUEST_SET_AUTOFILL_SERVICE`); once WireVault is
+  chosen, the same button opens the system's settings page to change it.
+  Whether it is on is read from `Settings.Secure autofill_service`
+  (`AutofillManager.hasEnabledAutofillServices()` answers false on Android 16).
+- **Filling** (M-Autofill): the service (`modules/autofill`, Kotlin) reads
+  nothing of the vault. A sign-in form gets one suggestion, "WireVault",
+  without any value; tapping it opens the fill sheet, a React Native activity
+  of the app over the requesting app (same JS runtime, so an unlocked vault is
+  used as is; a locked one unlocks there with the master password or the
+  fingerprint). The sheet lists the matching logins, the last used marked
+  "zuletzt"; a tap fills user name and password and copies the login's TOTP
+  code (sensitive, cleared after 30 seconds). The sheet's window is secure (no
+  screenshots).
+- **Which logins** (`src/lib/autofill.ts` and `Matching.kt`, the same cases in
+  `modules/autofill/match-cases.json` for vitest and Gradle): a request that
+  reports a web domain (a browser, or an app that sets one) gets only logins
+  with a URL of that site: eTLD+1 with private suffixes (tldts in the app,
+  OkHttp's list in Kotlin), exact host and port for `host`, `never` keeps a
+  login off its host, an https login never fills an http page, a `regex` URL
+  fills nothing on the phone. An app without a domain gets only logins that
+  store `androidapp://<package>`; otherwise the sheet shows none and "Suchen"
+  lets the user pick any login (asking instead of filling). A browser without
+  a domain gets nothing. Only fields of the reported domain's frame are
+  filled, never hidden ones. The Kotlin side checks the chosen login's URLs
+  again before it fills.
+- **Saving**: after a sign-in the system's dialog offers to save to WireVault;
+  the typed login stays in the app's memory (never in an intent or on disk,
+  at most 10 minutes) until M-Neu opens with title, user name, password and
+  URL (after unlocking), where the vault is chosen; it is saved like any new
+  item (offline it waits in the queue). Chrome reports the host without its
+  port, so the saved URL has none (`domain` matching ignores ports). "Neu
+  anlegen" in the sheet opens M-Neu with the site only.
+- **Trust in the reported domain**: Android lets any app report any web
+  domain. The app fills only logins of the reported site, but cannot tell a
+  real browser from an app that claims, say, `bank.example`; the user sees
+  the reported site in the sheet's title ("Ausfüllen auf bank.example").
+
 ## Hand tests (not automated)
 
 - **Attachment to a share target:** "Anhang laden", then save it to Files or
@@ -103,3 +144,9 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   and a photo, create the Send and open the link in a browser. The file is
   picked through the system picker (a `content://` address); the emulator
   run covers text Sends only.
+- **Autofill in other apps and browsers:** a native app with a login stored
+  as `androidapp://<package>` (filled), the same app without it (none listed,
+  "Suchen" fills the picked login), Firefox or another browser with its own
+  autofill support, and a form inside a frame of another site (only the
+  frame's fields of the reported domain fill). The emulator run covers Chrome
+  only.

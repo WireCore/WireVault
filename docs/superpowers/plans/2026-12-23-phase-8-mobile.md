@@ -170,3 +170,6 @@ Der Spike beantwortet, jeweils mit Messwert oder Befehl als Beleg:
 - Aus Task 9: „An jemanden ohne Konto schicken“ (M-Eintrag-teilen) übernimmt nur den Titel des Eintrags in den neuen Send, keine Werte.
 - Aus Task 9: „Zwischenablage leeren“ und „Inhalt in der App-Übersicht verbergen“ (M-Einstellungen) sind feste Regeln der App; ihre Schalter zeigen nur „an“.
 - Aus Task 9: Fehler in Send, Teilen, Notfallzugriff und Organisation nennen nur „Server nicht erreichbar“ oder „Etwas ist schiefgelaufen“; die genauen Gründe der Web-App (z. B. abgelehnter Empfänger, Notfall-Status, Einreichung zu groß) fehlen in der App.
+- Aus Task 10: Autofill auf dem Handy: URLs mit `regex` füllen dort nie (kein Regex-Abgleich wie im Kern); ein `https`-Eintrag auf einer `http`-Seite wird nicht angeboten (die Extension fragt, die Boards zeigen keine Rückfrage).
+- Aus Task 10: Nach dem Ausfüllen eines gesuchten Eintrags in eine App ohne Treffer bietet die App nicht an, `androidapp://<package>` im Eintrag zu speichern; „Speichern“ aus dem Systemdialog legt immer einen neuen Eintrag an (kein „Aktualisieren“ eines vorhandenen wie in der Extension).
+- Aus Task 10: Vorschläge direkt in der Tastatur (Inline-Suggestions), Karten und Adressen ausfüllen; ohne Verbindung schließt das Ausfüllen ohne Hinweis.
