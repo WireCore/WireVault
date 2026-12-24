@@ -42,7 +42,12 @@ const org = (role: string, stale = false) => ({
 	status: 'ready',
 });
 
-async function mountOrg(role: string, stale = false, extra: object = {}) {
+async function mountOrg(
+	role: string,
+	stale = false,
+	extra: object = {},
+	query = ''
+) {
 	useOrgsStore();
 	Object.defineProperty(useOrgsStore(), 'orgs', {
 		value: [{ ...org(role, stale), ...extra }],
@@ -55,7 +60,7 @@ async function mountOrg(role: string, stale = false, extra: object = {}) {
 			{ path: '/transfer', name: 'transfer', component: OrgView },
 		],
 	});
-	await router.push('/orgs/o1');
+	await router.push(`/orgs/o1${query}`);
 	const w = mount(OrgView, {
 		attachTo: document.body,
 		global: {
@@ -252,4 +257,19 @@ test('local mode: the owner keeps invitations, leave and delete, and sees no Wir
 	expect(has('org-leave')).toBe(true);
 	expect(has('org-delete')).toBe(true);
 	w.unmount();
+});
+
+test('an unknown tab, and the audit tab for a plain member, fall back to the members', async () => {
+	for (const [role, tab] of [
+		['owner', 'nonsense'],
+		['member', 'audit'],
+	]) {
+		const w = await mountOrg(role, false, {}, `?tab=${tab}`);
+		expect(
+			document.body
+				.querySelector('[role=tab][aria-selected=true]')
+				?.textContent?.trim()
+		).toBe(en.orgs.tabMembers);
+		w.unmount();
+	}
 });

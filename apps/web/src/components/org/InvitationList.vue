@@ -16,7 +16,7 @@
 	// "Offene Einladungen" of the members tab (board Mitglied-einladen).
 	// Without SMTP (`mail` false) the link is shown to be sent by hand.
 	const props = defineProps<{ orgId: string; mail: boolean }>();
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const errorText = useErrorText();
 
 	const invitations = ref<InvitationDto[]>([]);
@@ -51,7 +51,9 @@
 		i.status === 'pending' && i.expiresAt
 			? t('orgs.invitationExpires', {
 					role: t(`orgs.roles.${i.role}`),
-					date: new Date(i.expiresAt).toLocaleDateString(),
+					date: new Date(i.expiresAt).toLocaleDateString(
+						locale.value
+					),
 				})
 			: `${t(`orgs.roles.${i.role}`)}, ${t(`orgs.invitation.${i.status}`, i.status)}`;
 </script>

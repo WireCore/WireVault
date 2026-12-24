@@ -31,6 +31,8 @@
 
 	const name = ref('');
 	const error = ref('');
+	// A failed create shows inside the dialog, not behind its overlay.
+	const createError = ref('');
 	const busy = ref(false);
 	// The board's dialog "Organisation anlegen".
 	const creating = ref(false);
@@ -39,14 +41,14 @@
 	onMounted(() => items.load().catch((e) => (error.value = errorText(e))));
 
 	async function create() {
-		error.value = '';
+		createError.value = '';
 		busy.value = true;
 		try {
 			const id = await orgs.createOrg(name.value.trim());
 			creating.value = false;
 			await router.push({ name: 'org', params: { orgId: id } });
 		} catch (e) {
-			error.value = errorText(e);
+			createError.value = errorText(e);
 		} finally {
 			busy.value = false;
 		}
@@ -92,7 +94,7 @@
 					<RouterLink
 						:to="{ name: 'org', params: { orgId: o.id } }"
 						class="font-medium text-primary underline"
-						:aria-label="o.name"
+						:aria-label="`${t('orgs.open')}: ${o.name}`"
 						>{{ t('orgs.open') }}</RouterLink
 					>
 				</ListRow>
@@ -130,6 +132,9 @@
 						<Input v-model="name" data-testid="org-name" required />
 					</label>
 					<p class="m-0 text-muted">{{ t('orgs.nameNote') }}</p>
+					<Alert v-if="createError" status="danger">{{
+						createError
+					}}</Alert>
 				</form>
 				<template #footer>
 					<Button variant="outline" @click="creating = false">{{

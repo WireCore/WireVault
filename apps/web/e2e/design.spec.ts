@@ -580,7 +580,9 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	await page.getByTestId('sa-submit').click();
 	await expect(page.getByTestId('sa-token')).toBeVisible();
 	await shot('Service-Token');
-	await page.getByRole('button', { name: 'Token kopieren' }).last().click();
+	// Only a successful copy lets the dialog close without asking.
+	await context.grantPermissions(['clipboard-write']);
+	await page.getByRole('button', { name: 'Token kopieren' }).click();
 	await page.getByTestId('sa-done').click();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await page.getByTestId('provisioner-create').click();
@@ -630,13 +632,13 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 		animations: 'disabled',
 	});
 	await page.keyboard.press('Escape');
-	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await page.screenshot({
 		path: `${OUT}/Organisation-360-dark.png`,
 		animations: 'disabled',
 	});
 	await page.emulateMedia({ colorScheme: 'light' });
+	await page.setViewportSize({ width: 1440, height: 900 });
 
 	await navLink('Organisationen').click();
 	await expect(page.getByTestId(/^org-/).first()).toBeVisible();

@@ -159,11 +159,7 @@ test('creating an account makes its first token, valid 90 days, and shows it onc
 	expect(document.body.textContent).toContain(TOKEN);
 
 	// Copied: closes without asking, and the token is gone.
-	dialog()!
-		.querySelector<HTMLButtonElement>(
-			`button[aria-label="${en.orgs.serviceAccounts.copy}"]`
-		)!
-		.click();
+	button(en.orgs.serviceAccounts.copy).click();
 	await flushPromises();
 	button(en.orgs.serviceAccounts.done).click();
 	await flushPromises();
@@ -175,6 +171,41 @@ test('creating an account makes its first token, valid 90 days, and shows it onc
 	const again = await mountIt();
 	expect(document.body.textContent).not.toContain(TOKEN);
 	expect(again.find('[data-testid=sa-token]').exists()).toBe(false);
+});
+
+test('a refused clipboard write does not count as copied: closing still asks', async () => {
+	api.listServiceAccounts
+		.mockResolvedValueOnce([])
+		.mockResolvedValue([account()]);
+	store.createServiceAccount.mockResolvedValue({
+		id: 'sa1',
+		memberId: 'm9',
+		name: 'CI',
+	});
+	store.createServiceToken.mockResolvedValue(TOKEN);
+	Object.assign(navigator, {
+		clipboard: {
+			writeText: vi.fn().mockRejectedValue(new Error('denied')),
+		},
+	});
+	const wrapper = await mountIt();
+	await wrapper.find('[data-testid=sa-create]').trigger('click');
+	await flushPromises();
+	const name = dialog()!.querySelector<HTMLInputElement>(
+		'[data-testid=sa-name]'
+	)!;
+	name.value = 'CI';
+	name.dispatchEvent(new Event('input'));
+	await flushPromises();
+	button(en.orgs.serviceAccounts.create).click();
+	await flushPromises();
+	button(en.orgs.serviceAccounts.copy).click();
+	await flushPromises();
+	ui.confirm.mockResolvedValue(false);
+	button(en.orgs.serviceAccounts.done).click();
+	await flushPromises();
+	expect(ui.confirm).toHaveBeenCalledTimes(1);
+	wrapper.unmount();
 });
 
 test('the expiry is required: from tomorrow to a year ahead, 90 days by default', async () => {
