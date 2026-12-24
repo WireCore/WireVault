@@ -298,7 +298,6 @@
 		"languageTitle": "Language",
 		"lock": "Lock now",
 		"signOut": "Sign out",
-		"back": "Back",
 		"reauth": "Confirm",
 		"accountKeyTitle": "Renew account key",
 		"accountKeyNote": "Only needed if someone could have your key. You get new recovery codes, the old ones stop working, and other devices must unlock again.",

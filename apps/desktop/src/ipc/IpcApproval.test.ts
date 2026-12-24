@@ -173,10 +173,12 @@ test('pairing shows the browser and the code to compare; "Koppeln" or "Ablehnen"
 		'Browser-Extension koppeln?',
 		'Firefox',
 		'042137',
-		'Vergleich den Code',
+		'Vergleiche den Code',
 	])
 		expect(text).toContain(part);
-	expect(q('[data-testid="ipc-once"]')!.textContent).toContain('Koppeln');
+	expect(q('[data-testid="ipc-once"]')!.textContent).toContain(
+		'Code stimmt, koppeln'
+	);
 	expect(q('[data-testid="ipc-until-lock"]')).toBeNull();
 	q('[data-testid="ipc-once"]')!.click();
 	expect(answer).toHaveBeenLastCalledWith('once', 7);

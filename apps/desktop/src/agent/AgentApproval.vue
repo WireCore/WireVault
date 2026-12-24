@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { ShieldAlert } from '@lucide/vue';
 	import {
 		Button,
 		Descriptions,
@@ -50,6 +51,7 @@
 		{ flush: 'post' }
 	);
 
+	// The board's order: key, host, program with its path, fingerprint.
 	const rows = computed(() => {
 		const request = agent.request;
 		if (!request) return [];
@@ -57,26 +59,31 @@
 			(k) => k.itemId === request.itemId && k.fieldId === request.fieldId
 		);
 		const unknown = t('agent.unknown');
-		const { pid, name, path } = request.process;
+		const { pid, name } = request.process;
 		return [
-			{ label: t('agent.key'), value: key?.title ?? unknown },
+			{ id: 'key', label: t('agent.key'), value: key?.title ?? unknown },
 			{
-				label: t('agent.fingerprint'),
-				value: key?.fingerprint ?? unknown,
-			},
-			{
-				label: t('agent.process'),
-				value: `${name ?? unknown} (PID ${pid ?? unknown})`,
-			},
-			{ label: t('agent.path'), value: path ?? unknown },
-			{
+				id: 'host',
 				label: t('agent.host'),
 				value: request.host
 					? hostLabel(request.host)
 					: t('agent.noHost'),
 			},
+			{
+				id: 'process',
+				label: t('agent.process'),
+				value: `${name ?? unknown} (PID ${pid ?? unknown})`,
+			},
+			{
+				id: 'fingerprint',
+				label: t('agent.fingerprint'),
+				value: key?.fingerprint ?? unknown,
+			},
 		];
 	});
+	const path = computed(
+		() => agent.request?.process.path ?? t('agent.unknown')
+	);
 </script>
 
 <template>
@@ -84,7 +91,9 @@
 		<DialogContent
 			:title="t('agent.title')"
 			:description="t('agent.text')"
-			size="xl"
+			status="warn"
+			:icon="ShieldAlert"
+			size="lg"
 		>
 			<div
 				ref="root"
@@ -97,28 +106,56 @@
 					:items="rows"
 					orientation="horizontal"
 					:columns="1"
-				/>
-				<div class="flex flex-wrap gap-2">
-					<Button
-						data-testid="agent-once"
-						@click="pick('once', $event)"
-						>{{ t('agent.once') }}</Button
+					bordered
+				>
+					<template #value-key="{ item }"
+						><strong>{{ item.value }}</strong></template
 					>
+					<template #value-process="{ item }"
+						>{{ item.value }}<br /><span
+							class="font-mono text-xs [overflow-wrap:anywhere]"
+							>{{ path }}</span
+						></template
+					>
+					<template #value-fingerprint="{ item }"
+						><span
+							class="font-mono text-xs [overflow-wrap:anywhere]"
+							>{{ item.value }}</span
+						></template
+					>
+				</Descriptions>
+				<div class="flex flex-col gap-2">
+					<span id="agent-valid" class="text-[13px] font-medium">{{
+						t('agent.validFor')
+					}}</span>
+					<div
+						role="group"
+						aria-labelledby="agent-valid"
+						class="flex flex-wrap gap-2"
+					>
+						<Button
+							data-testid="agent-once"
+							@click="pick('once', $event)"
+							>{{ t('agent.once') }}</Button
+						>
+						<Button
+							variant="secondary"
+							data-testid="agent-until-lock"
+							@click="pick('untilLock', $event)"
+							>{{ t('agent.untilLock') }}</Button
+						>
+						<Button
+							v-if="agent.request?.host"
+							variant="secondary"
+							data-testid="agent-always"
+							@click="pick('always', $event)"
+							>{{ t('agent.always') }}</Button
+						>
+					</div>
+				</div>
+				<div class="flex justify-end border-t border-line pt-3">
 					<Button
 						variant="secondary"
-						data-testid="agent-until-lock"
-						@click="pick('untilLock', $event)"
-						>{{ t('agent.untilLock') }}</Button
-					>
-					<Button
-						v-if="agent.request?.host"
-						variant="secondary"
-						data-testid="agent-always"
-						@click="pick('always', $event)"
-						>{{ t('agent.always') }}</Button
-					>
-					<Button
-						variant="danger"
 						data-testid="agent-deny"
 						@click="pick('deny', $event)"
 						>{{ t('agent.deny') }}</Button

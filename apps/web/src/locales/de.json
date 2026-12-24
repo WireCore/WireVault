@@ -298,7 +298,6 @@
 		"languageTitle": "Sprache",
 		"lock": "Jetzt sperren",
 		"signOut": "Abmelden",
-		"back": "Zurück",
 		"reauth": "Bestätigen",
 		"accountKeyTitle": "Kontoschlüssel erneuern",
 		"accountKeyNote": "Nur nötig, wenn jemand deinen Schlüssel haben könnte. Du bekommst neue Recovery-Codes, die bisherigen gelten dann nicht mehr, und andere Geräte müssen neu entsperren.",

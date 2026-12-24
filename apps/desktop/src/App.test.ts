@@ -170,7 +170,9 @@ test('not connected, the app shows the connect page', async () => {
 	localStorage.clear();
 	resetForTests();
 	await open('/');
-	expect(document.body.querySelector('h1')?.textContent).toBe('WireVault');
+	expect(document.body.querySelector('h1')?.textContent).toBe(
+		'Mit deinem Server verbinden'
+	);
 	expect(button('Im Browser verbinden')).toBeTruthy();
 });
 
@@ -357,8 +359,8 @@ test('the vault page offers "Trennen", not the web app\'s "Abmelden"; with edits
 
 	await disconnectFromMenu();
 	await flushPromises();
-	expect(text()).toContain('Ausstehende Änderungen verwerfen und trennen?');
-	button('Abbrechen').click();
+	expect(text()).toContain('1 Änderung verwerfen und trennen?');
+	button('Verbunden bleiben').click();
 	await flushPromises();
 	expect(useVaultStore().status).toBe('unlocked');
 	expect(idb.get(QUEUE)).toEqual([waiting]);
@@ -375,7 +377,7 @@ test('the vault page offers "Trennen", not the web app\'s "Abmelden"; with edits
 	expect(button('Im Browser verbinden')).toBeTruthy();
 });
 
-test('waiting edits show as "Ausstehende Änderungen" with a count and a list; "Jetzt senden" and coming back online send them; merged collisions are named', async () => {
+test('waiting edits show as "n Änderungen warten" with a count and a list; "Jetzt senden" and coming back online send them; merged collisions are named', async () => {
 	await open('/');
 	await unlock();
 	const items = useItemsStore();
@@ -412,9 +414,9 @@ test('waiting edits show as "Ausstehende Änderungen" with a count and a list; "
 	];
 	await flushPromises();
 	expect(has('pending')).toBe(true);
-	expect(text()).toContain('Ausstehende Änderungen (2)');
-	expect(text()).toContain('Bank: geändert');
-	expect(text()).toContain('Bank: in den Papierkorb');
+	expect(text()).toContain('2 Änderungen warten');
+	expect(text()).toContain('Bank geändert');
+	expect(text()).toContain('Bank in den Papierkorb');
 
 	button('Jetzt senden').click();
 	expect(flush).toHaveBeenCalledOnce();
@@ -427,9 +429,8 @@ test('waiting edits show as "Ausstehende Änderungen" with a count and a list; "
 
 	items.conflicts.set('i1', ['password']);
 	await flushPromises();
-	expect(text()).toContain(
-		'„Bank“ wurde auch anderswo geändert und zusammengeführt. Auf beiden Seiten geändert, deine Fassung wurde behalten: Passwort.'
-	);
+	expect(text()).toContain('„Bank“ wurde zusammengeführt');
+	expect(text()).toContain('Auf beiden Seiten geändert: Passwort.');
 	// Sealed under a key a rotation replaced: said as such, not as refused.
 	items.pending = [{ ...waiting, error: 'KEY_ROTATED' } as never];
 	await flushPromises();
@@ -458,7 +459,7 @@ test('an ended session offers "Trennen", which deletes the account\'s local data
 	expect(localStorage.getItem('wirevault:connection')).toBeNull();
 });
 
-test('an update found at start shows a notice that leads to the settings', async () => {
+test('an update found at start shows a notice with the install button, which installs only when clicked', async () => {
 	updates.status = {
 		enabled: true,
 		reason: null,
@@ -467,6 +468,7 @@ test('an update found at start shows a notice that leads to the settings', async
 		failed: false,
 	};
 	await open('/');
-	expect(text()).toContain('WireVault 0.2.0 ist verfügbar.');
+	expect(text()).toContain('WireVault 0.2.0 ist da.');
+	expect(button('Installieren und neu starten')).toBeTruthy();
 	expect(rust.map((c) => c.cmd)).not.toContain('update_install');
 });

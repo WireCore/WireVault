@@ -9,7 +9,7 @@ const visibility = 'return document.visibilityState';
 
 const browser = await openApp();
 try {
-	await browser.$('h2').waitForExist({ timeout: 10_000 });
+	await browser.$('h1').waitForExist({ timeout: 10_000 });
 	await browser.minimizeWindow();
 	const before = await browser.execute(visibility);
 	if (before !== 'hidden')

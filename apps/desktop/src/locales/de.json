@@ -1,9 +1,8 @@
 {
 	"desktop": {
-		"subtitle": "Desktop-App",
 		"disconnect": "Trennen",
 		"offline": "Offline: Du siehst den zuletzt synchronisierten Stand.",
-		"updateAvailable": "WireVault {version} ist verfügbar. Installieren kannst du es in den Einstellungen unter „Updates“.",
+		"updateAvailable": "WireVault {version} ist da. Der Tresor wird für den Neustart gesperrt.",
 		"reminder": {
 			"title": "WireVault",
 			"expiring": "{count} Eintrag läuft bald ab oder ist abgelaufen | {count} Einträge laufen bald ab oder sind abgelaufen",
@@ -14,8 +13,7 @@
 		"server": "Server-Adresse",
 		"serverHint": "Die Adresse deines WireVault, z. B. https://vault.example.com",
 		"start": "Im Browser verbinden",
-		"hint": "Dein Browser öffnet die Web-App. Melde dich dort an und bestätige „Desktop-App verbinden“.",
-		"waiting": "Warte auf die Bestätigung im Browser …",
+		"waiting": "Warte auf die Bestätigung im Browser",
 		"cancel": "Abbrechen",
 		"insecure": "Die Verbindung zu {server} ist nicht verschlüsselt. Nutze http nur in deinem eigenen Netz.",
 		"expired": "Die Sitzung für {server} ist beendet. Verbinde dich neu.",
@@ -26,7 +24,9 @@
 			"timeout": "Die Zeit ist abgelaufen. Starte das Verbinden noch einmal.",
 			"browser": "Der Browser ließ sich nicht öffnen.",
 			"failed": "Das Verbinden ist fehlgeschlagen. Versuche es noch einmal."
-		}
+		},
+		"title": "Mit deinem Server verbinden",
+		"subtitle": "Du meldest dich im Browser an und bestätigst dort „Desktop-App verbinden“."
 	},
 	"desktopSettings": {
 		"server": {
@@ -35,7 +35,8 @@
 			"account": "Konto-ID",
 			"accountHint": "Master-Passwort, Kontoschlüssel, Recovery-Codes, Zwei-Faktor-Anmeldung, Passkeys und Sitzungen änderst du in der Web-App.",
 			"accountWeb": "Konto in der Web-App verwalten",
-			"disconnectHint": "Trennen sperrt den Tresor, beendet die Sitzung dieser App und löscht, was sie für dieses Konto auf diesem Gerät gespeichert hat."
+			"disconnectHint": "Trennen sperrt den Tresor, beendet die Sitzung dieser App und löscht, was sie für dieses Konto auf diesem Gerät gespeichert hat.",
+			"connectedAs": "Verbunden als"
 		},
 		"autoLock": {
 			"title": "Automatisch sperren",
@@ -44,7 +45,7 @@
 		},
 		"agent": {
 			"title": "SSH-Agent",
-			"text": "Der SSH-Agent gibt ssh und git die Schlüssel aus deinem Tresor, die du hier anbietest. Jede Signatur fragt dich vorher. Er läuft nur, solange die App läuft. Ist der Tresor gesperrt, holt er das Fenster nach vorn, damit du entsperrst; ohne Entsperren bietet er nach 60 Sekunden nichts an.",
+			"text": "Er läuft nur, solange die App läuft. Ist der Tresor gesperrt, holt er das Fenster nach vorn, damit du entsperrst; ohne Entsperren bietet er nach 60 Sekunden nichts an.",
 			"enable": "SSH-Agent einschalten",
 			"use": "Damit ssh den Agent findet, setz die Umgebungsvariable oder trag die Zeile in ~/.ssh/config ein:",
 			"errors": {
@@ -64,10 +65,11 @@
 			"remove": "Entfernen",
 			"grants": "Gespeicherte Freigaben „Immer für diesen Host“",
 			"noGrants": "Keine.",
-			"delete": "Löschen"
+			"delete": "Löschen",
+			"hint": "Gibt ssh und git die Schlüssel aus deinem Tresor. Jede Signatur fragt dich vorher."
 		},
 		"ipc": {
-			"title": "Desktop-Integration",
+			"title": "Programme auf diesem Rechner",
 			"text": "Über einen lokalen Socket lesen Programme wie die WireVault-CLI oder WireTerm Einträge aus deinem Tresor: die Liste ohne Werte und einzelne Felder. Jede Anfrage fragt dich vorher, Passkeys gibt sie nie heraus. Ist der Tresor gesperrt, bekommen sie nur die Antwort „gesperrt“. Sie läuft nur, solange die App läuft.",
 			"enable": "Desktop-Integration einschalten",
 			"address": "Programme erreichen sie unter:",
@@ -75,12 +77,13 @@
 				"in_use": "Unter {address} läuft schon eine andere WireVault-App. Beende sie und schalte die Desktop-Integration noch einmal ein.",
 				"foreign": "Unter {address} liegt eine Datei, die nicht von WireVault ist. Sie bleibt, wie sie ist; lösch sie selbst, wenn du sie nicht brauchst.",
 				"failed": "Die Desktop-Integration ließ sich nicht starten ({address})."
-			}
+			},
+			"hint": "Die WireVault-CLI und WireTerm lesen Einträge über die App. Jede Anfrage fragt dich vorher."
 		},
 		"extension": {
 			"title": "Browser-Extension",
 			"text": "Ist die App entsperrt, entsperrt sich die WireVault-Extension in deinem Browser über sie, ohne Master-Passwort. Dafür koppelst du die Extension einmal mit der App: Du startest die Kopplung in der Extension, beide zeigen denselben sechsstelligen Code, und du bestätigst ihn hier. Sperrst du die App, sperrt sich eine so entsperrte Extension mit.",
-			"enable": "Mit der Browser-Extension zusammenarbeiten",
+			"enable": "Gemeinsam entsperren",
 			"noKeystore": "Auf diesem System gibt es keinen Schlüsselspeicher. Ohne ihn kann die App ihren Kopplungsschlüssel nicht sicher ablegen, deshalb kannst du die Extension nicht koppeln.",
 			"mode": "Entsperren der Extension",
 			"ask": "Jedes Mal fragen",
@@ -88,7 +91,8 @@
 			"trustNote": "Mit „Gekoppelter Extension vertrauen“ entsperrt sich eine gekoppelte Extension ohne Rückfrage, solange die App entsperrt ist. Ein Programm, das dein Browserprofil lesen kann, kommt dann ebenfalls ohne Rückfrage an deinen Kontoschlüssel. Wähle das nur auf einem Gerät, dem du vertraust; sicherer ist „Jedes Mal fragen“. Die Einstellung und die Kopplungen gelten nur auf diesem Gerät und für dieses Konto.",
 			"paired": "Gekoppelte Extensions",
 			"none": "Noch keine.",
-			"unpair": "Entkoppeln"
+			"unpair": "Entkoppeln",
+			"hint": "Ist die App offen, entsperrt sich auch die Extension."
 		},
 		"biometric": {
 			"title": "Windows Hello",
@@ -100,7 +104,8 @@
 				"DECRYPT_FAILED": "Das Master-Passwort stimmt nicht.",
 				"canceled": "Du hast Windows Hello abgebrochen. Es bleibt aus.",
 				"failed": "Windows Hello ließ sich nicht einrichten. Versuche es noch einmal."
-			}
+			},
+			"hint": "Gesicht, Fingerabdruck oder PIN statt Master-Passwort."
 		},
 		"tray": {
 			"title": "Schließen ins Tray",
@@ -108,7 +113,7 @@
 		},
 		"updates": {
 			"title": "Updates",
-			"current": "Installierte Version: {version}",
+			"current": "Version {version}",
 			"off": "Der Updater ist in diesem Build aus (Entwicklung oder Test). Neue Versionen installierst du von Hand.",
 			"broken": "Die Update-Einstellungen dieser Version sind fehlerhaft, deshalb ist der Updater aus. Die nächste Version installierst du von Hand.",
 			"check": "Nach Updates suchen",
@@ -117,10 +122,11 @@
 			"install": "Installieren und neu starten",
 			"checkFailed": "Keine Verbindung zum Update-Server. Versuch es später noch einmal.",
 			"installFailed": "Das Update ließ sich nicht installieren. Versuch es später noch einmal."
-		}
+		},
+		"subtitle": "Nur in der Desktop-App. Alles hier ist aus, bis du es einschaltest."
 	},
 	"pending": {
-		"title": "Ausstehende Änderungen ({count})",
+		"title": "{count} Änderung wartet | {count} Änderungen warten",
 		"kinds": {
 			"create": "neu angelegt",
 			"update": "geändert",
@@ -133,35 +139,37 @@
 		"keyRotated": "Der Vault-Schlüssel wurde inzwischen erneuert – diese Änderung kann nicht mehr gesendet werden.",
 		"drop": "Verwerfen",
 		"send": "Jetzt senden",
-		"conflict": "„{title}“ wurde auch anderswo geändert und zusammengeführt. Auf beiden Seiten geändert, deine Fassung wurde behalten: {fields}. Die andere Fassung bleibt im Verlauf des Eintrags.",
 		"ok": "Verstanden",
-		"disconnectTitle": "Ausstehende Änderungen verwerfen und trennen?",
-		"disconnectBody": "Du hast Änderungen, die noch nicht beim Server sind. Trennst du jetzt, gehen sie verloren.",
+		"disconnectTitle": "{count} Änderung verwerfen und trennen? | {count} Änderungen verwerfen und trennen?",
+		"disconnectBody": "Sie ist noch nicht beim Server. Trennst du jetzt, geht sie verloren. | Sie sind noch nicht beim Server. Trennst du jetzt, gehen sie verloren.",
 		"disconnect": "Verwerfen und trennen",
-		"cancel": "Abbrechen",
+		"cancel": "Verbunden bleiben",
 		"switchTitle": "Ausstehende Änderungen des bisherigen Kontos verwerfen?",
 		"switchBody": "Das bisher verbundene Konto hat Änderungen, die noch nicht beim Server sind. Behältst du sie, gehen sie raus, sobald du dieses Konto wieder verbindest. Mit dem neuen Konto werden sie nie gesendet.",
 		"discard": "Verwerfen",
-		"keep": "Behalten"
+		"keep": "Behalten",
+		"hint": "Sie gehen raus, sobald der Server erreichbar ist.",
+		"conflictTitle": "„{title}“ wurde zusammengeführt",
+		"conflictBody": "Auf beiden Seiten geändert: {fields}. Deine Fassung gilt, die andere steht im Verlauf."
 	},
 	"agent": {
 		"title": "SSH-Signatur freigeben?",
-		"text": "Ein Programm möchte mit einem Schlüssel aus deinem Tresor signieren. Gib es nur frei, wenn du die Anmeldung oder Signatur gerade selbst ausgelöst hast.",
+		"text": "Gib sie nur frei, wenn du die Anmeldung gerade selbst ausgelöst hast.",
 		"key": "Schlüssel",
 		"fingerprint": "Fingerprint",
 		"process": "Programm",
-		"path": "Pfad",
 		"host": "Host",
 		"noHost": "kein Host bekannt (keine Anmeldung über ssh)",
 		"unknown": "unbekannt",
 		"once": "Einmal",
 		"untilLock": "Bis zum Sperren",
 		"always": "Immer für diesen Host",
-		"deny": "Ablehnen"
+		"deny": "Ablehnen",
+		"validFor": "Freigabe gilt"
 	},
 	"ipc": {
 		"title": "Zugriff auf deinen Tresor freigeben?",
-		"text": "Ein Programm möchte über die Desktop-Integration auf deinen Tresor zugreifen. Gib es nur frei, wenn du das gerade selbst ausgelöst hast.",
+		"text": "Gib ihn nur frei, wenn du das gerade selbst ausgelöst hast.",
 		"what": "Anfrage",
 		"list": "Liste deiner Einträge mit Titeln und Feldnamen, ohne Werte",
 		"item": "Eintrag",
@@ -171,8 +179,8 @@
 		"browser": "Browser",
 		"code": "Code",
 		"pairTitle": "Browser-Extension koppeln?",
-		"pairText": "Vergleich den Code mit dem, den die Extension zeigt. Koppel nur, wenn beide gleich sind und du die Kopplung gerade selbst gestartet hast.",
-		"pair": "Koppeln",
+		"pairText": "Vergleiche den Code mit dem, den die Extension zeigt. Koppel nur, wenn beide gleich sind und du die Kopplung gerade selbst gestartet hast.",
+		"pair": "Code stimmt, koppeln",
 		"unlockTitle": "Browser-Extension entsperren?",
 		"unlockText": "Deine gekoppelte Extension möchte sich mit deinem Kontoschlüssel entsperren. Gib das nur frei, wenn du es gerade selbst ausgelöst hast.",
 		"unlock": "Entsperren"
