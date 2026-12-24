@@ -563,4 +563,21 @@ export const de = {
 	'autofill.step3': 'Zurück zu WireVault kommen',
 	'autofill.open': 'Einstellungen öffnen',
 	'autofill.later': 'Später',
+	// M-Passkey; saving a passkey has no mobile board: the extension's
+	// X-Passkey texts (apps/extension/locales).
+	'passkey.dialog': 'Mit Passkey anmelden',
+	'passkey.signInAs': 'Als {user} anmelden?',
+	'passkey.from': '{user}, Passkey vom {date}',
+	'passkey.finger': 'Bestätige mit deinem Fingerabdruck',
+	'passkey.other': 'Anderen Passkey verwenden',
+	'passkey.createTitle': 'Passkey anlegen',
+	'passkey.createText': 'Die Webseite möchte einen Passkey für dich anlegen.',
+	'passkey.save': 'Passkey in WireVault speichern?',
+	'passkey.entry': 'Eintrag',
+	'passkey.newEntry': 'Neuer Eintrag',
+	'passkey.browser': 'Nicht mit WireVault',
+	'passkey.saveButton': 'Speichern',
+	'passkey.exists':
+		'Für diese Seite ist bereits ein Passkey in WireVault gespeichert.',
+	'passkey.ok': 'OK',
 };

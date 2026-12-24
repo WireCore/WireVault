@@ -1,0 +1,5 @@
+# Connected and unlocked (../vault/open.yaml).
+appId: net.wirecore.wirevault
+---
+- runFlow:
+      file: ../vault/open.yaml

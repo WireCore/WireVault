@@ -2,7 +2,7 @@
 //! app's workers over core-wasm (`crates/core-wasm/src/*.rs`, `fileStreams.ts`).
 
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -13,7 +13,7 @@ use wirevault_core::crypto::vault::{self as cv, UserDataKind};
 use wirevault_core::crypto::{
     self, KdfParams, Secret32, emergency, grant, org, proof, send, service, team,
 };
-use wirevault_core::{CoreError, breach, generator, item, ssh, totp};
+use wirevault_core::{CoreError, breach, generator, item, passkey, ssh, totp};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::StreamReply;
@@ -393,6 +393,31 @@ fn handle(ty: &str, a: &Args) -> Res {
         }
         // `publicKeyHash` without `crypto.subtle`.
         "sha256" => bytes(&crypto::sha256(&a.bytes(0)?)),
+        // Passkeys for the Credential Manager provider, in the field format
+        // of the extension (which signs with WebCrypto): ids and WebAuthn
+        // data base64url, the private key (PKCS#8) standard base64.
+        "passkeyCreate" => {
+            let made = passkey::create(a.str(0)?).map_err(code)?;
+            js_json(&json!({
+                "credentialId": URL_SAFE_NO_PAD.encode(&made.credential_id),
+                "privateKey": STANDARD.encode(&*made.private_key),
+                "authenticatorData": URL_SAFE_NO_PAD.encode(&made.authenticator_data),
+                "attestationObject": URL_SAFE_NO_PAD.encode(&made.attestation_object),
+                "publicKey": URL_SAFE_NO_PAD.encode(&made.public_key),
+            }))
+        }
+        "passkeySign" => {
+            let key = Zeroizing::new(
+                STANDARD
+                    .decode(a.str(0)?)
+                    .map_err(|_| code(CoreError::InvalidInput))?,
+            );
+            let signed = passkey::sign(&key, a.str(1)?, &a.bytes(2)?).map_err(code)?;
+            js_json(&json!({
+                "authenticatorData": URL_SAFE_NO_PAD.encode(&signed.authenticator_data),
+                "signature": URL_SAFE_NO_PAD.encode(&signed.signature),
+            }))
+        }
         // Raw key bytes in and out of a handle: only for the parity tests
         // (as core-wasm's `unsafeKeyHandle` / `unsafeExportKey`).
         #[cfg(feature = "test-keys")]

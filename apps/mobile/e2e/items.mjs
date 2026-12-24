@@ -9,7 +9,8 @@
 //   … [email] org OTHER   an org with OTHER, the logins "Teilen-Test" and
 //                         "Org-Teilen-Test" shared with nobody; prints OTHER's
 //                         key fingerprints (Task 9)
-//   … [email] autofill   the login "Autofill-Test" for localhost:8088 (Task 10)
+//   … [email] autofill   the login "Autofill-Test" for localhost:8088 (Task 10),
+//                         without passkeys; no login "localhost" (Task 11)
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -392,6 +393,9 @@ if (mode === 'autofill') {
 	};
 	for (const f of draft.item.sections.flatMap((s) => s.fields))
 		if (f.id in values) f.value = values[f.id];
+	// No passkey of an earlier passkey run (Task 11) stays in it.
+	for (const section of draft.item.sections)
+		section.fields = section.fields.filter((f) => f.type !== 'passkey');
 	await items.save(draft, found?.item ?? draft.item);
 	console.log(`autofill items for ${email}`);
 	process.exit(0);

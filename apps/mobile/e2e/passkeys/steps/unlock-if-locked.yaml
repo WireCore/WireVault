@@ -1,0 +1,17 @@
+# The passkey sheet's unlock (M-Entsperren) when the vault locked meanwhile.
+appId: com.android.chrome
+---
+- extendedWaitUntil:
+      visible:
+          id: 'passkey-sheet|master-password'
+      timeout: 60000
+- runFlow:
+      when:
+          visible:
+              id: master-password
+      commands:
+          - tapOn:
+                id: master-password
+          - inputText: ${MASTER_PASSWORD}
+          - tapOn:
+                id: unlock

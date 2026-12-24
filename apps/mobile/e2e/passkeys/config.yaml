@@ -1,0 +1,12 @@
+# Task 11, passkeys through the Credential Manager: the flows build on each
+# other (unlocked by open.yaml; no login "localhost" from earlier runs, see
+# run.sh; WireVault is an enabled credential provider and the test page lies
+# in the dev server's web root for the phase only).
+executionOrder:
+    continueOnFailure: false
+    flowsOrder:
+        - open
+        - create
+        - signin
+        - locked
+        - other

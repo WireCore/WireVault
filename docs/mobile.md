@@ -138,6 +138,44 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   real browser from an app that claims, say, `bank.example`; the user sees
   the reported site in the sheet's title ("Ausfüllen auf bank.example").
 
+## Passkeys (Android 14+)
+
+- **Provider**: `WirevaultCredentialService` (`modules/autofill`, Kotlin,
+  androidx.credentials 1.5.0) is a Credential Manager provider for passkeys
+  only; below Android 14 it and its sheet are disabled
+  (`@bool/wirevault_passkeys`) and the app registers no listener. There is no
+  switch in the app (no board shows one): WireVault is turned on in the
+  system's "Passwords, passkeys & accounts".
+- **Format**: the extension's `passkey` field (docs/CLIENT.md): ES256, PKCS#8
+  key, attestation `none`, flags UP UV BE BS (AT on creation), counter 0 and
+  never written back. Keys are made and used by the Rust core
+  (`passkeyCreate`, `passkeySign` in `crates/core-native`, `crates/core/src/passkey.rs`,
+  RFC 6979 signatures); the vectors `crates/core/tests/vectors/passkey.json`
+  are checked by the core, core-native, the extension's WebCrypto code and
+  the Kotlin answers, so a passkey made on the phone signs in the extension
+  and the other way round.
+- **Who may ask**: a browser only if it is on the bundled privileged list
+  (`res/raw/wirevault_privileged_browsers.json`: Chrome and Chrome Beta,
+  Google's fingerprints) and then only for an rpId that is its page's host or
+  a registrable suffix of it (never a public suffix; https, or http on
+  localhost). Any other app gets only passkeys of logins that store its
+  `androidapp://<package>` and cannot create one. The Kotlin side reads the
+  call again in the sheet and checks every answer (rpId hash in the
+  authenticator data, the app's login) before it goes back.
+- **Sign-in** (M-Passkey): while the app runs unlocked, the service asks the
+  app's JS for the call's passkeys (no key leaves JS) and the system lists
+  them (user name, login title); otherwise it offers "WireVault" to unlock,
+  and after the unlock the list comes back. The chosen passkey opens the
+  sheet "Als … anmelden?", confirmed with the fingerprint (if the phone has
+  one and the vault was not just unlocked there; otherwise the tap
+  confirms); "Anderen Passkey verwenden" lists the others of the call.
+- **Saving**: "Passkey anlegen" (no mobile board: the extension's X-Passkey
+  texts in M-Passkey's sheet) into one of the site's writable logins with
+  room (at most 8 passkeys) or a new login in the default vault, through the
+  normal save (offline it waits in the queue), before the page gets the
+  answer. A passkey of the call's exclude list shows the extension's note,
+  then the page gets InvalidStateError.
+
 ## Hand tests (not automated)
 
 - **Attachment to a share target:** "Anhang laden", then save it to Files or
@@ -155,3 +193,8 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   autofill support, and a form inside a frame of another site (only the
   frame's fields of the reported domain fill). The emulator run covers Chrome
   only.
+- **Passkeys outside the emulator run:** a native app (Digital Asset Links)
+  with a login storing its `androidapp://<package>`, Chrome Beta, a real
+  relying party over https (e.g. a site with a registrable-suffix rpId), and
+  a phone below Android 14 (no WireVault in the provider list). The emulator
+  run covers Chrome on localhost only.

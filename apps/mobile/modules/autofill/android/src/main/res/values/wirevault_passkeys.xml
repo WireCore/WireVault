@@ -1,0 +1,5 @@
+<resources>
+  <!-- The Credential Manager provider exists from Android 14 (values-v34). -->
+  <bool name="wirevault_passkeys">false</bool>
+  <string name="wirevault_passkeys_name" translatable="false">WireVault</string>
+</resources>
