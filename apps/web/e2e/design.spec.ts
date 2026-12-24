@@ -238,6 +238,17 @@ test('the pages of the sidebar', async () => {
 
 test('the frame at 360 px: the sidebar folds into a drawer', async () => {
 	await page.setViewportSize({ width: 360, height: 780 });
+	// The vault toolbar wraps: nothing is wider than the window.
+	await expect(page.getByTestId('new-item')).toBeVisible();
+	expect(
+		await page.evaluate(
+			() => document.documentElement.scrollWidth <= window.innerWidth
+		)
+	).toBe(true);
+	await page.screenshot({
+		path: `${OUT}/Tresor-360-light.png`,
+		animations: 'disabled',
+	});
 	for (const mode of ['light', 'dark'] as const) {
 		await page.emulateMedia({ colorScheme: mode });
 		await page.screenshot({

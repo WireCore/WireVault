@@ -112,7 +112,6 @@ async function mountVault() {
 				'settings',
 				'health',
 				'transfer',
-				'connect-extension',
 				'sends',
 				'admin',
 				'login',
@@ -136,6 +135,19 @@ const qa = (sel: string) => [...body().querySelectorAll<HTMLElement>(sel)];
 const click = async (sel: string) => {
 	q(sel)!.click();
 	await flushPromises();
+};
+const trashOffered = async () => {
+	const more = q('[data-testid=item-more]');
+	if (!more) return false;
+	await click('[data-testid=item-more]');
+	const offered = [...document.body.querySelectorAll('[role=menuitem]')].some(
+		(e) => e.textContent.includes(en.organize.moveToTrash)
+	);
+	more.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+	);
+	await flushPromises();
+	return offered;
 };
 const type = async (sel: string, value: string) => {
 	const input =
@@ -279,7 +291,8 @@ test.each([
 		await router.push({ name: 'item', params: { id: entry.id } });
 		await flushPromises();
 		expect(q('[data-testid=edit]') !== null).toBe(writes);
-		expect(q('[data-testid=item-more]') !== null).toBe(writes);
+		// The trash entry of the "more" menu follows the write right.
+		expect(await trashOffered()).toBe(writes);
 		// Readers may still look at the history, but not restore from it.
 		vi.spyOn(useItemsStore(), 'history').mockResolvedValue([]);
 		await click('[data-testid=history]');

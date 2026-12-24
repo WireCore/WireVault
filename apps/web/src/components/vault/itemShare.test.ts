@@ -113,7 +113,6 @@ async function mountVault(path = '/') {
 				'settings',
 				'health',
 				'transfer',
-				'connect-extension',
 				'sends',
 				'admin',
 				'login',
@@ -259,7 +258,7 @@ test('a read share: no edit, trash, share, folder, favorite or upload; no histor
 	expect(detail.querySelector('[data-testid=shared-origin]')).not.toBeNull();
 	for (const id of [
 		'edit',
-		'trash',
+		'item-more',
 		'item-share',
 		'item-folder',
 		'item-favorite',
@@ -272,7 +271,7 @@ test('a read share: no edit, trash, share, folder, favorite or upload; no histor
 test('a write share opens in the normal editor with save; trash and share stay hidden', async () => {
 	const entry = putShared('Write me', { role: 'write' });
 	await mountVault(`/items/${entry.id}`);
-	expect(q('[data-testid=trash]')).toBeNull();
+	expect(q('[data-testid=item-more]')).toBeNull();
 	expect(q('[data-testid=item-share]')).toBeNull();
 	expect(q('[data-testid=item-favorite]')).toBeNull();
 	// Attachments follow the role: a write grantee uploads.

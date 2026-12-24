@@ -141,7 +141,6 @@ async function mountVault(url = '/') {
 				'settings',
 				'health',
 				'transfer',
-				'connect-extension',
 				'sends',
 				'admin',
 				'login',

@@ -542,6 +542,7 @@
 								>
 								<Button
 									variant="text"
+									color="danger"
 									size="sm"
 									data-testid="vault-delete"
 									@click="deleteVault"
@@ -689,7 +690,11 @@
 									@click="startNew('login')"
 									>{{ t('vault.welcomeNew') }}</Button
 								>
-								<Button as-child variant="secondary">
+								<Button
+									v-if="router.hasRoute('connect-extension')"
+									as-child
+									variant="secondary"
+								>
 									<RouterLink
 										:to="{ name: 'connect-extension' }"
 										data-testid="welcome-extension"

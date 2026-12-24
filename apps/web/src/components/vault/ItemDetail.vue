@@ -24,7 +24,6 @@
 		confirm,
 		type MenuEntry,
 	} from '@wirecore/wirelayer-vue';
-	import { useDataStore } from '@wirevault/client/stores/data';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
 		useItemsStore,
@@ -32,6 +31,7 @@
 	} from '@wirevault/client/stores/items';
 	import AttachmentList from './AttachmentList.vue';
 	import CollectionAssign from './CollectionAssign.vue';
+	import { useCollectionGroups } from './collectionGroups';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import FieldView from './FieldView.vue';
 	import HistoryDialog from './HistoryDialog.vue';
@@ -106,18 +106,9 @@
 		if (sure) await run(() => items.purge(props.entry.id));
 	};
 
-	// Collections the item can be assigned to (CollectionAssign hides
-	// the ones it may not change).
-	const data = useDataStore();
-	const hasCollections = computed(
-		() =>
-			data.collections({ kind: 'user' }).length > 0 ||
-			(!!vault.value?.orgId &&
-				data.collections({ kind: 'org', orgId: vault.value.orgId })
-					.length > 0)
-	);
+	const collectionGroups = useCollectionGroups(() => props.entry);
 	const menu = computed<MenuEntry[]>(() => [
-		...(!shared.value && hasCollections.value
+		...(!shared.value && collectionGroups.value.length > 0
 			? [
 					{
 						value: 'collections',
@@ -139,7 +130,7 @@
 	]);
 	function more(value: string) {
 		if (value === 'collections') collectionsOpen.value = true;
-		else void run(() => items.trash(props.entry.id));
+		else if (value === 'trash') void run(() => items.trash(props.entry.id));
 	}
 
 	const { typeName } = useTypeLabels(

@@ -1,54 +1,19 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
-	import { useI18n } from 'vue-i18n';
+	import { ref } from 'vue';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import { useDataStore } from '@wirevault/client/stores/data';
 	import {
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
-	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useErrorText } from '@wirevault/ui/errorText';
-	import { canWrite } from './model';
+	import { useCollectionGroups } from './collectionGroups';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
-	const { t } = useI18n();
 	const items = useItemsStore();
-	const data = useDataStore();
-	const orgs = useOrgsStore();
 	const errorText = useErrorText();
 	const error = ref('');
 
-	const orgId = computed(
-		() => items.vaults.find((v) => v.id === props.entry.vaultId)?.orgId
-	);
-	// Own collections for every item; the org's only for its vaults' items,
-	// changed only with write right. Unknown ids are not shown.
-	const groups = computed(() => {
-		const id = props.entry.id;
-		const own = items.metas.get(id)?.collections ?? [];
-		const list = [
-			{
-				id: 'user',
-				name: t('collections.personal'),
-				entries: data.collections({ kind: 'user' }),
-				assigned: own,
-				writable: true,
-			},
-		];
-		const org = orgId.value;
-		if (org)
-			list.push({
-				id: org,
-				name: orgs.orgs.find((o) => o.id === org)?.name ?? '',
-				entries: data.collections({ kind: 'org', orgId: org }),
-				assigned: items.orgMetas.get(id)?.collections ?? [],
-				writable: canWrite(items.vaults, props.entry.vaultId),
-			});
-		return list.filter((g) =>
-			g.entries.some((e) => g.writable || g.assigned.includes(e.id))
-		);
-	});
+	const groups = useCollectionGroups(() => props.entry);
 
 	async function toggle(collectionId: string, on: boolean) {
 		error.value = '';
