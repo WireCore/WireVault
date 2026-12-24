@@ -109,7 +109,6 @@ async function mountVault(url = '/') {
 				'settings',
 				'health',
 				'transfer',
-				'connect-extension',
 				'sends',
 				'admin',
 				'login',
@@ -253,6 +252,17 @@ test('org collection assignment needs write', async () => {
 	expect(q('[data-testid=assign-oc1]')).toBeNull();
 	expect(q('[data-testid=assigned-oc1]')).toBeNull();
 	expect(q('[data-testid=assign-oc2]')).toBeNull();
+});
+
+test('a reader gets no "assign" entry for collections they cannot show or change', async () => {
+	const unassigned = put('Core', 'v4');
+	const data = useDataStore();
+	const all = data.collections.bind(data);
+	vi.spyOn(data, 'collections').mockImplementation((scope) =>
+		scope.kind === 'user' ? [] : all(scope)
+	);
+	await mountVault(`/items/${unassigned}`);
+	expect(q('[data-testid=item-more]')).toBeNull();
 });
 
 test('org collections are created, renamed and deleted by owners and admins only', async () => {
