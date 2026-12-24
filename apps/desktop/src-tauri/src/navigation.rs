@@ -4,7 +4,8 @@
 //! browser instead, anything else is refused. New windows likewise. The
 //! app's own downloads (export, SSH key: `blob:` URLs of its pages) are
 //! saved to the Downloads folder under a name every system accepts, never
-//! over an existing file.
+//! over an existing file. On Windows they carry the Mark-of-the-Web, as
+//! attachments and Sends come from other people.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -67,8 +68,9 @@ pub fn own_download(app: &Url, target: &Url) -> bool {
     target.scheme() == "blob" && decide(app, target) == Navigation::Stay
 }
 
-/// Longest file name kept, in UTF-16 units: Windows allows 255, and
-/// ` (n)` may still be added.
+/// Longest file name kept, in UTF-8 bytes (never fewer than UTF-16 units,
+/// so both Windows' 255 units and Linux' 255 bytes hold), and ` (n)` may
+/// still be added.
 const MAX_NAME: usize = 200;
 
 /// Device names Windows reserves, with or without an extension.
@@ -78,21 +80,27 @@ const RESERVED: &[&str] = &[
     "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
 ];
 
-/// A name every system saves as given (names come from item titles):
-/// `<>:"/\|?*` and control characters become `_` (a `:` would write an
-/// alternate data stream on NTFS), a trailing dot or space goes, a reserved
+/// A name every system saves as given (names come from item titles and
+/// from other people's files): bidi controls and zero-width characters go
+/// (`a\u{202E}fdp.exe` would show as `aexe.pdf`), `<>:"/\|?*` and control
+/// characters become `_` (a `:` would write an alternate data stream on
+/// NTFS), a trailing dot or space goes, a reserved
 /// device name gets a leading `_`, and a long base name is cut to
 /// [`MAX_NAME`] with its extension kept. Empty becomes `download`.
 fn safe_name(name: &str) -> String {
     let name: String = name
         .chars()
+        .filter(|c| {
+            !matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+        })
         .map(|c| match c {
             '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
             c if c.is_control() => '_',
             c => c,
         })
         .collect();
-    let units = |s: &str| s.encode_utf16().count();
+    let units = |s: &str| s.len();
     let mut name = name.trim_end_matches(['.', ' ']).to_string();
     if units(&name) > MAX_NAME {
         let (base, ext) = match name.find('.') {
@@ -104,7 +112,7 @@ fn safe_name(name: &str) -> String {
         let base: String = base
             .chars()
             .take_while(|c| {
-                used += c.len_utf16();
+                used += c.len_utf8();
                 used <= room
             })
             .collect();
@@ -136,6 +144,15 @@ pub fn download_path(dir: &Path, name: Option<&OsStr>) -> PathBuf {
         n += 1;
     }
     path
+}
+
+/// Marks a downloaded file as coming from the internet (`ZoneId=3` in its
+/// `Zone.Identifier` stream), so Windows warns before it runs.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn mark_of_the_web(path: &Path) -> std::io::Result<()> {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n")
 }
 
 /// The user's Downloads folder; `~/Downloads` where the system names none.
@@ -190,6 +207,15 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &WindowConfig) -> tau
                     return false;
                 };
                 *destination = download_path(&dir, destination.file_name());
+                true
+            }
+            #[cfg(windows)]
+            DownloadEvent::Finished {
+                path: Some(path),
+                success: true,
+                ..
+            } => {
+                let _ = mark_of_the_web(&path);
                 true
             }
             _ => true,
@@ -345,25 +371,49 @@ mod tests {
             (r#"a<b>c"d/e\f|g?h*i.pub"#, "a_b_c_d_e_f_g_h_i.pub"),
             ("tab\tnew\nline", "tab_new_line"),
             ("...", "download"),
+            ("..", "download"),
             ("", "download"),
+            ("rechnung\u{202E}fdp.exe", "rechnungfdp.exe"),
+            ("a\u{200B}b\u{FEFF}c\u{2066}d\u{061C}.txt", "abcd.txt"),
+            ("c1\u{009B}x", "c1_x"),
+            ("a/b\\c", "a_b_c"),
         ] {
             assert_eq!(safe_name(given), safe, "{given:?}");
         }
         // A long base is cut, its extension kept; a long extension is cut
-        // as part of the name. Counted in UTF-16 units, as Windows does.
+        // as part of the name. Counted in UTF-8 bytes, which is never less
+        // than the UTF-16 units Windows counts.
         let long = format!("{}.wvx.json", "k".repeat(300));
         let cut = safe_name(&long);
         assert_eq!(cut, format!("{}.wvx.json", "k".repeat(MAX_NAME - 9)));
         let wide = safe_name(&"😀".repeat(150));
-        assert_eq!(wide.encode_utf16().count(), MAX_NAME);
+        assert_eq!(wide.len(), MAX_NAME);
+        let accents = safe_name(&format!("{}.pdf", "é".repeat(300)));
+        assert!(accents.len() <= MAX_NAME && accents.ends_with("é.pdf"));
         let ext = safe_name(&format!("a.{}", "e".repeat(300)));
-        assert_eq!(ext.encode_utf16().count(), MAX_NAME);
+        assert_eq!(ext.len(), MAX_NAME);
         assert!(ext.starts_with("a.e"));
         let dir = std::env::temp_dir();
         assert_eq!(
             download_path(&dir, Some(std::ffi::OsStr::new("aux.json"))),
             dir.join("_aux.json")
         );
+    }
+
+    #[test]
+    fn a_download_gets_the_mark_of_the_web() {
+        let file = std::env::temp_dir().join(format!("wirevault-motw-{}.exe", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        mark_of_the_web(&file).unwrap();
+        // An alternate data stream on NTFS, a sibling file elsewhere.
+        let stream = format!("{}:Zone.Identifier", file.display());
+        assert_eq!(
+            std::fs::read_to_string(&stream).unwrap(),
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x");
+        let _ = std::fs::remove_file(&stream);
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]

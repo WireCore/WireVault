@@ -183,6 +183,27 @@ test('switched off, an export is audited but not mailed', async () => {
 	expect(get.json()).toEqual({ newDevice: true, export: false });
 });
 
+test('switching a mail off needs a fresh sign-in, switching it on does not', async () => {
+	await prisma.session.updateMany({
+		where: { userId: alice.id },
+		data: { createdAt: new Date(Date.now() - 11 * 60_000) },
+	});
+	for (const body of [{ newDevice: false }, { export: false }]) {
+		const put = await api(
+			'PUT',
+			'/api/v1/account/security-mails',
+			alice,
+			body
+		);
+		expect([put.statusCode, put.json().code]).toEqual([403, 'A-RA']);
+	}
+	const on = await api('PUT', '/api/v1/account/security-mails', alice, {
+		newDevice: true,
+		export: true,
+	});
+	expect(on.json()).toEqual({ newDevice: true, export: true });
+});
+
 const smtpError = () =>
 	Object.assign(
 		new Error('all recipients were rejected: alice@example.com'),

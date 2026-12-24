@@ -83,6 +83,17 @@ Offline, the app opens and edits the last copy of your vault; edits wait,
 encrypted, and are sent in order once the server answers again. Conflicting
 edits are merged field by field.
 
+### Settings
+
+Einstellungen is one card per area, in this order: "SSH-Agent", "Server und
+Konto" (server, the account you are connected as, "Trennen"), "Automatisch
+sperren", "Windows Hello" (Windows only), "Programme auf diesem Rechner",
+"Browser-Extension", "Schließen ins Tray" and "Updates". Offline, a pending
+update and edits waiting for the server show as banners and a card above the
+vault; the dialogs for SSH keys, programs and extension pairing share one
+layout (what asks, for what, then the grant buttons). The look follows the
+system's light or dark mode.
+
 ### Lock and tray
 
 - Auto-lock after 15 minutes without use (1 to 240, or "Erst beim Beenden der
@@ -168,7 +179,7 @@ seconds; then the list is empty and the signature refused.
 
 ## Desktop integration (local socket)
 
-"Desktop-Integration einschalten" (Einstellungen, "Desktop-Integration") lets
+"Desktop-Integration einschalten" (Einstellungen, "Programme auf diesem Rechner") lets
 programs such as the WireVault CLI or WireTerm read items: the list of items
 without values, and single fields after your approval. Off by default.
 

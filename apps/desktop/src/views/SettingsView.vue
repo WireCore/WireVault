@@ -1,18 +1,29 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
+	import AppFrame from '@web/components/layout/AppFrame.vue';
 	import { sections } from '../settings/sections';
 
+	// The desktop app's own settings (board Desktop-Integration): title and
+	// subtitle, then one card per section.
 	const { t } = useI18n();
 </script>
 
 <template>
-	<main class="mx-auto flex max-w-3xl flex-col gap-8 p-6">
-		<header class="flex flex-col gap-1">
-			<h1 class="text-xl font-semibold">{{ t('settings.title') }}</h1>
-			<RouterLink :to="{ name: 'home' }">{{
-				t('settings.back')
-			}}</RouterLink>
-		</header>
-		<component :is="section" v-for="(section, i) in sections" :key="i" />
-	</main>
+	<AppFrame>
+		<div class="mx-auto flex w-full max-w-[760px] flex-col gap-5">
+			<header class="flex flex-col gap-1">
+				<h1 class="m-0 text-[26px] font-semibold tracking-tight">
+					{{ t('settings.title') }}
+				</h1>
+				<p class="m-0 max-w-2xl text-muted">
+					{{ t('desktopSettings.subtitle') }}
+				</p>
+			</header>
+			<component
+				:is="section"
+				v-for="(section, i) in sections"
+				:key="i"
+			/>
+		</div>
+	</AppFrame>
 </template>

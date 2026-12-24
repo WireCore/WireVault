@@ -40,7 +40,7 @@ async function mountSection() {
 
 test('off by default; switched on it runs and shows its address; off again it stops', async () => {
 	const page = await mountSection();
-	expect(page.find('h2').text()).toBe('Desktop-Integration');
+	expect(page.find('h2').text()).toBe('Programme auf diesem Rechner');
 	expect(page.text()).toContain('Passkeys');
 	expect(page.find('[data-testid="ipc-address"]').exists()).toBe(false);
 	await page.get('[data-testid="ipc-enabled"]').trigger('click');

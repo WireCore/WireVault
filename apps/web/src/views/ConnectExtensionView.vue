@@ -1,8 +1,9 @@
 <script setup lang="ts">
 	import { onBeforeUnmount, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Puzzle } from '@lucide/vue';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import AuthLayout from '../components/AuthLayout.vue';
+	import ConnectLayout from '../components/ConnectLayout.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { createExtensionSession } from '@wirevault/client/lib/sessionApi';
@@ -87,7 +88,8 @@
 </script>
 
 <template>
-	<AuthLayout
+	<ConnectLayout
+		:icon="Puzzle"
 		:title="t('connectExtension.title')"
 		:subtitle="t('connectExtension.hint')"
 	>
@@ -114,6 +116,7 @@
 			>
 			<Button
 				v-else
+				size="lg"
 				block
 				:loading="busy"
 				data-testid="connect-extension"
@@ -121,5 +124,5 @@
 				>{{ t('connectExtension.connect') }}</Button
 			>
 		</div>
-	</AuthLayout>
+	</ConnectLayout>
 </template>

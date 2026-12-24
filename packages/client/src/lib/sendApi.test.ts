@@ -209,6 +209,15 @@ test('a submission is sealed to the request key with its exact length, and only 
 	expect([...first, ...rest]).toEqual([...content]);
 });
 
+test('a hostile file name in the metadata opens made safe', async () => {
+	const key = await api.sendKey(await api.newSendLinkKey());
+	const meta = await sealMeta(api, key, ID, {
+		kind: 'file',
+		name: '../rechnung\u202Efdp.exe\u200B',
+	});
+	expect((await openMeta(api, key, meta, ID)).name).toBe('rechnungfdp.exe');
+});
+
 test('the public key hash is base64 SHA-256', async () => {
 	expect(await publicKeyHash(utf8.encode('abc'))).toBe(
 		'ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0='

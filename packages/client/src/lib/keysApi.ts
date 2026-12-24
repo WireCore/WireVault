@@ -184,6 +184,13 @@ export const mergeSealed = (
 		// `revision`: as read (409 S-CF once changed).
 		folders: { id: string; name: string; revision: number }[];
 		metas: { itemId: string; data: string; revision: number }[];
+		// The own Sends' `ownerMeta`, the requests' key and `ownerMeta`.
+		sends: { id: string; ownerMeta: string }[];
+		requests: {
+			id: string;
+			privateKey: string;
+			ownerMeta: string | null;
+		}[];
 	}
 ) => call('POST', `/sealed/${keyId}/merge`, batch);
 

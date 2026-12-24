@@ -32,6 +32,7 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	signOutViaMenu,
 } from './helpers';
 
 // The provisioner end to end: the admin sets it up with the CLI built in
@@ -108,6 +109,7 @@ test('the admin creates the organisation, the team Ops with a vault, and the pro
 	await a.getByTestId('team-create-name').fill(TEAM);
 	await a.getByTestId('team-create').click();
 	await expect(a.getByTestId('team-name')).toHaveText(TEAM);
+	await a.getByRole('button', { name: 'Done', exact: true }).click();
 	const teams = (await (
 		await a.request.get(`/api/v1/orgs/${orgId}/teams`)
 	).json()) as { id: string; name: string }[];
@@ -124,14 +126,14 @@ test('the admin creates the organisation, the team Ops with a vault, and the pro
 	await a.getByTestId('vault-share').click();
 	const dialog = a.getByRole('dialog');
 	await dialog
-		.locator('li', { hasText: `${TEAM} (Team)` })
+		.locator('[data-testid^="team-candidate-"]', { hasText: TEAM })
 		.getByRole('button', { name: 'Add' })
 		.click();
 	await expect(dialog.locator('[data-testid^="grant-team-"]')).toBeVisible();
 	await a.keyboard.press('Escape');
 
 	await openOrg(a, ORG);
-	await a.getByRole('tab', { name: 'Settings' }).click();
+	await a.getByRole('tab', { name: 'Policies' }).click();
 	await a.getByTestId('provisioner-create').click();
 	const command = await a.getByTestId('provisioner-command').innerText();
 	expect(command).toContain(`--server ${SERVER} `);
@@ -197,7 +199,7 @@ test('a new member joins and gets into Ops without a membership key, then the ad
 }) => {
 	await begin(a);
 	await openOrg(a, ORG);
-	await a.getByRole('tab', { name: 'Invitations' }).click();
+	await a.getByTestId('invite-open').click();
 	await a.getByTestId('invite-email').fill(MEMBER);
 	await a.getByTestId('invite-role').selectOption('member');
 	await a.getByTestId('invite-submit').click();
@@ -249,8 +251,7 @@ test('a new member joins and gets into Ops without a membership key, then the ad
 	).toEqual([]);
 
 	await begin(a);
-	await a.getByRole('link', { name: 'Settings' }).click();
-	await a.getByRole('button', { name: 'Sign out' }).click();
+	await signOutViaMenu(a);
 	await expect(a).toHaveURL(/\/login$/);
 });
 

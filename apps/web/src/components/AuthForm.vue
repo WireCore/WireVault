@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { ref } from 'vue';
+	import { ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { useRoute, useRouter } from 'vue-router';
 	import { returnTo } from '../lib/returnTo';
@@ -12,19 +12,32 @@
 	} from '@wirecore/wirelayer-vue';
 	import { authClient } from '../lib/authClient';
 	import { errorCode } from '@wirevault/client/lib/errors';
+	import AuthSteps from './AuthSteps.vue';
 	import TotpStep from './auth/TotpStep.vue';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	// `setup` and `register` create an account (register with an invite
 	// token), `login` signs in. All three use the login password.
-	const props = defineProps<{
-		kind: 'setup' | 'register' | 'login';
-		inviteToken?: string;
-		// An open organisation invitation: sign-up carries it, and after
-		// signing in or up the user lands on its page. `email` locks the field.
-		orgInvitationId?: string;
-		email?: string;
-	}>();
+	const props = withDefaults(
+		defineProps<{
+			kind: 'setup' | 'register' | 'login';
+			inviteToken?: string;
+			// An open organisation invitation: sign-up carries it, and after
+			// signing in or up the user lands on its page. `email` locks the field.
+			orgInvitationId?: string;
+			email?: string;
+			// The page shows the headings of the second step itself (`step`).
+			headings?: boolean;
+		}>(),
+		{
+			inviteToken: undefined,
+			orgInvitationId: undefined,
+			email: undefined,
+			headings: true,
+		}
+	);
+	// Which form is on screen, for the page's own heading.
+	const emit = defineEmits<{ step: ['login' | 'totp' | 'backup'] }>();
 
 	const i18n = useI18n();
 	const t = i18n.t.bind(i18n);
@@ -38,6 +51,7 @@
 	const verifyMail = ref(false);
 	const busy = ref(false);
 	const secondStep = ref(false);
+	watch(secondStep, (on) => emit('step', on ? 'totp' : 'login'));
 
 	async function submit() {
 		error.value = '';
@@ -105,12 +119,23 @@
 </script>
 
 <template>
-	<TotpStep v-if="secondStep" @done="finish" @cancel="secondStep = false" />
+	<TotpStep
+		v-if="secondStep"
+		:headings="headings"
+		@done="finish"
+		@cancel="secondStep = false"
+		@backup="emit('step', $event ? 'backup' : 'totp')"
+	/>
 	<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
-		<Alert v-if="kind !== 'login'" status="info">{{
-			t('auth.loginPasswordNote')
-		}}</Alert>
-		<Field :label="t('auth.email')">
+		<AuthSteps v-if="kind !== 'login'" :current="0" />
+		<Field
+			:label="t('auth.email')"
+			:helper-text="
+				kind === 'register' && inviteToken
+					? t('auth.inviteEmailNote')
+					: undefined
+			"
+		>
 			<Input
 				v-model="email"
 				type="email"
@@ -119,7 +144,12 @@
 				required
 			/>
 		</Field>
-		<Field :label="t('auth.loginPassword')">
+		<Field
+			:label="t('auth.loginPassword')"
+			:helper-text="
+				kind === 'setup' ? t('auth.loginPasswordNote') : undefined
+			"
+		>
 			<PasswordInput
 				v-model="password"
 				:autocomplete="
@@ -132,7 +162,7 @@
 		<Alert v-if="verifyMail" status="success">{{
 			t('auth.verifyMail')
 		}}</Alert>
-		<Button type="submit" block :loading="busy">{{
+		<Button type="submit" size="lg" block :loading="busy">{{
 			t(`auth.${kind}Submit`)
 		}}</Button>
 	</form>

@@ -3,10 +3,10 @@
 	import {
 		Alert,
 		Button,
-		CopyButton,
 		PasswordInput,
 		Progress,
 	} from '@wirecore/wirelayer-vue';
+	import { Check, Copy, Download } from '@lucide/vue';
 	import type { CryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import {
@@ -17,6 +17,8 @@
 	} from '@wirevault/client/lib/sendApi';
 	import { formatBytes } from '@wirevault/ui/attachments';
 	import { locale, t } from '../send/i18n';
+	import PublicCard from '../send/PublicCard.vue';
+	import { useCopy } from '../send/useCopy';
 	import { plainSize, publicError } from '../send/model';
 
 	// `/s/:id` without a session: the info first, then an explicit open
@@ -44,8 +46,18 @@
 		formatBytes(plainSize(info.value?.size ?? 0), locale)
 	);
 	const expires = computed(() =>
-		info.value ? new Date(info.value.expiresAt).toLocaleString(locale) : ''
+		info.value
+			? new Date(info.value.expiresAt).toLocaleDateString(locale)
+			: ''
 	);
+	const {
+		state: copyState,
+		status: copyStatus,
+		copy,
+	} = useCopy(() => text.value ?? '', {
+		copied: t('copied'),
+		failed: t('copyFailed'),
+	});
 
 	onMounted(async () => {
 		if (!props.linkKey) {
@@ -111,75 +123,126 @@
 </script>
 
 <template>
-	<section class="flex flex-col gap-4" data-testid="send-public">
-		<p v-if="state === 'loading'" role="status">{{ t('loading') }}</p>
-		<Alert
-			v-if="error"
-			:status="state === 'gone' ? 'info' : 'danger'"
+	<PublicCard
+		v-if="state === 'loading'"
+		:title="t('loading')"
+		role="status"
+	/>
+	<PublicCard v-else-if="state === 'gone'" :title="t('goneTitle')">
+		<p
+			class="m-0 text-sm leading-normal text-muted"
 			data-testid="send-error"
-			>{{ error }}</Alert
 		>
-		<template v-if="info && (state === 'ready' || state === 'opening')">
-			<dl class="flex flex-col gap-1" data-testid="send-info">
-				<dd>{{ t(info.kind === 'file' ? 'kindFile' : 'kindText') }}</dd>
-				<dd>{{ t('size', { size }) }}</dd>
-				<dd>{{ t('expires', { date: expires }) }}</dd>
-			</dl>
-			<form class="flex flex-col gap-3" @submit.prevent="open">
-				<template v-if="info.password">
-					<p>{{ t('passwordNeeded') }}</p>
-					<label class="flex flex-col gap-1">
-						<span class="text-sm font-medium">{{
-							t('password')
-						}}</span>
-						<PasswordInput
-							v-model="password"
-							data-testid="send-password"
-							autocomplete="off"
-							required
-						/>
-					</label>
-				</template>
-				<Alert status="warn" data-testid="send-warning">{{
-					t('openWarning')
-				}}</Alert>
-				<Button
-					type="submit"
-					data-testid="send-open"
-					:disabled="state === 'opening'"
-					>{{ t(state === 'opening' ? 'opening' : 'open') }}</Button
-				>
-				<Progress
-					v-if="state === 'opening'"
-					:label="t('opening')"
-					:value="Math.round(share * 100)"
+			{{ error }}
+		</p>
+		<span class="text-sm leading-normal text-muted">{{
+			t('goneHint')
+		}}</span>
+	</PublicCard>
+	<PublicCard v-else-if="!info" :title="t('title')">
+		<Alert status="danger" data-testid="send-error">{{ error }}</Alert>
+	</PublicCard>
+	<PublicCard
+		v-else-if="state === 'ready' || state === 'opening'"
+		data-testid="send-public"
+		:title="t('title')"
+		:subtitle="
+			t('summary', {
+				kind: t(info.kind === 'file' ? 'kindFile' : 'kindText'),
+				size,
+				date: expires,
+			})
+		"
+		subtitle-testid="send-info"
+	>
+		<Alert v-if="error" status="danger" data-testid="send-error">{{
+			error
+		}}</Alert>
+		<form class="flex flex-col gap-5" @submit.prevent="open">
+			<label v-if="info.password" class="flex flex-col gap-1.5">
+				<span class="text-[13px] font-medium">{{ t('password') }}</span>
+				<PasswordInput
+					v-model="password"
+					data-testid="send-password"
+					autocomplete="off"
+					:placeholder="t('passwordPlaceholder')"
+					required
 				/>
-			</form>
+			</label>
+			<Button
+				type="submit"
+				size="lg"
+				block
+				data-testid="send-open"
+				:disabled="state === 'opening'"
+				>{{ t(state === 'opening' ? 'opening' : 'open') }}</Button
+			>
+			<Progress
+				v-if="state === 'opening'"
+				:label="t('opening')"
+				:value="Math.round(share * 100)"
+			/>
+			<span
+				class="text-[13px] leading-normal text-muted"
+				data-testid="send-warning"
+				>{{ t('openWarning') }}</span
+			>
+		</form>
+	</PublicCard>
+	<PublicCard
+		v-else-if="state === 'done'"
+		wide
+		data-testid="send-public"
+		:title="title || t('title')"
+		title-testid="send-title"
+		:subtitle="
+			sender
+				? t('fromUntil', { sender, date: expires })
+				: t('expires', { date: expires })
+		"
+		subtitle-testid="send-sender"
+	>
+		<template v-if="text !== null">
+			<pre
+				data-testid="send-text"
+				class="m-0 max-h-[60vh] overflow-auto rounded-xl border border-line bg-bg-2 px-4 py-3.5 font-mono text-sm leading-[1.7] whitespace-pre-wrap [overflow-wrap:anywhere]"
+				>{{ text }}</pre>
+			<Button
+				size="lg"
+				block
+				:leading-icon="copyState === 'copied' ? Check : Copy"
+				data-testid="send-copy"
+				@click="copy"
+				>{{
+					t(
+						copyState === 'copied'
+							? 'copied'
+							: copyState === 'failed'
+								? 'copyFailed'
+								: 'copy'
+					)
+				}}</Button
+			>
+			<span class="sr-only" role="status">{{ copyStatus }}</span>
 		</template>
-		<template v-if="state === 'done'">
-			<h2 v-if="title" class="font-semibold" data-testid="send-title">
-				{{ title }}
-			</h2>
-			<p v-if="sender" data-testid="send-sender">
-				{{ t('from', { sender }) }}
-			</p>
-			<template v-if="text !== null">
-				<pre
-					data-testid="send-text"
-					class="max-h-[60vh] overflow-auto rounded border p-2 whitespace-pre-wrap"
-					>{{ text }}</pre>
-				<CopyButton :value="text" :label="t('copy')" />
-			</template>
-			<template v-if="file">
-				<p>{{ t('downloadHint') }}</p>
+		<template v-if="file">
+			<span class="text-sm leading-normal text-muted">{{
+				t('downloadHint')
+			}}</span>
+			<Button size="lg" block as-child>
 				<a
 					:href="file.url"
 					:download="file.name"
 					data-testid="send-download"
-					class="underline"
-					>{{ t('download', { name: file.name }) }}</a
+					class="min-w-0"
+					><Download
+						aria-hidden="true"
+						class="size-[18px] shrink-0"
+					/><span class="truncate">{{
+						t('download', { name: file.name })
+					}}</span></a
 				>
-			</template>
+			</Button>
 		</template>
-	</section>
+	</PublicCard>
 </template>

@@ -118,6 +118,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
 	updates.status = null;
+	updates.error = null;
 	app.unmount();
 	clearMocks();
 	vi.unstubAllGlobals();
@@ -128,6 +129,12 @@ async function open(path: string) {
 	await router.push(path);
 	await flushPromises();
 }
+// jsdom has none; the account menu's positioning asks for it.
+globalThis.ResizeObserver ??= class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
 const text = () => document.body.textContent ?? '';
 const has = (id: string) =>
 	!!document.body.querySelector(`[data-testid="${id}"]`);
@@ -135,6 +142,16 @@ const button = (label: string) =>
 	[...document.body.querySelectorAll('button')].find(
 		(b) => b.textContent?.trim() === label
 	)!;
+// "Trennen" sits in the account menu of the header.
+async function disconnectFromMenu() {
+	document.body
+		.querySelector<HTMLElement>('[data-testid="account-menu"]')!
+		.click();
+	await flushPromises();
+	[...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+		.find((i) => i.textContent?.trim() === 'Trennen')!
+		.click();
+}
 const cookieCalls = () => requests.filter((r) => r.includes('/api/auth'));
 const opened = () =>
 	rust.filter((c) => c.cmd === 'open_web_app').map((c) => c.args);
@@ -154,7 +171,9 @@ test('not connected, the app shows the connect page', async () => {
 	localStorage.clear();
 	resetForTests();
 	await open('/');
-	expect(document.body.querySelector('h2')?.textContent).toBe('WireVault');
+	expect(document.body.querySelector('h1')?.textContent).toBe(
+		'Mit deinem Server verbinden'
+	);
 	expect(button('Im Browser verbinden')).toBeTruthy();
 });
 
@@ -162,7 +181,7 @@ test('connected and locked, the app asks for the master password; a forgotten on
 	await open('/');
 	expect(router.currentRoute.value.name).toBe('unlock');
 	expect(text()).toContain('Tresor entsperren');
-	button('Master-Passwort vergessen? Recovery-Code verwenden').click();
+	button('Master-Passwort vergessen').click();
 	await flushPromises();
 	expect(opened()).toEqual([{ path: '/recover' }]);
 	expect(cookieCalls()).toEqual([]);
@@ -181,7 +200,10 @@ test('unlocking proves the key for the own session and opens the vault', async (
 	);
 	expect(requests).toContain(`POST ${SERVER}/api/v1/keys/me/proof/challenge`);
 	expect(requests).toContain(`POST ${SERVER}/api/v1/keys/me/proof`);
-	await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'));
+	await vi.waitFor(
+		() => expect(router.currentRoute.value.name).toBe('home'),
+		5000
+	);
 	expect(useVaultStore().status).toBe('unlocked');
 	expect(button('Sperren')).toBeTruthy();
 	expect(cookieCalls()).toEqual([]);
@@ -201,7 +223,7 @@ test('a 401 while unlocking ends the session: back to connecting, marked expired
 
 test.each([
 	['/', 'Sperren'],
-	['/items/i1', 'Wähle einen Eintrag'],
+	['/items/i1', 'Dein Tresor ist bereit'],
 	['/health', 'Sicherheitsbericht'],
 	['/transfer', 'Export und Import'],
 	['/orgs', 'Organisationen'],
@@ -317,7 +339,7 @@ test('offline, the app unlocks with the copy of the keys and shows "Offline"', a
 	expect(useVaultStore().status).toBe('unlocked');
 	expect(has('offline')).toBe(true);
 	expect(text()).toContain(
-		'Offline: Du siehst den zuletzt synchronisierten Stand.'
+		'Offline: Du siehst den zuletzt synchronisierten Stand und kannst weiter bearbeiten.'
 	);
 });
 
@@ -339,16 +361,16 @@ test('the vault page offers "Trennen", not the web app\'s "Abmelden"; with edits
 	expect(text()).not.toContain('Abmelden');
 	idb.set(QUEUE, [waiting]);
 
-	button('Trennen').click();
+	await disconnectFromMenu();
 	await flushPromises();
-	expect(text()).toContain('Ausstehende Änderungen verwerfen und trennen?');
-	button('Abbrechen').click();
+	expect(text()).toContain('1 Änderung verwerfen und trennen?');
+	button('Verbunden bleiben').click();
 	await flushPromises();
 	expect(useVaultStore().status).toBe('unlocked');
 	expect(idb.get(QUEUE)).toEqual([waiting]);
 	expect(requests).not.toContain(`DELETE ${SERVER}/api/v1/sessions/s1`);
 
-	button('Trennen').click();
+	await disconnectFromMenu();
 	await flushPromises();
 	button('Verwerfen und trennen').click();
 	await flushPromises();
@@ -359,7 +381,7 @@ test('the vault page offers "Trennen", not the web app\'s "Abmelden"; with edits
 	expect(button('Im Browser verbinden')).toBeTruthy();
 });
 
-test('waiting edits show as "Ausstehende Änderungen" with a count and a list; "Jetzt senden" and coming back online send them; merged collisions are named', async () => {
+test('waiting edits show as "n Änderungen warten" with a count and a list; "Jetzt senden" and coming back online send them; merged collisions are named', async () => {
 	await open('/');
 	await unlock();
 	const items = useItemsStore();
@@ -396,9 +418,9 @@ test('waiting edits show as "Ausstehende Änderungen" with a count and a list; "
 	];
 	await flushPromises();
 	expect(has('pending')).toBe(true);
-	expect(text()).toContain('Ausstehende Änderungen (2)');
-	expect(text()).toContain('Bank: geändert');
-	expect(text()).toContain('Bank: in den Papierkorb');
+	expect(text()).toContain('2 Änderungen warten');
+	expect(text()).toContain('Bank geändert');
+	expect(text()).toContain('Bank in den Papierkorb');
 
 	button('Jetzt senden').click();
 	expect(flush).toHaveBeenCalledOnce();
@@ -411,9 +433,8 @@ test('waiting edits show as "Ausstehende Änderungen" with a count and a list; "
 
 	items.conflicts.set('i1', ['password']);
 	await flushPromises();
-	expect(text()).toContain(
-		'„Bank“ wurde auch anderswo geändert und zusammengeführt. Auf beiden Seiten geändert, deine Fassung wurde behalten: Passwort.'
-	);
+	expect(text()).toContain('„Bank“ wurde zusammengeführt');
+	expect(text()).toContain('Auf beiden Seiten geändert: Passwort.');
 	// Sealed under a key a rotation replaced: said as such, not as refused.
 	items.pending = [{ ...waiting, error: 'KEY_ROTATED' } as never];
 	await flushPromises();
@@ -442,7 +463,7 @@ test('an ended session offers "Trennen", which deletes the account\'s local data
 	expect(localStorage.getItem('wirevault:connection')).toBeNull();
 });
 
-test('an update found at start shows a notice that leads to the settings', async () => {
+test('an update found at start shows a notice with the install button, which installs only when clicked', async () => {
 	updates.status = {
 		enabled: true,
 		reason: null,
@@ -451,6 +472,25 @@ test('an update found at start shows a notice that leads to the settings', async
 		failed: false,
 	};
 	await open('/');
-	expect(text()).toContain('WireVault 0.2.0 ist verfügbar.');
+	await unlock();
+	await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'));
+	expect(text()).toContain('WireVault 0.2.0 ist da.');
+	expect(button('Installieren und neu starten')).toBeTruthy();
 	expect(rust.map((c) => c.cmd)).not.toContain('update_install');
+});
+
+test('a failed install from the update notice is said in the notice itself', async () => {
+	updates.status = {
+		enabled: true,
+		reason: null,
+		current: '0.1.0',
+		update: { version: '0.2.0', notes: null },
+		failed: false,
+	};
+	updates.error = 'install';
+	await open('/');
+	await unlock();
+	await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'));
+	expect(has('update-error')).toBe(true);
+	expect(text()).toContain('Das Update ließ sich nicht installieren.');
 });

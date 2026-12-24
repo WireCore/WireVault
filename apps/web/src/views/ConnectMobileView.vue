@@ -1,7 +1,8 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
+	import { Smartphone } from '@lucide/vue';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import AuthLayout from '../components/AuthLayout.vue';
+	import ConnectLayout from '../components/ConnectLayout.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import { createDesktopCode } from '@wirevault/client/lib/sessionApi';
 	import { useConnectFlow } from '../lib/connectFlow';
@@ -21,7 +22,8 @@
 </script>
 
 <template>
-	<AuthLayout
+	<ConnectLayout
+		:icon="Smartphone"
 		:title="t('connectMobile.title')"
 		:subtitle="t('connectMobile.hint')"
 	>
@@ -49,6 +51,7 @@
 				>
 				<Button
 					v-else
+					size="lg"
 					block
 					:loading="busy"
 					data-testid="connect-mobile"
@@ -57,5 +60,5 @@
 				>
 			</template>
 		</div>
-	</AuthLayout>
+	</ConnectLayout>
 </template>

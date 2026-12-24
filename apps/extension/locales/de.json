@@ -18,7 +18,6 @@
 	"noItems": "Keine Einträge gefunden.",
 	"back": "Zurück",
 	"openWeb": "In WireVault öffnen",
-	"thisPage": "Diese Seite",
 	"offline": "Offline: Du siehst den zuletzt synchronisierten Stand.",
 	"autoLock": "Sperren nach Minuten ohne Benutzung",
 	"autoLockBrowser": "Erst beim Schließen des Browsers",
@@ -50,7 +49,7 @@
 		"updateButton": "Aktualisieren",
 		"never": "Nie für diese Seite",
 		"notNow": "Nicht jetzt",
-		"vault": "Vault",
+		"vault": "Tresor",
 		"changed": "Der Eintrag wurde inzwischen geändert. Trotzdem mit diesem Passwort aktualisieren?",
 		"downgradeRegex": "Der Eintrag passt nur über ein Muster, das kein https verlangt, und diese Seite nutzt http. Klick noch einmal, um ihn trotzdem zu aktualisieren."
 	},
@@ -73,14 +72,15 @@
 		"untitled": "(ohne Titel)"
 	},
 	"siteAccess": {
-		"hint": "Erlaube WireVault alle Seiten, damit es Logins ausfüllen, neue speichern und Passkeys nutzen kann.",
-		"allow": "Auf allen Seiten erlauben"
+		"hint": "Damit WireVault Logins ausfüllt, neue speichert und Passkeys nutzt.",
+		"allow": "Auf allen Seiten erlauben",
+		"title": "Auf Webseiten arbeiten"
 	},
 	"desktop": {
 		"title": "Desktop-App",
 		"text": "Koppel die Erweiterung mit der WireVault-App auf diesem Computer. Ist die App entsperrt, entsperrst du die Erweiterung dann ohne Master-Passwort. Schalte dafür in der App „Mit der Browser-Extension zusammenarbeiten“ ein.",
 		"pair": "Mit der Desktop-App koppeln",
-		"compare": "Vergleich den Code mit dem in der Desktop-App und bestätige ihn dort. Schließt sich dieses Fenster dabei, läuft die Kopplung weiter:",
+		"compare": "Vergleiche diesen Code mit dem in der Desktop-App und bestätige ihn dort. Schließt sich dieses Fenster dabei, läuft die Kopplung weiter.",
 		"paired": "Mit der Desktop-App gekoppelt.",
 		"unpair": "Kopplung aufheben",
 		"unlock": "Mit Desktop-App entsperren",
@@ -99,5 +99,9 @@
 		}
 	},
 	"attachments": "Anhänge",
-	"attachmentUnreadable": "Anhang, der sich nicht öffnen lässt"
+	"attachmentUnreadable": "Anhang, der sich nicht öffnen lässt",
+	"settings": "Einstellungen",
+	"searchVault": "Tresor durchsuchen",
+	"openVault": "Tresor öffnen",
+	"close": "Schließen"
 }

@@ -377,7 +377,8 @@ test('the timer grants after the wait and reminds halfway', async () => {
 			])
 			.sort(),
 		items: 1,
-		history: 200,
+		// The current versions only (BAUPLAN: no history).
+		history: 404,
 		attachment: 200,
 	});
 	expect(mails()).toContain(
@@ -393,6 +394,26 @@ test('the timer grants after the wait and reminds halfway', async () => {
 	expect((await emergency(grantee)).trusted[0].state).toBe('granted');
 });
 
+test('a granted view reads no history, neither of an item nor of a vault; the owner does', async () => {
+	const ctx = await setup('view', 'requested');
+	const { owner, grantee, vaults, itemId, id } = ctx;
+	expect((await step(owner, id, 'approve')).statusCode).toBe(204);
+	const histories = (who: Who) =>
+		Promise.all([
+			api('GET', `/api/v1/items/${itemId}/history`, who),
+			api('GET', `/api/v1/vaults/${vaults[0]}/history`, who),
+		]);
+	expect((await histories(grantee)).map(status)).toEqual([
+		[404, 'IT-NF'],
+		[404, 'VA-NF'],
+	]);
+	expect((await histories(owner)).map((r) => r.statusCode)).toEqual([
+		200, 200,
+	]);
+	// The item itself is there.
+	expect((await reach(ctx)).items).toBe(1);
+});
+
 test('the owner approves early; the test hook ends the wait', async () => {
 	const ctx = await setup('view', 'requested', 30);
 	expect(status(await step(ctx.grantee, ctx.id, 'approve'))).toEqual([
@@ -400,7 +421,7 @@ test('the owner approves early; the test hook ends the wait', async () => {
 		'EM-NF',
 	]);
 	expect((await step(ctx.owner, ctx.id, 'approve')).statusCode).toBe(204);
-	expect((await reach(ctx)).history).toBe(200);
+	expect((await reach(ctx)).attachment).toBe(200);
 	expect(status(await step(ctx.owner, ctx.id, 'approve'))).toEqual([
 		409,
 		'EM-STATE',
@@ -775,6 +796,52 @@ test('takeover leaves org data to the orgs and ends every other contact', async 
 			.json<{ membershipKeys: { privateWrap: string }[] }>()
 			.membershipKeys.map((m) => m.privateWrap)
 	).toEqual([WRAP]);
+});
+
+test("takeover drops the item grants others gave the owner, never the owner's own", async () => {
+	const ctx = await setup('takeover', 'requested');
+	const sharer = await account('sharer');
+	await keys(sharer);
+	const theirVault = await privateVault(sharer);
+	const theirItem = uuid7();
+	expect(
+		(
+			await api('POST', `/api/v1/vaults/${theirVault}/items`, sharer, {
+				id: theirItem,
+				...ITEM,
+			})
+		).statusCode
+	).toBe(201);
+	const grant = (itemId: string, granteeId: string, createdBy: string) =>
+		prisma.itemGrant.create({
+			data: {
+				itemId,
+				granteeType: 'user',
+				granteeId,
+				granteeKeyId: 1,
+				role: 'read',
+				keyVersion: 1,
+				envelope: FROM,
+				senderType: 'user',
+				senderKeyId: 1,
+				createdBy,
+			},
+		});
+	await grant(theirItem, ctx.owner.id, sharer.id);
+	await grant(ctx.itemId, sharer.id, ctx.owner.id);
+	await step(ctx.owner, ctx.id, 'approve');
+
+	expect((await takeOver(ctx)).statusCode).toBe(204);
+	expect(
+		await prisma.itemGrant.findMany({
+			select: { itemId: true, granteeId: true },
+		})
+	).toEqual([{ itemId: ctx.itemId, granteeId: sharer.id }]);
+	// The sharer's client gives the item a new key.
+	const stale = async (id: string) =>
+		(await prisma.item.findUniqueOrThrow({ where: { id } })).keyStale;
+	expect(await stale(theirItem)).toBe(true);
+	expect(await stale(ctx.itemId)).toBe(false);
 });
 
 /// Runs `meanwhile` while the owner's account key row is locked: a takeover

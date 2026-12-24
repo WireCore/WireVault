@@ -66,6 +66,21 @@ test('locking (lock button, tray, auto-lock, expired session) goes to unlocking'
 	await vi.waitFor(() => expect(r.currentRoute.value.name).toBe('unlock'));
 });
 
+test("the unlock screen's account name is the server's host", async () => {
+	router();
+	Object.assign(session, {
+		state: 'connected',
+		server: 'https://vault.example:8443',
+		userId: 'u1',
+	});
+	await nextTick();
+	expect(useSessionStore().user).toEqual({
+		id: 'u1',
+		email: '',
+		name: 'vault.example:8443',
+	});
+});
+
 test("the web stores see the connected account; its instance comes from the app's server", async () => {
 	router();
 	const store = useSessionStore();

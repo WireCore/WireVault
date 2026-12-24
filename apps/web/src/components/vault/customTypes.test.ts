@@ -3,7 +3,12 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { h } from 'vue';
-import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
+import {
+	createMemoryHistory,
+	createRouter,
+	RouterView,
+	type Router,
+} from 'vue-router';
 import type {
 	FieldJs,
 	ItemJs,
@@ -11,6 +16,7 @@ import type {
 	TemplateDefJs,
 } from '@wirevault/core-wasm';
 import { de, en } from '../../locales';
+import { appHostKey, type AppHost } from '../../host';
 
 const crypto = vi.hoisted(() => ({
 	lockAll: vi.fn().mockResolvedValue(undefined),
@@ -130,7 +136,8 @@ function put(item: ItemJs, vaultId = 'v1') {
 }
 
 let mounted: ReturnType<typeof mount> | undefined;
-async function mountVault(url = '/') {
+let testRouter: Router;
+async function mountVault(url = '/', host?: AppHost) {
 	const stub = { template: '<div />' };
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -149,10 +156,12 @@ async function mountVault(url = '/') {
 			{ path: '/orgs', component: stub },
 		],
 	});
+	testRouter = router;
 	await router.push(url);
 	mounted = mount(() => h(RouterView), {
 		attachTo: document.body,
 		global: {
+			provide: host ? { [appHostKey as symbol]: host } : {},
 			plugins: [
 				router,
 				createI18n({
@@ -184,6 +193,21 @@ const options = (sel: string) =>
 	[...q<HTMLSelectElement>(sel)!.options]
 		.filter((o) => o.value)
 		.map((o) => o.text);
+// The type chooser behind "New item".
+const newItem = async (type: string) => {
+	await click('[data-testid=new-item]');
+	await click(`[data-testid="type-${type}"]`);
+};
+let headings: string[] = [];
+const offered = async () => {
+	await click('[data-testid=new-item]');
+	headings = qa('[data-testid=type-chooser] h3').map((h) => h.textContent);
+	const names = qa('button[data-testid^="type-"]').map((e) =>
+		e.querySelector('[title]')!.getAttribute('title')
+	);
+	await click('[data-testid=chooser-cancel]');
+	return names;
+};
 const text = () => body().textContent ?? '';
 const typeLinks = () =>
 	qa('a[href^="#type:"]').map((a) => a.textContent.trim());
@@ -262,11 +286,8 @@ test('new item from a personal template', async () => {
 	await mountVault();
 	// Built-in types first, then the own templates; the private vault gets
 	// no org template.
-	expect(options('[data-testid=new-item]').slice(-2)).toEqual([
-		'Kubeconfig',
-		'Router',
-	]);
-	await choose('[data-testid=new-item]', 't:own');
+	expect((await offered()).slice(-2)).toEqual(['Kubeconfig', 'Router']);
+	await newItem('t:own');
 	expect(crypto.newItemFromTemplate).toHaveBeenCalledExactlyOnceWith(
 		'own',
 		ROUTER
@@ -282,16 +303,17 @@ test('new item from a personal template', async () => {
 test("org templates are offered only for that org's vaults, named with the org", async () => {
 	await mountVault();
 	await click('[data-testid=vault-v2]');
-	expect(options('[data-testid=new-item]').slice(-3)).toEqual([
+	expect((await offered()).slice(-3)).toEqual([
 		'Kubeconfig',
 		'Router',
-		'Switch (Org o1)',
+		'Switch',
 	]);
+	expect(headings).toEqual(['Your templates', 'Templates of Org o1']);
 	await click('[data-testid=vault-v3]');
-	expect(options('[data-testid=new-item]').slice(-3)).toEqual([
+	expect((await offered()).slice(-3)).toEqual([
 		'Kubeconfig',
 		'Router',
-		'Printer (Org o2)',
+		'Printer',
 	]);
 	// An org template of the same name as an own one is told apart.
 	useItemsStore().records.set('org1', {
@@ -302,13 +324,51 @@ test("org templates are offered only for that org's vaults, named with the org",
 		record: template('Router', [tfield('ports', 'Ports')]),
 	});
 	await click('[data-testid=vault-v2]');
-	expect(options('[data-testid=new-item]').slice(-2)).toEqual([
-		'Router',
-		'Router (Org o1)',
-	]);
+	expect((await offered()).slice(-2)).toEqual(['Router', 'Router']);
 	await click('[data-testid=vault-v1]');
-	expect(options('[data-testid=new-item]')).not.toContain('Switch');
-	expect(options('[data-testid=new-item]')).not.toContain('Printer');
+	const last = await offered();
+	expect(last).not.toContain('Switch');
+	expect(last).not.toContain('Printer');
+});
+
+test('the type chooser filters by name and links to the own types', async () => {
+	await mountVault();
+	await click('[data-testid=new-item]');
+	const names = () =>
+		qa('button[data-testid^="type-"]').map((e) =>
+			e.querySelector('[title]')!.getAttribute('title')
+		);
+	expect(names()).toContain('Login');
+	const search = q<HTMLInputElement>('[data-testid=chooser-search]')!;
+	search.value = 'rout';
+	search.dispatchEvent(new Event('input', { bubbles: true }));
+	await flushPromises();
+	expect(names()).toEqual(['Router']);
+	search.value = 'zzz';
+	search.dispatchEvent(new Event('input', { bubbles: true }));
+	await flushPromises();
+	expect(names()).toEqual([]);
+	expect(q('[data-testid=type-chooser]')!.textContent).toContain(
+		en.typeChooser.none
+	);
+	// Settings hold the editor for own types.
+	await click('[data-testid=chooser-create]');
+	expect(q('[data-testid=type-chooser]')).toBeNull();
+	await vi.waitFor(() =>
+		expect(testRouter.currentRoute.value.name).toBe('settings')
+	);
+	expect(testRouter.currentRoute.value.query.tab).toBe('types');
+});
+
+test('the type chooser offers no own-type editor on the desktop', async () => {
+	await mountVault('/', {
+		kind: 'desktop',
+		signOut: async () => {},
+		openWebApp: () => {},
+	});
+	await click('[data-testid=new-item]');
+	expect(q('[data-testid=type-chooser]')).not.toBeNull();
+	expect(q('[data-testid=chooser-create]')).toBeNull();
 });
 
 test('item of an unreadable template shows its own labels', async () => {
@@ -536,7 +596,7 @@ test('change type keeps unmatched fields under other', async () => {
 	await mountVault(`/items/${id}`);
 	await click('[data-testid=edit]');
 	expect(options('[data-testid=change-type]')).toContain('Router');
-	expect(options('[data-testid=change-type]')).not.toContain('Login');
+	expect(options('[data-testid=change-type]')).toContain('Login');
 	await choose('[data-testid=change-type]', 't:own');
 	expect(crypto.changeItemType).toHaveBeenCalledWith(login, {
 		templateId: 'own',

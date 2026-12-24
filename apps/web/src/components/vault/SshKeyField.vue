@@ -1,12 +1,17 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, ref, useId } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Download } from '@lucide/vue';
 	import {
+		Alert,
 		Button,
+		Field,
 		FileUpload,
 		Input,
 		NativeSelect,
 		PasswordInput,
+		SegmentedControl,
+		SegmentedControlItem,
 		Spinner,
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
@@ -39,6 +44,9 @@
 	];
 	const kinds = KINDS.map((value) => ({ value, label: value }));
 
+	const uid = useId();
+	// Import or generate: one at a time, as in the board.
+	const mode = ref<'import' | 'generate'>('import');
 	const pasted = ref('');
 	const passphrase = ref('');
 	const needsPassphrase = ref(false);
@@ -161,76 +169,119 @@
 </script>
 
 <template>
-	<div class="flex flex-col gap-3">
-		<div v-if="hasKey" class="flex flex-col gap-1">
-			<span>{{ t('vault.sshType') }}: {{ model.keyType }}</span>
-			<span class="break-all"
-				>{{ t('vault.sshFingerprint') }}: {{ model.fingerprint }}</span
+	<div class="flex flex-col gap-4">
+		<div v-if="hasKey" class="flex flex-col gap-3">
+			<dl
+				class="flex flex-col gap-1 rounded-lg border border-line p-3 text-sm"
 			>
-			<span v-if="!model.privateKey">{{
-				t('editor.sshPublicOnly')
-			}}</span>
-			<span v-if="converted" data-testid="ssh-converted">{{
+				<div class="flex gap-2">
+					<dt class="text-muted">{{ t('vault.sshType') }}:</dt>
+					<dd>{{ model.keyType }}</dd>
+				</div>
+				<div class="flex gap-2">
+					<dt class="shrink-0 text-muted">
+						{{ t('vault.sshFingerprint') }}:
+					</dt>
+					<dd class="font-mono break-all">{{ model.fingerprint }}</dd>
+				</div>
+			</dl>
+			<p v-if="!model.privateKey" class="text-sm">
+				{{ t('editor.sshPublicOnly') }}
+			</p>
+			<Alert v-if="converted" status="info" data-testid="ssh-converted">{{
 				t('editor.sshConverted', { format: converted })
-			}}</span>
-			<label class="text-sm font-medium">{{
-				t('editor.sshCertificate')
-			}}</label>
-			<Textarea
-				v-model="certificate"
-				data-testid="ssh-certificate-input"
-				:aria-label="t('editor.sshCertificate')"
-				placeholder="ssh-ed25519-cert-v01@openssh.com AAAA…"
-				autocomplete="off"
-				spellcheck="false"
-			/>
+			}}</Alert>
+			<div class="flex flex-col gap-1">
+				<label class="text-sm font-medium">{{
+					t('editor.sshCertificate')
+				}}</label>
+				<Textarea
+					v-model="certificate"
+					data-testid="ssh-certificate-input"
+					:aria-label="t('editor.sshCertificate')"
+					placeholder="ssh-ed25519-cert-v01@openssh.com AAAA…"
+					autocomplete="off"
+					spellcheck="false"
+					mono
+				/>
+			</div>
 			<SshCertificateStatus
 				v-if="certificate.trim()"
 				:certificate="certificate"
 				:public-key="model.publicKey"
 			/>
-			<Button
-				variant="secondary"
-				data-testid="ssh-replace"
-				@click="clear"
-				>{{ t('editor.sshReplace') }}</Button
-			>
+			<div>
+				<Button
+					variant="secondary"
+					data-testid="ssh-replace"
+					@click="clear"
+					>{{ t('editor.sshReplace') }}</Button
+				>
+			</div>
 		</div>
 
 		<template v-else>
-			<div class="flex flex-col gap-2">
-				<label class="text-sm font-medium">{{
-					t('editor.sshPaste')
-				}}</label>
-				<Textarea
-					v-model="pasted"
-					data-testid="ssh-paste"
-					:aria-label="t('editor.sshPaste')"
-					:invalid="!!props.missing"
-					:aria-describedby="props.missing"
-					autocomplete="off"
-					spellcheck="false"
-				/>
+			<SegmentedControl
+				v-model="mode"
+				required
+				data-testid="ssh-mode"
+				:label="t('editor.sshMode')"
+				class="self-start"
+			>
+				<SegmentedControlItem value="import">{{
+					t('editor.sshModeImport')
+				}}</SegmentedControlItem>
+				<SegmentedControlItem value="generate">{{
+					t('editor.sshModeGenerate')
+				}}</SegmentedControlItem>
+			</SegmentedControl>
+
+			<div v-if="mode === 'import'" class="flex flex-col gap-3">
 				<FileUpload
 					ref="upload"
-					variant="button"
 					data-testid="ssh-file"
 					:max-file-size="MAX_KEY_BYTES"
 					:show-file-list="false"
+					:dropzone-text="t('editor.sshDrop')"
+					:hint="t('editor.sshFormats')"
 					:trigger-label="t('editor.sshFile')"
 					@files-change="chooseFile"
 					@files-reject="rejected"
 				/>
-				<PasswordInput
-					v-if="needsPassphrase"
-					v-model="passphrase"
-					data-testid="ssh-passphrase"
-					autocomplete="off"
-					:aria-label="t('editor.sshPassphrase')"
-					:placeholder="t('editor.sshPassphrase')"
-				/>
+				<div class="flex flex-col gap-1">
+					<label :for="`${uid}-paste`" class="text-sm font-medium">{{
+						t('editor.sshPaste')
+					}}</label>
+					<Textarea
+						:id="`${uid}-paste`"
+						v-model="pasted"
+						data-testid="ssh-paste"
+						:invalid="!!props.missing"
+						:aria-describedby="props.missing"
+						autocomplete="off"
+						spellcheck="false"
+						mono
+					/>
+				</div>
+				<div v-if="needsPassphrase" class="flex flex-col gap-1">
+					<label :for="`${uid}-pass`" class="text-sm font-medium">{{
+						t('editor.sshPassphrase')
+					}}</label>
+					<PasswordInput
+						:id="`${uid}-pass`"
+						v-model="passphrase"
+						data-testid="ssh-passphrase"
+						autocomplete="off"
+						:aria-describedby="`${uid}-pass-note`"
+					/>
+					<p :id="`${uid}-pass-note`" class="text-xs text-muted">
+						{{ t('editor.sshPassphraseNote') }}
+					</p>
+				</div>
 				<Button
 					variant="secondary"
+					block
+					:leading-icon="Download"
 					data-testid="ssh-import"
 					:disabled="busy || !pasted"
 					@click="importText"
@@ -238,19 +289,17 @@
 				>
 			</div>
 
-			<div class="flex flex-wrap items-end gap-2">
-				<NativeSelect
-					v-model="kind"
-					data-testid="ssh-kind"
-					:items="kinds"
-					:aria-label="t('editor.sshKind')"
-				/>
-				<Input
-					v-model="comment"
-					data-testid="ssh-comment"
-					:aria-label="t('editor.sshComment')"
-					:placeholder="t('editor.sshComment')"
-				/>
+			<div v-else class="flex flex-wrap items-end gap-3">
+				<Field :label="t('editor.sshKind')" class="min-w-32">
+					<NativeSelect
+						v-model="kind"
+						data-testid="ssh-kind"
+						:items="kinds"
+					/>
+				</Field>
+				<Field :label="t('editor.sshComment')" class="min-w-40 flex-1">
+					<Input v-model="comment" data-testid="ssh-comment" />
+				</Field>
 				<Button
 					variant="secondary"
 					data-testid="ssh-generate"
@@ -268,6 +317,8 @@
 				"
 			/>
 		</template>
-		<p v-if="error" role="alert">{{ error }}</p>
+		<p v-if="error" role="alert" class="text-sm text-danger">
+			{{ error }}
+		</p>
 	</div>
 </template>

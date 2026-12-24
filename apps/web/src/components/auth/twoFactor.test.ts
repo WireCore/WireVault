@@ -41,14 +41,15 @@ const pages = ['home', 'login', 'recovery-codes'].map((name) => ({
 	component: { template: '<div />' },
 }));
 
-async function mountView(view: object, locale = 'en') {
+async function mountView(view: object, locale = 'en', url = '/login') {
 	const router = createRouter({
 		history: createMemoryHistory(),
 		routes: pages,
 	});
-	await router.push('/login');
+	await router.push(url);
 	const wrapper = mount(view, {
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({
@@ -266,7 +267,7 @@ test('reauth after A-RA includes the totp step', async () => {
 		data: {},
 		error: null,
 	});
-	const { wrapper } = await mountView(SettingsView);
+	const { wrapper } = await mountView(SettingsView, 'en', '/home?tab=master');
 	const form = wrapper.find('form[data-testid=master-form]');
 	const [a, b] = form.findAll('input[type=password]');
 	await a.setValue('new master password 1!');
@@ -307,7 +308,11 @@ test('cancelling the second step in settings abandons the reauth state and signs
 		data: { twoFactorRedirect: true },
 		error: null,
 	});
-	const { wrapper, router } = await mountView(SettingsView);
+	const { wrapper, router } = await mountView(
+		SettingsView,
+		'en',
+		'/home?tab=master'
+	);
 	const form = wrapper.find('form[data-testid=master-form]');
 	const [a, b] = form.findAll('input[type=password]');
 	await a.setValue('new master password 1!');

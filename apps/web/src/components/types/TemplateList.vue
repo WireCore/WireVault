@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Plus } from '@lucide/vue';
 	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
 	import type { TemplateDefJs } from '@wirevault/core-wasm';
 	import {
@@ -60,20 +61,26 @@
 			<p v-if="!editable" data-testid="templates-readonly">
 				{{ t('types.readOnly') }}
 			</p>
-			<p v-if="!list.length">{{ t('types.none') }}</p>
-			<ul class="flex flex-col gap-1">
+			<p v-if="!list.length" class="text-sm text-muted">
+				{{ t('types.none') }}
+			</p>
+			<ul class="flex flex-col gap-2">
 				<li
 					v-for="entry in list"
 					:key="entry.id"
 					:data-testid="`template-${entry.id}`"
-					class="flex items-center gap-2"
+					class="flex items-center gap-3 rounded-lg border border-line p-2"
 				>
-					<component
-						:is="iconOf(entry.def.icon)"
-						class="size-4"
+					<span
+						class="flex size-9 shrink-0 items-center justify-center rounded-md bg-line"
 						aria-hidden="true"
-					/>
-					<span class="grow">{{ entry.def.name }}</span>
+						><component :is="iconOf(entry.def.icon)" class="size-4"
+					/></span>
+					<span
+						class="min-w-0 grow truncate font-medium"
+						:title="entry.def.name"
+						>{{ entry.def.name }}</span
+					>
 					<template v-if="editable">
 						<Button
 							variant="secondary"
@@ -95,7 +102,9 @@
 			<Alert v-if="error" status="danger">{{ error }}</Alert>
 			<div v-if="editable">
 				<Button
-					variant="secondary"
+					variant="outline"
+					size="sm"
+					:leading-icon="Plus"
 					data-testid="template-new"
 					@click="editing = null"
 					>{{ t('types.new') }}</Button

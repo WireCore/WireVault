@@ -136,6 +136,19 @@ const click = async (sel: string) => {
 	q(sel)!.click();
 	await flushPromises();
 };
+const trashOffered = async () => {
+	const more = q('[data-testid=item-more]');
+	if (!more) return false;
+	await click('[data-testid=item-more]');
+	const offered = [...document.body.querySelectorAll('[role=menuitem]')].some(
+		(e) => e.textContent.includes(en.organize.moveToTrash)
+	);
+	more.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+	);
+	await flushPromises();
+	return offered;
+};
 const type = async (sel: string, value: string) => {
 	const input =
 		q<HTMLInputElement>(`${sel} input`) ?? q<HTMLInputElement>(sel)!;
@@ -148,6 +161,10 @@ const choose = async (sel: string, value: string) => {
 	select.value = value;
 	select.dispatchEvent(new Event('change', { bubbles: true }));
 	await flushPromises();
+};
+const newItem = async (type: string) => {
+	await click('[data-testid=new-item]');
+	await click(`[data-testid="type-${type}"]`);
 };
 const titles = () =>
 	qa('[data-testid=item-title]').map((e) => e.textContent.trim());
@@ -278,7 +295,8 @@ test.each([
 		await router.push({ name: 'item', params: { id: entry.id } });
 		await flushPromises();
 		expect(q('[data-testid=edit]') !== null).toBe(writes);
-		expect(q('[data-testid=trash]') !== null).toBe(writes);
+		// The trash entry of the "more" menu follows the write right.
+		expect(await trashOffered()).toBe(writes);
 		// Readers may still look at the history, but not restore from it.
 		vi.spyOn(useItemsStore(), 'history').mockResolvedValue([]);
 		await click('[data-testid=history]');
@@ -325,10 +343,10 @@ test('new items go to the chosen vault if it allows writing, else to a writable 
 	});
 	await mountVault();
 	await click('[data-testid=vault-v2]');
-	await choose('[data-testid=new-item]', 'note');
+	await newItem('note');
 	expect(create).toHaveBeenLastCalledWith('note', 'v2');
 	await click('[data-testid=vault-v3]');
-	await choose('[data-testid=new-item]', 'note');
+	await newItem('note');
 	expect(create).toHaveBeenLastCalledWith('note', 'v1');
 });
 
@@ -463,7 +481,7 @@ test('adding a member grants with the chosen role and reloads the list', async (
 	expect(q('[data-testid=candidate-m2]')).toBeNull();
 });
 
-test('service accounts are a group of their own and only get read access', async () => {
+test('service accounts are marked read-only rows and only get read access', async () => {
 	vaultApi.listGrants.mockResolvedValue([
 		grantOf('m1', 'write'),
 		grantOf('s2', 'read'),
@@ -478,18 +496,23 @@ test('service accounts are a group of their own and only get read access', async
 		.spyOn(useItemsStore(), 'grant')
 		.mockResolvedValue({} as never);
 	await mountShare();
-	const group = q('[data-testid=share-services]')!;
-	expect(group.textContent).toContain(en.vault.share.serviceAccounts);
-	expect(de.vault.share.serviceAccounts).toBe('Service-Konten');
-	// The granted account and the candidate sit in the group, not above.
-	expect(group.querySelector('[data-testid=grant-s2]')).not.toBeNull();
-	expect(group.querySelector('[data-testid=candidate-s1]')).not.toBeNull();
-	expect(group.querySelector('[data-testid=grant-m1]')).toBeNull();
-	expect(group.querySelector('[data-testid=candidate-p1]')).toBeNull();
-	for (const select of group.querySelectorAll('select')) {
-		expect(select.disabled).toBe(true);
-		expect(select.value).toBe('read');
+	expect(de.vault.share.serviceLine).toBe('Service-Konto, kann nur lesen');
+	// The granted account and the candidate say so and cannot be set to more.
+	for (const id of ['grant-s2', 'candidate-s1']) {
+		const row = q(`[data-testid=${id}]`)!;
+		expect(row.textContent).toContain(en.vault.share.serviceLine);
+		for (const select of row.querySelectorAll('select')) {
+			expect(select.disabled).toBe(true);
+			expect(select.value).toBe('read');
+		}
 	}
+	expect(q('[data-testid=grant-m1]')!.textContent).not.toContain(
+		en.vault.share.serviceLine
+	);
+	// A provisioner is no automation account: it stays a plain candidate.
+	expect(q('[data-testid=candidate-p1]')!.textContent).not.toContain(
+		en.vault.share.serviceLine
+	);
 	// Whatever the role picker for people says, the account gets `read`.
 	await choose('[data-testid=share-role]', 'manage');
 	await click('[data-testid=candidate-s1] button');

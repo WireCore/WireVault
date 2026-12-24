@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Building2, Lock } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -23,7 +24,7 @@
 
 	// Shown while an older account key is sealed (after an account recovery):
 	// what only it opens is listed here and can be restored or given up.
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const errorText = useErrorText();
 	const vault = useVaultStore();
 	const items = useItemsStore();
@@ -43,6 +44,9 @@
 	);
 	// The own data vault is not shown; giving up the last key deletes it too.
 	const lockedVaults = computed(() => items.locked.filter((v) => !v.data));
+
+	// The date of an old key, in the language of the page.
+	const day = (iso: string) => new Date(iso).toLocaleDateString(locale.value);
 
 	async function act(action: () => Promise<void>, retry = false) {
 		error.value = '';
@@ -127,10 +131,14 @@
 	<section
 		v-if="vault.sealed.length"
 		data-testid="locked-vaults"
-		class="flex flex-col gap-2"
+		class="flex flex-col gap-4 rounded-xl border border-line bg-card p-5"
 	>
-		<h2 class="font-semibold">{{ t('locked.title') }}</h2>
-		<p class="text-sm">{{ t('locked.hint') }}</p>
+		<header class="flex flex-col gap-1">
+			<h2 class="m-0 text-lg font-semibold tracking-tight">
+				{{ t('locked.title') }}
+			</h2>
+			<p class="m-0 text-sm text-muted">{{ t('locked.hint') }}</p>
+		</header>
 		<Alert v-if="info" status="success">{{ info }}</Alert>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 		<ReauthPrompt
@@ -138,14 +146,28 @@
 			@done="act(pending!, true)"
 			@cancel="pending = null"
 		/>
-		<ul class="flex flex-col gap-1 text-sm">
+		<ul class="m-0 flex list-none flex-col gap-2 p-0 text-sm">
 			<li
 				v-for="v in lockedVaults"
 				:key="v.id"
 				data-testid="locked-vault"
-				class="flex items-center justify-between gap-2"
+				class="flex items-center gap-3 rounded-lg border border-line px-3.5 py-3"
 			>
-				{{ t('locked.privateVault', { count: v.items }) }}
+				<Lock aria-hidden="true" class="size-4 shrink-0 text-muted" />
+				<div class="flex min-w-0 flex-1 flex-col">
+					<span class="font-semibold">{{
+						t('locked.vaultName')
+					}}</span>
+					<span class="text-[13px] text-muted">{{
+						vault.sealed.length === 1
+							? t('locked.entries', {
+									count: v.items,
+									date: day(vault.sealed[0]!.createdAt),
+								})
+							: t('locked.entryCount', { count: v.items })
+					}}</span>
+				</div>
+				<span class="text-xs text-muted">{{ t('locked.locked') }}</span>
 				<Button
 					variant="secondary"
 					size="sm"
@@ -154,27 +176,48 @@
 					>{{ t('locked.deleteVault') }}</Button
 				>
 			</li>
-			<li v-for="o in lockedOrgs" :key="o.id" data-testid="locked-org">
-				{{ o.name }}
+			<li
+				v-for="o in lockedOrgs"
+				:key="o.id"
+				data-testid="locked-org"
+				class="flex items-center gap-3 rounded-lg border border-line px-3.5 py-3"
+			>
+				<Building2
+					aria-hidden="true"
+					class="size-4 shrink-0 text-muted"
+				/>
+				<div class="flex min-w-0 flex-1 flex-col">
+					<span class="truncate font-semibold" :title="o.name">{{
+						o.name
+					}}</span>
+					<span class="text-[13px] text-muted">{{
+						t('locked.orgNote')
+					}}</span>
+				</div>
+				<span class="text-xs text-muted">{{ t('locked.locked') }}</span>
 			</li>
 		</ul>
 		<form
 			v-for="k in vault.sealed"
 			:key="k.keyId"
 			data-testid="locked-restore"
-			class="flex flex-col gap-2"
+			class="flex flex-col gap-4"
 			@submit.prevent="restore(k.keyId)"
 		>
-			<p class="text-sm">
+			<p v-if="vault.sealed.length > 1" class="m-0 text-sm text-muted">
 				{{ t('locked.oldKey') }} <FormatDateTime :value="k.createdAt" />
 			</p>
 			<Field :label="t('locked.secret')">
 				<PasswordInput v-model="secret" autocomplete="off" required />
 			</Field>
-			<div class="flex flex-wrap gap-2">
-				<Button type="submit" :loading="busy">{{
-					t('locked.restore')
-				}}</Button>
+			<Button type="submit" size="lg" block :loading="busy">{{
+				t('locked.restore')
+			}}</Button>
+			<div class="flex flex-col gap-2 border-t border-line pt-4 text-sm">
+				<span class="font-semibold">{{
+					t('locked.bothLostTitle')
+				}}</span>
+				<span class="text-muted">{{ t('locked.bothLost') }}</span>
 				<OpenInWebApp
 					v-if="desktop"
 					path="/"
@@ -182,7 +225,9 @@
 				/>
 				<Button
 					v-else
-					variant="secondary"
+					variant="outline"
+					color="danger"
+					class="self-start"
 					:loading="busy"
 					data-testid="locked-give-up"
 					@click="giveUp(k.keyId)"

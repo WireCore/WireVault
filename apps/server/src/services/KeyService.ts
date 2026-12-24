@@ -344,6 +344,12 @@ export async function mergeSealed(
 		membershipKeys: MembershipKeyWrap[];
 		folders: { id: string; name: string; revision: number }[];
 		metas: { itemId: string; data: string; revision: number }[];
+		sends?: { id: string; ownerMeta: string }[];
+		requests?: {
+			id: string;
+			privateKey: string;
+			ownerMeta: string | null;
+		}[];
 	}
 ) {
 	const request = authRequest.getStore();
@@ -412,6 +418,19 @@ export async function mergeSealed(
 				)
 					throw conflict();
 				updated(count, ErrorCodes.ITEM_NOT_FOUND);
+			}
+			// Sends and requests expire on their own: one gone is skipped.
+			for (const { id, ownerMeta } of input.sends ?? []) {
+				await tx.send.updateMany({
+					where: { id, ownerId: userId },
+					data: { ownerMeta },
+				});
+			}
+			for (const { id, privateKey, ownerMeta } of input.requests ?? []) {
+				await tx.sendRequest.updateMany({
+					where: { id, ownerId: userId },
+					data: { privateKey, ownerMeta },
+				});
 			}
 			// The key row lock keeps two first batches from both recording.
 			const restored = await tx.auditEvent.findFirst({

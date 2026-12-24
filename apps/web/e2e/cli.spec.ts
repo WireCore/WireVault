@@ -16,6 +16,7 @@ import {
 	MASTER_PASSWORD,
 	begin,
 	createOrg,
+	generateSshKey,
 	newItem,
 	openOrg,
 	quietStart,
@@ -137,7 +138,7 @@ test('the admin makes an org vault with a login and an SSH key in the web app', 
 	await a.getByTestId('value-password').fill(SECRET);
 	await save(a);
 	await newItem(a, 'sshKey', KEY);
-	await a.getByTestId('ssh-generate').click();
+	await generateSshKey(a);
 	await expect(a.getByText(/Fingerprint: SHA256:/)).toBeVisible();
 	await save(a);
 });
@@ -280,7 +281,7 @@ test('ssh-agent serves the named key to OpenSSH: ssh-add -L, sign and verify', a
 
 test('an automation account made in the web app reads with its token until it is revoked', async () => {
 	await begin(a);
-	await openOrg(a, ORG, 'Settings');
+	await openOrg(a, ORG, 'Policies');
 	await a.getByTestId('sa-create').click();
 	await a.getByTestId('sa-name').fill(BOT);
 	await a.getByTestId('sa-submit').click();
@@ -298,12 +299,9 @@ test('an automation account made in the web app reads with its token until it is
 	await begin(a);
 	await group(a).getByRole('button', { name: VAULT }).click();
 	await a.getByTestId('vault-share').click();
-	const services = a.getByRole('dialog').getByTestId('share-services');
-	await services
-		.locator('li', { hasText: BOT })
-		.getByRole('button', { name: 'Add' })
-		.click();
-	await expect(services.getByTestId('grant-remove')).toBeVisible();
+	const bot = a.getByRole('dialog').locator('li', { hasText: BOT });
+	await bot.getByRole('button', { name: 'Add' }).click();
+	await expect(bot.getByTestId('grant-remove')).toBeVisible();
 	await a.keyboard.press('Escape');
 
 	const asToken = { WIREVAULT_TOKEN: token, WIREVAULT_SERVER: SERVER };
@@ -312,7 +310,7 @@ test('an automation account made in the web app reads with its token until it is
 	expect(read.out).toBe(SECRET);
 
 	await begin(a);
-	await openOrg(a, ORG, 'Settings');
+	await openOrg(a, ORG, 'Policies');
 	await a.getByTestId('sa-revoke').click();
 	await a
 		.getByRole('alertdialog')

@@ -47,7 +47,11 @@ const passkey = (c: Case): PasskeyValue => ({
 	discoverable: true,
 });
 
-const verifies = async (c: Case, data: Uint8Array, der: Uint8Array) => {
+const verifies = async (
+	c: Case,
+	data: Uint8Array<ArrayBuffer>,
+	der: Uint8Array
+) => {
 	// DER SEQUENCE { INTEGER r, INTEGER s } to WebCrypto's raw r || s.
 	const int = (at: number) => {
 		const v = der.slice(at + 2, at + 2 + der[at + 1]);

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Eye, EyeOff } from '@lucide/vue';
 	import {
 		Alert,
-		Button,
 		CopyButton,
+		IconButton,
 		Markdown,
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs } from '@wirevault/core-wasm';
@@ -95,8 +96,11 @@
 </script>
 
 <template>
-	<div :data-testid="`field-${field.id}`" class="flex flex-col gap-1">
-		<span class="text-sm font-medium">{{ label }}</span>
+	<div
+		:data-testid="`field-${field.id}`"
+		class="flex min-w-0 flex-col gap-1 px-4 py-3"
+	>
+		<span class="text-xs text-muted">{{ label }}</span>
 		<Alert v-if="leak" status="warn" data-testid="leak-notice">{{
 			t('health.leakNotice', { count: leak }, leak)
 		}}</Alert>
@@ -116,7 +120,9 @@
 					@click="emit('copied')"
 				/>
 				<template v-if="ssh.certificate">
-					<span class="text-sm">{{ t('vault.sshCertificate') }}</span>
+					<span class="text-xs text-muted">{{
+						t('vault.sshCertificate')
+					}}</span>
 					<CopyButton
 						:value="ssh.certificate"
 						show-value
@@ -128,20 +134,23 @@
 				</template>
 				<slot name="ssh-export" :ssh="ssh" />
 				<div v-if="ssh.privateKey" class="flex flex-col gap-1">
-					<span class="text-sm">{{ t('vault.sshPrivate') }}</span>
+					<span class="text-xs text-muted">{{
+						t('vault.sshPrivate')
+					}}</span>
 					<pre
 						v-if="revealed"
 						class="break-all whitespace-pre-wrap"
 						>{{ ssh.privateKey }}</pre>
 					<span v-else>••••••••</span>
 					<div class="flex gap-2">
-						<Button
-							variant="secondary"
-							@click="revealed = !revealed"
-							>{{
+						<IconButton
+							variant="text"
+							:icon="revealed ? EyeOff : Eye"
+							:label="
 								revealed ? t('vault.hide') : t('vault.show')
-							}}</Button
-						>
+							"
+							@click="revealed = !revealed"
+						/>
 						<CopyButton
 							:value="ssh.privateKey"
 							:label="copyLabel(t('vault.sshPrivate'))"
@@ -167,19 +176,24 @@
 
 		<div
 			v-else-if="field.type === 'concealed'"
-			class="flex items-center gap-2"
+			class="flex items-center justify-between gap-2"
 		>
-			<span class="font-mono break-all whitespace-pre-wrap">{{
+			<span class="min-w-0 font-mono break-all whitespace-pre-wrap">{{
 				revealed ? text : '••••••••'
 			}}</span>
-			<Button variant="secondary" @click="revealed = !revealed">{{
-				revealed ? t('vault.hide') : t('vault.show')
-			}}</Button>
-			<CopyButton
-				:value="text"
-				:label="copyLabel(label)"
-				@click="emit('copied')"
-			/>
+			<div class="flex shrink-0 items-center">
+				<IconButton
+					variant="text"
+					:icon="revealed ? EyeOff : Eye"
+					:label="revealed ? t('vault.hide') : t('vault.show')"
+					@click="revealed = !revealed"
+				/>
+				<CopyButton
+					:value="text"
+					:label="copyLabel(label)"
+					@click="emit('copied')"
+				/>
+			</div>
 		</div>
 
 		<div
@@ -210,16 +224,16 @@
 			/>
 		</div>
 
-		<div v-else class="flex items-center gap-2">
+		<div v-else class="flex items-center justify-between gap-2">
 			<a
 				v-if="field.type === 'url' && href"
 				:href="href"
 				target="_blank"
 				rel="noopener noreferrer"
-				class="break-all underline"
+				class="min-w-0 break-all underline"
 				>{{ text }}</a
 			>
-			<span v-else class="break-all">{{ text }}</span>
+			<span v-else class="min-w-0 break-all">{{ text }}</span>
 			<CopyButton
 				v-if="text"
 				:value="text"

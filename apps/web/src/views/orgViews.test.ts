@@ -58,6 +58,11 @@ async function mountView(view: object, url: string) {
 	await router.push(url);
 	const wrapper = mount(view, {
 		global: {
+			// The create form is a dialog: render it in place.
+			stubs: {
+				AppFrame: { template: '<div><slot /></div>' },
+				teleport: true,
+			},
 			plugins: [
 				router,
 				createI18n({
@@ -135,8 +140,8 @@ test('a keyless organisation says that its keys are not set up yet', async () =>
 test('an unknown, used or expired invitation (404 I-IV) is invalid, signed out or in', async () => {
 	orgApi.getOrgInvitation.mockRejectedValue(gone);
 	const out = await mountView(OrgInviteView, '/invite/org/inv1');
-	expect(out.wrapper.find('[data-testid=invite-invalid]').text()).toBe(
-		en.errors['I-IV']
+	expect(out.wrapper.find('[data-testid=invite-invalid]').text()).toContain(
+		en.auth.inviteInvalidBody
 	);
 	expect(out.wrapper.find('form').exists()).toBe(false);
 	useSessionStore().user = { id: 'u', email: 'me@x.y' };
@@ -217,11 +222,30 @@ test('the org list shows roles and status; creating goes to the new org', async 
 	});
 	const { wrapper, router } = await mountView(OrgsView, '/orgs');
 	expect(wrapper.find('[data-testid=org-o1]').text()).toContain('Acme');
+	await wrapper.get('[data-testid=org-new]').trigger('click');
 	await wrapper.find('[data-testid=org-name]').setValue('New one');
 	await wrapper.find('form').trigger('submit');
 	await flushPromises();
 	expect(orgs.createOrg).toHaveBeenCalledWith('New one');
 	expect(router.currentRoute.value.path).toBe('/orgs/o9');
+});
+
+test('a failed create shows its error inside the dialog and keeps it open', async () => {
+	useSessionStore().user = { id: 'u', email: 'me@x.y' };
+	const orgs = useOrgsStore();
+	orgs.createOrg = vi.fn().mockRejectedValue(new Error('boom'));
+	Object.defineProperty(orgs, 'orgs', { value: [] });
+	const { wrapper } = await mountView(OrgsView, '/orgs');
+	await wrapper.get('[data-testid=org-new]').trigger('click');
+	await wrapper.find('[data-testid=org-name]').setValue('New one');
+	await wrapper.find('form').trigger('submit');
+	await flushPromises();
+	expect(wrapper.find('form').exists()).toBe(true);
+	expect(
+		wrapper
+			.find('form')
+			.element.parentElement?.querySelector('[role=alert]')
+	).not.toBeNull();
 });
 
 test("wirecloud mode: the org list links to WireCloud's app, not its API", async () => {
@@ -236,5 +260,5 @@ test("wirecloud mode: the org list links to WireCloud's app, not its API", async
 	const link = wrapper.get('[data-testid=orgs-managed] a');
 	expect(link.text()).toBe(en.wirecloud.open);
 	expect(link.attributes('href')).toBe('https://app.cloud.example.com');
-	expect(wrapper.find('[data-testid=org-name]').exists()).toBe(false);
+	expect(wrapper.find('[data-testid=org-new]').exists()).toBe(false);
 });

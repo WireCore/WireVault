@@ -197,7 +197,8 @@ test('the new link is shown once; only Done drops it', async () => {
 		);
 	await flushPromises();
 	expect(w.props('link')).toBe('https://v.example/s/x#k');
-	expect(document.querySelectorAll('[role="dialog"] button').length).toBe(2);
+	// Done, copy link and the copy button of the box; no close button.
+	expect(document.querySelectorAll('[role="dialog"] button').length).toBe(3);
 	(
 		document.querySelector('[data-testid="send-link-done"]') as HTMLElement
 	).click();
@@ -206,6 +207,73 @@ test('the new link is shown once; only Done drops it', async () => {
 	expect(
 		document.querySelector('[data-testid="send-link"]')?.textContent ?? ''
 	).toBe('');
+	w.unmount();
+});
+
+test('the gone page has the card heading and keeps the one neutral text', async () => {
+	sendApi.sendInfo.mockRejectedValue(gone());
+	const w = send();
+	await flushPromises();
+	expect(w.get('h1').text()).toBe(enPublic.goneTitle);
+	expect(w.text()).toContain(enPublic.goneHint);
+	expect(w.get('[data-testid="send-error"]').text()).toBe(enPublic.gone);
+});
+
+test('the open page shows kind, size and date in one line and the password field says where it comes from', async () => {
+	sendApi.sendInfo.mockResolvedValue(INFO);
+	const w = send();
+	await flushPromises();
+	expect(w.get('[data-testid="send-info"]').text()).toMatch(
+		/^Text, 5 byte, available until /
+	);
+	expect(w.get('input[type="password"]').attributes('placeholder')).toBe(
+		enPublic.passwordPlaceholder
+	);
+});
+
+test('the link dialog lists what the link was made with', async () => {
+	const w = mount(LinkDialog, {
+		props: {
+			link: 'https://v.example/s/x#k',
+			details: [{ label: 'Title', value: 'VPN' }],
+		},
+		attachTo: document.body,
+		global: {
+			plugins: [
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+		},
+	});
+	await flushPromises();
+	expect(document.querySelector('dl')?.textContent).toContain('VPN');
+	w.unmount();
+});
+
+test('a denied clipboard says so instead of failing silently', async () => {
+	Object.assign(navigator, {
+		clipboard: {
+			writeText: vi.fn().mockRejectedValue(new Error('denied')),
+		},
+	});
+	const w = mount(LinkDialog, {
+		props: { link: 'https://v.example/s/x#k' },
+		attachTo: document.body,
+		global: {
+			plugins: [
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+		},
+	});
+	await flushPromises();
+	(
+		document.querySelector('[data-testid="send-link-copy"]') as HTMLElement
+	).click();
+	await flushPromises();
+	expect(
+		[...document.querySelectorAll('[role="status"]')].map(
+			(e) => e.textContent
+		)
+	).toContain(en.send.copyFailed);
 	w.unmount();
 });
 

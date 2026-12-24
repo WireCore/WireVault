@@ -1,9 +1,11 @@
 <script setup lang="ts">
 	import { computed, onBeforeUnmount, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { WandSparkles } from '@lucide/vue';
 	import {
 		Button,
 		DatePicker,
+		Field,
 		FileUpload,
 		Input,
 		MonthPicker,
@@ -24,6 +26,8 @@
 		modelValue: FieldJs;
 		label: string;
 		fixed?: boolean;
+		// A note under the value.
+		hint?: string;
 		// The id of the "required" note while this required field is empty.
 		missing?: string;
 	}>();
@@ -85,6 +89,23 @@
 	};
 	const matchItems = (['domain', 'host', 'regex', 'never'] as const).map(
 		(value) => ({ value, label: t(`editor.matchModes.${value}`) })
+	);
+
+	// The address' parts and their share of a row of six columns.
+	const ADDRESS_PARTS = [
+		['street', 'col-span-6'],
+		['postalCode', 'col-span-6 sm:col-span-2'],
+		['city', 'col-span-6 sm:col-span-4'],
+		['region', 'col-span-6 sm:col-span-3'],
+		['country', 'col-span-6 sm:col-span-3'],
+	] as const;
+
+	// Fields whose parts carry their own labels (and the key's own tabs).
+	const GROUPED = ['address', 'sshKey'];
+	// The name of a template's URL field sits over the address, the match
+	// mode over its select.
+	const labelled = computed(
+		() => field.value.type === 'url' && !custom.value
 	);
 
 	const generating = ref(false);
@@ -178,13 +199,19 @@
 				:model-value="field.label ?? ''"
 				:data-testid="`label-${field.id}`"
 				:aria-label="t('editor.fieldName')"
-				class="grow"
+				class="min-w-0 grow"
 				@update:model-value="set({ label: $event })"
 			/>
-			<span v-else class="text-sm font-medium">{{ label }}</span>
+			<span
+				v-else
+				class="text-sm font-medium"
+				:class="{ 'sr-only': GROUPED.includes(field.type) || labelled }"
+				>{{ label }}</span
+			>
 			<Button
 				v-if="(custom && known) || passkey"
-				variant="secondary"
+				variant="text"
+				size="sm"
 				:data-testid="`remove-${field.id}`"
 				@click="emit('remove')"
 				>{{ t('editor.removeField') }}</Button
@@ -233,11 +260,12 @@
 					v-bind="required"
 					autocomplete="off"
 					mono
-					class="grow"
+					class="min-w-0 grow"
 					@update:model-value="setValue"
 				/>
 				<Button
 					variant="secondary"
+					:leading-icon="WandSparkles"
 					:data-testid="`generate-${field.id}`"
 					@click="generating = true"
 					>{{ t('editor.generate') }}</Button
@@ -246,38 +274,46 @@
 			<GeneratorDialog v-model:open="generating" @apply="setValue" />
 		</template>
 
-		<Textarea
-			v-else-if="field.type === 'multiline'"
-			:model-value="text"
-			:data-testid="`value-${field.id}`"
-			:aria-label="label"
-			v-bind="required"
-			auto-resize
-			@update:model-value="setValue"
-		/>
-
-		<template v-else-if="field.type === 'totp'">
-			<Input
+		<template v-else-if="field.type === 'multiline'">
+			<Textarea
 				:model-value="text"
 				:data-testid="`value-${field.id}`"
 				:aria-label="label"
-				:invalid="totpInvalid"
 				v-bind="required"
-				autocomplete="off"
-				spellcheck="false"
+				auto-resize
+				:min-rows="hint ? 10 : 3"
 				@update:model-value="setValue"
 			/>
-			<FileUpload
-				ref="upload"
-				variant="button"
-				accept="image/*"
-				data-testid="totp-qr"
-				:max-file-size="MAX_QR_BYTES"
-				:show-file-list="false"
-				:trigger-label="t('editor.totpQr')"
-				@files-change="chooseQr"
-				@files-reject="qrRejected"
-			/>
+			<p v-if="hint" class="text-xs text-muted">{{ hint }}</p>
+		</template>
+
+		<template v-else-if="field.type === 'totp'">
+			<div class="flex gap-2">
+				<Input
+					:model-value="text"
+					:data-testid="`value-${field.id}`"
+					:aria-label="label"
+					:invalid="totpInvalid"
+					v-bind="required"
+					autocomplete="off"
+					spellcheck="false"
+					:placeholder="t('editor.totpPlaceholder')"
+					class="min-w-0 grow"
+					@update:model-value="setValue"
+				/>
+				<FileUpload
+					ref="upload"
+					variant="button"
+					accept="image/*"
+					data-testid="totp-qr"
+					:max-file-size="MAX_QR_BYTES"
+					:show-file-list="false"
+					:trigger-label="t('editor.totpQr')"
+					:classes="{ base: 'w-auto' }"
+					@files-change="chooseQr"
+					@files-reject="qrRejected"
+				/>
+			</div>
 			<p v-if="qrError" role="alert">{{ qrError }}</p>
 			<p v-if="totpInvalid" role="alert">
 				{{ t('editor.errors.TOTP_INVALID') }}
@@ -337,23 +373,23 @@
 			/>
 		</template>
 
-		<div v-else-if="field.type === 'address'" class="flex flex-col gap-2">
-			<Input
-				v-for="key in [
-					'street',
-					'postalCode',
-					'city',
-					'region',
-					'country',
-				]"
+		<div
+			v-else-if="field.type === 'address'"
+			class="grid grid-cols-6 gap-x-3 gap-y-3"
+		>
+			<Field
+				v-for="[key, span] in ADDRESS_PARTS"
 				:key="key"
-				:model-value="address[key] ?? ''"
-				:data-testid="`value-${field.id}-${key}`"
-				:aria-label="t(`editor.address.${key}`)"
-				:placeholder="t(`editor.address.${key}`)"
-				v-bind="required"
-				@update:model-value="setAddress(key, $event ?? '')"
-			/>
+				:label="t(`editor.address.${key}`)"
+				:class="span"
+			>
+				<Input
+					:model-value="address[key] ?? ''"
+					:data-testid="`value-${field.id}-${key}`"
+					v-bind="required"
+					@update:model-value="setAddress(key, $event ?? '')"
+				/>
+			</Field>
 		</div>
 
 		<SshKeyField
@@ -363,23 +399,41 @@
 			@update:model-value="setValue"
 		/>
 
-		<div v-else-if="field.type === 'url'" class="flex gap-2">
-			<Input
-				:model-value="text"
-				:type="field.match === 'regex' ? 'text' : 'url'"
-				:data-testid="`value-${field.id}`"
-				:aria-label="label"
-				v-bind="required"
-				class="grow"
-				@update:model-value="setValue"
-			/>
-			<NativeSelect
-				:model-value="field.match ?? 'domain'"
-				:items="matchItems"
-				:data-testid="`match-${field.id}`"
-				:aria-label="t('editor.match')"
-				@update:model-value="set({ match: $event as FieldJs['match'] })"
-			/>
+		<div v-else-if="field.type === 'url'" class="flex flex-wrap gap-3">
+			<div class="flex min-w-48 flex-[3] flex-col gap-1">
+				<span
+					v-if="labelled"
+					class="text-sm font-medium"
+					aria-hidden="true"
+					>{{ label }}</span
+				>
+				<Input
+					:model-value="text"
+					:type="field.match === 'regex' ? 'text' : 'url'"
+					:data-testid="`value-${field.id}`"
+					:aria-label="label"
+					v-bind="required"
+					placeholder="https://"
+					@update:model-value="setValue"
+				/>
+			</div>
+			<div class="flex min-w-52 flex-[2] flex-col gap-1">
+				<span
+					v-if="labelled"
+					class="text-sm font-medium"
+					aria-hidden="true"
+					>{{ t('editor.match') }}</span
+				>
+				<NativeSelect
+					:model-value="field.match ?? 'domain'"
+					:items="matchItems"
+					:data-testid="`match-${field.id}`"
+					:aria-label="t('editor.match')"
+					@update:model-value="
+						set({ match: $event as FieldJs['match'] })
+					"
+				/>
+			</div>
 		</div>
 
 		<Input

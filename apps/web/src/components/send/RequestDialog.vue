@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Link } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -83,20 +84,9 @@
 <template>
 	<Dialog v-model:open="open">
 		<DialogContent :title="t('send.newRequest')">
-			<form class="flex flex-col gap-3" @submit.prevent="submit">
-				<label class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
-						t('send.vault')
-					}}</span>
-					<NativeSelect
-						v-model="vaultId"
-						:items="vaults"
-						:aria-label="t('send.vault')"
-						data-testid="request-vault"
-					/>
-				</label>
-				<label class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
+			<form class="flex flex-col gap-4" @submit.prevent="submit">
+				<label class="flex flex-col gap-1.5">
+					<span class="text-[13px] font-medium">{{
 						t('send.label')
 					}}</span>
 					<Input
@@ -105,32 +95,50 @@
 						data-testid="request-label"
 					/>
 				</label>
-				<label class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
-						t('send.days')
+				<div class="flex flex-col gap-1.5">
+					<label class="flex flex-col gap-1.5">
+						<span class="text-[13px] font-medium">{{
+							t('send.vaultFor')
+						}}</span>
+						<NativeSelect
+							v-model="vaultId"
+							:items="vaults"
+							:aria-label="t('send.vaultFor')"
+							data-testid="request-vault"
+						/>
+					</label>
+					<span class="text-[13px] leading-normal text-muted">{{
+						t('send.vaultHint')
 					}}</span>
-					<Input
-						v-model="days"
-						type="number"
-						min="1"
-						:max="MAX_DAYS"
-						required
-						data-testid="request-days"
-					/>
-				</label>
-				<label class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
-						t('send.maxSubmissions')
-					}}</span>
-					<Input
-						v-model="max"
-						type="number"
-						min="1"
-						max="20"
-						required
-						data-testid="request-max"
-					/>
-				</label>
+				</div>
+				<div class="grid gap-4 sm:grid-cols-2">
+					<label class="flex min-w-0 flex-col gap-1.5">
+						<span class="text-[13px] font-medium">{{
+							t('send.days')
+						}}</span>
+						<Input
+							v-model="days"
+							type="number"
+							min="1"
+							:max="MAX_DAYS"
+							required
+							data-testid="request-days"
+						/>
+					</label>
+					<label class="flex min-w-0 flex-col gap-1.5">
+						<span class="text-[13px] font-medium">{{
+							t('send.maxSubmissions')
+						}}</span>
+						<Input
+							v-model="max"
+							type="number"
+							min="1"
+							max="20"
+							required
+							data-testid="request-max"
+						/>
+					</label>
+				</div>
 				<Alert
 					v-if="error"
 					status="danger"
@@ -140,7 +148,11 @@
 				<button type="submit" class="hidden" />
 			</form>
 			<template #footer>
+				<Button variant="outline" @click="open = false">{{
+					t('send.cancel')
+				}}</Button>
 				<Button
+					:leading-icon="Link"
 					data-testid="request-create"
 					:disabled="busy || !vaultId"
 					@click="submit"

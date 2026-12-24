@@ -29,6 +29,7 @@ vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 import UnlockView from './UnlockView.vue';
 import OrgsView from './OrgsView.vue';
 import OrgView from './OrgView.vue';
+import VaultView from './VaultView.vue';
 import LockedVaults from '../components/vault/LockedVaults.vue';
 import { appHostKey, type AppHost } from '../host';
 import { useItemsStore } from '@wirevault/client/stores/items';
@@ -71,6 +72,7 @@ async function mountPage(view: object, url: string, provided = true) {
 	const wrapper = mount(view, {
 		attachTo: document.body,
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({ legacy: false, locale: 'en', messages: { en } }),
@@ -170,10 +172,7 @@ test('org: members, invitations, policies, leaving and recovery approval go to t
 	vi.spyOn(useVaultStore(), 'withProof').mockImplementation((f) => f());
 	await mountPage(OrgView, '/orgs/o1');
 
-	const tabs = [...document.body.querySelectorAll('[role=tab]')].map((e) =>
-		e.textContent?.trim()
-	);
-	expect(tabs).not.toContain(en.orgs.tabInvitations);
+	expect(has('invite-open')).toBe(false);
 	expect(document.body.textContent).toContain('bob@x.y');
 	expect(has('member-role')).toBe(false);
 	expect(has('member-remove')).toBe(false);
@@ -222,4 +221,52 @@ test('locked vaults: an old key is given up in the web app, restored here', asyn
 	expect(opens()).toEqual([en.host.giveUp]);
 	await click(en.host.giveUp);
 	expect(openWebApp).toHaveBeenCalledWith('/');
+});
+
+// The desktop router has no `connect-extension` page: the welcome state of an
+// empty vault must not link to it (a link to an unknown route throws).
+test('vault: an empty vault renders on the desktop without the extension link', async () => {
+	const names = [
+		'unlock',
+		'health',
+		'duplicates',
+		'transfer',
+		'sends',
+		'emergency',
+		'orgs',
+		'settings',
+	];
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'home', component: VaultView },
+			{ path: '/items/:id', name: 'item', component: VaultView },
+			{
+				path: '/emergency/:contactId',
+				name: 'emergency-vault',
+				component: page,
+			},
+			{ path: '/orgs/:orgId', name: 'org', component: page },
+			...names.map((name) => ({
+				path: `/${name}`,
+				name,
+				component: page,
+			})),
+		],
+	});
+	await router.push('/');
+	mount(VaultView, {
+		attachTo: document.body,
+		global: {
+			plugins: [
+				router,
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+			provide: { [appHostKey as symbol]: host },
+		},
+	});
+	await flushPromises();
+	expect(has('vault-welcome')).toBe(true);
+	expect(has('welcome-import')).toBe(true);
+	expect(has('welcome-extension')).toBe(false);
 });

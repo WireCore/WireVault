@@ -1,14 +1,14 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
+	import SettingsCard from '@web/components/settings/SettingsCard.vue';
 
 	const { t } = useI18n();
 </script>
 
 <template>
-	<section class="flex flex-col gap-3">
-		<h2 class="text-lg font-semibold">
-			{{ t('desktopSettings.tray.title') }}
-		</h2>
-		<p>{{ t('desktopSettings.tray.text') }}</p>
-	</section>
+	<SettingsCard :title="t('desktopSettings.tray.title')">
+		<p class="m-0 text-sm text-muted">
+			{{ t('desktopSettings.tray.text') }}
+		</p>
+	</SettingsCard>
 </template>

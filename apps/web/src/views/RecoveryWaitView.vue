@@ -109,6 +109,7 @@
 
 <template>
 	<AuthLayout
+		:width="440"
 		:title="t('recovery.waitTitle')"
 		:subtitle="t('recovery.waitSubtitle')"
 	>
@@ -139,10 +140,11 @@
 					@done="retry(needLogin!, true)"
 					@cancel="needLogin = null"
 				/>
-				<ul class="flex flex-col gap-1">
+				<ul class="m-0 flex list-none flex-col gap-2 p-0">
 					<li
 						v-for="o in orgs"
 						:key="o.orgId"
+						class="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line px-3.5 py-3 [overflow-wrap:anywhere]"
 						data-testid="recovery-org"
 					>
 						{{ o.name }}:
@@ -162,6 +164,7 @@
 							<Button
 								v-if="verified"
 								variant="secondary"
+								size="sm"
 								:loading="busy"
 								@click="retry(o.orgId)"
 								>{{ t('recovery.retry') }}</Button
@@ -169,6 +172,12 @@
 						</template>
 					</li>
 				</ul>
+				<Alert status="info" :title="t('recovery.waitLockedTitle')">{{
+					t('recovery.waitLockedBody')
+				}}</Alert>
+				<p class="m-0 text-[13px] text-muted">
+					{{ t('recovery.waitPoll') }}
+				</p>
 			</template>
 			<Alert v-else-if="loaded && !error" status="info">{{
 				t('recovery.noPending')

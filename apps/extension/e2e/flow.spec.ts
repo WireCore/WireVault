@@ -16,7 +16,13 @@ import {
 	setMasterPassword,
 	submitCredentials,
 } from '../../web/e2e/helpers';
-import { connectExtension, launch, serveFixtures } from './helpers';
+import {
+	boardShot,
+	connectExtension,
+	launch,
+	serveFixtures,
+	tx,
+} from './helpers';
 
 // The whole way through in one browser, as a user goes it: connect through
 // the web app, unlock, fill, save, generate, a passkey, lock. The single
@@ -58,9 +64,15 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 
 		// Connect through the web app, then unlock in the popup.
 		const popup = await connectExtension(context, popupUrl);
-		await popup.getByLabel('Master password').fill(MASTER_PASSWORD);
-		await popup.getByRole('button', { name: 'Unlock' }).click();
+		const popupBox = popup.getByTestId('popup');
+		await boardShot(popup, 'X-Gesperrt', popupBox);
+		await popup.getByLabel(tx('masterPassword')).fill(MASTER_PASSWORD);
+		await popup.getByRole('button', { name: tx('unlock') }).click();
 		await expect(popup.getByTestId('vault')).toBeVisible();
+		await boardShot(popup, 'X-Treffer', popupBox);
+		await popup.getByTestId('settings').click();
+		await boardShot(popup, 'X-Seitenzugriff', popupBox);
+		await popup.getByTestId('settings').click();
 
 		const page = await context.newPage();
 		const errors: string[] = [];
@@ -96,6 +108,8 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		// Fill: after picking the entry in the list.
 		await page.goto(at('bank.example', 'login.html'));
 		await icon('#user');
+		await expect(overlay('menu-item')).toBeVisible();
+		await boardShot(page, 'X-Feld');
 		await press(overlay('menu-item').filter({ hasText: 'Bank Ann' }));
 		await expect(page.locator('#user')).toHaveValue('ann@bank.test');
 		await expect(page.locator('#pass')).toHaveValue('Ann-pw-1');
@@ -107,8 +121,9 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await send('#pass');
 		await expect(overlay('save-dialog')).toHaveAttribute(
 			'aria-label',
-			'Save this login?'
+			tx('save.save')
 		);
+		await boardShot(page, 'X-Speichern');
 		await press(overlay('save-confirm'));
 		await expect(overlay('save-dialog')).toHaveCount(0);
 
@@ -143,14 +158,15 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await page.getByRole('button', { name: 'Register' }).click();
 		await expect(overlay('passkey-dialog')).toHaveAttribute(
 			'aria-label',
-			'Save the passkey in WireVault?'
+			tx('passkey.save')
 		);
+		await boardShot(page, 'X-Passkey');
 		await press(overlay('passkey-confirm'));
 		await expect(status).toHaveText('registered');
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await expect(overlay('passkey-dialog')).toHaveAttribute(
 			'aria-label',
-			'Sign in as alice?'
+			tx('passkey.signInAs', { user: 'alice' })
 		);
 		await press(overlay('passkey-confirm'));
 		await expect(status).toHaveText('signed in');

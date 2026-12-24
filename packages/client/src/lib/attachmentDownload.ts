@@ -1,5 +1,6 @@
 import type { FileStreamApi } from '../crypto/cryptoApi';
 import { getAttachment, openStream } from './attachmentApi';
+import { safeFileName } from './fileName';
 import { unreachable } from './offlineCache';
 
 /// Fetches the sealed file of attachment `attachmentId` and opens it with
@@ -36,5 +37,5 @@ export async function downloadOpened(
 	});
 	const data = new Blob(parts, { type: meta.mime });
 	if (data.size !== meta.size) throw new Error('DECRYPT_FAILED');
-	return { name: meta.name, mime: meta.mime, data };
+	return { name: safeFileName(meta.name), mime: meta.mime, data };
 }

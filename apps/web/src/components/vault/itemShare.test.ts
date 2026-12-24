@@ -251,27 +251,27 @@ test('an item is listed once, through its vault, even if a grant shares it too',
 
 // --- the item detail follows the role ----------------------------------------
 
-test('a read share: no edit, trash, share, folder, favorite or upload; history and origin are there', async () => {
+test('a read share: no edit, trash, share, folder, favorite or upload; no history; the origin is there', async () => {
 	const entry = putShared('Read me');
 	await mountVault(`/items/${entry.id}`);
 	const detail = q('[data-testid=item-detail]')!;
 	expect(detail.querySelector('[data-testid=shared-origin]')).not.toBeNull();
 	for (const id of [
 		'edit',
-		'trash',
+		'item-more',
 		'item-share',
 		'item-folder',
 		'item-favorite',
 		'attachment-add',
 	])
 		expect(detail.querySelector(`[data-testid=${id}]`), id).toBeNull();
-	expect(detail.querySelector('[data-testid=history]')).not.toBeNull();
+	expect(detail.querySelector('[data-testid=history]')).toBeNull();
 });
 
 test('a write share opens in the normal editor with save; trash and share stay hidden', async () => {
 	const entry = putShared('Write me', { role: 'write' });
 	await mountVault(`/items/${entry.id}`);
-	expect(q('[data-testid=trash]')).toBeNull();
+	expect(q('[data-testid=item-more]')).toBeNull();
 	expect(q('[data-testid=item-share]')).toBeNull();
 	expect(q('[data-testid=item-favorite]')).toBeNull();
 	// Attachments follow the role: a write grantee uploads.

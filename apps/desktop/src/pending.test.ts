@@ -105,7 +105,7 @@ test('disconnecting with edits waiting asks first: no keeps everything, yes disc
 	expect(await disconnect(before)).toBe(false);
 	expect(ui.confirm).toHaveBeenCalledWith(
 		expect.objectContaining({
-			title: 'Ausstehende Änderungen verwerfen und trennen?',
+			title: '1 Änderung verwerfen und trennen?',
 		})
 	);
 	expect(before).not.toHaveBeenCalled();

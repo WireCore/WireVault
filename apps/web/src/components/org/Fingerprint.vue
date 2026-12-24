@@ -18,5 +18,9 @@
 </script>
 
 <template>
-	<code data-testid="fingerprint">{{ text || '–' }}</code>
+	<code
+		data-testid="fingerprint"
+		class="font-mono text-[13px] [overflow-wrap:anywhere]"
+		>{{ text || '–' }}</code
+	>
 </template>

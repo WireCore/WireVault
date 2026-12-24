@@ -376,6 +376,18 @@ test('the lists show the owner’s titles and labels; one that does not open is 
 	expect(sends.sends).toHaveLength(3);
 });
 
+test('a load that started before the lock keeps nothing', async () => {
+	let answer!: (rows: unknown[]) => void;
+	api.listSends.mockReturnValue(new Promise((r) => (answer = r)));
+	api.listRequests.mockResolvedValue([]);
+	const sends = useSendsStore();
+	const loading = sends.load();
+	sends.clear();
+	answer([{ id: 's1', ownerMeta: null }]);
+	await loading;
+	expect(sends.sends).toEqual([]);
+});
+
 test('a submission that does not open is reported and kept; the next one is still taken in', async () => {
 	api.listSubmissions.mockResolvedValue([
 		{ ...SUB, id: 'bad', key: 'garbage' },

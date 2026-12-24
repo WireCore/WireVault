@@ -19,8 +19,8 @@ import {
 const queueOf = (account: Account) =>
 	idbItem<PendingEntry[]>(`pending ${account.server} ${account.userId}`);
 
-const waits = async (account: Account) =>
-	!!(await queueOf(account).getValue())?.length;
+const waiting = async (account: Account) =>
+	(await queueOf(account).getValue())?.length ?? 0;
 
 // Not connected: nothing waits.
 const NONE: PendingStore = {
@@ -29,29 +29,33 @@ const NONE: PendingStore = {
 	removeValue: async () => {},
 };
 
-const t = (key: string) => i18n.global.t(key);
+const t = (key: string, count?: number) =>
+	count === undefined
+		? i18n.global.t(key)
+		: i18n.global.t(key, { count }, count);
 
 /// The connected account's queue, bound when the client asks for it.
 export function pendingQueue(): () => PendingStore {
 	// Disconnecting with edits waiting asks first; yes discards them.
-	confirmDisconnect(
-		'Warteschlange',
-		async (account) =>
-			!(await waits(account)) ||
+	confirmDisconnect('Warteschlange', async (account) => {
+		const count = await waiting(account);
+		return (
+			!count ||
 			confirm({
-				title: t('pending.disconnectTitle'),
-				description: t('pending.disconnectBody'),
+				title: t('pending.disconnectTitle', count),
+				description: t('pending.disconnectBody', count),
 				confirmLabel: t('pending.disconnect'),
 				cancelLabel: t('pending.cancel'),
 				status: 'danger',
 			})
-	);
+		);
+	});
 	// Another account connects: the old one's edits stay only if wanted;
 	// they wait for that account and are never sent with another.
 	onDisconnect('Warteschlange', async (account, switching) => {
 		if (
 			switching &&
-			(await waits(account)) &&
+			(await waiting(account)) &&
 			!(await confirm({
 				title: t('pending.switchTitle'),
 				description: t('pending.switchBody'),

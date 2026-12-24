@@ -68,6 +68,7 @@ async function mountView() {
 	mounted = mount(DuplicatesView, {
 		attachTo: document.body,
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({

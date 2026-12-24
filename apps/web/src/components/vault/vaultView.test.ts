@@ -30,6 +30,7 @@ import { useItemsStore, type Meta } from '@wirevault/client/stores/items';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
+import { useNavStore } from '../layout/nav';
 
 type F = {
 	id: string;
@@ -92,6 +93,11 @@ async function mountVault(url = '/', locale = 'en', host?: AppHost) {
 			{ path: '/settings', name: 'settings', component: stub },
 			{ path: '/health', name: 'health', component: stub },
 			{ path: '/transfer', name: 'transfer', component: stub },
+			{
+				path: '/connect-extension',
+				name: 'connect-extension',
+				component: stub,
+			},
 			{ path: '/sends', name: 'sends', component: stub },
 			{ path: '/admin', name: 'admin', component: stub },
 			{ path: '/login', name: 'login', component: stub },
@@ -110,11 +116,18 @@ async function mountVault(url = '/', locale = 'en', host?: AppHost) {
 			provide: host ? { [appHostKey as symbol]: host } : {},
 		},
 	});
+	mounted.push(wrapper);
 	await flushPromises();
 	return { wrapper, router };
 }
 const titles = (w: ReturnType<typeof mount>) =>
 	w.findAll('[data-testid=item-title]').map((e) => e.text());
+// The account menu of the header, opened.
+async function accountMenuText(w: ReturnType<typeof mount>) {
+	await w.get('[data-testid=account-menu]').trigger('click');
+	await flushPromises();
+	return document.body.querySelector('[role=menu]')?.textContent ?? '';
+}
 const search = (w: ReturnType<typeof mount>, text: string) =>
 	w.get('input[type=search]').setValue(text);
 
@@ -148,7 +161,10 @@ beforeEach(() => {
 		clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
 	});
 });
+// Unmounted, so no menu or dialog of an earlier test updates afterwards.
+const mounted: { unmount(): void }[] = [];
 afterEach(() => {
+	for (const w of mounted.splice(0)) w.unmount();
 	document.body.innerHTML = '';
 });
 
@@ -219,6 +235,15 @@ test('sort by name, modified, created and last used', async () => {
 	expect(await order('lastUsed')).toEqual(['Charlie', 'Bravo', 'Alpha']);
 });
 
+test('an action the sidebar chose on another page runs once the vault opens', async () => {
+	useNavStore().request({ kind: 'folder', action: 'new' });
+	await mountVault();
+	expect(document.body.querySelector('[data-testid=folder-name]')).not.toBe(
+		null
+	);
+	expect(useNavStore().action).toBeNull();
+});
+
 test('folder filter includes items of subfolders', async () => {
 	const items = useItemsStore();
 	items.folders.push(
@@ -273,13 +298,15 @@ test('concealed field is hidden until revealed; copy sets lastUsedAt via meta', 
 
 	await detail
 		.findAll('button')
-		.find((b) => b.text() === en.vault.show)!
+		.find((b) => b.attributes('aria-label') === en.vault.show)!
 		.trigger('click');
 	expect(detail.text()).toContain('hunter2');
 
 	expect(setMeta).not.toHaveBeenCalled();
 	await detail
-		.get('[data-testid=field-password] button[aria-label]')
+		.get(
+			`[data-testid=field-password] button[aria-label="${en.vault.copy.replace('{label}', en.templates.login.fields.password)}"]`
+		)
 		.trigger('click');
 	await flushPromises();
 	expect(setMeta).toHaveBeenCalledWith(id, {
@@ -363,7 +390,7 @@ test('totp shows a code and seconds remaining', async () => {
 
 test('the header and sidebar keep the labels the account tests rely on', async () => {
 	const { wrapper } = await mountVault();
-	expect(wrapper.text()).toContain('Signed in as a@b.c');
+	expect(await accountMenuText(wrapper)).toContain('Signed in as a@b.c');
 	const links = wrapper.findAll('a').map((a) => a.text());
 	expect(links).toContain(en.home.settings);
 	expect(links).toContain(en.home.admin);
@@ -390,14 +417,18 @@ test('new item with a dirty draft asks first and keeps the draft on "no"', async
 	await wrapper.get('[data-testid=edit]').trigger('click');
 	await wrapper.get('[data-testid=title]').setValue('changed');
 	ui.confirm.mockResolvedValueOnce(false);
-	await wrapper.get('select[data-testid=new-item]').setValue('note');
+	await wrapper.get('[data-testid=new-item]').trigger('click');
+	await flushPromises();
+	document.querySelector<HTMLElement>('[data-testid="type-note"]')!.click();
 	await flushPromises();
 	expect(ui.confirm).toHaveBeenCalledTimes(1);
 	expect(
 		wrapper.get<HTMLInputElement>('[data-testid=title]').element.value
 	).toBe('changed');
 	ui.confirm.mockResolvedValueOnce(true);
-	await wrapper.get('select[data-testid=new-item]').setValue('note');
+	await wrapper.get('[data-testid=new-item]').trigger('click');
+	await flushPromises();
+	document.querySelector<HTMLElement>('[data-testid="type-note"]')!.click();
 	await flushPromises();
 	expect(
 		wrapper.get<HTMLInputElement>('[data-testid=title]').element.value
@@ -612,11 +643,17 @@ test('wirecloud: without anything to say the notices take no space', async () =>
 
 test('a suspended org without its read-only end says so without a date', () => {
 	const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } });
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'transfer', component: { template: '<p />' } },
+		],
+	});
 	const alert = mount(SuspendedOrgAlert, {
 		props: { org: { id: 'o1', name: 'Acme' } },
-		global: { plugins: [i18n] },
+		global: { plugins: [i18n, router] },
 	});
-	expect(alert.text()).toBe(
+	expect(alert.get('[data-testid=suspended-o1]').text()).toBe(
 		en.wirecloud.suspendedOrgNoDate.replace('{name}', 'Acme')
 	);
 	expect(alert.text()).not.toContain('Invalid Date');
@@ -644,10 +681,11 @@ test('signing out goes through the injected host', async () => {
 	const out = vi.fn();
 	useSessionStore().signOut = out;
 	const { wrapper } = await mountVault('/', 'en', host);
-	await wrapper
-		.findAll('button')
-		.find((b) => b.text() === en.home.signOut)!
-		.trigger('click');
+	await wrapper.get('[data-testid=account-menu]').trigger('click');
+	await flushPromises();
+	[...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+		.find((i) => i.textContent?.trim() === en.home.signOut)!
+		.click();
 	await flushPromises();
 	expect(hostSignOut).toHaveBeenCalledOnce();
 	expect(out).not.toHaveBeenCalled();
@@ -655,9 +693,65 @@ test('signing out goes through the injected host', async () => {
 
 test('the header names the account only when its email is known (the desktop app knows only the id)', async () => {
 	const { wrapper } = await mountVault();
-	expect(wrapper.text()).toContain('Signed in as a@b.c');
-	wrapper.unmount();
+	expect(await accountMenuText(wrapper)).toContain('Signed in as a@b.c');
+	mounted.pop()!.unmount();
 	useSessionStore().user = { id: 'u1', email: '' };
 	const desktop = await mountVault();
-	expect(desktop.wrapper.text()).not.toContain('Signed in as');
+	expect(await accountMenuText(desktop.wrapper)).not.toContain(
+		'Signed in as'
+	);
+});
+
+test('an empty vault welcomes with import, a first item and the extension; the toolbar stays', async () => {
+	const { wrapper } = await mountVault();
+	expect(wrapper.get('h1').text()).toBe(en.vault.filterAll);
+	const welcome = wrapper.get('[data-testid=vault-welcome]');
+	expect(welcome.text()).toContain(en.vault.welcomeTitle);
+	expect(welcome.get('[data-testid=welcome-import]').attributes('href')).toBe(
+		'/transfer'
+	);
+	expect(
+		welcome.get('[data-testid=welcome-extension]').attributes('href')
+	).toBe('/connect-extension');
+	expect(wrapper.find('[data-testid=new-item]').exists()).toBe(true);
+	// The list has no second "nothing here" on top of it.
+	expect(wrapper.text()).not.toContain(en.vault.empty);
+});
+
+test('the list is titled by its filter, with the number of entries', async () => {
+	put(item('login', 'Mail'));
+	put(item('login', 'Bank'));
+	const { wrapper } = await mountVault();
+	expect(wrapper.find('[data-testid=vault-welcome]').exists()).toBe(false);
+	expect(wrapper.get('h1').text()).toBe(en.vault.filterAll);
+	expect(wrapper.get('h1').element.nextElementSibling?.textContent).toBe('2');
+	await search(wrapper, 'zzzz');
+	expect(wrapper.text()).toContain(en.vault.empty);
+	expect(wrapper.find('[data-testid=vault-welcome]').exists()).toBe(false);
+});
+
+test('a vault you may only read says so next to the entry', async () => {
+	useItemsStore().vaults = [
+		{
+			id: 'v1',
+			name: 'Team',
+			role: 'read',
+			revision: 1,
+			keyVersion: 1,
+			orgId: null,
+			keyStale: false,
+			exposedAt: null,
+			rotating: null,
+		},
+	];
+	const id = put(item('login', 'Router'));
+	const { wrapper } = await mountVault(`/items/${id}`);
+	const detail = wrapper.get('[data-testid=item-detail]');
+	expect(detail.text()).toContain(en.vault.readOnlyTitle);
+	expect(detail.text()).toContain(
+		en.vault.typeIn
+			.replace('{type}', en.templates.login.name)
+			.replace('{vault}', 'Team')
+	);
+	expect(detail.find('[data-testid=edit]').exists()).toBe(false);
 });

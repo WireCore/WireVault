@@ -2,15 +2,13 @@
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import { checkForUpdates, installUpdate, updates } from '../updates';
+	import SettingsCard from '@web/components/settings/SettingsCard.vue';
 
 	const { t } = useI18n();
 </script>
 
 <template>
-	<section class="flex flex-col gap-3">
-		<h2 class="text-lg font-semibold">
-			{{ t('desktopSettings.updates.title') }}
-		</h2>
+	<SettingsCard :title="t('desktopSettings.updates.title')">
 		<p v-if="updates.status">
 			{{
 				t('desktopSettings.updates.current', {
@@ -65,5 +63,5 @@
 				>
 			</div>
 		</template>
-	</section>
+	</SettingsCard>
 </template>

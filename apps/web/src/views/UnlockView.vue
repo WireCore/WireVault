@@ -9,6 +9,7 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import AccountRow from '../components/AccountRow.vue';
 	import OpenInWebApp from '../components/OpenInWebApp.vue';
 	import { useAppHost } from '../host';
 	import { returnTo } from '../lib/returnTo';
@@ -23,6 +24,8 @@
 
 	const password = ref('');
 	const error = ref('');
+	// The wheel of the brand panel shakes after a wrong master password.
+	const wrong = ref(false);
 	// KEY_MISMATCH and KDF_PARAMS: the server's answer is not trustworthy, so
 	// no retry hint.
 	const serverWarning = ref(false);
@@ -30,6 +33,7 @@
 
 	async function submit() {
 		error.value = '';
+		wrong.value = false;
 		serverWarning.value = false;
 		busy.value = true;
 		try {
@@ -39,11 +43,12 @@
 			const code = (e as Error).message;
 			if (code === 'KEY_MISMATCH' || code === 'KDF_PARAMS')
 				serverWarning.value = true;
-			else
-				error.value =
-					code === 'DECRYPT_FAILED'
-						? t('vault.wrongPassword')
-						: t('errors.generic');
+			else {
+				wrong.value = code === 'DECRYPT_FAILED';
+				error.value = wrong.value
+					? t('vault.wrongPassword')
+					: t('errors.generic');
+			}
 		} finally {
 			busy.value = false;
 		}
@@ -53,10 +58,14 @@
 <template>
 	<AuthLayout
 		:title="t('vault.unlockTitle')"
-		:subtitle="t('vault.unlockSubtitle')"
+		:scene="wrong ? 'wrong' : 'unlock'"
 	>
+		<AccountRow />
 		<form class="flex flex-col gap-4" @submit.prevent="submit">
-			<Field :label="t('vault.masterPassword')">
+			<Field
+				:label="t('vault.masterPassword')"
+				:error="wrong ? error : undefined"
+			>
 				<PasswordInput
 					v-model="password"
 					autocomplete="current-password"
@@ -84,10 +93,16 @@
 			<Alert v-if="serverWarning" status="danger">{{
 				t('vault.serverMismatch')
 			}}</Alert>
-			<Alert v-if="error" status="danger">{{ error }}</Alert>
-			<Button type="submit" block :loading="busy">{{
+			<Alert v-if="error && !wrong" status="danger">{{ error }}</Alert>
+			<Button type="submit" size="lg" block :loading="busy">{{
 				t('vault.unlockSubmit')
 			}}</Button>
+			<Alert
+				v-if="wrong"
+				status="info"
+				:title="t('vault.wrongPasswordTitle')"
+				>{{ t('vault.wrongPasswordHint') }}</Alert
+			>
 		</form>
 		<component :is="host.unlockExtra" v-if="host.unlockExtra" />
 		<template #footer>
@@ -99,6 +114,11 @@
 			<RouterLink v-else :to="{ name: 'recover' }">{{
 				t('vault.forgot')
 			}}</RouterLink>
+		</template>
+		<template #bottom>
+			<Button variant="text" size="sm" @click="host.signOut()">{{
+				t(host.signOutLabel ?? 'home.signOut')
+			}}</Button>
 		</template>
 	</AuthLayout>
 </template>

@@ -11,6 +11,15 @@ const fake = await vi.hoisted(async () => {
 	process.env.WIRECLOUD_OIDC_CLIENT_SECRET = 'client-secret';
 	return started;
 });
+// With SMTP for the emergency invitation (sendMail is mocked).
+vi.hoisted(() => {
+	process.env.SMTP_HOST = 'smtp.example.com';
+	process.env.SMTP_FROM = 'vault@example.com';
+});
+vi.mock('lib/mailer', async (importOriginal) => ({
+	...(await importOriginal<typeof import('lib/mailer')>()),
+	sendMail: vi.fn(async () => undefined),
+}));
 // `local mode is unaffected` turns `isWireCloud()` off for its checks; the
 // app itself was started in WireCloud mode.
 const mode = vi.hoisted(() => ({ local: false }));
@@ -408,6 +417,97 @@ test('suspended private: private writes 409, org writes fine', async () => {
 	expect((await postItem(alice, orgVault)).statusCode).toBe(201);
 	expect((await importItems(alice, orgVault, 2)).statusCode).toBe(201);
 	expect(await itemCount(orgVault)).toBe(3);
+});
+
+const putSend = (who: Who, id = randomUUID()) =>
+	api('PUT', `/api/v1/sends/${id}`, who, Buffer.alloc(1000, 7), {
+		'content-type': 'application/octet-stream',
+		'x-wirevault-send-kind': 'file',
+		'x-wirevault-send-meta': SEALED,
+		'x-wirevault-send-expires-at': new Date(
+			Date.now() + 86_400_000
+		).toISOString(),
+	});
+const postRequest = (who: Who, vaultId: string) =>
+	api('POST', '/api/v1/send-requests', who, {
+		id: randomUUID(),
+		vaultId,
+		privateKey: SEALED,
+		publicKeyHash: Buffer.alloc(32, 3).toString('base64'),
+		expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+	});
+
+test('suspended: no Sends, Reverse Send requests, emergency invitations or webhooks; deleting and switching off still work', async () => {
+	const { alice, orgId, vaultId: orgVault } = await orgSetup();
+	const own = await created(await privateVault(alice));
+	// An account key: an emergency invitation needs one.
+	const wrap = {
+		kdfSalt: Buffer.alloc(16, 1).toString('base64'),
+		kdfParams: { m: 65536, t: 3, p: 1 },
+		envelope: SEALED,
+	};
+	expect(
+		(
+			await api('POST', '/api/v1/keys/me', alice, {
+				publicKey: pub(5),
+				password: wrap,
+				recovery: Array.from({ length: 8 }, (_, i) => ({
+					...wrap,
+					label: `CODE${i}`,
+				})),
+			})
+		).statusCode
+	).toBe(201);
+	const sendId = randomUUID();
+	expect((await putSend(alice, sendId)).statusCode).toBe(201);
+	const hooks = `/api/v1/orgs/${orgId}/webhooks`;
+	vi.stubEnv('WEBHOOK_ALLOW_PRIVATE', '1');
+	const addHook = () =>
+		api('POST', hooks, alice, { url: 'https://127.0.0.1:9443/' });
+	const hook = await created(await addHook());
+	const enable = (enabled: boolean) =>
+		api('PATCH', `${hooks}/${hook}`, alice, { enabled });
+
+	// The org suspended: its requests and webhooks.
+	await plan({ orgId }, { suspendedAt: new Date() });
+	expect(codeOf(await postRequest(alice, orgVault))).toEqual(
+		suspended('org')
+	);
+	expect(codeOf(await addHook())).toEqual(suspended('org'));
+	expect(codeOf(await enable(true))).toEqual(suspended('org'));
+	expect((await enable(false)).statusCode).toBe(204);
+	expect((await api('DELETE', `${hooks}/${hook}`, alice)).statusCode).toBe(
+		204
+	);
+	vi.unstubAllEnvs();
+	// The own area still works.
+	expect((await postRequest(alice, own)).statusCode).toBe(201);
+
+	// The private area suspended: Sends, requests, invitations.
+	await plan({ orgId }, { suspendedAt: null });
+	await plan({ userId: alice.id }, { suspendedAt: new Date() });
+	expect(codeOf(await putSend(alice))).toEqual(suspended('private'));
+	expect(codeOf(await postRequest(alice, own))).toEqual(suspended('private'));
+	// Into an org vault too: the submissions use the account's storage.
+	expect(codeOf(await postRequest(alice, orgVault))).toEqual(
+		suspended('private')
+	);
+	expect(
+		codeOf(
+			await api('POST', '/api/v1/emergency/contacts', alice, {
+				email: 'trusted@example.com',
+				kind: 'view',
+				waitDays: 7,
+			})
+		)
+	).toEqual(suspended('private'));
+	expect(
+		(await api('DELETE', `/api/v1/sends/${sendId}`, alice)).statusCode
+	).toBe(204);
+	expect(await prisma.send.count()).toBe(0);
+	expect(await prisma.sendRequest.count()).toBe(1);
+	expect(await prisma.emergencyContact.count()).toBe(0);
+	expect(await prisma.webhook.count()).toBe(0);
 });
 
 test('vaults limit counts no data vaults', async () => {

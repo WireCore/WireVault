@@ -3,6 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import { useRoute, useRouter } from 'vue-router';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import AuthLayout from '../components/AuthLayout.vue';
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
 	import { useSessionStore } from '@wirevault/client/stores/session';
@@ -27,27 +28,26 @@
 </script>
 
 <template>
-	<main class="mx-auto flex max-w-xl flex-col gap-8 p-6">
-		<header class="flex flex-col gap-1">
-			<h1 class="text-xl font-semibold">
-				{{ t('twoFactorSetup.title') }}
-			</h1>
-			<p>{{ t('twoFactorSetup.subtitle') }}</p>
-		</header>
+	<AuthLayout
+		:width="460"
+		:title="t('twoFactorSetup.title')"
+		:subtitle="t('twoFactorSetup.subtitle')"
+	>
 		<Alert v-if="session.hasSecondFactor" status="success">{{
 			t('twoFactorSetup.ready')
 		}}</Alert>
 		<TwoFactorSettings @codes="codesShown = $event" />
 		<PasskeySettings />
-		<footer class="flex gap-2">
+		<div class="flex gap-2">
 			<Button
+				size="lg"
 				:disabled="!session.hasSecondFactor || codesShown"
 				@click="router.push(target())"
 				>{{ t('twoFactorSetup.continue') }}</Button
 			>
-			<Button variant="secondary" @click="signOut">{{
+			<Button size="lg" variant="secondary" @click="signOut">{{
 				t('settings.signOut')
 			}}</Button>
-		</footer>
-	</main>
+		</div>
+	</AuthLayout>
 </template>

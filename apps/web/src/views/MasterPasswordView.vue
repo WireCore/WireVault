@@ -9,6 +9,7 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import AuthLayout from '../components/AuthLayout.vue';
+	import AuthSteps from '../components/AuthSteps.vue';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 
 	const { t } = useI18n();
@@ -47,12 +48,16 @@
 
 <template>
 	<AuthLayout
+		:width="420"
 		:title="t('vault.masterTitle')"
 		:subtitle="t('vault.masterSubtitle')"
 	>
 		<form class="flex flex-col gap-4" @submit.prevent="submit">
-			<Alert status="info">{{ t('vault.masterDistinct') }}</Alert>
-			<Field :label="t('vault.masterPassword')">
+			<AuthSteps :current="1" />
+			<Field
+				:label="t('vault.masterPassword')"
+				:helper-text="t('vault.masterHint')"
+			>
 				<PasswordInput
 					v-model="password"
 					autocomplete="new-password"
@@ -66,8 +71,11 @@
 					required
 				/>
 			</Field>
+			<Alert status="info" :title="t('vault.masterDistinctTitle')">{{
+				t('vault.masterDistinct')
+			}}</Alert>
 			<Alert v-if="error" status="danger">{{ error }}</Alert>
-			<Button type="submit" block :loading="busy">{{
+			<Button type="submit" size="lg" block :loading="busy">{{
 				t('vault.masterSubmit')
 			}}</Button>
 		</form>

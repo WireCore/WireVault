@@ -50,6 +50,7 @@ async function mountView() {
 	const page = mount(SettingsView, {
 		attachTo: document.body,
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [router, i18n],
 			provide: { [appHostKey as symbol]: host },
 		},
@@ -62,10 +63,10 @@ test('the settings are a list of sections, one after another (later tasks add th
 	expect(sections.length).toBe(8);
 	const page = await mountView();
 	expect(page.findAll('h2').map((h) => h.text())).toEqual([
+		'SSH-Agent',
 		'Server und Konto',
 		'Automatisch sperren',
-		'SSH-Agent',
-		'Desktop-Integration',
+		'Programme auf diesem Rechner',
 		'Browser-Extension',
 		'Schließen ins Tray',
 		'Updates',
@@ -110,7 +111,7 @@ test('auto-lock: 15 minutes by default, 1 to 240 or only on quit, stored per acc
 test('close to tray: says when the app keeps running in the tray', async () => {
 	const page = await mountView();
 	expect(page.text()).toContain(
-		'läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder die Zusammenarbeit mit der Browser-Extension an ist'
+		'läuft WireVault im Tray weiter, solange der SSH-Agent, die Desktop-Integration oder „Gemeinsam entsperren“ für die Browser-Extension an ist'
 	);
 	page.unmount();
 });
@@ -140,7 +141,7 @@ test('updates: without a built-in key the updater is off, and the section says s
 	rust({ enabled: false, reason: 'key' });
 	await checkForUpdates();
 	const page = await mountView();
-	expect(page.text()).toContain('Installierte Version: 0.1.0');
+	expect(page.text()).toContain('Version 0.1.0');
 	expect(page.text()).toContain('Der Updater ist in diesem Build aus');
 	expect(button(page, 'Nach Updates suchen')).toBeUndefined();
 	page.unmount();
