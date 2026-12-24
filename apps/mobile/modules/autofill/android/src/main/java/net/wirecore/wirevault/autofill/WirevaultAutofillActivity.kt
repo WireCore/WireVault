@@ -52,6 +52,7 @@ class WirevaultAutofillActivity : ReactActivity() {
   /// user picked the login). False if refused or there is nothing to fill.
   fun fill(username: String, password: String, urls: List<UrlField>, asked: Boolean): Boolean {
     val target = Matching.targetOf(request)
+    if (target == null || Matching.vetoed(target, urls)) return false
     if (!Matching.allowed(target, urls) && !(asked && target is Target.App)) return false
     val values = ids(USERNAMES).filter { username.isNotEmpty() }.map { it to username } +
       ids(PASSWORDS).filter { password.isNotEmpty() }.map { it to password }
@@ -75,7 +76,8 @@ class WirevaultAutofillActivity : ReactActivity() {
   /// "Neu anlegen": the app's M-Neu with this site, the form stays as it was.
   fun newItem() {
     val target = Matching.targetOf(request) ?: return cancel()
-    Saved.put(target, intent.getStringExtra(LABEL), null, null)
+    // A login from the save dialog that M-Neu has not taken yet stays.
+    if (!Saved.waiting()) Saved.put(target, intent.getStringExtra(LABEL), null, null)
     runOnUiThread {
       packageManager.getLaunchIntentForPackage(packageName)?.let {
         startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

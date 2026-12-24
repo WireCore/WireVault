@@ -22,8 +22,12 @@ object Saved {
     at = SystemClock.elapsedRealtime()
   }
 
+  /// Also forgets an expired login, so it never outlives the 10 minutes.
   @Synchronized
-  fun waiting() = value != null && SystemClock.elapsedRealtime() - at < KEEP_MS
+  fun waiting(): Boolean {
+    if (value != null && SystemClock.elapsedRealtime() - at >= KEEP_MS) value = null
+    return value != null
+  }
 
   @Synchronized
   fun take(): Map<String, String?>? = value.takeIf { waiting() }.also { value = null }

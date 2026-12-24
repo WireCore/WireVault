@@ -184,23 +184,39 @@ fi
 # 9. Autofill (Task 10): the login "Autofill-Test" for the dev server's
 # sign-in page (items.mjs autofill); Chrome's web sessions end, so the page
 # shows its form (the app's session stays). The flows choose WireVault as
-# the autofill service and turn Chrome's autofill flag on; afterwards the
-# setting is what it was and the flag back at Default (with it on, Chrome's
-# custom tabs hide the page from the connect flows).
+# the autofill service; Chrome gets its autofill feature for the phase only.
+# Afterwards (also when cut off) the setting is what it was and Chrome's
+# command line is gone.
 if [ "$from" -le 9 ] && [ "$to" -ge 9 ]; then
 	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com autofill
 	sql "DELETE FROM Session WHERE userAgent IS NULL OR userAgent NOT LIKE 'WireVault mobile%'"
 	before=$("$adb" shell settings get secure autofill_service </dev/null | tr -d '\r')
-	"$adb" shell settings delete secure autofill_service </dev/null >/dev/null
 	status=0
+	# Also when the run is cut off (Ctrl-C, a dead container): the setting
+	# first, then the flag (Chrome then starts with Google's autofill again).
+	restore() {
+		trap 'kill $toucher' EXIT
+		trap - INT TERM
+		if [ "$before" = null ]; then
+			"$adb" shell settings delete secure autofill_service </dev/null >/dev/null
+		else
+			"$adb" shell settings put secure autofill_service "$before" </dev/null
+		fi
+		"$adb" shell rm -f /data/local/tmp/chrome-command-line </dev/null
+		"$adb" shell am clear-debug-app </dev/null
+		"$adb" shell am force-stop com.android.chrome </dev/null
+	}
+	trap 'restore; kill $toucher' EXIT
+	trap 'exit 130' INT TERM
+	"$adb" shell settings delete secure autofill_service </dev/null >/dev/null
+	# Chrome 133's "Autofill using another service" needs its feature; Chrome
+	# reads the command-line file as the debug app (a flags page would leave
+	# the connect flows' custom tabs without accessibility tree).
+	"$adb" shell 'echo "_ --enable-features=AutofillVirtualViewStructureAndroid" > /data/local/tmp/chrome-command-line' </dev/null
+	"$adb" shell am set-debug-app --persistent com.android.chrome </dev/null
+	"$adb" shell am force-stop com.android.chrome </dev/null
 	flows autofill || status=$?
-	if [ "$before" = null ]; then
-		"$adb" shell settings delete secure autofill_service </dev/null >/dev/null
-	else
-		"$adb" shell settings put secure autofill_service "$before" </dev/null
-	fi
-	# After the setting: Chrome then starts with Google's autofill again.
-	flows autofill/steps/chrome-flag.yaml "-e STATE=Default" || status=$?
+	restore
 	[ "$status" -eq 0 ] || exit "$status"
 fi
 echo "mobile e2e: all flows passed"

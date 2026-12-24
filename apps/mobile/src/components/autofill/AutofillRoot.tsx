@@ -7,7 +7,6 @@ import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '../../../global.css';
 import { autofill } from '../../../modules/autofill';
-import { UnlockSheet } from '../../app/unlock';
 import { useLocale } from '../../i18n';
 import { activityProps } from '../../lib/appState';
 import { startApp } from '../../lib/client';
@@ -15,6 +14,7 @@ import { connection } from '../../lib/connection';
 import { fonts } from '../../lib/fonts';
 import { appearance, applyLanguage } from '../../lib/preferences';
 import { useStore } from '../../lib/storeBridge';
+import { UnlockSheet } from '../UnlockSheet';
 import { FillSheet, type SheetProps } from './FillSheet';
 
 // The same Pinia, client and stores as the app (one JS runtime on one React
