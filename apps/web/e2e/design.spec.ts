@@ -153,6 +153,13 @@ test('setup, keys and the empty vault', async () => {
 	await page.getByRole('button', { name: 'Tresor öffnen' }).click();
 	await vaultLoaded(page);
 	await shot('Leerer-Tresor');
+
+	// No password, nothing to find: the report without findings.
+	await navLink('Sicherheitsbericht').click();
+	await expect(page.getByTestId('health-clean')).toBeVisible();
+	await shot('Sicherheit-gut');
+	await navLink('Alle Einträge').click();
+	await vaultLoaded(page);
 });
 
 test('import, then the vault with items of every imported type', async () => {
@@ -278,12 +285,14 @@ test('new entries, the editor, history and the key export', async () => {
 
 	// Own types live in the settings.
 	await navLink('Einstellungen').click();
+	await navLink('Eigene Typen').click();
 	await page.getByTestId('template-new').click();
 	await page.getByTestId('template-name').fill('Netzwerkgerät');
 	await page.getByTestId('add-field-main').click();
 	await shot('Typ-Editor');
 	await page.getByTestId('template-cancel').click();
-	await back();
+	await navLink('Alle Einträge').click();
+	await vaultLoaded(page);
 });
 
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- a key this test made
@@ -480,8 +489,24 @@ test('the pages of the sidebar', async () => {
 		await navLink(link).click();
 		await expect(page).not.toHaveURL(/\/$/);
 		await page.waitForLoadState('networkidle');
+		// The report fills in while it checks.
+		if (board === 'Sicherheit')
+			await expect(page.getByTestId('health-summary')).toBeVisible();
 		await shot(board);
-		if (board !== 'Organisationen') await back();
+		if (board === 'Einstellungen') {
+			// The tabs that have a board of their own.
+			for (const [tab, tabBoard] of [
+				['Master-Passwort', 'Einst-Master'],
+				['Sperren', 'Einst-Sperren'],
+				['Darstellung', 'Einst-Darstellung'],
+			]) {
+				await navLink(tab).click();
+				await page.waitForLoadState('networkidle');
+				await shot(tabBoard);
+			}
+			await navLink('Alle Einträge').click();
+			await vaultLoaded(page);
+		} else if (board !== 'Organisationen') await back();
 	}
 	await page.getByTestId('org-name').fill('Nordlicht GmbH');
 	await page.getByTestId('org-create').click();
@@ -649,6 +674,44 @@ test('the frame at 360 px: the sidebar folds into a drawer', async () => {
 	await page.emulateMedia({ colorScheme: 'light' });
 });
 
+// Settings and the security report at 360 px: the section navigation wraps
+// above the content, nothing is wider than the window.
+test('settings and the security report at 360 px', async () => {
+	await page.setViewportSize({ width: 360, height: 780 });
+	const via = async (link: string) => {
+		await page.getByRole('button', { name: 'Navigation öffnen' }).click();
+		await page
+			.getByRole('dialog')
+			.getByRole('link', { name: link, exact: true })
+			.click();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await page.waitForLoadState('networkidle');
+		expect(await fits()).toBe(true);
+	};
+	const shots = async (name: string) => {
+		for (const mode of ['light', 'dark'] as const) {
+			await page.emulateMedia({ colorScheme: mode });
+			await page.screenshot({
+				path: `${OUT}/${name}-360-${mode}.png`,
+				animations: 'disabled',
+			});
+		}
+		await page.emulateMedia({ colorScheme: 'light' });
+	};
+	await via('Einstellungen');
+	await expect(page.getByTestId('two-factor')).toBeVisible();
+	await shots('Einstellungen');
+	await page.getByRole('link', { name: 'Master-Passwort' }).click();
+	await expect(page.getByTestId('master-form')).toBeVisible();
+	expect(await fits()).toBe(true);
+	await via('Sicherheitsbericht');
+	await expect(page.getByTestId('health-summary')).toBeVisible();
+	await shots('Sicherheit');
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await navLink('Alle Einträge').click();
+	await vaultLoaded(page);
+});
+
 test('lock, a wrong master password, sign out', async () => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.getByTestId('lock').click();
@@ -774,8 +837,8 @@ test('two-factor: setup, second step and backup code', async () => {
 		.getByText('Ich habe die Backup-Codes sicher aufbewahrt')
 		.click();
 	await section.getByRole('button', { name: 'Fertig' }).click();
-	// The settings page has its own button until it takes the frame (Task 6).
-	await page.getByRole('button', { name: 'Abmelden' }).click();
+	await page.getByTestId('account-menu').click();
+	await page.getByRole('menuitem', { name: 'Abmelden' }).click();
 	await expect(page).toHaveURL(/\/login$/);
 	await page.getByLabel('E-Mail').fill(ADMIN);
 	await page

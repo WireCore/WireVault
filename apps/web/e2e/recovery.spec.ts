@@ -551,6 +551,7 @@ test('B renews the account key in the settings; a second session of B locks itse
 		(await privateVaults(id)).map((v) => [v.id, v.keyVersion])
 	);
 	await b.getByRole('link', { name: 'Settings' }).click();
+	await b.getByRole('link', { name: 'Master password' }).click();
 	const form = b.getByTestId('account-key-form');
 	await form
 		.getByLabel('Master password', { exact: true })

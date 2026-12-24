@@ -32,6 +32,7 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	signOutViaMenu,
 } from './helpers';
 
 // The provisioner end to end: the admin sets it up with the CLI built in
@@ -124,7 +125,7 @@ test('the admin creates the organisation, the team Ops with a vault, and the pro
 	await a.getByTestId('vault-share').click();
 	const dialog = a.getByRole('dialog');
 	await dialog
-		.locator('li', { hasText: `${TEAM} (Team)` })
+		.locator('[data-testid^="team-candidate-"]', { hasText: TEAM })
 		.getByRole('button', { name: 'Add' })
 		.click();
 	await expect(dialog.locator('[data-testid^="grant-team-"]')).toBeVisible();
@@ -249,8 +250,7 @@ test('a new member joins and gets into Ops without a membership key, then the ad
 	).toEqual([]);
 
 	await begin(a);
-	await a.getByRole('link', { name: 'Settings' }).click();
-	await a.getByRole('button', { name: 'Sign out' }).click();
+	await signOutViaMenu(a);
 	await expect(a).toHaveURL(/\/login$/);
 });
 

@@ -57,6 +57,7 @@ test('shows the three counts, links to the items and the B-OFF note', async () =
 	});
 	const w = mount(HealthView, {
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({ legacy: false, locale: 'en', messages: { en } }),
@@ -106,6 +107,7 @@ const mountHealth = async () => {
 	});
 	const w = mount(HealthView, {
 		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
 			plugins: [
 				router,
 				createI18n({ legacy: false, locale: 'en', messages: { en } }),

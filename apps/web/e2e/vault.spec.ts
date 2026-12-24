@@ -279,7 +279,7 @@ test('security report lists a leaked, a weak and a reused password', async () =>
 	await link(page, 'Security report').click();
 	await expect(page.getByTestId('count-leaked')).toHaveText('1');
 	const inList = (id: string, title: string) =>
-		page.getByTestId(id).getByRole('link', { name: title });
+		page.getByTestId(id).getByRole('listitem').filter({ hasText: title });
 	await expect(inList('list-leaked', 'Leaky-Login')).toContainText('4242');
 	await expect(inList('list-weak', 'Weak-Login')).toBeVisible();
 	await expect(inList('list-weak', 'Reuse-A')).toHaveCount(0);
@@ -332,8 +332,9 @@ test('no CSP violations on any vault page', async () => {
 	await page.getByTestId('cancel').click();
 	await link(page, 'Trash').click();
 	await page.getByRole('link', { name: 'Settings' }).click();
+	await page.getByRole('link', { name: 'Master password' }).click();
 	await expect(page.getByTestId('master-form')).toBeVisible();
-	await page.getByRole('button', { name: 'Back' }).click();
+	await link(page, 'All items').click();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await shot(page, 'vault-list-mobile');
 	expect(csp).toEqual([]);

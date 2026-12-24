@@ -409,3 +409,9 @@ export async function share(page: Page, email: string, role: string) {
 	).toHaveValue(role);
 	await page.keyboard.press('Escape');
 }
+
+// The account menu of the header (the settings page has no sign-out button).
+export async function signOutViaMenu(page: Page) {
+	await page.getByTestId('account-menu').click();
+	await page.getByRole('menuitem', { name: 'Sign out' }).click();
+}

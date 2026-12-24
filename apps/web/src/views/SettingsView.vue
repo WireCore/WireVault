@@ -1,13 +1,15 @@
 <script setup lang="ts">
-	import { computed, inject, onMounted, ref, watch } from 'vue';
+	import { computed, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { useRouter } from 'vue-router';
+	import { useRoute, useRouter } from 'vue-router';
 	import {
 		Alert,
 		Button,
 		Field,
 		Input,
 		PasswordInput,
+		SegmentedControl,
+		SegmentedControlItem,
 	} from '@wirecore/wirelayer-vue';
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
@@ -16,7 +18,8 @@
 	import SessionList from '../components/settings/SessionList.vue';
 	import TemplateList from '../components/types/TemplateList.vue';
 	import TwoFactorSettings from '../components/auth/TwoFactorSettings.vue';
-	import { appHostKey, createWebHost } from '../host';
+	import SettingsCard from '../components/settings/SettingsCard.vue';
+	import SettingsFrame from '../components/settings/SettingsFrame.vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
@@ -31,6 +34,7 @@
 	const { t, locale } = useI18n();
 	const errorText = useErrorText();
 	const router = useRouter();
+	const route = useRoute();
 	const session = useSessionStore();
 	const vault = useVaultStore();
 	const recovery = useRecoveryStore();
@@ -135,17 +139,23 @@
 		localStorage.setItem('wirevault.locale', code);
 	}
 
-	const host = inject(appHostKey, () => createWebHost(router), true);
-	const signOut = () => host.signOut();
+	// The section of the navigation, `?tab=`; the first one without.
+	const TABS = [
+		'account',
+		'master',
+		'lock',
+		'sessions',
+		'types',
+		'appearance',
+	];
+	const tab = computed(() => {
+		const value = String(route.query.tab ?? '');
+		return TABS.includes(value) ? value : 'account';
+	});
 </script>
 
 <template>
-	<main class="mx-auto flex max-w-xl flex-col gap-8 p-6">
-		<header class="flex flex-col gap-1">
-			<h1 class="text-xl font-semibold">{{ t('settings.title') }}</h1>
-			<p>{{ t('settings.subtitle', { email: session.user?.email }) }}</p>
-		</header>
-
+	<SettingsFrame :current="tab">
 		<Alert v-if="info" status="success">{{ info }}</Alert>
 		<Alert v-if="error" status="danger">{{ error }}</Alert>
 
@@ -155,142 +165,150 @@
 			@cancel="pending = null"
 		/>
 
-		<form
-			data-testid="master-form"
-			class="flex flex-col gap-4"
-			@submit.prevent="changeMaster"
-		>
-			<h2 class="text-lg font-semibold">
-				{{ t('settings.masterTitle') }}
-			</h2>
-			<Alert status="info">{{ t('settings.masterNote') }}</Alert>
-			<Field :label="t('vault.newMasterPassword')">
-				<PasswordInput
-					v-model="password"
-					autocomplete="new-password"
-					required
-				/>
-			</Field>
-			<Field :label="t('vault.masterConfirm')">
-				<PasswordInput
-					v-model="confirm"
-					autocomplete="new-password"
-					required
-				/>
-			</Field>
-			<Button type="submit" :loading="busy">{{
-				t('settings.changeMaster')
-			}}</Button>
-		</form>
-
-		<section class="flex flex-col gap-4">
-			<h2 class="text-lg font-semibold">
-				{{ t('settings.codesTitle') }}
-			</h2>
-			<p>{{ t('settings.codesNote') }}</p>
-			<Button variant="secondary" :loading="busy" @click="newCodes">{{
-				t('settings.newCodes')
-			}}</Button>
-		</section>
-
-		<form
-			data-testid="account-key-form"
-			class="flex flex-col gap-4"
-			@submit.prevent="rotateKey"
-		>
-			<h2 class="text-lg font-semibold">
-				{{ t('settings.accountKeyTitle') }}
-			</h2>
-			<p>{{ t('settings.accountKeyNote') }}</p>
-			<Alert v-if="keyBlocked" status="warn">{{
-				t('settings.accountKeyBlocked')
-			}}</Alert>
-			<Alert
-				v-if="trustedBy.length"
-				status="warn"
-				data-testid="account-key-emergency"
-				>{{
-					t('settings.accountKeyEmergency', {
-						names: trustedBy.join(', '),
-					})
-				}}</Alert
-			>
-			<Field :label="t('vault.masterPassword')">
-				<PasswordInput
-					v-model="current"
-					autocomplete="current-password"
-					required
-				/>
-			</Field>
-			<Button
-				type="submit"
-				variant="secondary"
-				:loading="busy"
-				:disabled="keyBlocked"
-				>{{ t('settings.rotateAccountKey') }}</Button
-			>
-		</form>
-
-		<LockedVaults />
-
-		<section class="flex flex-col gap-4">
-			<h2 class="text-lg font-semibold">{{ t('types.title') }}</h2>
-			<p>{{ t('types.hint') }}</p>
-			<TemplateList :scope="{ kind: 'user' }" />
-		</section>
-
-		<!-- `wirecloud` mode: the sign-in and its factors are WireCloud's. -->
-		<template v-if="!session.wirecloud">
-			<TwoFactorSettings />
-
-			<PasskeySettings />
+		<template v-if="tab === 'account'">
+			<!-- `wirecloud` mode: the sign-in and its factors are WireCloud's. -->
+			<template v-if="!session.wirecloud">
+				<SettingsCard><TwoFactorSettings /></SettingsCard>
+				<SettingsCard><PasskeySettings /></SettingsCard>
+			</template>
+			<SettingsCard><SecurityMails /></SettingsCard>
 		</template>
 
-		<SessionList />
-
-		<SecurityMails />
-
-		<section class="flex flex-col gap-4">
-			<h2 class="text-lg font-semibold">
-				{{ t('settings.autoLockTitle') }}
-			</h2>
-			<Field :label="t('settings.autoLockLabel')">
-				<Input v-model="minutes" type="number" min="1" max="240" />
-			</Field>
-		</section>
-
-		<section class="flex flex-col gap-4">
-			<h2 class="text-lg font-semibold">
-				{{ t('settings.languageTitle') }}
-			</h2>
-			<div class="flex gap-2">
-				<Button
-					variant="secondary"
-					:aria-pressed="locale === 'en'"
-					@click="setLanguage('en')"
-					>English</Button
-				>
-				<Button
-					variant="secondary"
-					:aria-pressed="locale === 'de'"
-					@click="setLanguage('de')"
-					>Deutsch</Button
-				>
-			</div>
-		</section>
-
-		<footer class="flex gap-2">
-			<Button
-				variant="secondary"
-				@click="router.push({ name: 'home' })"
-				>{{ t('settings.back') }}</Button
+		<template v-else-if="tab === 'master'">
+			<SettingsCard
+				:title="t('settings.masterTitle')"
+				:hint="t('settings.masterNote')"
 			>
-			<Button variant="secondary" @click="vault.lock()">{{
-				t('settings.lock')
-			}}</Button>
-			<Button variant="secondary" @click="signOut">{{
-				t('settings.signOut')
-			}}</Button>
-		</footer>
-	</main>
+				<form
+					data-testid="master-form"
+					class="flex flex-col gap-4"
+					@submit.prevent="changeMaster"
+				>
+					<Field :label="t('vault.newMasterPassword')">
+						<PasswordInput
+							v-model="password"
+							autocomplete="new-password"
+							required
+						/>
+					</Field>
+					<Field :label="t('vault.masterConfirm')">
+						<PasswordInput
+							v-model="confirm"
+							autocomplete="new-password"
+							required
+						/>
+					</Field>
+					<div>
+						<Button type="submit" :loading="busy">{{
+							t('settings.changeMaster')
+						}}</Button>
+					</div>
+				</form>
+			</SettingsCard>
+
+			<SettingsCard
+				:title="t('settings.codesTitle')"
+				:hint="t('settings.codesNote')"
+			>
+				<div>
+					<Button
+						variant="secondary"
+						:loading="busy"
+						@click="newCodes"
+						>{{ t('settings.newCodes') }}</Button
+					>
+				</div>
+			</SettingsCard>
+
+			<SettingsCard
+				:title="t('settings.accountKeyTitle')"
+				:hint="t('settings.accountKeyNote')"
+			>
+				<form
+					data-testid="account-key-form"
+					class="flex flex-col gap-4"
+					@submit.prevent="rotateKey"
+				>
+					<Alert v-if="keyBlocked" status="warn">{{
+						t('settings.accountKeyBlocked')
+					}}</Alert>
+					<Alert
+						v-if="trustedBy.length"
+						status="warn"
+						data-testid="account-key-emergency"
+						>{{
+							t('settings.accountKeyEmergency', {
+								names: trustedBy.join(', '),
+							})
+						}}</Alert
+					>
+					<Field :label="t('vault.masterPassword')">
+						<PasswordInput
+							v-model="current"
+							autocomplete="current-password"
+							required
+						/>
+					</Field>
+					<div>
+						<Button
+							type="submit"
+							variant="secondary"
+							:loading="busy"
+							:disabled="keyBlocked"
+							>{{ t('settings.rotateAccountKey') }}</Button
+						>
+					</div>
+				</form>
+			</SettingsCard>
+
+			<LockedVaults />
+		</template>
+
+		<template v-else-if="tab === 'lock'">
+			<SettingsCard :title="t('settings.autoLockTitle')">
+				<Field
+					:label="t('settings.autoLockLabel')"
+					:helper-text="t('settings.autoLockHelper')"
+				>
+					<Input
+						v-model="minutes"
+						type="number"
+						min="1"
+						max="240"
+						class="max-w-40"
+					/>
+				</Field>
+				<div>
+					<Button variant="secondary" @click="vault.lock()">{{
+						t('settings.lock')
+					}}</Button>
+				</div>
+			</SettingsCard>
+		</template>
+
+		<SettingsCard v-else-if="tab === 'sessions'"
+			><SessionList
+		/></SettingsCard>
+
+		<SettingsCard
+			v-else-if="tab === 'types'"
+			:title="t('types.title')"
+			:hint="t('types.hint')"
+		>
+			<TemplateList :scope="{ kind: 'user' }" />
+		</SettingsCard>
+
+		<SettingsCard v-else :title="t('settings.languageTitle')">
+			<SegmentedControl
+				:model-value="locale"
+				required
+				:label="t('settings.languageTitle')"
+				class="self-start"
+				@update:model-value="setLanguage($event as 'en' | 'de')"
+			>
+				<SegmentedControlItem value="de">Deutsch</SegmentedControlItem>
+				<SegmentedControlItem value="en">English</SegmentedControlItem>
+			</SegmentedControl>
+		</SettingsCard>
+	</SettingsFrame>
 </template>
