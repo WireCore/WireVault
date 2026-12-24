@@ -22,6 +22,7 @@ const session = vi.hoisted(() => ({
 }));
 vi.mock('../utils/session', () => session);
 const vault = vi.hoisted(() => ({
+	lock: vi.fn(),
 	restore: vi.fn(async () => true),
 	unlock: vi.fn(),
 }));

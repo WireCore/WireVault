@@ -107,3 +107,12 @@ test('an update of a regex entry from an http page asks first, then updates on t
 	await confirm();
 	expect(dialog.emitted('save')).toEqual([['']]);
 });
+
+test('the close button dismisses like "not now"', async () => {
+	const dialog = mount(SaveDialog, {
+		props: { offer },
+		global: { plugins: [i18n] },
+	});
+	await dialog.find('button[aria-label="Close"]').trigger('click');
+	expect(dialog.emitted('dismiss')).toHaveLength(1);
+});

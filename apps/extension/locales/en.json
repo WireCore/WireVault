@@ -73,8 +73,9 @@
 		"untitled": "(untitled)"
 	},
 	"siteAccess": {
-		"hint": "Allow WireVault on all sites so it can fill in logins, save new ones and use passkeys.",
-		"allow": "Allow on all sites"
+		"hint": "So WireVault can fill in logins, save new ones and use passkeys.",
+		"allow": "Allow on all sites",
+		"title": "Work on web pages"
 	},
 	"desktop": {
 		"title": "Desktop app",
@@ -99,5 +100,9 @@
 		}
 	},
 	"attachments": "Attachments",
-	"attachmentUnreadable": "Attachment that cannot be opened"
+	"attachmentUnreadable": "Attachment that cannot be opened",
+	"settings": "Settings",
+	"searchVault": "Search the vault",
+	"openVault": "Open vault",
+	"close": "Close"
 }
