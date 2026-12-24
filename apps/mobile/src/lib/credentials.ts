@@ -1,3 +1,4 @@
+import { errorCode } from '@wirevault/client/lib/errors';
 import { targetVault } from '@wirevault/client/model';
 import {
 	useItemsStore,
@@ -139,7 +140,10 @@ export async function savePending(items: Items, pending: HandoverPasskey[]) {
 			continue;
 		}
 		const vault = targetVault(items.vaults);
-		if (!vault) throw new Error('VAULT_NOT_FOUND');
+		if (!vault)
+			throw Object.assign(new Error('VAULT_NOT_FOUND'), {
+				code: 'VAULT_NOT_FOUND',
+			});
 		const draft = await items.create('login', vault);
 		const item = withPasskey(
 			applySaved(draft.item, {
@@ -156,23 +160,35 @@ export async function savePending(items: Items, pending: HandoverPasskey[]) {
 const pendingOf = (api: NonNullable<typeof credentials>) =>
 	JSON.parse(api.pending() ?? '[]') as HandoverPasskey[];
 
-/// While unlocked with the items loaded: the extension's passkeys into the
-/// vault (not while read-only), then a fresh hand-over. Face ID off: none.
-/// Locked: the last one stays, the extension asks Face ID itself.
-async function sync() {
+/// While unlocked with the items loaded and writable: the extension's
+/// passkeys into the vault, also when Face ID unlock went off meanwhile (the
+/// site holds them already); dropped only once saved. Then the hand-over:
+/// a fresh one while unlocked, none without Face ID unlock; locked, the last
+/// one stays (the extension asks Face ID itself).
+export async function sync() {
 	if (!credentials) return;
-	if (!biometric.enabled) return credentials.clear();
-	const unlocked = useVaultStore().status === 'unlocked';
-	const boot = device.bootId();
-	if (!unlocked || vaultData.state !== 'done' || !boot) return;
+	const ready =
+		useVaultStore().status === 'unlocked' && vaultData.state === 'done';
 	const items = useItemsStore();
-	if (!compat.readOnly) {
+	if (ready && !compat.readOnly) {
 		const pending = pendingOf(credentials);
 		await savePending(items, pending);
 		credentials.dropPending(pending.map((p) => p.credentialId));
 	}
+	if (!biometric.enabled) return credentials.clear();
+	const boot = device.bootId();
+	if (!ready || !boot) return;
 	const handover = handoverOf(items.items.values(), boot);
 	await credentials.store(JSON.stringify(handover), identitiesOf(handover));
+}
+
+/// A failed sync leaves a trace without values: the error's code or name.
+function warn(error: unknown) {
+	// eslint-disable-next-line no-console -- the code only, never a value
+	console.warn(
+		'credentials sync',
+		errorCode(error) ?? (error as Error)?.name
+	);
 }
 
 let started = false;
@@ -200,7 +216,7 @@ export function startCredentials() {
 			clearTimeout(timer);
 			// A burst of changes (a sync) writes once.
 			timer = setTimeout(() => {
-				syncing = syncing.then(sync).catch(() => {});
+				syncing = syncing.then(sync).catch(warn);
 			}, 500);
 		},
 		{ deep: 2 }

@@ -245,15 +245,23 @@ Mac.
   for `host`, `never` vetoes, no https login on an http page, `regex` never).
   The registrable domain comes from the public suffix list of the app's
   tldts, written into the extension by the plugin and looked up the way
-  tldts does (vitest compares every rule with tldts). An app without an
-  associated domain names no site: the sheet shows no match and "Suchen"
-  lists every login (asked instead of filled, as on Android). The system's
+  tldts does (vitest compares every rule with tldts). A host that is not
+  ASCII (an entry stored with a Unicode domain) gets no registrable domain
+  there, so it matches a page only by its exact host; Safari reports
+  punycode. Only a service identifier of type URL (Safari) or domain (an
+  app's verified associated domain) names a site; any other type (newer
+  SDKs add an app's bundle id, which nobody verified) names none. A request
+  without a site, like an app without an associated domain, gets no match
+  and "Suchen" lists every login (asked instead of filled, as on Android).
+  The system's
   identity store gets no passwords: iOS would match them by its own rules
   (no `never`, no https-only), so passwords come from the sheet only.
 - **Passkeys**: iOS lets a page or app ask only for an rpId it may claim
   (WebKit, associated domains); the extension still offers only passkeys of
-  that exact rpId, in the call's allow list, and in the list path checks the
-  rpId against the page's host (`rpFits`, as on Android). The app keeps the
+  that exact rpId, in the call's allow list, and in the list path only for
+  a request that names a site, checked against its host (`rpFits`, as on
+  Android); a suggested or new passkey needs an identity of type URL or
+  domain. The app keeps the
   system's identity store in step with the vault's passkeys (credential id,
   rpId, user name, item id), so QuickType suggests them; picking one asks
   Face ID, then the core signs. A new passkey: Face ID, then "Passkey
@@ -263,9 +271,25 @@ Mac.
   without a prompt) and the page gets the answer. At the next unlock the app
   saves it into the site's first writable login with room, else a new login
   in the default vault (not while "Nur lesen"; a passkey already in the vault
-  is skipped). Until then the extension can sign with it; disconnecting
-  before that loses it. On iOS 18 a passkey of the call's exclude list shows
+  is skipped), also when Face ID unlock was turned off meanwhile, and only
+  then deletes it. Until then the extension can sign with it; disconnecting
+  before that loses it. A failed sync writes only its error code to the
+  log (`credentials sync`). On iOS 18 a passkey of the call's exclude list shows
   the extension's note.
+
+- **Rules.swift on Linux**: `modules/autofill/ios-extension-tests` (not
+  part of the app) runs `Rules.swift` against the shared fill cases,
+  tldts' registrable domain for every suffix rule, `rpFits` and the
+  identifier types. From the repository root: first `node
+apps/mobile/modules/autofill/ios-extension-tests/gen.mjs tmp/swiftcheck`
+  in the mobile container, then
+  `docker run --rm -v "$PWD":/w -w /w swift:6.0-noble sh -c "swiftc -swift-version 5 -o tmp/swiftcheck/check apps/mobile/modules/autofill/ios-extension/Rules.swift apps/mobile/modules/autofill/ios-extension-tests/main.swift && tmp/swiftcheck/check tmp/swiftcheck apps/mobile/modules/autofill/match-cases.json"`
+  (on a Mac `swiftc` works the same without Docker). Run it after every
+  change to `Rules.swift`; the vitest only checks a JavaScript copy of the
+  suffix lookup.
+- **The plugin's test project** (`plugins/fixtures/project.pbxproj`) is a
+  frozen copy of Expo's SDK 58 template: a later SDK's template is checked
+  only by a real prebuild (step 2 below).
 
 ### Auf einem Mac bauen und von Hand prüfen
 
@@ -280,7 +304,11 @@ Mac.
    (PlugIns), both targets sign with the team, both have the App Group
    `group.net.wirecore.wirevault` and the AutoFill Credential Provider
    capability (register the App Group and both bundle ids in the developer
-   account if automatic signing does not).
+   account if automatic signing does not). Build once and read the
+   warnings: linking the core's framework into the extension
+   (`APPLICATION_EXTENSION_API_ONLY = YES`, the framework is not built as
+   extension-safe) may warn; it must not fail, and the extension must load
+   the framework from the app's `Frameworks` at run time.
 3. Build and run on an iPhone with iOS 17 or later (the simulator lacks
    Safari's AutoFill for third-party providers in parts). Connect, unlock,
    turn on Face ID unlock in M-Einstellungen; Face ID asks with the German
@@ -290,7 +318,10 @@ Mac.
 5. Safari, a sign-in page of a stored login: the key in the QuickType bar →
    WireVault → Face ID → the sheet "Ausfüllen auf …" with the matching
    logins only → tap → user name and password filled. A page of another site:
-   no match. An http page of an https login: no match.
+   no match. An http page of an https login: no match. A native app's login
+   form (an app without associated domain, and on an iOS 26 device an app
+   whose bundle id looks like a stored site, e.g. `com.github.*` against a
+   github.com login): no match, "Suchen" only.
 6. A WebAuthn test page (e.g. webauthn.io): register → WireVault → Face ID
    → "Passkey anlegen" → "Speichern" → the page reports success. Open the
    app: the passkey is now in a login of the site. Sign in on the page: the
