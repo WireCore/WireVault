@@ -4,12 +4,15 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { getDomain } from 'tldts';
 import { expect, test } from 'vitest';
+import { allowed, targetOf } from '../src/lib/autofill.ts';
 import plugin from './withCredentialProvider.js';
 
 // Nothing iOS builds here (no Mac): the plugin's output is checked instead,
 // on the app's real config (introspection, as `expo config --type
 // introspect`) and on the Xcode project of Expo's SDK 58 template
-// (fixtures/project.pbxproj, expo-template-bare-minimum 58.0.41, 0BSD).
+// (fixtures/project.pbxproj, expo-template-bare-minimum 58.0.41, 0BSD). The
+// fixture is frozen: a later SDK's template is checked only by a real
+// prebuild (docs/mobile.md, Mac step 2).
 const require = createRequire(import.meta.url);
 const root = path.join(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/project.pbxproj');
@@ -155,6 +158,9 @@ test('the extension target: an embedded iOS 17 app extension with its files and 
 			'$(SRCROOT)/../modules/core/ios/swift'
 		);
 		expect(s.APPLICATION_EXTENSION_API_ONLY).toBe('YES');
+		expect(unquote(s.LD_RUNPATH_SEARCH_PATHS)).toBe(
+			'$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks'
+		);
 		expect(unquote(s.MARKETING_VERSION)).toBe('0.1.0');
 	}
 
@@ -248,6 +254,28 @@ function suffixLookup(lines) {
 		return host === domain || host.endsWith(`.${domain}`) ? domain : null;
 	};
 }
+
+// Rules.swift `page` over the app's rules: only an identifier of type URL
+// or domain names a site (`isSite`); a value without a scheme is https.
+const page = (identifier, isSite) => {
+	if (!isSite) return null;
+	const [, scheme, rest] = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(
+		identifier
+	) ?? ['', 'https', identifier];
+	return targetOf({ webDomain: rest, scheme, package: '', browser: true });
+};
+
+test("an app's bundle id is no site, however it looks", () => {
+	const github = [{ value: 'https://github.com' }];
+	// As a URL or domain identifier it would be github.com's subdomain …
+	expect(allowed(page('evil.github.com', true), github)).toBe(true);
+	expect(allowed(page('https://login.github.com/x', true), github)).toBe(
+		true
+	);
+	// … so any other type (an app's bundle id) gets no page and no login.
+	expect(page('evil.github.com', false)).toBeNull();
+	expect(allowed(page('evil.github.com', false), github)).toBe(false);
+});
 
 // src/lib/autofill.ts `registrable`.
 const appRegistrable = (host) => {

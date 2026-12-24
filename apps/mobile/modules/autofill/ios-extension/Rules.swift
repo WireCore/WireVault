@@ -47,6 +47,13 @@ enum Rules {
     return Page(scheme: scheme, host: host, port: port)
   }
 
+  /// The page a service identifier names: only a URL or a domain
+  /// (`isSite`, the identifier's type); anything else, such as an app's
+  /// bundle id, names none.
+  static func page(_ identifier: String, isSite: Bool) -> Page? {
+    isSite ? parse(identifier) : nil
+  }
+
   private static func isIp(_ host: String) -> Bool {
     host.hasPrefix("[")
       || host.range(of: #"^\d+(\.\d+){3}$"#, options: .regularExpression) != nil

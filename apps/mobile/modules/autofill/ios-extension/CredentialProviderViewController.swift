@@ -7,7 +7,8 @@ import SwiftUI
 // by the app's fill rules for the requesting page (Rules.swift), passkeys
 // only for the request's rpId, signed and made by the Rust core (Core.swift).
 // iOS checks a page's or app's right to its rpId before the extension runs
-// (WebKit, associated domains); the list path checks it again.
+// (WebKit, associated domains); the list path checks it again and offers a
+// passkey only for a request that names a site.
 final class CredentialProviderViewController: ASCredentialProviderViewController {
   private let model = SheetModel()
 
@@ -41,6 +42,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
   }
 
+  /// Only a URL (Safari) or a domain (an app's verified associated domain)
+  /// names a site; any other type, such as an app's bundle id in newer
+  /// SDKs, names none and gets nothing.
+  private func isSite(_ identifier: ASCredentialServiceIdentifier) -> Bool {
+    identifier.type == .URL || identifier.type == .domain
+  }
+
   /// The hand-over's passkeys and those made here since, with their login.
   private func passkeys(_ handover: Handover) -> [(Passkey, Login?)] {
     let saved = handover.logins.flatMap { login in login.passkeys.map { ($0, Optional(login)) } }
@@ -64,8 +72,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
   private func list(
     _ identifiers: [ASCredentialServiceIdentifier], _ parameters: ASPasskeyCredentialRequestParameters?
   ) {
-    // A URL from Safari, or an app's associated domain (https).
-    let page = identifiers.lazy.compactMap { Rules.parse($0.identifier) }.first
+    let page = identifiers.lazy.compactMap { Rules.page($0.identifier, isSite: self.isSite($0)) }.first
     model.screen = .waiting
     unlock { [self] handover in
       var rows: [Row] = []
@@ -74,7 +81,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         rows = passkeys(handover).filter { passkey, _ in
           passkey.rpId == parameters.relyingPartyIdentifier
             && (allowed.isEmpty || allowed.contains(passkey.credentialId))
-            && page.map { Rules.rpFits(rpId: passkey.rpId, host: $0.host) } ?? true
+            && page.map { Rules.rpFits(rpId: passkey.rpId, host: $0.host) } ?? false
         }.map { Row(passkey: $0.0, of: $0.1) }
       }
       let logins = handover.logins.filter { !$0.password.isEmpty }
@@ -103,7 +110,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
   override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
     guard let request = credentialRequest as? ASPasskeyCredentialRequest,
-      let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity
+      let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity,
+      isSite(identity.serviceIdentifier)
     else { return cancel(.credentialIdentityNotFound) }
     model.screen = .signIn(user: identity.userName)
     unlock { [self] handover in
@@ -140,6 +148,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
   override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
     guard let request = registrationRequest as? ASPasskeyCredentialRequest,
       let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity,
+      isSite(identity.serviceIdentifier),
       request.supportedAlgorithms.contains(.ES256)
     else { return cancel(.failed) }
     model.screen = .waiting

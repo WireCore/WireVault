@@ -1,24 +1,57 @@
 import type { DecryptedItem, VaultInfo } from '@wirevault/client/stores/items';
 import type { ItemJs } from '@wirevault/core-wasm';
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import {
 	handoverOf,
 	identitiesOf,
 	savePending,
+	startCredentials,
+	sync,
 	type HandoverPasskey,
 } from './credentials';
 import type { PasskeyValue } from './passkeys';
 
-vi.mock('../../modules/autofill/credentials', () => ({ credentials: null }));
+// The native module and the app state `sync` reads, changed per test.
+const state = vi.hoisted(() => ({
+	native: {
+		store: vi.fn(async () => {}),
+		clear: vi.fn(async () => {}),
+		pending: vi.fn((): string | null => null),
+		dropPending: vi.fn(),
+	},
+	biometric: { enabled: true },
+	compat: { readOnly: false },
+	vault: { status: 'unlocked' },
+	vaultData: { state: 'done' },
+	items: null as ReturnType<typeof store> | null,
+	gone: [] as (() => Promise<void>)[],
+}));
+vi.mock('../../modules/autofill/credentials', () => ({
+	credentials: state.native,
+}));
 vi.mock('../../modules/autofill/passkeys', () => ({ passkeys: null }));
-vi.mock('../../modules/device', () => ({ device: {} }));
+vi.mock('../../modules/device', () => ({
+	device: { bootId: () => 'time:1' },
+}));
 vi.mock('../../modules/core/src', () => ({
 	dispatch: vi.fn(),
 	dispatchStream: vi.fn(),
 }));
-vi.mock('./biometric', () => ({ biometric: { enabled: true } }));
-vi.mock('./connection', () => ({ onAccountGone: vi.fn() }));
-vi.mock('./compat', () => ({ compat: { readOnly: false } }));
+vi.mock('./biometric', () => ({ biometric: state.biometric }));
+vi.mock('./connection', () => ({
+	onAccountGone: (cleanup: () => Promise<void>) => state.gone.push(cleanup),
+}));
+vi.mock('./compat', () => ({ compat: state.compat }));
+vi.mock('./vaultData', () => ({
+	vaultData: state.vaultData,
+	loadVault: vi.fn(),
+}));
+vi.mock('@wirevault/client/stores/vault', () => ({
+	useVaultStore: () => state.vault,
+}));
+vi.mock('@wirevault/client/stores/items', () => ({
+	useItemsStore: () => state.items,
+}));
 
 const key = (credentialId: string, rpId: string): PasskeyValue => ({
 	credentialId,
@@ -203,4 +236,92 @@ test("the extension's passkeys go into the site's login, else a new one, once", 
 		pending('c4', 'neu.example'),
 	]);
 	expect(items.save).toHaveBeenCalledTimes(2);
+});
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	state.native.pending.mockReturnValue(null);
+	state.biometric.enabled = true;
+	state.compat.readOnly = false;
+	state.vault.status = 'unlocked';
+	state.vaultData.state = 'done';
+});
+
+test('unlocked with Face ID on: pending passkeys saved and dropped, then a fresh hand-over', async () => {
+	const items = store([github]);
+	state.items = items;
+	state.native.pending.mockReturnValue(
+		JSON.stringify([pending('c9', 'github.com')])
+	);
+	await sync();
+	expect(passkeysOf(items.items.get('GitHub')!.item)).toContain('c9');
+	expect(state.native.dropPending).toHaveBeenCalledWith(['c9']);
+	expect(state.native.store).toHaveBeenCalledTimes(1);
+	const [json, identities] = state.native.store.mock.calls[0] as unknown as [
+		string,
+		string[][],
+	];
+	expect((JSON.parse(json) as { boot: string }).boot).toBe('time:1');
+	expect(identities.map((i) => i[0])).toEqual(['c1', 'c9']);
+	expect(state.native.clear).not.toHaveBeenCalled();
+});
+
+test('Face ID off: pending passkeys still reach the vault, the hand-over goes', async () => {
+	const items = store([github]);
+	state.items = items;
+	state.biometric.enabled = false;
+	state.native.pending.mockReturnValue(
+		JSON.stringify([pending('c9', 'github.com')])
+	);
+	await sync();
+	expect(passkeysOf(items.items.get('GitHub')!.item)).toContain('c9');
+	expect(state.native.dropPending).toHaveBeenCalledWith(['c9']);
+	expect(state.native.clear).toHaveBeenCalledTimes(1);
+	expect(state.native.store).not.toHaveBeenCalled();
+});
+
+test('read-only or locked: nothing saved or dropped; locked keeps the hand-over', async () => {
+	const items = store([github]);
+	state.items = items;
+	state.native.pending.mockReturnValue(
+		JSON.stringify([pending('c9', 'github.com')])
+	);
+	state.compat.readOnly = true;
+	await sync();
+	expect(items.save).not.toHaveBeenCalled();
+	expect(state.native.dropPending).not.toHaveBeenCalled();
+	// The hand-over still follows the vault.
+	expect(state.native.store).toHaveBeenCalledTimes(1);
+
+	state.compat.readOnly = false;
+	state.vault.status = 'locked';
+	vi.clearAllMocks();
+	await sync();
+	expect(items.save).not.toHaveBeenCalled();
+	expect(state.native.dropPending).not.toHaveBeenCalled();
+	expect(state.native.store).not.toHaveBeenCalled();
+	expect(state.native.clear).not.toHaveBeenCalled();
+});
+
+test('a failed save drops nothing', async () => {
+	const items = store([github]);
+	items.save.mockRejectedValueOnce(new Error('S-CF'));
+	state.items = items;
+	state.native.pending.mockReturnValue(
+		JSON.stringify([pending('c9', 'github.com')])
+	);
+	await expect(sync()).rejects.toThrow('S-CF');
+	expect(state.native.dropPending).not.toHaveBeenCalled();
+	expect(state.native.store).not.toHaveBeenCalled();
+});
+
+test('the account going clears the hand-over and drops pending passkeys', async () => {
+	startCredentials();
+	state.native.pending.mockReturnValue(
+		JSON.stringify([pending('c9', 'github.com')])
+	);
+	expect(state.gone).toHaveLength(1);
+	await state.gone[0]();
+	expect(state.native.clear).toHaveBeenCalledTimes(1);
+	expect(state.native.dropPending).toHaveBeenCalledWith(['c9']);
 });

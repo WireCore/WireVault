@@ -97,6 +97,10 @@ function extensionSettings({ bundleId, version, build, teamId }) {
 		GENERATE_INFOPLIST_FILE: 'NO',
 		INFOPLIST_FILE: `${TARGET}/${INFO}`,
 		IPHONEOS_DEPLOYMENT_TARGET: DEPLOYMENT_TARGET,
+		// The core's framework lives in the app's Frameworks (CocoaPods embeds
+		// it there), two levels up from the extension's binary.
+		LD_RUNPATH_SEARCH_PATHS:
+			'$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks',
 		MARKETING_VERSION: version,
 		PRODUCT_BUNDLE_IDENTIFIER: `${bundleId}.credentials`,
 		PRODUCT_NAME: TARGET,
