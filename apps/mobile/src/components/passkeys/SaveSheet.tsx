@@ -13,6 +13,7 @@ import {
 	saveTargets,
 	valueOf,
 	withPasskey,
+	withoutPasskey,
 } from '../../lib/passkeys';
 import { useStore, useStoreVersion } from '../../lib/storeBridge';
 import { loadVault, selectLists } from '../../lib/vaultData';
@@ -81,7 +82,9 @@ export function SaveSheet({
 				displayName: userDisplayName,
 			});
 			const entry = items.items.get(picked);
+			let id: string;
 			if (entry && targets.includes(entry)) {
+				id = entry.id;
 				await items.save(
 					{ ...entry, item: withPasskey(entry.item, value) },
 					entry.item
@@ -89,6 +92,7 @@ export function SaveSheet({
 			} else {
 				if (!vault) throw new Error('VAULT_NOT_FOUND');
 				const draft = await items.create('login', vault);
+				id = draft.id;
 				const item = withPasskey(
 					applySaved(draft.item, {
 						title: host,
@@ -106,13 +110,33 @@ export function SaveSheet({
 					made.attestationObject,
 					made.publicKey
 				)
-			)
+			) {
+				// Refused or gone: no passkey the page never got stays behind.
+				await undo(id, entry?.id === id, made.credentialId);
 				setFailed(true);
+			}
 		} catch {
 			setFailed(true);
 		} finally {
 			setBusy(false);
 		}
+	}
+
+	// The new login goes to the trash; an existing one loses the passkey.
+	async function undo(id: string, existing: boolean, credentialId: string) {
+		const saved = items.items.get(id);
+		if (!saved) return;
+		await (
+			existing
+				? items.save(
+						{
+							...saved,
+							item: withoutPasskey(saved.item, credentialId),
+						},
+						saved.item
+					)
+				: items.trash(id)
+		).catch(() => {});
 	}
 
 	if (exists)

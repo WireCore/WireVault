@@ -71,7 +71,9 @@ are back and the page is gone. Phase 9 puts both back too: choosing the
 autofill service on Android 14+ also makes WireVault the credential
 provider. The page is its own relying party: it keeps
 the registered public key in its local storage and checks a sign-in's
-signature with WebCrypto.
+signature with WebCrypto; it also writes its result into its address
+(`?status=registered|signed-in|error-<name>`), which the flows read from the
+address bar, as Chrome leaves the page out of the accessibility tree at times.
 
 | Flow                      | Checks                                                                                                                                                                                                               |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

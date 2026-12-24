@@ -27,7 +27,7 @@ class WirevaultCredentialService : CredentialProviderService() {
     request: BeginGetCredentialRequest,
     cancellationSignal: CancellationSignal,
     callback: OutcomeReceiver<BeginGetCredentialResponse, GetCredentialException>,
-  ) = Passkeys.respond(this, request) { callback.onResult(it) }
+  ) = Passkeys.respond(this, request, cancellationSignal) { callback.onResult(it) }
 
   override fun onBeginCreateCredentialRequest(
     request: BeginCreateCredentialRequest,

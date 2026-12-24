@@ -93,6 +93,13 @@ object PasskeyRules {
     return PasskeyCall(rpId, challenge, ids(json.optJSONArray("excludeCredentials")), PasskeyUser(id, name, shown))
   }
 
+  /// The hash the assertion signs: a privileged browser's own client data
+  /// hash (it sends its client data to the page), never an app's (androidx:
+  /// the hash counts only with an origin; an app could pick one naming a web
+  /// origin), else the SHA-256 of our client data with the caller's origin.
+  fun signedHash(caller: Caller, callerHash: ByteArray?, clientData: String): ByteArray =
+    callerHash.takeIf { caller is Caller.Web } ?: sha256(clientData.toByteArray())
+
   /// WebAuthn's client data, as the extension writes it.
   fun clientDataJson(type: String, challenge: String, origin: String) =
     """{"type":${JSONObject.quote(type)},"challenge":${JSONObject.quote(challenge)},""" +

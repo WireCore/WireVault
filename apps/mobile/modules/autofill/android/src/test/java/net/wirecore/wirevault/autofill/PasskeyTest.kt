@@ -2,6 +2,7 @@ package net.wirecore.wirevault.autofill
 
 import java.io.File
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -94,6 +95,21 @@ class PasskeyTest {
   }
 
   @Test
+  fun onlyABrowsersOwnClientDataHashIsSigned() {
+    val clientData = PasskeyRules.clientDataJson("webauthn.get", "AAEC", app.origin)
+    val ours = PasskeyRules.sha256(clientData.toByteArray())
+    // An app's hash could name a web origin: it never signs, ours does.
+    val forged = PasskeyRules.sha256(
+      PasskeyRules.clientDataJson("webauthn.get", "AAEC", "https://bank.example").toByteArray(),
+    )
+    assertArrayEquals(ours, PasskeyRules.signedHash(app, forged, clientData))
+    assertArrayEquals(ours, PasskeyRules.signedHash(app, null, clientData))
+    val browsers = ByteArray(32) { 7 }
+    assertArrayEquals(browsers, PasskeyRules.signedHash(web, browsers, clientData))
+    assertArrayEquals(ours, PasskeyRules.signedHash(web, null, clientData))
+  }
+
+  @Test
   fun theAnswersCarryTheVectorsData() {
     // Gradle runs the test in the module's android folder; on Windows (a copy
     // of apps/mobile only) the run names the repository's file.
@@ -138,6 +154,15 @@ class PasskeyTest {
     val chrome = (0 until apps.length()).map { apps.getJSONObject(it).getJSONObject("info") }
       .firstOrNull { it.getString("package_name") == "com.android.chrome" }
     assertNotNull(chrome)
-    assertTrue(chrome!!.getJSONArray("signatures").length() >= 1)
+    // Every fingerprint: SHA-256 as 32 colon-separated upper-case hex bytes.
+    val fingerprint = Regex("^([0-9A-F]{2}:){31}[0-9A-F]{2}$")
+    for (i in 0 until apps.length()) {
+      val signatures = apps.getJSONObject(i).getJSONObject("info").getJSONArray("signatures")
+      assertTrue(signatures.length() >= 1)
+      for (j in 0 until signatures.length()) {
+        val value = signatures.getJSONObject(j).getString("cert_fingerprint_sha256")
+        assertTrue(value, fingerprint.matches(value))
+      }
+    }
   }
 }

@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
@@ -53,10 +54,12 @@ object Passkeys {
 
   /// Asks the app's JS for the passkeys of `call`; null when it does not
   /// run, is locked or does not answer in time.
-  fun query(caller: Caller, call: PasskeyCall, done: (List<Found>?) -> Unit) {
+  /// A cancelled request (`cancel`) drops its question unanswered.
+  fun query(caller: Caller, call: PasskeyCall, cancel: CancellationSignal?, done: (List<Found>?) -> Unit) {
     val js = module ?: return done(null)
     val id = next.incrementAndGet()
     synchronized(waiting) { waiting[id] = done }
+    cancel?.setOnCancelListener { synchronized(waiting) { waiting.remove(id) } }
     main.postDelayed({ answer(id, null) }, ANSWER_MS)
     js.ask(id, caller, call)
   }
@@ -84,12 +87,17 @@ object Passkeys {
 
   /// The system's list for a sign-in: the vault's passkeys for the call, or
   /// "WireVault" to unlock first; nothing for a caller or call that may not.
-  fun respond(context: Context, request: BeginGetCredentialRequest, done: (BeginGetCredentialResponse) -> Unit) {
+  fun respond(
+    context: Context,
+    request: BeginGetCredentialRequest,
+    cancel: CancellationSignal?,
+    done: (BeginGetCredentialResponse) -> Unit,
+  ) {
     val caller = request.callingAppInfo?.let { callerOf(context, it) }
     val option = request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>().firstOrNull()
     val call = option?.let { o -> caller?.let { PasskeyRules.getCall(o.requestJson, it) } }
     if (caller == null || option == null || call == null) return done(BeginGetCredentialResponse())
-    query(caller, call) { found ->
+    query(caller, call, cancel) { found ->
       val response = BeginGetCredentialResponse.Builder()
       if (found == null) {
         response.addAuthenticationAction(

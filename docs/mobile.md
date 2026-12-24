@@ -168,12 +168,17 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   and after the unlock the list comes back. The chosen passkey opens the
   sheet "Als … anmelden?", confirmed with the fingerprint (if the phone has
   one and the vault was not just unlocked there; otherwise the tap
-  confirms); "Anderen Passkey verwenden" lists the others of the call.
+  confirms); "Anderen Passkey verwenden" lists the others of the call. The
+  answer always sets UV (user verified), as the extension does: the
+  unlocked vault and the tap count as the verification, so a relying party
+  asking for `userVerification: "required"` gets UV also when no
+  fingerprint was asked in that moment.
 - **Saving**: "Passkey anlegen" (no mobile board: the extension's X-Passkey
   texts in M-Passkey's sheet) into one of the site's writable logins with
   room (at most 8 passkeys) or a new login in the default vault, through the
   normal save (offline it waits in the queue), before the page gets the
-  answer. A passkey of the call's exclude list shows the extension's note,
+  answer. If the system then refuses the answer (the request is gone),
+  the passkey is taken out again (a new login goes to the trash). A passkey of the call's exclude list shows the extension's note,
   then the page gets InvalidStateError.
 
 ## Hand tests (not automated)
