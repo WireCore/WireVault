@@ -213,7 +213,7 @@
 					</EmptyState>
 				</section>
 			</div>
-			<template v-else>
+			<template v-else-if="loaded">
 				<section class="flex flex-col gap-3">
 					<div
 						class="flex flex-wrap items-center justify-between gap-2"
@@ -229,7 +229,10 @@
 							>{{ t('send.newSend') }}</Button
 						>
 					</div>
-					<p v-if="!sends.sends.length" class="m-0 text-muted">
+					<p
+						v-if="loaded && !sends.sends.length"
+						class="m-0 text-muted"
+					>
 						{{ t('send.noSends') }}
 					</p>
 					<ul class="m-0 flex list-none flex-col gap-2 p-0">
@@ -311,7 +314,10 @@
 							>{{ t('send.newRequest') }}</Button
 						>
 					</div>
-					<p v-if="!sends.requests.length" class="m-0 text-muted">
+					<p
+						v-if="loaded && !sends.requests.length"
+						class="m-0 text-muted"
+					>
 						{{ t('send.noRequests') }}
 					</p>
 					<ul class="m-0 flex list-none flex-col gap-2 p-0">

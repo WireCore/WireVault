@@ -110,6 +110,20 @@ test('A shares one item of an org vault with B with write; the grant shows the f
 		.getByRole('dialog')
 		.getByTestId('item-share-role')
 		.selectOption('write');
+	// At 360 px the whole fingerprint of the candidate is there, not cut.
+	await a.setViewportSize({ width: 360, height: 780 });
+	const print = candidateRow(a).getByTestId('fingerprint');
+	await expect(print).toHaveText(/^[0-9a-f ]{39}$/);
+	expect(
+		await print.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)
+	).toBe(true);
+	expect(
+		await a.evaluate(
+			() => document.documentElement.scrollWidth <= window.innerWidth
+		)
+	).toBe(true);
+	await shot(a, 'item-share-360');
+	await a.setViewportSize({ width: 1280, height: 720 });
 	await candidateRow(a).getByRole('button', { name: 'Share with' }).click();
 	await expect(grantRow(a).getByTestId('item-grant-role')).toHaveValue(
 		'write'

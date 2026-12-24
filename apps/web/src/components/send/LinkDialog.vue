@@ -1,6 +1,6 @@
 <script setup lang="ts">
-	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { useCopy } from '../../send/useCopy';
 	import { Check, Copy, Link } from '@lucide/vue';
 	import {
 		Button,
@@ -16,12 +16,14 @@
 	defineProps<{ details?: { label: string; value: string }[] }>();
 	const { t } = useI18n();
 
-	const copied = ref(false);
-	async function copy() {
-		await navigator.clipboard.writeText(link.value);
-		copied.value = true;
-		setTimeout(() => (copied.value = false), 2000);
-	}
+	const {
+		state: copyState,
+		status: copyStatus,
+		copy,
+	} = useCopy(() => link.value, {
+		copied: t('send.copied'),
+		failed: t('send.copyFailed'),
+	});
 </script>
 
 <template>
@@ -67,11 +69,20 @@
 					>{{ t('send.done') }}</Button
 				>
 				<Button
-					:leading-icon="copied ? Check : Copy"
+					:leading-icon="copyState === 'copied' ? Check : Copy"
 					data-testid="send-link-copy"
 					@click="copy"
-					>{{ t(copied ? 'send.copied' : 'send.copyLink') }}</Button
+					>{{
+						t(
+							copyState === 'copied'
+								? 'send.copied'
+								: copyState === 'failed'
+									? 'send.copyFailed'
+									: 'send.copyLink'
+						)
+					}}</Button
 				>
+				<span class="sr-only" role="status">{{ copyStatus }}</span>
 			</template>
 		</DialogContent>
 	</Dialog>

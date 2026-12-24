@@ -23,17 +23,20 @@
 		class="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line-2 px-4 py-6 text-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-fg"
 	>
 		<Upload aria-hidden="true" class="size-6 text-muted" />
-		<span class="max-w-full truncate font-semibold" :title="file?.name">{{
-			file?.name ?? prompt
-		}}</span>
-		<span class="text-[13px] text-muted">{{ hint }}</span>
+		<span
+			v-if="file"
+			class="max-w-full truncate font-semibold"
+			:title="file.name"
+			>{{ file.name }}</span
+		>
+		<span v-if="hint" class="text-[13px] text-muted">{{ hint }}</span>
 		<Button
 			variant="text"
 			size="sm"
 			type="button"
 			tabindex="-1"
 			@click="input?.click()"
-			>{{ other }}</Button
+			>{{ file ? other : prompt }}</Button
 		>
 		<input
 			ref="input"

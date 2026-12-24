@@ -539,7 +539,7 @@ test('sharing, Send, requests and their public pages', async () => {
 	await page.getByTestId('send-create').click();
 	const open = (await page.getByTestId('send-link').textContent()) ?? '';
 	await page.getByTestId('send-link-done').click();
-	// A request into the org vault.
+	// A request into the first vault (Privat).
 	await page.getByTestId('request-new').click();
 	await page.getByTestId('request-label').fill('Zertifikat von Hafenkontor');
 	await page.getByTestId('request-max').fill('3');

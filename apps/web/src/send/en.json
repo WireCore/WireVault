@@ -40,5 +40,6 @@
 	"otherFile": "Another file",
 	"fileHint": "{size}, at most {max}",
 	"fileHintEmpty": "At most {max}",
-	"copied": "Copied"
+	"copied": "Copied",
+	"copyFailed": "Copying failed"
 }

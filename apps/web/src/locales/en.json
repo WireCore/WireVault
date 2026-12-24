@@ -1160,7 +1160,8 @@
 		"vaultFor": "Vault for the submissions",
 		"vaultHint": "Each submission becomes a note there once you take it in.",
 		"pickFile": "Choose a file",
-		"otherFile": "Another file"
+		"otherFile": "Another file",
+		"copyFailed": "Copying failed"
 	},
 	"emergency": {
 		"nav": "Emergency access",
@@ -1212,7 +1213,7 @@
 		"confirm": "Confirm",
 		"cancel": "Cancel",
 		"trustedTitle": "For others",
-		"trustedHint": "People who named you as their trusted person.",
+		"trustedHint": "People who named you.",
 		"noTrusted": "Nobody has named you yet.",
 		"accept": "Accept",
 		"decline": "Decline",

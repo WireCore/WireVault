@@ -210,7 +210,7 @@
 						>
 							<template #extra
 								><Fingerprint
-									class="truncate font-mono text-xs text-muted"
+									class="font-mono text-xs text-muted [overflow-wrap:anywhere]"
 									:public-key="m.key?.publicKey ?? null"
 							/></template>
 							<Button

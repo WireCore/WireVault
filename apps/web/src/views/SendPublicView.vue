@@ -18,6 +18,7 @@
 	import { formatBytes } from '@wirevault/ui/attachments';
 	import { locale, t } from '../send/i18n';
 	import PublicCard from '../send/PublicCard.vue';
+	import { useCopy } from '../send/useCopy';
 	import { plainSize, publicError } from '../send/model';
 
 	// `/s/:id` without a session: the info first, then an explicit open
@@ -49,12 +50,14 @@
 			? new Date(info.value.expiresAt).toLocaleDateString(locale)
 			: ''
 	);
-	const copied = ref(false);
-	async function copy() {
-		await navigator.clipboard.writeText(text.value ?? '');
-		copied.value = true;
-		setTimeout(() => (copied.value = false), 2000);
-	}
+	const {
+		state: copyState,
+		status: copyStatus,
+		copy,
+	} = useCopy(() => text.value ?? '', {
+		copied: t('copied'),
+		failed: t('copyFailed'),
+	});
 
 	onMounted(async () => {
 		if (!props.linkKey) {
@@ -207,11 +210,20 @@
 			<Button
 				size="lg"
 				block
-				:leading-icon="copied ? Check : Copy"
+				:leading-icon="copyState === 'copied' ? Check : Copy"
 				data-testid="send-copy"
 				@click="copy"
-				>{{ t(copied ? 'copied' : 'copy') }}</Button
+				>{{
+					t(
+						copyState === 'copied'
+							? 'copied'
+							: copyState === 'failed'
+								? 'copyFailed'
+								: 'copy'
+					)
+				}}</Button
 			>
+			<span class="sr-only" role="status">{{ copyStatus }}</span>
 		</template>
 		<template v-if="file">
 			<span class="text-sm leading-normal text-muted">{{
