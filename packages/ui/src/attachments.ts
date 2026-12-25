@@ -1,4 +1,4 @@
-import { IMAGE_MIMES } from '@wirevault/client/lib/fileName';
+import { SAFE_MIMES } from '@wirevault/client/lib/fileName';
 
 const UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte'];
 
@@ -26,6 +26,6 @@ const PREVIEW_MAX = 10 * 1024 * 1024;
 /// in the page, if anything.
 export function previewKind(mime: string, size: number | null) {
 	if (size === null || size > PREVIEW_MAX) return null;
-	if (IMAGE_MIMES.includes(mime)) return 'image';
-	return mime === 'text/plain' ? 'text' : null;
+	if (!SAFE_MIMES.includes(mime)) return null;
+	return mime.startsWith('image/') ? 'image' : 'text';
 }

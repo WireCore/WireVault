@@ -103,35 +103,16 @@ export function nextAttempt(createdAt: Date, attempts: number, at: Date) {
 	return +next - +createdAt <= GIVE_UP_MS ? next : null;
 }
 
-/// Scopes that had no enabled webhook, until when: most orgs have none, so
-/// an event costs no extra query. Only "none" is kept: a stale "some" could
-/// point at a deleted webhook and fail the event's transaction. A webhook
-/// created or switched on in this process is seen at once, one from another
-/// process within `NO_HOOKS_MS`.
-const NO_HOOKS_MS = 60_000;
-const noHooks = new Map<string, number>();
-const forgetNoHooks = (orgId: string | null) => noHooks.delete(orgId ?? '');
-
 /// Puts `event` into the outbox of every enabled webhook of its scope, with
 /// `tx`, the transaction of the event: a rolled-back change sends nothing.
+/// One `INSERT … SELECT`: no extra round trip, and it reads the webhooks as
+/// they are now (not as of the transaction's snapshot), so a webhook that
+/// was just created or switched on gets the event and no event is lost.
 export async function enqueue(tx: Tx, event: Event) {
-	const scope = event.orgId ?? '';
-	if ((noHooks.get(scope) ?? 0) > Date.now()) return;
-	const hooks = await tx.webhook.findMany({
-		where: { orgId: event.orgId, enabled: true },
-		select: { id: true },
-	});
-	if (!hooks.length) {
-		// shortcut: no pruning of expired scopes, only a cap; the map holds
-		// one small entry per org that had an event.
-		if (noHooks.size >= 10_000) noHooks.clear();
-		noHooks.set(scope, Date.now() + NO_HOOKS_MS);
-		return;
-	}
 	const body = JSON.stringify(payload(event));
-	await tx.webhookDelivery.createMany({
-		data: hooks.map((h) => ({ webhookId: h.id, body })),
-	});
+	await tx.$executeRaw`INSERT INTO WebhookDelivery (id, webhookId, body)
+		SELECT UUID(), id, ${body} FROM Webhook
+		WHERE orgId <=> ${event.orgId} AND enabled = 1`;
 }
 
 const notFound = () => new HttpError(404, ErrorCodes.WEBHOOK_NOT_FOUND);
@@ -243,7 +224,6 @@ export async function create(
 		await audit(tx, orgId, actorUserId, 'webhook.create', created.id);
 		return created;
 	});
-	forgetNoHooks(orgId);
 	return {
 		id: hook.id,
 		url: hook.url,
@@ -284,7 +264,6 @@ export async function setEnabled(
 			enabled,
 		});
 	});
-	forgetNoHooks(orgId);
 }
 
 const giveUp = (tx: Tx, webhookId: string) =>
@@ -331,7 +310,7 @@ export async function sendTest(
 	const row = await prisma.webhookDelivery.create({
 		data: { webhookId, body },
 	});
-	await attempt(row.id, new Date());
+	await attempt(row.id);
 	const done = await prisma.webhookDelivery.findUnique({
 		where: { id: row.id },
 	});
@@ -339,8 +318,10 @@ export async function sendTest(
 	return deliveryDto(done);
 }
 
-/// Takes the row for `LEASE_MS`, once across workers and processes.
-async function claim(deliveryId: string, now: Date) {
+/// Takes the row for `LEASE_MS`, once across workers and processes. The
+/// lease runs from the real time, not from the start of a long round.
+async function claim(deliveryId: string) {
+	const now = new Date();
 	const { count } = await prisma.webhookDelivery.updateMany({
 		where: {
 			id: deliveryId,
@@ -355,8 +336,8 @@ async function claim(deliveryId: string, now: Date) {
 /// One attempt of a claimed delivery: the target is checked again (DNS may
 /// have changed), the request goes to the checked address. A 2xx answer
 /// counts, anything else (a redirect too) is a failure.
-async function attempt(deliveryId: string, now: Date) {
-	if (!(await claim(deliveryId, now))) return;
+async function attempt(deliveryId: string) {
+	if (!(await claim(deliveryId))) return;
 	const d = await prisma.webhookDelivery.findUnique({
 		where: { id: deliveryId },
 		include: { webhook: true },
@@ -546,7 +527,7 @@ async function deliverBatch(now: Date) {
 		take: BATCH,
 		select: { id: true },
 	});
-	await Promise.all(due.map((d) => attempt(d.id, now)));
+	await Promise.all(due.map((d) => attempt(d.id)));
 	return due.length;
 }
 

@@ -525,6 +525,50 @@ test('a round delivers every waiting row, a hundred at a time, without waiting f
 	expect(await deliverLocal()).toBe(0);
 });
 
+test('a webhook created right before an event gets that event, even in a transaction that began earlier', async () => {
+	// Nothing yet: the scope's first events (and an earlier "none" answer).
+	await event(orgId);
+	await prisma.$transaction(async (tx) => {
+		await tx.auditEvent.count(); // the snapshot of this transaction starts here
+		await createHook();
+		await record(tx, {
+			orgId,
+			actorUserId: alice.id,
+			action: 'vault.delete',
+			targetType: 'vault',
+			targetId: 'vault-2',
+		});
+	});
+	const [hook] = await prisma.webhook.findMany({ where: { orgId } });
+	const rows = await deliveries(hook.id);
+	// Its own creation event and the one recorded in the older transaction.
+	expect(rows.map((r) => JSON.parse(r.body).kind).sort()).toEqual([
+		'vault.delete',
+		'webhook.create',
+	]);
+});
+
+test('a lease runs from the real time, not from the start of a long round', async () => {
+	const { id } = await createHook();
+	await prisma.webhookDelivery.deleteMany();
+	const long = Date.now() - 30 * 60_000;
+	await prisma.webhookDelivery.create({
+		data: {
+			webhookId: id,
+			body: JSON.stringify({ kind: 'vault.delete' }),
+			nextAt: new Date(long - 60_000),
+		},
+	});
+	reply = (res) => void setTimeout(() => res.writeHead(200).end(), 600);
+	vi.stubEnv('WEBHOOK_ALLOW_PRIVATE', '1');
+	// A round whose clock started 30 minutes ago and is still going.
+	const round = deliverDue(new Date(long));
+	await new Promise((r) => setTimeout(r, 300));
+	const [row] = await deliveries(id);
+	expect(row.lockedUntil!.getTime()).toBeGreaterThan(Date.now());
+	expect(await round).toBe(1);
+});
+
 test('switching off and deleting need a manager and are audited', async () => {
 	const { id } = await createHook();
 	expect(

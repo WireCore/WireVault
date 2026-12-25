@@ -67,6 +67,8 @@ export async function getStorageLimits(): Promise<StorageLimits> {
 
 const LIMITS_CACHE_MS = 60_000;
 let cached: { limits: StorageLimits; until: number } | undefined;
+// Counts the forgets: a read that began before one must not fill the cache.
+let generation = 0;
 
 /// The limits as of at most a minute ago, for the public instance answer
 /// that every client asks on start; a change by the admin shows at once in
@@ -74,12 +76,16 @@ let cached: { limits: StorageLimits; until: number } | undefined;
 /// `getStorageLimits`.
 export async function getCachedStorageLimits(): Promise<StorageLimits> {
 	if (cached && cached.until > Date.now()) return cached.limits;
+	const started = generation;
 	const limits = await getStorageLimits();
-	cached = { limits, until: Date.now() + LIMITS_CACHE_MS };
+	if (started === generation) {
+		cached = { limits, until: Date.now() + LIMITS_CACHE_MS };
+	}
 	return limits;
 }
 
 export const forgetCachedStorageLimits = () => {
+	generation++;
 	cached = undefined;
 };
 
@@ -97,7 +103,7 @@ export async function setStorageLimits(limits: StorageLimits): Promise<void> {
 			});
 		})
 	);
-	// A read that began before the commit must not stay.
+	// Again after the commit: a read that began before it must not stay.
 	forgetCachedStorageLimits();
 }
 
