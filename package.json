@@ -10,7 +10,7 @@
 		"packages/*"
 	],
 	"scripts": {
-		"lint": "eslint . --ignore-pattern 'apps/desktop/**' && eslint apps/desktop",
+		"lint": "eslint . --ignore-pattern 'apps/desktop/**' --ignore-pattern 'apps/mobile/**' && eslint apps/mobile && eslint apps/desktop",
 		"format": "prettier --write --no-error-on-unmatched-pattern apps packages scripts *.json *.js *.md",
 		"format:check": "prettier --check --no-error-on-unmatched-pattern apps packages scripts *.json *.js *.md",
 		"test": "npm test --workspaces --if-present",
