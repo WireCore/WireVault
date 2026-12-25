@@ -170,7 +170,9 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 				});
 			}, popupUrl),
 		]);
-		await expect(list.getByTestId('on-page')).toHaveText('gen.test');
+		await expect(list.getByTestId('on-page')).toHaveText(
+			`gen.test:${fixtures.port}`
+		);
 		const items = list.getByTestId('item');
 		const own = items.filter({ hasText: 'gen.test' });
 		const other = items.filter({ hasText: 'Bank Ann' });
