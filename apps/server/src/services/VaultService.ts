@@ -619,9 +619,10 @@ export async function rename(
 }
 
 /// Only an empty vault goes: every item must be a tombstone. Its `vault_org`
-/// requests go with it (they have no foreign key). With `withItems` the
-/// caller's own private vault goes with its items and their history (one
-/// the account key can no longer open, phase 2c).
+/// requests and the membership rewraps sent ahead for it go with it (they
+/// have no foreign key; a rewrap left behind fails the rotation, K-SET).
+/// With `withItems` the caller's own private vault goes with its items and
+/// their history (one the account key can no longer open, phase 2c).
 export async function remove(
 	userId: string,
 	id: string,
@@ -665,6 +666,7 @@ export async function remove(
 			where: { id, revision },
 		});
 		if (count === 0) throw await currentOrGone(id, access);
+		await tx.membershipRewrap.deleteMany({ where: { vaultId: id } });
 		if (orgId) {
 			await record(tx, {
 				orgId,

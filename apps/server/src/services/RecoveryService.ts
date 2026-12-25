@@ -341,7 +341,8 @@ export async function dropKeyProofs(tx: Tx, userId: string, sessions = false) {
 /// `privateWrap` is the membership key wrapped to the target account key. A
 /// pending target becomes the active key. 409 RC-GONE for a request that no
 /// longer holds (it is deleted). An unknown id is 404 RC-NF, like a request
-/// of another org: nobody outside learns whether an id exists.
+/// of another org (nobody outside learns whether an id exists) or one a
+/// concurrent approval took.
 export async function approve(userId: string, id: string, privateWrap: string) {
 	const request = authRequest.getStore();
 	const found = await prisma.recoveryRequest.findUnique({
@@ -375,7 +376,10 @@ export async function approve(userId: string, id: string, privateWrap: string) {
 		if (caller.id === found.memberId) {
 			throw new HttpError(403, ErrorCodes.RECOVERY_SELF);
 		}
-		if (!locked) return 'gone';
+		// Deleted while this approval waited for the locks: as if before.
+		if (!locked) {
+			throw new HttpError(404, ErrorCodes.RECOVERY_REQUEST_NOT_FOUND);
+		}
 		const req = await tx.recoveryRequest.findUniqueOrThrow({
 			where: { id },
 			include: {
@@ -422,7 +426,7 @@ export async function approve(userId: string, id: string, privateWrap: string) {
 /// Deletes a request: the member themselves (`member.recovery.cancel`) or,
 /// after `assertUnlocked`, an owner or admin holding the org key
 /// (`member.recovery.reject`, 403 A-NATR otherwise). 404 RC-NF for an unknown
-/// request or a caller outside the org.
+/// request or a caller outside the org, with or without the proof.
 export async function deleteRequest(
 	userId: string,
 	id: string,
@@ -435,11 +439,19 @@ export async function deleteRequest(
 		where: { id },
 		include: { member: true },
 	});
-	// The proof check comes first, so that an unknown id and a request of
-	// another org answer alike.
-	const own = found?.member.userId === userId;
-	if (!own) await assertUnlocked();
 	if (!found) throw notFound();
+	const own = found.member.userId === userId;
+	// Outside the org it is RC-NF like an unknown id, also without the
+	// proof; a manager then needs it (K-PR).
+	if (!own) {
+		const caller = await prisma.member.findUnique({
+			where: {
+				organizationId_userId: { organizationId: found.orgId, userId },
+			},
+		});
+		if (!caller || caller.dormantAt) throw notFound();
+		await assertUnlocked();
+	}
 	await prisma.$transaction(async (tx) => {
 		await lockOrg(tx, found.orgId);
 		if (!own) {

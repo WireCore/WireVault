@@ -418,6 +418,44 @@ test('a rotation too large for one request sends vault grants ahead in pages; on
 	expect(await prisma.membershipRewrap.count()).toBe(0);
 });
 
+test('a deleted vault takes the grants sent ahead for it along', async () => {
+	const ctx = await setup();
+	const { ada, orgId } = ctx;
+	const secondId = uuid7();
+	expect(
+		(await createOrgVault(ada, orgId, { id: secondId })).statusCode
+	).toBe(201);
+	await loseHolder(ctx);
+	await rekey(ctx);
+	const ahead = (await envelopesOf(ada, orgId)).vaultGrants
+		.filter((g) => g.vaultId === secondId)
+		.map((g) => ({ ...g, envelope: NEW }));
+	expect(
+		(
+			await api(
+				'POST',
+				`/api/v1/orgs/${orgId}/membership-key/rotate/vault-grants`,
+				ada,
+				{ keyId: 2, publicKey: pub(20), vaultGrants: ahead }
+			)
+		).statusCode
+	).toBe(204);
+	const { revision } = await prisma.vault.findUniqueOrThrow({
+		where: { id: secondId },
+	});
+	expect(
+		(
+			await api('DELETE', `/api/v1/vaults/${secondId}`, ada, undefined, {
+				'if-match': `"${revision}"`,
+			})
+		).statusCode
+	).toBe(204);
+	expect(await prisma.membershipRewrap.count()).toBe(0);
+	// The rotation needs only the grants still there.
+	const envs = await envelopesOf(ada, orgId);
+	expect((await rotate(ada, orgId, bodyFor(envs))).statusCode).toBe(204);
+});
+
 test('after org key rotation and membership rotation the old org key opens neither the new recovery wrap nor anything wrapped to the new membership key', async () => {
 	const ctx = await setup();
 	const { ada, orgId, adaId, o1, m1, vaultId, teamId, recovery } = ctx;

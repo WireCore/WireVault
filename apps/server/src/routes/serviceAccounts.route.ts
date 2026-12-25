@@ -1,4 +1,5 @@
-import { FastifyInstance } from 'fastify';
+import { normalizeIP } from '@fastify/rate-limit';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { authRequest } from 'services/AuditService';
 import { requireFreshUser, requireUnlockedUser } from 'services/AuthService';
 import {
@@ -8,8 +9,9 @@ import {
 	openTokenSession,
 	remove,
 	revokeToken,
-	signInLimitKey,
 } from 'services/ServiceAccountService';
+import { ErrorCodes } from 'utils/ErrorCodes';
+import { HttpError } from 'utils/http';
 import { sealed, version, wrapped } from 'utils/schemas';
 
 type Params = { Params: { orgId: string } };
@@ -33,6 +35,11 @@ const accountParams = {
 	properties: { orgId: short, id: short },
 };
 
+/// The token limit's key: the token from this address (IPv6 by its /64),
+/// read from the validated body.
+const tokenLimitKey = (request: FastifyRequest) =>
+	`token:${(request.body as { tokenId: string }).tokenId}:${normalizeIP(request.ip)}`;
+
 /// Fresh and unlocked: the changes that create or remove access.
 async function freshManager(request: Parameters<typeof requireFreshUser>[0]) {
 	await requireFreshUser(request);
@@ -43,6 +50,30 @@ async function freshManager(request: Parameters<typeof requireFreshUser>[0]) {
 /// admins create, list and delete them and their tokens; the CLI signs in
 /// with a token. Changes run inside `authRequest` for their audit events.
 export default (fastify: FastifyInstance) => {
+	// Checked by hand: no `x-ratelimit-*` header, and the text names the limit.
+	const addressLimit = fastify.createRateLimit({
+		max: 120,
+		timeWindow: '1 minute',
+	});
+	const tokenLimit = fastify.createRateLimit({
+		max: 60,
+		timeWindow: '1 minute',
+		keyGenerator: tokenLimitKey,
+	});
+	const within =
+		(limit: typeof addressLimit, what: string) =>
+		async (request: FastifyRequest, reply: FastifyReply) => {
+			const counted = await limit(request);
+			if (!counted.isAllowed && counted.isExceeded) {
+				reply.header('retry-after', counted.ttlInSeconds);
+				throw new HttpError(
+					429,
+					ErrorCodes.RATE_LIMITED,
+					`Too many sign-ins ${what}, retry in ${counted.ttlInSeconds} seconds`
+				);
+			}
+		};
+
 	fastify.post<
 		Params & {
 			Body: {
@@ -204,18 +235,14 @@ export default (fastify: FastifyInstance) => {
 					},
 				},
 			},
-			config: {
-				// 60 per minute and token (a CI job signs in for each call),
-				// 120 per minute and address for unknown or malformed ids. The
-				// key comes from the body: counted once it is parsed.
-				rateLimit: {
-					hook: 'preValidation',
-					timeWindow: '1 minute',
-					keyGenerator: signInLimitKey,
-					max: (_request, key) =>
-						key.startsWith('token:') ? 60 : 120,
-				},
-			},
+			// 120 per minute and address (IPv6 by its /64), counted before
+			// anything reads the database, then 60 per minute and token from
+			// one address, so that nobody elsewhere uses up a token's
+			// sign-ins. Neither depends on whether the token exists, and no
+			// header names a limit: the answer never tells whether it does.
+			config: { rateLimit: false },
+			onRequest: within(addressLimit, 'from this address'),
+			preHandler: within(tokenLimit, 'with this token'),
 		},
 		async (request, reply) =>
 			reply

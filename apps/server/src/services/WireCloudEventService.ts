@@ -521,7 +521,8 @@ async function apply(
 /// The target state of all memberships in the companies that book this
 /// instance. In every managed organisation that is not suspended, an active
 /// membership the snapshot does not list becomes dormant (never a service
-/// account), a listed one gets its role. Nobody is created or woken: that
+/// account; a dormant manager it leaves out has left for good), a listed
+/// active one gets its role. Nobody is created or woken: that
 /// comes with a sign-in. A membership that joined or changed its role after
 /// the snapshot's `at` stays as it is: the snapshot could not know it. (A
 /// wake, `member.wake`, is not looked at: it happens only in a suspended
@@ -608,10 +609,11 @@ async function applySnapshot(issuer: string, event: WireCloudEvent) {
 							select: { targetId: true },
 						})
 					: [];
+				// Dormant ones too: a manager among them that the snapshot
+				// leaves out has left for good (`revokeMembership`).
 				const members = await tx.member.findMany({
 					where: {
 						organizationId: orgId,
-						dormantAt: null,
 						user: { serviceOrgId: null },
 						id: { notIn: recent.map((e) => e.targetId!) },
 					},
@@ -619,8 +621,11 @@ async function applySnapshot(issuer: string, event: WireCloudEvent) {
 				for (const member of members) {
 					const sub = subOf.get(member.userId);
 					const role = sub && wanted.get(`${company}\n${sub}`);
-					if (role) await alignRole(tx, member, role, source);
-					else await revokeMembership(tx, member, source);
+					// A dormant one gets its role when a sign-in wakes it.
+					if (!role) await revokeMembership(tx, member, source);
+					else if (!member.dormantAt) {
+						await alignRole(tx, member, role, source);
+					}
 				}
 			},
 			{ ...committed, timeout: 600_000 }

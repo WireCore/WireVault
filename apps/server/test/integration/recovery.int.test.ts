@@ -435,14 +435,19 @@ test('only a manager holding the current org key lists and approves; the member 
 		404,
 		'RC-NF',
 	]);
+	// Without the proof too: only a manager of the org is asked for it.
 	await unlocked(stranger, false);
-	expect(codeOf(await dropRequest(stranger, id))).toEqual([403, 'K-PR']);
-	expect(codeOf(await dropRequest(stranger, unknown))).toEqual([403, 'K-PR']);
+	expect(codeOf(await dropRequest(stranger, id))).toEqual([404, 'RC-NF']);
+	expect(codeOf(await dropRequest(stranger, unknown))).toEqual([
+		404,
+		'RC-NF',
+	]);
 	expect(codeOf(await approve(admin, id))).toEqual([403, 'RC-SELF']);
 
 	await unlocked(owner, false);
 	expect(codeOf(await listRequests(owner, orgId))).toEqual([403, 'K-PR']);
 	expect(codeOf(await approve(owner, id))).toEqual([403, 'K-PR']);
+	expect(codeOf(await dropRequest(owner, id))).toEqual([403, 'K-PR']);
 	await unlocked(owner, true);
 
 	const listed = await listRequests(owner, orgId);
@@ -664,12 +669,9 @@ test('two approvals at the same time switch the key once: two managers on one re
 		await Promise.all([approve(owner, id), approve(admin, id)])
 	).sort((x, y) => x.statusCode - y.statusCode);
 	expect(win.statusCode).toBe(204);
-	// The loser finds the request deleted: before (RC-NF) or after (RC-GONE)
-	// its lock wait.
-	expect([
-		[404, 'RC-NF'],
-		[409, 'RC-GONE'],
-	]).toContainEqual(codeOf(lose));
+	// The loser finds the request deleted, before or after its lock wait:
+	// RC-NF either way.
+	expect(codeOf(lose)).toEqual([404, 'RC-NF']);
 	expect(
 		(
 			await prisma.inactiveUserKey.findMany({

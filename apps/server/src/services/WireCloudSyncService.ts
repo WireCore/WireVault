@@ -637,19 +637,17 @@ async function reconcile(input: ContractInput): Promise<void> {
 		});
 	}
 
-	const active = await prisma.member.findMany({
-		where: {
-			userId,
-			dormantAt: null,
-			organizationId: { notIn: [...named] },
-		},
+	// Dormant ones too: a manager the contract leaves out has left for good
+	// (`revokeMembership`).
+	const left = await prisma.member.findMany({
+		where: { userId, organizationId: { notIn: [...named] } },
 		select: { organizationId: true },
 	});
 	const missing = await prisma.externalRef.findMany({
 		where: {
 			entityType: 'org',
 			issuer,
-			localId: { in: active.map((m) => m.organizationId) },
+			localId: { in: left.map((m) => m.organizationId) },
 		},
 	});
 	for (const { localId: orgId } of missing) {

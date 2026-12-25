@@ -249,4 +249,19 @@ test('a request reads its session once, also on /api/auth', async () => {
 	expect(await sessionReads(get('get-session'))).toBe(1);
 	expect(await sessionReads(get('organization/list'))).toBe(1);
 	expect(await sessionReads(get('passkey/list-user-passkeys'))).toBe(1);
+	// Endpoints that read the session anew take the hook's read: a sensitive
+	// one and the sign-out.
+	const post = (path: string, payload: object) => async () => {
+		const response = await call('POST', `/api/auth/${path}`, {
+			payload,
+			headers: { cookie: alice.cookie },
+		});
+		expect(response.statusCode).toBe(200);
+	};
+	expect(
+		await sessionReads(
+			post('two-factor/enable', { password: 'correct horse' })
+		)
+	).toBe(1);
+	expect(await sessionReads(post('sign-out', {}))).toBe(1);
 });

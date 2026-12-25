@@ -343,23 +343,6 @@ const refused = () => new HttpError(401, ErrorCodes.SERVICE_ACCOUNT_TOKEN);
 /// once (the token holds the key that opens the account key), and the
 /// sealed private key. Unknown, wrong, expired and revoked are all 401
 /// SA-TOK.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-/// The rate-limit key of a token sign-in (before validation): the token for
-/// a known id, so that one CI job's sign-ins do not count against another's
-/// behind the same address; the address for an unknown or malformed one.
-export async function signInLimitKey(request: FastifyRequest) {
-	const { tokenId } = (request.body ?? {}) as { tokenId?: unknown };
-	const known =
-		typeof tokenId === 'string' &&
-		UUID.test(tokenId) &&
-		!!(await prisma.serviceToken.findFirst({
-			where: { id: tokenId, kind: 'token' },
-			select: { id: true },
-		}));
-	return known ? `token:${tokenId}` : `ip:${request.ip}`;
-}
-
 export async function openTokenSession(
 	request: FastifyRequest,
 	tokenId: string,

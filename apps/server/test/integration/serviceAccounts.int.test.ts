@@ -931,13 +931,12 @@ test('the provisioner keeps its own route list (PV-SVC)', async () => {
 	).toEqual([403, 'PV-SVC']);
 });
 
-test('token sign-in is rate limited per token, 60 per minute', async () => {
+test('token sign-in is rate limited per token and address, 60 per minute', async () => {
 	const { id } = await createServiceAccount(owner, orgId);
 	const token = newToken();
 	const other = newToken();
 	await createToken(owner, orgId, id, token.body);
 	await createToken(owner, orgId, id, other.body);
-	// From one address: the token is the key, not the address.
 	const statuses: number[] = [];
 	for (let i = 0; i < 60; i++) {
 		statuses.push(
@@ -945,15 +944,48 @@ test('token sign-in is rate limited per token, 60 per minute', async () => {
 		);
 	}
 	expect(statuses).toEqual(Array(60).fill(201));
-	const limited = await tokenSession(token.signIn, '10.84.0.2');
+	const limited = await tokenSession(token.signIn, '10.84.0.1');
 	expect(codeOf(limited)).toEqual([429, 'RL']);
+	expect(limited.json().detail).toMatch(/^Too many sign-ins with this token/);
 	expect(limited.headers['retry-after']).toBeDefined();
+	// Another address keeps the token's sign-ins: nobody elsewhere uses
+	// them up. Another token from the same address has its own.
+	expect((await tokenSession(token.signIn, '10.84.0.2')).statusCode).toBe(
+		201
+	);
 	expect((await tokenSession(other.signIn, '10.84.0.1')).statusCode).toBe(
 		201
 	);
 });
 
-test('unknown or malformed token ids are rate limited per address, 120 per minute', async () => {
+test('an unknown token id answers like a known one with a wrong key, also at the limit', async () => {
+	const { id } = await createServiceAccount(owner, orgId);
+	const token = newToken();
+	await createToken(owner, orgId, id, token.body);
+	const known = { tokenId: token.id, authKey: newToken().authKey };
+	const unknown = newToken().signIn;
+	const answer = (response: Awaited<ReturnType<typeof tokenSession>>) => ({
+		status: response.statusCode,
+		body: response.json(),
+		headers: Object.keys(response.headers)
+			.filter((name) => name !== 'date')
+			.sort(),
+	});
+	for (let i = 0; i <= 60; i++) {
+		const a = answer(await tokenSession(known, '10.85.0.1'));
+		const b = answer(await tokenSession(unknown, '10.85.0.2'));
+		expect(a).toEqual(b);
+		expect(a.status).toBe(i < 60 ? 401 : 429);
+		expect(a.headers.some((name) => name.startsWith('x-ratelimit'))).toBe(
+			false
+		);
+	}
+});
+
+test('every token sign-in counts against the address, 120 per minute', async () => {
+	const { id } = await createServiceAccount(owner, orgId);
+	const token = newToken();
+	await createToken(owner, orgId, id, token.body);
 	const statuses: number[] = [];
 	for (let i = 0; i < 120; i++) {
 		const signIn =
@@ -963,15 +995,14 @@ test('unknown or malformed token ids are rate limited per address, 120 per minut
 		statuses.push((await tokenSession(signIn, '10.83.0.1')).statusCode);
 	}
 	expect(statuses).toEqual(Array(120).fill(401));
-	expect(codeOf(await tokenSession(newToken().signIn, '10.83.0.1'))).toEqual([
-		429,
-		'RL',
-	]);
-	// A known token from that address keeps its own limit.
-	const { id } = await createServiceAccount(owner, orgId);
-	const token = newToken();
-	await createToken(owner, orgId, id, token.body);
-	expect((await tokenSession(token.signIn, '10.83.0.1')).statusCode).toBe(
+	// A known token from that address too.
+	const limited = await tokenSession(token.signIn, '10.83.0.1');
+	expect(codeOf(limited)).toEqual([429, 'RL']);
+	expect(limited.json().detail).toMatch(
+		/^Too many sign-ins from this address/
+	);
+	expect(limited.headers['retry-after']).toBeDefined();
+	expect((await tokenSession(token.signIn, '10.83.0.2')).statusCode).toBe(
 		201
 	);
 });

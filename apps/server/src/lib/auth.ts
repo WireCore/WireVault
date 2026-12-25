@@ -318,14 +318,48 @@ async function refuseServiceSession(ctx: {
 /// `wirecloud` mode: the session `found` (by `refuseServiceSession`) past
 /// the 12 hours (`pastWireCloudCap`) ends on /api/auth too, not only at the
 /// next /api/v1 call, and the endpoint then finds none. `/get-session` is
-/// checked on its answer (`after`).
+/// checked on its answer (`after`). True if it ended.
 async function endPastCap(
 	ctx: { context: AuthContext },
 	found: { session: { id: string; createdAt: Date } } | null
-): Promise<void> {
-	if (!found || !pastWireCloudCap(found.session)) return;
+): Promise<boolean> {
+	if (!found || !pastWireCloudCap(found.session)) return false;
 	await prisma.session.deleteMany({ where: { id: found.session.id } });
 	ctx.context.session = null;
+	return true;
+}
+
+/// The sign-out and better-auth's sensitive endpoints read the session anew
+/// (`findSession`, `getAuthoritativeSessionFromCtx`). Without a cookie cache
+/// the hook's read (in `read`) is as fresh: the next read of that token in
+/// this request takes it, once, instead of the database. `drop` forgets it
+/// (the session ended meanwhile).
+async function shareSessionRead<T>(
+	context: AuthContext,
+	read: () => Promise<T>
+): Promise<{ found: T; drop: () => void }> {
+	const adapter = context.internalAdapter;
+	type Found = ReturnType<typeof adapter.findSession>;
+	let reading = true;
+	let kept: { token: string; found: Found } | undefined;
+	context.internalAdapter = Object.create(adapter, {
+		findSession: {
+			value: (token: string): Found => {
+				if (reading) {
+					kept = { token, found: adapter.findSession(token) };
+					return kept.found;
+				}
+				const shared = kept?.token === token ? kept.found : undefined;
+				kept = undefined;
+				return shared ?? adapter.findSession(token);
+			},
+		},
+	}) as typeof adapter;
+	try {
+		return { found: await read(), drop: () => (kept = undefined) };
+	} finally {
+		reading = false;
+	}
 }
 
 /// The requests that fetch from WireCloud (discovery, token, keys,
@@ -408,8 +442,11 @@ export const auth = betterAuth({
 						message: ErrorCodes.AUTH_ROUTE_DISABLED,
 					});
 				}
-				const found = await refuseServiceSession(ctx);
-				if (isWireCloud()) await endPastCap(ctx, found);
+				const { found, drop } = await shareSessionRead(
+					ctx.context,
+					() => refuseServiceSession(ctx)
+				);
+				if (isWireCloud() && (await endPastCap(ctx, found))) drop();
 			}
 			// The A-2FA rule of the API (`AuthService.session`) also covers
 			// the organisation endpoints; the rest of /api/auth stays open so
