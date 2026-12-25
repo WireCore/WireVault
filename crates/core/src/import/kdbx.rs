@@ -227,12 +227,27 @@ fn blocks(mut b: &[u8], hmac_key: &[u8; 64]) -> Result<Vec<u8>, CoreError> {
     }
 }
 
+/// The unpacked payload (plaintext). It grows by hand, so that every buffer it leaves
+/// behind is zeroed: a plain `Vec` growth frees its old copy with the plaintext in it.
 fn gunzip(data: &[u8]) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    let mut dec = flate2::read::GzDecoder::new(data).take(MAX_UNPACKED_BYTES as u64 + 1);
     let mut out = Zeroizing::new(Vec::new());
-    flate2::read::GzDecoder::new(data)
-        .take(MAX_UNPACKED_BYTES as u64 + 1)
-        .read_to_end(&mut out)
-        .map_err(|_| bad())?;
+    let mut chunk = Zeroizing::new([0u8; 16 * 1024]);
+    loop {
+        let n = dec.read(&mut chunk[..]).map_err(|_| bad())?;
+        if n == 0 {
+            break;
+        }
+        if out.capacity() - out.len() < n {
+            let mut bigger = Zeroizing::new(Vec::with_capacity(
+                (out.capacity() * 2).max(out.len() + n).max(64 * 1024),
+            ));
+            bigger.extend_from_slice(&out);
+            // The old buffer is zeroed when it drops here.
+            out = bigger;
+        }
+        out.extend_from_slice(&chunk[..n]);
+    }
     if out.len() > MAX_UNPACKED_BYTES {
         return Err(CoreError::ImportTooLarge);
     }
@@ -767,6 +782,17 @@ mod tests {
         let t = "<Entry><String><Key>Title</Key><Value>t</Value></String>\
                  <Times><CreationTime>AAAAAAAAAIA=</CreationTime></Times></Entry>";
         assert_eq!(parsed(&xml(t)).unwrap().items[0].created_at, None);
+    }
+
+    #[test]
+    fn gunzip_returns_what_was_packed_across_buffer_growth() {
+        use std::io::Write;
+        let plain: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        e.write_all(&plain).unwrap();
+        assert_eq!(gunzip(&e.finish().unwrap()).unwrap().as_slice(), &plain[..]);
+        let empty = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        assert!(gunzip(&empty.finish().unwrap()).unwrap().is_empty());
     }
 
     #[test]

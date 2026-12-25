@@ -11,7 +11,7 @@ import {
 	isWireCloud,
 } from 'globals';
 import { checkOrgInvitation, consume, hashToken } from 'services/InviteService';
-import { getStorageLimits } from 'services/StorageService';
+import { getCachedStorageLimits } from 'services/StorageService';
 import { isRequired } from 'services/TwoFactorPolicyService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
@@ -46,7 +46,7 @@ const versions = {
 export async function describe() {
 	// Clients check a file against it before they seal and upload it.
 	const { attachmentMaxFileBytes, sendMaxFileBytes } =
-		await getStorageLimits();
+		await getCachedStorageLimits();
 	if (isWireCloud()) {
 		return {
 			authMode: AUTH_MODE,

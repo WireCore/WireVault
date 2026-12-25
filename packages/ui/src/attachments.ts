@@ -1,3 +1,5 @@
+import { IMAGE_MIMES } from '@wirevault/client/lib/fileName';
+
 const UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte'];
 
 /// `bytes` as "512 byte", "1.5 MB" in `locale` (steps of 1024).
@@ -17,8 +19,6 @@ export function formatBytes(bytes: number, locale: string) {
 	}).format(value);
 }
 
-// Raster images only: never SVG, which can carry scripts and links.
-const IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 // Previews are held in memory whole.
 const PREVIEW_MAX = 10 * 1024 * 1024;
 
@@ -26,6 +26,6 @@ const PREVIEW_MAX = 10 * 1024 * 1024;
 /// in the page, if anything.
 export function previewKind(mime: string, size: number | null) {
 	if (size === null || size > PREVIEW_MAX) return null;
-	if (IMAGES.includes(mime)) return 'image';
+	if (IMAGE_MIMES.includes(mime)) return 'image';
 	return mime === 'text/plain' ? 'text' : null;
 }

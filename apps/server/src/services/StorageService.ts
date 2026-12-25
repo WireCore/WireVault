@@ -65,8 +65,27 @@ export async function getStorageLimits(): Promise<StorageLimits> {
 	) as StorageLimits;
 }
 
+const LIMITS_CACHE_MS = 60_000;
+let cached: { limits: StorageLimits; until: number } | undefined;
+
+/// The limits as of at most a minute ago, for the public instance answer
+/// that every client asks on start; a change by the admin shows at once in
+/// this process, in another one within the minute. Uploads use the exact
+/// `getStorageLimits`.
+export async function getCachedStorageLimits(): Promise<StorageLimits> {
+	if (cached && cached.until > Date.now()) return cached.limits;
+	const limits = await getStorageLimits();
+	cached = { limits, until: Date.now() + LIMITS_CACHE_MS };
+	return limits;
+}
+
+export const forgetCachedStorageLimits = () => {
+	cached = undefined;
+};
+
 /// Stores all four limits; the route has checked the ranges.
 export async function setStorageLimits(limits: StorageLimits): Promise<void> {
+	forgetCachedStorageLimits();
 	await prisma.$transaction(
 		NAMES.map((name) => {
 			const { key } = STORAGE_LIMITS[name];
@@ -78,6 +97,8 @@ export async function setStorageLimits(limits: StorageLimits): Promise<void> {
 			});
 		})
 	);
+	// A read that began before the commit must not stay.
+	forgetCachedStorageLimits();
 }
 
 /// Who a stored file counts against: the account (Send, attachments in

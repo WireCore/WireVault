@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { safeFileName } from './fileName';
+import { safeFileName, safeMime } from './fileName';
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
@@ -9,6 +9,12 @@ describe('safeFileName', () => {
 		expect(safeFileName('a\u200Bb\uFEFFc\u2066d\u061C.txt')).toBe(
 			'abcd.txt'
 		);
+	});
+
+	it('drops the other invisible categories (Cf, Zl, Zp)', () => {
+		expect(
+			safeFileName('a\u00adb\u2028c\u2029d\u180ee\u{e0041}f.txt')
+		).toBe('abcdef.txt');
 	});
 
 	it('replaces C0 and C1 controls', () => {
@@ -33,5 +39,20 @@ describe('safeFileName', () => {
 		const emoji = safeFileName('😀'.repeat(100));
 		expect(bytes(emoji)).toBe(252);
 		expect([...emoji].every((c) => c === '😀')).toBe(true);
+	});
+});
+
+describe('safeMime', () => {
+	it('keeps images and plain text, drops the rest', () => {
+		expect(safeMime('image/png')).toBe('image/png');
+		expect(safeMime('text/plain')).toBe('text/plain');
+		for (const m of [
+			'image/svg+xml',
+			'text/html',
+			'application/pdf',
+			'',
+			undefined,
+		])
+			expect(safeMime(m)).toBe('application/octet-stream');
 	});
 });

@@ -1,6 +1,7 @@
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
 	BACKOFF_MS,
+	enqueue,
 	GIVE_UP_MS,
 	nextAttempt,
 	payload,
@@ -82,4 +83,49 @@ test('retries back off 1, 5, 15, 60, 120, then every 240 minutes, for 24 hours a
 	expect(+at - +created).toBeLessThanOrEqual(GIVE_UP_MS);
 	// The next would be past 24 hours: given up.
 	expect(+at + 240 * MIN - +created).toBeGreaterThan(GIVE_UP_MS);
+});
+
+afterEach(() => vi.useRealTimers());
+
+test('a scope without webhooks is asked once a minute, one with webhooks every time', async () => {
+	vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
+	const findMany = vi.fn(async () => [] as { id: string }[]);
+	const createMany = vi.fn(async () => undefined);
+	const tx = { webhook: { findMany }, webhookDelivery: { createMany } };
+	const event = (orgId: string | null) => ({
+		id: 'e',
+		orgId,
+		actorUserId: null,
+		action: 'org.update',
+		targetType: null,
+		targetId: null,
+		ip: null,
+		createdAt: new Date(),
+	});
+	const run = (orgId: string | null) => enqueue(tx as never, event(orgId));
+
+	await run('org-a');
+	await run('org-a');
+	await run('org-a');
+	expect(findMany).toHaveBeenCalledTimes(1);
+	// Another scope has its own answer; the instance scope (null) too.
+	await run('org-b');
+	await run(null);
+	await run(null);
+	expect(findMany).toHaveBeenCalledTimes(3);
+
+	vi.advanceTimersByTime(59_000);
+	await run('org-a');
+	expect(findMany).toHaveBeenCalledTimes(3);
+	vi.advanceTimersByTime(2_000);
+	await run('org-a');
+	expect(findMany).toHaveBeenCalledTimes(4);
+
+	// Once it has a webhook, nothing is remembered: every event asks.
+	findMany.mockResolvedValue([{ id: 'hook-1' }]);
+	vi.advanceTimersByTime(61_000);
+	await run('org-a');
+	await run('org-a');
+	expect(findMany).toHaveBeenCalledTimes(6);
+	expect(createMany).toHaveBeenCalledTimes(2);
 });

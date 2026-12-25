@@ -99,6 +99,9 @@ export async function create(userId: string, id: string, input: SendInput) {
 	if ((await getStorageUsage('send', owner)) + input.length > input.quota) {
 		throw new HttpError(409, ErrorCodes.SEND_QUOTA);
 	}
+	// The cheap refusal before the body is stored; the transaction below
+	// checks it again and decides.
+	await assertWritable(prisma, { userId });
 	const blob = await getBlobStore().put(input.body, input.length);
 	try {
 		if (blob.size !== input.length) {

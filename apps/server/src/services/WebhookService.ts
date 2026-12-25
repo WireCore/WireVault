@@ -24,7 +24,7 @@ type Tx = Prisma.TransactionClient;
 const MAX_HOOKS = 5;
 // Longer than an attempt, waits for a DNS lookup included.
 const LEASE_MS = 5 * 60_000;
-const BATCH = 20;
+const BATCH = 100;
 const SHOWN = 20;
 /// Waits after the 1st, 2nd, ... failed attempt; the last one repeats.
 export const BACKOFF_MS = [1, 5, 15, 60, 120, 240].map((m) => m * 60_000);
@@ -103,14 +103,31 @@ export function nextAttempt(createdAt: Date, attempts: number, at: Date) {
 	return +next - +createdAt <= GIVE_UP_MS ? next : null;
 }
 
+/// Scopes that had no enabled webhook, until when: most orgs have none, so
+/// an event costs no extra query. Only "none" is kept: a stale "some" could
+/// point at a deleted webhook and fail the event's transaction. A webhook
+/// created or switched on in this process is seen at once, one from another
+/// process within `NO_HOOKS_MS`.
+const NO_HOOKS_MS = 60_000;
+const noHooks = new Map<string, number>();
+const forgetNoHooks = (orgId: string | null) => noHooks.delete(orgId ?? '');
+
 /// Puts `event` into the outbox of every enabled webhook of its scope, with
 /// `tx`, the transaction of the event: a rolled-back change sends nothing.
 export async function enqueue(tx: Tx, event: Event) {
+	const scope = event.orgId ?? '';
+	if ((noHooks.get(scope) ?? 0) > Date.now()) return;
 	const hooks = await tx.webhook.findMany({
 		where: { orgId: event.orgId, enabled: true },
 		select: { id: true },
 	});
-	if (!hooks.length) return;
+	if (!hooks.length) {
+		// shortcut: no pruning of expired scopes, only a cap; the map holds
+		// one small entry per org that had an event.
+		if (noHooks.size >= 10_000) noHooks.clear();
+		noHooks.set(scope, Date.now() + NO_HOOKS_MS);
+		return;
+	}
 	const body = JSON.stringify(payload(event));
 	await tx.webhookDelivery.createMany({
 		data: hooks.map((h) => ({ webhookId: h.id, body })),
@@ -226,6 +243,7 @@ export async function create(
 		await audit(tx, orgId, actorUserId, 'webhook.create', created.id);
 		return created;
 	});
+	forgetNoHooks(orgId);
 	return {
 		id: hook.id,
 		url: hook.url,
@@ -266,6 +284,7 @@ export async function setEnabled(
 			enabled,
 		});
 	});
+	forgetNoHooks(orgId);
 }
 
 const giveUp = (tx: Tx, webhookId: string) =>
@@ -295,6 +314,8 @@ export async function sendTest(
 	ip: string | null
 ) {
 	await find(orgId, webhookId);
+	// Like the other writes of an org: not while it is suspended (409 WC-SUS).
+	if (orgId) await assertWritable(prisma, { orgId });
 	const body = JSON.stringify(
 		payload({
 			id: randomUUID(),
@@ -498,10 +519,22 @@ async function mailAdmins(webhookId: string, orgId: string | null) {
 	}
 }
 
-/// The worker: attempts up to `BATCH` due deliveries of enabled webhooks
-/// side by side (each at most `TIMEOUT_MS`), so that one hanging endpoint
-/// holds up a round for seconds, never the requests that recorded events.
+/// The worker: attempts due deliveries of enabled webhooks, `BATCH` at a
+/// time side by side (each at most `TIMEOUT_MS`), so that one hanging
+/// endpoint holds up a round for seconds, never the requests that recorded
+/// events. A full batch is followed at once by the next while rows wait
+/// (every attempt ends with its row delivered, failed or due later than
+/// `now`, so this ends). Returns the number attempted.
 export async function deliverDue(now = new Date()) {
+	let total = 0;
+	for (;;) {
+		const n = await deliverBatch(now);
+		total += n;
+		if (n < BATCH) return total;
+	}
+}
+
+async function deliverBatch(now: Date) {
 	const due = await prisma.webhookDelivery.findMany({
 		where: {
 			state: 'pending',
