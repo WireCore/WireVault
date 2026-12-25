@@ -7,6 +7,9 @@ export type ConnectMessage = {
 	sessionId: string;
 	userId: string;
 	server: string;
+	// The account, for the popup (an older server sends neither).
+	name?: string;
+	email?: string;
 };
 /// The page asks first whether the extension waits for a connect, and
 /// creates the session only on `wirevault:ready`.
@@ -59,8 +62,16 @@ export function relayConnect(
 	let message: ConnectMessage | HelloMessage;
 	if (data?.type === 'wirevault:hello') message = { type: data.type };
 	else if (data?.type === 'wirevault:connect') {
-		const { type, token, sessionId, userId, server } = data;
-		message = { type, token, sessionId, userId, server } as ConnectMessage;
+		const { type, token, sessionId, userId, server, name, email } = data;
+		message = {
+			type,
+			token,
+			sessionId,
+			userId,
+			server,
+			name,
+			email,
+		} as ConnectMessage;
 	} else return;
 	void send(message).then((kept) => {
 		if (kept)
@@ -71,14 +82,21 @@ export function relayConnect(
 	});
 }
 
-/// Background: the token, session id and user id if the message comes from
-/// the pending server origin in full (scheme, host and port), as the browser
-/// reports the sender and as the message says; null otherwise.
+/// Background: the token, session id and user id (and the account's name
+/// and e-mail, where they are text) if the message comes from the pending
+/// server origin in full (scheme, host and port), as the browser reports the
+/// sender and as the message says; null otherwise.
 export function acceptConnect(
 	message: unknown,
 	senderOrigin: string | undefined,
 	server: string | null
-): { token: string; sessionId: string; userId: string } | null {
+): {
+	token: string;
+	sessionId: string;
+	userId: string;
+	name?: string;
+	email?: string;
+} | null {
 	const data = message as Partial<ConnectMessage> | null;
 	if (
 		!server ||
@@ -97,5 +115,7 @@ export function acceptConnect(
 		token: data.token,
 		sessionId: data.sessionId,
 		userId: data.userId,
+		...(typeof data.name === 'string' && { name: data.name }),
+		...(typeof data.email === 'string' && { email: data.email }),
 	};
 }

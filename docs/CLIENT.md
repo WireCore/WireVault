@@ -2621,7 +2621,8 @@ session of its own through the web app:
 - `POST /api/v1/extension/sessions` (no body) needs a cookie session signed
   in at most 10 minutes ago, else `403 A-RA` (the web page then shows its
   "sign in again" prompt and tries once more). At most 10 calls per minute.
-- `201 { token, sessionId, userId }`, once: `token` is
+- `201 { token, sessionId, userId, name, email }`, once (the popup names the
+  account with them; its token cannot ask `/api/auth`): `token` is
   `<session token>.<signature>`, the form better-auth's `bearer` plugin
   accepts in `Authorization: Bearer`. The session's user agent starts with
   `WireVault extension` (then the browser's); this is how the server tells
@@ -2656,9 +2657,10 @@ session of its own through the web app:
    `sender.origin` is in progress. Without that answer the page says the
    extension was not found and creates no session. With it, the page creates
    the session and posts
-   `{ type: 'wirevault:connect', token, sessionId, userId, server }` with
-   `window.postMessage` to its own origin. The token is never in a URL, in
-   storage or in the page.
+   `{ type: 'wirevault:connect', token, sessionId, userId, server, name, email }`
+   with `window.postMessage` to its own origin. The token is never in a URL,
+   in storage or in the page. The background keeps `name` and `email` only as
+   text (the popup's avatar shows the name's initials, else the server's).
 3. The content script takes a message only if `event.origin` is the page's
    origin and `event.source === window`, and passes it on. Match patterns
    cannot name a port, so the background checks the rest: a connect to that
@@ -2721,10 +2723,13 @@ never as a page says.
   background checks the entry against the asking frame again before it hands
   out user name, password or one-time code. Clicks on the overlay count only
   when they are trusted and the overlay has been visible and unstyled by the
-  page (opacity, filter, clip-path, mask, blend mode, a transform, `scale` or
-  `zoom` below 1, hit test) for at least 300 ms, measured per frame; a filter
-  that keeps the opacity on `html` or `body` (a dark mode, grayscale) counts
-  as unstyled, and a click refused that way says so in the list. From the
+  page (opacity, filter, clip-path, mask, blend mode, a transform, `scale`,
+  `rotate` or `translate` that does more than move or enlarge it, `zoom`
+  below 1, hit test) for at least 300 ms, measured per frame; a filter that
+  keeps the page readable on `html` or `body` (a dark mode, grayscale; not
+  `opacity`, `blur`, a brightness or contrast outside 50–200 % or a half
+  inversion) counts as unstyled, and a click refused that way says so in the
+  list. From the
   keyboard: arrow down in the field opens the list on its first entry,
   Escape closes it, Enter counts on the focused entry only. A field not in
   the window (below it, say) stays empty with a hint to scroll there and
@@ -2746,7 +2751,10 @@ never as a page says.
   name, the sign-in failed: no question. From an `http` page an `https`
   entry of that user is neither updated nor copied (no question), and a
   `regex` entry of that user is updated only after a second click. Save and
-  update questions are the same size. "Never on this site" is listed in the
+  update questions are the same size: with several vaults to write to, the
+  update keeps the place of the vault choice; with one, neither shows it. A
+  save holds its tab until the server answers or the request fails, so a
+  second click never saves twice. "Never on this site" is listed in the
   popup's settings and can be removed.
 - **Generator:** in registration and new-password fields of the page's own
   frames, 20 characters by the web app's defaults.

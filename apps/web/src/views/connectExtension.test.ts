@@ -25,7 +25,13 @@ import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 import { useSessionStore } from '@wirevault/client/stores/session';
 
 const TOKEN = 'raw-token.signature';
-const created = { token: TOKEN, sessionId: 's1', userId: 'u1' };
+const created = {
+	token: TOKEN,
+	sessionId: 's1',
+	userId: 'u1',
+	name: 'Ann Example',
+	email: 'ann@example.test',
+};
 let posted: MockInstance;
 
 async function mountView() {
@@ -132,6 +138,8 @@ test('creates the session only after the extension answers the hello, posts the 
 			sessionId: 's1',
 			userId: 'u1',
 			server: window.location.origin,
+			name: 'Ann Example',
+			email: 'ann@example.test',
 		},
 		window.location.origin
 	);

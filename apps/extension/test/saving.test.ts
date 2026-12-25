@@ -200,6 +200,7 @@ test('the entry of the same user name is offered for an update; its own password
 	expect(await offerFor(sender(BANK), store, check)).toEqual({
 		id: ID,
 		kind: 'update',
+		several: true,
 		host: 'bank.example',
 		user: 'ann@bank.test',
 		sent: 'ann@bank.test',
@@ -212,6 +213,22 @@ test('the entry of the same user name is offered for an update; its own password
 		old.item,
 		false
 	);
+});
+
+test('with one vault to write to, neither question has a vault choice', async () => {
+	const old = entry('e1', login('ann@bank.test', 'Old-1', 'bank.example'));
+	const store = storeWith(old);
+	store.vaults = store.vaults.filter((v) => v.id !== 'o');
+	await sent('ann@bank.test', 'New-2');
+	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+		kind: 'update',
+		several: false,
+	});
+	await sent('bob@bank.test', 'Bob-1');
+	expect(await offerFor(sender(BANK), store, check)).toMatchObject({
+		kind: 'save',
+		vaults: [{ id: 'p' }],
+	});
 });
 
 test('user names match whatever their case: no duplicate entry', async () => {
@@ -241,6 +258,7 @@ test('a 409 asks again with the reloaded entry, or not at all if it has the pass
 	expect(await answer(sender(BANK), undefined, store)).toEqual({
 		id: ID,
 		kind: 'update',
+		several: true,
 		host: 'bank.example',
 		user: 'ann@bank.test',
 		sent: 'ann@bank.test',
@@ -295,17 +313,22 @@ test('a second click while the first save runs saves nothing more', async () => 
 	expect(store.create).toHaveBeenCalledTimes(2);
 });
 
-test('a save that hangs holds the tab for 30 seconds only', async () => {
+test('a save that hangs holds the tab until it answers or fails: a click a minute later saves nothing twice', async () => {
 	vi.useFakeTimers();
 	const store = storeWith();
 	await sent('ann@bank.test', 'Secret-1');
-	store.save.mockImplementationOnce(() => new Promise(() => {}));
-	void answer(sender(BANK), 'p', store);
+	let fail = (_: Error) => {};
+	store.save.mockImplementationOnce(
+		() => new Promise((_, reject) => (fail = reject))
+	);
+	const first = answer(sender(BANK), 'p', store);
 	await vi.waitFor(() => expect(store.save).toHaveBeenCalledOnce());
-	await vi.advanceTimersByTimeAsync(29_000);
+	await vi.advanceTimersByTimeAsync(60_000);
 	expect(await answer(sender(BANK), 'p', store)).toBe(null);
 	expect(store.save).toHaveBeenCalledOnce();
-	await vi.advanceTimersByTimeAsync(1_000);
+	// Aborted (the network gave up): the question again, and a click saves.
+	fail(new TypeError('Failed to fetch'));
+	expect(await first).toMatchObject({ kind: 'save', error: {} });
 	expect(await answer(sender(BANK), 'p', store)).toBe(null);
 	expect(store.save).toHaveBeenCalledTimes(2);
 });
@@ -483,6 +506,7 @@ test('from an http page, a regex entry of that user is updated after asking, nev
 	expect(await offerFor(http, store, check)).toEqual({
 		id: ID,
 		kind: 'update',
+		several: true,
 		downgrade: 'regex',
 		host: 'bank.example',
 		user: 'ann@bank.test',
@@ -504,6 +528,7 @@ test('a change form updates the entry of its user, or without a user field the o
 	expect(await offerFor(sender(BANK), store, check)).toEqual({
 		id: ID,
 		kind: 'update',
+		several: true,
 		host: 'bank.example',
 		user: 'ann@bank.test',
 		sent: '',
@@ -530,6 +555,7 @@ test('a change form updates the entry of its user, or without a user field the o
 	expect(await offerFor(sender(BANK), both, check)).toEqual({
 		id: ID,
 		kind: 'update',
+		several: true,
 		host: 'bank.example',
 		user: 'bob@bank.test',
 		sent: 'bob@bank.test',
@@ -545,6 +571,7 @@ test('without a user name and several entries, the entry without one is updated,
 		expect(await offerFor(sender(BANK), store, check), kind).toEqual({
 			id: ID,
 			kind: 'update',
+			several: true,
 			host: 'bank.example',
 			user: '',
 			sent: '',

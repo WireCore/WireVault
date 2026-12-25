@@ -152,6 +152,50 @@ test('connects, unlocks, fills, saves, generates, uses a passkey and locks', asy
 		await press(overlay('menu-item').filter({ hasText: 'gen.test' }));
 		await expect(page.locator('#pass')).toHaveValue(made);
 
+		// The popup on this page (opened beside it: the page stays the
+		// active tab). The page's entry has its own background and turns a
+		// step darker under the pointer; the others light up as it is.
+		const [list] = await Promise.all([
+			context.waitForEvent('page'),
+			popup.evaluate(async (url) => {
+				const [tab] = await chrome.tabs.query({
+					url: '*://gen.test/*',
+				});
+				await chrome.tabs.create({
+					url,
+					active: false,
+					windowId: tab.windowId,
+				});
+			}, popupUrl),
+		]);
+		await expect(list.getByTestId('on-page')).toHaveText('gen.test');
+		const items = list.getByTestId('item');
+		const own = items.filter({ hasText: 'gen.test' });
+		const other = items.filter({ hasText: 'Bank Ann' });
+		const color = (item: Locator) =>
+			item.evaluate((el) => getComputedStyle(el).backgroundColor);
+		const token = (name: string) =>
+			own.evaluate((el, name) => {
+				const probe = document.createElement('div');
+				probe.style.backgroundColor = `var(${name})`;
+				el.append(probe);
+				const value = getComputedStyle(probe).backgroundColor;
+				probe.remove();
+				return value;
+			}, name);
+		const line = await token('--wc-line');
+		const line2 = await token('--wc-line-2');
+		expect(line).not.toBe(line2);
+		await list.mouse.move(0, 0);
+		expect(await color(own)).toBe(line);
+		expect(await color(other)).toBe('rgba(0, 0, 0, 0)');
+		await own.hover();
+		expect(await color(own)).toBe(line2);
+		await other.hover();
+		expect(await color(other)).toBe(line);
+		expect(await color(own)).toBe(line);
+		await list.close();
+
 		// A passkey: registered into a new entry, then signed in with.
 		await page.goto(RP);
 		const status = page.getByTestId('rp-status');

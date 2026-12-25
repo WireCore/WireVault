@@ -14,6 +14,8 @@ const message = {
 	sessionId: 's1',
 	userId: 'u1',
 	server: SERVER,
+	name: 'Ann Example',
+	email: 'ann@example.test',
 };
 
 const event = (data: unknown, origin: string, source: unknown) =>
@@ -90,6 +92,19 @@ test('the background accepts only the exact server origin, from the sender and t
 	const server = 'https://vault.example';
 	const ok = { ...message, server };
 	expect(acceptConnect(ok, server, server)).toEqual({
+		token: 'tok.sig',
+		sessionId: 's1',
+		userId: 'u1',
+		name: 'Ann Example',
+		email: 'ann@example.test',
+	});
+	// The account's name and e-mail only as text; an older server sends
+	// none.
+	expect(
+		acceptConnect({ ...ok, name: { html: 1 }, email: 5 }, server, server)
+	).toEqual({ token: 'tok.sig', sessionId: 's1', userId: 'u1' });
+	const { name: _, email: __, ...bare } = ok;
+	expect(acceptConnect(bare, server, server)).toEqual({
 		token: 'tok.sig',
 		sessionId: 's1',
 		userId: 'u1',

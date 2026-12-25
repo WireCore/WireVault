@@ -16,13 +16,19 @@ export default defineContentScript({
 		const origGet = creds.get.bind(creds);
 		let next = 0;
 
-		// isView, not instanceof: an ArrayBuffer from another frame is of
-		// another realm.
+		// isView and ArrayBuffer's own byteLength getter, not instanceof: an
+		// ArrayBuffer from another frame is of another realm. Anything else
+		// (an array, a number, a look-alike) throws, and the browser answers
+		// with its TypeError. Taken before the page's scripts can replace it.
+		const byteLength = Object.getOwnPropertyDescriptor(
+			ArrayBuffer.prototype,
+			'byteLength'
+		)!.get!;
 		const bytes = (b: BufferSource) =>
 			toB64url(
 				ArrayBuffer.isView(b)
 					? new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
-					: new Uint8Array(b)
+					: new Uint8Array(b, 0, byteLength.call(b) as number)
 			);
 		// The page's timeout in ms, else 5 minutes (setTimeout's maximum at
 		// most).

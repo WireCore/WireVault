@@ -332,10 +332,11 @@
 						<li v-for="e in g.entries" :key="e.id">
 							<button
 								type="button"
-								class="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left hover:bg-line focus-visible:outline-2 focus-visible:outline-fg"
+								class="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left focus-visible:outline-2 focus-visible:outline-fg"
 								:class="
-									g.key === 'page' &&
-									'bg-line hover:bg-line-2'
+									g.key === 'page'
+										? 'bg-line hover:bg-line-2'
+										: 'hover:bg-line'
 								"
 								data-testid="item"
 								@click="show(e.id)"

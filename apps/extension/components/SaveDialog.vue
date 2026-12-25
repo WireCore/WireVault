@@ -18,7 +18,9 @@
 	// shadow root: save the login or update the entry's password. Only the
 	// user's own click (the overlay's click gate) saves. Both questions are
 	// the same size (a page could probe where the dialog covers it, and
-	// learn whether an entry exists for a user name it chose).
+	// learn whether an entry exists for a user name it chose): with several
+	// vaults the update keeps the place of the vault choice, with one
+	// neither has it.
 	const props = defineProps<{ offer: Offer }>();
 	const emit = defineEmits<{
 		save: [vault: string];
@@ -41,6 +43,11 @@
 					label: v.name || t('vault.untitled'),
 				}))
 			: []
+	);
+	const choice = computed(() =>
+		props.offer.kind === 'save'
+			? props.offer.vaults.length > 1
+			: props.offer.several
 	);
 	const error = computed(
 		() =>
@@ -130,8 +137,8 @@
 			<Alert v-if="error" status="danger" data-testid="save-error">{{
 				error
 			}}</Alert>
-			<!-- Its place kept where there is no choice: the same size. -->
-			<div :class="{ invisible: vaults.length < 2 }">
+			<!-- Its place kept in the update: the same size. -->
+			<div v-if="choice" :class="{ invisible: offer.kind !== 'save' }">
 				<Field :label="t('save.vault')">
 					<NativeSelect
 						v-model="vault"

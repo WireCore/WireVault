@@ -103,6 +103,18 @@ const SPLIT = `<form>
 </form>`;
 
 // First: before any overlay was loaded.
+test("only the background's yes loads the overlay: no answer or any other answer shows none", async () => {
+	await page(SPLIT);
+	for (const answer of [undefined, 1, 'true', {}]) {
+		replies['wirevault:menu'] = answer;
+		await focus('user');
+		await focus('pass');
+		expect(menu.show, String(answer)).not.toHaveBeenCalled();
+	}
+	expect(types().filter((t) => t === 'wirevault:menu')).toHaveLength(8);
+	// The yes, asked again: the next test.
+});
+
 test('a page element named wirevaultMenu is no overlay (DOM clobbering)', async () => {
 	await page(SPLIT);
 	globalThis.wirevaultMenu = document.createElement(

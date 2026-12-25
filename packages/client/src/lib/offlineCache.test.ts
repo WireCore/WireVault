@@ -118,6 +118,36 @@ test('a 401 (the session ended) drops the offline copy', async () => {
 	expect(await cache.getValue()).toBeNull();
 });
 
+test('after a 401 no answer still on its way writes the copy again; a call after it does', async () => {
+	let late = (_: Response) => {};
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(
+			(input: string, init?: RequestInit) =>
+				new Promise<Response>((done) => {
+					if (input === SYNC && init?.method === undefined)
+						late = done;
+					else if (input === KEYS)
+						done(Response.json({ code: 'A-NA' }, { status: 401 }));
+					else done(Response.json({}));
+				})
+		)
+	);
+	const sync = cachedFetch(SYNC);
+	await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+	expect((await cachedFetch(KEYS)).status).toBe(401);
+	late(Response.json({ items: ['wv1.old-session'] }));
+	await sync;
+	expect(await cache.getValue()).toBeNull();
+	// The next session's calls keep it again.
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ items: [] }))
+	);
+	await cachedFetch(SYNC);
+	expect(await cache.getValue()).not.toBeNull();
+});
+
 test("cache: 'no-store' asks the server even within 30 s; offline the copy answers", async () => {
 	const fetchMock = vi.fn(async () => Response.json({ n: 1 }));
 	vi.stubGlobal('fetch', fetchMock);

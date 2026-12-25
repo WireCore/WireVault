@@ -12,9 +12,10 @@ const OPTIONS = { childList: true, subtree: true };
 /// Calls `changed` with the document and its open shadow roots 300 ms after
 /// the last change, at the latest 1 s after the first. Shadow roots join as
 /// they come with added elements; the returned function looks at the whole
-/// page again (at the start, and for a focused field no scan found: a
-/// shadow root attached to an element already in the page) and calls
-/// `changed` now.
+/// page again (at the start, and for a focused `field` no scan found: a
+/// shadow root attached to an element already in the page, a field shown by
+/// a style change) and calls `changed` now: for one field once, until the
+/// page changes again.
 export function watchPage(
 	doc: Document,
 	changed: (roots: (Document | ShadowRoot)[]) => void
@@ -22,6 +23,8 @@ export function watchPage(
 	const roots = new Set<Document | ShadowRoot>([doc]);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let first = 0;
+	// The fields a rescan looked at since the last scan.
+	let looked = new WeakSet<Element>();
 	const observer = new MutationObserver((records) => {
 		for (const record of records)
 			for (const node of record.addedNodes)
@@ -44,14 +47,17 @@ export function watchPage(
 	function run() {
 		clearTimeout(timer);
 		first = 0;
+		looked = new WeakSet();
 		for (const root of roots)
 			if (root !== doc && !(root as ShadowRoot).host.isConnected)
 				roots.delete(root);
 		changed([...roots]);
 	}
 	observer.observe(doc.documentElement, OPTIONS);
-	return () => {
+	return (field?: Element) => {
+		if (field && looked.has(field)) return;
 		add(doc.documentElement);
 		run();
+		if (field) looked.add(field);
 	};
 }

@@ -347,13 +347,38 @@ function nearest(el: Field, loose: Field[]) {
 	return el.getRootNode();
 }
 
-// Fields grouped by their `<form>`, or by nearness without one.
+const depth = (node: Node) => {
+	let n = 0;
+	for (let at = node.parentNode; at; at = at.parentNode) n++;
+	return n;
+};
+
+// Fields grouped by their `<form>`, or by nearness without one. A container
+// of loose fields that holds exactly one other such group (the password
+// below a row with the user name and another field) takes it in, innermost
+// first: their nearest common container makes one form. Holding several (a
+// search field above a sign-in and a registration), it keeps apart.
 function group<T>(fields: T[], el: (item: T) => Field) {
 	const loose = fields.map(el).filter((f) => !f.form);
+	const near = new Map(loose.map((f) => [f, nearest(f, loose)]));
+	const containers = [...new Set(near.values())].sort(
+		(a, b) => depth(b) - depth(a)
+	);
+	const takenBy = new Map<Node, Node>();
+	for (const [i, at] of containers.entries()) {
+		const inner = containers
+			.slice(0, i)
+			.filter((c) => !takenBy.has(c) && at.contains(c));
+		if (inner.length === 1) takenBy.set(inner[0], at);
+	}
+	const final = (at: Node): Node => {
+		const by = takenBy.get(at);
+		return by ? final(by) : at;
+	};
 	const groups = new Map<Node, T[]>();
 	for (const item of fields) {
 		const field = el(item);
-		const at = field.form ?? nearest(field, loose);
+		const at = field.form ?? final(near.get(field)!);
 		groups.set(at, [...(groups.get(at) ?? []), item]);
 	}
 	return [...groups.values()];

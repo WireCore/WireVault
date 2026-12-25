@@ -35,6 +35,9 @@ export type Offer = (
 	  }
 	| {
 			kind: 'update';
+			// The user can write to several vaults: the question keeps the
+			// place of the save question's vault choice (the same size).
+			several: boolean;
 			// A regex entry on an http page (it does not say its scheme):
 			// asks again before it updates.
 			downgrade?: 'regex';
@@ -269,6 +272,9 @@ async function decide(
 		user: found.user,
 		sent: found.user,
 	};
+	const vaults = store.vaults
+		.filter((v) => canWrite(store.vaults, v.id))
+		.map(({ id, name }) => ({ id, name }));
 	if (same.length) {
 		// Never an https entry from an http page: there anyone on the
 		// network could send the form. A regex entry asks first.
@@ -287,15 +293,13 @@ async function decide(
 				...shown,
 				user,
 				kind: 'update',
+				several: vaults.length > 1,
 				...(target.c.downgrade ? { downgrade: 'regex' as const } : {}),
 			},
 		};
 	}
 	const vault = targetVault(store.vaults);
 	if (!vault) return drop();
-	const vaults = store.vaults
-		.filter((v) => canWrite(store.vaults, v.id))
-		.map(({ id, name }) => ({ id, name }));
 	return { found, offer: { ...shown, kind: 'save', vaults, vault } };
 }
 
@@ -306,10 +310,10 @@ export const offerFor = async (
 	check: Checks
 ) => (await decide(sender, store, check))?.offer ?? null;
 
-// A save that hangs (no answer from the server) holds its tab so long.
-const WRITE_LIMIT_MS = 30_000;
-// The tabs whose save runs.
-const writing = new Map<number, object>();
+// The tabs whose save runs: held until the save answers or fails (the
+// network gives up on a server that never answers), never released while it
+// may still write.
+const writing = new Set<number>();
 
 /// After the user's trusted click on the question about capture `id`:
 /// saves it into `vault` (if offered, else the default) or updates the
@@ -326,16 +330,10 @@ export function write(
 ): Promise<Offer | null> {
 	const tabId = sender.tab?.id;
 	if (tabId === undefined || writing.has(tabId)) return Promise.resolve(null);
-	const mine = {};
-	writing.set(tabId, mine);
-	const release = () => {
-		if (writing.get(tabId) === mine) writing.delete(tabId);
-	};
-	const limit = setTimeout(release, WRITE_LIMIT_MS);
-	return writeOnce(sender, vault, id, store, check).finally(() => {
-		clearTimeout(limit);
-		release();
-	});
+	writing.add(tabId);
+	return writeOnce(sender, vault, id, store, check).finally(() =>
+		writing.delete(tabId)
+	);
 }
 
 async function writeOnce(

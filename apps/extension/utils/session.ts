@@ -19,10 +19,15 @@ export type Connection = {
 	token: string;
 	sessionId: string;
 	userId: string;
+	// The account (connected through an older server: neither).
+	name?: string;
+	email?: string;
 };
 export type Status = {
 	server: string | null;
 	state: 'disconnected' | 'connected' | 'expired';
+	// The account's name, else its e-mail, where known.
+	name?: string;
 };
 
 export const server = storage.defineItem<string | null>('local:server', {
@@ -126,7 +131,8 @@ export async function status(): Promise<Status> {
 			return { server: origin, state: 'expired' };
 		}
 	}
-	return { server: origin, state: 'connected' };
+	const name = current.name || current.email;
+	return { server: origin, state: 'connected', ...(name && { name }) };
 }
 
 /// Ends the session at the server and forgets everything local: locked, no

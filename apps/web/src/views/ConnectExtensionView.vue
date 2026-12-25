@@ -52,7 +52,8 @@
 				error.value = t('connectExtension.notFound');
 				return;
 			}
-			const { token, sessionId, userId } = await createExtensionSession();
+			const { token, sessionId, userId, name, email } =
+				await createExtensionSession();
 			state.value = 'waiting';
 			const origin = window.location.origin;
 			window.postMessage(
@@ -62,6 +63,8 @@
 					sessionId,
 					userId,
 					server: origin,
+					name,
+					email,
 				},
 				origin
 			);

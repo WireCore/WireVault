@@ -65,6 +65,7 @@ test('save and update questions are the same size: whether an entry exists does 
 		host: 'b',
 		user: 'ann',
 		sent: 'ann',
+		several: false,
 	};
 	const two: Offer = {
 		...offer,
@@ -73,18 +74,24 @@ test('save and update questions are the same size: whether an entry exists does 
 			{ id: 'o', name: 'Org' },
 		],
 	};
-	const shapes = [offer, two, update, { ...update, downgrade: 'regex' }].map(
-		(o) => boxes(mountWith(o as Offer))
+	const shape = (o: Offer) => boxes(mountWith(o));
+	// One vault: neither question has the vault row, nor a gap for it.
+	const one = shape(offer);
+	expect(shape(update)).toEqual(one);
+	expect(shape({ ...update, downgrade: 'regex' })).toEqual(one);
+	expect(mountWith(offer).find('[data-testid="save-vault"]').exists()).toBe(
+		false
 	);
-	for (const shape of shapes.slice(1)) expect(shape).toEqual(shapes[0]);
-	// The vault choice only where there is one.
+	// Several: the save question chooses, the update keeps the row's place.
+	const several = shape(two);
+	expect(several).not.toEqual(one);
+	expect(shape({ ...update, several: true })).toEqual(several);
 	const hidden = (o: Offer) =>
 		!!mountWith(o)
 			.find('[data-testid="save-vault"]')
 			.element.closest('.invisible');
 	expect(hidden(two)).toBe(false);
-	expect(hidden(offer)).toBe(true);
-	expect(hidden(update)).toBe(true);
+	expect(hidden({ ...update, several: true })).toBe(true);
 });
 
 test('an update of a regex entry from an http page asks first, then updates on the next click', async () => {
@@ -95,6 +102,7 @@ test('an update of a regex entry from an http page asks first, then updates on t
 		host: 'bank.example',
 		user: 'ann',
 		sent: 'ann',
+		several: false,
 	});
 	const confirm = () =>
 		dialog.find('[data-testid="save-confirm"]').trigger('click');

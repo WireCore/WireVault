@@ -72,12 +72,19 @@ test('a fresh cookie session opens an extension session; its token works as bear
 	expect(response.statusCode).toBe(201);
 	const created = response.json<Created>();
 	expect(Object.keys(created).sort()).toEqual([
+		'email',
+		'name',
 		'sessionId',
 		'token',
 		'userId',
 	]);
 	// The extension binds the master password unlock to the account.
 	expect(created.userId).toBe(alice.id);
+	// It names the account in its popup; its token cannot ask /api/auth.
+	const user = await prisma.user.findUniqueOrThrow({
+		where: { id: alice.id },
+	});
+	expect(created).toMatchObject({ name: user.name, email: user.email });
 
 	const row = await prisma.session.findUniqueOrThrow({
 		where: { id: created.sessionId },
