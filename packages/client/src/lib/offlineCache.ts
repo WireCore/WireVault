@@ -57,9 +57,13 @@ export function createOfflineCache(
 	} = {}
 ) {
 	let offline = false;
-	// Counts the 401s: a call that began before one writes nothing into the
-	// copy (it would bring back what the ended session dropped).
+	// Counts the ends of a session (a 401, `drop`): a call that began before
+	// one writes nothing into the copy (it would bring back what was dropped).
 	let ended = 0;
+	async function drop() {
+		ended++;
+		await cache.removeValue();
+	}
 	const mark = (value: boolean) => {
 		offline = value;
 		onOffline?.(value);
@@ -77,10 +81,7 @@ export function createOfflineCache(
 		};
 		const response = await viaCopy(input, init, write);
 		// The session ended: its copy (with the password wrap) goes too.
-		if (response.status === 401) {
-			ended++;
-			await cache.removeValue();
-		}
+		if (response.status === 401) await drop();
 		return response;
 	}
 
@@ -141,5 +142,8 @@ export function createOfflineCache(
 		/// Whether the last read came from the copy because the server was
 		/// not reachable.
 		isOffline: () => offline,
+		/// Removes the copy for good (a disconnect): calls still on their way
+		/// do not write it back.
+		drop,
 	};
 }

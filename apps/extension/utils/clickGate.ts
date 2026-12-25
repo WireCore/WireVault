@@ -6,8 +6,9 @@ import { onBeforeUnmount, watch, type Ref } from 'vue';
 // Shrunk below its size, turned, mirrored or skewed (a speck, or a button
 // upside down under a page's own): the computed transform may only move and
 // enlarge the overlay, and so may the separate scale, rotate and translate
-// properties (a move along z, under a parent's perspective, shrinks it).
-// What does not parse counts as altered.
+// properties (a move along z, under a parent's perspective, shrinks it);
+// no motion path (`offset-path`, `offset-rotate`). What does not parse
+// counts as altered.
 function distorts(s: CSSStyleDeclaration) {
 	const off = (x: number) => !(Math.abs(x) <= 1e-6);
 	const below = (x: number) => !(x >= 1 - 1e-6);
@@ -33,11 +34,14 @@ function distorts(s: CSSStyleDeclaration) {
 		values(s.scale).some((x) => below(Number(x))) ||
 		(angle !== undefined && off(parseFloat(angle))) ||
 		(z !== undefined && off(parseFloat(z))) ||
+		(s.offsetPath || 'none') !== 'none' ||
+		!['', 'auto', 'auto 0deg'].includes(s.offsetRotate ?? '') ||
 		below(Number(s.zoom || 1))
 	);
 }
 // Filters on the whole page that keep the overlay readable (Dark Reader,
-// grayscale): not one that blacks, whitens, greys or blurs it out.
+// grayscale): not one that blacks, whitens, greys or blurs it out. Each at
+// most once (on html and body together): a chain of allowed steps would.
 const LEGIBLE = new Map<string, (x: number) => boolean>([
 	['grayscale', () => true],
 	['sepia', () => true],
@@ -48,10 +52,11 @@ const LEGIBLE = new Map<string, (x: number) => boolean>([
 	['contrast', (x) => x >= 0.5 && x <= 2],
 ]);
 function legible(filter: string) {
-	return filter
-		.trim()
-		.split(/\s+(?=[a-z-]+\()/)
-		.every((part) => {
+	const parts = filter.trim().split(/\s+(?=[a-z-]+\()/);
+	const names = new Set(parts.map((part) => /^[a-z-]+/.exec(part)?.[0]));
+	return (
+		names.size === parts.length &&
+		parts.every((part) => {
 			const f = /^([a-z-]+)\(([^()]*)\)$/.exec(part);
 			const ok = f && LEGIBLE.get(f[1]);
 			if (!ok) return false;
@@ -59,7 +64,14 @@ function legible(filter: string) {
 			return ok(
 				arg ? parseFloat(arg) / (arg.endsWith('%') ? 100 : 1) : 1
 			);
-		});
+		})
+	);
+}
+// The page's filters: html's and, for body, both together.
+function pageFilter(el: Element, own: string) {
+	if (el !== document.body) return own;
+	const html = getComputedStyle(document.documentElement).filter;
+	return html === 'none' ? own : `${html} ${own}`;
 }
 // Hides nothing of the overlay: the page can style the host element and
 // its ancestors (or move it) to lure clicks onto an invisible overlay. Only
@@ -71,7 +83,7 @@ function plain(el: Element) {
 	return (
 		s.opacity === '1' &&
 		s.visibility === 'visible' &&
-		(s.filter === 'none' || (page && legible(s.filter))) &&
+		(s.filter === 'none' || (page && legible(pageFilter(el, s.filter)))) &&
 		s.clipPath === 'none' &&
 		s.maskImage === 'none' &&
 		s.mixBlendMode === 'normal' &&

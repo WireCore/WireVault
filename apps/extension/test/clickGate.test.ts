@@ -18,6 +18,8 @@ const PLAIN = {
 	scale: 'none',
 	rotate: 'none',
 	translate: 'none',
+	offsetPath: 'none',
+	offsetRotate: 'auto',
 	zoom: '1',
 };
 let host: HTMLElement;
@@ -103,12 +105,19 @@ test('a filter on the whole page (dark mode, grayscale) is plain view, unless it
 		'invert(1) hue-rotate(180deg)',
 		'grayscale(1)',
 		'brightness(1.1) contrast(0.9) sepia(0.2)',
-	]) {
-		styles.set(document.documentElement, { filter });
-		styles.set(document.body, { filter });
-		wait();
-		expect(click(), filter).toBe(true);
-	}
+	])
+		for (const el of [document.documentElement, document.body]) {
+			styles.clear();
+			styles.set(el, { filter });
+			wait();
+			expect(click(), filter).toBe(true);
+		}
+	// On both: each function still once in all.
+	styles.set(document.documentElement, { filter: 'invert(1)' });
+	styles.set(document.body, { filter: 'hue-rotate(180deg)' });
+	wait();
+	expect(click()).toBe(true);
+	styles.clear();
 	// Not one that makes the overlay unreadable along with the page.
 	for (const filter of [
 		'opacity(0.5)',
@@ -120,11 +129,21 @@ test('a filter on the whole page (dark mode, grayscale) is plain view, unless it
 		'invert(0.5)',
 		'drop-shadow(rgb(0, 0, 0) 0px 0px 0px) brightness(0)',
 		'constructor(1)',
+		// Each allowed alone, chained to black or grey.
+		'brightness(0.5) brightness(0.5) brightness(0.5)',
+		'contrast(0.5) contrast(0.5)',
+		'invert(0.25) invert(0.25)',
+		'invert(1) hue-rotate(180deg) invert(1)',
 	]) {
 		styles.set(document.body, { filter });
 		wait();
 		expect(click(), filter).toBe(false);
 	}
+	// Split over html and body: still a chain.
+	styles.set(document.documentElement, { filter: 'brightness(0.5)' });
+	styles.set(document.body, { filter: 'brightness(0.5)' });
+	wait();
+	expect(click()).toBe(false);
 	styles.clear();
 	// Anywhere else, any filter still hides (brightness(100) whitens it).
 	for (const el of [wrapper, host]) {
@@ -162,6 +181,10 @@ test('shrunk, turned, mirrored or skewed by a transform, scale, rotate, translat
 		{ rotate: '45deg' },
 		{ rotate: 'x 180deg' },
 		{ translate: '0px 0px -500px' },
+		// A motion path moves and turns it like a transform.
+		{ offsetPath: 'path("M 0 0 L 100 100")' },
+		{ offsetRotate: '90deg' },
+		{ offsetRotate: 'auto 45deg' },
 		{ scale: '-1 1' },
 		{ transform: 'matrix(0.5, 0, 0, 0.5, 0, 0)' },
 		{ transform: 'matrix(1, 0, 0, 0.2, 0, 0)' },
@@ -185,6 +208,7 @@ test('shrunk, turned, mirrored or skewed by a transform, scale, rotate, translat
 				'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)',
 		},
 		{ rotate: '0deg' },
+		{ offsetRotate: 'auto 0deg' },
 		{ translate: '40px 400px' },
 		{ translate: '40px 400px 0px' },
 	]) {

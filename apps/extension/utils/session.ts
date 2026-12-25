@@ -5,7 +5,7 @@ import { pagesOf } from './candidates';
 import { acceptConnect, hostPattern } from './connect';
 import { idbItem } from './idb';
 import { unpair } from './desktop';
-import { cache } from './offline';
+import { drop } from './offline';
 import { clearKey } from './unlocked';
 
 /// The extension's connection to a WireVault server: the server origin the
@@ -150,6 +150,6 @@ export async function disconnect() {
 	await connection.removeValue();
 	await server.removeValue();
 	await connecting.removeValue();
-	await cache.removeValue();
+	await drop();
 	await unregisterConnectScript();
 }

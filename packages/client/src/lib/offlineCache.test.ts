@@ -9,7 +9,7 @@ const cache = {
 	removeValue: async () => void (kept = null),
 };
 const resetIdb = () => (kept = null);
-const { cachedFetch, isOffline } = createOfflineCache(cache);
+const { cachedFetch, isOffline, drop } = createOfflineCache(cache);
 
 const SYNC = 'http://localhost:8080/api/v1/sync';
 const KEYS = 'http://localhost:8080/api/v1/keys/me';
@@ -146,6 +146,26 @@ test('after a 401 no answer still on its way writes the copy again; a call after
 	);
 	await cachedFetch(SYNC);
 	expect(await cache.getValue()).not.toBeNull();
+});
+
+test('drop (a disconnect) removes the copy, and a sync still on its way does not write it back', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ items: [] }))
+	);
+	await cachedFetch(KEYS);
+	let late: (answer: Response) => void = () => {};
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() => new Promise<Response>((done) => (late = done)))
+	);
+	const sync = cachedFetch(SYNC);
+	await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+	await drop();
+	expect(await cache.getValue()).toBeNull();
+	late(Response.json({ items: ['wv1.old-session'] }));
+	await sync;
+	expect(await cache.getValue()).toBeNull();
 });
 
 test("cache: 'no-store' asks the server even within 30 s; offline the copy answers", async () => {
