@@ -1,15 +1,17 @@
 <script setup lang="ts">
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Check, Copy } from '@lucide/vue';
 	import {
 		Alert,
 		Badge,
 		Button,
-		CopyButton,
+		IconButton,
 		Dialog,
 		DialogContent,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
+	import { useCopy } from '../../send/useCopy';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import {
@@ -33,6 +35,19 @@
 	const token = ref('');
 	// The command was copied (button or selection): closing needs no question.
 	const copied = ref(false);
+	// Only a successful write counts (a denied clipboard does not).
+	const {
+		state: copyState,
+		status: copyStatus,
+		copy,
+	} = useCopy(() => command.value, {
+		copied: t('orgs.serviceAccounts.copied'),
+		failed: t('orgs.serviceAccounts.copyFailed'),
+	});
+	async function copyCommand() {
+		await copy();
+		if (copyState.value === 'copied') copied.value = true;
+	}
 	const error = ref('');
 	const busy = ref(false);
 	// Set on 403 A-RA: the call runs again after the login password.
@@ -141,12 +156,15 @@
 							@copy="copied = true"
 							>{{ command }}</code
 						>
-						<span @click="copied = true">
-							<CopyButton
-								:value="command"
-								:label="t('orgs.provisioner.copyCommand')"
-							/>
-						</span>
+						<IconButton
+							variant="text"
+							:icon="copyState === 'copied' ? Check : Copy"
+							:label="t('orgs.provisioner.copyCommand')"
+							@click="copyCommand"
+						/>
+						<span class="sr-only" role="status">{{
+							copyStatus
+						}}</span>
 					</div>
 					<p class="m-0 text-sm text-muted">
 						{{ t('orgs.provisioner.tokenHint') }}

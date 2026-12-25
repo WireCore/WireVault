@@ -2129,8 +2129,11 @@ test('revokeItemGrant: a failed sync afterwards is its own error, the revoke wen
 	await items.load();
 	api.revokeItemGrant.mockResolvedValue(undefined);
 	api.sync.mockRejectedValue(apiError('X', 500));
-	await expect(items.revokeItemGrant('a', 'g1')).rejects.toThrow(
-		'REVOKE_SYNC_FAILED'
-	);
+	const failure = (await items
+		.revokeItemGrant('a', 'g1')
+		.catch((e: unknown) => e)) as Error;
+	expect(failure).toMatchObject({ message: 'REVOKE_SYNC_FAILED' });
+	// The original error stays reachable: mobile tells "offline" from it.
+	expect(failure.cause).toMatchObject({ status: 500 });
 	expect(api.revokeItemGrant).toHaveBeenCalledWith('a', 'g1');
 });

@@ -163,8 +163,8 @@
 		run(async () => {
 			await proven(() => revokeGrant(props.vaultId, g.id));
 			// Removed: a failed sync is its own message, not a failed removal.
-			await items.load().catch(() => {
-				throw new Error('REVOKE_SYNC_FAILED');
+			await items.load().catch((cause: unknown) => {
+				throw new Error('REVOKE_SYNC_FAILED', { cause });
 			});
 		});
 </script>
