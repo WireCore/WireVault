@@ -263,11 +263,13 @@ fn apply(item: &mut Item, changes: Vec<Change>) -> Result<(), Error> {
                             })
                     })
                     .collect();
-                let (s, f) = reference::pick("field", &name, candidates).map_err(|e| match e {
-                    Error::NotFound(m) if m.starts_with("not_found") => {
-                        Error::NotFound(format!("{m}; add a field with {name}:<type>=<value>"))
+                let (s, f) = reference::pick("field", &name, candidates).map_err(|e| {
+                    match Error::from(e) {
+                        Error::NotFound(m) if m.starts_with("not_found") => {
+                            Error::NotFound(format!("{m}; add a field with {name}:<type>=<value>"))
+                        }
+                        other => other,
                     }
-                    other => other,
                 })?;
                 &mut item.sections[s].fields[f]
             }

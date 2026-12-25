@@ -107,6 +107,50 @@ fn an_expired_or_revoked_token_is_3_with_nothing_on_stdout() {
 }
 
 #[test]
+fn status_asks_the_server_whether_the_token_holds() {
+    for (server, code, line) in [
+        (Server::Live, 0, "token: valid\n"),
+        (Server::Expired, 3, "token: not accepted\n"),
+        (Server::RevokedLater, 3, "token: not accepted\n"),
+    ] {
+        let (origin, seen) = stub(server);
+        let home = home("status");
+        let out = Command::new(env!("CARGO_BIN_EXE_wirevault"))
+            .arg("status")
+            .env("XDG_CONFIG_HOME", &home)
+            .env("XDG_RUNTIME_DIR", &home)
+            .env("WIREVAULT_TOKEN", token())
+            .env("WIREVAULT_SERVER", &origin)
+            .env_remove("WIREVAULT_SESSION")
+            .env_remove("WIREVAULT_INSECURE_HTTP")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .output()
+            .unwrap();
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert_eq!(out.status.code(), Some(code), "{server:?}: {stderr}");
+        assert!(stdout.ends_with(line), "{server:?}: {stdout}");
+        assert!(!stdout.contains(&token()) && !stderr.contains(&token()));
+        let routes: Vec<_> = requests(&seen)
+            .iter()
+            .map(|r| r.splitn(3, ' ').take(2).collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(
+            routes[0], "POST /api/v1/service/token-session",
+            "{server:?}"
+        );
+        if !matches!(server, Server::Expired) {
+            assert_eq!(
+                routes[1..],
+                ["GET /api/v1/keys/me", "DELETE /api/v1/sessions/sess-1"]
+            );
+        }
+    }
+}
+
+#[test]
 fn a_rate_limited_sign_in_is_tried_once_more_after_retry_after() {
     let (origin, seen) = stub(Server::LimitedOnce);
     let home = home("limited-once");

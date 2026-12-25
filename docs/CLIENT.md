@@ -2901,10 +2901,12 @@ session.
   desktop app that is not reachable or has the integration off is exit
   code 3 ("start the desktop app and turn on its desktop integration (Settings)"), a locked one
   exit code 4 ("unlock the WireVault desktop app"), the token mode without
-  `WIREVAULT_TOKEN` exit code 2. `wirevault status` names the mode and
-  sends no request to a server: in the desktop mode the app's account, in
-  the token mode the server from `WIREVAULT_SERVER`, standalone the server,
-  signed in, locked or unlocked.
+  `WIREVAULT_TOKEN` exit code 2. `wirevault status` names the mode: in the
+  desktop mode the app's account; in the token mode the server from
+  `WIREVAULT_SERVER` and whether the token holds (it signs in, asks
+  `GET /keys/me` and ends the session; `token: not accepted` is exit code
+  3); standalone, without a request to the server, the server, signed in,
+  locked or unlocked.
 - **Desktop mode**: the CLI asks the app over the socket (client in
   `desktop_ipc::client`): `hello`, `list` (approved in the app), resolves the
   reference against the refs as below (an org by id or name, the id
@@ -3199,7 +3201,8 @@ edit` and `delete` refuse the vault `shared`). A service account never
     - **Protocol:** JSON-RPC 2.0, one message per line; protocol version
       `2025-06-18` (the version the spike validated; every `initialize` is
       answered with it). Methods `initialize`, `ping`, `tools/list`,
-      `tools/call`; notifications get no answer. Errors: `-32700` for a line
+      `tools/call`; notifications get no answer, nor does an answer of the
+      client (also one with `id: null`). Errors: `-32700` for a line
       that is no JSON, `-32600` for JSON that is no request, `-32601` for an
       unknown method, `-32602` for an unknown tool or arguments that do not
       fit; the server keeps running. stdout carries only answers, notes go to
@@ -3237,8 +3240,8 @@ id>`), so they never become ambiguous. Titles and labels come back as
       and its stdout and stderr masked as in `run` (and those two variables'
       values too). It returns the exit code, the masked output (each stream
       up to 1 MiB, the rest dropped with a note) and notes. After the
-      timeout the command is killed (on Unix with its process group, on
-      Windows only the command itself); output a process it left running
+      timeout the command is killed with what it started (on Unix its
+      process group, on Windows its job object); output a process it left running
       still holds is waited for 2 s.
     - **`inject_file`** (`template`, `output`: absolute paths; `force`) is
       `inject -i <template> -o <output>`: 0600, written whole or not at
@@ -3571,7 +3574,9 @@ ignored:
   `totp`, `reference`, `date`, `monthYear`, `boolean`, `select`, `address`,
   `sshKey`): a `passkey` (a passkey's private key never leaves the app) and
   a type a later version brings are `unsupported`; the app's frontend names
-  the field's type with the value, and Rust checks it.
+  the field's type with the value, and Rust checks it and the value's form
+  (a `totp` value must be 6 to 8 digits, an `sshKey` value an OpenSSH public
+  key or empty; else `unsupported`).
   An `sshKey` gives its public key only (`ssh-ed25519 AAAA…`), not the
   private key. A `totp` gives its current code (`"123456"`, computed when the
   answer goes out), never the `otpauth` secret; one without a valid secret is
@@ -3585,7 +3590,7 @@ Errors:
 | `locked`      | `list` or `read` while the vault is locked or no account is connected: at once, without a dialog or the window coming forward. Poll `hello` and ask the user to unlock. Also when the vault locks while a request waits.                                                                         |
 | `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or the request outlived its unlock: another account was connected, or the vault locked and unlocked, while it waited or showed; then with `"reason": "account_changed"`, not the user's refusal. |
 | `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                                                                                                   |
-| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, or an op's fields missing or of the wrong type.                                                                                                                                                                  |
+| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, an op's fields missing or of the wrong type, or an empty `purpose`.                                                                                                                                              |
 | `unsupported` | `v` is not 1 (also missing), an unknown `op`, a `passkey` field, or (after the approval) a `totp` field without a valid secret or a field type `read` does not hand out.                                                                                                                         |
 
 Checked in this order: JSON object with `id`, then `v` and `op`, then the op's

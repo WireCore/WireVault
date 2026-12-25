@@ -6,11 +6,11 @@
 //! carries nothing but answers; notes go to stderr. Methods: `initialize`
 //! (answered with [`PROTOCOL`], the version the spike validated), `ping`,
 //! `tools/list`, `tools/call`. Notifications (no `id`) get no answer, an
-//! answer of the client is ignored. A line that is no JSON is `-32700`;
-//! JSON that is no request, an `id` that is no string or number, and a line
-//! over 1 MiB (skipped) are `-32600`; an unknown method `-32601`, an unknown
-//! tool or bad arguments `-32602`; the server keeps running. Requests are
-//! answered one after another.
+//! answer of the client (`id` null too) is ignored. A line that is no JSON
+//! is `-32700`; JSON that is no request, an `id` that is no string or
+//! number, and a line over 1 MiB (skipped) are `-32600`; an unknown method
+//! `-32601`, an unknown tool or bad arguments `-32602`; the server keeps
+//! running. Requests are answered one after another.
 
 mod audit;
 mod tools;
@@ -18,6 +18,7 @@ mod tools;
 use std::io::{self, BufRead, Read, Write};
 
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use crate::api::Error;
 use crate::mode::Mode;
@@ -79,9 +80,13 @@ impl Server {
             return Some(failed(Value::Null, INVALID_REQUEST, "not a request".into()));
         };
         let id = object.get("id").cloned();
+        // An answer of the client: this server asks nothing. Its `id` is
+        // null when it answers a line it could not read (JSON-RPC 2.0).
+        let answer = object.get("method").and_then(Value::as_str).is_none()
+            && (object.contains_key("result") || object.contains_key("error"));
         if id
             .as_ref()
-            .is_some_and(|id| !id.is_string() && !id.is_number())
+            .is_some_and(|id| !(id.is_string() || id.is_number() || answer && id.is_null()))
         {
             return Some(failed(
                 Value::Null,
@@ -89,11 +94,10 @@ impl Server {
                 "an id is a string or a number".into(),
             ));
         }
+        if answer {
+            return None;
+        }
         let Some(method) = object.get("method").and_then(Value::as_str) else {
-            // An answer of the client: this server asks nothing.
-            if object.contains_key("result") || object.contains_key("error") {
-                return None;
-            }
             return Some(failed(
                 id.unwrap_or(Value::Null),
                 INVALID_REQUEST,
@@ -170,10 +174,12 @@ pub fn serve(
         } else {
             server.handle(&line)
         };
-        if let Some(answer) = answer {
-            let mut text = serde_json::to_vec(&answer).expect("an answer serializes");
-            text.push(b'\n');
+        if let Some(mut answer) = answer {
+            // `reveal_secret` answers with a value: both copies are wiped.
+            let text = Zeroizing::new(serde_json::to_vec(&answer).expect("an answer serializes"));
+            crate::read::wipe(&mut answer);
             output.write_all(&text)?;
+            output.write_all(b"\n")?;
             output.flush()?;
         }
     }
@@ -268,6 +274,9 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
             r#"{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}"#,
             r#"{"jsonrpc":"2.0","id":[1],"method":"ping"}"#,
+            // The client's answers to a line it could not read: dropped.
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"result":{}}"#,
             r#"{"jsonrpc":"2.0","id":10,"method":"ping"}"#,
         ]);
         let codes: Vec<(Value, i64)> = answers

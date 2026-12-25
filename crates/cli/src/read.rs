@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use wirevault_core::item::Field;
 use wirevault_core::totp;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::api::Error;
 use crate::config::Config;
@@ -73,11 +73,27 @@ pub fn read_all(
                 .iter()
                 .map(|(label, reference)| {
                     reference::resolve(&view, reference)
-                        .and_then(|field| value_of(&field, reference.totp, reveal_private, now))
+                        .and_then(|mut field| {
+                            let value = value_of(&field, reference.totp, reveal_private, now);
+                            if let Some(v) = field.value.as_mut() {
+                                wipe(v);
+                            }
+                            value
+                        })
                         .map_err(|e| e.about(label))
                 })
                 .collect()
         }
+    }
+}
+
+/// Zeroes every string in `value`: a copy of a value read, before it drops.
+pub fn wipe(value: &mut Value) {
+    match value {
+        Value::String(s) => s.zeroize(),
+        Value::Array(items) => items.iter_mut().for_each(wipe),
+        Value::Object(fields) => fields.values_mut().for_each(wipe),
+        _ => {}
     }
 }
 

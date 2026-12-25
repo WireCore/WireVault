@@ -304,7 +304,7 @@ fn run(server: &Server, config: &Config, tool: Tool, log: &mut Log) -> Result<Va
             let meta = match source()? {
                 Source::Desktop(mut attached) => {
                     let refs = attached.list()?;
-                    Meta::of_ref(reference::resolve_ref_item(&refs, &parsed)?)
+                    Meta::of_ref(desktop_ipc::resolve_item(&refs, &parsed)?)
                 }
                 Source::Vaults(view, _session) => {
                     let (id, item) = reference::resolve_item(&view, &parsed)?;
@@ -342,6 +342,8 @@ fn run(server: &Server, config: &Config, tool: Tool, log: &mut Log) -> Result<Va
                 Some(&template),
                 Some(&output),
                 force,
+                // Never a private key for an assistant.
+                false,
                 server.insecure_http,
                 server.forced,
             )?;
@@ -458,7 +460,7 @@ fn values(
                     let text = o["reference"].as_str().ok_or_else(|| {
                         Error::Config(format!("{name}: a reference is a wv:// string"))
                     })?;
-                    let parsed = Reference::parse(text).map_err(|e| e.about(&name))?;
+                    let parsed = Reference::parse(text).map_err(|e| Error::from(e).about(&name))?;
                     log.references.push(text.to_owned());
                     let field = reference::resolve(view, &parsed).map_err(|e| e.about(&name))?;
                     let value = read::value_of(&field, parsed.totp, false, now)?;
@@ -646,7 +648,7 @@ fn run_with_secrets(
         if name.is_empty() || name.contains(['=', '\0']) {
             return Err(Error::Config(format!("{name:?} is not a variable name")));
         }
-        let parsed = Reference::parse(&text).map_err(|e| e.about(&name))?;
+        let parsed = Reference::parse(&text).map_err(|e| Error::from(e).about(&name))?;
         log.references.push(text);
         references.push((name, parsed));
     }
@@ -769,10 +771,13 @@ fn execute(mut command: Command, masker: Masker, timeout: Duration) -> io::Resul
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Its own process group: a timeout kills what it started, too.
+    // Its own process group (Windows: a job object): a timeout kills what
+    // it started, too.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn()?;
+    #[cfg(windows)]
+    let job = job::holding(&child);
     let masker = Arc::new(masker);
     let (out, err) = (Sink::default(), Sink::default());
     let (done, finished) = mpsc::channel();
@@ -791,6 +796,10 @@ fn execute(mut command: Command, masker: Masker, timeout: Duration) -> io::Resul
             break Some(status);
         }
         if Instant::now() >= deadline {
+            #[cfg(windows)]
+            if let Some(job) = &job {
+                job::terminate(job);
+            }
             kill(&mut child);
             let _ = child.wait();
             break None;
@@ -814,9 +823,7 @@ fn execute(mut command: Command, masker: Masker, timeout: Duration) -> io::Resul
     })
 }
 
-/// shortcut: on Windows only the command itself is killed, not what it
-/// started; upgrade to a job object if a timed-out command's children
-/// matter there.
+/// The command's process group (Unix) and the command itself.
 fn kill(child: &mut Child) {
     #[cfg(unix)]
     {
@@ -825,6 +832,48 @@ fn kill(child: &mut Child) {
         let _ = killpg(Pid::from_raw(child.id() as i32), Signal::SIGKILL);
     }
     let _ = child.kill();
+}
+
+/// A job object around the command, so that a timeout ends every process
+/// it started on Windows too.
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::process::Child;
+
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+    };
+
+    /// A new job holding `child`; `None` if Windows refuses (then only the
+    /// command is killed).
+    ///
+    /// shortcut: assigned right after the spawn, so a process the command
+    /// starts in those microseconds is not in the job; upgrade to a
+    /// suspended start if that ever matters.
+    pub fn holding(child: &Child) -> Option<OwnedHandle> {
+        // SAFETY: no attributes and no name; a non-null result is a new
+        // handle owned from here on.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return None;
+        }
+        // SAFETY: `job` is the open handle just created, owned by nothing else.
+        let job = unsafe { OwnedHandle::from_raw_handle(job) };
+        // SAFETY: both handles are open for the call.
+        let assigned =
+            unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
+        (assigned != 0).then_some(job)
+    }
+
+    /// Ends every process in `job`.
+    pub fn terminate(job: &OwnedHandle) {
+        // SAFETY: the handle is open; a failure leaves `kill` to end the
+        // command.
+        unsafe {
+            TerminateJobObject(job.as_raw_handle(), 1);
+        }
+    }
 }
 
 #[cfg(test)]

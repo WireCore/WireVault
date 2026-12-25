@@ -141,6 +141,9 @@ enum Command {
         /// Hands the command the terminal: its output is not masked.
         #[arg(long)]
         no_masking: bool,
+        /// For an SSH key: the private key instead of the public key.
+        #[arg(long)]
+        reveal_private: bool,
         /// The command and its arguments, after `--`.
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<OsString>,
@@ -157,6 +160,9 @@ enum Command {
         /// Replaces an existing output file.
         #[arg(long, requires = "output")]
         force: bool,
+        /// For an SSH key: the private key instead of the public key.
+        #[arg(long)]
+        reveal_private: bool,
     },
     /// Lists, shows, creates, changes or deletes items.
     #[command(subcommand)]
@@ -369,6 +375,7 @@ fn main() -> ExitCode {
         Command::Run {
             env_file,
             no_masking,
+            reveal_private,
             command,
         } => {
             let code = Config::load().and_then(|config| {
@@ -376,6 +383,7 @@ fn main() -> ExitCode {
                     &config,
                     &env_file,
                     !no_masking,
+                    reveal_private,
                     &command,
                     cli.insecure_http,
                     cli.mode,
@@ -421,11 +429,13 @@ fn standalone(command: Command, insecure_http: bool, mode: Option<Mode>) -> Resu
             input,
             output,
             force,
+            reveal_private,
         } => inject::inject(
             &config,
             input.as_deref(),
             output.as_deref(),
             force,
+            reveal_private,
             insecure_http,
             mode,
         ),

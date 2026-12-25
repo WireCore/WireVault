@@ -4,7 +4,8 @@
 //! A variable is a reference when its whole value is a `wv://` reference:
 //! in the current environment, or in an env file (`KEY=value` lines, `#`
 //! comments, an optional `export `, one pair of quotes stripped; a file's
-//! value wins over the environment's). Every reference is resolved before
+//! value wins over the environment's, on Windows also over a variable whose
+//! name differs only in case). Every reference is resolved before
 //! the command starts; one that fails ends `run` with its exit code and
 //! the command never starts.
 //!
@@ -36,18 +37,19 @@ pub fn run(
     config: &Config,
     env_files: &[PathBuf],
     masking: bool,
+    reveal_private: bool,
     command: &[OsString],
     insecure_http: bool,
     forced: Option<Mode>,
 ) -> Result<i32, Error> {
-    let mut vars: Vec<(String, String)> = std::env::vars_os()
+    let mut vars: Vec<(String, Zeroizing<String>)> = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
         .filter(|(_, v)| v.starts_with(SCHEME))
+        .map(|(k, v)| (k, Zeroizing::new(v)))
         .collect();
     for path in env_files {
         for (key, value) in env_file(path)? {
-            vars.retain(|(k, _)| *k != key);
-            vars.push((key, value));
+            set_var(&mut vars, key, value, cfg!(windows));
         }
     }
     let mut env = Vec::new();
@@ -56,10 +58,10 @@ pub fn run(
         if value.starts_with(SCHEME) {
             references.push((
                 key.clone(),
-                Reference::parse(&value).map_err(|e| e.about(&key))?,
+                Reference::parse(&value).map_err(|e| Error::from(e).about(&key))?,
             ));
         } else {
-            env.push((key, Zeroizing::new(value)));
+            env.push((key, value));
         }
     }
     let values = if references.is_empty() {
@@ -68,7 +70,7 @@ pub fn run(
         read::read_all(
             read::source(config, insecure_http, forced)?,
             &references,
-            false,
+            reveal_private,
         )?
     };
 
@@ -129,11 +131,10 @@ pub fn run(
 /// without, it inherits them. stdin is what `command` sets, by default
 /// inherited (an MCP server sets its own, never its stdio stream).
 ///
-/// `forward_signals`: on Unix, SIGINT and SIGTERM are blocked in the
-/// calling thread once the command runs (a child inherits a blocked mask,
-/// so not before), and so in the threads it starts later, and forwarded to
-/// the command; a SIGINT only when it cannot have come from the terminal,
-/// which sends it to the command itself. On Windows Ctrl-C reaches the command
+/// `forward_signals`: on Unix, SIGINT and SIGTERM are caught once the
+/// command runs and forwarded to it; a SIGINT only when a process sent it
+/// or it cannot have come from the terminal, which sends a Ctrl-C to the
+/// command itself. On Windows Ctrl-C reaches the command
 /// through the shared console and is ignored here, so the masking goes on
 /// until the command ends. Meant for a process that ends with the command.
 pub fn run_with(
@@ -175,9 +176,28 @@ pub fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
+/// `key` set to `value` in `vars`, in place of an earlier pair of that key.
+/// `ignore_case`: keys that differ only in case are one (Windows).
+fn set_var(
+    vars: &mut Vec<(String, Zeroizing<String>)>,
+    key: String,
+    value: Zeroizing<String>,
+    ignore_case: bool,
+) {
+    let upper = key.to_uppercase();
+    vars.retain(|(k, _)| {
+        if ignore_case {
+            k.to_uppercase() != upper
+        } else {
+            *k != key
+        }
+    });
+    vars.push((key, value));
+}
+
 /// The pairs of an env file. A malformed line is a usage error naming the
 /// file and line, never its content.
-fn env_file(path: &Path) -> Result<Vec<(String, String)>, Error> {
+fn env_file(path: &Path) -> Result<Vec<(String, Zeroizing<String>)>, Error> {
     let text = Zeroizing::new(
         std::fs::read_to_string(path)
             .map_err(|e| Error::Config(format!("cannot read {}: {}", path.display(), e.kind())))?,
@@ -191,7 +211,7 @@ fn env_file(path: &Path) -> Result<Vec<(String, String)>, Error> {
 }
 
 /// `KEY=value` per line; `Err(line number)` for one that is not.
-fn parse_env(text: &str) -> Result<Vec<(String, String)>, usize> {
+fn parse_env(text: &str) -> Result<Vec<(String, Zeroizing<String>)>, usize> {
     let mut pairs = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -209,45 +229,42 @@ fn parse_env(text: &str) -> Result<Vec<(String, String)>, usize> {
             .iter()
             .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
             .unwrap_or(value);
-        pairs.push((key.to_owned(), value.to_owned()));
+        pairs.push((key.to_owned(), Zeroizing::new(value.to_owned())));
     }
     Ok(pairs)
 }
 
 #[cfg(unix)]
 mod signals {
-    use nix::sys::signal::{SigSet, Signal, kill};
+    use nix::sys::signal::{Signal, kill};
     use nix::unistd::{Pid, getpgrp, tcgetpgrp};
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    use signal_hook::iterator::SignalsInfo;
+    use signal_hook::iterator::exfiltrator::WithOrigin;
 
-    fn set() -> SigSet {
-        let mut set = SigSet::empty();
-        set.add(Signal::SIGINT);
-        set.add(Signal::SIGTERM);
-        set
-    }
-
-    /// Blocks the signals here and starts a thread that waits for them and
-    /// sends them on to `child`. If they cannot be blocked, nothing is
-    /// forwarded: the command runs on regardless.
+    /// Catches SIGINT and SIGTERM from here on and sends them on to `child`
+    /// from a thread. If they cannot be caught, nothing is forwarded: the
+    /// command runs on regardless.
     ///
-    /// shortcut: blocked only after the spawn, because std (1.96) hands the
-    /// child the caller's signal mask (a child of a thread with SIGINT and
-    /// SIGTERM blocked showed `SigBlk: 0000000000004002`); a signal in the
-    /// microseconds between spawn and block ends `wirevault` without being
-    /// forwarded. Upgrade when a spawn can reset the child's mask without
-    /// `unsafe` (`pre_exec`).
+    /// shortcut: caught only after the spawn, because the handler is
+    /// installed with the child's pid; a signal in the microseconds between
+    /// spawn and handler ends `wirevault` without being forwarded. Upgrade
+    /// by installing it before the spawn if that ever matters.
     pub fn forward(child: u32) {
-        if set().thread_block().is_err() {
+        let Ok(mut signals) = SignalsInfo::<WithOrigin>::new([SIGINT, SIGTERM]) else {
             return;
-        }
+        };
         let pid = Pid::from_raw(child as i32);
         std::thread::spawn(move || {
-            let set = set();
-            while let Ok(signal) = set.wait() {
-                if signal == Signal::SIGINT && from_terminal() {
+            for origin in signals.forever() {
+                // A Ctrl-C of the terminal has no sending process and
+                // reaches the command itself; a `kill` reaches only us.
+                if origin.signal == SIGINT && origin.process.is_none() && from_terminal() {
                     continue;
                 }
-                let _ = kill(pid, signal);
+                if let Ok(signal) = Signal::try_from(origin.signal) {
+                    let _ = kill(pid, signal);
+                }
             }
         });
     }
@@ -287,11 +304,28 @@ mod tests {
                 ("C", ""),
                 ("D", "'unbalanced\""),
             ]
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .map(|(k, v)| (k.to_owned(), Zeroizing::new(v.to_owned())))
         );
         assert_eq!(parse_env("A=1\nhunter2\n"), Err(2));
         assert_eq!(parse_env("=x"), Err(1));
         assert_eq!(parse_env("A B=x"), Err(1));
+    }
+
+    #[test]
+    fn keys_that_differ_only_in_case_are_one_where_the_system_ignores_case() {
+        let pair = |k: &str, v: &str| (k.to_owned(), Zeroizing::new(v.to_owned()));
+        let start = || vec![pair("Db", "wv://CI/Prod DB/password"), pair("A", "1")];
+        let mut vars = start();
+        set_var(&mut vars, "DB".into(), Zeroizing::new("plain".into()), true);
+        assert_eq!(vars, [pair("A", "1"), pair("DB", "plain")]);
+        let mut vars = start();
+        set_var(
+            &mut vars,
+            "DB".into(),
+            Zeroizing::new("plain".into()),
+            false,
+        );
+        assert_eq!(vars, [start(), vec![pair("DB", "plain")]].concat());
     }
 
     #[cfg(unix)]

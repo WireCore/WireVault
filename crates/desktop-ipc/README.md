@@ -38,6 +38,8 @@ The snippet is illustrative; the compiled copy is the crate's rustdoc test.
   see the rustdoc (`cargo doc -p desktop-ipc --open`).
 - `Hello`, `Error`, `ErrorCode`, `Ref` and `FieldRef` are
   `#[non_exhaustive]`: match with a wildcard arm.
+- `resolve` finds the item and field of a `wv://` reference
+  (`reference::Reference`) in a `list`, by the CLI's rules.
 - `examples/read_profile_password.rs` reads the value of a `wv://` reference:
   `cargo run -p desktop-ipc --example read_profile_password -- wv://Vault/Item/password`
 - Integration guide for WireTerm: [docs/wireterm.md](../../docs/wireterm.md).

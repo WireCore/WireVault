@@ -17,8 +17,10 @@
 //!   while the vault locked (and unlocked again) or another account was
 //!   connected is `locked` or `denied` (`AccountChanged`), never asked
 //!   again.
-//! - `read` hands out a value only of a field type in [`READABLE`]: a
-//!   `passkey` or a type this version does not know is `unsupported`.
+//! - `read` hands out a value only of a field type in [`READABLE`] and in
+//!   that type's form ([`in_form`]): a `passkey`, a type this version does
+//!   not know, or a `totp` or `sshKey` value that is not a code or a public
+//!   key is `unsupported`.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -54,6 +56,17 @@ const READABLE: [&str; 15] = [
     "address",
     "sshKey",
 ];
+
+/// Whether `value` has the form `read` hands out for `kind`: a `totp` its
+/// current code (6 to 8 digits), an `sshKey` its OpenSSH public key (or
+/// nothing); never the secret behind them, should the frontend send it.
+fn in_form(kind: &str, value: &str) -> bool {
+    match kind {
+        "totp" => (6..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit()),
+        "sshKey" => value.is_empty() || wirevault_core::ssh::agent_public_blob(value).is_ok(),
+        _ => true,
+    }
+}
 
 /// What the socket needs of the app: its window, and the keyring for the
 /// pairing key of the extension's ops.
@@ -109,7 +122,9 @@ pub async fn handle(
             kind,
             ..
         } if read => match kind {
-            Some(kind) if READABLE.contains(&kind.as_str()) => Ok(Reply::Read { value }),
+            Some(kind) if READABLE.contains(&kind.as_str()) && in_form(&kind, &value) => {
+                Ok(Reply::Read { value })
+            }
             _ => Err(ErrorCode::Unsupported),
         },
         _ => Err(ErrorCode::Denied),
@@ -414,23 +429,44 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn read_hands_out_only_known_field_types() {
+    async fn read_hands_out_only_known_field_types_in_their_form() {
+        const PUBLIC: &str = "ssh-ed25519 \
+            AAAAC3NzaC1lZDI1NTE5AAAAIONc50ltj9f9vdxjumloR5lity09xHGKJuDPTy37mpyr deploy";
         let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
-        for (kind, want) in [
-            (Some("concealed"), true),
-            (Some("totp"), true),
-            (Some("sshKey"), true),
-            (Some("address"), true),
-            (Some("passkey"), false),
-            (Some("x-later"), false),
-            (Some(""), false),
-            (None, false),
+        for (kind, text, want) in [
+            (Some("concealed"), "v", true),
+            (Some("address"), "v", true),
+            (Some("totp"), "123456", true),
+            (Some("totp"), "12345678", true),
+            (Some("sshKey"), PUBLIC, true),
+            // An SSH key without a public key.
+            (Some("sshKey"), "", true),
+            // A frontend that would hand out the secret behind a code or a
+            // public key.
+            (Some("totp"), "JBSWY3DPEHPK3PXP", false),
+            (
+                Some("totp"),
+                "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP",
+                false,
+            ),
+            (Some("totp"), "12345", false),
+            (Some("totp"), "123456789", false),
+            (
+                Some("sshKey"),
+                "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END OPENSSH PRIVATE KEY-----\n",
+                false,
+            ),
+            (Some("sshKey"), "ssh-ed25519 not-base64", false),
+            (Some("passkey"), "v", false),
+            (Some("x-later"), "v", false),
+            (Some(""), "v", false),
+            (None, "v", false),
         ] {
             let task = read(&ipc, &fake, "i");
             settle().await;
             let answer = Answer {
                 kind: kind.map(str::to_owned),
-                ..value("v")
+                ..value(text)
             };
             ipc.answer(fake.asked().last().unwrap().request_id, answer);
             let got = task.await.unwrap();
@@ -438,12 +474,12 @@ pub(crate) mod tests {
                 assert_eq!(
                     got,
                     Ok(Reply::Read {
-                        value: "v".to_string().into()
+                        value: text.to_string().into()
                     }),
-                    "{kind:?}"
+                    "{kind:?} {text:?}"
                 );
             } else {
-                assert_eq!(got, Err(ErrorCode::Unsupported), "{kind:?}");
+                assert_eq!(got, Err(ErrorCode::Unsupported), "{kind:?} {text:?}");
             }
         }
     }

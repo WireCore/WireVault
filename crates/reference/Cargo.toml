@@ -1,0 +1,12 @@
+[package]
+name = "wirevault-reference"
+version = "0.1.0"
+description = "Parses wv:// references and picks what a part names, by the rules the CLI and the desktop socket's clients share."
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish = false
+
+# Platform neutral and without dependencies: the CLI resolves against its
+# opened vaults, `desktop-ipc` against the desktop app's `list`.
+[dependencies]

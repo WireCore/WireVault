@@ -81,6 +81,17 @@ impl From<ConfigError> for Error {
     }
 }
 
+/// A malformed reference is a usage error (exit code 2), none or several
+/// matches exit code 5.
+impl From<wirevault_reference::Error> for Error {
+    fn from(error: wirevault_reference::Error) -> Self {
+        match error {
+            wirevault_reference::Error::Usage(message) => Error::Config(message),
+            wirevault_reference::Error::NotFound(message) => Error::NotFound(message),
+        }
+    }
+}
+
 /// The exit code an error ends the provisioner with; `None` keeps it running.
 pub fn exit_code(error: &Error) -> Option<u8> {
     match error {

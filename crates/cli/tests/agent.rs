@@ -511,6 +511,36 @@ fn a_revoked_token_refuses_the_next_signature_and_ends_the_agent() {
 }
 
 #[test]
+fn a_session_displaced_by_newer_sign_ins_is_renewed_once_with_the_token() {
+    let (origin, seen) = stub(Server::Displaced);
+    let home = home("agent-displaced");
+    let mut agent = Agent::start(token_agent(&home, &origin, &["--key", "wv://CI/Deploy"]));
+    let blob = agent_public_blob(PUBLIC_KEY).unwrap();
+    let mut client = agent.connect();
+    let answer = roundtrip(&mut client, &sign_request(&blob, b"data", 0));
+    assert_eq!(answer[0], 14);
+    assert!(agent_verify(&blob, b"data", &answer[5..]));
+
+    kill(Pid::from_raw(agent.child.id() as i32), Signal::SIGTERM).unwrap();
+    let (code, stderr) = agent.ended(Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        requests(&seen),
+        [
+            "POST /api/v1/service/token-session",
+            "GET /api/v1/sync",
+            // Displaced: one sign-in more, the new session checked, the
+            // old one ended.
+            "GET /api/v1/keys/me",
+            "POST /api/v1/service/token-session",
+            "GET /api/v1/keys/me",
+            "DELETE /api/v1/sessions/sess-1",
+            "DELETE /api/v1/sessions/sess-1"
+        ]
+    );
+}
+
+#[test]
 fn a_key_that_does_not_resolve_ends_it_with_its_code_and_nothing_listens() {
     let (origin, _seen) = stub(Server::Live);
     let home = home("agent-refs");

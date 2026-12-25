@@ -24,9 +24,17 @@
 //!
 //! A request line is at most [`MAX_LINE`] bytes. Answers can be longer (a
 //! large `list`).
+//!
+//! [`resolve`] finds the item and field a `wv://` reference names in a
+//! `list`, by the CLI's rules.
 
 #[warn(missing_docs)]
 pub mod client;
+mod resolve;
+
+pub use resolve::{resolve, resolve_item};
+/// `wv://` references and the rules [`resolve`] follows.
+pub use wirevault_reference as reference;
 
 use std::io::{self, BufRead, Read, Write};
 
@@ -59,7 +67,7 @@ pub enum ErrorCode {
     /// No such item or field.
     NotFound,
     /// Not JSON, no `id`, a line over [`MAX_LINE`], or an op's fields
-    /// missing or of the wrong type.
+    /// missing or of the wrong type (or an empty `purpose`).
     BadRequest,
     /// `v` is not 1, an unknown `op`, or a field type that is never handed
     /// out (`passkey`).
@@ -241,7 +249,8 @@ impl Request {
 
     /// Checked in this order: JSON object with an `id` (else `bad_request`
     /// without id), `v` is 1 and the op is known (else `unsupported`), the
-    /// op's fields (else `bad_request`). Unknown fields are ignored.
+    /// op's fields (else `bad_request`; an empty `purpose` too, which the app
+    /// would read as none). Unknown fields are ignored.
     pub fn decode(line: &[u8]) -> Result<Self, Rejected> {
         let reject = |id, error| Rejected { id, error };
         let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(line) else {
@@ -258,9 +267,14 @@ impl Request {
             Some(
                 "hello" | "list" | "read" | "extension.pair" | "extension.reveal"
                 | "extension.paired" | "extension.unlock" | "extension.lock",
-            ) => Op::deserialize(Value::Object(fields))
-                .map(|op| Self { id, op })
-                .map_err(|_| reject(Some(id), ErrorCode::BadRequest)),
+            ) => match Op::deserialize(Value::Object(fields)) {
+                Ok(Op::Read {
+                    purpose: Some(purpose),
+                    ..
+                }) if purpose.is_empty() => Err(reject(Some(id), ErrorCode::BadRequest)),
+                Ok(op) => Ok(Self { id, op }),
+                Err(_) => Err(reject(Some(id), ErrorCode::BadRequest)),
+            },
             Some(_) => Err(reject(Some(id), ErrorCode::Unsupported)),
             None => Err(reject(Some(id), ErrorCode::BadRequest)),
         }
@@ -426,6 +440,16 @@ mod tests {
             assert_eq!(json(&line), want);
             assert_eq!(Request::decode(line.trim_ascii_end()), Ok(request));
         }
+        // An empty purpose would read as none in the app: refused.
+        assert_eq!(
+            Request::decode(
+                br#"{"v":1,"id":5,"op":"read","itemId":"i1","fieldId":"password","purpose":""}"#
+            ),
+            Err(Rejected {
+                id: Some(5),
+                error: ErrorCode::BadRequest
+            })
+        );
     }
 
     #[test]
