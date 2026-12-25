@@ -1,173 +1,43 @@
-//! `wv://` references: `wv://<vault>/<item>/<field>` or
-//! `wv://<org>/<vault>/<item>/<field>`, optionally `?attribute=totp`.
+//! `wv://` references against the opened vaults; parsing and the
+//! id-or-name rule are `wirevault_reference`'s (shared with `desktop-ipc`).
 //!
-//! A part holding `/`, `?` or `%` is percent-encoded. Each part is an id or a
-//! name (vault name, item title, field label); an id wins over any name. Names
-//! are compared byte for byte after decoding: no case folding, no Unicode
-//! normalisation, so a look-alike never stands in for the name it imitates.
-//! No match is `not_found`, more than one `ambiguous` with the candidates'
-//! ids (both exit code 5): an error, never a guess. Only vaults this account
-//! opens are searched, and an item only within its resolved vault.
+//! No match and more than one are exit code 5, a malformed reference 2.
+//! Only vaults this account opens are searched, and an item only within its
+//! resolved vault.
 //!
 //! Items shared with the account through item grants are in the
 //! pseudo-vault `shared` (`wv://shared/<item>/<field>`, never with an org).
 //! A real vault with the id or name `shared` wins over it.
 //!
 //! In the desktop mode the same rules hold against the app's `list`
-//! ([`resolve_refs`]).
+//! (`desktop_ipc::resolve`).
 
-use desktop_ipc::{FieldRef, Ref};
 use wirevault_core::item::{Field, Item};
+pub use wirevault_reference::{Candidate, Reference, SCHEME, encode, parse_vault, pick};
 
 use crate::api::Error;
 use crate::sync::{SHARED, Vault, View};
 
-pub const SCHEME: &str = "wv://";
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Reference {
-    /// An org id or name: only org vaults of that org count.
-    pub org: Option<String>,
-    pub vault: String,
-    pub item: String,
-    pub field: String,
-    /// `?attribute=totp`: the current code instead of the field's value.
-    pub totp: bool,
-}
-
-fn usage(text: &str, why: &str) -> Error {
-    Error::Config(format!("{text:?} is not a wv:// reference: {why}"))
-}
-
-/// `%XX` to bytes, then UTF-8. Anything else stays as it is.
-fn decode(part: &str) -> Option<String> {
-    let bytes = part.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-/// A part as a reference writes it: `%`, `/` and `?` %-encoded.
-pub fn encode(part: &str) -> String {
-    part.replace('%', "%25")
-        .replace('/', "%2F")
-        .replace('?', "%3F")
-}
-
-impl Reference {
-    /// A malformed reference is a usage error (exit code 2).
-    pub fn parse(text: &str) -> Result<Self, Error> {
-        Self::parse_parts(text, true)
-    }
-
-    /// An item: `wv://<vault>/<item>` or `wv://<org>/<vault>/<item>`, no
-    /// query; `field` stays empty.
-    pub fn parse_item(text: &str) -> Result<Self, Error> {
-        Self::parse_parts(text, false)
-    }
-
-    fn parse_parts(text: &str, with_field: bool) -> Result<Self, Error> {
-        let rest = text
-            .strip_prefix(SCHEME)
-            .ok_or_else(|| usage(text, "it must start with wv://"))?;
-        let (path, query) = match rest.split_once('?') {
-            Some((path, query)) => (path, Some(query)),
-            None => (rest, None),
-        };
-        let totp = match query {
-            None => false,
-            Some("attribute=totp") => true,
-            Some(_) => return Err(usage(text, "the only query is ?attribute=totp")),
-        };
-        let mut parts = path
-            .split('/')
-            .map(|p| match decode(p) {
-                Some(p) if !p.is_empty() => Ok(p),
-                Some(_) => Err(usage(text, "a part is empty")),
-                None => Err(usage(text, "a part has a broken %-escape")),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let n = if with_field { 3 } else { 2 };
-        let org = match parts.len() {
-            len if len == n => None,
-            len if len == n + 1 => Some(parts.remove(0)),
-            _ if with_field => {
-                return Err(usage(
-                    text,
-                    "it needs vault, item and field (encode / in a name as %2F)",
-                ));
-            }
-            _ => {
-                return Err(usage(
-                    text,
-                    "it needs vault and item (encode / in a name as %2F)",
-                ));
-            }
-        };
-        if totp && !with_field {
-            return Err(usage(text, "an item takes no query"));
-        }
-        let field = if with_field {
-            parts.pop().expect("three parts")
-        } else {
-            String::new()
-        };
-        let [vault, item] = <[String; 2]>::try_from(parts).expect("two parts left");
-        Ok(Reference {
-            org,
-            vault,
-            item,
-            field,
-            totp,
-        })
-    }
-}
-
-pub struct Candidate<T> {
-    pub id: String,
-    pub name: Option<String>,
-    pub value: T,
-}
-
-/// The candidate whose id is `part`, else the one named `part`.
-pub fn pick<T>(what: &str, part: &str, mut candidates: Vec<Candidate<T>>) -> Result<T, Error> {
-    if let Some(i) = candidates.iter().position(|c| c.id == part) {
-        return Ok(candidates.swap_remove(i).value);
-    }
-    candidates.retain(|c| c.name.as_deref() == Some(part));
-    match candidates.len() {
-        0 => Err(Error::NotFound(format!("not_found: no {what} {part:?}"))),
-        1 => Ok(candidates.pop().expect("one").value),
-        n => {
-            let ids: Vec<_> = candidates.iter().map(|c| c.id.as_str()).collect();
-            Err(Error::NotFound(format!(
-                "ambiguous: {n} {what}s named {part:?}; use one of the ids: {}",
-                ids.join(", ")
-            )))
-        }
-    }
-}
-
 /// The field `reference` names, from the item it names, in the vault it
 /// names; checked in that order, each before the next is looked at.
 pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
-    let (_, item) = resolve_item(view, reference)?;
-    field_of(&item, &reference.field).cloned()
+    let (_, mut item) = resolve_item(view, reference)?;
+    let field = field_of(&item, &reference.field).cloned();
+    // The opened item's values: only the field's copy goes on.
+    for value in item
+        .sections
+        .iter_mut()
+        .flat_map(|s| &mut s.fields)
+        .filter_map(|f| f.value.as_mut())
+    {
+        crate::read::wipe(value);
+    }
+    field
 }
 
 /// The field of `item` whose id, else label, is `part`.
 pub fn field_of<'a>(item: &'a Item, part: &str) -> Result<&'a Field, Error> {
-    pick(
+    Ok(pick(
         "field",
         part,
         item.sections
@@ -179,28 +49,7 @@ pub fn field_of<'a>(item: &'a Item, part: &str) -> Result<&'a Field, Error> {
                 value: f,
             })
             .collect(),
-    )
-}
-
-/// `--vault`: `<vault>` or `<org>/<vault>`, each part %-encoded as in a
-/// reference; a malformed one is a usage error.
-pub fn parse_vault(text: &str) -> Result<(Option<String>, String), Error> {
-    let usage = |why: &str| Error::Config(format!("{text:?} is not a vault: {why}"));
-    let mut parts = text
-        .split('/')
-        .map(|p| match decode(p) {
-            Some(p) if !p.is_empty() => Ok(p),
-            Some(_) => Err(usage("a part is empty")),
-            None => Err(usage("a part has a broken %-escape")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let vault = parts.pop().expect("split gives one part");
-    match parts.pop() {
-        org if parts.is_empty() => Ok((org, vault)),
-        _ => Err(usage(
-            "use <vault> or <org>/<vault> (encode / in a name as %2F)",
-        )),
-    }
+    )?)
 }
 
 /// The vault `org` and `vault` name, by the rules of a reference.
@@ -231,7 +80,7 @@ pub fn resolve_vault<'a>(
             )));
         }
     }
-    pick(
+    Ok(pick(
         "vault",
         vault,
         vaults
@@ -242,7 +91,7 @@ pub fn resolve_vault<'a>(
                 value: v,
             })
             .collect(),
-    )
+    )?)
 }
 
 /// The id and the opened item `reference` names (its `field` unused).
@@ -275,78 +124,9 @@ pub fn resolve_item(view: &View, reference: &Reference) -> Result<(String, Item)
                     "note: {skipped} item(s) in this vault could not be opened and were not considered"
                 );
             }
-            pick("item", &reference.item, candidates)
+            Ok(pick("item", &reference.item, candidates)?)
         }
     }
-}
-
-/// The item and field `reference` names among the desktop app's `refs`,
-/// by the same rules as [`resolve`].
-pub fn resolve_refs<'a>(
-    refs: &'a [Ref],
-    reference: &Reference,
-) -> Result<(&'a Ref, &'a FieldRef), Error> {
-    let item = resolve_ref_item(refs, reference)?;
-    let field = pick(
-        "field",
-        &reference.field,
-        item.fields
-            .iter()
-            .map(|f| Candidate {
-                id: f.id.clone(),
-                name: f.label.clone(),
-                value: f,
-            })
-            .collect(),
-    )?;
-    Ok((item, field))
-}
-
-/// The item `reference` names among `refs` (its `field` unused).
-pub fn resolve_ref_item<'a>(refs: &'a [Ref], reference: &Reference) -> Result<&'a Ref, Error> {
-    let mut vaults: Vec<&Ref> = Vec::new();
-    for r in refs {
-        if !vaults.iter().any(|v| v.vault_id == r.vault_id) {
-            vaults.push(r);
-        }
-    }
-    if let Some(org) = &reference.org {
-        // An org id wins over an org name, as in `resolve`.
-        if vaults.iter().any(|v| v.org_id.as_ref() == Some(org)) {
-            vaults.retain(|v| v.org_id.as_ref() == Some(org));
-        } else {
-            vaults.retain(|v| v.org_name.as_ref() == Some(org));
-        }
-        if vaults.is_empty() {
-            return Err(Error::NotFound(format!(
-                "not_found: no organisation {org:?} with a vault you can read"
-            )));
-        }
-    }
-    let vault = pick(
-        "vault",
-        &reference.vault,
-        vaults
-            .into_iter()
-            .map(|v| Candidate {
-                id: v.vault_id.clone(),
-                name: v.vault_name.clone(),
-                value: v.vault_id.as_str(),
-            })
-            .collect(),
-    )?;
-    pick(
-        "item",
-        &reference.item,
-        refs.iter()
-            .filter(|r| r.vault_id == vault)
-            .map(|r| Candidate {
-                id: r.item_id.clone(),
-                name: Some(r.title.clone()),
-                value: r,
-            })
-            .collect(),
-    )
 }
 
 #[cfg(test)]
@@ -366,104 +146,14 @@ mod tests {
         Reference::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
     }
 
-    fn r(org: Option<&str>, vault: &str, item: &str, field: &str, totp: bool) -> Reference {
-        Reference {
-            org: org.map(str::to_owned),
-            vault: vault.into(),
-            item: item.into(),
-            field: field.into(),
-            totp,
-        }
-    }
-
     #[test]
-    fn parses_names_ids_the_org_form_and_the_totp_attribute() {
-        assert_eq!(
-            parse("wv://Private/Mail/password"),
-            r(None, "Private", "Mail", "password", false)
-        );
-        assert_eq!(
-            parse("wv://Acme/CI/Deploy key/key?attribute=totp"),
-            r(Some("Acme"), "CI", "Deploy key", "key", true)
-        );
-        // Spaces and non-ASCII stay as they are.
-        assert_eq!(
-            parse("wv://Bücher/Ä b/Passwort"),
-            r(None, "Bücher", "Ä b", "Passwort", false)
-        );
-    }
-
-    #[test]
-    fn names_with_slash_question_mark_or_percent_are_encoded() {
-        assert_eq!(
-            parse("wv://a%2Fb/c%3Fd/50%25"),
-            r(None, "a/b", "c?d", "50%", false)
-        );
-        // Lower-case hex, and an encoded name in the org form.
-        assert_eq!(
-            parse("wv://Org%2fX/V/I/F"),
-            r(Some("Org/X"), "V", "I", "F", false)
-        );
-        // Encoded UTF-8.
-        assert_eq!(
-            parse("wv://B%C3%BCcher/I/F"),
-            r(None, "Bücher", "I", "F", false)
-        );
-        // An unencoded slash is a separator: a fifth part is refused.
-        assert!(Reference::parse("wv://a/b/c/d/e").is_err());
-    }
-
-    #[test]
-    fn encoded_parts_parse_back() {
-        let parts = ["a/b", "c?d", "50%", "%2F"];
-        let text = format!("wv://{}", parts.map(encode).join("/"));
-        assert_eq!(parse(&text), r(Some("a/b"), "c?d", "50%", "%2F", false));
-    }
-
-    #[test]
-    fn malformed_references_are_usage_errors() {
-        for text in [
-            "",
-            "wv:/a/b/c",
-            "op://a/b/c",
-            "WV://a/b/c",
-            "wv://a/b",
-            "wv://a//c",
-            "wv://a/b/c/",
-            "wv:///b/c",
-            "wv://a/b/c?attribute=otp",
-            "wv://a/b/c?attribute=totp&x=1",
-            "wv://a/b/c?",
-            "wv://a%2/b/c",
-            "wv://a%zz/b/c",
-            "wv://a%/b/c",
-            "wv://%FF/b/c",
-            "wv://%2F/%/c",
-        ] {
-            let error = Reference::parse(text).unwrap_err();
+    fn a_malformed_reference_is_exit_code_2() {
+        for text in ["wv://a/b", "wv://a/b/c/d/e", "wv://a%zz/b/c"] {
+            let error = Error::from(Reference::parse(text).unwrap_err());
             assert_eq!(cli_exit_code(&error), 2, "{text}: {error}");
         }
-    }
-
-    #[test]
-    fn an_item_reference_has_no_field() {
-        assert_eq!(
-            Reference::parse_item("wv://Private/Mail").unwrap(),
-            r(None, "Private", "Mail", "", false)
-        );
-        assert_eq!(
-            Reference::parse_item("wv://Acme/Ops/Mail%2FWeb").unwrap(),
-            r(Some("Acme"), "Ops", "Mail/Web", "", false)
-        );
-        for text in [
-            "wv://a",
-            "wv://a/b/c/d",
-            "wv://a/b?attribute=totp",
-            "wv://a/",
-        ] {
-            let error = Reference::parse_item(text).unwrap_err();
-            assert_eq!(cli_exit_code(&error), 2, "{text}: {error}");
-        }
+        let error = Error::from(parse_vault("a/b/c").unwrap_err());
+        assert_eq!(cli_exit_code(&error), 2, "{error}");
     }
 
     // --- Resolving against an opened view ---
@@ -673,105 +363,6 @@ mod tests {
         // A private vault is not an org vault of the org it once was in.
         let e = err(&view, "wv://o1/v-private/Mail/password");
         assert!(e.starts_with("not_found: no vault"), "{e}");
-    }
-
-    // --- Resolving against the desktop app's `list` ---
-
-    fn list_ref(vault: &str, name: &str, org: Option<&str>, item: &str, title: &str) -> Ref {
-        // `o1` is Acme's id, as in `view`; another org is named like it.
-        let org_id = org.map(|o| if o == "Acme" { "o1" } else { "o-other" });
-        serde_json::from_value(json!({
-            "vaultId": vault, "vaultName": name, "orgName": org, "orgId": org_id,
-            "itemId": item, "title": title,
-            "fields": [
-                { "id": "password", "label": null, "type": "concealed" },
-                { "id": "f-custom", "label": "Pin", "type": "concealed" },
-                { "id": "f-trap", "label": "password", "type": "concealed" },
-            ],
-        }))
-        .unwrap()
-    }
-
-    /// The desktop counterpart of [`view`]: the same traps.
-    fn listed() -> Vec<Ref> {
-        vec![
-            list_ref("v-private", "Shared", None, "i1", "Mail"),
-            list_ref("v-o1", "Shared", Some("Acme"), "i2", "DB"),
-            list_ref("v-o1", "Shared", Some("Acme"), "i3", "DB"),
-            list_ref("v-o2", "Ops", Some("Acme"), "i4", "Deploy"),
-            list_ref("v-latin", "Pay", None, "i5", "Card"),
-            list_ref("v-cyrillic", "P\u{0430}y", None, "i6", "Card"),
-            list_ref("v-trap", "v-latin", None, "i7", "i5"),
-        ]
-    }
-
-    fn listed_at(refs: &[Ref], text: &str) -> Result<(String, String), Error> {
-        resolve_refs(refs, &parse(text)).map(|(i, f)| (i.item_id.clone(), f.id.clone()))
-    }
-
-    fn listed_err(refs: &[Ref], text: &str) -> String {
-        let error = listed_at(refs, text).unwrap_err();
-        assert_eq!(cli_exit_code(&error), 5, "{text}: {error}");
-        error.to_string()
-    }
-
-    #[test]
-    fn the_desktop_list_resolves_by_the_same_rules() {
-        let refs = listed();
-        let at = |text| listed_at(&refs, text).unwrap();
-        let pair = |i: &str, f: &str| (i.to_owned(), f.to_owned());
-        assert_eq!(at("wv://Ops/Deploy/password"), pair("i4", "password"));
-        assert_eq!(at("wv://v-o2/i4/Pin"), pair("i4", "f-custom"));
-        assert_eq!(at("wv://Acme/Ops/Deploy/password"), pair("i4", "password"));
-        // The org form by id, as in the other modes.
-        assert_eq!(at("wv://o1/Ops/Deploy/password"), pair("i4", "password"));
-        assert_eq!(at("wv://o1/v-o1/i2/password"), pair("i2", "password"));
-        // An org id wins over another org named like it.
-        let mut named_like_an_id = listed();
-        named_like_an_id.push(list_ref("v-o9", "Ops", Some("o1"), "i9", "Deploy"));
-        let trap = |text| listed_at(&named_like_an_id, text).unwrap();
-        assert_eq!(trap("wv://o1/Ops/Deploy/password"), pair("i4", "password"));
-        assert_eq!(
-            trap("wv://o-other/Ops/Deploy/password"),
-            pair("i9", "password")
-        );
-        // Ids win: a vault named like another's id, an item titled like
-        // another's id, a field labelled like another's id.
-        assert_eq!(at("wv://v-latin/i5/password"), pair("i5", "password"));
-        assert_eq!(at("wv://v-trap/i5/password"), pair("i7", "password"));
-        assert_eq!(at("wv://Pay/Card/f-trap"), pair("i5", "f-trap"));
-        // Look-alikes are not the same name.
-        assert_eq!(at("wv://P%D0%B0y/Card/password"), pair("i6", "password"));
-        assert!(listed_err(&refs, "wv://pay/Card/password").starts_with("not_found: no vault"));
-
-        let e = listed_err(&refs, "wv://v-o1/DB/password");
-        assert!(e.starts_with("ambiguous: 2 items named \"DB\""), "{e}");
-        assert!(e.contains("i2") && e.contains("i3"), "{e}");
-        let e = listed_err(&refs, "wv://Shared/Mail/password");
-        assert!(e.starts_with("ambiguous: 2 vaults"), "{e}");
-        // The org form: a private vault is no org vault; orgs by name only.
-        let e = listed_err(&refs, "wv://Acme/Shared/Mail/password");
-        assert!(e.starts_with("not_found: no item"), "{e}");
-        let e = listed_err(&refs, "wv://Other/Ops/Deploy/password");
-        assert!(e.starts_with("not_found: no organisation"), "{e}");
-        // An item of another vault is not found in the named one.
-        let e = listed_err(&refs, "wv://Ops/i2/password");
-        assert!(e.starts_with("not_found: no item"), "{e}");
-        // An app that sends no names: ids only.
-        let unnamed: Vec<Ref> = refs
-            .into_iter()
-            .map(|mut r| {
-                r.vault_name = None;
-                r
-            })
-            .collect();
-        assert_eq!(
-            listed_at(&unnamed, "wv://v-o2/Deploy/password").unwrap(),
-            pair("i4", "password")
-        );
-        assert!(
-            listed_err(&unnamed, "wv://Ops/Deploy/password").starts_with("not_found: no vault")
-        );
     }
 
     /// `wv://shared/<item>/<field>` reaches the items shared with the

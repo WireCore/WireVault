@@ -36,22 +36,30 @@ sha2 = "0.11.3"
 tokio = { version = "1", features = ["io-util", "rt", "sync", "time"] }
 # ureq's `rustls-no-provider` plus the crypto provider of `rustls` (aws-lc-rs),
 # handed to the agent in `api.rs`. No built-in webpki-roots: certificates come
-# from the system (platform verifier).
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+# from the system (platform verifier). The provider must be one for ureq's own
+# rustls: keep this the version ureq requires (ureq 3.6.0: 0.23.48) and bump
+# both together; `cargo tree -d -p wirevault-cli` must list rustls once.
+rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier", "json"] }
 url = "2.5.9"
 wirevault-core = { path = "../core" }
+# Parsing `wv://` references and the id-or-name rule (reference.rs).
+wirevault-reference = { path = "../reference" }
 zeroize = { version = "1.9.2", features = ["serde"] }
 
-# `run` forwards SIGINT and SIGTERM to its command: which signal came and
-# `kill` (already in the lockfile through ctrlc).
+# `run` forwards SIGINT and SIGTERM to its command: `kill` (already in the
+# lockfile through ctrlc), and who sent a signal (signal-hook: a Ctrl-C of
+# the terminal reaches the command itself, a process's `kill` only us).
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", default-features = false, features = ["signal", "process", "term"] }
+signal-hook = { version = "0.4.6", default-features = false, features = ["extended-siginfo"] }
 
 # `ssh-agent --confirm`: discards typed-ahead console input before a
-# question (already in the lockfile through local-listen).
+# question (already in the lockfile through local-listen). The MCP server's
+# `run_with_secrets` holds its command in a job object, so a timeout ends
+# what it started.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects"] }
 
 [dev-dependencies]
 hex = "0.4.3"

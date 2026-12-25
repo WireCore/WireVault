@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 
 use crate::api::Error;
 use crate::read;
-use crate::reference::{self, Reference};
+use crate::reference::Reference;
 
 /// How the CLI names itself in `hello` (its own claim, not shown).
 const CLIENT: &str = "wirevault-cli";
@@ -156,13 +156,15 @@ impl Attached {
         let refs = self.list()?;
         let mut wanted = Vec::new();
         for (label, reference) in references {
-            let checked = reference::resolve_refs(&refs, reference).and_then(|(item, field)| {
-                read::check_field(&field.id, &field.kind, reference.totp)?;
-                if field.kind == "sshKey" && reveal_private {
-                    return Err(no_private_key());
-                }
-                Ok((item.item_id.clone(), field.id.clone()))
-            });
+            let checked = desktop_ipc::resolve(&refs, reference)
+                .map_err(Error::from)
+                .and_then(|(item, field)| {
+                    read::check_field(&field.id, &field.kind, reference.totp)?;
+                    if field.kind == "sshKey" && reveal_private {
+                        return Err(no_private_key());
+                    }
+                    Ok((item.item_id.clone(), field.id.clone()))
+                });
             wanted.push(checked.map_err(|e| e.about(label))?);
         }
         self.read_values(&wanted)

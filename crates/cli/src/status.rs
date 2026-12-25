@@ -1,17 +1,21 @@
 //! `wirevault status`: the mode of this call and what it tells without a
-//! value; nothing secret, no request to the server. The exit code says the
-//! same for scripts: 0 ready, 3 not signed in (or the desktop app not
-//! reachable), 4 locked.
+//! value; nothing secret. The exit code says the same for scripts: 0 ready,
+//! 3 not signed in (or the desktop app not reachable, or the token not
+//! accepted), 4 locked.
 //!
 //! - desktop: the app's account (it is unlocked, else the mode is not
 //!   chosen; forced with `--mode desktop`, exit code 3 or 4 with a hint);
-//! - token: the server from `WIREVAULT_SERVER`, never the login's;
-//! - standalone: the server, signed in, locked or unlocked.
+//! - token: the server from `WIREVAULT_SERVER`, never the login's, and
+//!   whether the token holds there: it signs in and asks `GET /keys/me`, then
+//!   the session ends;
+//! - standalone: the server, signed in, locked or unlocked, without a
+//!   request to the server.
 
 use crate::api::Error;
 use crate::config::Config;
 use crate::mode::{self, Chosen, Mode};
 use crate::session::{self, SESSION_VAR, Session};
+use crate::token;
 
 pub fn status(config: &Config, forced: Option<Mode>, insecure_http: bool) -> Result<(), Error> {
     let chosen = mode::choose(forced).inspect_err(|_| {
@@ -25,9 +29,16 @@ pub fn status(config: &Config, forced: Option<Mode>, insecure_http: bool) -> Res
             println!("desktop app: unlocked, {}", attached.account());
             Ok(())
         }
-        Chosen::Token(_) => {
-            println!("server: {}", mode::token_server(insecure_http)?);
-            Ok(())
+        Chosen::Token(token) => {
+            let server = mode::token_server(insecure_http)?;
+            println!("server: {server}");
+            let checked = token::sign_in(&token, &server).and_then(|session| session.check());
+            match &checked {
+                Ok(()) => println!("token: valid"),
+                Err(Error::SignedOut(_)) => println!("token: not accepted"),
+                Err(_) => println!("token: not checked"),
+            }
+            checked
         }
         Chosen::Standalone => standalone(config),
     }

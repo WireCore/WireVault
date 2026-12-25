@@ -280,6 +280,88 @@ fn run_forwards_sigterm_and_sigint_to_the_command() {
 }
 
 #[test]
+fn run_in_the_terminal_s_foreground_forwards_a_sigint_sent_from_outside() {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+    use std::time::Duration;
+    // `script` runs `wirevault` in the foreground group of a terminal of its
+    // own: a Ctrl-C there reaches the command directly, a `kill -INT` from
+    // outside only `wirevault`.
+    let home = home("run-foreground-int");
+    let inner = home.join("inner.sh");
+    std::fs::write(
+        &inner,
+        format!(
+            "exec '{}' run --no-masking -- sh -c 'trap \"echo got INT; exit 42\" INT; \
+             echo \"ready $PPID\"; while :; do sleep 0.05; done'\n",
+            env!("CARGO_BIN_EXE_wirevault")
+        ),
+    )
+    .unwrap();
+    let mut child = Command::new("script")
+        .args(["-qec", &format!("sh {}", inner.display()), "/dev/null"])
+        .env("XDG_CONFIG_HOME", &home)
+        .env("XDG_RUNTIME_DIR", &home)
+        .env_remove("WIREVAULT_TOKEN")
+        .env_remove("WIREVAULT_SERVER")
+        .env_remove("WIREVAULT_SESSION")
+        // Kept open: `script` hands an end of input on to the terminal.
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (lines, read) = mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let _ = lines.send(line.unwrap_or_default().trim().to_owned());
+        }
+    });
+    let next = || read.recv_timeout(Duration::from_secs(10));
+    let ready = next().unwrap();
+    let pid: i32 = ready.strip_prefix("ready ").unwrap().parse().unwrap();
+    kill(Pid::from_raw(pid), Signal::SIGINT).unwrap();
+    let got = next();
+    if got.as_deref() != Ok("got INT") {
+        let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+        let _ = child.kill();
+        panic!("the command did not get the SIGINT: {got:?}");
+    }
+    assert_eq!(child.wait().unwrap().code(), Some(42));
+}
+
+#[test]
+fn run_and_inject_hand_over_a_private_key_only_with_reveal_private() {
+    let (origin, _seen) = stub(Server::Live);
+    let home = home("reveal-private");
+    let run = |extra: &[&str]| {
+        let mut args = vec!["run", "--no-masking"];
+        args.extend_from_slice(extra);
+        args.extend(["--", "sh", "-c", r#"printf '%s' "$KEY""#]);
+        let out = wirevault(&home, Some(&origin), &args)
+            .env("KEY", "wv://CI/Deploy/key")
+            .output()
+            .unwrap();
+        ok(&out);
+        text(&out.stdout)
+    };
+    assert_eq!(run(&[]), PUBLIC_KEY);
+    assert_eq!(run(&["--reveal-private"]), PRIVATE_KEY);
+
+    let template = home.join("key.tmpl");
+    std::fs::write(&template, "{{ wv://CI/Deploy/key }}").unwrap();
+    let inject = |extra: &[&str]| {
+        let mut args = vec!["inject", "-i", template.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let out = wirevault(&home, Some(&origin), &args).output().unwrap();
+        ok(&out);
+        text(&out.stdout)
+    };
+    assert_eq!(inject(&[]), PUBLIC_KEY);
+    assert_eq!(inject(&["--reveal-private"]), PRIVATE_KEY);
+}
+
+#[test]
 fn inject_writes_0600_refuses_an_existing_file_and_leaves_nothing_on_an_error() {
     let (origin, _seen) = stub(Server::Live);
     let home = home("inject");

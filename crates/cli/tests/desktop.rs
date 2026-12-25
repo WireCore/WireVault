@@ -183,7 +183,7 @@ fn no_app_forced_is_exit_3_with_the_hint() {
 }
 
 #[test]
-fn status_in_the_token_mode_names_its_server_without_a_request() {
+fn status_in_the_token_mode_names_its_server_never_the_login_s() {
     let home = home("token");
     // Even beside an unlocked app: the token comes first.
     app(&home, true);
@@ -202,10 +202,12 @@ fn status_in_the_token_mode_names_its_server_without_a_request() {
             ("WIREVAULT_SERVER", OsStr::new("https://vault.example/")),
         ],
     );
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // Not a service token: refused before the sign-in that checks it
+    // (`tests/token.rs`).
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "mode: token\nserver: https://vault.example\n"
+        "mode: token\nserver: https://vault.example\ntoken: not checked\n"
     );
     let out = wirevault(&home, &["status"], &[("WIREVAULT_TOKEN", token)]);
     assert_eq!(out.status.code(), Some(2));

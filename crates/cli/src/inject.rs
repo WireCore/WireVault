@@ -26,6 +26,7 @@ pub fn inject(
     input: Option<&Path>,
     output: Option<&Path>,
     force: bool,
+    reveal_private: bool,
     insecure_http: bool,
     forced: Option<Mode>,
 ) -> Result<(), Error> {
@@ -46,7 +47,7 @@ pub fn inject(
         let label = format!("line {}", line_of(&template, range.start));
         references.push((
             label.clone(),
-            Reference::parse(text).map_err(|e| e.about(&label))?,
+            Reference::parse(text).map_err(|e| Error::from(e).about(&label))?,
         ));
     }
     // Before any approval or request: an existing file without --force.
@@ -59,6 +60,7 @@ pub fn inject(
         &template,
         &found,
         &references,
+        reveal_private,
         insecure_http,
         forced,
     )
@@ -84,6 +86,7 @@ fn fill(
     template: &str,
     found: &[(Range<usize>, &str)],
     references: &[(String, Reference)],
+    reveal_private: bool,
     insecure_http: bool,
     forced: Option<Mode>,
 ) -> Result<Zeroizing<String>, Error> {
@@ -93,7 +96,7 @@ fn fill(
         read::read_all(
             read::source(config, insecure_http, forced)?,
             references,
-            false,
+            reveal_private,
         )?
     };
     let mut out = Zeroizing::new(String::with_capacity(template.len()));

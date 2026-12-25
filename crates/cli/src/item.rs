@@ -183,7 +183,7 @@ pub fn get(
     let got = match read::source(config, insecure_http, forced)? {
         Source::Desktop(mut attached) => {
             let refs = attached.list()?;
-            let found = reference::resolve_ref_item(&refs, &reference)?;
+            let found = desktop_ipc::resolve_item(&refs, &reference)?;
             if reveal_private && found.fields.iter().any(|f| f.kind == "sshKey") {
                 return Err(desktop::no_private_key());
             }
@@ -274,7 +274,7 @@ pub fn get(
             .map(|a| serde_json::json!({ "id": a.id, "name": a.name, "size": a.size, "mime": a.mime }))
             .collect();
         let text = Zeroizing::new(serde_json::to_string_pretty(&out).expect("json serializes"));
-        drop(out);
+        read::wipe(&mut out);
         return print(&text);
     }
     let r = &got.row;
@@ -290,7 +290,14 @@ pub fn get(
         match value {
             Some(v) => {
                 let v = if raw { v.clone() } else { escape(v) };
-                text.push_str(&format!("{name}: {}\n", v.replace('\n', "\n  ")));
+                text.push_str(&format!("{name}: "));
+                for (i, line) in v.split('\n').enumerate() {
+                    if i > 0 {
+                        text.push_str("\n  ");
+                    }
+                    text.push_str(line);
+                }
+                text.push('\n');
             }
             None => text.push_str(&format!("{name}: (not shown)\n")),
         }

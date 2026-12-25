@@ -22,134 +22,14 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use desktop_ipc::client::{self, Client, Error};
+use desktop_ipc::reference::Reference;
 use desktop_ipc::{ErrorCode, FieldRef, Ref};
 use zeroize::Zeroizing;
 
-struct Reference {
-    org: Option<String>,
-    vault: String,
-    item: String,
-    field: String,
-    /// `?attribute=totp`: only a `totp` field may be named.
-    totp: bool,
-}
-
-/// `%XX` back to the byte; `None` for a broken escape or non-UTF-8.
-fn decode(part: &str) -> Option<String> {
-    let bytes = part.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok().filter(|p| !p.is_empty())
-}
-
-fn parse(text: &str) -> Option<Reference> {
-    let rest = text.strip_prefix("wv://")?;
-    let (path, totp) = match rest.split_once('?') {
-        None => (rest, false),
-        Some((path, "attribute=totp")) => (path, true),
-        Some(_) => return None,
-    };
-    let mut parts = path.split('/').map(decode).collect::<Option<Vec<_>>>()?;
-    let org = match parts.len() {
-        3 => None,
-        4 => Some(parts.remove(0)),
-        _ => return None,
-    };
-    let [vault, item, field] = <[String; 3]>::try_from(parts).ok()?;
-    Some(Reference {
-        org,
-        vault,
-        item,
-        field,
-        totp,
-    })
-}
-
-/// The one candidate whose id, else name, is `part`.
-fn pick<'a, T>(
-    what: &str,
-    part: &str,
-    mut candidates: Vec<(&'a str, Option<&'a str>, T)>,
-) -> Result<T, String> {
-    if let Some(i) = candidates.iter().position(|c| c.0 == part) {
-        return Ok(candidates.swap_remove(i).2);
-    }
-    candidates.retain(|c| c.1 == Some(part));
-    match candidates.len() {
-        0 => Err(format!("no {what} {part:?}")),
-        1 => Ok(candidates.pop().expect("one").2),
-        n => {
-            let ids: Vec<_> = candidates.iter().map(|c| c.0).collect();
-            Err(format!(
-                "ambiguous: {n} {what}s named {part:?}; use one of the ids: {}",
-                ids.join(", ")
-            ))
-        }
-    }
-}
-
 /// The item and field a reference names, by the CLI's rules
-/// (`crates/cli/src/reference.rs`, `resolve_refs`): organisation, vault, item,
-/// field, each by id first, else by name; none or several is an error.
+/// ([`desktop_ipc::resolve`]); `?attribute=totp` only on a `totp` field.
 fn resolve<'a>(items: &'a [Ref], r: &Reference) -> Result<(&'a Ref, &'a FieldRef), String> {
-    let mut vaults: Vec<&Ref> = Vec::new();
-    for i in items {
-        if !vaults.iter().any(|v| v.vault_id == i.vault_id) {
-            vaults.push(i);
-        }
-    }
-    if let Some(org) = &r.org {
-        // An org id wins over an org name.
-        if vaults.iter().any(|v| v.org_id.as_ref() == Some(org)) {
-            vaults.retain(|v| v.org_id.as_ref() == Some(org));
-        } else {
-            vaults.retain(|v| v.org_name.as_ref() == Some(org));
-        }
-        if vaults.is_empty() {
-            return Err(format!("no organisation {org:?} with a vault you can read"));
-        }
-    }
-    let vault = pick(
-        "vault",
-        &r.vault,
-        vaults
-            .into_iter()
-            .map(|v| {
-                (
-                    v.vault_id.as_str(),
-                    v.vault_name.as_deref(),
-                    v.vault_id.as_str(),
-                )
-            })
-            .collect(),
-    )?;
-    let item = pick(
-        "item",
-        &r.item,
-        items
-            .iter()
-            .filter(|i| i.vault_id == vault)
-            .map(|i| (i.item_id.as_str(), Some(i.title.as_str()), i))
-            .collect(),
-    )?;
-    let field = pick(
-        "field",
-        &r.field,
-        item.fields
-            .iter()
-            .map(|f| (f.id.as_str(), f.label.as_deref(), f))
-            .collect(),
-    )?;
+    let (item, field) = desktop_ipc::resolve(items, r).map_err(|e| e.to_string())?;
     if r.totp && field.kind != "totp" {
         return Err(format!("{:?} is not a totp field", r.field));
     }
@@ -236,7 +116,7 @@ fn main() -> ExitCode {
     let Some(reference) = args
         .first()
         .filter(|_| args.len() == 1)
-        .and_then(|a| parse(a))
+        .and_then(|a| Reference::parse(a).ok())
     else {
         eprintln!("usage: read_profile_password wv://<vault>/<item>/<field>");
         return ExitCode::from(2);
@@ -261,78 +141,15 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    fn refs() -> Vec<Ref> {
-        serde_json::from_str(
-            r#"[
-            {"vaultId":"v1","vaultName":"Private","itemId":"i1","title":"prod","fields":[{"id":"password","label":null,"type":"concealed"}]},
-            {"vaultId":"v2","vaultName":"Ops","orgId":"o1","orgName":"Acme","itemId":"i2","title":"prod","fields":[{"id":"f9","label":"Root","type":"concealed"}]}
-        ]"#,
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn a_reference_resolves_by_name_or_id() {
-        let items = refs();
-        let ok = |t: &str| {
-            let (i, f) = resolve(&items, &parse(t).unwrap())?;
-            Ok::<_, String>((i.item_id.clone(), f.id.clone()))
-        };
-        assert_eq!(
-            ok("wv://Private/prod/password").unwrap(),
-            ("i1".into(), "password".into())
-        );
-        assert_eq!(
-            ok("wv://Acme/Ops/prod/Root").unwrap(),
-            ("i2".into(), "f9".into())
-        );
-        assert_eq!(ok("wv://v2/i2/f9").unwrap().0, "i2");
-        assert!(ok("wv://Private/nope/password").is_err());
-        // Two items named `prod` in different vaults are not mixed up.
-        assert!(ok("wv://Ops/prod/password").is_err());
-    }
-
-    #[test]
-    fn an_id_wins_over_a_name_and_the_label_the_app_shows_counts() {
-        // A vault named like another vault's id: the id wins, never both.
-        let items: Vec<Ref> = serde_json::from_str(
-            r#"[
-            {"vaultId":"v1","vaultName":"Ops","itemId":"i1","title":"a","fields":[{"id":"password","label":"Password","type":"concealed"}]},
-            {"vaultId":"v2","vaultName":"v1","itemId":"i2","title":"b","fields":[]}
-        ]"#,
-        )
-        .unwrap();
-        let (item, field) = resolve(&items, &parse("wv://v1/a/Password").unwrap()).unwrap();
-        assert_eq!(
-            (item.item_id.as_str(), field.id.as_str()),
-            ("i1", "password")
-        );
-        assert!(resolve(&items, &parse("wv://v1/b/x").unwrap()).is_err());
-    }
-
     #[test]
     fn the_totp_attribute_needs_a_totp_field() {
         let items: Vec<Ref> = serde_json::from_str(
             r#"[{"vaultId":"v1","vaultName":"P","itemId":"i1","title":"a","fields":[{"id":"otp","label":null,"type":"totp"},{"id":"pw","label":null,"type":"concealed"}]}]"#,
         )
         .unwrap();
-        assert!(parse("wv://P/a/otp?attribute=totp").unwrap().totp);
-        assert!(resolve(&items, &parse("wv://P/a/otp?attribute=totp").unwrap()).is_ok());
-        assert!(resolve(&items, &parse("wv://P/a/pw?attribute=totp").unwrap()).is_err());
-        assert!(parse("wv://P/a/otp?attribute=x").is_none());
-    }
-
-    #[test]
-    fn a_malformed_reference_is_refused() {
-        for bad in [
-            "x://a/b/c",
-            "wv://a/b",
-            "wv://a//c",
-            "wv://a/b/%zz",
-            "wv://a/b/c/d/e",
-        ] {
-            assert!(parse(bad).is_none(), "{bad}");
-        }
-        assert_eq!(parse("wv://a%2Fb/i/f").unwrap().vault, "a/b");
+        let parse = |t: &str| Reference::parse(t).unwrap();
+        assert!(resolve(&items, &parse("wv://P/a/otp?attribute=totp")).is_ok());
+        assert!(resolve(&items, &parse("wv://P/a/pw?attribute=totp")).is_err());
+        assert!(resolve(&items, &parse("wv://P/a/pw")).is_ok());
     }
 }

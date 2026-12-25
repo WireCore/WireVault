@@ -339,7 +339,7 @@ fn with_attachments(body: String, item_id: &str, item_key: &[u8; 32]) -> String 
 }
 
 /// How the stub answers.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Server {
     /// Signs in and serves the sync.
     Live,
@@ -355,6 +355,9 @@ pub enum Server {
     NoExpiry,
     /// As `Live`, then the token is revoked: `401 A-NA` for `GET /keys/me`.
     RevokedLater,
+    /// As `Live`, but newer sign-ins displaced the first session: `401
+    /// A-NA` for `GET /keys/me` until the token signs in again.
+    Displaced,
     /// The first sign-in is `429 RL` with `Retry-After: 1`, then as `Live`.
     LimitedOnce,
     /// Every sign-in is `429 RL`, without `Retry-After`.
@@ -541,6 +544,9 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
             }
             ("GET", "/api/v1/sync", _) if signed_in => ("200 OK", sync_body()),
             ("GET", "/api/v1/keys/me", Server::RevokedLater) => {
+                ("401 Unauthorized", r#"{"code":"A-NA"}"#.into())
+            }
+            ("GET", "/api/v1/keys/me", Server::Displaced) if sign_ins < 2 => {
                 ("401 Unauthorized", r#"{"code":"A-NA"}"#.into())
             }
             ("GET", "/api/v1/keys/me", _) if signed_in => {

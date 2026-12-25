@@ -25,7 +25,10 @@
 //!   checked every 5 s and before each signature); in the token mode at
 //!   the session's `expiresAt` or on a `401` with 3 (the expiry checked
 //!   every 5 s and before each signature, the server every 60 s and before
-//!   each signature). Then the socket goes and the token session ends.
+//!   each signature). A `401` first signs in once more with the token
+//!   (newer sign-ins displace a token's oldest session); only a token the
+//!   server refuses then, or a new session that gets a `401` too, ends it.
+//!   Then the socket goes and the token session ends.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -109,8 +112,14 @@ enum Life {
         user_id: String,
         session_key: Zeroizing<String>,
     },
-    /// Taken out, and so ended on the server, when the agent ends.
-    Token(Mutex<Option<TokenSession>>),
+    /// Taken out, and so ended on the server, when the agent ends. The
+    /// token and its server sign in again when newer sign-ins displaced the
+    /// session.
+    Token {
+        session: Mutex<Option<TokenSession>>,
+        token: Zeroizing<String>,
+        server: String,
+    },
 }
 
 impl Life {
@@ -124,16 +133,32 @@ impl Life {
                 user_id,
                 session_key,
             } => session::open_unlocked(config, user_id, Some(session_key)).map(drop),
-            Life::Token(session) => {
-                let session = session.lock().unwrap_or_else(PoisonError::into_inner);
-                let Some(session) = session.as_ref() else {
+            Life::Token {
+                session: held,
+                token,
+                server: url,
+            } => {
+                let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+                let Some(session) = held.as_ref() else {
                     return Err(Error::SignedOut("the token session has ended".into()));
                 };
                 if session.expires_at.is_some_and(|at| now() >= at) {
                     return Err(Error::SignedOut("the token session has expired".into()));
                 }
                 if server {
-                    match session.check() {
+                    let checked = match session.check() {
+                        // A token keeps its 5 newest sessions: sign in once
+                        // more; a token that ended is refused there.
+                        Err(Error::SignedOut(_)) => {
+                            token::sign_in(token, url).and_then(|renewed| {
+                                let checked = renewed.check();
+                                *held = Some(renewed);
+                                checked
+                            })
+                        }
+                        other => other,
+                    };
+                    match checked {
                         Err(e @ Error::SignedOut(_)) => return Err(e),
                         Err(e) => eprintln!("note: cannot check the token session: {e}"),
                         Ok(()) => {}
@@ -146,7 +171,7 @@ impl Life {
 
     /// Ends the token session (best effort, at most 3 s).
     fn end(&self) {
-        if let Life::Token(session) = self {
+        if let Life::Token { session, .. } = self {
             drop(
                 session
                     .lock()
@@ -657,7 +682,8 @@ pub fn run(
         .to_owned();
     let (mut view, life) = match token_for(forced, mode::token_var)? {
         Some(token) => {
-            let session = token::sign_in(&token, &mode::token_server(insecure_http)?)?;
+            let server = mode::token_server(insecure_http)?;
+            let session = token::sign_in(&token, &server)?;
             // The only bound while the server cannot be reached.
             if session.expires_at.is_none() {
                 return Err(Error::Other(
@@ -665,7 +691,13 @@ pub fn run(
                         .into(),
                 ));
             }
-            (session.sync()?, Life::Token(Mutex::new(Some(session))))
+            let view = session.sync()?;
+            let life = Life::Token {
+                session: Mutex::new(Some(session)),
+                token,
+                server,
+            };
+            (view, life)
         }
         None => {
             // The account key is dropped after the sync: the vault keys
@@ -804,7 +836,11 @@ mod tests {
             }],
             view,
             // Ended already: a signature is refused and ends the agent.
-            life: Life::Token(Mutex::new(None)),
+            life: Life::Token {
+                session: Mutex::new(None),
+                token: Zeroizing::new(String::new()),
+                server: String::new(),
+            },
             confirm: None,
             queue: Queue::default(),
             ends,

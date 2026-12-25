@@ -37,8 +37,9 @@ changes if the repository moves. Replace the `<tag>` placeholder with a real
 tag before WireTerm uses it.
 
 The crate needs tokio (features `io-util`, `net`, `time`; your app has it).
-It pulls `local-listen` from the same repository by path, which cargo resolves
-inside the git checkout. It does not depend on Tauri.
+It pulls `local-listen` and `wirevault-reference` (the `wv://` rules,
+re-exported as `desktop_ipc::reference`) from the same repository by path,
+which cargo resolves inside the git checkout. It does not depend on Tauri.
 
 ## Connect and check `hello`
 
@@ -138,10 +139,13 @@ To resolve a reference:
 1. `list()` returns `Vec<Ref>`: `vault_id`, `vault_name`, `org_id`,
    `org_name`, `item_id`, `title` and `fields` (`id`, `label`, `kind`), never a
    value. (`list` asks for approval too.)
-2. Pick the item and field by the rules above. The CLI's resolver is not in the
-   crate, since it also serves standalone mode; the example
-   `crates/desktop-ipc/examples/read_profile_password.rs` has a complete small
-   one (about 60 lines) to copy.
+2. Pick the item and field by the rules above:
+   `desktop_ipc::resolve(&items, &Reference::parse(text)?)` (with
+   `desktop_ipc::reference::Reference`) gives the `Ref` and its `FieldRef`, or
+   an error to show (`Usage` for a malformed reference, `NotFound` for none or
+   several matches). The CLI resolves by the same code
+   (`crates/reference`); the example
+   `crates/desktop-ipc/examples/read_profile_password.rs` uses it.
 3. `read(&item_id, &field_id)` returns the value as `Zeroizing<String>`. Hold
    it only as long as needed and hand it to the connection (the SSH or login
    attempt) directly; do not log it or write it to the profile store.

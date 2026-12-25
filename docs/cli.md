@@ -41,8 +41,8 @@ From source: `cargo build --release --locked -p wirevault-cli`
 Without `--mode` the CLI takes the first that works: a token in
 `WIREVAULT_TOKEN`, then the desktop app, then standalone. `--mode
 desktop|standalone|token` forces one. `wirevault status` shows the mode and
-whether it is ready (exit code 0 ready, 3 not signed in or no app, 4
-locked).
+whether it is ready (exit code 0 ready, 3 not signed in, no app or a token
+the server does not accept, 4 locked).
 
 The desktop and token modes only read. Writing (`item create|edit|delete`)
 needs the standalone mode.
@@ -128,12 +128,21 @@ wirevault generate [--length 32] [--passphrase --words 6]
 wirevault breach check          # reads the password from stdin or a prompt
 ```
 
-- `read` never prints a passkey. An SSH key gives its public key;
-  `--reveal-private` gives the private key (standalone and token mode).
+- `read`, `run` and `inject` never give a passkey. An SSH key gives its
+  public key; `--reveal-private` gives the private key (standalone and token
+  mode).
 - `run` masks only values of 4 bytes and more, and only as they are: a
   value the command transforms (base64, upper case, split) shows. Masking
   guards against accidents, not against a command written to leak.
   `--no-masking` hands the command the terminal.
+- A value `run` (or the MCP tool `run_with_secrets`) puts in a command's
+  environment is in the environment of everything the command starts, also
+  of a process that keeps running after the command ended (a daemon,
+  `nohup`, `cmd &`). `run` cannot take it back: start such a process
+  without the variable (`env -u DB_PASSWORD …`) or outside `run`.
+- On Windows an env file's key replaces a variable of the environment that
+  differs only in case (`Db_Password` and `DB_PASSWORD`), as Windows treats
+  them as one.
 - `--field <name>=-` reads the value from a hidden prompt or stdin: never
   put a secret on the command line. A multi-line value (an SSH key) must be
   piped in (`--field key=- < id_ed25519`).
