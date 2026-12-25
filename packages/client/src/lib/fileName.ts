@@ -1,8 +1,9 @@
 /// Longest name kept, in UTF-8 bytes (most file systems allow 255).
 const MAX_BYTES = 255;
-// Bidi controls, zero-width and other invisible format characters: they
-// can show `a\u202Efdp.exe` as `aexe.pdf`.
-const INVISIBLE = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+// Format characters (Cf: bidi controls, zero-width, soft hyphen, tags),
+// line and paragraph separators (Zl, Zp): they can show `a\u202Efdp.exe`
+// as `aexe.pdf`.
+const INVISIBLE = /[\p{Cf}\p{Zl}\p{Zp}]/gu;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 const utf8 = new TextEncoder();
@@ -27,3 +28,19 @@ export function safeFileName(raw: string, fallback = 'file'): string {
 	}
 	return cut + ext;
 }
+
+/// Raster images only: never SVG, which can carry scripts and links.
+export const IMAGE_MIMES = [
+	'image/png',
+	'image/jpeg',
+	'image/gif',
+	'image/webp',
+];
+
+/// The type a Reverse Send submitter claims for a file, kept only if it is
+/// on the attachment allow-list (images, plain text); else
+/// `application/octet-stream`.
+export const safeMime = (mime: string | undefined) =>
+	mime && (IMAGE_MIMES.includes(mime) || mime === 'text/plain')
+		? mime
+		: 'application/octet-stream';

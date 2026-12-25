@@ -204,7 +204,8 @@ test('a file submission becomes the note’s attachment, uploaded once', async (
 		'new-item',
 		'vertrag.pdf',
 		3,
-		'application/pdf',
+		// A submitter's type off the allow-list is not kept.
+		'application/octet-stream',
 	]);
 	expect(api.ackSubmission).toHaveBeenCalledTimes(1);
 

@@ -4,6 +4,7 @@ import { v4 } from 'uuid';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { translate } from '../i18n';
 import { openStream, sealStream, sealedSize } from '../lib/attachmentApi';
+import { safeMime } from '../lib/fileName';
 import * as api from '../lib/sendApi';
 import { toB64 } from '../lib/vaultApi';
 import { useItemsStore } from './items';
@@ -321,7 +322,7 @@ export const useSendsStore = defineStore('sends', () => {
 			if (meta.kind === 'file')
 				file = {
 					data: new Blob(parts, {
-						type: meta.type || 'application/octet-stream',
+						type: safeMime(meta.type),
 					}),
 					name: meta.name || 'file',
 				};

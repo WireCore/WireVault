@@ -508,6 +508,23 @@ test('the test event goes through the outbox at once and answers the result', as
 	]);
 });
 
+test('a round delivers every waiting row, a hundred at a time, without waiting for the next tick', async () => {
+	const { id } = await createHook();
+	await prisma.webhookDelivery.deleteMany();
+	await prisma.webhookDelivery.createMany({
+		data: Array.from({ length: 230 }, () => ({
+			webhookId: id,
+			body: JSON.stringify({ kind: 'vault.delete' }),
+		})),
+	});
+	expect(await deliverLocal()).toBe(230);
+	expect(hits).toHaveLength(230);
+	expect(
+		await prisma.webhookDelivery.count({ where: { state: 'delivered' } })
+	).toBe(230);
+	expect(await deliverLocal()).toBe(0);
+});
+
 test('switching off and deleting need a manager and are audited', async () => {
 	const { id } = await createHook();
 	expect(

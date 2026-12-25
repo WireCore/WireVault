@@ -882,7 +882,11 @@ the root group become folders, entries in the recycle bin come back trashed,
 `application/octet-stream`, `data` as bytes) for the client to upload as
 attachments. A file above `maxAttachmentBytes` (at most 100 MB), or one that
 would take the unpacked total past 200 MiB, is left out (`ATTACHMENT_TOO_LARGE`);
-one the file only names is `ATTACHMENT_MISSING`.
+one the file only names is `ATTACHMENT_MISSING`. These files come out of the
+parse as bytes, so the import holds them in memory until the client has
+uploaded them (they are not streamed): at most the 200 MiB above in one import,
+plus the file itself (50 MiB). A WireVault archive is different: its files are
+opened and uploaded one at a time.
 
 **Limits.** Exceeding one fails the whole file with `IMPORT_TOO_LARGE`: file
 64 MiB, 50 000 items, rows or folders, 1000 columns in one CSV record,

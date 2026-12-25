@@ -30,6 +30,7 @@ vi.mock('../../src/globals', async (importOriginal) => {
 
 import { randomUUID } from 'node:crypto';
 import prisma from '../../src/database';
+import { getBlobStore } from '../../src/lib/storage';
 import { call } from '../helpers/app';
 import {
 	SEALED,
@@ -475,6 +476,11 @@ test('suspended: no Sends, Reverse Send requests, emergency invitations or webho
 	);
 	expect(codeOf(await addHook())).toEqual(suspended('org'));
 	expect(codeOf(await enable(true))).toEqual(suspended('org'));
+	// A test event is a write to the outbox and an outbound request too.
+	expect(codeOf(await api('POST', `${hooks}/${hook}/test`, alice))).toEqual(
+		suspended('org')
+	);
+	expect(await prisma.webhookDelivery.count()).toBe(0);
 	expect((await enable(false)).statusCode).toBe(204);
 	expect((await api('DELETE', `${hooks}/${hook}`, alice)).statusCode).toBe(
 		204
@@ -486,7 +492,11 @@ test('suspended: no Sends, Reverse Send requests, emergency invitations or webho
 	// The private area suspended: Sends, requests, invitations.
 	await plan({ orgId }, { suspendedAt: null });
 	await plan({ userId: alice.id }, { suspendedAt: new Date() });
+	// Refused before the body is stored: no blob is written, none to clean up.
+	const put = vi.spyOn(getBlobStore(), 'put');
 	expect(codeOf(await putSend(alice))).toEqual(suspended('private'));
+	expect(put).not.toHaveBeenCalled();
+	put.mockRestore();
 	expect(codeOf(await postRequest(alice, own))).toEqual(suspended('private'));
 	// Into an org vault too: the submissions use the account's storage.
 	expect(codeOf(await postRequest(alice, orgVault))).toEqual(
