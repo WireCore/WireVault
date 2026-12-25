@@ -268,8 +268,10 @@ organisation, target the deleted row, `data.externalId`).
 WireCloud sends daily (and on request) every valid membership of the
 companies that book the instance. In every managed organisation that is not
 suspended, an active membership the snapshot does not list becomes dormant,
-and a listed one gets its role. Nobody is created or woken: that comes with a
-sign-in. `companies[].plan` sets the plans. `private_accounts` changes
+and a listed one gets its role. A dormant manager it does not list has left
+for good: the tokens they made are revoked (as for a departing manager, see
+[CLIENT.md](CLIENT.md#service-accounts-5)). Nobody is created or woken: that
+comes with a sign-in. `companies[].plan` sets the plans. `private_accounts` changes
 nothing. A provisioner is never touched. One malformed row rejects the whole
 snapshot.
 

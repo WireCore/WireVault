@@ -180,11 +180,12 @@ It only reads, and joins no team.
 
 `WIREVAULT_SERVER` is required: the server that issued the token, never the
 one of `login`. The CLI signs in, reads and ends its session for each call.
-The server allows 60 sign-ins per minute and token; a rate-limited sign-in
-is tried once more after a few seconds, then exit code 1. When a job needs
-many values, read them with one `wirevault run` or `inject` per CI step (one
-sign-in) instead of a `wirevault read` per value. An old server without
-service tokens is exit code 1 ("update the server").
+The server allows 60 sign-ins per minute and token from one address (120
+per address in all); a rate-limited sign-in is tried once more after a few
+seconds, then exit code 1. When a job needs many values, read them with one
+`wirevault run` or `inject` per CI step (one sign-in) instead of a
+`wirevault read` per value. An old server without service tokens is exit
+code 1 ("update the server").
 An expired or revoked token is exit code 3. **New token** makes another one
 (an account can have several), **Revoke** ends one at once. Whoever holds a
 token reads those vaults: give each pipeline its own and revoke it when it

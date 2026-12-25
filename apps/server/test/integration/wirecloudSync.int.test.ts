@@ -28,7 +28,11 @@ import {
 	setKeys,
 	setMembershipKey,
 } from '../helpers/org';
-import { createServiceAccount } from '../helpers/serviceAccount';
+import {
+	createServiceAccount,
+	createToken,
+	newToken,
+} from '../helpers/serviceAccount';
 
 /// The WireCloud contract (phase 2e, task 2): `applyContract` turns
 /// companies into organisations, tool roles into member roles and WireCloud
@@ -910,4 +914,32 @@ test('service account is never made dormant by a contract', async () => {
 	expect(await prisma.wcPlan.count({ where: { userId: service.id } })).toBe(
 		0
 	);
+});
+
+test('a contract that leaves out a dormant admin ends the automation tokens they made', async () => {
+	const alice = await account('alice');
+	const bob = await account('bob');
+	const c = randomUUID();
+	await apply(alice, contract([membership(c, 'owner')]));
+	const orgId = await orgOf(c);
+	await setKeys(alice, orgId);
+	await apply(bob, contract([membership(c, 'admin')]));
+	const service = await createServiceAccount(alice, orgId);
+	const token = newToken();
+	expect(
+		(await createToken(bob, orgId, service.id, token.body)).statusCode
+	).toBe(201);
+	// Dormant for a while (a suspension, the read-only end): tokens stay.
+	await prisma.member.update({
+		where: {
+			organizationId_userId: { organizationId: orgId, userId: bob.id },
+		},
+		data: { dormantAt: new Date() },
+	});
+
+	await apply(bob, contract([]));
+
+	expect(
+		await prisma.serviceToken.findUniqueOrThrow({ where: { id: token.id } })
+	).toMatchObject({ revokedAt: expect.any(Date) });
 });

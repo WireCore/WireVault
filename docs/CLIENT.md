@@ -1712,7 +1712,8 @@ vaultGrants }` (key proof; the same `keyId` and `publicKey` as the rotation,
    the member's vault grants, once (`409 K-SET`); `keyId` is checked as below.
    Pages sent for another `publicKey` (an earlier try) are dropped; sending a
    page again is harmless. The rotation counts the pages of its `publicKey`
-   together with its own `vaultGrants` and drops all pages of the member.
+   together with its own `vaultGrants` and drops all pages of the member. A
+   deleted vault takes the pages' grants for it along.
 
 The server checks `keyId` = current + 1 (`409 M-VER`, `M-NK` without a key),
 `recovery` for the current org key while recovery is on and the org key is
@@ -1772,8 +1773,8 @@ A request **holds** while recovery is on, the member is still in the org, the
 membership key and its `recoveryOrgKeyId` are those at the time of the request
 (the request keeps a snapshot of both), and the target key still waits or is
 active. Otherwise it is `RC-GONE`. A request that was deleted (the member
-left, recovery switched off, a new or cancelled pending key) is unknown:
-`RC-NF`.
+left, recovery switched off, a new or cancelled pending key, a concurrent
+approval) is unknown: `RC-NF`.
 
 **Cancelling.** The real owner of the account gets the mail and unlocks with
 the **old** master password; the web app then shows a banner with "Cancel":
@@ -1813,8 +1814,8 @@ publicKey }, recovery: { orgKeyId, envelope } }]`.
 The server checks the caller holds the current org key (`403 A-NATR`), is in
 the request's org (`404 RC-NF`) and is not the member (`403 RC-SELF`). An
 unknown request is `404 RC-NF` as well, so nobody outside the org learns
-whether an id exists; one that no longer holds is `409 RC-GONE` (and
-deleted).
+whether an id exists, and so is one a concurrent approval took meanwhile;
+one that no longer holds is `409 RC-GONE` (and deleted).
 Then, in one transaction: if the target key is pending, it becomes the active
 key (the old active key and its wraps become `sealed`, the pending wraps
 `active`; every proof and challenge of the account goes), the membership key
@@ -1822,8 +1823,8 @@ gets `privateWrap`, the request is deleted. Audit `member.recovery.approve`
 (`userKeyId`, `keySwitched`); the member gets the mail `account-recovered`
 (org and approver). Rejecting is `DELETE /api/v1/recovery-requests/:id` by a
 holder of the org key (key proof; audit `member.recovery.reject`, `404 RC-NF`
-for an unknown request or a caller outside the org; without the proof both
-are `403 K-PR`).
+for an unknown request or a caller outside the org, with or without the
+proof; an owner or admin of the org without it gets `403 K-PR`).
 
 ### Unlock with a sealed key
 
@@ -3387,11 +3388,10 @@ A losing org-key holder still makes the org key stale as before
 read-only time and `account.suspended` revoke and flag nothing: that
 dormancy passes, and the org is unreadable meanwhile. A manager dormant
 that way who then gets `membership.revoked`, `account.deleted` or
-`org.deleted` has left for good: the rule runs then. A snapshot or contract
-that leaves out an already dormant manager does not run it. The creator of
-a token is `ServiceToken.createdById`, of an account `UserKeys.createdById`;
-tokens and accounts made before these columns (none recorded) are never
-revoked or flagged by the "made" part.
+`org.deleted`, or whom a snapshot or contract leaves out, has left for good:
+the rule runs then. The creator of a token is `ServiceToken.createdById`, of
+an account `UserKeys.createdById`; tokens and accounts made before these
+columns (none recorded) are never revoked or flagged by the "made" part.
 
 **Token** `wvs_<tokenId>_<secret>`: `tokenId` is a UUID the client chooses,
 `secret` 32 random bytes (base64url). From `secret` the client derives
@@ -3404,9 +3404,11 @@ in the future and at most 365 days ahead, else `400 V-IP`). An account has
 any number of tokens, each revoked on its own.
 
 **Sign-in.** `POST /service/token-session` `{ tokenId, authKey }` (no
-session; `authKey` base64url, 32 bytes; 60 per minute and token, and 120
-per minute and address for unknown or malformed ids, `429 RL`) compares
-`SHA-256(authKey)` in constant time and answers
+session; `authKey` base64url, 32 bytes; 120 per minute and address, IPv6 by
+its /64, counted before the token is looked up, and 60 per minute and token
+from one address, `429 RL` with `Retry-After` and a text naming the limit;
+neither depends on whether the token exists, and no `X-RateLimit-*` header
+is sent) compares `SHA-256(authKey)` in constant time and answers
 `201 { token, sessionId, wrappedKey, accountId, orgId, expiresAt }`. Unknown, wrong,
 malformed, expired and revoked are all `401 SA-TOK`. A token keeps its 5
 newest sessions: a sixth sign-in ends the oldest (then `401 A-NA`). `token` goes into

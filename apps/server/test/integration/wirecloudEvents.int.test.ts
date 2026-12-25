@@ -699,6 +699,34 @@ test('a revoked admin ends the automation tokens they made; a suspended one does
 	expect(await revokedAt(ofBob)).not.toBeNull();
 });
 
+test('a snapshot that leaves out a suspended admin ends the automation tokens they made', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
+	const bob = await person('bob', co('c1', 'admin'));
+	const service = await createServiceAccount(alice, orgId);
+	const token = newToken();
+	expect(
+		(await createToken(bob, orgId, service.id, token.body)).statusCode
+	).toBe(201);
+	const revokedAt = async () =>
+		(
+			await prisma.serviceToken.findUniqueOrThrow({
+				where: { id: token.id },
+			})
+		).revokedAt;
+
+	await deliver(event('account.suspended', { account: 'bob' }));
+	expect(await revokedAt()).toBeNull();
+
+	await deliver(
+		event('membership.snapshot', {
+			memberships: [{ company: 'c1', account: 'alice', role: 'owner' }],
+		})
+	);
+	expect(await revokedAt()).not.toBeNull();
+});
+
 test('same id twice is ignored', async () => {
 	await person('alice', co('c1', 'owner'));
 	await person('bob', co('c1'));
