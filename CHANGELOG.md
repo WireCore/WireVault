@@ -113,6 +113,26 @@ All notable changes to WireVault are documented here. The format follows
   sessions (at most 10 per account). Binaries for Linux (x86_64, arm64),
   Windows and macOS in each release, unsigned for now. Guide in
   `docs/cli.md`, protocol in `docs/CLIENT.md`.
+- Mobile app for Android and iOS (`apps/mobile`, React Native with Expo and
+  WireLayer Native, after the design's mobile boards; Phase 8): connects
+  through the web app's page `/connect-mobile` (a one-time code with PKCE,
+  `kind: 'mobile'`, return to `wirevault://connect`; the web app's settings
+  show a QR code with the server address) for a session of its own (at most 10
+  per account, "WireVault mobile" in the session list), keeps the account key
+  only sealed by a key of the Android Keystore or iOS Keychain, unlocks with
+  the master password or the fingerprint, reads, searches, edits (also
+  offline, merged field by field like the desktop app), shows codes, the
+  generator, the security report, history and trash, and does Send,
+  requests, sharing, emergency approvals and organisation members. Copied
+  values are marked sensitive and cleared after 30 seconds; the screen is
+  secured while unlocked. On Android an autofill service fills logins of the
+  matching site or app and saves new ones, and on Android 14+ a Credential
+  Manager provider makes and uses passkeys in the extension's format. Crypto
+  only in the Rust core (`crates/core-native`, answers byte-equal to
+  core-wasm). Android is tested on the emulator (Maestro); the iOS part
+  (Face ID, a credential provider extension for passwords and passkeys) is
+  written but has not been built or run yet. No store release, no
+  telemetry. Guide in `docs/mobile.md`, protocol in `docs/CLIENT.md`.
 - Service accounts for automation: owners and admins create them in the
   organisation settings, share vaults with them read-only and issue tokens
   with an expiry (at most a year), each shown once and revocable on its own;

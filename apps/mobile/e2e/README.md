@@ -24,8 +24,12 @@ debug app; the flag `#enable-autofill-virtual-view-structure` itself left
 the connect flows' custom tabs without accessibility tree), and
 `autofill/chrome.yaml` picks "Autofill using another service" in Chrome's
 settings. `run.sh` turns WireVault's service off before the flows (they
-choose it themselves) and afterwards, also when cut off, puts the setting
-back and removes the command line.
+choose it themselves) and afterwards, also when cut off, puts back what was
+there before: the autofill service, the credential providers, Chrome's own
+command-line file (kept aside meanwhile) and debug app. WSL's interop drops
+adb calls at times (`UtilAcceptVsock … accept4 failed`), so these calls are
+tried up to five times and each setting is read back; every step of the
+restore runs even when one before failed, and a failed one fails the run.
 
 Once per database: the mobile dev server on port 8088 (database
 `wirevault_mobile`, migrated with `npx prisma migrate deploy` in

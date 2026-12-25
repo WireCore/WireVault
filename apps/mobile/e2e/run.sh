@@ -41,13 +41,40 @@ flows() {
 sql() {
 	docker exec wirevault_db mariadb -uwirevault -pwirevault wirevault_mobile -N -e "$1" 2>/dev/null
 }
-# A secure setting as it was read before (empty or null: none).
+# An adb call tried up to five times: WSL's interop drops calls at times
+# (UtilAcceptVsock … accept4 failed); fails only when every try failed.
+adb_try() {
+	for attempt in 1 2 3 4 5; do
+		"$adb" "$@" </dev/null && return 0
+		sleep 3
+	done
+	echo "run.sh: adb $* failed" >&2
+	return 1
+}
+# A setting ("$1": secure or global) read with adb_try; an unreadable one
+# stops the run (set -e) before anything is changed.
+setting() {
+	value=$(adb_try shell settings get "$1" "$2") || return 1
+	printf %s "$value" | tr -d '\r'
+}
+# A secure setting as it was read before (empty or null: none), read back
+# until it holds (a dropped call or the system may undo it).
 put_back() {
-	if [ -z "$2" ] || [ "$2" = null ]; then
-		"$adb" shell settings delete secure "$1" </dev/null >/dev/null
-	else
-		"$adb" shell settings put secure "$1" "$2" </dev/null
-	fi
+	want=${2:-null}
+	for attempt in 1 2 3 4 5; do
+		if [ "$want" = null ]; then
+			"$adb" shell settings delete secure "$1" </dev/null >/dev/null 2>&1 || true
+		else
+			"$adb" shell settings put secure "$1" "$want" </dev/null >/dev/null 2>&1 || true
+		fi
+		sleep 1
+		now=$("$adb" shell settings get secure "$1" </dev/null 2>/dev/null) || now=unread
+		now=$(printf %s "$now" | tr -d '\r')
+		[ "${now:-null}" = "$want" ] && return 0
+		sleep 3
+	done
+	echo "run.sh: setting $1 not put back (is ${now:-null}, was $want)" >&2
+	return 1
 }
 # Restarts the dev server on 8088 with extra settings ("$@"), keeping the
 # running one's BETTER_AUTH_SECRET (the app's session stays valid).
@@ -199,33 +226,46 @@ fi
 if [ "$from" -le 9 ] && [ "$to" -ge 9 ]; then
 	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com autofill
 	sql "DELETE FROM Session WHERE userAgent IS NULL OR userAgent NOT LIKE 'WireVault mobile%'"
-	before=$("$adb" shell settings get secure autofill_service </dev/null | tr -d '\r')
-	services=$("$adb" shell settings get secure credential_service </dev/null | tr -d '\r')
-	primary=$("$adb" shell settings get secure credential_service_primary </dev/null | tr -d '\r')
+	before=$(setting secure autofill_service)
+	services=$(setting secure credential_service)
+	primary=$(setting secure credential_service_primary)
+	debug=$(setting global debug_app)
+	# Chrome's own command line, if any, waits beside it until the restore.
+	cmdline=/data/local/tmp/chrome-command-line
 	status=0
 	# Also when the run is cut off (Ctrl-C, a dead container): the setting
 	# first, then the flag (Chrome then starts with Google's autofill again).
+	# Every step runs even when one before failed; a failed one fails the run.
 	restore() {
 		trap 'kill $toucher' EXIT
 		trap - INT TERM
-		put_back autofill_service "$before"
-		put_back credential_service "$services"
-		put_back credential_service_primary "$primary"
-		"$adb" shell rm -f /data/local/tmp/chrome-command-line </dev/null
-		"$adb" shell am clear-debug-app </dev/null
-		"$adb" shell am force-stop com.android.chrome </dev/null
+		restored=0
+		put_back autofill_service "$before" || restored=1
+		# The primary first: deleting it after the list makes Android write
+		# an empty list.
+		put_back credential_service_primary "$primary" || restored=1
+		put_back credential_service "$services" || restored=1
+		adb_try shell "rm -f $cmdline; if [ -e $cmdline.wirevault ]; then mv $cmdline.wirevault $cmdline; fi" || restored=1
+		if [ -z "$debug" ] || [ "$debug" = null ]; then
+			adb_try shell am clear-debug-app || restored=1
+		else
+			adb_try shell am set-debug-app --persistent "$debug" || restored=1
+		fi
+		adb_try shell am force-stop com.android.chrome || restored=1
+		return "$restored"
 	}
 	trap 'restore; kill $toucher' EXIT
 	trap 'exit 130' INT TERM
-	"$adb" shell settings delete secure autofill_service </dev/null >/dev/null
+	adb_try shell "if [ -e $cmdline ] && [ ! -e $cmdline.wirevault ]; then mv $cmdline $cmdline.wirevault; fi"
+	adb_try shell settings delete secure autofill_service >/dev/null
 	# Chrome 133's "Autofill using another service" needs its feature; Chrome
 	# reads the command-line file as the debug app (a flags page would leave
 	# the connect flows' custom tabs without accessibility tree).
-	"$adb" shell 'echo "_ --enable-features=AutofillVirtualViewStructureAndroid" > /data/local/tmp/chrome-command-line' </dev/null
-	"$adb" shell am set-debug-app --persistent com.android.chrome </dev/null
-	"$adb" shell am force-stop com.android.chrome </dev/null
+	adb_try shell "echo '_ --enable-features=AutofillVirtualViewStructureAndroid' > $cmdline"
+	adb_try shell am set-debug-app --persistent com.android.chrome
+	adb_try shell am force-stop com.android.chrome
 	flows autofill || status=$?
-	restore
+	restore || [ "$status" -ne 0 ] || status=1
 	[ "$status" -eq 0 ] || exit "$status"
 fi
 # 10. Passkeys (Task 11): no login "localhost" of an earlier run (items.mjs
@@ -236,24 +276,28 @@ if [ "$from" -le 10 ] && [ "$to" -ge 10 ]; then
 	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com autofill
 	web=/home/wiifree/Projects/WireCore/Intern/WireVault/WireVault-mobile/apps/web/dist/e2e-passkeys
 	provider=net.wirecore.wirevault/net.wirecore.wirevault.autofill.WirevaultCredentialService
-	services=$("$adb" shell settings get secure credential_service </dev/null | tr -d '\r')
-	primary=$("$adb" shell settings get secure credential_service_primary </dev/null | tr -d '\r')
+	services=$(setting secure credential_service)
+	primary=$(setting secure credential_service_primary)
 	status=0
 	restore_passkeys() {
 		trap 'kill $toucher' EXIT
 		trap - INT TERM
-		put_back credential_service "$services"
-		put_back credential_service_primary "$primary"
+		restored=0
+		# The primary first: deleting it after the list makes Android write
+		# an empty list.
+		put_back credential_service_primary "$primary" || restored=1
+		put_back credential_service "$services" || restored=1
 		rm -rf "$web"
+		return "$restored"
 	}
 	trap 'restore_passkeys; kill $toucher' EXIT
 	trap 'exit 130' INT TERM
 	mkdir -p "$web"
 	cp /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault-mobile/apps/mobile/e2e/passkeys/rp/* "$web/"
-	"$adb" shell settings put secure credential_service "$provider" </dev/null
-	"$adb" shell settings put secure credential_service_primary "$provider" </dev/null
+	adb_try shell settings put secure credential_service "$provider"
+	adb_try shell settings put secure credential_service_primary "$provider"
 	flows passkeys || status=$?
-	restore_passkeys
+	restore_passkeys || [ "$status" -ne 0 ] || status=1
 	[ "$status" -eq 0 ] || exit "$status"
 fi
 echo "mobile e2e: all flows passed"
