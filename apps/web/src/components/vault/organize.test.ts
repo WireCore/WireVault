@@ -93,6 +93,11 @@ async function mountVault(url = '/', locale = 'en') {
 			{ path: '/admin', name: 'admin', component: stub },
 			{ path: '/login', name: 'login', component: stub },
 			{ path: '/unlock', name: 'unlock', component: stub },
+			{
+				path: '/connect-extension',
+				name: 'connect-extension',
+				component: stub,
+			},
 		],
 	});
 	await router.push(url);

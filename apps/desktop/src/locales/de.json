@@ -155,6 +155,8 @@
 		"text": "Gib sie nur frei, wenn du die Anmeldung oder Signatur gerade selbst ausgelöst hast.",
 		"key": "Schlüssel",
 		"fingerprint": "Fingerprint",
+		"certificate": "Zertifikat",
+		"withCertificate": "mit Zertifikat",
 		"process": "Programm",
 		"host": "Host",
 		"noHost": "kein Host bekannt (keine Anmeldung über ssh)",

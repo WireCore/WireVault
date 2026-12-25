@@ -116,6 +116,7 @@ async function mountVault() {
 				'admin',
 				'login',
 				'unlock',
+				'connect-extension',
 			].map((name) => ({ path: `/${name}`, name, component: stub })),
 			{ path: '/orgs', component: stub },
 		],
@@ -560,6 +561,19 @@ test('removing a grant syncs afterwards, so the stale vault key starts its rotat
 	expect(load).toHaveBeenCalledOnce();
 	expect(vaultApi.revokeGrant.mock.invocationCallOrder[0]).toBeLessThan(
 		load.mock.invocationCallOrder[0]
+	);
+});
+
+test('a failed sync after removing a grant says so, not that the removal failed', async () => {
+	vaultApi.listGrants.mockResolvedValue([grantOf('m1', 'read')]);
+	orgApi.listMembers.mockResolvedValue([member('m1', true)]);
+	vaultApi.revokeGrant.mockResolvedValue(undefined);
+	await mountShare();
+	vi.mocked(useItemsStore().load).mockRejectedValueOnce(new Error('offline'));
+	await click('[data-testid=grant-m1] [data-testid=grant-remove]');
+	expect(vaultApi.revokeGrant).toHaveBeenCalledOnce();
+	expect(q('[data-testid=share-error]')!.textContent).toContain(
+		en.errors.REVOKE_SYNC_FAILED
 	);
 });
 

@@ -218,21 +218,52 @@ export async function findExpiring(
 	return found.sort((a, b) => a.at - b.at);
 }
 
-/// Items with a password field last saved more than the vault's period ago
-/// (`days` by vault id; 0 or missing: off). `editedAt` is the last save of
-/// any field, the only age the client has without opening the history.
+/// When the password fields of `entry` last changed, from its history
+/// (newest first; a version's `createdAt` is when the next one replaced it,
+/// so version i was saved at `history[i].createdAt`). Shortcut: when no older
+/// version differs, the age of the oldest kept save is used (the history is
+/// pruned), so such an item may look younger than it is.
+export function passwordChangedAt(
+	entry: Entry & { editedAt?: string },
+	history: { createdAt: string; item: ItemJs }[]
+): number | undefined {
+	if (!entry.editedAt) return undefined;
+	const own = passwords(entry);
+	const differs = history.findIndex(
+		(h) => passwords({ id: entry.id, item: h.item }) !== own
+	);
+	return Date.parse(
+		history.at(differs >= 0 ? differs : -1)?.createdAt ?? entry.editedAt
+	);
+}
+
+const passwords = (e: Entry) =>
+	JSON.stringify(
+		checkedFields(e)
+			.filter((f) => f.role === 'password')
+			.map((f) => [f.fieldId, f.value])
+	);
+
+/// Items with a password field whose password last changed more than the
+/// vault's period ago (`days` by vault id; 0 or missing: off). That is
+/// `changedAt` (see `passwordChangedAt`) where the caller has it, else
+/// `editedAt`, the last save of any field.
 export function findStale(
 	entries: (Entry & { vaultId: string; editedAt?: string })[],
 	now: number,
-	days: (vaultId: string) => number
+	days: (vaultId: string) => number,
+	changedAt: ReadonlyMap<string, number> = new Map()
 ): string[] {
 	return entries
 		.filter((e) => {
 			const period = days(e.vaultId);
+			const since =
+				changedAt.get(e.id) ??
+				(e.editedAt ? Date.parse(e.editedAt) : undefined);
 			return (
 				period > 0 &&
-				e.editedAt &&
-				now - Date.parse(e.editedAt) > period * DAY_MS &&
+				since !== undefined &&
+				now - since > period * DAY_MS &&
 				checkedFields(e).some((f) => f.role === 'password')
 			);
 		})

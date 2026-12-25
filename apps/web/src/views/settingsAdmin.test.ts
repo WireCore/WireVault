@@ -47,7 +47,14 @@ import ResetPasswordView from './ResetPasswordView.vue';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 
-const pages = ['home', 'login', 'recovery-codes'].map((name) => ({
+const pages = [
+	'home',
+	'login',
+	'recovery-codes',
+	'settings',
+	'transfer',
+	'admin',
+].map((name) => ({
 	path: `/${name}`,
 	name,
 	component: { template: '<div />' },

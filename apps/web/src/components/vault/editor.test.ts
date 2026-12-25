@@ -1120,3 +1120,57 @@ test('an empty required date, month or ssh key field is marked invalid', async (
 	expect(paste().attributes('aria-invalid')).toBeUndefined();
 	expect(paste().attributes('aria-describedby')).toBeUndefined();
 });
+
+test('a boolean field is a switch named by its label', async () => {
+	const FieldEditor = (await import('./FieldEditor.vue')).default;
+	const w = mount(FieldEditor, {
+		attachTo: document.body,
+		props: { modelValue: field('f', 'boolean', true), label: 'Active' },
+		global: {
+			plugins: [
+				createI18n({
+					legacy: false,
+					locale: 'en',
+					messages: { en, de },
+				}),
+			],
+		},
+	});
+	const input = w.get('input[type=checkbox]').element as HTMLInputElement;
+	expect([...input.labels!].map((l) => l.textContent.trim())).toEqual([
+		'Active',
+	]);
+	w.unmount();
+});
+
+test('select options are normalised when the field is left, not per keystroke', async () => {
+	const FieldEditor = (await import('./FieldEditor.vue')).default;
+	const w = mount(FieldEditor, {
+		props: {
+			modelValue: {
+				...field('f', 'select', ''),
+				label: 'Pick',
+				options: ['a'],
+			},
+			label: 'Pick',
+		},
+		global: {
+			plugins: [
+				createI18n({
+					legacy: false,
+					locale: 'en',
+					messages: { en, de },
+				}),
+			],
+		},
+	});
+	const box = w.get('[data-testid=options-f]');
+	// A trailing newline and spaces survive while typing.
+	await box.setValue('a\n b \n');
+	expect((box.element as HTMLTextAreaElement).value).toBe('a\n b \n');
+	expect(w.emitted('update:modelValue')).toBeUndefined();
+	await box.trigger('blur');
+	expect(w.emitted('update:modelValue')!.at(-1)![0]).toMatchObject({
+		options: ['a', 'b'],
+	});
+});

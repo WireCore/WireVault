@@ -191,7 +191,7 @@ test('loading shows until the list is there; "last active" is a date only', asyn
 	const shown = wrapper.get('[data-testid="session"]').text();
 	expect(shown).toContain(`Last active: ${last.toLocaleDateString()}`);
 	expect(shown).not.toContain(last.toLocaleString());
-	expect(en.sessions.hint).toContain('only accurate to the day');
+	expect(en.sessions.hint).toContain('up to a day behind');
 });
 
 test('a failed load shows the error and no list', async () => {

@@ -270,3 +270,54 @@ test('vault: an empty vault renders on the desktop without the extension link', 
 	expect(has('welcome-import')).toBe(true);
 	expect(has('welcome-extension')).toBe(false);
 });
+
+// The host decides, not the route table: a desktop router that has the page
+// still shows no extension link.
+test('vault: the extension link follows the host, not the route table', async () => {
+	const router = createRouter({
+		history: createMemoryHistory(),
+		routes: [
+			{ path: '/', name: 'home', component: VaultView },
+			{
+				path: '/connect-extension',
+				name: 'connect-extension',
+				component: page,
+			},
+			{ path: '/items/:id', name: 'item', component: VaultView },
+			{
+				path: '/emergency/:contactId',
+				name: 'emergency-vault',
+				component: page,
+			},
+			{ path: '/orgs/:orgId', name: 'org', component: page },
+			...[
+				'unlock',
+				'health',
+				'duplicates',
+				'transfer',
+				'sends',
+				'emergency',
+				'orgs',
+				'settings',
+			].map((name) => ({
+				path: `/${name}`,
+				name,
+				component: page,
+			})),
+		],
+	});
+	await router.push('/');
+	mount(VaultView, {
+		attachTo: document.body,
+		global: {
+			plugins: [
+				router,
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+			provide: { [appHostKey as symbol]: host },
+		},
+	});
+	await flushPromises();
+	expect(has('vault-welcome')).toBe(true);
+	expect(has('welcome-extension')).toBe(false);
+});

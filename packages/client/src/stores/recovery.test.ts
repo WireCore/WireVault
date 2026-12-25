@@ -401,3 +401,10 @@ test('a failed approval frees the opened membership key', async () => {
 	).rejects.toMatchObject({ code: 'A-RA' });
 	expect(crypto.releaseKey).toHaveBeenCalledWith(12);
 });
+
+test('locking clears the not-stored notice', async () => {
+	const { vault, recovery } = stores();
+	recovery.keyNotStored = true;
+	await vault.lock();
+	expect(recovery.keyNotStored).toBe(false);
+});

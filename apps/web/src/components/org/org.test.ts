@@ -598,6 +598,54 @@ test('without a provisioner the warning and the create button show', async () =>
 	);
 });
 
+test('closing the setup dialog asks first, unless the command was copied', async () => {
+	org.getProvisioner.mockResolvedValueOnce(null).mockResolvedValue({
+		memberId: 'p',
+		setUp: false,
+		membershipPublicKey: null,
+		lastSeenAt: null,
+	});
+	org.createProvisioner.mockResolvedValue({
+		memberId: 'p',
+		setupToken: 'tok123',
+	});
+	const { wrapper } = await mountIt(ProvisionerSettings, { orgId: 'o1' });
+	const open = async () => {
+		await wrapper.find('[data-testid=provisioner-create]').trigger('click');
+		await flushPromises();
+	};
+	const done = async () => {
+		[...document.querySelectorAll('[role=dialog] button')]
+			.find((b) => b.textContent.trim() === en.orgs.provisioner.done)!
+			.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		await flushPromises();
+	};
+	await open();
+	// Not copied, "back": the dialog and the token stay.
+	ui.confirm.mockResolvedValueOnce(false);
+	await done();
+	expect(ui.confirm).toHaveBeenCalledOnce();
+	expect(ui.confirm.mock.calls[0][0]).toMatchObject({
+		title: en.orgs.provisioner.closeTitle,
+	});
+	expect(document.body.textContent).toContain('tok123');
+	// Copied: closes without a question. jsdom has no execCommand, which the
+	// copy button falls back to.
+	document.execCommand = vi.fn(() => true);
+	document
+		.querySelector(
+			`button[aria-label="${en.orgs.provisioner.copyCommand}"]`
+		)!
+		.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+	await done();
+	expect(ui.confirm).toHaveBeenCalledOnce();
+	await vi.waitFor(() =>
+		expect(document.querySelector('[role=dialog]')).toBeNull()
+	);
+	expect(document.body.textContent).not.toContain('tok123');
+	wrapper.unmount();
+});
+
 test('creating shows the setup command once', async () => {
 	org.getProvisioner.mockResolvedValueOnce(null).mockResolvedValueOnce({
 		memberId: 'p',
@@ -631,6 +679,7 @@ test('creating shows the setup command once', async () => {
 	expect(
 		JSON.stringify({ ...localStorage, ...sessionStorage })
 	).not.toContain('tok123');
+	ui.confirm.mockResolvedValueOnce(true);
 	[...dialog.querySelectorAll('button')]
 		.find((b) => b.textContent.trim() === en.orgs.provisioner.done)!
 		.click();

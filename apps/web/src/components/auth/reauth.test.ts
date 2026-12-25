@@ -39,6 +39,9 @@ const pages = [
 	'recovery-codes',
 	'recover',
 	'recovery-wait',
+	'settings',
+	'transfer',
+	'admin',
 ].map((name) => ({
 	path: `/${name}`,
 	name,

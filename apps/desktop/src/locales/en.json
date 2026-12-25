@@ -155,6 +155,8 @@
 		"text": "Only allow it if you just started the login or signature yourself.",
 		"key": "Key",
 		"fingerprint": "Fingerprint",
+		"certificate": "Certificate",
+		"withCertificate": "with certificate",
 		"process": "Program",
 		"host": "Host",
 		"noHost": "no host known (not an ssh login)",

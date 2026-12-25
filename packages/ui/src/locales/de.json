@@ -84,6 +84,7 @@
 		"RO-ORD": "Zuerst muss der Organisationsschlüssel oder ein Team-Schlüssel rotiert werden. Das geschieht automatisch.",
 		"RO-VER": "Der Schlüssel dieses Tresors hat sich inzwischen geändert (Rotation). Lade die Seite neu, um zu synchronisieren, und versuche es dann erneut.",
 		"ROTATION_KEY_MISSING": "Dieses Gerät kann den Schlüssel, den es für die Rotation braucht, nicht öffnen. Wer während einer Rotation Zugriff bekommt, kann erst schreiben, wenn sie fertig ist. Lade neu oder versuche es später erneut.",
+		"REVOKE_SYNC_FAILED": "Der Zugriff wurde entfernt, aber der Abgleich danach ist fehlgeschlagen. Lade die Seite neu, dann folgt der neue Schlüssel.",
 		"ROTATION_KEY_MISMATCH": "Der neue Tresorschlüssel passt nicht zu dem, den der Server angekündigt hat. Es wurde nichts geändert. Frage einen Verwalter des Tresors.",
 		"ROTATION_NAME": "Der Name des Tresors ließ sich nicht auf den neuen Schlüssel umstellen.",
 		"ROTATION_ITEM": "Ein Eintrag lässt sich nicht auf den neuen Schlüssel umstellen.",

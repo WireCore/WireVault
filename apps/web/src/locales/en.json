@@ -213,7 +213,7 @@
 		"expiresOn": "expires on {date}",
 		"stale": "not edited for long",
 		"staleHeading": "Items with a password, last edited long ago",
-		"staleHint": "Set per vault after how many days since the last edit an item with a password shows up here. It counts from the last change to the item, not from the last password change. The setting applies to this device only.",
+		"staleHint": "Set per vault after how many days since the last edit an item with a password shows up here. It counts from the last password change found in the item's history; without one, from the last change to the item. The setting applies to this device only.",
 		"staleOff": "Off",
 		"staleDays": "after {count} days",
 		"twoFactor": "2FA possible",
@@ -708,7 +708,11 @@
 			"done": "Done",
 			"intro": "It gives new team members access around the clock, even when no admin is online.",
 			"setupTitle": "Set up the provisioner",
-			"stepCommand": "Run this command on your server"
+			"stepCommand": "Run this command on your server",
+			"closeTitle": "Close without copying?",
+			"closeText": "You have not copied the command. The token is no longer visible afterwards, and you would have to create the provisioner again.",
+			"closeConfirm": "Close anyway",
+			"closeCancel": "Back"
 		},
 		"serviceAccounts": {
 			"title": "Service accounts",
@@ -977,7 +981,7 @@
 	},
 	"sessions": {
 		"title": "Sessions",
-		"hint": "Where you are signed in. \"Last active\" is only accurate to the day. Ending a session signs it out immediately.",
+		"hint": "Where you are signed in. \"Last active\" shows a whole day and can be up to a day behind. Ending a session signs it out immediately.",
 		"loading": "Loading sessions …",
 		"current": "this session",
 		"unknown": "Unknown device",

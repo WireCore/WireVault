@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
-	import { computed, ref } from 'vue';
+	import { computed, onMounted, onUnmounted, ref } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 	import { Fingerprint } from '@lucide/vue';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
@@ -50,6 +50,13 @@
 
 	// Stays busy after a start: the browser is on its way to WireCloud.
 	const busy = ref(false);
+	// "Back" from WireCloud restores this page from the bfcache with the
+	// button still busy: a restored page starts over.
+	const restored = (e: PageTransitionEvent) => {
+		if (e.persisted) busy.value = false;
+	};
+	onMounted(() => window.addEventListener('pageshow', restored));
+	onUnmounted(() => window.removeEventListener('pageshow', restored));
 	async function wirecloud() {
 		if (busy.value) return;
 		error.value = '';

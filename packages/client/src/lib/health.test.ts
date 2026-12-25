@@ -15,6 +15,7 @@ import {
 	findStale,
 	findTwoFactorHints,
 	leakCheck,
+	passwordChangedAt,
 	setStaleDays,
 	staleDays,
 } from './health';
@@ -314,6 +315,31 @@ test('findStale: only vaults with a period, only passwords older than it', () =>
 		(v) => (v === 'v1' ? 180 : 0)
 	);
 	expect(stale).toEqual(['old']);
+});
+
+test('findStale takes the password age over editedAt, passwordChangedAt reads it from the history', () => {
+	const pw = (value: string) =>
+		item('login', [field('password', 'concealed', value, 'password')]);
+	const at = (days: number) => new Date(NOW - days * DAY).toISOString();
+	// Saved 10 days ago (title only), password set 300 days ago.
+	const entry = { id: 'a', vaultId: 'v1', item: pw('p2'), editedAt: at(10) };
+	const history = [
+		{ createdAt: at(10), item: pw('p2') },
+		{ createdAt: at(300), item: pw('p1') },
+		{ createdAt: at(400), item: pw('p0') },
+	];
+	// p2 was set by the save of version 1, at history[1].createdAt.
+	const changed = passwordChangedAt(entry, history);
+	expect(changed).toBe(NOW - 300 * DAY);
+	expect(findStale([entry], NOW, () => 180)).toEqual([]);
+	expect(
+		findStale([entry], NOW, () => 180, new Map([['a', changed!]]))
+	).toEqual(['a']);
+	// Never changed within the kept history: the oldest kept save counts.
+	expect(
+		passwordChangedAt(entry, [{ createdAt: at(50), item: pw('p2') }])
+	).toBe(NOW - 50 * DAY);
+	expect(passwordChangedAt(entry, [])).toBe(NOW - 10 * DAY);
 });
 
 test('findTwoFactorHints: login with a listed site and no totp, matched by registrable domain', () => {

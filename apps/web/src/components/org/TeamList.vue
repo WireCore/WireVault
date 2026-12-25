@@ -40,13 +40,18 @@
 	// member holds. Nobody here can set a new one (409 T-KE): only a hint,
 	// asked for again with each sync (a new team list).
 	const unheld = ref<string[]>([]);
+	// Answers can arrive out of order: only the newest request counts.
+	let asked = 0;
 
 	watch(
 		list,
 		async () => {
 			if (!manager.value || !props.managed) return;
+			const mine = ++asked;
 			try {
-				unheld.value = (await listTeams(props.orgId))
+				const teams = await listTeams(props.orgId);
+				if (mine !== asked) return;
+				unheld.value = teams
 					.filter((x) => x.keyHeldByActive === false)
 					.map((x) => x.id);
 			} catch {

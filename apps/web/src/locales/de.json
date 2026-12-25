@@ -213,7 +213,7 @@
 		"expiresOn": "läuft ab am {date}",
 		"stale": "lange nicht bearbeitet",
 		"staleHeading": "Einträge mit Passwort, zuletzt vor langer Zeit bearbeitet",
-		"staleHint": "Stelle pro Tresor ein, nach wie vielen Tagen seit der letzten Bearbeitung ein Eintrag mit Passwort hier erscheint. Gezählt wird ab der letzten Änderung am Eintrag, nicht ab der letzten Passwortänderung. Die Einstellung gilt nur auf diesem Gerät.",
+		"staleHint": "Stelle pro Tresor ein, nach wie vielen Tagen seit der letzten Bearbeitung ein Eintrag mit Passwort hier erscheint. Gezählt wird ab der letzten Passwortänderung, die der Verlauf des Eintrags zeigt, sonst ab der letzten Änderung am Eintrag. Die Einstellung gilt nur auf diesem Gerät.",
 		"staleOff": "Aus",
 		"staleDays": "nach {count} Tagen",
 		"twoFactor": "2FA möglich",
@@ -708,7 +708,11 @@
 			"done": "Fertig",
 			"intro": "Er gibt neuen Teammitgliedern den Zugriff rund um die Uhr, auch wenn kein Admin online ist.",
 			"setupTitle": "Provisioner einrichten",
-			"stepCommand": "Diesen Befehl auf eurem Server ausführen"
+			"stepCommand": "Diesen Befehl auf eurem Server ausführen",
+			"closeTitle": "Schließen ohne zu kopieren?",
+			"closeText": "Du hast den Befehl nicht kopiert. Das Token ist danach nicht mehr sichtbar, und du müsstest den Provisioner neu anlegen.",
+			"closeConfirm": "Trotzdem schließen",
+			"closeCancel": "Zurück"
 		},
 		"serviceAccounts": {
 			"title": "Service-Konten",
@@ -977,7 +981,7 @@
 	},
 	"sessions": {
 		"title": "Angemeldet auf",
-		"hint": "Hier bist du angemeldet. \"Zuletzt aktiv\" ist nur auf den Tag genau. Eine beendete Sitzung ist sofort abgemeldet.",
+		"hint": "Hier bist du angemeldet. \"Zuletzt aktiv\" zeigt einen ganzen Tag und kann bis zu einen Tag zurückliegen. Eine beendete Sitzung ist sofort abgemeldet.",
 		"loading": "Sitzungen werden geladen …",
 		"current": "aktuell",
 		"unknown": "Unbekanntes Gerät",

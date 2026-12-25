@@ -152,6 +152,7 @@ async function mountVault(url = '/', host?: AppHost) {
 				'admin',
 				'login',
 				'unlock',
+				'connect-extension',
 			].map((name) => ({ path: `/${name}`, name, component: stub })),
 			{ path: '/orgs', component: stub },
 		],

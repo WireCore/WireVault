@@ -8,6 +8,7 @@
 		CopyButton,
 		Dialog,
 		DialogContent,
+		confirm,
 	} from '@wirecore/wirelayer-vue';
 	import ReauthPrompt from '../auth/ReauthPrompt.vue';
 	import { errorCode } from '@wirevault/client/lib/errors';
@@ -30,6 +31,8 @@
 	// Shown once, right after creating, in a dialog that keeps it (in memory
 	// only) until it is closed.
 	const token = ref('');
+	// The command was copied (button or selection): closing needs no question.
+	const copied = ref(false);
 	const error = ref('');
 	const busy = ref(false);
 	// Set on 403 A-RA: the call runs again after the login password.
@@ -39,6 +42,24 @@
 		() =>
 			`wirevault provision init --server ${window.location.origin} --token ${token.value}`
 	);
+
+	// The token is gone for good once the dialog closes: ask first, unless
+	// the command was copied.
+	async function closeSetup() {
+		if (
+			!copied.value &&
+			!(await confirm({
+				title: t('orgs.provisioner.closeTitle'),
+				description: t('orgs.provisioner.closeText'),
+				confirmLabel: t('orgs.provisioner.closeConfirm'),
+				cancelLabel: t('orgs.provisioner.closeCancel'),
+				status: 'warn',
+			}))
+		)
+			return;
+		token.value = '';
+		copied.value = false;
+	}
 
 	async function load() {
 		provisioner.value = await vault.withProof(() =>
@@ -102,7 +123,7 @@
 			@cancel="pending = null"
 		/>
 
-		<Dialog :open="!!token" @update:open="$event || (token = '')">
+		<Dialog :open="!!token" @update:open="$event || closeSetup()">
 			<DialogContent :title="t('orgs.provisioner.setupTitle')">
 				<div class="flex flex-col gap-3">
 					<p class="m-0 text-muted">
@@ -117,12 +138,15 @@
 						<code
 							data-testid="provisioner-command"
 							class="min-w-0 flex-1 font-mono text-[13px] leading-normal [overflow-wrap:anywhere]"
+							@copy="copied = true"
 							>{{ command }}</code
 						>
-						<CopyButton
-							:value="command"
-							:label="t('orgs.provisioner.copyCommand')"
-						/>
+						<span @click="copied = true">
+							<CopyButton
+								:value="command"
+								:label="t('orgs.provisioner.copyCommand')"
+							/>
+						</span>
 					</div>
 					<p class="m-0 text-sm text-muted">
 						{{ t('orgs.provisioner.tokenHint') }}
@@ -132,7 +156,7 @@
 					}}</Alert>
 				</div>
 				<template #footer>
-					<Button @click="token = ''">{{
+					<Button @click="closeSetup">{{
 						t('orgs.provisioner.done')
 					}}</Button>
 				</template>

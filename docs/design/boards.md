@@ -244,6 +244,10 @@ Sie bekommen die Gestaltung des nächstliegenden Boards (Task in Klammern):
 | Extension-Speichern-Dialog → „Passwort aktualisieren?“ (Variante update)                                       | X-Speichern (9)                                         |
 | Desktop `/settings` → AutoLockSection, BiometricSection, ServerSection, TraySection                            | Desktop-Integration (8)                                 |
 | Extension Popup → Einstellungen, Verbinden ohne Desktop-App                                                    | X-Seitenzugriff (9)                                     |
+| `/orgs/:orgId` → ProvisionerSettings: Rückfrage „Schließen ohne zu kopieren?“ des Einrichtungs-Dialogs         | Provisioner (7)                                         |
+| Teilen-Dialoge (Tresor, Eintrag): Meldung „Zugriff entfernt, Abgleich fehlgeschlagen“                          | Tresor-teilen, Eintrag-teilen (5)                       |
+| Desktop → AgentApproval: Zeile „Zertifikat: mit Zertifikat“                                                    | Desktop-SSH-Freigabe (8)                                |
+| `/health` → Hinweis „Lange nicht geändert“ zählt ab der letzten Passwortänderung (Text)                        | Sicherheit (6)                                          |
 
 Screenshots dieser Ansichten (kein Board zum Vergleichen, Hell und Dunkel, `design:shots`):
 `Datenbank-neu/-detail`, `WLAN-neu/-detail` (mit QR), `Zertifikat-neu/-detail`,

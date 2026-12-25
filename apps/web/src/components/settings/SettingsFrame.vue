@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { RouterLink, useRouter } from 'vue-router';
+	import { RouterLink } from 'vue-router';
 	import {
 		ArrowLeftRight,
 		KeyRound,
@@ -14,6 +14,7 @@
 	} from '@lucide/vue';
 	import { SidebarNav, type SidebarNavItem } from '@wirecore/wirelayer-vue';
 	import { useSessionStore } from '@wirevault/client/stores/session';
+	import { useAppHost } from '../../host';
 	import AppFrame from '../layout/AppFrame.vue';
 
 	// The frame of the settings and its neighbours (boards Einstellungen,
@@ -27,12 +28,11 @@
 		subtitle?: string;
 	}>();
 	const { t } = useI18n();
-	const router = useRouter();
 	const session = useSessionStore();
 
 	// Only the web app has the account sections and the administration; the
 	// desktop app reuses the import page with its own settings page.
-	const web = router.hasRoute('admin');
+	const web = useAppHost().kind === 'web';
 	const tab = (key: string, label: string, icon: SidebarNavItem['icon']) => ({
 		label,
 		icon,

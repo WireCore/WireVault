@@ -708,6 +708,26 @@ test('emptyTrash leaves unreadable items of a vault WireCloud suspended alone', 
 	expect(api.purgeItem.mock.calls.map((c) => c[0] as string)).toEqual(['b']);
 });
 
+test('emptyTrash leaves unreadable items of a read-only vault alone', async () => {
+	const items = useItemsStore();
+	const trashed = { deletedAt: '2026-01-02T00:00:00Z' };
+	api.sync.mockResolvedValue(
+		syncOf({
+			vaults: [vaultDto, { ...vaultDto, id: 'v2', role: 'read' }],
+			items: [
+				itemDto('a', trashed),
+				itemDto('b', { ...trashed, vaultId: 'v2' }),
+			],
+		})
+	);
+	crypto.openItemKey.mockRejectedValue(new Error('DECRYPT_FAILED'));
+	await items.load();
+	expect([...items.unreadable.keys()]).toEqual(['a', 'b']);
+	api.purgeItem.mockResolvedValue(undefined);
+	await expect(items.emptyTrash()).resolves.toEqual({ total: 1, failed: 0 });
+	expect(api.purgeItem.mock.calls.map((c) => c[0] as string)).toEqual(['a']);
+});
+
 test('wirecloud: a vault is suspended with its org, a private one with the private area; local mode knows no suspension', async () => {
 	const items = useItemsStore();
 	const b64 = (n: number) =>
@@ -2101,4 +2121,16 @@ test('shareItem wraps the item key from the own membership key to the member lis
 	await expect(
 		items.shareItem('a', { granteeType: 'member', granteeId: 'm2' }, 'read')
 	).rejects.toThrow('SHARE_RECIPIENT');
+});
+
+test('revokeItemGrant: a failed sync afterwards is its own error, the revoke went through', async () => {
+	const items = useItemsStore();
+	api.sync.mockResolvedValue(syncOf({ items: [itemDto('a')] }));
+	await items.load();
+	api.revokeItemGrant.mockResolvedValue(undefined);
+	api.sync.mockRejectedValue(apiError('X', 500));
+	await expect(items.revokeItemGrant('a', 'g1')).rejects.toThrow(
+		'REVOKE_SYNC_FAILED'
+	);
+	expect(api.revokeItemGrant).toHaveBeenCalledWith('a', 'g1');
 });
