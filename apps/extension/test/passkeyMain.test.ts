@@ -7,6 +7,8 @@ import main from '../entrypoints/passkey-main.content';
 // the script posts. jsdom's postMessage('/') posts nothing: a stand-in that
 // delivers to this window, as the browser does.
 let posted: { id: number; request?: { challenge: string }; abort?: true }[];
+// The browser's own implementation.
+const native = { create: vi.fn(), get: vi.fn() };
 beforeAll(() => {
 	window.postMessage = ((data: unknown) =>
 		void setTimeout(() =>
@@ -20,7 +22,7 @@ beforeAll(() => {
 	});
 	Object.defineProperty(navigator, 'credentials', {
 		configurable: true,
-		value: { create: vi.fn(), get: vi.fn() },
+		value: { ...native },
 	});
 	main.main(undefined as never);
 });
@@ -50,6 +52,19 @@ test('an ArrayBuffer from another frame (another realm) keeps its bytes', async 
 	}).catch(() => {});
 	await vi.waitFor(() => expect(posted).toHaveLength(2));
 	expect(posted[1].request?.challenge).toBe('AQIDBA');
+});
+
+test('bytes that are no BufferSource (an array, a number, a look-alike) go to the browser, which throws its TypeError', async () => {
+	const fake = { [Symbol.toStringTag]: 'ArrayBuffer', byteLength: 4 };
+	for (const challenge of [[1, 2, 3, 4], 4, fake]) {
+		native.get.mockRejectedValueOnce(new TypeError('not a BufferSource'));
+		const options = { publicKey: { challenge } };
+		await expect(
+			navigator.credentials.get(options as CredentialRequestOptions)
+		).rejects.toBeInstanceOf(TypeError);
+		expect(native.get).toHaveBeenLastCalledWith(options);
+	}
+	expect(posted).toEqual([]);
 });
 
 test("the page's timeout (else 5 minutes) gives NotAllowedError and closes the question", async () => {

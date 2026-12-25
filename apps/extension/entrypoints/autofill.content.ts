@@ -128,9 +128,13 @@ export default defineContentScript({
 		function loadMenu() {
 			if (gone) return Promise.resolve(undefined);
 			menu ??= send<boolean>({ type: 'wirevault:menu' }).then((ok) => {
-				// Not on the WireVault web app itself (the background says
-				// so); not asked again on this page.
-				if (ok === false || gone) return undefined;
+				// Only on the background's yes (fail closed). Not on the
+				// WireVault web app itself (it says no): not asked again on
+				// this page; no answer or any other: next time again.
+				if (ok !== true || gone) {
+					if (ok !== false) menu = undefined;
+					return undefined;
+				}
 				// Not injected (the frame navigated), or a page element of
 				// that name (DOM clobbering): next time again.
 				if (typeof globalThis.wirevaultMenu !== 'function') {
@@ -409,13 +413,14 @@ export default defineContentScript({
 				(event) => {
 					const target = event.composedPath()[0];
 					if (inMenu(event)) return;
-					// A field in a shadow root no scan has seen yet.
+					// A field no scan has seen yet (in a new shadow root,
+					// shown by a style change): once until the page changes.
 					if (
 						(target instanceof HTMLInputElement ||
 							target instanceof HTMLSelectElement) &&
 						!formOf(target)
 					)
-						rescan();
+						rescan(target);
 					if (formOf(target)) attach(target as Field);
 					else shown?.hide();
 				},

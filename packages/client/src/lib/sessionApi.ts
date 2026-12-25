@@ -23,10 +23,14 @@ export const revokeOtherSessions = () =>
 /// A new session for the browser extension (needs a fresh sign-in, else 403
 /// A-RA). The token is in this answer only.
 export const createExtensionSession = () =>
-	apiFetch<{ token: string; sessionId: string; userId: string }>(
-		'/api/v1/extension/sessions',
-		{ method: 'POST' }
-	);
+	apiFetch<{
+		token: string;
+		sessionId: string;
+		userId: string;
+		// Whose vault it opens: the extension names the account.
+		name: string;
+		email: string;
+	}>('/api/v1/extension/sessions', { method: 'POST' });
 
 /// A one-time code for the desktop app, bound to its PKCE `challenge` (needs a
 /// fresh sign-in, else 403 A-RA). Valid 60 seconds, once. `kind` is `desktop`

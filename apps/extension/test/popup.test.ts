@@ -147,3 +147,30 @@ test('the gear toggles the settings page of the unlocked popup and a lock closes
 	expect(settings()).toBe(false);
 	wrapper.unmount();
 });
+
+test("the locked popup's avatar shows the account's initials, else the server's", async () => {
+	fakeBrowser.reset();
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	vault.restore.mockResolvedValue(false);
+	const avatar = async () => {
+		const wrapper = mount(App, {
+			global: {
+				plugins: [pinia, i18n],
+				stubs: { SiteAccess: true, VaultView: true },
+			},
+		});
+		await flushPromises();
+		const text = wrapper.find('[data-testid="account"]').text();
+		wrapper.unmount();
+		return text;
+	};
+	session.status.mockResolvedValue({
+		server: SERVER,
+		state: 'connected',
+		name: 'Ann Example',
+	});
+	expect(await avatar()).toBe('AE');
+	session.status.mockResolvedValue({ server: SERVER, state: 'connected' });
+	expect(await avatar()).toBe('V');
+});

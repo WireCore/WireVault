@@ -3,39 +3,79 @@ import { onBeforeUnmount, watch, type Ref } from 'vue';
 /// The overlay's click gate (InlineMenu, SaveDialog): which clicks on its
 /// buttons are the user's own, on the overlay as it is shown.
 
-// Scaled below its size, which could shrink the overlay to a speck under a
-// page's own button: the transform's 2D scale, or a move along z (under a
-// parent's perspective).
-function shrinks(s: CSSStyleDeclaration) {
+// Shrunk below its size, turned, mirrored or skewed (a speck, or a button
+// upside down under a page's own): the computed transform may only move and
+// enlarge the overlay, and so may the separate scale, rotate and translate
+// properties (a move along z, under a parent's perspective, shrinks it).
+// What does not parse counts as altered.
+function distorts(s: CSSStyleDeclaration) {
+	const off = (x: number) => !(Math.abs(x) <= 1e-6);
+	const below = (x: number) => !(x >= 1 - 1e-6);
 	const m = /^matrix(3d)?\((.+)\)$/.exec(s.transform ?? '');
 	const n = m?.[2].split(',').map(Number) ?? [];
 	const [a, b, c, d] = m?.[1] ? [n[0], n[1], n[4], n[5]] : n;
-	const below = (x: number) => x < 1 - 1e-6;
+	const matrix =
+		!!m &&
+		(below(a) ||
+			below(d) ||
+			off(b) ||
+			off(c) ||
+			(!!m[1] &&
+				([2, 3, 6, 7, 8, 9, 11, 14].some((i) => off(n[i])) ||
+					off(n[15] - 1))));
+	const values = (value: string | undefined) =>
+		value && value !== 'none' ? value.split(' ') : [];
+	// The angle comes last (after an axis), the move along z third.
+	const angle = values(s.rotate).at(-1);
+	const z = values(s.translate)[2];
 	return (
-		(m && (below(Math.hypot(a, b)) || below(Math.hypot(c, d)))) ||
-		(m?.[1] && (n[11] !== 0 || n[14] !== 0)) ||
-		(s.scale ?? 'none')
-			.split(' ')
-			.some((x) => x !== 'none' && x !== '' && below(Number(x))) ||
+		matrix ||
+		values(s.scale).some((x) => below(Number(x))) ||
+		(angle !== undefined && off(parseFloat(angle))) ||
+		(z !== undefined && off(parseFloat(z))) ||
 		below(Number(s.zoom || 1))
 	);
 }
+// Filters on the whole page that keep the overlay readable (Dark Reader,
+// grayscale): not one that blacks, whitens, greys or blurs it out.
+const LEGIBLE = new Map<string, (x: number) => boolean>([
+	['grayscale', () => true],
+	['sepia', () => true],
+	['saturate', () => true],
+	['hue-rotate', () => true],
+	['invert', (x) => Math.abs(x - 0.5) >= 0.25],
+	['brightness', (x) => x >= 0.5 && x <= 2],
+	['contrast', (x) => x >= 0.5 && x <= 2],
+]);
+function legible(filter: string) {
+	return filter
+		.trim()
+		.split(/\s+(?=[a-z-]+\()/)
+		.every((part) => {
+			const f = /^([a-z-]+)\(([^()]*)\)$/.exec(part);
+			const ok = f && LEGIBLE.get(f[1]);
+			if (!ok) return false;
+			const arg = f[2].trim();
+			return ok(
+				arg ? parseFloat(arg) / (arg.endsWith('%') ? 100 : 1) : 1
+			);
+		});
+}
 // Hides nothing of the overlay: the page can style the host element and
 // its ancestors (or move it) to lure clicks onto an invisible overlay. Only
-// on the whole page (html, body: Dark Reader, grayscale) a filter that
-// keeps the opacity is plain view; it changes the page as much as the
-// overlay.
+// on the whole page (html, body) a readable filter is plain view; it
+// changes the page as much as the overlay.
 function plain(el: Element) {
 	const s = getComputedStyle(el);
 	const page = el === document.documentElement || el === document.body;
 	return (
 		s.opacity === '1' &&
 		s.visibility === 'visible' &&
-		(s.filter === 'none' || (page && !/opacity\(|url\(/.test(s.filter))) &&
+		(s.filter === 'none' || (page && legible(s.filter))) &&
 		s.clipPath === 'none' &&
 		s.maskImage === 'none' &&
 		s.mixBlendMode === 'normal' &&
-		!shrinks(s)
+		!distorts(s)
 	);
 }
 // A page element's shadow root, a closed one too (content scripts may

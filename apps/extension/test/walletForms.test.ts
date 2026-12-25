@@ -387,6 +387,23 @@ test('a card form that sends to http gets no number and no check code, even thro
 	expect(secure(el('num'))).toBe(true);
 	document.body.innerHTML = `<input id="num" />`;
 	expect(secure(el('num'))).toBe(true);
+	// A submit button's formaction is a target like the action, also one
+	// outside the form that names it.
+	for (const button of [
+		'<button formaction="http://shop.test/pay">Pay</button>',
+		'<input type="submit" formaction="http://shop.test/pay" />',
+		'<input type="image" formaction="http://shop.test/pay" />',
+	]) {
+		document.body.innerHTML = `<form action="/pay"><input id="num" />${button}</form>`;
+		expect(secure(el('num')), button).toBe(false);
+	}
+	document.body.innerHTML = `<form id="f" action="/pay"><input id="num" /></form>
+		<button form="f" formaction="http://shop.test/pay">Pay</button>`;
+	expect(secure(el('num'))).toBe(false);
+	document.body.innerHTML = `<form action="/pay"><input id="num" />
+		<button formaction="/pay/now">Pay</button></form>
+		<form><button formaction="http://shop.test/other">Other</button></form>`;
+	expect(secure(el('num'))).toBe(true);
 });
 
 test('the expiry in one field, as the field asks for it', () => {

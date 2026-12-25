@@ -122,6 +122,7 @@ test("a change form sent without a user name: a page showing the entry's name ke
 	offer = {
 		id: 'c2',
 		kind: 'update',
+		several: false,
 		host: 'bank.example',
 		user: 'ann@bank.test',
 		sent: '',

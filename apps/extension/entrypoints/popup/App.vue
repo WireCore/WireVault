@@ -222,9 +222,10 @@
 			>
 				<div class="flex flex-col items-center gap-2.5 text-center">
 					<Avatar
-						:name="host(current.server)"
+						:name="current.name || host(current.server)"
 						size="2xl"
 						aria-hidden="true"
+						data-testid="account"
 					/>
 					<p
 						class="max-w-full text-lg font-semibold break-all"

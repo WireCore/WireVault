@@ -200,16 +200,26 @@ function slotValue(field: Field, slot: Slot, values: SlotValues) {
 }
 
 /// Whether a card number or check code may go into `field`: on an https
-/// page, in a form that does not send to anything but https (mixed content).
-/// The attribute, not `form.action`: a field named "action" would stand in
+/// page, in a form that does not send to anything but https (mixed content):
+/// neither its `action` nor the `formaction` of a submit button of the form.
+/// The attributes, not `form.action`: a field named "action" would stand in
 /// for it.
 export function secure(field: Field) {
 	if (location.protocol !== 'https:') return false;
+	const https = (target: string | null) =>
+		new URL(target ?? '', document.baseURI).protocol === 'https:';
 	try {
+		const form = field.form;
+		if (!form) return true;
+		// Buttons outside the form name it with their `form` attribute.
+		const buttons = [
+			...(field.getRootNode() as ParentNode).querySelectorAll(
+				'[formaction]'
+			),
+		].filter((b) => (b as HTMLButtonElement).form === form);
 		return (
-			!field.form ||
-			new URL(field.form.getAttribute('action') ?? '', document.baseURI)
-				.protocol === 'https:'
+			https(form.getAttribute('action')) &&
+			buttons.every((b) => https(b.getAttribute('formaction')))
 		);
 	} catch {
 		return false;

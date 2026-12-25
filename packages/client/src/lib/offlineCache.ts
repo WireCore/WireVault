@@ -57,6 +57,9 @@ export function createOfflineCache(
 	} = {}
 ) {
 	let offline = false;
+	// Counts the 401s: a call that began before one writes nothing into the
+	// copy (it would bring back what the ended session dropped).
+	let ended = 0;
 	const mark = (value: boolean) => {
 		offline = value;
 		onOffline?.(value);
@@ -68,15 +71,23 @@ export function createOfflineCache(
 		input: RequestInfo | URL,
 		init?: RequestInit
 	): Promise<Response> {
-		const response = await viaCopy(input, init);
+		const began = ended;
+		const write = async (value: Kept) => {
+			if (began === ended) await cache.setValue(value);
+		};
+		const response = await viaCopy(input, init, write);
 		// The session ended: its copy (with the password wrap) goes too.
-		if (response.status === 401) await cache.removeValue();
+		if (response.status === 401) {
+			ended++;
+			await cache.removeValue();
+		}
 		return response;
 	}
 
 	async function viaCopy(
 		input: RequestInfo | URL,
-		init?: RequestInit
+		init: RequestInit | undefined,
+		write: (value: Kept) => Promise<void>
 	): Promise<Response> {
 		const path = new URL(input instanceof Request ? input.url : input)
 			.pathname;
@@ -84,7 +95,7 @@ export function createOfflineCache(
 			// A write: the next read must show it, so the copy is not fresh.
 			const kept = await cache.getValue();
 			if (kept)
-				await cache.setValue(
+				await write(
 					Object.fromEntries(
 						Object.entries(kept).map(([k, v]) => [
 							k,
@@ -118,7 +129,7 @@ export function createOfflineCache(
 		}
 		mark(false);
 		if (response.ok)
-			await cache.setValue({
+			await write({
 				...(await cache.getValue()),
 				[path]: { at: Date.now(), body: await response.clone().text() },
 			});

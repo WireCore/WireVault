@@ -16,6 +16,8 @@ const PLAIN = {
 	mixBlendMode: 'normal',
 	transform: 'none',
 	scale: 'none',
+	rotate: 'none',
+	translate: 'none',
 	zoom: '1',
 };
 let host: HTMLElement;
@@ -96,7 +98,7 @@ test('a click counts after 300 ms in plain view, not before, not synthetic', () 
 	).toBe(false);
 });
 
-test('a filter on the whole page (dark mode, grayscale) is plain view, unless it changes the opacity', () => {
+test('a filter on the whole page (dark mode, grayscale) is plain view, unless it changes the opacity or makes it unreadable', () => {
 	for (const filter of [
 		'invert(1) hue-rotate(180deg)',
 		'grayscale(1)',
@@ -107,7 +109,18 @@ test('a filter on the whole page (dark mode, grayscale) is plain view, unless it
 		wait();
 		expect(click(), filter).toBe(true);
 	}
-	for (const filter of ['opacity(0.5)', 'url("#hide")']) {
+	// Not one that makes the overlay unreadable along with the page.
+	for (const filter of [
+		'opacity(0.5)',
+		'url("#hide")',
+		'brightness(0)',
+		'brightness(10)',
+		'contrast(0.1)',
+		'blur(8px)',
+		'invert(0.5)',
+		'drop-shadow(rgb(0, 0, 0) 0px 0px 0px) brightness(0)',
+		'constructor(1)',
+	]) {
 		styles.set(document.body, { filter });
 		wait();
 		expect(click(), filter).toBe(false);
@@ -136,8 +149,20 @@ test('a refused click on a hidden overlay is reported for the hint; one too earl
 	expect(hidden).toBe(1);
 });
 
-test('shrunk below its size by a transform, scale or zoom: refused; moved or enlarged: plain view', () => {
+test('shrunk, turned, mirrored or skewed by a transform, scale, rotate, translate or zoom: refused; moved or enlarged: plain view', () => {
 	for (const style of [
+		{ transform: 'matrix(0.707107, 0.707107, -0.707107, 0.707107, 0, 0)' },
+		{ transform: 'matrix(-1, 0, 0, 1, 0, 0)' },
+		{ transform: 'matrix(1, 0, 0.5, 1, 0, 0)' },
+		{ transform: 'matrix(1, 0, 0, -1, 0, 0)' },
+		{
+			transform:
+				'matrix3d(1, 0, 0, 0.002, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)',
+		},
+		{ rotate: '45deg' },
+		{ rotate: 'x 180deg' },
+		{ translate: '0px 0px -500px' },
+		{ scale: '-1 1' },
 		{ transform: 'matrix(0.5, 0, 0, 0.5, 0, 0)' },
 		{ transform: 'matrix(1, 0, 0, 0.2, 0, 0)' },
 		{
@@ -159,7 +184,9 @@ test('shrunk below its size by a transform, scale or zoom: refused; moved or enl
 			transform:
 				'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)',
 		},
-		{ transform: 'matrix(0.707107, 0.707107, -0.707107, 0.707107, 0, 0)' },
+		{ rotate: '0deg' },
+		{ translate: '40px 400px' },
+		{ translate: '40px 400px 0px' },
 	]) {
 		styles.set(wrapper, style);
 		wait();

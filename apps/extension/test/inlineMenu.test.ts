@@ -131,6 +131,25 @@ test('without a match the menu shows only the notice, no empty list', () => {
 	wrapper.unmount();
 });
 
+test('the hint card stays inside the window, like the list', async () => {
+	const { view, field, wrapper } = overlay(null);
+	const at = (left: number) =>
+		(field.getBoundingClientRect = () =>
+			({ left, right: left + 300, top: 10, bottom: 30 }) as DOMRect);
+	const left = () =>
+		(wrapper.find('[data-testid="menu-hint"]').element as HTMLElement).style
+			.left;
+	at(900);
+	view.hint = { field, hints: ['unseen'] };
+	await nextTick();
+	expect(left()).toBe(`${innerWidth - 368}px`);
+	at(-40);
+	view.hint = { field, hints: ['copied'] };
+	await nextTick();
+	expect(left()).toBe('8px');
+	wrapper.unmount();
+});
+
 test('from the keyboard: into the list on its first entry, arrows between entries, Escape back to the field', async () => {
 	const { view, field, wrapper } = overlay([
 		entry('a', false),

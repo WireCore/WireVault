@@ -281,8 +281,11 @@
 		<div
 			v-if="hint && view.hint"
 			role="status"
-			class="fixed z-[2147483647] flex flex-col gap-1 rounded-[14px] border border-line-2 bg-card p-3 shadow-lg"
-			:style="{ left: px(hint.left), top: px(hint.bottom + 4) }"
+			class="fixed z-[2147483647] flex w-[360px] max-w-[calc(100vw-1rem)] flex-col gap-1 rounded-[14px] border border-line-2 bg-card p-3 shadow-lg"
+			:style="{
+				left: px(clampLeft(hint.left)),
+				top: px(hint.bottom + 4),
+			}"
 			data-testid="menu-hint"
 		>
 			<p v-for="h in view.hint.hints" :key="h">

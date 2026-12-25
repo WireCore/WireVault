@@ -23,6 +23,8 @@ const message = {
 	sessionId: 's1',
 	userId: 'u1',
 	server: SERVER,
+	name: 'Ann Example',
+	email: 'ann@example.test',
 };
 const sender = (origin: string) =>
 	({ origin }) as Browser.runtime.MessageSender;
@@ -38,7 +40,7 @@ beforeEach(() => {
 	vi.spyOn(fakeBrowser.tabs, 'create').mockResolvedValue({} as never);
 });
 
-test('a token from the server origin is stored with server, session id and user id, once', async () => {
+test('a token from the server origin is stored with server, session id, user id and the account, once', async () => {
 	await connect(SERVER);
 	expect(await receiveConnect(message, sender(SERVER))).toEqual({ ok: true });
 	expect(await connection.getValue()).toEqual({
@@ -46,6 +48,8 @@ test('a token from the server origin is stored with server, session id and user 
 		token: 'tok.sig',
 		sessionId: 's1',
 		userId: 'u1',
+		name: 'Ann Example',
+		email: 'ann@example.test',
 	});
 	// The connect is over: a second message (any script on the server's
 	// host) changes nothing.
@@ -113,6 +117,21 @@ test('status: a refused token (401) means the session expired; the server stays 
 	);
 	vi.stubGlobal('fetch', fetchMock);
 	expect(await status()).toEqual({ server: SERVER, state: 'connected' });
+	// The account's name for the popup, else its e-mail.
+	await connection.setValue({
+		...(await connection.getValue())!,
+		email: 'ann@example.test',
+	});
+	expect(await status()).toEqual({
+		server: SERVER,
+		state: 'connected',
+		name: 'ann@example.test',
+	});
+	await connection.setValue({
+		...(await connection.getValue())!,
+		name: 'Ann Example',
+	});
+	expect(await status()).toMatchObject({ name: 'Ann Example' });
 	expect(fetchMock).toHaveBeenCalledWith(
 		`${SERVER}/api/v1/keys/me`,
 		expect.objectContaining({ headers: { authorization: 'Bearer t' } })

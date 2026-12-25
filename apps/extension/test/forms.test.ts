@@ -106,6 +106,19 @@ test('inputs without a <form> are grouped by nearness: a sign-in and a registrat
 		{ kind: 'login', username: 'user', password: 'pass' },
 		{ kind: 'register', username: 'email', newPassword: 'new' },
 	]);
+	// The user name in a row with another field, the password below: their
+	// nearest common container makes them one sign-in.
+	document.body.innerHTML = `
+		<div class="card">
+			<div class="row">
+				<input id="tenant" name="company" />
+				<input id="user" autocomplete="username" />
+			</div>
+			<div><input id="pass" type="password" /></div>
+		</div>`;
+	expect(shapes()).toEqual([
+		{ kind: 'login', username: 'user', password: 'pass' },
+	]);
 	// A change form without a <form> stays one.
 	document.body.innerHTML = `
 		<div>
@@ -161,6 +174,29 @@ test('a page that never stops changing is still scanned, at the latest 1 s after
 	expect(scans).toEqual([]);
 	await vi.advanceTimersByTimeAsync(1);
 	expect(scans).toEqual([quiet + 300 - start]);
+});
+
+test('a focused field rescans once until the page changes, not on every focus', async () => {
+	vi.useFakeTimers();
+	document.body.innerHTML = '<input id="q" type="search" />';
+	const q = document.getElementById('q')!;
+	let scans = 0;
+	const rescan = watchPage(document, () => scans++);
+	rescan();
+	expect(scans).toBe(1);
+	rescan(q);
+	expect(scans).toBe(2);
+	rescan(q);
+	rescan(q);
+	expect(scans).toBe(2);
+	// The page changed: the next focus looks again.
+	document.body.append(document.createElement('div'));
+	await vi.advanceTimersByTimeAsync(300);
+	expect(scans).toBe(3);
+	rescan(q);
+	expect(scans).toBe(4);
+	rescan(q);
+	expect(scans).toBe(4);
 });
 
 test("changes inside a page's open shadow roots are seen, also in one added later", async () => {
