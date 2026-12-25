@@ -314,8 +314,9 @@ fn unique_id(base: &str, taken: &mut HashSet<String>) -> String {
 
 /// The item as a new item of `target`, with the title, unknown keys and the
 /// values of matching fields; the other fields move to a section `other`.
-/// Unknown keys of a matched field and its `match` mode come along. An unknown
-/// built-in type is `ItemInvalid`.
+/// Unknown keys of a matched field and its `match` mode come along; a key the
+/// target field has already stays the target's. An unknown built-in type is
+/// `ItemInvalid`.
 pub fn change_type(item: &Item, target: Target) -> Result<Item, CoreError> {
     let mut out = match target {
         Target::Builtin(t) => new_item(t)?,
@@ -341,7 +342,9 @@ pub fn change_type(item: &Item, target: Target) -> Result<Item, CoreError> {
             if let Some(i) = hit {
                 used[i] = true;
                 tf.value = source[i].value.clone();
-                tf.extra = source[i].extra.clone();
+                for (key, value) in &source[i].extra {
+                    tf.extra.entry(key).or_insert_with(|| value.clone());
+                }
                 tf.r#match = source[i].r#match;
                 matched.insert(tf.id.clone());
             }

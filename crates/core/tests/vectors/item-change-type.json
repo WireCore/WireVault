@@ -1,0 +1,51 @@
+{
+	"change_type": [
+		{
+			"description": "Into a built-in type: a matched field brings its value, its match mode and its unknown keys (the target field's own keys would stay); the item's unknown keys stay.",
+			"item": {
+				"type": "login",
+				"templateVersion": 1,
+				"title": "Portal",
+				"later": 1,
+				"sections": [
+					{
+						"id": "main",
+						"label": null,
+						"fields": [
+							{
+								"id": "url",
+								"type": "url",
+								"role": null,
+								"label": null,
+								"value": "https://portal\\.example/.*",
+								"match": "regex",
+								"later": { "x": 1 }
+							},
+							{
+								"id": "username",
+								"type": "text",
+								"role": "username",
+								"label": null,
+								"value": "ci",
+								"seen": true
+							}
+						]
+					}
+				]
+			},
+			"target": "apiCredential",
+			"expect": {
+				"title": "Portal",
+				"later": 1,
+				"fields": {
+					"url": {
+						"value": "https://portal\\.example/.*",
+						"match": "regex",
+						"later": { "x": 1 }
+					},
+					"username": { "value": "ci", "seen": true }
+				}
+			}
+		}
+	]
+}
