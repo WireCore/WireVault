@@ -914,6 +914,7 @@
 		"membershipPending": "Dein Membership Key wird erneuert"
 	},
 	"recovery": {
+		"method": "Art der Wiederherstellung",
 		"throughOrg": "Über eine Organisation",
 		"lockedHint": "Private Vaults und andere Organisationen bleiben gesperrt, bis du einen alten Recovery-Code oder dein altes Master-Passwort eingibst.",
 		"requestSubmit": "Wiederherstellung anfragen",

@@ -11,9 +11,13 @@
 </script>
 
 <template>
-	<section data-testid="connect-mobile-settings" class="flex flex-col gap-4">
-		<h2 class="text-lg font-semibold">{{ t('mobileSettings.title') }}</h2>
-		<p>{{ t('mobileSettings.hint') }}</p>
+	<section data-testid="connect-mobile-settings" class="flex flex-col gap-3">
+		<header class="flex min-w-0 flex-col gap-0.5">
+			<h2 class="m-0 text-lg font-semibold tracking-tight">
+				{{ t('mobileSettings.title') }}
+			</h2>
+			<p class="m-0 text-muted">{{ t('mobileSettings.hint') }}</p>
+		</header>
 		<div>
 			<Button
 				variant="secondary"

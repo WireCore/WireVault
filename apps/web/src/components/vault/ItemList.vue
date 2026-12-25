@@ -134,7 +134,11 @@
 			:data-id="entry.id"
 			:data-picked="isPicked.has(entry.id) || undefined"
 			class="flex items-center gap-1 rounded-md"
-			:class="{ 'bg-line': isPicked.has(entry.id) }"
+			:class="{
+				'bg-bg-2 ring-1 ring-inset ring-line-strong': isPicked.has(
+					entry.id
+				),
+			}"
 		>
 			<input
 				v-if="picked"

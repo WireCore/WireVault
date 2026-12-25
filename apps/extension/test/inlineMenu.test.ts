@@ -124,6 +124,13 @@ test('a regex entry and an address on an http page ask with their own texts', as
 	wrapper.unmount();
 });
 
+test('without a match the menu shows only the notice, no empty list', () => {
+	const { wrapper } = overlay([]);
+	expect(wrapper.find('[data-testid="menu-empty"]').exists()).toBe(true);
+	expect(wrapper.find('[data-testid="menu-list"] ul').exists()).toBe(false);
+	wrapper.unmount();
+});
+
 test('from the keyboard: into the list on its first entry, arrows between entries, Escape back to the field', async () => {
 	const { view, field, wrapper } = overlay([
 		entry('a', false),

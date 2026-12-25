@@ -595,6 +595,8 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	await page.getByTestId('provisioner-create').click();
 	await expect(page.getByTestId('provisioner-command')).toBeVisible();
 	await shot('Provisioner');
+	// Only a copied command lets the dialog close without asking.
+	await page.getByRole('button', { name: 'Befehl kopieren' }).click();
 	await page.getByRole('button', { name: 'Fertig', exact: true }).click();
 	await page
 		.getByRole('tab', { name: 'Richtlinien' })

@@ -121,6 +121,31 @@
 		:title="t('vault.recoverTitle')"
 		:subtitle="t('vault.recoverSubtitle')"
 	>
+		<div
+			v-if="orgs.length && !done && !needLogin"
+			role="group"
+			:aria-label="t('recovery.method')"
+			class="mb-4 flex gap-0.5 rounded-full border border-line-2 p-[3px]"
+		>
+			<Button
+				type="button"
+				size="sm"
+				class="flex-1"
+				:variant="throughOrg ? 'text' : 'primary'"
+				:aria-pressed="!throughOrg"
+				@click="throughOrg = false"
+				>{{ t('vault.recoveryCode') }}</Button
+			>
+			<Button
+				type="button"
+				size="sm"
+				class="flex-1"
+				:variant="throughOrg ? 'primary' : 'text'"
+				:aria-pressed="throughOrg"
+				@click="throughOrg = true"
+				>{{ t('recovery.throughOrg') }}</Button
+			>
+		</div>
 		<div v-if="done" class="flex flex-col gap-4">
 			<Alert status="success">{{ t('vault.recovered') }}</Alert>
 			<Alert v-if="unmarked" status="warn">{{
@@ -140,30 +165,6 @@
 			class="flex flex-col gap-4"
 			@submit.prevent="request"
 		>
-			<div
-				v-if="orgs.length"
-				role="group"
-				class="flex gap-0.5 rounded-full border border-line-2 p-[3px]"
-			>
-				<Button
-					type="button"
-					size="sm"
-					class="flex-1"
-					:variant="throughOrg ? 'text' : 'primary'"
-					:aria-pressed="!throughOrg"
-					@click="throughOrg = false"
-					>{{ t('vault.recoveryCode') }}</Button
-				>
-				<Button
-					type="button"
-					size="sm"
-					class="flex-1"
-					:variant="throughOrg ? 'primary' : 'text'"
-					:aria-pressed="throughOrg"
-					@click="throughOrg = true"
-					>{{ t('recovery.throughOrg') }}</Button
-				>
-			</div>
 			<Alert status="info">{{ t('recovery.lockedHint') }}</Alert>
 			<Field
 				v-for="o in orgs"
@@ -206,30 +207,6 @@
 			>
 		</form>
 		<form v-else class="flex flex-col gap-4" @submit.prevent="submit">
-			<div
-				v-if="orgs.length"
-				role="group"
-				class="flex gap-0.5 rounded-full border border-line-2 p-[3px]"
-			>
-				<Button
-					type="button"
-					size="sm"
-					class="flex-1"
-					:variant="throughOrg ? 'text' : 'primary'"
-					:aria-pressed="!throughOrg"
-					@click="throughOrg = false"
-					>{{ t('vault.recoveryCode') }}</Button
-				>
-				<Button
-					type="button"
-					size="sm"
-					class="flex-1"
-					:variant="throughOrg ? 'primary' : 'text'"
-					:aria-pressed="throughOrg"
-					@click="throughOrg = true"
-					>{{ t('recovery.throughOrg') }}</Button
-				>
-			</div>
 			<Field :label="t('vault.recoveryCode')">
 				<Input v-model="code" autocomplete="off" required />
 			</Field>

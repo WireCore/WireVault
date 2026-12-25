@@ -150,6 +150,12 @@ test('Ctrl/Cmd+click toggles and Shift+click selects a range, without opening an
 	await clickWith(link('A'), { ctrlKey: true });
 	await clickWith(link('C'), { metaKey: true });
 	expect(picked()).toEqual(['a', 'c']);
+	// A picked row is told from the open one by its ring, not the same fill.
+	expect(
+		document.body
+			.querySelector('li[data-picked]')!
+			.classList.contains('bg-line')
+	).toBe(false);
 	expect(count()).toBe('2 items selected');
 	await clickWith(link('C'), { ctrlKey: true });
 	expect(picked()).toEqual(['a']);
