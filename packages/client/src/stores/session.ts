@@ -76,8 +76,10 @@ export const useSessionStore = defineStore('session', () => {
 	/// null (then the sign-out stays local). Asked while the session exists.
 	async function endSession(): Promise<EndSession | null> {
 		try {
+			// A hanging server must not hold the sign-out: it stays local.
 			const response = await fetch(
-				apiUrl('/api/v1/wirecloud/end-session')
+				apiUrl('/api/v1/wirecloud/end-session'),
+				{ signal: AbortSignal.timeout(5000) }
 			);
 			if (!response.ok) return null;
 			const end = (await response.json()) as Partial<EndSession>;

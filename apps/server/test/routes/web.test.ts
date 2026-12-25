@@ -50,12 +50,14 @@ test('WireCloud paths stay a JSON 404 in local mode', async () => {
 	}
 });
 
-test('other /.well-known/ paths fall back to index.html', async () => {
-	const r = await call('GET', '/.well-known/change-password');
-	expect(r.statusCode).toBe(200);
-	expect(r.body).toContain('<div id="app">');
-	const tool = await call('GET', '/.well-known/wirecloud-tool.json?x=1');
-	expect([tool.statusCode, tool.json().code]).toEqual([404, 'NF']);
+test('unknown /.well-known/ paths are a JSON 404, not the app', async () => {
+	for (const url of [
+		'/.well-known/change-password',
+		'/.well-known/wirecloud-tool.json?x=1',
+	]) {
+		const r = await call('GET', url);
+		expect([r.statusCode, r.json().code]).toEqual([404, 'NF']);
+	}
 });
 
 test('a POST to an unknown route is a JSON 404', async () => {

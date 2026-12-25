@@ -70,7 +70,9 @@ test('wirecloud: sign-out asks for the end-session form first and returns it; lo
 		};
 		expect(await session.signOut()).toEqual(end);
 		expect(order).toEqual(['ask', 'lock', 'out']);
-		expect(fetch).toHaveBeenCalledWith('/api/v1/wirecloud/end-session');
+		expect(fetch).toHaveBeenCalledWith('/api/v1/wirecloud/end-session', {
+			signal: expect.any(AbortSignal) as AbortSignal,
+		});
 
 		// Unreachable: the sign-out stays local.
 		fetch.mockRejectedValueOnce(new Error('offline'));
@@ -89,6 +91,40 @@ test('wirecloud: sign-out asks for the end-session form first and returns it; lo
 		expect(fetch).not.toHaveBeenCalled();
 	} finally {
 		vi.unstubAllGlobals();
+	}
+});
+
+test('wirecloud: a hanging end-session request times out after 5 s and the sign-out stays local', async () => {
+	const timeout = new AbortController();
+	const spy = vi
+		.spyOn(AbortSignal, 'timeout')
+		.mockReturnValue(timeout.signal);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(
+			(_url: string, init: RequestInit) =>
+				new Promise((_, reject) =>
+					init.signal!.addEventListener('abort', () =>
+						reject(new Error('aborted'))
+					)
+				)
+		)
+	);
+	try {
+		const session = useSessionStore();
+		session.instance = {
+			authMode: 'wirecloud',
+			registration: 'closed',
+			mail: false,
+		};
+		const out = session.signOut();
+		timeout.abort();
+		expect(await out).toBeNull();
+		expect(spy).toHaveBeenCalledWith(5000);
+		expect(order).toEqual(['lock', 'out']);
+	} finally {
+		vi.unstubAllGlobals();
+		spy.mockRestore();
 	}
 });
 

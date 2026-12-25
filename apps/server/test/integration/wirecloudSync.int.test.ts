@@ -738,9 +738,10 @@ test('a ref to a deleted organisation or team is dropped, with an audit event', 
 	const drop = (
 		targetType: string,
 		targetId: string,
-		externalId: string
+		externalId: string,
+		orgId: string | null = null
 	) => ({
-		orgId: null,
+		orgId,
 		actorUserId: null,
 		targetType,
 		targetId,
@@ -750,9 +751,9 @@ test('a ref to a deleted organisation or team is dropped, with an audit event', 
 	expect(drops).toHaveLength(3);
 	expect(drops).toEqual(
 		expect.arrayContaining([
-			drop('team', oldTeam, T1.id),
+			drop('team', oldTeam, T1.id, oldOrg),
 			drop('org', oldOrg, c),
-			drop('team', nextTeam, T1.id),
+			drop('team', nextTeam, T1.id, await orgOf(c)),
 		])
 	);
 });

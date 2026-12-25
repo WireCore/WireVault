@@ -62,3 +62,18 @@ test('an ID token over 16 KB is posted as a hidden form', () => {
 		client_id: 'wirevault',
 	});
 });
+
+test('the endpoint query is posted as form fields, not lost', () => {
+	const token = 'x'.repeat(20_000);
+	postEndSession({
+		endpoint: `${ENDPOINT}?tenant=acme&client_id=old`,
+		params: { id_token_hint: token, client_id: 'wirevault' },
+	});
+	const sent = submit.mock.contexts[0] as HTMLFormElement;
+	expect(sent.action).toBe(ENDPOINT);
+	expect(Object.fromEntries(new FormData(sent))).toEqual({
+		tenant: 'acme',
+		id_token_hint: token,
+		client_id: 'wirevault',
+	});
+});

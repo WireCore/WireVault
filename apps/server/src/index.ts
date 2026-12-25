@@ -101,9 +101,10 @@ app.setNotFoundHandler((request, reply) => {
 		request.method === 'GET' &&
 		url !== '/health' &&
 		!url.startsWith('/api/') &&
-		// WireCloud's paths, which `local` mode does not have.
+		// WireCloud's paths, which `local` mode does not have, and every other
+		// well-known address (an app page there would read as a hit).
 		!url.startsWith('/wc/') &&
-		url.split('?')[0] !== '/.well-known/wirecloud-tool.json'
+		!url.startsWith('/.well-known/')
 	) {
 		// A Send or a Reverse Send request: the small page without the vault
 		// app (`send.html`). Helmet's CSP and `Referrer-Policy: no-referrer`

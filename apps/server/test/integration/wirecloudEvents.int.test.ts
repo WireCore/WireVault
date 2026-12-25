@@ -665,6 +665,41 @@ test('automation accounts are local: the snapshot, the read-only end and org.res
 	).toMatchObject({ revokedAt: expect.any(Date) });
 });
 
+test('the snapshot is answered before the read-only end has run', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
+	await deliver(event('org.suspended', { company: 'c1' }));
+	await prisma.wcPlan.update({
+		where: { orgId },
+		data: { suspendedAt: new Date(Date.now() - 31 * DAY) },
+	});
+	// The end of the read-only time waits for the plan row; the snapshot only
+	// reads it.
+	let release!: () => void;
+	let locked!: () => void;
+	const held = new Promise<void>((resolve) => (locked = resolve));
+	const holding = prisma.$transaction(
+		async (tx) => {
+			await tx.$queryRaw`SELECT orgId FROM WcPlan WHERE orgId = ${orgId} FOR UPDATE`;
+			locked();
+			await new Promise<void>((resolve) => (release = resolve));
+		},
+		{ timeout: 60_000 }
+	);
+	await held;
+	try {
+		await deliver(event('membership.snapshot', { memberships: [] }));
+		expect((await memberRow(orgId, alice)).dormantAt).toBeNull();
+	} finally {
+		release();
+		await holding;
+	}
+	await vi.waitFor(async () =>
+		expect((await memberRow(orgId, alice)).dormantAt).not.toBeNull()
+	);
+});
+
 test('a revoked admin ends the automation tokens they made; a suspended one does not', async () => {
 	const alice = await person('alice', co('c1', 'owner'));
 	const orgId = await orgOf('c1');
