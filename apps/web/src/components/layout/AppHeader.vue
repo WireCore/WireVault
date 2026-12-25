@@ -85,7 +85,7 @@
 </script>
 
 <template>
-	<div class="flex h-14 min-w-0 flex-1 items-center gap-3 pe-4">
+	<div class="flex min-h-14 min-w-0 flex-1 items-center gap-3 pe-4">
 		<!-- 420 px: the search field's width in the boards. -->
 		<Button
 			variant="outline"

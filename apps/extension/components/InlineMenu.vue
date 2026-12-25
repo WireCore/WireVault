@@ -206,7 +206,10 @@
 					t('menu.fillAnyway')
 				}}</Button>
 			</template>
-			<ul class="flex max-h-64 flex-col gap-0.5 overflow-auto">
+			<ul
+				v-if="shown.length"
+				class="flex max-h-64 flex-col gap-0.5 overflow-auto"
+			>
 				<li v-for="c in shown" :key="c.id">
 					<button
 						type="button"

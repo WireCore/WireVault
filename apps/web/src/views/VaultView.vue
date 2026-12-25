@@ -482,7 +482,7 @@
 					class="flex min-w-0 flex-col gap-3 pb-3 lg:border-e lg:border-line"
 				>
 					<div
-						class="flex h-[52px] items-center justify-between gap-2 ps-4 pe-2"
+						class="flex min-h-[52px] items-center justify-between gap-2 ps-4 pe-2"
 					>
 						<div class="flex min-w-0 items-baseline gap-2">
 							<h1
@@ -647,7 +647,7 @@
 						@purge="unreadableAction('purge', $event)"
 					/>
 				</section>
-				<section class="min-w-0 p-4 lg:p-6">
+				<section class="min-w-0" :class="{ 'p-4 lg:p-6': !editing }">
 					<ItemEditor
 						v-if="editing"
 						ref="editor"

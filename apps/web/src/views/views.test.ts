@@ -305,6 +305,10 @@ test('RegisterView without an invitation shows the "invitation no longer valid" 
 		de.auth.inviteInvalidBody
 	);
 	expect(wrapper.find('form').exists()).toBe(false);
+	// The way out is a link, not a button.
+	expect(
+		wrapper.get('[data-testid=invite-invalid] a').attributes('href')
+	).toBe('/login');
 });
 
 test('LoginView: the second step takes over the heading, the backup code its own', async () => {

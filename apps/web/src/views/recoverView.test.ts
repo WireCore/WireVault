@@ -106,6 +106,10 @@ test('the org path shows only with recovery orgs and sends the chosen orgs, then
 	]);
 	const mounted = await mountIt(RecoverView);
 	wrapper = mounted.wrapper;
+	// One switch with a name, in both modes.
+	const group = () =>
+		wrapper.findAll(`[role=group][aria-label="${en.recovery.method}"]`);
+	expect(group()).toHaveLength(1);
 	const request = vi
 		.fn()
 		.mockRejectedValueOnce(apiError('A-RA', 403))
@@ -115,6 +119,7 @@ test('the org path shows only with recovery orgs and sends the chosen orgs, then
 		'click'
 	);
 	expect(wrapper.text()).toContain(en.recovery.lockedHint);
+	expect(group()).toHaveLength(1);
 	expect(wrapper.text()).toContain('Acme');
 	// Beta is not chosen.
 	await wrapper.findAll('input[type=checkbox]')[1].trigger('click');

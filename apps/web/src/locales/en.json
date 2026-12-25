@@ -652,7 +652,7 @@
 			"exportPrivate": "Export private key",
 			"confirmTitle": "Export the private key?",
 			"confirmBody": "The file holds your private key. Without a passphrase everyone who gets the file can use the key. Store it somewhere safe.",
-			"outsideTitle": "This file is stored outside the vault",
+			"outsideTitle": "The file is outside the vault.",
 			"outsideBody": "Delete it as soon as you no longer need it."
 		},
 		"leave": {
@@ -914,6 +914,7 @@
 		"membershipPending": "Your membership key will be renewed"
 	},
 	"recovery": {
+		"method": "Recovery method",
 		"throughOrg": "Through an organisation",
 		"lockedHint": "Private vaults and other organisations stay locked until you enter an old recovery code or your old master password.",
 		"requestSubmit": "Request recovery",

@@ -105,12 +105,20 @@
 					:label="t('editor.generator.title')"
 					class="w-full"
 				>
-					<SegmentedControlItem value="password">{{
-						t('editor.generator.password')
-					}}</SegmentedControlItem>
-					<SegmentedControlItem value="passphrase">{{
-						t('editor.generator.passphrase')
-					}}</SegmentedControlItem>
+					<SegmentedControlItem
+						value="password"
+						class="flex-1 justify-center"
+						>{{
+							t('editor.generator.password')
+						}}</SegmentedControlItem
+					>
+					<SegmentedControlItem
+						value="passphrase"
+						class="flex-1 justify-center"
+						>{{
+							t('editor.generator.passphrase')
+						}}</SegmentedControlItem
+					>
 				</SegmentedControl>
 
 				<div

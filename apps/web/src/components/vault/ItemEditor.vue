@@ -252,169 +252,182 @@
 </script>
 
 <template>
-	<article v-if="ready" data-testid="item-editor" class="flex flex-col gap-5">
-		<header class="flex flex-wrap items-end gap-3">
-			<ItemAvatar
-				v-if="draft.title"
-				:type="draft.type"
-				:title="draft.title"
-			/>
-			<Avatar
-				v-else
-				aria-hidden="true"
-				shape="square"
-				:icon="typeIcon(draft.type, template?.icon)"
-				class="shrink-0"
-			/>
-			<Field :label="t('editor.title')" class="min-w-40 flex-[2]">
-				<Input
-					v-model="draft.title"
-					data-testid="title"
-					:placeholder="
-						draft.type === 'login'
-							? t('editor.titleExample')
-							: t('editor.title')
-					"
+	<article v-if="ready" data-testid="item-editor" class="flex flex-col">
+		<div class="flex flex-col gap-5 p-4 lg:p-6">
+			<header class="flex flex-wrap items-end gap-3">
+				<ItemAvatar
+					v-if="draft.title"
+					:type="draft.type"
+					:title="draft.title"
 				/>
-			</Field>
-			<Field :label="t('editor.itemType')" class="min-w-32 flex-1">
-				<NativeSelect
-					:key="typeReset"
-					:model-value="draft.type"
-					data-testid="change-type"
-					:items="types"
-					@update:model-value="changeType"
+				<Avatar
+					v-else
+					aria-hidden="true"
+					shape="square"
+					:icon="typeIcon(draft.type, template?.icon)"
+					class="shrink-0"
 				/>
-			</Field>
-			<Field :label="t('editor.vault')" class="min-w-32 flex-1">
-				<NativeSelect
-					:model-value="entry.vaultId"
-					data-testid="editor-vault"
-					disabled
-					:items="[{ value: entry.vaultId, label: vaultName }]"
-				/>
-			</Field>
-		</header>
-
-		<div
-			class="flex flex-col gap-5 rounded-xl border border-line bg-card p-5"
-		>
-			<section
-				v-for="(section, at) in draft.sections"
-				:key="section.id"
-				class="grid grid-cols-6 gap-x-3 gap-y-4"
-			>
-				<Input
-					v-if="section.label !== null && !fromTemplate(section.id)"
-					v-model="section.label"
-					:data-testid="`section-label-${section.id}`"
-					:aria-label="t('editor.sectionName')"
-					class="col-span-6"
-				/>
-				<h3
-					v-else-if="sectionLabel(section)"
-					class="col-span-6 text-sm font-semibold"
-				>
-					{{ sectionLabel(section) }}
-				</h3>
-				<div
-					v-for="(field, index) in section.fields"
-					:key="field.id"
-					:class="fieldSpan(draft.type, field)"
-					class="flex min-w-0 flex-col gap-1"
-				>
-					<FieldEditor
-						:model-value="field"
-						:label="fieldLabel(field)"
-						:fixed="fromTemplate(field.id)"
-						:hint="
-							draft.type === 'note' && field.type === 'multiline'
-								? t('editor.markdownHint')
-								: undefined
+				<Field :label="t('editor.title')" class="min-w-40 flex-[2]">
+					<Input
+						v-model="draft.title"
+						data-testid="title"
+						:placeholder="
+							draft.type === 'login'
+								? t('editor.titleExample')
+								: t('editor.title')
 						"
-						:missing="
-							missing.includes(field.id)
-								? `missing-${field.id}`
-								: undefined
-						"
-						@update:model-value="section.fields[index] = $event"
-						@remove="removeField(section, field.id)"
 					/>
-					<p
-						v-if="missing.includes(field.id)"
-						:id="`missing-${field.id}`"
-						:data-testid="`missing-${field.id}`"
-						class="text-xs text-danger"
-					>
-						{{ t('editor.required') }}
-					</p>
-					<p
-						v-else-if="required.has(field.id)"
-						class="text-xs text-muted"
-					>
-						{{ t('editor.required') }}
-					</p>
-				</div>
-				<div v-if="at < draft.sections.length - 1" class="col-span-6">
-					<Menu
-						:items="fieldMenu"
-						placement="bottom-start"
-						@select="addField(section, $event)"
-					>
-						<Button
-							variant="outline"
-							size="sm"
-							:leading-icon="Plus"
-							data-testid="add-field"
-							>{{ t('editor.addField') }}</Button
-						>
-					</Menu>
-				</div>
-			</section>
-		</div>
+				</Field>
+				<Field :label="t('editor.itemType')" class="min-w-32 flex-1">
+					<NativeSelect
+						:key="typeReset"
+						:model-value="draft.type"
+						data-testid="change-type"
+						:items="types"
+						@update:model-value="changeType"
+					/>
+				</Field>
+				<Field :label="t('editor.vault')" class="min-w-32 flex-1">
+					<NativeSelect
+						:model-value="entry.vaultId"
+						data-testid="editor-vault"
+						disabled
+						:items="[{ value: entry.vaultId, label: vaultName }]"
+					/>
+				</Field>
+			</header>
 
-		<div class="flex flex-wrap gap-2">
-			<Menu
-				v-if="draft.sections.length"
-				:items="fieldMenu"
-				placement="bottom-start"
-				@select="
-					addField(draft.sections[draft.sections.length - 1], $event)
-				"
+			<div
+				class="flex flex-col gap-5 rounded-xl border border-line bg-card p-5"
 			>
+				<section
+					v-for="(section, at) in draft.sections"
+					:key="section.id"
+					class="grid grid-cols-6 gap-x-3 gap-y-4"
+				>
+					<Input
+						v-if="
+							section.label !== null && !fromTemplate(section.id)
+						"
+						v-model="section.label"
+						:data-testid="`section-label-${section.id}`"
+						:aria-label="t('editor.sectionName')"
+						class="col-span-6"
+					/>
+					<h3
+						v-else-if="sectionLabel(section)"
+						class="col-span-6 text-sm font-semibold"
+					>
+						{{ sectionLabel(section) }}
+					</h3>
+					<div
+						v-for="(field, index) in section.fields"
+						:key="field.id"
+						:class="fieldSpan(draft.type, field)"
+						class="flex min-w-0 flex-col gap-1"
+					>
+						<FieldEditor
+							:model-value="field"
+							:label="fieldLabel(field)"
+							:fixed="fromTemplate(field.id)"
+							:hint="
+								draft.type === 'note' &&
+								field.type === 'multiline'
+									? t('editor.markdownHint')
+									: undefined
+							"
+							:missing="
+								missing.includes(field.id)
+									? `missing-${field.id}`
+									: undefined
+							"
+							@update:model-value="section.fields[index] = $event"
+							@remove="removeField(section, field.id)"
+						/>
+						<p
+							v-if="missing.includes(field.id)"
+							:id="`missing-${field.id}`"
+							:data-testid="`missing-${field.id}`"
+							class="text-xs text-danger"
+						>
+							{{ t('editor.required') }}
+						</p>
+						<p
+							v-else-if="required.has(field.id)"
+							class="text-xs text-muted"
+						>
+							{{ t('editor.required') }}
+						</p>
+					</div>
+					<div
+						v-if="at < draft.sections.length - 1"
+						class="col-span-6"
+					>
+						<Menu
+							:items="fieldMenu"
+							placement="bottom-start"
+							@select="addField(section, $event)"
+						>
+							<Button
+								variant="outline"
+								size="sm"
+								:leading-icon="Plus"
+								data-testid="add-field"
+								>{{ t('editor.addField') }}</Button
+							>
+						</Menu>
+					</div>
+				</section>
+			</div>
+
+			<div class="flex flex-wrap gap-2">
+				<Menu
+					v-if="draft.sections.length"
+					:items="fieldMenu"
+					placement="bottom-start"
+					@select="
+						addField(
+							draft.sections[draft.sections.length - 1],
+							$event
+						)
+					"
+				>
+					<Button
+						variant="outline"
+						size="sm"
+						:leading-icon="Plus"
+						data-testid="add-field"
+						>{{ t('editor.addField') }}</Button
+					>
+				</Menu>
+				<Button
+					v-if="draft.type === 'login'"
+					variant="outline"
+					size="sm"
+					:leading-icon="Link"
+					data-testid="add-url"
+					@click="addUrl"
+					>{{ t('editor.addUrl') }}</Button
+				>
 				<Button
 					variant="outline"
 					size="sm"
-					:leading-icon="Plus"
-					data-testid="add-field"
-					>{{ t('editor.addField') }}</Button
+					:leading-icon="Rows3"
+					data-testid="add-section"
+					@click="addSection"
+					>{{ t('editor.addSection') }}</Button
 				>
-			</Menu>
-			<Button
-				v-if="draft.type === 'login'"
-				variant="outline"
-				size="sm"
-				:leading-icon="Link"
-				data-testid="add-url"
-				@click="addUrl"
-				>{{ t('editor.addUrl') }}</Button
-			>
-			<Button
-				variant="outline"
-				size="sm"
-				:leading-icon="Rows3"
-				data-testid="add-section"
-				@click="addSection"
-				>{{ t('editor.addSection') }}</Button
-			>
-		</div>
+			</div>
 
-		<Alert v-if="error" status="danger" data-testid="form-error">{{
-			error
-		}}</Alert>
-		<Alert v-if="!writable" status="info">{{ t('vault.readOnly') }}</Alert>
+			<Alert v-if="error" status="danger" data-testid="form-error">{{
+				error
+			}}</Alert>
+			<Alert v-if="!writable" status="info">{{
+				t('vault.readOnly')
+			}}</Alert>
+		</div>
 		<footer
-			class="sticky bottom-0 z-10 -mx-4 -mb-4 flex items-center justify-end gap-3 border-t border-line bg-bg px-4 py-3 lg:-mx-6 lg:-mb-6 lg:px-6"
+			class="sticky bottom-0 z-10 flex items-center justify-end gap-3 border-t border-line bg-bg px-4 py-3 lg:px-6"
 		>
 			<span
 				v-if="dirty"

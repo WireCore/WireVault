@@ -419,6 +419,32 @@ test('generator applies a password with the chosen length into the field', async
 	);
 });
 
+test('the sticky footer sits in the editor without negative margins', async () => {
+	const w = await newEditor('note');
+	expect(w.get('footer').classes().join(' ')).not.toMatch(/(^| )-m/);
+});
+
+test('generator shows symbols and the underscore in the info colour and gives both modes the same width', async () => {
+	const w = await newEditor();
+	crypto.generatePassword.mockResolvedValueOnce({
+		value: 'a_1#',
+		entropyBits: 9,
+	});
+	await click(w, 'generate-password');
+	const marked = [
+		...document.body.querySelectorAll('[data-testid="gen-value"] span'),
+	]
+		.filter((span) => span.classList.contains('text-info'))
+		.map((span) => span.textContent);
+	expect(marked).toEqual(['_', '#']);
+	const modes = document.body.querySelectorAll('[data-part=item]');
+	expect(modes).toHaveLength(2);
+	for (const mode of modes) {
+		expect(mode.classList).toContain('flex-1');
+		expect(mode.classList).toContain('justify-center');
+	}
+});
+
 test('ssh import asks for the passphrase of an encrypted key and fills the field', async () => {
 	const w = await newEditor('sshKey');
 	await id(w, 'ssh-paste').setValue('-----BEGIN OPENSSH PRIVATE KEY-----');
