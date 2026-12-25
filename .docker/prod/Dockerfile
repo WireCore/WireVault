@@ -2,7 +2,7 @@
 # Runs on the build machine's own platform: the output (core_bg.wasm and its
 # JS glue) is platform independent, and compiling Rust under emulation (QEMU)
 # would be very slow.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.96-slim-bookworm AS wasm
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100-slim-bookworm AS wasm
 
 WORKDIR /app
 
