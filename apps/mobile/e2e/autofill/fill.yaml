@@ -16,6 +16,9 @@ appId: com.android.chrome
           id: fill-sheet
       timeout: 30000
 - assertVisible: 'Fill in on localhost'
+# Chrome is a known browser (the passkeys' list, by its key): no app named.
+- assertNotVisible:
+      id: fill-from
 - extendedWaitUntil:
       visible: '1 matching item'
       timeout: 20000
