@@ -13,19 +13,22 @@ This is the WireVault side. The app's settings and addresses are in
 ## Add the client
 
 `crates/desktop-ipc` is not published to crates.io. Take it as a git
-dependency, pinned to a tag (or a commit):
+dependency, pinned to a commit (later to a release tag):
 
 ```toml
 # WireTerm: src-tauri/Cargo.toml
 [dependencies]
-desktop-ipc = { git = "https://github.com/WireCore/WireVault", tag = "<tag>" }
-# or: rev = "<commit>"
+desktop-ipc = { git = "https://github.com/WireCore/WireVault", rev = "49a292b516bfe03510126e1a5dfa14dfcba2630e" }
 ```
 
+The `rev` is the commit that brought `desktop_ipc::resolve`. There are no
+release tags yet; once WireVault tags its releases, pin a tag instead
+(`tag = "v…"`).
+
 Pin it. The socket protocol is versioned (version 1, only additive changes),
-but the Rust API is not: types and functions may change between tags. A
+but the Rust API is not: types and functions may change between commits. A
 floating `branch = "main"` would change under WireTerm's lockfile discipline
-and could break a build without a code change on your side. Move the tag
+and could break a build without a code change on your side. Move the pin
 deliberately, read the release notes, and keep `Cargo.lock` committed.
 
 The WireVault repository is private for now. Cargo needs credentials to fetch
@@ -33,8 +36,7 @@ the dependency, on developer machines and in WireTerm's CI: SSH
 (`git@github.com:WireCore/WireVault.git` as the `git` URL, with an agent or
 deploy key) or a token, and `net.git-fetch-with-cli = true` in
 `.cargo/config.toml` so cargo uses the system git and its credentials. The URL
-changes if the repository moves. Replace the `<tag>` placeholder with a real
-tag before WireTerm uses it.
+changes if the repository moves.
 
 The crate needs tokio (features `io-util`, `net`, `time`; your app has it).
 It pulls `local-listen` and `wirevault-reference` (the `wv://` rules,

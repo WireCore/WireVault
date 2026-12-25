@@ -6,9 +6,10 @@ unlocked app after the user's approval there. No Tauri; async on tokio (a
 Unix socket, on Windows a named pipe).
 
 ```toml
-# Pin a tag or a commit; the protocol is versioned, the Rust API is not yet.
-# The repository is private for now: cargo needs SSH or token access to it.
-desktop-ipc = { git = "https://github.com/WireCore/WireVault", tag = "<tag>" }
+# Pin a commit (once releases are tagged, a tag); the protocol is versioned,
+# the Rust API is not yet. The repository is private for now: cargo needs SSH
+# or token access to it.
+desktop-ipc = { git = "https://github.com/WireCore/WireVault", rev = "49a292b516bfe03510126e1a5dfa14dfcba2630e" }
 ```
 
 ```rust
