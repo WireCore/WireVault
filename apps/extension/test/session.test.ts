@@ -202,6 +202,30 @@ test('disconnect ends the session at the server with its own token and forgets e
 	expect(await server.getValue()).toBeNull();
 });
 
+test('a sync still on its way when the user disconnects does not bring the offline copy back', async () => {
+	await server.setValue(SERVER);
+	await connection.setValue({
+		server: SERVER,
+		token: 't',
+		sessionId: 's1',
+		userId: 'u1',
+	});
+	let late: (answer: Response) => void = () => {};
+	vi.stubGlobal(
+		'fetch',
+		vi.fn((url: string) =>
+			url.endsWith('/api/v1/sync')
+				? new Promise<Response>((done) => (late = done))
+				: Promise.resolve(new Response(null, { status: 204 }))
+		)
+	);
+	const sync = cachedFetch(`${SERVER}/api/v1/sync`);
+	await disconnect();
+	late(Response.json({ items: ['wv1.sealed'] }));
+	await sync;
+	expect(await cache.getValue()).toBeNull();
+});
+
 test('disconnect forgets everything also when the server cannot be reached', async () => {
 	await server.setValue(SERVER);
 	await connection.setValue({

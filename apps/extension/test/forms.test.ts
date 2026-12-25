@@ -119,6 +119,22 @@ test('inputs without a <form> are grouped by nearness: a sign-in and a registrat
 	expect(shapes()).toEqual([
 		{ kind: 'login', username: 'user', password: 'pass' },
 	]);
+	// A lone search or newsletter field elsewhere on the page stays out of
+	// a formless sign-in, even when its user name field says nothing.
+	for (const lone of [
+		'<input id="q" type="search" name="q" />',
+		'<input id="news" type="email" name="newsletter" placeholder="Newsletter e-mail" />',
+	]) {
+		document.body.innerHTML = `
+			<header>${lone}</header>
+			<main><div class="login">
+				<input id="f1" />
+				<input id="pass" type="password" />
+			</div></main>`;
+		expect(shapes(), lone).toEqual([
+			{ kind: 'login', username: 'f1', password: 'pass' },
+		]);
+	}
 	// A change form without a <form> stays one.
 	document.body.innerHTML = `
 		<div>
@@ -174,6 +190,31 @@ test('a page that never stops changing is still scanned, at the latest 1 s after
 	expect(scans).toEqual([]);
 	await vi.advanceTimersByTimeAsync(1);
 	expect(scans).toEqual([quiet + 300 - start]);
+});
+
+test('focus moving between two unknown fields rescans once per field until the page changes', async () => {
+	vi.useFakeTimers();
+	document.body.innerHTML =
+		'<input id="q" type="search" /><input id="news" type="email" />';
+	const [q, news] = ['q', 'news'].map((id) => document.getElementById(id)!);
+	let scans = 0;
+	const rescan = watchPage(document, () => scans++);
+	rescan();
+	for (const field of [q, news, q, news, q]) rescan(field);
+	expect(scans).toBe(3);
+	document.body.append(document.createElement('div'));
+	await vi.advanceTimersByTimeAsync(300);
+	expect(scans).toBe(4);
+	for (const field of [news, q, news]) rescan(field);
+	expect(scans).toBe(6);
+	// A change not scanned yet: the focus looks again right away.
+	document.body.append(document.createElement('div'));
+	await Promise.resolve();
+	rescan(q);
+	rescan(news);
+	expect(scans).toBe(8);
+	await vi.advanceTimersByTimeAsync(300);
+	expect(scans).toBe(8);
 });
 
 test('a focused field rescans once until the page changes, not on every focus', async () => {

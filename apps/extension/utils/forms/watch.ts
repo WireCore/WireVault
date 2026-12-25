@@ -23,12 +23,15 @@ export function watchPage(
 	const roots = new Set<Document | ShadowRoot>([doc]);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let first = 0;
-	// The fields a rescan looked at since the last scan.
+	// The fields a rescan looked at since the page last changed, and
+	// whether it changed since the last scan.
 	let looked = new WeakSet<Element>();
+	let dirty = false;
 	const observer = new MutationObserver((records) => {
 		for (const record of records)
 			for (const node of record.addedNodes)
 				if (node.nodeType === Node.ELEMENT_NODE) add(node as Element);
+		dirty = true;
 		const now = Date.now();
 		first ||= now;
 		clearTimeout(timer);
@@ -47,7 +50,9 @@ export function watchPage(
 	function run() {
 		clearTimeout(timer);
 		first = 0;
-		looked = new WeakSet();
+		// After a change every field counts again.
+		if (dirty) looked = new WeakSet();
+		dirty = false;
 		for (const root of roots)
 			if (root !== doc && !(root as ShadowRoot).host.isConnected)
 				roots.delete(root);
@@ -55,7 +60,7 @@ export function watchPage(
 	}
 	observer.observe(doc.documentElement, OPTIONS);
 	return (field?: Element) => {
-		if (field && looked.has(field)) return;
+		if (field && !dirty && looked.has(field)) return;
 		add(doc.documentElement);
 		run();
 		if (field) looked.add(field);

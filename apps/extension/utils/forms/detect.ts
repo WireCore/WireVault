@@ -357,24 +357,34 @@ const depth = (node: Node) => {
 // of loose fields that holds exactly one other such group (the password
 // below a row with the user name and another field) takes it in, innermost
 // first: their nearest common container makes one form. Holding several (a
-// search field above a sign-in and a registration), it keeps apart.
-function group<T>(fields: T[], el: (item: T) => Field) {
+// search field above a sign-in and a registration), or one that is
+// `complete` already (a newsletter field beside a whole sign-in), it keeps
+// apart.
+function group<T>(
+	fields: T[],
+	el: (item: T) => Field,
+	complete: (fields: Field[]) => boolean = () => false
+) {
 	const loose = fields.map(el).filter((f) => !f.form);
 	const near = new Map(loose.map((f) => [f, nearest(f, loose)]));
 	const containers = [...new Set(near.values())].sort(
 		(a, b) => depth(b) - depth(a)
 	);
 	const takenBy = new Map<Node, Node>();
-	for (const [i, at] of containers.entries()) {
-		const inner = containers
-			.slice(0, i)
-			.filter((c) => !takenBy.has(c) && at.contains(c));
-		if (inner.length === 1) takenBy.set(inner[0], at);
-	}
 	const final = (at: Node): Node => {
 		const by = takenBy.get(at);
 		return by ? final(by) : at;
 	};
+	for (const [i, at] of containers.entries()) {
+		const inner = containers
+			.slice(0, i)
+			.filter((c) => !takenBy.has(c) && at.contains(c));
+		if (
+			inner.length === 1 &&
+			!complete(loose.filter((f) => final(near.get(f)!) === inner[0]))
+		)
+			takenBy.set(inner[0], at);
+	}
 	const groups = new Map<Node, T[]>();
 	for (const item of fields) {
 		const field = el(item);
@@ -417,7 +427,14 @@ export function detectForms(
 				!!found[1] && plain(found[0])
 		);
 	return [
-		...group(usable, (el) => el)
+		...group(
+			usable,
+			(el) => el,
+			(fields) => {
+				const form = classify(fields as HTMLInputElement[]);
+				return !!form?.username && form.kind !== 'username';
+			}
+		)
 			.map(classify)
 			.filter((f): f is DetectedForm => f !== null),
 		...group(slotted, ([el]) => el).flatMap(wallet),

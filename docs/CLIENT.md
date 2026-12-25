@@ -2724,13 +2724,13 @@ never as a page says.
   out user name, password or one-time code. Clicks on the overlay count only
   when they are trusted and the overlay has been visible and unstyled by the
   page (opacity, filter, clip-path, mask, blend mode, a transform, `scale`,
-  `rotate` or `translate` that does more than move or enlarge it, `zoom`
-  below 1, hit test) for at least 300 ms, measured per frame; a filter that
-  keeps the page readable on `html` or `body` (a dark mode, grayscale; not
-  `opacity`, `blur`, a brightness or contrast outside 50–200 % or a half
-  inversion) counts as unstyled, and a click refused that way says so in the
-  list. From the
-  keyboard: arrow down in the field opens the list on its first entry,
+  `rotate` or `translate` that does more than move or enlarge it, a motion
+  path, `zoom` below 1, hit test) for at least 300 ms, measured per frame; a
+  filter that keeps the page readable on `html` or `body` (a dark mode,
+  grayscale; not `opacity`, `blur`, a brightness or contrast outside
+  50–200 %, a half inversion, or one function twice on both together)
+  counts as unstyled, and a click refused that way says so in the list.
+  From the keyboard: arrow down in the field opens the list on its first entry,
   Escape closes it, Enter counts on the focused entry only. A field not in
   the window (below it, say) stays empty with a hint to scroll there and
   pick again. A one-time code is filled into a code field or copied once
