@@ -16,6 +16,7 @@ use wirevault_core::item::{Field, Item};
 pub use wirevault_reference::{Candidate, Reference, SCHEME, encode, parse_vault, pick};
 
 use crate::api::Error;
+use crate::read::wipe_item;
 use crate::sync::{SHARED, Vault, View};
 
 /// The field `reference` names, from the item it names, in the vault it
@@ -23,15 +24,8 @@ use crate::sync::{SHARED, Vault, View};
 pub fn resolve(view: &View, reference: &Reference) -> Result<Field, Error> {
     let (_, mut item) = resolve_item(view, reference)?;
     let field = field_of(&item, &reference.field).cloned();
-    // The opened item's values: only the field's copy goes on.
-    for value in item
-        .sections
-        .iter_mut()
-        .flat_map(|s| &mut s.fields)
-        .filter_map(|f| f.value.as_mut())
-    {
-        crate::read::wipe(value);
-    }
+    // Only the field's copy goes on.
+    wipe_item(&mut item);
     field
 }
 
@@ -106,25 +100,32 @@ pub fn resolve_item(view: &View, reference: &Reference) -> Result<(String, Item)
     match ids.iter().find(|id| **id == reference.item) {
         Some(id) => Ok(((*id).to_owned(), view.open_item(id)?)),
         None => {
-            let candidates: Vec<_> = ids
+            let mut opened: Vec<(String, Item)> = ids
                 .iter()
-                .filter_map(|id| {
-                    let item = view.open_item(id).ok()?;
-                    Some(Candidate {
-                        id: (*id).to_owned(),
-                        name: Some(item.title.clone()),
-                        value: ((*id).to_owned(), item),
-                    })
-                })
+                .filter_map(|id| Some(((*id).to_owned(), view.open_item(id).ok()?)))
                 .collect();
             // The count only: no title or id of what did not open.
-            let skipped = ids.len() - candidates.len();
+            let skipped = ids.len() - opened.len();
             if skipped > 0 {
                 eprintln!(
                     "note: {skipped} item(s) in this vault could not be opened and were not considered"
                 );
             }
-            Ok(pick("item", &reference.item, candidates)?)
+            let candidates = opened
+                .iter()
+                .enumerate()
+                .map(|(i, (id, item))| Candidate {
+                    id: id.clone(),
+                    name: Some(item.title.clone()),
+                    value: i,
+                })
+                .collect();
+            let found = pick("item", &reference.item, candidates).map(|i| opened.swap_remove(i));
+            // The items not picked were opened only for their titles.
+            for (_, item) in &mut opened {
+                wipe_item(item);
+            }
+            Ok(found?)
         }
     }
 }

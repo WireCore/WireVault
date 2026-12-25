@@ -35,7 +35,9 @@ pub fn status(config: &Config, forced: Option<Mode>, insecure_http: bool) -> Res
             let checked = token::sign_in(&token, &server).and_then(|session| session.check());
             match &checked {
                 Ok(()) => println!("token: valid"),
-                Err(Error::SignedOut(_)) => println!("token: not accepted"),
+                // A token of the wrong form (exit code 2) or one the server
+                // refuses (3).
+                Err(Error::SignedOut(_) | Error::Config(_)) => println!("token: not accepted"),
                 Err(_) => println!("token: not checked"),
             }
             checked

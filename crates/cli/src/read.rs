@@ -13,7 +13,7 @@ use std::io::{IsTerminal, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use wirevault_core::item::Field;
+use wirevault_core::item::{Field, Item};
 use wirevault_core::totp;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -94,6 +94,18 @@ pub fn wipe(value: &mut Value) {
         Value::Array(items) => items.iter_mut().for_each(wipe),
         Value::Object(fields) => fields.values_mut().for_each(wipe),
         _ => {}
+    }
+}
+
+/// Zeroes the values of an opened item before it drops.
+pub fn wipe_item(item: &mut Item) {
+    for value in item
+        .sections
+        .iter_mut()
+        .flat_map(|s| &mut s.fields)
+        .filter_map(|f| f.value.as_mut())
+    {
+        wipe(value);
     }
 }
 

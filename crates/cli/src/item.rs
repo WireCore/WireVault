@@ -150,7 +150,9 @@ pub fn list(
     print(&text)
 }
 
-fn row(view: &View, id: String, vault_id: String, item: wirevault_core::item::Item) -> Row {
+fn row(view: &View, id: String, vault_id: String, mut item: wirevault_core::item::Item) -> Row {
+    // Names only: the values are wiped before the item drops.
+    read::wipe_item(&mut item);
     Row {
         vault: vault_of(view, &vault_id),
         id,
