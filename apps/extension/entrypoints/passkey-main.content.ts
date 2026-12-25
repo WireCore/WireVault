@@ -20,6 +20,7 @@ export default defineContentScript({
 		// ArrayBuffer from another frame is of another realm. Anything else
 		// (an array, a number, a look-alike) throws, and the browser answers
 		// with its TypeError. Taken before the page's scripts can replace it.
+		// eslint-disable-next-line @typescript-eslint/unbound-method -- called with .call(b)
 		const byteLength = Object.getOwnPropertyDescriptor(
 			ArrayBuffer.prototype,
 			'byteLength'

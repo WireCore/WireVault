@@ -119,7 +119,7 @@ test('a 401 (the session ended) drops the offline copy', async () => {
 });
 
 test('after a 401 no answer still on its way writes the copy again; a call after it does', async () => {
-	let late = (_: Response) => {};
+	let late: (answer: Response) => void = () => {};
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(

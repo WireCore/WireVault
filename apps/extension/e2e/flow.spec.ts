@@ -29,6 +29,8 @@ import {
 // steps and their refusals are in the other specs. Needs the e2e build
 // (`npm run build:e2e`, see connect.spec.ts).
 const RP = 'http://localhost:5174/';
+// What `evaluate` runs in an extension page has the `chrome` API.
+declare const chrome: typeof browser;
 
 test.setTimeout(240_000);
 test.use({ actionTimeout: 20_000 });

@@ -103,8 +103,13 @@ test('the background accepts only the exact server origin, from the sender and t
 	expect(
 		acceptConnect({ ...ok, name: { html: 1 }, email: 5 }, server, server)
 	).toEqual({ token: 'tok.sig', sessionId: 's1', userId: 'u1' });
-	const { name: _, email: __, ...bare } = ok;
-	expect(acceptConnect(bare, server, server)).toEqual({
+	expect(
+		acceptConnect(
+			{ ...ok, name: undefined, email: undefined },
+			server,
+			server
+		)
+	).toEqual({
 		token: 'tok.sig',
 		sessionId: 's1',
 		userId: 'u1',

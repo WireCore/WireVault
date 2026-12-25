@@ -21,7 +21,7 @@ function distorts(s: CSSStyleDeclaration) {
 			off(b) ||
 			off(c) ||
 			(!!m[1] &&
-				([2, 3, 6, 7, 8, 9, 11, 14].some((i) => off(n[i])) ||
+				([2, 3, 6, 7, 8, 9, 11, 14].some((i) => off(n.at(i) ?? NaN)) ||
 					off(n[15] - 1))));
 	const values = (value: string | undefined) =>
 		value && value !== 'none' ? value.split(' ') : [];
