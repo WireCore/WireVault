@@ -35,7 +35,7 @@ class WirevaultAutofillService : AutofillService() {
       return callback.onSuccess(null)
     }
     val intent = Intent(this, WirevaultAutofillActivity::class.java)
-      .putExtras(WirevaultAutofillActivity.extras(fill, labelOf(app), form.usernames, form.passwords))
+      .putExtras(WirevaultAutofillActivity.extras(fill, labelOf(app), knownBrowser(app), form.usernames, form.passwords))
     // Mutable: the system adds the form's structure to the intent.
     val sender = PendingIntent.getActivity(
       this,
@@ -75,6 +75,26 @@ class WirevaultAutofillService : AutofillService() {
   private fun isBrowser(app: String): Boolean {
     val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/")).addCategory(Intent.CATEGORY_BROWSABLE)
     return packageManager.queryIntentActivities(view, PackageManager.MATCH_ALL).any { it.activityInfo.packageName == app }
+  }
+
+  private val allowlist by lazy {
+    resources.openRawResource(R.raw.wirevault_privileged_browsers).bufferedReader().use { it.readText() }
+  }
+
+  /// On the passkeys' privileged list, checked by the installed app's signing keys.
+  private fun knownBrowser(app: String): Boolean {
+    val signers = try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = packageManager.getPackageInfo(app, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+        listOfNotNull(info?.apkContentsSigners, info?.signingCertificateHistory).flatMap { it.toList() }
+      } else {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(app, PackageManager.GET_SIGNATURES).signatures?.toList().orEmpty()
+      }
+    } catch (_: PackageManager.NameNotFoundException) {
+      return false
+    }
+    return Matching.knownBrowser(allowlist, app, signers.map { Matching.fingerprint(it.toByteArray()) })
   }
 
   private fun labelOf(app: String) = try {

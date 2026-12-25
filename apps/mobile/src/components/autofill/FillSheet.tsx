@@ -27,6 +27,7 @@ import {
 	allowed,
 	fillOf,
 	matchesFor,
+	requester,
 	targetOf,
 	urlsOf,
 	type FillRequest,
@@ -41,7 +42,11 @@ import { Logo } from '../ui/Logo';
 import { useColor } from '../ui/useColor';
 import { ItemTile } from '../vault/ItemTile';
 
-export type SheetProps = FillRequest & { label?: string | null };
+export type SheetProps = FillRequest & {
+	label?: string | null;
+	// On the passkeys' privileged list (the service checked its signing key).
+	knownBrowser?: boolean;
+};
 
 /// M-Autofill: the logins that fit the requesting site or app (lib/autofill),
 /// the last used marked "zuletzt"; a tap fills the form (and copies the
@@ -95,6 +100,7 @@ export function FillSheet({ label, ...request }: SheetProps) {
 	if (!target) return null;
 	const site =
 		target.kind === 'web' ? target.host : (label ?? target.package);
+	const from = requester(target, request, label);
 
 	async function pick(entry: DecryptedItem) {
 		if (!target || !autofill) return;
@@ -158,6 +164,14 @@ export function FillSheet({ label, ...request }: SheetProps) {
 						>
 							{t('autofill.title', { site })}
 						</Text>
+						{from && (
+							<Text
+								className="font-sans-semibold text-[13px] leading-[19.5px] text-warn"
+								testID="fill-from"
+							>
+								{t('autofill.from', { app: from })}
+							</Text>
+						)}
 						<Text
 							variant="muted"
 							className="text-[13px] leading-[19.5px]"

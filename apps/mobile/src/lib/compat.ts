@@ -30,6 +30,15 @@ export function compareVersions(a: string, b: string) {
 	return 0;
 }
 
+// The first server with mobile sessions (`/connect-mobile`, `kind: mobile`);
+// an older one names no `version` at all.
+export const MIN_SERVER_VERSION = '0.1.0';
+
+/// A server older than mobile sessions: connecting there cannot work.
+export const serverTooOld = (instance: Instance) =>
+	!instance.version ||
+	compareVersions(instance.version, MIN_SERVER_VERSION) < 0;
+
 /// Takes what the server said about itself.
 export function checkCompat(instance: Instance, app = APP_VERSION) {
 	compat.server = instance.version ?? null;

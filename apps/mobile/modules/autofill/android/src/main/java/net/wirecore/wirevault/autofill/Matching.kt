@@ -1,6 +1,8 @@
 package net.wirecore.wirevault.autofill
 
+import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
 
 /// What the service saw of a fill request: the reported domain and scheme,
 /// the requesting package, and whether that package is a browser.
@@ -92,6 +94,25 @@ object Matching {
     val site = registrable(entry.host)
     return site != null && site == registrable(target.host)
   }
+
+  /// A browser the passkeys trust too: on the bundled privileged list
+  /// (`allowlist`, res/raw/wirevault_privileged_browsers.json) by package and
+  /// signing key. Any other app may report any web domain, so the sheet names
+  /// it ("Anfrage von …").
+  fun knownBrowser(allowlist: String, packageName: String, fingerprints: List<String>): Boolean {
+    val apps = runCatching { JSONObject(allowlist).getJSONArray("apps") }.getOrNull() ?: return false
+    val own = fingerprints.map { it.uppercase() }.toSet()
+    return (0 until apps.length()).any { i ->
+      val info = apps.getJSONObject(i).optJSONObject("info") ?: return@any false
+      val signatures = info.optJSONArray("signatures") ?: return@any false
+      info.optString("package_name") == packageName &&
+        (0 until signatures.length()).any { signatures.getJSONObject(it).optString("cert_fingerprint_sha256").uppercase() in own }
+    }
+  }
+
+  /// A signing certificate's SHA-256 as the list writes it (AA:BB:…).
+  fun fingerprint(certificate: ByteArray) =
+    MessageDigest.getInstance("SHA-256").digest(certificate).joinToString(":") { "%02X".format(it) }
 
   /// Whether a login with these URL fields may be filled for `target`: one
   /// fits, and it is not `vetoed`.

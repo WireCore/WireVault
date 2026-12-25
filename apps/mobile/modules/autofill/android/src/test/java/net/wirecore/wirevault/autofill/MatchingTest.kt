@@ -3,6 +3,7 @@ package net.wirecore.wirevault.autofill
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,5 +38,26 @@ class MatchingTest {
     assertEquals("a.github.io", Matching.registrable("x.a.github.io"))
     assertEquals(null, Matching.registrable("localhost"))
     assertEquals(null, Matching.registrable("10.0.2.2"))
+  }
+
+  @Test
+  fun onlyAListedBrowserWithItsKeyIsAKnownBrowser() {
+    // The bundled list the passkeys use.
+    val list = File("src/main/res/raw/wirevault_privileged_browsers.json").readText()
+    val chrome = "F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83"
+    val beta = "DA:63:3D:34:B6:9E:63:AE:21:03:B4:9D:53:CE:05:2F:C5:F7:F3:C5:3A:AB:94:FD:C2:A2:08:BD:FD:14:24:9C"
+    assertTrue(Matching.knownBrowser(list, "com.android.chrome", listOf(chrome)))
+    assertTrue(Matching.knownBrowser(list, "com.android.chrome", listOf(chrome.lowercase())))
+    assertTrue(Matching.knownBrowser(list, "com.chrome.beta", listOf("00:11", beta)))
+    // Chrome's package name with another key (a lookalike installed where Chrome is not).
+    assertFalse(Matching.knownBrowser(list, "com.android.chrome", listOf(beta.replace("DA", "DB"))))
+    assertFalse(Matching.knownBrowser(list, "com.android.chrome", emptyList()))
+    // Chrome's key on another package, an app that declares itself a browser.
+    assertFalse(Matching.knownBrowser(list, "com.evil.browser", listOf(chrome)))
+    assertFalse(Matching.knownBrowser("not json", "com.android.chrome", listOf(chrome)))
+    assertEquals(
+      "BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23:B0:03:61:A3:96:17:7A:9C:B4:10:FF:61:F2:00:15:AD",
+      Matching.fingerprint("abc".toByteArray()),
+    )
   }
 }

@@ -6,6 +6,7 @@ import {
 	applySaved,
 	fillOf,
 	matchesFor,
+	requester,
 	targetOf,
 	type FillRequest,
 	type UrlField,
@@ -108,6 +109,28 @@ test('the sheet lists matching logins, the last used first, then by title', () =
 	expect(
 		matchesFor(app, [...items, vetoed], metas, true).map((e) => e.id)
 	).toEqual(['1', '3', '2']);
+});
+
+test('the sheet names an app that reports a web domain; a known browser and an app without one stay unnamed', () => {
+	const posing = {
+		webDomain: 'bank.example',
+		package: 'com.evil.app',
+		browser: true,
+	};
+	const web = targetOf(posing)!;
+	expect(requester(web, posing, 'Evil App')).toBe('Evil App');
+	// Without a label (Android hides the app): its package.
+	expect(requester(web, posing, null)).toBe('com.evil.app');
+	expect(requester(web, posing, '')).toBe('com.evil.app');
+	const chrome = { ...posing, package: 'com.android.chrome' };
+	expect(requester(web, { ...chrome, knownBrowser: true }, 'Chrome')).toBe(
+		null
+	);
+	expect(requester(web, { ...chrome, knownBrowser: false }, 'Chrome')).toBe(
+		'Chrome'
+	);
+	const plain = { package: 'com.x', browser: false, knownBrowser: false };
+	expect(requester(targetOf(plain)!, plain, 'X')).toBeNull();
 });
 
 test('filling takes user name, password and the TOTP secret by role', () => {

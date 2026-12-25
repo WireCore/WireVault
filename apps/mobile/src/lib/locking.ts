@@ -1,4 +1,5 @@
 import {
+	autoLockMinutes,
 	setAutoLockMinutes,
 	useVaultStore,
 } from '@wirevault/client/stores/vault';
@@ -27,13 +28,43 @@ export async function lockVault() {
 	}
 }
 
+// In-app pickers open: Android reports `background` while one covers the
+// app, which is no leaving.
+let holds = 0;
+// Since when the app is in the background (undefined: in front).
+let hiddenAt: number | undefined;
+
+/// Runs `work` (a document or photo picker) without the lock of "Sperren
+/// beim Verlassen"; the auto-lock's time in the background still counts.
+export async function withoutLeaveLock<T>(work: () => Promise<T>) {
+	holds++;
+	try {
+		return await work();
+	} finally {
+		holds--;
+	}
+}
+
+/// A service asks while the app is in the background, where no timer runs
+/// and no AppState event comes: locks first if the auto-lock is due.
+export async function lockIfDue() {
+	if (
+		hiddenAt !== undefined &&
+		Date.now() - hiddenAt > autoLockMinutes() * 60_000 &&
+		useVaultStore().status === 'unlocked'
+	)
+		await lockVault();
+}
+
 /// At start: the boards' five minutes, and the lock when the app goes to the
 /// background with "Sperren beim Verlassen" on. Returns the unsubscribe.
 export function startLocking() {
 	setAutoLockMinutes(AUTO_LOCK_MINUTES);
 	return appStateSource.onState((state) => {
+		hiddenAt = state === 'background' ? Date.now() : undefined;
 		if (
 			state === 'background' &&
+			!holds &&
 			lockOnLeave() &&
 			useVaultStore().status === 'unlocked'
 		)

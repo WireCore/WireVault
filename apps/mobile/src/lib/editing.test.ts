@@ -9,9 +9,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	canEdit,
 	conflictName,
+	draftFor,
 	emptyValue,
+	keepDraft,
 	newField,
 	saveAndMove,
+	takeDraft,
 	totpFromQr,
 	totpLabel,
 	versionDiff,
@@ -198,5 +201,42 @@ describe('editing', () => {
 		);
 		expect(save.mock.calls[0][0]).toMatchObject({ vaultId: 'v2' });
 		expect(moveToVault).not.toHaveBeenCalled();
+	});
+
+	it('keeps an edit that met the session end for the same account, once and for 10 minutes', () => {
+		vi.useFakeTimers();
+		try {
+			const entry = {
+				id: 'i1',
+				vaultId: 'v1',
+				revision: 3,
+				item: item('Alt', []),
+			} as unknown as DecryptedItem;
+			const draft = {
+				account: { server: 'srv', userId: 'u1' },
+				entry,
+				item: item('Neu', []),
+				vaultId: 'v1',
+			};
+			keepDraft(draft);
+			expect(draftFor({ server: 'srv', userId: 'u1' })).toMatchObject(
+				draft
+			);
+			expect(takeDraft({ server: 'srv', userId: 'u1' })).toMatchObject(
+				draft
+			);
+			expect(takeDraft({ server: 'srv', userId: 'u1' })).toBeNull();
+
+			keepDraft(draft);
+			// Another account drops it.
+			expect(draftFor({ server: 'srv', userId: 'u2' })).toBeNull();
+			expect(draftFor({ server: 'srv', userId: 'u1' })).toBeNull();
+
+			keepDraft(draft);
+			vi.advanceTimersByTime(10 * 60_000 + 1);
+			expect(takeDraft({ server: 'srv', userId: 'u1' })).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

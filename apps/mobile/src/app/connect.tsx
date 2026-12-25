@@ -10,7 +10,7 @@ import { PendingSheet } from '../components/PendingSheet';
 import { ConnectHero } from '../components/connect/ConnectHero';
 import { Note } from '../components/ui/Note';
 import { t, useLocale, type TextKey } from '../i18n';
-import { checkCompat } from '../lib/compat';
+import { checkCompat, serverTooOld } from '../lib/compat';
 import {
 	completeConnect,
 	connectError,
@@ -27,12 +27,13 @@ import { useStore } from '../lib/storeBridge';
 const TEXT: Record<ConnectError, TextKey> = {
 	address: 'connect.address',
 	unreachable: 'connect.unreachable',
+	server: 'connect.serverOld',
 	timeout: 'connect.timeout',
 	failed: 'connect.failed',
 	browser: 'connect.browserFailed',
 };
 // Errors of the address itself: under the field (M-Verbinden-Fehler).
-const FIELD = new Set<ConnectError>(['address', 'unreachable']);
+const FIELD = new Set<ConnectError>(['address', 'unreachable', 'server']);
 
 const selectBusy = (c: typeof connecting) => c.busy;
 const selectError = (c: typeof connecting) => c.error;
@@ -47,7 +48,10 @@ async function connect(input: string) {
 	try {
 		const server = serverOrigin(input);
 		if (!server) throw new Error('address');
-		checkCompat(await describeServer(server));
+		const instance = await describeServer(server);
+		// No `/connect-mobile` there: the browser would only show the web app.
+		if (serverTooOld(instance)) throw new Error('server');
+		checkCompat(instance);
 		const url = await startConnect(server);
 		const result = await WebBrowser.openAuthSessionAsync(
 			url,

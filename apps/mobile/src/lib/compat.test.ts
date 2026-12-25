@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { checkCompat, compat, compareVersions } from './compat';
+import { checkCompat, compat, compareVersions, serverTooOld } from './compat';
 
 vi.mock('expo-constants', () => ({
 	default: { expoConfig: { version: '0.1.0' } },
@@ -46,6 +46,13 @@ test('a server without a minimum (older than the app) never blocks it', () => {
 	checkCompat({ registration: 'open', mail: false });
 	expect(compat.tooOld).toBe(false);
 	expect(compat.server).toBeNull();
+});
+
+test('a server without a version or below the first with mobile sessions is too old to connect', () => {
+	expect(serverTooOld({ registration: 'open', mail: false })).toBe(true);
+	expect(serverTooOld({ ...instance(), version: '0.0.9' })).toBe(true);
+	expect(serverTooOld({ ...instance(), version: '0.1.0' })).toBe(false);
+	expect(serverTooOld(instance())).toBe(false);
 });
 
 test('"Nur lesen" stays chosen while the app is too old', () => {

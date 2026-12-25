@@ -43,7 +43,14 @@ object Clipboard {
       .putExtra("seconds", seconds)
       .putExtra("notice", notice)
       .putExtra("channel", channel)
-    context.startForegroundService(intent)
+    // A refused start (no visible activity, the system's limits) would leave
+    // the value without its clear: it goes at once instead.
+    try {
+      context.startForegroundService(intent)
+    } catch (e: RuntimeException) {
+      clear(context, token)
+      throw e
+    }
   }
 
   /// Clears the clipboard if it holds the clip `token` marked. In the

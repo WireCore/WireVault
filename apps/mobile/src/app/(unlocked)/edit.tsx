@@ -7,7 +7,7 @@ import {
 	confirm,
 } from '@wirecore/wirelayer-native';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
-import { errorCode } from '@wirevault/client/lib/errors';
+import { ApiError, errorCode } from '@wirevault/client/lib/errors';
 import { targetVault } from '@wirevault/client/model';
 import { useDataStore } from '@wirevault/client/stores/data';
 import { useHealthStore } from '@wirevault/client/stores/health';
@@ -36,12 +36,15 @@ import { ChoiceBox, TextBox } from '../../components/edit/TextBox';
 import { t, useLocale, type TextKey } from '../../i18n';
 import { applySaved } from '../../lib/autofill';
 import { compat } from '../../lib/compat';
+import { accountOf } from '../../lib/connection';
 import {
 	FIELD_TYPES,
 	canEdit,
 	conflictName,
+	keepDraft,
 	newField,
 	saveAndMove,
+	takeDraft,
 	totpLabel,
 	writableVaults,
 } from '../../lib/editing';
@@ -61,6 +64,7 @@ type Params = {
 	vault?: string;
 	scanned?: string;
 	saved?: string;
+	restored?: string;
 };
 
 /// M-Neu (`type`, from M-Typauswahl) and M-Bearbeiten (`id`): title, type,
@@ -92,6 +96,16 @@ export default function EditItem() {
 	useEffect(() => {
 		void (async () => {
 			try {
+				// An edit whose save met the session's end, back after
+				// connecting again (the layout opens it).
+				const kept = params.restored ? takeDraft(accountOf()) : null;
+				if (kept) {
+					start.current = JSON.stringify(kept.entry.item);
+					setEntry(kept.entry);
+					setVaultId(kept.vaultId);
+					setDraft(kept.item);
+					return;
+				}
 				if (params.id) {
 					const found = items.items.get(params.id);
 					if (!found) return router.back();
@@ -268,6 +282,8 @@ export default function EditItem() {
 
 	async function save() {
 		if (!writable || busy) return;
+		// The item as last stored: the base of a kept draft.
+		let current: DecryptedItem | undefined;
 		setBusy(true);
 		setError('');
 		try {
@@ -288,12 +304,14 @@ export default function EditItem() {
 			// that is too large or invalid.
 			await cryptoApi.validateItem(item);
 			const base = entry!.item;
+			current = entry!;
 			const saved = await saveAndMove(
 				items,
 				entry!,
 				item,
 				vaultId,
 				(s) => {
+					current = s;
 					setEntry(s);
 					setDraft(plain(s.item));
 					start.current = JSON.stringify(s.item);
@@ -307,6 +325,16 @@ export default function EditItem() {
 			} else if (isNew) router.replace(`/item/${saved.id}`);
 			else router.back();
 		} catch (e) {
+			// The session ended: the vault locks and this screen goes; the
+			// edit waits for the same account's next unlock.
+			const account = accountOf();
+			if (e instanceof ApiError && e.status === 401 && account && current)
+				keepDraft({
+					account,
+					entry: current,
+					item: plain(draft!),
+					vaultId,
+				});
 			setError(
 				errorCode(e) === 'S-CF'
 					? t('edit.changedElsewhere')

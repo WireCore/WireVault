@@ -32,7 +32,7 @@ type Pending = { server: string; state: string; verifier: string; at: number };
 
 /// Why connecting failed; the connect screen says it.
 export type ConnectError =
-	'address' | 'unreachable' | 'timeout' | 'failed' | 'browser';
+	'address' | 'unreachable' | 'server' | 'timeout' | 'failed' | 'browser';
 
 const SAVED = 'wirevault:connection';
 const TOKEN = 'wirevault.token';
@@ -332,6 +332,7 @@ export async function disconnect() {
 const ERRORS = new Set<string>([
 	'address',
 	'unreachable',
+	'server',
 	'timeout',
 	'browser',
 ]);

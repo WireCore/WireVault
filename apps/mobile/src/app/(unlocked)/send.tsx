@@ -22,6 +22,7 @@ import { ScreenHeader } from '../../components/ui/ScreenHeader';
 import { t, useLocale } from '../../i18n';
 import { copySecret } from '../../lib/copy';
 import { errorMessage } from '../../lib/errors';
+import { withoutLeaveLock } from '../../lib/locking';
 import { DAY_CHOICES, dayText, linkSummary, parseViews } from '../../lib/sends';
 
 type Mode = 'text' | 'file' | 'photo';
@@ -66,7 +67,8 @@ export default function NewSend() {
 
 	async function pick() {
 		setError('');
-		const asset =
+		// The picker covers the app: no leaving (lib/locking).
+		const asset = await withoutLeaveLock(async () =>
 			mode === 'file'
 				? (
 						await DocumentPicker.getDocumentAsync({
@@ -77,7 +79,8 @@ export default function NewSend() {
 						await ImagePicker.launchImageLibraryAsync({
 							mediaTypes: ['images'],
 						})
-					).assets?.[0];
+					).assets?.[0]
+		);
 		if (!asset) return;
 		const copy = new FsFile(asset.uri);
 		copies.current.push(copy);
