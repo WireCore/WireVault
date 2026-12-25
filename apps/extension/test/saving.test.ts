@@ -317,7 +317,7 @@ test('a save that hangs holds the tab until it answers or fails: a click a minut
 	vi.useFakeTimers();
 	const store = storeWith();
 	await sent('ann@bank.test', 'Secret-1');
-	let fail = (_: Error) => {};
+	let fail: (error: Error) => void = () => {};
 	store.save.mockImplementationOnce(
 		() => new Promise((_, reject) => (fail = reject))
 	);
