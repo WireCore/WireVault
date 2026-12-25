@@ -507,6 +507,26 @@ fn change_type_keeps_unknown_keys_and_match_of_matched_fields() {
 }
 
 #[test]
+fn change_type_vectors() {
+    let v: Value = serde_json::from_str(include_str!("vectors/item-change-type.json")).unwrap();
+    for c in v["change_type"].as_array().unwrap() {
+        let item: Item = serde_json::from_value(c["item"].clone()).unwrap();
+        let target = Target::Builtin(c["target"].as_str().unwrap());
+        let r = change_type(&item, target).unwrap();
+        let (got, want) = (serde_json::to_value(&r).unwrap(), &c["expect"]);
+        assert_eq!(got["title"], want["title"]);
+        assert_eq!(got["later"], want["later"]);
+        for (id, keys) in want["fields"].as_object().unwrap() {
+            let f = serde_json::to_value(field(&r, id)).unwrap();
+            for (key, value) in keys.as_object().unwrap() {
+                assert_eq!(&f[key], value, "{id}.{key}");
+            }
+        }
+        valid(&r);
+    }
+}
+
+#[test]
 fn change_type_matches_only_fields_of_the_same_type() {
     // Same id, same label (the built-in label is its id), another type: no match.
     let mut login = new_item("login").unwrap();

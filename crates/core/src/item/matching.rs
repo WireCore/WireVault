@@ -10,9 +10,10 @@ use url::{Host, Url};
 pub const MAX_REGEX_CHARS: usize = 500;
 const MAX_REGEX_BYTES: usize = 1 << 20;
 // Compiled `regex` values kept for the next page check. `regex` cannot tell
-// what a compiled value takes, so each is charged its pattern's length times
-// this factor (a program is some hundred bytes per pattern byte; at most
-// 2 MiB with the limits above) against a total budget.
+// what a compiled value takes, so each is charged its pattern's length in
+// bytes times this factor (a program is some hundred bytes per pattern byte)
+// against a total budget: 128 KB for a pattern of 500 ASCII characters (the
+// limit above), up to four times that with multi-byte characters.
 const COST_PER_PATTERN_BYTE: usize = 256;
 const CACHE_BUDGET: usize = 16 << 20;
 // Also at most this many, however short the patterns are.
