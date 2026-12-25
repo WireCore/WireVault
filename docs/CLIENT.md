@@ -311,7 +311,7 @@ The plaintext is JSON (camelCase), permanent format:
 | `select`                                                                                                      | string, plus `options: string[]` on the field                                                                                                                                  |
 | `address`                                                                                                     | `{ street, city, postalCode, region, country }`                                                                                                                                |
 | `sshKey`                                                                                                      | `{ privateKey: string \| null, publicKey, fingerprint, keyType, comment, certificate? }` (unencrypted OpenSSH PEM; `certificate`: an OpenSSH certificate of the key, optional) |
-| `passkey`                                                                                                     | a WebAuthn credential of the extension, see [Field type `passkey`](#field-type-passkey)                                                                                        |
+| `passkey`                                                                                                     | a WebAuthn credential of the extension or the mobile app, see [Field type `passkey`](#field-type-passkey)                                                                      |
 | `file`                                                                                                        | reserved for later clients; kept, not editable in 1b                                                                                                                           |
 
 A `url` field may carry `match` (Phase 3), see
@@ -2572,7 +2572,8 @@ A field of type `url` may carry `"match": "domain" | "host" | "regex" |
 
 ### Field type `passkey`
 
-A WebAuthn credential the extension created; its value:
+A WebAuthn credential the browser extension or the mobile app created (the
+same format on both: a passkey made by one signs in with the other); its value:
 
 ```json
 {
@@ -2598,8 +2599,10 @@ and kept (later WebAuthn fields). At most 8 passkey fields per item; more is
 relying party, user name and creation date, never the private key (also not
 in the history). An import never brings passkeys (`PASSKEY_NOT_IMPORTED`).
 
-What the extension answers a page: attestation `none`, flags UP, UV, BE and
-BS (backup eligible and backed up: the passkey syncs with the vault), AT on
+What the extension and the mobile app answer (the app as an Android
+Credential Manager provider and through the iOS credential provider
+extension, keys made and used by the Rust core): attestation `none`, flags
+UP, UV, BE and BS (backup eligible and backed up: the passkey syncs with the vault), AT on
 creation; `clientDataJSON` with `crossOrigin: false`. The signature counter
 is always 0 (WebAuthn's "no counter", as synced passkeys send) and never
 written back: a sign-in changes nothing in the item and adds no history

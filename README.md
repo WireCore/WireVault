@@ -2,7 +2,8 @@
 
 WireVault is a zero-knowledge password manager: the server only ever stores
 ciphertext. It consists of a Fastify server, a Rust core (also compiled to
-WebAssembly), a Vue web app, a browser extension and a desktop app (Tauri).
+WebAssembly), a Vue web app, a browser extension, a desktop app (Tauri) and a
+mobile app (React Native).
 
 The design is in [BAUPLAN.md](BAUPLAN.md).
 
@@ -21,6 +22,7 @@ The design is in [BAUPLAN.md](BAUPLAN.md).
 - Sessions: see where you are signed in and sign out other sessions.
 - Browser extension for Chrome, Edge and Firefox: connects through the web app, fills logins after a click or shortcut, saves new and changed logins, generates passwords and stores passkeys in the vault. See [apps/extension/README.md](apps/extension/README.md).
 - Desktop app for Windows, Linux and macOS: connects through the web app, works offline with merged edits, and adds an SSH agent, a local socket for other programs, unlocking of the browser extension and Windows Hello. See [docs/desktop.md](docs/desktop.md).
+- Mobile app for Android (iOS written, not yet built or tested): connects through the web app (a QR code in its settings gives the server address), unlocks with the fingerprint, works offline with merged edits, fills logins as an Android autofill service and stores passkeys on Android 14+. No store release yet. See [docs/mobile.md](docs/mobile.md).
 - WireCloud mode (`AUTH_MODE=wirecloud`): sign-in through WireCloud, companies as managed organisations with their roles and teams, revocations and suspensions from WireCloud's events (access is taken, data stays), and the plan's limits on vaults, items and members. Set-up in [docs/wirecloud.md](docs/wirecloud.md).
 - Files and sharing: attachments on items (own key per file, file store on disk or S3), Send and Reverse Send (text or file through a link whose key stays in the URL fragment, with expiry, view limit and password), sharing a single item with a person or team, and emergency access (view or takeover after a waiting period).
 - More types and import: server, database, Wi-Fi, license, certificate and kubeconfig items; import of 1Password `.1pux` and KeePass KDBX 4; SSH certificates in the desktop and CLI agent.

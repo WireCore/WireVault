@@ -1,7 +1,73 @@
 # WireVault for Android and iOS
 
-The mobile app (`apps/mobile`). This document grows with Phase 8; the full
-version comes with Task 13.
+The mobile app (`apps/mobile`, Phase 8): React Native with Expo (SDK 58,
+development builds, no Expo Go) and WireLayer Native, after the 39 boards of
+the design's page "Mobile App". Crypto runs only in the Rust core
+(`crates/core` through `crates/core-native`, uniffi-bindgen-react-native);
+the stores and API calls come from `packages/client`. Android is built and
+tested on the emulator; iOS is written but unchecked (see "iOS
+(unchecked)"). The spike and its decisions are in
+[spikes/mobile.md](spikes/mobile.md); the E2E flows in
+[apps/mobile/e2e/README.md](../apps/mobile/e2e/README.md).
+
+## Development
+
+Nothing runs on the host. Rust, Metro, the dev server, vitest and Maestro run
+in the mobile container `wirevault_mobile_dev` (`.docker/mobile/Dockerfile`
+on top of the dev image: Android NDK, the Rust Android targets, cargo-ndk,
+Java and Maestro; its Compose service is in
+[spikes/mobile.md](spikes/mobile.md), section 1). Gradle, adb and the
+emulator run on Windows in `C:\Projekte\Wirecore\WireVault-mobile`, started
+from WSL through `cmd.exe` by `scripts/mobile/android.sh` (it takes other
+paths from `WV_ANDROID_SDK`, `WV_JAVA_HOME`, `WV_WIN_DIR` and the device from
+`ANDROID_SERIAL`). Ports: Metro 8087, the dev server for the emulator 8088
+(its own database `wirevault_mobile`).
+
+```bash
+# Native libraries and TypeScript bindings (container): arm64-v8a and x86_64
+docker compose exec -T wirevault_mobile_dev sh -c 'cd /workspace && scripts/mobile/build-native.sh'
+
+# Dev server on 8088 (web app built into apps/web/dist, database migrated):
+# the command and the test accounts are in apps/mobile/e2e/README.md
+
+# Metro on 8087 (container)
+docker exec -d wirevault_mobile_dev sh -c 'cd /workspace/apps/mobile && exec npx expo start --port 8087 > /workspace/tmp/metro.log 2>&1'
+
+# Windows, from WSL
+scripts/mobile/android.sh emulator   # the AVD WireVault_Test, else Pixel_9_Pro
+scripts/mobile/android.sh build      # sync, npm install, expo prebuild, gradlew assembleDebug (x86_64), deps check
+scripts/mobile/android.sh install    # adb install, adb reverse 8087 and 8088
+```
+
+`android.sh build` copies the app to the Windows folder
+(`scripts/mobile/sync-windows.sh`, without `node_modules`, `android/`, `ios/`
+and Rust sources), keeps the Windows lockfile, bakes Metro's port into the
+debug build and never lets Gradle download SDK parts. `android.sh deps`
+(also run by `build`) fails if ML Kit, Firebase or Google's datatransport is
+in the runtime classpath (no telemetry). There is no release build yet: no
+signing key, no store upload, no EAS (the store accounts stay with the
+owner).
+
+Tests:
+
+```bash
+# vitest and TypeScript (container)
+docker compose exec -T wirevault_mobile_dev sh -c 'cd /workspace/apps/mobile && npx vitest run --maxWorkers=2 && npx tsc --noEmit'
+
+# Kotlin unit tests of modules/autofill (fill rules, passkey answers against
+# crates/core/tests/vectors/passkey.json), on Windows after android.sh build
+cmd.exe /c 'cd /d C:\Projekte\Wirecore\WireVault-mobile\android && set ANDROID_HOME=<sdk>&& set JAVA_HOME=<jbr>&& set WIREVAULT_PASSKEY_VECTORS=<path of passkey.json>&& gradlew.bat :autofill:testDebugUnitTest -Pandroid.builder.sdkDownload=false'
+
+# Maestro on the emulator (WSL; reboots the emulator in phase 2)
+apps/mobile/e2e/run.sh            # phases 1 to 10; run.sh 9 10 only autofill and passkeys
+```
+
+The core's native side is tested with `cargo test -p wirevault-core-native`
+(every answer byte-equal to core-wasm's for the same request, the shared
+vectors). The emulator needs a PIN and a fingerprint once (README of the
+E2E). Screens behind the lock are `FLAG_SECURE`: `adb exec-out screencap`
+gives black images there, the emulator console's
+`adb emu screenrecord screenshot <file>` does not.
 
 ## Copied values
 
@@ -344,6 +410,24 @@ identity store, the sheet's layout, iOS 17 and 18 behaviour, memory use of
 the extension, and the Rust core on iOS.
 
 ## Hand tests (not automated)
+
+The Maestro run (`apps/mobile/e2e/run.sh`) covers connecting, unlocking,
+the fingerprint, locking, a phone restart, switching accounts, reading,
+searching, editing, offline edits with merging, a suspended WireCloud area,
+Send and sharing, autofill and passkeys in Chrome on Android 16 (debug
+build, x86_64 emulator). Everything below needs a person; all of iOS is in
+"Auf einem Mac bauen und von Hand prüfen" above.
+
+- **Release build on a real phone:** no release build exists yet; before a
+  store release, build one (signing, R8), check that it starts, connects and
+  unlocks, and that no ML Kit, Firebase or datatransport is in it
+  (`android.sh deps`).
+- **Locking after the fill sheet:** unlock in the autofill or passkey sheet,
+  fill, then switch apps or wait out the auto-lock: the app must come back
+  locked (the sheet shares the React host with the app).
+- **Rotation and large fonts:** M-Tresor, M-Eintrag and M-Bearbeiten turned
+  and with the system's largest font; the emulator run keeps portrait and
+  the default size.
 
 - **Attachment to a share target:** "Anhang laden", then save it to Files or
   Drive, and attach it in a mail app and send the mail later. The app deletes
