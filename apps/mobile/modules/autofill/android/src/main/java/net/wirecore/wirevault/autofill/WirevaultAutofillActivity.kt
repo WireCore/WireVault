@@ -43,6 +43,7 @@ class WirevaultAutofillActivity : ReactActivity() {
         putString("scheme", request.scheme)
         putString("package", request.packageName)
         putBoolean("browser", request.browser)
+        putBoolean("knownBrowser", intent.getBooleanExtra(KNOWN_BROWSER, false))
         putString("label", intent.getStringExtra(LABEL))
       }
     }
@@ -95,16 +96,18 @@ class WirevaultAutofillActivity : ReactActivity() {
     private const val PACKAGE = "net.wirecore.wirevault.autofill.PACKAGE"
     private const val BROWSER = "net.wirecore.wirevault.autofill.BROWSER"
     private const val LABEL = "net.wirecore.wirevault.autofill.LABEL"
+    private const val KNOWN_BROWSER = "net.wirecore.wirevault.autofill.KNOWN_BROWSER"
     private const val USERNAMES = "net.wirecore.wirevault.autofill.USERNAMES"
     private const val PASSWORDS = "net.wirecore.wirevault.autofill.PASSWORDS"
 
-    fun extras(request: Request, label: String?, usernames: List<AutofillId>, passwords: List<AutofillId>) =
+    fun extras(request: Request, label: String?, knownBrowser: Boolean, usernames: List<AutofillId>, passwords: List<AutofillId>) =
       Bundle().apply {
         putString(WEB_DOMAIN, request.webDomain)
         putString(SCHEME, request.scheme)
         putString(PACKAGE, request.packageName)
         putBoolean(BROWSER, request.browser)
         putString(LABEL, label)
+        putBoolean(KNOWN_BROWSER, knownBrowser)
         putParcelableArrayList(USERNAMES, ArrayList(usernames))
         putParcelableArrayList(PASSWORDS, ArrayList(passwords))
       }

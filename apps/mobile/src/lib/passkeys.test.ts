@@ -14,6 +14,7 @@ import {
 } from './passkeys';
 
 vi.mock('../../modules/autofill/passkeys', () => ({ passkeys: null }));
+vi.mock('./locking', () => ({ lockIfDue: async () => {} }));
 vi.mock('../../modules/core/src', () => ({
 	dispatch: vi.fn(),
 	dispatchStream: vi.fn(),

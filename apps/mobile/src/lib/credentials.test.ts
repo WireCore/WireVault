@@ -30,6 +30,7 @@ vi.mock('../../modules/autofill/credentials', () => ({
 	credentials: state.native,
 }));
 vi.mock('../../modules/autofill/passkeys', () => ({ passkeys: null }));
+vi.mock('./locking', () => ({ lockIfDue: async () => {} }));
 vi.mock('../../modules/device', () => ({
 	device: { bootId: () => 'time:1' },
 }));

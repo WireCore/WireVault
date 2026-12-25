@@ -24,6 +24,9 @@ export const de = {
 	'connect.timeout':
 		'Die Zeit ist abgelaufen. Starte das Verbinden noch einmal.',
 	'connect.browserFailed': 'Der Browser ließ sich nicht öffnen.',
+	// Not on the boards (Merkliste): M-Verbinden-Fehler's place under the field.
+	'connect.serverOld':
+		'Dein Server ist älter als diese App. Verbinden kannst du dich erst nach einem Update des Servers.',
 	'connect.failed':
 		'Das Verbinden ist fehlgeschlagen. Versuche es noch einmal.',
 	'connect.expired':
@@ -546,6 +549,8 @@ export const de = {
 	'autofill.off': 'aus',
 	'autofill.dialog': 'WireVault füllt aus',
 	'autofill.title': 'Ausfüllen auf {site}',
+	// Not on the boards (Merkliste): an app, no known browser, reports the site.
+	'autofill.from': 'Anfrage von {app}',
 	'autofill.count': '{count} passende Einträge',
 	// Not on the boards: the singular.
 	'autofill.countOne': '1 passender Eintrag',

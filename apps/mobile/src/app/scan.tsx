@@ -16,6 +16,7 @@ import { useResolveClassNames } from 'uniwind';
 import { t, useLocale } from '../i18n';
 import { QrScanner, device } from '../../modules/device';
 import { connecting, serverOrigin } from '../lib/connection';
+import { withoutLeaveLock } from '../lib/locking';
 import { scanned, takeTotp } from '../lib/scanned';
 
 // Dark in both modes, as the board.
@@ -73,9 +74,10 @@ function Camera() {
 		if (!done.current) done.current = take(data);
 	};
 	async function fromPhotos() {
-		const picked = await ImagePicker.launchImageLibraryAsync({
-			mediaTypes: ['images'],
-		});
+		// The picker covers the app: no leaving (lib/locking).
+		const picked = await withoutLeaveLock(() =>
+			ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] })
+		);
 		const uri = picked.assets?.[0]?.uri;
 		if (!uri) return;
 		const found = await device.decodeQrImage(uri).catch(() => null);

@@ -6,8 +6,9 @@ import { Hint } from '../components/ui/Hint';
 import { t, useLocale } from '../i18n';
 import { APP_VERSION, compat } from '../lib/compat';
 
-// shortcut: Android's store page only; iOS gets its link with an App Store id.
-const STORE = 'market://details?id=net.wirecore.wirevault';
+// shortcut: no store listing exists yet, so the project's release page (as
+// the desktop app's updates); the store pages once the app is listed there.
+const STORE = 'https://github.com/WireCore/WireVault/releases/latest';
 
 /// M-Update: the server needs a newer app. "Nur lesen" goes on to the vault.
 export default function Update() {

@@ -7,6 +7,7 @@ import type {
 	VaultInfo,
 } from '@wirevault/client/stores/items';
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
+import type { Account } from './connection';
 
 // Editing on the phone (M-Neu, M-Bearbeiten, M-Verlauf, M-Konflikt): what
 // may change, new fields, the history's differences and the names of a
@@ -207,4 +208,38 @@ export async function saveAndMove(
 	stored(saved);
 	if (saved.vaultId !== vaultId) await store.moveToVault(saved.id, vaultId);
 	return saved;
+}
+
+/// An edit whose save met the session's end (401): the vault locks and the
+/// app goes to connecting. Kept in memory only (never on disk), at most 10
+/// minutes, for the editor after the same account connected and unlocked.
+export type KeptDraft = {
+	account: Account;
+	entry: DecryptedItem;
+	item: ItemJs;
+	vaultId: string;
+};
+const KEEP_MS = 10 * 60_000;
+let kept: (KeptDraft & { at: number }) | null = null;
+
+export const keepDraft = (draft: KeptDraft) =>
+	void (kept = { ...draft, at: Date.now() });
+
+/// The kept draft if it is `account`'s and fresh; any other goes.
+export function draftFor(account: Account | null): KeptDraft | null {
+	if (
+		kept &&
+		(kept.account.server !== account?.server ||
+			kept.account.userId !== account?.userId ||
+			Date.now() - kept.at > KEEP_MS)
+	)
+		kept = null;
+	return kept;
+}
+
+/// `draftFor`, once.
+export function takeDraft(account: Account | null) {
+	const draft = draftFor(account);
+	kept = null;
+	return draft;
 }

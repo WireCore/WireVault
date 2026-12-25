@@ -58,6 +58,19 @@ export function targetOf(request: FillRequest): Target | null {
 	return request.browser ? null : { kind: 'app', package: request.package };
 }
 
+/// Who asks, for the sheet: a request that reports a web domain but does not
+/// come from a known browser (the passkeys' privileged list, checked by the
+/// service) names the app (its label, else its package), as any app can
+/// report any domain; null otherwise.
+export const requester = (
+	target: Target,
+	request: FillRequest & { knownBrowser?: boolean },
+	label?: string | null
+) =>
+	target.kind === 'web' && !request.knownBrowser
+		? label || request.package
+		: null;
+
 const isIp = (host: string) =>
 	// eslint-disable-next-line security/detect-unsafe-regex -- anchored, a fixed count of groups
 	host.startsWith('[') || /^\d+(\.\d+){3}$/.test(host);

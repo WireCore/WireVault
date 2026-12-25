@@ -22,6 +22,8 @@ export const en: Record<keyof typeof de, string> = {
 		'This is not a valid server address. Use https; http only in your own network.',
 	'connect.timeout': 'The time ran out. Start connecting again.',
 	'connect.browserFailed': 'The browser could not be opened.',
+	'connect.serverOld':
+		'Your server is older than this app. You can connect once the server is updated.',
 	'connect.failed': 'Connecting failed. Try again.',
 	'connect.expired': 'The session for {server} has ended. Connect again.',
 	'scan.title': 'Scan QR code',
@@ -506,6 +508,7 @@ export const en: Record<keyof typeof de, string> = {
 	'autofill.off': 'off',
 	'autofill.dialog': 'WireVault fills in',
 	'autofill.title': 'Fill in on {site}',
+	'autofill.from': 'Request from {app}',
 	'autofill.count': '{count} matching items',
 	'autofill.countOne': '1 matching item',
 	'autofill.close': 'Close',

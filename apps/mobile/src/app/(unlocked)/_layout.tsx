@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import { autofill } from '../../../modules/autofill';
 import { Gate, usePlace } from '../../components/Gate';
+import { accountOf } from '../../lib/connection';
+import { draftFor } from '../../lib/editing';
 import { useProtectedScreen } from '../../lib/screen';
 
 /// The unlocked part of the app: only while the vault is unlocked (a lock,
@@ -16,6 +18,18 @@ export default function UnlockedLayout() {
 	// anlegen" in the sheet) opens M-Neu once the vault is open, also when
 	// the app comes back to the front; once each time (M-Neu takes it).
 	const opened = useRef(false);
+	// An edit whose save met the session's end: its editor again, once the
+	// same account is back and unlocked (M-Bearbeiten takes it).
+	useEffect(() => {
+		const kept = ready ? draftFor(accountOf()) : null;
+		if (kept)
+			router.push({
+				pathname: '/edit',
+				params: kept.entry.revision
+					? { id: kept.entry.id, restored: '1' }
+					: { restored: '1' },
+			});
+	}, [ready]);
 	useEffect(() => {
 		if (!ready || !autofill) return;
 		const open = () => {

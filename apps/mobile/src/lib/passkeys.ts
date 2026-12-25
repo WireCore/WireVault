@@ -9,6 +9,7 @@ import { fieldsOf } from '@wirevault/ui/itemText';
 import { passkeys, type PasskeyQuery } from '../../modules/autofill/passkeys';
 import { allowed, targetOf, urlsOf } from './autofill';
 import { canEdit } from './editing';
+import { lockIfDue } from './locking';
 import { createNativeBackend } from './nativeCrypto';
 import { loadVault, vaultData } from './vaultData';
 
@@ -194,9 +195,17 @@ export function startPasskeys() {
 					useVaultStore().status === 'unlocked'
 				)
 			);
-		if (useVaultStore().status !== 'unlocked' || vaultData.state === 'done')
-			return answer();
-		void loadVault().then(answer, answer);
+		// Away longer than the auto-lock: locked first, so the answer is null.
+		void lockIfDue()
+			.catch(() => {})
+			.then(() => {
+				if (
+					useVaultStore().status !== 'unlocked' ||
+					vaultData.state === 'done'
+				)
+					return answer();
+				void loadVault().then(answer, answer);
+			});
 	});
 }
 
