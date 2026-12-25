@@ -7,6 +7,10 @@ import AgentApproval from './AgentApproval.vue';
 import { agent, type AgentRequest } from './agentStore';
 import { i18n } from '../i18n';
 
+const certificate = vi.hoisted(() => vi.fn());
+vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
+	cryptoApi: { sshCertificate: certificate },
+}));
 vi.mock('./agentStore', async (original) => ({
 	...(await original<typeof import('./agentStore')>()),
 	answer: vi.fn(async () => {}),
@@ -72,6 +76,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	clearMocks();
+	certificate.mockReset();
 	document.body.innerHTML = '';
 	vi.mocked(answer).mockClear();
 });
@@ -105,16 +110,23 @@ test('shows the key, its fingerprint, the process and the host with its name', a
 	page.unmount();
 });
 
-test('a key with a certificate says "mit Zertifikat", one without says nothing of it', async () => {
+test('"mit Zertifikat" shows only for a valid certificate, as Rust offers only that', async () => {
+	certificate.mockResolvedValue({ status: 'valid' });
 	const without = await shown();
 	expect(document.body.textContent).not.toContain('mit Zertifikat');
+	expect(certificate).not.toHaveBeenCalled();
 	without.unmount();
 	const field = useItemsStore().items.get('i1')!.item.sections[0].fields[0];
 	(field.value as { certificate?: string }).certificate =
 		'ssh-ed25519-cert-v01@openssh.com AAAA';
-	const page = await shown();
+	const valid = await shown();
+	expect(certificate).toHaveBeenCalled();
 	expect(document.body.textContent).toContain('mit Zertifikat');
-	page.unmount();
+	valid.unmount();
+	certificate.mockResolvedValue({ status: 'expired' });
+	const expired = await shown();
+	expect(document.body.textContent).not.toContain('mit Zertifikat');
+	expired.unmount();
 });
 
 test('four answers; each button gives its decision', async () => {

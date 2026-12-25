@@ -220,9 +220,11 @@ export async function findExpiring(
 
 /// When the password fields of `entry` last changed, from its history
 /// (newest first; a version's `createdAt` is when the next one replaced it,
-/// so version i was saved at `history[i].createdAt`). Shortcut: when no older
-/// version differs, the age of the oldest kept save is used (the history is
-/// pruned), so such an item may look younger than it is.
+/// so version i was saved at `history[i].createdAt`).
+/// shortcut: when no older version differs, the age of the oldest kept save
+/// is used (the history is pruned), so the item may look younger than it is;
+/// versions that did not decrypt are missing from `history`, which can make
+/// it look older. Upgrade when the history carries the first save time.
 export function passwordChangedAt(
 	entry: Entry & { editedAt?: string },
 	history: { createdAt: string; item: ItemJs }[]

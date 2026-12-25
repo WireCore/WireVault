@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { createOfflineCache, type Kept } from './offlineCache';
+import { createOfflineCache, unreachable, type Kept } from './offlineCache';
 
 // The host's store (the extension's and the app's IndexedDB) in memory.
 let kept: Kept | null = null;
@@ -133,4 +133,12 @@ test("cache: 'no-store' asks the server even within 30 s; offline the copy answe
 	expect(await body(await cachedFetch(KEYS, { cache: 'no-store' }))).toEqual({
 		n: 1,
 	});
+});
+
+test('a failure wrapped around an unreachable server counts as unreachable', () => {
+	expect(unreachable(new Error('x', { cause: new TypeError('fetch') }))).toBe(
+		true
+	);
+	expect(unreachable(new Error('x', { cause: new Error('y') }))).toBe(false);
+	expect(unreachable(new Error('x'))).toBe(false);
 });

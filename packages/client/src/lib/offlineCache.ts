@@ -37,9 +37,11 @@ export const GATEWAY = [502, 503, 504];
 
 /// A call that failed because the server was not reachable: no answer
 /// (`TypeError`), or a gateway's answer for it.
-export const unreachable = (error: unknown) =>
+export const unreachable = (error: unknown): boolean =>
 	error instanceof TypeError ||
-	(error instanceof ApiError && GATEWAY.includes(error.status));
+	(error instanceof ApiError && GATEWAY.includes(error.status)) ||
+	// A wrapped failure (REVOKE_SYNC_FAILED) is as reachable as its cause.
+	(error instanceof Error && !!error.cause && unreachable(error.cause));
 
 /// `send`: the host's network `fetch` (the global one by default).
 /// `onOffline`: told whenever a read of the copy's paths finds the server

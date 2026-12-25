@@ -2066,8 +2066,8 @@ export const useItemsStore = defineStore('items', () => {
 	async function revokeItemGrant(itemId: string, grantId: string) {
 		await proven(() => api.revokeItemGrant(itemId, grantId));
 		// Revoked: a failed sync is its own error, not a failed revoke.
-		await load().catch(() => {
-			throw new Error('REVOKE_SYNC_FAILED');
+		await load().catch((cause: unknown) => {
+			throw new Error('REVOKE_SYNC_FAILED', { cause });
 		});
 	}
 

@@ -2,6 +2,7 @@
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ShieldAlert } from '@lucide/vue';
+	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import {
 		Button,
 		Descriptions,
@@ -51,13 +52,38 @@
 		{ flush: 'post' }
 	);
 
+	const keyOf = (request: { itemId: string; fieldId: string }) =>
+		sshKeys().find(
+			(k) => k.itemId === request.itemId && k.fieldId === request.fieldId
+		);
+
+	// Rust offers the certificate only while it is a valid user certificate of
+	// the key, so the row asks the same question.
+	const certified = ref(false);
+	watch(
+		() => agent.request,
+		async (request) => {
+			certified.value = false;
+			const key = request && keyOf(request);
+			if (!key?.certificate) return;
+			const found = await cryptoApi
+				.sshCertificate(
+					key.certificate,
+					key.publicKey,
+					Math.floor(Date.now() / 1000)
+				)
+				.catch(() => null);
+			if (agent.request === request && found?.status === 'valid')
+				certified.value = true;
+		},
+		{ immediate: true }
+	);
+
 	// The board's order: key, host, program with its path, fingerprint.
 	const rows = computed(() => {
 		const request = agent.request;
 		if (!request) return [];
-		const key = sshKeys().find(
-			(k) => k.itemId === request.itemId && k.fieldId === request.fieldId
-		);
+		const key = keyOf(request);
 		const unknown = t('agent.unknown');
 		const { pid, name } = request.process;
 		return [
@@ -79,8 +105,7 @@
 				label: t('agent.fingerprint'),
 				value: key?.fingerprint ?? unknown,
 			},
-			// Rust offers the certificate too while it is valid.
-			...(key?.certificate
+			...(certified.value
 				? [
 						{
 							id: 'certificate',

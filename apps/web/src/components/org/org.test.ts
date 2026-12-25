@@ -614,6 +614,14 @@ test('closing the setup dialog asks first, unless the command was copied', async
 		await wrapper.find('[data-testid=provisioner-create]').trigger('click');
 		await flushPromises();
 	};
+	const copyButton = async () => {
+		document
+			.querySelector(
+				`button[aria-label="${en.orgs.provisioner.copyCommand}"]`
+			)!
+			.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		await flushPromises();
+	};
 	const done = async () => {
 		[...document.querySelectorAll('[role=dialog] button')]
 			.find((b) => b.textContent.trim() === en.orgs.provisioner.done)!
@@ -629,16 +637,23 @@ test('closing the setup dialog asks first, unless the command was copied', async
 		title: en.orgs.provisioner.closeTitle,
 	});
 	expect(document.body.textContent).toContain('tok123');
-	// Copied: closes without a question. jsdom has no execCommand, which the
-	// copy button falls back to.
-	document.execCommand = vi.fn(() => true);
-	document
-		.querySelector(
-			`button[aria-label="${en.orgs.provisioner.copyCommand}"]`
-		)!
-		.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+	// A refused clipboard write is no copy: it still asks.
+	const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+	Object.defineProperty(navigator, 'clipboard', {
+		value: { writeText },
+		configurable: true,
+	});
+	ui.confirm.mockResolvedValueOnce(false);
+	await copyButton();
 	await done();
-	expect(ui.confirm).toHaveBeenCalledOnce();
+	expect(writeText).toHaveBeenCalledOnce();
+	expect(ui.confirm).toHaveBeenCalledTimes(2);
+	expect(document.body.textContent).toContain('tok123');
+	// Copied: closes without a question.
+	writeText.mockResolvedValue(undefined);
+	await copyButton();
+	await done();
+	expect(ui.confirm).toHaveBeenCalledTimes(2);
 	await vi.waitFor(() =>
 		expect(document.querySelector('[role=dialog]')).toBeNull()
 	);

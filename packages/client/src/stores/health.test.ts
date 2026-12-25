@@ -29,6 +29,7 @@ vi.mock('./items', () => ({
 }));
 
 import { ApiError } from '../lib/errors';
+import { watch } from 'vue';
 import { setStaleDays } from '../lib/health';
 import { useHealthStore } from './health';
 import { useSessionStore } from './session';
@@ -246,27 +247,82 @@ test('exposed lists live password items edited before their vault was exposed, g
 	]);
 });
 
-test('stale counts from the last password change in the history, not from the last save', async () => {
-	const DAY = 86_400_000;
-	const at = (days: number) =>
-		new Date(Date.now() - days * DAY).toISOString();
-	listed.items.set('a', {
-		id: 'a',
-		vaultId: 'v1',
-		item: login('A', 'strong-new'),
+const DAY = 86_400_000;
+const at = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+const stalePair = (id: string, editedAt: string, vaultId = 'v1') => {
+	listed.items.set(id, {
+		id,
+		vaultId,
+		item: login(id, 'strong-new'),
 		deletedAt: null,
-		editedAt: at(5),
+		editedAt,
 	});
-	listed.history.mockResolvedValue([
-		{ createdAt: at(5), item: login('A', 'strong-new') },
-		{ createdAt: at(300), item: login('A', 'strong-old') },
-	]);
+};
+const oldPassword = () => [
+	{ createdAt: at(5), item: login('A', 'strong-new') },
+	{ createdAt: at(300), item: login('A', 'strong-old') },
+];
+
+test('stale counts from the last password change in the history, not from the last save', async () => {
+	stalePair('a', at(5));
+	listed.history.mockResolvedValue(oldPassword());
 	setStaleDays('v1', 180);
 	onTestFinished(() => setStaleDays('v1', 0));
 	const health = useHealthStore();
 	expect(health.stale()).toEqual([]);
 	await health.run();
 	expect(health.stale()).toEqual(['a']);
-	health.clear();
+	// A later save (a new password) drops the age at once, without a run.
+	stalePair('a', at(0));
 	expect(health.stale()).toEqual([]);
+	health.clear();
+	stalePair('a', at(5));
+	expect(health.stale()).toEqual([]);
+});
+
+test('a second run asks for the history only of items saved since', async () => {
+	stalePair('a', at(5));
+	listed.history.mockResolvedValue(oldPassword());
+	setStaleDays('v1', 180);
+	onTestFinished(() => setStaleDays('v1', 0));
+	const health = useHealthStore();
+	await health.run();
+	await health.run();
+	expect(listed.history).toHaveBeenCalledOnce();
+	stalePair('a', at(1));
+	await health.run();
+	expect(listed.history).toHaveBeenCalledTimes(2);
+});
+
+test('no history request for an item stale by editedAt or in a vault without a period', async () => {
+	stalePair('old', at(400));
+	stalePair('off', at(5), 'v2');
+	setStaleDays('v1', 180);
+	onTestFinished(() => setStaleDays('v1', 0));
+	const health = useHealthStore();
+	await health.run();
+	expect(listed.history).not.toHaveBeenCalled();
+	expect(health.stale()).toEqual(['old']);
+});
+
+test('a failing history keeps editedAt, a rate limit ends the requests, progress counts them', async () => {
+	for (const id of ['a', 'b', 'c']) stalePair(id, at(5));
+	listed.history
+		.mockRejectedValueOnce(new Error('boom'))
+		.mockRejectedValueOnce(new ApiError('RL', 429));
+	setStaleDays('v1', 180);
+	onTestFinished(() => setStaleDays('v1', 0));
+	const health = useHealthStore();
+	const seen: number[] = [];
+	const stop = watch(
+		() => health.progress.total,
+		(total) => seen.push(total),
+		{ flush: 'sync' }
+	);
+	await health.run();
+	stop();
+	// a failed, b hit the limit, c was never asked.
+	expect(listed.history).toHaveBeenCalledTimes(2);
+	expect(health.stale()).toEqual([]);
+	expect(seen).toContain(3);
 });

@@ -43,7 +43,9 @@ export const useHealthStore = defineStore('health', () => {
 	const notices = ref(new Map<string, Map<string, number>>());
 	// When the password of an item last changed, by item id, for the items of
 	// vaults with a period that a plain `editedAt` would not show as stale.
-	const changedAt = ref(new Map<string, number>());
+	// Kept with the `editedAt` it was computed for: a later save drops it, and
+	// it saves the history request on the next run.
+	const changedAt = ref(new Map<string, { editedAt: string; at: number }>());
 	// Raised by `clear`: a run that was going on meanwhile is discarded.
 	let epoch = 0;
 	// Aborted by `clear`: ends a rate-limit backoff wait at once.
@@ -63,28 +65,37 @@ export const useHealthStore = defineStore('health', () => {
 
 	/// The password age from the history of each item that has a password, sits
 	/// in a vault with a period and was saved within it (an older save is
-	/// stale already). One request per such item; a failed one keeps `editedAt`.
+	/// stale already) and has no age for this `editedAt` yet. One request per
+	/// such item, progress shown meanwhile; a failed one keeps `editedAt`, and
+	/// a rate limit (`RL`) ends the rest.
 	async function passwordAges(mine: number) {
 		const store = useItemsStore();
-		const ages = new Map<string, number>();
-		for (const e of store.items.values()) {
-			if (
-				mine !== epoch ||
-				e.deletedAt ||
-				!e.editedAt ||
-				findStale([e], Date.now(), staleDays).length ||
-				!staleDays(e.vaultId) ||
-				!checkedFields(e).some((f) => f.role === 'password')
-			)
-				continue;
+		const todo = [...store.items.values()].filter(
+			(e) =>
+				!e.deletedAt &&
+				e.editedAt &&
+				changedAt.value.get(e.id)?.editedAt !== e.editedAt &&
+				!findStale([e], Date.now(), staleDays).length &&
+				staleDays(e.vaultId) &&
+				checkedFields(e).some((f) => f.role === 'password')
+		);
+		progress.value = { done: 0, total: todo.length };
+		for (const e of todo) {
+			if (mine !== epoch) return;
 			try {
 				const at = passwordChangedAt(e, await store.history(e.id));
-				if (at !== undefined) ages.set(e.id, at);
-			} catch {
+				if (mine === epoch && at !== undefined)
+					changedAt.value.set(e.id, { editedAt: e.editedAt!, at });
+			} catch (error) {
 				// Locked meanwhile or no history: `editedAt` stays.
+				if (errorCode(error) === 'RL') break;
 			}
+			if (mine === epoch)
+				progress.value = {
+					done: progress.value.done + 1,
+					total: todo.length,
+				};
 		}
-		return ages;
 	}
 
 	async function run() {
@@ -99,9 +110,8 @@ export const useHealthStore = defineStore('health', () => {
 			const entries = [...useItemsStore().items.values()]
 				.filter((e) => !e.deletedAt)
 				.map((e) => ({ id: e.id, item: e.item }));
-			const ages = await passwordAges(mine);
+			await passwordAges(mine);
 			if (mine !== epoch) return;
-			changedAt.value = ages;
 			const weak: string[] = [];
 			for (const e of entries) {
 				if (mine !== epoch) return;
@@ -186,12 +196,17 @@ export const useHealthStore = defineStore('health', () => {
 	/// period set for their vault. Computed from the store, not part of `run`,
 	/// so a changed period shows at once.
 	function stale() {
-		return findStale(
-			[...useItemsStore().items.values()].filter((e) => !e.deletedAt),
-			Date.now(),
-			staleDays,
-			changedAt.value
+		const live = [...useItemsStore().items.values()].filter(
+			(e) => !e.deletedAt
 		);
+		// Only the ages computed for the item's current save.
+		const current = new Map<string, number>();
+		for (const e of live) {
+			const known = changedAt.value.get(e.id);
+			if (known && known.editedAt === e.editedAt)
+				current.set(e.id, known.at);
+		}
+		return findStale(live, Date.now(), staleDays, current);
 	}
 
 	/// "Change after exit": live items with a password field that were last
