@@ -38,6 +38,7 @@ use crate::config::Config;
 use crate::item::{clean, vault_of};
 use crate::keys::Unlocked;
 use crate::mode::{self, Chosen, Mode};
+use crate::read;
 use crate::reference::{self, Candidate, Reference};
 use crate::session;
 use crate::sync::{self, ItemDto, Vault, View};
@@ -617,10 +618,17 @@ pub fn create_with(
     let mut item = blank(kind, title)?;
     standalone(forced)?;
     let w = Writer::open(config)?;
-    apply(&mut item, json_changes(fields(&w.view)?))?;
-    let plain = checked(&item)?;
-    let (vault_id, id) = w.create(org.as_deref(), &vault, &plain)?;
-    Ok(Created { vault_id, id, item })
+    let created = fields(&w.view).and_then(|fields| {
+        apply(&mut item, json_changes(fields))?;
+        w.create(org.as_deref(), &vault, &checked(&item)?)
+    });
+    match created {
+        Ok((vault_id, id)) => Ok(Created { vault_id, id, item }),
+        Err(e) => {
+            read::wipe_item(&mut item);
+            Err(e)
+        }
+    }
 }
 
 pub fn edit(

@@ -207,7 +207,7 @@ fn status_in_the_token_mode_names_its_server_never_the_login_s() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "mode: token\nserver: https://vault.example\ntoken: not checked\n"
+        "mode: token\nserver: https://vault.example\ntoken: not accepted\n"
     );
     let out = wirevault(&home, &["status"], &[("WIREVAULT_TOKEN", token)]);
     assert_eq!(out.status.code(), Some(2));

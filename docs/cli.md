@@ -135,6 +135,10 @@ wirevault breach check          # reads the password from stdin or a prompt
   value the command transforms (base64, upper case, split) shows. Masking
   guards against accidents, not against a command written to leak.
   `--no-masking` hands the command the terminal.
+- `run` passes a SIGINT or SIGTERM sent to it on to the command (a Ctrl-C
+  in the terminal reaches the command directly). One sent to the whole
+  process group (`kill -INT -<pgid>`) reaches the command twice: send it to
+  `wirevault`'s process id instead.
 - A value `run` (or the MCP tool `run_with_secrets`) puts in a command's
   environment is in the environment of everything the command starts, also
   of a process that keeps running after the command ended (a daemon,

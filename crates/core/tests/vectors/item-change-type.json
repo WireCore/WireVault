@@ -1,7 +1,7 @@
 {
 	"change_type": [
 		{
-			"description": "Into a built-in type: a matched field brings its value, its match mode and its unknown keys (the target field's own keys would stay); the item's unknown keys stay.",
+			"description": "Into a built-in type: a matched field brings its value, its match mode and its unknown keys; the item's unknown keys stay.",
 			"item": {
 				"type": "login",
 				"templateVersion": 1,

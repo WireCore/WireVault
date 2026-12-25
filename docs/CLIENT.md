@@ -2905,7 +2905,7 @@ session.
   desktop mode the app's account; in the token mode the server from
   `WIREVAULT_SERVER` and whether the token holds (it signs in, asks
   `GET /keys/me` and ends the session; `token: not accepted` is exit code
-  3); standalone, without a request to the server, the server, signed in,
+  3, or 2 for a token of the wrong form); standalone, without a request to the server, the server, signed in,
   locked or unlocked.
 - **Desktop mode**: the CLI asks the app over the socket (client in
   `desktop_ipc::client`): `hello`, `list` (approved in the app), resolves the

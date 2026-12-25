@@ -168,9 +168,9 @@ impl Client {
     }
 
     /// The `purpose` every following `read` names (`mcp`: the app asks for
-    /// each one).
+    /// each one). An empty one is none: the app refuses `purpose: ""`.
     pub fn set_purpose(&mut self, purpose: Option<&str>) {
-        self.purpose = purpose.map(str::to_owned);
+        self.purpose = purpose.filter(|p| !p.is_empty()).map(str::to_owned);
     }
 
     /// Who is connected in the app; `client` names the caller (its own

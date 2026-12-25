@@ -307,9 +307,11 @@ fn run(server: &Server, config: &Config, tool: Tool, log: &mut Log) -> Result<Va
                     Meta::of_ref(desktop_ipc::resolve_item(&refs, &parsed)?)
                 }
                 Source::Vaults(view, _session) => {
-                    let (id, item) = reference::resolve_item(&view, &parsed)?;
+                    let (id, mut item) = reference::resolve_item(&view, &parsed)?;
                     let vault_id = view.item(&id).map(|d| d.vault_id.clone());
-                    Meta::of_item(&view, &vault_id.unwrap_or_default(), id, &item)
+                    let meta = Meta::of_item(&view, &vault_id.unwrap_or_default(), id, &item);
+                    read::wipe_item(&mut item);
+                    meta
                 }
             };
             Ok(meta.detailed())
@@ -356,13 +358,14 @@ fn run(server: &Server, config: &Config, tool: Tool, log: &mut Log) -> Result<Va
             passphrase,
             words,
         } => {
-            let created =
+            let mut created =
                 item_write::create_with(config, &vault, "login", &title, server.forced, |_| {
                     let mut fields = Map::new();
                     let value = generated(length, passphrase, words)?;
                     fields.insert("password".into(), json!(value.as_str()));
                     Ok(fields)
                 })?;
+            read::wipe_item(&mut created.item);
             let item = item_ref(&created.vault_id, &created.id);
             log.references.push(item.clone());
             Ok(json!({
@@ -376,11 +379,12 @@ fn run(server: &Server, config: &Config, tool: Tool, log: &mut Log) -> Result<Va
             title,
             fields,
         } => {
-            let created =
+            let mut created =
                 item_write::create_with(config, &vault, &kind, &title, server.forced, |view| {
                     values(view, fields, log)
                 })?;
             let meta = Meta::of_item_in(created.vault_id, created.id, &created.item);
+            read::wipe_item(&mut created.item);
             log.references.push(meta.reference());
             Ok(meta.detailed())
         }
@@ -462,9 +466,15 @@ fn values(
                     })?;
                     let parsed = Reference::parse(text).map_err(|e| Error::from(e).about(&name))?;
                     log.references.push(text.to_owned());
-                    let field = reference::resolve(view, &parsed).map_err(|e| e.about(&name))?;
-                    let value = read::value_of(&field, parsed.totp, false, now)?;
-                    json!(value.as_str())
+                    let mut field =
+                        reference::resolve(view, &parsed).map_err(|e| e.about(&name))?;
+                    let value = read::value_of(&field, parsed.totp, false, now);
+                    if let Some(v) = field.value.as_mut() {
+                        read::wipe(v);
+                    }
+                    // A copy for the new item; its text is wiped there
+                    // (`item_write`), the item after the call.
+                    json!(value?.as_str())
                 }
                 Value::Object(o) if o.contains_key("generate") => {
                     let options = &o["generate"];
@@ -606,7 +616,10 @@ fn listed(source: Source) -> Result<(Vec<Value>, Vec<Meta>), Error> {
             for v in view.vaults() {
                 for dto in view.items(&v.id) {
                     match view.open_item(&dto.id) {
-                        Ok(item) => items.push(Meta::of_item(&view, &v.id, dto.id.clone(), &item)),
+                        Ok(mut item) => {
+                            items.push(Meta::of_item(&view, &v.id, dto.id.clone(), &item));
+                            read::wipe_item(&mut item);
+                        }
                         Err(_) => skipped += 1,
                     }
                 }

@@ -184,10 +184,11 @@ fn set_var(
     value: Zeroizing<String>,
     ignore_case: bool,
 ) {
-    let upper = key.to_uppercase();
+    // Windows compares variable names without case; ASCII folding matches
+    // it for every real name.
     vars.retain(|(k, _)| {
         if ignore_case {
-            k.to_uppercase() != upper
+            !k.eq_ignore_ascii_case(&key)
         } else {
             *k != key
         }
