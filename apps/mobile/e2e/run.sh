@@ -51,11 +51,31 @@ adb_try() {
 	echo "run.sh: adb $* failed" >&2
 	return 1
 }
-# A setting ("$1": secure or global) read with adb_try; an unreadable one
-# stops the run (set -e) before anything is changed.
+# A setting ("$1": secure or global) read with adb_try, between two marker
+# lines: an empty value ("" is a value, e.g. an empty list) is told from a
+# call that brought nothing. An unreadable one stops the run (set -e) before
+# anything is changed.
 setting() {
-	value=$(adb_try shell settings get "$1" "$2") || return 1
-	printf %s "$value" | tr -d '\r'
+	out=$(adb_try shell "echo begin; settings get $1 $2; echo end") || return 1
+	out=$(printf %s "$out" | tr -d '\r')
+	if [ "$(printf '%s\n' "$out" | sed -n '1p;3p;4p' | tr '\n' ' ')" != "begin end " ]; then
+		echo "run.sh: setting $2 not read" >&2
+		return 1
+	fi
+	printf '%s\n' "$out" | sed -n 2p
+}
+# Both credential settings read once more after the restore: putting back
+# one can change the other.
+check_credentials() {
+	for name in credential_service_primary credential_service; do
+		[ "$name" = credential_service ] && want=${services:-null} || want=${primary:-null}
+		now=$(setting secure "$name") || return 1
+		# Empty or null: none, as put_back.
+		if [ "${now:-null}" != "$want" ]; then
+			echo "run.sh: setting $name changed after the restore (is $now, was $want)" >&2
+			return 1
+		fi
+	done
 }
 # A secure setting as it was read before (empty or null: none), read back
 # until it holds (a dropped call or the system may undo it).
@@ -245,6 +265,7 @@ if [ "$from" -le 9 ] && [ "$to" -ge 9 ]; then
 		# an empty list.
 		put_back credential_service_primary "$primary" || restored=1
 		put_back credential_service "$services" || restored=1
+		check_credentials || restored=1
 		adb_try shell "rm -f $cmdline; if [ -e $cmdline.wirevault ]; then mv $cmdline.wirevault $cmdline; fi" || restored=1
 		if [ -z "$debug" ] || [ "$debug" = null ]; then
 			adb_try shell am clear-debug-app || restored=1
@@ -287,6 +308,7 @@ if [ "$from" -le 10 ] && [ "$to" -ge 10 ]; then
 		# an empty list.
 		put_back credential_service_primary "$primary" || restored=1
 		put_back credential_service "$services" || restored=1
+		check_credentials || restored=1
 		rm -rf "$web"
 		return "$restored"
 	}
