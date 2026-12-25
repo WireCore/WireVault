@@ -29,18 +29,17 @@ export function safeFileName(raw: string, fallback = 'file'): string {
 	return cut + ext;
 }
 
-/// Raster images only: never SVG, which can carry scripts and links.
-export const IMAGE_MIMES = [
+/// The types an attachment or a Reverse Send file may keep: raster images
+/// (never SVG, which can carry scripts and links) and plain text.
+export const SAFE_MIMES = [
 	'image/png',
 	'image/jpeg',
 	'image/gif',
 	'image/webp',
+	'text/plain',
 ];
 
 /// The type a Reverse Send submitter claims for a file, kept only if it is
-/// on the attachment allow-list (images, plain text); else
-/// `application/octet-stream`.
+/// on the allow-list; else `application/octet-stream`.
 export const safeMime = (mime: string | undefined) =>
-	mime && (IMAGE_MIMES.includes(mime) || mime === 'text/plain')
-		? mime
-		: 'application/octet-stream';
+	mime && SAFE_MIMES.includes(mime) ? mime : 'application/octet-stream';

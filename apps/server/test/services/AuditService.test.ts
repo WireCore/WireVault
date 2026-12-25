@@ -4,8 +4,8 @@ import { record } from '../../src/services/AuditService';
 
 test('AuditService.record writes in the given transaction and never stores fields named envelope, privateWrap or name', async () => {
 	const tx = {
-		auditEvent: { create: vi.fn(async () => ({})) },
-		webhook: { findMany: vi.fn(async () => []) },
+		auditEvent: { create: vi.fn(async () => ({ createdAt: new Date() })) },
+		$executeRaw: vi.fn(async () => 0),
 	};
 	const request = {
 		ip: '203.0.113.7',
@@ -44,8 +44,7 @@ test('AuditService.record writes in the given transaction and never stores field
 
 test('AuditService.record puts the event into the outbox of the enabled webhooks of its scope, in the same transaction', async () => {
 	const createdAt = new Date('2026-12-23T10:00:00Z');
-	const createMany = vi.fn();
-	const findMany = vi.fn(async () => [{ id: 'hook-1' }, { id: 'hook-2' }]);
+	const executeRaw = vi.fn(async () => 2);
 	const tx = {
 		auditEvent: {
 			create: vi.fn(async () => ({
@@ -61,8 +60,7 @@ test('AuditService.record puts the event into the outbox of the enabled webhooks
 				createdAt,
 			})),
 		},
-		webhook: { findMany },
-		webhookDelivery: { createMany },
+		$executeRaw: executeRaw,
 	};
 
 	await record(tx as never, {
@@ -71,18 +69,18 @@ test('AuditService.record puts the event into the outbox of the enabled webhooks
 		action: 'vault.delete',
 	});
 
-	expect(findMany).toHaveBeenCalledWith({
-		where: { orgId: 'org-1', enabled: true },
-		select: { id: true },
-	});
 	expect(prismaMock.auditEvent.create).not.toHaveBeenCalled();
-	const rows = (
-		createMany.mock.calls[0] as unknown as [
-			{ data: { webhookId: string; body: string }[] },
-		]
-	)[0].data;
-	expect(rows.map((r) => r.webhookId)).toEqual(['hook-1', 'hook-2']);
-	expect(JSON.parse(rows[0].body)).toEqual({
+	// One INSERT … SELECT from the enabled webhooks of the event's scope.
+	const [strings, body, orgId] = executeRaw.mock.calls[0] as unknown as [
+		string[],
+		string,
+		string,
+	];
+	expect(strings.join('?')).toMatch(
+		/INSERT INTO WebhookDelivery[\s\S]*FROM Webhook[\s\S]*orgId <=> \?[\s\S]*enabled = 1/
+	);
+	expect(orgId).toBe('org-1');
+	expect(JSON.parse(body)).toEqual({
 		id: 'event-1',
 		kind: 'vault.delete',
 		time: '2026-12-23T10:00:00.000Z',

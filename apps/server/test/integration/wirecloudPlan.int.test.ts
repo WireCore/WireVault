@@ -480,14 +480,20 @@ test('suspended: no Sends, Reverse Send requests, emergency invitations or webho
 	expect(codeOf(await api('POST', `${hooks}/${hook}/test`, alice))).toEqual(
 		suspended('org')
 	);
-	expect(await prisma.webhookDelivery.count()).toBe(0);
+	expect(
+		await prisma.webhookDelivery.count({
+			where: { body: { contains: 'webhook.test' } },
+		})
+	).toBe(0);
 	expect((await enable(false)).statusCode).toBe(204);
 	expect((await api('DELETE', `${hooks}/${hook}`, alice)).statusCode).toBe(
 		204
 	);
 	vi.unstubAllEnvs();
 	// The own area still works.
-	expect((await postRequest(alice, own)).statusCode).toBe(201);
+	const ownRequest = await postRequest(alice, own);
+	expect(ownRequest.statusCode).toBe(201);
+	const requestId = ownRequest.json<{ id: string }>().id;
 
 	// The private area suspended: Sends, requests, invitations.
 	await plan({ orgId }, { suspendedAt: null });
@@ -498,6 +504,28 @@ test('suspended: no Sends, Reverse Send requests, emergency invitations or webho
 	expect(put).not.toHaveBeenCalled();
 	put.mockRestore();
 	expect(codeOf(await postRequest(alice, own))).toEqual(suspended('private'));
+	// An outside submission into the existing request is a write too: refused
+	// before its body is stored.
+	const putSub = vi.spyOn(getBlobStore(), 'put');
+	expect(
+		codeOf(
+			await call(
+				'PUT',
+				`/api/v1/public/request/${requestId}/submissions/${randomUUID()}`,
+				{
+					remoteAddress: '10.77.0.1',
+					payload: Buffer.alloc(100, 1),
+					headers: {
+						'content-type': 'application/octet-stream',
+						'x-wirevault-submission-key': WRAP,
+						'x-wirevault-submission-meta': SEALED,
+					},
+				}
+			)
+		)
+	).toEqual(suspended('private'));
+	expect(putSub).not.toHaveBeenCalled();
+	putSub.mockRestore();
 	// Into an org vault too: the submissions use the account's storage.
 	expect(codeOf(await postRequest(alice, orgVault))).toEqual(
 		suspended('private')

@@ -265,6 +265,10 @@ export async function acknowledge(
 /// A request that takes submissions: there, not expired, not used up, and
 /// its owner may still write the target vault. 404 SN-GONE otherwise.
 async function open(id: string) {
+	return (await openWithVault(id)).request;
+}
+
+async function openWithVault(id: string) {
 	const request = await prisma.sendRequest.findUnique({ where: { id } });
 	if (
 		!request ||
@@ -274,12 +278,25 @@ async function open(id: string) {
 		throw gone();
 	}
 	try {
-		await assertTarget(request.ownerId, request.vaultId);
+		const { vault } = await assertTarget(request.ownerId, request.vaultId);
+		return { request, vault };
 	} catch (error) {
 		if (error instanceof HttpError) throw gone();
 		throw error;
 	}
-	return request;
+}
+
+type Vault = Awaited<ReturnType<typeof assertTarget>>['vault'];
+
+/// A submission uses the requester's storage and becomes an item of the
+/// target vault: neither may be suspended (409 WC-SUS).
+async function assertAccepting(
+	tx: Tx | typeof prisma,
+	ownerId: string,
+	vault: Vault
+) {
+	await assertWritable(tx, { userId: ownerId });
+	if (vault.ownerOrgId) await assertWritable(tx, scopeOf(vault));
 }
 
 /// `GET /public/request/:id/info`.
@@ -318,7 +335,10 @@ export async function submit(
 		where: { id: submissionId },
 	});
 	if (done) return repeated(done, id, input);
-	const request = await open(id);
+	const { request, vault } = await openWithVault(id);
+	// The cheap refusal before the body is stored; the transaction below
+	// checks it again and decides.
+	await assertAccepting(prisma, request.ownerId, vault);
 	const owner = userOwner(request.ownerId);
 	if ((await getStorageUsage('send', owner)) + input.length > input.quota) {
 		throw new HttpError(409, ErrorCodes.SEND_QUOTA);
@@ -335,6 +355,7 @@ export async function submit(
 		const from = authRequest.getStore();
 		return await retried(() =>
 			prisma.$transaction(async (tx) => {
+				await assertAccepting(tx, request.ownerId, vault);
 				const { count } = await tx.sendRequest.updateMany({
 					where: {
 						id,
