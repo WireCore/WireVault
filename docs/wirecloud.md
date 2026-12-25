@@ -151,7 +151,9 @@ so the web app goes two ways:
   WireCloud session stays.
 
 There is a ceiling either way: WireCloud's form parser takes at most 65,536
-bytes, and WireVault keeps the ID token in a 65,535-byte `TEXT` column. An
+bytes for the whole body, so the token gets that minus the other fields (`id_token_hint=` and `&client_id=<id>` are about 35 bytes with the usual
+client id, the endpoint's own query adds to them): about 65,500 bytes. WireVault keeps the ID token in
+a 65,535-byte `TEXT` column, so the form's limit is the tighter one. An
 account picture and two logos at the largest thumbnail size pass that, and
 such a token can neither be stored at sign-in nor posted.
 

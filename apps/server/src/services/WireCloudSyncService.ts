@@ -50,8 +50,9 @@ const audited = (source: Source) => ({
 	...(source.reason && { reason: source.reason }),
 });
 
-/// Drops a ref whose local row is gone. Without `orgId`: the organisation
-/// may be the row that is gone.
+/// Drops a ref whose local row is gone. `orgId` only where the caller knows
+/// a live organisation; without it the organisation may be the row that is
+/// gone.
 export async function dropRef(
 	tx: Tx,
 	ref: {
@@ -60,11 +61,12 @@ export async function dropRef(
 		localId: string;
 		externalId: string;
 	},
-	source: Source
+	source: Source,
+	orgId: string | null = null
 ) {
 	await tx.externalRef.delete({ where: { id: ref.id } });
 	await record(tx, {
-		orgId: null,
+		orgId,
 		actorUserId: null,
 		action: 'wirecloud.ref.drop',
 		targetType: ref.entityType,
@@ -192,7 +194,7 @@ export async function ensureTeam(
 			}
 			return found;
 		}
-		await dropRef(tx, ref, source);
+		await dropRef(tx, ref, source, orgId);
 	}
 	const created = await tx.team.create({
 		data: {

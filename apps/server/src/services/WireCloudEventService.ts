@@ -741,9 +741,10 @@ async function snapshot(
 		async (tx) => (await claim(tx, event, true)) ?? 'applied',
 		committed
 	);
-	// After it is taken: a failing check waits for its next run, it must not
-	// make WireCloud deliver the snapshot again.
-	await expireReadOnly().catch((error: unknown) =>
+	// After it is taken, and after the answer: a slow or failing check waits
+	// for its next run, it must neither delay the answer nor make WireCloud
+	// deliver the snapshot again.
+	void expireReadOnly().catch((error: unknown) =>
 		app.log.error(error, 'WireCloud read-only expiry failed')
 	);
 	return outcome;
