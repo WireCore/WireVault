@@ -373,6 +373,21 @@ test('the key-holder hint is asked for again after each sync', async () => {
 	expect(w.find('[data-testid=team-unheld]').exists()).toBe(false);
 });
 
+test('an older answer of the key-holder hint never overwrites a newer one', async () => {
+	let first: (rows: unknown[]) => void = () => {};
+	teamApi.listTeams
+		.mockReturnValueOnce(new Promise((done) => (first = done)))
+		.mockResolvedValueOnce([{ id: 't1', keyHeldByActive: true }]);
+	const w = await mountList('admin', [team({})], { managed: true });
+	store.teams = vi.fn(() => [team({})]) as never;
+	await flushPromises();
+	expect(teamApi.listTeams).toHaveBeenCalledTimes(2);
+	// The first request answers last, with the old state.
+	first([{ id: 't1', keyHeldByActive: false }]);
+	await flushPromises();
+	expect(w.find('[data-testid=team-unheld]').exists()).toBe(false);
+});
+
 test('the new texts exist in en and de', () => {
 	const codes = [
 		'T-LK',

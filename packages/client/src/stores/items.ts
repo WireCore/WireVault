@@ -1669,13 +1669,9 @@ export const useItemsStore = defineStore('items', () => {
 		const ids = [...items.value.values()]
 			.filter((i) => i.deletedAt && canWrite(vaults.value, i.vaultId))
 			.map((i) => i.id);
-		// Unreadable ones too, but not in a suspended vault (409 WC-SUS).
+		// Unreadable ones too, with the same vault rule (read: refused, 409 WC-SUS).
 		for (const [id, u] of unreadable.value)
-			if (
-				u.deletedAt &&
-				!vaults.value.find((v) => v.id === u.vaultId)?.suspended
-			)
-				ids.push(id);
+			if (u.deletedAt && canWrite(vaults.value, u.vaultId)) ids.push(id);
 		let failed = 0;
 		for (const id of ids)
 			try {
@@ -2069,7 +2065,10 @@ export const useItemsStore = defineStore('items', () => {
 	/// the rotation engine, which gives the item a new key.
 	async function revokeItemGrant(itemId: string, grantId: string) {
 		await proven(() => api.revokeItemGrant(itemId, grantId));
-		await load();
+		// Revoked: a failed sync is its own error, not a failed revoke.
+		await load().catch(() => {
+			throw new Error('REVOKE_SYNC_FAILED');
+		});
 	}
 
 	// ---- Attachments (docs/CLIENT.md, Attachments).

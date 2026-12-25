@@ -182,6 +182,27 @@ test('wirecloud mode: the login page has only the WireCloud button, which starts
 	expect(signIn).not.toHaveBeenCalled();
 });
 
+test('wirecloud mode: a page restored from the bfcache is not busy any more', async () => {
+	sso.mockResolvedValue({ data: {}, error: null });
+	const wrapper = await mountView(LoginView, '/login', 'en', wirecloud);
+	await wrapper.get('button').trigger('click');
+	await flushPromises();
+	const busy = () => wrapper.get('button').attributes('aria-busy') === 'true';
+	expect(busy()).toBe(true);
+	// A plain pageshow (first load) changes nothing.
+	window.dispatchEvent(
+		new PageTransitionEvent('pageshow', { persisted: false })
+	);
+	await flushPromises();
+	expect(busy()).toBe(true);
+	window.dispatchEvent(
+		new PageTransitionEvent('pageshow', { persisted: true })
+	);
+	await flushPromises();
+	expect(busy()).toBe(false);
+	wrapper.unmount();
+});
+
 const back = '/connect-desktop?port=45123&state=s&challenge=c';
 
 test('wirecloud mode: signing in comes back to the page in ?to=', async () => {

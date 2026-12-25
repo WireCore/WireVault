@@ -60,7 +60,7 @@
 	};
 	const signedIn = (item: SessionDto) =>
 		new Date(item.createdAt).toLocaleString();
-	// The server knows it only to the day.
+	// The server refreshes it about once a day, so it can be a day behind.
 	const lastActive = (item: SessionDto) =>
 		new Date(item.lastActiveAt).toLocaleDateString();
 	const revokeOthers = () => guarded(revokeOtherSessions);

@@ -58,7 +58,7 @@ const button = (label: string) =>
 		(b) => b.textContent.trim() === label
 	)!;
 
-async function mountIt(holdsOrgKey = true) {
+async function mountIt(holdsOrgKey = true, locale = 'en') {
 	useOrgsStore().openedOrgKey = vi.fn(() =>
 		holdsOrgKey
 			? { handle: 3, keyId: 1, publicKey: 'OOOO', envelope: 'og' }
@@ -71,7 +71,7 @@ async function mountIt(holdsOrgKey = true) {
 			plugins: [
 				createI18n({
 					legacy: false,
-					locale: 'en',
+					locale,
 					messages: { en, de },
 				}),
 			],
@@ -262,6 +262,31 @@ test('an account whose key a departed manager could open recommends recreating i
 	expect(
 		wrapper.find('[data-testid=sa-sa2] [data-testid=sa-exposed]').exists()
 	).toBe(false);
+});
+
+test('an account without tokens says so, not "revoked"; token dates follow the app language', async () => {
+	api.listServiceAccounts.mockResolvedValue([
+		account({ id: 'none' }),
+		account({
+			id: 'one',
+			memberId: 'm8',
+			tokens: [
+				{
+					id: 't1',
+					name: null,
+					expiresAt: '2099-03-14T12:00:00Z',
+					revokedAt: null,
+				},
+			],
+		}),
+	]);
+	const wrapper = await mountIt(true, 'de');
+	const none = wrapper.get('[data-testid=sa-none]').text();
+	expect(none).toContain(de.orgs.serviceAccounts.noTokens);
+	expect(none).not.toContain(de.orgs.serviceAccounts.revoked);
+	expect(wrapper.get('[data-testid=sa-token-t1]').text()).toContain(
+		new Date('2099-03-14T12:00:00Z').toLocaleDateString('de')
+	);
 });
 
 test('tokens show their state; revoking a live one asks first, and the audit names the actions', async () => {

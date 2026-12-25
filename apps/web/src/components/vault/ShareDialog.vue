@@ -162,7 +162,10 @@
 		(await sure(g, 'vault.share.selfRemove')) &&
 		run(async () => {
 			await proven(() => revokeGrant(props.vaultId, g.id));
-			await items.load();
+			// Removed: a failed sync is its own message, not a failed removal.
+			await items.load().catch(() => {
+				throw new Error('REVOKE_SYNC_FAILED');
+			});
 		});
 </script>
 

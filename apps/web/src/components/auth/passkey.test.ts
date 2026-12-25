@@ -51,7 +51,15 @@ import {
 import { ApiError } from '@wirevault/client/lib/errors';
 import { useSessionStore } from '@wirevault/client/stores/session';
 
-const pages = ['home', 'login', 'two-factor-setup', 'items'].map((name) => ({
+const pages = [
+	'home',
+	'login',
+	'two-factor-setup',
+	'items',
+	'settings',
+	'transfer',
+	'admin',
+].map((name) => ({
 	path: `/${name}`,
 	name,
 	component: { template: '<div />' },

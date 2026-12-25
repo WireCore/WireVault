@@ -33,7 +33,7 @@
 	import { useOrgErrorText } from './errorText';
 
 	const props = defineProps<{ orgId: string }>();
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const errorText = useOrgErrorText();
 	const vault = useVaultStore();
 	const orgs = useOrgsStore();
@@ -132,7 +132,7 @@
 				expiresAt
 			);
 			copied.value = false;
-			tokenExpiry.value = expiresAt.toLocaleDateString();
+			tokenExpiry.value = expiresAt.toLocaleDateString(locale.value);
 			tokenAccount.value = account.name;
 			form.value = null;
 			await load();
@@ -222,7 +222,9 @@
 			? t('orgs.serviceAccounts.revoked')
 			: live(tok)
 				? t('orgs.serviceAccounts.expires', {
-						date: new Date(tok.expiresAt).toLocaleDateString(),
+						date: new Date(tok.expiresAt).toLocaleDateString(
+							locale.value
+						),
 					})
 				: t('orgs.serviceAccounts.expired');
 </script>

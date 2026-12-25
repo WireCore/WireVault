@@ -105,6 +105,18 @@ test('shows the key, its fingerprint, the process and the host with its name', a
 	page.unmount();
 });
 
+test('a key with a certificate says "mit Zertifikat", one without says nothing of it', async () => {
+	const without = await shown();
+	expect(document.body.textContent).not.toContain('mit Zertifikat');
+	without.unmount();
+	const field = useItemsStore().items.get('i1')!.item.sections[0].fields[0];
+	(field.value as { certificate?: string }).certificate =
+		'ssh-ed25519-cert-v01@openssh.com AAAA';
+	const page = await shown();
+	expect(document.body.textContent).toContain('mit Zertifikat');
+	page.unmount();
+});
+
 test('four answers; each button gives its decision', async () => {
 	for (const [id, decision] of [
 		['agent-once', 'once'],

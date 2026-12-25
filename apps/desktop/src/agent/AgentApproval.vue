@@ -79,6 +79,16 @@
 				label: t('agent.fingerprint'),
 				value: key?.fingerprint ?? unknown,
 			},
+			// Rust offers the certificate too while it is valid.
+			...(key?.certificate
+				? [
+						{
+							id: 'certificate',
+							label: t('agent.certificate'),
+							value: t('agent.withCertificate'),
+						},
+					]
+				: []),
 		];
 	});
 	const path = computed(

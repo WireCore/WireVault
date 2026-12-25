@@ -35,7 +35,14 @@ const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 const URI = `otpauth://totp/WireVault:a%40b.c?secret=${SECRET}&issuer=WireVault`;
 const CODES = Array.from({ length: 10 }, (_, i) => `code${i}-abcde`);
 
-const pages = ['home', 'login', 'recovery-codes'].map((name) => ({
+const pages = [
+	'home',
+	'login',
+	'recovery-codes',
+	'settings',
+	'transfer',
+	'admin',
+].map((name) => ({
 	path: `/${name}`,
 	name,
 	component: { template: '<div />' },

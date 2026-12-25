@@ -11,6 +11,7 @@ const strength = vi.hoisted(() => ({ score: vi.fn() }));
 const listed = vi.hoisted(() => ({
 	items: new Map<string, unknown>(),
 	vaults: [] as unknown[],
+	history: vi.fn(),
 }));
 vi.mock('../crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../lib/http', () => http);
@@ -23,10 +24,12 @@ vi.mock('./items', () => ({
 		get vaults() {
 			return listed.vaults;
 		},
+		history: listed.history,
 	}),
 }));
 
 import { ApiError } from '../lib/errors';
+import { setStaleDays } from '../lib/health';
 import { useHealthStore } from './health';
 import { useSessionStore } from './session';
 
@@ -241,4 +244,29 @@ test('exposed lists live password items edited before their vault was exposed, g
 		{ vaultId: 'v1', itemIds: ['old'] },
 		{ vaultId: 'v3', itemIds: ['old3'] },
 	]);
+});
+
+test('stale counts from the last password change in the history, not from the last save', async () => {
+	const DAY = 86_400_000;
+	const at = (days: number) =>
+		new Date(Date.now() - days * DAY).toISOString();
+	listed.items.set('a', {
+		id: 'a',
+		vaultId: 'v1',
+		item: login('A', 'strong-new'),
+		deletedAt: null,
+		editedAt: at(5),
+	});
+	listed.history.mockResolvedValue([
+		{ createdAt: at(5), item: login('A', 'strong-new') },
+		{ createdAt: at(300), item: login('A', 'strong-old') },
+	]);
+	setStaleDays('v1', 180);
+	onTestFinished(() => setStaleDays('v1', 0));
+	const health = useHealthStore();
+	expect(health.stale()).toEqual([]);
+	await health.run();
+	expect(health.stale()).toEqual(['a']);
+	health.clear();
+	expect(health.stale()).toEqual([]);
 });

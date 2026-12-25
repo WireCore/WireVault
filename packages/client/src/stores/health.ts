@@ -10,6 +10,7 @@ import {
 	findStale,
 	findTwoFactorHints,
 	leakCheck,
+	passwordChangedAt,
 	staleDays,
 	type Expiring,
 } from '../lib/health';
@@ -40,6 +41,9 @@ export const useHealthStore = defineStore('health', () => {
 	const running = ref(false);
 	// Leak hits after saving an item: item id → field id → count.
 	const notices = ref(new Map<string, Map<string, number>>());
+	// When the password of an item last changed, by item id, for the items of
+	// vaults with a period that a plain `editedAt` would not show as stale.
+	const changedAt = ref(new Map<string, number>());
 	// Raised by `clear`: a run that was going on meanwhile is discarded.
 	let epoch = 0;
 	// Aborted by `clear`: ends a rate-limit backoff wait at once.
@@ -54,6 +58,33 @@ export const useHealthStore = defineStore('health', () => {
 		disabled.value = false;
 		running.value = false;
 		notices.value = new Map();
+		changedAt.value = new Map();
+	}
+
+	/// The password age from the history of each item that has a password, sits
+	/// in a vault with a period and was saved within it (an older save is
+	/// stale already). One request per such item; a failed one keeps `editedAt`.
+	async function passwordAges(mine: number) {
+		const store = useItemsStore();
+		const ages = new Map<string, number>();
+		for (const e of store.items.values()) {
+			if (
+				mine !== epoch ||
+				e.deletedAt ||
+				!e.editedAt ||
+				findStale([e], Date.now(), staleDays).length ||
+				!staleDays(e.vaultId) ||
+				!checkedFields(e).some((f) => f.role === 'password')
+			)
+				continue;
+			try {
+				const at = passwordChangedAt(e, await store.history(e.id));
+				if (at !== undefined) ages.set(e.id, at);
+			} catch {
+				// Locked meanwhile or no history: `editedAt` stays.
+			}
+		}
+		return ages;
 	}
 
 	async function run() {
@@ -68,6 +99,9 @@ export const useHealthStore = defineStore('health', () => {
 			const entries = [...useItemsStore().items.values()]
 				.filter((e) => !e.deletedAt)
 				.map((e) => ({ id: e.id, item: e.item }));
+			const ages = await passwordAges(mine);
+			if (mine !== epoch) return;
+			changedAt.value = ages;
 			const weak: string[] = [];
 			for (const e of entries) {
 				if (mine !== epoch) return;
@@ -155,7 +189,8 @@ export const useHealthStore = defineStore('health', () => {
 		return findStale(
 			[...useItemsStore().items.values()].filter((e) => !e.deletedAt),
 			Date.now(),
-			staleDays
+			staleDays,
+			changedAt.value
 		);
 	}
 

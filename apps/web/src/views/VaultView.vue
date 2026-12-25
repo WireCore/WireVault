@@ -33,6 +33,7 @@
 	import TypeChooser from '../components/vault/TypeChooser.vue';
 	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import WireCloudNotices from '../components/vault/WireCloudNotices.vue';
+	import { useAppHost } from '../host';
 	import {
 		canWrite,
 		targetVault,
@@ -56,6 +57,7 @@
 	const { t } = useI18n();
 	const route = useRoute();
 	const router = useRouter();
+	const host = useAppHost();
 	const items = useItemsStore();
 	const vault = useVaultStore();
 	const orgs = useOrgsStore();
@@ -689,7 +691,7 @@
 									>{{ t('vault.welcomeNew') }}</Button
 								>
 								<Button
-									v-if="router.hasRoute('connect-extension')"
+									v-if="host.kind === 'web'"
 									as-child
 									variant="secondary"
 								>

@@ -73,13 +73,19 @@
 	const setValue = (value: unknown) => set({ value });
 	const setAddress = (key: string, value: string) =>
 		setValue({ ...address.value, [key]: value });
-	const setOptions = (value = '') =>
+	// The options as typed: normalised when the box is left, so a new line
+	// or a space typed on the way is not eaten.
+	const optionsText = ref<string>();
+	const setOptions = () => {
+		if (optionsText.value === undefined) return;
 		set({
-			options: value
+			options: optionsText.value
 				.split('\n')
 				.map((o) => o.trim())
 				.filter(Boolean),
 		});
+		optionsText.value = undefined;
+	};
 	const selectItems = computed(() =>
 		options.value.map((o) => ({ value: o, label: o }))
 	);
@@ -356,11 +362,12 @@
 		<template v-else-if="field.type === 'select'">
 			<Textarea
 				v-if="custom"
-				:model-value="options.join('\n')"
+				:model-value="optionsText ?? options.join('\n')"
 				:data-testid="`options-${field.id}`"
 				:aria-label="t('editor.options')"
 				:placeholder="t('editor.options')"
-				@update:model-value="setOptions"
+				@update:model-value="optionsText = $event ?? ''"
+				@blur="setOptions"
 			/>
 			<NativeSelect
 				:model-value="text"

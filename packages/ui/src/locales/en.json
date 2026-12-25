@@ -84,6 +84,7 @@
 		"RO-ORD": "The organisation key or a team key has to be rotated first. This happens automatically.",
 		"RO-VER": "The key of this vault changed in the meantime (rotation). Reload the page to sync, then try again.",
 		"ROTATION_KEY_MISSING": "This device cannot open the key it needs for the rotation. Members who got access during a rotation can only write once it is finished. Reload or try again later.",
+		"REVOKE_SYNC_FAILED": "The access was removed, but syncing afterwards failed. Reload the page; the new key follows then.",
 		"ROTATION_KEY_MISMATCH": "The new vault key does not match the one the server announced. Nothing was changed. Ask a manager of the vault.",
 		"ROTATION_NAME": "The vault name could not be moved to the new key.",
 		"ROTATION_ITEM": "An item cannot be moved to the new key.",

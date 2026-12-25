@@ -1048,6 +1048,7 @@ export const useVaultStore = defineStore('vault', () => {
 		useHealthStore().clear();
 		useEmergencyStore().clear();
 		useSendsStore().clear();
+		useRecoveryStore().keyNotStored = false;
 		try {
 			await cryptoApi.lockAll();
 		} finally {
