@@ -99,7 +99,7 @@ jobs:
             - run: cargo test
             - run: sh scripts/cli-tls-check.sh
             - run: cargo check -p wirevault-core --target aarch64-linux-android
-            - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+            - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
               with:
                   tool: cargo-audit
             # Covers the whole Cargo.lock, the desktop app's Tauri tree included.
