@@ -119,6 +119,21 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   and the history stay.
 - **"Nur lesen"** (M-Update): the app neither shows nor sends the queue; it
   waits for the update. Nothing can be edited.
+- **A save at the session's end:** a save the server refuses with 401 (the
+  session ended, WireCloud's 12 hours) cannot wait in the queue, because the
+  vault locks at once. The editor's draft stays in the app's memory (never
+  on disk, at most 10 minutes); once the same account has connected again
+  and unlocked, M-Bearbeiten (or M-Neu) opens with it and the user saves
+  again. Another account, the end of the app or more than 10 minutes drop
+  it.
+- **Locking:** the auto-lock counts 5 minutes without a touch and, on the
+  way back to the front, the time spent in the background (no timer runs
+  there); the passkey provider's questions, which come while the app is in
+  the background, check that time first and lock if it has passed. "Sperren
+  beim Verlassen" locks as soon as the app goes to the background, except
+  while an in-app picker covers it (the document and photo picker of a
+  Send, "Aus Fotos" in the QR scanner): Android reports those as the
+  background too. The time in the background still counts there.
 - **Attachments:** "Anhang laden" streams the file, opens it block by block
   in the Rust core and writes each opened block straight to
   `cache/attachments` inside the app's own storage, so the app holds about
@@ -129,6 +144,9 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   Nothing plain goes to shared storage. With "Sperren beim Verlassen" the
   vault locks as soon as the share sheet covers the app, which also deletes
   the file: the receiving app may then find it gone.
+- **Large vaults:** at 10 000 items the debug build on the emulator took
+  about 800 MB (PSS) and about 168 seconds from the unlock to the list
+  (Task 7). The release build is not measured yet (hand tests).
 
 ## Send, sharing, emergency access and organisations
 
@@ -200,9 +218,14 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   at the fill; Chrome reports ASCII domains. "Neu
   anlegen" in the sheet opens M-Neu with the site only.
 - **Trust in the reported domain**: Android lets any app report any web
-  domain. The app fills only logins of the reported site, but cannot tell a
-  real browser from an app that claims, say, `bank.example`; the user sees
-  the reported site in the sheet's title ("Ausfüllen auf bank.example").
+  domain. The app fills only logins of the reported site, and the sheet's
+  title names it ("Ausfüllen auf bank.example"). Only a browser on the
+  passkeys' privileged list (Chrome, Chrome Beta), checked by its package
+  and signing key, is taken at its word. Any other app that reports a
+  domain (one with a WebView, another browser, or an app that claims, say,
+  `bank.example`) gets the line "Anfrage von <App>" under the title (the
+  app's name from the system, else its package name), so the user sees who
+  asks; filling stays possible (the user's decision).
 
 ## Passkeys (Android 14+)
 
@@ -401,6 +424,12 @@ apps/mobile/modules/autofill/ios-extension-tests/gen.mjs tmp/swiftcheck`
 8. The camera permission text when scanning a QR code; the overview cover
    while the app is unlocked; a copied password leaves the clipboard after
    30 seconds.
+9. Decide on the hand-over before a release: on iOS every password and
+   every passkey's private key of the vault stay in the Face-ID Keychain
+   item while the app is locked (only Face ID guards them, not the app's
+   lock or auto-lock), and passkeys made in the extension wait without Face
+   ID until the app's next unlock. That is weaker than Android, where
+   nothing of the vault exists outside the unlocked app.
 
 **Unchecked** (all of it): the Swift code of the extension and of the app
 modules (`modules/autofill/ios`, `modules/device/ios`), the Xcode target the
@@ -428,6 +457,21 @@ build, x86_64 emulator). Everything below needs a person; all of iOS is in
 - **Rotation and large fonts:** M-Tresor, M-Eintrag and M-Bearbeiten turned
   and with the system's largest font; the emulator run keeps portrait and
   the default size.
+- **Pickers with "Sperren beim Verlassen" on:** a Send with a file and one
+  with a photo, and a TOTP secret from "Aus Fotos" in M-Bearbeiten: the
+  vault stays unlocked while the picker is open, the form keeps what was
+  typed, and the picked file or code arrives. Then leave the app from the
+  picker and wait 5 minutes: back in the app, the vault is locked.
+- **Large vault in a release build:** unlock a vault of 10 000 items
+  (`items.mjs <email> bulk 10000`) on a real phone with the release build
+  and note the time to the list and the memory (PSS); the debug build took
+  about 168 seconds and 800 MB.
+- **A save at the session's end:** edit an item, end the app's session in
+  the web app's session list, save: the app goes to connecting; connect the
+  same account and unlock: the editor opens with the edit, saving works.
+- **Server too old:** connect to a server without `version` in
+  `/api/v1/instance` (any server before Phase 8): the error under the
+  address, no browser.
 
 - **Attachment to a share target:** "Anhang laden", then save it to Files or
   Drive, and attach it in a mail app and send the mail later. The app deletes

@@ -2822,7 +2822,16 @@ is stored with the code and taken from it at the exchange, as for the CLI.
   22 to 64, challenge exactly 43 characters of `[A-Za-z0-9_-]`) in the
   browser. On the user's click the page asks for the code and sends the
   browser to `wirevault://connect?code=…&state=…`; the app checks `state`
-  and exchanges the code with its verifier.
+  and exchanges the code with its verifier. For a code of kind `mobile` the
+  exchange's answer adds the account's `name` and `email`:
+  `201 { token, sessionId, userId, name, email }` (the app names the account
+  on its unlock screen; its token cannot ask `/api/auth`).
+- **Versions:** `GET /api/v1/instance` carries `version` (the server's
+  version, one for all parts) and `minMobileVersion` (the oldest mobile app
+  that may still write). An older app says so (M-Update) and only reads. A
+  server without `version` is older than mobile sessions (no
+  `/connect-mobile`): the app does not connect there and says the server is
+  too old.
 - The session's user agent starts with `WireVault mobile` (then the app's
   own); the session list shows "WireVault mobile (Android|iOS)". At most 10
   mobile sessions per account, counted apart from the other kinds; audit
@@ -4733,10 +4742,10 @@ rejected; a wrong type, a missing field or a value out of bounds is `400 V-IP`.
 
 ### Instance
 
-| Method | Path               | Auth | Answer                                                                                                                                                                                                                                                                                          |
-| ------ | ------------------ | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/instance` | none | `200 { authMode: "local" \| "wirecloud", registration: "setup" \| "invite" \| "open" \| "closed", mail: boolean, require2fa: boolean, attachmentMaxFileBytes: number, wirecloudUrl?, wirecloudAppUrl? }` (2e: [WireCloud mode](#wirecloud-mode-2e); 6: the plaintext limit per attachment file) |
-| GET    | `/health`          | none | `200 { status: "ok" }`                                                                                                                                                                                                                                                                          |
+| Method | Path               | Auth | Answer                                                                                                                                                                                                                                                                                                                                                                               |
+| ------ | ------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/instance` | none | `200 { authMode: "local" \| "wirecloud", registration: "setup" \| "invite" \| "open" \| "closed", mail: boolean, require2fa: boolean, attachmentMaxFileBytes: number, version: string, minMobileVersion: string, wirecloudUrl?, wirecloudAppUrl? }` (2e: [WireCloud mode](#wirecloud-mode-2e); 6: the plaintext limit per attachment file; 8: [mobile sessions](#mobile-sessions-8)) |
+| GET    | `/health`          | none | `200 { status: "ok" }`                                                                                                                                                                                                                                                                                                                                                               |
 
 ### Account (better-auth, `/api/auth/*`)
 
