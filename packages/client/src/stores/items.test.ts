@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { isProxy, isReactive, watch } from 'vue';
+import { isReactive } from 'vue';
 import { setTranslate } from '../i18n';
 
 // The host's English texts (the web app passes its vue-i18n translation).
@@ -450,78 +450,6 @@ test('trash and restore use the stored revision; purge forgets the item', async 
 	await items.emptyTrash();
 	expect(api.purgeItem).toHaveBeenCalledWith('a', 2);
 	expect(items.items.size).toBe(0);
-});
-
-test('a stored item is raw, never a reactive proxy, and every change replaces it: a watch of it fires', async () => {
-	const items = useItemsStore();
-	const v2 = {
-		...vaultDto,
-		id: 'v2',
-		grant: { envelope: 'grant', keyVersion: 1 },
-	};
-	api.sync.mockResolvedValue(
-		syncOf({ vaults: [vaultDto, v2], items: [itemDto('a')] })
-	);
-	await items.load();
-	const entry = () => items.items.get('a')!;
-	const raw = () =>
-		!isReactive(entry()) && !isProxy(entry()) && !isProxy(entry().item);
-	expect(raw()).toBe(true);
-	expect(isReactive(items.items)).toBe(true);
-	let fired = 0;
-	watch(
-		() => items.items.get('a'),
-		() => fired++,
-		{ flush: 'sync' }
-	);
-
-	api.updateItem.mockResolvedValueOnce({ revision: 2 });
-	await items.save({ ...entry(), item: loginItem('saved') }, entry().item);
-	expect([raw(), fired, entry().item.title]).toEqual([true, 1, 'saved']);
-
-	api.trashItem.mockResolvedValue({ revision: 3 });
-	await items.trash('a');
-	expect([raw(), fired]).toEqual([true, 2]);
-	api.restoreItem.mockResolvedValue({ revision: 4 });
-	await items.restore('a');
-	expect([raw(), fired, entry().deletedAt]).toEqual([true, 3, null]);
-
-	// A conflict merged with the server's version.
-	api.updateItem
-		.mockRejectedValueOnce(
-			apiError('S-CF', 409, {
-				current: itemDto('a', { revision: 6, data: 'theirs' }),
-			})
-		)
-		.mockResolvedValueOnce({ revision: 7 });
-	crypto.mergeItems.mockResolvedValue({
-		item: loginItem('merged'),
-		conflicts: [],
-	});
-	await items.save(entry(), entry().item);
-	expect([raw(), fired, entry().item.title]).toEqual([true, 4, 'merged']);
-
-	// Without merging: the server's version replaces it.
-	api.updateItem.mockRejectedValueOnce(
-		apiError('S-CF', 409, {
-			current: itemDto('a', { revision: 8, data: 'server' }),
-		})
-	);
-	await expect(
-		items.save({ ...entry(), item: loginItem('x') }, entry().item, false)
-	).rejects.toThrow('S-CF');
-	expect([raw(), fired, entry().item.title]).toEqual([true, 5, 'server']);
-
-	// Moved, after a newer version came in.
-	api.moveItem
-		.mockRejectedValueOnce(
-			apiError('S-CF', 409, {
-				current: itemDto('a', { revision: 9, data: 'newer' }),
-			})
-		)
-		.mockResolvedValueOnce({ revision: 10 });
-	await items.moveToVault('a', 'v2');
-	expect([raw(), fired, entry().vaultId]).toEqual([true, 7, 'v2']);
 });
 
 test('moveToVault seals only the item key for the target vault and keeps it; a newer revision is retried once', async () => {

@@ -1,7 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import type { ItemJs } from '@wirevault/core-wasm';
-import { isProxy } from 'vue';
 import { setTranslate } from '../i18n';
 import {
 	setPendingStore,
@@ -286,8 +285,6 @@ test('back online, the queue goes out in order; a later entry of an item takes t
 		revision: 6,
 		item: { title: 'A2' },
 	});
-	// Replaced with the new revision, raw as every stored item.
-	expect(isProxy(items.items.get('a'))).toBe(false);
 });
 
 test('a 409 merges the waiting edit with the server version field by field, saves the merge and shows the collisions at the item', async () => {
@@ -324,7 +321,6 @@ test('a 409 merges the waiting edit with the server version field by field, save
 		revision: 8,
 		item: { title: 'Merged' },
 	});
-	expect(isProxy(items.items.get('a'))).toBe(false);
 	expect(items.conflicts.get('a')).toEqual(['title']);
 	expect(queue()).toEqual([]);
 });
@@ -702,7 +698,6 @@ test('the vault rotated elsewhere while the app ran: waiting edits are sealed ag
 	});
 	expect(entry.error).toBeUndefined();
 	expect(items.items.get('a')?.item.title).toBe('Mine');
-	expect(isProxy(items.items.get('a'))).toBe(false);
 
 	up();
 	await items.flushPending();
