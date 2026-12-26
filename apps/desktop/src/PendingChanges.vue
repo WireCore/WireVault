@@ -31,7 +31,8 @@
 <template>
 	<div
 		v-if="items.pending.length || items.conflicts.size"
-		class="flex flex-col gap-2 p-4"
+		class="flex flex-col gap-2"
+		data-pending-stack
 	>
 		<section
 			v-if="items.pending.length"
