@@ -144,11 +144,9 @@ const send: typeof fetch = async (input, init) => {
 	const stop = timed
 		? setTimeout(() => timer.abort(), TIMEOUT_MS)
 		: undefined;
+	let response: Response;
 	try {
-		return whenRead(
-			await fetch(input, { ...init, signal: timer.signal }),
-			unfollow
-		);
+		response = await fetch(input, { ...init, signal: timer.signal });
 	} catch (error) {
 		unfollow();
 		if (own?.aborted) throw error;
@@ -159,6 +157,8 @@ const send: typeof fetch = async (input, init) => {
 	} finally {
 		clearTimeout(stop);
 	}
+	// Outside the mapping above: a failure here is no network error.
+	return own ? whenRead(response, unfollow) : response;
 };
 
 const reach: typeof fetch = async (input, init) => {

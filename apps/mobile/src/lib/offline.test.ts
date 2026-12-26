@@ -228,6 +228,31 @@ describe('offlineFetch', () => {
 		]);
 	});
 
+	it('leaves an answer without a caller signal as it is, and a failing wrapper is no network error', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('{}', { status: 200 }))
+		);
+		const plain = await offlineFetch(URL_);
+		expect(Object.hasOwn(plain, 'json')).toBe(false);
+		expect(Object.hasOwn(plain, 'body')).toBe(false);
+		expect(await plain.json()).toEqual({});
+
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				Object.preventExtensions(new Response('{}', { status: 200 }))
+			)
+		);
+		const own = new AbortController();
+		const failed = (await offlineFetch(URL_, {
+			signal: own.signal,
+		}).catch((e: unknown) => e)) as Error;
+		// The wrapper's own error, not one mapped from the network.
+		expect(failed.message).toMatch(/extensible/);
+		expect(failed.cause).toBeUndefined();
+	});
+
 	it("gives a Request's own body no timeout and follows its signal", async () => {
 		vi.useFakeTimers();
 		try {
