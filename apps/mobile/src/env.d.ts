@@ -5,3 +5,8 @@ declare module '*.ttf' {
 	const asset: number;
 	export default asset;
 }
+// punycode has no types; the one function the app uses.
+declare module 'punycode/punycode.js' {
+	const punycode: { toUnicode(domain: string): string };
+	export default punycode;
+}
