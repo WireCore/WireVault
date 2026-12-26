@@ -71,7 +71,11 @@ if [ "$from" -le 1 ]; then
 	trap 'put_night "$night_before"; kill $toucher' EXIT
 	trap 'exit 130' INT TERM
 	status=0
-	flows appearance/light.yaml || status=$?
+	# Light first, whatever the start state was.
+	put_night no || status=$?
+	if [ "$status" -eq 0 ]; then
+		flows appearance/light.yaml || status=$?
+	fi
 	if [ "$status" -eq 0 ]; then
 		put_night yes || status=$?
 	fi
