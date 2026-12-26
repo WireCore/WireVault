@@ -1,4 +1,4 @@
-import { noAuth } from '@wirevault/client';
+import { noAuth } from '@wirevault/client/lib/noAuth';
 
 /// The app has no cookie client: /api/auth refuses bearer tokens (PV-SVC),
 /// and better-auth's client throws on the WebView's tauri:// origin. The

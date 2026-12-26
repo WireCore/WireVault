@@ -49,9 +49,7 @@ export function startAutoLock() {
 			const { server, userId } = session;
 			const unlocked =
 				vault.status === 'unlocked' && !!server && !!userId;
-			const minutes = unlocked
-				? autoLockMinutes({ server: server!, userId: userId! })
-				: 0;
+			const minutes = unlocked ? autoLockMinutes({ server, userId }) : 0;
 			return `${unlocked}:${minutes}`;
 		},
 		(state) => {
