@@ -10,7 +10,8 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use wirevault_core::ssh::{
     CLOCK_SKEW_SECS, SshCertificateStatus as Status, SshError, agent_certificate_blob,
-    agent_public_blob, read_certificate,
+    agent_host_key, agent_public_blob, agent_sign, agent_verify, host_key_fingerprint,
+    read_certificate,
 };
 
 fn fixture(path: &str) -> String {
@@ -96,6 +97,50 @@ fn status_follows_key_type_and_validity() {
         agent_certificate_blob(&cert("rsa3072"), &key("ecdsa256"), NOW),
         None
     );
+}
+
+#[test]
+fn a_non_canonical_certificate_is_handed_out_byte_for_byte() {
+    // rsa3072 with a redundant zero in the key's `e`: it reads the same, but re-encoded it would
+    // lose that byte and with it the CA's signature.
+    let text = cert("noncanonical");
+    let original = STANDARD
+        .decode(text.split_whitespace().nth(1).unwrap())
+        .unwrap();
+    let canonical = STANDARD
+        .decode(cert("rsa3072").split_whitespace().nth(1).unwrap())
+        .unwrap();
+    assert_eq!(original.len(), canonical.len() + 1);
+    let c = read_certificate(&text, &key("rsa3072"), NOW).unwrap();
+    assert_eq!(c.status, Status::Valid);
+    assert_eq!(c.blob, original);
+    assert_eq!(
+        agent_certificate_blob(&text, &key("rsa3072"), NOW),
+        Some(original)
+    );
+}
+
+#[test]
+fn a_session_bind_takes_a_host_certificate_as_its_key() {
+    let blob = |name: &str| {
+        STANDARD
+            .decode(cert(name).split_whitespace().nth(1).unwrap())
+            .unwrap()
+    };
+    // host: a host certificate of the ed25519 fixture.
+    let host = agent_host_key(&blob("host")).unwrap();
+    assert_eq!(host, key("ed25519"));
+    assert_eq!(
+        host_key_fingerprint(&host),
+        host_key_fingerprint(&key("ed25519"))
+    );
+    // The host signs the session id with its key, as sshd does.
+    let signed = agent_sign(&fixture("ssh/openssh_ed25519"), b"session-id", 0).unwrap();
+    assert!(agent_verify(&host, b"session-id", &signed));
+    // A plain key stays as it is; a user certificate or junk is no host key.
+    assert_eq!(agent_host_key(&key("rsa3072")), Some(key("rsa3072")));
+    assert_eq!(agent_host_key(&blob("ed25519")), None);
+    assert_eq!(agent_host_key(b"junk"), None);
 }
 
 #[test]

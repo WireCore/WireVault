@@ -351,11 +351,7 @@ async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, process: Peer, a
     {
         let reply = match protocol::parse(&body) {
             Request::Identities => {
-                let listed: Vec<(Vec<u8>, &str)> = agent
-                    .keys
-                    .iter()
-                    .flat_map(|key| key.blobs().map(|blob| (blob, key.name.as_str())))
-                    .collect();
+                let listed = listed(&agent.keys);
                 protocol::identities(listed.iter().map(|(blob, name)| (blob.as_slice(), *name)))
             }
             Request::Sign { blob, data, flags } => {
@@ -371,6 +367,7 @@ async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, process: Peer, a
                 host_key,
                 session_id,
                 signature,
+                ..
             } if agent_verify(&host_key, &session_id, &signature) => {
                 bound = Some((host_key_fingerprint(&host_key), session_id));
                 protocol::success()
@@ -381,6 +378,32 @@ async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, process: Peer, a
         if stream.write_all(&reply).await.is_err() {
             break;
         }
+    }
+}
+
+/// Each key's blob, then its certificate's while valid; a blob that two
+/// items share is listed once, under the first one's name.
+fn listed(keys: &[Key]) -> Vec<(Vec<u8>, &str)> {
+    let mut listed: Vec<(Vec<u8>, &str)> = Vec::new();
+    for key in keys {
+        for blob in key.blobs() {
+            if !listed.iter().any(|(b, _)| *b == blob) {
+                listed.push((blob, key.name.as_str()));
+            }
+        }
+    }
+    listed
+}
+
+/// Adds `key` unless an earlier item has the same key with the same
+/// certificate: two items with one key but different certificates both
+/// count.
+fn add_key(keys: &mut Vec<Key>, key: Key) {
+    if !keys
+        .iter()
+        .any(|k| k.blob == key.blob && k.certificate == key.certificate)
+    {
+        keys.push(key);
     }
 }
 
@@ -716,9 +739,7 @@ pub fn run(
     let mut keys: Vec<Key> = Vec::new();
     for r in &refs {
         let key = r.resolve(&view).map_err(|e| e.about(r.text))?;
-        if !keys.iter().any(|k| k.blob == key.blob) {
-            keys.push(key);
-        }
+        add_key(&mut keys, key);
     }
     view.retain_items(&keys.iter().map(|k| k.item_id.as_str()).collect::<Vec<_>>());
     for note in keys.iter().filter_map(Key::certificate_note) {
@@ -858,6 +879,45 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn two_items_with_one_key_keep_both_certificates_and_list_the_key_once() {
+        let key = |item: &str, certificate: Option<&str>| Key {
+            blob: agent_public_blob(include_str!(
+                "../../core/tests/fixtures/ssh/openssh_ed25519.pub"
+            ))
+            .unwrap(),
+            name: item.into(),
+            item_id: item.into(),
+            field_id: "key".into(),
+            certificate: certificate.map(Into::into),
+        };
+        let cert = include_str!("../../core/tests/fixtures/ssh-cert/ed25519-cert.pub");
+        let window = include_str!("../../core/tests/fixtures/ssh-cert/window-cert.pub");
+        let mut keys = Vec::new();
+        for (item, certificate) in [
+            ("plain", None),
+            ("with", Some(cert)),
+            // The same key and certificate again: nothing new.
+            ("again", Some(cert)),
+            ("other", Some(window)),
+            ("plain again", None),
+        ] {
+            add_key(&mut keys, key(item, certificate));
+        }
+        let items: Vec<&str> = keys.iter().map(|k| k.item_id.as_str()).collect();
+        assert_eq!(items, ["plain", "with", "other"]);
+        let blob = keys[0].blob.clone();
+        let cert_blob = |text: &str| agent_certificate_blob(text, &blob, now()).expect("valid");
+        assert_eq!(
+            listed(&keys),
+            [
+                (blob.clone(), "plain"),
+                (cert_blob(cert), "with"),
+                (cert_blob(window), "other"),
+            ]
+        );
     }
 
     #[test]

@@ -15,7 +15,9 @@ use serde::Serialize;
 use ssh_key::{Algorithm, LineEnding, PrivateKey, PublicKey, public::KeyData};
 use zeroize::Zeroizing;
 
-pub use agent::{agent_public_blob, agent_sign, agent_verify, host_key_fingerprint};
+pub use agent::{
+    agent_host_key, agent_public_blob, agent_sign, agent_verify, host_key_fingerprint,
+};
 pub use certificate::{
     CLOCK_SKEW_SECS, SshCertificate, SshCertificateStatus, agent_certificate_blob, read_certificate,
 };
