@@ -123,6 +123,8 @@ const syncOf = (over: object = {}) => ({
 
 // The host's queue per account (the desktop keeps it in IndexedDB).
 let stores: Map<string, PendingEntry[]>;
+// The merge conflicts kept beside each queue.
+let kept: Map<string, [string, string[]][]>;
 let account: string;
 // Set: the next read returns what is stored now, but only once it opens
 // (a slow IndexedDB transaction).
@@ -137,6 +139,10 @@ const memory = (key: string): PendingStore => ({
 	},
 	setValue: async (value) => void stores.set(key, structuredClone(value)),
 	removeValue: async () => void stores.delete(key),
+	conflicts: {
+		getValue: async () => kept.get(key) ?? null,
+		setValue: async (value) => void kept.set(key, structuredClone(value)),
+	},
 });
 const queue = (key = account) => stores.get(key) ?? [];
 
@@ -169,6 +175,7 @@ beforeEach(() => {
 	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
 	vi.spyOn(useOrgsStore(), 'afterSync').mockResolvedValue(undefined);
 	stores = new Map();
+	kept = new Map();
 	gate = null;
 	account = 'A';
 	setPendingStore(() => memory(account));
@@ -316,6 +323,73 @@ test('a 409 merges the waiting edit with the server version field by field, save
 	});
 	expect(items.conflicts.get('a')).toEqual(['title']);
 	expect(queue()).toEqual([]);
+});
+
+test('the collisions of a merge are kept beside the queue: they survive a restart until dismissed', async () => {
+	let items = await loaded();
+	down();
+	await edit('a', 'Mine');
+	api.updateItem
+		.mockRejectedValueOnce(
+			apiError('S-CF', 409, {
+				current: itemDto('a', { revision: 7, data: 'theirs' }),
+			})
+		)
+		.mockResolvedValueOnce({ revision: 8 });
+	crypto.mergeItems.mockResolvedValue({
+		item: login('Merged'),
+		conflicts: ['title', 'password'],
+	});
+	await items.flushPending();
+	expect(kept.get('A')).toEqual([['a', ['title', 'password']]]);
+
+	// The app ends; the next start shows them again.
+	items.clear();
+	expect(items.conflicts.size).toBe(0);
+	up();
+	items = await loaded();
+	expect(items.conflicts.get('a')).toEqual(['title', 'password']);
+	// Another account never sees them.
+	items.clear();
+	account = 'B';
+	items = await loaded();
+	expect(items.conflicts.size).toBe(0);
+	items.clear();
+	account = 'A';
+	items = await loaded();
+
+	await items.dismissConflict('a');
+	expect(items.conflicts.size).toBe(0);
+	expect(kept.get('A')).toEqual([]);
+	items.clear();
+	items = await loaded();
+	expect(items.conflicts.size).toBe(0);
+});
+
+test('a refusal that may pass on its own is marked to try again; a lasting one is not', async () => {
+	const items = await loaded();
+	down();
+	await edit('a', 'A2');
+	await edit('b', 'B2');
+	up();
+	api.updateItem.mockImplementation(async (id: string) => {
+		throw id === 'a' ? apiError('S-ERR', 500) : apiError('A-NATR', 403);
+	});
+	await items.flushPending();
+	expect(queue().map((e) => [e.itemId, e.error, e.retryable])).toEqual([
+		['a', 'S-ERR', true],
+		['b', 'A-NATR', undefined],
+	]);
+	// Too many requests: try again too.
+	api.updateItem.mockImplementation(async (id: string) => {
+		throw id === 'a' ? apiError('RL', 429) : apiError('A-NATR', 403);
+	});
+	await items.flushPending();
+	expect(queue()[0].retryable).toBe(true);
+	// Then refused for good: no longer.
+	api.updateItem.mockRejectedValue(apiError('A-NATR', 403));
+	await items.flushPending();
+	expect(queue()[0]).toMatchObject({ error: 'A-NATR', retryable: undefined });
 });
 
 test('a second 409 in a row leaves the entry waiting with its error; the others go on', async () => {

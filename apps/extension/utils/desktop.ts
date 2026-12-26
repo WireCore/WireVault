@@ -119,9 +119,15 @@ async function open() {
 			port.postMessage({ v: 1, id, op, ...fields });
 			const got = await answer;
 			if (!got) throw new Error('DESKTOP_UNAVAILABLE');
-			// locked, denied, not_found, unsupported, bad_request.
+			// locked, denied, not_found, unsupported, bad_request; a denied
+			// pairing with the reason `busy` (another one open, or five
+			// within a minute) is no refusal.
 			if (!got.ok)
-				throw new Error(`DESKTOP_${String(got.error).toUpperCase()}`);
+				throw new Error(
+					got.error === 'denied' && got.reason === 'busy'
+						? 'DESKTOP_BUSY'
+						: `DESKTOP_${String(got.error).toUpperCase()}`
+				);
 			return got;
 		},
 	};

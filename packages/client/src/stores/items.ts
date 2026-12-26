@@ -288,8 +288,8 @@ export const useItemsStore = defineStore('items', () => {
 	// store again after the vault was locked.
 	let epoch = 0;
 	// Offline edits (desktop): the queue as stored, and the fields that
-	// collided when a waiting edit was merged (item id to field ids). Both
-	// in memory only.
+	// collided when a waiting edit was merged (item id to field ids), kept
+	// beside the queue (`PendingStore.conflicts`) until dismissed.
 	const pending = ref<PendingEntry[]>([]);
 	const conflicts = ref(new Map<string, string[]>());
 
@@ -701,9 +701,14 @@ export const useItemsStore = defineStore('items', () => {
 				if (noPrivate())
 					data.vaults.push(await createPrivateVault(publicKey));
 			});
-		// Offline edits waiting: the vault shows them.
+		// Offline edits waiting: the vault shows them, and the merges that
+		// collided before a restart.
 		const queue = pendingStore();
 		let waiting = (await queue?.getValue()) ?? [];
+		// Hosts that keep no conflicts keep them in memory across loads.
+		const collided = queue?.conflicts
+			? ((await queue.conflicts.getValue()) ?? [])
+			: null;
 		data = withPending(data, waiting);
 		const orgs = useOrgsStore();
 		await orgs.openChain(data.orgs);
@@ -1123,6 +1128,7 @@ export const useItemsStore = defineStore('items', () => {
 		staleItems.value = next.staleItems;
 		wirecloud.value = data.wirecloud ?? null;
 		pending.value = waiting;
+		if (collided) conflicts.value = new Map(collided);
 		// Start and unlock: what waits goes out.
 		if (queue) void flushPending();
 		if (!afterSync) return;
@@ -2401,10 +2407,20 @@ export const useItemsStore = defineStore('items', () => {
 				)
 					return;
 				held.add(next.itemId);
+				const status = (error as ApiError).status;
+				const retryable =
+					status === 408 ||
+					status === 429 ||
+					status >= 500 ||
+					errorCode(error) === 'S-CF';
 				await editQueue(queue, (list) =>
 					list.map((e) =>
 						e.id === next.id
-							? { ...e, error: errorCode(error) ?? 'FAILED' }
+							? {
+									...e,
+									error: errorCode(error) ?? 'FAILED',
+									retryable: retryable || undefined,
+								}
 							: e
 					)
 				);
@@ -2520,10 +2536,27 @@ export const useItemsStore = defineStore('items', () => {
 				revision,
 				...(merged && { item: merged.item }),
 			});
-			if (merged?.conflicts.length)
+			if (merged?.conflicts.length) {
 				conflicts.value.set(e.itemId, merged.conflicts);
+				await keepConflicts();
+			}
 		}
 		return { revision, merged: !!merged };
+	}
+
+	// The conflicts as shown, beside the queue of the connected account
+	// (plain arrays: IndexedDB cannot clone the reactive ones).
+	const keepConflicts = () =>
+		pendingStore()
+			?.conflicts?.setValue(
+				[...conflicts.value].map(([id, fields]) => [id, [...fields]])
+			)
+			.catch(() => {});
+
+	/// The user saw the merge of `itemId`: its note goes, here and stored.
+	async function dismissConflict(itemId: string) {
+		conflicts.value.delete(itemId);
+		await keepConflicts();
 	}
 
 	/// Drops a waiting entry the server keeps refusing; the vault loads again
@@ -2587,6 +2620,7 @@ export const useItemsStore = defineStore('items', () => {
 		clearExposure,
 		pending,
 		conflicts,
+		dismissConflict,
 		flushPending,
 		discardPending,
 	};

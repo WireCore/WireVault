@@ -29,6 +29,7 @@ const vault = vi.hoisted(() => ({
 	open: true,
 	lock: vi.fn(),
 	pairWithDesktop: vi.fn(async () => {}),
+	pairing: false,
 	unlockWithDesktop: vi.fn(async () => {}),
 }));
 vi.mock('../utils/vault', async () => {
@@ -36,6 +37,7 @@ vi.mock('../utils/vault', async () => {
 	return {
 		lock: vault.lock,
 		pairWithDesktop: vault.pairWithDesktop,
+		pairingWithDesktop: () => vault.pairing,
 		unlockWithDesktop: vault.unlockWithDesktop,
 		opened: async () => vault.open,
 		sync: async () => true,
@@ -457,6 +459,13 @@ test('pairing and unlocking through the desktop app run here, asked by the popup
 		await send({ type: 'wirevault:desktop-pair' }, popup)
 	).toBeUndefined();
 	expect(vault.pairWithDesktop).toHaveBeenCalledTimes(1);
+	// A second start while that one runs is told so; nothing starts.
+	vault.pairing = true;
+	expect(await send({ type: 'wirevault:desktop-pair' }, popup)).toEqual({
+		error: 'DESKTOP_BUSY',
+	});
+	expect(vault.pairWithDesktop).toHaveBeenCalledTimes(1);
+	vault.pairing = false;
 	expect(await send({ type: 'wirevault:desktop-unlock' }, popup)).toEqual({
 		ok: true,
 	});

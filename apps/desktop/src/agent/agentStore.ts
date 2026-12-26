@@ -22,13 +22,15 @@ export type Process = {
 };
 
 /// `agent://request`: a signature waits. `host` is the fingerprint of the
-/// host key for a login to that host, else null.
+/// host key for a login to that host, else null. `forwarded`: it comes
+/// through a forwarded agent (`ssh -A`), from another machine.
 export type AgentRequest = {
 	requestId: number;
 	itemId: string;
 	fieldId: string;
 	process: Process;
 	host: string | null;
+	forwarded?: boolean;
 };
 
 export type Decision = 'once' | 'untilLock' | 'always' | 'deny';

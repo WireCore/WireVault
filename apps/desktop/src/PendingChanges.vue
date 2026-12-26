@@ -72,7 +72,20 @@
 						}}</strong>
 						{{ t(`pending.kinds.${entry.kind}`) }}</span
 					>
-					<template v-if="entry.error">
+					<!-- An error that may pass on its own: try again, not discard. -->
+					<template v-if="entry.error && entry.retryable">
+						<span class="text-[13px] text-muted">{{
+							t('pending.retryable')
+						}}</span>
+						<Button
+							variant="secondary"
+							size="sm"
+							data-testid="pending-retry"
+							@click="items.flushPending()"
+							>{{ t('pending.retry') }}</Button
+						>
+					</template>
+					<template v-else-if="entry.error">
 						<span class="text-[13px] text-muted">{{
 							t(
 								entry.error === 'KEY_ROTATED'
@@ -83,6 +96,7 @@
 						<Button
 							variant="secondary"
 							size="sm"
+							data-testid="pending-drop"
 							@click="items.discardPending(entry.id)"
 							>{{ t('pending.drop') }}</Button
 						>
@@ -106,7 +120,7 @@
 				<Button
 					variant="secondary"
 					size="sm"
-					@click="items.conflicts.delete(id)"
+					@click="items.dismissConflict(id)"
 					>{{ t('pending.ok') }}</Button
 				>
 			</template>

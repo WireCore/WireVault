@@ -129,6 +129,18 @@ test('"mit Zertifikat" shows only for a valid certificate, as Rust offers only t
 	expired.unmount();
 });
 
+test('a request through a forwarded agent says so, others do not', async () => {
+	const plain = await shown();
+	expect(document.body.textContent).not.toContain('Weiterleitung');
+	plain.unmount();
+	const forwarded = await shown({ forwarded: true });
+	expect(document.body.textContent).toContain('Weiterleitung');
+	expect(document.body.textContent).toContain(
+		'weitergeleiteten Agent (ssh -A)'
+	);
+	forwarded.unmount();
+});
+
 test('four answers; each button gives its decision', async () => {
 	for (const [id, decision] of [
 		['agent-once', 'once'],

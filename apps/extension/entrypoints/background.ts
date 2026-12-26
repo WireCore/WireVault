@@ -53,6 +53,7 @@ import {
 	lock,
 	opened,
 	pairWithDesktop,
+	pairingWithDesktop,
 	startClient,
 	sync,
 	unlockWithDesktop,
@@ -398,7 +399,13 @@ export default defineBackground(() => {
 		// Pairing with and unlocking through the desktop app run here: its
 		// dialog takes the focus and closes the popup, whose port would end.
 		if (type === 'wirevault:desktop-pair') {
-			if (fromPopup(sender)) void pairWithDesktop();
+			if (!fromPopup(sender)) return false;
+			// A second start while one runs: told so, the first's code stays.
+			if (pairingWithDesktop()) {
+				reply({ error: 'DESKTOP_BUSY' });
+				return false;
+			}
+			void pairWithDesktop();
 			return false;
 		}
 		if (type === 'wirevault:desktop-unlock') {

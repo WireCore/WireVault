@@ -35,12 +35,19 @@ export function createDesktopHost(): AppHost {
 	};
 }
 
+let locking: Promise<void> | null = null;
+
 /// Rust's lock (the tray's "Sperren", auto-lock, the system's lock or
 /// suspend): locks, then confirms with `auto_lock(0)`. Unconfirmed, Rust
-/// sends it again on its next tick (`idle.rs`).
-export async function lockFromRust() {
-	await lockVault().catch(() => {});
-	await invoke('auto_lock', { minutes: 0 }).catch(() => {});
+/// sends it again on its next tick (`idle.rs`). Locks that arrive while one
+/// runs join it: a repeat sent before the confirmation must not lock the
+/// vault again once it has been unlocked.
+export function lockFromRust() {
+	locking ??= (async () => {
+		await lockVault().catch(() => {});
+		await invoke('auto_lock', { minutes: 0 }).catch(() => {});
+	})().finally(() => (locking = null));
+	return locking;
 }
 
 /// `EVENT_LOCK` in lib.rs.

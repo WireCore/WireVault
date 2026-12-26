@@ -26,6 +26,7 @@ export type {
 	PendingStore,
 };
 export { keyValueKeys, kvItem } from './lib/storage';
+export { noAuth } from './lib/noAuth';
 
 /// What the host app (web app, extension) gives the client at startup.
 export type ClientConfig = {

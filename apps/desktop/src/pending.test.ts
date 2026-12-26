@@ -46,7 +46,8 @@ beforeEach(() => {
 	userId = 'u1';
 	requests = [];
 	mockIPC((cmd) => {
-		if (cmd === 'connect_wait') return { code: 'c', verifier: 'v' };
+		if (cmd === 'connect_wait')
+			return { token: 't', sessionId: `s-${userId}`, userId };
 		if (cmd === 'session_store') return true;
 		return null;
 	});
@@ -54,12 +55,7 @@ beforeEach(() => {
 		'fetch',
 		vi.fn(async (url: string, init?: RequestInit) => {
 			requests.push(`${init?.method ?? 'GET'} ${url}`);
-			return url.endsWith('/desktop/sessions')
-				? Response.json(
-						{ token: 't', sessionId: `s-${userId}`, userId },
-						{ status: 201 }
-					)
-				: new Response(null, { status: 204 });
+			return new Response(null, { status: 204 });
 		})
 	);
 });
@@ -86,6 +82,18 @@ test('each account has its own queue; not connected, there is none', async () =>
 	session.server = 'https://other.example';
 	session.userId = 'u1';
 	expect(await queue().getValue()).toBeNull();
+});
+
+test("the merges' collisions are kept beside the account's queue and go with it", async () => {
+	const queue = pendingQueue();
+	await connectAs('u1');
+	await queue().conflicts!.setValue([['i1', ['title']]]);
+	expect(idb.get(`conflicts ${SERVER} u1`)).toEqual([['i1', ['title']]]);
+	session.userId = 'u2';
+	expect(await queue().conflicts!.getValue()).toBeNull();
+	session.userId = 'u1';
+	expect(await disconnect()).toBe(true);
+	expect(idb.has(`conflicts ${SERVER} u1`)).toBe(false);
 });
 
 test('disconnecting with nothing waiting asks nothing', async () => {

@@ -105,6 +105,15 @@
 				label: t('agent.fingerprint'),
 				value: key?.fingerprint ?? unknown,
 			},
+			...(request.forwarded
+				? [
+						{
+							id: 'forwarded',
+							label: t('agent.forwarded'),
+							value: t('agent.forwardedText'),
+						},
+					]
+				: []),
 			...(certified.value
 				? [
 						{

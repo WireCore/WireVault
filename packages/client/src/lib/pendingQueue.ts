@@ -30,13 +30,25 @@ export type PendingEntry = {
 	tried?: boolean;
 	// The last attempt's error code; the entry waits for the next send.
 	error?: string;
+	// That error may pass on its own (the server busy or failing, a second
+	// conflict): trying again makes sense, discarding is not offered.
+	retryable?: boolean;
 };
 
-/// Where the host keeps an account's queue (`idbItem`).
+/// The fields that collided when a waiting edit was merged, per item id: they
+/// stay shown until the user dismisses them, also across a restart.
+export type ConflictStore = {
+	getValue(): Promise<[string, string[]][] | null>;
+	setValue(value: [string, string[]][]): Promise<void>;
+};
+
+/// Where the host keeps an account's queue (`idbItem`), and its merge
+/// conflicts.
 export type PendingStore = {
 	getValue(): Promise<PendingEntry[] | null>;
 	setValue(value: PendingEntry[]): Promise<void>;
 	removeValue(): Promise<void>;
+	conflicts?: ConflictStore;
 };
 
 let storeOf: (() => PendingStore) | null = null;
@@ -53,7 +65,10 @@ export const pendingStore = () => storeOf?.() ?? null;
 /// Adds `entry` to the queue. A later edit replaces the content still
 /// waiting (its base stays the first edit's). An item made offline and
 /// deleted offline leaves nothing; a purge drops the item's waiting edits.
-/// `busy`: the entry being sent, which stays as it is.
+/// An edit of an item whose create the server refused (the item is not
+/// there) goes in as a new create with that content, at the end, in place
+/// of the dead one and the edits behind it. `busy`: the entry being sent,
+/// which stays as it is.
 export function queueUp(
 	entries: PendingEntry[],
 	entry: PendingEntry,
@@ -63,6 +78,20 @@ export function queueUp(
 		e.itemId === entry.itemId && e.id !== busy;
 	const mine = entries.filter(same);
 	const last = mine.at(-1);
+	const dead = mine.find((e) => e.kind === 'create' && e.error);
+	if (entry.kind === 'update' && dead)
+		return [
+			...entries.filter(
+				(e) => !(same(e) && (e === dead || e.kind === 'update'))
+			),
+			{
+				...dead,
+				id: entry.id,
+				body: { ...dead.body!, ...entry.body },
+				error: undefined,
+				retryable: undefined,
+			},
+		];
 	// Not into an entry sealed under another (or a gone) key: that one can no
 	// longer go out, this one can.
 	if (

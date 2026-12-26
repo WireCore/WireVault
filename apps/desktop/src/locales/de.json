@@ -136,6 +136,8 @@
 		"failed": "Der Server hat die Änderung abgelehnt.",
 		"keyRotated": "Der Vault-Schlüssel wurde inzwischen erneuert – diese Änderung kann nicht mehr gesendet werden.",
 		"drop": "Verwerfen",
+		"retryable": "Der Server hat die Änderung gerade nicht angenommen.",
+		"retry": "Erneut versuchen",
 		"send": "Jetzt senden",
 		"ok": "Verstanden",
 		"disconnectTitle": "{count} Änderung verwerfen und trennen? | {count} Änderungen verwerfen und trennen?",
@@ -160,6 +162,8 @@
 		"process": "Programm",
 		"host": "Host",
 		"noHost": "kein Host bekannt (keine Anmeldung über ssh)",
+		"forwarded": "Weiterleitung",
+		"forwardedText": "über einen weitergeleiteten Agent (ssh -A): die Anfrage kommt von einem anderen Rechner",
 		"unknown": "unbekannt",
 		"once": "Einmal",
 		"untilLock": "Bis zum Sperren",
@@ -190,6 +194,7 @@
 		"notice": {
 			"changed": "Dein Master-Passwort oder dein Kontoschlüssel hat sich geändert. Windows Hello ist deshalb aus. Entsperre mit deinem Master-Passwort und schalte es in den Einstellungen wieder ein.",
 			"removed": "Windows Hello ist nach drei Fehlversuchen aus. Entsperre mit deinem Master-Passwort und schalte es in den Einstellungen wieder ein.",
+			"broken": "Die gespeicherten Daten für Windows Hello waren beschädigt. Windows Hello ist deshalb aus. Entsperre mit deinem Master-Passwort und richte es in den Einstellungen neu ein.",
 			"failed": "Das Entsperren mit Windows Hello hat nicht geklappt. Entsperre mit deinem Master-Passwort."
 		}
 	}

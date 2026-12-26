@@ -1,5 +1,6 @@
 import { reactive, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
+import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { getMyKeys, type StoredKeys } from '@wirevault/client/lib/keysApi';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import { accountKey } from '../ipc/extension';
@@ -14,8 +15,9 @@ import { onDisconnect, session, type Account } from '../session';
 
 /// What the unlock page says after a Hello unlock did not work: `changed`
 /// (password or key changed, Hello is off), `removed` (off after three
-/// failures or without its Hello key), `failed`.
-export type Notice = 'changed' | 'removed' | 'failed';
+/// failures or without its Hello key), `broken` (the stored wrap did not
+/// read; Rust deleted it, Hello can be set up anew), `failed`.
+export type Notice = 'changed' | 'removed' | 'broken' | 'failed';
 
 export const biometric = reactive({
 	// Windows with Hello; off elsewhere, and the option is not shown.
@@ -71,17 +73,27 @@ export async function disableBiometric(target = account()) {
 		biometric.enabled = false;
 }
 
-/// Only unlocked, after the master password: the vault store's own unlock
-/// checks it (DECRYPT_FAILED for a wrong one), then Rust creates the Hello
-/// key, signs, seals the account key and stores it. Rejects with `canceled`
-/// when the user closes the Hello prompt.
+/// Only unlocked, after the master password: the key is derived from it and
+/// checked against the account (DECRYPT_FAILED for a wrong one), without
+/// unlocking the open vault again; then Rust creates the Hello key, signs,
+/// seals the account key and stores it. Rejects with `canceled` when the
+/// user closes the Hello prompt.
 export async function enableBiometric(masterPassword: string) {
 	const current = account();
 	const vault = useVaultStore();
 	if (!current || vault.status !== 'unlocked') throw new Error('LOCKED');
-	await vault.unlock(masterPassword);
 	const keys = await getMyKeys();
-	if (!keys) throw new Error('K-NF');
+	const wrap = keys?.wraps.find((w) => w.type === 'password');
+	if (!keys || !wrap) throw new Error('K-NF');
+	const checked = await cryptoApi.unlockAccount(
+		current.userId,
+		keys.keyId,
+		'password',
+		masterPassword,
+		wrap,
+		keys.publicKey
+	);
+	await cryptoApi.releaseKey(checked);
 	await invoke('biometric_enable', {
 		...current,
 		stamp: await stampOf(keys),
@@ -109,10 +121,9 @@ export async function unlockWithHello() {
 	} catch (error) {
 		const code = String(error);
 		if (code === 'canceled') return false;
-		if (code === 'changed' || code === 'removed' || code === 'none')
-			biometric.enabled = false;
-		biometric.notice =
-			code === 'changed' || code === 'removed' ? code : 'failed';
+		const gone = ['changed', 'removed', 'broken'];
+		if (gone.includes(code) || code === 'none') biometric.enabled = false;
+		biometric.notice = gone.includes(code) ? (code as Notice) : 'failed';
 		return false;
 	}
 	const key = fromB64url(encoded);

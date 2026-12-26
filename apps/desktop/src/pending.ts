@@ -13,11 +13,17 @@ import {
 } from './session';
 
 /// The queue of offline edits (`createClient({ pendingStore })`) in the
-/// WebView's IndexedDB, one per `{ server, userId }`: another account never
-/// sees or sends it.
+/// WebView's IndexedDB, one per `{ server, userId }`, with the collisions of
+/// its merges until the user dismisses them: another account never sees or
+/// sends it.
 
-const queueOf = (account: Account) =>
-	idbItem<PendingEntry[]>(`pending ${account.server} ${account.userId}`);
+const name = (account: Account) => `${account.server} ${account.userId}`;
+const conflictsOf = (account: Account) =>
+	idbItem<[string, string[]][]>(`conflicts ${name(account)}`);
+const queueOf = (account: Account): PendingStore => ({
+	...idbItem<PendingEntry[]>(`pending ${name(account)}`),
+	conflicts: conflictsOf(account),
+});
 
 const waiting = async (account: Account) =>
 	(await queueOf(account).getValue())?.length ?? 0;
@@ -66,6 +72,7 @@ export function pendingQueue(): () => PendingStore {
 		)
 			return;
 		await queueOf(account).removeValue();
+		await conflictsOf(account).removeValue();
 	});
 	return () =>
 		session.server && session.userId

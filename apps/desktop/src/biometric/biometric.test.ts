@@ -21,6 +21,9 @@ import { disconnect, resetForTests, session } from '../session';
 const keys = vi.hoisted(() => ({
 	current: null as StoredKeys | null,
 	exported: new Uint8Array(0),
+	// The master password check: the derived key's handle, or its error.
+	unlockAccount: vi.fn(async (..._: unknown[]) => 42),
+	releaseKey: vi.fn(async (_: number) => {}),
 }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({
 	getMyKeys: vi.fn(async () => keys.current),
@@ -29,6 +32,8 @@ vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: {
 		lockAll: vi.fn(async () => {}),
 		exportKey: vi.fn(async () => keys.exported),
+		unlockAccount: keys.unlockAccount,
+		releaseKey: keys.releaseKey,
 	},
 }));
 
@@ -251,6 +256,20 @@ test('after the third failure Rust removed the wrap: back to the password with a
 	expect(page.find('[data-testid="hello-unlock"]').exists()).toBe(false);
 });
 
+test('a broken wrap file is reported, turns Hello off and leaves it to be set up anew', async () => {
+	await start();
+	await flushPromises();
+	hello.error = 'broken';
+	const { page } = await mountUnlock();
+	await page.get('[data-testid="hello-unlock"]').trigger('click');
+	await until(() => biometric.notice);
+	expect(biometric.notice).toBe('broken');
+	expect(page.get('[data-testid="hello-notice"]').text()).toContain(
+		'beschädigt'
+	);
+	expect(page.find('[data-testid="hello-unlock"]').exists()).toBe(false);
+});
+
 test('a changed master password (Rust saw another stamp) turns it off with a notice', async () => {
 	await start();
 	await flushPromises();
@@ -308,10 +327,11 @@ test('settings: switching on asks for the master password, checks it, then seals
 		keyId: 1,
 		dataKeyWrap: null,
 	});
-	const unlock = vi
-		.spyOn(vault, 'unlock')
+	// The open vault is never unlocked again: only the key is derived.
+	const unlock = vi.spyOn(vault, 'unlock');
+	keys.unlockAccount
 		.mockRejectedValueOnce(new Error('DECRYPT_FAILED'))
-		.mockResolvedValue(undefined);
+		.mockResolvedValue(42);
 	const page = await mountSettings();
 	expect(page.get('h2').text()).toBe('Windows Hello');
 	expect(page.find('[data-testid="biometric-confirm"]').exists()).toBe(false);
@@ -321,7 +341,14 @@ test('settings: switching on asks for the master password, checks it, then seals
 	await form.get('input').setValue('wrong');
 	await form.trigger('submit');
 	await until(() => page.find('[data-testid="biometric-error"]').exists());
-	expect(unlock).toHaveBeenLastCalledWith('wrong');
+	expect(keys.unlockAccount).toHaveBeenLastCalledWith(
+		'u1',
+		1,
+		'password',
+		'wrong',
+		keys.current!.wraps[0],
+		keys.current!.publicKey
+	);
 	expect(page.get('[data-testid="biometric-error"]').text()).toBe(
 		'Das Master-Passwort stimmt nicht.'
 	);
@@ -329,7 +356,10 @@ test('settings: switching on asks for the master password, checks it, then seals
 	await page.get('[data-testid="biometric-confirm"] input').setValue('right');
 	await page.get('[data-testid="biometric-confirm"]').trigger('submit');
 	await until(() => biometric.enabled);
-	expect(unlock).toHaveBeenLastCalledWith('right');
+	expect(keys.unlockAccount.mock.lastCall?.[3]).toBe('right');
+	// The checked key goes at once; the vault stayed as it was.
+	expect(keys.releaseKey).toHaveBeenCalledWith(42);
+	expect(unlock).not.toHaveBeenCalled();
 	expect(sent('biometric_enable')[0].args).toEqual({
 		server: 'https://vault.example',
 		userId: 'u1',

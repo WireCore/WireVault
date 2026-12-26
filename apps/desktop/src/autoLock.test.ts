@@ -51,13 +51,35 @@ test("Rust gets the account's minutes while unlocked and 0 while locked; a chang
 	await nextTick();
 	expect(sent()).toEqual([0, 15, 5, 0]);
 
-	// Another account (locked in between) brings its own value.
+	// Another account (locked in between: 0 again) brings its own value.
 	vault.status = 'locked';
 	Object.assign(session, b);
 	await nextTick();
 	vault.status = 'unlocked';
 	await nextTick();
-	expect(sent()).toEqual([0, 15, 5, 0, 30]);
+	expect(sent()).toEqual([0, 15, 5, 0, 0, 30]);
+});
+
+test('only the unlock itself tells Rust to start its idle clock anew', async () => {
+	setAutoLockMinutes(a, 0);
+	const vault = useVaultStore();
+	scope.run(() => startAutoLock());
+	await nextTick();
+	const unlocks = () =>
+		calls
+			.filter((c) => c.cmd === 'auto_lock')
+			.map((c) => (c.args as { unlock?: boolean }).unlock ?? false);
+	// "Only on quit" sends 0 locked and unlocked: the unlock still counts.
+	vault.status = 'unlocked';
+	await nextTick();
+	setAutoLockMinutes(a, 10);
+	await nextTick();
+	vault.status = 'locked';
+	await nextTick();
+	vault.status = 'unlocked';
+	await nextTick();
+	expect(sent()).toEqual([0, 0, 10, 0, 10]);
+	expect(unlocks()).toEqual([false, true, false, false, true]);
 });
 
 test('every use of the app reaches Rust (the measure where the system tells no idle time)', async () => {
