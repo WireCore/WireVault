@@ -130,14 +130,40 @@ export function webLink(field: FieldJs): string | null {
 	}
 }
 
+/// The scripts a host label may be written in, each alone (Japanese and
+/// Korean mix Han with their own letters); ASCII digits and `-` go with any.
+const SCRIPTS = [
+	/^[\p{sc=Latin}0-9-]+$/u,
+	/^[\p{sc=Greek}0-9-]+$/u,
+	/^[\p{sc=Cyrillic}0-9-]+$/u,
+	/^[\p{sc=Arabic}0-9-]+$/u,
+	/^[\p{sc=Hebrew}0-9-]+$/u,
+	/^[\p{sc=Thai}0-9-]+$/u,
+	/^[\p{sc=Devanagari}0-9-]+$/u,
+	/^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\u30fc0-9-]+$/u,
+	/^[\p{sc=Han}\p{sc=Hangul}0-9-]+$/u,
+];
+
+/// A host in Unicode only when every label stays in one script, else in its
+/// `xn--` form: "аpple.com" with a Cyrillic "а" must not pass for the real
+/// site.
+function shownHost(hostname: string): string {
+	const unicode = punycode.toUnicode(hostname);
+	return unicode
+		.split('.')
+		.every((label) => !label || SCRIPTS.some((s) => s.test(label)))
+		? unicode
+		: hostname;
+}
+
 /// What the item view shows of a field: a web link as its host (the boards'
 /// "github.com"), an IDN host in Unicode; opening and copying use the full
 /// value.
 export function shownText(field: FieldJs, locale: string): string | null {
 	const link = webLink(field);
-	return link
-		? punycode.toUnicode(new URL(link).host)
-		: plainText(field, locale);
+	if (!link) return plainText(field, locale);
+	const { hostname, port } = new URL(link);
+	return shownHost(hostname) + (port ? `:${port}` : '');
 }
 
 /// The other items a field or an SSH key points at: the item a reference

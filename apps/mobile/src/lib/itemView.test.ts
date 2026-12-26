@@ -140,6 +140,16 @@ describe('fields', () => {
 		expect(
 			shownText(f('url', 'url', 'https://bücher.example/'), 'de')
 		).toBe('bücher.example');
+		// Mixed scripts stay in punycode: a Cyrillic "а" in "apple".
+		expect(
+			shownText(f('url', 'url', 'https://xn--pple-43d.com/'), 'de')
+		).toBe('xn--pple-43d.com');
+		expect(shownText(f('url', 'url', 'https://пример.рф/'), 'de')).toBe(
+			'пример.рф'
+		);
+		expect(shownText(f('url', 'url', 'https://bücher.de/'), 'de')).toBe(
+			'bücher.de'
+		);
 	});
 });
 
