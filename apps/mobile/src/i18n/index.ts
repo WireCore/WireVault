@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { biometry } from './biometry';
 import { de } from './de';
 import { en } from './en';
 
@@ -21,9 +22,10 @@ export function setLocale(next: Locale): void {
 	listeners.forEach((listener) => listener());
 }
 
-/// The text in the current language; `{name}` is replaced from `params`.
+/// The text in the current language (iOS: Face ID, `biometry.ios.ts`);
+/// `{name}` is replaced from `params`.
 export function t(key: TextKey, params: Record<string, string> = {}): string {
-	return dictionaries[locale][key].replace(
+	return (biometry[locale][key] ?? dictionaries[locale][key]).replace(
 		/\{(\w+)\}/g,
 		(_, name: string) => params[name] ?? `{${name}}`
 	);
