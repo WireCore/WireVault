@@ -2802,7 +2802,8 @@ with `kind: 'cli'`, see [CLI sessions](#cli-sessions-5).
    app makes this call in Rust, before the server's origin enters its
    WebView's HTTP scope, and answers the waiting browser only after it (in
    German or English after `Accept-Language`).
-   `201 { token, sessionId, userId }`, once: `token` is
+   `201 { token, sessionId, userId, name, email }`, once (name and email
+   for the kinds `desktop` and `mobile`, not for `cli`): `token` is
    `<session token>.<signature>`, the form better-auth's `bearer` plugin
    accepts in `Authorization: Bearer`.
 4. An unknown, expired or already used code, or a verifier whose SHA-256 is
@@ -2838,7 +2839,7 @@ is stored with the code and taken from it at the exchange, as for the CLI.
   22 to 64, challenge exactly 43 characters of `[A-Za-z0-9_-]`) in the
   browser. On the user's click the page asks for the code and sends the
   browser to `wirevault://connect?code=…&state=…`; the app checks `state`
-  and exchanges the code with its verifier. For a code of kind `mobile` the
+  and exchanges the code with its verifier. For a code of kind `desktop` or `mobile` the
   exchange's answer adds the account's `name` and `email`:
   `201 { token, sessionId, userId, name, email }` (the app names the account
   on its unlock screen; its token cannot ask `/api/auth`).

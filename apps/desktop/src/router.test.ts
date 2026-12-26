@@ -81,6 +81,41 @@ test("the unlock screen's account name is the server's host", async () => {
 	});
 });
 
+test('the unlock row names the account, the host goes on the second line; the email stands in for a missing name', async () => {
+	router();
+	const base = {
+		state: 'connected',
+		server: 'https://vault.example:8443',
+		userId: 'u1',
+	};
+	Object.assign(session, {
+		...base,
+		name: 'Jona Beck',
+		email: 'jona@x.example',
+	});
+	await nextTick();
+	expect(useSessionStore().user).toEqual({
+		id: 'u1',
+		email: 'jona@x.example',
+		name: 'Jona Beck',
+		host: 'vault.example:8443',
+	});
+	Object.assign(session, { userId: 'u2', name: '', email: 'jona@x.example' });
+	await nextTick();
+	expect(useSessionStore().user).toMatchObject({
+		name: 'jona@x.example',
+		host: 'vault.example:8443',
+	});
+	// A record from before has neither: the host stands in as before.
+	Object.assign(session, { userId: 'u3', name: null, email: null });
+	await nextTick();
+	expect(useSessionStore().user).toEqual({
+		id: 'u3',
+		email: '',
+		name: 'vault.example:8443',
+	});
+});
+
 test("the web stores see the connected account; its instance comes from the app's server", async () => {
 	router();
 	const store = useSessionStore();

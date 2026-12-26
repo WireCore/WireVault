@@ -25,6 +25,9 @@ export type SessionUser = {
 	id: string;
 	email: string;
 	name?: string;
+	// Where the account lives, for hosts that know no more (the desktop
+	// app): the second line of the account row.
+	host?: string;
 	instanceRole?: string;
 	twoFactorEnabled?: boolean;
 };

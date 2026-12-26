@@ -5,12 +5,18 @@
 
 	// The signed-in account (avatar, name, address): the unlock and connect
 	// screens show whom they act for. Accounts are created with the address as
-	// the name, so the second line only shows when they differ.
+	// the name, so the second line only shows when they differ, or the host knows where
+	// the account lives (`host`).
 	// `card`: with a border, on the connect pages.
 	defineProps<{ card?: boolean }>();
 	const session = useSessionStore();
 	const email = computed(() => session.user?.email ?? '');
 	const name = computed(() => session.user?.name || email.value);
+	const second = computed(
+		() =>
+			session.user?.host ||
+			(name.value !== email.value ? email.value : '')
+	);
 </script>
 
 <template>
@@ -24,10 +30,10 @@
 		<div class="flex min-w-0 flex-1 flex-col">
 			<span class="truncate font-semibold" :title="name">{{ name }}</span>
 			<span
-				v-if="name !== email"
+				v-if="second"
 				class="truncate text-[13px] text-muted"
-				:title="email"
-				>{{ email }}</span
+				:title="second"
+				>{{ second }}</span
 			>
 		</div>
 		<slot />

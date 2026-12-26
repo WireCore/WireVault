@@ -78,9 +78,9 @@ export async function exchangeDesktopCode(
 		request,
 		found.kind
 	);
-	if (found.kind !== 'mobile') return session;
-	// The mobile app names the account on its unlock screen; its token
-	// cannot ask /api/auth.
+	if (found.kind === 'cli') return session;
+	// The desktop and mobile apps name the account on their unlock screens;
+	// their tokens cannot ask /api/auth.
 	const user = await prisma.user.findUniqueOrThrow({
 		where: { id: found.userId },
 		select: { name: true, email: true },
