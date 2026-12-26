@@ -371,32 +371,38 @@
 					:stale="!!group.org.orgKey?.stale"
 					class="px-2.5"
 				/>
-				<Button
-					v-for="v in group.vaults"
-					:key="v.id"
-					size="sm"
-					variant="text"
-					:leading-icon="group.org ? Vault : Lock"
-					:class="[...row(isVault(v.id)), group.org && 'ps-7']"
-					:title="v.name"
-					:data-testid="`vault-${v.id}`"
-					:aria-pressed="isVault(v.id)"
-					@click="select({ kind: 'vault', value: v.id })"
-					@dragover="over"
-					@drop="drop($event, 'vault', v.id)"
-					><span class="min-w-0 truncate"
-						>{{ v.name
-						}}<template v-if="rotating(v)">
-							(<RotationStatus
-								:id="v.id"
-								kind="vault"
-								:rotating="!!v.rotating"
-							/>)</template
-						><template v-else-if="v.keyStale">
-							({{ t('vault.rotationRecommended') }})</template
-						></span
-					></Button
-				>
+				<template v-for="v in group.vaults" :key="v.id">
+					<Button
+						size="sm"
+						variant="text"
+						:leading-icon="group.org ? Vault : Lock"
+						:class="[...row(isVault(v.id)), group.org && 'ps-7']"
+						:title="v.name"
+						:data-testid="`vault-${v.id}`"
+						:aria-pressed="isVault(v.id)"
+						@click="select({ kind: 'vault', value: v.id })"
+						@dragover="over"
+						@drop="drop($event, 'vault', v.id)"
+						><span class="min-w-0 truncate"
+							>{{ v.name
+							}}<template v-if="!rotating(v) && v.keyStale">
+								({{ t('vault.rotationRecommended') }})</template
+							></span
+						></Button
+					>
+					<!-- Its own line under the name: in the truncated name the
+					progress was cut off. -->
+					<RotationStatus
+						v-if="rotating(v)"
+						:id="v.id"
+						kind="vault"
+						:rotating="!!v.rotating"
+						:class="[
+							group.org ? 'ps-[3.25rem]' : 'ps-[2.125rem]',
+							'pe-2.5 text-xs text-muted',
+						]"
+					/>
+				</template>
 				<!-- As the server allows it: any member with a membership key,
 				once the org has keys, and not while WireCloud suspended it. -->
 				<Button
