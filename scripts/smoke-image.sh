@@ -14,7 +14,8 @@ url="mysql://wirevault:wirevault@$db:3306/wirevault"
 secret=smoke-test-secret-0123456789abcdef0123
 
 cleanup() {
-	docker rm -f "$app" "$app-nomigrate" "$db" >/dev/null 2>&1 || true
+	# -v: the database container's anonymous volume (/var/lib/mysql) goes too.
+	docker rm -fv "$app" "$app-nomigrate" "$db" >/dev/null 2>&1 || true
 	docker network rm "$net" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -155,5 +156,5 @@ until curl -fsS http://localhost:18081/health >/dev/null 2>&1; do
 done
 code=$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:18081/api/v1/instance)
 [ "$code" -ge 500 ] || fail "/api/v1/instance on an empty database returned $code, expected a 5xx"
-docker rm -f "$app-nomigrate" >/dev/null 2>&1 || true
+docker rm -fv "$app-nomigrate" >/dev/null 2>&1 || true
 echo "ok MIGRATE_ON_START=false starts, instance answers $code"
