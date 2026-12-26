@@ -57,18 +57,37 @@ pub fn forward(frame: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
 }
 
 /// Browser → app → browser, one message at a time, until the browser
-/// closes the port or the app its connection. Strictly in turn: the app
-/// answers each request in order, every extension flow waits for one answer
-/// before its next request, and on Windows the pipe is synchronous, where a
-/// read still waiting holds up any write on the same handle.
+/// closes the port or the app its connection. Strictly in turn on the app's
+/// side: the app answers each request in order, every extension flow waits
+/// for one answer before its next request, and on Windows the pipe is
+/// synchronous, where a read still waiting holds up any write on the same
+/// handle. The browser's side is read on a thread of its own, so its end is
+/// seen also while an answer is awaited (`extension.lock` waits until the
+/// vault locks): then `on_end` runs (the host exits).
 pub fn relay(
-    mut input: impl Read,
+    mut input: impl Read + Send + 'static,
     mut output: impl Write,
     mut answers: impl BufRead,
     mut requests: impl Write,
+    on_end: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {
+    let (frames, incoming) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        loop {
+            match read_frame(&mut input) {
+                Ok(Some(frame)) => {
+                    if frames.send(Ok(frame)).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => return on_end(),
+                Err(error) => return drop(frames.send(Err(error))),
+            }
+        }
+    });
     let mut line = Vec::new();
-    while let Some(frame) = read_frame(&mut input)? {
+    while let Ok(frame) = incoming.recv() {
+        let frame = frame?;
         match forward(&frame) {
             Ok(request) => {
                 requests.write_all(&request)?;
@@ -93,10 +112,11 @@ pub fn run() -> i32 {
         return 1;
     };
     let _ = relay(
-        io::stdin().lock(),
+        io::stdin(),
         io::stdout().lock(),
         io::BufReader::new(&socket),
         &socket,
+        || std::process::exit(0),
     );
     0
 }
@@ -206,6 +226,7 @@ mod tests {
             &mut output,
             io::BufReader::new(&app),
             &app,
+            || {},
         )
         .unwrap();
         (app.0.into_inner().0, frames(&output))
@@ -282,7 +303,16 @@ mod tests {
         input.extend(vec![b' '; MAX_LINE + 1]);
         let mut output = Vec::new();
         let mut socket = Vec::new();
-        assert!(relay(Cursor::new(input), &mut output, &b""[..], &mut socket).is_err());
+        assert!(
+            relay(
+                Cursor::new(input),
+                &mut output,
+                &b""[..],
+                &mut socket,
+                || {}
+            )
+            .is_err()
+        );
         assert!(socket.is_empty());
         assert!(output.is_empty());
     }
@@ -299,6 +329,7 @@ mod tests {
             &mut output,
             answers.as_bytes(),
             &mut socket,
+            || {},
         )
         .unwrap();
         assert_eq!(
@@ -310,6 +341,65 @@ mod tests {
         );
         // The third went out, found the app gone, and the relay ended.
         assert_eq!(String::from_utf8(socket).unwrap().lines().count(), 3);
+    }
+
+    /// Bytes as they arrive on a pipe: blocks until the next chunk; the
+    /// sender gone is the end.
+    struct Pipe(std::sync::mpsc::Receiver<Vec<u8>>, Vec<u8>);
+
+    impl Read for Pipe {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.1.is_empty() {
+                match self.0.recv() {
+                    Ok(chunk) => self.1 = chunk,
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = buf.len().min(self.1.len());
+            buf[..n].copy_from_slice(&self.1[..n]);
+            self.1.drain(..n);
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn the_browser_closing_during_a_long_wait_ends_the_relay() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let (browser, input) = channel();
+        // The app never answers `extension.lock` (the vault stays open).
+        let (_app, answers) = channel::<Vec<u8>>();
+        let (ended, end) = channel();
+        let (sent, requests) = channel();
+        struct Requests(std::sync::mpsc::Sender<Vec<u8>>);
+        impl Write for Requests {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let _ = self.0.send(buf.to_vec());
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        std::thread::spawn(move || {
+            relay(
+                Pipe(input, Vec::new()),
+                io::sink(),
+                io::BufReader::new(Pipe(answers, Vec::new())),
+                Requests(sent),
+                move || ended.send(()).unwrap(),
+            )
+        });
+        browser
+            .send(frame(&json!({ "v": 1, "id": 1, "op": "extension.lock" })))
+            .unwrap();
+        // The lock is out and waits for its answer.
+        requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(end.recv_timeout(Duration::from_millis(200)).is_err());
+        // The browser closes the port (the extension locked or went away).
+        drop(browser);
+        end.recv_timeout(Duration::from_secs(5))
+            .expect("the end is seen while waiting");
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! Auto-lock: the decision when to lock lives here.
 //!
 //! The frontend sends the connected account's minutes while the vault is
-//! unlocked and 0 otherwise (`auto_lock`), and every use of the app
-//! (`auto_lock_activity`). A tick compares the idle time with the minutes
+//! unlocked and 0 otherwise (`auto_lock`, with `unlock: true` when the vault
+//! just opened: the idle clock starts anew and a lock still pending from
+//! before is dropped), and every use of the app (`auto_lock_activity`). A tick compares the idle time with the minutes
 //! and sends `vault://lock`; so does a system lock or suspend
 //! (`lockwatch.rs`), unless the setting is "only when the app quits", and the
 //! tray's "Sperren". A lock stays pending, and every tick sends it again,
@@ -53,6 +54,13 @@ impl AutoLock {
         limit.after = (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60));
         limit.used = now;
         limit.pending &= minutes > 0;
+    }
+
+    /// The vault just opened: the idle clock starts now, and a lock still
+    /// pending from before (an unconfirmed one) no longer counts.
+    pub fn unlocked(&self, minutes: u32, now: SystemTime) {
+        self.set(minutes, now);
+        self.limit().pending = false;
     }
 
     pub fn used(&self, now: SystemTime) {
@@ -106,8 +114,12 @@ impl AutoLock {
 }
 
 #[tauri::command]
-pub fn auto_lock(auto_lock: State<'_, AutoLock>, minutes: u32) {
-    auto_lock.set(minutes, SystemTime::now());
+pub fn auto_lock(auto_lock: State<'_, AutoLock>, minutes: u32, unlock: Option<bool>) {
+    if unlock == Some(true) {
+        auto_lock.unlocked(minutes, SystemTime::now());
+    } else {
+        auto_lock.set(minutes, SystemTime::now());
+    }
 }
 
 /// Whether a lock waits for the frontend (asked when the window shows).
@@ -136,12 +148,15 @@ pub fn start(app: &AppHandle) {
             }
         }
     });
-    let watching = app.clone();
-    lockwatch::start(move || {
-        if watching.state::<AutoLock>().system_locked() {
-            let _ = watching.emit(EVENT_LOCK, ());
-        }
-    });
+    let (watching, confirming) = (app.clone(), app.clone());
+    lockwatch::start(
+        move || {
+            if watching.state::<AutoLock>().system_locked() {
+                let _ = watching.emit(EVENT_LOCK, ());
+            }
+        },
+        move || !confirming.state::<AutoLock>().pending(),
+    );
 }
 
 /// How long ago the last input on the computer was (keyboard and mouse of
@@ -263,6 +278,23 @@ mod tests {
         assert!(!auto_lock.system_locked());
         assert!(!auto_lock.pending());
         assert!(!AutoLock::default().system_locked());
+    }
+
+    #[test]
+    fn unlocking_starts_the_idle_clock_anew_and_drops_an_old_lock() {
+        let (auto_lock, start) = unlocked(5);
+        // A lock went out whose confirmation never arrived (a lost ack, a
+        // lock that ran while the frontend locked anyway).
+        assert!(auto_lock.due(start + 5 * MIN, None));
+        // The vault opens again, also after the computer was idle long.
+        auto_lock.unlocked(5, start + 60 * MIN);
+        assert!(!auto_lock.pending());
+        assert!(!auto_lock.due(start + 60 * MIN, Some(120 * MIN)));
+        assert!(!auto_lock.due(start + 64 * MIN, None));
+        assert!(auto_lock.due(start + 65 * MIN, None));
+        // A settings change while unlocked still keeps a pending lock.
+        auto_lock.set(10, start + 66 * MIN);
+        assert!(auto_lock.pending());
     }
 
     #[test]

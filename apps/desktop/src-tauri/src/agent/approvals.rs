@@ -4,7 +4,8 @@
 //! - Locked (nothing offered): the window comes forward; unlocked within
 //!   [`WAIT`] of the request's arrival it goes on, else FAILURE. A list
 //!   request waits the same way and is empty after it.
-//! - Dialogs come one after another in arrival order ([`Queue`]). A request
+//! - Dialogs come one after another in arrival order (the app's one queue,
+//!   shared with the local socket). A request
 //!   that did not get its turn within [`WAIT`] of arriving fails without a
 //!   dialog.
 //! - A dialog without an answer for [`WAIT`] counts as refused.
@@ -19,7 +20,7 @@ use wirevault_core::ssh::{agent_sign, agent_verify};
 
 use std::sync::Arc;
 
-use super::{Agent, Key, Request};
+use super::{Agent, Key, Request, Via};
 use crate::listen::Peer;
 
 pub const WAIT: Duration = Duration::from_secs(60);
@@ -58,7 +59,7 @@ pub async fn sign(
     agent: &Agent,
     frontend: &dyn Frontend,
     process: &Peer,
-    host: Option<String>,
+    via: Via,
     blob: &[u8],
     data: &[u8],
     flags: u32,
@@ -78,7 +79,8 @@ pub async fn sign(
         item_id: key.item_id.clone(),
         field_id: key.field_id.clone(),
         process: process.clone(),
-        host,
+        host: via.host,
+        forwarded: via.forwarded,
     });
     let private = timeout(WAIT, &mut answer.0).await.ok()?.ok()??;
     let signature = agent_sign(&private, data, flags).ok()?;
@@ -169,9 +171,18 @@ pub(crate) mod tests {
 
     fn request(agent: &Arc<Agent>, fake: &Arc<Fake>, key: &str, data: &[u8]) -> Task {
         let (agent, fake, blob, data) = (agent.clone(), fake.clone(), blob(key), data.to_vec());
-        tokio::spawn(
-            async move { sign(&agent, &*fake, &Peer::default(), None, &blob, &data, 0).await },
-        )
+        tokio::spawn(async move {
+            sign(
+                &agent,
+                &*fake,
+                &Peer::default(),
+                Via::default(),
+                &blob,
+                &data,
+                0,
+            )
+            .await
+        })
     }
 
     /// Lets every task run as far as it can (time is paused).

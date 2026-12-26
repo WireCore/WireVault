@@ -24,7 +24,13 @@
 //! the account key was renewed, and the wrap goes (`changed`). Errors:
 //! `canceled` (the user closed the Hello prompt; not counted), `failed`,
 //! `removed` (the wrap is gone: the third failed unseal, or the Hello key is
-//! missing), `changed`, `none`, `unavailable`, `storage`.
+//! missing), `changed`, `broken` (the wrap file does not read: it is deleted
+//! with the Hello key, so Hello can be set up anew), `none`, `unavailable`,
+//! `storage`.
+//!
+//! The wrap is written to a temporary file, flushed to disk with its folder
+//! and renamed over the old one: a crash leaves the old wrap or the new
+//! one, never half of one.
 
 #[cfg(windows)]
 mod windows;
@@ -103,25 +109,70 @@ impl Store {
             .join(format!("{}.json", account_id(origin, user_id)))
     }
 
-    fn load(&self, origin: &str, user_id: &str) -> Option<Wrap> {
-        let text = std::fs::read(self.path(origin, user_id)).ok()?;
-        serde_json::from_slice(&text).ok()
+    /// `None`: no wrap; `broken`: a file that does not read as one.
+    fn load(&self, origin: &str, user_id: &str) -> Result<Option<Wrap>, &'static str> {
+        match std::fs::read(self.path(origin, user_id)) {
+            Ok(text) => serde_json::from_slice(&text)
+                .map(Some)
+                .map_err(|_| "broken"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("broken"),
+        }
     }
 
-    /// Atomically: a temporary file, then renamed over the old one.
+    /// Atomically and durably: a temporary file flushed to disk, renamed
+    /// over the old one, and the rename flushed with the folder.
     fn save(&self, origin: &str, user_id: &str, wrap: &Wrap) -> Result<(), &'static str> {
+        use std::io::Write;
         let path = self.path(origin, user_id);
         let temp = path.with_extension("tmp");
         let text = serde_json::to_vec(wrap).map_err(|_| "storage")?;
         std::fs::create_dir_all(&self.dir)
-            .and_then(|()| std::fs::write(&temp, text))
-            .and_then(|()| std::fs::rename(&temp, &path))
+            .and_then(|()| {
+                let mut file = std::fs::File::create(&temp)?;
+                file.write_all(&text)?;
+                file.sync_all()
+            })
+            .and_then(|()| replace(&temp, &path, &self.dir))
             .map_err(|_| "storage")
     }
 
+    /// A wrap file is there, readable or not: a broken one shows the
+    /// button, and unlocking says what is wrong.
     pub fn exists(&self, origin: &str, user_id: &str) -> bool {
-        self.load(origin, user_id).is_some()
+        self.path(origin, user_id).exists()
     }
+}
+
+/// Renames `temp` over `path` and flushes the rename to disk: the folder's
+/// fsync on Unix, a write-through move on Windows (which cannot open a
+/// folder for that).
+#[cfg(not(windows))]
+fn replace(temp: &Path, path: &Path, dir: &Path) -> std::io::Result<()> {
+    std::fs::rename(temp, path)?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
+#[cfg(windows)]
+fn replace(temp: &Path, path: &Path, _dir: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
+    let (from, to) = (wide(temp), wide(path));
+    // SAFETY: both are NUL-terminated wide strings that outlive the call.
+    let moved = unsafe {
+        MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if moved == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Deletes the wrap and the Hello key; a Hello key that is already gone, or
@@ -177,7 +228,15 @@ pub fn unlock(
     user_id: &str,
     stamp: &str,
 ) -> Result<Secret32, &'static str> {
-    let mut wrap = store.load(origin, user_id).ok_or("none")?;
+    let mut wrap = match store.load(origin, user_id) {
+        Ok(Some(wrap)) => wrap,
+        Ok(None) => return Err("none"),
+        // It can never open: gone, so Hello can be set up anew.
+        Err(broken) => {
+            disable(hello, store, origin, user_id)?;
+            return Err(broken);
+        }
+    };
     if wrap.stamp != stamp {
         disable(hello, store, origin, user_id)?;
         return Err("changed");
@@ -397,7 +456,7 @@ mod tests {
 
     /// Breaks the stored envelope: the signature is right, the unseal fails.
     fn tamper(store: &Store, user: &str) {
-        let mut wrap = store.load(ORIGIN, user).unwrap();
+        let mut wrap = store.load(ORIGIN, user).unwrap().unwrap();
         let other: Secret32 = Zeroizing::new([9u8; 32]);
         wrap.envelope = seal_biometric(&other, &[0; 256], ORIGIN, user).unwrap();
         store.save(ORIGIN, user, &wrap).unwrap();
@@ -520,11 +579,11 @@ mod tests {
         );
         // Two failures, then a success: the count starts again.
         let mut wrap: Wrap = serde_json::from_slice(&good).unwrap();
-        wrap.failures = store.load(ORIGIN, "u1").unwrap().failures;
+        wrap.failures = store.load(ORIGIN, "u1").unwrap().unwrap().failures;
         assert_eq!(wrap.failures, 2);
         store.save(ORIGIN, "u1", &wrap).unwrap();
         assert_eq!(*unlock(&hello, &store, ORIGIN, "u1", "s1").unwrap(), *key);
-        assert_eq!(store.load(ORIGIN, "u1").unwrap().failures, 0);
+        assert_eq!(store.load(ORIGIN, "u1").unwrap().unwrap().failures, 0);
         tamper(&store, "u1");
         assert_eq!(
             unlock(&hello, &store, ORIGIN, "u1", "s1").err(),
@@ -553,7 +612,7 @@ mod tests {
                 Some("canceled")
             );
         }
-        assert_eq!(store.load(ORIGIN, "u1").unwrap().failures, 0);
+        assert_eq!(store.load(ORIGIN, "u1").unwrap().unwrap().failures, 0);
         assert_eq!(*unlock(&hello, &store, ORIGIN, "u1", "s1").unwrap(), *key);
     }
 
@@ -567,6 +626,48 @@ mod tests {
             Some("removed")
         );
         assert!(!store.exists(ORIGIN, "u1"));
+    }
+
+    #[test]
+    fn a_broken_wrap_file_is_an_error_and_goes_with_its_hello_key() {
+        for content in [&b"{ not json"[..], b"", br#"{"stamp":"s1"}"#] {
+            let (hello, store) = (FakeHello::default(), temp_store());
+            enabled(&hello, &store, "u1");
+            std::fs::write(store.path(ORIGIN, "u1"), content).unwrap();
+            // Not "none": the button shows, and unlocking says why.
+            assert!(store.exists(ORIGIN, "u1"));
+            assert_eq!(
+                unlock(&hello, &store, ORIGIN, "u1", "s1").err(),
+                Some("broken")
+            );
+            assert_eq!(hello.prompts.get(), 1, "no prompt for it");
+            assert!(!store.exists(ORIGIN, "u1"));
+            assert!(hello.keys.borrow().is_empty());
+            // Set up anew, it unlocks again.
+            let key = enabled(&hello, &store, "u1");
+            assert_eq!(*unlock(&hello, &store, ORIGIN, "u1", "s1").unwrap(), *key);
+        }
+        // No file at all is still "none".
+        let (hello, store) = (FakeHello::default(), temp_store());
+        assert_eq!(
+            unlock(&hello, &store, ORIGIN, "u1", "s1").err(),
+            Some("none")
+        );
+    }
+
+    #[test]
+    fn a_saved_wrap_replaces_the_old_one_and_leaves_no_temporary_file() {
+        let (hello, store) = (FakeHello::default(), temp_store());
+        enabled(&hello, &store, "u1");
+        let mut wrap = store.load(ORIGIN, "u1").unwrap().unwrap();
+        wrap.failures = 2;
+        store.save(ORIGIN, "u1", &wrap).unwrap();
+        assert_eq!(store.load(ORIGIN, "u1").unwrap().unwrap().failures, 2);
+        let names: Vec<_> = std::fs::read_dir(&store.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, [format!("{}.json", account_id(ORIGIN, "u1"))]);
     }
 
     #[test]
