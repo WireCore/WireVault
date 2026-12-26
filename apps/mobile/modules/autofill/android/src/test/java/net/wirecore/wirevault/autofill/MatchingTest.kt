@@ -70,4 +70,25 @@ class MatchingTest {
     assertEquals("com.evil.app", Matching.appName("  ", "com.evil.app"))
     assertEquals("com.evil.app", Matching.appName("com.evil.app", "com.evil.app"))
   }
+
+  @Test
+  fun aCraftedLabelCannotPushThePackageAway() {
+    // Line breaks: the real package stays on the same line.
+    assertEquals(
+      "Chrome (com.android.chrome) (com.evil.app)",
+      Matching.appName("Chrome (com.android.chrome)\n\n\n", "com.evil.app"),
+    )
+    assertEquals("Bank App (com.evil.app)", Matching.appName("Bank\r\n\tApp\u2028", "com.evil.app"))
+    // Bidi override and isolate: gone, nothing reorders the package.
+    assertEquals("Chrome (com.evil.app)", Matching.appName("\u202EChrome\u2066\u2069\u202C", "com.evil.app"))
+    // Zero-width characters only: no label left, the package alone.
+    assertEquals("com.evil.app", Matching.appName("\u200B\u200C\u200D\uFEFF", "com.evil.app"))
+    assertEquals("Chrome (com.evil.app)", Matching.appName("Chr\u200Bome", "com.evil.app"))
+    // Over-long: 40 characters with the ellipsis.
+    val long = Matching.appName("A".repeat(100), "com.evil.app")
+    assertEquals("A".repeat(39) + "… (com.evil.app)", long)
+    assertEquals(40, Matching.safeLabel("€".repeat(41)).length)
+    // Code points, not chars: an emoji is not cut in half.
+    assertEquals("\uD83D\uDE00".repeat(39) + "…", Matching.safeLabel("\uD83D\uDE00".repeat(41)))
+  }
 }

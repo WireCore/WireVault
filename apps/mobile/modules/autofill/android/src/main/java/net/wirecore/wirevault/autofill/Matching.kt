@@ -110,13 +110,35 @@ object Matching {
     }
   }
 
-  /// The requesting app as the sheet names it ("Anfrage von …"): its label
-  /// together with its package name, as any app may call itself "Chrome";
-  /// the package alone without a label.
+  private const val MAX_LABEL = 40
+
+  /// The requesting app as the sheet names it ("Anfrage von …", the title):
+  /// its label together with its package name, as any app may call itself
+  /// "Chrome"; the package alone without a label.
   fun appName(label: String?, packageName: String): String {
-    val name = label?.trim().orEmpty()
+    val name = safeLabel(label)
     return if (name.isEmpty() || name == packageName) packageName else "$name ($packageName)"
   }
+
+  /// The app's own label made safe to show: no control or format characters
+  /// (line breaks, bidi overrides and isolates, zero-width characters), runs
+  /// of white space as one space, at most MAX_LABEL characters, so the
+  /// package name always follows on the same line in its place.
+  fun safeLabel(label: String?): String {
+    val text = StringBuilder()
+    label.orEmpty().codePoints().forEach { c ->
+      when {
+        Character.isWhitespace(c) || Character.isSpaceChar(c) -> text.append(' ')
+        Character.getType(c).toByte() in hidden -> {}
+        else -> text.appendCodePoint(c)
+      }
+    }
+    val name = text.trim().replace(Regex(" +"), " ")
+    if (name.codePointCount(0, name.length) <= MAX_LABEL) return name
+    return name.substring(0, name.offsetByCodePoints(0, MAX_LABEL - 1)).trimEnd() + "…"
+  }
+
+  private val hidden = setOf(Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.UNASSIGNED)
 
   /// A signing certificate's SHA-256 as the list writes it (AA:BB:…).
   fun fingerprint(certificate: ByteArray) =

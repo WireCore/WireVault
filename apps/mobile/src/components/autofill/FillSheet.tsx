@@ -28,6 +28,7 @@ import {
 	fillOf,
 	matchesFor,
 	requester,
+	sheetSite,
 	targetOf,
 	urlsOf,
 	type FillRequest,
@@ -43,8 +44,8 @@ import { useColor } from '../ui/useColor';
 import { ItemTile } from '../vault/ItemTile';
 
 export type SheetProps = FillRequest & {
-	label?: string | null;
-	// Label and package (Matching.appName), for "Anfrage von …".
+	// Safe label and package (Matching.appName), for the title of an app and
+	// "Anfrage von …".
 	appName?: string | null;
 	// On the passkeys' privileged list (the service checked its signing key).
 	knownBrowser?: boolean;
@@ -55,7 +56,7 @@ export type SheetProps = FillRequest & {
 /// login's TOTP code for 30 seconds). "Suchen" filters the list; for an app
 /// without a match it searches every login not vetoed by a "never" URL (the
 /// user is asked instead of a fill). "Neu anlegen" opens M-Neu in the app with the site.
-export function FillSheet({ label, ...request }: SheetProps) {
+export function FillSheet(request: SheetProps) {
 	useLocale();
 	const { bottom } = useSafeAreaInsets();
 	const items = useItemsStore();
@@ -100,8 +101,7 @@ export function FillSheet({ label, ...request }: SheetProps) {
 	const recent = matches.find((e) => items.metas.get(e.id)?.lastUsedAt)?.id;
 
 	if (!target) return null;
-	const site =
-		target.kind === 'web' ? target.host : (label ?? target.package);
+	const site = sheetSite(target, request);
 	const from = requester(target, request);
 
 	async function pick(entry: DecryptedItem) {

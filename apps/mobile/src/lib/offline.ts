@@ -57,17 +57,24 @@ const TIMEOUT_MS = 30_000;
 /// where the browser's throws a `TypeError`; the client and the copy treat
 /// only that as offline (as the desktop app's `typeErrors`). No answer
 /// within `TIMEOUT_MS` is offline too ("Der Server ist gerade nicht
-/// erreichbar."); the caller's own abort stays an abort.
+/// erreichbar."), but only for a request without a body or with a text
+/// (JSON) one: an upload (a Blob, a stream, form data, bytes) may take
+/// longer on a slow line. The caller's own abort stays an abort and still
+/// stops the answer's body after the headers.
 const send: typeof fetch = async (input, init) => {
 	const own = init?.signal;
 	const timer = new AbortController();
 	const follow = () => timer.abort(own?.reason);
 	if (own?.aborted) follow();
 	own?.addEventListener('abort', follow);
-	const stop = setTimeout(() => timer.abort(), TIMEOUT_MS);
+	const timed = init?.body == null || typeof init.body === 'string';
+	const stop = timed
+		? setTimeout(() => timer.abort(), TIMEOUT_MS)
+		: undefined;
 	try {
 		return await fetch(input, { ...init, signal: timer.signal });
 	} catch (error) {
+		own?.removeEventListener('abort', follow);
 		if (own?.aborted) throw error;
 		if (timer.signal.aborted)
 			throw new TypeError('no answer within 30 s', { cause: error });
@@ -75,7 +82,6 @@ const send: typeof fetch = async (input, init) => {
 		throw new TypeError((error as Error).message, { cause: error });
 	} finally {
 		clearTimeout(stop);
-		own?.removeEventListener('abort', follow);
 	}
 };
 

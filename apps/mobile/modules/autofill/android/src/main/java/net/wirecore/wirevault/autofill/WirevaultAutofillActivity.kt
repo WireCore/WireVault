@@ -44,7 +44,6 @@ class WirevaultAutofillActivity : ReactActivity() {
         putString("package", request.packageName)
         putBoolean("browser", request.browser)
         putBoolean("knownBrowser", intent.getBooleanExtra(KNOWN_BROWSER, false))
-        putString("label", intent.getStringExtra(LABEL))
         putString("appName", Matching.appName(intent.getStringExtra(LABEL), request.packageName))
       }
     }

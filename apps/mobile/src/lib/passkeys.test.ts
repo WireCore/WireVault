@@ -273,6 +273,7 @@ describe('a question while the app is in the background', () => {
 	test('a failed lock check locks and answers nothing', async () => {
 		startPasskeys();
 		native.answer.mockClear();
+		locking.lockVault.mockClear();
 		locking.lockIfDue.mockRejectedValueOnce(new Error('store'));
 		native.listener!(query);
 		await settle();

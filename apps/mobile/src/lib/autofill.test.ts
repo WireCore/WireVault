@@ -7,6 +7,7 @@ import {
 	fillOf,
 	matchesFor,
 	requester,
+	sheetSite,
 	targetOf,
 	type FillRequest,
 	type UrlField,
@@ -140,6 +141,22 @@ test('the sheet names an app that reports a web domain with its package; a known
 		appName: 'X (com.x)',
 	};
 	expect(requester(targetOf(plain)!, plain)).toBeNull();
+});
+
+test('the title names a site by its host, an app by its name with the package', () => {
+	const web = targetOf({
+		webDomain: 'bank.example',
+		package: 'com.evil.app',
+		browser: true,
+	})!;
+	expect(sheetSite(web, { appName: 'Bank (com.evil.app)' })).toBe(
+		'bank.example'
+	);
+	const app = targetOf({ package: 'com.evil.app', browser: false })!;
+	expect(sheetSite(app, { appName: 'Meine Bank (com.evil.app)' })).toBe(
+		'Meine Bank (com.evil.app)'
+	);
+	expect(sheetSite(app, {})).toBe('com.evil.app');
 });
 
 test('filling takes user name, password and the TOTP secret by role', () => {
