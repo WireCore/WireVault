@@ -5,6 +5,7 @@ import {
 	GUEST,
 	backToVault,
 	begin,
+	boardShot,
 	createOrg,
 	invite,
 	join,
@@ -210,6 +211,7 @@ test('A removes C from the team: C loses access at once, B rotates while A is bl
 		{ timeout: 30_000 }
 	);
 	await shot(b, 'rotation-running');
+	await boardShot(b, 'Rotation');
 	await expect(
 		group(b).getByRole('button', { name: VAULT, exact: true })
 	).toBeVisible({ timeout: 60_000 });

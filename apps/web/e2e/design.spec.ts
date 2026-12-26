@@ -343,6 +343,41 @@ test('new entries, the editor, history and the key export', async () => {
 	await vaultLoaded(page);
 });
 
+// Two tabs change the same field of an entry: the later save merges, keeps
+// its own value and names the field in a toast.
+test('an entry changed in two tabs at once', async () => {
+	const other = await context.newPage();
+	await other.goto('/');
+	await other
+		.getByLabel('Master-Passwort', { exact: true })
+		.fill(MASTER_PASSWORD);
+	await other.getByRole('button', { name: 'Entsperren' }).click();
+	await vaultLoaded(other);
+	for (const tab of [page, other]) {
+		await tab
+			.getByTestId('item-title')
+			.getByText('Nextcloud alt', { exact: true })
+			.click();
+		await tab.getByTestId('edit').click();
+	}
+	await other.getByTestId('value-username').fill('jona.alt');
+	await other.getByTestId('save').click();
+	await expect(other.getByTestId('item-detail')).toBeVisible();
+	await other.close();
+	await page.getByTestId('value-username').fill('jona.beck');
+	await page.getByTestId('save').click();
+	const merged = page.getByRole('status', {
+		name: 'Änderungen zusammengeführt',
+	});
+	await expect(merged).toBeVisible();
+	await boardShot('Konflikt');
+	// Closed, so it stays out of the next photos.
+	await merged.getByRole('button', { name: 'Schließen' }).click();
+	await expect(merged).toHaveCount(0);
+	await navLink('Alle Einträge').click();
+	await vaultLoaded(page);
+});
+
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- a key this test made
 const readTmp = (path: string) => readFileSync(path, 'utf8');
 
@@ -889,9 +924,6 @@ test('signed in: connect pages, recovery, two-factor setup', async () => {
 	await boardShot('Desktop-bestaetigen');
 	await page.unroute('**/api/v1/desktop/codes');
 
-	await page.goto('/recover');
-	await ready();
-	await boardShot('Wiederherstellen');
 	await page.goto('/recovery-wait');
 	await ready();
 	await boardShot('Wiederherstellen-warten');

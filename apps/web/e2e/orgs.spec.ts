@@ -8,6 +8,7 @@ import {
 	MASTER_PASSWORD,
 	backToVault,
 	begin,
+	boardShot,
 	list,
 	newItem,
 	openOrg,
@@ -176,6 +177,7 @@ test('A creates an org vault with an item and gives B read; B sees the item and 
 	await expect(b.getByTestId('item-more')).toHaveCount(0);
 	await expect(b.getByTestId('vault-share')).toHaveCount(0);
 	await shot(b, 'org-read-only');
+	await boardShot(b, 'Nur-lesen');
 });
 
 test('A promotes B to admin: B waits until A syncs, then sees every org vault; the audit log shows orgkey.grant', async () => {

@@ -24,6 +24,7 @@ import {
 	MASTER_PASSWORD,
 	NEW_MASTER_PASSWORD,
 	begin,
+	boardShot,
 	createOrg,
 	invite,
 	join,
@@ -361,6 +362,11 @@ test('B with a private item in a folder forgets the master password and asks the
 
 	await b.goto(`${MAIL_SERVER}/unlock`);
 	await b.getByRole('link', { name: /Use a recovery code/ }).click();
+	// The switch shows once the orgs that can recover B are known.
+	await expect(
+		b.getByRole('button', { name: 'Through an organisation' })
+	).toBeVisible();
+	await boardShot(b, 'Wiederherstellen');
 	await b.getByRole('button', { name: 'Through an organisation' }).click();
 	await expect(b.getByTestId('recovery-choice')).toContainText(ORG);
 	await b.getByLabel('New master password').fill(NEW_MASTER_PASSWORD);
@@ -405,6 +411,7 @@ test('A approves after comparing the fingerprint; B unlocks with the new passwor
 	await expect(request).toContainText(GUEST);
 	await expect(request.getByTestId('fingerprint')).toHaveText(fingerprintB);
 	await shot(a, 'recovery-request');
+	await boardShot(a, 'Recovery-pruefen');
 	await request.getByRole('button', { name: 'Approve' }).click();
 	await a
 		.getByRole('alertdialog')
@@ -424,6 +431,7 @@ test('A approves after comparing the fingerprint; B unlocks with the new passwor
 	);
 	await expect(row(b, PRIVATE_ITEM)).toHaveCount(0);
 	await shot(b, 'locked-vaults');
+	await boardShot(b, 'Gesperrte-Daten');
 });
 
 test('B restores with an old recovery code: the private vault, its item and the folder are back, the sealed key is gone', async () => {
