@@ -23,8 +23,12 @@ command-line file `/data/local/tmp/chrome-command-line`, Chrome as the
 debug app; the flag `#enable-autofill-virtual-view-structure` itself left
 the connect flows' custom tabs without accessibility tree), and
 `autofill/chrome.yaml` picks "Autofill using another service" in Chrome's
-settings. `run.sh` turns WireVault's service off before the flows (they
-choose it themselves) and afterwards, also when cut off, puts back what was
+settings. The suggestion "WireVault" under a field is tapped by its place on
+the screen (`autofill/steps/suggestion.yaml`, 23 % and 57 % of the
+1280 × 2856 emulator): the system's list is not in the view hierarchy
+Maestro reads, so another screen size needs new numbers (accepted).
+`run.sh` turns WireVault's service off before the flows (they choose it
+themselves) and afterwards, also when cut off, puts back what was
 there before: the autofill service, the credential providers, Chrome's own
 command-line file (kept aside meanwhile) and debug app. WSL's interop drops
 adb calls at times (`UtilAcceptVsock … accept4 failed`), so these calls are
