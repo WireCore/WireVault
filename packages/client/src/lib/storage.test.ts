@@ -19,7 +19,9 @@ test('offline copy survives a restart over the same store', async () => {
 		vi.fn(async () => Response.json({ items: ['x'] }))
 	);
 	const url = 'http://localhost:8080/api/v1/sync';
-	await createOfflineCache(kvItem<Kept>('offline')).cachedFetch(url);
+	const first = createOfflineCache(kvItem<Kept>('offline'));
+	await first.cachedFetch(url);
+	await first.settled();
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async () => {
@@ -104,7 +106,9 @@ test('createClient({ keyValueStore }) feeds the offline cache; a new client over
 		'fetch',
 		vi.fn(async () => Response.json({ items: ['y'] }))
 	);
-	await createOfflineCache(kvItem<Kept>('offline')).cachedFetch(url);
+	const first = createOfflineCache(kvItem<Kept>('offline'));
+	await first.cachedFetch(url);
+	await first.settled();
 	expect(await keyValueKeys('off')).toEqual(['offline']);
 	// Restart: a new client, the same store.
 	createClient(config);

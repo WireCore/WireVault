@@ -30,8 +30,14 @@ const unreachable = () =>
 
 const as = (account: typeof A) =>
 	Object.assign(session, { ...account, state: 'connected' });
-const read = (account: typeof A) =>
-	offlineFetch(typeErrors(send))(account.server + SYNC);
+// The copy is written after the answer: one macrotask lets it finish.
+const read = async (account: typeof A) => {
+	const response = await offlineFetch(typeErrors(send))(
+		account.server + SYNC
+	);
+	await new Promise((done) => setTimeout(done));
+	return response;
+};
 const body = async (r: Promise<Response>) => (await r).json() as unknown;
 const stale = () => vi.setSystemTime(Date.now() + 31_000);
 

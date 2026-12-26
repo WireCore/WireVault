@@ -8,4 +8,5 @@ import { idbItem } from './idb';
 /// out of the content scripts' reach.
 export const cache = idbItem<Kept>('cache');
 
-export const { cachedFetch, isOffline, drop } = createOfflineCache(cache);
+export const { cachedFetch, isOffline, drop, settled } =
+	createOfflineCache(cache);
