@@ -48,7 +48,7 @@ jobs:
               with:
                   node-version: 26
             - run: node scripts/version.mjs check
-            # The release scripts (version, notes, updater) and their tests.
+            # The release scripts (version, notes, updater, extension sources) and their tests.
             - run: node --test scripts/*.test.mjs
 
     node:
