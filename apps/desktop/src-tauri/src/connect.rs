@@ -462,6 +462,11 @@ pub struct Session {
     token: String,
     session_id: String,
     user_id: String,
+    /// The account's name and email, for its unlock screen.
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
 }
 
 /// Exchanges the callback's code and the verifier for the app's session at
@@ -1239,7 +1244,7 @@ mod tests {
     #[test]
     fn the_exchange_posts_code_and_verifier_and_names_the_app() {
         run(async {
-            let created = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 46\r\n\r\n{\"token\":\"t.s\",\"sessionId\":\"s1\",\"userId\":\"u1\"}";
+            let created = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 83\r\n\r\n{\"token\":\"t.s\",\"sessionId\":\"s1\",\"userId\":\"u1\",\"name\":\"Alice\",\"email\":\"a@x.example\"}";
             let (server, got) = fake_server(created).await;
             let session = exchange(&server, CODE, VERIFIER, "WireVault desktop/1.0 (X11)").await;
             assert_eq!(
@@ -1248,6 +1253,8 @@ mod tests {
                     token: "t.s".into(),
                     session_id: "s1".into(),
                     user_id: "u1".into(),
+                    name: Some("Alice".into()),
+                    email: Some("a@x.example".into()),
                 })
             );
             let request = got.await.unwrap();

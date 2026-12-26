@@ -12,7 +12,14 @@ import { version } from '../package.json';
 export type Account = { server: string; userId: string };
 // `noKeystore`: storing failed. A locked keyring reads as "no entry", so
 // the next start would not know otherwise.
-type Saved = Account & { sessionId: string; noKeystore?: boolean };
+// `name` and `email` name the account on the unlock screen (not secrets;
+// the token entry never holds them). Records from before have neither.
+type Saved = Account & {
+	sessionId: string;
+	noKeystore?: boolean;
+	name?: string;
+	email?: string;
+};
 
 /// `connect_start`'s answer: the checked origin, and whether it is plain
 /// http to a private address (the view warns).
@@ -26,6 +33,8 @@ const initial = () => ({
 	server: null as string | null,
 	userId: null as string | null,
 	sessionId: null as string | null,
+	name: null as string | null,
+	email: null as string | null,
 	// The keyring is missing: connect again on every start.
 	noKeystore: false,
 	// Cleanups that failed on the last disconnect.
@@ -77,7 +86,13 @@ export const start = (server: string) =>
 	invoke<Started>('connect_start', { server });
 
 /// The app's session from Rust's exchange (`connect_wait`).
-type Created = { token: string; sessionId: string; userId: string };
+type Created = {
+	token: string;
+	sessionId: string;
+	userId: string;
+	name?: string;
+	email?: string;
+};
 
 /// Waits for the browser's callback, which Rust exchanges for the app's own
 /// session (the origin enters the HTTP scope only then), and stores its
@@ -103,6 +118,8 @@ export async function finish(server: string) {
 		userId: created.userId,
 		sessionId: created.sessionId,
 		noKeystore: !stored,
+		name: created.name,
+		email: created.email,
 	};
 	// The record names the new account together with its token, before
 	// anything asks: a restart in between never pairs the old account (its

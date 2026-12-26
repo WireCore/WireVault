@@ -27,7 +27,7 @@ const CREATED = { token: 't0ken.sig', sessionId: 's1', userId: 'u1' };
 type Calls = { cmd: string; args: Record<string, unknown> }[];
 let calls: Calls;
 // What Rust's exchange gives, or its error.
-let created: typeof CREATED | string;
+let created: (typeof CREATED & { name?: string; email?: string }) | string;
 let keyring: Map<string, string> | null;
 let fetchMock: Mock<(url: string, init?: RequestInit) => Promise<Response>>;
 
@@ -152,6 +152,38 @@ test('without a keystore nothing is stored, the app says so and connects on ever
 	await restore();
 	expect(session.state).toBe('disconnected');
 	expect(session.noKeystore).toBe(true);
+});
+
+test("the account's name and email are kept with the record, never in the keyring; an old record has neither", async () => {
+	created = { ...CREATED, name: 'Jona Beck', email: 'jona@x.example' };
+	await connect();
+	expect(
+		JSON.parse(localStorage.getItem('wirevault:connection')!)
+	).toMatchObject({
+		userId: 'u1',
+		name: 'Jona Beck',
+		email: 'jona@x.example',
+	});
+	expect([...keyring!.values()]).toEqual(['t0ken.sig']);
+	resetForTests();
+	await restore();
+	expect(session).toMatchObject({
+		name: 'Jona Beck',
+		email: 'jona@x.example',
+	});
+
+	// A record from before this change.
+	localStorage.setItem(
+		'wirevault:connection',
+		JSON.stringify({ server: SERVER, userId: 'u1', sessionId: 's1' })
+	);
+	resetForTests();
+	await restore();
+	expect(session).toMatchObject({
+		state: 'connected',
+		name: null,
+		email: null,
+	});
 });
 
 test('a stored token restores the connection on start', async () => {

@@ -383,6 +383,15 @@ step(
 			() => exists('input[type="password"]'),
 			30_000
 		);
+		// The unlock row names the account (the exchange brought it), the
+		// server's host is the second line.
+		const row = await b.execute(
+			() =>
+				document.querySelector('[data-testid="account-row"]')
+					?.textContent
+		);
+		assert.ok(row.includes(alice.email), `account name in "${row}"`);
+		assert.ok(row.includes(new URL(SERVER).host), `host in "${row}"`);
 		await shot('unlock');
 	}
 );

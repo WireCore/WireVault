@@ -20,7 +20,13 @@ beforeEach(async () => {
 	alice = await account('alice');
 });
 
-type Created = { token: string; sessionId: string; userId: string };
+type Created = {
+	token: string;
+	sessionId: string;
+	userId: string;
+	name: string;
+	email: string;
+};
 
 function pkce() {
 	const verifier = randomBytes(32).toString('base64url');
@@ -148,11 +154,19 @@ test('the exchange with the right verifier gives a bearer session that works on 
 	expect(response.statusCode).toBe(201);
 	const created = response.json<Created>();
 	expect(Object.keys(created).sort()).toEqual([
+		'email',
+		'name',
 		'sessionId',
 		'token',
 		'userId',
 	]);
 	expect(created.userId).toBe(alice.id);
+	// The app names the account on its unlock screen (its token cannot ask
+	// /api/auth).
+	const user = await prisma.user.findUniqueOrThrow({
+		where: { id: alice.id },
+	});
+	expect(created).toMatchObject({ name: user.name, email: user.email });
 
 	const row = await prisma.session.findUniqueOrThrow({
 		where: { id: created.sessionId },
