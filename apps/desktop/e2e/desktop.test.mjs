@@ -149,6 +149,12 @@ async function newItem(type, title) {
 	await click('[data-testid="new-item"]');
 	await click(`[data-testid="type-${type}"]`);
 	await until('editor', () => exists('[data-testid="title"]'));
+	// The chooser fades out over the editor: a click on the editor before it
+	// is gone lands on the chooser ("element click intercepted").
+	await until(
+		'chooser closed',
+		async () => !(await exists('[data-testid="type-chooser"]'))
+	);
 	await fill('title', title);
 }
 async function save() {
