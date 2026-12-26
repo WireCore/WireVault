@@ -166,8 +166,10 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
   }
 
-  /// The core makes the key; it waits in the Keychain until the app saves
-  /// it into a login at its next unlock, then the page gets the answer.
+  /// The core makes the key and the page gets the answer; only once the
+  /// system has completed the request does the passkey wait in the Keychain
+  /// until the app saves it into a login at its next unlock (a request that
+  /// expired keeps nothing).
   private func register(_ request: ASPasskeyCredentialRequest, _ identity: ASPasskeyCredentialIdentity) {
     model.screen = .waiting
     Task {
@@ -175,16 +177,19 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         let rpId = identity.relyingPartyIdentifier
         let made = try await Core.makePasskey(rpId: rpId)
         guard let id = Data(base64URL: made.credentialId) else { throw VaultError.failed }
-        try Vault.addPending(
-          Passkey(
-            credentialId: made.credentialId, rpId: rpId, userHandle: identity.userHandle.base64URL,
-            userName: identity.userName, userDisplayName: identity.userName,
-            privateKey: made.privateKey,
-            createdAt: ISO8601DateFormatter.wirevault.string(from: Date())))
+        let passkey = Passkey(
+          credentialId: made.credentialId, rpId: rpId, userHandle: identity.userHandle.base64URL,
+          userName: identity.userName, userDisplayName: identity.userName,
+          privateKey: made.privateKey,
+          createdAt: ISO8601DateFormatter.wirevault.string(from: Date()))
         let credential = ASPasskeyRegistrationCredential(
           relyingParty: rpId, clientDataHash: request.clientDataHash, credentialID: id,
           attestationObject: made.attestationObject)
-        extensionContext.completeRegistrationRequest(using: credential, completionHandler: nil)
+        extensionContext.completeRegistrationRequest(using: credential) { expired in
+          guard !expired else { return }
+          // The sheet is gone by now: a failed write cannot be shown.
+          try? Vault.addPending(passkey)
+        }
       } catch {
         model.screen = .note(Texts.failed)
       }
