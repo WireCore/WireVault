@@ -23,7 +23,10 @@ command-line file `/data/local/tmp/chrome-command-line`, Chrome as the
 debug app; the flag `#enable-autofill-virtual-view-structure` itself left
 the connect flows' custom tabs without accessibility tree), and
 `autofill/chrome.yaml` picks "Autofill using another service" in Chrome's
-settings. The suggestion "WireVault" under a field is tapped by its place on
+settings (Chrome 159 offers it without the feature, under "Autofill and
+passwords"; the flow takes either path, the feature stays for Chrome 133).
+A Google "Set up Quick Share" sheet that Android may lay over the app after
+a copy is closed by `vault/steps/quick-share.yaml`. The suggestion "WireVault" under a field is tapped by its place on
 the screen (`autofill/steps/suggestion.yaml`, 23 % and 57 % of the
 1280 × 2856 emulator): the system's list is not in the view hierarchy
 Maestro reads, so another screen size needs new numbers (accepted).

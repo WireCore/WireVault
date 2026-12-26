@@ -1,8 +1,10 @@
-# Chrome hands its forms to WireVault: "Autofill using another service"
-# (the setting shows with Chrome 133's feature, which run.sh switches on
-# through Chrome's command-line file; Chrome falls back to Google whenever it
-# starts without another service chosen in Android, so this follows
-# enable.yaml in every run).
+# Chrome hands its forms to WireVault: "Autofill using another service".
+# Chrome 159 has it under Settings > "Autofill and passwords" > "Autofill
+# services"; Chrome 133 showed "Autofill services" in Settings itself, with
+# the feature run.sh switches on through Chrome's command-line file. Both
+# paths work here. Chrome falls back to Google whenever it starts without
+# another service chosen in Android, so this follows enable.yaml in every
+# run.
 appId: com.android.chrome
 ---
 - launchApp
@@ -18,10 +20,19 @@ appId: com.android.chrome
           - tapOn: 'Got it'
 - tapOn:
       id: 'com.android.chrome:id/menu_button'
+# A long menu (a page open, newer Chrome) has "Settings" below its fold.
+- scrollUntilVisible:
+      element: 'Settings'
+      direction: DOWN
 - tapOn: 'Settings'
 - scrollUntilVisible:
-      element: 'Autofill services'
+      element: 'Autofill services|Autofill and passwords'
       direction: DOWN
+- runFlow:
+      when:
+          visible: 'Autofill and passwords'
+      commands:
+          - tapOn: 'Autofill and passwords'
 - tapOn: 'Autofill services'
 - tapOn: 'Autofill using another service'
 - runFlow:

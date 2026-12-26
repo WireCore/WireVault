@@ -1,6 +1,8 @@
 # M-Generator: a password with its entropy, the options, a passphrase.
 appId: net.wirecore.wirevault
 ---
+- runFlow:
+      file: steps/quick-share.yaml
 - tapOn: 'Generator'
 - extendedWaitUntil:
       visible: 'About \d+ bits of entropy'
