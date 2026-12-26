@@ -149,6 +149,19 @@ test('inputs without a <form> are grouped by nearness: a sign-in and a registrat
 		{ kind: 'register', username: 'email', newPassword: 'new' },
 	]);
 	expect(detectForms(roots())[0].repeat?.id).toBe('repeat');
+	// A whole sign-in row with an unrelated password beside it stays apart.
+	document.body.innerHTML = `
+		<div>
+			<div class="row">
+				<input id="user" autocomplete="username" />
+				<input id="pass" type="password" />
+			</div>
+			<input id="other" type="password" name="pin" />
+		</div>`;
+	expect(shapes()).toEqual([
+		{ kind: 'login', username: 'user', password: 'pass' },
+		{ kind: 'password', username: undefined, password: 'other' },
+	]);
 	// A change form without a <form> stays one.
 	document.body.innerHTML = `
 		<div>
