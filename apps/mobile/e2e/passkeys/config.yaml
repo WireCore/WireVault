@@ -7,6 +7,7 @@ executionOrder:
     flowsOrder:
         - open
         - create
+        - cancel
         - signin
         - locked
         - other

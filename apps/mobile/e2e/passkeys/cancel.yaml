@@ -1,0 +1,29 @@
+# The page registers again and the app's sheet (which now offers the login
+# "localhost" of create.yaml too) is left with "Not with WireVault": the
+# page gets NotAllowedError and nothing is saved, so signin.yaml still finds
+# only the passkey of create.yaml.
+appId: com.android.chrome
+---
+- tapOn: 'Register a passkey'
+- extendedWaitUntil:
+      visible: 'Save another way'
+      timeout: 30000
+- tapOn: 'Save another way'
+- tapOn:
+      text: 'WireVault'
+      index: 0
+- tapOn: 'Continue'
+- runFlow:
+      file: steps/unlock-if-locked.yaml
+- extendedWaitUntil:
+      visible:
+          id: passkey-sheet
+      timeout: 30000
+- assertVisible:
+      id: passkey-entry-localhost
+- tapOn:
+      id: passkey-browser
+- runFlow:
+      file: steps/status.yaml
+      env:
+          STATUS: 'error-NotAllowedError'
