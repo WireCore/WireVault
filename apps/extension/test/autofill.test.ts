@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import autofill from '../entrypoints/autofill.content';
 import type { Menu, MenuEvents } from '../entrypoints/inline-menu.content';
@@ -38,7 +38,47 @@ beforeAll(() => {
 			return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 		});
 	};
+});
+
+// Each test runs its own script instance: what the script registers on the
+// page (listeners, the mutation observer, the runtime listener) is taken
+// away again afterwards, so no test depends on the one before it.
+const undo: (() => void)[] = [];
+const track = (target: EventTarget) => {
+	// Called with the caller's `this` below, never detached.
+	// eslint-disable-next-line @typescript-eslint/unbound-method
+	const add = target.addEventListener;
+	vi.spyOn(target, 'addEventListener').mockImplementation(function (
+		this: EventTarget,
+		...args: Parameters<EventTarget['addEventListener']>
+	) {
+		undo.push(() => target.removeEventListener(args[0], args[1], args[2]));
+		return add.apply(this, args);
+	});
+};
+const Observer = MutationObserver;
+function startScript() {
+	track(window);
+	track(document);
+	globalThis.MutationObserver = class extends Observer {
+		constructor(callback: MutationCallback) {
+			super(callback);
+			undo.push(() => this.disconnect());
+		}
+	};
 	autofill.main(undefined as never);
+	globalThis.MutationObserver = Observer;
+}
+afterEach(() => {
+	vi.restoreAllMocks();
+	for (const done of undo.splice(0)) done();
+	fakeBrowser.runtime.onMessage.removeAllListeners();
+	// A timer of this instance still running reaches a cut-off script (it
+	// stops at its next message), never the next test's overlay.
+	fakeBrowser.runtime.sendMessage = () => {
+		throw new Error('Extension context invalidated.');
+	};
+	document.body.innerHTML = '';
 });
 
 let sent: { type: string; [key: string]: unknown }[];
@@ -82,6 +122,7 @@ beforeEach(() => {
 		sent.push(message);
 		return replies[message.type];
 	}) as typeof fakeBrowser.runtime.sendMessage;
+	startScript();
 });
 
 const settle = () => new Promise((done) => setTimeout(done, 350));
@@ -102,7 +143,6 @@ const SPLIT = `<form>
 	<input id="pass" type="password" data-top="3000" />
 </form>`;
 
-// First: before any overlay was loaded.
 test("only the background's yes loads the overlay: no answer or any other answer shows none", async () => {
 	await page(SPLIT);
 	for (const answer of [undefined, 1, 'true', {}]) {
@@ -112,7 +152,6 @@ test("only the background's yes loads the overlay: no answer or any other answer
 		expect(menu.show, JSON.stringify(answer)).not.toHaveBeenCalled();
 	}
 	expect(types().filter((t) => t === 'wirevault:menu')).toHaveLength(8);
-	// The yes, asked again: the next test.
 });
 
 test('a page element named wirevaultMenu is no overlay (DOM clobbering)', async () => {
@@ -312,7 +351,6 @@ test('an address form on an http page is offered, as an address', async () => {
 	});
 });
 
-// Last: the script is cut off for good.
 test('after an extension update (context invalidated) the overlay goes away and stays away', async () => {
 	await page(SPLIT);
 	await focus('user');

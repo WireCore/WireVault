@@ -136,8 +136,8 @@ test('the whole frame chain: a frame of another origin anywhere above sends the 
 		},
 	};
 	// This frame in a frame of `middle` in a page of this origin.
-	const chain = (middle: object) => {
-		const top = { ...own } as { parent?: object };
+	const chain = (middle: object, topFrame: object = own) => {
+		const top = { ...topFrame } as { parent?: object };
 		top.parent = top;
 		const parent = { ...middle, parent: top };
 		vi.spyOn(window, 'parent', 'get').mockReturnValue(
@@ -151,6 +151,9 @@ test('the whole frame chain: a frame of another origin anywhere above sends the 
 	chain(foreign);
 	expect(await reply(await call())).toEqual({ browser: true });
 	chain({ location: { origin: 'https://ads.test' } });
+	expect(await reply(await call())).toEqual({ browser: true });
+	// Only the page on top is foreign: the frames below are of this origin.
+	chain(own, { location: { origin: 'https://ads.test' } });
 	expect(await reply(await call())).toEqual({ browser: true });
 	expect(sent).toEqual([]);
 

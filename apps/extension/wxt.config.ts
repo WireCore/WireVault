@@ -48,7 +48,7 @@ const wasmUrl: Plugin = {
 // (2.5 MB) stay out of the service worker, which the browser parses on every
 // start (the popup keeps them in chunks loaded on use). WXT builds each
 // entrypoint on its own, with `import.meta.env.ENTRYPOINT` defined.
-const noStrengthInBackground = (): Plugin => {
+export const noStrengthInBackground = (): Plugin => {
 	let background = false;
 	let stubbed = false;
 	return {
