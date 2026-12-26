@@ -197,6 +197,7 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
     | `bridge` (n / ms)                                                           | 20 009 / 82.1 M                       | 20 008 / 87.8 M                           |
     | nach T2 (batch): `to-list` / PSS / load / bridge n                          | 12 728 / 269 843 / 11 859 / 47        | 16 128 / 288 077 / 11 785 / 46            |
     | nach T3 (copy after the answer): `to-list` / PSS / load / sync / copy-write | 12 997 / 279 210 / 11 982 / 694 / 277 | 17 588 / 271 782 / 12 710 / 1 059 / 3 502 |
+    | nach T4 (raw items): `to-list` / PSS / load / bridge n                      | 12 055 / 289 903 / 10 572 / 47        | 16 138 / 296 383 / 10 799 / 46            |
 
     The row "nach T2": the same setup, built with the commit "flush batched
     core requests on settled microtasks instead of a timer" (median of 3
@@ -207,6 +208,12 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
     measures the `setValue`, which no longer holds up the answer. PSS per
     run, min–max: first 259 533–299 620 kB, later 254 707–341 166 kB; the
     medians alone hide that spread.
+
+    The row "nach T4": built with the commit "keep opened items raw in the
+    store, they are replaced, never changed" on the state after T2 (T3 was
+    taken back), median of 5 each, 2026-12-27. PSS per run, min–max: first
+    267 639–305 181 kB, later 252 914–329 133 kB; within that spread the
+    PSS shows no gain, `load` is about one second shorter.
 
 ## Send, sharing, emergency access and organisations
 
