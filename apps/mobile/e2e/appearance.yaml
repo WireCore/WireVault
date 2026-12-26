@@ -1,0 +1,38 @@
+# M-14: "Appearance" changes the colours at once, without a restart. The
+# screens behind the lock are FLAG_SECURE (black screenshots), so the photo
+# is of the unlock screen after "Lock now"; then the fingerprint (run.sh
+# touches it) and back to "System".
+appId: net.wirecore.wirevault
+---
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 15000
+- tapOn: 'More'
+- tapOn:
+      id: more-settings
+- tapOn:
+      id: setting-appearance
+- tapOn:
+      id: appearance-dark
+- tapOn: 'Back'
+- tapOn:
+      id: lock-now
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 10000
+- takeScreenshot: appearance-dark
+- tapOn:
+      id: unlock-biometric
+- extendedWaitUntil:
+      visible: 'Codes'
+      timeout: 20000
+- tapOn: 'More'
+- tapOn:
+      id: more-settings
+- tapOn:
+      id: setting-appearance
+- tapOn:
+      id: appearance-system
+- tapOn: 'Back'
+- tapOn: 'Vault'
