@@ -537,6 +537,10 @@ build, x86_64 emulator). Everything below needs a person; all of iOS is in
   relying party over https (e.g. a site with a registrable-suffix rpId), and
   a phone below Android 14 (no WireVault in the provider list). The emulator
   run covers Chrome on localhost only.
+- **Autofill and passkeys in Chrome 159 by hand:** the emulator run needs
+  Chrome 133 (Chrome 159 gives Maestro no page content, see the E2E README),
+  so fill, save and a passkey's creation and sign-in in a current Chrome are
+  checked by hand.
 
 ## Merkliste
 
