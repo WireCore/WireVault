@@ -11,6 +11,7 @@ import { startIpc } from './ipc/ipcStore';
 import { startAutoLock } from './autoLock';
 import { copyThroughRust } from './clipboard';
 import { startReminders } from './reminders';
+import { startTrayTexts } from './tray';
 import { startClient } from './client';
 import { onTrayLock } from './host';
 import { offlineFetch, typeErrors } from './offline';
@@ -34,6 +35,7 @@ copyThroughRust();
 void restore().finally(() => {
 	createDesktopApp().app.mount('#app');
 	void onTrayLock();
+	startTrayTexts();
 	startAutoLock();
 	startReminders();
 	void startAgent();

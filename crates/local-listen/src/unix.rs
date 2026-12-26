@@ -14,6 +14,9 @@ use super::{MAX_CONNECTIONS, Peer, Running};
 
 pub type Stream = UnixStream;
 
+/// The wait after a failed accept (out of file handles and the like).
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
 #[derive(Debug)]
 pub enum BindError {
     /// Another process listens there (a running WireVault).
@@ -90,23 +93,39 @@ where
         }
     })?;
     let task = tokio::spawn(async move {
-        let mut connections = JoinSet::new();
-        loop {
-            let accepted = listener.accept().await;
-            while connections.try_join_next().is_some() {}
-            match accepted {
-                Ok((stream, _)) if connections.len() < MAX_CONNECTIONS => {
-                    let peer = peer(&stream);
-                    connections.spawn(serve(stream, peer));
-                }
-                // Over the bound: dropped, so closed.
-                Ok(_) => {}
-                // Out of file handles and the like: again a little later.
-                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-            }
-        }
+        serve_loop(
+            || async { listener.accept().await.map(|(stream, _)| stream) },
+            serve,
+        )
+        .await
     });
     Ok(Running { task, _file: file })
+}
+
+/// Serves what `accept` hands out, never more than [`MAX_CONNECTIONS`] at
+/// once.
+async fn serve_loop<A, AF, S, F>(mut accept: A, serve: S)
+where
+    A: FnMut() -> AF,
+    AF: Future<Output = io::Result<UnixStream>>,
+    S: Fn(Stream, Peer) -> F,
+    F: Future<Output = ()> + Send + 'static,
+{
+    let mut connections = JoinSet::new();
+    loop {
+        let accepted = accept().await;
+        while connections.try_join_next().is_some() {}
+        match accepted {
+            Ok(stream) if connections.len() < MAX_CONNECTIONS => {
+                let peer = peer(&stream);
+                connections.spawn(serve(stream, peer));
+            }
+            // Over the bound: dropped, so closed.
+            Ok(_) => {}
+            // Out of file handles and the like: again a little later.
+            Err(_) => tokio::time::sleep(ACCEPT_PAUSE).await,
+        }
+    }
 }
 
 fn ours(meta: &Metadata, own: u32) -> bool {
@@ -305,6 +324,44 @@ mod tests {
         drop(running);
         assert!(!path.exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_accept_pauses_the_loop_and_then_goes_on() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let served = Arc::new(AtomicUsize::new(0));
+        let (counted, done) = (calls.clone(), served.clone());
+        // Two failures, then one client, then nobody (waits for ever).
+        let accept = move || {
+            let call = counted.fetch_add(1, Ordering::SeqCst);
+            async move {
+                match call {
+                    0 | 1 => Err(io::Error::from_raw_os_error(24)),
+                    2 => Ok(UnixStream::pair().unwrap().0),
+                    _ => std::future::pending().await,
+                }
+            }
+        };
+        let task = tokio::spawn(serve_loop(accept, move |_, _| {
+            let done = done.clone();
+            async move {
+                done.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        let step = |ms| tokio::time::sleep(Duration::from_millis(ms));
+        step(1).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the first accept failed");
+        step(98).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no retry within the pause");
+        step(2).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one retry after it");
+        step(100).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 4, "then served, accepting on");
+        assert_eq!(served.load(Ordering::SeqCst), 1);
+        task.abort();
     }
 
     #[cfg(target_os = "linux")]

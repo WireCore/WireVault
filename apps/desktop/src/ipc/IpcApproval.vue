@@ -152,10 +152,10 @@
 						></template
 					>
 					<template #value-code="{ item }"
-						><span
+						><output
 							class="font-mono text-base tracking-wider"
 							:aria-label="String(item.value)"
-							>{{ grouped(String(item.value)) }}</span
+							>{{ grouped(String(item.value)) }}</output
 						></template
 					>
 				</Descriptions>
