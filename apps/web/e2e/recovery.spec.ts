@@ -379,8 +379,9 @@ test('B with a private item in a folder forgets the master password and asks the
 	await expect(b.getByTestId('recovery-org')).toContainText(
 		`${ORG}: requested`
 	);
+	// The fingerprint is computed after render; wait for it, not the placeholder.
+	await expect(b.getByTestId('fingerprint')).toHaveText(/^[0-9a-f ]{39}$/);
 	fingerprintB = (await b.getByTestId('fingerprint').innerText()).trim();
-	expect(fingerprintB).toMatch(/^[0-9a-f ]{39}$/);
 	await shot(b, 'recovery-wait');
 
 	// "Was that you?" to B; the request with the fingerprint to everyone

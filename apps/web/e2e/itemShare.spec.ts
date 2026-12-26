@@ -143,10 +143,13 @@ test('B finds it under "Shared with me" with its origin, reads it, edits a field
 	await expect(list(b).getByTestId('item-shared')).toHaveText('shared');
 	const origin = list(b).getByTestId('shared-origin');
 	await expect(origin).toContainText(`from ${ORG} (write)`);
+	// The fingerprint is computed after render; wait for it, not the placeholder.
+	await expect(origin.getByTestId('fingerprint')).toHaveText(
+		/^[0-9a-f ]{39}$/
+	);
 	const sharerKey = (
 		await origin.getByTestId('fingerprint').innerText()
 	).trim();
-	expect(sharerKey).toMatch(/^[0-9a-f ]{39}$/);
 	await shot(b, 'shared-with-me');
 
 	await row(b, ITEM).click();
