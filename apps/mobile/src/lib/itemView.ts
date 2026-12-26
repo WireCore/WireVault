@@ -128,6 +128,13 @@ export function webLink(field: FieldJs): string | null {
 	}
 }
 
+/// What the item view shows of a field: a web link as its host (the boards'
+/// "github.com"); opening and copying use the full value.
+export function shownText(field: FieldJs, locale: string): string | null {
+	const link = webLink(field);
+	return link ? new URL(link).host : plainText(field, locale);
+}
+
 /// The other items a field or an SSH key points at: the item a reference
 /// names (by id or title), and for an SSH key the servers whose key
 /// reference names it.

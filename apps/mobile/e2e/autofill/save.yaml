@@ -26,6 +26,8 @@ appId: com.android.chrome
           id: item-editor
       timeout: 40000
 - assertVisible: 'localhost'
+# Chrome reports the host without its port.
+- assertVisible: 'http://localhost'
 # The typed user name (the suggestion list opening has swallowed a typed
 # letter on the emulator, so not the exact text).
 - assertVisible: '.*@example\.com'
@@ -35,7 +37,9 @@ appId: com.android.chrome
       visible:
           id: item-view
       timeout: 40000
+# The title and the site's host (the item view shows the host).
 - assertVisible: 'localhost'
-# Chrome reports the host without its port.
-- assertVisible: 'http://localhost'
+- assertVisible:
+      text: 'localhost'
+      index: 1
 - assertVisible: 'Privat'
