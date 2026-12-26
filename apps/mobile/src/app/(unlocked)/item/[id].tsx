@@ -1,6 +1,7 @@
 import { Button, IconButton, QrCode, Text } from '@wirecore/wirelayer-native';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { findExpiring, type Expiring } from '@wirevault/client/lib/health';
+import { canShare } from '@wirevault/client/lib/shareRules';
 import { useHealthStore } from '@wirevault/client/stores/health';
 import {
 	useItemsStore,
@@ -56,7 +57,6 @@ import {
 	type ReadOnlyNotice,
 } from '../../../lib/itemView';
 import { leakedItems } from '../../../lib/security';
-import { canShare } from '../../../lib/sharing';
 import { useStore, useStoreVersion } from '../../../lib/storeBridge';
 import { formatCode } from '../../../lib/totp';
 import { typeText } from '../../../lib/typeText';

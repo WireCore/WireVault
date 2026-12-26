@@ -21,6 +21,10 @@
 		type PersonDto,
 	} from '@wirevault/client/lib/vaultApi';
 	import {
+		grantKey as grantKeyOf,
+		shareCandidates,
+	} from '@wirevault/client/lib/shareRules';
+	import {
 		useItemsStore,
 		type DecryptedItem,
 		type ShareTarget,
@@ -64,23 +68,13 @@
 		label: t(`vault.roles.${value}`),
 	}));
 
-	type Key = { keyId: number; publicKey: string } | null | undefined;
-	const keyOf = (type: ShareTarget['granteeType'], id: string): Key =>
-		type === 'member'
-			? members.value.find((m) => m.memberId === id)?.key
-			: type === 'user'
-				? people.value.find((p) => p.userId === id)?.key
-				: teams.value.find((x) => x.id === id)?.key;
-	// The key the grant's item key is wrapped to, while the key routes still
-	// list it. `changed`: they list another key now, so the item gets a new
-	// key; never a fingerprint that could be taken for the grant's.
-	const grantKey = (g: ItemGrantDto) => {
-		const key = keyOf(g.granteeType, g.granteeId);
-		return {
-			publicKey: key?.keyId === g.granteeKeyId ? key.publicKey : null,
-			changed: !!key && key.keyId !== g.granteeKeyId,
-		};
-	};
+	// The key the grant's item key is wrapped to (shareRules).
+	const grantKey = (g: ItemGrantDto) =>
+		grantKeyOf(g, {
+			members: members.value,
+			people: people.value,
+			teams: teams.value,
+		});
 	const teamName = (id: string, name: string | null) =>
 		teams.value.find((x) => x.id === id)?.kind === 'all'
 			? t('teams.allMembers')
@@ -99,50 +93,25 @@
 			date: new Date(g.createdAt).toLocaleDateString(locale.value),
 		});
 
-	// Everyone who can get it and has no grant yet, except yourself.
-	const candidates = computed(() => {
-		const have = new Set(grants.value.map((g) => g.granteeId));
-		const me = useSessionStore().user?.id;
-		const list: {
-			type: ShareTarget['granteeType'];
-			id: string;
-			name: string;
-			key: string | null;
-		}[] = orgId.value
-			? [
-					...members.value
-						.filter(
-							(m) =>
-								!m.service &&
-								m.userId !== me &&
-								!have.has(m.memberId)
-						)
-						.map((m) => ({
-							type: 'member' as const,
-							id: m.memberId,
-							name: `${m.name || m.email} (${m.email})`,
-							key: m.key?.publicKey ?? null,
-						})),
-					// A stale team key would be refused (RO-ORD).
-					...teams.value
-						.filter((x) => x.key && !x.key.stale && !have.has(x.id))
-						.map((x) => ({
-							type: 'team' as const,
-							id: x.id,
-							name: `${teamName(x.id, x.name)} (${t('vault.share.team')})`,
-							key: x.key!.publicKey,
-						})),
-				]
-			: people.value
-					.filter((p) => p.userId !== me && !have.has(p.userId))
-					.map((p) => ({
-						type: 'user' as const,
-						id: p.userId,
-						name: `${p.name || p.email} (${p.email})`,
-						key: p.key?.publicKey ?? null,
-					}));
-		return list;
-	});
+	// Everyone who can get it and has no grant yet, except yourself
+	// (shareRules), named with the address or as a team.
+	const candidates = computed(() =>
+		shareCandidates({
+			orgId: orgId.value,
+			members: members.value,
+			people: people.value,
+			teams: teams.value,
+			grants: grants.value,
+			me: useSessionStore().user?.id,
+			allMembers: t('teams.allMembers'),
+		}).map((c) => ({
+			...c,
+			name:
+				c.type === 'team'
+					? `${c.name} (${t('vault.share.team')})`
+					: `${c.name} (${c.email})`,
+		}))
+	);
 
 	// Runs a change and reads the lists again, also after a failure: the
 	// answers of the grant routes carry no list.

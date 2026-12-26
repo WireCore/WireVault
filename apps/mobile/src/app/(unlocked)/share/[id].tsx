@@ -1,5 +1,10 @@
 import { Button, Drawer, Text, confirm } from '@wirecore/wirelayer-native';
 import { listMembers, type MemberDto } from '@wirevault/client/lib/orgApi';
+import {
+	grantKey,
+	shareCandidates,
+	type Candidate,
+} from '@wirevault/client/lib/shareRules';
 import { listTeamMembers } from '@wirevault/client/lib/teamApi';
 import {
 	listItemGrants,
@@ -27,12 +32,7 @@ import { t, useLocale } from '../../../i18n';
 import { errorMessage } from '../../../lib/errors';
 import { formatDay } from '../../../lib/itemView';
 import { useStoreVersion } from '../../../lib/storeBridge';
-import {
-	grantKey,
-	matching,
-	shareCandidates,
-	type Candidate,
-} from '../../../lib/sharing';
+import { matching } from '../../../lib/sharing';
 
 type Role = 'read' | 'write';
 const proven = <T,>(action: () => Promise<T>) =>
