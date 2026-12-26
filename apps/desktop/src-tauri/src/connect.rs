@@ -476,11 +476,7 @@ pub async fn exchange(
 ) -> Result<Session, String> {
     use tauri_plugin_http::reqwest;
     let body = serde_json::json!({ "code": code, "verifier": verifier });
-    let response = reqwest::Client::builder()
-        .timeout(EXCHANGE_TIMEOUT)
-        // The session goes to this origin only.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
+    let response = client()
         .map_err(|_| "failed")?
         .post(format!("{server}/api/v1/desktop/sessions"))
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -509,6 +505,52 @@ pub async fn exchange(
                     .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
         })
         .unwrap_or_else(|| "failed".into()))
+}
+
+/// A client for the server's origin only: no redirects, bounded in time.
+fn client() -> tauri_plugin_http::reqwest::Result<tauri_plugin_http::reqwest::Client> {
+    use tauri_plugin_http::reqwest;
+    reqwest::Client::builder()
+        .timeout(EXCHANGE_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
+/// Ends `session` at `server` (`DELETE /api/v1/sessions/<id>`), as far as
+/// the server answers: a session the app cannot keep must not stay behind.
+async fn revoke(server: &str, session: &Session) {
+    let Ok(client) = client() else { return };
+    let ended = client
+        .delete(format!("{server}/api/v1/sessions/{}", session.session_id))
+        .bearer_auth(&session.token)
+        .send()
+        .await;
+    if ended.is_err() {
+        eprintln!("connect: the unused session could not be ended; it expires on the server");
+    }
+}
+
+/// The exchange, unless `cancel` comes first (then nothing is allowed and
+/// no session kept), then `allow` (the HTTP scope). If `allow` fails, the new
+/// session is ended at the server.
+async fn exchange_then_allow(
+    server: &str,
+    code: &str,
+    verifier: &str,
+    agent: &str,
+    cancel: &Notify,
+    allow: impl FnOnce() -> Result<(), String>,
+) -> Result<Session, String> {
+    let session = tokio::select! {
+        biased;
+        () = cancel.notified() => return Err(Failure::Cancelled.name()),
+        session = exchange(server, code, verifier, agent) => session?,
+    };
+    if let Err(error) = allow() {
+        revoke(server, &session).await;
+        return Err(error);
+    }
+    Ok(session)
 }
 
 // ---- Commands ---------------------------------------------------------------
@@ -616,12 +658,16 @@ pub async fn connect_wait(
         .wait(&pending.state, CONNECT_TIMEOUT, &pending.cancel)
         .await
         .map_err(|f| f.name())?;
-    let session = exchange(&pending.server, &arrived.code, &pending.verifier, &agent)
-        .await
-        .and_then(|session| {
-            allow(&app, &connection, &pending.server)?;
-            Ok(session)
-        });
+    // `connect_cancel` still reaches `pending.cancel` during the exchange.
+    let session = exchange_then_allow(
+        &pending.server,
+        &arrived.code,
+        &pending.verifier,
+        &agent,
+        &pending.cancel,
+        || allow(&app, &connection, &pending.server),
+    )
+    .await;
     arrived.answer(session.is_ok()).await;
     if session.is_ok() {
         *lock(&connection.server) = Some(pending.server);
@@ -1075,36 +1121,119 @@ mod tests {
     async fn fake_server(
         response: &'static str,
     ) -> (String, tauri::async_runtime::JoinHandle<String>) {
+        let (server, mut got) = fake_server_of(vec![response], Duration::ZERO).await;
+        let one = tauri::async_runtime::spawn(async move { got.recv().await.unwrap() });
+        (server, one)
+    }
+
+    /// A server that answers one request per connection with `responses` in
+    /// turn, each after `delay`, and hands over each request it got.
+    async fn fake_server_of(
+        responses: Vec<&'static str>,
+        delay: Duration,
+    ) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let server = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        let got = tauri::async_runtime::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0u8; 4096];
-            // The head, then the body by its length.
-            loop {
-                let n = stream.read(&mut chunk).await.unwrap();
-                request.extend_from_slice(&chunk[..n]);
-                let text = String::from_utf8_lossy(&request).to_string();
-                if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                    let length = head
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse::<usize>().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if body.len() >= length {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tauri::async_runtime::spawn(async move {
+            for response in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 4096];
+                // The head, then the body by its length.
+                loop {
+                    let n = stream.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
                         break;
                     }
+                    request.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&request).to_string();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
+                            .unwrap_or(0);
+                        if body.len() >= length {
+                            break;
+                        }
+                    }
                 }
+                let _ = tx.send(String::from_utf8(request).unwrap());
+                tokio::time::sleep(delay).await;
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
             }
-            stream.write_all(response.as_bytes()).await.unwrap();
-            let _ = stream.shutdown().await;
-            String::from_utf8(request).unwrap()
         });
-        (server, got)
+        (server, rx)
+    }
+
+    const CREATED: &str = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 46\r\n\r\n{\"token\":\"t.s\",\"sessionId\":\"s1\",\"userId\":\"u1\"}";
+
+    #[test]
+    fn a_cancel_during_the_exchange_allows_nothing() {
+        run(async {
+            // The server takes its time: the user cancels meanwhile.
+            let (server, _got) = fake_server_of(vec![CREATED], Duration::from_secs(3)).await;
+            let cancel = Arc::new(Notify::new());
+            let allowed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let exchanging = {
+                let (cancel, allowed) = (cancel.clone(), allowed.clone());
+                tauri::async_runtime::spawn(async move {
+                    exchange_then_allow(&server, CODE, VERIFIER, "a", &cancel, || {
+                        allowed.store(true, std::sync::atomic::Ordering::SeqCst);
+                        Ok(())
+                    })
+                    .await
+                })
+            };
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let started = std::time::Instant::now();
+            // What `connect_cancel` does.
+            cancel.notify_one();
+            assert_eq!(exchanging.await.unwrap(), Err("cancelled".to_string()));
+            assert!(started.elapsed() < Duration::from_secs(2));
+            assert!(!allowed.load(std::sync::atomic::Ordering::SeqCst));
+        });
+    }
+
+    #[test]
+    fn a_scope_that_cannot_be_granted_ends_the_new_session_at_the_server() {
+        run(async {
+            let (server, mut got) = fake_server_of(
+                vec![CREATED, "HTTP/1.1 204 No Content\r\n\r\n"],
+                Duration::ZERO,
+            )
+            .await;
+            let result = exchange_then_allow(&server, CODE, VERIFIER, "a", &Notify::new(), || {
+                Err("scope".into())
+            })
+            .await;
+            assert_eq!(result, Err("scope".to_string()));
+            let post = got.recv().await.unwrap();
+            assert!(post.starts_with("POST /api/v1/desktop/sessions "), "{post}");
+            let delete = got.recv().await.unwrap();
+            assert!(
+                delete.starts_with("DELETE /api/v1/sessions/s1 "),
+                "{delete}"
+            );
+            assert!(
+                delete
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer t.s"),
+                "{delete}"
+            );
+            // Granted: the session is kept, nothing ended.
+            let (server, mut got) = fake_server_of(vec![CREATED], Duration::ZERO).await;
+            let result =
+                exchange_then_allow(&server, CODE, VERIFIER, "a", &Notify::new(), || Ok(())).await;
+            assert_eq!(result.map(|s| s.session_id), Ok("s1".to_string()));
+            got.recv().await.unwrap();
+            assert!(got.try_recv().is_err());
+        });
     }
 
     #[test]

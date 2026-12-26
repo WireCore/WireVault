@@ -392,6 +392,40 @@ test('a refusal that may pass on its own is marked to try again; a lasting one i
 	expect(queue()[0]).toMatchObject({ error: 'A-NATR', retryable: undefined });
 });
 
+test('an edit of a create sealed under a rotated key keeps it from going out with the old key', async () => {
+	// After a restart: a create whose vault key is gone, as `load` marks it.
+	stores.set('A', [
+		{
+			id: 'e1',
+			kind: 'create',
+			itemId: 'c',
+			vaultId: 'v1',
+			body: {
+				id: 'c',
+				itemKey: 'ik-old',
+				itemKeyVersion: 1,
+				vaultKeyVersion: 1,
+				schemaVersion: 1,
+				data: 'data-c',
+			},
+			tried: true,
+			error: 'KEY_ROTATED',
+		},
+	]);
+	up();
+	const items = await loaded();
+	expect(sent).toEqual([]);
+	await edit('c', 'Again');
+	await items.flushPending();
+	expect(api.createItem).not.toHaveBeenCalled();
+	expect(queue().map((e) => [e.kind, e.itemId, e.error])).toEqual([
+		['create', 'c', 'KEY_ROTATED'],
+	]);
+	const body = queue()[0].body as { itemKey: string; data: string };
+	expect(body.itemKey).toBe('ik-old');
+	expect(sealed.get(body.data)?.title).toBe('Again');
+});
+
 test('a second 409 in a row leaves the entry waiting with its error; the others go on', async () => {
 	const items = await loaded();
 	down();

@@ -31,7 +31,11 @@ const update = (id: string, data: string, over: Partial<PendingEntry> = {}) =>
 const other = update('o1', 'other', { itemId: 'b' });
 
 test('an edit of an item whose create was refused goes in as a new create at the end, never as an edit of an item the server lacks', async () => {
-	for (const error of ['KEY_ROTATED', 'A-NATR']) {
+	for (const [error, kept] of [
+		// Under a rotated key it stays marked: its key material is old.
+		['KEY_ROTATED', 'KEY_ROTATED'],
+		['A-NATR', undefined],
+	]) {
 		// The dead create, and an edit that went in beside it and now gets
 		// IT-NF.
 		const queue = [
@@ -46,7 +50,7 @@ test('an edit of an item whose create was refused goes in as a new create at the
 				...create({ tried: true }),
 				id: 'e3',
 				body: { ...create().body!, data: 'third' },
-				error: undefined,
+				error: kept,
 				retryable: undefined,
 			},
 		]);

@@ -85,7 +85,9 @@ export async function enableBiometric(masterPassword: string) {
 	const keys = await getMyKeys();
 	const wrap = keys?.wraps.find((w) => w.type === 'password');
 	if (!keys || !wrap) throw new Error('K-NF');
-	const checked = await cryptoApi.unlockAccount(
+	// Not `unlockAccount`: the worker keeps one account handle and would
+	// free the open vault's for it.
+	const checked = await cryptoApi.openSealedAccount(
 		current.userId,
 		keys.keyId,
 		'password',

@@ -30,7 +30,7 @@ const mountIt = () =>
 		global: { plugins: [i18n] },
 	});
 
-test('an error that may pass offers "Erneut versuchen", a lasting one "Verwerfen"', async () => {
+test('an error that may pass offers "Erneut versuchen" first and "Verwerfen" beside it, a lasting one "Verwerfen" only', async () => {
 	const items = useItemsStore();
 	const flush = vi.spyOn(items, 'flushPending').mockResolvedValue();
 	const discard = vi.spyOn(items, 'discardPending').mockResolvedValue();
@@ -43,7 +43,12 @@ test('an error that may pass offers "Erneut versuchen", a lasting one "Verwerfen
 	await flushPromises();
 	const rows = page.findAll('[data-testid="pending-entry"]');
 	expect(rows[0].text()).toContain('gerade nicht angenommen');
-	expect(rows[0].find('[data-testid="pending-drop"]').exists()).toBe(false);
+	// Trying again comes first; an entry that keeps failing can still go.
+	const actions = rows[0].findAll('button');
+	expect(actions.map((b) => b.attributes('data-testid'))).toEqual([
+		'pending-retry',
+		'pending-drop',
+	]);
 	expect(rows[1].text()).toContain('abgelehnt');
 	expect(rows[1].find('[data-testid="pending-retry"]').exists()).toBe(false);
 	expect(rows[2].find('button').exists()).toBe(false);
@@ -52,6 +57,8 @@ test('an error that may pass offers "Erneut versuchen", a lasting one "Verwerfen
 	expect(flush).toHaveBeenCalledOnce();
 	await rows[1].get('[data-testid="pending-drop"]').trigger('click');
 	expect(discard).toHaveBeenCalledWith('refused');
+	await rows[0].get('[data-testid="pending-drop"]').trigger('click');
+	expect(discard).toHaveBeenLastCalledWith('busy');
 });
 
 test('dismissing a merge note goes through the store, which keeps it stored', async () => {

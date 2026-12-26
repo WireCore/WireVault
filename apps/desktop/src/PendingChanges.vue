@@ -72,7 +72,8 @@
 						}}</strong>
 						{{ t(`pending.kinds.${entry.kind}`) }}</span
 					>
-					<!-- An error that may pass on its own: try again, not discard. -->
+					<!-- An error that may pass on its own: trying again first; one that
+						keeps coming back can still be dropped. -->
 					<template v-if="entry.error && entry.retryable">
 						<span class="text-[13px] text-muted">{{
 							t('pending.retryable')
@@ -83,6 +84,13 @@
 							data-testid="pending-retry"
 							@click="items.flushPending()"
 							>{{ t('pending.retry') }}</Button
+						>
+						<Button
+							variant="text"
+							size="sm"
+							data-testid="pending-drop"
+							@click="items.discardPending(entry.id)"
+							>{{ t('pending.drop') }}</Button
 						>
 					</template>
 					<template v-else-if="entry.error">

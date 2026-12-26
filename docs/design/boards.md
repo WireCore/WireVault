@@ -248,11 +248,11 @@ Sie bekommen die Gestaltung des nächstliegenden Boards (Task in Klammern):
 | Teilen-Dialoge (Tresor, Eintrag): Meldung „Zugriff entfernt, Abgleich fehlgeschlagen“                                                         | Tresor-teilen, Eintrag-teilen (5)                       |
 | Desktop → AgentApproval: Zeile „Zertifikat: mit Zertifikat“                                                                                   | Desktop-SSH-Freigabe (8)                                |
 | `/health` → Hinweis „Lange nicht geändert“ zählt ab der letzten Passwortänderung (Text)                                                       | Sicherheit (6)                                          |
-| Desktop → AgentApproval: Zeile „Weiterleitung: über einen weitergeleiteten Agent (ssh -A) …“                                                  | Desktop-SSH-Freigabe (Aufräumen 2, T9)                  |
-| Desktop → PendingChanges: „Der Server hat die Änderung gerade nicht angenommen.“ mit „Erneut versuchen“                                       | Desktop-Offline (Aufräumen 2, T9)                       |
-| Desktop → HelloUnlock: Hinweis „Die gespeicherten Daten für Windows Hello waren beschädigt …“                                                 | Desktop-Entsperren (Aufräumen 2, T9)                    |
-| Desktop → Rückrufseite im Browser nach dem Verbinden (Deutsch/Englisch nach dem Browser): „Desktop-App verbunden“, „Verbinden fehlgeschlagen“ | Desktop-Verbinden (Aufräumen 2, T9)                     |
-| Extension-Popup → DesktopPairing: „Die Desktop-App koppelt gerade schon. …“ (DESKTOP_BUSY)                                                    | X-Seitenzugriff (Aufräumen 2, T9)                       |
+| Desktop → AgentApproval: Zeile „Weiterleitung: über einen weitergeleiteten Agent (ssh -A) …“                                                  | Desktop-SSH-Freigabe (8)                                |
+| Desktop → PendingChanges: „Der Server hat die Änderung gerade nicht angenommen.“ mit „Erneut versuchen“                                       | Desktop-Offline (8)                                     |
+| Desktop → HelloUnlock: Hinweis „Die gespeicherten Daten für Windows Hello waren beschädigt …“                                                 | Desktop-Entsperren (8)                                  |
+| Desktop → Rückrufseite im Browser nach dem Verbinden (Deutsch/Englisch nach dem Browser): „Desktop-App verbunden“, „Verbinden fehlgeschlagen“ | Desktop-Verbinden (8)                                   |
+| Extension-Popup → DesktopPairing: „Die Desktop-App koppelt gerade schon. …“ (DESKTOP_BUSY)                                                    | X-Seitenzugriff (9)                                     |
 
 Screenshots dieser Ansichten (kein Board zum Vergleichen, Hell und Dunkel, `design:shots`):
 `Datenbank-neu/-detail`, `WLAN-neu/-detail` (mit QR), `Zertifikat-neu/-detail`,

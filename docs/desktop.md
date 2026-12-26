@@ -182,7 +182,9 @@ the machine you forwarded the agent to. A connection names its host once; a
 second `session-bind` on it is refused. Answers:
 
 - "Einmal": this signature.
-- "Bis zum Sperren": this key, for any host, until the vault locks.
+- "Bis zum Sperren": this key, for any host, until the vault locks; it never
+  answers a request through a forwarded agent, which always shows the dialog
+  with "Weiterleitung".
 - "Immer für diesen Host": logins with this key to this host key, stored on
   this device (listed and deletable in the settings). Any local program that
   logs in to that host then signs without a question, and so does a host you
