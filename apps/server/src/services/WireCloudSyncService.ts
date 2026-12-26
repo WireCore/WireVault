@@ -19,6 +19,7 @@ import {
 import { memberGrants, userGrants } from 'services/ItemGrantService';
 import { exposeItems, exposeVaults, lockOrg } from 'services/VaultService';
 import { limitsOf, setPlan } from 'services/WireCloudPlanService';
+import { prismaCode } from 'utils/prismaCode';
 import { Prisma } from '../generated/prisma/client';
 
 /// The WireCloud contract (VERTRAG.md 8.2): companies become organisations,
@@ -563,19 +564,6 @@ async function applyCompany(
 	return orgId;
 }
 
-/// Prisma's code of `error`; a deadlock in a raw statement (P2010 with the
-/// adapter's `TransactionWriteConflict`, such as the seat count) counts as
-/// P2034, as one in a model query does.
-function codeOf(error: Prisma.PrismaClientKnownRequestError) {
-	const cause = (
-		error.meta?.driverAdapterError as
-			{ cause?: { kind?: string } } | undefined
-	)?.cause;
-	return error.code === 'P2010' && cause?.kind === 'TransactionWriteConflict'
-		? 'P2034'
-		: error.code;
-}
-
 /// Runs `run` once more after error `code`: two first sign-ins of one
 /// company race for its organisation, teams or refs (unique, P2002), and the
 /// loser finds them; a deadlock (P2034) with a concurrent snapshot or event.
@@ -585,7 +573,7 @@ async function retried<T>(run: () => Promise<T>, code = 'P2002') {
 	} catch (error) {
 		if (
 			error instanceof Prisma.PrismaClientKnownRequestError &&
-			codeOf(error) === code
+			prismaCode(error) === code
 		) {
 			return run();
 		}

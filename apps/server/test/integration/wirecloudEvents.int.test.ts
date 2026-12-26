@@ -18,6 +18,7 @@ import prisma from '../../src/database';
 import { auth } from '../../src/lib/auth';
 import { expireReadOnly } from '../../src/services/WireCloudEventService';
 import { call } from '../helpers/app';
+import { waitForStatement } from '../helpers/locks';
 import {
 	SEALED,
 	WRAP,
@@ -39,7 +40,6 @@ import {
 	serviceCall,
 	tokenSession,
 } from '../helpers/serviceAccount';
-import { waitForStatement } from '../helpers/locks';
 import { proven, signInThrough } from '../helpers/wirecloudSignIn';
 
 /// Events from WireCloud (phase 2e, task 4): `POST /wc/v1/events` with an
@@ -1716,7 +1716,8 @@ test('the check after a snapshot, too, ends the read-only time after 30 days and
 	await deliver(...bookingEnd(['alice', 'bob']));
 	await suspendedAgo(orgId, 30 * DAY - 3_600_000);
 	// An organisation past its 30 days whose id sorts after every other:
-	// once its member is dormant, the check has passed the others.
+	// the check goes in id order (`expireReadOnly`), so once its member is
+	// dormant, it has passed the others.
 	const witness = 'ffffffff-ffff-4fff-bfff-ffffffffffff';
 	await prisma.organization.create({
 		data: {

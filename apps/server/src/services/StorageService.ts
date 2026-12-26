@@ -130,7 +130,8 @@ const usageKey = (kind: StorageKind, owner: StorageOwner) => ({
 /// - Make it the last write of the transaction: it holds the owner's usage
 ///   row locked until commit, and a fixed lock order (records first, usage
 ///   last) avoids deadlocks with vault or item rows. Retry the whole
-///   transaction once on Prisma `P2034` (deadlock or write conflict).
+///   transaction once on Prisma `P2034` (deadlock or write conflict, also
+///   in a raw statement: `AttachmentService.retried`).
 /// - `bytes` is the stored (ciphertext) size, a non-negative integer.
 /// - Every record keeps its blob size, so that a later `recountStorage` can
 ///   rebuild the counter as the sum over the owner's records.
