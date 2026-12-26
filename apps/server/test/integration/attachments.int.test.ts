@@ -34,6 +34,7 @@ import {
 	uuid7,
 } from '../helpers/org';
 import { call } from '../helpers/app';
+import { waitForStatement } from '../helpers/locks';
 import {
 	createServiceAccount,
 	createToken,
@@ -389,6 +390,40 @@ test('quota: 409 SN-QUOTA leaves no file; concurrent uploads never pass it toget
 	expect(await prisma.attachment.count()).toBe(3);
 	// The refused uploads' files are gone.
 	expect(await blobCount()).toBe(blobs - 1 + 3);
+});
+
+test('a deadlock with a concurrent transaction runs the upload once more', async () => {
+	const owner = await account('owner');
+	const itemId = await createItem(owner, await privateVault(owner));
+	// The owner's usage row exists from now on.
+	await attach(owner, itemId);
+
+	let uploaded: ReturnType<typeof put> | undefined;
+	await prisma.$transaction(
+		async (tx) => {
+			// More rows written than the upload has: InnoDB rolls the
+			// upload back, not this one.
+			await tx.auditEvent.createMany({
+				data: Array.from({ length: 50 }, () => ({ action: 'test' })),
+			});
+			await tx.$queryRaw`SELECT bytes FROM StorageUsage WHERE kind = 'attachment' AND ownerType = 'user' AND ownerId = ${owner.id} FOR UPDATE`;
+			// The upload's charge waits on the usage row, holding the item
+			// row ...
+			uploaded = put(owner, itemId, uuid7(), file(1000));
+			await waitForStatement(
+				tx,
+				'INSERT INTO `StorageUsage`%ON DUPLICATE KEY UPDATE'
+			);
+			// ... which this takes now: a deadlock. It gets the row only once
+			// the upload's transaction is rolled back.
+			await tx.$queryRaw`SELECT id FROM Item WHERE id = ${itemId} FOR UPDATE`;
+		},
+		{ timeout: 20_000 }
+	);
+
+	expect((await uploaded!).statusCode).toBe(201);
+	expect(await prisma.attachment.count()).toBe(2);
+	expect(await usage(user(owner))).toBe(2000);
 });
 
 test('at most 100 attachments per item (409 AT-LIM)', async () => {

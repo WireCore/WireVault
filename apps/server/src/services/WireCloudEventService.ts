@@ -646,6 +646,7 @@ export async function expireReadOnly(now = new Date()): Promise<number> {
 	const plans = await prisma.wcPlan.findMany({
 		where: { orgId: { not: null }, suspendedAt: { lte: cutoff } },
 		select: { orgId: true },
+		// In id order: a fixed order, which the tests' witness org relies on.
 		orderBy: { orgId: 'asc' },
 	});
 	let count = 0;

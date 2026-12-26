@@ -20,6 +20,7 @@ import { assertWritable, scopeOf } from './WireCloudPlanService';
 import { attachmentDto } from 'utils/dto';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
+import { prismaCode } from 'utils/prismaCode';
 import { Prisma } from '../generated/prisma/client';
 
 type Tx = Prisma.TransactionClient;
@@ -49,14 +50,15 @@ export const ownerOf = (vault: {
 		? { type: 'org', id: vault.ownerOrgId }
 		: { type: 'user', id: vault.ownerUserId! };
 
-/// Once more on a deadlock or write conflict (the `chargeStorage` contract).
+/// Once more on a deadlock or write conflict (the `chargeStorage` contract),
+/// also one in a raw statement (`prismaCode`).
 export async function retried<T>(run: () => Promise<T>) {
 	try {
 		return await run();
 	} catch (error) {
 		if (
 			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === 'P2034'
+			prismaCode(error) === 'P2034'
 		) {
 			return run();
 		}

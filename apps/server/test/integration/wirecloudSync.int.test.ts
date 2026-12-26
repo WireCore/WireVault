@@ -14,6 +14,7 @@ import {
 	addToTeam,
 	applyContract,
 } from '../../src/services/WireCloudSyncService';
+import { waitForStatement } from '../helpers/locks';
 import {
 	WRAP,
 	type Who,
@@ -28,7 +29,6 @@ import {
 	setKeys,
 	setMembershipKey,
 } from '../helpers/org';
-import { waitForStatement } from '../helpers/locks';
 import {
 	createServiceAccount,
 	createToken,
@@ -616,7 +616,10 @@ test('a real deadlock with a concurrent transaction runs the sign-in once more',
 				bob,
 				contract([membership(c, 'member', [], plan)])
 			);
-			await waitForStatement(tx, 'IS NULL LOCK IN SHARE MODE');
+			await waitForStatement(
+				tx,
+				'FROM Member m JOIN User u%serviceOrgId IS NULL LOCK IN SHARE MODE'
+			);
 			// ... which this takes now: a deadlock. It gets the row only once
 			// the sign-in's transaction is rolled back.
 			await tx.$queryRaw`SELECT id FROM WcPlan WHERE orgId = ${orgId} FOR UPDATE`;
