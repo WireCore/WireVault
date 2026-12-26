@@ -1,17 +1,20 @@
 import { Button } from '@wirecore/wirelayer-native';
 import { router } from 'expo-router';
 import { Fingerprint, Info } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Hint } from '../../components/ui/Hint';
 import { Note } from '../../components/ui/Note';
 import { t, useLocale } from '../../i18n';
 import { enableBiometric, markBiometricAsked } from '../../lib/biometric';
+import { perf } from '../../lib/perf';
 
 /// M-Biometrie, once after a master password unlock.
 export default function Biometric() {
 	useLocale();
 	const [busy, setBusy] = useState(false);
+	useEffect(() => perf.mark('offer-open'), []);
 	const done = () => {
+		perf.mark('offer-close');
 		markBiometricAsked();
 		router.replace('/vault');
 	};

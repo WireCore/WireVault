@@ -107,6 +107,33 @@ signature with WebCrypto; it also writes its result into its address
 (`?status=registered|signed-in|error-<name>`), which the flows read from the
 address bar, as Chrome leaves the page out of the accessibility tree at times.
 
+**Speed of a large vault** (`perf/`, docs/mobile.md "Large vaults"):
+`perf/large-vault.sh` unlocks a vault of 10 000 logins in a release build
+and prints, per run, the app's `WV-PERF` line (marks since the tap on
+"Entsperren", spans, the core requests by type, the native bridge's
+crossings), `to-list` (tap to list in ms, without the time on M-Biometrie's
+offer) and `PSS` (kB, 10 s after the list), then the median of each value.
+Only a build with `EXPO_PUBLIC_WV_PERF=1` writes the line, and only to the
+device log. It needs the dev server on 8088 and the emulator (with the
+fingerprint enrolled as above, so the offer comes and is declined), no
+Metro. The account is `mobile3@example.com` ("Bo Masse", once
+`seed.mjs mobile3@example.com 'Bo Masse'`), kept apart from the E2E
+accounts; the script adds what is missing to its vault "Masse" with
+`items.mjs … bulk`. `android.sh release` bundles in the container with
+the timings on (the Windows folder has no workspace packages) and builds a
+debug-signed release APK that allows plain http, for measuring only; it
+replaces the debug build, so `android.sh install` comes again before
+`run.sh`. `first` clears the app's data and connects before unlocking,
+`later` restarts the connected app (run `first` before it):
+
+```bash
+# each through the heavy lock
+scripts/mobile/android.sh release
+scripts/mobile/android.sh install-release  # also forwards 8088
+apps/mobile/e2e/perf/large-vault.sh first 3
+apps/mobile/e2e/perf/large-vault.sh later 3
+```
+
 | Flow                      | Checks                                                                                                                                                                                                                                                                                    |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `errors.yaml`             | no WireVault at the address, a forbidden http address, camera refused (M-Verbinden-Fehler, M-Kamera-aus)                                                                                                                                                                                  |

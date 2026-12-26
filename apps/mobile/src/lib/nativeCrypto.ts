@@ -1,5 +1,6 @@
 import type { CryptoBackend } from '@wirevault/client';
 import { dispatch, dispatchStream } from '../../modules/core/src';
+import { perf } from './perf';
 
 // The crypto backend of the app: the requests of the web app's crypto
 // worker (`{ type, args }`, packages/client/src/crypto/crypto.worker.ts),
@@ -58,7 +59,7 @@ export function decode(v: unknown): unknown {
 }
 
 export function createNativeBackend(): CryptoBackend {
-	return async <T>(request: object) => {
+	const backend = async <T>(request: object) => {
 		const { type, args } = request as { type: string; args: unknown[] };
 		if (STREAM_PUSH.has(type)) {
 			const [id, data, last] = args as [number, Uint8Array, boolean?];
@@ -71,10 +72,28 @@ export function createNativeBackend(): CryptoBackend {
 			if (reply.error !== undefined) throw new Error(reply.error);
 			return new Uint8Array(reply.data) as T;
 		}
-		const reply = JSON.parse(
-			await dispatch(JSON.stringify({ type, args: encode(args) }))
-		) as { result?: unknown; bytes?: unknown; error?: string };
+		const json = JSON.stringify({ type, args: encode(args) });
+		const sent = performance.now();
+		const reply = JSON.parse(await dispatch(json)) as {
+			result?: unknown;
+			bytes?: unknown;
+			error?: string;
+		};
+		perf.bridge(performance.now() - sent);
 		if (reply.error !== undefined) throw new Error(reply.error);
 		return ('bytes' in reply ? decode(reply.bytes) : reply.result) as T;
+	};
+	if (!perf.on) return backend;
+	// The large-vault measurement: each request's whole time, by its type.
+	return async <T>(request: object) => {
+		const began = performance.now();
+		try {
+			return await backend<T>(request);
+		} finally {
+			perf.call(
+				(request as { type: string }).type,
+				performance.now() - began
+			);
+		}
 	};
 }

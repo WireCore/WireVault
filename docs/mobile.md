@@ -162,6 +162,40 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   three levels deep (`useStoreVersion`); the first unlock also writes the
   whole sync answer as the offline copy into SQLite. See the Merkliste.
 
+    **Messung** (`apps/mobile/e2e/perf/large-vault.sh`, see the E2E README):
+    median of 3 runs each, release build with `EXPO_PUBLIC_WV_PERF=1`
+    (Hermes bytecode, debug-signed), emulator Pixel_9_Pro (Android 16,
+    x86_64, 4 GB), 2026-12-26, built from 9273282 with the commit "measure the
+    time and memory of a large vault in a release build"; the account
+    `mobile3@example.com`, 10 000 logins. Times in ms; marks count from the
+    tap on "Entsperren"; `to-list` leaves out the time on M-Biometrie's offer.
+    The `ms` of `calls` and `bridge` add up each request's whole wait: the
+    core answers the concurrent requests one after another on its own thread,
+    so they overlap and only the counts compare directly. Measured with the
+    app's own marks, the time to the list is far below the 82 and 148 seconds
+    above (those were read from Maestro's run times); the list appeared in
+    Maestro about as fast as the marks say.
+
+    | Value (first: `pm clear`, connect; later: restart) | first           | later           |
+    | -------------------------------------------------- | --------------- | --------------- |
+    | `to-list`                                          | 20 922          | 24 799          |
+    | PSS (kB, 10 s after the list)                      | 340 965         | 326 810         |
+    | `marks.list`                                       | 23 040          | 24 799          |
+    | `marks.offer-open` / `offer-close`                 | 656 / 2 764     | –               |
+    | `spans.load` (`items.load()`)                      | 20 158          | 21 165          |
+    | `spans.sync` (`/api/v1/sync` through the copy)     | 3 993           | 4 398           |
+    | `spans.copy-write` (the copy's `setValue`)         | 532             | 2 896           |
+    | `calls.openItemKey` (n / ms)                       | 10 000 / 47.1 M | 10 000 / 48.0 M |
+    | `calls.openItem` (n / ms)                          | 10 000 / 38.1 M | 10 000 / 36.8 M |
+    | `calls.unlockAccount` (n / ms)                     | 1 / 307         | 1 / 316         |
+    | `calls.deriveUserDataKey` (n / ms)                 | 1 / 10          | 1 / 2           |
+    | `calls.proveKeyPossession` (n / ms)                | 1 / 3           | 1 / 1           |
+    | `calls.publicKeyOf` (n / ms)                       | 1 / 4           | 1 / 8           |
+    | `calls.sha256` (n / ms)                            | 1 / 2           | –               |
+    | `calls.unwrapVaultKey` (n / ms)                    | 2 / 2           | 2 / 2           |
+    | `calls.openVaultName` (n / ms)                     | 2 / 2           | 2 / 1           |
+    | `bridge` (n / ms)                                  | 20 009 / 82.1 M | 20 008 / 87.8 M |
+
 ## Send, sharing, emergency access and organisations
 
 - **Send** (M-Send): text, a file (the system's document picker) or a

@@ -1,0 +1,62 @@
+# The large-vault measurement, the first unlock (large-vault.sh first,
+# after `pm clear`): connect as ../connect.yaml does, then the master
+# password; M-Biometrie's offer is declined at once (the script subtracts its
+# time), then the list of the vault "Masse".
+appId: net.wirecore.wirevault
+---
+- launchApp
+- extendedWaitUntil:
+      visible:
+          id: server
+      timeout: 60000
+- tapOn:
+      id: server
+- inputText: http://localhost:8088
+- tapOn:
+      id: connect
+- extendedWaitUntil:
+      visible: 'Sign in|Connect the mobile app'
+      timeout: 30000
+- runFlow:
+      when:
+          visible: 'Email'
+      commands:
+          - tapOn: 'Email'
+          - eraseText: 60
+          - inputText: ${EMAIL}
+          # The keyboard covers the password field: Tab moves there.
+          - pressKey: Tab
+          - inputText: ${LOGIN_PASSWORD}
+          - pressKey: Enter
+- extendedWaitUntil:
+      visible: 'Connect mobile app'
+      timeout: 30000
+- tapOn: 'Connect mobile app'
+- runFlow:
+      when:
+          visible: 'Login password'
+      commands:
+          - tapOn: 'Login password'
+          - inputText: ${LOGIN_PASSWORD}
+          - pressKey: Enter
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 30000
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- tapOn:
+      id: unlock
+- extendedWaitUntil:
+      visible: 'Unlock faster|Codes'
+      timeout: 300000
+- runFlow:
+      when:
+          visible: 'Unlock faster'
+      commands:
+          - tapOn:
+                id: biometric-later
+- extendedWaitUntil:
+      visible: 'Konto \d{5}'
+      timeout: 300000
