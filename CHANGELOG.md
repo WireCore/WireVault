@@ -234,6 +234,29 @@ All notable changes to WireVault are documented here. The format follows
   recovery request is `404 RC-NF`; a membership key rotation sends the vault
   grants in pages; the CI builds the CLI and the extension packages; the e2e
   suites refuse to run at the same time on their shared database.
+- Cleanup after Phase 8 ("Aufräumen nach Phase 8"): the 189 points parked
+  from the first cleanup and Phases 4 to 8 are fixed, found already done,
+  documented as accepted, or listed in the ordered checklist "Vor dem ersten
+  Release" in `docs/releasing.md`. Visible changes: rate-limit answers of
+  token sign-ins no longer tell whether a token id exists, and the limit
+  counts per token and address (IPv6 per /64); an unknown `/.well-known/`
+  path answers `404` JSON; rejecting a recovery request without the
+  organisation key's proof, and the losing one of two approvals, answer
+  `404 RC-NF`; a suspended account or organisation refuses a Send before its
+  upload, reverse-send submissions and the webhook test event (`409 WC-SUS`);
+  webhooks go out in batches of 100; the CLI has `--reveal-private` for
+  `run` and `inject`, `status` checks the token, and a timeout on Windows
+  ends the whole process tree; the MCP server refuses an empty purpose; the
+  desktop app shows one approval dialog at a time (SSH agent and socket),
+  names forwarded agent sessions, keeps merge notes across a restart, shows
+  the account name when unlocking and its notices under the header, and
+  speaks the app language in the tray; the extension's overlay fails closed
+  and its click gate checks transforms and filters; the mobile app names the
+  requesting app with its package, gives up on a server after 30 seconds,
+  switches dark mode without a restart and shows a website's host; the web
+  app's QR code for the mobile app uses `PUBLIC_URL`; the release workflow
+  creates a draft first, needs one approval and tags the image only when it
+  publishes, with `SHA256SUMS` of the CLI binaries.
 
 ## [0.1.0] - 2026-12-09
 
