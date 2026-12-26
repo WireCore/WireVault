@@ -52,6 +52,7 @@ import {
 	plainText,
 	readOnlyNotice,
 	shownSections,
+	shownText,
 	webLink,
 	wifiPayload,
 	type ReadOnlyNotice,
@@ -571,7 +572,7 @@ function FieldView({
 	const link = webLink(f);
 	const target = linkedItem(f, items.items);
 	return (
-		<Row label={label} value={<Value>{text}</Value>}>
+		<Row label={label} value={<Value>{shownText(f, locale)}</Value>}>
 			{link ? (
 				<IconButton
 					icon={ExternalLink}

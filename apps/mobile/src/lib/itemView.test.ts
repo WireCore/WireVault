@@ -11,6 +11,7 @@ import {
 	plainText,
 	readOnlyNotice,
 	shownSections,
+	shownText,
 	webLink,
 	formatMonth,
 	wifiPayload,
@@ -108,6 +109,28 @@ describe('fields', () => {
 			webLink(f('url', 'url', 'https://a.example', { match: 'regex' }))
 		).toBeNull();
 		expect(webLink(f('notes', 'text', 'https://a.example'))).toBeNull();
+	});
+
+	it('show a web link as its host, anything else in full', () => {
+		expect(
+			shownText(f('url', 'url', 'https://github.com/login?next=/'), 'de')
+		).toBe('github.com');
+		expect(
+			shownText(f('url', 'url', 'http://localhost:8088/x'), 'de')
+		).toBe('localhost:8088');
+		expect(
+			shownText(f('url', 'url', 'https://user:pw@a.example/'), 'de')
+		).toBe('a.example');
+		expect(
+			shownText(
+				f('url', 'url', '^https://a\\.example', { match: 'regex' }),
+				'de'
+			)
+		).toBe('^https://a\\.example');
+		expect(
+			shownText(f('url', 'url', 'androidapp://com.example.app'), 'de')
+		).toBe('androidapp://com.example.app');
+		expect(shownText(f('user', 'text', 'jona'), 'de')).toBe('jona');
 	});
 });
 

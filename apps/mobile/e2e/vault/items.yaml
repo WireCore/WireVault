@@ -24,7 +24,7 @@ appId: net.wirecore.wirevault
 - assertVisible: 'One-time password'
 - assertVisible: '\d{3} \d{3}'
 - assertVisible: '\d+ s left'
-- assertVisible: 'https://github.com'
+- assertVisible: 'github.com'
 - assertVisible: 'Open website'
 - assertVisible: 'Konto der Organisation.'
 - assertVisible: 'Modified on.*'
