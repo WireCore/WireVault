@@ -1,0 +1,10 @@
+# Google's "Set up Quick Share" sheet: Android may offer it after the app
+# copies (first copy after a fresh boot) and lay it over the app; it is
+# closed with Back, so it cannot block the next steps.
+appId: net.wirecore.wirevault
+---
+- runFlow:
+      when:
+          visible: 'Set up Quick Share'
+      commands:
+          - pressKey: Back

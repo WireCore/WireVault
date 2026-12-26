@@ -1,6 +1,8 @@
 # M-Codes: every TOTP item with its code, the time left and a copy button.
 appId: net.wirecore.wirevault
 ---
+- runFlow:
+      file: steps/quick-share.yaml
 - tapOn: 'Codes'
 - extendedWaitUntil:
       visible:
