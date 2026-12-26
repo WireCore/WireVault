@@ -22,8 +22,10 @@ const keys = vi.hoisted(() => ({
 	current: null as StoredKeys | null,
 	exported: new Uint8Array(0),
 	// The master password check: the derived key's handle, or its error.
-	unlockAccount: vi.fn(async (..._: unknown[]) => 42),
-	releaseKey: vi.fn(async (_: number) => {}),
+	unlockAccount: vi.fn<(...args: unknown[]) => Promise<number>>(
+		async () => 42
+	),
+	releaseKey: vi.fn<(handle: number) => Promise<void>>(async () => {}),
 }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({
 	getMyKeys: vi.fn(async () => keys.current),

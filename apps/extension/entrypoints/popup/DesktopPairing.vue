@@ -53,9 +53,10 @@
 		void askPermission()
 			.then(async (granted) => {
 				if (!granted) throw new Error('DESKTOP_PERMISSION');
-				const answer = (await browser.runtime.sendMessage({
-					type: 'wirevault:desktop-pair',
-				})) as { error?: string } | undefined;
+				const answer = await browser.runtime.sendMessage<
+					{ type: string },
+					{ error?: string } | undefined
+				>({ type: 'wirevault:desktop-pair' });
 				// Another start of this extension still runs (DESKTOP_BUSY).
 				if (answer?.error) throw new Error(answer.error);
 			})
