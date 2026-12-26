@@ -192,11 +192,9 @@ An expired or revoked token is exit code 3. **New token** makes another one
 (an account can have several), **Revoke** ends one at once. Whoever holds a
 token reads those vaults: give each pipeline its own and revoke it when it
 leaks. When an owner or admin leaves the organisation, the tokens they made
-are revoked; the web app marks the accounts they could open, recreate those.
-A known gap: a manager who was already dormant (for example suspended in
-WireCloud) and is then dropped by a WireCloud snapshot or contract keeps the
-tokens they made until an owner or admin revokes them. After removing
-someone in WireCloud, review the service accounts' tokens and revoke theirs.
+are revoked, also when a WireCloud snapshot or contract drops a manager who
+was already dormant; the web app marks the accounts they could open,
+recreate those.
 For operators: [self-hosting.md](self-hosting.md#12-service-accounts).
 
 ## SSH agent
