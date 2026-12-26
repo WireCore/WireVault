@@ -11,6 +11,12 @@
 //!   `{ "bytes": <JSON> }` (every `{ "$b64" }` in it is a `Uint8Array`) or
 //!   `{ "error": "<core error code>" }`. Optional fields the worker leaves
 //!   `undefined` are left out; `null` stays where core-wasm gives `null`.
+//! - batch: `{ "type": "batch", "args": [[<request>, ...]] }` answers
+//!   `{ "result": [<answer>, ...] }`, one answer per request in order, each
+//!   in the form above, so one failing request fails alone. The app sends
+//!   the requests of one JS turn this way: one bridge crossing instead of
+//!   one per item when a vault loads. A `batch` inside it answers
+//!   `{ "error": "INVALID_REQUEST" }`, as does a `batch` without its list.
 //!
 //! Keys stay behind `u32` handles in this library, as in core-wasm; no
 //! request hands raw key bytes to JS (`importKey`/`exportKey` exist only

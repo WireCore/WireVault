@@ -1,12 +1,18 @@
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { dispatch, dispatchStream } from '../../modules/core/src';
-import { createNativeBackend, decode, encode } from './nativeCrypto';
+import { BATCH_MAX, createNativeBackend, decode, encode } from './nativeCrypto';
 
 // The wire codec; nativeParity.test.ts checks the requests themselves.
 vi.mock('../../modules/core/src', () => ({
 	dispatch: vi.fn(),
 	dispatchStream: vi.fn(),
 }));
+
+beforeEach(() => vi.resetAllMocks());
+
+// What reached the module, as JSON.
+const sent = () =>
+	vi.mocked(dispatch).mock.calls.map(([json]) => JSON.parse(json) as object);
 
 test('bytes travel as base64, also larger than one spread', () => {
 	const big = Uint8Array.from({ length: 100_000 }, (_, i) => i % 251);
@@ -70,4 +76,104 @@ test('a block goes to dispatchStream as its own bytes, not its whole buffer', as
 		call({ type: 'fileReaderPush', args: [3, block] })
 	).rejects.toThrow('UNKNOWN_STREAM');
 	expect(vi.mocked(dispatchStream).mock.calls[1][3]).toBe(false);
+});
+
+test('requests of one turn go as one batch', async () => {
+	const call = createNativeBackend();
+	vi.mocked(dispatch).mockResolvedValueOnce(
+		'{"result":[{"result":5},{"bytes":{"$b64":"AAAA"}},{}]}'
+	);
+	const answers = Promise.all([
+		call({ type: 'newSymmetricKey', args: [] }),
+		call({ type: 'sha256', args: [new Uint8Array([1, 2])] }),
+		call({ type: 'releaseKey', args: [5] }),
+	]);
+	expect(await answers).toEqual([5, new Uint8Array(3), undefined]);
+	expect(sent()).toEqual([
+		{
+			type: 'batch',
+			args: [
+				[
+					{ type: 'newSymmetricKey', args: [] },
+					{ type: 'sha256', args: [{ $b64: 'AQI=' }] },
+					{ type: 'releaseKey', args: [5] },
+				],
+			],
+		},
+	]);
+});
+
+test('a lone request goes as it is', async () => {
+	const call = createNativeBackend();
+	vi.mocked(dispatch).mockResolvedValueOnce('{"result":7}');
+	expect(await call({ type: 'newSymmetricKey', args: [] })).toBe(7);
+	expect(sent()).toEqual([{ type: 'newSymmetricKey', args: [] }]);
+});
+
+test('one error rejects only its request', async () => {
+	const call = createNativeBackend();
+	vi.mocked(dispatch).mockResolvedValueOnce(
+		'{"result":[{"result":1},{"error":"DECRYPT_FAILED"},{"result":3}]}'
+	);
+	const [a, b, c] = await Promise.allSettled(
+		[1, 2, 3].map((i) => call({ type: 'openItem', args: [i] }))
+	);
+	expect(a).toEqual({ status: 'fulfilled', value: 1 });
+	expect(b).toEqual({
+		status: 'rejected',
+		reason: new Error('DECRYPT_FAILED'),
+	});
+	expect(c).toEqual({ status: 'fulfilled', value: 3 });
+});
+
+test('a failed batch rejects all of it', async () => {
+	const call = createNativeBackend();
+	vi.mocked(dispatch).mockResolvedValueOnce('{"error":"INTERNAL"}');
+	const all = await Promise.allSettled(
+		[1, 2].map((i) => call({ type: 'openItem', args: [i] }))
+	);
+	expect(all).toEqual([
+		{ status: 'rejected', reason: new Error('INTERNAL') },
+		{ status: 'rejected', reason: new Error('INTERNAL') },
+	]);
+});
+
+test('more than BATCH_MAX go in several batches, in order', async () => {
+	const call = createNativeBackend();
+	type Batch = { args: [{ args: [number] }[]] };
+	vi.mocked(dispatch).mockImplementation(async (json) => {
+		const list = (JSON.parse(json) as Batch).args[0];
+		return JSON.stringify({
+			result: list.map((r) => ({ result: r.args[0] })),
+		});
+	});
+	const n = BATCH_MAX * 2 + 201;
+	const answers = await Promise.all(
+		Array.from({ length: n }, (_, i) => call({ type: 'echo', args: [i] }))
+	);
+	expect(answers).toEqual(Array.from({ length: n }, (_, i) => i));
+	const batches = (sent() as Batch[]).map((b) => b.args[0]);
+	expect(batches.map((b) => b.length)).toEqual([500, 500, 201]);
+	expect(batches.flat().map((r) => r.args[0])).toEqual(answers);
+});
+
+test('a stream push waits for what was asked before it', async () => {
+	const call = createNativeBackend();
+	vi.mocked(dispatch).mockResolvedValueOnce('{"result":{}}');
+	vi.mocked(dispatchStream).mockResolvedValueOnce({
+		data: new Uint8Array([9]).buffer,
+	});
+	const opened = call({ type: 'openItem', args: [] });
+	const pushed = call({
+		type: 'fileWriterPush',
+		args: [3, new Uint8Array([1]), true],
+	});
+	expect(await Promise.all([opened, pushed])).toEqual([
+		{},
+		new Uint8Array([9]),
+	]);
+	expect(sent()).toEqual([{ type: 'openItem', args: [] }]);
+	expect(vi.mocked(dispatch).mock.invocationCallOrder[0]).toBeLessThan(
+		vi.mocked(dispatchStream).mock.invocationCallOrder[0]
+	);
 });

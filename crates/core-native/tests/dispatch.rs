@@ -302,3 +302,84 @@ fn a_file_of_several_blocks_streams_both_ways() {
         json!({ "error": "DECRYPT_FAILED" })
     );
 }
+
+fn batch(requests: Value) -> Value {
+    call(json!({ "type": "batch", "args": [requests] }))
+}
+
+#[test]
+fn batch_answers_each_request_in_order() {
+    let vault = key(21);
+    let item_key = key(22);
+    let item = call(json!({ "type": "newItem", "args": ["note"] }))["result"].clone();
+    let sealed = batch(json!([
+        { "type": "newSymmetricKey", "args": [] },
+        { "type": "sealItemKey", "args": [vault, item_key, "v1", 1] },
+        { "type": "sealItem", "args": [item_key, "i1", 1, item] },
+        { "type": "newSymmetricKey", "args": [] },
+    ]))["result"]
+        .clone();
+    let sealed = sealed.as_array().unwrap();
+    assert_eq!(sealed.len(), 4);
+    let (envelope, blob) = (&sealed[1]["result"], &sealed[2]["result"]);
+    assert!(envelope.is_string() && blob.is_string(), "{sealed:?}");
+    // A new handle per request, as alone.
+    assert_ne!(sealed[0]["result"], sealed[3]["result"]);
+
+    let single = call(json!({ "type": "openItem", "args": [item_key, blob, "i1", 1, 1] }));
+    let opened = batch(json!([
+        { "type": "openItemKey", "args": [vault, envelope, "v1", 1] },
+        { "type": "openItem", "args": [item_key, blob, "i1", 1, 1] },
+        { "type": "releaseKey", "args": [sealed[0]["result"]] },
+    ]))["result"]
+        .clone();
+    let reopened = opened[0]["result"].as_u64().unwrap();
+    assert_ne!(reopened, u64::from(item_key));
+    assert_eq!(
+        call(json!({ "type": "exportKey", "args": [reopened] })),
+        call(json!({ "type": "exportKey", "args": [item_key] }))
+    );
+    assert_eq!(opened[1], single);
+    assert_eq!(opened[2], json!({}));
+}
+
+#[test]
+fn a_failing_request_in_a_batch_fails_alone() {
+    let k = key(23);
+    let item = call(json!({ "type": "newItem", "args": ["note"] }))["result"].clone();
+    let blob = call(json!({ "type": "sealItem", "args": [k, "i1", 1, item] }))["result"].clone();
+    let mut broken = blob.as_str().unwrap().to_owned();
+    broken.replace_range(broken.len() - 4.., "AAAA");
+    let open = |b: &str| json!({ "type": "openItem", "args": [k, b, "i1", 1, 1] });
+    let answers = batch(json!([
+        open(blob.as_str().unwrap()),
+        open(&broken),
+        open(blob.as_str().unwrap()),
+    ]));
+    let single = call(open(blob.as_str().unwrap()));
+    assert_eq!(
+        answers,
+        json!({ "result": [single, { "error": "DECRYPT_FAILED" }, single] })
+    );
+}
+
+#[test]
+fn a_batch_inside_a_batch_is_refused() {
+    assert_eq!(
+        batch(json!([
+            { "type": "batch", "args": [[{ "type": "newItem", "args": ["note"] }]] },
+            { "type": "breachCount", "args": ["", ""] },
+        ])),
+        json!({ "result": [{ "error": "INVALID_REQUEST" }, { "result": 0 }] })
+    );
+}
+
+#[test]
+fn a_batch_without_a_list_is_invalid() {
+    for args in [json!([]), json!([{}]), json!(["x"])] {
+        assert_eq!(
+            call(json!({ "type": "batch", "args": args })),
+            json!({ "error": "INVALID_REQUEST" })
+        );
+    }
+}

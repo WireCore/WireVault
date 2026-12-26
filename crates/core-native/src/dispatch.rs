@@ -984,26 +984,65 @@ fn push(s: &mut State, id: u32, data: &[u8], last: bool, writer: bool) -> Result
     }
 }
 
-/// Answers one request in the wire format of `lib.rs`. The request text and
-/// its arguments are wiped afterwards; they may hold passwords and plaintext.
+/// Answers one request in the wire format of `lib.rs`, or a `batch` of them.
+/// The request text and its arguments are wiped afterwards; they may hold
+/// passwords and plaintext.
 pub fn answer(request_json: &str) -> String {
-    let reply = match serde_json::from_str::<Value>(request_json) {
-        Ok(mut request) => {
-            let ty = request["type"].as_str().unwrap_or_default().to_owned();
-            let args = match request.get_mut("args").map(Value::take) {
-                Some(Value::Array(args)) => args,
-                _ => Vec::new(),
-            };
-            let mut args = Args(args);
-            let out = handle(&ty, &args);
-            args.0.iter_mut().for_each(wipe);
+    let mut reply = match serde_json::from_str::<Value>(request_json) {
+        Ok(mut request) if request["type"] == "batch" => {
+            let list = request
+                .get_mut("args")
+                .and_then(|a| a.get_mut(0))
+                .map(Value::take);
             wipe(&mut request);
-            out
+            match list {
+                Some(Value::Array(list)) => {
+                    let answers = list.into_iter().map(|mut sub| {
+                        // One level only: the JS side never nests them.
+                        let out = if sub["type"] == "batch" {
+                            Err("INVALID_REQUEST".into())
+                        } else {
+                            run(&mut sub)
+                        };
+                        wipe(&mut sub);
+                        reply_of(out)
+                    });
+                    reply_of(Ok(Out::Json(answers.collect())))
+                }
+                _ => reply_of(Err("INVALID_REQUEST".into())),
+            }
         }
-        Err(_) => Err("INVALID_REQUEST".into()),
+        Ok(mut request) => {
+            let out = run(&mut request);
+            wipe(&mut request);
+            reply_of(out)
+        }
+        Err(_) => reply_of(Err("INVALID_REQUEST".into())),
     };
+    // The answer may hold plaintext (items, Send text, generated passwords):
+    // its JSON tree is wiped; the string itself goes to JS.
+    let text = reply.to_string();
+    wipe(&mut reply);
+    text
+}
+
+/// One `{ type, args }` request; its arguments are wiped afterwards.
+fn run(request: &mut Value) -> Res {
+    let ty = request["type"].as_str().unwrap_or_default().to_owned();
+    let args = match request.get_mut("args").map(Value::take) {
+        Some(Value::Array(args)) => args,
+        _ => Vec::new(),
+    };
+    let mut args = Args(args);
+    let out = handle(&ty, &args);
+    args.0.iter_mut().for_each(wipe);
+    out
+}
+
+/// A request's outcome as its answer object (alone or inside a batch).
+fn reply_of(out: Res) -> Value {
     let mut o = Map::new();
-    match reply {
+    match out {
         Ok(Out::Unit) => {}
         Ok(Out::Json(v)) => {
             o.insert("result".into(), v);
@@ -1015,12 +1054,7 @@ pub fn answer(request_json: &str) -> String {
             o.insert("error".into(), e.into());
         }
     }
-    // The answer may hold plaintext (items, Send text, generated passwords):
-    // its JSON tree is wiped; the string itself goes to JS.
-    let mut reply = Value::Object(o);
-    let text = reply.to_string();
-    wipe(&mut reply);
-    text
+    Value::Object(o)
 }
 
 /// `fileWriterPush` / `fileReaderPush` (`push`) with raw bytes (`dispatch_stream`).
