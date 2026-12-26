@@ -195,10 +195,10 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
     | `calls.unwrapVaultKey` (n / ms)                    | 2 / 2                          | 2 / 2                          |
     | `calls.openVaultName` (n / ms)                     | 2 / 2                          | 2 / 1                          |
     | `bridge` (n / ms)                                  | 20 009 / 82.1 M                | 20 008 / 87.8 M                |
-    | nach T2 (batch): `to-list` / PSS / load / bridge n | 12 084 / 260 061 / 11 203 / 47 | 16 000 / 246 384 / 11 702 / 46 |
+    | nach T2 (batch): `to-list` / PSS / load / bridge n | 12 728 / 269 843 / 11 859 / 47 | 16 128 / 288 077 / 11 785 / 46 |
 
-    The row "nach T2": the same setup, built with the commit "send the core
-    requests of one turn as one batch over the native bridge" (median of 3
+    The row "nach T2": the same setup, built with the commit "flush batched
+    core requests on settled microtasks instead of a timer" (median of 3
     each, 2026-12-26); the call counts stay at 10 000 each.
 
 ## Send, sharing, emergency access and organisations

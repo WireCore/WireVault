@@ -382,4 +382,8 @@ fn a_batch_without_a_list_is_invalid() {
             json!({ "error": "INVALID_REQUEST" })
         );
     }
+    assert_eq!(
+        call(json!({ "type": "batch" })),
+        json!({ "error": "INVALID_REQUEST" })
+    );
 }

@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { dispatch, dispatchStream } from '../../modules/core/src';
 import { BATCH_MAX, createNativeBackend, decode, encode } from './nativeCrypto';
 
@@ -9,6 +9,8 @@ vi.mock('../../modules/core/src', () => ({
 }));
 
 beforeEach(() => vi.resetAllMocks());
+// Also after a test that timed out.
+afterEach(() => vi.useRealTimers());
 
 // What reached the module, as JSON.
 const sent = () =>
@@ -175,5 +177,43 @@ test('a stream push waits for what was asked before it', async () => {
 	expect(sent()).toEqual([{ type: 'openItem', args: [] }]);
 	expect(vi.mocked(dispatch).mock.invocationCallOrder[0]).toBeLessThan(
 		vi.mocked(dispatchStream).mock.invocationCallOrder[0]
+	);
+});
+
+test('awaited calls one after another need no timer', async () => {
+	vi.useFakeTimers();
+	const call = createNativeBackend();
+	vi.mocked(dispatch).mockResolvedValue('{"result":1}');
+	for (let i = 0; i < 20; i++)
+		expect(await call({ type: 'newSymmetricKey', args: [] })).toBe(1);
+	expect(vi.mocked(dispatch)).toHaveBeenCalledTimes(20);
+});
+
+test('a batch answer with an answer missing rejects all of it', async () => {
+	const call = createNativeBackend();
+	vi.mocked(dispatch).mockResolvedValueOnce('{"result":[{"result":1}]}');
+	const all = await Promise.allSettled(
+		[1, 2].map((i) => call({ type: 'openItem', args: [i] }))
+	);
+	expect(all).toEqual([
+		{ status: 'rejected', reason: new Error('INTERNAL') },
+		{ status: 'rejected', reason: new Error('INTERNAL') },
+	]);
+});
+
+test('a request after a stream push goes after the block', async () => {
+	const call = createNativeBackend();
+	vi.mocked(dispatchStream).mockResolvedValueOnce({
+		data: new Uint8Array([9]).buffer,
+	});
+	vi.mocked(dispatch).mockResolvedValueOnce('{"result":{}}');
+	const pushed = call({
+		type: 'fileWriterPush',
+		args: [3, new Uint8Array([1]), true],
+	});
+	const opened = call({ type: 'openItem', args: [] });
+	await Promise.all([pushed, opened]);
+	expect(vi.mocked(dispatchStream).mock.invocationCallOrder[0]).toBeLessThan(
+		vi.mocked(dispatch).mock.invocationCallOrder[0]
 	);
 });

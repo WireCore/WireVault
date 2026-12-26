@@ -1009,7 +1009,13 @@ pub fn answer(request_json: &str) -> String {
                     });
                     reply_of(Ok(Out::Json(answers.collect())))
                 }
-                _ => reply_of(Err("INVALID_REQUEST".into())),
+                other => {
+                    // Not a list: wiped like any argument.
+                    if let Some(mut v) = other {
+                        wipe(&mut v);
+                    }
+                    reply_of(Err("INVALID_REQUEST".into()))
+                }
             }
         }
         Ok(mut request) => {
