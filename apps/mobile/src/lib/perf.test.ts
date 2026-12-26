@@ -20,16 +20,20 @@ afterEach(() => {
 });
 
 describe('perf', () => {
-	it('does nothing but run the span when off', async () => {
-		const perf = await load(undefined);
-		const logged = lines();
-		expect(perf.on).toBe(false);
-		perf.mark('unlock-tap');
-		perf.call('openItem', 2);
-		expect(await perf.span('load', async () => 42)).toBe(42);
-		perf.report();
-		expect(logged()).toEqual([]);
-	});
+	it.each([undefined, 'true'])(
+		'does nothing but run the span when the variable is %s',
+		async (value) => {
+			const perf = await load(value);
+			const logged = lines();
+			expect(perf.on).toBe(false);
+			perf.mark('unlock-tap');
+			perf.call('openItem', 2);
+			perf.bridge(3);
+			expect(await perf.span('load', async () => 42)).toBe(42);
+			perf.report();
+			expect(logged()).toEqual([]);
+		}
+	);
 
 	it('reports marks, spans, calls and the bridge in one line', async () => {
 		vi.useFakeTimers({ now: 1000, toFake: ['Date', 'performance'] });
