@@ -1,13 +1,19 @@
 <script setup lang="ts">
-	import { ref } from 'vue';
+	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Button, QrCode } from '@wirecore/wirelayer-vue';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	// Only the address of this server: no token, no code. The app connects
-	// through the web app's own page afterwards.
+	// through the web app's own page afterwards. The server's PUBLIC_URL
+	// (`/api/v1/instance`), as behind a proxy the browser's address may be
+	// one the phone cannot reach; the page's own origin without it.
 	const { t } = useI18n();
+	const session = useSessionStore();
 	const shown = ref(false);
-	const origin = window.location.origin;
+	const origin = computed(
+		() => session.instance?.publicUrl || window.location.origin
+	);
 </script>
 
 <template>

@@ -201,6 +201,7 @@ describe('describe', () => {
 			require2fa: false,
 			attachmentMaxFileBytes: 25 * 1024 * 1024,
 			sendMaxFileBytes: 25 * 1024 * 1024,
+			publicUrl: 'https://vault.example.com',
 			version: expect.stringMatching(/^\d+\.\d+\.\d+/),
 			minMobileVersion: '0.1.0',
 		});
@@ -212,6 +213,7 @@ describe('describe', () => {
 			require2fa: false,
 			attachmentMaxFileBytes: 25 * 1024 * 1024,
 			sendMaxFileBytes: 25 * 1024 * 1024,
+			publicUrl: 'https://vault.example.com',
 			version: expect.stringMatching(/^\d+\.\d+\.\d+/),
 			minMobileVersion: '0.1.0',
 		});

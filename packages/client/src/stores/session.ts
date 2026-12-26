@@ -14,6 +14,9 @@ export type Instance = {
 	registration: 'setup' | 'invite' | 'open' | 'closed';
 	mail: boolean;
 	require2fa?: boolean;
+	// The instance's public address (`PUBLIC_URL`), for the mobile app's QR
+	// code.
+	publicUrl?: string;
 	// The server's version and the oldest mobile app that may write.
 	version?: string;
 	minMobileVersion?: string;
