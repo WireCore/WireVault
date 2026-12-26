@@ -64,25 +64,6 @@ export function createOfflineCache(
 		ended++;
 		await cache.removeValue();
 	}
-	// The copy's writes run one after another, after the answers they belong
-	// to: a big copy (10 000 items) takes seconds to store and nobody waits
-	// for it. A step checks `ended` when it runs; it never rejects.
-	let writing = Promise.resolve();
-	const queue = (
-		began: number,
-		change: (kept: Kept | null) => Promise<Kept | null> | Kept | null
-	) =>
-		(writing = writing.then(async () => {
-			try {
-				if (began !== ended) return;
-				const value = await change(await cache.getValue());
-				if (value) await cache.setValue(value);
-				// A session that ended while this write ran: undo it.
-				if (began !== ended) await cache.removeValue();
-			} catch {
-				// The copy is only a help; a later write tries again.
-			}
-		}));
 	const mark = (value: boolean) => {
 		offline = value;
 		onOffline?.(value);
@@ -95,7 +76,10 @@ export function createOfflineCache(
 		init?: RequestInit
 	): Promise<Response> {
 		const began = ended;
-		const response = await viaCopy(input, init, began);
+		const write = async (value: Kept) => {
+			if (began === ended) await cache.setValue(value);
+		};
+		const response = await viaCopy(input, init, write);
 		// The session ended: its copy (with the password wrap) goes too.
 		if (response.status === 401) await drop();
 		return response;
@@ -104,23 +88,22 @@ export function createOfflineCache(
 	async function viaCopy(
 		input: RequestInfo | URL,
 		init: RequestInit | undefined,
-		began: number
+		write: (value: Kept) => Promise<void>
 	): Promise<Response> {
 		const path = new URL(input instanceof Request ? input.url : input)
 			.pathname;
 		if ((init?.method ?? 'GET') !== 'GET') {
 			// A write: the next read must show it, so the copy is not fresh.
-			await queue(
-				began,
-				(kept) =>
-					kept &&
+			const kept = await cache.getValue();
+			if (kept)
+				await write(
 					Object.fromEntries(
 						Object.entries(kept).map(([k, v]) => [
 							k,
 							{ ...v, at: 0 },
 						])
 					)
-			);
+				);
 			return send(input, init);
 		}
 		if (!KEPT.includes(path)) return send(input, init);
@@ -146,14 +129,11 @@ export function createOfflineCache(
 			return answer(copy.body);
 		}
 		mark(false);
-		if (response.ok) {
-			const at = Date.now();
-			const sent = response.clone();
-			void queue(began, async (kept) => ({
-				...kept,
-				[path]: { at, body: await sent.text() },
-			}));
-		}
+		if (response.ok)
+			await write({
+				...(await cache.getValue()),
+				[path]: { at: Date.now(), body: await response.clone().text() },
+			});
 		return response;
 	}
 
@@ -165,11 +145,5 @@ export function createOfflineCache(
 		/// Removes the copy for good (a disconnect): calls still on their way
 		/// do not write it back.
 		drop,
-		/// Resolves when every write started so far is done.
-		settled: async () => {
-			let last;
-			do await (last = writing);
-			while (last !== writing);
-		},
 	};
 }
