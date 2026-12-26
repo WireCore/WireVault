@@ -71,4 +71,4 @@ ssh-agent-proto = { path = "../../../crates/ssh-agent-proto", features = ["test-
 tokio = { version = "1", features = ["rt", "macros", "time", "test-util"] }
 # update.rs: a mock app, and a key pair made for each test run.
 tauri = { version = "2.13", features = ["tray-icon", "test"] }
-minisign = "0.7"
+minisign = "0.11"
