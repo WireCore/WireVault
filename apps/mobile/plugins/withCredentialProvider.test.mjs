@@ -1,5 +1,6 @@
-/* eslint-disable security/detect-object-injection -- keys of the parsed Xcode project */
-import { readFileSync } from 'node:fs';
+/* eslint-disable security/detect-object-injection, security/detect-non-literal-fs-filename -- keys of the parsed Xcode project, files of the app and the temporary folder */
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { getDomain } from 'tldts';
@@ -55,6 +56,80 @@ test('the app gets its App Group, the provider entitlement and German usage text
 	expect(JSON.stringify(plist)).not.toMatch(/Allow \$\(PRODUCT_NAME\)/);
 });
 
+const USAGE = [
+	'NSCameraUsageDescription',
+	'NSFaceIDUsageDescription',
+	'NSMicrophoneUsageDescription',
+	'NSPhotoLibraryUsageDescription',
+];
+const localeFile = (lang) =>
+	JSON.parse(readFileSync(path.join(root, `locales/${lang}.json`), 'utf8'))
+		.ios;
+
+test("the usage texts in German and English: Expo's locales write InfoPlist.strings", async () => {
+	const exp = await introspect();
+	expect(exp.locales).toEqual({
+		de: './locales/de.json',
+		en: './locales/en.json',
+	});
+	const de = localeFile('de');
+	const en = localeFile('en');
+	expect(Object.keys(de).sort()).toEqual(USAGE);
+	expect(Object.keys(en).sort()).toEqual(USAGE);
+	// German: the Info.plist's own texts (the plugins' options), once more.
+	for (const key of USAGE) {
+		expect(de[key]).toBe(exp.ios.infoPlist[key]);
+		expect(en[key]).not.toBe(de[key]);
+		expect(en[key]).not.toMatch(/Allow \$\(PRODUCT_NAME\)/);
+	}
+	expect(en.NSFaceIDUsageDescription).toBe(
+		'With Face ID you unlock WireVault and fill in logins and passkeys.'
+	);
+});
+
+test('the extension gets its Face ID text per language as InfoPlist.strings', () => {
+	const to = mkdtempSync(path.join(tmpdir(), 'wv-plugin-'));
+	try {
+		plugin.writeExtension(root, to, {
+			de: './locales/de.json',
+			en: './locales/en.json',
+		});
+		const read = (lang) =>
+			readFileSync(
+				path.join(
+					to,
+					`WireVaultCredentials/Localized/${lang}.lproj/InfoPlist.strings`
+				),
+				'utf8'
+			);
+		expect(read('de')).toBe(
+			'"NSFaceIDUsageDescription" = "Mit Face ID entsperrst du WireVault und füllst Logins und Passkeys aus.";\n'
+		);
+		expect(read('en')).toBe(
+			'"NSFaceIDUsageDescription" = "With Face ID you unlock WireVault and fill in logins and passkeys.";\n'
+		);
+	} finally {
+		rmSync(to, { recursive: true, force: true });
+	}
+	const quoted = mkdtempSync(path.join(tmpdir(), 'wv-plugin-'));
+	try {
+		plugin.writeExtension(root, quoted, {
+			en: { ios: { NSFaceIDUsageDescription: 'a "b"\\c\nd' } },
+		});
+		expect(
+			readFileSync(
+				path.join(
+					quoted,
+					'WireVaultCredentials/Localized/en.lproj/InfoPlist.strings'
+				),
+				'utf8'
+			)
+		).toBe('"NSFaceIDUsageDescription" = "a \\"b\\"\\\\c\\nd";\n');
+	} finally {
+		rmSync(quoted, { recursive: true, force: true });
+	}
+});
+
 test('entitlements keep groups that are there', () => {
 	const out = plugin.appEntitlements(
 		{ [GROUPS]: ['group.other'], 'aps-environment': 'production' },
@@ -76,6 +151,7 @@ const options = {
 	version: '0.1.0',
 	build: '1',
 	teamId: 'ABCDE12345',
+	languages: ['de', 'en'],
 };
 
 const objects = (p, isa) =>
@@ -124,7 +200,18 @@ test('the extension target: an embedded iOS 17 app extension with its files and 
 		'Rules.swift',
 		'Vault.swift',
 	]);
-	expect(phase('PBXResourcesBuildPhase')).toEqual(['public_suffixes.txt']);
+	expect(phase('PBXResourcesBuildPhase')).toEqual([
+		'public_suffixes.txt',
+		'Localized/de.lproj/InfoPlist.strings',
+		'Localized/en.lproj/InfoPlist.strings',
+	]);
+	const strings = Object.values(files).filter((f) =>
+		unquote(f.path).endsWith('InfoPlist.strings')
+	);
+	expect(strings.map((f) => f.lastKnownFileType)).toEqual([
+		'text.plist.strings',
+		'text.plist.strings',
+	]);
 	expect(phase('PBXFrameworksBuildPhase')).toEqual([
 		'../../modules/core/ios/wirevault_core_native.xcframework',
 	]);

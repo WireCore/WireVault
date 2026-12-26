@@ -1,0 +1,8 @@
+{
+	"ios": {
+		"NSFaceIDUsageDescription": "With Face ID you unlock WireVault and fill in logins and passkeys.",
+		"NSCameraUsageDescription": "With the camera you scan QR codes, such as the server address from the web app or a code for two-factor sign-in.",
+		"NSPhotoLibraryUsageDescription": "You pick a photo for a Send or an image with a QR code.",
+		"NSMicrophoneUsageDescription": "WireVault records no sound."
+	}
+}

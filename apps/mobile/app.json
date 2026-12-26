@@ -6,6 +6,10 @@
 		"version": "0.1.0",
 		"orientation": "portrait",
 		"userInterfaceStyle": "automatic",
+		"locales": {
+			"de": "./locales/de.json",
+			"en": "./locales/en.json"
+		},
 		"icon": "./assets/icon.png",
 		"ios": {
 			"bundleIdentifier": "net.wirecore.wirevault",

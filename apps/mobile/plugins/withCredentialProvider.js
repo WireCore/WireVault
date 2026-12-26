@@ -8,7 +8,9 @@
 //   against the Rust core's xcframework and its Swift bindings
 //   (scripts/mobile/build-native.sh ios), embedded in the app,
 // - the public suffix list of the app's tldts as the extension's resource, so
-//   both sides find the same registrable domain.
+//   both sides find the same registrable domain,
+// - the extension's Face ID text per language of the app's `locales`
+//   (`<lang>.lproj/InfoPlist.strings`; Expo writes the app's own).
 // The team id comes from `ios.appleTeamId` or WIREVAULT_APPLE_TEAM_ID.
 /* eslint-disable security/detect-object-injection, security/detect-non-literal-fs-filename -- keys of the Xcode project and fixed lists, paths from Expo's prebuild */
 const fs = require('fs');
@@ -30,6 +32,11 @@ const SWIFT = [
 	'Vault.swift',
 ];
 const SUFFIXES = 'public_suffixes.txt';
+// Under a folder of their own: the app's `<lang>.lproj/InfoPlist.strings`
+// (Expo's locales) have the same relative path, and the xcode package finds
+// files by path.
+const STRINGS = (lang) => `Localized/${lang}.lproj/InfoPlist.strings`;
+const FACE_ID = 'NSFaceIDUsageDescription';
 const INFO = `${TARGET}-Info.plist`;
 const ENTITLEMENTS = `${TARGET}.entitlements`;
 // From ios/WireVaultCredentials (the group's folder) to the Rust core's build.
@@ -117,6 +124,7 @@ const FILE_TYPES = {
 	'.xcframework': 'wrapper.xcframework',
 	'.txt': 'text',
 	'.entitlements': 'text.plist.entitlements',
+	'.strings': 'text.plist.strings',
 };
 
 /// Adds the extension target to the Xcode project (once): its group, the
@@ -144,7 +152,16 @@ function addExtensionTarget(project, options) {
 			target.pbxNativeTarget.productReference
 		];
 	product.name = product.path = `"${TARGET}.appex"`;
-	const files = [...SWIFT, BINDINGS, SUFFIXES, FRAMEWORK, INFO, ENTITLEMENTS];
+	const strings = (options.languages ?? []).map(STRINGS);
+	const files = [
+		...SWIFT,
+		BINDINGS,
+		SUFFIXES,
+		...strings,
+		FRAMEWORK,
+		INFO,
+		ENTITLEMENTS,
+	];
 	const group = project.addPbxGroup(files, TARGET, TARGET);
 	const main = project.getFirstProject().firstProject.mainGroup;
 	project.addToPbxGroup(group.uuid, main);
@@ -164,7 +181,7 @@ function addExtensionTarget(project, options) {
 		target.uuid
 	);
 	project.addBuildPhase(
-		[SUFFIXES],
+		[SUFFIXES, ...strings],
 		'PBXResourcesBuildPhase',
 		'Resources',
 		target.uuid
@@ -187,9 +204,36 @@ function addExtensionTarget(project, options) {
 	return project;
 }
 
+const literal = (value) =>
+	value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+
+/// The extension's InfoPlist.strings per language: the Face ID text of the
+/// app's locale file (`locales` in app.json, its `ios` part).
+function extensionStrings(projectRoot, locales = {}) {
+	return Object.fromEntries(
+		Object.entries(locales).map(([lang, file]) => {
+			const texts =
+				typeof file === 'string'
+					? JSON.parse(
+							fs.readFileSync(
+								path.join(projectRoot, file),
+								'utf8'
+							)
+						)
+					: file;
+			const text = texts.ios?.[FACE_ID] ?? texts[FACE_ID];
+			if (!text)
+				throw new Error(
+					`withCredentialProvider: no ${FACE_ID} for ${lang}`
+				);
+			return [lang, `"${FACE_ID}" = "${literal(text)}";\n`];
+		})
+	);
+}
+
 /// Copies the extension's files into ios/WireVaultCredentials and writes
-/// the suffix list there.
-function writeExtension(projectRoot, platformRoot) {
+/// the suffix list and the localized Face ID texts there.
+function writeExtension(projectRoot, platformRoot, locales) {
 	const from = path.join(projectRoot, SOURCES);
 	const to = path.join(platformRoot, TARGET);
 	fs.mkdirSync(to, { recursive: true });
@@ -206,6 +250,13 @@ function writeExtension(projectRoot, platformRoot) {
 		path.join(to, SUFFIXES),
 		`${publicSuffixes().join('\n')}\n`
 	);
+	for (const [lang, strings] of Object.entries(
+		extensionStrings(projectRoot, locales)
+	)) {
+		const file = path.join(to, STRINGS(lang));
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, strings);
+	}
 }
 
 const withCredentialProvider = (config) => {
@@ -220,6 +271,7 @@ const withCredentialProvider = (config) => {
 		version: config.version ?? '1.0.0',
 		build: config.ios?.buildNumber ?? '1',
 		teamId,
+		languages: Object.keys(config.locales ?? {}),
 	};
 	config = withEntitlementsPlist(config, (mod) => {
 		mod.modResults = appEntitlements(mod.modResults, bundleId);
@@ -230,7 +282,8 @@ const withCredentialProvider = (config) => {
 		(mod) => {
 			writeExtension(
 				mod.modRequest.projectRoot,
-				mod.modRequest.platformProjectRoot
+				mod.modRequest.platformProjectRoot,
+				mod.locales
 			);
 			return mod;
 		},
@@ -245,4 +298,5 @@ module.exports = withCredentialProvider;
 module.exports.appEntitlements = appEntitlements;
 module.exports.addExtensionTarget = addExtensionTarget;
 module.exports.extensionSettings = extensionSettings;
+module.exports.writeExtension = writeExtension;
 module.exports.publicSuffixes = publicSuffixes;
