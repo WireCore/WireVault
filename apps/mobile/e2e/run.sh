@@ -41,7 +41,7 @@ flows() {
 sql() {
 	docker exec wirevault_db mariadb -uwirevault -pwirevault wirevault_mobile -N -e "$1" 2>/dev/null
 }
-# adb_try, setting, check_credentials, put_back.
+# adb_try, setting, check_credentials, put_back, night, put_night.
 . "$(dirname "$0")/settings.sh"
 # Restarts the dev server on 8088 with extra settings ("$@"), keeping the
 # running one's BETTER_AUTH_SECRET (the app's session stays valid).
@@ -58,11 +58,30 @@ server() {
 	until docker exec wirevault_mobile_dev curl -sf localhost:8088/api/v1/instance >/dev/null; do sleep 2; done
 }
 
-# 1. The flows of config.yaml: connect, unlock, fingerprint, lock, background.
+# 1. The flows of config.yaml: connect, unlock, fingerprint, lock, background;
+# then the system's dark mode (appearance/).
 # Every session ends first, so the browser signs in as the first account.
 if [ "$from" -le 1 ]; then
 	sql "DELETE FROM Session"
 	flows .
+	# M-14: the app, still running on its unlock screen ("Appearance" at
+	# System), follows the system's dark mode without a restart; the mode is
+	# what it was afterwards, also when cut off.
+	night_before=$(night)
+	trap 'put_night "$night_before"; kill $toucher' EXIT
+	trap 'exit 130' INT TERM
+	status=0
+	flows appearance/light.yaml || status=$?
+	if [ "$status" -eq 0 ]; then
+		put_night yes || status=$?
+	fi
+	if [ "$status" -eq 0 ]; then
+		flows appearance/dark.yaml || status=$?
+	fi
+	put_night "$night_before" || [ "$status" -ne 0 ] || status=1
+	trap 'kill $toucher' EXIT
+	trap - INT TERM
+	[ "$status" -eq 0 ] || exit "$status"
 fi
 
 # 2. A restart of the phone: the emulator reboots, the PIN opens it again,
