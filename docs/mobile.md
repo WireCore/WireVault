@@ -150,7 +150,17 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   the file: the receiving app may then find it gone.
 - **Large vaults:** at 10 000 items the debug build on the emulator took
   about 800 MB (PSS) and about 168 seconds from the unlock to the list
-  (Task 7). The release build is not measured yet (hand tests).
+  (Task 7). A local release build (Hermes bytecode, debug-signed, x86_64
+  emulator, cleanup 2) took about 305 to 311 MB (PSS) and from the tap on
+  "Entsperren" to the list 148 seconds on the first unlock after connecting
+  (about 10 of them on M-Biometrie's offer) and 82 seconds on a later
+  start. Both are over the bar of 300 MB and 30 seconds. The causes, read
+  from the code (not profiled): the list appears only after the client's
+  `items.load()` has opened every item, each item key and item one call at a
+  time through the native bridge into the Rust core; all 10 000 opened items
+  stay in the client's reactive (Pinia/Vue) store, which the screens watch
+  three levels deep (`useStoreVersion`); the first unlock also writes the
+  whole sync answer as the offline copy into SQLite. See the Merkliste.
 
 ## Send, sharing, emergency access and organisations
 
@@ -178,7 +188,8 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
 - **Organisations** (M-Organisation): members with role and key state; the
   rest of the administration opens the web app.
 - **Darstellung and Sprache** (M-Einstellungen) are settings of the device;
-  they survive disconnecting.
+  they survive disconnecting. "System" follows the phone's dark mode while
+  the app runs (`expo-system-ui`), and a choice applies at once.
 
 ## Autofill (Android)
 
@@ -295,12 +306,20 @@ Mac.
   `faceIDPermission`; the same text in the extension), camera (the QR
   scanner), photo library (a photo for a Send, a QR code from an image) and
   microphone (expo-image-picker links the video recorder; the app never
-  records). The plugins' English defaults are gone.
+  records). The plugins' English defaults are gone. English comes from
+  `InfoPlist.strings`: Expo's `locales` in `app.json` (`locales/de.json`,
+  `locales/en.json`, both with all four texts) writes the app's
+  `de.lproj` and `en.lproj`; `withCredentialProvider` writes the extension's
+  Face ID text the same way (`Localized/<lang>.lproj/InfoPlist.strings`).
+  A phone in another language gets iOS's fallback (the development region,
+  English in Expo's template; unchecked), while the app's own texts fall back
+  to German.
 - **Face ID** unlocks the app through the same JS path as the fingerprint
   on Android (expo-secure-store `requireAuthentication`, a device secret in
   the Keychain behind biometry of the current enrolment; the Rust core seals
-  the account key under it). The app's texts still say "Fingerabdruck" on
-  iOS.
+  the account key under it). On iOS the app's texts say "Face ID" where
+  Android's say "Fingerabdruck" (`src/i18n/biometry.ios.ts`, which Metro
+  takes on iOS), also on an iPhone with Touch ID.
 - **App Group and Keychain**: `plugins/withCredentialProvider.js` gives the
   app and the extension the App Group `group.<bundle id>`
   (`group.net.wirecore.wirevault`); both use it as their shared Keychain
@@ -366,10 +385,13 @@ Mac.
   system's identity store in step with the vault's passkeys (credential id,
   rpId, user name, item id), so QuickType suggests them; picking one asks
   Face ID, then the core signs. A new passkey: Face ID, then "Passkey
-  anlegen"; the core makes it, it waits in a Keychain item of its own in the
-  App Group (one per passkey, so app and extension never rewrite each
-  other's; this device, while unlocked, without Face ID so the app reads it
-  without a prompt) and the page gets the answer. At the next unlock the app
+  anlegen"; the core makes it and the page gets the answer. Only once the
+  system has completed the registration (`completeRegistrationRequest`, not
+  expired) does it wait in a Keychain item of its own in the App Group (one
+  per passkey, so app and extension never rewrite each other's; this device,
+  while unlocked, without Face ID so the app reads it without a prompt); if
+  that write fails, the page has the passkey and the vault never gets it. At
+  the next unlock the app
   saves it into the site's first writable login with room, else a new login
   in the default vault (not while "Nur lesen"; a passkey already in the vault
   is skipped), also when Face ID unlock was turned off meanwhile, and only
@@ -425,7 +447,10 @@ apps/mobile/modules/autofill/ios-extension-tests/gen.mjs tmp/swiftcheck`
    github.com login): no match, "Suchen" only.
 6. A WebAuthn test page (e.g. webauthn.io): register → WireVault → Face ID
    → "Passkey anlegen" → "Speichern" → the page reports success. Open the
-   app: the passkey is now in a login of the site. Sign in on the page: the
+   app: the passkey is now in a login of the site. The extension takes only
+   an identity whose service identifier is of type URL or domain (`isSite`);
+   if Safari's registration or sign-in ends in "failed" at once, check which
+   type it sends (checklist). Sign in on the page: the
    passkey is suggested; pick it → Face ID → signed in. The same passkey
    signs in from the browser extension (shared format).
 7. Lock behaviour: lock the app, fill again (Face ID asks, works); turn
@@ -448,7 +473,12 @@ modules (`modules/autofill/ios`, `modules/device/ios`), the Xcode target the
 plugin adds (only its structure is tested), the xcframework script, signing,
 the App Group as Keychain access group, Face ID in app and extension, the
 identity store, the sheet's layout, iOS 17 and 18 behaviour, memory use of
-the extension, and the Rust core on iOS.
+the extension, and the Rust core on iOS. Changed in the second cleanup, each
+ungeprüft auf Gerät: the extension keeps a new passkey only after the
+completed registration (M-16; the Swift file only parsed with `swiftc
+-parse`), the Face ID texts of the app (M-18; vitest), the English
+`InfoPlist.strings` of app and extension (M-19; plugin test and a prebuild on
+Linux).
 
 ## Hand tests (not automated)
 
@@ -477,7 +507,8 @@ build, x86_64 emulator). Everything below needs a person; all of iOS is in
 - **Large vault in a release build:** unlock a vault of 10 000 items
   (`items.mjs <email> bulk 10000`) on a real phone with the release build
   and note the time to the list and the memory (PSS); the debug build took
-  about 168 seconds and 800 MB.
+  about 168 seconds and 800 MB, a release build on the emulator 82 to 148
+  seconds and about 305 MB (see "Large vaults").
 - **A save at the session's end:** edit an item, end the app's session in
   the web app's session list, save: the app goes to connecting; connect the
   same account and unlock: the editor opens with the edit, saving works.
@@ -505,3 +536,18 @@ build, x86_64 emulator). Everything below needs a person; all of iOS is in
   relying party over https (e.g. a site with a registrable-suffix rpId), and
   a phone below Android 14 (no WireVault in the provider list). The emulator
   run covers Chrome on localhost only.
+
+## Merkliste
+
+Open points and texts without a board, in German like the boards.
+
+- **Große Tresore:** 10 000 Einträge brauchen im Release-Build etwa 305 MB
+  und 82 bis 148 s bis zur Liste (Ziel: unter 300 MB und 30 s). Ursachen
+  siehe „Large vaults“: alle Einträge werden vor der Liste einzeln geöffnet
+  und bleiben vollständig im reaktiven Store.
+- **Face ID auf iOS:** Die Texte von M-Biometrie, M-Entsperren,
+  M-Einstellungen und M-Passkey sagen auf iOS „Face ID“ statt
+  „Fingerabdruck“ (kein iOS-Board; `src/i18n/biometry.ios.ts`).
+- **Info.plist auf Englisch:** Die vier Erklärungen für Face ID, Kamera,
+  Fotos und Mikrofon gibt es auf iOS auch englisch (kein Board;
+  `locales/en.json`).
