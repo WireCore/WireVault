@@ -36,6 +36,20 @@ cert expired "$keys/openssh_ed25519.pub" wirevault-expired 20200101000000Z:20210
 cert future "$keys/openssh_ed25519.pub" wirevault-future 20990101000000Z:21000101000000Z -n tester
 cert host "$keys/openssh_ed25519.pub" wirevault-host always:forever -h -n host.example
 cert foreign "$tmp/other.pub" wirevault-foreign always:forever -n tester
+# The rsa3072 certificate with a redundant leading zero in the key's `e` (an mpint OpenSSH
+# reads, but no encoder writes): the agents must hand out these bytes, not a re-encoding.
+# Its CA signature no longer fits; the core never checks it.
+noncanonical() {
+	perl -MMIME::Base64 -lane '
+		$d = decode_base64($F[1]);
+		$o = 4 + unpack("N", $d);           # the type
+		$o += 4 + unpack("N", substr($d, $o));  # the nonce
+		$l = unpack("N", substr($d, $o));   # e
+		substr($d, $o, 4 + $l) = pack("N", $l + 1) . "\0" . substr($d, $o + 4, $l);
+		print "$F[0] ", encode_base64($d, ""), " $F[2]";
+	' "$1"
+}
+noncanonical "$out/rsa3072-cert.pub" > "$out/noncanonical-cert.pub"
 
 # `ssh-keygen -L` as JSON. Times: seconds since 1970 (UTC), null for no bound.
 secs() { date -u -d "$1" +%s; }

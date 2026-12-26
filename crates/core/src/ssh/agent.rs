@@ -4,7 +4,7 @@
 use rsa::signature::{Signer, Verifier};
 use ssh_key::encoding::Encode;
 use ssh_key::private::KeypairData;
-use ssh_key::{HashAlg, PrivateKey, PublicKey, Signature};
+use ssh_key::{Certificate, HashAlg, PrivateKey, PublicKey, Signature};
 
 use super::{SshError, fingerprint, malformed};
 
@@ -54,6 +54,20 @@ pub fn agent_verify(public_blob: &[u8], data: &[u8], signature: &[u8]) -> bool {
         return false;
     };
     key.key_data().verify(data, &signature).is_ok()
+}
+
+/// The host key a `session-bind@openssh.com` names, as a plain key blob: the blob itself, or the
+/// key a host certificate certifies (sshd with `HostCertificate` sends the certificate). Its
+/// signature and fingerprint are the key's; the CA is not checked. `None`: neither.
+pub fn agent_host_key(blob: &[u8]) -> Option<Vec<u8>> {
+    // First: a certificate's blob also reads as a key of its type.
+    if let Ok(cert) = Certificate::from_bytes(blob) {
+        return cert
+            .cert_type()
+            .is_host()
+            .then(|| PublicKey::from(cert.public_key().clone()).to_bytes().ok())?;
+    }
+    PublicKey::from_bytes(blob).is_ok().then(|| blob.to_vec())
 }
 
 /// `SHA256:…` over a wire blob, as `ssh-keygen -l` prints it.

@@ -48,6 +48,9 @@ pub enum Request {
         session_id: Vec<u8>,
         /// The host's signature over the session id.
         signature: Vec<u8>,
+        /// The connection carries a forwarded agent (`ssh -A`): requests
+        /// come from the host it was forwarded to, not from this machine.
+        is_forwarding: bool,
     },
     /// Any other message, or a malformed one.
     Other,
@@ -92,14 +95,17 @@ fn request(r: &mut Reader) -> Option<Request> {
             flags: r.u32()?,
         }),
         EXTENSION if r.string()? == SESSION_BIND => {
-            let bind = Request::SessionBind {
-                host_key: r.string()?.to_vec(),
-                session_id: r.string()?.to_vec(),
-                signature: r.string()?.to_vec(),
-            };
-            // is_forwarding: the host is shown either way.
-            r.byte().filter(|&b| b <= 1)?;
-            Some(bind)
+            let (host_key, session_id, signature) = (
+                r.string()?.to_vec(),
+                r.string()?.to_vec(),
+                r.string()?.to_vec(),
+            );
+            Some(Request::SessionBind {
+                host_key,
+                session_id,
+                signature,
+                is_forwarding: r.byte().filter(|&b| b <= 1)? == 1,
+            })
         }
         _ => None,
     }
@@ -196,18 +202,27 @@ pub mod testing {
 
     /// `session-bind@openssh.com` without forwarding, framed.
     pub fn session_bind(host_key: &[u8], session_id: &[u8], signature: &[u8]) -> Vec<u8> {
+        bind(host_key, session_id, signature, 0)
+    }
+
+    /// `session-bind@openssh.com` of a forwarded agent, framed.
+    pub fn forwarded_session_bind(host_key: &[u8], session_id: &[u8], signature: &[u8]) -> Vec<u8> {
+        bind(host_key, session_id, signature, 1)
+    }
+
+    fn bind(host_key: &[u8], session_id: &[u8], signature: &[u8], forwarding: u8) -> Vec<u8> {
         let mut body = vec![EXTENSION];
         for field in [SESSION_BIND, host_key, session_id, signature] {
             string(&mut body, field);
         }
-        body.push(0);
+        body.push(forwarding);
         frame(body)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{message, session_bind, sign_request};
+    use super::testing::{forwarded_session_bind, message, session_bind, sign_request};
     use super::*;
 
     fn body(message: &[u8]) -> &[u8] {
@@ -248,6 +263,16 @@ mod tests {
                 host_key: b"host".to_vec(),
                 session_id: b"sid".to_vec(),
                 signature: b"sig".to_vec(),
+                is_forwarding: false,
+            }
+        );
+        assert_eq!(
+            parse(body(&forwarded_session_bind(b"host", b"sid", b"sig"))),
+            Request::SessionBind {
+                host_key: b"host".to_vec(),
+                session_id: b"sid".to_vec(),
+                signature: b"sig".to_vec(),
+                is_forwarding: true,
             }
         );
     }

@@ -2,6 +2,8 @@
 //! the agents offer it next to the key, and what the editor shows. The CA's signature is the
 //! server's to check; here only the key, the type and the validity count.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use ssh_key::{Certificate, PublicKey};
 
@@ -52,6 +54,13 @@ pub fn read_certificate(
         return Err(SshError::TooLarge);
     }
     let cert = Certificate::from_openssh(certificate.trim()).map_err(malformed)?;
+    // The bytes as the CA signed them: a re-encoding may differ (a redundant leading zero in an
+    // mpint), and the server checks the signature over these.
+    let blob = certificate
+        .split_whitespace()
+        .nth(1)
+        .and_then(|b64| STANDARD.decode(b64).ok())
+        .ok_or_else(|| malformed("base64"))?;
     let key = PublicKey::from_bytes(public_blob).map_err(malformed)?;
     let (after, before) = (cert.valid_after(), cert.valid_before());
     let status = if cert.public_key() != key.key_data() {
@@ -71,7 +80,7 @@ pub fn read_certificate(
         principals: cert.valid_principals().to_vec(),
         valid_after: (after != 0).then_some(after),
         valid_before: (before != u64::MAX).then_some(before),
-        blob: cert.to_bytes().map_err(malformed)?,
+        blob,
     })
 }
 
