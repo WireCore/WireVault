@@ -241,6 +241,27 @@ test('the outbox row is written in the transaction of the event: a rollback send
 	expect(await deliveries(id)).toHaveLength(1);
 });
 
+test('the outbox times are UTC even when the database session runs in another time zone', async () => {
+	const { id } = await createHook();
+	await prisma.webhookDelivery.deleteMany();
+	await prisma.$transaction(async (tx) => {
+		await tx.$executeRaw`SET time_zone = '+05:00'`;
+		try {
+			await record(tx, {
+				orgId,
+				actorUserId: alice.id,
+				action: 'vault.delete',
+			});
+		} finally {
+			// The pooled connection outlives the test.
+			await tx.$executeRaw`SET time_zone = DEFAULT`;
+		}
+	});
+	const [row] = await deliveries(id);
+	expect(Math.abs(+row.createdAt - Date.now())).toBeLessThan(5_000);
+	expect(Math.abs(+row.nextAt - Date.now())).toBeLessThan(5_000);
+});
+
 test('an org webhook gets its org events only, the instance webhook the events without an org', async () => {
 	const org = await createHook();
 	const instance = await createHook(local(), alice, '/api/v1/admin/webhooks');
