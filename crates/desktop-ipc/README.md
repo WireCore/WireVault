@@ -9,7 +9,7 @@ Unix socket, on Windows a named pipe).
 # Pin a commit (once releases are tagged, a tag); the protocol is versioned,
 # the Rust API is not yet. The repository is private for now: cargo needs SSH
 # or token access to it.
-desktop-ipc = { git = "https://github.com/WireCore/WireVault", rev = "49a292b516bfe03510126e1a5dfa14dfcba2630e" }
+desktop-ipc = { git = "https://github.com/WireCore/WireVault", rev = "3c55ee6fc8f1b5d76abbce9f294b4bed379be69c" }
 ```
 
 ```rust
