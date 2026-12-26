@@ -24,6 +24,7 @@
 		confirm,
 		type MenuEntry,
 	} from '@wirecore/wirelayer-vue';
+	import { canShare as canShareItem } from '@wirevault/client/lib/shareRules';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
 		useItemsStore,
@@ -72,13 +73,7 @@
 		items.vaults.find((v) => v.id === props.entry.vaultId)
 	);
 	// Data vault items never reach this list; the server checks it again.
-	const canShare = computed(
-		() =>
-			!shared.value &&
-			!props.entry.deletedAt &&
-			vault.value?.role === 'manage' &&
-			!vault.value.suspended
-	);
+	const canShare = computed(() => canShareItem(items, props.entry));
 	const error = ref('');
 	const collectionsOpen = ref(false);
 	const historyOpen = ref(false);
