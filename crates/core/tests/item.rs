@@ -145,6 +145,36 @@ fn wrong_value_shape_is_invalid() {
     assert!(parse(&ok).is_ok());
 }
 
+/// The value forms of version 1 (docs/CLIENT.md): a valid value parses and
+/// comes back unchanged, an invalid one is `ItemInvalid`.
+#[test]
+fn value_forms_v1_vectors() {
+    let v: Value = serde_json::from_str(include_str!("vectors/item-fields-v1.json")).unwrap();
+    let cases = v["cases"].as_array().unwrap();
+    for c in cases {
+        let t = c["type"].as_str().unwrap();
+        let field = |value: &Value| {
+            let mut f = json!({"id":"f","type":t,"role":null,"label":null,"value":value});
+            if let Some(o) = c.get("options") {
+                f["options"] = o.clone();
+            }
+            doc(json!([f]))
+        };
+        for value in c["valid"].as_array().unwrap() {
+            let parsed = parse(&field(value)).unwrap_or_else(|e| panic!("{t} {value}: {e:?}"));
+            let back: Value = serde_json::from_slice(&to_json(&parsed).unwrap()).unwrap();
+            assert_eq!(&back["sections"][0]["fields"][0]["value"], value, "{t}");
+        }
+        for value in c["invalid"].as_array().unwrap() {
+            assert_eq!(parse(&field(value)), Err(CoreError::ItemInvalid), "{t} {value}");
+        }
+    }
+    // A new template field type needs its case.
+    for f in templates().iter().flat_map(|t| t.sections).flat_map(|s| s.fields) {
+        assert!(cases.iter().any(|c| c["type"] == f.r#type), "{}", f.r#type);
+    }
+}
+
 #[test]
 fn an_ssh_key_may_carry_a_certificate_string_and_nothing_else() {
     let key = |extra: Value| {

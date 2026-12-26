@@ -8,9 +8,11 @@ account recovery and key changes; 2c2: the provisioner; 2d: types,
 collections, sessions and export; 2e: WireCloud mode; 3: the browser
 extension; 4: the desktop app; 5: CLI, service accounts and MCP; 6: files, Send,
 sharing, emergency access and more) and has been played
-through in the browser; it is not a statement of intent. Sharing with other users happens inside
-organisations (see [Organisations (2a)](#organisations-2a)), per item and with
-an emergency contact (see [Files, Send, sharing and emergency access (6)](#files-send-sharing-and-emergency-access-6)).
+through in the browser; it is not a statement of intent. Sharing with other
+users happens inside organisations (see
+[Organisations (2a)](#organisations-2a)), per item and with an emergency contact
+(see
+[Files, Send, sharing and emergency access (6)](#files-send-sharing-and-emergency-access-6)).
 A Send is for people without an account.
 
 Sources: `crates/core` (formats and flows, the single implementation of every
@@ -97,8 +99,9 @@ private key of the sender). Used for the grant of a vault key (`VaultGrant`).
 recipient_public), info = "wirevault/wrap/v1" || epk || recipient_public)`,
   32 bytes. A non-contributory (low-order) shared secret is rejected.
 - Then XChaCha20-Poly1305 as above with the caller's AAD.
-- Server pattern: `^wv1\.x25519-xc20p\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`,
-  at most 512 characters.
+- Server pattern:
+  `^wv1\.x25519-xc20p\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`, at most
+  512 characters.
 
 ### Wrap from a sender: `wv1.x25519a-xc20p.<epk>.<nonce>.<ciphertext>`
 
@@ -213,7 +216,8 @@ nonce }` (base64; `serverPublicKey` is a fresh X25519 key, `nonce` 32 bytes).
    every changing call under `/api/auth/organization/*` (see
    [Organisations](#organisations-2a)). The proof lives and dies with the
    session, and since 2c it names the account key id: a switch of the account
-   key ends it (see [Generations of the account key](#generations-of-the-account-key)).
+   key ends it (see
+   [Generations of the account key](#generations-of-the-account-key)).
 
 ```
 tag = HKDF-SHA256(ikm  = X25519(user_private, server_epk),
@@ -240,11 +244,12 @@ item key  ──▶ opens the item content                  (envelope, AAD item-
   `^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`), an
   encrypted name (vault key, AAD `vault-name/v1`), a `keyVersion` (always `1`
   for now) and a `revision`.
-- A **`VaultGrant`** carries the vault key wrapped for one user (`wv1.x25519-xc20p`,
-  AAD `vault-key/v1`), a role (`read`, `write`, `manage`) and `keyVersion`. The
-  schema also has `granteeType` and `state` so that team grants and emergency
-  access need no data migration later; the web app and the endpoints know only
-  users, and in 1b the creator is the only user and gets `manage`.
+- A **`VaultGrant`** carries the vault key wrapped for one user
+  (`wv1.x25519-xc20p`, AAD `vault-key/v1`), a role (`read`, `write`, `manage`)
+  and `keyVersion`. The schema also has `granteeType` and `state` so that team
+  grants and emergency access need no data migration later; the web app and the
+  endpoints know only users, and in 1b the creator is the only user and gets
+  `manage`.
 - The web app shows **one private vault per user** (created on the first
   unlock after sign-up: a fresh random vault key wrapped to the _verified_
   public key, never to one the server supplied). The API and the schema allow
@@ -300,7 +305,21 @@ The plaintext is JSON (camelCase), permanent format:
 }
 ```
 
-**Field types and values**
+**Field types and values (value forms, version 1)**
+
+The value forms below are version 1 of the item format (schema version
+`1`) and frozen from the first release on: a client writes exactly these
+forms and accepts them. A new form or a stricter check needs a new schema
+version; a new kind of value comes as a new field type, which older clients
+keep unchanged (see below). The test vectors
+`crates/core/tests/vectors/item-fields-v1.json` hold valid and invalid
+values for every type; `crates/core/tests/item.rs` checks them against the
+core. The checks are on the form only: `url`, `email` and `number` take any
+string (a client checks the content where it helps the user).
+
+Note: `certificate` in the `sshKey` value came with Phase 6. A client built
+before it rejects an item whose `sshKey` value has it (`ITEM_INVALID`); no
+client was released before, so the forms of version 1 include it.
 
 | Type                                                                                                          | Value                                                                                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -328,13 +347,13 @@ preserved as well. A client must never delete data it does not understand.
 one namespace within an item, so each id is unique. `label: null` on a
 template field means the client translates by `templates.<type>.fields.<id>`.
 
-**Limits** (checked by the core before sealing; `parse` and `to_json` give the same
-code). Length limits are `ITEM_TOO_LARGE`: plaintext JSON at most 196608 bytes
-(192 KiB), title at most 1000 characters, a value at most 65536 characters.
-Count and shape limits are `ITEM_INVALID`: at most 50 sections and 500
-fields, unique ids, correct value shapes. The server only sees the sealed size: `data` at most 270000
-characters (body limit 300 KiB); `itemKey`, grant envelope and vault name at
-most 512.
+**Limits** (checked by the core before sealing; `parse` and `to_json` give the
+same code). Length limits are `ITEM_TOO_LARGE`: plaintext JSON at most 196608
+bytes (192 KiB), title at most 1000 characters, a value at most 65536
+characters. Count and shape limits are `ITEM_INVALID`: at most 50 sections and
+500 fields, unique ids, correct value shapes. The server only sees the sealed
+size: `data` at most 270000 characters (body limit 300 KiB); `itemKey`, grant
+envelope and vault name at most 512.
 
 **Templates** (`templateVersion` 1, data in the core, so every client shows
 the same). All fields are in the section `main`, except `apiCredential.env`:
@@ -448,9 +467,10 @@ keeps the data key by sealing it under the new key (`dataKeyWrap`, see
 - **`ItemUserMeta`**: per user and item, sealed JSON
   `{ folderId, tags, favorite, lastUsedAt, collections }` (at most 4096
   characters sealed; `collections` since 2d, see
-  [Collections](#collections)). **Tags are plain strings in this meta** (there is no tag table); renaming a
-  tag rewrites the metas of the affected items. Other vault members see
-  nothing of it, and the item's own revision does not change. `PUT
+  [Collections](#collections)). **Tags are plain strings in this meta** (there
+  is no tag table); renaming a tag rewrites the metas of the affected items.
+  Other vault members see nothing of it, and the item's own revision does not
+  change. `PUT
 /items/:id/meta` without `If-Match` creates the row (only while none exists),
   with `If-Match` it replaces it.
 
@@ -458,8 +478,8 @@ keeps the data key by sealing it under the new key (`dataKeyWrap`, see
 
 `GET /api/v1/sync` returns everything the user can see in one answer:
 `{ vaults, items, folders, metas, orgs }` (`orgs` and the extra vault fields:
-[Organisations (2a)](#organisations-2a)). There is no delta sync in 1b (`?since=`
-comes with the desktop app); the web app keeps nothing offline.
+[Organisations (2a)](#organisations-2a)). There is no delta sync in 1b
+(`?since=` comes with the desktop app); the web app keeps nothing offline.
 
 - `vaults[]`: `{ id, name, keyVersion, revision, role, grant: { envelope,
 keyVersion }, travelSafe, approvalRequired }`.
@@ -516,9 +536,9 @@ user about `conflicts`.
    `inviteToken` is the `invite` query parameter of the link
    `<PUBLIC_URL>/register?invite=<token>`. Without mail configured the account
    is signed in at once (cookie). With mail no session is opened: the answer has
-   `token: null`, the server mails a link that lands on `<PUBLIC_URL>/login?verified=1`,
-   and `POST /api/auth/sign-in/email` answers `403 EMAIL_NOT_VERIFIED` until the
-   link has been used.
+   `token: null`, the server mails a link that lands on
+   `<PUBLIC_URL>/login?verified=1`, and `POST /api/auth/sign-in/email` answers
+   `403 EMAIL_NOT_VERIFIED` until the link has been used.
 3. Continue with "Create keys".
 
 The invitation link comes from an admin: `POST /api/v1/admin/invites`. The
@@ -693,9 +713,9 @@ All computed in the client; the server sees none of it.
   left out). Listed from 30 days before; passed dates are listed as expired.
 - **Not edited in a long time** (`findStale`): items with a password field
   last saved (`editedAt`, any field: an edit of the title also resets it, so
-  this is not the exact age of the password) more than the vault's period ago. The period (off,
-  90, 180 or 365 days) is stored per vault in `localStorage` on the device
-  (`wirevault:staleDays:<vault id>`), not synced. Default off.
+  this is not the exact age of the password) more than the vault's period ago.
+  The period (off, 90, 180 or 365 days) is stored per vault in `localStorage` on
+  the device (`wirevault:staleDays:<vault id>`), not synced. Default off.
 - **Desktop notification**: once per local day and account, after unlock when
   the items are loaded (`reminders.ts`, Rust command `notify`). The text has
   counts only, never titles or values. Nothing to report: no notification.
@@ -728,13 +748,15 @@ The encrypted export is one JSON file, `wirevault-export-<date>.wvx.json`:
 }
 ```
 
-- Key: Argon2id over the export password (NFC-normalized, see [KDF](#kdf-and-its-bounds))
-  and `salt`. On opening, `m`, `t` and `p` are checked against the **same
-  bounds as for the account wraps** before Argon2 runs (`KDF_PARAMS`).
-  `format`, `version` and `alg` must match exactly, else `EXPORT_INVALID`.
-- `payload` is an [envelope](#envelope-symmetric-wv1xc20pnonceciphertext) of the UTF-8 JSON below.
-  AAD: domain `wirevault/export/v1`, one field, the file's `version` as u32
-  big-endian. A wrong password is `Decrypt` (`DECRYPT_FAILED` in the web app).
+- Key: Argon2id over the export password (NFC-normalized, see
+  [KDF](#kdf-and-its-bounds)) and `salt`. On opening, `m`, `t` and `p` are
+  checked against the **same bounds as for the account wraps** before Argon2
+  runs (`KDF_PARAMS`). `format`, `version` and `alg` must match exactly, else
+  `EXPORT_INVALID`.
+- `payload` is an [envelope](#envelope-symmetric-wv1xc20pnonceciphertext) of the
+  UTF-8 JSON below. AAD: domain `wirevault/export/v1`, one field, the file's
+  `version` as u32 big-endian. A wrong password is `Decrypt` (`DECRYPT_FAILED`
+  in the web app).
 - The web app asks for an export password of at least 12 characters and zxcvbn
   score 3 (email and name count as guessable), entered twice. The file is read
   on this device only.
@@ -798,7 +820,8 @@ ZIP64 (at most 4 GiB, else `EXPORT_TOO_LARGE`):
   file is `IMPORT_FORMAT`; CRCs are not checked (the content is
   authenticated).
 
-**CSV export** never contains attachments. It is the Bitwarden layout, **unencrypted**, `\r\n` line ends:
+**CSV export** never contains attachments. It is the Bitwarden
+layout, **unencrypted**, `\r\n` line ends:
 `folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp`.
 Logins become `login`, every other type `note`. Trash and history are left
 out. Fields without a column go to `fields` as `label: value` lines; a value
@@ -812,7 +835,8 @@ confirmation first.
 ## Import (1c)
 
 Everything runs in the client (core-wasm `detectImport`, `importFile`); the
-server only receives sealed items through the [import route](#import-and-history-routes).
+server only receives sealed items through the
+[import route](#import-and-history-routes).
 
 | Format                         | Detected by                                         | Notes                                                                                     |
 | ------------------------------ | --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -871,31 +895,31 @@ KeePass 2 database with an empty master password plus a key file opens with
 the key file alone. Argon2 memory above 1 GiB, iterations above 1000,
 parallelism above 64, memory × iterations above 16 GiB (e.g. 1 GiB × 16,
 64 MiB × 256) or more than 100 000 000 AES-KDF rounds give `KDF_PARAMS`; at
-these bounds the KDF alone takes minutes in the worker. A wrong password or key file is `DECRYPT_FAILED`
-(header HMAC); a damaged or truncated file is `IMPORT_FORMAT`. Groups below
-the root group become folders, entries in the recycle bin come back trashed,
-`otp` becomes the one-time password, other strings become custom fields
-(protected ones concealed), history entries and KeePassXC passkeys
-(`PASSKEY_NOT_IMPORTED`) are not imported.
+these bounds the KDF alone takes minutes in the worker. A wrong password or key
+file is `DECRYPT_FAILED` (header HMAC); a damaged or truncated file is
+`IMPORT_FORMAT`. Groups below the root group become folders, entries in the
+recycle bin come back trashed, `otp` becomes the one-time password, other
+strings become custom fields (protected ones concealed), history entries and
+KeePassXC passkeys (`PASSKEY_NOT_IMPORTED`) are not imported.
 
 **Attachments (1PUX, KDBX).** Each item lists `files` (`name`, `mime` =
 `application/octet-stream`, `data` as bytes) for the client to upload as
 attachments. A file above `maxAttachmentBytes` (at most 100 MB), or one that
-would take the unpacked total past 200 MiB, is left out (`ATTACHMENT_TOO_LARGE`);
-one the file only names is `ATTACHMENT_MISSING`. These files come out of the
-parse as bytes, so the import holds them in memory until the client has
-uploaded them (they are not streamed): at most the 200 MiB above in one import,
-plus the file itself (50 MiB). A WireVault archive is different: its files are
-opened and uploaded one at a time.
+would take the unpacked total past 200 MiB, is left out
+(`ATTACHMENT_TOO_LARGE`); one the file only names is `ATTACHMENT_MISSING`. These
+files come out of the parse as bytes, so the import holds them in memory until
+the client has uploaded them (they are not streamed): at most the 200 MiB above
+in one import, plus the file itself (50 MiB). A WireVault archive is different:
+its files are opened and uploaded one at a time.
 
 **Limits.** Exceeding one fails the whole file with `IMPORT_TOO_LARGE`: file
 64 MiB, 50 000 items, rows or folders, 1000 columns in one CSV record,
-2 000 000 cells in one CSV, 2 000 000 nodes in a Bitwarden or 1PUX JSON, folder depth 100.
-1PUX and KDBX files: 50 MiB; unpacked 200 MiB (`export.data` or the KDBX
-payload; the attachments handed out count against the same 200 MiB with the
-document, see above); a ZIP with more than 100 016 entries. Folder names are cut to 200 characters and a path to 1000
-(`FOLDER_TRUNCATED`); values are cut to 65 536 characters, titles to 1000
-(`FIELD_TRUNCATED`).
+2 000 000 cells in one CSV, 2 000 000 nodes in a Bitwarden or 1PUX JSON, folder
+depth 100. 1PUX and KDBX files: 50 MiB; unpacked 200 MiB (`export.data` or the
+KDBX payload; the attachments handed out count against the same 200 MiB with the
+document, see above); a ZIP with more than 100 016 entries. Folder names are cut
+to 200 characters and a path to 1000 (`FOLDER_TRUNCATED`); values are cut to 65
+536 characters, titles to 1000 (`FIELD_TRUNCATED`).
 
 **Warnings.** The result carries a list of `{ code, rowOrIndex, detail }`: the
 physical 1-based start line of the record for CSV (quoted newlines counted,
@@ -903,9 +927,10 @@ the header is line 1), the 1-based position for JSON. Codes: `SKIPPED_EMPTY`,
 `LINKED_FIELD`, `PASSKEY_NOT_IMPORTED`, `SSH_KEY_INVALID` (the text is kept),
 `FIELD_TRUNCATED`, `FIELD_INVALID`, `FOLDER_TRUNCATED`, `ITEM_TOO_LARGE` and
 `ITEM_INVALID` (that entry is skipped, the rest imports), `TYPE_UNSUPPORTED`,
-`HISTORY_TRUNCATED`, `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_MISSING`. Error codes of the call: `IMPORT_FORMAT` (also with the
-line for CSV), `IMPORT_ENCODING`, `IMPORT_UNSUPPORTED`, `IMPORT_TOO_LARGE`,
-`KDF_PARAMS`, `KDF_FAILED`, `DECRYPT_FAILED`, `EXPORT_INVALID`.
+`HISTORY_TRUNCATED`, `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_MISSING`. Error codes
+of the call: `IMPORT_FORMAT` (also with the line for CSV), `IMPORT_ENCODING`,
+`IMPORT_UNSUPPORTED`, `IMPORT_TOO_LARGE`, `KDF_PARAMS`, `KDF_FAILED`,
+`DECRYPT_FAILED`, `EXPORT_INVALID`.
 
 **Folders.** The import rebuilds folders from their name paths, not from
 ids. Re-importing an own WireVault export therefore turns a folder name that
@@ -1286,8 +1311,9 @@ grant with `manage` only while the team has a holder of its key.
   membership key). Whoever holds a member wrap of the current team key and is a
   team member or a manager (or a manager with the org key while D36 is on)
   wraps the team key to the target's membership key. The request carries
-  `team: { id, keyId, publicKey }` and `member: { memberId, userId, name, key }`.
-  This is how a team member confirms without any manager being online.
+  `team: { id, keyId, publicKey }` and
+  `member: { memberId, userId, name, key }`. This is how a team member confirms
+  without any manager being online.
 - `team_org`: D36 was switched on and a team key has no org wrap. The same
   people fulfil it by wrapping the team key to the org key (`orgKeyId` in the
   body).
@@ -1317,8 +1343,8 @@ and **only if the members list shows the same `memberId`, `keyId` and
   manager. Switching D36 off does the same for empty teams held only by the org
   wrap. A manager's client then sets a new key (`PUT /teams/:teamId/keys`,
   automatically, as for the all-members team, and only for the all-members
-  team or a team that owner or admin is a member of); the vaults are shared again by
-  hand.
+  team or a team that owner or admin is a member of); the vaults are shared
+  again by hand.
 - **Delete** a team: refused while a vault is granted to it (`409 T-VG`).
 - **D36 off** deletes the org wraps of team keys, refused with `409 T-LK`
   (`teamIds`) if a team would be left without a member holder.
@@ -1353,7 +1379,8 @@ account key row.
 Nothing new is wrapped to a stale key, as whoever lost it could open it:
 a team grant to a stale team key, a `team_org` fulfilment and the org wrap of
 a new team key (team `POST`, `PUT /teams/:teamId/keys`) while the org key
-or the creator's own membership key is stale are `409 RO-ORD`; the client skips them until the rotation is done.
+or the creator's own membership key is stale are `409 RO-ORD`; the client skips
+them until the rotation is done.
 
 **Vault rotation N to N+1**
 
@@ -1369,8 +1396,9 @@ or the creator's own membership key is stale are `409 RO-ORD`; the client skips 
 `GET /vaults/:id/rotation` answers `{ fromVersion, toVersion, rotating: null |
 { by, heartbeatAt, link }, keyStale, name, recipients: [{ granteeType,
 granteeId, role, publicKey, keyId }], remaining }`: one recipient per grantee
-with an active grant, with that grantee's current key (membership key, team key, org key; the org only while
-D36 is on). `409 RO-ORD` if the team key or org key of a recipient is stale.
+with an active grant, with that grantee's current key (membership key, team key,
+org key; the org only while D36 is on). `409 RO-ORD` if the team key or org key
+of a recipient is stale.
 
 Order of a fresh rotation:
 
@@ -1430,10 +1458,11 @@ the link and cannot write until the rotation completes.
   loses both, the recipient set shrinks and `keyStale` is set again.
 - **Heartbeat and takeover.** The rotating client (`rotationBy`, a user id)
   renews `rotationHeartbeatAt` with each of its batches; other clients' batches
-  do not. Another `manage` client gets `409 RO-RUN { by, heartbeatAt }` while the
-  heartbeat is younger than **10 minutes**; after that `POST rotation` with the
-  same versions **takes over** (`name`, `link` and `grants` are ignored), then
-  `PUT rotation/grants` and the batches continue with the link from the sync.
+  do not. Another `manage` client gets `409 RO-RUN { by, heartbeatAt }` while
+  the heartbeat is younger than **10 minutes**; after that `POST rotation` with
+  the same versions **takes over** (`name`, `link` and `grants` are ignored),
+  then `PUT rotation/grants` and the batches continue with the link from the
+  sync.
 - An item with its history over **3.5 MiB** cannot be rotated in a batch: the
   server trims the history by count (100) and by bytes (oldest first) when it
   saves, and refuses an import beyond it (`400 V-IP`).
@@ -1442,21 +1471,21 @@ the link and cannot write until the rotation completes.
 
 **Team rotation**
 
-`GET /teams/:teamId/rotation` answers `{ fromKeyId, toKeyId, recipients, vaults }`
-(recipients: every member with a membership key that is not `stale`, plus the
-org while D36 is on; a member left out gets a `team_key` request, which waits
-(`409 RO-ORD` on fulfil, not listed) until they rotated their membership key;
-`vaults`: `{ id, keyVersion }` of the team's vault grants, including the old
-version of a rotating vault). `POST` takes `{ fromKeyId, toKeyId, publicKey,
-grants, vaultGrants }` (at most 5000 vault grants; body limit 4 MiB): the client
-wraps the new team private key to every recipient (`team-key/v1`) and re-wraps
-the team's vault keys to the new team public key. The server replaces all
-wraps and the vault grants' envelopes in one transaction and clears `stale`.
-A vault shared with the team while its key was stale (and not `keyStale`
-yet) becomes `keyStale` and exposed in the same transaction.
-Who may do it: whoever can open the current team key (member wrap, or a
-manager with the org key while D36 is on), with a membership key that is not
-stale (`409 RO-ORD`). `409 RO-ORD` too when only members with stale keys
+`GET /teams/:teamId/rotation` answers
+`{ fromKeyId, toKeyId, recipients, vaults }` (recipients: every member with a
+membership key that is not `stale`, plus the org while D36 is on; a member left
+out gets a `team_key` request, which waits (`409 RO-ORD` on fulfil, not listed)
+until they rotated their membership key; `vaults`: `{ id, keyVersion }` of the
+team's vault grants, including the old version of a rotating vault). `POST`
+takes `{ fromKeyId, toKeyId, publicKey, grants, vaultGrants }` (at most 5000
+vault grants; body limit 4 MiB): the client wraps the new team private key to
+every recipient (`team-key/v1`) and re-wraps the team's vault keys to the new
+team public key. The server replaces all wraps and the vault grants' envelopes
+in one transaction and clears `stale`. A vault shared with the team while its
+key was stale (and not `keyStale` yet) becomes `keyStale` and exposed in the
+same transaction. Who may do it: whoever can open the current team key (member
+wrap, or a manager with the org key while D36 is on), with a membership key that
+is not stale (`409 RO-ORD`). `409 RO-ORD` too when only members with stale keys
 would be left and D36 is off (nobody would get the new key).
 
 **Org rekey**
@@ -1470,18 +1499,19 @@ from `recipients` (`409 RO-VER` once that member rotated it meanwhile).
 - `409 O-KE` when the key is neither **orphaned** (nobody holds a grant of
   the current key) nor stale. The engine rekeys an orphaned key automatically
   (a manager with a membership key, like the first org key in 2a).
-- A **stale** rekey needs the old key: `403 A-NATR` if the caller cannot open it.
-  It needs `vaultOrgGrants` for every live org grant (every vault version that
-  has one, **at most 5000 per rekey**) and `teamOrgGrants` for team keys held
-  only through the org wrap (`409 T-LK`), otherwise they would not open with
-  the new key. `409 RO-SET` if `grants` are not exactly the managers with a
+- A **stale** rekey needs the old key: `403 A-NATR` if the caller cannot open
+  it. It needs `vaultOrgGrants` for every live org grant (every vault version
+  that has one, **at most 5000 per rekey**) and `teamOrgGrants` for team keys
+  held only through the org wrap (`409 T-LK`), otherwise they would not open
+  with the new key. `409 RO-SET` if `grants` are not exactly the managers with a
   membership key that is not `stale` (a departed holder of the old org key
-  could open a stale one, see [Membership key rotation](#membership-key-rotation)),
-  `400 V-IP` for bad `teamOrgGrants`/`vaultOrgGrants`. The caller's own
-  membership key must not be stale (`409 RO-ORD`: rotate it first); a caller
-  without one gets `409 M-NK`, also for an orphaned key. A manager
-  left out gets an `org_key` request; it is not listed and its fulfilment is
-  `409 RO-ORD` until they rotated their membership key (which makes it anew).
+  could open a stale one, see
+  [Membership key rotation](#membership-key-rotation)), `400 V-IP` for bad
+  `teamOrgGrants`/`vaultOrgGrants`. The caller's own membership key must not be
+  stale (`409 RO-ORD`: rotate it first); a caller without one gets `409 M-NK`,
+  also for an orphaned key. A manager left out gets an `org_key` request; it is
+  not listed and its fulfilment is `409 RO-ORD` until they rotated their
+  membership key (which makes it anew).
 - `keyId` must be current + 1 (`409 RO-VER`). All org wraps of the old key
   are replaced; org vaults with an org grant become `keyStale` (and exposed if
   orphaned) so that the vault rotation follows. A stale rekey also marks every
@@ -1688,11 +1718,11 @@ holder of the old org key can open (through its recovery wrap). The org rekey
 and the team rotation leave stale membership keys out; their members get the
 new keys by `org_key` / `team_key` request once they rotated (see
 [Org rekey](#rotation) and team rotation). Creating a team key is refused
-(409 RO-ORD) while the creator's own membership key is stale. A vault rotation does not wait for
-a recipient's stale membership key: the new vault key is wrapped to it as to
-any other. When that member rotates the stale key, every vault with a member
-grant to it becomes `keyStale` again (a second round; not exposed), so a
-vault key the departed holder could open is replaced once more.
+(409 RO-ORD) while the creator's own membership key is stale. A vault rotation
+does not wait for a recipient's stale membership key: the new vault key is
+wrapped to it as to any other. When that member rotates the stale key, every
+vault with a member grant to it becomes `keyStale` again (a second round; not
+exposed), so a vault key the departed holder could open is replaced once more.
 
 1. `GET /orgs/:orgId/membership-key/envelopes` (key proof) answers
    `{ vaultGrants: [{ vaultId, keyVersion, envelope }], teamKeyGrants:
@@ -1871,18 +1901,19 @@ folders: [{ id, name, revision }], metas: [{ itemId, data, revision }],
 sends?: [{ id, ownerMeta }], requests?: [{ id, privateKey, ownerMeta }] }`
    (key proof; the first four arrays required, `sends` and `requests`
    optional; a Send or request that is gone or not the caller's is skipped,
-   they expire on their own; exactly these fields: entries of `GET /keys/me/envelopes`
-   carry `orgId` and must be reduced to `{ memberId, keyId, privateWrap }`,
-   any other field is `400 V-IP`; at most 500 entries per batch together, `400 V-IP`
-   beyond; `204`). An id that is not the caller's is `404` (`VA-NF`, `K-NF`,
-   `F-NF`, `IT-NF`) and the batch changes nothing; a membership key that is no
-   longer at `keyId` (rotated meanwhile) is `409 K-SET`, a folder or meta no
-   longer at the `revision` of the sync it was read from (changed on another
-   device) `409 S-CF` (without `current`), both without a change;
-   `404 K-NF` without such a sealed key. All of these mean the data changed
-   meanwhile: run the restore again. The web app does that once by itself
-   after `S-CF` and reports a second one. Folders and metas get a new
-   revision. The first batch per key is audited (`user.key.restore`).
+   they expire on their own; exactly these fields: entries of
+   `GET /keys/me/envelopes` carry `orgId` and must be reduced to
+   `{ memberId, keyId, privateWrap }`, any other field is `400 V-IP`; at most
+   500 entries per batch together, `400 V-IP` beyond; `204`). An id that is not
+   the caller's is `404` (`VA-NF`, `K-NF`, `F-NF`, `IT-NF`) and the batch
+   changes nothing; a membership key that is no longer at `keyId` (rotated
+   meanwhile) is `409 K-SET`, a folder or meta no longer at the `revision` of
+   the sync it was read from (changed on another device) `409 S-CF` (without
+   `current`), both without a change; `404 K-NF` without such a sealed key. All
+   of these mean the data changed meanwhile: run the restore again. The web app
+   does that once by itself after `S-CF` and reports a second one. Folders and
+   metas get a new revision. The first batch per key is audited
+   (`user.key.restore`).
 5. `DELETE /api/v1/keys/me/sealed/:keyId` (fresh session, key proof; `204`,
    `404 K-NF`) and reload. Audit `user.key.sealed.delete`.
 
@@ -1920,13 +1951,13 @@ The server checks `keyId` = active + 1 (`409 K-VER`), no pending key
 (`K-PEND`) and no sealed key (`K-SEAL`), and that `grants` are exactly all own
 user grants (all versions) and `membershipKeys` exactly all own membership keys
 at their current `keyId` (`409 K-SET` otherwise: one rotated meanwhile).
-More than 2000 grants are `413` (code `V-IP`). In one transaction the new key becomes active,
-the old wraps are **deleted** (not sealed), the grants and membership key
-wraps are replaced, the owner's private vaults become `keyStale` (the old key
-knew their keys, so the rotation engine re-keys them; private vaults rotate
-like org vaults, owner only, the one recipient being the owner's user grant;
-a vault that is rotating meanwhile is marked again and rotates once more)
-and every proof and challenge of the account is deleted. Audit
+More than 2000 grants are `413` (code `V-IP`). In one transaction the new key
+becomes active, the old wraps are **deleted** (not sealed), the grants and
+membership key wraps are replaced, the owner's private vaults become `keyStale`
+(the old key knew their keys, so the rotation engine re-keys them; private
+vaults rotate like org vaults, owner only, the one recipient being the owner's
+user grant; a vault that is rotating meanwhile is marked again and rotates once
+more) and every proof and challenge of the account is deleted. Audit
 `user.key.rotate`. If the answer is lost, the client asks `GET /keys/me`: the
 new `keyId` with its own public key means done; anything else locks, with the
 hint to unlock again and create new recovery codes. The rotation engine does
@@ -2010,10 +2041,10 @@ those teams, never in the all-members team (it does not join it, and adding
 it is `409 T-ALL` like any change to that team): new members get the
 all-members key from an opened client of a member who holds it, as before.
 Whoever has the host it runs on, or its key file, has those team keys and so
-the team vaults. Like a web client it wraps a team key to the membership public key that
-`GET /key-requests` names, i.e. to what the server says. It only wraps a team
-key it opened itself through its own chain (account key → membership key →
-its own team key wrap), never one handed to it otherwise.
+the team vaults. Like a web client it wraps a team key to the membership public
+key that `GET /key-requests` names, i.e. to what the server says. It only wraps
+a team key it opened itself through its own chain (account key → membership key
+→ its own team key wrap), never one handed to it otherwise.
 
 ### Service account
 
@@ -2131,8 +2162,9 @@ provisioner was removed). It ends then instead of trying again.
 (and every service account with `serviceKind`: `provisioner`, `automation`
 or null for people).
 `setupExpired` is true while it is not set up and its setup token has run
-out (24 h): remove it and create it again. `lastSeenAt` is the `updatedAt` of its newest session; better-auth refreshes
-it about once a day, so it can be up to a day behind.
+out (24 h): remove it and create it again. `lastSeenAt` is the `updatedAt` of
+its newest session; better-auth refreshes it about once a day, so it can be up
+to a day behind.
 
 ### Errors (2c2)
 
@@ -2175,17 +2207,17 @@ after exit" lists and the export; their items are records, not items.
   on any other vault). The server checks it like a team grant: another team
   is `403 DV-OP` (whatever the state of its key), an unknown one `404 O-NF`,
   the all-members team without a key `409 T-NK`, with a stale key
-  `409 RO-ORD`, another than its current key `409 RO-VER`. Vault, member grant and team grant are written in one
-  transaction, so an org data vault never exists without the team grant. A
-  client therefore creates it only while the all-members team key is open
-  on it and not stale (the web app says the organisation's types and
-  collections are not available yet). `POST /vaults/:id/grants` takes no
-  grant for a data vault, and changing or revoking one is refused too
-  (`403 DV-OP`). Members reach the org data vault through the all-members
-  team key; the member grant of the creating admin goes when that admin
-  leaves. Data vaults never count as left without a manager, so they never
-  block a leave, a removal or a role change (`409 O-LM`), and a `vault_org`
-  key request is never made or fulfilled for them (`403 DV-OP`).
+  `409 RO-ORD`, another than its current key `409 RO-VER`. Vault, member grant
+  and team grant are written in one transaction, so an org data vault never
+  exists without the team grant. A client therefore creates it only while the
+  all-members team key is open on it and not stale (the web app says the
+  organisation's types and collections are not available yet).
+  `POST /vaults/:id/grants` takes no grant for a data vault, and changing or
+  revoking one is refused too (`403 DV-OP`). Members reach the org data vault
+  through the all-members team key; the member grant of the creating admin goes
+  when that admin leaves. Data vaults never count as left without a manager, so
+  they never block a leave, a removal or a role change (`409 O-LM`), and a
+  `vault_org` key request is never made or fulfilled for them (`403 DV-OP`).
 - **Writing:** owners and admins write the items of an org data vault
   (create, change, trash, restore, purge, import); a member's write is
   `403 DV-ROLE`, whatever the grant says. The rotation routes of an org data
@@ -2607,11 +2639,11 @@ in the history). An import never brings passkeys (`PASSKEY_NOT_IMPORTED`).
 What the extension and the mobile app answer (the app as an Android
 Credential Manager provider and through the iOS credential provider
 extension, keys made and used by the Rust core): attestation `none`, flags
-UP, UV, BE and BS (backup eligible and backed up: the passkey syncs with the vault), AT on
-creation; `clientDataJSON` with `crossOrigin: false`. The signature counter
-is always 0 (WebAuthn's "no counter", as synced passkeys send) and never
-written back: a sign-in changes nothing in the item and adds no history
-version.
+UP, UV, BE and BS (backup eligible and backed up: the passkey syncs with the
+vault), AT on creation; `clientDataJSON` with `crossOrigin: false`. The
+signature counter is always 0 (WebAuthn's "no counter", as synced passkeys send)
+and never written back: a sign-in changes nothing in the item and adds no
+history version.
 
 ### Extension session
 
@@ -2788,10 +2820,10 @@ with `kind: 'cli'`, see [CLI sessions](#cli-sessions-5).
    exactly 43 characters. It opens a loopback listener and
    `<server>/connect-desktop` with port, state and challenge.
 2. On the user's click the page calls `POST /api/v1/desktop/codes` with
-   `{ challenge, kind? }`. This needs a cookie session signed in at most 10 minutes
-   ago, else `403 A-RA` (the page then asks to sign in again). A challenge of
-   the wrong length or with other characters, or a `kind` other than
-   `desktop` (the default), `cli` or `mobile`, is `400 V-IP`.
+   `{ challenge, kind? }`. This needs a cookie session signed in at most 10
+   minutes ago, else `403 A-RA` (the page then asks to sign in again). A
+   challenge of the wrong length or with other characters, or a `kind` other
+   than `desktop` (the default), `cli` or `mobile`, is `400 V-IP`.
    `201 { code }`: 32 random bytes, base64url without padding. The server
    keeps only SHA-256(`code`), the challenge, the kind and the account, for
    60 seconds.
@@ -2881,22 +2913,22 @@ The CLI (`crates/cli`) uses the session as bearer on `/api/v1` only, never
 on `/api/auth`: a cookie session with its user agent would count as a CLI
 session.
 
-- **Sign-in** (`wirevault login`): `/connect-cli?mode=loopback&port&state&challenge`
-  with a listener on `127.0.0.1` under the desktop app's rules (exact path
-  and `Host`, `state` compared in constant time, 8 connections at once, 5 s
-  per request, 5 minutes in all), or with `--no-browser`
-  `/connect-cli?mode=paste&state&challenge` and the code pasted. The token,
-  session id and user id go to the OS keyring (service
-  `com.wirecore.wirevault`, account `cli:<origin>`); without a usable one, to
-  `<config>/wirevault/token-<hash>` (0600) with a warning. `<hash>` is the
-  first 8 bytes of SHA-256 of the origin, in hex.
+- **Sign-in** (`wirevault login`):
+  `/connect-cli?mode=loopback&port&state&challenge` with a listener on
+  `127.0.0.1` under the desktop app's rules (exact path and `Host`, `state`
+  compared in constant time, 8 connections at once, 5 s per request, 5 minutes
+  in all), or with `--no-browser` `/connect-cli?mode=paste&state&challenge` and
+  the code pasted. The token, session id and user id go to the OS keyring
+  (service `com.wirecore.wirevault`, account `cli:<origin>`); without a usable
+  one, to `<config>/wirevault/token-<hash>` (0600) with a warning. `<hash>` is
+  the first 8 bytes of SHA-256 of the origin, in hex.
 - **Unlock** (`wirevault unlock`): the password wrap from `GET
 /api/v1/keys/me`, Argon2id with its stored parameters, the account key
-  checked against the public key, then the [proof of possession](#proof-of-possession) for the
-  session. The CLI makes a random 32-byte session key and writes the account
-  key sealed with it (AEAD, AAD `wirevault/cli-session/v1` over origin and
-  user id; core `seal_cli_session`, vectors
-  `crates/core/tests/vectors/cli-session.json` from
+  checked against the public key, then the
+  [proof of possession](#proof-of-possession) for the session. The CLI makes a
+  random 32-byte session key and writes the account key sealed with it (AEAD,
+  AAD `wirevault/cli-session/v1` over origin and user id; core
+  `seal_cli_session`, vectors `crates/core/tests/vectors/cli-session.json` from
   `scripts/vectors/cli-session.mjs`) to `<config>/wirevault/session-<hash>.bin`
   (0600, a temp file renamed over it). It prints the session key, base64url,
   as `export WIREVAULT_SESSION=…`. Without the variable, with another key
@@ -2919,14 +2951,14 @@ session.
   unless `--mode standalone` or `--mode desktop` is given (they do not read
   it). `--mode desktop|standalone|token` forces one: forced, a
   desktop app that is not reachable or has the integration off is exit
-  code 3 ("start the desktop app and turn on its desktop integration (Settings)"), a locked one
-  exit code 4 ("unlock the WireVault desktop app"), the token mode without
-  `WIREVAULT_TOKEN` exit code 2. `wirevault status` names the mode: in the
-  desktop mode the app's account; in the token mode the server from
-  `WIREVAULT_SERVER` and whether the token holds (it signs in, asks
+  code 3 ("start the desktop app and turn on its desktop integration
+  (Settings)"), a locked one exit code 4 ("unlock the WireVault desktop app"),
+  the token mode without `WIREVAULT_TOKEN` exit code 2. `wirevault status` names
+  the mode: in the desktop mode the app's account; in the token mode the server
+  from `WIREVAULT_SERVER` and whether the token holds (it signs in, asks
   `GET /keys/me` and ends the session; `token: not accepted` is exit code
-  3, or 2 for a token of the wrong form); standalone, without a request to the server, the server, signed in,
-  locked or unlocked.
+  3, or 2 for a token of the wrong form); standalone, without a request to the
+  server, the server, signed in, locked or unlocked.
 - **Desktop mode**: the CLI asks the app over the socket (client in
   `desktop_ipc::client`): `hello`, `list` (approved in the app), resolves the
   reference against the refs as below (an org by id or name, the id
@@ -2942,17 +2974,17 @@ session.
   no app (exit code 3, nothing sent). A `totp` field gives its current
   code with or without `?attribute=totp`; an `sshKey` its public key,
   `--reveal-private` is exit code 6.
-- **Token mode** (`WIREVAULT_TOKEN` set, an [automation account](#service-accounts-5)
-  token): it wins over the other modes and never touches the keyring, the
-  token file or the session file. A set variable that is not UTF-8 is exit
-  code 2. The server is `WIREVAULT_SERVER`, required (exit code 2 without it,
-  before any request), under the address rule above; never the server of
-  `login`, which would receive the token's `authKey`. The CLI parses the token,
-  derives `authKey` and `wrapKey` (core `parse_service_token`,
-  `service_token_keys`), signs in with `POST /service/token-session`, opens
-  the account key in memory (`open_service_key`), syncs, reads, and ends
-  the session with `DELETE /sessions/:id` when it is done (best effort,
-  at most 3 s). A
+- **Token mode** (`WIREVAULT_TOKEN` set, an
+  [automation account](#service-accounts-5) token): it wins over the other modes
+  and never touches the keyring, the token file or the session file. A set
+  variable that is not UTF-8 is exit code 2. The server is `WIREVAULT_SERVER`,
+  required (exit code 2 without it, before any request), under the address rule
+  above; never the server of `login`, which would receive the token's `authKey`.
+  The CLI parses the token, derives `authKey` and `wrapKey` (core
+  `parse_service_token`, `service_token_keys`), signs in with
+  `POST /service/token-session`, opens the account key in memory
+  (`open_service_key`), syncs, reads, and ends the session with
+  `DELETE /sessions/:id` when it is done (best effort, at most 3 s). A
   `401` at any step (`SA-TOK`: expired, revoked or unknown; `A-NA`: revoked
   meanwhile) is exit code 3 with a message naming the token. A `429` at
   sign-in is tried once more after `Retry-After` (at most 5 s, else 2 s),
@@ -2967,9 +2999,9 @@ session.
   Names are compared byte for byte: no case folding, no Unicode
   normalisation. Only vaults the account opens count, and an item only in
   its resolved vault; items that do not open are no candidates (a note on
-  stderr gives their count only). No match is `not_found: …`, several `ambiguous: …`
-  with the candidates' ids, both exit code 5; a malformed reference exit
-  code 2.
+  stderr gives their count only). No match is `not_found: …`, several
+  `ambiguous: …` with the candidates' ids, both exit code 5; a malformed
+  reference exit code 2.
 - **Shared items** (item grants) are in the pseudo-vault `shared`:
   `wv://shared/<item>/<field>` (never with an org part). A real vault with
   the id or name `shared` wins over it. The CLI opens them as the web app
@@ -3070,11 +3102,11 @@ edit` and `delete` refuse the vault `shared`). A service account never
   exit code 6 too. So is a vault WireCloud suspended (the private area
   by `wirecloud.privateSuspended`, an org vault by its org's
   `wirecloud.suspended`, as the web app's `canWrite`), before any write;
-  a `409 WC-SUS` of the server is exit code 6 as well. A vault whose key is being rotated takes new content
-  only under the new key, and only once its link opened (`writeKey`);
-  otherwise, and for an item not moved to the new key yet, nothing is
-  written (exit code 1; the web app moves the item first). Data vaults
-  (templates, collections) are never a target: they are not among the
+  a `409 WC-SUS` of the server is exit code 6 as well. A vault whose key is
+  being rotated takes new content only under the new key, and only once its link
+  opened (`writeKey`); otherwise, and for an item not moved to the new key yet,
+  nothing is written (exit code 1; the web app moves the item first). Data
+  vaults (templates, collections) are never a target: they are not among the
   vaults the CLI sees (exit code 5). On `403 K-PR` the proof is repeated
   once.
 - **Fields** for `create` and `edit`: `--field <name>=<value>` sets the
@@ -3197,22 +3229,22 @@ edit` and `delete` refuse the vault `shared`). A service account never
       process (name and id from the socket's peer data) and, for a login, the
       host key's fingerprint from `session-bind@openssh.com`; `y` or `yes`
       signs; input typed before the question is discarded first
-      (`tcflush`, Windows `FlushConsoleInputBuffer`). One question at a time: a request that does not get its turn
-      within 60 s is refused. Without a terminal (no `/dev/tty`, a service)
-      every signature is refused, with a warning at the start; in a shell's
-      background (`&`) reading the terminal stops the process, so run it in
-      the foreground of its own terminal.
+      (`tcflush`, Windows `FlushConsoleInputBuffer`). One question at a time: a
+      request that does not get its turn within 60 s is refused. Without a
+      terminal (no `/dev/tty`, a service) every signature is refused, with a
+      warning at the start; in a shell's background (`&`) reading the terminal
+      stops the process, so run it in the foreground of its own terminal.
     - **End:** SIGINT, SIGTERM or SIGHUP (Windows Ctrl-C) ends it with exit
       code 0. Standalone, `wirevault lock` (or `logout`, an `unlock` in
       another shell) ends it with 4: the session file must open with its
       `WIREVAULT_SESSION`, checked every 5 s and before each signature. In
       the token mode the session's `expiresAt` (required: a sign-in without
-      one is exit code 1; checked every 5 s and before each signature) or a `401` of `GET /keys/me` (asked every 60 s and
-      before each signature) ends it with 3; a server it cannot reach does
-      not, only the expiry does. On the way out the socket is removed and
-      the token session ended (`DELETE /sessions/:id`, best effort, 3 s). A
-      signature that finds the agent ending is refused (or its connection
-      closes).
+      one is exit code 1; checked every 5 s and before each signature) or a
+      `401` of `GET /keys/me` (asked every 60 s and before each signature) ends
+      it with 3; a server it cannot reach does not, only the expiry does. On the
+      way out the socket is removed and the token session ended
+      (`DELETE /sessions/:id`, best effort, 3 s). A signature that finds the
+      agent ending is refused (or its connection closes).
 - **`wirevault mcp`** is a local [MCP](https://modelcontextprotocol.io)
   server over stdio for an AI assistant (the MCP client starts it, e.g.
   `{"command": "wirevault", "args": ["mcp"]}`; `--mode` and
@@ -3261,8 +3293,8 @@ id>`), so they never become ambiguous. Titles and labels come back as
       values too). It returns the exit code, the masked output (each stream
       up to 1 MiB, the rest dropped with a note) and notes. After the
       timeout the command is killed with what it started (on Unix its
-      process group, on Windows its job object); output a process it left running
-      still holds is waited for 2 s.
+      process group, on Windows its job object); output a process it left
+      running still holds is waited for 2 s.
     - **`inject_file`** (`template`, `output`: absolute paths; `force`) is
       `inject -i <template> -o <output>`: 0600, written whole or not at
       all, an existing file only with `force`. Returns only the path.
@@ -3371,10 +3403,10 @@ vectors `crates/core/tests/vectors/service-token.json` from
 
 The server assigns the account's user id only after these wraps are made,
 so unlike a member's membership key AAD they name no user. Whoever opens an
-org wrap checks the key against the account's `publicKey`. The org wrap lets any owner or admin
-who holds the org key open the account key and seal it to a new token
-(`GET /orgs/:orgId/service-accounts` names it as `orgWrap`). At creation it
-must be wrapped to the current org key (`409 O-NK` without org keys,
+org wrap checks the key against the account's `publicKey`. The org wrap lets any
+owner or admin who holds the org key open the account key and seal it to a new
+token (`GET /orgs/:orgId/service-accounts` names it as `orgWrap`). At creation
+it must be wrapped to the current org key (`409 O-NK` without org keys,
 `409 RO-VER` for another key id, `409 RO-ORD` while the org key is stale).
 
 **Org key rotation.** `GET /orgs/:orgId/keys/rekey` lists
@@ -3428,10 +3460,10 @@ its /64, counted before the token is looked up, and 60 per minute and token
 from one address, `429 RL` with `Retry-After` and a text naming the limit;
 neither depends on whether the token exists, and no `X-RateLimit-*` header
 is sent) compares `SHA-256(authKey)` in constant time and answers
-`201 { token, sessionId, wrappedKey, accountId, orgId, expiresAt }`. Unknown, wrong,
-malformed, expired and revoked are all `401 SA-TOK`. A token keeps its 5
-newest sessions: a sixth sign-in ends the oldest (then `401 A-NA`). `token` goes into
-`Authorization: Bearer <token>`. The session:
+`201 { token, sessionId, wrappedKey, accountId, orgId, expiresAt }`. Unknown,
+wrong, malformed, expired and revoked are all `401 SA-TOK`. A token keeps its 5
+newest sessions: a sixth sign-in ends the oldest (then `401 A-NA`). `token` goes
+into `Authorization: Bearer <token>`. The session:
 
 - ends at `expiresAt`, no later than the token; a session whose token has run
   out or was revoked is deleted at its next request (`401 SA-TOK`), and a
@@ -3586,8 +3618,8 @@ ignored:
   for each item of the connected account that is not in the trash.
   `vaultName` is the vault's name as the app shows it, `orgName` the name of
   its organisation (null for a private vault or an org the app does not
-  know), `orgId` its id (null for a private vault). `label` is the template's or the field's own label, else null. A
-  ref never holds a value.
+  know), `orgId` its id (null for a private vault). `label` is the template's or
+  the field's own label, else null. A ref never holds a value.
 - `read` may name a `purpose` (the caller's own claim): `"mcp"` from the
   CLI's MCP server (`wirevault mcp`). A `read` with a `purpose` is never
   answered by a "Bis zum Sperren" grant and never offers one: the app asks
@@ -3682,13 +3714,15 @@ empty. The development id `ajipnaobnafjlgdloanihggglndkaled` comes from the
 public `key` in the dev and e2e builds of `apps/extension/wxt.config.ts`;
 anyone can reuse that key, so only debug builds of the app allow it):
 
-- Linux: `~/.config/{google-chrome,chromium,microsoft-edge}/NativeMessagingHosts/`
-  and `~/.mozilla/native-messaging-hosts/`; macOS: `~/Library/Application
+- Linux:
+  `~/.config/{google-chrome,chromium,microsoft-edge}/NativeMessagingHosts/` and
+  `~/.mozilla/native-messaging-hosts/`; macOS: `~/Library/Application
 Support/{Google/Chrome,Chromium,Microsoft Edge,Mozilla}/NativeMessagingHosts/`;
   only for browsers whose folder exists. On Linux an AppImage registers
   itself (`$APPIMAGE`), not its changing mount.
-- Windows: the files under `%LOCALAPPDATA%\com.wirecore.wirevault\native-messaging\`
-  and `HKCU\Software\{Google\Chrome,Chromium,Microsoft\Edge,Mozilla}\NativeMessagingHosts\com.wirecore.wirevault`.
+- Windows: the files under
+  `%LOCALAPPDATA%\com.wirecore.wirevault\native-messaging\` and
+  `HKCU\Software\{Google\Chrome,Chromium,Microsoft\Edge,Mozilla}\NativeMessagingHosts\com.wirecore.wirevault`.
 - Written again at every start with the switch on; switching off leaves
   them (the host then ends at once).
 
@@ -3723,9 +3757,10 @@ state from `storage.session`, also when opened again.
    open one, are `denied` with `"reason": "busy"` (the extension:
    `DESKTOP_BUSY`, "the app is already pairing"). A second start in the same
    extension while its background pairs is refused there the same way and
-   leaves the running pairing's code alone. It answers with its pairing key (an X25519 key
-   per account in the keyring: service `com.wirecore.wirevault`, account
-   `extension-pair:<origin>:<userId>`, made on first use) and `commitment =
+   leaves the running pairing's code alone. It answers with its pairing key (an
+   X25519 key per account in the keyring: service `com.wirecore.wirevault`,
+   account `extension-pair:<origin>:<userId>`, made on first use) and
+   `commitment =
 SHA-256(nD)` for a fresh 32-byte nonce `nD`.
 3. The extension sends its nonce `nE` (`extension.reveal`). The app answers
    with `nD` and at the same moment queues its dialog with the code
@@ -3757,16 +3792,17 @@ extension's pairing.
 **Unlocking** also runs in the background (`wirevault:desktop-unlock` from
 the popup), so "Jedes Mal fragen" works although the app's dialog closes the
 popup; opened again, the popup finds the vault unlocked. The locked
-extension sends its public key, a fresh nonce and its account. The app's frontend refuses an unknown key (`not_found`) and,
-depending on the setting, asks in a dialog ("Jedes Mal fragen", the default)
-or answers at once while unlocked ("Gekoppelter Extension vertrauen"). It
-hands the account key to Rust once; Rust wraps it with `wrap_key_from`
-(sender: the pairing key, recipient: the extension's key, AAD
-`wirevault/extension-unlock/v1` over origin, user id and the nonce), wipes it
-and answers `{ envelope }`. The extension opens it with the app's public key
-from the pairing and that request's nonce, then `vault.unlockWithKey`
-(public key checked, possession proof for its own session). A replayed
-answer, another sender or another account does not open (`DECRYPT_FAILED`).
+extension sends its public key, a fresh nonce and its account. The app's
+frontend refuses an unknown key (`not_found`) and, depending on the setting,
+asks in a dialog ("Jedes Mal fragen", the default) or answers at once while
+unlocked ("Gekoppelter Extension vertrauen"). It hands the account key to Rust
+once; Rust wraps it with `wrap_key_from` (sender: the pairing key, recipient:
+the extension's key, AAD `wirevault/extension-unlock/v1` over origin, user id
+and the nonce), wipes it and answers `{ envelope }`. The extension opens it with
+the app's public key from the pairing and that request's nonce, then
+`vault.unlockWithKey` (public key checked, possession proof for its own
+session). A replayed answer, another sender or another account does not open
+(`DECRYPT_FAILED`).
 
 **Locking:** while unlocked through the app, the extension's background
 keeps a port open with `extension.lock`, answered once the app locks or
@@ -4045,9 +4081,9 @@ Without a session (the recipient of a Send, the submitter of a request):
 - **Submission upload:** `Content-Type`, `Content-Length` and the size limit
   (`maxFileBytes` = the smaller of `sendMaxFileBytes` and
   `attachmentMaxFileBytes`, as intake makes an attachment of it, plus the
-  block overhead, before the body is read) as for a Send, then `SN-GONE` for an unavailable request. Headers
-  `X-WireVault-Submission-Key` (the wrapped content key,
-  `wv1.x25519-xc20p`, at most 512 characters) and
+  block overhead, before the body is read) as for a Send, then `SN-GONE` for an
+  unavailable request. Headers `X-WireVault-Submission-Key` (the wrapped content
+  key, `wv1.x25519-xc20p`, at most 512 characters) and
   `X-WireVault-Submission-Meta` (`wv1.xc20p`, at most 2048). `maxSubmissions`
   holds under concurrency (one conditional statement); the stored size counts
   against the requester's send quota (`409 SN-QUOTA`). The same submission
@@ -4113,8 +4149,8 @@ Without a session (the recipient of a Send, the submitter of a request):
 - Each attachment has its own random 32-byte file key; the file is a block
   stream, kind `attachment`, object id the attachment id.
 - **Metadata:** the JSON
-  `{"key":"<file key, base64url without padding>","name":"…","size":<bytes>,"mime":"…"}` as a
-  `wv1.xc20p` envelope under the item key, AAD
+  `{"key":"<file key, base64url without padding>","name":"…","size":<bytes>,"mime":"…"}`
+  as a `wv1.xc20p` envelope under the item key, AAD
   `attachment(item_id, attachment_id)`. Unknown fields are ignored on open.
 - **Item key rotation:** only the metadata is sealed again under the new item
   key (`reseal_attachment_meta`, which keeps the plaintext as it is); the file
@@ -4231,8 +4267,9 @@ rotation/items` must carry `attachments` with exactly these ids, each
   everywhere else (D38): there is no pinned-key store (the one exception
   is the owner's pin of an emergency contact, see
   [Renewing the wraps](#renewing-the-wraps)), and a server that lies about
-  a listed key could forge a grant, as it could a team or vault grant. The web app shows the sharer's [fingerprint](#fingerprint) to
-  compare (T7). Details: [Shared with me](#shared-with-me-sync).
+  a listed key could forge a grant, as it could a team or vault grant. The web
+  app shows the sharer's [fingerprint](#fingerprint) to compare (T7). Details:
+  [Shared with me](#shared-with-me-sync).
 - Core `wrap_item_grant` / `unwrap_item_grant`; `core-wasm` `wrapItemGrant`,
   `unwrapItemGrant`.
 
@@ -4295,11 +4332,12 @@ RO-ORD`, a recipient without a key `409 M-NK`, `T-NK` or `404 K-NF`.
 
 `GET /api/v1/sync` gains `shared[]`: the items shared with the caller
 through grants, but none of a vault the caller sees anyway. Each is the item
-row (as in `items[]`, with `attachments`, without `keyStale`) plus `orgId` (its vault's org,
-`null` for a private vault), `role` (the best of its grants) and `grants[]`:
-`{ id, granteeType, granteeId, granteeKeyId, role, keyVersion, envelope,
-senderType, senderKeyId, createdBy }`. Items of the caller's own vaults
-carry `keyStale` (a revoked grant: rotate the item).
+row (as in `items[]`, with `attachments`, without `keyStale`) plus `orgId` (its
+vault's org, `null` for a private vault), `role` (the best of its grants) and
+`grants[]`:
+`{ id, granteeType, granteeId, granteeKeyId, role, keyVersion, envelope, senderType, senderKeyId, createdBy }`.
+Items of the caller's own vaults carry `keyStale` (a revoked grant: rotate the
+item).
 
 A client opens a shared item with the first grant (of the item's key
 version) that names one of its own keys and opens:
@@ -4317,8 +4355,8 @@ version) that names one of its own keys and opens:
   both cases only with the key id `senderKeyId`. These lists are trusted as
   the member list is everywhere else (D38): a server that lies about a key
   there could also hand out its own team or vault grants. There is no
-  pinned-key store (except the emergency pin); the web app shows the sharer's fingerprint to compare
-  (T7). A grant that someone else wrapped does not open
+  pinned-key store (except the emergency pin); the web app shows the sharer's
+  fingerprint to compare (T7). A grant that someone else wrapped does not open
   (`Decrypt`), the item is left out.
 - Shared items sit in "Shared with me", not in a vault. A `write` grantee
   edits online only (the desktop app's offline queue keeps the own vaults);
@@ -4332,8 +4370,8 @@ version) that names one of its own keys and opens:
 A revoke marks the item `keyStale`; so does a change of a key one of its
 grants is wrapped to or from: a member leaving the org, going dormant or
 rotating their membership key, a team member who held the team key leaving
-the team (also a team key that goes stale, rotates or is dropped), an account key
-rotation or recovery of a grantee, sharer or owner, and the deletion of an
+the team (also a team key that goes stale, rotates or is dropped), an account
+key rotation or recovery of a grantee, sharer or owner, and the deletion of an
 org (local or by WireCloud) through which owner and grantee of a private
 item shared an org. The next client with
 `manage` on the vault gives the item a new key, unless the vault is stale
@@ -4458,7 +4496,8 @@ any open state ──revoke (owner) / decline, leave (person)──▶ revoked (
   and it does not count as an own private vault (nor as one locked by a
   sealed key). Its items and attachments come along, never their history
   (`GET /items/:id/history` `404 IT-NF`, `GET /vaults/:id/history`
-  `404 VA-NF`); every write is `403 A-NATR`. Org vaults are never part of it. `takeover`: `GET /emergency` carries the wrap (`account`).
+  `404 VA-NF`); every write is `403 A-NATR`. Org vaults are never part of it.
+  `takeover`: `GET /emergency` carries the wrap (`account`).
 - **Revoke** (owner, any open state) or **decline / leave** (the person, or
   the invited address): the wraps go at once, sealed or active, and access
   ends with them. The vaults of a granted `view` contact are marked
@@ -4577,10 +4616,10 @@ takeover. That is inherent to wrapping the account key.
 #### Emergency routes
 
 All under `/api/v1`, all need an unlocked session (`403 K-PR`); changes are
-audited (`emergency.invite`, `emergency.accept`, `emergency.pin`, `emergency.ready`,
-`emergency.request`, `emergency.reject`, `emergency.grant` with `early`,
-`emergency.revoke` with `by` and the previous state, `emergency.takeover`),
-never with an envelope.
+audited (`emergency.invite`, `emergency.accept`, `emergency.pin`,
+`emergency.ready`, `emergency.request`, `emergency.reject`, `emergency.grant`
+with `early`, `emergency.revoke` with `by` and the previous state,
+`emergency.takeover`), never with an envelope.
 
 | Method | Path                                         | Who                     | Body                                                                                     | Success                              | Errors                                                                          |
 | ------ | -------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------- |
@@ -4600,7 +4639,8 @@ never with an envelope.
 acceptedAt, readyAt, requestedAt, waitEndsAt, rejectedAt, grantedAt,
 revokedAt }` (`waitEndsAt` only while `requested`). `contacts[]` (as
   owner) adds `email`, `grantee: null | { userId, name, email, key: null |
-{ keyId, publicKey } }`, `ownerPin` and `stale`. `trusted[]` (contacts naming the
+{ keyId, publicKey }
+}`, `ownerPin` and `stale`. `trusted[]` (contacts naming the
   caller, and open invitations to the caller's address) adds `owner: {
 userId, name, email, key }` and `account: null | { keyId, envelope }`
   (a granted `takeover` only).
@@ -4816,9 +4856,9 @@ A client reads `code` in both cases.
 - `GET` answer: `{ keyId, algorithm, publicKey, wraps: [{ id, type:
 "password" | "recovery_code", label, kdfSalt, kdfParams, envelope, usedAt }] }`,
   oldest first, active wraps only (2c adds `dataKeyWrap`, `pending` and
-  `sealed`, see [Generations of the account key](#generations-of-the-account-key)).
-  `label` is `null` for the password wrap,
-  `usedAt` an ISO time or `null`.
+  `sealed`, see
+  [Generations of the account key](#generations-of-the-account-key)). `label` is
+  `null` for the password wrap, `usedAt` an ISO time or `null`.
 - `PUT .../password` and `.../recovery` replace all wraps of that type in one
   transaction. The recovery list must hold exactly eight entries.
 - `.../used` marks one active recovery wrap; `404 K-NF` for an unknown id, a
@@ -4971,11 +5011,11 @@ password, wrong code, or altered data: indistinguishable on purpose),
 server's public key does not belong to the opened private key),
 `InvalidPublicKey`, `KeyLength`. Further core errors of 1b, raised before
 anything is sent: `ITEM_INVALID` (format violation), `ITEM_TOO_LARGE` (limits
-above), `TOTP_INVALID`, `GENERATOR_OPTIONS`, `SSH_GENERATE`, `SSH_EXPORT` (1c), plus the SSH import
-errors (`SSH_WRONG_PASSPHRASE`, `SSH_UNKNOWN_FORMAT`, `SSH_UNSUPPORTED`,
-`SSH_MALFORMED`, `SSH_TOO_LARGE`). A key or blob from another vault, item or
-user opens as `Decrypt`; the web app shows that item as unreadable instead of
-failing.
+above), `TOTP_INVALID`, `GENERATOR_OPTIONS`, `SSH_GENERATE`, `SSH_EXPORT` (1c),
+plus the SSH import errors (`SSH_WRONG_PASSPHRASE`, `SSH_UNKNOWN_FORMAT`,
+`SSH_UNSUPPORTED`, `SSH_MALFORMED`, `SSH_TOO_LARGE`). A key or blob from another
+vault, item or user opens as `Decrypt`; the web app shows that item as
+unreadable instead of failing.
 
 ## Known limitations
 
@@ -5104,8 +5144,9 @@ failing.
   renames would be sealed under its key. Accepted for 2b under D38; the real
   fix is signed grants or key pinning (later). The vault key link closes this
   inside a rotation, but not for someone who held the old key (collusion).
-- **A rekey of the org key re-wraps at most 5000 vault grants** (`vaultOrgGrants`
-  per request); more org vault versions than that cannot be rekeyed in one go.
+- **A rekey of the org key re-wraps at most 5000 vault grants**
+  (`vaultOrgGrants` per request); more org vault versions than that cannot be
+  rekeyed in one go.
 - **A save with a stale local key version fails with `RO-VER`**: reload (sync)
   and save again.
 - **Members added during a rotation cannot write** to the vault until it
