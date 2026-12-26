@@ -401,7 +401,7 @@ test('rotation with a new item key must reseal org meta', async () => {
 });
 
 test('a rotation drops an org meta that did not open, with an audit event', async () => {
-	const { owner, bob, orgId, vaultId, itemId } = await setup();
+	const { owner, bob, carol, orgId, vaultId, itemId } = await setup();
 	expect((await putOrgMeta(bob, itemId)).statusCode).toBe(200);
 	const url = `/api/v1/vaults/${vaultId}/rotation`;
 	const info = await api('GET', url, owner);
@@ -442,8 +442,8 @@ test('a rotation drops an org meta that did not open, with an audit event', asyn
 		history: [],
 		orgMeta,
 	});
-	const post = (orgMeta: unknown) =>
-		api('POST', `${url}/items`, bob, { items: [rotated(orgMeta)] });
+	const post = (orgMeta: unknown, by = bob) =>
+		api('POST', `${url}/items`, by, { items: [rotated(orgMeta)] });
 
 	// Dropped carries no data; without `dropped` the data is needed.
 	expect(
@@ -460,6 +460,12 @@ test('a rotation drops an org meta that did not open, with an audit event', asyn
 	// Of another revision: a conflict, the row stays.
 	const stale = await post({ revision: 2, dropped: true });
 	expect(stale.json()).toEqual({ conflicts: [itemId], remaining: 1 });
+	expect(await prisma.itemOrgMeta.count()).toBe(1);
+	// A reader without write may not drop it.
+	expect(codeOf(await post({ revision: 1, dropped: true }, carol))).toEqual([
+		403,
+		'A-NATR',
+	]);
 	expect(await prisma.itemOrgMeta.count()).toBe(1);
 
 	const done = await post({ revision: 1, dropped: true });

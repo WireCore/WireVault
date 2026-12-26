@@ -408,6 +408,8 @@ test('a rotation too large for one request sends vault grants ahead in pages; on
 	expect((await keyOf(adaId)).keyId).toBe(1);
 
 	// Sent ahead for this key: the rotation takes the page and its own rest.
+	// The same page again (a lost answer) stays one rewrap.
+	expect((await stage(pub(20), ahead)).statusCode).toBe(204);
 	expect((await stage(pub(20), ahead)).statusCode).toBe(204);
 	expect(await prisma.membershipRewrap.count()).toBe(1);
 	expect((await rotate(ada, orgId, body)).statusCode).toBe(204);

@@ -35,6 +35,7 @@ export const registrationScope = new AsyncLocalStorage<RegistrationScope>();
 const versions = {
 	version: (
 		JSON.parse(
+			// eslint-disable-next-line security/detect-non-literal-fs-filename -- the server's own package.json
 			readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
 		) as { version: string }
 	).version,

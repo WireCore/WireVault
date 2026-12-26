@@ -28,6 +28,7 @@ import {
 	setKeys,
 	setMembershipKey,
 } from '../helpers/org';
+import { waitForStatement } from '../helpers/locks';
 import {
 	createServiceAccount,
 	createToken,
@@ -592,6 +593,41 @@ test('a deadlock runs the sign-in once more', async () => {
 	expect(await inTeam(await teamOf(T1), alice)).toBe(true);
 });
 
+test('a real deadlock with a concurrent transaction runs the sign-in once more', async () => {
+	const alice = await account('alice');
+	const bob = await account('bob');
+	const c = randomUUID();
+	const plan = { key: 'team', limits: { members: 2 } };
+	await apply(alice, contract([membership(c, 'owner', [], plan)]));
+	const orgId = await orgOf(c);
+	const aliceId = (await memberRow(orgId, alice))!.id;
+
+	let signedIn: Promise<void> | undefined;
+	await prisma.$transaction(
+		async (tx) => {
+			// More rows written than the sign-in has: InnoDB rolls the
+			// sign-in back, not this one.
+			await tx.auditEvent.createMany({
+				data: Array.from({ length: 50 }, () => ({ action: 'test' })),
+			});
+			await tx.$queryRaw`SELECT id FROM Member WHERE id = ${aliceId} FOR UPDATE`;
+			// Bob's seat count waits on Alice's row, holding the plan row ...
+			signedIn = apply(
+				bob,
+				contract([membership(c, 'member', [], plan)])
+			);
+			await waitForStatement(tx, 'IS NULL LOCK IN SHARE MODE');
+			// ... which this takes now: a deadlock. It gets the row only once
+			// the sign-in's transaction is rolled back.
+			await tx.$queryRaw`SELECT id FROM WcPlan WHERE orgId = ${orgId} FOR UPDATE`;
+		},
+		{ timeout: 20_000 }
+	);
+	await signedIn;
+
+	expect(await memberRow(orgId, bob)).toMatchObject({ dormantAt: null });
+});
+
 test('teams_truncated never removes teams', async () => {
 	const alice = await account('alice');
 	const c = randomUUID();
@@ -777,6 +813,23 @@ test('removing a member deletes their dormant wraps too', async () => {
 	expect(
 		await prisma.teamKeyGrant.count({ where: { granteeId: bobId } })
 	).toBe(0);
+});
+
+test('removing a member whose dormant wrap was the last of a team key drops the key', async () => {
+	const { c, alice, bob, orgId, bobId, t1 } = await companyWithTeamKey();
+	await apply(bob, contract([membership(c, 'admin', [])]));
+	// Nobody else could open the key: the dormant wrap alone holds it.
+	await prisma.teamKeyGrant.deleteMany({
+		where: { teamId: t1, NOT: { granteeType: 'dormant' } },
+	});
+
+	const removed = await auth('organization/remove-member', alice, {
+		memberIdOrEmail: bobId,
+		organizationId: orgId,
+	});
+	expect(removed.statusCode).toBe(200);
+	expect(await prisma.teamKey.count({ where: { teamId: t1 } })).toBe(0);
+	expect(await prisma.teamKeyGrant.count({ where: { teamId: t1 } })).toBe(0);
 });
 
 test('unknown role skips only that company', async () => {

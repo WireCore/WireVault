@@ -15,6 +15,7 @@ import { sendMail } from '../../src/lib/mailer';
 import { elapse, tick } from '../../src/services/EmergencyService';
 import { call } from '../helpers/app';
 import { cookies } from '../helpers/authFlow';
+import { waitForStatement } from '../helpers/locks';
 import {
 	SEALED,
 	WRAP,
@@ -857,7 +858,10 @@ async function whileKeyLocked(
 		async (tx) => {
 			await tx.$queryRaw`SELECT keyId FROM UserKeys WHERE userId = ${ownerId} FOR UPDATE`;
 			taken = takeover();
-			await new Promise((resolve) => setTimeout(resolve, 500));
+			await waitForStatement(
+				tx,
+				'FROM UserKeys WHERE userId = % FOR UPDATE'
+			);
 			await meanwhile();
 		},
 		{ timeout: 20_000 }

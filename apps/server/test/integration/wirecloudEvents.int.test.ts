@@ -39,6 +39,7 @@ import {
 	serviceCall,
 	tokenSession,
 } from '../helpers/serviceAccount';
+import { waitForStatement } from '../helpers/locks';
 import { proven, signInThrough } from '../helpers/wirecloudSignIn';
 
 /// Events from WireCloud (phase 2e, task 4): `POST /wc/v1/events` with an
@@ -108,6 +109,9 @@ const memberRow = (orgId: string, who: { id: string }) =>
 	});
 const inTeam = async (teamId: string, who: { id: string }) =>
 	(await prisma.teamMember.count({ where: { teamId, userId: who.id } })) > 0;
+
+/// What `lockOrg` runs: an event waits on it while a test holds the row.
+const ORG_LOCK = 'FROM OrgKey WHERE orgId = % FOR UPDATE';
 
 let sequence = 0;
 type Event = { id: string; type: string; sequence: number } & Record<
@@ -477,7 +481,7 @@ test('account.suspended decides on what committed while it waited for the org lo
 			data: { orgId, memberId: bobId, keyId: 1, envelope: WRAP },
 		});
 		delivered = deliver(event('account.suspended', { account: 'bob' }));
-		await new Promise((resolve) => setTimeout(resolve, 500));
+		await waitForStatement(tx, ORG_LOCK);
 	});
 	expect((await delivered!).applied).toBe(1);
 
@@ -486,6 +490,33 @@ test('account.suspended decides on what committed while it waited for the org lo
 	expect(
 		(await prisma.orgKey.findUniqueOrThrow({ where: { orgId } })).stale
 	).toBe(true);
+});
+
+test('account.suspended reads the memberships after the org lock: one woken meanwhile becomes dormant', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const orgId = await orgOf('c1');
+	await setKeys(alice, orgId);
+	const bob = await person('bob', co('c1'));
+	const bobId = await memberId(orgId, bob);
+	await prisma.member.update({
+		where: { id: bobId },
+		data: { dormantAt: new Date() },
+	});
+
+	// A sign-in wakes Bob while the event waits on the org lock.
+	let delivered: ReturnType<typeof deliver> | undefined;
+	await prisma.$transaction(async (tx) => {
+		await tx.$queryRaw`SELECT keyId FROM OrgKey WHERE orgId = ${orgId} FOR UPDATE`;
+		await tx.member.update({
+			where: { id: bobId },
+			data: { dormantAt: null },
+		});
+		delivered = deliver(event('account.suspended', { account: 'bob' }));
+		await waitForStatement(tx, ORG_LOCK);
+	});
+	expect((await delivered!).applied).toBe(1);
+
+	expect((await memberRow(orgId, bob)).dormantAt).not.toBeNull();
 });
 
 test('account.deleted keeps the account and memberships outside WireCloud', async () => {
@@ -1678,6 +1709,66 @@ test('read-only ends after exactly 30 days, not after 29 days 23 hours', async (
 	// A second run changes nothing and writes no audit.
 	expect(await expireReadOnly(new Date(until + DAY))).toBe(0);
 	expect(await expiries(orgId)).toHaveLength(2);
+});
+
+test('the check after a snapshot, too, ends the read-only time after 30 days and not an hour before', async () => {
+	const { alice, orgId } = await bookedCompany();
+	await deliver(...bookingEnd(['alice', 'bob']));
+	await suspendedAgo(orgId, 30 * DAY - 3_600_000);
+	// An organisation past its 30 days whose id sorts after every other:
+	// once its member is dormant, the check has passed the others.
+	const witness = 'ffffffff-ffff-4fff-bfff-ffffffffffff';
+	await prisma.organization.create({
+		data: {
+			id: witness,
+			name: 'Witness',
+			slug: 'witness',
+			createdAt: new Date(),
+		},
+	});
+	await prisma.member.create({
+		data: {
+			id: randomUUID(),
+			organizationId: witness,
+			userId: alice.id,
+			role: 'member',
+			createdAt: new Date(),
+		},
+	});
+	await prisma.wcPlan.create({
+		data: { orgId: witness, suspendedAt: new Date(Date.now() - 31 * DAY) },
+	});
+	const dormant = (org: string) =>
+		vi.waitFor(
+			async () =>
+				expect((await memberRow(org, alice)).dormantAt).not.toBeNull(),
+			{ timeout: 10_000 }
+		);
+
+	await deliver(event('membership.snapshot', { memberships: [] }));
+	await dormant(witness);
+	expect((await memberRow(orgId, alice)).dormantAt).toBeNull();
+
+	await suspendedAgo(orgId, 30 * DAY);
+	await deliver(event('membership.snapshot', { memberships: [] }));
+	await dormant(orgId);
+});
+
+test('a member the end of the read-only time made dormant is not woken by a later booking end', async () => {
+	const { alice, bob, orgId } = await bookedCompany();
+	await deliver(...bookingEnd(['alice', 'bob']));
+	await suspendedAgo(orgId, 31 * DAY);
+	expect(await expireReadOnly()).toBe(2);
+	await deliver(event('org.resumed', { company: 'c1' }));
+
+	await deliver(...bookingEnd(['alice', 'bob']));
+
+	for (const who of [alice, bob]) {
+		const row = await memberRow(orgId, who);
+		expect(row.dormantAt).not.toBeNull();
+		// Only the wake of the first booking end.
+		expect(await wakes(row.id)).toHaveLength(1);
+	}
 });
 
 test('a suspension lifted before the 30 days makes nobody dormant', async () => {
