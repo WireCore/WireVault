@@ -1,0 +1,10 @@
+# M-14, before (run.sh phase 1, after background.yaml): the app runs on its
+# unlock screen with "Appearance" at System and the system's light mode.
+# Screens behind the lock are FLAG_SECURE, the unlock screen is not.
+appId: net.wirecore.wirevault
+---
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 10000
+- takeScreenshot: appearance-system-light

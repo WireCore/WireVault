@@ -6,5 +6,4 @@ executionOrder:
         - connect
         - unlock
         - lock
-        - appearance
         - background

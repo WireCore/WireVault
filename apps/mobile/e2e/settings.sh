@@ -56,3 +56,26 @@ put_back() {
 	echo "run.sh: setting $1 not put back (is ${now:-null}, was $want)" >&2
 	return 1
 }
+# The system's dark mode as `cmd uimode night` reports it ("no", "yes",
+# "auto" …); an unreadable one stops the run before anything is changed.
+night() {
+	out=$(adb_try shell cmd uimode night) || return 1
+	out=$(printf %s "$out" | tr -d '\r' | sed -n 's/^Night mode: //p')
+	if [ -z "$out" ]; then
+		echo "run.sh: night mode not read" >&2
+		return 1
+	fi
+	printf '%s\n' "$out"
+}
+# The system's dark mode set to "$1", read back until it holds.
+put_night() {
+	for attempt in 1 2 3 4 5; do
+		"$adb" shell cmd uimode night "$1" </dev/null >/dev/null 2>&1 || true
+		sleep 1
+		now=$(night 2>/dev/null) || now=unread
+		[ "$now" = "$1" ] && return 0
+		sleep 3
+	done
+	echo "run.sh: night mode not set (is $now, want $1)" >&2
+	return 1
+}

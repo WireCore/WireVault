@@ -1,0 +1,9 @@
+# M-14, after: run.sh switched the system to dark mode while the app kept
+# running (no restart); the same unlock screen is dark now.
+appId: net.wirecore.wirevault
+---
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 10000
+- takeScreenshot: appearance-system-dark

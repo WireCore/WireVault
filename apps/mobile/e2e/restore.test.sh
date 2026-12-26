@@ -10,7 +10,8 @@ mkdir "$dir/settings"
 cat >"$dir/adb" <<'FAKE'
 #!/bin/sh
 # `adb shell <command>` runs the command here; `settings` uses
-# $FAKE/settings, and the first $FAKE/drop puts are lost (WSL's interop).
+# $FAKE/settings, and the first $FAKE/drop puts are lost (WSL's interop);
+# `cmd uimode night` uses $FAKE/night, never changed while $FAKE/stuck exists.
 [ "$1" = shell ] || exit 1
 shift
 exec sh -c '
@@ -23,6 +24,13 @@ settings() {
 		if [ "$drop" -gt 0 ]; then echo $((drop - 1)) >"$FAKE/drop"; else printf %s "$4" >"$f"; fi ;;
 	delete) rm -f "$f" ;;
 	esac
+}
+cmd() {
+	if [ $# -eq 2 ]; then
+		printf "Night mode: %s\r\n" "$(cat "$FAKE/night" 2>/dev/null || echo no)"
+	elif [ ! -e "$FAKE/stuck" ]; then
+		printf %s "$3" >"$FAKE/night"
+	fi
 }
 '"$*"
 FAKE
@@ -69,7 +77,21 @@ printf '' >"$dir/settings/credential_service"
 check_credentials 2>/dev/null
 check 'check_credentials finds a changed setting' "$?" '1'
 
+check 'night reads the dark mode' "$(night)" 'no'
+put_night yes 2>/dev/null
+check 'put_night sets it and reads it back' "$?:$(night)" '0:yes'
+put_night no 2>/dev/null
+check 'put_night puts it back' "$?:$(cat "$dir/night")" '0:no'
+touch "$dir/stuck"
+put_night yes 2>/dev/null
+check 'put_night fails when the mode does not change' "$?" '1'
+rm -f "$dir/stuck"
+
 adb=false
+night >/dev/null 2>&1
+check 'night fails without an answer' "$?" '1'
+put_night no 2>/dev/null
+check 'put_night fails without an answer' "$?" '1'
 setting secure autofill_service >/dev/null 2>&1
 check 'setting fails without an answer' "$?" '1'
 put_back autofill_service null 2>/dev/null
