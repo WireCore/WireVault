@@ -2,7 +2,10 @@
 # with the desktop app's installers, the updater's latest.json and the CLI binaries.
 # Nothing publishes unless: the repository is public, the tag matches the regex, the tag equals the
 # version in the source, CI is green, and the `release` environment (with its secrets) allows it.
-# The GitHub release stays a draft until every desktop build is attached and latest.json checks out.
+# The GitHub release is a draft first. Then the image, the desktop builds and the CLI binaries run in
+# parallel; the image and the desktop builds wait for the `release` environment together, so one
+# approval starts all of them. `publish` makes the draft public at the end, once every job passed,
+# latest.json checks out and SHA256SUMS of the CLI binaries is attached.
 # Every job is skipped while the repository is private.
 name: Release
 
@@ -61,8 +64,40 @@ jobs:
             contents: read
         uses: ./.github/workflows/ci.yml
 
-    image:
+    # The draft comes first, so that nothing below has to wait for another
+    # job's approval: image and desktop start at the same time.
+    release:
         needs: [verify, checks]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        outputs:
+            id: ${{ steps.draft.outputs.id }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+            - name: Create the GitHub release as a draft
+              id: draft
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.verify.outputs.version }}
+                  PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+              run: |
+                  node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+                  flags=()
+                  if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+                  gh release create "$VERSION" --verify-tag --draft --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+                  id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == env.VERSION) | .id')
+                  if [ -z "$id" ]; then echo "::error::no draft release for $VERSION"; exit 1; fi
+                  echo "id=$id" >> "$GITHUB_OUTPUT"
+
+    # Pushes the image tags when it ends, before `publish`: if a desktop build
+    # fails afterwards, the image is out and the draft stays a draft.
+    image:
+        needs: [verify, release]
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
         environment: release
@@ -119,34 +154,6 @@ jobs:
               env:
                   DIGEST: ${{ steps.build.outputs.digest }}
               run: ./scripts/smoke-image.sh "ghcr.io/wirecore/wirevault@$DIGEST"
-
-    release:
-        needs: [verify, checks, image]
-        if: ${{ !github.event.repository.private }}
-        runs-on: ubuntu-latest
-        permissions:
-            contents: write
-        outputs:
-            id: ${{ steps.draft.outputs.id }}
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-              with:
-                  node-version: 26
-            - name: Create the GitHub release as a draft
-              id: draft
-              env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  VERSION: ${{ needs.verify.outputs.version }}
-                  PRERELEASE: ${{ needs.verify.outputs.prerelease }}
-              run: |
-                  node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
-                  flags=()
-                  if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
-                  gh release create "$VERSION" --verify-tag --draft --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
-                  id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == env.VERSION) | .id')
-                  if [ -z "$id" ]; then echo "::error::no draft release for $VERSION"; exit 1; fi
-                  echo "id=$id" >> "$GITHUB_OUTPUT"
 
     # The desktop app (Tauri), unsigned (D24, docs/desktop.md): NSIS on Windows,
     # deb, rpm and AppImage on Linux, DMG and the .app on macOS (universal),
@@ -283,11 +290,12 @@ jobs:
                   PLATFORM: ${{ matrix.platform }}
               run: gh release upload "$VERSION" wirevault-"$VERSION"-"$PLATFORM"*
 
-    # Publishes the draft once latest.json names every installer, each signed
-    # for this version and for its own file type, by the key pair whose public
-    # key the app was built with.
+    # Publishes the draft once the image is pushed and smoke-tested, the CLI
+    # binaries have their SHA256SUMS, and latest.json names every installer,
+    # each signed for this version and for its own file type, by the key pair
+    # whose public key the app was built with.
     publish:
-        needs: [verify, release, desktop, cli]
+        needs: [verify, release, image, desktop, cli]
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
         permissions:
@@ -297,6 +305,17 @@ jobs:
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 26
+            # From the attached files, so the sums are of what users download.
+            # --clobber: a re-run replaces the file.
+            - name: Attach SHA256SUMS of the CLI binaries
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.verify.outputs.version }}
+              run: |
+                  dir="$RUNNER_TEMP/cli"
+                  gh release download "$VERSION" --pattern "wirevault-$VERSION-*" --dir "$dir"
+                  (cd "$dir" && sha256sum wirevault-* > SHA256SUMS && cat SHA256SUMS)
+                  gh release upload "$VERSION" "$dir/SHA256SUMS" --clobber
             - name: Check latest.json and publish the release
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
