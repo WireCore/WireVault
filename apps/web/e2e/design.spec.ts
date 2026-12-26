@@ -2,7 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { expect, type BrowserContext, type Page } from '@playwright/test';
+import {
+	expect,
+	type BrowserContext,
+	type Locator,
+	type Page,
+} from '@playwright/test';
 import { assertE2eDatabase } from './database';
 import {
 	ADMIN,
@@ -11,6 +16,7 @@ import {
 	MASTER_PASSWORD,
 	pace,
 	quietStart,
+	shot,
 	test,
 	vaultLoaded,
 } from './helpers';
@@ -55,23 +61,15 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterAll(() => context.close());
 
-// The board's screen, light and dark (no reload: that would lock the vault);
-// transitions finished, or a switch of the colour scheme shows half done.
-async function shot(
-	board: string,
+// The board's screen at the board's size, light and dark (no reload: that
+// would lock the vault), and the board itself next to it.
+async function boardShot(
+	name: string,
 	modes: readonly ('light' | 'dark')[] = ['light', 'dark'],
 	target: Page = page
 ) {
-	await target.setViewportSize(sizeOf(board));
-	for (const mode of modes) {
-		await target.emulateMedia({ colorScheme: mode });
-		await target.screenshot({
-			path: `${OUT}/${board}-${mode}.png`,
-			animations: 'disabled',
-		});
-		await reference(board, mode);
-	}
-	await target.emulateMedia({ colorScheme: 'light' });
+	await shot(target, name, { size: sizeOf(name), modes });
+	for (const mode of modes) await reference(name, mode);
 }
 
 // The elements that reach past the window, for the message of a failure.
@@ -90,11 +88,28 @@ const overflow = (target: Page) =>
 					`${e.tagName}.${String(e.className).slice(0, 60)}[${e.getAttribute('data-testid') ?? ''}]`
 			)
 	);
-// True when nothing is wider than the window, else the offenders.
-const fits = async (target: Page = page) =>
-	(await target.evaluate(
-		() => document.documentElement.scrollWidth <= window.innerWidth
-	)) || (await overflow(target));
+// Nothing is wider than the window, once the layout has caught up with a
+// new window size (some of it follows the size in script, after a resize):
+// polls, with the offenders in the message of a failure.
+const fits = (target: Page = page) =>
+	expect
+		.poll(
+			async () =>
+				(await target.evaluate(
+					() =>
+						document.documentElement.scrollWidth <=
+						window.innerWidth
+				)) || (await overflow(target))
+		)
+		.toBe(true);
+// The element lies within a window of `width`, once the layout has caught up.
+const within = (target: Locator, width = 360) =>
+	expect
+		.poll(async () => {
+			const box = await target.boundingBox();
+			return !!box && box.x >= 0 && box.x + box.width <= width;
+		})
+		.toBe(true);
 
 // The board file rendered on its own, offline: without the design tool's
 // `support.js` and the web fonts, so only an approximation (system fonts,
@@ -136,7 +151,7 @@ async function back() {
 test('setup, keys and the empty vault', async () => {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/setup$/);
-	await shot('Einrichten');
+	await boardShot('Einrichten');
 	await pace();
 	await page.getByLabel('E-Mail').fill(ADMIN);
 	await page
@@ -144,18 +159,18 @@ test('setup, keys and the empty vault', async () => {
 		.fill(LOGIN_PASSWORD);
 	await page.getByRole('button', { name: 'Konto anlegen' }).click();
 	await expect(page).toHaveURL(/\/master-password$/);
-	await shot('Master-Passwort');
+	await boardShot('Master-Passwort');
 	await page
 		.getByLabel('Master-Passwort', { exact: true })
 		.fill(MASTER_PASSWORD);
 	await page.getByLabel('Master-Passwort wiederholen').fill(MASTER_PASSWORD);
 	await page.getByRole('button', { name: 'Weiter' }).click();
 	await expect(page).toHaveURL(/\/recovery-codes$/);
-	await shot('Recovery-Codes');
+	await boardShot('Recovery-Codes');
 	await page.getByText('Ich habe die Codes sicher aufbewahrt').click();
 	await page.getByRole('button', { name: 'Tresor öffnen' }).click();
 	await vaultLoaded(page);
-	await shot('Leerer-Tresor');
+	await boardShot('Leerer-Tresor');
 
 	// Three healthy logins (two of them a pair for the duplicates page).
 	for (const [title, user, url, password] of [
@@ -186,11 +201,11 @@ test('setup, keys and the empty vault', async () => {
 	await navLink('Sicherheitsbericht').click();
 	await expect(page.getByTestId('health-clean')).toBeVisible();
 	await expect(page.getByTestId('health-unchecked')).toHaveCount(0);
-	await shot('Sicherheit-gut');
+	await boardShot('Sicherheit-gut');
 	await page.unroute('**/api/v1/breach/range/*');
 	await navLink('Duplikate').click();
 	await expect(page.getByTestId('duplicate-group')).toBeVisible();
-	await shot('Duplikate');
+	await boardShot('Duplikate');
 	await navLink('Alle Einträge').click();
 	await vaultLoaded(page);
 });
@@ -198,7 +213,7 @@ test('setup, keys and the empty vault', async () => {
 test('import, then the vault with items of every imported type', async () => {
 	await navLink('Export und Import').click();
 	await expect(page.getByTestId('export-panel')).toBeVisible();
-	await shot('Import');
+	await boardShot('Import');
 	await page
 		.locator('input[type=file]')
 		.setInputFiles(`${FIXTURES}/bitwarden.json`);
@@ -214,17 +229,17 @@ test('import, then the vault with items of every imported type', async () => {
 		await expect(page.getByTestId('item-detail')).toBeVisible();
 	};
 	await open('Mail');
-	await shot('Main');
+	await boardShot('Main');
 	// The same screen; its board is the dark one.
-	await shot('Tresor-dunkel', ['dark']);
+	await boardShot('Tresor-dunkel', ['dark']);
 	await open('Deploy key');
-	await shot('Tresor-SSH');
+	await boardShot('Tresor-SSH');
 	await open('Visa');
-	await shot('Karte');
+	await boardShot('Karte');
 	await open('Me');
-	await shot('Identitaet');
+	await boardShot('Identitaet');
 	await open('Memo');
-	await shot('Notiz');
+	await boardShot('Notiz');
 });
 
 test('new entries, the editor, history and the key export', async () => {
@@ -238,13 +253,13 @@ test('new entries, the editor, history and the key export', async () => {
 	// The type chooser, then an empty editor of each board's type.
 	await page.getByTestId('new-item').click();
 	await expect(page.getByTestId('type-chooser')).toBeVisible();
-	await shot('Typauswahl');
+	await boardShot('Typauswahl');
 	await page.getByTestId('type-login').click();
 	await expect(page.getByTestId('item-editor')).toBeVisible();
-	await shot('Eintrag-neu');
+	await boardShot('Eintrag-neu');
 	await page.getByTestId('generate-password').click();
 	await expect(page.getByTestId('gen-value')).toBeVisible();
-	await shot('Generator');
+	await boardShot('Generator');
 	await page.keyboard.press('Escape');
 	await page.getByTestId('cancel').click();
 	for (const [type, board] of [
@@ -274,7 +289,7 @@ test('new entries, the editor, history and the key export', async () => {
 					].join('\n')
 				);
 		}
-		await shot(board);
+		await boardShot(board);
 		await page.getByTestId('cancel').click();
 		// A draft with a title asks first.
 		const sure = page.getByRole('alertdialog');
@@ -290,30 +305,30 @@ test('new entries, the editor, history and the key export', async () => {
 	await page.getByTestId('value-token').fill('wv-registry-token-0123456789');
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('item-detail')).toBeVisible();
-	await shot('API-Zugang');
+	await boardShot('API-Zugang');
 
 	// The editor of a login, the question when leaving it, then history.
 	await open('Mail');
 	await page.getByTestId('edit').click();
 	await expect(page.getByTestId('item-editor')).toBeVisible();
-	await shot('Eintrag-bearbeiten');
+	await boardShot('Eintrag-bearbeiten');
 	await page.getByTestId('value-notes').fill('Konto der Familie.');
 	await page.getByTestId('cancel').click();
 	await expect(page.getByRole('alertdialog')).toBeVisible();
-	await shot('Ungespeichert');
+	await boardShot('Ungespeichert');
 	await page.getByRole('button', { name: 'Weiter bearbeiten' }).click();
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('item-detail')).toBeVisible();
 	await page.getByTestId('history').click();
 	await page.getByTestId('history-version').first().click();
 	await expect(page.getByTestId('history-restore')).toBeEnabled();
-	await shot('Verlauf');
+	await boardShot('Verlauf');
 	await page.keyboard.press('Escape');
 
 	await open('Deploy key');
 	await page.getByTestId('ssh-export').click();
 	await expect(page.getByTestId('ssh-export-private')).toBeVisible();
-	await shot('SSH-exportieren');
+	await boardShot('SSH-exportieren');
 	await page.keyboard.press('Escape');
 
 	// Own types live in the settings.
@@ -322,7 +337,7 @@ test('new entries, the editor, history and the key export', async () => {
 	await page.getByTestId('template-new').click();
 	await page.getByTestId('template-name').fill('Netzwerkgerät');
 	await page.getByTestId('add-field-main').click();
-	await shot('Typ-Editor');
+	await boardShot('Typ-Editor');
 	await page.getByTestId('template-cancel').click();
 	await navLink('Alle Einträge').click();
 	await vaultLoaded(page);
@@ -348,7 +363,7 @@ test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachme
 		await page.getByTestId(`type-${type}`).click();
 		await page.getByTestId('title').fill(title);
 		await fill(values);
-		await shot(`${board}-neu`);
+		await boardShot(`${board}-neu`);
 		await page.getByTestId('save').click();
 		await expect(page.getByTestId('item-detail')).toBeVisible();
 	};
@@ -360,7 +375,7 @@ test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachme
 		password: 'Anker-Moos-41-Kran',
 		connectionUrl: 'postgres://app@db-01.nordlicht.example/kunden',
 	});
-	await shot('Datenbank-detail');
+	await boardShot('Datenbank-detail');
 	await create('wifi', 'WLAN Büro', 'WLAN', {
 		ssid: 'nordlicht-gast',
 		password: 'Lotse-Fjord-77-Wolke',
@@ -368,19 +383,19 @@ test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachme
 	});
 	await page.getByTestId('wifi-qr-toggle').click();
 	await expect(page.getByRole('img', { name: /QR/ })).toBeVisible();
-	await shot('WLAN-detail');
+	await boardShot('WLAN-detail');
 	await create('certificate', 'Intranet-Zertifikat', 'Zertifikat', {
 		certificate:
 			'-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----',
 		privateKey:
 			'-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----',
 	});
-	await shot('Zertifikat-detail');
+	await boardShot('Zertifikat-detail');
 	await create('kubeconfig', 'Cluster Nord', 'Kubeconfig', {
 		context: 'nord-prod',
 		kubeconfig: 'apiVersion: v1\nkind: Config\n',
 	});
-	await shot('Kubeconfig-detail');
+	await boardShot('Kubeconfig-detail');
 
 	// An attachment on the same item.
 	await page.getByTestId('attachment-input').setInputFiles({
@@ -389,7 +404,7 @@ test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachme
 		buffer: Buffer.from('Notizen zum Cluster'),
 	});
 	await expect(page.getByTestId('attachment')).toBeVisible();
-	await shot('Anhang-detail');
+	await boardShot('Anhang-detail');
 
 	// An SSH key with a certificate from a throwaway CA.
 	const dir = mkdtempSync(`${tmpdir()}/wv-ssh-`);
@@ -424,10 +439,10 @@ test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachme
 		.getByTestId('ssh-certificate-input')
 		.fill(readTmp(`${dir}/key-cert.pub`));
 	await expect(page.getByTestId('ssh-certificate-status')).toBeVisible();
-	await shot('SSH-Zertifikat-neu');
+	await boardShot('SSH-Zertifikat-neu');
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('item-detail')).toBeVisible();
-	await shot('SSH-Zertifikat-detail');
+	await boardShot('SSH-Zertifikat-detail');
 });
 
 // 360 px: the chooser and the editor stay inside the window.
@@ -435,29 +450,13 @@ test('the type chooser and the editor at 360 px', async () => {
 	await page.setViewportSize({ width: 360, height: 780 });
 	await page.getByTestId('new-item').click();
 	await expect(page.getByTestId('type-chooser')).toBeVisible();
-	const box = await page.getByRole('dialog').boundingBox();
-	expect(box!.x).toBeGreaterThanOrEqual(0);
-	expect(box!.x + box!.width).toBeLessThanOrEqual(360);
-	expect(await fits()).toBe(true);
-	await page.screenshot({
-		path: `${OUT}/Typauswahl-360-light.png`,
-		animations: 'disabled',
-	});
+	await within(page.getByRole('dialog'));
+	await fits();
+	await shot(page, 'Typauswahl-360', { modes: ['light'] });
 	await page.getByTestId('type-login').click();
 	await expect(page.getByTestId('item-editor')).toBeVisible();
-	expect(await fits()).toBe(true);
-	await page.screenshot({
-		path: `${OUT}/Eintrag-neu-360-light.png`,
-		animations: 'disabled',
-		fullPage: true,
-	});
-	await page.emulateMedia({ colorScheme: 'dark' });
-	await page.screenshot({
-		path: `${OUT}/Eintrag-neu-360-dark.png`,
-		animations: 'disabled',
-		fullPage: true,
-	});
-	await page.emulateMedia({ colorScheme: 'light' });
+	await fits();
+	await shot(page, 'Eintrag-neu-360', { fullPage: true });
 	await page.getByTestId('cancel').click();
 	await page.setViewportSize({ width: 1440, height: 900 });
 });
@@ -466,22 +465,22 @@ test('quick search with and without results', async () => {
 	await page.keyboard.press('ControlOrMeta+k');
 	const search = page.getByRole('dialog').getByPlaceholder('Suchen');
 	await search.fill('Ma');
-	await shot('Suche');
+	await boardShot('Suche');
 	await search.fill('zzzz');
-	await shot('Suche-leer');
+	await boardShot('Suche-leer');
 	await page.keyboard.press('Escape');
 });
 
 test('empty states, dialogs, the menu of an entry and the trash', async () => {
 	await navLink('Mit mir geteilt').click();
-	await shot('Geteilt');
+	await boardShot('Geteilt');
 	await page.getByTestId('folder-new').click();
 	await expect(page.getByRole('dialog')).toBeVisible();
-	await shot('Ordner');
+	await boardShot('Ordner');
 	await page.getByTestId('folder-name').fill('Leer');
 	await page.getByTestId('folder-submit').click();
 	await page.getByRole('treeitem', { name: 'Leer' }).click();
-	await shot('Ordner-leer');
+	await boardShot('Ordner-leer');
 	await navLink('Alle Einträge').click();
 
 	await page
@@ -489,7 +488,7 @@ test('empty states, dialogs, the menu of an entry and the trash', async () => {
 		.getByText('Mail', { exact: true })
 		.click();
 	await page.getByTestId('item-more').click();
-	await shot('Eintrag-Menue');
+	await boardShot('Eintrag-Menue');
 	await page.keyboard.press('Escape');
 
 	// Memo goes to the trash; the confirmation of "empty trash" is the board.
@@ -501,10 +500,10 @@ test('empty states, dialogs, the menu of an entry and the trash', async () => {
 	await page.getByRole('menuitem', { name: 'In den Papierkorb' }).click();
 	await navLink('Papierkorb').click();
 	await page.getByTestId('item-title').getByText('Memo').click();
-	await shot('Papierkorb');
+	await boardShot('Papierkorb');
 	await page.getByTestId('empty-trash').click();
 	await expect(page.getByRole('alertdialog')).toBeVisible();
-	await shot('Endgueltig-loeschen');
+	await boardShot('Endgueltig-loeschen');
 	await page.getByRole('button', { name: 'Abbrechen' }).click();
 	await page.getByTestId('restore').click();
 	await navLink('Alle Einträge').click();
@@ -524,7 +523,7 @@ test('the pages of the sidebar', async () => {
 		// The report fills in while it checks.
 		if (board === 'Sicherheit')
 			await expect(page.getByTestId('health-summary')).toBeVisible();
-		await shot(board);
+		await boardShot(board);
 		if (board === 'Einstellungen') {
 			// The tabs that have a board of their own.
 			for (const [tab, tabBoard] of [
@@ -534,7 +533,7 @@ test('the pages of the sidebar', async () => {
 			]) {
 				await navLink(tab).click();
 				await page.waitForLoadState('networkidle');
-				await shot(tabBoard);
+				await boardShot(tabBoard);
 			}
 			await navLink('Alle Einträge').click();
 			await vaultLoaded(page);
@@ -549,17 +548,17 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	await navLink('Organisationen').click();
 	await page.getByTestId('org-new').click();
 	await expect(page.getByRole('dialog')).toBeVisible();
-	await shot('Org-anlegen');
+	await boardShot('Org-anlegen');
 	await page.getByTestId('org-name').fill('Nordlicht GmbH');
 	await page.getByTestId('org-create').click();
 	await expect(page).toHaveURL(/\/orgs\/[^/]+$/);
 	await expect(page.getByTestId(`member-${ADMIN}`)).toBeVisible();
 	await page.waitForLoadState('networkidle');
-	await shot('Organisation');
+	await boardShot('Organisation');
 
 	await page.getByTestId('invite-open').click();
 	await expect(page.getByRole('dialog')).toBeVisible();
-	await shot('Mitglied-einladen');
+	await boardShot('Mitglied-einladen');
 	await page.getByTestId('invite-email').fill('kim@nordlicht.example');
 	await page.getByTestId('invite-submit').click();
 	const invitation = page.getByTestId('invitation-kim@nordlicht.example');
@@ -575,9 +574,9 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	await page.getByTestId('team-create-name').fill('Betrieb');
 	await page.getByTestId('team-create').click();
 	await expect(page.getByTestId('team-name')).toHaveText('Betrieb');
-	await shot('Team-bearbeiten');
+	await boardShot('Team-bearbeiten');
 	await page.getByRole('button', { name: 'Fertig', exact: true }).click();
-	await shot('Org-Teams');
+	await boardShot('Org-Teams');
 
 	await page.getByRole('tab', { name: 'Richtlinien' }).click();
 	await expect(page.getByTestId('policy-toggle')).toBeVisible();
@@ -586,7 +585,7 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	await page.getByTestId('sa-name').fill('ci-runner');
 	await page.getByTestId('sa-submit').click();
 	await expect(page.getByTestId('sa-token')).toBeVisible();
-	await shot('Service-Token');
+	await boardShot('Service-Token');
 	// Only a successful copy lets the dialog close without asking.
 	await context.grantPermissions(['clipboard-write']);
 	await page.getByRole('button', { name: 'Token kopieren' }).click();
@@ -594,14 +593,14 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await page.getByTestId('provisioner-create').click();
 	await expect(page.getByTestId('provisioner-command')).toBeVisible();
-	await shot('Provisioner');
+	await boardShot('Provisioner');
 	// Only a copied command lets the dialog close without asking.
 	await page.getByRole('button', { name: 'Befehl kopieren' }).click();
 	await page.getByRole('button', { name: 'Fertig', exact: true }).click();
 	await page
 		.getByRole('tab', { name: 'Richtlinien' })
 		.scrollIntoViewIfNeeded();
-	await shot('Org-Richtlinien');
+	await boardShot('Org-Richtlinien');
 
 	await page.getByRole('tab', { name: 'Mitglieder' }).click();
 	await page
@@ -609,12 +608,12 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 		.getByTestId('member-remove')
 		.click();
 	await expect(page.getByRole('alertdialog')).toBeVisible();
-	await shot('Mitglied-entfernen');
+	await boardShot('Mitglied-entfernen');
 	await page.getByRole('button', { name: 'Abbrechen' }).click();
 
 	await page.getByRole('tab', { name: 'Audit-Log' }).click();
 	await expect(page.getByTestId('audit-row').first()).toBeVisible();
-	await shot('Org-Audit');
+	await boardShot('Org-Audit');
 
 	// What the invited person sees.
 	const guest = await (
@@ -622,36 +621,24 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	).newPage();
 	await guest.goto(inviteLink);
 	await expect(guest.getByTestId('invite-summary')).toBeVisible();
-	await shot('Org-Einladung', ['light', 'dark'], guest);
+	await boardShot('Org-Einladung', ['light', 'dark'], guest);
 	await guest.context().close();
 
 	// 360 px: the page and the invite dialog fit.
 	await page.getByRole('tab', { name: 'Mitglieder' }).click();
 	await page.setViewportSize({ width: 360, height: 780 });
-	expect(await fits()).toBe(true);
-	await page.screenshot({
-		path: `${OUT}/Organisation-360-light.png`,
-		animations: 'disabled',
-	});
+	await fits();
+	await shot(page, 'Organisation-360');
 	await page.getByTestId('invite-open').click();
 	await expect(page.getByRole('dialog')).toBeVisible();
-	expect(await fits()).toBe(true);
-	await page.screenshot({
-		path: `${OUT}/Mitglied-einladen-360-light.png`,
-		animations: 'disabled',
-	});
+	await fits();
+	await shot(page, 'Mitglied-einladen-360', { modes: ['light'] });
 	await page.keyboard.press('Escape');
-	await page.emulateMedia({ colorScheme: 'dark' });
-	await page.screenshot({
-		path: `${OUT}/Organisation-360-dark.png`,
-		animations: 'disabled',
-	});
-	await page.emulateMedia({ colorScheme: 'light' });
 	await page.setViewportSize({ width: 1440, height: 900 });
 
 	await navLink('Organisationen').click();
 	await expect(page.getByTestId(/^org-/).first()).toBeVisible();
-	await shot('Organisationen');
+	await boardShot('Organisationen');
 	await navLink('Alle Einträge').click();
 	await vaultLoaded(page);
 });
@@ -662,7 +649,7 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 test('sharing, Send, requests and their public pages', async () => {
 	await page.locator('[data-testid^="vault-new-"]').click();
 	await expect(page.getByTestId('vault-name')).toBeVisible();
-	await shot('Tresor-anlegen');
+	await boardShot('Tresor-anlegen');
 	await page.getByTestId('vault-name').fill('Buchhaltung');
 	await page.getByTestId('vault-submit').click();
 	await page
@@ -676,11 +663,11 @@ test('sharing, Send, requests and their public pages', async () => {
 	await expect(page.getByTestId('item-detail')).toBeVisible();
 	await page.getByTestId('item-share').click();
 	await expect(page.getByTestId('item-share-role')).toBeVisible();
-	await shot('Eintrag-teilen');
+	await boardShot('Eintrag-teilen');
 	await page.keyboard.press('Escape');
 	await page.getByTestId('vault-share').click();
 	await expect(page.getByTestId('share-role')).toBeVisible();
-	await shot('Tresor-teilen');
+	await boardShot('Tresor-teilen');
 	await page.keyboard.press('Escape');
 
 	// A Send with a password, whose link the board shows once.
@@ -692,10 +679,10 @@ test('sharing, Send, requests and their public pages', async () => {
 		.fill('Benutzer: hafenkontor-gast\nPasswort: Moos-Anker-Fjord-28');
 	await page.getByTestId('send-max-views').fill('3');
 	await page.getByTestId('send-password').fill('Schick-es-anders-91');
-	await shot('Neuer-Send', ['light']);
+	await boardShot('Neuer-Send', ['light']);
 	await page.getByTestId('send-create').click();
 	await expect(page.getByTestId('send-link')).toBeVisible();
-	await shot('Send-Link');
+	await boardShot('Send-Link');
 	const locked = (await page.getByTestId('send-link').textContent()) ?? '';
 	await page.getByTestId('send-link-done').click();
 	// One without, which the recipient opens.
@@ -709,12 +696,12 @@ test('sharing, Send, requests and their public pages', async () => {
 	await page.getByTestId('request-new').click();
 	await page.getByTestId('request-label').fill('Zertifikat von Hafenkontor');
 	await page.getByTestId('request-max').fill('3');
-	await shot('Anfrage-neu');
+	await boardShot('Anfrage-neu');
 	await page.getByTestId('request-create').click();
 	const request = (await page.getByTestId('send-link').textContent()) ?? '';
 	await page.getByTestId('send-link-done').click();
 	await expect(page.getByTestId('send-row')).toHaveCount(2);
-	await shot('Send');
+	await boardShot('Send');
 
 	// The public pages, in German like the others.
 	const guest = await page
@@ -724,21 +711,15 @@ test('sharing, Send, requests and their public pages', async () => {
 	const pub = await guest.newPage();
 	await pub.goto(locked);
 	await expect(pub.getByTestId('send-open')).toBeVisible();
-	await shot('Send-Passwort', ['light', 'dark'], pub);
+	await boardShot('Send-Passwort', ['light', 'dark'], pub);
 	await pub.goto(open);
 	await pub.getByTestId('send-open').click();
 	await expect(pub.getByTestId('send-text')).toBeVisible();
-	await shot('Send-oeffentlich', ['light', 'dark'], pub);
+	await boardShot('Send-oeffentlich', ['light', 'dark'], pub);
 	// No bar wider than the window, nor in the dark.
 	await pub.setViewportSize({ width: 360, height: 780 });
-	expect(await fits(pub)).toBe(true);
-	for (const mode of ['light', 'dark'] as const) {
-		await pub.emulateMedia({ colorScheme: mode });
-		await pub.screenshot({
-			path: `${OUT}/Send-oeffentlich-360-${mode}.png`,
-			animations: 'disabled',
-		});
-	}
+	await fits(pub);
+	await shot(pub, 'Send-oeffentlich-360');
 	await pub.goto(request);
 	await pub.getByTestId('request-mode').getByText('Datei').click();
 	await pub.getByTestId('request-file').setInputFiles({
@@ -747,14 +728,14 @@ test('sharing, Send, requests and their public pages', async () => {
 		buffer: Buffer.alloc(4096, 7),
 	});
 	await expect(pub.getByText('hafenkontor-zertifikat.p12')).toBeVisible();
-	expect(await fits(pub)).toBe(true);
-	await shot('Anfrage-oeffentlich', ['light', 'dark'], pub);
+	await fits(pub);
+	await boardShot('Anfrage-oeffentlich', ['light', 'dark'], pub);
 	// An unknown link: the neutral page.
 	await pub.goto(
 		`/s/${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}#${'A'.repeat(43)}`
 	);
 	await expect(pub.getByTestId('send-error')).toBeVisible();
-	await shot('Send-abgelaufen', ['light', 'dark'], pub);
+	await boardShot('Send-abgelaufen', ['light', 'dark'], pub);
 	await guest.close();
 
 	// The share dialog stays inside a 360 px window.
@@ -766,20 +747,9 @@ test('sharing, Send, requests and their public pages', async () => {
 	await page.setViewportSize({ width: 360, height: 780 });
 	await page.getByTestId('vault-share').click();
 	await expect(page.getByTestId('share-role')).toBeVisible();
-	const box = await page.getByRole('dialog').boundingBox();
-	expect(box!.x).toBeGreaterThanOrEqual(0);
-	expect(box!.x + box!.width).toBeLessThanOrEqual(360);
-	expect(await fits()).toBe(true);
-	await page.screenshot({
-		path: `${OUT}/Tresor-teilen-360-light.png`,
-		animations: 'disabled',
-	});
-	await page.emulateMedia({ colorScheme: 'dark' });
-	await page.screenshot({
-		path: `${OUT}/Tresor-teilen-360-dark.png`,
-		animations: 'disabled',
-	});
-	await page.emulateMedia({ colorScheme: 'light' });
+	await within(page.getByRole('dialog'));
+	await fits();
+	await shot(page, 'Tresor-teilen-360');
 	await page.keyboard.press('Escape');
 	await page.setViewportSize({ width: 1440, height: 900 });
 });
@@ -788,31 +758,14 @@ test('the frame at 360 px: the sidebar folds into a drawer', async () => {
 	await page.setViewportSize({ width: 360, height: 780 });
 	// The vault toolbar wraps: nothing is wider than the window.
 	await expect(page.getByTestId('new-item')).toBeVisible();
-	expect(
-		await page.evaluate(
-			() => document.documentElement.scrollWidth <= window.innerWidth
-		)
-	).toBe(true);
-	await page.screenshot({
-		path: `${OUT}/Tresor-360-light.png`,
-		animations: 'disabled',
-	});
-	for (const mode of ['light', 'dark'] as const) {
-		await page.emulateMedia({ colorScheme: mode });
-		await page.screenshot({
-			path: `${OUT}/Rahmen-360-${mode}.png`,
-			animations: 'disabled',
-		});
-		await page.getByRole('button', { name: 'Navigation öffnen' }).click();
-		await expect(page.getByRole('dialog')).toBeVisible();
-		await page.screenshot({
-			path: `${OUT}/Rahmen-360-offen-${mode}.png`,
-			animations: 'disabled',
-		});
-		await page.keyboard.press('Escape');
-		await expect(page.getByRole('dialog')).toHaveCount(0);
-	}
-	await page.emulateMedia({ colorScheme: 'light' });
+	await fits();
+	await shot(page, 'Tresor-360', { modes: ['light'] });
+	await shot(page, 'Rahmen-360');
+	await page.getByRole('button', { name: 'Navigation öffnen' }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await shot(page, 'Rahmen-360-offen');
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 // Settings and the security report at 360 px: the section navigation wraps
@@ -827,27 +780,17 @@ test('settings and the security report at 360 px', async () => {
 			.click();
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 		await page.waitForLoadState('networkidle');
-		expect(await fits()).toBe(true);
-	};
-	const shots = async (name: string) => {
-		for (const mode of ['light', 'dark'] as const) {
-			await page.emulateMedia({ colorScheme: mode });
-			await page.screenshot({
-				path: `${OUT}/${name}-360-${mode}.png`,
-				animations: 'disabled',
-			});
-		}
-		await page.emulateMedia({ colorScheme: 'light' });
+		await fits();
 	};
 	await via('Einstellungen');
 	await expect(page.getByTestId('two-factor')).toBeVisible();
-	await shots('Einstellungen');
+	await shot(page, 'Einstellungen-360');
 	await page.getByRole('link', { name: 'Master-Passwort' }).click();
 	await expect(page.getByTestId('master-form')).toBeVisible();
-	expect(await fits()).toBe(true);
+	await fits();
 	await via('Sicherheitsbericht');
 	await expect(page.getByTestId('health-summary')).toBeVisible();
-	await shots('Sicherheit');
+	await shot(page, 'Sicherheit-360');
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await navLink('Alle Einträge').click();
 	await vaultLoaded(page);
@@ -857,16 +800,16 @@ test('lock, a wrong master password, sign out', async () => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.getByTestId('lock').click();
 	await expect(page).toHaveURL(/\/unlock$/);
-	await shot('Entsperren');
+	await boardShot('Entsperren');
 	await unlock('Wrong-Pw#0000000000');
 	await expect(page.getByText('Master-Passwort falsch.')).toBeVisible();
-	await shot('Falsches-Passwort');
+	await boardShot('Falsches-Passwort');
 	await unlock(MASTER_PASSWORD);
 	await vaultLoaded(page);
 	await page.getByTestId('account-menu').click();
 	await page.getByRole('menuitem', { name: 'Abmelden' }).click();
 	await expect(page).toHaveURL(/\/login$/);
-	await shot('Anmelden');
+	await boardShot('Anmelden');
 });
 
 // The signed-out screens that need no account (the instance answers like a
@@ -887,30 +830,30 @@ test('signed-out screens: WireCloud, invitation, reset, no server', async () => 
 	await expect(
 		page.getByRole('button', { name: 'Mit WireCloud anmelden' })
 	).toBeVisible();
-	await shot('Anmelden-WireCloud');
+	await boardShot('Anmelden-WireCloud');
 	await page.goto('/login?wc_error=no_grant');
 	await expect(page.getByText('Kein Zugang zu WireVault')).toBeVisible();
-	await shot('WireCloud-Fehler');
+	await boardShot('WireCloud-Fehler');
 	await page.unroute('**/api/v1/instance');
 
 	await page.goto('/register?invite=einladung-nordlicht-0123456789');
 	await expect(
 		page.getByText('Die Einladung gilt nur für diese Adresse.')
 	).toBeVisible();
-	await shot('Registrieren');
+	await boardShot('Registrieren');
 	await page.goto('/register');
 	await expect(
 		page.getByText('Diese Einladung gilt nicht mehr')
 	).toBeVisible();
-	await shot('Einladung-ungueltig');
+	await boardShot('Einladung-ungueltig');
 	await page.goto('/reset-password/abc');
 	await expect(
 		page.getByText('Dein Master-Passwort bleibt gleich')
 	).toBeVisible();
-	await shot('Passwort-zuruecksetzen');
+	await boardShot('Passwort-zuruecksetzen');
 	await page.goto('/offline');
 	await expect(page.getByText('ist gerade nicht erreichbar.')).toBeVisible();
-	await shot('Kein-Server');
+	await boardShot('Kein-Server');
 });
 
 test('signed in: connect pages, recovery, two-factor setup', async () => {
@@ -935,29 +878,29 @@ test('signed in: connect pages, recovery, two-factor setup', async () => {
 	);
 	await page.getByTestId('connect-cli').click();
 	await expect(page.getByTestId('connect-code')).toBeVisible();
-	await shot('CLI-verbinden');
+	await boardShot('CLI-verbinden');
 	await page.goto('/connect-extension');
 	await ready();
-	await shot('Extension-verbinden');
+	await boardShot('Extension-verbinden');
 	await page.goto(
 		`/connect-desktop?port=41234&state=${state}&challenge=${challenge}`
 	);
 	await ready();
-	await shot('Desktop-bestaetigen');
+	await boardShot('Desktop-bestaetigen');
 	await page.unroute('**/api/v1/desktop/codes');
 
 	await page.goto('/recover');
 	await ready();
-	await shot('Wiederherstellen');
+	await boardShot('Wiederherstellen');
 	await page.goto('/recovery-wait');
 	await ready();
-	await shot('Wiederherstellen-warten');
+	await boardShot('Wiederherstellen-warten');
 });
 
 test('two-factor: setup, second step and backup code', async () => {
 	await page.goto('/two-factor-setup');
 	await ready();
-	await shot('Zwei-Faktor-einrichten');
+	await boardShot('Zwei-Faktor-einrichten');
 	await page.goto('/');
 	await unlock(MASTER_PASSWORD);
 	await vaultLoaded(page);
@@ -987,8 +930,8 @@ test('two-factor: setup, second step and backup code', async () => {
 		.fill(LOGIN_PASSWORD);
 	await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
 	await expect(page.getByTestId('totp-form')).toBeVisible();
-	await shot('Zwei-Faktor-Code');
+	await boardShot('Zwei-Faktor-Code');
 	await page.getByRole('button', { name: 'Backup-Code verwenden' }).click();
 	await expect(page.getByText('Nicht der Recovery-Code')).toBeVisible();
-	await shot('Backup-Code');
+	await boardShot('Backup-Code');
 });

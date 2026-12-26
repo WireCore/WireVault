@@ -26,6 +26,7 @@ const crypto = vi.hoisted(() => ({
 	openVaultName: vi.fn(),
 	openItemKey: vi.fn(),
 	openItem: vi.fn(),
+	openDataRecord: vi.fn(),
 	sealItemKey: vi.fn(),
 	sealItem: vi.fn(),
 	resealItemBlob: vi.fn(),
@@ -116,6 +117,7 @@ vi.mock('./vault', () => ({
 	}),
 }));
 
+import { useDataStore } from './data';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
 import { useSessionStore } from './session';
@@ -219,15 +221,37 @@ test('load creates the private vault when sync has none, wrapped to the verified
 	expect(items.vaults.map((v) => v.name)).toEqual(['Private']);
 });
 
-test('a load with afterSync false leaves key creation and key requests to another context', async () => {
+test('a load with afterSync false leaves key creation, key requests and purging the trash to another context', async () => {
 	const items = useItemsStore();
+	// A trashed record of the own data vault: what the purge is for.
+	api.sync.mockResolvedValue(
+		syncOf({
+			vaults: [vaultDto, { ...vaultDto, id: 'd1', data: true }],
+			items: [
+				itemDto('r1', {
+					vaultId: 'd1',
+					deletedAt: '2026-01-02T00:00:00Z',
+				}),
+			],
+		})
+	);
+	crypto.openDataRecord.mockResolvedValue({
+		kind: 'collection',
+		name: 'Work',
+	});
 	const afterSync = vi
 		.spyOn(useOrgsStore(), 'afterSync')
 		.mockResolvedValue(undefined);
+	const purge = vi
+		.spyOn(useDataStore(), 'purgeTrashed')
+		.mockResolvedValue(undefined);
 	await items.load({ afterSync: false });
+	expect(items.records.get('r1')?.deletedAt).not.toBeNull();
 	expect(afterSync).not.toHaveBeenCalled();
+	expect(purge).not.toHaveBeenCalled();
 	await items.load();
 	expect(afterSync).toHaveBeenCalledOnce();
+	expect(purge).toHaveBeenCalledOnce();
 });
 
 test('a vault through emergency access is never one of the own: no list, item, unreadable or locked entry, and no second private vault is made for it', async () => {

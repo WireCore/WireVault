@@ -11,6 +11,8 @@
 	// rotates), pending, or, with `showError`, failed. `stale`: the key is
 	// due; `rotating`: the server says a rotation runs (maybe on another
 	// device).
+	// Two roots (status line and error): a class from the parent goes to both.
+	defineOptions({ inheritAttrs: false });
 	const props = defineProps<{
 		kind: 'org' | 'membership' | 'team' | 'vault' | 'item';
 		id: string;
@@ -96,10 +98,19 @@
 </script>
 
 <template>
-	<span v-if="text" role="status" data-testid="rotation-status">{{
-		text
-	}}</span>
-	<Alert v-if="failure" status="danger" data-testid="rotation-error">
+	<span
+		v-if="text"
+		v-bind="$attrs"
+		role="status"
+		data-testid="rotation-status"
+		>{{ text }}</span
+	>
+	<Alert
+		v-if="failure"
+		v-bind="$attrs"
+		status="danger"
+		data-testid="rotation-error"
+	>
 		<p>{{ failure }}</p>
 		<p v-if="purgeError">{{ purgeError }}</p>
 		<div class="flex gap-2">

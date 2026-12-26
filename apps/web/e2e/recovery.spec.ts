@@ -29,6 +29,7 @@ import {
 	join,
 	link,
 	newItem,
+	newMails,
 	openOrg,
 	pace,
 	quietStart,
@@ -58,7 +59,6 @@ const FOLDER = 'Recovery-Folder';
 const MAIL_SERVER = 'http://localhost:8090';
 // For B's second recovery.
 const THIRD_MASTER_PASSWORD = 'Third-Pw%3jK8vLq5Wn0';
-const MAILDEV = 'http://wirevault_maildev:1080';
 
 // The core opens the wraps of the database rows here, as the clients do.
 initSync({
@@ -266,18 +266,6 @@ function openRecoveryWrap(
 	} finally {
 		releaseKey(handle);
 	}
-}
-
-// The mails maildev caught that are not in `seen` (ids).
-type Mail = {
-	id: string;
-	subject: string;
-	to: { address: string }[];
-	html: string;
-};
-async function newMails(seen: string[] = []) {
-	const all = (await (await fetch(`${MAILDEV}/api/email`)).json()) as Mail[];
-	return all.filter((m) => !seen.includes(m.id));
 }
 
 test('A creates the organisation with a shared org vault; B joins as member and C as admin with the org key', async () => {

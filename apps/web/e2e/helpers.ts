@@ -42,8 +42,8 @@ export const SERVER_ENV = {
 // Compose project), on port 8090, for the specs that need mail
 // (recovery.spec.ts): with mail every sign-up waits for a verified address
 // and invitations are no longer shown as a link. Its mails stay in the
-// maildev inbox. Returns its stop.
-export async function startMailServer() {
+// maildev inbox. `env` adds settings. Returns its stop.
+export async function startMailServer(env: Record<string, string> = {}) {
 	const server = spawn('node', ['apps/server/dist/server.js'], {
 		cwd: '../..',
 		env: {
@@ -54,20 +54,40 @@ export async function startMailServer() {
 			SMTP_HOST: 'wirevault_maildev',
 			SMTP_PORT: '1025',
 			SMTP_FROM: 'wirevault@example.test',
+			...env,
 		},
 		stdio: 'inherit',
 	});
-	await expect
-		.poll(
-			() =>
-				fetch('http://localhost:8090/health').then(
-					(r) => r.ok,
-					() => false
-				),
-			{ timeout: 60_000 }
-		)
-		.toBe(true);
+	try {
+		await expect
+			.poll(
+				() =>
+					fetch('http://localhost:8090/health').then(
+						(r) => r.ok,
+						() => false
+					),
+				{ timeout: 60_000 }
+			)
+			.toBe(true);
+	} catch (error) {
+		// A server that never answered must not hold its port for the next run.
+		server.kill();
+		throw error;
+	}
 	return () => void server.kill();
+}
+
+// The mails maildev caught that are not in `seen` (ids).
+export type Mail = {
+	id: string;
+	subject: string;
+	to: { address: string }[];
+	html: string;
+};
+export async function newMails(seen: string[] = []) {
+	const response = await fetch('http://wirevault_maildev:1080/api/email');
+	const all = (await response.json()) as Mail[];
+	return all.filter((m) => !seen.includes(m.id));
 }
 
 // Firefox rarely surfaces CSP reports as console events, so also collect the
@@ -101,14 +121,66 @@ export const test = base.extend<{ csp: string[] }>({
 	],
 });
 
-// Full-page screenshots for the handover, Chromium only.
-export async function shot(page: Page, name: string) {
+export type ShotOptions = {
+	// The viewport for the shot (a board's size); the old one comes back.
+	size?: { width: number; height: number };
+	modes?: readonly ('light' | 'dark')[];
+	// The app's language for each shot, `-en` in the name for English; the
+	// language before comes back. Without it: as the page shows it.
+	locales?: readonly ('de' | 'en')[];
+	fullPage?: boolean;
+};
+
+// The one screenshot helper of the web E2E: the page as it is now, into
+// `test-results/design/<name>[-en]-<mode>.png` for each colour scheme (both
+// by default), with transitions off, or a switch of the scheme shows half
+// done. Chromium only, and only in a photo run (WIREVAULT_SHOTS=1, which
+// `npm run design:shots` sets), like the photos of the extension.
+export async function shot(
+	page: Page,
+	name: string,
+	{
+		size,
+		modes = ['light', 'dark'],
+		locales,
+		fullPage = false,
+	}: ShotOptions = {}
+) {
+	if (!process.env.WIREVAULT_SHOTS) return;
 	if (test.info().project.name !== 'chromium') return;
-	await page.screenshot({
-		path: `test-results/screenshots/${name}.png`,
-		fullPage: true,
-	});
+	const viewport = page.viewportSize();
+	if (size) await page.setViewportSize(size);
+	const before = locales && (await appLocale(page));
+	for (const locale of locales ?? [undefined]) {
+		if (locale) await appLocale(page, locale);
+		const tag = locale === 'en' ? '-en' : '';
+		for (const mode of modes) {
+			await page.emulateMedia({ colorScheme: mode });
+			await page.screenshot({
+				path: `test-results/design/${name}${tag}-${mode}.png`,
+				animations: 'disabled',
+				fullPage,
+			});
+		}
+	}
+	if (before) await appLocale(page, before);
+	await page.emulateMedia({ colorScheme: 'light' });
+	if (size && viewport) await page.setViewportSize(viewport);
 }
+
+// The running app's language (vue-i18n), switched to `to` if given; the
+// vault stays unlocked, unlike after a reload.
+const appLocale = (page: Page, to?: string) =>
+	page.evaluate((code) => {
+		const host = document.querySelector('#app') as unknown as {
+			__vue_app__: {
+				config: { globalProperties: { $i18n: { locale: string } } };
+			};
+		};
+		const i18n = host.__vue_app__.config.globalProperties.$i18n;
+		if (code) i18n.locale = code;
+		return i18n.locale;
+	}, to);
 
 // The server limits sign-ins and sign-ups to three per address and path
 // (better-auth): its count starts again only after ten seconds without a
@@ -297,11 +369,15 @@ export async function createOrg(page: Page, name: string) {
 	await page.getByTestId('org-create').click();
 	await expect(page).toHaveURL(/\/orgs\/[^/]+$/);
 	await page.getByRole('tab', { name: 'Policies' }).click();
-	await expect(
-		page.locator('[data-testid=fingerprint]:visible').first()
-	).toHaveText(/^[0-9a-f ]{39}$/);
+	await expect(orgKeyFingerprint(page)).toHaveText(/^[0-9a-f ]{39}$/);
 	return page.url().split('/').pop()!.split('?')[0];
 }
+
+// The org key's fingerprint on the org page's Policies tab. Only inside its
+// panel: the members tab shows each member's key fingerprint with the same
+// test id, and it stays in view until the tab switch (a route change) is done.
+export const orgKeyFingerprint = (page: Page) =>
+	page.getByRole('tabpanel', { name: 'Policies' }).getByTestId('fingerprint');
 
 // No SMTP on the e2e server: the invitation link is shown instead of mailed.
 export async function invite(

@@ -840,6 +840,32 @@ test('offers to save and update logins after sign-in, never for foreign frames, 
 		await signIn('never.test', 'eve@never.test', 'Never-2');
 		await noQuestion();
 
+		// A long host and user name without spaces wrap inside the question:
+		// both keep to its width, nothing of them is cut off, and the question
+		// stays inside the window.
+		const longUser = 'u'.repeat(200);
+		await signIn(`${'h'.repeat(60)}.test`, longUser, 'Long-pw-1');
+		await expect(dialog('save-user')).toHaveText(longUser);
+		for (const id of ['save-host', 'save-user'])
+			expect(
+				await dialog(id).evaluate((e) => {
+					const frame = e
+						.closest('[data-testid="save-dialog"]')!
+						.getBoundingClientRect();
+					const box = e.getBoundingClientRect();
+					return (
+						e.scrollWidth <= e.clientWidth &&
+						box.left >= frame.left &&
+						box.right <= frame.right &&
+						frame.left >= 0 &&
+						frame.right <= window.innerWidth
+					);
+				}),
+				id
+			).toBe(true);
+		await press('save-dismiss');
+		await expect(dialog()).toHaveCount(0);
+
 		// A foreign frame on the bank's page: no question.
 		await page.goto(at('bank.example', 'iframe.html'));
 		await settled(worker, page, 2);

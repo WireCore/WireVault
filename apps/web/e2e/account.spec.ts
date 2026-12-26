@@ -160,14 +160,16 @@ test('recover with a recovery code sets a new master password; the code is marke
 	await unlock(page, NEW_MASTER_PASSWORD);
 	await expect(page).toHaveURL(/\/$/);
 
-	// ... and the spent code does not work a second time.
+	// ... and the spent code does not work a second time. Its wrap is used,
+	// so the client tries the seven others, one KDF each, before it says so:
+	// seconds of work, more than the default 5 s on a busy machine.
 	await page.reload();
 	await recover(recoveryCodes[0]);
 	await expect(
 		page.getByText(
 			'This recovery code does not fit, or it was already used.'
 		)
-	).toBeVisible();
+	).toBeVisible({ timeout: 30_000 });
 });
 
 test('two-factor sign-in: set up with QR and secret, sign in with the code, turn off', async ({
