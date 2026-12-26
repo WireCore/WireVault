@@ -510,7 +510,11 @@ step(
 		await stopServer();
 		await openItem('Bank');
 		assert.equal(await shown('username'), 'alice-2');
-		await click('[data-testid="edit"]');
+		// A DOM click: the offline banner appears when the first request after
+		// the stop fails (often the sync the app fetches 500 ms after the last
+		// write), maybe just now, and pushes the button down under a WebDriver
+		// click aimed at its old place.
+		await press('[data-testid="edit"]');
 		await until('editor', () => exists('[data-testid="item-editor"]'));
 		await fill('value-username', 'alice-offline');
 		await fill('value-password', 'pw-offline');
@@ -582,7 +586,11 @@ step(
 	async () => {
 		await stopServer();
 		await openItem('Bank');
-		await click('[data-testid="edit"]');
+		// A DOM click: the offline banner appears when the first request after
+		// the stop fails (often the sync the app fetches 500 ms after the last
+		// write), maybe just now, and pushes the button down under a WebDriver
+		// click aimed at its old place.
+		await press('[data-testid="edit"]');
 		await until('editor', () => exists('[data-testid="item-editor"]'));
 		await fill('value-username', 'alice-401');
 		await save();

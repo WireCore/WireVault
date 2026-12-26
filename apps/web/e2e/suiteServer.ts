@@ -1,11 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { connect } from './database';
 
-// The first web server of every e2e suite (web, web WireCloud, extension,
-// extension WireCloud), started from the repository root. The suites share
-// the e2e database, each in its own container, so the ports never collide but
-// the data would: take the database's suite lock first, then empty the
-// database and run the server while holding the lock. A second suite stops
+// The WireVault server of the web, web WireCloud, extension and extension
+// WireCloud e2e suites (in the WireCloud suites it starts after the fake
+// WireCloud), started from the repository root. The suites share the e2e
+// database, each in its own container, so the ports never collide but the
+// data would: take the database's suite lock first, then empty the database
+// and run the server while holding the lock. The desktop E2E takes the same
+// lock itself (apps/desktop/e2e/server.mjs). A second suite stops
 // here instead of resetting the first one's data. The lock belongs to this
 // process's connection and goes with it.
 const LOCK = 'wirevault_e2e_suite';

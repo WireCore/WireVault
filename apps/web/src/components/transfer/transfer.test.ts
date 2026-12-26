@@ -3,7 +3,12 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { h } from 'vue';
-import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
+import {
+	createMemoryHistory,
+	createRouter,
+	RouterView,
+	type Router,
+} from 'vue-router';
 import type { ExportPayloadJs, ItemJs } from '@wirevault/core-wasm';
 import type {
 	HistoryEntryDto,
@@ -639,7 +644,7 @@ async function choose(w: VueWrapper) {
 }
 
 test('import wizard: detect → password → preview → batches of ≤100 items and ≤6 MiB', async () => {
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({ kind: 'wireVault' });
 	importApi.importFile.mockResolvedValue({
 		folders: ['A', 'A/B'],
@@ -712,7 +717,7 @@ test('import wizard: detect → password → preview → batches of ≤100 items
 });
 
 test('import batches stay under 6 MiB; a huge item loses its oldest history and says so', async () => {
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
 	importApi.importFile.mockResolvedValue({
 		folders: [],
@@ -746,7 +751,7 @@ test('import batches stay under 6 MiB; a huge item loses its oldest history and 
 });
 
 test('generic csv shows mapping with preview rows and imports with it', async () => {
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({
 		kind: 'genericCsv',
 		headers: ['Site', 'User', 'Pass'],
@@ -786,7 +791,7 @@ test('generic csv shows mapping with preview rows and imports with it', async ()
 });
 
 test('wrong password shows DECRYPT_FAILED message; IMPORT_FORMAT shows the row', async () => {
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({ kind: 'wireVault' });
 	importApi.importFile.mockRejectedValueOnce(new Error('DECRYPT_FAILED'));
 	await choose(w);
@@ -808,7 +813,7 @@ test('wrong password shows DECRYPT_FAILED message; IMPORT_FORMAT shows the row',
 });
 
 test('a failing batch stops the import and reports saved batches', async () => {
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
 	importApi.importFile.mockResolvedValue({
 		folders: [],
@@ -830,7 +835,7 @@ test('a failing batch stops the import and reports saved batches', async () => {
 });
 
 test('lock during import aborts and clears intermediate data', async () => {
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
 	importApi.importFile.mockResolvedValue({
 		folders: [],
@@ -1009,20 +1014,28 @@ test('lock while the export file is sealed: the worker is terminated, nothing is
 	expect(downloads).toHaveLength(0);
 });
 
-async function startRunningImport() {
-	const router = createRouter({
+// The wizard on its route, as in the app: it guards leaving the route.
+let wizardRouter: Router;
+async function mountWizard() {
+	wizardRouter = createRouter({
 		history: createMemoryHistory(),
 		routes: [
 			{ path: '/', component: ImportWizard },
 			{ path: '/other', component: { template: '<div />' } },
 		],
 	});
-	await router.push('/');
-	mounted = mount(() => h(RouterView), {
+	await wizardRouter.push('/');
+	const wrapper = mount(() => h(RouterView), {
 		attachTo: document.body,
-		global: { plugins: [router, i18nPlugin()] },
+		global: { plugins: [wizardRouter, i18nPlugin()] },
 	});
+	mounted = wrapper;
 	await flushPromises();
+	return wrapper;
+}
+
+async function startRunningImport() {
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
 	importApi.importFile.mockResolvedValue({
 		folders: [],
@@ -1030,10 +1043,10 @@ async function startRunningImport() {
 		warnings: [],
 	});
 	api.importItems.mockReturnValue(new Promise(() => {}));
-	await choose(mounted);
+	await choose(w);
 	await click('[data-testid=import-start]');
 	expect(api.importItems).toHaveBeenCalledTimes(1);
-	return router;
+	return wizardRouter;
 }
 
 test('leaving while the import runs asks first and stays on no', async () => {
@@ -1084,7 +1097,7 @@ test('the import goes to the chosen vault; only vaults with write are offered', 
 		orgs: [],
 	});
 	await items.load();
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
 	importApi.importFile.mockResolvedValue({
 		folders: [],
@@ -1113,7 +1126,7 @@ test('a 1pux goes straight to the import with the instance attachment limit', as
 	// Local ZIP header, then padding: a ZIP that is not a stored WireVault container.
 	const zip = new Uint8Array(64);
 	zip.set([0x50, 0x4b, 3, 4]);
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.detectImport.mockResolvedValue({ kind: 'onePux' });
 	importApi.importFile.mockResolvedValue({
 		folders: [],
@@ -1132,7 +1145,7 @@ test('a 1pux goes straight to the import with the instance attachment limit', as
 test('a kdbx asks for password and key file and passes both to the import', async () => {
 	const file = (name: string, content: Uint8Array) =>
 		new File([content as Uint8Array<ArrayBuffer>], name);
-	const w = mountIt(ImportWizard);
+	const w = await mountWizard();
 	importApi.importFile.mockResolvedValue({
 		folders: [],
 		items: [imported('one')],

@@ -125,14 +125,14 @@ test('the close button dismisses like "not now"', async () => {
 	expect(dialog.emitted('dismiss')).toHaveLength(1);
 });
 
-test('a long host and user name without spaces wrap inside the dialog and keep their full text', () => {
+// That they wrap inside the dialog is checked where it is laid out:
+// e2e/autofill.spec.ts.
+test('a long host and user name without spaces keep their full text', () => {
 	const long = 'a'.repeat(200);
 	const dialog = mountWith({ ...offer, host: `${long}.example`, user: long });
 	const user = dialog.find('[data-testid="save-user"]');
-	expect(user.classes()).toContain('break-all');
 	expect(user.attributes('title')).toBe(long);
 	expect(dialog.find('[data-testid="save-host"]').attributes('title')).toBe(
 		`${long}.example`
 	);
-	expect(dialog.classes()).toContain('max-w-[calc(100vw-2rem)]');
 });

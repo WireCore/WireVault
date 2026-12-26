@@ -11,6 +11,7 @@ import {
 	list,
 	newItem,
 	openOrg,
+	orgKeyFingerprint,
 	pace,
 	quietStart,
 	readCodesAndContinue,
@@ -67,8 +68,8 @@ const group = (page: Page) => page.getByTestId(`group-${orgId}`);
 const vaultButton = (page: Page, name: string) =>
 	group(page).getByRole('button', { name });
 const memberRow = (page: Page) => page.getByTestId(`member-${GUEST}`);
-const fingerprint = (page: Page) =>
-	page.locator('[data-testid=fingerprint]:visible').first();
+// The join page shows one fingerprint: the org key's.
+const fingerprint = (page: Page) => page.getByTestId('fingerprint');
 
 test('A creates an organisation and invites B without SMTP; B registers through the link, compares the fingerprint and joins', async () => {
 	await a.goto('/');
@@ -88,8 +89,8 @@ test('A creates an organisation and invites B without SMTP; B registers through 
 
 	// The org key fingerprint, to compare with what B sees on the join page.
 	await a.getByRole('tab', { name: 'Policies' }).click();
-	await expect(fingerprint(a)).toHaveText(/^[0-9a-f ]{39}$/);
-	const orgFingerprint = (await fingerprint(a).innerText()).trim();
+	await expect(orgKeyFingerprint(a)).toHaveText(/^[0-9a-f ]{39}$/);
+	const orgFingerprint = (await orgKeyFingerprint(a).innerText()).trim();
 
 	await a.getByTestId('invite-open').click();
 	await a.getByTestId('invite-email').fill(GUEST);

@@ -21,6 +21,7 @@ import {
 	MASTER_PASSWORD,
 	begin,
 	createOrg,
+	invite,
 	newItem,
 	openOrg,
 	openTeam,
@@ -199,12 +200,7 @@ test('a new member joins and gets into Ops without a membership key, then the ad
 }) => {
 	await begin(a);
 	await openOrg(a, ORG);
-	await a.getByTestId('invite-open').click();
-	await a.getByTestId('invite-email').fill(MEMBER);
-	await a.getByTestId('invite-role').selectOption('member');
-	await a.getByTestId('invite-submit').click();
-	const text = await a.getByTestId(`invitation-${MEMBER}`).innerText();
-	const inviteLink = /\S*\/invite\/org\/\S+/.exec(text)![0];
+	const inviteLink = await invite(a, MEMBER);
 
 	// Accepting needs the key proof (K-PR), so the member joins in a browser,
 	// but its client never creates the membership key: nobody can hand it a

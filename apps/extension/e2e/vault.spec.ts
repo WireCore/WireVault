@@ -29,6 +29,8 @@ declare const chrome: typeof browser;
 const TITLE = 'Bank of Testing';
 const USER = 'ann@bank.test';
 const SECRET = 'Only-in-the-vault-7Qx2';
+// A title of 200 characters without a space.
+const LONG = `Long${'x'.repeat(196)}`;
 
 test.setTimeout(240_000);
 
@@ -114,6 +116,8 @@ test('unlocks with the master password, finds and shows an item, keeps nothing d
 		await save(web);
 		await newItem(web, 'note', 'Shopping list');
 		await save(web);
+		await newItem(web, 'note', LONG);
+		await save(web);
 		await web.close();
 
 		const popup = await connectExtension(context, popupUrl);
@@ -129,7 +133,28 @@ test('unlocks with the master password, finds and shows an item, keeps nothing d
 		await expect(popup.getByTestId('unlock-form')).toBeVisible();
 
 		await unlock(popup, MASTER_PASSWORD);
-		await expect(items).toHaveCount(2);
+		await expect(items).toHaveCount(3);
+		// The long title breaks inside the popup: the heading keeps to the
+		// popup's width and nothing of it is cut off.
+		await popup.getByTestId('search').fill('Longxxx');
+		await expect(items).toHaveCount(1);
+		await items.click();
+		const heading = popup.getByTestId('item-detail').locator('h2');
+		await expect(heading).toHaveText(LONG);
+		expect(
+			await heading.evaluate((h) => {
+				const popupBox = document
+					.querySelector('[data-testid="popup"]')!
+					.getBoundingClientRect();
+				const box = h.getBoundingClientRect();
+				return (
+					h.scrollWidth <= h.clientWidth &&
+					box.left >= popupBox.left &&
+					box.right <= popupBox.right
+				);
+			})
+		).toBe(true);
+		await popup.getByRole('button', { name: 'Back' }).click();
 		await popup.getByTestId('search').fill('bank.exa');
 		await expect(items).toHaveCount(1);
 		await items.click();
@@ -176,7 +201,7 @@ test('unlocks with the master password, finds and shows an item, keeps nothing d
 		// Focus 4; the background's part is in the key request test).
 		await stopServiceWorker(popup);
 		await popup.reload();
-		await expect(items).toHaveCount(2);
+		await expect(items).toHaveCount(3);
 		await expect(popup.getByTestId('unlock-form')).toHaveCount(0);
 
 		// Offline, past the 30 s: the sealed copy is read back, with a hint.
@@ -193,7 +218,7 @@ test('unlocks with the master password, finds and shows an item, keeps nothing d
 		};
 		await offline(':9');
 		await popup.reload();
-		await expect(items).toHaveCount(2);
+		await expect(items).toHaveCount(3);
 		await expect(popup.getByTestId('offline')).toBeVisible();
 		await offline(':8080');
 
@@ -206,7 +231,7 @@ test('unlocks with the master password, finds and shows an item, keeps nothing d
 
 		// Unlocked again, then the browser ends: locked after the restart.
 		await unlock(popup, MASTER_PASSWORD);
-		await expect(items).toHaveCount(2);
+		await expect(items).toHaveCount(3);
 		await context.close();
 		({ context, popupUrl } = await launch(dir));
 		const again = await context.newPage();

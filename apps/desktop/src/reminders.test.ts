@@ -3,11 +3,19 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { createPinia, setActivePinia } from 'pinia';
 import { useHealthStore } from '@wirevault/client/stores/health';
 import { useItemsStore } from '@wirevault/client/stores/items';
+import { useVaultStore } from '@wirevault/client/stores/vault';
+import { flushPromises } from '@vue/test-utils';
 
 const expiring = vi.hoisted(() => vi.fn());
 vi.mock('@wirevault/client/lib/health', () => ({ findExpiring: expiring }));
 
-import { forgetReminder, remindOnce, reminderBody } from './reminders';
+import {
+	forgetReminder,
+	remindOnce,
+	reminderBody,
+	startReminders,
+} from './reminders';
+import { session } from './session';
 
 const account = { server: 'https://a.example', userId: 'A' };
 const t = (k: string, n: number) => `${k}:${n}`;
@@ -79,15 +87,27 @@ test('a failed send gives the day back', async () => {
 	expect(await remindOnce(account, now)).toBe(true);
 });
 
-test('items that are still loading say nothing and do not use up the day', async () => {
-	const now = new Date(2026, 11, 23, 8);
-	useItemsStore().items = new Map() as never;
-	useHealthStore().stale = () => [];
-	expiring.mockResolvedValue([]);
-	expect(await remindOnce(account, now)).toBe(false);
-	expect(sent).toHaveLength(0);
-	expiring.mockResolvedValue([{ itemId: 'a' }]);
-	expect(await remindOnce(account, now)).toBe(true);
+test('items that are still loading say nothing and do not use up the day; their load does', async () => {
+	vi.useFakeTimers({ toFake: ['setInterval'] });
+	try {
+		const items = useItemsStore();
+		items.items = new Map() as never;
+		Object.assign(session, account);
+		useVaultStore().status = 'unlocked';
+		startReminders();
+		await flushPromises();
+		expect(expiring).not.toHaveBeenCalled();
+		expect(sent).toHaveLength(0);
+		expect(Object.keys(localStorage)).toEqual([]);
+		// The first load replaces the map: now it is checked.
+		items.items = new Map([
+			['a', { id: 'a', item: { title: 'Secret bank' } }],
+		]) as never;
+		await flushPromises();
+		expect(sent).toHaveLength(1);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 test('forgetting an account takes its day out of the storage and leaves the other account alone', async () => {

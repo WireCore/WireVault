@@ -17,6 +17,7 @@ import {
 	invite,
 	join,
 	newItem,
+	newMails,
 	pace,
 	quietStart,
 	row,
@@ -45,7 +46,6 @@ const OWN_ITEM_C = 'Emergency-Own-Item-C';
 const FILE = 'emergency-scan.txt';
 const FILE_CONTENT = Buffer.from('Only for emergencies.\n');
 const MAIL_SERVER = 'http://localhost:8090';
-const MAILDEV = 'http://wirevault_maildev:1080';
 
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(180_000);
@@ -84,16 +84,6 @@ test.afterAll(async () => {
 	stopMailServer?.();
 });
 
-type Mail = {
-	id: string;
-	subject: string;
-	to: { address: string }[];
-	html: string;
-};
-async function newMails(seen: string[] = []) {
-	const all = (await (await fetch(`${MAILDEV}/api/email`)).json()) as Mail[];
-	return all.filter((m) => !seen.includes(m.id));
-}
 const seenMails = async () => (await newMails()).map((m) => m.id);
 // The mails after `seen`, as "address: subject", sorted.
 async function expectMails(seen: string[], expected: string[]) {
@@ -108,40 +98,14 @@ async function expectMails(seen: string[], expected: string[]) {
 		.toEqual([...expected].sort());
 }
 
-// The board's screen for the design run (Phase 7), light and dark at the
-// board's size, into the folder of `npm run design:shots`. This spec speaks
-// English; the boards are German, so the language of the running app is
-// switched for the shot (the vault stays unlocked), `<Board>-light.png` in
-// German and `<Board>-en-light.png` in English. Chromium only.
-async function designShot(page: Page, board: string) {
-	if (test.info().project.name !== 'chromium') return;
-	const size = page.viewportSize();
-	await page.setViewportSize({ width: 1440, height: 900 });
-	const setLocale = (code: string) =>
-		page.evaluate((c) => {
-			const host = document.querySelector('#app') as unknown as {
-				__vue_app__: {
-					config: { globalProperties: { $i18n: { locale: string } } };
-				};
-			};
-			host.__vue_app__.config.globalProperties.$i18n.locale = c;
-		}, code);
-	for (const [code, tag] of [
-		['de', ''],
-		['en', '-en'],
-	] as const) {
-		await setLocale(code);
-		for (const mode of ['light', 'dark'] as const) {
-			await page.emulateMedia({ colorScheme: mode });
-			await page.screenshot({
-				path: `test-results/design/${board}${tag}-${mode}.png`,
-				animations: 'disabled',
-			});
-		}
-	}
-	await page.emulateMedia({ colorScheme: 'light' });
-	if (size) await page.setViewportSize(size);
-}
+// The board's screen for the photos (Phase 7) at the board's size, in German
+// (`<Board>-light.png`) and in English (`<Board>-en-light.png`): this spec
+// speaks English, the boards are German.
+const boardShot = (page: Page, board: string) =>
+	shot(page, board, {
+		size: { width: 1440, height: 900 },
+		locales: ['de', 'en'],
+	});
 
 // The vault on the mail server (a page load locks it), then the emergency
 // page through the sidebar.
@@ -291,7 +255,7 @@ test("A invites B to view; B accepts; nothing goes out before A confirms B's fin
 	seen = await seenMails();
 	await openEmergency(a);
 	await expect(a.getByTestId(`contact-request-${GUEST}`)).toBeVisible();
-	await designShot(a, 'Notfallzugriff');
+	await boardShot(a, 'Notfallzugriff');
 	await a
 		.getByTestId(`contact-request-${GUEST}`)
 		.getByTestId('contact-reject')
@@ -345,7 +309,7 @@ test("B asks again, the wait ends, and B reads A's private vault read only, apar
 		.filter({ hasText: PRIVATE_ITEM })
 		.click();
 	await expect(b.getByTestId('item-detail')).toContainText(PRIVATE_ITEM);
-	await designShot(b, 'Notfall-lesen');
+	await boardShot(b, 'Notfall-lesen');
 	for (const id of [
 		'edit',
 		'trash',
@@ -441,7 +405,7 @@ test("C takes over after the wait: the old master password no longer unlocks A, 
 		.fill(NEW_MASTER_PASSWORD);
 	await form.getByLabel('Repeat master password').fill(NEW_MASTER_PASSWORD);
 	await form.getByText('I understand').click();
-	await designShot(c, 'Konto-uebernehmen');
+	await boardShot(c, 'Konto-uebernehmen');
 	await form.getByTestId('takeover-submit').click();
 	await confirmDialog(c);
 	await reauthIfAsked(c, c.getByTestId('emergency-takeover-done'));

@@ -261,9 +261,12 @@ Screenshots dieser Ansichten (kein Board zum Vergleichen, Hell und Dunkel, `desi
 `Notfallzugriff-leer`, `Duplikate`; bei 360 px `Typauswahl-360`, `Eintrag-neu-360`,
 `Einstellungen-360`, `Sicherheit-360`, `Send-oeffentlich-360`, `Tresor-teilen-360`, `Organisation-360` und `Mitglied-einladen-360` (ohne waagerechten Überlauf).
 `Notfallzugriff`, `Notfall-lesen` und `Konto-uebernehmen` kommen aus dem E2E-Lauf
-`emergency.spec.ts` (braucht den Server mit Mail; `<Board>-light.png` in Deutsch,
+`emergency.spec.ts` mit dem Foto-Schalter (braucht den Server mit Mail; `<Board>-light.png` in Deutsch,
 `<Board>-en-light.png` in Englisch), `design:shots` behält sie (eigener
-`outputDir`); vorher `playwright test emergency.spec.ts --project=chromium`.
+`outputDir`); vorher `WIREVAULT_SHOTS=1 playwright test emergency.spec.ts --project=chromium`.
+Ohne `WIREVAULT_SHOTS=1` macht die E2E-Suite keine Fotos; mit ihm legt sie auch
+die Bilder ihrer übrigen Schritte (englische Namen, z. B. `setup-light.png`) in
+denselben Ordner. `design:shots` setzt den Schalter selbst.
 
 Die Fotos der Desktop-App (`apps/desktop/test-results/desktop-*.png`, Hell und
 `-dark`, Deutsch) kommen aus der Desktop-E2E, die der Extension

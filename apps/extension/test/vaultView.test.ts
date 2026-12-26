@@ -322,7 +322,8 @@ test('the settings open even while an item is shown', async () => {
 	expect(wrapper.find('[data-testid="item-detail"]').exists()).toBe(false);
 });
 
-test('a long title without spaces breaks inside the popup and carries its full text', async () => {
+// That it breaks inside the popup is checked where it is laid out: e2e/vault.spec.ts.
+test('a long title without spaces carries its full text', async () => {
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const wrapper = mount(VaultView, {
@@ -342,5 +343,4 @@ test('a long title without spaces breaks inside the popup and carries its full t
 	const heading = wrapper.find('h2');
 	expect(heading.text()).toBe(long);
 	expect(heading.attributes('title')).toBe(long);
-	expect(heading.classes()).toContain('break-words');
 });
