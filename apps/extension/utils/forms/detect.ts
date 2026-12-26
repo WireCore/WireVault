@@ -381,7 +381,14 @@ function group<T>(
 			.filter((c) => !takenBy.has(c) && at.contains(c));
 		if (
 			inner.length === 1 &&
-			!complete(loose.filter((f) => final(near.get(f)!) === inner[0]))
+			(!complete(loose.filter((f) => final(near.get(f)!) === inner[0])) ||
+				// A password of its own beside a whole row is its confirm field.
+				loose.some(
+					(f) =>
+						near.get(f) === at &&
+						f instanceof HTMLInputElement &&
+						isPassword(f)
+				))
 		)
 			takenBy.set(inner[0], at);
 	}

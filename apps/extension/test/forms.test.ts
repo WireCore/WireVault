@@ -135,6 +135,20 @@ test('inputs without a <form> are grouped by nearness: a sign-in and a registrat
 			{ kind: 'login', username: 'f1', password: 'pass' },
 		]);
 	}
+	// A registration whose confirm-password sits outside the row that reads as
+	// a sign-in stays one registration.
+	document.body.innerHTML = `
+		<div>
+			<div class="row">
+				<input id="email" type="email" />
+				<input id="new" type="password" autocomplete="new-password" />
+			</div>
+			<input id="repeat" type="password" autocomplete="new-password" />
+		</div>`;
+	expect(shapes()).toEqual([
+		{ kind: 'register', username: 'email', newPassword: 'new' },
+	]);
+	expect(detectForms(roots())[0].repeat?.id).toBe('repeat');
 	// A change form without a <form> stays one.
 	document.body.innerHTML = `
 		<div>
