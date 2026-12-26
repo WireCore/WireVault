@@ -192,6 +192,75 @@ describe('offlineFetch', () => {
 		expect(signal!.aborted).toBe(true);
 	});
 
+	it("lets go of the caller's signal once the body is read, at once without a body", async () => {
+		const signals: AbortSignal[] = [];
+		const answers = [
+			() => new Response('{}', { status: 200 }),
+			() => new Response('abc', { status: 200 }),
+			() => new Response('abc', { status: 200 }),
+			() => new Response(null, { status: 204 }),
+		];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_: unknown, init: RequestInit) => {
+				signals.push(init.signal!);
+				return answers[signals.length - 1]();
+			})
+		);
+		const own = new AbortController();
+		const remove = vi.spyOn(own.signal, 'removeEventListener');
+		await (await offlineFetch(URL_, { signal: own.signal })).json();
+		expect(remove).toHaveBeenCalledTimes(1);
+		const streamed = await offlineFetch(URL_, { signal: own.signal });
+		const reader = streamed.body!.getReader();
+		while (!(await reader.read()).done);
+		expect(remove).toHaveBeenCalledTimes(2);
+		await (await offlineFetch(URL_, { signal: own.signal })).body!.cancel();
+		expect(remove).toHaveBeenCalledTimes(3);
+		await offlineFetch(URL_, { signal: own.signal });
+		expect(remove).toHaveBeenCalledTimes(4);
+		own.abort();
+		expect(signals.map((s) => s.aborted)).toEqual([
+			false,
+			false,
+			false,
+			false,
+		]);
+	});
+
+	it("gives a Request's own body no timeout and follows its signal", async () => {
+		vi.useFakeTimers();
+		try {
+			const pending: AbortSignal[] = [];
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					(_: unknown, init: RequestInit) =>
+						new Promise<Response>((_, fail) => {
+							pending.push(init.signal!);
+							init.signal!.addEventListener('abort', () =>
+								fail(new DOMException('aborted', 'AbortError'))
+							);
+						})
+				)
+			);
+			const own = new AbortController();
+			const upload = offlineFetch(
+				new Request('http://localhost:8088/api/v1/attachments/x', {
+					method: 'PUT',
+					body: new Blob([new Uint8Array(1024)]),
+					signal: own.signal,
+				})
+			).catch((e: unknown) => e);
+			await vi.advanceTimersByTimeAsync(120_000);
+			expect(pending[0].aborted).toBe(false);
+			own.abort();
+			expect(((await upload) as Error).name).toBe('AbortError');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('is online again with the next answer; a gateway answer counts as offline', async () => {
 		offline.on = true;
 		vi.stubGlobal(
