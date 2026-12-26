@@ -166,11 +166,19 @@ fn value_forms_v1_vectors() {
             assert_eq!(&back["sections"][0]["fields"][0]["value"], value, "{t}");
         }
         for value in c["invalid"].as_array().unwrap() {
-            assert_eq!(parse(&field(value)), Err(CoreError::ItemInvalid), "{t} {value}");
+            assert_eq!(
+                parse(&field(value)),
+                Err(CoreError::ItemInvalid),
+                "{t} {value}"
+            );
         }
     }
     // A new template field type needs its case.
-    for f in templates().iter().flat_map(|t| t.sections).flat_map(|s| s.fields) {
+    for f in templates()
+        .iter()
+        .flat_map(|t| t.sections)
+        .flat_map(|s| s.fields)
+    {
         assert!(cases.iter().any(|c| c["type"] == f.r#type), "{}", f.r#type);
     }
 }
