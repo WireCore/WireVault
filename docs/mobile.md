@@ -390,7 +390,8 @@ Mac.
   expired) does it wait in a Keychain item of its own in the App Group (one
   per passkey, so app and extension never rewrite each other's; this device,
   while unlocked, without Face ID so the app reads it without a prompt); if
-  that write fails, the page has the passkey and the vault never gets it. At
+  that write fails, the page has the passkey and the vault never gets it
+  (the extension logs only the Keychain's code, `credentials pending`). At
   the next unlock the app
   saves it into the site's first writable login with room, else a new login
   in the default vault (not while "Nur lesen"; a passkey already in the vault
