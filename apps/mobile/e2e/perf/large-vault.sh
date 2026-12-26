@@ -26,7 +26,11 @@ adb=${ADB:-/mnt/c/Users/Wiifree/AppData/Local/Android/Sdk/platform-tools/adb.exe
 app=net.wirecore.wirevault
 compose="docker compose -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.yml -f /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/docker-compose.override.yml"
 sql() {
-	docker exec wirevault_db mariadb -uwirevault -pwirevault wirevault_mobile -N -e "$1" 2>/dev/null
+	# stderr only carries the password warning; a failure gets its own line.
+	docker exec wirevault_db mariadb -uwirevault -pwirevault wirevault_mobile -N -e "$1" 2>/dev/null || {
+		echo "large-vault: database query failed (is wirevault_db up? docker compose up -d)" >&2
+		return 1
+	}
 }
 
 # The vault "Masse": items.mjs bulk adds N more, so only what is missing.
@@ -41,8 +45,9 @@ fi
 
 unlock() {
 	if [ "$mode" = first ]; then
-		# The custom tab must sign in as this account, not keep another's session.
-		sql "DELETE FROM Session"
+		# The custom tab must sign in as this account, not keep another's
+		# session: the other accounts' sessions end (as in ../run.sh).
+		sql "DELETE FROM Session WHERE userId <> (SELECT id FROM User WHERE email = '$email')"
 		"$adb" shell pm clear "$app" >/dev/null
 	else
 		"$adb" shell am force-stop "$app"
@@ -61,7 +66,7 @@ while [ "$run" -lt "$runs" ]; do
 	run=$((run + 1))
 	# Chrome 133 leaves the sign-in page out of the accessibility tree at
 	# times (README.md): a failed flow is run again from the start, twice.
-	unlock || unlock || unlock
+	unlock || { echo "retry 2/3" >&2 && unlock; } || { echo "retry 3/3" >&2 && unlock; }
 	# The line follows the list's first render; give it a moment.
 	line=
 	tries=0
@@ -78,16 +83,20 @@ while [ "$run" -lt "$runs" ]; do
 	sleep 10
 	pss=$("$adb" shell dumpsys meminfo "$app" | tr -d '\r' | awk '/TOTAL PSS:/ { print $3; exit }')
 	echo "PSS $pss"
-	# to-list = list - unlock-tap - (offer-close - offer-open); no offer, nothing off.
+	# to-list = list - unlock-tap - (offer-close - offer-open); no offer,
+	# nothing off; an offer without its close lasted to the list.
 	echo "${line#WV-PERF }" | jq -c --argjson pss "$pss" \
 		'. + {pss: $pss, "to-list": (.marks.list - .marks["unlock-tap"]
-			- ((.marks["offer-close"] // 0) - (.marks["offer-open"] // 0)))}' >>"$results"
+			- (if .marks["offer-open"] == null then 0
+				else (.marks["offer-close"] // .marks.list) - .marks["offer-open"] end))}' >>"$results"
 	echo "to-list $(tail -n 1 "$results" | jq '."to-list"')"
 done
 echo "median of $runs ($mode):"
 # Every number by its path (marks.list, calls.openItem.ms …), its median.
-jq -rs '[.[] | [paths(numbers) as $p | {key: ($p | join(".")), value: getpath($p)}] | .[]]
+# A value missing in some runs says over how many it is the median.
+jq -rs --argjson runs "$runs" '[.[] | [paths(numbers) as $p | {key: ($p | join(".")), value: getpath($p)}] | .[]]
 	| group_by(.key)[]
 	| (map(.value) | sort) as $v
 	| "\(.[0].key) \(if ($v | length) % 2 == 1 then $v[($v | length) / 2 | floor]
-		else ($v[($v | length) / 2 - 1] + $v[($v | length) / 2]) / 2 end)"' "$results"
+		else ($v[($v | length) / 2 - 1] + $v[($v | length) / 2]) / 2 end)\(
+		if ($v | length) < $runs then " (only \($v | length) of \($runs) runs)" else "" end)"' "$results"
