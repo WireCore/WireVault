@@ -6,6 +6,8 @@ import type {
 import type { OrgInfo } from '@wirevault/client/stores/orgs';
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 import { fieldsOf, str } from '@wirevault/ui/itemText';
+// The file itself: a bare `punycode` is Node's deprecated built-in there.
+import punycode from 'punycode/punycode.js';
 
 // The item view (M-Eintrag, M-Karte, M-SSH, M-Nur-lesen): what a field shows
 // and whether the own meta of an item may change.
@@ -129,10 +131,13 @@ export function webLink(field: FieldJs): string | null {
 }
 
 /// What the item view shows of a field: a web link as its host (the boards'
-/// "github.com"); opening and copying use the full value.
+/// "github.com"), an IDN host in Unicode; opening and copying use the full
+/// value.
 export function shownText(field: FieldJs, locale: string): string | null {
 	const link = webLink(field);
-	return link ? new URL(link).host : plainText(field, locale);
+	return link
+		? punycode.toUnicode(new URL(link).host)
+		: plainText(field, locale);
 }
 
 /// The other items a field or an SSH key points at: the item a reference

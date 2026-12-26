@@ -131,6 +131,15 @@ describe('fields', () => {
 			shownText(f('url', 'url', 'androidapp://com.example.app'), 'de')
 		).toBe('androidapp://com.example.app');
 		expect(shownText(f('user', 'text', 'jona'), 'de')).toBe('jona');
+		expect(
+			shownText(
+				f('url', 'url', 'https://xn--bcher-kva.example:8443/'),
+				'de'
+			)
+		).toBe('bücher.example:8443');
+		expect(
+			shownText(f('url', 'url', 'https://bücher.example/'), 'de')
+		).toBe('bücher.example');
 	});
 });
 
