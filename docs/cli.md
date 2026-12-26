@@ -16,9 +16,11 @@ in [self-hosting.md](self-hosting.md#11-provisioner).
 
 Each release has a binary per platform: `wirevault-<version>-linux-x86_64`,
 `-linux-arm64`, `-windows-x86_64.exe`, `-macos-arm64` and `-macos-x86_64`.
-Rename it to `wirevault` (`wirevault.exe`), on Linux and macOS make it
-executable (`chmod +x wirevault`), and put it on your `PATH`. The binaries
-are not code-signed yet (D24): on macOS remove the quarantine flag
+Check the download against the release's `SHA256SUMS`
+(`sha256sum -c --ignore-missing SHA256SUMS`). Rename it to `wirevault`
+(`wirevault.exe`), on Linux and macOS make it executable
+(`chmod +x wirevault`), and put it on your `PATH`. The binaries are not
+code-signed yet (D24): on macOS remove the quarantine flag
 (`xattr -d com.apple.quarantine wirevault`), on Windows SmartScreen may warn.
 The Linux binaries need glibc 2.35 or newer (Ubuntu 22.04). The image
 `wirecore/wirevault-cli` has the same CLI, built from source on Debian.

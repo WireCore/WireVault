@@ -20,8 +20,10 @@ repository is private.
    The `desktop` jobs use it too: add the update key pair as described under
    [Key pair (once)](#key-pair-once) (secrets `TAURI_SIGNING_PRIVATE_KEY`,
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, variable `TAURI_UPDATER_PUBKEY`).
-   A release waits for the reviewer twice: once for the image, once for the
-   three desktop builds (one review approves all three).
+   A release waits for the reviewer once: the image and the three desktop
+   builds start together after the draft release and wait for the
+   environment at the same time, so one review approves all four (not
+   tested).
 6. Dependabot opens weekly pull requests for npm, cargo, docker and GitHub
    Actions even while the repository is private; their CI runs are skipped
    then, so check them after the repository is public.
@@ -31,7 +33,8 @@ repository is private.
 1. Pick the version. A release candidate needs its own `## [X.Y.Z-rc.N]`
    section in `CHANGELOG.md`; a final release needs `## [X.Y.Z]`. Otherwise
    the `verify` job fails when it builds the notes, before any image is
-   pushed. Write the section before you tag and set its date (`## [X.Y.Z] - YYYY-MM-DD`) to the day you tag.
+   pushed. Write the section before you tag and set its date
+   (`## [X.Y.Z] - YYYY-MM-DD`) to the day you tag.
 2. Set the version in all files and check it:
 
     ```bash
@@ -52,14 +55,24 @@ After the first push, set the visibility of the `wirevault` package on GitHub
 private by default (per GitHub docs, not tested). Check anonymously:
 `docker logout ghcr.io && docker pull ghcr.io/wirecore/wirevault:<tag>`.
 
-The workflow then checks the tag format and version, runs the CI checks, waits
-for approval of the `release` environment, builds `linux/amd64` and
-`linux/arm64`, pushes to `wirecore/wirevault` and `ghcr.io/wirecore/wirevault`,
-attests the image, smoke-tests the pushed image and creates the GitHub release
-as a draft (a pre-release for `-rc.N`). After a second approval it builds the
-desktop app on Linux, Windows and macOS and attaches the installers and
-`latest.json` to the draft. The `publish` job checks `latest.json`
-(`scripts/updater.mjs check`) and only then publishes the release. See
+The workflow then checks the tag format and version, runs the CI checks and
+creates the GitHub release as a draft (a pre-release for `-rc.N`). Then three
+jobs run in parallel:
+
+- `image` builds `linux/amd64` and `linux/arm64`, pushes to
+  `wirecore/wirevault` and `ghcr.io/wirecore/wirevault`, attests the image
+  and smoke-tests the pushed image;
+- `desktop` builds the desktop app on Linux, Windows and macOS and attaches
+  the installers and `latest.json` to the draft;
+- `cli` attaches the CLI binaries to the draft.
+
+`image` and `desktop` wait for the approval of the `release` environment;
+one review starts both. When all three passed, the `publish` job attaches
+`SHA256SUMS` of the CLI binaries, checks `latest.json`
+(`scripts/updater.mjs check`) and only then publishes the release. The image
+tags are pushed when `image` ends, not by `publish`: if a desktop or CLI
+build fails, the image is out while the release stays a draft (see
+[If a desktop build fails](#if-a-desktop-build-fails)). See
 [Desktop app updates](#desktop-app-updates).
 
 Tags that are pushed: a release candidate gets only its full tag
@@ -79,10 +92,18 @@ after the CI checks and the draft release, and attaches them to the draft:
 `-linux-arm64` (the `ubuntu-22.04-arm` runner), `-windows-x86_64.exe`,
 `-macos-arm64` and `-macos-x86_64` (cross-built on the arm64 runner). Each
 binary but the macOS x86_64 one must print `wirevault X.Y.Z` before it is
-attached. `publish` waits for all five. Release notes tell users to update
-the desktop app and the CLI together: the CLI's desktop mode needs the app
-of the same release (an older app is not recognised and does not name its
-vaults). None of this has run yet (not tested).
+attached. `publish` waits for all five, downloads them from the draft and
+attaches `SHA256SUMS` (one `sha256sum` line per binary); users check a
+download with `sha256sum -c --ignore-missing SHA256SUMS`. None of this has
+run yet (not tested).
+
+**Rule: the desktop app and the CLI ship together.** Every release has both,
+with the same version; never release one of them alone. The reason: the
+CLI's desktop mode talks to the running desktop app and needs the app of
+the same release. An older app ignores `purpose`, does not know `orgId`,
+the vault names in `list` and `hello.integration`, so it is not recognised
+and does not name its vaults. The release notes tell users to update both
+together.
 
 **Image:** `release.yml` does not build it yet, so until it does, the
 maintainer builds and checks it after the server image (not tested):
@@ -226,7 +247,8 @@ Availability, listing and privacy texts as above. Submit.
 2. Answer "Do you need to submit source code" with yes and upload
    `-sources.zip`. Build instructions for the review notes:
    the steps under "Building from the sources zip" below. The output in
-   `apps/extension/.output/firefox-mv3` equals the uploaded package, except for build paths inside `core_bg.wasm`.
+   `apps/extension/.output/firefox-mv3` equals the uploaded package, except
+   for build paths inside `core_bg.wasm`.
 3. Data collection: the manifest declares
    `required: ["authenticationInfo"]`. Mozilla's page defines the data
    transmitted "outside the add-on or the local browser" and does not exempt
@@ -443,14 +465,169 @@ CLI no longer signs the version: remove `requireSignedVersion` from
 `scripts/updater.mjs` (and its test) before the next release, or every update
 is refused. The `publish` job would already have failed on such a release.
 
+## Vor dem ersten Release
+
+Everything that cannot be done or tested in the development setup, in this
+order. Tick each item in the release issue; an open item blocks the final
+release. The sections below hold the details.
+
+### 1. Keys and IDs
+
+- [ ] [One-time setup](#one-time-setup) done: the repository is public,
+      Private Vulnerability Reporting is on, `SECURITY.md` has its contact
+      address, Docker Hub has `wirecore/wirevault` and
+      `wirecore/wirevault-cli`, the environment `release` has its reviewer
+      and secrets.
+- [ ] The update key pair exists ([Key pair (once)](#key-pair-once)): the
+      secrets `TAURI_SIGNING_PRIVATE_KEY` and
+      `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and the variable
+      `TAURI_UPDATER_PUBKEY` of the environment `release`, from one pair,
+      with an offline backup.
+- [ ] The Chrome Web Store and Edge Add-ons item ids are in `CHROMIUM_IDS`
+      (`apps/desktop/src-tauri/src/native_messaging/manifests.rs`). The
+      stores assign them at the first upload (step 4), so upload first, then
+      release the desktop app with them; until then no store build of the
+      extension can pair with the app.
+
+### 2. Workflow dry run
+
+- [ ] The first `X.Y.Z-rc.N` tag is the first run of `release.yml` ever
+      (every job is skipped while the repository is private). Run it before
+      the final tag, as described under
+      [First release: dry run, then final](#first-release-dry-run-then-final).
+- [ ] Desktop and CI jobs that never ran: the macOS jobs of `ci.yml` (never
+      compiled), `cargo audit` in the `rust` job, the `ubuntu-22.04` runner
+      of the desktop builds.
+- [ ] CLI jobs that never ran: the `ubuntu-22.04-arm` runner, the macOS
+      build of the CLI (`aws-lc-sys`, and the `x86_64-apple-darwin` cross
+      build on the arm64 runner), the Windows CI (`cli-windows`) with the
+      toolchain 1.96.0 of `rust-toolchain.toml`.
+- [ ] A full Windows `cargo check` of the CLI: the `cfg(windows)` calls in
+      the `execute` path (the MCP job object of `run_with_secrets`) were
+      never checked inside the CLI, only in a stand-alone crate (the dev
+      container has no MinGW). The Windows CI's clippy covers it; to check
+      before the tag, run `cargo check -p wirevault-cli` in the Windows
+      checkout.
+- [ ] The release flow: one review starts `image` and the three desktop
+      builds together; `publish` attaches `SHA256SUMS` and publishes only
+      after all jobs passed.
+
+### 3. Hand tests per platform
+
+On the release candidate, with a test account on a test server.
+
+**Windows** ([desktop](#windows-10-and-11-nsis-webview2) and
+[CLI](#cli-hand-test-windows-macos-linux-keyrings) hand tests):
+
+- [ ] Node 26 on the Windows machine (it has Node 22.16): needed for a build
+      or the E2E there.
+- [ ] The whole desktop hand test for Windows. In addition: after the
+      extension's lock (the app locks, the extension follows) no
+      `wirevault.exe` is left in the task manager (the relay reads requests
+      one after the other and may miss the end of stdin during the
+      `extension.lock` long poll, if Chrome or Edge do not end the `cmd /c`
+      child).
+- [ ] CLI: another Windows user's pipe (exit code 3, nothing sent); Windows
+      OpenSSH against `wirevault ssh-agent`; the console flush of
+      `ssh-agent --confirm` (keys typed before the question are discarded);
+      Ctrl+C in `wirevault run`.
+- [ ] MCP `run_with_secrets` on Windows: a command that starts a child and
+      runs past the timeout (e.g. `cmd /c "ping -n 100 localhost"`) ends
+      with its whole process tree (job object), no `ping.exe` left.
+- [ ] The desktop notification of the vault health reminder.
+- [ ] Mark-of-the-Web: an attachment saved from the desktop app carries the
+      `Zone.Identifier` stream (`Get-Item <file> -Stream Zone.Identifier`),
+      and opening a saved `.exe` warns.
+- [ ] Lock watch: the app's log shows no lock watch error at start; Win+L
+      locks the vault (if the watch cannot start, the log names the failing
+      call and its error code).
+- [ ] Windows Hello on a real disk: switching on twice leaves one wrap file
+      and no temporary file in
+      `%LOCALAPPDATA%\com.wirecore.wirevault\biometric\`; a wrap file with
+      broken content says so on unlock, turns Hello off and can be set up
+      again.
+
+**macOS** ([desktop](#macos-never-run-before-the-first-release) and
+[CLI](#cli-hand-test-windows-macos-linux-keyrings) hand tests, never run):
+
+- [ ] The whole desktop hand test for macOS.
+- [ ] CLI: `login` and `logout` with the macOS keychain; the binary after
+      removing the quarantine flag; `read` in the desktop mode.
+- [ ] The desktop notification of the vault health reminder.
+
+**Linux:**
+
+- [ ] The desktop hand test on a real GNOME (Wayland and X11) and a real KDE
+      ([Linux desktops](#linux-desktops)).
+- [ ] CLI: the keyring leftover with the file fallback (cancel the keyring
+      prompt: the token goes to the file and the old keyring entry is gone).
+- [ ] SSH certificates against a real `sshd` with `TrustedUserCAKeys`: the
+      agent offers the key with its certificate, and `ssh` signs in with it.
+- [ ] The desktop E2E against a real `sshd` (the E2E checks the agent only
+      with `ssh-add` and `ssh-keygen -Y sign`).
+- [ ] An imported `sshKey` whose public key is a pasted non-OpenSSH key
+      (for example a PEM or SSH2 block): the desktop socket's `read` of that
+      field answers `unsupported` (`wirevault read` in the desktop mode); an
+      OpenSSH public key still reads.
+
+**Browser extension:**
+
+- [ ] Firefox: `scripting.updateContentScripts` by hand. Install a build
+      whose content scripts registered with another `runAt` (a build
+      before 77dffa9, which moved a script to `document_start`), grant
+      "all pages", then update to the release build: the registrations are
+      updated (`registerScripts` in `entrypoints/background.ts`), and
+      filling and passkeys work without granting again.
+- [ ] The extension's hand test in Firefox and Edge (the E2E runs Chromium
+      only): connect, fill, save, passkeys, pairing with the desktop app.
+
+**Android** ([hand tests in docs/mobile.md](mobile.md#hand-tests-not-automated)):
+
+- [ ] Clipboard below Android 14 (M-5): on a phone with Android 13 or older
+      (plain foreground service, no emulator below API 34 was available),
+      copy a password, switch to another app: the notification shows, and
+      the clipboard is empty after 30 seconds.
+- [ ] Chrome 159 or newer: autofill (fill, save) and a passkey's creation
+      and sign-in by hand. Chrome 159 exposes no page content to the
+      accessibility tree, so the Maestro phases 9 and 10 ran on the
+      factory Chrome 133.
+- [ ] The line "Anfrage von <App>" in the fill sheet (M-1), with an app that
+      is not a trusted browser and has a web view showing a sign-in page:
+      the line names the app and its package.
+- [ ] The rest of the Android list in docs/mobile.md.
+
+**iOS** (never built here):
+
+- [ ] The Mac list in docs/mobile.md,
+      [Auf einem Mac bauen und von Hand prüfen](mobile.md#auf-einem-mac-bauen-und-von-hand-prüfen)
+      (M-17). In step 6, if Safari's passkey registration or sign-in ends in
+      "failed" at once, check which identity type it sends: the extension
+      takes only URL or domain identities (`isSite`).
+- [ ] The decision on the hand-over (step 9 there).
+
+### 4. Stores
+
+- [ ] Real icons in `apps/extension/public/icons/` (the zip script refuses
+      the placeholders), and the `WIREVAULT_ALLOW_PLACEHOLDER_ICONS=1` line
+      removed from the `extension` job of `ci.yml`.
+- [ ] Upload to the [Chrome Web Store](#chrome-web-store),
+      [Edge Add-ons](#edge-add-ons) and [Firefox Add-ons](#firefox-add-ons-amo)
+      as described above; then the ids into `CHROMIUM_IDS` (step 1).
+- [ ] The mobile app's download link (M-13): the update screen
+      (`apps/mobile/src/app/update.tsx`, `STORE`) points to
+      `https://github.com/WireCore/WireVault/releases/latest`, which answers
+      404 while the repository is private, and no release carries an
+      Android build yet. Make the repository public and attach the app, or
+      point the link to the store listing.
+
 ## First release: dry run, then final
 
 Before the first tag, with the extension uploaded once: put the item ids the
 Chrome Web Store and Edge Add-ons assigned into `CHROMIUM_IDS` in
 `apps/desktop/src-tauri/src/native_messaging/manifests.rs` (empty until
 then; the development id stays out of it, debug builds add it on their own),
-so the host manifests the app writes admit the store builds.
-Without them the store extensions cannot pair with the app. The Firefox id
+so the host manifests the app writes admit the store builds. Without them
+the store extensions cannot pair with the app. The Firefox id
 `wirevault@wirecore.net` is already there.
 
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
@@ -459,8 +636,10 @@ Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
 - The CLI image `wirecore/wirevault-cli` is built and pushed by hand (see
   above), `docker run --rm wirecore/wirevault-cli:<tag> --version` prints
   the release version, and the architectures match what you pushed (a plain
-  `docker build` gives one). The release has the five CLI binaries; go
-  through the [CLI hand test](#cli-hand-test-windows-macos-linux-keyrings).
+  `docker build` gives one). The release has the five CLI binaries and
+  `SHA256SUMS`, and `sha256sum -c --ignore-missing SHA256SUMS` passes for a
+  downloaded binary; go through the
+  [CLI hand test](#cli-hand-test-windows-macos-linux-keyrings).
 - `docker buildx imagetools inspect wirecore/wirevault:<tag>` lists both
   architectures.
 - The GitHub release page exists, is marked pre-release for an rc, and its
@@ -541,8 +720,8 @@ the release issue; a failure blocks the final release.
   only one that allows the development id): the host manifests are under
   `HKCU\Software\<browser>\NativeMessagingHosts\com.wirecore.wirevault`;
   pairing shows the same six digits in both and is confirmed in the app; the
-  locked extension unlocks through the app ("Jedes Mal fragen" asks, "Gekoppelter
-  Extension vertrauen" does not); locking the app locks the
+  locked extension unlocks through the app ("Jedes Mal fragen" asks,
+  "Gekoppelter Extension vertrauen" does not); locking the app locks the
   extension; without the app the extension works as before. Firefox: pairing
   and unlock still finish when the popup closes (MV3 event page). Host mode
   of the release build: the browser starts the installed `.exe` (GUI
@@ -592,8 +771,9 @@ server:
 
 - **Keyring fallback (Linux with GNOME Keyring):** `wirevault login` stores
   the token in the keyring (seahorse: `com.wirecore.wirevault`,
-  `cli:<server>`). Lock the keyring, `login` again and cancel the unlock prompt: the
-  token goes to the file with a warning, and the old keyring entry is gone.
+  `cli:<server>`). Lock the keyring, `login` again and cancel the unlock
+  prompt: the token goes to the file with a warning, and the old keyring
+  entry is gone.
   Unlock the keyring, `login` again: the file is gone.
 - **macOS keychain:** `login` stores the token in the login keychain;
   `logout` removes it.
@@ -614,14 +794,17 @@ server:
 ## If the post-push smoke test fails
 
 The smoke test runs only after the push. If it fails, the image and the
-floating `X.Y` tag are already on the registries (for a final release the `X.Y` tag has moved to
-the broken image; a release candidate has no `X.Y` tag), no GitHub release is created, and the arm64 image is not
-smoke-tested at any point. Do not leave it:
+floating `X.Y` tag are already on the registries (for a final release the
+`X.Y` tag has moved to the broken image; a release candidate has no `X.Y`
+tag), `publish` does not run, so the release stays a draft, and the arm64
+image is not smoke-tested at any point. Do not leave it:
 
-1. Re-point `X.Y` to the last good image, e.g. with
+1. Delete the draft (`gh release delete X.Y.Z`); the desktop and CLI jobs
+   may have attached their files to it.
+2. Re-point `X.Y` to the last good image, e.g. with
    `docker buildx imagetools create -t wirecore/wirevault:0.1 wirecore/wirevault:<last good tag>`
    (and the same for `ghcr.io/wirecore/wirevault`).
-2. Fix the cause, then release the next patch version (or the next rc) with a
+3. Fix the cause, then release the next patch version (or the next rc) with a
    new tag. Do not re-push the same tag.
 
 ## Removing a pre-release
@@ -632,8 +815,9 @@ Delete the GitHub release (if the run got that far) and the tag:
 gh release delete X.Y.Z-rc.N --cleanup-tag
 ```
 
-If the smoke or release job failed there is no release page, the command
-fails and the tag stays: then run `git push --delete origin X.Y.Z-rc.N`.
+If the `release` job failed there is no release page, the command fails
+and the tag stays: then run `git push --delete origin X.Y.Z-rc.N`. After
+any later failure the draft exists and the command deletes it.
 
 Delete the image tag in the Docker Hub web UI and under the repository's
 Packages page on GitHub. The workflow does not remove registry tags. GHCR
