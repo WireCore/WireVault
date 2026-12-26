@@ -1,0 +1,9 @@
+{
+	"plugins": {
+		"updater": {
+			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ4QTkxQUM5NTIzODUzQkYKUldTL1V6aFN5UnFwU09LS1podVBkVGZFQUJUZ1VFeTdyK1M2eUV3cVd0L0FrcnJYWDUyTU1odTQK",
+			"endpoints": ["http://127.0.0.1:8099/latest.json"],
+			"dangerousInsecureTransportProtocol": true
+		}
+	}
+}

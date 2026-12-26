@@ -302,8 +302,10 @@ The desktop app updates itself with `tauri-plugin-updater`: it checks the
 release's `latest.json` at start and on "Nach Updates suchen" and installs only
 after the user clicks "Installieren und neu starten". The update must be
 signed with your key; the app refuses anything else. The committed
-`tauri.conf.json` holds no key, so development, E2E and any build without the
-release `--config` have the updater off (the settings say so).
+`tauri.conf.json` holds no key, so development and any build without the
+release `--config` have the updater off (the settings say so). The desktop E2E
+builds with `apps/desktop/e2e/updater.json`: a throwaway key and a local
+server that answers only in its update step.
 
 ### Key pair (once)
 

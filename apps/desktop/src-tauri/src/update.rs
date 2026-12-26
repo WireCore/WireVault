@@ -28,9 +28,9 @@ impl Found {
     }
 }
 
-/// Why the updater is off: `"key"` without an update key (development,
-/// E2E), `"config"` with a release config the plugin would refuse; `None`
-/// is on.
+/// Why the updater is off: `"key"` without an update key (development),
+/// `"config"` with a release config the plugin would refuse; `None` is on
+/// (also the E2E build, `apps/desktop/e2e/updater.json`).
 pub fn off(plugins: &PluginConfig) -> Option<&'static str> {
     let Some(updater) = plugins.0.get("updater") else {
         return Some("key");
