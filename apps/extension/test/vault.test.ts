@@ -4,6 +4,7 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { connection } from '../utils/session';
 import { saveKey } from '../utils/unlocked';
 import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { restore, startClient, sync } from '../utils/vault';
 
 vi.mock('../utils/idb', () => import('./idbMemory'));
@@ -38,11 +39,18 @@ test('opening from the unlocked state wipes the key bytes once imported', async 
 	expect(imported[0]).toEqual(new Uint8Array(32));
 });
 
-test('the background syncs with the writes that follow a sync; only the popup leaves them out', async () => {
-	// The popup asks `load({ afterSync: false })` (popup.test.ts); the
-	// background's sync is the one that runs them.
-	const load = vi.spyOn(useItemsStore(), 'load').mockResolvedValue(undefined);
+test('the background syncs with the writes that follow a sync, once; the popup leaves them to it', async () => {
+	// The popup asks `load({ afterSync: false })` (popup.test.ts) and runs no
+	// write itself; the background's sync is the one that runs them.
+	const after = vi.spyOn(useOrgsStore(), 'afterSync').mockResolvedValue();
+	const items = useItemsStore();
+	// The store's rule (items.ts): the writes follow a sync unless left out.
+	const load = vi.spyOn(items, 'load').mockImplementation(async (options) => {
+		if (options?.afterSync !== false) await useOrgsStore().afterSync();
+	});
 	expect(await sync()).toBe(true);
-	expect(load).toHaveBeenCalledOnce();
-	expect(load.mock.calls[0]).toEqual([]);
+	expect(after).toHaveBeenCalledOnce();
+	await items.load({ afterSync: false });
+	expect(after).toHaveBeenCalledOnce();
+	expect(load).toHaveBeenCalledTimes(2);
 });

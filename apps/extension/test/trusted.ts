@@ -19,8 +19,9 @@ const asTrusted = (event: Event) =>
 		},
 	});
 
-// shortcut: one wrapper per listener, whatever its type or capture flag; fine
-// while no test adds the same listener twice with different flags.
+// One wrapper per listener, as a browser keeps one registration per listener.
+// Limits: `trusted` is shared, so a listener that resumes after an `await`
+// sees its event untrusted again, and nested dispatches share the flag.
 function patch(host: EventTarget) {
 	// Called with the caller's `this` below, never detached.
 	// eslint-disable-next-line @typescript-eslint/unbound-method
