@@ -187,8 +187,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
           attestationObject: made.attestationObject)
         extensionContext.completeRegistrationRequest(using: credential) { expired in
           guard !expired else { return }
-          // The sheet is gone by now: a failed write cannot be shown.
-          try? Vault.addPending(passkey)
+          // The sheet is gone by now: a failed write cannot be shown, only
+          // logged with its code, never a value (as the app's `credentials sync`).
+          do {
+            try Vault.addPending(passkey)
+          } catch {
+            NSLog("credentials pending %ld", (error as NSError).code)
+          }
         }
       } catch {
         model.screen = .note(Texts.failed)

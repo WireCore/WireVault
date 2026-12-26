@@ -105,7 +105,9 @@ enum Vault {
     var item = query("net.wirecore.wirevault.pending", passkey.credentialId)
     item[kSecValueData as String] = try JSONEncoder().encode(passkey)
     item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw VaultError.failed }
+    let status = SecItemAdd(item as CFDictionary, nil)
+    // The Keychain's code, for the extension's log.
+    guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
   }
 
   /// `time:<boot time in ms>`, as the app's modules/device.
