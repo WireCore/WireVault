@@ -71,6 +71,13 @@ export const requester = (
 		? request.appName || request.package
 		: null;
 
+/// The sheet's title ("Ausfüllen auf …"): a site's host, or an app's safe
+/// name with its package (`appName`), never the label alone.
+export const sheetSite = (
+	target: Target,
+	request: { appName?: string | null }
+) => (target.kind === 'web' ? target.host : request.appName || target.package);
+
 const isIp = (host: string) =>
 	// eslint-disable-next-line security/detect-unsafe-regex -- anchored, a fixed count of groups
 	host.startsWith('[') || /^\d+(\.\d+){3}$/.test(host);

@@ -1,7 +1,8 @@
 # The page registers again and the app's sheet (which now offers the login
-# "localhost" of create.yaml too) is left with "Not with WireVault": the
-# page gets NotAllowedError and nothing is saved, so signin.yaml still finds
-# only the passkey of create.yaml.
+# "localhost" of create.yaml too) is left with "New entry" chosen and "Not
+# with WireVault": the page gets NotAllowedError, and the app's search still
+# finds a single login "localhost" (nothing saved); signin.yaml then signs in
+# with the passkey of create.yaml.
 appId: com.android.chrome
 ---
 - tapOn: 'Register a passkey'
@@ -21,9 +22,53 @@ appId: com.android.chrome
       timeout: 30000
 - assertVisible:
       id: passkey-entry-localhost
+# "New entry": a save would add a second login "localhost".
+- tapOn:
+      id: passkey-entry-new
 - tapOn:
       id: passkey-browser
 - runFlow:
       file: steps/status.yaml
       env:
           STATUS: 'error-NotAllowedError'
+# Nothing saved: the app's search finds one login "localhost" only.
+- launchApp:
+      appId: net.wirecore.wirevault
+      stopApp: false
+- extendedWaitUntil:
+      visible:
+          id: 'vault-search|master-password'
+      timeout: 30000
+- runFlow:
+      when:
+          visible:
+              id: master-password
+      commands:
+          - tapOn:
+                id: master-password
+          - inputText: ${MASTER_PASSWORD}
+          - tapOn:
+                id: unlock
+- extendedWaitUntil:
+      visible:
+          id: vault-search
+      timeout: 60000
+- tapOn:
+      id: vault-search
+- tapOn:
+      id: search-input
+- inputText: localhost
+- extendedWaitUntil:
+      visible:
+          id: item-localhost
+      timeout: 10000
+- assertNotVisible:
+      id: item-localhost
+      index: 1
+- tapOn:
+      id: search-cancel
+# Back to the test page for signin.yaml.
+- openLink: http://localhost:8088/e2e-passkeys/passkeys.html
+- extendedWaitUntil:
+      visible: 'Sign in with a passkey'
+      timeout: 60000

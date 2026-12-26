@@ -105,8 +105,8 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   master password, the same wrap the server holds. Disconnecting, another
   account and an ended session delete the copy. A server that has not begun
   to answer a request within 30 seconds counts as unreachable as well ("Der
-  Server ist gerade nicht erreichbar."); a large upload must get its answer
-  within that time too.
+  Server ist gerade nicht erreichbar."). Uploads (an attachment, a file
+  Send) have no such limit, as on a slow line sending them takes longer.
 - **Waiting changes:** an edit, a new item, a trash or a restore made
   offline waits in the client's queue (`packages/client`, sealed) in the same
   database; it survives the app being ended. The vault list says "Offline,
@@ -231,7 +231,11 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   app's name from the system together with its package name ("Anfrage von
   Chrome (com.evil.app)", as any app may call itself "Chrome"), the package
   name alone without a name, so the user sees who asks; filling stays
-  possible (the user's decision).
+  possible (the user's decision). The name is the app's own choice, so it
+  loses control and format characters (line breaks, bidi overrides,
+  zero-width characters), white space runs become one space and it is cut
+  at 40 characters: the package always follows on the same line. The title
+  of an app without a web domain uses the same "name (package)".
 
 ## Passkeys (Android 14+)
 

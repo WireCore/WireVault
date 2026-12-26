@@ -136,6 +136,62 @@ describe('offlineFetch', () => {
 		}
 	});
 
+	it('gives an upload body no timeout; a JSON body still times out', async () => {
+		vi.useFakeTimers();
+		try {
+			const UPLOAD = 'http://localhost:8088/api/v1/attachments/x';
+			const pending: {
+				signal: AbortSignal;
+				done: (r: Response) => void;
+			}[] = [];
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					(_: unknown, init: RequestInit) =>
+						new Promise<Response>((done, fail) => {
+							pending.push({ signal: init.signal!, done });
+							init.signal!.addEventListener('abort', () =>
+								fail(new DOMException('aborted', 'AbortError'))
+							);
+						})
+				)
+			);
+			const upload = offlineFetch(UPLOAD, {
+				method: 'PUT',
+				body: new Blob([new Uint8Array(1024)]),
+			});
+			await vi.advanceTimersByTimeAsync(120_000);
+			expect(pending[0].signal.aborted).toBe(false);
+			pending[0].done(new Response(null, { status: 204 }));
+			expect((await upload).status).toBe(204);
+
+			const json = offlineFetch(UPLOAD, {
+				method: 'PUT',
+				body: '{"a":1}',
+			}).catch((e: unknown) => e);
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(unreachable(await json)).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("lets the caller's abort stop the body after the headers", async () => {
+		let signal: AbortSignal | undefined;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_: unknown, init: RequestInit) => {
+				signal = init.signal!;
+				return new Response('{}', { status: 200 });
+			})
+		);
+		const own = new AbortController();
+		await offlineFetch(URL_, { signal: own.signal });
+		expect(signal!.aborted).toBe(false);
+		own.abort();
+		expect(signal!.aborted).toBe(true);
+	});
+
 	it('is online again with the next answer; a gateway answer counts as offline', async () => {
 		offline.on = true;
 		vi.stubGlobal(
