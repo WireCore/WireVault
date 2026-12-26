@@ -7,6 +7,7 @@ import {
 	allMembersKey,
 	quietStart,
 	begin,
+	boardShot,
 	createOrg,
 	invite,
 	join,
@@ -144,6 +145,9 @@ test('B assigns an org item to the collection; C sees it there', async () => {
 	await save(b);
 	await toggle(b, ORG_ITEM, COLLECTION);
 	await shot(b, 'collection-assign');
+	await openAssign(b);
+	await boardShot(b, 'Collection');
+	await b.keyboard.press('Escape');
 	itemId = (await sync(b)).items.find((i) => i.vaultId === vaultId)!.id;
 
 	await begin(c);

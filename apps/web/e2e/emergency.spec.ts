@@ -13,6 +13,7 @@ import {
 	LOGIN_PASSWORD,
 	MASTER_PASSWORD,
 	NEW_MASTER_PASSWORD,
+	boardShot,
 	createOrg,
 	invite,
 	join,
@@ -97,15 +98,6 @@ async function expectMails(seen: string[], expected: string[]) {
 		)
 		.toEqual([...expected].sort());
 }
-
-// The board's screen for the photos (Phase 7) at the board's size, in German
-// (`<Board>-light.png`) and in English (`<Board>-en-light.png`): this spec
-// speaks English, the boards are German.
-const boardShot = (page: Page, board: string) =>
-	shot(page, board, {
-		size: { width: 1440, height: 900 },
-		locales: ['de', 'en'],
-	});
 
 // The vault on the mail server (a page load locks it), then the emergency
 // page through the sidebar.

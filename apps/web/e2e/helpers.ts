@@ -168,6 +168,15 @@ export async function shot(
 	if (size && viewport) await page.setViewportSize(viewport);
 }
 
+// A board's screen (docs/design/boards.md) from a spec that speaks English,
+// at the board's size, in German like the boards (`<Board>-light.png`) and
+// in English (`<Board>-en-light.png`).
+export const boardShot = (page: Page, board: string) =>
+	shot(page, board, {
+		size: { width: 1440, height: 900 },
+		locales: ['de', 'en'],
+	});
+
 // The running app's language (vue-i18n), switched to `to` if given; the
 // vault stays unlocked, unlike after a reload.
 const appLocale = (page: Page, to?: string) =>

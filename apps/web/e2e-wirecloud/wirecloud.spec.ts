@@ -5,6 +5,7 @@ import {
 	MASTER_PASSWORD,
 	allMembersKey,
 	begin,
+	boardShot,
 	link,
 	newItem,
 	pace,
@@ -143,6 +144,7 @@ test("the token's company is an org, and the admin client creates the org keys",
 	await expect(a.getByRole('heading', { name: ORG, level: 1 })).toBeVisible();
 	orgId = a.url().split('/').pop()!;
 	await expect(a.getByTestId('org-managed')).toBeVisible();
+	await boardShot(a, 'Org-WireCloud');
 	await a.getByRole('tab', { name: 'Policies' }).click();
 	await expect(
 		a.locator('[data-testid=fingerprint]:visible').first()
@@ -175,6 +177,7 @@ test('the plan allows one vault: the second is refused with a message', async ()
 		'This plan’s limit for vaults is reached: 1.'
 	);
 	await shot(a, 'wirecloud-limit');
+	await boardShot(a, 'Tarif-Limit');
 	await a.keyboard.press('Escape');
 	await expect(vaultButton(a, VAULT_2)).toHaveCount(0);
 });
@@ -226,6 +229,7 @@ test('booking end: the banner shows, nothing can be saved, reading and export wo
 	await expect(a.getByTestId('edit')).toHaveCount(0);
 	// Read-only: no menu at all, so no trash.
 	await expect(a.getByTestId('item-more')).toHaveCount(0);
+	await boardShot(a, 'Org-gesperrt');
 
 	await link(a, 'Export and import').click();
 	await a.getByTestId('export-csv').click();
