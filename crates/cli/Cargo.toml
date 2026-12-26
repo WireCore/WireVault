@@ -59,7 +59,7 @@ signal-hook = { version = "0.4.6", default-features = false, features = ["extend
 # `run_with_secrets` holds its command in a job object, so a timeout ends
 # what it started.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects"] }
 
 [dev-dependencies]
 hex = "0.4.3"
