@@ -4,8 +4,10 @@
 # version in the source, CI is green, and the `release` environment (with its secrets) allows it.
 # The GitHub release is a draft first. Then the image, the desktop builds and the CLI binaries run in
 # parallel; the image and the desktop builds wait for the `release` environment together, so one
-# approval starts all of them. `publish` makes the draft public at the end, once every job passed,
-# latest.json checks out and SHA256SUMS of the CLI binaries is attached.
+# approval starts all of them. The image is pushed by digest only, untagged. Nothing is public before
+# `publish`, which runs once image, desktop and cli passed: it attaches SHA256SUMS of the CLI
+# binaries, checks latest.json, tags the image (environment `registry`, no reviewer) and then
+# publishes the draft.
 # Every job is skipped while the repository is private.
 name: Release
 
@@ -65,7 +67,7 @@ jobs:
         uses: ./.github/workflows/ci.yml
 
     # The draft comes first, so that nothing below has to wait for another
-    # job's approval: image and desktop start at the same time.
+    # job's approval: image, desktop and cli start at the same time.
     release:
         needs: [verify, checks]
         if: ${{ !github.event.repository.private }}
@@ -94,8 +96,8 @@ jobs:
                   if [ -z "$id" ]; then echo "::error::no draft release for $VERSION"; exit 1; fi
                   echo "id=$id" >> "$GITHUB_OUTPUT"
 
-    # Pushes the image tags when it ends, before `publish`: if a desktop build
-    # fails afterwards, the image is out and the draft stays a draft.
+    # Pushes the image to both registries by digest only, with no tag: nobody
+    # finds it under a version until `publish` tags it at the end.
     image:
         needs: [verify, release]
         if: ${{ !github.event.repository.private }}
@@ -106,6 +108,8 @@ jobs:
             packages: write
             id-token: write
             attestations: write
+        outputs:
+            digest: ${{ steps.build.outputs.digest }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -119,26 +123,14 @@ jobs:
                   registry: ghcr.io
                   username: ${{ github.actor }}
                   password: ${{ secrets.GITHUB_TOKEN }}
-            # No "latest", no floating "0" while 0.x. Release candidates get only their full tag. Labels stay in the Dockerfile (smoke-image.sh checks them).
-            - id: meta
-              uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-              with:
-                  images: |
-                      wirecore/wirevault
-                      ghcr.io/wirecore/wirevault
-                  flavor: latest=false
-                  tags: |
-                      type=semver,pattern={{version}}
-                      type=semver,pattern={{major}}.{{minor}},enable=${{ needs.verify.outputs.prerelease == 'false' }}
-                      type=semver,pattern={{major}},enable=${{ needs.verify.outputs.prerelease == 'false' && !startsWith(needs.verify.outputs.version, '0.') }}
+            # Labels stay in the Dockerfile (smoke-image.sh checks them).
             - id: build
               uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
               with:
                   context: .
                   file: .docker/prod/Dockerfile
                   platforms: linux/amd64,linux/arm64
-                  push: true
-                  tags: ${{ steps.meta.outputs.tags }}
+                  outputs: type=image,"name=wirecore/wirevault,ghcr.io/wirecore/wirevault",push-by-digest=true,name-canonical=true,push=true
                   provenance: mode=max
                   sbom: true
                   build-args: |
@@ -290,16 +282,20 @@ jobs:
                   PLATFORM: ${{ matrix.platform }}
               run: gh release upload "$VERSION" wirevault-"$VERSION"-"$PLATFORM"*
 
-    # Publishes the draft once the image is pushed and smoke-tested, the CLI
-    # binaries have their SHA256SUMS, and latest.json names every installer,
-    # each signed for this version and for its own file type, by the key pair
-    # whose public key the app was built with.
+    # The end, once image, desktop and cli passed: attaches SHA256SUMS of the
+    # CLI binaries, checks that latest.json names every installer, each signed
+    # for this version and for its own file type by the key pair whose public
+    # key the app was built with, then tags the image and only then publishes
+    # the draft. The environment `registry` holds the registry secrets and
+    # has no reviewer, so this asks for no second approval.
     publish:
         needs: [verify, release, image, desktop, cli]
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
+        environment: registry
         permissions:
             contents: write
+            packages: write
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -316,7 +312,7 @@ jobs:
                   gh release download "$VERSION" --pattern "wirevault-$VERSION-*" --dir "$dir"
                   (cd "$dir" && sha256sum wirevault-* > SHA256SUMS && cat SHA256SUMS)
                   gh release upload "$VERSION" "$dir/SHA256SUMS" --clobber
-            - name: Check latest.json and publish the release
+            - name: Check latest.json
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   VERSION: ${{ needs.verify.outputs.version }}
@@ -324,4 +320,44 @@ jobs:
               run: |
                   gh release download "$VERSION" --pattern latest.json --dir "$RUNNER_TEMP"
                   node scripts/updater.mjs check "$RUNNER_TEMP/latest.json" "$VERSION"
-                  gh release edit "$VERSION" --draft=false
+            - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+            - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  username: ${{ secrets.DOCKERHUB_USERNAME }}
+                  password: ${{ secrets.DOCKERHUB_TOKEN }}
+            - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+            # No "latest", no floating "0" while 0.x. Release candidates get only their full tag.
+            - id: meta
+              uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+              with:
+                  images: |
+                      wirecore/wirevault
+                      ghcr.io/wirecore/wirevault
+                  flavor: latest=false
+                  tags: |
+                      type=semver,pattern={{version}}
+                      type=semver,pattern={{major}}.{{minor}},enable=${{ needs.verify.outputs.prerelease == 'false' }}
+                      type=semver,pattern={{major}},enable=${{ needs.verify.outputs.prerelease == 'false' && !startsWith(needs.verify.outputs.version, '0.') }}
+            # The tags point at the digest the `image` job pushed and smoke-tested.
+            - name: Tag the image
+              env:
+                  DIGEST: ${{ needs.image.outputs.digest }}
+                  TAGS: ${{ steps.meta.outputs.tags }}
+              run: |
+                  for image in wirecore/wirevault ghcr.io/wirecore/wirevault; do
+                    args=()
+                    for tag in $TAGS; do
+                      case "$tag" in "$image":*) args+=(-t "$tag") ;; esac
+                    done
+                    if [ "${#args[@]}" = 0 ]; then echo "::error::no tag for $image"; exit 1; fi
+                    docker buildx imagetools create "${args[@]}" "$image@$DIGEST"
+                  done
+            - name: Publish the release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.verify.outputs.version }}
+              run: gh release edit "$VERSION" --draft=false

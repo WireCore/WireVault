@@ -24,7 +24,13 @@ repository is private.
    builds start together after the draft release and wait for the
    environment at the same time, so one review approves all four (not
    tested).
-6. Dependabot opens weekly pull requests for npm, cargo, docker and GitHub
+6. **Environment `registry`**: no required reviewer, deployment tags
+   restricted to the release tags (rule `[0-9]*`; the tags have no `v`), and
+   the same secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Only the
+   `publish` job uses it, to tag the image at the end; without a reviewer it
+   adds no second approval, and the tag rule keeps branches from using its
+   secrets.
+7. Dependabot opens weekly pull requests for npm, cargo, docker and GitHub
    Actions even while the repository is private; their CI runs are skipped
    then, so check them after the repository is public.
 
@@ -59,23 +65,23 @@ The workflow then checks the tag format and version, runs the CI checks and
 creates the GitHub release as a draft (a pre-release for `-rc.N`). Then three
 jobs run in parallel:
 
-- `image` builds `linux/amd64` and `linux/arm64`, pushes to
-  `wirecore/wirevault` and `ghcr.io/wirecore/wirevault`, attests the image
-  and smoke-tests the pushed image;
+- `image` builds `linux/amd64` and `linux/arm64`, pushes it to
+  `wirecore/wirevault` and `ghcr.io/wirecore/wirevault` by digest only,
+  without any tag, attests it and smoke-tests the pushed digest;
 - `desktop` builds the desktop app on Linux, Windows and macOS and attaches
   the installers and `latest.json` to the draft;
 - `cli` attaches the CLI binaries to the draft.
 
 `image` and `desktop` wait for the approval of the `release` environment;
-one review starts both. When all three passed, the `publish` job attaches
-`SHA256SUMS` of the CLI binaries, checks `latest.json`
-(`scripts/updater.mjs check`) and only then publishes the release. The image
-tags are pushed when `image` ends, not by `publish`: if a desktop or CLI
-build fails, the image is out while the release stays a draft (see
-[If a desktop build fails](#if-a-desktop-build-fails)). See
+one review starts both. When all three passed, the `publish` job
+(environment `registry`, no reviewer) attaches `SHA256SUMS` of the CLI
+binaries, checks `latest.json` (`scripts/updater.mjs check`), tags the
+image's digest on both registries (`docker buildx imagetools create`) and
+then publishes the release. Nothing carries a version before that: if any
+job fails, there is a draft and an untagged digest, nothing else. See
 [Desktop app updates](#desktop-app-updates).
 
-Tags that are pushed: a release candidate gets only its full tag
+Tags that `publish` sets: a release candidate gets only its full tag
 (`0.1.0-rc.1`). A final release gets `X.Y.Z` and `X.Y` (for `0.1.0`: `0.1.0`
 and `0.1`). There is no `latest` and no floating major tag while the major
 version is 0.
@@ -446,9 +452,11 @@ The draft stays a draft; nobody sees it. Re-run the failed jobs from the
 workflow run (the image is not pushed again): tauri-action replaces the
 assets and `latest.json` entries of that platform. Two jobs that finish at the
 same moment can lose each other's `latest.json` entries; then `publish` fails
-on the missing keys and a re-run of that platform's job fixes it. To give up,
-delete the draft (`gh release delete X.Y.Z`) and handle the pushed image as in
-[If the post-push smoke test fails](#if-the-post-push-smoke-test-fails).
+on the missing keys, before it tags anything, and a re-run of that
+platform's job fixes it. To give up, delete the draft
+(`gh release delete X.Y.Z`). The image was pushed by digest only and never
+tagged, so nothing else is public; its untagged versions can be deleted as
+in [Removing a pre-release](#removing-a-pre-release).
 
 ### Checking a signature by hand
 
@@ -478,16 +486,15 @@ release. The sections below hold the details.
       address, Docker Hub has `wirecore/wirevault` and
       `wirecore/wirevault-cli`, the environment `release` has its reviewer
       and secrets.
+- [ ] The environment `registry` exists: no required reviewer, deployment
+      tags restricted to the release tags (rule `[0-9]*`), and the same
+      registry secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (GHCR
+      uses `GITHUB_TOKEN`). `publish` tags the image with them.
 - [ ] The update key pair exists ([Key pair (once)](#key-pair-once)): the
       secrets `TAURI_SIGNING_PRIVATE_KEY` and
       `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and the variable
       `TAURI_UPDATER_PUBKEY` of the environment `release`, from one pair,
       with an offline backup.
-- [ ] The Chrome Web Store and Edge Add-ons item ids are in `CHROMIUM_IDS`
-      (`apps/desktop/src-tauri/src/native_messaging/manifests.rs`). The
-      stores assign them at the first upload (step 4), so upload first, then
-      release the desktop app with them; until then no store build of the
-      extension can pair with the app.
 
 ### 2. Workflow dry run
 
@@ -509,8 +516,11 @@ release. The sections below hold the details.
       before the tag, run `cargo check -p wirevault-cli` in the Windows
       checkout.
 - [ ] The release flow: one review starts `image` and the three desktop
-      builds together; `publish` attaches `SHA256SUMS` and publishes only
-      after all jobs passed.
+      builds together; while the draft waits, neither registry shows a tag
+      for the version; `publish` runs without a review (environment
+      `registry`), attaches `SHA256SUMS`, sets the tags and publishes only
+      after all jobs passed. The attestation and the SBOM are still attached
+      to the tagged image (`docker buildx imagetools inspect`).
 
 ### 3. Hand tests per platform
 
@@ -612,13 +622,18 @@ On the release candidate, with a test account on a test server.
       removed from the `extension` job of `ci.yml`.
 - [ ] Upload to the [Chrome Web Store](#chrome-web-store),
       [Edge Add-ons](#edge-add-ons) and [Firefox Add-ons](#firefox-add-ons-amo)
-      as described above; then the ids into `CHROMIUM_IDS` (step 1).
+      as described above.
 - [ ] The mobile app's download link (M-13): the update screen
       (`apps/mobile/src/app/update.tsx`, `STORE`) points to
       `https://github.com/WireCore/WireVault/releases/latest`, which answers
       404 while the repository is private, and no release carries an
       Android build yet. Make the repository public and attach the app, or
       point the link to the store listing.
+- [ ] The Chrome Web Store and Edge Add-ons item ids, assigned at the first
+      upload above, are in `CHROMIUM_IDS`
+      (`apps/desktop/src-tauri/src/native_messaging/manifests.rs`); release
+      the desktop app with them. Until then no store build of the extension
+      can pair with the app.
 
 ## First release: dry run, then final
 
@@ -793,17 +808,15 @@ server:
 
 ## If the post-push smoke test fails
 
-The smoke test runs only after the push. If it fails, the image and the
-floating `X.Y` tag are already on the registries (for a final release the
-`X.Y` tag has moved to the broken image; a release candidate has no `X.Y`
-tag), `publish` does not run, so the release stays a draft, and the arm64
-image is not smoke-tested at any point. Do not leave it:
+The smoke test runs after the push by digest (the arm64 image is not
+smoke-tested at any point). If it fails, the image is on the registries
+without any tag, `publish` does not run, no tag moves and the release stays
+a draft. Then:
 
 1. Delete the draft (`gh release delete X.Y.Z`); the desktop and CLI jobs
    may have attached their files to it.
-2. Re-point `X.Y` to the last good image, e.g. with
-   `docker buildx imagetools create -t wirecore/wirevault:0.1 wirecore/wirevault:<last good tag>`
-   (and the same for `ghcr.io/wirecore/wirevault`).
+2. Delete the untagged versions of that digest if you like, as in
+   [Removing a pre-release](#removing-a-pre-release).
 3. Fix the cause, then release the next patch version (or the next rc) with a
    new tag. Do not re-push the same tag.
 
