@@ -1,6 +1,8 @@
 import { createHash, getRandomValues } from 'node:crypto';
 import { apiFetch, setFetch } from '@wirevault/client/lib/http';
 import { setKeyValueStore } from '@wirevault/client/lib/storage';
+import type { DecryptedItem } from '@wirevault/client/stores/items';
+import type { ItemJs } from '@wirevault/core-wasm';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
 	completeConnect,
@@ -18,6 +20,7 @@ import {
 	serverOrigin,
 	startConnect,
 } from './connection';
+import { draftFor, keepDraft } from './editing';
 import { offlineFetch } from './offline';
 import { keyValueStore, localStorageShim } from './storage';
 
@@ -321,6 +324,42 @@ test('disconnecting while the server is gone still forgets everything locally', 
 	await disconnect();
 	expect(secure.size).toBe(0);
 	expect(connection.state).toBe('disconnected');
+});
+
+// An edit kept after a 401 save (editing.ts), of account `userId`.
+const keepEdit = (userId = 'u1') =>
+	keepDraft({
+		account: { server: SERVER, userId },
+		entry: { id: 'i' } as DecryptedItem,
+		item: { title: 'Kept' } as ItemJs,
+		vaultId: 'v',
+	});
+
+test('disconnecting drops an edit kept after a 401', async () => {
+	const { state } = await browse();
+	await finishConnect('C'.repeat(43), state);
+	keepEdit();
+	expect(draftFor({ server: SERVER, userId: 'u1' })).not.toBeNull();
+	answer = () => new Response(null, { status: 204 });
+	await disconnect();
+	expect(draftFor({ server: SERVER, userId: 'u1' })).toBeNull();
+});
+
+test("another account drops the old account's kept edit; the same account keeps it", async () => {
+	let { state } = await browse();
+	await finishConnect('C'.repeat(43), state);
+	keepEdit();
+	expire();
+	({ state } = await browse());
+	await finishConnect('C'.repeat(43), state);
+	expect(draftFor({ server: SERVER, userId: 'u1' })).not.toBeNull();
+
+	expire();
+	({ state } = await browse());
+	answer = () => created('u2');
+	await finishConnect('C'.repeat(43), state);
+	expect(connection.userId).toBe('u2');
+	expect(draftFor({ server: SERVER, userId: 'u1' })).toBeNull();
 });
 
 test('a redirect URL finishes the connect; its failure lands in the connect state', async () => {

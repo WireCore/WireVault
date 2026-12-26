@@ -44,6 +44,8 @@ import { ItemTile } from '../vault/ItemTile';
 
 export type SheetProps = FillRequest & {
 	label?: string | null;
+	// Label and package (Matching.appName), for "Anfrage von …".
+	appName?: string | null;
 	// On the passkeys' privileged list (the service checked its signing key).
 	knownBrowser?: boolean;
 };
@@ -100,7 +102,7 @@ export function FillSheet({ label, ...request }: SheetProps) {
 	if (!target) return null;
 	const site =
 		target.kind === 'web' ? target.host : (label ?? target.package);
-	const from = requester(target, request, label);
+	const from = requester(target, request);
 
 	async function pick(entry: DecryptedItem) {
 		if (!target || !autofill) return;

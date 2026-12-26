@@ -60,4 +60,14 @@ class MatchingTest {
       Matching.fingerprint("abc".toByteArray()),
     )
   }
+
+  @Test
+  fun theSheetNamesTheAppWithItsPackage() {
+    // An app may call itself "Chrome": the package name shows who it is.
+    assertEquals("Chrome (com.evil.app)", Matching.appName("Chrome", "com.evil.app"))
+    assertEquals("Chrome (com.evil.app)", Matching.appName(" Chrome ", "com.evil.app"))
+    assertEquals("com.evil.app", Matching.appName(null, "com.evil.app"))
+    assertEquals("com.evil.app", Matching.appName("  ", "com.evil.app"))
+    assertEquals("com.evil.app", Matching.appName("com.evil.app", "com.evil.app"))
+  }
 }

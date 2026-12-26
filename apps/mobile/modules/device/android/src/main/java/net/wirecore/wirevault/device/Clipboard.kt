@@ -53,6 +53,15 @@ object Clipboard {
     }
   }
 
+  /// A start of ClipboardClearService: Android wants `startForeground` after
+  /// every `startForegroundService` (else it ends the app), so that comes
+  /// first, also for a start without a token; then the clear is scheduled,
+  /// or the service stops.
+  fun start(token: String?, foreground: () -> Unit, stop: () -> Unit, clearLater: (String) -> Unit) {
+    foreground()
+    if (token == null) stop() else clearLater(token)
+  }
+
   /// Clears the clipboard if it holds the clip `token` marked. In the
   /// background Android hides what the clipboard holds (null description):
   /// then it clears, so a clip another app set within the 30 s goes too.
@@ -74,18 +83,21 @@ class ClipboardClearService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val token = intent?.getStringExtra("token")
-    if (token == null) {
-      stopSelf()
-      return START_NOT_STICKY
-    }
-    show(intent.getStringExtra("notice") ?: "", intent.getStringExtra("channel") ?: Clipboard.LABEL)
-    // The newest copy wins: the earlier clear is dropped.
-    timer.removeCallbacksAndMessages(null)
-    timer.postDelayed({
-      Clipboard.clear(this, token)
-      stopSelf()
-    }, intent.getIntExtra("seconds", 30) * 1000L)
+    Clipboard.start(
+      intent?.getStringExtra("token"),
+      foreground = {
+        show(intent?.getStringExtra("notice") ?: "", intent?.getStringExtra("channel") ?: Clipboard.LABEL)
+      },
+      stop = { stopSelf() },
+      clearLater = { token ->
+        // The newest copy wins: the earlier clear is dropped.
+        timer.removeCallbacksAndMessages(null)
+        timer.postDelayed({
+          Clipboard.clear(this, token)
+          stopSelf()
+        }, (intent?.getIntExtra("seconds", 30) ?: 30) * 1000L)
+      },
+    )
     return START_NOT_STICKY
   }
 

@@ -7,9 +7,9 @@ import { useVaultStore } from '@wirevault/client/stores/vault';
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 import { fieldsOf } from '@wirevault/ui/itemText';
 import { passkeys, type PasskeyQuery } from '../../modules/autofill/passkeys';
-import { allowed, targetOf, urlsOf } from './autofill';
+import { allowed, applySaved, targetOf, urlsOf } from './autofill';
 import { canEdit } from './editing';
-import { lockIfDue } from './locking';
+import { lockIfDue, lockVault } from './locking';
 import { createNativeBackend } from './nativeCrypto';
 import { loadVault, vaultData } from './vaultData';
 
@@ -163,6 +163,80 @@ export const withoutPasskey = (item: ItemJs, credentialId: string): ItemJs => ({
 	})),
 });
 
+type Writer = Pick<
+	ReturnType<typeof useItemsStore>,
+	'items' | 'save' | 'create' | 'trash'
+>;
+
+/// Saves the new passkey `value` into `into` (a writable login of the page)
+/// or a new login in `fresh.vaultId`, through the items store (offline
+/// queue), then hands it to the page (`finish`). Refused, gone or failed
+/// there, it is taken back, so no passkey the page never got stays behind:
+/// the new login goes to the trash, an existing one loses the passkey.
+/// Whether the page got it; `finish` throwing throws after the take-back.
+export async function savePasskey(
+	store: Writer,
+	value: PasskeyValue,
+	into: DecryptedItem | undefined,
+	fresh: {
+		vaultId: string | undefined;
+		title: string;
+		url: string;
+		username: string;
+	},
+	finish: () => boolean
+): Promise<boolean> {
+	let id: string;
+	if (into) {
+		id = into.id;
+		await store.save(
+			{ ...into, item: withPasskey(into.item, value) },
+			into.item
+		);
+	} else {
+		if (!fresh.vaultId) throw new Error('VAULT_NOT_FOUND');
+		const draft = await store.create('login', fresh.vaultId);
+		id = draft.id;
+		const item = withPasskey(
+			applySaved(draft.item, {
+				title: fresh.title,
+				url: fresh.url,
+				username: fresh.username,
+			}),
+			value
+		);
+		await store.save({ ...draft, item }, item);
+	}
+	let given = false;
+	try {
+		given = finish();
+	} finally {
+		if (!given) await takeBack(store, id, !!into, value.credentialId);
+	}
+	return given;
+}
+
+async function takeBack(
+	store: Writer,
+	id: string,
+	existing: boolean,
+	credentialId: string
+) {
+	const saved = store.items.get(id);
+	if (!saved) return;
+	await (
+		existing
+			? store.save(
+					{
+						...saved,
+						item: withoutPasskey(saved.item, credentialId),
+					},
+					saved.item
+				)
+			: store.trash(id)
+	).catch(() => {});
+}
+
 /// The service's answer: the passkeys as the system lists them, or null
 /// while locked.
 export function answerTo(
@@ -196,16 +270,19 @@ export function startPasskeys() {
 				)
 			);
 		// Away longer than the auto-lock: locked first, so the answer is null.
-		void lockIfDue()
-			.catch(() => {})
-			.then(() => {
+		// A failed check locks as well and answers nothing (the provider's
+		// wait ends without passkeys).
+		void lockIfDue().then(
+			() => {
 				if (
 					useVaultStore().status !== 'unlocked' ||
 					vaultData.state === 'done'
 				)
 					return answer();
 				void loadVault().then(answer, answer);
-			});
+			},
+			() => lockVault().catch(() => {})
+		);
 	});
 }
 

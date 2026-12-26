@@ -50,16 +50,32 @@ let refresh: ReturnType<typeof setTimeout> | undefined;
 const pathOf = (input: RequestInfo | URL) =>
 	new URL(input instanceof Request ? input.url : input).pathname;
 
+// A server that has not begun to answer by then counts as not reachable.
+const TIMEOUT_MS = 30_000;
+
 /// The network. Expo's `fetch` (the global one) fails with its own error
 /// where the browser's throws a `TypeError`; the client and the copy treat
-/// only that as offline (as the desktop app's `typeErrors`). An abort stays
-/// an abort.
+/// only that as offline (as the desktop app's `typeErrors`). No answer
+/// within `TIMEOUT_MS` is offline too ("Der Server ist gerade nicht
+/// erreichbar."); the caller's own abort stays an abort.
 const send: typeof fetch = async (input, init) => {
+	const own = init?.signal;
+	const timer = new AbortController();
+	const follow = () => timer.abort(own?.reason);
+	if (own?.aborted) follow();
+	own?.addEventListener('abort', follow);
+	const stop = setTimeout(() => timer.abort(), TIMEOUT_MS);
 	try {
-		return await fetch(input, init);
+		return await fetch(input, { ...init, signal: timer.signal });
 	} catch (error) {
+		if (own?.aborted) throw error;
+		if (timer.signal.aborted)
+			throw new TypeError('no answer within 30 s', { cause: error });
 		if ((error as Error).name === 'AbortError') throw error;
 		throw new TypeError((error as Error).message, { cause: error });
+	} finally {
+		clearTimeout(stop);
+		own?.removeEventListener('abort', follow);
 	}
 };
 

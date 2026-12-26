@@ -212,7 +212,8 @@ export async function saveAndMove(
 
 /// An edit whose save met the session's end (401): the vault locks and the
 /// app goes to connecting. Kept in memory only (never on disk), at most 10
-/// minutes, for the editor after the same account connected and unlocked.
+/// minutes, for the editor after the same account connected and unlocked;
+/// disconnecting or another account drops it (`dropDraft`).
 export type KeptDraft = {
 	account: Account;
 	entry: DecryptedItem;
@@ -236,6 +237,9 @@ export function draftFor(account: Account | null): KeptDraft | null {
 		kept = null;
 	return kept;
 }
+
+/// Disconnecting or another account: the kept draft goes at once.
+export const dropDraft = () => void (kept = null);
 
 /// `draftFor`, once.
 export function takeDraft(account: Account | null) {

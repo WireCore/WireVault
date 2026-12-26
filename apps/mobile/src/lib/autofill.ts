@@ -60,15 +60,15 @@ export function targetOf(request: FillRequest): Target | null {
 
 /// Who asks, for the sheet: a request that reports a web domain but does not
 /// come from a known browser (the passkeys' privileged list, checked by the
-/// service) names the app (its label, else its package), as any app can
-/// report any domain; null otherwise.
+/// service) names the app, as any app can report any domain; null
+/// otherwise. The name is the activity's `appName` (label and package,
+/// Matching.appName), never the label alone: an app may call itself "Chrome".
 export const requester = (
 	target: Target,
-	request: FillRequest & { knownBrowser?: boolean },
-	label?: string | null
+	request: FillRequest & { knownBrowser?: boolean; appName?: string | null }
 ) =>
 	target.kind === 'web' && !request.knownBrowser
-		? label || request.package
+		? request.appName || request.package
 		: null;
 
 const isIp = (host: string) =>
