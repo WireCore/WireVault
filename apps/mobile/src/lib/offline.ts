@@ -53,28 +53,104 @@ const pathOf = (input: RequestInfo | URL) =>
 // A server that has not begun to answer by then counts as not reachable.
 const TIMEOUT_MS = 30_000;
 
+// What reads an answer's body as a whole.
+const READS = ['arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text'];
+
+/// Calls `done` once the answer is over: its body read to the end (by one of
+/// `READS` or through `body`), failed or cancelled, at once without a body.
+/// An answer nobody reads keeps it until it is collected.
+function whenRead(response: Response, done: () => void): Response {
+	const source = (): ReadableStream<Uint8Array> | null =>
+		Reflect.get(
+			Object.getPrototypeOf(response) as object,
+			'body',
+			response
+		) as ReadableStream<Uint8Array> | null;
+	if (!source()) {
+		done();
+		return response;
+	}
+	for (const name of READS) {
+		const read = Reflect.get(response, name) as unknown;
+		if (typeof read === 'function')
+			Object.defineProperty(response, name, {
+				configurable: true,
+				value: () =>
+					(read as () => Promise<unknown>)
+						.call(response)
+						.finally(done),
+			});
+	}
+	// The stream behind `body` is taken on first use, not before: expo's
+	// `clone()` replaces it, and its `text()` takes a reader of `body`.
+	const follow = (from: ReadableStream<Uint8Array>) => {
+		let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+		return new ReadableStream<Uint8Array>(
+			{
+				async pull(controller) {
+					reader ??= from.getReader();
+					try {
+						const { done: end, value } = await reader.read();
+						if (!end) return controller.enqueue(value);
+						controller.close();
+					} catch (error) {
+						controller.error(error);
+					}
+					done();
+				},
+				async cancel(reason) {
+					done();
+					await (reader ?? from).cancel(reason);
+				},
+			},
+			{ highWaterMark: 0 }
+		);
+	};
+	let body: ReadableStream<Uint8Array> | undefined;
+	Object.defineProperty(response, 'body', {
+		configurable: true,
+		get: () => (body ??= follow(source()!)),
+	});
+	return response;
+}
+
+// A Request's own body: `body` in the standard, `_bodyInit` in React
+// Native's whatwg-fetch (where expo/fetch reads it too).
+const requestBody = (input: RequestInfo | URL) =>
+	input instanceof Request &&
+	Boolean(input.body ?? (input as { _bodyInit?: unknown })._bodyInit);
+
 /// The network. Expo's `fetch` (the global one) fails with its own error
 /// where the browser's throws a `TypeError`; the client and the copy treat
 /// only that as offline (as the desktop app's `typeErrors`). No answer
 /// within `TIMEOUT_MS` is offline too ("Der Server ist gerade nicht
 /// erreichbar."), but only for a request without a body or with a text
-/// (JSON) one: an upload (a Blob, a stream, form data, bytes) may take
-/// longer on a slow line. The caller's own abort stays an abort and still
-/// stops the answer's body after the headers.
+/// (JSON) one: an upload (a Blob, a stream, form data, bytes, or any body
+/// a `Request` brings) may take longer on a slow line. The caller's own
+/// abort stays an abort and still stops the answer's body after the
+/// headers, until the body is read.
 const send: typeof fetch = async (input, init) => {
-	const own = init?.signal;
+	const own =
+		init?.signal ?? (input instanceof Request ? input.signal : undefined);
 	const timer = new AbortController();
 	const follow = () => timer.abort(own?.reason);
+	const unfollow = () => own?.removeEventListener('abort', follow);
 	if (own?.aborted) follow();
 	own?.addEventListener('abort', follow);
-	const timed = init?.body == null || typeof init.body === 'string';
+	const timed =
+		init?.body != null
+			? typeof init.body === 'string'
+			: !requestBody(input);
 	const stop = timed
 		? setTimeout(() => timer.abort(), TIMEOUT_MS)
 		: undefined;
 	try {
-		return await fetch(input, { ...init, signal: timer.signal });
+		return whenRead(
+			await fetch(input, { ...init, signal: timer.signal }),
+			unfollow
+		);
 	} catch (error) {
-		own?.removeEventListener('abort', follow);
+		unfollow();
 		if (own?.aborted) throw error;
 		if (timer.signal.aborted)
 			throw new TypeError('no answer within 30 s', { cause: error });
