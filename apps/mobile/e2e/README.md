@@ -17,6 +17,21 @@ adb.exe -e emu finger touch 1; adb.exe -e emu finger remove 1
 adb.exe shell svc power stayon true
 ```
 
+Phases 9 and 10 need Chrome 133, the emulator image's own: Chrome 159
+shows Maestro and uiautomator no page content in a normal tab (only a node
+"Web View"). If the Play Store has updated Chrome, pause it and go back for
+the run, then let it update again:
+
+```bash
+adb.exe shell pm disable-user --user 0 com.android.vending
+adb.exe shell cmd package uninstall-system-updates com.android.chrome
+# afterwards
+adb.exe shell pm enable com.android.vending
+```
+
+The rollback resets Chrome: open it once by hand and pass its first-run
+screens ("Use without an account", "No thanks", "Got it") before the run.
+
 For the autofill flows (`run.sh 9`), `run.sh` switches on Chrome 133's
 feature `AutofillVirtualViewStructureAndroid` for the phase only (Chrome's
 command-line file `/data/local/tmp/chrome-command-line`, Chrome as the
