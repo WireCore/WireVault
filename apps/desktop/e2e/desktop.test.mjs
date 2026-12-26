@@ -1,8 +1,8 @@
 // The desktop app end to end, in the desktop container (`npm run e2e`):
 // connect through the web app's /connect-desktop in MiniBrowser, unlock, read
 // and edit, offline edits and the 401, lock, the SSH agent with OpenSSH, the
-// local socket with the desktop-ipc example client and the CLI, and an
-// account switch.
+// local socket with the desktop-ipc example client and the CLI, the pairing
+// of the browser extension, an account switch and a found update.
 // One app session for all steps, in order; a failed step skips the rest.
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -14,9 +14,12 @@ import {
 	rmSync,
 	writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
+import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import process from 'node:process';
+import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -830,6 +833,50 @@ step('socket: read with approval in the app, locked while locked', async () => {
 	await unlock();
 });
 
+// The extension's side as its native messaging host speaks it on the
+// socket: pair, reveal, paired. The app shows the code; the test refuses.
+step('pairing a browser extension shows its code in the app', async () => {
+	await go('#/settings');
+	await until('extension section', () =>
+		exists('[data-testid="extension-enabled"]')
+	);
+	await press('[data-testid="extension-enabled"]');
+	await until('extension on', () => exists('[data-testid="extension-mode"]'));
+	const line = createConnection(socket);
+	const answers = createInterface({ input: line })[Symbol.asyncIterator]();
+	const send = (id, op) =>
+		line.write(`${JSON.stringify({ v: 1, id, ...op })}\n`);
+	const next = async () => JSON.parse((await answers.next()).value);
+	try {
+		send(1, {
+			op: 'extension.pair',
+			publicKey: Buffer.alloc(32, 5).toString('base64url'),
+			label: 'Firefox',
+			server: SERVER,
+			userId: alice.userId,
+		});
+		assert.equal((await next()).ok, true, 'pair');
+		send(2, {
+			op: 'extension.reveal',
+			nonce: Buffer.alloc(32, 4).toString('base64url'),
+		});
+		assert.equal((await next()).ok, true, 'reveal');
+		send(3, { op: 'extension.paired' });
+		await until('pairing dialog', requestId, 15_000);
+		await shot('pairing-dialog');
+		assert.match(await answer('ipc', 'ipc-deny'), /Firefox/);
+		assert.equal((await next()).ok, false, 'refused');
+	} finally {
+		line.destroy();
+	}
+	await until(
+		'dialog closed',
+		async () => !(await exists('[data-testid="ipc-approval"]'))
+	);
+	await press('[data-testid="extension-enabled"]');
+	await go('#/');
+});
+
 step(
 	'the CLI in the desktop mode reads after approval in the app; a refusal is exit code 6',
 	async () => {
@@ -911,3 +958,51 @@ step(
 		assert.deepEqual(await cspViolations(), []);
 	}
 );
+
+// The E2E build has an updater (e2e/updater.json) whose server answers only
+// in this step: the check at start failed silently, "Nach Updates suchen"
+// finds 9.9.9. Nothing is installed; no file is signed for the build's key.
+step('a found update shows in the settings and as a notice', async () => {
+	const latest = JSON.stringify({
+		version: '9.9.9',
+		notes: 'Neu: Updates aus der E2E',
+		platforms: {
+			'linux-x86_64': {
+				url: 'http://127.0.0.1:8099/none',
+				signature: 'none',
+			},
+		},
+	});
+	const server = createServer((_, response) => response.end(latest));
+	await new Promise((done) => server.listen(8099, '127.0.0.1', done));
+	try {
+		await go('#/settings');
+		await until('update check', () =>
+			b.execute(() => {
+				const button = [...document.querySelectorAll('button')].find(
+					(x) => x.textContent.trim() === 'Nach Updates suchen'
+				);
+				button?.click();
+				return !!button;
+			})
+		);
+		await until('update notice', () =>
+			exists('[data-testid="update-notice"]')
+		);
+		await shot('update');
+		// The settings' own card further down, with the notes.
+		assert.ok(
+			await b.execute(() => {
+				const found = [...document.querySelectorAll('p')].find((p) =>
+					p.textContent.includes('Version 9.9.9 ist verfügbar')
+				);
+				found?.scrollIntoView({ block: 'center' });
+				return !!found;
+			}),
+			'update card'
+		);
+		await shot('update-settings');
+	} finally {
+		server.close();
+	}
+});
