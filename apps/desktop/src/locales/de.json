@@ -1,5 +1,6 @@
 {
 	"desktop": {
+		"tray": { "open": "Öffnen", "lock": "Sperren", "quit": "Beenden" },
 		"disconnect": "Trennen",
 		"offline": "Offline: Du siehst den zuletzt synchronisierten Stand und kannst weiter bearbeiten.",
 		"updateAvailable": "WireVault {version} ist da. Der Tresor wird für den Neustart gesperrt.",

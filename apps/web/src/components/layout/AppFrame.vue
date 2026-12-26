@@ -5,6 +5,7 @@
 	import { AppShell } from '@wirecore/wirelayer-vue';
 	import AppHeader from './AppHeader.vue';
 	import AppSidebar from './AppSidebar.vue';
+	import { bannerSlot } from './bannerSlot';
 	import { useNavStore } from './nav';
 
 	// The frame of the signed-in pages (boards Main, Tresor-dunkel): the
@@ -17,6 +18,8 @@
 	const { t } = useI18n();
 	const route = useRoute();
 	const nav = useNavStore();
+	const setBannerSlot = (el: unknown) =>
+		(bannerSlot.value = el as HTMLElement | null);
 
 	// The drawer closes once a filter or a page is chosen.
 	const navOpen = ref(false);
@@ -34,6 +37,7 @@
 	>
 		<template #header><AppHeader /></template>
 		<template #navbar><AppSidebar /></template>
+		<div :ref="setBannerSlot" />
 		<slot />
 	</AppShell>
 </template>

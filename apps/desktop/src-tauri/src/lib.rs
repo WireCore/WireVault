@@ -101,6 +101,7 @@ pub fn run() {
             connect::session_store,
             connect::session_forget,
             connect::open_web_app,
+            tray::tray_texts,
             idle::auto_lock,
             idle::auto_lock_activity,
             idle::auto_lock_pending,

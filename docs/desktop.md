@@ -117,7 +117,8 @@ system's light or dark mode.
 - Copied secrets leave the clipboard after 30 seconds.
 - While the SSH agent, the desktop integration or the extension switch is on,
   closing the window keeps the app in the tray ("Öffnen", "Sperren",
-  "Beenden"). Otherwise closing quits it.
+  "Beenden"; the texts follow the app's language, sent by the frontend with
+  `tray_texts`). Otherwise closing quits it.
 
 ## SSH agent
 

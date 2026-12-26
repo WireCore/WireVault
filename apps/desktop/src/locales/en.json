@@ -1,5 +1,6 @@
 {
 	"desktop": {
+		"tray": { "open": "Open", "lock": "Lock", "quit": "Quit" },
 		"disconnect": "Disconnect",
 		"offline": "Offline: you see the last synced state and can keep editing.",
 		"updateAvailable": "WireVault {version} is here. The vault is locked for the restart.",

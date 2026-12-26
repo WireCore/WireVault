@@ -176,6 +176,11 @@ test('pairing shows the browser and the code to compare; "Koppeln" or "Ablehnen"
 		'Vergleiche den Code',
 	])
 		expect(text).toContain(part);
+	// The code sits in an element with a role (output = status), so its
+	// label is announced.
+	const code = q('output')!;
+	expect(code.getAttribute('aria-label')).toBe('042137');
+	expect(code.textContent).toBe('042 137');
 	expect(q('[data-testid="ipc-once"]')!.textContent).toContain(
 		'Code stimmt, koppeln'
 	);

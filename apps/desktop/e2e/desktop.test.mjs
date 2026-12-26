@@ -425,6 +425,12 @@ step(
 			exists('[data-scope="toast"][data-part="root"]')
 		);
 		await shot('toast');
+		const toast = await text('[data-scope="toast"][data-part="root"]');
+		assert.match(toast, /Änderungen zusammengeführt/);
+		assert.match(
+			toast,
+			/auf beiden Seiten geändert, deine Fassung wurde behalten: Passwort\./
+		);
 		// The warning toast stays; it would cover the picker triggers below.
 		await press('[data-scope="toast"][data-part="root"] button');
 		await until(
@@ -692,6 +698,14 @@ step(
 		await until('first dialog', () => exists('[data-request-id]'));
 		const one = await requestId();
 		await shot('agent-dialog');
+		// The second waits: while the first is open the dialog stays the
+		// first one, and neither request is signed.
+		await sleep(2000);
+		assert.equal(await requestId(), one, 'the second request waits');
+		assert.ok(
+			!existsSync(`${WORK}/c.sig`) && !existsSync(`${WORK}/d.sig`),
+			'nothing signed before the first answer'
+		);
 		await answer('agent', 'agent-once');
 		await until('second dialog', async () => {
 			const id = await requestId();

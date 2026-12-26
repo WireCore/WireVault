@@ -26,15 +26,43 @@ impl Background {
     }
 }
 
+/// The menu's items, kept to put the app's language into them.
+pub struct Items<R: Runtime> {
+    open: MenuItem<R>,
+    lock: MenuItem<R>,
+    quit: MenuItem<R>,
+}
+
+impl<R: Runtime> Items<R> {
+    fn set_texts(&self, open: &str, lock: &str, quit: &str) -> tauri::Result<()> {
+        self.open.set_text(open)?;
+        self.lock.set_text(lock)?;
+        self.quit.set_text(quit)
+    }
+}
+
+/// The frontend sends the menu's texts in the app's language (at the start
+/// and when the language changes); until then the German ones stand.
+#[tauri::command]
+pub fn tray_texts(
+    items: tauri::State<'_, Items<tauri::Wry>>,
+    open: String,
+    lock: String,
+    quit: String,
+) -> Result<(), String> {
+    items
+        .set_texts(&open, &lock, &quit)
+        .map_err(|e| e.to_string())
+}
+
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    let menu = Menu::with_items(
-        app,
-        &[
-            &MenuItem::with_id(app, "open", "Öffnen", true, None::<&str>)?,
-            &MenuItem::with_id(app, "lock", "Sperren", true, None::<&str>)?,
-            &MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?,
-        ],
-    )?;
+    let items = Items {
+        open: MenuItem::with_id(app, "open", "Öffnen", true, None::<&str>)?,
+        lock: MenuItem::with_id(app, "lock", "Sperren", true, None::<&str>)?,
+        quit: MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?,
+    };
+    let menu = Menu::with_items(app, &[&items.open, &items.lock, &items.quit])?;
+    app.manage(items);
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("WireVault")
         .menu(&menu)
@@ -104,6 +132,21 @@ mod tests {
         on_menu(app.handle(), "lock");
         assert!(app.state::<AutoLock>().pending());
         assert!(heard.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_menu_takes_the_texts_of_the_apps_language() {
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+        let handle = app.handle();
+        let items = Items {
+            open: MenuItem::with_id(handle, "open", "Öffnen", true, None::<&str>).unwrap(),
+            lock: MenuItem::with_id(handle, "lock", "Sperren", true, None::<&str>).unwrap(),
+            quit: MenuItem::with_id(handle, "quit", "Beenden", true, None::<&str>).unwrap(),
+        };
+        items.set_texts("Open", "Lock", "Quit").unwrap();
+        assert_eq!(items.open.text().unwrap(), "Open");
+        assert_eq!(items.lock.text().unwrap(), "Lock");
+        assert_eq!(items.quit.text().unwrap(), "Quit");
     }
 
     #[test]
