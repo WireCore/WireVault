@@ -25,6 +25,7 @@ export function setLocale(next: Locale): void {
 /// The text in the current language (iOS: Face ID, `biometry.ios.ts`);
 /// `{name}` is replaced from `params`.
 export function t(key: TextKey, params: Record<string, string> = {}): string {
+	// eslint-disable-next-line security/detect-object-injection -- typed keys (Locale, TextKey), never user input
 	return (biometry[locale][key] ?? dictionaries[locale][key]).replace(
 		/\{(\w+)\}/g,
 		(_, name: string) => params[name] ?? `{${name}}`
