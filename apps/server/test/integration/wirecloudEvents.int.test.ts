@@ -12,11 +12,21 @@ const fake = await vi.hoisted(async () => {
 	return started;
 });
 
+// The snapshot's revocations, counted (the real function still runs).
+vi.mock('../../src/services/WireCloudSyncService', async (importOriginal) => {
+	const real =
+		await importOriginal<
+			typeof import('../../src/services/WireCloudSyncService')
+		>();
+	return { ...real, revokeMembership: vi.fn(real.revokeMembership) };
+});
+
 import { randomUUID } from 'node:crypto';
 import { makeSignature } from 'better-auth/crypto';
 import prisma from '../../src/database';
 import { auth } from '../../src/lib/auth';
 import { expireReadOnly } from '../../src/services/WireCloudEventService';
+import { revokeMembership } from '../../src/services/WireCloudSyncService';
 import { call } from '../helpers/app';
 import { waitForStatement } from '../helpers/locks';
 import {
@@ -651,6 +661,31 @@ test('snapshot skips suspended orgs and service accounts', async () => {
 	expect((await memberRow(c1, alice)).dormantAt).toBeNull();
 	expect((await memberRow(c2, alice)).dormantAt).toBeNull();
 	expect((await memberRow(c1, service)).dormantAt).toBeNull();
+});
+
+test('a snapshot leaves a long-dormant plain member alone', async () => {
+	const alice = await person('alice', co('c1', 'owner'));
+	const carol = await person('carol', co('c1'));
+	const orgId = await orgOf('c1');
+	const dormantAt = new Date(Date.now() - 400 * DAY);
+	await prisma.member.update({
+		where: {
+			organizationId_userId: { organizationId: orgId, userId: carol.id },
+		},
+		data: { dormantAt },
+	});
+	vi.mocked(revokeMembership).mockClear();
+
+	await deliver(
+		event('membership.snapshot', {
+			memberships: [{ company: 'c1', account: 'alice', role: 'owner' }],
+		})
+	);
+
+	const visited = vi.mocked(revokeMembership).mock.calls;
+	expect(visited.map(([, member]) => member.userId)).toEqual([]);
+	expect((await memberRow(orgId, carol)).dormantAt).toEqual(dormantAt);
+	expect((await memberRow(orgId, alice)).dormantAt).toBeNull();
 });
 
 test('automation accounts are local: the snapshot, the read-only end and org.resumed leave them', async () => {

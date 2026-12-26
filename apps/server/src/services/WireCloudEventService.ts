@@ -609,11 +609,15 @@ async function applySnapshot(issuer: string, event: WireCloudEvent) {
 							select: { targetId: true },
 						})
 					: [];
-				// Dormant ones too: a manager among them that the snapshot
-				// leaves out has left for good (`revokeMembership`).
+				// Dormant managers too: one that the snapshot leaves out has
+				// left for good (`revokeMembership`).
 				const members = await tx.member.findMany({
 					where: {
 						organizationId: orgId,
+						OR: [
+							{ dormantAt: null },
+							{ role: { in: ['owner', 'admin'] } },
+						],
 						user: { serviceOrgId: null },
 						id: { notIn: recent.map((e) => e.targetId!) },
 					},

@@ -640,10 +640,14 @@ async function reconcile(input: ContractInput): Promise<void> {
 		});
 	}
 
-	// Dormant ones too: a manager the contract leaves out has left for good
+	// Dormant managers too: one the contract leaves out has left for good
 	// (`revokeMembership`).
 	const left = await prisma.member.findMany({
-		where: { userId, organizationId: { notIn: [...named] } },
+		where: {
+			userId,
+			organizationId: { notIn: [...named] },
+			OR: [{ dormantAt: null }, { role: { in: ['owner', 'admin'] } }],
+		},
 		select: { organizationId: true },
 	});
 	const missing = await prisma.externalRef.findMany({
