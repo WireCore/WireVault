@@ -246,7 +246,7 @@ test('a load with afterSync false leaves key creation, key requests and purging 
 		.spyOn(useDataStore(), 'purgeTrashed')
 		.mockResolvedValue(undefined);
 	await items.load({ afterSync: false });
-	expect(items.records.get('r1')?.deletedAt).not.toBeNull();
+	expect(items.records.get('r1')?.deletedAt).toBe('2026-01-02T00:00:00Z');
 	expect(afterSync).not.toHaveBeenCalled();
 	expect(purge).not.toHaveBeenCalled();
 	await items.load();
