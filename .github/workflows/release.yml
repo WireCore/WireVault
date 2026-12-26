@@ -157,8 +157,9 @@ jobs:
         environment: release
         permissions:
             contents: write
-        # The public update key for `publish`, which has no environment (and
-        # so no second approval). Not a secret; every matrix job sets the same.
+        # The public update key for `publish`, whose environment `registry`
+        # lacks the variables of `release`. Not a secret; every matrix job
+        # sets the same.
         outputs:
             pubkey: ${{ vars.TAURI_UPDATER_PUBKEY }}
         strategy:

@@ -79,7 +79,8 @@ binaries, checks `latest.json` (`scripts/updater.mjs check`), tags the
 image's digest on both registries (`docker buildx imagetools create`) and
 then publishes the release. Nothing carries a version before that: if any
 job fails, there is a draft and an untagged digest, nothing else. See
-[Desktop app updates](#desktop-app-updates).
+[Desktop app updates](#desktop-app-updates). If `publish` itself fails after
+it tagged the image, re-run `publish`: its steps are idempotent.
 
 Tags that `publish` sets: a release candidate gets only its full tag
 (`0.1.0-rc.1`). A final release gets `X.Y.Z` and `X.Y` (for `0.1.0`: `0.1.0`
@@ -437,9 +438,10 @@ file name fits the installer (`.deb` for `-deb`, and so on), and every
 signature must carry the key id of `TAURI_UPDATER_PUBKEY` (minisign's 8-byte
 id after `Ed`/`ED`). A signing secret from another key pair than the public
 key would otherwise ship an app that can never update; nothing else notices
-it, not even the rc dry run. `publish` has no environment (no third
-approval), so the `desktop` job hands it the public key as its output
-`pubkey` (it is not secret). Only then is the draft published.
+it, not even the rc dry run. `publish` runs in the environment `registry`,
+which lacks the variables of `release`, so the `desktop` job hands it the
+public key as its output `pubkey` (it is not secret). Only then is the draft
+published.
 
 `version` has no `v`. `releases/latest/download/` points to the newest release
 that is not a pre-release, so a release candidate is never offered as an
@@ -521,6 +523,9 @@ release. The sections below hold the details.
       `registry`), attaches `SHA256SUMS`, sets the tags and publishes only
       after all jobs passed. The attestation and the SBOM are still attached
       to the tagged image (`docker buildx imagetools inspect`).
+- [ ] Docker Hub retention: check whether Docker Hub keeps the untagged
+      digest that `image` pushed while the draft waits for `publish` (an
+      untagged image may be removed after a while).
 
 ### 3. Hand tests per platform
 
