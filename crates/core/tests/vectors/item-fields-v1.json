@@ -1,0 +1,297 @@
+{
+	"description": "Value forms of the item fields, version 1 (docs/CLIENT.md, Items). Each case is one field of `type` (with `options` if given) in the section `main` of a login item: every value in `valid` parses and comes back unchanged from to_json, every value in `invalid` is ITEM_INVALID.",
+	"cases": [
+		{
+			"type": "text",
+			"valid": ["", "alice"],
+			"invalid": [null, 1, true, ["a"], { "a": "b" }]
+		},
+		{
+			"type": "concealed",
+			"valid": ["", "s3cret"],
+			"invalid": [null, 1234, false]
+		},
+		{
+			"type": "url",
+			"valid": ["", "https://example.com/login", "not a url"],
+			"invalid": [null, 1, { "href": "https://example.com" }]
+		},
+		{
+			"type": "email",
+			"valid": ["", "alice@example.com", "no at sign"],
+			"invalid": [null, 1, ["alice@example.com"]]
+		},
+		{
+			"type": "phone",
+			"valid": ["", "+49 30 1234567"],
+			"invalid": [null, 49301234567]
+		},
+		{
+			"type": "number",
+			"valid": ["", "8080", "not a number"],
+			"invalid": [null, 8080, 1.5]
+		},
+		{
+			"type": "multiline",
+			"valid": ["", "line 1\nline 2", "**Markdown**"],
+			"invalid": [null, ["line 1", "line 2"]]
+		},
+		{
+			"type": "totp",
+			"valid": [
+				"",
+				"JBSWY3DPEHPK3PXP",
+				"otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP&issuer=Example"
+			],
+			"invalid": [null, 123456]
+		},
+		{
+			"type": "reference",
+			"valid": ["", "0193b7a2-0000-7000-8000-000000000001"],
+			"invalid": [null, 1]
+		},
+		{
+			"type": "date",
+			"valid": ["", "2026-12-26", "2024-02-29"],
+			"invalid": [
+				null,
+				"2023-02-29",
+				"2026-13-01",
+				"2026-04-31",
+				"26-12-26",
+				"2026-12-26T00:00:00Z",
+				"26.12.2026",
+				20261226
+			]
+		},
+		{
+			"type": "monthYear",
+			"valid": ["", "2026-12", "2027-01"],
+			"invalid": [
+				null,
+				"2026-13",
+				"2026-00",
+				"2026-1",
+				"12/26",
+				"2026-12-01"
+			]
+		},
+		{
+			"type": "boolean",
+			"valid": [true, false],
+			"invalid": [null, "true", 0, ""]
+		},
+		{
+			"type": "select",
+			"options": ["WPA", "WEP", "nopass"],
+			"valid": ["WPA", "nopass"],
+			"invalid": [null, 1, ["WPA"]]
+		},
+		{
+			"type": "select",
+			"valid": [],
+			"invalid": ["WPA"]
+		},
+		{
+			"type": "address",
+			"valid": [
+				{
+					"street": "",
+					"city": "",
+					"postalCode": "",
+					"region": "",
+					"country": ""
+				},
+				{
+					"street": "Hauptstraße 1",
+					"city": "Berlin",
+					"postalCode": "10115",
+					"region": "Berlin",
+					"country": "DE"
+				}
+			],
+			"invalid": [
+				null,
+				"Hauptstraße 1, Berlin",
+				{
+					"street": "",
+					"city": "",
+					"postalCode": "",
+					"region": ""
+				},
+				{
+					"street": "",
+					"city": "",
+					"postalCode": 10115,
+					"region": "",
+					"country": ""
+				},
+				{
+					"street": "",
+					"city": "",
+					"postalCode": "",
+					"region": "",
+					"country": "",
+					"extra": ""
+				}
+			]
+		},
+		{
+			"type": "sshKey",
+			"valid": [
+				{
+					"privateKey": null,
+					"publicKey": "",
+					"fingerprint": "",
+					"keyType": "",
+					"comment": ""
+				},
+				{
+					"privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\n…\n-----END OPENSSH PRIVATE KEY-----\n",
+					"publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice@example",
+					"fingerprint": "SHA256:…",
+					"keyType": "ssh-ed25519",
+					"comment": "alice@example"
+				},
+				{
+					"privateKey": null,
+					"publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice@example",
+					"fingerprint": "SHA256:…",
+					"keyType": "ssh-ed25519",
+					"comment": "alice@example",
+					"certificate": "ssh-ed25519-cert-v01@openssh.com AAAA… alice@example"
+				}
+			],
+			"invalid": [
+				null,
+				"ssh-ed25519 AAAA…",
+				{
+					"privateKey": null,
+					"publicKey": "",
+					"fingerprint": "",
+					"keyType": ""
+				},
+				{
+					"privateKey": 1,
+					"publicKey": "",
+					"fingerprint": "",
+					"keyType": "",
+					"comment": ""
+				},
+				{
+					"privateKey": null,
+					"publicKey": "",
+					"fingerprint": "",
+					"keyType": "",
+					"comment": "",
+					"certificate": null
+				},
+				{
+					"privateKey": null,
+					"publicKey": "",
+					"fingerprint": "",
+					"keyType": "",
+					"comment": "",
+					"extra": ""
+				}
+			]
+		},
+		{
+			"type": "passkey",
+			"valid": [
+				{
+					"credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+					"rpId": "bank.example",
+					"userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+					"userName": "alice@bank.example",
+					"userDisplayName": "Alice",
+					"privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgta9Rh2CviZoqLFqOUVuQipRiHrbD+xtIS2JNx3sucHuhRANCAAQpTkC5Xpf1jhJ+7ovcGicMAujpw5caDXEA9escV54i17+v+PSmn0lRo3DL8mUj9PKUTfRlYqe2Jsn6ZVBbIsdZ",
+					"algorithm": -7,
+					"signCount": 0,
+					"createdAt": "2026-12-11T10:00:00Z",
+					"discoverable": true
+				},
+				{
+					"credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+					"rpId": "bank.example",
+					"userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+					"userName": "",
+					"userDisplayName": "",
+					"privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgta9Rh2CviZoqLFqOUVuQipRiHrbD+xtIS2JNx3sucHuhRANCAAQpTkC5Xpf1jhJ+7ovcGicMAujpw5caDXEA9escV54i17+v+PSmn0lRo3DL8mUj9PKUTfRlYqe2Jsn6ZVBbIsdZ",
+					"algorithm": -7,
+					"signCount": 4294967295,
+					"createdAt": "2026-12-11T10:00:00.123+01:00",
+					"discoverable": false,
+					"laterWebAuthnKey": "kept"
+				}
+			],
+			"invalid": [
+				null,
+				{
+					"credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+					"rpId": "bank.example",
+					"userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+					"userName": "alice@bank.example",
+					"userDisplayName": "Alice",
+					"privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgta9Rh2CviZoqLFqOUVuQipRiHrbD+xtIS2JNx3sucHuhRANCAAQpTkC5Xpf1jhJ+7ovcGicMAujpw5caDXEA9escV54i17+v+PSmn0lRo3DL8mUj9PKUTfRlYqe2Jsn6ZVBbIsdZ",
+					"algorithm": -257,
+					"signCount": 0,
+					"createdAt": "2026-12-11T10:00:00Z",
+					"discoverable": true
+				},
+				{
+					"credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+					"rpId": "bank.example",
+					"userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+					"userName": "alice@bank.example",
+					"userDisplayName": "Alice",
+					"privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgta9Rh2CviZoqLFqOUVuQipRiHrbD+xtIS2JNx3sucHuhRANCAAQpTkC5Xpf1jhJ+7ovcGicMAujpw5caDXEA9escV54i17+v+PSmn0lRo3DL8mUj9PKUTfRlYqe2Jsn6ZVBbIsdZ",
+					"algorithm": -7,
+					"signCount": 4294967296,
+					"createdAt": "2026-12-11T10:00:00Z",
+					"discoverable": true
+				},
+				{
+					"credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+					"rpId": "bank.example",
+					"userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+					"userName": "alice@bank.example",
+					"userDisplayName": "Alice",
+					"privateKey": "not a key",
+					"algorithm": -7,
+					"signCount": 0,
+					"createdAt": "2026-12-11T10:00:00Z",
+					"discoverable": true
+				},
+				{
+					"credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+					"rpId": "bank.example",
+					"userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+					"userName": "alice@bank.example",
+					"userDisplayName": "Alice",
+					"privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgta9Rh2CviZoqLFqOUVuQipRiHrbD+xtIS2JNx3sucHuhRANCAAQpTkC5Xpf1jhJ+7ovcGicMAujpw5caDXEA9escV54i17+v+PSmn0lRo3DL8mUj9PKUTfRlYqe2Jsn6ZVBbIsdZ",
+					"algorithm": -7,
+					"signCount": 0,
+					"createdAt": "2026-12-11 10:00:00",
+					"discoverable": true
+				},
+				{
+					"credentialId": "r_rOr1ZhafnZ93oCDhosMA",
+					"rpId": "bank.example",
+					"userHandle": "Wa7VB9QYujydXHnzj75MLQ",
+					"userName": "alice@bank.example",
+					"userDisplayName": "Alice",
+					"privateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgta9Rh2CviZoqLFqOUVuQipRiHrbD+xtIS2JNx3sucHuhRANCAAQpTkC5Xpf1jhJ+7ovcGicMAujpw5caDXEA9escV54i17+v+PSmn0lRo3DL8mUj9PKUTfRlYqe2Jsn6ZVBbIsdZ",
+					"algorithm": -7,
+					"signCount": 0,
+					"createdAt": "2026-12-11T10:00:00Z"
+				}
+			]
+		},
+		{
+			"type": "file",
+			"valid": [null, "anything", 1, { "later": "client" }],
+			"invalid": []
+		}
+	]
+}
