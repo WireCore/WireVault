@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-object-injection -- the two locales of a fixed list */
 import { expect, it, vi } from 'vitest';
 import { biometry as ios } from './biometry.ios';
 
