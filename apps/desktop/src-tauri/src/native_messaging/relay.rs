@@ -5,6 +5,7 @@
 //! A frame longer than a request line ([`MAX_LINE`]) ends the relay.
 
 use std::io::{self, BufRead, Read, Write};
+use std::sync::{Arc, Condvar, Mutex};
 
 use desktop_ipc::{ErrorCode, MAX_LINE, Rejected, Response};
 
@@ -63,7 +64,8 @@ pub fn forward(frame: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
 /// synchronous, where a read still waiting holds up any write on the same
 /// handle. The browser's side is read on a thread of its own, so its end is
 /// seen also while an answer is awaited (`extension.lock` waits until the
-/// vault locks): then `on_end` runs (the host exits).
+/// vault locks): then `on_end` runs (the host exits), but only once every
+/// frame read before the end has gone out.
 pub fn relay(
     mut input: impl Read + Send + 'static,
     mut output: impl Write,
@@ -72,19 +74,33 @@ pub fn relay(
     on_end: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {
     let (frames, incoming) = std::sync::mpsc::channel();
+    // Frames read but not yet passed on: a request sent right before the
+    // browser closes the port still reaches the app.
+    let pending = Arc::new((Mutex::new(0usize), Condvar::new()));
+    let reader = Arc::clone(&pending);
     std::thread::spawn(move || {
         loop {
             match read_frame(&mut input) {
                 Ok(Some(frame)) => {
+                    *reader.0.lock().unwrap() += 1;
                     if frames.send(Ok(frame)).is_err() {
                         return;
                     }
                 }
-                Ok(None) => return on_end(),
+                Ok(None) => {
+                    let (count, passed) = &*reader;
+                    drop(passed.wait_while(count.lock().unwrap(), |n| *n > 0));
+                    return on_end();
+                }
                 Err(error) => return drop(frames.send(Err(error))),
             }
         }
     });
+    let passed_on = || {
+        let (count, passed) = &*pending;
+        *count.lock().unwrap() -= 1;
+        passed.notify_one();
+    };
     let mut line = Vec::new();
     while let Ok(frame) = incoming.recv() {
         let frame = frame?;
@@ -92,6 +108,7 @@ pub fn relay(
             Ok(request) => {
                 requests.write_all(&request)?;
                 requests.flush()?;
+                passed_on();
                 line.clear();
                 if answers.read_until(b'\n', &mut line)? == 0 {
                     // The app went away: the browser sees the port close.
@@ -99,7 +116,10 @@ pub fn relay(
                 }
                 write_frame(&mut output, line.trim_ascii_end())?;
             }
-            Err(refusal) => write_frame(&mut output, &refusal)?,
+            Err(refusal) => {
+                write_frame(&mut output, &refusal)?;
+                passed_on();
+            }
         }
     }
     Ok(())
@@ -400,6 +420,42 @@ mod tests {
         drop(browser);
         end.recv_timeout(Duration::from_secs(5))
             .expect("the end is seen while waiting");
+    }
+
+    #[test]
+    fn a_request_read_right_before_the_end_reaches_the_app_first() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let socket = Arc::new(Mutex::new(Vec::new()));
+        /// A slow app socket: the end would overtake the write.
+        struct Slow(Arc<Mutex<Vec<u8>>>);
+        impl Write for Slow {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(300));
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (ended, end) = channel();
+        let written = Arc::clone(&socket);
+        // The app never answers, as for `extension.lock`.
+        let (_app, answers) = channel::<Vec<u8>>();
+        let input = frame(&json!({ "v": 1, "id": 1, "op": "extension.lock" }));
+        let slow = Slow(Arc::clone(&socket));
+        std::thread::spawn(move || {
+            relay(
+                Cursor::new(input),
+                io::sink(),
+                io::BufReader::new(Pipe(answers, Vec::new())),
+                slow,
+                move || ended.send(written.lock().unwrap().len()).unwrap(),
+            )
+        });
+        let at_end = end.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(at_end > 0, "the host ended before the request went out");
     }
 
     #[test]
