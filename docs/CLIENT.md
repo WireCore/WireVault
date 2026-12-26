@@ -2798,7 +2798,10 @@ with `kind: 'cli'`, see [CLI sessions](#cli-sessions-5).
    Expired codes are deleted when a new one is created.
 3. The page sends the browser to the app's loopback listener with the code.
    The app calls `POST /api/v1/desktop/sessions` with `{ code, verifier }`, no
-   sign-in, at most 10 calls per minute and address (`429 RL`).
+   sign-in, at most 10 calls per minute and address (`429 RL`). The desktop
+   app makes this call in Rust, before the server's origin enters its
+   WebView's HTTP scope, and answers the waiting browser only after it (in
+   German or English after `Accept-Language`).
    `201 { token, sessionId, userId }`, once: `token` is
    `<session token>.<signature>`, the form better-auth's `bearer` plugin
    accepts in `Authorization: Bearer`.
@@ -3499,12 +3502,12 @@ Address: Linux `$XDG_RUNTIME_DIR/wirevault/ssh-agent.sock` (else
 Messages: a 4-byte big-endian length, then the body; at most 256 KiB, a longer
 one ends the connection.
 
-| Request                                                           | Answer                                                                             |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `REQUEST_IDENTITIES` (11)                                         | `IDENTITIES_ANSWER` (12): the offered keys, the item title as comment              |
-| `SIGN_REQUEST` (13), flags `RSA_SHA2_256` (2), `RSA_SHA2_512` (4) | `SIGN_RESPONSE` (14) after approval, else `FAILURE` (5)                            |
-| `EXTENSION` (27) `session-bind@openssh.com`                       | `SUCCESS` (6) if the host's signature over the session id verifies, else `FAILURE` |
-| anything else, or a malformed message                             | `FAILURE` (5)                                                                      |
+| Request                                                           | Answer                                                                                                                 |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `REQUEST_IDENTITIES` (11)                                         | `IDENTITIES_ANSWER` (12): the offered keys, the item title as comment                                                  |
+| `SIGN_REQUEST` (13), flags `RSA_SHA2_256` (2), `RSA_SHA2_512` (4) | `SIGN_RESPONSE` (14) after approval, else `FAILURE` (5)                                                                |
+| `EXTENSION` (27) `session-bind@openssh.com`                       | `SUCCESS` (6) if the host's signature over the session id verifies and the connection is not bound yet, else `FAILURE` |
+| anything else, or a malformed message                             | `FAILURE` (5)                                                                                                          |
 
 - **Offered keys:** `sshKey` fields with a private key, marked "Im SSH-Agent
   anbieten" per account and device (stored in the app, not in the item).
@@ -3512,9 +3515,12 @@ one ends the connection.
   public keys only; the WebView hands the private key over with the approval
   for one signature, and Rust zeroizes it afterwards.
 - **Host:** a verified `session-bind@openssh.com` binds the connection to the
-  host key's fingerprint (SHA-256, as `ssh-keygen -l`). A signature counts as
-  a login to that host only if its data is a user-auth request for that
-  session id.
+  host key's fingerprint (SHA-256, as `ssh-keygen -l`; for a host
+  certificate the certified key's, which also checks the signature). A
+  signature counts as a login to that host only if its data is a user-auth
+  request for that session id. A connection binds once (desktop app): a second
+  bind is `FAILURE`. Its `is_forwarding` reaches the dialog as `forwarded`
+  for every request of the connection (a forwarded agent, another machine).
 - **Approval** for every signature: a dialog with item, key fingerprint,
   program (name, process id and path from the socket's peer data) and host
   (fingerprint, plus the user's name for it). "Einmal"; "Bis zum Sperren"
@@ -3599,13 +3605,13 @@ ignored:
 
 Errors:
 
-| `error`       | When                                                                                                                                                                                                                                                                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `locked`      | `list` or `read` while the vault is locked or no account is connected: at once, without a dialog or the window coming forward. Poll `hello` and ask the user to unlock. Also when the vault locks while a request waits.                                                                         |
-| `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or the request outlived its unlock: another account was connected, or the vault locked and unlocked, while it waited or showed; then with `"reason": "account_changed"`, not the user's refusal. |
-| `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                                                                                                   |
-| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, an op's fields missing or of the wrong type, or an empty `purpose`.                                                                                                                                              |
-| `unsupported` | `v` is not 1 (also missing), an unknown `op`, a `passkey` field, or (after the approval) a `totp` field without a valid secret or a field type `read` does not hand out.                                                                                                                         |
+| `error`       | When                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `locked`      | `list` or `read` while the vault is locked or no account is connected: at once, without a dialog or the window coming forward. Poll `hello` and ask the user to unlock. Also when the vault locks while a request waits.                                                                                                                                                                                     |
+| `denied`      | "Ablehnen", no answer within 60 s, the turn did not come within 60 s, 16 requests wait already, or the request outlived its unlock: another account was connected, or the vault locked and unlocked, while it waited or showed; then with `"reason": "account_changed"`, not the user's refusal. `extension.pair` while the app's pairing slot is taken or after 5 within a minute: with `"reason": "busy"`. |
+| `not_found`   | No such item (or it is in the trash) or field.                                                                                                                                                                                                                                                                                                                                                               |
+| `bad_request` | Not JSON, not an object, no numeric `id` (then `id: null`), a line over 64 KiB, an op's fields missing or of the wrong type, or an empty `purpose`.                                                                                                                                                                                                                                                          |
+| `unsupported` | `v` is not 1 (also missing), an unknown `op`, a `passkey` field, or (after the approval) a `totp` field without a valid secret or a field type `read` does not hand out.                                                                                                                                                                                                                                     |
 
 Checked in this order: JSON object with `id`, then `v` and `op`, then the op's
 fields; then locked, then (for `read`) whether the field exists and is not a
@@ -3705,8 +3711,13 @@ state from `storage.session`, also when opened again.
 1. The extension makes an X25519 key pair and sends its public key, a label
    (Chrome, Edge, Firefox: its own claim) and its account.
 2. The app takes its one open pairing slot: at most one pairing is open
-   app-wide (until it ends or its connection closes) and at most 5 start per
-   minute; more are `denied`. It answers with its pairing key (an X25519 key
+   app-wide (until it ends, its connection closes or 3 minutes passed, when
+   its dialog ends too and its later steps are `denied`) and at most 5 start
+   per minute; more, also a second `extension.pair` on the connection of an
+   open one, are `denied` with `"reason": "busy"` (the extension:
+   `DESKTOP_BUSY`, "the app is already pairing"). A second start in the same
+   extension while its background pairs is refused there the same way and
+   leaves the running pairing's code alone. It answers with its pairing key (an X25519 key
    per account in the keyring: service `com.wirecore.wirevault`, account
    `extension-pair:<origin>:<userId>`, made on first use) and `commitment =
 SHA-256(nD)` for a fresh 32-byte nonce `nD`.

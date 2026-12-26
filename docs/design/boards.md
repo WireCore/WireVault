@@ -221,33 +221,38 @@ Weggelassen, bis es die Funktion gibt (keine neuen Funktionen in Phase 7):
 
 Sie bekommen die Gestaltung des nächstliegenden Boards (Task in Klammern):
 
-| Ansicht                                                                                                        | Nächstliegendes Board                                   |
-| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `/duplicates` → DuplicatesView                                                                                 | Sicherheit (6)                                          |
-| `/settings` → SessionList („Sitzungen“)                                                                        | Einstellungen (6)                                       |
-| `/settings` → SecurityMails                                                                                    | Einstellungen (6)                                       |
-| `/settings` → SiemWebhooks (Konto) und `/admin` → SiemWebhooks (Instanz)                                       | Einstellungen, Verwaltung (6)                           |
-| `/orgs/:orgId` → SiemWebhooks der Org                                                                          | Org-Richtlinien (7)                                     |
-| `/orgs/:orgId` → InvitationList (Karte „Offene Einladungen“ im Reiter Mitglieder)                              | Mitglied-einladen (7)                                   |
-| `/orgs/:orgId` → ServiceAccounts (Liste)                                                                       | Service-Token (7)                                       |
-| `/orgs/:orgId` → RecoveryNotice, MembershipRecovery                                                            | Recovery-pruefen (7)                                    |
-| `/` → BulkBar (Mehrfachauswahl, Phase 6)                                                                       | Main (3)                                                |
-| `/` → Filter nach Typ und Tag, Sortierung                                                                      | Main: „Filtern nach Typ und Tag“, „Zuletzt genutzt“ (3) |
-| `/items/:id` → WifiQr (WLAN mit QR)                                                                            | Notiz, Karte (4)                                        |
-| `/items/:id` → SshCertificateStatus, Typen `server`, `database`, `certificate`, `kubeconfig`, `sshCertificate` | Tresor-SSH, API-Zugang (4)                              |
-| `/items/:id` → AttachmentList                                                                                  | Main (Anhang im Detail) (4)                             |
-| `/` → RecoveryBanner (App.vue)                                                                                 | Gesperrte-Daten (2)                                     |
-| Extension-Popup → VaultView, Details eines Eintrags                                                            | X-Treffer (9)                                           |
-| Extension-Popup → Zustand „Sitzung beendet“ (App.vue expired) und Verbinden-Formular                           | X-Gesperrt (9)                                          |
-| Extension-Inline-Menü → Generator-, Hinweis- und „Klick abgelehnt“-Karte (InlineMenu.vue)                      | X-Feld (9)                                              |
-| Extension-Passkey-Dialog → Anmelden (ein oder mehrere Passkeys) und „Passkey existiert bereits“                | X-Passkey (9)                                           |
-| Extension-Speichern-Dialog → „Passwort aktualisieren?“ (Variante update)                                       | X-Speichern (9)                                         |
-| Desktop `/settings` → AutoLockSection, BiometricSection, ServerSection, TraySection                            | Desktop-Integration (8)                                 |
-| Extension Popup → Einstellungen, Verbinden ohne Desktop-App                                                    | X-Seitenzugriff (9)                                     |
-| `/orgs/:orgId` → ProvisionerSettings: Rückfrage „Schließen ohne zu kopieren?“ des Einrichtungs-Dialogs         | Provisioner (7)                                         |
-| Teilen-Dialoge (Tresor, Eintrag): Meldung „Zugriff entfernt, Abgleich fehlgeschlagen“                          | Tresor-teilen, Eintrag-teilen (5)                       |
-| Desktop → AgentApproval: Zeile „Zertifikat: mit Zertifikat“                                                    | Desktop-SSH-Freigabe (8)                                |
-| `/health` → Hinweis „Lange nicht geändert“ zählt ab der letzten Passwortänderung (Text)                        | Sicherheit (6)                                          |
+| Ansicht                                                                                                                                       | Nächstliegendes Board                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `/duplicates` → DuplicatesView                                                                                                                | Sicherheit (6)                                          |
+| `/settings` → SessionList („Sitzungen“)                                                                                                       | Einstellungen (6)                                       |
+| `/settings` → SecurityMails                                                                                                                   | Einstellungen (6)                                       |
+| `/settings` → SiemWebhooks (Konto) und `/admin` → SiemWebhooks (Instanz)                                                                      | Einstellungen, Verwaltung (6)                           |
+| `/orgs/:orgId` → SiemWebhooks der Org                                                                                                         | Org-Richtlinien (7)                                     |
+| `/orgs/:orgId` → InvitationList (Karte „Offene Einladungen“ im Reiter Mitglieder)                                                             | Mitglied-einladen (7)                                   |
+| `/orgs/:orgId` → ServiceAccounts (Liste)                                                                                                      | Service-Token (7)                                       |
+| `/orgs/:orgId` → RecoveryNotice, MembershipRecovery                                                                                           | Recovery-pruefen (7)                                    |
+| `/` → BulkBar (Mehrfachauswahl, Phase 6)                                                                                                      | Main (3)                                                |
+| `/` → Filter nach Typ und Tag, Sortierung                                                                                                     | Main: „Filtern nach Typ und Tag“, „Zuletzt genutzt“ (3) |
+| `/items/:id` → WifiQr (WLAN mit QR)                                                                                                           | Notiz, Karte (4)                                        |
+| `/items/:id` → SshCertificateStatus, Typen `server`, `database`, `certificate`, `kubeconfig`, `sshCertificate`                                | Tresor-SSH, API-Zugang (4)                              |
+| `/items/:id` → AttachmentList                                                                                                                 | Main (Anhang im Detail) (4)                             |
+| `/` → RecoveryBanner (App.vue)                                                                                                                | Gesperrte-Daten (2)                                     |
+| Extension-Popup → VaultView, Details eines Eintrags                                                                                           | X-Treffer (9)                                           |
+| Extension-Popup → Zustand „Sitzung beendet“ (App.vue expired) und Verbinden-Formular                                                          | X-Gesperrt (9)                                          |
+| Extension-Inline-Menü → Generator-, Hinweis- und „Klick abgelehnt“-Karte (InlineMenu.vue)                                                     | X-Feld (9)                                              |
+| Extension-Passkey-Dialog → Anmelden (ein oder mehrere Passkeys) und „Passkey existiert bereits“                                               | X-Passkey (9)                                           |
+| Extension-Speichern-Dialog → „Passwort aktualisieren?“ (Variante update)                                                                      | X-Speichern (9)                                         |
+| Desktop `/settings` → AutoLockSection, BiometricSection, ServerSection, TraySection                                                           | Desktop-Integration (8)                                 |
+| Extension Popup → Einstellungen, Verbinden ohne Desktop-App                                                                                   | X-Seitenzugriff (9)                                     |
+| `/orgs/:orgId` → ProvisionerSettings: Rückfrage „Schließen ohne zu kopieren?“ des Einrichtungs-Dialogs                                        | Provisioner (7)                                         |
+| Teilen-Dialoge (Tresor, Eintrag): Meldung „Zugriff entfernt, Abgleich fehlgeschlagen“                                                         | Tresor-teilen, Eintrag-teilen (5)                       |
+| Desktop → AgentApproval: Zeile „Zertifikat: mit Zertifikat“                                                                                   | Desktop-SSH-Freigabe (8)                                |
+| `/health` → Hinweis „Lange nicht geändert“ zählt ab der letzten Passwortänderung (Text)                                                       | Sicherheit (6)                                          |
+| Desktop → AgentApproval: Zeile „Weiterleitung: über einen weitergeleiteten Agent (ssh -A) …“                                                  | Desktop-SSH-Freigabe (Aufräumen 2, T9)                  |
+| Desktop → PendingChanges: „Der Server hat die Änderung gerade nicht angenommen.“ mit „Erneut versuchen“                                       | Desktop-Offline (Aufräumen 2, T9)                       |
+| Desktop → HelloUnlock: Hinweis „Die gespeicherten Daten für Windows Hello waren beschädigt …“                                                 | Desktop-Entsperren (Aufräumen 2, T9)                    |
+| Desktop → Rückrufseite im Browser nach dem Verbinden (Deutsch/Englisch nach dem Browser): „Desktop-App verbunden“, „Verbinden fehlgeschlagen“ | Desktop-Verbinden (Aufräumen 2, T9)                     |
+| Extension-Popup → DesktopPairing: „Die Desktop-App koppelt gerade schon. …“ (DESKTOP_BUSY)                                                    | X-Seitenzugriff (Aufräumen 2, T9)                       |
 
 Screenshots dieser Ansichten (kein Board zum Vergleichen, Hell und Dunkel, `design:shots`):
 `Datenbank-neu/-detail`, `WLAN-neu/-detail` (mit QR), `Zertifikat-neu/-detail`,

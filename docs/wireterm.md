@@ -156,7 +156,7 @@ Cache the `list` result in memory for the session if you resolve many
 references, and drop it when the vault locks or the account changes. Do not
 persist it: item titles are not secret values but are private.
 
-A field of type `totp` gives its current six-digit code, an `sshKey` field its
+A field of type `totp` gives its current code (as many digits as the item sets, 6 to 8), an `sshKey` field its
 public key only, a `passkey` is never handed out (`unsupported`). For an SSH
 login use the agent below, not the private key.
 
