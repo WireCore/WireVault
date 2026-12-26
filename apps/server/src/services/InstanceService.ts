@@ -4,6 +4,7 @@ import prisma from 'database';
 import type { Prisma } from '../generated/prisma/client';
 import {
 	AUTH_MODE,
+	PUBLIC_URL,
 	REGISTRATION,
 	SMTP_HOST,
 	WIRECLOUD_APP_URL,
@@ -40,6 +41,10 @@ const versions = {
 	minMobileVersion: '0.1.0',
 };
 
+// The address browsers and phones reach the instance at (behind a proxy not
+// the one a request came in on): the web app's QR code for the mobile app.
+const publicUrl = PUBLIC_URL?.replace(/\/+$/, '') || undefined;
+
 /// `GET /api/v1/instance`: `setup` while there is no account yet. In
 /// `wirecloud` mode accounts come from WireCloud: no registration here, and
 /// the second factor is WireCloud's business.
@@ -57,6 +62,7 @@ export async function describe() {
 			require2fa: false,
 			attachmentMaxFileBytes,
 			sendMaxFileBytes,
+			publicUrl,
 			...versions,
 		};
 	}
@@ -68,6 +74,7 @@ export async function describe() {
 		require2fa: await isRequired(),
 		attachmentMaxFileBytes,
 		sendMaxFileBytes,
+		publicUrl,
 		...versions,
 	};
 }
