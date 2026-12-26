@@ -4,9 +4,11 @@ import { assertE2eDatabase, query } from './database';
 import {
 	ADMIN,
 	MASTER_PASSWORD,
+	newItem,
 	newMails,
 	quietStart,
 	readCodesAndContinue,
+	save,
 	setMasterPassword,
 	startMailServer,
 	submitCredentials,
@@ -20,6 +22,8 @@ import {
 // as Edge on Windows from 203.0.113.5, both new for the account. The
 // emergency access mails are checked in emergency.spec.ts.
 const MAIL_SERVER = 'http://localhost:8090';
+const ITEM = 'Security-Mail-Item-Marker';
+const ITEM_USER = 'security-mail-user-marker';
 const EDGE_ON_WINDOWS =
 	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0';
 
@@ -47,6 +51,9 @@ test('a sign-in from a new device and network mails the owner where from, withou
 	await submitCredentials(page, ADMIN, 'Create account');
 	await setMasterPassword(page, MASTER_PASSWORD);
 	await readCodesAndContinue(page);
+	await newItem(page, 'login', ITEM);
+	await page.getByTestId('value-username').fill(ITEM_USER);
+	await save(page);
 	// The server with mail lets only verified addresses sign in.
 	await query('UPDATE User SET emailVerified = 1 WHERE email = ?', [ADMIN]);
 
@@ -76,5 +83,6 @@ test('a sign-in from a new device and network mails the owner where from, withou
 	const [mail] = await newMails(seen);
 	expect(mail.html).toContain('Device: Edge, Windows');
 	expect(mail.html).toContain('Network: 203.0.113.0/24');
-	expect(mail.html).not.toContain(MASTER_PASSWORD);
+	expect(mail.html).not.toContain(ITEM);
+	expect(mail.html).not.toContain(ITEM_USER);
 });
