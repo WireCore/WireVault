@@ -683,6 +683,15 @@ test('the session sees only the vaults granted to it and writes nothing (SA-RO),
 	).toEqual([401, 'A-NA']);
 });
 
+test('its session as a cookie gets nothing from /get-session (PV-SVC)', async () => {
+	const sa = await signedIn();
+	const name = owner.cookie.match(/([^\s;=]*session_token)=/)![1];
+	const response = await call('GET', '/api/auth/get-session', {
+		headers: { cookie: `${name}=${sa.session}` },
+	});
+	expect(codeOf(response)).toEqual([403, 'PV-SVC']);
+});
+
 test('a token of another org sees nothing of this one', async () => {
 	const other = await account('other');
 	const otherOrg = await createOrg(other);

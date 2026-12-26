@@ -728,6 +728,10 @@ test('/get-session and the other /api/auth paths end a session older than 12 hou
 	expect(session.statusCode).toBe(200);
 	expect(session.json()).toBeNull();
 	expect(await prisma.session.count()).toBe(0);
+	// The browser drops the cookie, too.
+	expect(String(session.headers['set-cookie'])).toMatch(
+		/session_token=;[^,]*Max-Age=0/
+	);
 
 	const second = await signIn({ sub: 'ann', wc: contract(company('c1')) });
 	await prisma.session.updateMany({ data: { createdAt: old } });
@@ -791,6 +795,36 @@ test('an unexpected error in the sign-in leaves no session, new account or ref',
 	).toBe(500);
 	expect(await prisma.session.count()).toBe(0);
 	expect(await userBySub('ann')).not.toBeNull();
+});
+
+test('a ref to a deleted account is dropped at the next sign-in, with an audit event', async () => {
+	await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	const gone = (await userBySub('ann'))!.id;
+	await prisma.user.delete({ where: { id: gone } });
+
+	const again = await signIn({ sub: 'ann', wc: contract(company('c1')) });
+	expect(hasSession(again.cookie)).toBe(true);
+	expect((await userBySub('ann'))!.id).not.toBe(gone);
+	expect(
+		await prisma.auditEvent.findMany({
+			where: { action: 'wirecloud.ref.drop' },
+			select: {
+				orgId: true,
+				actorUserId: true,
+				targetType: true,
+				targetId: true,
+				data: true,
+			},
+		})
+	).toEqual([
+		{
+			orgId: null,
+			actorUserId: null,
+			targetType: 'user',
+			targetId: gone,
+			data: { externalId: 'ann', source: 'wirecloud' },
+		},
+	]);
 });
 
 test('the end-session form carries the last ID token and the client id', async () => {
