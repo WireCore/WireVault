@@ -65,7 +65,10 @@ off and says so in the settings.
 2. "Im Browser verbinden" opens the web app's page `/connect-desktop` in your
    browser. Sign in there if needed (also through WireCloud), then click
    "Desktop-App verbinden". The page sends your browser back to the app on
-   `127.0.0.1`; the app waits at most 5 minutes.
+   `127.0.0.1`; the app waits at most 5 minutes. The app exchanges what the
+   browser brings for its own session and only then tells the browser
+   (in German or English, after the browser's language) whether it worked;
+   only then may the app's window talk to that server.
 3. Unlock with your master password.
 
 The app keeps its session token in the system's keyring (Windows Credential
@@ -77,11 +80,18 @@ Changing the master password, the account key, recovery codes, two-factor
 sign-in, passkeys and sessions happens in the web app (Einstellungen, "Konto
 in der Web-App verwalten"). "Trennen" ends the app's session and deletes what
 the app stored for that account on this device; edits that have not reached
-the server yet are lost after a question.
+the server yet are lost after a question. A server that does not answer holds
+"Trennen" up for at most 5 seconds; the session then ends when it expires.
+The server stays reachable for the app's window until the app quits (Tauri
+cannot take a granted address back).
 
 Offline, the app opens and edits the last copy of your vault; edits wait,
 encrypted, and are sent in order once the server answers again. Conflicting
-edits are merged field by field.
+edits are merged field by field; the note naming the fields that collided
+stays, also across a restart, until you click "Verstanden". An edit the
+server refuses for good offers "Verwerfen"; one it did not take just now (it
+was busy or failing) offers "Erneut versuchen". An edit of an item whose
+creation the server refused goes out as a new item.
 
 ### Settings
 
@@ -100,7 +110,10 @@ system's light or dark mode.
   App"). On Windows the system's idle time counts, elsewhere use of the app.
 - Locks at once when the system locks or sleeps (Windows; Linux with logind),
   except with "Erst beim Beenden der App": then neither locks it, only quitting
-  the app or "Sperren" does.
+  the app or "Sperren" does. On Linux the app delays the sleep (a logind
+  delay inhibitor) until the vault is locked, at most 4 seconds.
+- Unlocking starts the idle time anew: a lock that was still on its way when
+  you unlocked does not lock again.
 - Copied secrets leave the clipboard after 30 seconds.
 - While the SSH agent, the desktop integration or the extension switch is on,
   closing the window keeps the app in the tray ("Öffnen", "Sperren",
@@ -162,7 +175,11 @@ Check: `ssh-add -L` lists the offered public keys.
 
 Every signature asks first. The dialog shows the key, its fingerprint, the
 program (name, process id, path) and, for an `ssh` login, the server's host
-key fingerprint (with the name you gave it under "Host-Namen"). Answers:
+key fingerprint (with the name you gave it under "Host-Namen"; for a server
+with a host certificate, the fingerprint of the key it certifies). A request
+through a forwarded agent (`ssh -A`) says so ("Weiterleitung"): it comes from
+the machine you forwarded the agent to. A connection names its host once; a
+second `session-bind` on it is refused. Answers:
 
 - "Einmal": this signature.
 - "Bis zum Sperren": this key, for any host, until the vault locks.
@@ -173,7 +190,9 @@ key fingerprint (with the name you gave it under "Host-Namen"). Answers:
   turn.
 - "Ablehnen", or no answer within 60 seconds: refused.
 
-Requests wait for one dialog at a time. While the vault is locked, a list or
+Requests wait for one dialog at a time, together with the desktop
+integration's and the extension's: the app never shows two approval dialogs
+at once. While the vault is locked, a list or
 signature request brings the window forward to unlock and waits at most 60
 seconds; then the list is empty and the signature refused.
 
@@ -198,8 +217,9 @@ request type until the vault locks; for `read` only fields of the same item)
 or "Ablehnen". A `read` from the CLI's MCP server (`wirevault mcp`, for an
 AI assistant) asks every time: it offers no "Bis zum Sperren", and no earlier
 grant answers it. A passkey's private key is never handed out; an SSH key field
-gives its public key only, a TOTP field its current six-digit code, never its
-secret. The protocol (JSON lines, at most 64 KiB per request) is in
+gives its public key only, a TOTP field its current code (with as many digits
+as the item sets, 6 to 8), never its secret. A field type this version does
+not know is never handed out. The protocol (JSON lines, at most 64 KiB per request) is in
 [CLIENT.md](CLIENT.md#desktop-socket); the crate `crates/desktop-ipc` has the
 types and a test client (embedding the client in WireTerm:
 [wireterm.md](wireterm.md)):
@@ -223,6 +243,10 @@ it finds; it needs the system's keyring.
 3. App and extension show the same six-digit code. Compare it and click
    "Koppeln" in the app.
 
+One pairing runs at a time, at most five start per minute, and one ends
+after 3 minutes at the latest. Another start meanwhile says the app is
+already pairing ("Die Desktop-App koppelt gerade schon").
+
 When the extension is locked it asks the app. "Jedes Mal fragen" (the
 default) shows a dialog each time; "Gekoppelter Extension vertrauen" unlocks
 a paired extension without asking while the app is unlocked (then a program
@@ -243,15 +267,19 @@ once and then for Windows Hello. The app then keeps your account key
 encrypted with a key that only Windows Hello can use, in its local app data
 folder. The unlock page then offers "Mit Windows Hello entsperren".
 
-It switches itself off (and you unlock with the master password) after a
-change of the master password or account key, after three failed attempts,
-when the Windows Hello key is gone, and when you disconnect the account.
-Canceling the Windows Hello prompt does not count as a failure.
+Switching it on checks the master password without unlocking the vault
+again. It switches itself off (and you unlock with the master password) after
+a change of the master password or account key, after three failed attempts,
+when the Windows Hello key is gone, when its stored file is damaged (the
+unlock page says so; set it up again in the settings), and when you
+disconnect the account. Canceling the Windows Hello prompt does not count as
+a failure. The file is written to disk before it replaces the old one.
 
 ## Where the app keeps data
 
 - Session token and pairing key: the system's keyring.
-- Offline copy, waiting edits, agent and socket settings, pairings: the
+- Offline copy, waiting edits and their merge notes, agent and socket
+  settings, pairings: the
   WebView's storage in the app's data folder, per server and account (the
   on/off switches per device).
 - Windows Hello wrap: `%LOCALAPPDATA%\com.wirecore.wirevault\biometric\`.
