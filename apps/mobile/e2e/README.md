@@ -30,6 +30,12 @@ command-line file (kept aside meanwhile) and debug app. WSL's interop drops
 adb calls at times (`UtilAcceptVsock … accept4 failed`), so these calls are
 tried up to five times and each setting is read back; every step of the
 restore runs even when one before failed, and a failed one fails the run.
+These helpers live in `settings.sh`; `restore.test.sh` checks them without an
+emulator (a fake adb, and `adb=false` for one that never answers):
+
+```bash
+docker exec -w /workspace wirevault_mobile_dev sh apps/mobile/e2e/restore.test.sh
+```
 
 Once per database: the mobile dev server on port 8088 (database
 `wirevault_mobile`, migrated with `npx prisma migrate deploy` in
