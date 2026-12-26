@@ -46,6 +46,8 @@ use zeroize::Zeroizing;
 pub const VERSION: u64 = 1;
 /// The `reason` beside `denied` for [`ErrorCode::AccountChanged`].
 const ACCOUNT_CHANGED: &str = "account_changed";
+/// The `reason` beside `denied` for [`ErrorCode::Busy`].
+const BUSY: &str = "busy";
 /// The longest request line, without its `\n`.
 pub const MAX_LINE: usize = 64 * 1024;
 
@@ -64,6 +66,11 @@ pub enum ErrorCode {
     /// older clients read it as `denied`).
     #[serde(skip)]
     AccountChanged,
+    /// `extension.pair` while another pairing is open or after five within
+    /// a minute: try again later, not the user's refusal. On the wire
+    /// `denied` with `"reason": "busy"` (older clients read it as `denied`).
+    #[serde(skip)]
+    Busy,
     /// No such item or field.
     NotFound,
     /// Not JSON, no `id`, a line over [`MAX_LINE`], or an op's fields
@@ -298,6 +305,7 @@ impl Response {
         }
         let (error, reason) = match self.result.as_ref().err() {
             Some(ErrorCode::AccountChanged) => (Some(ErrorCode::Denied), Some(ACCOUNT_CHANGED)),
+            Some(ErrorCode::Busy) => (Some(ErrorCode::Denied), Some(BUSY)),
             error => (error.copied(), None),
         };
         line(&Wire {
@@ -324,6 +332,9 @@ impl Response {
             (true, None) => Ok(Reply::deserialize(value)?),
             (false, Some(ErrorCode::Denied)) if head.reason.as_deref() == Some(ACCOUNT_CHANGED) => {
                 Err(ErrorCode::AccountChanged)
+            }
+            (false, Some(ErrorCode::Denied)) if head.reason.as_deref() == Some(BUSY) => {
+                Err(ErrorCode::Busy)
             }
             (false, Some(error)) => Err(error),
             _ => return Err(serde_json::Error::custom("neither a reply nor an error")),
@@ -673,6 +684,18 @@ mod tests {
             serde_json::json!({ "v": 1, "id": 3, "ok": false, "error": "denied", "reason": "account_changed" })
         );
         assert_eq!(Response::decode(&line).unwrap(), response);
+        // A pairing slot taken: `denied` with its reason too.
+        let response = Response {
+            id: Some(4),
+            result: Err(ErrorCode::Busy),
+        };
+        let line = response.encode();
+        assert_eq!(
+            json(&line),
+            serde_json::json!({ "v": 1, "id": 4, "ok": false, "error": "denied", "reason": "busy" })
+        );
+        assert_eq!(Response::decode(&line).unwrap(), response);
+        assert!(serde_json::from_str::<ErrorCode>(r#""busy""#).is_err());
         let other = br#"{"v":1,"id":3,"ok":false,"error":"denied","reason":"later"}"#;
         assert_eq!(
             Response::decode(other).unwrap().result,

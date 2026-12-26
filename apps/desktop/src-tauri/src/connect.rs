@@ -2,14 +2,15 @@
 //! PKCE after RFC 7636; the pattern of WireTerm's `cloud/wirecloud.rs`):
 //!
 //! 1. `connect_start` checks the address, opens a listener on `127.0.0.1`
-//!    with a free port, makes a `verifier`, its `challenge` and a `state`,
-//!    allows the server's origin in the HTTP scope and opens the system
-//!    browser on `<server>/connect-desktop`.
+//!    with a free port, makes a `verifier`, its `challenge` and a `state`
+//!    and opens the system browser on `<server>/connect-desktop`.
 //! 2. After the click there, the page sends the browser to
 //!    `http://127.0.0.1:<port>/callback?code=…&state=…`. `connect_wait` takes
-//!    exactly one such request and hands code and verifier to the frontend,
-//!    which exchanges them for the app's session (`POST
-//!    /api/v1/desktop/sessions`).
+//!    exactly one such request, exchanges code and verifier for the app's
+//!    session (`POST /api/v1/desktop/sessions`, here in Rust) and hands the
+//!    session to the frontend. Only then does the server's origin enter the
+//!    WebView's HTTP scope, and only then does the browser's page say
+//!    whether it worked, in the browser's language (German or English).
 //!
 //! The listener takes only `GET /callback` with `Host: 127.0.0.1:<port>` and
 //! the right `state`; anything else gets a rejection and changes nothing. It
@@ -41,6 +42,9 @@ const CALLBACK_PATH: &str = "/callback";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// A browser sends its request at once; a slower connection only holds up.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// The exchange of the code for the session, with the browser's page
+/// waiting for it.
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Connections served at once; one more is dropped at once. Foreign
 /// requests never end the wait, only a valid callback does.
 const MAX_CONNECTIONS: usize = 8;
@@ -246,14 +250,15 @@ impl Listener {
         self.port
     }
 
-    /// Waits for the callback and returns its code. Takes exactly one
-    /// matching request; the listener closes when this returns.
+    /// Waits for the callback and returns it, its page still to come
+    /// ([`Arrived::answer`]). Takes exactly one matching request; the
+    /// listener closes when this returns.
     pub async fn wait(
         self,
         state: &str,
         timeout: Duration,
         cancel: &Notify,
-    ) -> Result<String, Failure> {
+    ) -> Result<Arrived, Failure> {
         let deadline = tokio::time::Instant::now() + timeout;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
@@ -276,19 +281,98 @@ impl Listener {
                     _ => {}
                 },
                 // `tx` lives here, so `recv` never ends with `None`.
-                // Anything but a code changes nothing.
-                Some(outcome) = rx.recv() => if let Some(Ok(code)) = outcome {
-                    return Ok(code);
+                // Anything but a callback changes nothing.
+                Some(outcome) = rx.recv() => if let Some(arrived) = outcome {
+                    return Ok(arrived);
                 },
             }
         }
     }
 }
 
+/// The browser's language for the page: German if it puts German first,
+/// else English.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    German,
+    English,
+}
+
+impl Language {
+    /// From the request head's `Accept-Language`.
+    pub fn of(head: &str) -> Self {
+        let first = head
+            .split("\r\n")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("accept-language")
+                    .then(|| {
+                        value
+                            .split(',')
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .to_ascii_lowercase()
+                    })
+            });
+        match first {
+            Some(tag) if tag == "de" || tag.starts_with("de-") || tag.starts_with("de;") => {
+                Self::German
+            }
+            _ => Self::English,
+        }
+    }
+
+    fn pick(self, german: &'static str, english: &'static str) -> &'static str {
+        match self {
+            Self::German => german,
+            Self::English => english,
+        }
+    }
+}
+
+/// A callback that matched, its browser waiting for the page.
+pub struct Arrived {
+    pub code: String,
+    stream: TcpStream,
+    language: Language,
+}
+
+impl Arrived {
+    /// The browser's page: connected, or that it did not work.
+    pub async fn answer(mut self, connected: bool) {
+        let lang = self.language;
+        let body = if connected {
+            page(
+                lang,
+                lang.pick("Desktop-App verbunden", "Desktop app connected"),
+                lang.pick(
+                    "Du kannst dieses Fenster schließen und zur WireVault-App zurückkehren.",
+                    "You can close this window and return to the WireVault app.",
+                ),
+            )
+        } else {
+            page(
+                lang,
+                lang.pick("Verbinden fehlgeschlagen", "Connecting failed"),
+                lang.pick(
+                    "Die Desktop-App konnte sich nicht verbinden. Schau in der App nach und versuch es noch einmal.",
+                    "The desktop app could not connect. Check the app and try again.",
+                ),
+            )
+        };
+        respond(&mut self.stream, "200 OK", &body).await;
+    }
+}
+
 /// The page the browser shows; nothing in it comes from the request.
-fn page(heading: &str, text: &str) -> String {
+fn page(lang: Language, heading: &str, text: &str) -> String {
+    let tag = lang.pick("de", "en");
     format!(
-        "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">\
+        "<!doctype html><html lang=\"{tag}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>WireVault</title><style>body{{font-family:system-ui,sans-serif;\
          max-width:28rem;margin:4rem auto;padding:0 1rem;line-height:1.5}}</style>\
@@ -296,31 +380,48 @@ fn page(heading: &str, text: &str) -> String {
     )
 }
 
-/// Reads one request, answers it and says what it was; `None` if no request
-/// came.
-async fn serve(mut stream: TcpStream, port: u16, state: &str) -> Option<Result<String, Rejection>> {
+/// Reads one request: a matching callback comes back unanswered (its page
+/// waits for the exchange), anything else is answered with its rejection
+/// here; `None` if no callback came.
+async fn serve(mut stream: TcpStream, port: u16, state: &str) -> Option<Arrived> {
     let head = tokio::time::timeout(REQUEST_TIMEOUT, read_head(&mut stream))
         .await
         .ok()??;
-    let outcome = parse_callback(&head, port, state);
-    let (status, body) = match outcome {
-        Ok(_) => (
-            "200 OK",
-            page(
-                "Desktop-App verbunden",
-                "Du kannst dieses Fenster schließen und zur WireVault-App zurückkehren.",
-            ),
+    let lang = Language::of(&head);
+    let (status, body) = match parse_callback(&head, port, state) {
+        Ok(code) => {
+            return Some(Arrived {
+                code,
+                stream,
+                language: lang,
+            });
+        }
+        Err(Rejection::Path) => (
+            "404 Not Found",
+            page(lang, lang.pick("Nicht gefunden", "Not found"), ""),
         ),
-        Err(Rejection::Path) => ("404 Not Found", page("Nicht gefunden", "")),
-        Err(Rejection::Method) => ("405 Method Not Allowed", page("Nicht erlaubt", "")),
+        Err(Rejection::Method) => (
+            "405 Method Not Allowed",
+            page(lang, lang.pick("Nicht erlaubt", "Not allowed"), ""),
+        ),
         Err(_) => (
             "400 Bad Request",
             page(
-                "Ungültige Anfrage",
-                "Diese Anfrage gehört zu keinem Verbinden der Desktop-App.",
+                lang,
+                lang.pick("Ungültige Anfrage", "Invalid request"),
+                lang.pick(
+                    "Diese Anfrage gehört zu keinem Verbinden der Desktop-App.",
+                    "This request belongs to no connect of the desktop app.",
+                ),
             ),
         ),
     };
+    respond(&mut stream, status, &body).await;
+    None
+}
+
+/// Writes the response and closes.
+async fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
          Content-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
@@ -331,7 +432,6 @@ async fn serve(mut stream: TcpStream, port: u16, state: &str) -> Option<Result<S
     );
     let _ = stream.write_all(response.as_bytes()).await;
     let _ = stream.shutdown().await;
-    Some(outcome)
 }
 
 /// Reads up to the end of the headers, at most [`MAX_REQUEST`] bytes.
@@ -351,6 +451,64 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
             return None;
         }
     }
+}
+
+// ---- The exchange -----------------------------------------------------------
+
+/// The app's session, as the server creates it.
+#[derive(Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    token: String,
+    session_id: String,
+    user_id: String,
+}
+
+/// Exchanges the callback's code and the verifier for the app's session at
+/// `server`, the session named by `agent` (the app's user agent). Errors:
+/// the server's code (`DC-CODE` for a used, expired or unknown code), `io`
+/// (no answer), `failed`.
+pub async fn exchange(
+    server: &str,
+    code: &str,
+    verifier: &str,
+    agent: &str,
+) -> Result<Session, String> {
+    use tauri_plugin_http::reqwest;
+    let body = serde_json::json!({ "code": code, "verifier": verifier });
+    let response = reqwest::Client::builder()
+        .timeout(EXCHANGE_TIMEOUT)
+        // The session goes to this origin only.
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "failed")?
+        .post(format!("{server}/api/v1/desktop/sessions"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(reqwest::header::USER_AGENT, agent)
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|_| "io")?;
+    let status = response.status();
+    let bytes = response.bytes().await.map_err(|_| "io")?;
+    if status.is_success() {
+        return serde_json::from_slice(&bytes).map_err(|_| "failed".into());
+    }
+    #[derive(serde::Deserialize)]
+    struct Refusal {
+        code: String,
+    }
+    Err(serde_json::from_slice::<Refusal>(&bytes)
+        .ok()
+        .map(|r| r.code)
+        // Only a code of the server's form: the frontend shows its text.
+        .filter(|c| {
+            !c.is_empty()
+                && c.len() <= 32
+                && c.bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        })
+        .unwrap_or_else(|| "failed".into()))
 }
 
 // ---- Commands ---------------------------------------------------------------
@@ -388,7 +546,8 @@ struct Allow {
     url: String,
 }
 
-/// Lets the WebView's HTTP plugin reach exactly this origin. The static
+/// Lets the WebView's HTTP plugin reach exactly this origin, once the app
+/// has a session there (a stored token, a successful exchange). The static
 /// capability allows no URL; runtime capabilities only add, so an origin
 /// stays allowed until the app quits.
 fn allow(app: &AppHandle, connection: &Connection, server: &str) -> Result<(), String> {
@@ -422,7 +581,6 @@ pub async fn connect_start(
     let listener = Listener::bind().await.map_err(|f| f.name())?;
     let (verifier, challenge) = new_pkce()?;
     let state = random(32)?;
-    allow(&app, &connection, &server.server)?;
     app.opener()
         .open_url(
             connect_url(&server.server, listener.port(), &state, &challenge),
@@ -443,26 +601,32 @@ pub async fn connect_start(
     Ok(server)
 }
 
-#[derive(Serialize)]
-pub struct Callback {
-    code: String,
-    verifier: String,
-}
-
-/// Waits for the web app's callback: the code and the verifier to exchange.
+/// Waits for the web app's callback and exchanges its code for the app's
+/// session, named by `agent`; then the origin enters the HTTP scope and the
+/// browser's page says it worked (else that it did not).
 #[tauri::command]
-pub async fn connect_wait(connection: State<'_, Connection>) -> Result<Callback, String> {
+pub async fn connect_wait(
+    app: AppHandle,
+    connection: State<'_, Connection>,
+    agent: String,
+) -> Result<Session, String> {
     let pending = lock(&connection.pending).take().ok_or("not_started")?;
-    let code = pending
+    let arrived = pending
         .listener
         .wait(&pending.state, CONNECT_TIMEOUT, &pending.cancel)
         .await
         .map_err(|f| f.name())?;
-    *lock(&connection.server) = Some(pending.server);
-    Ok(Callback {
-        code,
-        verifier: pending.verifier,
-    })
+    let session = exchange(&pending.server, &arrived.code, &pending.verifier, &agent)
+        .await
+        .and_then(|session| {
+            allow(&app, &connection, &pending.server)?;
+            Ok(session)
+        });
+    arrived.answer(session.is_ok()).await;
+    if session.is_ok() {
+        *lock(&connection.server) = Some(pending.server);
+    }
+    session
 }
 
 /// Ends a connect in progress; its `connect_wait` gives `cancelled`.
@@ -827,7 +991,199 @@ mod tests {
         );
     }
 
-    async fn send(port: u16, text: &str) -> String {
+    /// The callback's code, its page answered as after a good exchange.
+    async fn answered(listener: Listener) -> Result<String, Failure> {
+        let arrived = listener
+            .wait(STATE, Duration::from_secs(10), &Notify::new())
+            .await?;
+        let code = arrived.code.clone();
+        arrived.answer(true).await;
+        Ok(code)
+    }
+
+    #[test]
+    fn the_page_waits_for_the_exchange_and_speaks_the_browsers_language() {
+        run(async {
+            for (language, connected, heading, tag) in [
+                (
+                    "de-DE,de;q=0.9,en;q=0.8",
+                    true,
+                    "Desktop-App verbunden",
+                    "de",
+                ),
+                ("de", false, "Verbinden fehlgeschlagen", "de"),
+                (
+                    "en-US,en;q=0.9,de;q=0.5",
+                    true,
+                    "Desktop app connected",
+                    "en",
+                ),
+                ("fr-FR", false, "Connecting failed", "en"),
+            ] {
+                let listener = Listener::bind().await.unwrap();
+                let port = listener.port();
+                let waiting = tauri::async_runtime::spawn(async move {
+                    listener
+                        .wait(STATE, Duration::from_secs(10), &Notify::new())
+                        .await
+                });
+                let browser = tauri::async_runtime::spawn(send(
+                    port,
+                    format!(
+                        "{}\r\nAccept-Language: {language}\r\n\r\n",
+                        request(&ok_target(), &format!("127.0.0.1:{port}"))
+                    ),
+                ));
+                let Ok(arrived) = waiting.await.unwrap() else {
+                    panic!("no callback");
+                };
+                assert_eq!(arrived.code, CODE);
+                // Nothing for the browser before the exchange is done.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                assert!(!browser.inner().is_finished(), "{language}");
+                arrived.answer(connected).await;
+                let page = browser.await.unwrap();
+                assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+                assert!(page.contains(heading), "{language}: {page}");
+                assert!(page.contains(&format!("lang=\"{tag}\"")), "{page}");
+            }
+        });
+    }
+
+    #[test]
+    fn the_language_is_the_first_of_accept_language() {
+        let head =
+            |value: &str| format!("GET / HTTP/1.1\r\nHost: x\r\nAccept-Language: {value}\r\n");
+        for (value, want) in [
+            ("de", Language::German),
+            ("DE-at, en", Language::German),
+            ("de;q=1.0", Language::German),
+            ("en, de", Language::English),
+            ("dex", Language::English),
+            ("", Language::English),
+        ] {
+            assert_eq!(Language::of(&head(value)), want, "{value}");
+        }
+        assert_eq!(
+            Language::of("GET / HTTP/1.1\r\nHost: x\r\n"),
+            Language::English
+        );
+    }
+
+    /// A server that answers one request with `response` and hands over
+    /// what it got.
+    async fn fake_server(
+        response: &'static str,
+    ) -> (String, tauri::async_runtime::JoinHandle<String>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let server = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let got = tauri::async_runtime::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // The head, then the body by its length.
+            loop {
+                let n = stream.read(&mut chunk).await.unwrap();
+                request.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&request).to_string();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let length = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+            }
+            stream.write_all(response.as_bytes()).await.unwrap();
+            let _ = stream.shutdown().await;
+            String::from_utf8(request).unwrap()
+        });
+        (server, got)
+    }
+
+    #[test]
+    fn the_exchange_posts_code_and_verifier_and_names_the_app() {
+        run(async {
+            let created = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 46\r\n\r\n{\"token\":\"t.s\",\"sessionId\":\"s1\",\"userId\":\"u1\"}";
+            let (server, got) = fake_server(created).await;
+            let session = exchange(&server, CODE, VERIFIER, "WireVault desktop/1.0 (X11)").await;
+            assert_eq!(
+                session,
+                Ok(Session {
+                    token: "t.s".into(),
+                    session_id: "s1".into(),
+                    user_id: "u1".into(),
+                })
+            );
+            let request = got.await.unwrap();
+            assert!(
+                request.starts_with("POST /api/v1/desktop/sessions HTTP/1.1"),
+                "{request}"
+            );
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("user-agent: wirevault desktop/1.0 (x11)"),
+                "{request}"
+            );
+            let body = request.split_once("\r\n\r\n").unwrap().1;
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(body).unwrap(),
+                serde_json::json!({ "code": CODE, "verifier": VERIFIER })
+            );
+        });
+    }
+
+    #[test]
+    fn a_refused_or_failed_exchange_gives_the_servers_code_or_a_name() {
+        run(async {
+            for (response, want) in [
+                (
+                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 18\r\n\r\n{\"code\":\"DC-CODE\"}",
+                    "DC-CODE",
+                ),
+                (
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\n\r\noops",
+                    "failed",
+                ),
+                (
+                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 19\r\n\r\n{\"code\":\"<b>x</b>\"}",
+                    "failed",
+                ),
+                (
+                    "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\n{}",
+                    "failed",
+                ),
+            ] {
+                let (server, _) = fake_server(response).await;
+                assert_eq!(
+                    exchange(&server, CODE, VERIFIER, "a").await,
+                    Err(want.to_string()),
+                    "{response}"
+                );
+            }
+            // Nobody listens.
+            let port = TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            assert_eq!(
+                exchange(&format!("http://127.0.0.1:{port}"), CODE, VERIFIER, "a").await,
+                Err("io".to_string())
+            );
+        });
+    }
+
+    async fn send(port: u16, text: impl AsRef<str>) -> String {
+        let text = text.as_ref();
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         stream.write_all(text.as_bytes()).await.unwrap();
         let mut answer = String::new();
@@ -869,11 +1225,7 @@ mod tests {
             let listener = Listener::bind().await.unwrap();
             let port = listener.port();
             let host = format!("127.0.0.1:{port}");
-            let waiting = tauri::async_runtime::spawn(async move {
-                listener
-                    .wait(STATE, Duration::from_secs(10), &Notify::new())
-                    .await
-            });
+            let waiting = tauri::async_runtime::spawn(answered(listener));
 
             // Foreign requests are answered with a rejection; the wait goes on.
             let a = send(port, &head("/favicon.ico", &host)).await;
@@ -920,8 +1272,9 @@ mod tests {
             assert_eq!(
                 listener
                     .wait(STATE, Duration::from_millis(100), &Notify::new())
-                    .await,
-                Err(Failure::Timeout)
+                    .await
+                    .err(),
+                Some(Failure::Timeout)
             );
             assert!(started.elapsed() < Duration::from_secs(5));
             assert!(closed(port).await);
@@ -931,8 +1284,11 @@ mod tests {
             let cancel = Notify::new();
             cancel.notify_one();
             assert_eq!(
-                listener.wait(STATE, Duration::from_secs(10), &cancel).await,
-                Err(Failure::Cancelled)
+                listener
+                    .wait(STATE, Duration::from_secs(10), &cancel)
+                    .await
+                    .err(),
+                Some(Failure::Cancelled)
             );
         });
     }
@@ -943,11 +1299,7 @@ mod tests {
             let listener = Listener::bind().await.unwrap();
             let port = listener.port();
             let host = format!("127.0.0.1:{port}");
-            let waiting = tauri::async_runtime::spawn(async move {
-                listener
-                    .wait(STATE, Duration::from_secs(10), &Notify::new())
-                    .await
-            });
+            let waiting = tauri::async_runtime::spawn(answered(listener));
             for i in 0..30 {
                 if i % 2 == 0 {
                     send(port, &head("/favicon.ico", &host)).await;
@@ -968,11 +1320,7 @@ mod tests {
             let listener = Listener::bind().await.unwrap();
             let port = listener.port();
             let host = format!("127.0.0.1:{port}");
-            let waiting = tauri::async_runtime::spawn(async move {
-                listener
-                    .wait(STATE, Duration::from_secs(10), &Notify::new())
-                    .await
-            });
+            let waiting = tauri::async_runtime::spawn(answered(listener));
             let _silent = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             let started = std::time::Instant::now();
             let ok = send(port, &head(&ok_target(), &host)).await;

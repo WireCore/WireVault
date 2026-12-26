@@ -103,7 +103,8 @@ pub struct Ipc {
     /// Raised by every lock and every other account: a request belongs to
     /// the unlock it came in under (`approvals::ask`).
     epoch: AtomicU64,
-    queue: Queue,
+    /// The app's one dialog queue, shared with the SSH agent.
+    queue: Arc<Queue>,
     pending: Pending<Answer>,
     running: Mutex<Option<listen::Running>>,
     /// `list` and `read` (the settings' "Desktop-Integration").
@@ -115,6 +116,15 @@ pub struct Ipc {
 }
 
 impl Ipc {
+    /// A socket whose dialogs wait in `dialogs` (the app's, shared with the
+    /// SSH agent).
+    pub fn with_dialogs(dialogs: Arc<Queue>) -> Self {
+        Self {
+            queue: dialogs,
+            ..Self::default()
+        }
+    }
+
     /// A lock or another account (not a sync of the same one) ends every
     /// waiting request.
     pub fn set_account(&self, account: Option<Account>) {

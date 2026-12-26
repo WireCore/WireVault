@@ -4,7 +4,8 @@
 //! - Locked (or no account): `locked` at once, without a dialog and without
 //!   bringing the window forward (unlike the agent): integration clients
 //!   poll and tell the user to unlock.
-//! - Dialogs come one after another in arrival order ([`Queue`]). A request
+//! - Dialogs come one after another in arrival order (the app's one queue,
+//!   shared with the SSH agent: never two dialogs at once). A request
 //!   that did not get its turn within [`WAIT`] of arriving, or that finds
 //!   [`local_listen::MAX_QUEUED`] others waiting, is `denied`.
 //! - The frontend decides and answers: it keeps the grants ("Bis zum
@@ -297,6 +298,67 @@ pub(crate) mod tests {
         }
         assert_eq!(fake.asked().len(), 4);
         assert!(ipc.pending.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_agent_and_the_socket_share_one_dialog_at_a_time() {
+        use crate::agent::approvals::{
+            sign,
+            tests::{Fake as AgentFake, blob, fixture, offer},
+        };
+        use crate::agent::{Agent, Via};
+        use wirevault_core::ssh::agent_verify;
+        const ED: &str = "openssh_ed25519";
+        let dialogs = Arc::new(crate::listen::Queue::default());
+        let (agent, agent_fake) = (
+            Arc::new(Agent::with_dialogs(dialogs.clone())),
+            Arc::new(AgentFake::default()),
+        );
+        agent.offer(Some(vec![offer(ED)]));
+        let ipc = Arc::new(Ipc::with_dialogs(dialogs));
+        ipc.generic.store(true, Ordering::Relaxed);
+        ipc.set_account(account("u1", true));
+        let fake = Arc::new(Fake::default());
+
+        // The agent asks first, the socket a moment later.
+        let signing = {
+            let (agent, fake) = (agent.clone(), agent_fake.clone());
+            tokio::spawn(async move {
+                let blob = blob(ED);
+                sign(
+                    &agent,
+                    &*fake,
+                    &Peer::default(),
+                    Via::default(),
+                    &blob,
+                    b"x",
+                    0,
+                )
+                .await
+            })
+        };
+        settle().await;
+        let reading = read(&ipc, &fake, "i1");
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(agent_fake.asked.lock().unwrap().len(), 1);
+        assert!(fake.asked().is_empty(), "the second waits");
+        assert!(!reading.is_finished());
+
+        // The agent's answer reaches the agent; then the socket's dialog.
+        let request_id = agent_fake.asked.lock().unwrap()[0].request_id;
+        agent.answer(request_id, Some(zeroize::Zeroizing::new(fixture(ED))));
+        let signature = signing.await.unwrap().expect("signed");
+        assert!(agent_verify(&blob(ED), b"x", &signature));
+        settle().await;
+        assert_eq!(fake.asked().len(), 1);
+        ipc.answer(fake.asked()[0].request_id, value("v"));
+        assert_eq!(
+            reading.await.unwrap(),
+            Ok(Reply::Read {
+                value: "v".to_string().into()
+            })
+        );
+        assert_eq!(agent_fake.asked.lock().unwrap().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]

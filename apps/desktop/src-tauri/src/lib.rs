@@ -83,12 +83,16 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         );
+    // One approval dialog at a time across the SSH agent and the socket.
+    let dialogs = std::sync::Arc::new(listen::Queue::default());
     update::register(builder, &context.config().plugins)
         .manage(tray::Background::default())
         .manage(connect::Connection::default())
         .manage(idle::AutoLock::default())
-        .manage(std::sync::Arc::new(agent::Agent::default()))
-        .manage(std::sync::Arc::new(ipc::Ipc::default()))
+        .manage(std::sync::Arc::new(agent::Agent::with_dialogs(
+            dialogs.clone(),
+        )))
+        .manage(std::sync::Arc::new(ipc::Ipc::with_dialogs(dialogs)))
         .invoke_handler(tauri::generate_handler![
             connect::connect_start,
             connect::connect_wait,

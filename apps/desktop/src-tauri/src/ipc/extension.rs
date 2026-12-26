@@ -9,7 +9,10 @@
 //!   anyone posing as one, learns the other's code without a dialog in the
 //!   app, so nobody can try keys until the codes match. At most one pairing
 //!   is open in the app, and at most [`MAX_PAIRINGS`] start per
-//!   [`PAIRING_WINDOW`]; more are `denied`.
+//!   [`PAIRING_WINDOW`]; more are `denied` with the reason `busy`, also a
+//!   second `extension.pair` on the connection of an open one. A pairing
+//!   gives up its slot [`PAIRING_TIMEOUT`] after it began, whatever its
+//!   connection does: its dialog ends, and its later steps are `denied`.
 //!   1. `extension.pair { publicKey, label, server, userId }` → `{ publicKey:
 //!      app's pairing key, commitment: SHA-256(nonceD) }`.
 //!   2. `extension.reveal { nonce: nonceE }` → `{ nonce: nonceD }`; the dialog
@@ -41,7 +44,7 @@ use wirevault_core::crypto::{aad, pairing_code, public_key_of, wrap_key_from};
 use zeroize::Zeroizing;
 
 use tokio::task::JoinHandle;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 
 use super::approvals::{Frontend, ask};
 use super::{Answer, Ipc, Request};
@@ -50,11 +53,17 @@ use crate::listen::Peer;
 /// Pairings that may start per [`PAIRING_WINDOW`], app-wide.
 pub const MAX_PAIRINGS: usize = 5;
 pub const PAIRING_WINDOW: Duration = Duration::from_secs(60);
+/// How long a pairing may hold the app's slot: the dialog's 60 s for its
+/// turn and 60 s for the answer, with room for the steps (as the popup's
+/// `STUCK_MS`).
+pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
-/// The app's pairings: whether one is open, and when the last ones began.
+/// The app's pairings: the open one (its number and end), and when the
+/// last ones began.
 #[derive(Default)]
 pub struct Pairings {
-    open: bool,
+    open: Option<(u64, Instant)>,
+    next: u64,
     started: VecDeque<Instant>,
 }
 
@@ -62,6 +71,9 @@ pub struct Pairings {
 /// it is done or its connection ends.
 pub struct Proposal {
     ipc: Arc<Ipc>,
+    /// Its number in [`Pairings`] and when its slot ends.
+    id: u64,
+    deadline: Instant,
     server: String,
     user_id: String,
     label: String,
@@ -77,7 +89,7 @@ impl Drop for Proposal {
         if let Some(asked) = &self.asked {
             asked.abort();
         }
-        self.ipc.pairings().open = false;
+        self.ipc.release_pairing(self.id);
     }
 }
 
@@ -86,8 +98,9 @@ impl Ipc {
         self.pairings.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes the open slot, within the rate limit: else `denied`.
-    fn start_pairing(&self) -> Result<(), ErrorCode> {
+    /// Takes the open slot (free again once the open pairing ran out),
+    /// within the rate limit: its number and end, else `busy`.
+    fn start_pairing(&self) -> Result<(u64, Instant), ErrorCode> {
         let mut pairings = self.pairings();
         let now = Instant::now();
         while pairings
@@ -97,12 +110,24 @@ impl Ipc {
         {
             pairings.started.pop_front();
         }
-        if pairings.open || pairings.started.len() >= MAX_PAIRINGS {
-            return Err(ErrorCode::Denied);
+        let open = pairings.open.is_some_and(|(_, end)| now < end);
+        if open || pairings.started.len() >= MAX_PAIRINGS {
+            return Err(ErrorCode::Busy);
         }
-        pairings.open = true;
+        pairings.next += 1;
+        let slot = (pairings.next, now + PAIRING_TIMEOUT);
+        pairings.open = Some(slot);
         pairings.started.push_back(now);
-        Ok(())
+        Ok(slot)
+    }
+
+    /// Frees the slot if pairing `id` still holds it (not one that ran out
+    /// and was taken by the next).
+    fn release_pairing(&self, id: u64) {
+        let mut pairings = self.pairings();
+        if pairings.open.is_some_and(|(open, _)| open == id) {
+            pairings.open = None;
+        }
     }
 }
 
@@ -127,7 +152,14 @@ pub async fn handle(
             server,
             user_id,
         } => {
-            // A new pairing replaces one begun before on this connection.
+            // One still open on this connection stays as it is; one that
+            // ran out goes.
+            if pairing
+                .as_ref()
+                .is_some_and(|p| Instant::now() < p.deadline)
+            {
+                return Err(ErrorCode::Busy);
+            }
             *pairing = None;
             ipc.serves(&server, &user_id)?;
             let extension = decode(&public_key)?;
@@ -135,13 +167,15 @@ pub async fn handle(
             getrandom::fill(&mut nonce).map_err(|_| ErrorCode::Denied)?;
             // Slot and rate limit first: a refused request never reaches
             // the keyring (a locked one would prompt every time).
-            ipc.start_pairing()?;
+            let (id, deadline) = ipc.start_pairing()?;
             let Some(private) = frontend.pairing_key(&server, &user_id) else {
-                ipc.pairings().open = false;
+                ipc.release_pairing(id);
                 return Err(ErrorCode::Unsupported);
             };
             let proposal = pairing.insert(Proposal {
                 ipc: ipc.clone(),
+                id,
+                deadline,
                 server,
                 user_id,
                 label,
@@ -160,6 +194,10 @@ pub async fn handle(
                 .as_mut()
                 .filter(|p| p.asked.is_none())
                 .ok_or(ErrorCode::BadRequest)?;
+            if Instant::now() >= proposal.deadline {
+                *pairing = None;
+                return Err(ErrorCode::Denied);
+            }
             let theirs = decode(&nonce)?;
             ipc.serves(&proposal.server, &proposal.user_id)?;
             let mut both = theirs.to_vec();
@@ -173,11 +211,13 @@ pub async fn handle(
                 ..Request::default()
             };
             // The dialog comes with the reveal: whoever learns the code has
-            // shown it to the user.
-            let (ipc, frontend) = (ipc.clone(), frontend.clone());
-            proposal.asked = Some(tokio::spawn(
-                async move { ask(&ipc, &*frontend, request).await },
-            ));
+            // shown it to the user. It ends with the pairing's time.
+            let (ipc, frontend, deadline) = (ipc.clone(), frontend.clone(), proposal.deadline);
+            proposal.asked = Some(tokio::spawn(async move {
+                timeout_at(deadline, ask(&ipc, &*frontend, request))
+                    .await
+                    .unwrap_or(Err(ErrorCode::Denied))
+            }));
             Ok(Reply::Reveal {
                 nonce: B64.encode(proposal.nonce),
             })
@@ -415,10 +455,10 @@ mod tests {
         let ours = generate_key_pair().unwrap();
         let mut first = None;
         offer(&ipc, &fake, &ours.public, &mut first).await;
-        // Another connection while one is open: refused, nothing asked.
+        // Another connection while one is open: busy, nothing asked.
         assert_eq!(
             run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut None).await,
-            Err(ErrorCode::Denied)
+            Err(ErrorCode::Busy)
         );
         // The connection ends: the slot is free again.
         drop(first.take());
@@ -429,22 +469,84 @@ mod tests {
         // The sixth within a minute, even with none open.
         assert_eq!(
             run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut None).await,
-            Err(ErrorCode::Denied)
+            Err(ErrorCode::Busy)
         );
-        // Restarting on the same connection counts as well.
         tokio::time::sleep(PAIRING_WINDOW).await;
         let mut same = None;
-        for _ in 0..MAX_PAIRINGS {
-            offer(&ipc, &fake, &ours.public, &mut same).await;
-        }
+        offer(&ipc, &fake, &ours.public, &mut same).await;
         let reads = fake.keyring_reads.load(Ordering::Relaxed);
         assert_eq!(
-            run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut same).await,
-            Err(ErrorCode::Denied)
+            run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut None).await,
+            Err(ErrorCode::Busy)
         );
         // Refused before the keyring is read.
         assert_eq!(fake.keyring_reads.load(Ordering::Relaxed), reads);
         assert!(fake.asked().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_second_start_on_the_same_connection_is_busy_and_keeps_the_first() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        let ours = generate_key_pair().unwrap();
+        let mut pairing = None;
+        let (_, commitment) = offer(&ipc, &fake, &ours.public, &mut pairing).await;
+        assert_eq!(
+            run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut pairing).await,
+            Err(ErrorCode::Busy)
+        );
+        // The first goes on with the nonce it committed to.
+        let Ok(Reply::Reveal { nonce }) = run(&ipc, &fake, reveal(&[4; 32]), &mut pairing).await
+        else {
+            panic!("no reveal");
+        };
+        assert_eq!(
+            Sha256::digest(B64.decode(nonce).unwrap()).to_vec(),
+            commitment
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pairing_gives_up_its_slot_and_its_dialog_after_three_minutes() {
+        let (ipc, fake) = (unlocked(), Arc::new(Fake::default()));
+        let ours = generate_key_pair().unwrap();
+        // Held by a connection that stays (a `hello` now and then).
+        let mut held = None;
+        offer(&ipc, &fake, &ours.public, &mut held).await;
+        tokio::time::sleep(PAIRING_TIMEOUT - Duration::from_secs(1)).await;
+        assert_eq!(
+            run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut None).await,
+            Err(ErrorCode::Busy)
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Free for another connection; the old one's next step is refused.
+        let mut next = None;
+        offer(&ipc, &fake, &ours.public, &mut next).await;
+        assert_eq!(
+            run(&ipc, &fake, reveal(&[4; 32]), &mut held).await,
+            Err(ErrorCode::Denied)
+        );
+        drop(held);
+        // The old one going does not free the new one's slot.
+        assert_eq!(
+            run(&ipc, &fake, pair_op(&ours.public, "u1"), &mut None).await,
+            Err(ErrorCode::Busy)
+        );
+
+        // Revealed 30 s before its end, the extension never asking for the
+        // answer: the dialog ends with the pairing, not 60 s later.
+        tokio::time::sleep(PAIRING_TIMEOUT - Duration::from_secs(30)).await;
+        assert!(run(&ipc, &fake, reveal(&[4; 32]), &mut next).await.is_ok());
+        asked(&fake, 0).await;
+        tokio::time::sleep(Duration::from_secs(28)).await;
+        assert!(!ipc.pending.is_empty(), "the dialog shows");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(ipc.pending.is_empty(), "the dialog ended");
+        assert_eq!(
+            run(&ipc, &fake, Op::ExtensionPaired, &mut next).await,
+            Err(ErrorCode::Denied)
+        );
+        let mut third = None;
+        offer(&ipc, &fake, &ours.public, &mut third).await;
     }
 
     #[tokio::test(start_paused = true)]

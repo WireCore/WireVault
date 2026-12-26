@@ -4,12 +4,30 @@
 //! `LockedHint` turning true (GNOME and KDE lock the screen themselves and
 //! only set the hint) and `PrepareForSleep(true)`. macOS is not watched: the
 //! idle limit still applies there.
+//!
+//! On Linux the app holds a delay inhibitor for sleep (logind's `Inhibit`):
+//! at `PrepareForSleep(true)` it locks, waits until the frontend confirmed
+//! the lock (at most [`SLEEP_GRACE`], within logind's default 5 s), then
+//! lets the system sleep; after the resume it takes a new one.
+
+use std::time::Duration;
+
+/// How long the system's sleep waits for the vault's lock.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const SLEEP_GRACE: Duration = Duration::from_secs(4);
 
 // The Windows messages that lock, here so their test runs everywhere.
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 const WTS_SESSION_LOCK: usize = 0x7;
 const WM_POWERBROADCAST: u32 = 0x0218;
 const PBT_APMSUSPEND: usize = 0x4;
+
+/// The log line when the Windows watch cannot start: which call failed
+/// and its error code.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn start_failure(step: &str, code: u32) -> String {
+    format!("WireVault: no lock on system lock or suspend: {step} failed (error {code})")
+}
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn is_lock_message(message: u32, wparam: usize) -> bool {
@@ -20,11 +38,15 @@ fn is_lock_message(message: u32, wparam: usize) -> bool {
 }
 
 /// Watches in the background; `on_lock` runs on every lock and suspend.
-/// Without a system bus or logind (containers), nothing is watched.
+/// `locked`: no lock waits for the frontend any more (a suspend waits for
+/// it). Without a system bus or logind (containers), nothing is watched.
 #[cfg(target_os = "linux")]
-pub fn start(on_lock: impl Fn() + Send + Sync + 'static) {
+pub fn start(
+    on_lock: impl Fn() + Send + Sync + 'static,
+    locked: impl Fn() -> bool + Send + Sync + 'static,
+) {
     tauri::async_runtime::spawn(async move {
-        let watched = async { watch(zbus::Connection::system().await?, &on_lock).await };
+        let watched = async { watch(zbus::Connection::system().await?, &on_lock, &locked).await };
         if let Err(error) = watched.await {
             eprintln!("WireVault: no lock on system lock or suspend: {error}");
         }
@@ -39,6 +61,13 @@ pub fn start(on_lock: impl Fn() + Send + Sync + 'static) {
 )]
 trait Manager {
     fn get_session(&self, id: &str) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
+    fn inhibit(
+        &self,
+        what: &str,
+        who: &str,
+        why: &str,
+        mode: &str,
+    ) -> zbus::Result<zbus::zvariant::OwnedFd>;
     #[zbus(signal)]
     fn prepare_for_sleep(&self, start: bool) -> zbus::Result<()>;
 }
@@ -59,13 +88,27 @@ trait Session {
 /// proxies match its name), and `Lock` and `LockedHint` only for the app's
 /// session: "auto"
 /// is the caller's session, or the user's graphical one when the app runs
-/// outside of one (GNOME starts apps in their own scope).
+/// outside of one (GNOME starts apps in their own scope). The sleep delay
+/// inhibitor is held while the system is awake (closing it lets the
+/// suspend go on); without one, a suspend still locks, only not first.
 #[cfg(target_os = "linux")]
-async fn watch(bus: zbus::Connection, on_lock: &(impl Fn() + Sync)) -> zbus::Result<()> {
+async fn watch(
+    bus: zbus::Connection,
+    on_lock: &(impl Fn() + Sync),
+    locked: &(impl Fn() -> bool + Sync),
+) -> zbus::Result<()> {
     use futures_util::StreamExt;
 
     let manager = ManagerProxy::new(&bus).await?;
+    let inhibit = async || {
+        manager
+            .inhibit("sleep", "WireVault", "Locks the vault first", "delay")
+            .await
+            .inspect_err(|error| eprintln!("WireVault: no sleep delay: {error}"))
+            .ok()
+    };
     let mut sleep = manager.receive_prepare_for_sleep().await?;
+    let mut inhibitor = inhibit().await;
     let session = SessionProxy::builder(&bus)
         .path(manager.get_session("auto").await?)?
         .build()
@@ -74,11 +117,19 @@ async fn watch(bus: zbus::Connection, on_lock: &(impl Fn() + Sync)) -> zbus::Res
     let mut lock = session.receive_lock().await?;
     loop {
         tokio::select! {
-            Some(signal) = sleep.next() => {
-                if signal.args().is_ok_and(|args| args.start) {
+            Some(signal) = sleep.next() => match signal.args() {
+                Ok(args) if args.start => {
                     on_lock();
+                    let until = tokio::time::Instant::now() + SLEEP_GRACE;
+                    while !locked() && tokio::time::Instant::now() < until {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    // Closed: the system goes to sleep.
+                    inhibitor = None;
                 }
-            }
+                Ok(_) if inhibitor.is_none() => inhibitor = inhibit().await,
+                _ => {}
+            },
             Some(_) = lock.next() => on_lock(),
             Some(change) = hint.next() => {
                 if change.get().await.unwrap_or(false) {
@@ -91,8 +142,9 @@ async fn watch(bus: zbus::Connection, on_lock: &(impl Fn() + Sync)) -> zbus::Res
 }
 
 /// A hidden window on its own thread gets the session and power messages.
+/// Windows gives no delay for a suspend; `locked` goes unused.
 #[cfg(windows)]
-pub fn start(on_lock: impl Fn() + Send + Sync + 'static) {
+pub fn start(on_lock: impl Fn() + Send + Sync + 'static, _locked: impl Fn() -> bool) {
     if windows::ON_LOCK.set(Box::new(on_lock)).is_ok() {
         std::thread::spawn(windows::run);
     }
@@ -119,6 +171,14 @@ mod windows {
 
     pub static ON_LOCK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
+    /// Logged once if the watch cannot start (the code only, nothing of
+    /// the vault).
+    fn failed(step: &str) {
+        // SAFETY: reads the calling thread's last error.
+        let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+        eprintln!("{}", super::start_failure(step, code));
+    }
+
     pub fn run() {
         let class: Vec<u16> = "WireVaultLockWatch\0".encode_utf16().collect();
         // SAFETY: plain Win32 calls; `class` outlives the window, which lives
@@ -132,7 +192,7 @@ mod windows {
                 ..std::mem::zeroed()
             };
             if wm::RegisterClassW(&window_class) == 0 {
-                return;
+                return failed("RegisterClassW");
             }
             // Top-level, never shown: a message-only window would not get
             // the power broadcast.
@@ -150,10 +210,11 @@ mod windows {
                 instance,
                 null(),
             );
-            if window.is_null()
-                || WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) == 0
-            {
-                return;
+            if window.is_null() {
+                return failed("CreateWindowExW");
+            }
+            if WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) == 0 {
+                return failed("WTSRegisterSessionNotification");
             }
             let mut message: wm::MSG = std::mem::zeroed();
             while wm::GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
@@ -179,11 +240,20 @@ mod windows {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-pub fn start(_on_lock: impl Fn() + Send + Sync + 'static) {}
+pub fn start(_on_lock: impl Fn() + Send + Sync + 'static, _locked: impl Fn() -> bool) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_windows_watch_that_cannot_start_names_the_call_and_its_code() {
+        assert_eq!(
+            start_failure("WTSRegisterSessionNotification", 1008),
+            "WireVault: no lock on system lock or suspend: \
+             WTSRegisterSessionNotification failed (error 1008)"
+        );
+    }
 
     #[test]
     fn windows_session_lock_and_suspend_are_lock_messages() {
@@ -212,12 +282,28 @@ mod tests {
         use tokio::time::timeout;
         use zbus::object_server::SignalEmitter;
 
-        struct Manager;
+        // The app's ends of the inhibitors it took: its side closed, a read
+        // here gives 0 bytes.
+        type Taken = std::sync::Arc<std::sync::Mutex<Vec<std::os::unix::net::UnixStream>>>;
+        struct Manager(Taken);
         #[zbus::interface(name = "org.freedesktop.login1.Manager")]
         impl Manager {
             fn get_session(&self, id: &str) -> zbus::zvariant::OwnedObjectPath {
                 assert_eq!(id, "auto");
                 OWN.try_into().unwrap()
+            }
+            fn inhibit(
+                &self,
+                what: &str,
+                who: &str,
+                _why: &str,
+                mode: &str,
+            ) -> zbus::zvariant::OwnedFd {
+                assert_eq!((what, who, mode), ("sleep", "WireVault", "delay"));
+                let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+                ours.set_nonblocking(true).unwrap();
+                self.0.lock().unwrap().push(ours);
+                std::os::fd::OwnedFd::from(theirs).into()
             }
             #[zbus(signal)]
             async fn prepare_for_sleep(
@@ -263,11 +349,19 @@ mod tests {
             .unwrap();
         let address = address.trim();
 
+        let taken = Taken::default();
+        // Whether the app still holds inhibitor `n` (`None`: not taken).
+        let holds = |n: usize| {
+            use std::io::Read;
+            let mut taken = taken.lock().unwrap();
+            let end = taken.get_mut(n)?;
+            Some(!matches!(end.read(&mut [0]), Ok(0)))
+        };
         let logind = zbus::connection::Builder::address(address)
             .unwrap()
             .name("org.freedesktop.login1")
             .unwrap()
-            .serve_at(MANAGER, Manager)
+            .serve_at(MANAGER, Manager(taken.clone()))
             .unwrap()
             .serve_at(OWN, Session::default())
             .unwrap()
@@ -282,7 +376,15 @@ mod tests {
             .await
             .unwrap();
         let (locked, mut locks) = mpsc::unbounded_channel();
-        tokio::spawn(async move { watch(app, &move || locked.send(()).unwrap()).await });
+        // The frontend's confirmation of the lock.
+        let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let confirm = confirmed.clone();
+        tokio::spawn(async move {
+            watch(app, &move || locked.send(()).unwrap(), &move || {
+                confirm.load(std::sync::atomic::Ordering::SeqCst)
+            })
+            .await
+        });
 
         let emitter = |path| SignalEmitter::new(&logind, path).unwrap();
         async fn heard(locks: &mut mpsc::UnboundedReceiver<()>, ms: u64) -> bool {
@@ -302,7 +404,9 @@ mod tests {
         assert!(first, "Lock not heard");
         while heard(&mut locks, 300).await {}
 
-        // Subscribed before the session lookup, so listening by now.
+        // Subscribed before the session lookup, so listening by now; the
+        // sleep inhibitor was taken before too.
+        assert_eq!(holds(0), Some(true), "no delay inhibitor");
         Manager::prepare_for_sleep(&emitter(MANAGER), false)
             .await
             .unwrap();
@@ -311,6 +415,10 @@ mod tests {
             !heard(&mut locks, 500).await,
             "resume or another session locked"
         );
+        assert_eq!(holds(1), None, "a second inhibitor while holding one");
+        // Suspend: the lock goes out, the inhibitor stays until the
+        // frontend confirmed it, then it is let go.
+        confirmed.store(false, std::sync::atomic::Ordering::SeqCst);
         Manager::prepare_for_sleep(&emitter(MANAGER), true)
             .await
             .unwrap();
@@ -318,6 +426,31 @@ mod tests {
             heard(&mut locks, 2000).await,
             "PrepareForSleep(true) not heard"
         );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(holds(0), Some(true), "let go before the lock");
+        confirmed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut released = false;
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if holds(0) == Some(false) {
+                released = true;
+                break;
+            }
+        }
+        assert!(released, "not let go after the lock");
+        // Resumed: a new inhibitor for the next suspend.
+        Manager::prepare_for_sleep(&emitter(MANAGER), false)
+            .await
+            .unwrap();
+        let mut again = false;
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if holds(1) == Some(true) {
+                again = true;
+                break;
+            }
+        }
+        assert!(again, "no new inhibitor after the resume");
 
         // GNOME and KDE: only the hint changes (PropertiesChanged).
         let hint = async |path: &str, locked: bool| {

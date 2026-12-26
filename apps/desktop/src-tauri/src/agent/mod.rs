@@ -10,15 +10,21 @@
 //! comes with the answer (`agent_answer`) for one signature and is zeroized
 //! when it is done.
 //!
-//! - `agent://request { requestId, itemId, fieldId, process, host }`: a
-//!   signature waits for an answer; `host` is the fingerprint of the host
-//!   key from `session-bind@openssh.com`, only for a login to that host.
+//! - `agent://request { requestId, itemId, fieldId, process, host,
+//!   forwarded }`: a signature waits for an answer; `host` is the
+//!   fingerprint of the host key from `session-bind@openssh.com` (the key a
+//!   host certificate certifies), only for a login to that host; `forwarded`:
+//!   the connection's bind says it carries a forwarded agent (`ssh -A`), so
+//!   the request comes from another machine. A connection binds once; a
+//!   second bind is refused.
+//! - Dialogs of the agent and of the local socket share one queue
+//!   ([`Queue`], `lib.rs`): one at a time, in arrival order.
 //! - `agent_answer(requestId, decision, privateKey?)`: `once`, `untilLock`,
 //!   `always` sign with `privateKey`, `deny` (or anything else) refuses.
 //! - `agent_enable(on) -> { running, address, error }`; `agent_show()`
 //!   brings the window forward for a dialog.
 
-mod approvals;
+pub(crate) mod approvals;
 mod listener;
 
 use std::sync::atomic::Ordering;
@@ -30,7 +36,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::watch;
 use wirevault_core::ssh::{
-    agent_certificate_blob, agent_public_blob, agent_verify, host_key_fingerprint,
+    agent_certificate_blob, agent_host_key, agent_public_blob, agent_verify, host_key_fingerprint,
 };
 use zeroize::Zeroizing;
 
@@ -86,11 +92,22 @@ fn unix_now() -> u64 {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
-    request_id: u64,
+    pub(crate) request_id: u64,
     item_id: String,
     field_id: String,
     process: Peer,
     host: Option<String>,
+    forwarded: bool,
+}
+
+/// Where a signature request comes from, as its connection's
+/// `session-bind` says.
+#[derive(Clone, Default)]
+pub struct Via {
+    /// The host key's fingerprint, for a login to that host.
+    host: Option<String>,
+    /// A forwarded agent.
+    forwarded: bool,
 }
 
 type Answer = Option<Zeroizing<String>>;
@@ -99,12 +116,22 @@ type Answer = Option<Zeroizing<String>>;
 pub struct Agent {
     /// `None` while locked.
     keys: watch::Sender<Option<Arc<[Key]>>>,
-    queue: Queue,
+    /// The app's one dialog queue, shared with the local socket.
+    queue: Arc<Queue>,
     pending: Pending<Answer>,
     running: Mutex<Option<listen::Running>>,
 }
 
 impl Agent {
+    /// An agent whose dialogs wait in `dialogs` (the app's, shared with the
+    /// local socket).
+    pub fn with_dialogs(dialogs: Arc<Queue>) -> Self {
+        Self {
+            queue: dialogs,
+            ..Self::default()
+        }
+    }
+
     /// The keys to list and sign with; `None`: locked. Keys whose public
     /// key does not parse are left out. Locking refuses the open dialog.
     pub fn offer(&self, keys: Option<Vec<Offer>>) {
@@ -145,15 +172,15 @@ impl Agent {
 }
 
 /// Answers one client until it hangs up or sends no complete message for
-/// [`listen::IDLE`]. `bound`: the host key fingerprint and session id of the
-/// connection's last valid `session-bind`.
+/// [`listen::IDLE`]. `bound`: the host key fingerprint, the session id and
+/// the forwarding of the connection's one valid `session-bind`.
 async fn serve(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     process: Peer,
     agent: Arc<Agent>,
     frontend: Arc<dyn Frontend>,
 ) {
-    let mut bound: Option<(String, Vec<u8>)> = None;
+    let mut bound: Option<(String, Vec<u8>, bool)> = None;
     while let Ok(Ok(Some(body))) =
         tokio::time::timeout(listen::IDLE, protocol::read(&mut stream)).await
     {
@@ -170,24 +197,33 @@ async fn serve(
                 protocol::identities(listed.iter().map(|(blob, title)| (blob.as_slice(), *title)))
             }
             Message::Sign { blob, data, flags } => {
-                let host = bound
-                    .as_ref()
-                    .filter(|(_, session)| protocol::is_login_of(&data, session))
-                    .map(|(host, _)| host.clone());
-                approvals::sign(&agent, &*frontend, &process, host, &blob, &data, flags)
+                let via = Via {
+                    host: bound
+                        .as_ref()
+                        .filter(|(_, session, _)| protocol::is_login_of(&data, session))
+                        .map(|(host, _, _)| host.clone()),
+                    forwarded: bound.as_ref().is_some_and(|(_, _, forwarded)| *forwarded),
+                };
+                approvals::sign(&agent, &*frontend, &process, via, &blob, &data, flags)
                     .await
                     .map_or_else(protocol::failure, |signature| {
                         protocol::signature(&signature)
                     })
             }
+            // Once per connection: a later bind would move the logins it
+            // names to another host.
             Message::SessionBind {
                 host_key,
                 session_id,
                 signature,
-            } if agent_verify(&host_key, &session_id, &signature) => {
-                bound = Some((host_key_fingerprint(&host_key), session_id));
-                protocol::success()
-            }
+                is_forwarding,
+            } if bound.is_none() => match agent_host_key(&host_key) {
+                Some(key) if agent_verify(&key, &session_id, &signature) => {
+                    bound = Some((host_key_fingerprint(&key), session_id, is_forwarding));
+                    protocol::success()
+                }
+                _ => protocol::failure(),
+            },
             _ => protocol::failure(),
         };
         if stream.write_all(&reply).await.is_err() {
@@ -246,7 +282,7 @@ pub async fn agent_enable(app: AppHandle, on: bool) -> Status {
 mod tests {
     use super::approvals::tests::{Fake, blob, certificate, certificate_blob, fixture, offer};
     use super::*;
-    use ssh_agent_proto::testing::{message, session_bind, sign_request};
+    use ssh_agent_proto::testing::{forwarded_session_bind, message, session_bind, sign_request};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, DuplexStream, duplex};
     use wirevault_core::ssh::agent_sign;
@@ -405,12 +441,131 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             };
             assert_eq!(request.host, want);
+            assert!(!request.forwarded);
             agent.answer(request.request_id, Some(Zeroizing::new(fixture(ED))));
             let answer = protocol::read(&mut client).await.unwrap().unwrap();
             assert_eq!(answer[0], 14);
             let signature = &answer[5..];
             assert!(agent_verify(&blob(ED), &data, signature));
         }
+    }
+
+    /// The next request the frontend is asked, answered with the key.
+    async fn asked_and_signed(
+        agent: &Arc<Agent>,
+        fake: &Arc<Fake>,
+        client: &mut DuplexStream,
+        data: &[u8],
+    ) -> Request {
+        client
+            .write_all(&sign_request(&blob(ED), data, 0))
+            .await
+            .unwrap();
+        let request = loop {
+            if let Some(r) = fake.asked.lock().unwrap().pop() {
+                break r;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        agent.answer(request.request_id, Some(Zeroizing::new(fixture(ED))));
+        assert_eq!(protocol::read(client).await.unwrap().unwrap()[0], 14);
+        request
+    }
+
+    fn login(session: &[u8]) -> Vec<u8> {
+        [
+            &(session.len() as u32).to_be_bytes()[..],
+            session,
+            &[50],
+            b"user",
+        ]
+        .concat()
+    }
+
+    #[tokio::test]
+    async fn a_connection_binds_once_a_second_bind_is_refused() {
+        let (agent, fake) = (Arc::new(Agent::default()), Arc::new(Fake::default()));
+        agent.offer(Some(vec![offer(ED)]));
+        let mut client = connect(&agent, &fake);
+        let rsa = blob("openssh_rsa3072");
+        let first = agent_sign(&fixture("openssh_rsa3072"), b"sid-1", 4).unwrap();
+        assert_eq!(
+            roundtrip(&mut client, &session_bind(&rsa, b"sid-1", &first)).await,
+            [6]
+        );
+        // Another valid bind, to another host: refused, the first stands.
+        let ec = blob("openssh_ecdsa256");
+        let second = agent_sign(&fixture("openssh_ecdsa256"), b"sid-2", 0).unwrap();
+        assert_eq!(
+            roundtrip(&mut client, &session_bind(&ec, b"sid-2", &second)).await,
+            [5]
+        );
+        let request = asked_and_signed(&agent, &fake, &mut client, &login(b"sid-1")).await;
+        assert_eq!(request.host, Some(host_key_fingerprint(&rsa)));
+        let request = asked_and_signed(&agent, &fake, &mut client, &login(b"sid-2")).await;
+        assert_eq!(request.host, None);
+        // A new connection binds anew.
+        let mut other = connect(&agent, &fake);
+        assert_eq!(
+            roundtrip(&mut other, &session_bind(&ec, b"sid-2", &second)).await,
+            [6]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_agent_is_named_in_every_request_of_its_connection() {
+        let (agent, fake) = (Arc::new(Agent::default()), Arc::new(Fake::default()));
+        agent.offer(Some(vec![offer(ED)]));
+        let mut client = connect(&agent, &fake);
+        let rsa = blob("openssh_rsa3072");
+        let signed = agent_sign(&fixture("openssh_rsa3072"), b"sid", 4).unwrap();
+        assert_eq!(
+            roundtrip(&mut client, &forwarded_session_bind(&rsa, b"sid", &signed)).await,
+            [6]
+        );
+        let request = asked_and_signed(&agent, &fake, &mut client, &login(b"sid")).await;
+        assert_eq!(
+            (request.host, request.forwarded),
+            (Some(host_key_fingerprint(&rsa)), true)
+        );
+        // The forwarded host logs in elsewhere: no host, still forwarded.
+        let request = asked_and_signed(&agent, &fake, &mut client, &login(b"other")).await;
+        assert_eq!((request.host.clone(), request.forwarded), (None, true));
+        let sent = serde_json::to_value(&request).unwrap();
+        assert_eq!(sent["forwarded"], true);
+        // Without a bind: neither.
+        let mut plain = connect(&agent, &fake);
+        let request = asked_and_signed(&agent, &fake, &mut plain, b"data").await;
+        assert_eq!((request.host, request.forwarded), (None, false));
+    }
+
+    #[tokio::test]
+    async fn a_host_certificate_binds_with_the_key_it_certifies() {
+        let (agent, fake) = (Arc::new(Agent::default()), Arc::new(Fake::default()));
+        agent.offer(Some(vec![offer(ED)]));
+        let mut client = connect(&agent, &fake);
+        // `host`: a host certificate of the ed25519 fixture, whose key signs.
+        let signed = agent_sign(&fixture(ED), b"sid", 0).unwrap();
+        assert_eq!(
+            roundtrip(
+                &mut client,
+                &session_bind(&certificate_blob("host"), b"sid", &signed)
+            )
+            .await,
+            [6]
+        );
+        let request = asked_and_signed(&agent, &fake, &mut client, &login(b"sid")).await;
+        assert_eq!(request.host, Some(host_key_fingerprint(&blob(ED))));
+        // A user certificate is no host key.
+        let mut other = connect(&agent, &fake);
+        assert_eq!(
+            roundtrip(
+                &mut other,
+                &session_bind(&certificate_blob("ed25519"), b"sid", &signed)
+            )
+            .await,
+            [5]
+        );
     }
 
     fn with_certificate(key: &str, name: &str) -> Offer {
