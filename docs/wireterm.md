@@ -18,12 +18,12 @@ dependency, pinned to a commit (later to a release tag):
 ```toml
 # WireTerm: src-tauri/Cargo.toml
 [dependencies]
-desktop-ipc = { git = "https://github.com/WireCore/WireVault", rev = "49a292b516bfe03510126e1a5dfa14dfcba2630e" }
+desktop-ipc = { git = "https://github.com/WireCore/WireVault", rev = "3c55ee6fc8f1b5d76abbce9f294b4bed379be69c" }
 ```
 
-The `rev` is the commit that brought `desktop_ipc::resolve`. There are no
-release tags yet; once WireVault tags its releases, pin a tag instead
-(`tag = "v…"`).
+The `rev` is the newest commit that changed the code of `crates/desktop-ipc`
+or of its listeners (`crates/local-listen`). There are no release tags yet;
+once WireVault tags its releases, pin a tag instead (`tag = "v…"`).
 
 Pin it. The socket protocol is versioned (version 1, only additive changes),
 but the Rust API is not: types and functions may change between commits. A
