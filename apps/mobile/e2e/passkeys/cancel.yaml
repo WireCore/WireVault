@@ -6,14 +6,8 @@
 appId: com.android.chrome
 ---
 - tapOn: 'Register a passkey'
-- extendedWaitUntil:
-      visible: 'Save another way'
-      timeout: 30000
-- tapOn: 'Save another way'
-- tapOn:
-      text: 'WireVault'
-      index: 0
-- tapOn: 'Continue'
+- runFlow:
+      file: steps/save-in-wirevault.yaml
 - runFlow:
       file: steps/unlock-if-locked.yaml
 - extendedWaitUntil:

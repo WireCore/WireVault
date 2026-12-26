@@ -1,0 +1,19 @@
+# The system's sheet for a new passkey. Its first page depends on the
+# emulator: with Google's password manager ready (an older boot) it offers
+# that first and WireVault under "Save another way"; right after a cold boot
+# it may offer only WireVault, the primary provider, with "Continue". The
+# next step of each flow checks that WireVault's own sheet opened.
+appId: com.android.chrome
+---
+- extendedWaitUntil:
+      visible: 'Save another way|Continue'
+      timeout: 30000
+- runFlow:
+      when:
+          visible: 'Save another way'
+      commands:
+          - tapOn: 'Save another way'
+          - tapOn:
+                text: 'WireVault'
+                index: 0
+- tapOn: 'Continue'
