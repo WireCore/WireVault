@@ -1,11 +1,11 @@
 // Writes crates/core/tests/vectors/passkey.json: ES256 passkeys of the field
 // type `passkey` (docs/CLIENT.md) with fixed keys and ids, the authenticator
 // data, attestation object (`none`) and public key of their creation, and the
-// authenticator data of a sign-in, computed here with Node's crypto,
-// independently of the core. The signatures are the core's RFC 6979 output
-// (Node signs with a random nonce): kept from the current file and checked
-// here with Node's verify; a new case's is pasted from the failing
-// `cargo test -p wirevault-core --test passkey` run. The core
+// authenticator data and signature of a sign-in, computed here with Node's
+// crypto, independently of the core. Node signs with a random nonce, so the
+// signature is deterministic ECDSA (RFC 6979, section 3.2) over Node's HMAC
+// and P-256, checked against the RFC's own vector (A.2.5) and with Node's
+// verify; the core must sign byte-equal. The core
 // (crates/core/tests/passkey.rs, crates/core-native/tests/dispatch.rs), the
 // extension (apps/extension/test/passkey-vectors.test.ts) and the app's
 // Kotlin (PasskeyTest.kt) read it.
@@ -13,19 +13,88 @@
 import {
 	createECDH,
 	createHash,
+	createHmac,
 	createPrivateKey,
 	createPublicKey,
 	verify,
 } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 
 const out = new URL(
 	'../../crates/core/tests/vectors/passkey.json',
 	import.meta.url
 );
-const old = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null;
 
 const sha256 = (b) => createHash('sha256').update(b).digest();
+
+// P-256's group order.
+const N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const int = (b) => BigInt(`0x${Buffer.from(b).toString('hex')}`);
+const octets = (x) => Buffer.from(x.toString(16).padStart(64, '0'), 'hex');
+const hmac = (key, ...parts) =>
+	createHmac('sha256', key).update(Buffer.concat(parts)).digest();
+const power = (base, exponent) => {
+	let result = 1n;
+	for (let b = base % N, e = exponent; e; e >>= 1n, b = (b * b) % N)
+		if (e & 1n) result = (result * b) % N;
+	return result;
+};
+// A DER INTEGER, minimal with a leading zero where the high bit is set.
+const derInt = (x) => {
+	let b = Buffer.from(x.toString(16).padStart(64, '0'), 'hex');
+	while (b.length > 1 && b[0] === 0 && b[1] < 0x80) b = b.subarray(1);
+	if (b[0] >= 0x80) b = Buffer.concat([Buffer.of(0), b]);
+	return Buffer.concat([Buffer.of(0x02, b.length), b]);
+};
+
+/// ECDSA P-256 / SHA-256 of `message` with the scalar `d`, nonce by RFC 6979
+/// 3.2 (qlen = hlen = 256 bits); r and s as numbers. k·G comes from Node's
+/// ECDH (its public key for the private key k).
+function rfc6979(d, message) {
+	const h = int(sha256(message));
+	const x = octets(int(d));
+	const h1 = octets(h % N);
+	let v = Buffer.alloc(32, 1);
+	let k = Buffer.alloc(32, 0);
+	k = hmac(k, v, Buffer.of(0), x, h1);
+	v = hmac(k, v);
+	k = hmac(k, v, Buffer.of(1), x, h1);
+	v = hmac(k, v);
+	for (;;) {
+		v = hmac(k, v);
+		const nonce = int(v);
+		if (nonce > 0n && nonce < N) {
+			const ecdh = createECDH('prime256v1');
+			ecdh.setPrivateKey(v);
+			const r = int(ecdh.getPublicKey().subarray(1, 33)) % N;
+			const s = (power(nonce, N - 2n) * (h + r * int(d))) % N;
+			if (r && s) return { r, s };
+		}
+		k = hmac(k, v, Buffer.of(0));
+		v = hmac(k, v);
+	}
+}
+
+// RFC 6979 A.2.5, P-256 with SHA-256, message "sample".
+const sample = rfc6979(
+	Buffer.from(
+		'c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721',
+		'hex'
+	),
+	Buffer.from('sample')
+);
+if (
+	sample.r !==
+		0xefd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716n ||
+	sample.s !==
+		0xf7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8n
+)
+	throw new Error('RFC 6979 A.2.5 does not match');
+
+const der = ({ r, s }) => {
+	const body = Buffer.concat([derInt(r), derInt(s)]);
+	return Buffer.concat([Buffer.of(0x30, body.length), body]);
+};
 const b64url = (b) => Buffer.from(b).toString('base64url');
 const bytes = (n, from) =>
 	Buffer.from(Array.from({ length: n }, (_, i) => from + i));
@@ -117,18 +186,17 @@ const cases = CASES.map((c, i) => {
 	);
 	const clientDataHash = sha256(clientDataJSON);
 	const signedData = header(0x1d);
-	// eslint-disable-next-line security/detect-object-injection -- i is the map index
-	const signature = old?.cases?.[i]?.get?.signature ?? '';
+	const signed = Buffer.concat([signedData, clientDataHash]);
+	const signature = b64url(der(rfc6979(c.d, signed)));
 	if (
-		signature &&
 		!verify(
 			'sha256',
-			Buffer.concat([signedData, clientDataHash]),
+			signed,
 			{ key: spki, format: 'der', type: 'spki', dsaEncoding: 'der' },
 			Buffer.from(signature, 'base64url')
 		)
 	)
-		throw new Error(`case ${i}: the kept signature does not verify`);
+		throw new Error(`case ${i}: the signature does not verify`);
 	return {
 		rpId: c.rpId,
 		origin: c.origin,
