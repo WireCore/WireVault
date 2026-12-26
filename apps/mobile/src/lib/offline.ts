@@ -13,6 +13,7 @@ import { reactive, watch } from 'vue';
 import { appStateSource } from './appState';
 import { compat } from './compat';
 import { accountOf, type Account } from './connection';
+import { perf } from './perf';
 import { loadVault } from './vaultData';
 
 /// The offline copy (`createOfflineCache`) in the app's database, one per
@@ -20,8 +21,15 @@ import { loadVault } from './vaultData';
 /// vault unlocks and reads from it, and edits wait in the queue (M-Offline).
 /// Disconnecting or another account wipes it with the rest (`wipeLocal`).
 
-const copyOf = (account: Account) =>
-	kvItem<Kept>(`cache ${account.server} ${account.userId}`);
+const copyOf = (account: Account): KeptStore => {
+	const copy = kvItem<Kept>(`cache ${account.server} ${account.userId}`);
+	if (!perf.on) return copy;
+	return {
+		...copy,
+		setValue: (value) =>
+			perf.span('copy-write', () => copy.setValue(value)),
+	};
+};
 
 // Not connected: nothing is kept.
 const NONE: KeptStore = {
@@ -189,7 +197,13 @@ export const offlineFetch: typeof fetch = async (input, init) => {
 		account ? copyOf(account) : NONE,
 		{ send: reach }
 	);
-	const response = await cachedFetch(input, init);
+	// The sync's whole way through the copy; for an answer, the copy has read
+	// its body (`clone().text()`) before it returns.
+	const response = await (perf.on &&
+	(init?.method ?? 'GET') === 'GET' &&
+	pathOf(input) === SYNC
+		? perf.span('sync', () => cachedFetch(input, init))
+		: cachedFetch(input, init));
 	// After a write the copy's sync is fetched again (once for a burst), so
 	// offline the vault shows the change.
 	if (

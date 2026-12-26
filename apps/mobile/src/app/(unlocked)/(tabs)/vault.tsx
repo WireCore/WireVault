@@ -13,7 +13,7 @@ import {
 } from '@wirevault/client/stores/items';
 import { router } from 'expo-router';
 import { ChevronDown, KeyRound, Plus, Search } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColor } from '../../../components/ui/useColor';
@@ -23,6 +23,7 @@ import { VaultSwitch } from '../../../components/vault/VaultSwitch';
 import { t, useLocale } from '../../../i18n';
 import { compat } from '../../../lib/compat';
 import { writableVaults } from '../../../lib/editing';
+import { perf } from '../../../lib/perf';
 import { leakedItems } from '../../../lib/security';
 import { useStore, useStoreVersion } from '../../../lib/storeBridge';
 import { loadVault, selectLists, vaultData } from '../../../lib/vaultData';
@@ -94,6 +95,14 @@ export default function VaultTab() {
 		// `version` tracks the store.
 	}, [version, scopeKey, locale]);
 	const leaked = useMemo(() => leakedItems(results), [results]);
+	// The large-vault measurement ends at the first list with items.
+	const reported = useRef(false);
+	useEffect(() => {
+		if (reported.current || state !== 'done' || !data.length) return;
+		reported.current = true;
+		perf.mark('list');
+		perf.report();
+	}, [state, data]);
 
 	async function refresh() {
 		setRefreshing(true);

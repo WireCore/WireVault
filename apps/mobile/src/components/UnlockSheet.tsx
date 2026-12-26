@@ -27,6 +27,7 @@ import {
 	unlockWithBiometric,
 } from '../lib/biometric';
 import { connection } from '../lib/connection';
+import { perf } from '../lib/perf';
 import { useStore } from '../lib/storeBridge';
 
 // After a restart of the phone only the master password, once.
@@ -58,6 +59,7 @@ export function UnlockSheet({ onPassword }: { onPassword: () => void }) {
 
 	async function withPassword() {
 		if (!password || busy) return;
+		perf.mark('unlock-tap');
 		// The keyboard goes before the vault opens (and before any prompt).
 		Keyboard.dismiss();
 		setBusy('password');
@@ -77,6 +79,7 @@ export function UnlockSheet({ onPassword }: { onPassword: () => void }) {
 
 	async function withFinger() {
 		if (busy) return;
+		perf.mark('unlock-tap');
 		setBusy('finger');
 		setError(null);
 		try {

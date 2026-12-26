@@ -1,6 +1,7 @@
 import { useHealthStore } from '@wirevault/client/stores/health';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { reactive } from 'vue';
+import { perf } from './perf';
 
 /// The vault's first load after unlocking, and when the security report
 /// last ran (M-Sicherheit "geprüft, vor … Minuten"); both forgotten on lock.
@@ -16,7 +17,7 @@ export function loadVault() {
 	loading ??= (async () => {
 		if (vaultData.state !== 'done') vaultData.state = 'loading';
 		try {
-			await useItemsStore().load();
+			await perf.span('load', () => useItemsStore().load());
 			vaultData.state = 'done';
 		} catch {
 			if (vaultData.state !== 'done') vaultData.state = 'failed';

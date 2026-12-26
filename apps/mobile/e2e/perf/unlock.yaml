@@ -1,0 +1,18 @@
+# The large-vault measurement, a later start (large-vault.sh later): the
+# app, connected, starts on its unlock screen; the master password, then the
+# list of the vault "Masse" (bulk items are "Konto 00000" …).
+appId: net.wirecore.wirevault
+---
+- launchApp
+- extendedWaitUntil:
+      visible:
+          id: master-password
+      timeout: 60000
+- tapOn:
+      id: master-password
+- inputText: ${MASTER_PASSWORD}
+- tapOn:
+      id: unlock
+- extendedWaitUntil:
+      visible: 'Konto \d{5}'
+      timeout: 300000
