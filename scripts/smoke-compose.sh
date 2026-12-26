@@ -172,8 +172,10 @@ RUN mkdir -p apps/server/prisma/migrations/99990101000000_smoke_noop \
 USER node
 DOCKERFILE
 sed -i "s|^WIREVAULT_IMAGE=.*|WIREVAULT_IMAGE=$next|" .env
-# The local-only test image cannot be pulled: here only the public images are.
-pull_images() { dc pull mariadb caddy; }
+# The local-only test image cannot be pulled, and pulling mariadb and caddy
+# here would move the shared tags (mariadb:11.4) that other containers on the
+# machine run: the update step pulls nothing and starts what is there.
+pull_images() { :; }
 update || fail "update"
 dc logs wirevault 2>&1 | grep -q '99990101000000_smoke_noop' || fail "test migration did not run"
 rows=$(dc exec -T mariadb sh -c 'MYSQL_PWD="$(cat /run/secrets/db_root_password)" mariadb -uroot wirevault -N -e "select count(*) from _prisma_migrations where migration_name like \"99990101%\" and finished_at is not null"')
