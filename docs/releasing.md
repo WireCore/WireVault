@@ -609,6 +609,9 @@ On the release candidate, with a test account on a test server.
 - [ ] The line "Anfrage von <App>" in the fill sheet (M-1), with an app that
       is not a trusted browser and has a web view showing a sign-in page:
       the line names the app and its package.
+- [ ] The passkey Maestro flows once right after a cold emulator boot, so
+      that the system sheet's direct "Continue" branch of
+      `apps/mobile/e2e/passkeys/steps/save-in-wirevault.yaml` has run.
 - [ ] The rest of the Android list in docs/mobile.md.
 
 **iOS** (never built here):

@@ -8,6 +8,12 @@ appId: com.android.chrome
 - extendedWaitUntil:
       visible: 'Save another way|Continue'
       timeout: 30000
+# Google's page can render a moment after "Continue": give it a few seconds
+# so a late one does not take the direct branch.
+- extendedWaitUntil:
+      visible: 'Save another way'
+      timeout: 5000
+      optional: true
 - runFlow:
       when:
           visible: 'Save another way'
