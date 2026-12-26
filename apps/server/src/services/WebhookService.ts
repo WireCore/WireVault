@@ -108,10 +108,13 @@ export function nextAttempt(createdAt: Date, attempts: number, at: Date) {
 /// One `INSERT … SELECT`: no extra round trip, and it reads the webhooks as
 /// they are now (not as of the transaction's snapshot), so a webhook that
 /// was just created or switched on gets the event and no event is lost.
+/// The times are UTC like every Prisma-written `DateTime`, not the column
+/// default, which follows the session time zone.
 export async function enqueue(tx: Tx, event: Event) {
 	const body = JSON.stringify(payload(event));
-	await tx.$executeRaw`INSERT INTO WebhookDelivery (id, webhookId, body)
-		SELECT UUID(), id, ${body} FROM Webhook
+	await tx.$executeRaw`INSERT INTO WebhookDelivery
+		(id, webhookId, body, nextAt, createdAt)
+		SELECT UUID(), id, ${body}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3) FROM Webhook
 		WHERE orgId <=> ${event.orgId} AND enabled = 1`;
 }
 
