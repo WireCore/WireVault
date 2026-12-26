@@ -212,6 +212,9 @@ test('A removes C from the team: C loses access at once, B rotates while A is bl
 	);
 	await shot(b, 'rotation-running');
 	await boardShot(b, 'Rotation');
+	await expect(group(b).getByTestId('rotation-status')).toHaveCount(0, {
+		timeout: 60_000,
+	});
 	await expect(
 		group(b).getByRole('button', { name: VAULT, exact: true })
 	).toBeVisible({ timeout: 60_000 });

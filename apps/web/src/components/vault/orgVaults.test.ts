@@ -731,9 +731,13 @@ test('a running rotation replaces "rotation recommended" in the sidebar', async 
 		total: 5,
 	};
 	await mountVault();
-	const a = q('[data-testid=vault-v1]')!.textContent;
-	expect(a).toContain('2/5');
-	expect(a).not.toContain(en.vault.rotationRecommended);
+	expect(q('[data-testid=vault-v1]')!.textContent).not.toContain(
+		en.vault.rotationRecommended
+	);
+	// On its own line, not in the truncated name, where it was cut off.
+	const status = q('[data-testid=rotation-status]')!;
+	expect(status.textContent).toContain('2/5');
+	expect(status.closest('.truncate')).toBeNull();
 	expect(q('[data-testid=vault-v2]')!.textContent).toContain(
 		en.vault.rotationRecommended
 	);
