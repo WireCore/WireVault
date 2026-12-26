@@ -76,6 +76,10 @@ Manager, macOS Keychain, Secret Service on Linux: service
 `com.wirecore.wirevault`, account `session:<server>`). Without a keyring
 nothing is stored and you connect again at every start.
 
+The unlock screen shows the account's name (or email) and the server's host.
+Name and email are those of the last connect (kept beside the account record,
+not in the keyring); a rename on the server shows after the next connect.
+
 Changing the master password, the account key, recovery codes, two-factor
 sign-in, passkeys and sessions happens in the web app (Einstellungen, "Konto
 in der Web-App verwalten"). "Trennen" ends the app's session and deletes what

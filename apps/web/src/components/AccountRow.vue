@@ -5,8 +5,9 @@
 
 	// The signed-in account (avatar, name, address): the unlock and connect
 	// screens show whom they act for. Accounts are created with the address as
-	// the name, so the second line only shows when they differ, or the host knows where
-	// the account lives (`host`).
+	// the name, so the second line shows the address only when it differs.
+	// A host that knows where the account lives (`user.host`, the desktop
+	// app) puts that there instead.
 	// `card`: with a border, on the connect pages.
 	defineProps<{ card?: boolean }>();
 	const session = useSessionStore();

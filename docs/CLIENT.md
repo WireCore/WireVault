@@ -2839,8 +2839,8 @@ is stored with the code and taken from it at the exchange, as for the CLI.
   22 to 64, challenge exactly 43 characters of `[A-Za-z0-9_-]`) in the
   browser. On the user's click the page asks for the code and sends the
   browser to `wirevault://connect?code=…&state=…`; the app checks `state`
-  and exchanges the code with its verifier. For a code of kind `desktop` or `mobile` the
-  exchange's answer adds the account's `name` and `email`:
+  and exchanges the code with its verifier. For a code of kind `desktop` or
+  `mobile` the exchange's answer adds the account's `name` and `email`:
   `201 { token, sessionId, userId, name, email }` (the app names the account
   on its unlock screen; its token cannot ask `/api/auth`).
 - **Versions:** `GET /api/v1/instance` carries `version` (the server's

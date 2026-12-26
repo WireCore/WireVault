@@ -37,7 +37,11 @@
 	>
 		<template #header><AppHeader /></template>
 		<template #navbar><AppSidebar /></template>
-		<div :ref="setBannerSlot" />
+		<!-- Flush pages have no padding of their own: the pending card gets it here. -->
+		<div
+			:ref="setBannerSlot"
+			:class="flush && '[&_[data-pending-stack]]:p-4'"
+		/>
 		<slot />
 	</AppShell>
 </template>

@@ -531,6 +531,8 @@ step(
 		// leaves everything as it is.
 		await go('#/settings');
 		await until('disconnect', () => exists('[data-testid="disconnect"]'));
+		// A page without `flush`: the pending card is inset once.
+		await shot('settings-pending');
 		await click('[data-testid="disconnect"]');
 		await until('disconnect dialog', () =>
 			b.execute(() =>

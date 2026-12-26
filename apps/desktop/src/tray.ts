@@ -13,7 +13,7 @@ export function startTrayTexts() {
 				open: t('desktop.tray.open'),
 				lock: t('desktop.tray.lock'),
 				quit: t('desktop.tray.quit'),
-			}).catch(() => {}),
+			}).catch(() => {}), // cosmetic: the menu stays German
 		{ immediate: true }
 	);
 }
