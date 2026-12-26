@@ -1,6 +1,6 @@
 //! Passkeys (ES256, attestation `none`). Vectors: `vectors/passkey.json`, written in the dev
-//! container by `node scripts/vectors/passkey.mjs` (Node crypto). The signatures are our RFC 6979
-//! output, pasted by hand from a failing `known_answers` run and verified by the script.
+//! container by `node scripts/vectors/passkey.mjs` (Node crypto). The signatures come from the
+//! script's own RFC 6979 code, apart from ours; `known_answers` must match them byte for byte.
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
