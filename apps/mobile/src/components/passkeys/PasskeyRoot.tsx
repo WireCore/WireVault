@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { passkeys } from '../../../modules/autofill/passkeys';
 import { loadVault, vaultData } from '../../lib/vaultData';
-import { SheetRoot } from '../autofill/AutofillRoot';
+import { SheetRoot } from '../sheet/SheetRoot';
 import { SaveSheet } from './SaveSheet';
 import { SignSheet } from './SignSheet';
 

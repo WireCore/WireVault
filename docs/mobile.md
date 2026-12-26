@@ -103,7 +103,10 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   vault unlocks with the master password (or the fingerprint) from that copy
   and reads from it. The keys answer contains the account key wrapped by the
   master password, the same wrap the server holds. Disconnecting, another
-  account and an ended session delete the copy.
+  account and an ended session delete the copy. A server that has not begun
+  to answer a request within 30 seconds counts as unreachable as well ("Der
+  Server ist gerade nicht erreichbar."); a large upload must get its answer
+  within that time too.
 - **Waiting changes:** an edit, a new item, a trash or a restore made
   offline waits in the client's queue (`packages/client`, sealed) in the same
   database; it survives the app being ended. The vault list says "Offline,
@@ -124,12 +127,13 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   vault locks at once. The editor's draft stays in the app's memory (never
   on disk, at most 10 minutes); once the same account has connected again
   and unlocked, M-Bearbeiten (or M-Neu) opens with it and the user saves
-  again. Another account, the end of the app or more than 10 minutes drop
-  it.
+  again. Disconnecting, another account, the end of the app or more than 10
+  minutes drop it.
 - **Locking:** the auto-lock counts 5 minutes without a touch and, on the
   way back to the front, the time spent in the background (no timer runs
   there); the passkey provider's questions, which come while the app is in
-  the background, check that time first and lock if it has passed. "Sperren
+  the background, check that time first and lock if it has passed (if the
+  check itself fails, the app locks and gives no answer). "Sperren
   beim Verlassen" locks as soon as the app goes to the background, except
   while an in-app picker covers it (the document and photo picker of a
   Send, "Aus Fotos" in the QR scanner): Android reports those as the
@@ -223,9 +227,11 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   passkeys' privileged list (Chrome, Chrome Beta), checked by its package
   and signing key, is taken at its word. Any other app that reports a
   domain (one with a WebView, another browser, or an app that claims, say,
-  `bank.example`) gets the line "Anfrage von <App>" under the title (the
-  app's name from the system, else its package name), so the user sees who
-  asks; filling stays possible (the user's decision).
+  `bank.example`) gets the line "Anfrage von <App>" under the title: the
+  app's name from the system together with its package name ("Anfrage von
+  Chrome (com.evil.app)", as any app may call itself "Chrome"), the package
+  name alone without a name, so the user sees who asks; filling stays
+  possible (the user's decision).
 
 ## Passkeys (Android 14+)
 
@@ -240,7 +246,8 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   never written back. Keys are made and used by the Rust core
   (`passkeyCreate`, `passkeySign` in `crates/core-native`, `crates/core/src/passkey.rs`,
   RFC 6979 signatures); the vectors `crates/core/tests/vectors/passkey.json`
-  are checked by the core, core-native, the extension's WebCrypto code and
+  (written by `scripts/vectors/passkey.mjs` with Node's crypto, its RFC 6979
+  signatures computed there apart from the core) are checked by the core, core-native, the extension's WebCrypto code and
   the Kotlin answers, so a passkey made on the phone signs in the extension
   and the other way round.
 - **Who may ask**: a browser only if it is on the bundled privileged list
@@ -266,8 +273,9 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   texts in M-Passkey's sheet) into one of the site's writable logins with
   room (at most 8 passkeys) or a new login in the default vault, through the
   normal save (offline it waits in the queue), before the page gets the
-  answer. If the system then refuses the answer (the request is gone),
-  the passkey is taken out again (a new login goes to the trash). A passkey of the call's exclude list shows the extension's note,
+  answer. If the system then refuses the answer or handing it over fails
+  (the request is gone), the passkey is taken out again (a new login goes
+  to the trash). A passkey of the call's exclude list shows the extension's note,
   then the page gets InvalidStateError.
 
 ## iOS (unchecked)

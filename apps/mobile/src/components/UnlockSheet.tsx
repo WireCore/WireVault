@@ -42,7 +42,7 @@ const failure = (error: unknown): TextKey => {
 };
 
 /// M-Entsperren's sheet: the route (app/unlock.tsx) and the autofill
-/// sheet's unlock (components/autofill/AutofillRoot.tsx).
+/// and passkey sheets' unlock (components/sheet/SheetRoot.tsx).
 export function UnlockSheet({ onPassword }: { onPassword: () => void }) {
 	useLocale();
 	const { bottom } = useSafeAreaInsets();

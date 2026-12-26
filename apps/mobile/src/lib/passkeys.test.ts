@@ -1,20 +1,44 @@
 import type { DecryptedItem } from '@wirevault/client/stores/items';
 import type { VaultInfo } from '@wirevault/client/stores/items';
-import { expect, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { dispatch } from '../../modules/core/src';
 import {
 	answerTo,
 	passkeysFor,
+	savePasskey,
 	saveTargets,
 	signPasskey,
+	startPasskeys,
 	valueOf,
 	withPasskey,
 	withoutPasskey,
 	type PasskeyValue,
 } from './passkeys';
 
-vi.mock('../../modules/autofill/passkeys', () => ({ passkeys: null }));
-vi.mock('./locking', () => ({ lockIfDue: async () => {} }));
+// The provider's questions (startPasskeys) and the lock before an answer.
+const native = vi.hoisted(() => ({
+	listener: null as ((query: unknown) => void) | null,
+	answer: vi.fn(),
+}));
+vi.mock('../../modules/autofill/passkeys', () => ({
+	passkeys: {
+		addListener: (_: string, listener: (query: unknown) => void) => {
+			native.listener = listener;
+		},
+		answer: native.answer,
+	},
+}));
+const locking = vi.hoisted(() => ({
+	lockIfDue: vi.fn(async () => {}),
+	lockVault: vi.fn(async () => {}),
+}));
+vi.mock('./locking', () => locking);
+vi.mock('@wirevault/client/stores/vault', () => ({
+	useVaultStore: () => ({ status: 'locked' }),
+}));
+vi.mock('@wirevault/client/stores/items', () => ({
+	useItemsStore: () => ({ items: new Map() }),
+}));
 vi.mock('../../modules/core/src', () => ({
 	dispatch: vi.fn(),
 	dispatchStream: vi.fn(),
@@ -233,5 +257,102 @@ test('the core signs with the stored key over the hash’s bytes', async () => {
 	expect(JSON.parse(vi.mocked(dispatch).mock.calls[0][0])).toEqual({
 		type: 'passkeySign',
 		args: ['MIGH', 'localhost', { $b64: '+/8=' }],
+	});
+});
+
+describe('a question while the app is in the background', () => {
+	const query = {
+		id: 7,
+		rpId: 'localhost',
+		ids: [],
+		host: 'localhost',
+		package: null,
+	};
+	const settle = () => new Promise((done) => setTimeout(done));
+
+	test('a failed lock check locks and answers nothing', async () => {
+		startPasskeys();
+		native.answer.mockClear();
+		locking.lockIfDue.mockRejectedValueOnce(new Error('store'));
+		native.listener!(query);
+		await settle();
+		expect(locking.lockVault).toHaveBeenCalledOnce();
+		expect(native.answer).not.toHaveBeenCalled();
+	});
+
+	test('a passing check answers (null while locked)', async () => {
+		startPasskeys();
+		native.answer.mockClear();
+		locking.lockVault.mockClear();
+		native.listener!(query);
+		await settle();
+		expect(locking.lockVault).not.toHaveBeenCalled();
+		expect(native.answer).toHaveBeenCalledWith(7, null);
+	});
+});
+
+describe('saving a new passkey', () => {
+	const value = key('new', 'git.nordlicht.example');
+	const fresh = {
+		vaultId: 'v',
+		title: 'git.nordlicht.example',
+		url: 'https://git.nordlicht.example',
+		username: 'jona',
+	};
+	// The items store: saves land in `items`.
+	function store() {
+		const map = new Map(items.map((e) => [e.id, e]));
+		return {
+			items: map,
+			save: vi.fn(async (entry: DecryptedItem) => {
+				map.set(entry.id, entry);
+				return entry as never;
+			}),
+			create: vi.fn(async () => login('Neu', [{ value: '' }])),
+			trash: vi.fn(async () => {}),
+		} as unknown as Parameters<typeof savePasskey>[0] & {
+			save: ReturnType<typeof vi.fn>;
+			trash: ReturnType<typeof vi.fn>;
+		};
+	}
+
+	test('the page gets it: the passkey stays', async () => {
+		const s = store();
+		expect(await savePasskey(s, value, items[0], fresh, () => true)).toBe(
+			true
+		);
+		expect(
+			ids(passkeysFor(s.items.values(), { rpId: value.rpId, ids: [] }))
+		).toContain('new');
+		expect(s.trash).not.toHaveBeenCalled();
+	});
+
+	test('refused: an existing login loses it again', async () => {
+		const s = store();
+		expect(await savePasskey(s, value, items[0], fresh, () => false)).toBe(
+			false
+		);
+		expect(s.items.get('Git')!.item).toEqual(items[0].item);
+	});
+
+	test('finishCreate throwing: the new login goes to the trash, the error stays', async () => {
+		const s = store();
+		await expect(
+			savePasskey(s, value, undefined, fresh, () => {
+				throw new Error('gone');
+			})
+		).rejects.toThrow('gone');
+		expect(s.trash).toHaveBeenCalledWith('Neu');
+	});
+
+	test('finishCreate throwing: an existing login loses the passkey', async () => {
+		const s = store();
+		await expect(
+			savePasskey(s, value, items[0], fresh, () => {
+				throw new Error('gone');
+			})
+		).rejects.toThrow('gone');
+		expect(s.items.get('Git')!.item).toEqual(items[0].item);
+		expect(s.trash).not.toHaveBeenCalled();
 	});
 });

@@ -5,15 +5,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { passkeys } from '../../../modules/autofill/passkeys';
 import { t } from '../../i18n';
-import { applySaved } from '../../lib/autofill';
 import { compat } from '../../lib/compat';
 import {
 	makePasskey,
 	passkeysFor,
+	savePasskey,
 	saveTargets,
 	valueOf,
-	withPasskey,
-	withoutPasskey,
 } from '../../lib/passkeys';
 import { useStore, useStoreVersion } from '../../lib/storeBridge';
 import { loadVault, selectLists } from '../../lib/vaultData';
@@ -74,6 +72,7 @@ export function SaveSheet({
 			return setExists(true);
 		setBusy(true);
 		setFailed(false);
+		const api = passkeys;
 		try {
 			const made = await makePasskey(rpId);
 			const value = valueOf(made, rpId, {
@@ -82,61 +81,30 @@ export function SaveSheet({
 				displayName: userDisplayName,
 			});
 			const entry = items.items.get(picked);
-			let id: string;
-			if (entry && targets.includes(entry)) {
-				id = entry.id;
-				await items.save(
-					{ ...entry, item: withPasskey(entry.item, value) },
-					entry.item
-				);
-			} else {
-				if (!vault) throw new Error('VAULT_NOT_FOUND');
-				const draft = await items.create('login', vault);
-				id = draft.id;
-				const item = withPasskey(
-					applySaved(draft.item, {
-						title: host,
-						url: origin,
-						username: userName,
-					}),
-					value
-				);
-				await items.save({ ...draft, item }, item);
-			}
-			if (
-				!passkeys.finishCreate(
-					made.credentialId,
-					made.authenticatorData,
-					made.attestationObject,
-					made.publicKey
-				)
-			) {
-				// Refused or gone: no passkey the page never got stays behind.
-				await undo(id, entry?.id === id, made.credentialId);
-				setFailed(true);
-			}
+			const given = await savePasskey(
+				items,
+				value,
+				entry && targets.includes(entry) ? entry : undefined,
+				{
+					vaultId: vault,
+					title: host,
+					url: origin,
+					username: userName,
+				},
+				() =>
+					api.finishCreate(
+						made.credentialId,
+						made.authenticatorData,
+						made.attestationObject,
+						made.publicKey
+					)
+			);
+			if (!given) setFailed(true);
 		} catch {
 			setFailed(true);
 		} finally {
 			setBusy(false);
 		}
-	}
-
-	// The new login goes to the trash; an existing one loses the passkey.
-	async function undo(id: string, existing: boolean, credentialId: string) {
-		const saved = items.items.get(id);
-		if (!saved) return;
-		await (
-			existing
-				? items.save(
-						{
-							...saved,
-							item: withoutPasskey(saved.item, credentialId),
-						},
-						saved.item
-					)
-				: items.trash(id)
-		).catch(() => {});
 	}
 
 	if (exists)

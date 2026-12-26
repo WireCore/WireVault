@@ -11,6 +11,7 @@ import type { Instance } from '@wirevault/client/stores/session';
 import { getRandomValues } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { reactive } from 'vue';
+import { dropDraft } from './editing';
 import { createNativeBackend } from './nativeCrypto';
 import { DEVICE_SETTINGS, wipeLocal } from './storage';
 
@@ -304,9 +305,10 @@ type Cleanup = (account: Account) => Promise<unknown>;
 const cleanups = new Set<Cleanup>();
 export const onAccountGone = (cleanup: Cleanup) => void cleanups.add(cleanup);
 
-// Everything local of `account`; the device's own settings (auto-lock) and
-// the connection record stay.
+// Everything local of `account` (also an editor's draft kept after a 401);
+// the device's own settings (auto-lock) and the connection record stay.
 async function forget(account: Account) {
+	dropDraft();
 	await Promise.all(
 		[...cleanups].map((cleanup) => cleanup(account).catch(() => {}))
 	);

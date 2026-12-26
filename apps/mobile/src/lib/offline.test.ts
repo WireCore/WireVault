@@ -28,6 +28,7 @@ vi.mock('@wirevault/client/stores/vault', () => ({
 
 import { unreachable } from '@wirevault/client/lib/offlineCache';
 import { compat } from './compat';
+import { errorMessage } from './errors';
 import { offline, offlineFetch, startOffline } from './offline';
 import { localStorageShim } from './storage';
 
@@ -64,6 +65,75 @@ describe('offlineFetch', () => {
 		const abort = new DOMException('aborted', 'AbortError');
 		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abort));
 		await expect(offlineFetch(URL_)).rejects.toBe(abort);
+	});
+
+	it('gives up after 30 s without an answer: the server is not reachable', async () => {
+		vi.useFakeTimers();
+		try {
+			const signals: AbortSignal[] = [];
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					(_: unknown, init: RequestInit) =>
+						new Promise((_, fail) => {
+							signals.push(init.signal!);
+							init.signal!.addEventListener('abort', () =>
+								fail(new DOMException('aborted', 'AbortError'))
+							);
+						})
+				)
+			);
+			const failed = offlineFetch(URL_).catch((e: unknown) => e);
+			await vi.advanceTimersByTimeAsync(29_999);
+			expect(signals[0].aborted).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			const error = await failed;
+			expect(error).toBeInstanceOf(TypeError);
+			expect(unreachable(error)).toBe(true);
+			expect(errorMessage(error)).toBe(
+				'Der Server ist gerade nicht erreichbar.'
+			);
+			expect(offline.on).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("leaves the timeout once the answer is there, and the caller's abort an abort", async () => {
+		vi.useFakeTimers();
+		try {
+			let signal: AbortSignal | undefined;
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async (_: unknown, init: RequestInit) => {
+					signal = init.signal!;
+					return new Response('{}', { status: 200 });
+				})
+			);
+			await offlineFetch(URL_);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(signal!.aborted).toBe(false);
+
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					(_: unknown, init: RequestInit) =>
+						new Promise((_, fail) =>
+							init.signal!.addEventListener('abort', () =>
+								fail(new DOMException('aborted', 'AbortError'))
+							)
+						)
+				)
+			);
+			const own = new AbortController();
+			const failed = offlineFetch(URL_, { signal: own.signal }).catch(
+				(e: unknown) => e
+			);
+			own.abort();
+			expect(((await failed) as Error).name).toBe('AbortError');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('is online again with the next answer; a gateway answer counts as offline', async () => {

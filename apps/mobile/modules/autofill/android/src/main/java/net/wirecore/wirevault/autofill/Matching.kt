@@ -110,6 +110,14 @@ object Matching {
     }
   }
 
+  /// The requesting app as the sheet names it ("Anfrage von …"): its label
+  /// together with its package name, as any app may call itself "Chrome";
+  /// the package alone without a label.
+  fun appName(label: String?, packageName: String): String {
+    val name = label?.trim().orEmpty()
+    return if (name.isEmpty() || name == packageName) packageName else "$name ($packageName)"
+  }
+
   /// A signing certificate's SHA-256 as the list writes it (AA:BB:…).
   fun fingerprint(certificate: ByteArray) =
     MessageDigest.getInstance("SHA-256").digest(certificate).joinToString(":") { "%02X".format(it) }

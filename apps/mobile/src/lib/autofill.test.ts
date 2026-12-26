@@ -111,26 +111,35 @@ test('the sheet lists matching logins, the last used first, then by title', () =
 	).toEqual(['1', '3', '2']);
 });
 
-test('the sheet names an app that reports a web domain; a known browser and an app without one stay unnamed', () => {
+test('the sheet names an app that reports a web domain with its package; a known browser and an app without one stay unnamed', () => {
 	const posing = {
 		webDomain: 'bank.example',
 		package: 'com.evil.app',
 		browser: true,
+		label: 'Chrome',
+		appName: 'Chrome (com.evil.app)',
 	};
 	const web = targetOf(posing)!;
-	expect(requester(web, posing, 'Evil App')).toBe('Evil App');
-	// Without a label (Android hides the app): its package.
-	expect(requester(web, posing, null)).toBe('com.evil.app');
-	expect(requester(web, posing, '')).toBe('com.evil.app');
-	const chrome = { ...posing, package: 'com.android.chrome' };
-	expect(requester(web, { ...chrome, knownBrowser: true }, 'Chrome')).toBe(
-		null
+	expect(requester(web, posing)).toBe('Chrome (com.evil.app)');
+	// Never the label alone; without the native name, the package.
+	expect(requester(web, { ...posing, appName: null })).toBe('com.evil.app');
+	expect(requester(web, { ...posing, appName: '' })).toBe('com.evil.app');
+	const chrome = {
+		...posing,
+		package: 'com.android.chrome',
+		appName: 'Chrome (com.android.chrome)',
+	};
+	expect(requester(web, { ...chrome, knownBrowser: true })).toBe(null);
+	expect(requester(web, { ...chrome, knownBrowser: false })).toBe(
+		'Chrome (com.android.chrome)'
 	);
-	expect(requester(web, { ...chrome, knownBrowser: false }, 'Chrome')).toBe(
-		'Chrome'
-	);
-	const plain = { package: 'com.x', browser: false, knownBrowser: false };
-	expect(requester(targetOf(plain)!, plain, 'X')).toBeNull();
+	const plain = {
+		package: 'com.x',
+		browser: false,
+		knownBrowser: false,
+		appName: 'X (com.x)',
+	};
+	expect(requester(targetOf(plain)!, plain)).toBeNull();
 });
 
 test('filling takes user name, password and the TOTP secret by role', () => {
