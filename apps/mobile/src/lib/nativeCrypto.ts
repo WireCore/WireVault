@@ -19,6 +19,14 @@ import { perf } from './perf';
 // `{ result: [answer, ...] }` (one answer each, in order): a vault of
 // 10 000 items opens in a few dozen crossings instead of 20 000. A lone
 // request goes as it is.
+//
+// No timer collects them: on Android a timer fires on the next frame
+// (~16 ms), which every awaited lone call (rotation's loops) would pay.
+// Microtasks instead, re-checked until one passes without a new request:
+// the continuations of an answered batch reach their next request through
+// several `await`s, and all of them should make the next batch. Each
+// backend instance has its own queue; dependent calls await each other, so
+// the order across instances does not matter.
 
 const STREAM_PUSH = new Set(['fileWriterPush', 'fileReaderPush']);
 /// Requests per crossing: keeps one answer string (and the time the core
@@ -93,19 +101,35 @@ export function createNativeBackend(): CryptoBackend {
 			const reply = JSON.parse(await dispatch(json)) as Reply;
 			perf.bridge(performance.now() - sent);
 			// A failed batch (`{ error }`) fails each of its requests.
-			if (lone || reply.error !== undefined)
+			if (lone || reply.error !== undefined) {
 				chunk.forEach((w) => settle(w, reply));
-			else
-				(reply.result as Reply[]).forEach((r, i) =>
-					// eslint-disable-next-line security/detect-object-injection -- an index, never input
-					settle(chunk[i], r)
-				);
+				return;
+			}
+			const answers = reply.result as Reply[];
+			// One answer missing would leave its request waiting forever.
+			if (!Array.isArray(answers) || answers.length !== chunk.length)
+				throw new Error('INTERNAL');
+			answers.forEach((r, i) =>
+				// eslint-disable-next-line security/detect-object-injection -- an index, never input
+				settle(chunk[i], r)
+			);
 		} catch (error) {
 			chunk.forEach((w) => w.reject(error));
 		}
 	};
 	// `dispatch` is called synchronously in `send`: the core gets the
 	// requests in the order they were made.
+	let scheduled = false;
+	let seen = 0;
+	const settled = () => {
+		if (queue.length !== seen) {
+			seen = queue.length;
+			queueMicrotask(settled);
+			return;
+		}
+		scheduled = false;
+		flush();
+	};
 	const flush = () => {
 		const all = queue;
 		queue = [];
@@ -128,10 +152,11 @@ export function createNativeBackend(): CryptoBackend {
 			return new Uint8Array(reply.data) as T;
 		}
 		return new Promise<T>((resolve, reject) => {
-			// A task, not a microtask: the continuations of an answered batch
-			// run through several `await`s, and all of them should make the
-			// next batch.
-			if (!queue.length) setTimeout(flush, 0);
+			if (!scheduled) {
+				scheduled = true;
+				seen = queue.length;
+				queueMicrotask(settled);
+			}
 			queue.push({
 				request: { type, args: encode(args) },
 				resolve: resolve as (value: unknown) => void,
