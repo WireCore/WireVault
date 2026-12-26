@@ -1,6 +1,6 @@
 import type { DataRecordJs, ItemJs } from '@wirevault/core-wasm';
 import { defineStore } from 'pinia';
-import { markRaw, ref } from 'vue';
+import { ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { translate } from '../i18n';
 import * as attachmentApi from '../lib/attachmentApi';
@@ -253,11 +253,6 @@ export const openAttachments = (
 export const useItemsStore = defineStore('items', () => {
 	const vaults = ref<VaultInfo[]>([]);
 	const items = ref(new Map<string, DecryptedItem>());
-	// Entries stay raw: Vue would wrap every field of 10 000 items in proxies
-	// (memory, and deep watches walk them). The map stays reactive; an entry
-	// is replaced on every change, never changed in place.
-	const keep = (entry: DecryptedItem) =>
-		items.value.set(entry.id, markRaw(entry));
 	const unreadable = ref(new Map<string, UnreadableItem>());
 	// Private vaults only a sealed account key opens.
 	const locked = ref<LockedVault[]>([]);
@@ -1031,19 +1026,16 @@ export const useItemsStore = defineStore('items', () => {
 				const data = await move(e.body.data);
 				const shown = next.items.get(e.itemId);
 				if (shown)
-					next.items.set(
-						e.itemId,
-						markRaw({
-							...shown,
-							item: await crypto.openItem(
-								now.handle,
-								data,
-								e.itemId,
-								now.version,
-								schemaVersion
-							),
-						})
-					);
+					next.items.set(e.itemId, {
+						...shown,
+						item: await crypto.openItem(
+							now.handle,
+							data,
+							e.itemId,
+							now.version,
+							schemaVersion
+						),
+					});
 				return {
 					...e,
 					itemKeyVersion: now.version,
@@ -1254,7 +1246,7 @@ export const useItemsStore = defineStore('items', () => {
 		>,
 		item: ItemJs
 	): DecryptedItem {
-		return markRaw({
+		return {
 			id: i.id,
 			vaultId: i.vaultId,
 			revision: i.revision,
@@ -1262,7 +1254,7 @@ export const useItemsStore = defineStore('items', () => {
 			deletedAt: i.deletedAt,
 			updatedAt: i.updatedAt,
 			editedAt: i.editedAt,
-		});
+		};
 	}
 
 	const current = (id: string) => {
@@ -1392,7 +1384,7 @@ export const useItemsStore = defineStore('items', () => {
 	function store(saved: DecryptedItem, mine: number) {
 		const now = new Date().toISOString();
 		const result = { ...saved, updatedAt: now, editedAt: now };
-		if (mine === epoch) keep(result);
+		if (mine === epoch) items.value.set(result.id, result);
 		return result;
 	}
 
@@ -1510,7 +1502,7 @@ export const useItemsStore = defineStore('items', () => {
 		const revision = sent === QUEUED ? at : sent.revision;
 		if (broken)
 			unreadable.value.set(id, { ...broken, revision, deletedAt });
-		else keep({ ...item!, revision, deletedAt });
+		else items.value.set(id, { ...item!, revision, deletedAt });
 	}
 
 	const trash = (id: string) => move(id, 'trash', new Date().toISOString());
@@ -1572,7 +1564,7 @@ export const useItemsStore = defineStore('items', () => {
 			result = await send(now.revision);
 		}
 		if (mine !== epoch) return;
-		keep({
+		items.value.set(id, {
 			...(items.value.get(id) ?? entry),
 			vaultId,
 			revision: result.revision,
@@ -2141,7 +2133,7 @@ export const useItemsStore = defineStore('items', () => {
 				);
 				// Rotated first: the item has a new revision.
 				if (revision !== at.revision && mine === epoch)
-					keep({ ...at, revision });
+					items.value.set(itemId, { ...at, revision });
 				return {
 					version: key.version,
 					meta: await crypto.sealAttachmentMeta(
@@ -2490,7 +2482,8 @@ export const useItemsStore = defineStore('items', () => {
 		}
 		const item = items.value.get(e.itemId);
 		const broken = unreadable.value.get(e.itemId);
-		if (mine === epoch && item) keep({ ...item, revision });
+		if (mine === epoch && item)
+			items.value.set(e.itemId, { ...item, revision });
 		if (mine === epoch && broken)
 			unreadable.value.set(e.itemId, { ...broken, revision });
 		return { revision };
@@ -2538,7 +2531,7 @@ export const useItemsStore = defineStore('items', () => {
 		}
 		const item = items.value.get(e.itemId);
 		if (mine === epoch && item) {
-			keep({
+			items.value.set(e.itemId, {
 				...item,
 				revision,
 				...(merged && { item: merged.item }),
