@@ -1,8 +1,4 @@
-import {
-	createClient,
-	type AuthClient,
-	type CryptoBackend,
-} from '@wirevault/client';
+import { createClient, noAuth, type CryptoBackend } from '@wirevault/client';
 import type { MatchMode } from '@wirevault/core-wasm';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { getMyKeys } from '@wirevault/client/lib/keysApi';
@@ -34,16 +30,6 @@ const call = <T>(type: string, ...args: unknown[]) =>
 /// A request to this context's crypto backend (utils/desktop.ts).
 export const core = call;
 
-// The extension calls /api/v1 only: /api/auth refuses bearer tokens (PV-SVC).
-const refused = () =>
-	Promise.resolve({ data: null, error: { code: 'PV-SVC', status: 403 } });
-const noAuth: AuthClient = {
-	getSession: refused,
-	signOut: refused,
-	passkey: { listUserPasskeys: refused },
-	organization: { create: refused },
-};
-
 /// Sets up the client of this context; `use` (utils/session.ts) points it
 /// at the connected server before each start.
 export function startClient(createBackend: () => CryptoBackend) {
@@ -53,6 +39,7 @@ export function startClient(createBackend: () => CryptoBackend) {
 		auth: { kind: 'bearer', token: () => null },
 		// The session ended: nothing more opens with it.
 		onUnauthenticated: () => void clearKey(),
+		// /api/v1 only: /api/auth refuses bearer tokens (PV-SVC).
 		authClient: noAuth,
 		translate: (key) => i18n.global.t(key),
 		// The extension locks by itself (alarms, idle), not the page.
@@ -142,9 +129,26 @@ export async function unlock(masterPassword: string) {
 	await touch();
 }
 
+let pairing = false;
+
+/// Whether a pairing runs in this background: a second start is refused
+/// (DESKTOP_BUSY) and leaves the running one's code as it is.
+export const pairingWithDesktop = () => pairing;
+
 /// Background (asked by the popup): pairs with the desktop app to the end,
 /// also when the popup closed meanwhile; the popup follows `pairingState`.
+/// One at a time: a call while one runs does nothing.
 export async function pairWithDesktop() {
+	if (pairing) return;
+	pairing = true;
+	try {
+		await pairNow();
+	} finally {
+		pairing = false;
+	}
+}
+
+async function pairNow() {
 	const since = Date.now();
 	await pairingState.setValue({ phase: 'running', since });
 	try {

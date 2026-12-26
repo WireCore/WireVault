@@ -118,3 +118,21 @@ test('a pairing still running after three minutes lost its background and counts
 		wrapper.unmount();
 	}
 });
+
+test('a second start while a pairing runs (a double click, another popup) says the app is busy', async () => {
+	fakeBrowser.reset();
+	Object.assign(fakeBrowser, {
+		permissions: { request: vi.fn(async () => true) },
+	});
+	vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockResolvedValue({
+		error: 'DESKTOP_BUSY',
+	});
+	const wrapper = mount(DesktopPairing, { global: { plugins: [i18n] } });
+	await flushPromises();
+	await wrapper.find('[data-testid="desktop-pair"]').trigger('click');
+	await flushPromises();
+	expect(wrapper.find('[data-testid="desktop-error"]').text()).toBe(
+		'The desktop app is already pairing. Wait a moment, then try again.'
+	);
+	wrapper.unmount();
+});

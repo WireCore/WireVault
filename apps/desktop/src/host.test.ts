@@ -19,7 +19,7 @@ vi.mock('./session', () => ({
 	}),
 }));
 
-import { createDesktopHost, onTrayLock } from './host';
+import { createDesktopHost, lockFromRust, onTrayLock } from './host';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 
 let calls: { cmd: string; args: unknown }[];
@@ -63,6 +63,30 @@ test('a "no" when signing out keeps the vault unlocked and connected', async () 
 	await createDesktopHost().signOut();
 	expect(order).toEqual(['confirm']);
 	expect(vault.status).toBe('unlocked');
+});
+
+test('locks from Rust that arrive while one runs join it and never lock a vault unlocked after it', async () => {
+	const vault = useVaultStore();
+	vault.status = 'unlocked';
+	let unlockedAgain = false;
+	mockIPC(
+		(cmd, args) => {
+			calls.push({ cmd, args });
+			// The user unlocks right after the confirmation.
+			if (cmd === 'auto_lock') {
+				vault.status = 'unlocked';
+				unlockedAgain = true;
+			}
+		},
+		{ shouldMockEvents: true }
+	);
+	// The first lock, and Rust's repeats sent before it was confirmed.
+	const runs = [lockFromRust(), lockFromRust(), lockFromRust()];
+	await Promise.all(runs);
+	expect(unlockedAgain).toBe(true);
+	expect(order).toEqual(['lock']);
+	expect(vault.status).toBe('unlocked');
+	expect(calls.filter((c) => c.cmd === 'auto_lock')).toHaveLength(1);
 });
 
 test('a lock from Rust (tray, auto-lock, system) locks the vault as the lock button does and then confirms it', async () => {

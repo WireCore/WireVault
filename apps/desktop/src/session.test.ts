@@ -26,6 +26,8 @@ const CREATED = { token: 't0ken.sig', sessionId: 's1', userId: 'u1' };
 
 type Calls = { cmd: string; args: Record<string, unknown> }[];
 let calls: Calls;
+// What Rust's exchange gives, or its error.
+let created: typeof CREATED | string;
 let keyring: Map<string, string> | null;
 let fetchMock: Mock<(url: string, init?: RequestInit) => Promise<Response>>;
 
@@ -44,7 +46,10 @@ function mockRust() {
 				connected = SERVER;
 				return { server: SERVER, insecure: false };
 			case 'connect_wait':
-				return { code: 'c0de', verifier: 'v3rifier' };
+				// Rust exchanged the callback's code for the session.
+				// eslint-disable-next-line @typescript-eslint/only-throw-error
+				if (typeof created === 'string') throw created;
+				return created;
 			case 'session_store':
 				if (!keyring) return false;
 				keyring.set(connected!, a.token);
@@ -70,15 +75,12 @@ const reply = (status: number, body?: unknown) =>
 
 beforeEach(() => {
 	calls = [];
+	created = CREATED;
 	keyring = new Map();
 	localStorage.clear();
 	resetForTests();
 	mockRust();
-	fetchMock = vi.fn((url: string) =>
-		url.endsWith('/api/v1/desktop/sessions')
-			? reply(201, CREATED)
-			: reply(204)
-	);
+	fetchMock = vi.fn(() => reply(204));
 	vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -92,24 +94,22 @@ const connect = async (input = 'vault.example') => {
 	await finish(SERVER);
 };
 
-test('connecting exchanges code and verifier, keeps the token in the keyring only', async () => {
+test('connecting takes the session Rust exchanged, keeps the token in the keyring only', async () => {
 	expect(await start('vault.example')).toEqual({
 		server: SERVER,
 		insecure: false,
 	});
 	await finish(SERVER);
 
-	const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-	expect(url).toBe(`${SERVER}/api/v1/desktop/sessions`);
-	expect(JSON.parse(init.body as string)).toEqual({
-		code: 'c0de',
-		verifier: 'v3rifier',
-	});
+	// Rust exchanges code and verifier: the WebView sends nothing for it.
+	expect(fetchMock).not.toHaveBeenCalled();
 	expect(calls.map((c) => c.cmd)).toEqual([
 		'connect_start',
 		'connect_wait',
 		'session_store',
 	]);
+	// The session list names the app by its agent.
+	expect(calls[1].args).toEqual({ agent: appAgent() });
 	expect(keyring!.get(SERVER)).toBe(CREATED.token);
 	expect(session).toMatchObject({
 		state: 'connected',
@@ -123,7 +123,10 @@ test('connecting exchanges code and verifier, keeps the token in the keyring onl
 
 	// API calls go to the server with the bearer token.
 	await apiFetch('/api/v1/keys/me');
-	const [next, nextInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+	const [next, nextInit] = fetchMock.mock.calls[0] as unknown as [
+		string,
+		RequestInit,
+	];
 	expect(next).toBe(`${SERVER}/api/v1/keys/me`);
 	expect((nextInit.headers as Record<string, string>).authorization).toBe(
 		`Bearer ${CREATED.token}`
@@ -180,6 +183,16 @@ test('a refused address and a cancel surface as the Rust error names', async () 
 	await vi.waitFor(() => expect(calls.at(-1)?.cmd).toBe('connect_cancel'));
 });
 
+test("a refused exchange surfaces the server's code as an error, Rust's names as they are", async () => {
+	await start('vault.example');
+	created = 'DC-CODE';
+	await expect(finish(SERVER)).rejects.toThrow(new Error('DC-CODE'));
+	created = 'io';
+	await expect(finish(SERVER)).rejects.toBe('io');
+	expect(session.state).toBe('disconnected');
+	expect(keyring!.size).toBe(0);
+});
+
 test('a 401 forgets the token, keeps the account and asks to connect again', async () => {
 	await connect();
 	expire();
@@ -201,7 +214,10 @@ test('disconnecting ends the session at the server, forgets the token and runs e
 
 	expect(await disconnect()).toBe(true);
 
-	const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+	const [url, init] = fetchMock.mock.calls[0] as unknown as [
+		string,
+		RequestInit,
+	];
 	expect(url).toBe(`${SERVER}/api/v1/sessions/s1`);
 	expect(init.method).toBe('DELETE');
 	expect((init.headers as Record<string, string>).authorization).toBe(
@@ -229,6 +245,25 @@ test('an unreachable server or an ended session does not stop disconnecting', as
 	expect(keyring!.size).toBe(0);
 });
 
+test('a server that does not answer holds disconnecting up 5 s at most', async () => {
+	await connect();
+	vi.useFakeTimers();
+	try {
+		fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+		let done = false;
+		const disconnecting = disconnect().then((ok) => (done = ok));
+		await vi.advanceTimersByTimeAsync(4900);
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(100);
+		await disconnecting;
+		expect(done).toBe(true);
+		expect(session.state).toBe('disconnected');
+		expect(keyring!.size).toBe(0);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 test('a store that must ask first can keep the connection', async () => {
 	await connect();
 	const cleanup = vi.fn();
@@ -247,7 +282,7 @@ test('a store that must ask first can keep the connection', async () => {
 	expect(cleanup).not.toHaveBeenCalled();
 	expect(session.state).toBe('connected');
 	expect(keyring!.get(SERVER)).toBe(CREATED.token);
-	expect(fetchMock).toHaveBeenCalledTimes(1);
+	expect(fetchMock).not.toHaveBeenCalled();
 
 	ask.mockImplementation(() => {
 		order.push('ask');
@@ -271,11 +306,7 @@ test('connecting another account runs the old account cleanups first, marked as 
 	expect(cleanup).not.toHaveBeenCalled();
 
 	expire();
-	fetchMock.mockImplementation((url: string) =>
-		url.endsWith('/api/v1/desktop/sessions')
-			? reply(201, { ...CREATED, userId: 'u2', sessionId: 's2' })
-			: reply(204)
-	);
+	created = { ...CREATED, userId: 'u2', sessionId: 's2' };
 	await connect();
 	expect(cleanup).toHaveBeenCalledExactlyOnceWith(
 		{ server: SERVER, userId: 'u1' },
@@ -289,11 +320,7 @@ test('a restart while the old account is cleaned up (its dialog open) starts wit
 	expire();
 	let release: (() => void) | undefined;
 	onDisconnect('queue', () => new Promise<void>((done) => (release = done)));
-	fetchMock.mockImplementation((url: string) =>
-		url.endsWith('/api/v1/desktop/sessions')
-			? reply(201, { ...CREATED, token: 'b.token', userId: 'u2' })
-			: reply(204)
-	);
+	created = { ...CREATED, token: 'b.token', userId: 'u2' };
 	const connecting = connect();
 	await vi.waitFor(() => expect(release).toBeDefined());
 

@@ -89,6 +89,7 @@
 			"DESKTOP_UNAVAILABLE": "Die Desktop-App ist nicht erreichbar. Starte sie und schalte in ihren Einstellungen „Mit der Browser-Extension zusammenarbeiten“ ein.",
 			"DESKTOP_LOCKED": "Die Desktop-App ist gesperrt. Entsperre sie und versuch es noch einmal.",
 			"DESKTOP_DENIED": "In der Desktop-App abgelehnt.",
+			"DESKTOP_BUSY": "Die Desktop-App koppelt gerade schon. Warte einen Moment und versuch es dann noch einmal.",
 			"DESKTOP_TIMEOUT": "Die Kopplung ist nicht zu Ende gekommen. Versuch es noch einmal.",
 			"DESKTOP_NOT_FOUND": "Die Desktop-App kennt diese Kopplung nicht oder ist mit einem anderen Konto verbunden. Koppel die Erweiterung neu.",
 			"DESKTOP_UNSUPPORTED": "Die Desktop-App kann nicht koppeln: Auf dem Computer gibt es keinen Schlüsselspeicher.",

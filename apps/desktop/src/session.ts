@@ -1,10 +1,7 @@
 import { reactive } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { setTransport } from '@wirevault/client/lib/http';
-import {
-	exchangeDesktopCode,
-	revokeSession,
-} from '@wirevault/client/lib/sessionApi';
+import { revokeSession } from '@wirevault/client/lib/sessionApi';
 import { version } from '../package.json';
 
 /// The app's connection to one WireVault server. The token lives in the
@@ -79,15 +76,23 @@ export async function restore() {
 export const start = (server: string) =>
 	invoke<Started>('connect_start', { server });
 
-/// Waits for the browser's callback, exchanges the code for the app's own
-/// session and stores its token.
+/// The app's session from Rust's exchange (`connect_wait`).
+type Created = { token: string; sessionId: string; userId: string };
+
+/// Waits for the browser's callback, which Rust exchanges for the app's own
+/// session (the origin enters the HTTP scope only then), and stores its
+/// token. Rejects with the Rust error's name, or an `Error` with the
+/// server's code (`DC-CODE`: its names have a hyphen, Rust's none).
 export async function finish(server: string) {
-	const { code, verifier } = await invoke<{ code: string; verifier: string }>(
-		'connect_wait'
-	);
+	const created = await invoke<Created>('connect_wait', {
+		agent: appAgent(),
+	}).catch((error: unknown) => {
+		throw typeof error === 'string' && error.includes('-')
+			? new Error(error)
+			: error;
+	});
 	token = null;
 	use(server);
-	const created = await exchangeDesktopCode(code, verifier);
 	const old = load();
 	token = created.token;
 	const stored = await invoke<boolean>('session_store', {
@@ -160,6 +165,9 @@ async function cleanUp(account: Account, switching: boolean) {
 	return failed.flat();
 }
 
+/// How long disconnecting waits for the server to end the session.
+export const SIGN_OUT_MS = 5000;
+
 /// Ends the session at the server and deletes the token and everything
 /// local of this account. `false` if a store said no. `before` runs once
 /// every store agreed (the host locks there). A failing cleanup stops none
@@ -173,8 +181,12 @@ export async function disconnect(before?: () => Promise<unknown>) {
 	}
 	await before?.();
 	if (saved && token) {
-		// Already ended or unreachable: forget it locally all the same.
-		await revokeSession(saved.sessionId).catch(() => {});
+		// Already ended, unreachable or too slow: forget it locally all the
+		// same.
+		await Promise.race([
+			revokeSession(saved.sessionId).catch(() => {}),
+			new Promise((done) => setTimeout(done, SIGN_OUT_MS)),
+		]);
 	}
 	token = null;
 	await invoke('session_forget').catch(() => {});

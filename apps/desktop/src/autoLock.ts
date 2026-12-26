@@ -40,15 +40,29 @@ export function setAutoLockMinutes(account: Account, minutes: number) {
 /// A lock Rust still holds is taken at start and when the window shows.
 export function startAutoLock() {
 	const vault = useVaultStore();
+	// `unlock`: the vault just opened, so Rust starts its idle clock anew
+	// and drops a lock still pending from before.
+	let open = false;
 	watch(
 		() => {
 			void changed.value;
 			const { server, userId } = session;
-			return vault.status === 'unlocked' && server && userId
-				? autoLockMinutes({ server, userId })
+			const unlocked =
+				vault.status === 'unlocked' && !!server && !!userId;
+			const minutes = unlocked
+				? autoLockMinutes({ server: server!, userId: userId! })
 				: 0;
+			return `${unlocked}:${minutes}`;
 		},
-		(minutes) => void invoke('auto_lock', { minutes }).catch(() => {}),
+		(state) => {
+			const [unlocked, minutes] = state.split(':');
+			const unlock = unlocked === 'true' && !open;
+			open = unlocked === 'true';
+			void invoke('auto_lock', {
+				minutes: Number(minutes),
+				...(unlock && { unlock }),
+			}).catch(() => {});
+		},
 		{ immediate: true }
 	);
 	const used = () => void invoke('auto_lock_activity').catch(() => {});

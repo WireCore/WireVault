@@ -29,6 +29,7 @@ import { isUnlocked } from '../utils/unlocked';
 import {
 	core,
 	pairWithDesktop,
+	pairingWithDesktop,
 	startClient,
 	unlockWithDesktop,
 } from '../utils/vault';
@@ -363,6 +364,37 @@ test('pairing runs to its end in the background while the popup closes and opens
 		phase: 'failed',
 		error: 'DESKTOP_DENIED',
 	});
+});
+
+test('a pairing slot the app holds for another one is busy, not a refusal; a second start here leaves the first code alone', async () => {
+	await connection.setValue({ ...ACCOUNT, token: 't', sessionId: 's1' });
+	host = (m) =>
+		m.op === 'extension.pair'
+			? { ok: false, error: 'denied', reason: 'busy' }
+			: { ok: false, error: 'unsupported' };
+	await expect(pair(ACCOUNT, 'Chrome', () => {})).rejects.toThrow(
+		'DESKTOP_BUSY'
+	);
+	await pairWithDesktop();
+	expect(await pairingState.getValue()).toEqual({
+		phase: 'failed',
+		error: 'DESKTOP_BUSY',
+	});
+
+	// Two starts at once: the second neither starts nor touches the state.
+	const { shown } = desktopApp();
+	const seen: (PairState | null)[] = [];
+	const unwatch = pairingState.watch((state) => seen.push(state));
+	const opened = ports.length;
+	const first = pairWithDesktop();
+	expect(pairingWithDesktop()).toBe(true);
+	await pairWithDesktop();
+	await first;
+	unwatch();
+	expect(pairingWithDesktop()).toBe(false);
+	expect(ports.length).toBe(opened + 1);
+	expect(shown).toHaveLength(1);
+	expect(seen.map((s) => s?.phase)).toEqual(['running', 'code', 'paired']);
 });
 
 test('unlocking runs to its end in the background: the vault opens with the key and every context unlocks', async () => {

@@ -136,6 +136,8 @@
 		"failed": "The server refused the change.",
 		"keyRotated": "The vault key was renewed meanwhile – this change can no longer be sent.",
 		"drop": "Discard",
+		"retryable": "The server did not take the change just now.",
+		"retry": "Try again",
 		"send": "Send now",
 		"ok": "Got it",
 		"disconnectTitle": "Discard {count} change and disconnect? | Discard {count} changes and disconnect?",
@@ -160,6 +162,8 @@
 		"process": "Program",
 		"host": "Host",
 		"noHost": "no host known (not an ssh login)",
+		"forwarded": "Forwarding",
+		"forwardedText": "through a forwarded agent (ssh -A): the request comes from another machine",
 		"unknown": "unknown",
 		"once": "Once",
 		"untilLock": "Until locked",
@@ -190,6 +194,7 @@
 		"notice": {
 			"changed": "Your master password or account key changed, so Windows Hello is off. Unlock with your master password and turn it on again in the settings.",
 			"removed": "Windows Hello is off after three failed attempts. Unlock with your master password and turn it on again in the settings.",
+			"broken": "The stored data for Windows Hello was damaged, so Windows Hello is off. Unlock with your master password and set it up again in the settings.",
 			"failed": "Unlocking with Windows Hello did not work. Unlock with your master password."
 		}
 	}
