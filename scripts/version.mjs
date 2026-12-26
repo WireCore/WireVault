@@ -22,6 +22,7 @@ export const VERSION_FILES = [
 	'crates/core-wasm/Cargo.toml',
 	'crates/desktop-ipc/Cargo.toml',
 	'crates/local-listen/Cargo.toml',
+	'crates/reference/Cargo.toml',
 	'crates/ssh-agent-proto/Cargo.toml',
 ];
 
