@@ -46,9 +46,10 @@ export function useStore<S, T>(store: S, selector: (s: S) => T): T {
 /// A number that changes with every change of `selector(store)` down to
 /// three levels (a list of maps, their entries, the entries' own fields),
 /// and a render with it: the dependency of a `useMemo` over lists and maps
-/// that change in place. Not deeper: the items store replaces an entry when
-/// it changes, and walking every field of 10 000 items on each change costs
-/// memory and time. `selector` stable, as for `useStore`.
+/// that change in place. Not deeper: walking every field of 10 000 items on
+/// each change costs memory and time. The items store's entries are raw
+/// (`markRaw`) and not walked at all; it replaces an entry when it changes.
+/// `selector` stable, as for `useStore`.
 export function useStoreVersion<S>(store: S, selector: (s: S) => unknown) {
 	const version = useRef(0);
 	const subscribe = useCallback(
