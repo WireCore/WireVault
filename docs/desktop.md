@@ -199,7 +199,9 @@ second `session-bind` on it is refused. Answers:
 
 Requests wait for one dialog at a time, together with the desktop
 integration's and the extension's: the app never shows two approval dialogs
-at once. While the vault is locked, a list or
+at once. At most 16 requests wait, SSH agent and socket requests together,
+so a burst of SSH signatures (an Ansible run on many hosts, say) can make a
+socket request get `denied` at once. While the vault is locked, a list or
 signature request brings the window forward to unlock and waits at most 60
 seconds; then the list is empty and the signature refused.
 
