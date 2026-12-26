@@ -24,9 +24,10 @@
 //! the account key was renewed, and the wrap goes (`changed`). Errors:
 //! `canceled` (the user closed the Hello prompt; not counted), `failed`,
 //! `removed` (the wrap is gone: the third failed unseal, or the Hello key is
-//! missing), `changed`, `broken` (the wrap file does not read: it is deleted
-//! with the Hello key, so Hello can be set up anew), `none`, `unavailable`,
-//! `storage`.
+//! missing), `changed`, `broken` (the wrap file's content is no wrap: it is
+//! deleted with the Hello key, so Hello can be set up anew), `none`,
+//! `unavailable`, `storage` (also a wrap file that cannot be read just now:
+//! nothing is deleted).
 //!
 //! The wrap is written to a temporary file, flushed to disk with its folder
 //! and renamed over the old one: a crash leaves the old wrap or the new
@@ -109,14 +110,16 @@ impl Store {
             .join(format!("{}.json", account_id(origin, user_id)))
     }
 
-    /// `None`: no wrap; `broken`: a file that does not read as one.
+    /// `None`: no wrap; `broken`: a file whose content is no wrap;
+    /// `storage`: it could not be read now (in use, no access), which may
+    /// pass.
     fn load(&self, origin: &str, user_id: &str) -> Result<Option<Wrap>, &'static str> {
         match std::fs::read(self.path(origin, user_id)) {
             Ok(text) => serde_json::from_slice(&text)
                 .map(Some)
                 .map_err(|_| "broken"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err("broken"),
+            Err(_) => Err("storage"),
         }
     }
 
@@ -232,10 +235,12 @@ pub fn unlock(
         Ok(Some(wrap)) => wrap,
         Ok(None) => return Err("none"),
         // It can never open: gone, so Hello can be set up anew.
-        Err(broken) => {
+        Err("broken") => {
             disable(hello, store, origin, user_id)?;
-            return Err(broken);
+            return Err("broken");
         }
+        // Not readable just now: everything stays for the next try.
+        Err(error) => return Err(error),
     };
     if wrap.stamp != stamp {
         disable(hello, store, origin, user_id)?;
@@ -653,6 +658,27 @@ mod tests {
             unlock(&hello, &store, ORIGIN, "u1", "s1").err(),
             Some("none")
         );
+    }
+
+    #[test]
+    fn a_wrap_file_that_cannot_be_read_now_deletes_nothing() {
+        let (hello, store) = (FakeHello::default(), temp_store());
+        let key = enabled(&hello, &store, "u1");
+        // Something holds the place (a read error that is no content).
+        let path = store.path(ORIGIN, "u1");
+        let wrap = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            unlock(&hello, &store, ORIGIN, "u1", "s1").err(),
+            Some("storage")
+        );
+        assert!(path.is_dir(), "left as it was");
+        assert_eq!(hello.keys.borrow().len(), 1, "the Hello key stays");
+        // Readable again: it unlocks.
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, wrap).unwrap();
+        assert_eq!(*unlock(&hello, &store, ORIGIN, "u1", "s1").unwrap(), *key);
     }
 
     #[test]

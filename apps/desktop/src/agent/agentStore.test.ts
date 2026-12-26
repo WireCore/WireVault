@@ -258,6 +258,23 @@ test('"bis zum Sperren" answers this key at once until the lock, whichever host'
 	expect(answers().length).toBe(2);
 });
 
+test('"bis zum Sperren" never answers a request through a forwarded agent: its dialog shows', async () => {
+	unlock();
+	setOffered('ed', 'key', true);
+	await emit('agent://request', request());
+	await vi.waitFor(() => expect(agent.request).not.toBeNull());
+	await answer('untilLock');
+	await emit('agent://request', request({ requestId: 2, forwarded: true }));
+	await vi.waitFor(() => expect(agent.request?.requestId).toBe(2));
+	expect(agent.request?.forwarded).toBe(true);
+	expect(answers().length).toBe(1);
+	// The grant still holds for this machine's own requests.
+	await answer('deny');
+	await emit('agent://request', request({ requestId: 3 }));
+	await vi.waitFor(() => expect(answers().length).toBe(3));
+	expect(answers()[2]).toMatchObject({ requestId: 3, privateKey: PLAIN });
+});
+
 test('"immer für diesen Host" holds for exactly that key and host fingerprint, and only for this account', async () => {
 	unlock();
 	setOffered('ed', 'key', true);

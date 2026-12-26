@@ -22,10 +22,14 @@ const keys = vi.hoisted(() => ({
 	current: null as StoredKeys | null,
 	exported: new Uint8Array(0),
 	// The master password check: the derived key's handle, or its error.
-	unlockAccount: vi.fn<(...args: unknown[]) => Promise<number>>(
+	openSealedAccount: vi.fn<(...args: unknown[]) => Promise<number>>(
 		async () => 42
 	),
 	releaseKey: vi.fn<(handle: number) => Promise<void>>(async () => {}),
+	// Handles the worker freed. Its `unlockAccount` keeps one account handle
+	// and frees the vault's (1) for the new one, as crypto.worker.ts does.
+	freed: new Set<number>(),
+	unlockAccount: vi.fn<(...args: unknown[]) => Promise<number>>(),
 }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({
 	getMyKeys: vi.fn(async () => keys.current),
@@ -33,8 +37,12 @@ vi.mock('@wirevault/client/lib/keysApi', () => ({
 vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
 	cryptoApi: {
 		lockAll: vi.fn(async () => {}),
-		exportKey: vi.fn(async () => keys.exported),
+		exportKey: vi.fn(async (handle: number) => {
+			if (keys.freed.has(handle)) throw new Error('UNKNOWN_KEY');
+			return keys.exported;
+		}),
 		unlockAccount: keys.unlockAccount,
+		openSealedAccount: keys.openSealedAccount,
 		releaseKey: keys.releaseKey,
 	},
 }));
@@ -96,6 +104,11 @@ beforeEach(() => {
 	i18n.global.locale.value = 'de';
 	keys.current = storedKeys(1, 'wv1.argon.one');
 	keys.exported = new Uint8Array(32).fill(7);
+	keys.freed.clear();
+	keys.unlockAccount.mockImplementation(async () => {
+		keys.freed.add(1);
+		return 43;
+	});
 	Object.assign(biometric, {
 		available: false,
 		enabled: false,
@@ -331,7 +344,7 @@ test('settings: switching on asks for the master password, checks it, then seals
 	});
 	// The open vault is never unlocked again: only the key is derived.
 	const unlock = vi.spyOn(vault, 'unlock');
-	keys.unlockAccount
+	keys.openSealedAccount
 		.mockRejectedValueOnce(new Error('DECRYPT_FAILED'))
 		.mockResolvedValue(42);
 	const page = await mountSettings();
@@ -343,7 +356,7 @@ test('settings: switching on asks for the master password, checks it, then seals
 	await form.get('input').setValue('wrong');
 	await form.trigger('submit');
 	await until(() => page.find('[data-testid="biometric-error"]').exists());
-	expect(keys.unlockAccount).toHaveBeenLastCalledWith(
+	expect(keys.openSealedAccount).toHaveBeenLastCalledWith(
 		'u1',
 		1,
 		'password',
@@ -358,7 +371,10 @@ test('settings: switching on asks for the master password, checks it, then seals
 	await page.get('[data-testid="biometric-confirm"] input').setValue('right');
 	await page.get('[data-testid="biometric-confirm"]').trigger('submit');
 	await until(() => biometric.enabled);
-	expect(keys.unlockAccount.mock.lastCall?.[3]).toBe('right');
+	expect(keys.openSealedAccount.mock.lastCall?.[3]).toBe('right');
+	// The open vault's account handle (1) stays alive: no kept unlock.
+	expect(keys.unlockAccount).not.toHaveBeenCalled();
+	expect(keys.freed.has(1)).toBe(false);
 	// The checked key goes at once; the vault stayed as it was.
 	expect(keys.releaseKey).toHaveBeenCalledWith(42);
 	expect(unlock).not.toHaveBeenCalled();

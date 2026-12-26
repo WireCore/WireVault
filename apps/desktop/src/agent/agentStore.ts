@@ -253,7 +253,9 @@ function show(request: AgentRequest) {
 
 function granted(request: AgentRequest): Decision | null {
 	const entry = ref(request.itemId, request.fieldId);
-	if (untilLock.has(entry)) return 'untilLock';
+	// A forwarded agent (another machine) always shows its dialog: "Bis zum
+	// Sperren" was given for this machine's programs.
+	if (untilLock.has(entry) && !request.forwarded) return 'untilLock';
 	if (
 		request.host &&
 		agent.settings.always.includes(`${entry}/${request.host}`)

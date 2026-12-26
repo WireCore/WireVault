@@ -43,8 +43,8 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use wirevault_core::item::Item;
 use wirevault_core::ssh::{
-    SshCertificateStatus, agent_certificate_blob, agent_public_blob, agent_sign, agent_verify,
-    host_key_fingerprint, read_certificate,
+    SshCertificateStatus, agent_certificate_blob, agent_host_key, agent_public_blob, agent_sign,
+    agent_verify, host_key_fingerprint, read_certificate,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -343,7 +343,9 @@ fn scrub(item: &mut Item) {
 
 /// Answers one client until it hangs up or sends no complete message for
 /// [`local_listen::IDLE`], as the desktop app's agent does. `bound`: the
-/// host key fingerprint and session id of the last valid `session-bind`.
+/// host key fingerprint and session id of the connection's one valid
+/// `session-bind` ([`bind`]); forwarding is not shown (the terminal question
+/// names the host only).
 async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, process: Peer, agent: Arc<Agent>) {
     let mut bound: Option<(String, Vec<u8>)> = None;
     while let Ok(Ok(Some(body))) =
@@ -368,9 +370,12 @@ async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, process: Peer, a
                 session_id,
                 signature,
                 ..
-            } if agent_verify(&host_key, &session_id, &signature) => {
-                bound = Some((host_key_fingerprint(&host_key), session_id));
-                protocol::success()
+            } => {
+                if bind(&mut bound, &host_key, session_id, &signature) {
+                    protocol::success()
+                } else {
+                    protocol::failure()
+                }
             }
             // Adding, removing, locking, anything else: refused.
             _ => protocol::failure(),
@@ -378,6 +383,28 @@ async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, process: Peer, a
         if stream.write_all(&reply).await.is_err() {
             break;
         }
+    }
+}
+
+/// Binds the connection to the host of a `session-bind`, once: a later bind
+/// would move the logins it names to another host. A host certificate binds
+/// with the key it certifies. `false`: refused (bound already, or the
+/// signature is not the host's).
+fn bind(
+    bound: &mut Option<(String, Vec<u8>)>,
+    host_key: &[u8],
+    session_id: Vec<u8>,
+    signature: &[u8],
+) -> bool {
+    if bound.is_some() {
+        return false;
+    }
+    match agent_host_key(host_key) {
+        Some(key) if agent_verify(&key, &session_id, signature) => {
+            *bound = Some((host_key_fingerprint(&key), session_id));
+            true
+        }
+        _ => false,
     }
 }
 
@@ -879,6 +906,62 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn a_connection_binds_once_and_a_host_certificate_binds_with_its_key() {
+        use base64::Engine;
+        let fixture = |name: &str| {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../core/tests/fixtures")
+                    .join(name),
+            )
+            .unwrap()
+        };
+        let cert = |name: &str| {
+            let text = fixture(&format!("ssh-cert/{name}-cert.pub"));
+            base64::engine::general_purpose::STANDARD
+                .decode(text.split_whitespace().nth(1).unwrap())
+                .unwrap()
+        };
+        let key = |name: &str| agent_public_blob(&fixture(&format!("ssh/{name}.pub"))).unwrap();
+        let signed = |name: &str, session: &[u8]| {
+            agent_sign(&fixture(&format!("ssh/{name}")), session, 4).unwrap()
+        };
+        // A plain host key; a second valid bind is refused, the first stays.
+        let mut bound = None;
+        let rsa = key("openssh_rsa3072");
+        assert!(bind(
+            &mut bound,
+            &rsa,
+            b"s1".to_vec(),
+            &signed("openssh_rsa3072", b"s1")
+        ));
+        let ec = key("openssh_ecdsa256");
+        assert!(!bind(
+            &mut bound,
+            &ec,
+            b"s2".to_vec(),
+            &signed("openssh_ecdsa256", b"s2")
+        ));
+        assert_eq!(bound, Some((host_key_fingerprint(&rsa), b"s1".to_vec())));
+        // A host certificate (of the ed25519 fixture, whose key signs).
+        let mut bound = None;
+        let ed = signed("openssh_ed25519", b"s3");
+        assert!(bind(&mut bound, &cert("host"), b"s3".to_vec(), &ed));
+        assert_eq!(
+            bound,
+            Some((
+                host_key_fingerprint(&key("openssh_ed25519")),
+                b"s3".to_vec()
+            ))
+        );
+        // A user certificate, or a signature of another key: no bind.
+        let mut bound = None;
+        assert!(!bind(&mut bound, &cert("ed25519"), b"s3".to_vec(), &ed));
+        assert!(!bind(&mut bound, &rsa, b"s3".to_vec(), &ed));
+        assert_eq!(bound, None);
     }
 
     #[test]

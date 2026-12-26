@@ -67,8 +67,9 @@ export const pendingStore = () => storeOf?.() ?? null;
 /// deleted offline leaves nothing; a purge drops the item's waiting edits.
 /// An edit of an item whose create the server refused (the item is not
 /// there) goes in as a new create with that content, at the end, in place
-/// of the dead one and the edits behind it. `busy`: the entry being sent,
-/// which stays as it is.
+/// of the dead one and the edits behind it; one sealed under a rotated key
+/// keeps that mark (its key material is old: `load` seals it again or it
+/// never goes out). `busy`: the entry being sent, which stays as it is.
 export function queueUp(
 	entries: PendingEntry[],
 	entry: PendingEntry,
@@ -88,7 +89,7 @@ export function queueUp(
 				...dead,
 				id: entry.id,
 				body: { ...dead.body!, ...entry.body },
-				error: undefined,
+				error: dead.error === 'KEY_ROTATED' ? dead.error : undefined,
 				retryable: undefined,
 			},
 		];
