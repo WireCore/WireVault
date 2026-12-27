@@ -229,12 +229,12 @@ All notable changes to WireVault are documented here. The format follows
   cold boot of the emulator), at a median memory under 300 MB.
   `apps/mobile/e2e/perf/large-vault.sh` measures it (`docs/mobile.md`, "Large vaults").
 - CI is faster: the jobs no longer wait for each other in a chain (lint, server
-  tests and the audit run apart, the wasm build starts at once), the web E2E runs
+  tests and the audit run apart, rust and wasm wait only for the short `changes` job), the web E2E runs
   in four shards next to the extension and WireCloud suites on a build made
   once, a new job checks the mobile app (typecheck and unit tests, no build),
   and a job runs only when a change can affect its area
   (`scripts/ci-changes.mjs`); a release still runs every job. A newer push
-  cancels the older run of the same branch. The extension E2E now uses the e2e
+  cancels the older run of the same pull request. The extension E2E now uses the e2e
   build it needs. Nothing of this ran on GitHub yet (the repository is private).
 
 ### Fixed

@@ -13,10 +13,10 @@ on:
 permissions:
     contents: read
 
-# A new push cancels the older run of the same branch; a release (a tag, also when release.yml calls this) is never cancelled.
+# A new push cancels the older run of the same pull request; every other run (main, a tag, release.yml) has its own group and is never cancelled.
 concurrency:
-    group: ci-${{ github.event_name }}-${{ github.ref }}
-    cancel-in-progress: ${{ github.ref_type != 'tag' }}
+    group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || format('ci-{0}', github.run_id) }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
     # Which areas a change touches (scripts/ci-changes.mjs). Everything for a

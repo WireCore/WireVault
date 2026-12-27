@@ -36,11 +36,14 @@ const PATTERNS = {
 		'apps/web/',
 		'apps/server/',
 		'packages/',
-		'crates/cli/',
+		// The CLI binary the e2e run has path dependencies on other crates.
+		'crates/',
+		'scripts/check-send-bundle.mjs',
 		...WASM_INPUTS,
 	]),
 	extension: prefixes([
 		'apps/extension/',
+		'scripts/extension-zip.mjs',
 		'apps/web/',
 		'apps/server/',
 		'packages/',
@@ -53,6 +56,7 @@ const PATTERNS = {
 		'packages/',
 		'crates/',
 		'scripts/desktop-tls-check.sh',
+		'scripts/build-wasm.sh',
 	]),
 	mobile: prefixes([
 		'apps/mobile/',
@@ -65,8 +69,8 @@ const PATTERNS = {
 		'apps/server/',
 		'apps/web/',
 		'packages/',
-		'crates/core/',
-		'crates/core-wasm/',
+		...WASM_INPUTS,
+		'scripts/check-send-bundle.mjs',
 		'.docker/',
 		'.dockerignore',
 		'scripts/smoke-image.sh',
@@ -100,7 +104,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
 	}
 	const files = all
 		? []
-		: git('diff', '--name-only', base, 'HEAD').split('\n').filter(Boolean);
+		: git('diff', '--name-only', '--no-renames', '-z', base, 'HEAD')
+				.split('\0')
+				.filter(Boolean);
 	const lines = Object.entries(areas(files, { all })).map(
 		([k, v]) => `${k}=${v}`
 	);
