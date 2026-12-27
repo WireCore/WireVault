@@ -31,6 +31,9 @@
 	},
 	"overrides": {
 		"react": "19.3.0",
-		"react-dom": "19.3.0"
+		"react-dom": "19.3.0",
+		"fx-runner": {
+			"shell-quote": "1.12.0"
+		}
 	}
 }
