@@ -374,7 +374,9 @@ test.each([
 	(platform, system) => {
 		const webview = `Mozilla/5.0 (${platform}) AppleWebKit/605.1.15 (KHTML, like Gecko)`;
 		const agent = appAgent(webview);
-		expect(agent).toMatch(/^WireVault desktop\/\d+\.\d+\.\d+ \(/);
+		expect(agent).toMatch(
+			/^WireVault desktop\/\d+\.\d+\.\d+(-[0-9A-Za-z.]+)? \(/
+		);
 		// As the server stores it (`createClientSession`).
 		const stored = `${DESKTOP_AGENT}; ${agent}`;
 		expect(isDesktopAgent(stored)).toBe(true);
