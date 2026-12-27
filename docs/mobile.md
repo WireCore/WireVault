@@ -183,7 +183,7 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
     debug-signed), emulator Pixel_9_Pro (Android 16, x86_64, 4 GB); the
     account `mobile3@example.com`, 10 000 logins. The detailed rows are
     the starting point ("Ausgang", median of 3 each, 2026-12-26, built from
-    9273282 with the commit "measure the time and memory of a large vault in
+    9bbb953 with the commit "measure the time and memory of a large vault in
     a release build"). Times in ms; marks count from the tap on "Entsperren";
     `to-list` leaves out the time on M-Biometrie's offer. The `ms` of `calls`
     and `bridge` add up each request's whole wait: the core answers the
@@ -226,8 +226,8 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
     after T2 (median of 5 each, 2026-12-27); `load` about one second
     shorter, PSS not lower; taken back. The rows "Ende": built with the commit
     "check that the timings stay off for any value but 1, the bridge count
-    included" (2c1b0e1), the final state, whose code is that of T2
-    (2679a70) (median of 5 each, 2026-12-27), once on the emulator that had
+    included" (6ef9836), the final state, whose code is that of T2
+    (581999d) (median of 5 each, 2026-12-27), once on the emulator that had
     run all the earlier measurements for hours and once right after a cold
     boot of it. The emulator's state alone changes every time by about a
     factor of two, so only rows measured in the same state compare; the

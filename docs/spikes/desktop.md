@@ -143,7 +143,7 @@ The same recipe as WireTerm's `scripts/keyring-linux`. Its `describe()` already 
 - The first run failed: `icons/icon.ico not found; required for generating a Windows Resource file during tauri-build`. A `.ico` next to the `.png` fixed it.
 - `cargo tree` on Windows: no `aws-lc-sys`; `ring` 0.17.14 under `rustls`; `keyring-core` with `windows-native-keyring-store` 1.1.0.
 - `RUSTUP_TOOLCHAIN=stable` was needed, or rustup would install 1.96.0 from `rust-toolchain.toml`.
-- The spike files were removed from the checkout afterwards; `C:\Projekte\Wirecore\WireVault` is a clean clone of `phase-4` at `948cd6a`.
+- The spike files were removed from the checkout afterwards; `C:\Projekte\Wirecore\WireVault` is a clean clone of `phase-4` at `496a7c3`.
 
 **Limits:** the `.exe` was not started (no WebView2 check of the worker, wasm CSP, keyring or single instance on Windows); T17 does that by hand.
 

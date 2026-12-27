@@ -595,7 +595,7 @@ On the release candidate, with a test account on a test server.
 
 - [ ] Firefox: `scripting.updateContentScripts` by hand. Install a build
       whose content scripts registered with another `runAt` (a build
-      before 77dffa9, which moved a script to `document_start`), grant
+      before cb0056b, which moved a script to `document_start`), grant
       "all pages", then update to the release build: the registrations are
       updated (`registerScripts` in `entrypoints/background.ts`), and
       filling and passkeys work without granting again.

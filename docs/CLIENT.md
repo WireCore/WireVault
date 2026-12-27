@@ -5229,7 +5229,7 @@ unreadable instead of failing.
 - **Deleted templates and collections stay in the data vault's trash**; the
   web app does not empty it.
 - **An org data vault created by a development build before it came with
-  its all-members team grant** (before 08e9a1b) has no team grant, and the
+  its all-members team grant** (before 6c837a8) has no team grant, and the
   API cannot add one (`403 DV-OP`). No release had that build, so no
   installation has such a vault.
 - **"Last active" of a session can be up to a day behind**, as better-auth
