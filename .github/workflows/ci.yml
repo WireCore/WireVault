@@ -515,3 +515,38 @@ jobs:
                   cache-from: type=gha
                   cache-to: type=gha,mode=max
             - run: ./scripts/smoke-image.sh wirevault:ci
+
+    # The provisioner's image (.docker/cli/Dockerfile) for the runner's
+    # architecture, so that it cannot rot until release.yml builds it. It
+    # compiles crates/ (rust) and copies the files of the image area.
+    cli-image:
+        if: ${{ !github.event.repository.private && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.image == 'true') }}
+        needs: [changes]
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            # Built-ins only, the runner's own node is enough.
+            - id: v
+              run: echo "version=$(node scripts/version.mjs check)" >> "$GITHUB_OUTPUT"
+            - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+            - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+              with:
+                  context: .
+                  file: .docker/cli/Dockerfile
+                  load: true
+                  push: false
+                  tags: wirevault-cli:ci
+                  # Its own scope: the image job's cache stays apart.
+                  cache-from: type=gha,scope=cli-image
+                  cache-to: type=gha,scope=cli-image,mode=max
+                  build-args: |
+                      VERSION=${{ steps.v.outputs.version }}
+                      REVISION=${{ github.sha }}
+            - name: Smoke test the image
+              env:
+                  VERSION: ${{ steps.v.outputs.version }}
+              run: |
+                  got=$(docker run --rm wirevault-cli:ci --version)
+                  if [ "$got" != "wirevault $VERSION" ]; then echo "::error::the image says '$got'"; exit 1; fi
+                  uid=$(docker run --rm --entrypoint id wirevault-cli:ci -u)
+                  if [ "$uid" = 0 ]; then echo "::error::the image runs as root"; exit 1; fi

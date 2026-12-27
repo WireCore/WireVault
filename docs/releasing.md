@@ -11,12 +11,13 @@ repository is private.
    settings (Settings, Code security). `SECURITY.md` points to it.
 3. **Fill in the contact address** in `SECURITY.md` (it is a marked
    placeholder).
-4. **Docker Hub**: create the organization `wirecore` and the repository
-   `wirevault`, then create an access token that can push to it.
+4. **Docker Hub**: create the organization `wirecore` and the repositories
+   `wirevault` (server) and `wirevault-cli` (provisioner), then create an
+   access token that can push to both; it goes into `DOCKERHUB_TOKEN`.
 5. **Environment `release`** (Settings, Environments): no required reviewer,
    deployment tags restricted to the release tags (rule `[0-9]*`; the tags
    have no `v`), and the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
-   The `image` and `publish` jobs use it (GitHub Container Registry needs no
+   The `image`, `cli-image` and `publish` jobs use it (GitHub Container Registry needs no
    extra secret, `GITHUB_TOKEN`). The `desktop` jobs use it too: add the
    update key pair as described under [Key pair (once)](#key-pair-once)
    (secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`,
@@ -48,32 +49,37 @@ repository is private.
     git push origin X.Y.Z-rc.N
     ```
 
-After the first push, set the visibility of the `wirevault` package on GitHub
-(organization, Packages, Package settings) to public: GHCR packages are
-private by default (per GitHub docs, not tested). Check anonymously:
-`docker logout ghcr.io && docker pull ghcr.io/wirecore/wirevault:<tag>`.
+After the first push, set the visibility of the `wirevault` and
+`wirevault-cli` packages on GitHub (organization, Packages, Package settings)
+to public: GHCR packages are private by default (per GitHub docs, not
+tested). Check anonymously:
+`docker logout ghcr.io && docker pull ghcr.io/wirecore/wirevault:<tag>` (and
+the same for `wirevault-cli`).
 
 The workflow then checks the tag format and version, runs the CI checks and
-creates the GitHub release as a draft (a pre-release for `-rc.N`). Then three
+creates the GitHub release as a draft (a pre-release for `-rc.N`). Then four
 jobs run in parallel:
 
 - `image` builds `linux/amd64` and `linux/arm64`, pushes it to
   `wirecore/wirevault` and `ghcr.io/wirecore/wirevault` by digest only,
   without any tag, attests it and smoke-tests the pushed digest;
+- `cli-image` does the same for the CLI image (`wirecore/wirevault-cli` and
+  `ghcr.io/wirecore/wirevault-cli`), see [CLI image and binary](#cli-image-and-binary);
 - `desktop` builds the desktop app on Linux, Windows and macOS and attaches
   the installers and `latest.json` to the draft;
 - `cli` attaches the CLI binaries to the draft.
 
-`image`, `desktop` and `publish` run in the `release` environment, which
-asks for no approval. When all three passed, the `publish` job attaches `SHA256SUMS` of the CLI
-binaries, checks `latest.json` (`scripts/updater.mjs check`), tags the
-image's digest on both registries (`docker buildx imagetools create`) and
+`image`, `cli-image`, `desktop` and `publish` run in the `release`
+environment, which asks for no approval. When all four passed, the `publish` job attaches `SHA256SUMS` of the CLI
+binaries, checks `latest.json` (`scripts/updater.mjs check`), tags both
+images' digests on both registries (`docker buildx imagetools create`) and
 then publishes the release. Nothing carries a version before that: if any
-job fails, there is a draft and an untagged digest, nothing else. See
+job fails, there is a draft and untagged digests, nothing else. See
 [Desktop app updates](#desktop-app-updates). If `publish` itself fails after
-it tagged the image, re-run `publish`: its steps are idempotent.
+it tagged the images, re-run `publish`: its steps are idempotent.
 
-Tags that `publish` sets: a release candidate gets only its full tag
+Tags that `publish` sets, the same on `wirecore/wirevault` and
+`wirecore/wirevault-cli` and their GHCR copies: a release candidate gets only its full tag
 (`0.1.0-rc.1`). A final release gets `X.Y.Z` and `X.Y` (for `0.1.0`: `0.1.0`
 and `0.1`). There is no `latest` and no floating major tag while the major
 version is 0.
@@ -113,31 +119,22 @@ the vault names in `list` and `hello.integration`, so it is not recognised
 and does not name its vaults. The release notes tell users to update both
 together.
 
-**Image:** `release.yml` does not build it yet, so until it does, the
-maintainer builds and checks it after the server image (not tested):
-
-```bash
-docker build -f .docker/cli/Dockerfile --build-arg VERSION=X.Y.Z \
-    --build-arg REVISION="$(git rev-parse HEAD)" \
-    -t wirecore/wirevault-cli:X.Y.Z -t wirecore/wirevault-cli:X.Y .
-docker run --rm wirecore/wirevault-cli:X.Y.Z --version
-docker run --rm --entrypoint id wirecore/wirevault-cli:X.Y.Z -u   # not 0
-```
-
-Push both tags to Docker Hub (repository `wirevault-cli`, created once like
-`wirevault`) and `ghcr.io/wirecore/wirevault-cli`, with the same tag rules as
-the server image.
+**Image:** the `cli-image` job of `release.yml` builds it like the server
+image: `linux/amd64` and `linux/arm64` (the arm64 half compiles the CLI under
+QEMU, slow), with the build arguments `VERSION` (the tag) and `REVISION` (the
+commit), pushed to `wirecore/wirevault-cli` and
+`ghcr.io/wirecore/wirevault-cli` by digest only, with provenance, SBOM and
+attestation. It pulls the pushed digest and checks that `--version` prints
+`wirevault X.Y.Z` and that the default user is not root. `publish` tags it
+with the server image's tags. The `cli-image` job of `ci.yml` builds the
+image for the runner's architecture without pushing and runs the same two
+checks, on every change to `crates/` or the image area. Not run yet (not
+tested).
 
 The `e2e-build` job in `ci.yml` builds the CLI
 (`cargo build --release --locked -p wirevault-cli`) and passes the binary in
 its artifact to the four `e2e-web` shards; `provisioner.spec.ts` and
 `cli.spec.ts` need it.
-
-Architectures: the image compiles the binary inside its build stage, so a
-plain `docker build` makes an image for the host's architecture only. For
-both architectures use
-`docker buildx build --platform linux/amd64,linux/arm64 --push ...` (the arm64
-half is compiled under emulation, slow; not tested).
 
 ## Browser extension
 
@@ -484,8 +481,8 @@ release. The sections below hold the details.
       address, Docker Hub has `wirecore/wirevault` and
       `wirecore/wirevault-cli`, the environment `release` exists: no required
       reviewer, deployment tags restricted to the release tags (rule
-      `[0-9]*`), and the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
-      (GHCR uses `GITHUB_TOKEN`).
+      `[0-9]*`), and the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`,
+      a token that can push to both repositories (GHCR uses `GITHUB_TOKEN`).
 - [ ] The update key pair exists ([Key pair (once)](#key-pair-once)): the
       secrets `TAURI_SIGNING_PRIVATE_KEY` and
       `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and the variable
@@ -509,21 +506,22 @@ release. The sections below hold the details.
 - [ ] CLI jobs that never ran: the `ubuntu-22.04-arm` runner, the macOS
       build of the CLI (`aws-lc-sys`, and the `x86_64-apple-darwin` cross
       build on the arm64 runner), the Windows CI (`cli-windows`) with the
-      toolchain 1.96.0 of `rust-toolchain.toml`.
+      toolchain 1.96.0 of `rust-toolchain.toml`, and the `cli-image` jobs
+      of `ci.yml` and `release.yml` (arm64 under QEMU).
 - [ ] A full Windows `cargo check` of the CLI: the `cfg(windows)` calls in
       the `execute` path (the MCP job object of `run_with_secrets`) were
       never checked inside the CLI, only in a stand-alone crate (the dev
       container has no MinGW). The Windows CI's clippy covers it; to check
       before the tag, run `cargo check -p wirevault-cli` in the Windows
       checkout.
-- [ ] The release flow: `image` and the three desktop builds start
+- [ ] The release flow: `image`, `cli-image` and the three desktop builds start
       together without an approval; while the draft waits, neither registry
       shows a tag for the version; `publish` attaches `SHA256SUMS`, sets the tags and publishes only
       after all jobs passed. The attestation and the SBOM are still attached
-      to the tagged image (`docker buildx imagetools inspect`).
+      to both tagged images (`docker buildx imagetools inspect`).
 - [ ] Docker Hub retention: check whether Docker Hub keeps the untagged
-      digest that `image` pushed while the draft waits for `publish` (an
-      untagged image may be removed after a while).
+      digests that `image` and `cli-image` pushed while the draft waits for
+      `publish` (an untagged image may be removed after a while).
 
 ### 3. Hand tests per platform
 
@@ -656,16 +654,15 @@ the store extensions cannot pair with the app. The Firefox id
 
 Run `0.1.0-rc.1` first, then `0.1.0`. After each, check:
 
-- Docker Hub and GHCR show the tags listed above.
-- The CLI image `wirecore/wirevault-cli` is built and pushed by hand (see
-  above), `docker run --rm wirecore/wirevault-cli:<tag> --version` prints
-  the release version, and the architectures match what you pushed (a plain
-  `docker build` gives one). The release has the five CLI binaries and
+- Docker Hub and GHCR show the tags listed above for `wirevault` and
+  `wirevault-cli`.
+- `docker run --rm wirecore/wirevault-cli:<tag> --version` prints the
+  release version. The release has the five CLI binaries and
   `SHA256SUMS`, and `sha256sum -c --ignore-missing SHA256SUMS` passes for a
   downloaded binary; go through the
   [CLI hand test](#cli-hand-test-windows-macos-linux-keyrings).
-- `docker buildx imagetools inspect wirecore/wirevault:<tag>` lists both
-  architectures.
+- `docker buildx imagetools inspect wirecore/wirevault:<tag>` and
+  `wirecore/wirevault-cli:<tag>` list both architectures.
 - The GitHub release page exists, is marked pre-release for an rc, and its
   link to `docs/self-hosting.md` resolves.
 - Pull the image and start it as described in `docs/self-hosting.md`. For the

@@ -222,6 +222,9 @@ All notable changes to WireVault are documented here. The format follows
   together: the CLI's desktop mode needs the app of the same release.
 - Releases use one GitHub environment, `release`, without an approval; its tag
   rule limits the secrets to release tags.
+- Releases also build and publish the CLI image `wirecore/wirevault-cli`
+  (amd64 and arm64, with the server image's tags); CI builds it when its
+  sources change.
 - The mobile app opens a large vault faster: it sends the core requests of
   one turn as one `batch` request over the native bridge (about 46
   crossings instead of 20 000 when unlocking 10 000 items), and
