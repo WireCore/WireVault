@@ -47,12 +47,12 @@ unlock() {
 	if [ "$mode" = first ]; then
 		# The custom tab must sign in as this account, not keep another's
 		# session: the other accounts' sessions end (as in ../run.sh).
-		sql "DELETE FROM Session WHERE userId <> (SELECT id FROM User WHERE email = '$email')"
-		"$adb" shell pm clear "$app" >/dev/null
+		sql "DELETE FROM Session WHERE userId <> (SELECT id FROM User WHERE email = '$email')" || return 1
+		"$adb" shell pm clear "$app" >/dev/null || return 1
 	else
-		"$adb" shell am force-stop "$app"
+		"$adb" shell am force-stop "$app" || return 1
 	fi
-	"$adb" logcat -c
+	"$adb" logcat -c || return 1
 	(cd /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault && $compose exec -T wirevault_mobile_dev sh -c \
 		"cd /workspace/apps/mobile/e2e && maestro --host host.docker.internal test \
 		-e EMAIL='$email' -e LOGIN_PASSWORD='Login-Pw!4f7Qz9Lm2Xv' \

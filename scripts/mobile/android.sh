@@ -60,6 +60,9 @@ build | release)
 	# sdkDownload=false: a missing SDK part fails the build instead of being
 	# installed into the Windows SDK; only the Gradle cache may grow.
 	if [ "$step" = build ]; then
+		# `release` leaves its cleartext manifest in the Windows folder; a
+		# debug or store build must not pick it up.
+		rm -f "$(wslpath -u "$win")/android/app/src/release/AndroidManifest.xml"
 		win_cmd "cd android && gradlew.bat assembleDebug -PreactNativeArchitectures=x86_64 -PreactNativeDevServerPort=8087 -Pandroid.builder.sdkDownload=false"
 	else
 		# The Windows folder has no workspace packages: the container bundles

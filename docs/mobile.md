@@ -224,8 +224,10 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
     faster; taken back. The row "nach T4": built with the commit "keep opened
     items raw in the store, they are replaced, never changed" on the state
     after T2 (median of 5 each, 2026-12-27); `load` about one second
-    shorter, PSS not lower; taken back. The rows "Ende": the final state, the
-    code of T2 (median of 5 each, 2026-12-27), once on the emulator that had
+    shorter, PSS not lower; taken back. The rows "Ende": built with the commit
+    "check that the timings stay off for any value but 1, the bridge count
+    included" (2c1b0e1), the final state, whose code is that of T2
+    (2679a70) (median of 5 each, 2026-12-27), once on the emulator that had
     run all the earlier measurements for hours and once right after a cold
     boot of it. The emulator's state alone changes every time by about a
     factor of two, so only rows measured in the same state compare; the
@@ -634,6 +636,10 @@ Open points and texts without a board, in German like the boards.
   312 MB (späteres); Läufe desselben Builds liegen bis etwa 90 MB
   auseinander. Die Zeit ist erledigt (7 bis 20 s bis zur Liste). Zahlen und
   Messung siehe „Large vaults“.
+- **Maestro Phase 7 (`sync.yaml`):** Lief im vollen Lauf von Task 5 einmal
+  fehl und bestand beim Wiederholen; Ursache: der Wert liegt unterhalb des
+  sichtbaren Bereichs der Versionsliste, siehe
+  `.superpowers/sdd/2026-12-26-mobile-leistung/task-5-report.md`.
 - **Face ID auf iOS:** Die Texte von M-Biometrie, M-Entsperren,
   M-Einstellungen und M-Passkey sagen auf iOS „Face ID“ statt
   „Fingerabdruck“ (kein iOS-Board; `src/i18n/biometry.ios.ts`).

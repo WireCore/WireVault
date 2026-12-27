@@ -226,8 +226,8 @@ All notable changes to WireVault are documented here. The format follows
   `crates/core-native` answers `batch`. In a release build on the emulator
   the list of 10 000 items now shows after 14 seconds on the first unlock
   and 20 seconds on a later start (before 21 and 25; 7 and 9 right after a
-  cold boot of the emulator), at a median memory under 300 MB. `apps/mobile/e2e/perf/large-vault.sh`
-  measures it (`docs/mobile.md`, "Large vaults").
+  cold boot of the emulator), at a median memory under 300 MB.
+  `apps/mobile/e2e/perf/large-vault.sh` measures it (`docs/mobile.md`, "Large vaults").
 
 ### Fixed
 
