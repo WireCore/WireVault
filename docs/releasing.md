@@ -87,6 +87,16 @@ Tags that `publish` sets: a release candidate gets only its full tag
 and `0.1`). There is no `latest` and no floating major tag while the major
 version is 0.
 
+### npm audit exceptions
+
+The `audit` job runs `node scripts/audit.mjs` (`npm audit --omit=dev`) and
+fails on every high or critical advisory that is not on the allowlist in that
+script. An entry names the advisory (GitHub id), the package, a one-line
+reason and an expiry date; an expired entry fails the job, an entry that no
+longer matches anything only warns and should be removed. Add an entry only
+after reviewing why the advisory does not apply, and give it a date by which
+the real fix (upgrade) is due.
+
 ## CLI image and binary
 
 The provisioner's image `wirecore/wirevault-cli` (`.docker/cli/Dockerfile`)
