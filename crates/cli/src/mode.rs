@@ -1,4 +1,4 @@
-//! The CLI's three modes (BAUPLAN 9.2), chosen in this order: a service
+//! The CLI's three modes, chosen in this order: a service
 //! token in `WIREVAULT_TOKEN`, then a desktop app that is reachable,
 //! unlocked and has the integration switched on, else standalone.
 //! `--mode desktop|standalone|token` forces one.

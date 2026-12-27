@@ -1,4 +1,4 @@
-//! `wirevault mcp`: a local MCP server over stdio (BAUPLAN 9.3, D17) that
+//! `wirevault mcp`: a local MCP server over stdio that
 //! hands out references, not values (`tools.rs`).
 //!
 //! The protocol is our own thin JSON-RPC 2.0 layer on `serde_json` (spike

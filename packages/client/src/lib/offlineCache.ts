@@ -1,6 +1,6 @@
 import { ApiError } from './errors';
 
-/// The offline copy of the extension and the desktop app (BAUPLAN 8.8): the
+/// The offline copy of the extension and the desktop app: the
 /// server's answers to the sync and the own keys, kept exactly as sent in
 /// the host's IndexedDB. Item contents, names, folders and keys are sealed
 /// in them; what is plain there is plain on the server too (ids, times, org

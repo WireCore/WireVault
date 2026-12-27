@@ -1,4 +1,4 @@
-//! The MCP tools, after the 1Password pattern (BAUPLAN 9.3): they hand out
+//! The MCP tools, after the 1Password pattern: they hand out
 //! `wv://` references, never values.
 //!
 //! - `list_vaults`, `search_items`, `get_item_metadata`: ids, titles, item

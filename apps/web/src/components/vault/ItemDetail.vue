@@ -194,7 +194,7 @@
 						@click="emit('edit')"
 						>{{ t('editor.edit') }}</Button
 					>
-					<!-- Shared with me: the current version only (BAUPLAN 6.3). -->
+					<!-- Shared with me: the current version only. -->
 					<IconButton
 						v-if="!shared"
 						variant="text"

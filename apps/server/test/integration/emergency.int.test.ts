@@ -378,7 +378,7 @@ test('the timer grants after the wait and reminds halfway', async () => {
 			])
 			.sort(),
 		items: 1,
-		// The current versions only (BAUPLAN: no history).
+		// The current versions only.
 		history: 404,
 		attachment: 200,
 	});

@@ -44,10 +44,10 @@ for `prisma migrate dev`; it runs only when `db-data/` is empty.
 - Commits: short lowercase English sentences, signed off (`git commit -s`).
 - Gaps in WireLayer go into `WIRELAYER-LUECKEN.md` (local, not committed).
 
-## Low RAM (WSL)
+## Low RAM
 
-The WSL machine has about 11 GiB RAM, so the default parallelism of Cargo,
-vitest and Playwright can run out of memory.
+The default parallelism of Cargo, vitest and Playwright can run a small
+development machine out of memory.
 
 - Start agents one at a time, never several in parallel.
 - Keep build parallelism low: `CARGO_BUILD_JOBS=4` (`.cargo/config.toml`),

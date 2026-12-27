@@ -26,3 +26,7 @@ apps/mobile/modules/core/android/src/main/jniLibs/
 apps/mobile/modules/core/ios/
 # Expo's local state of apps/mobile.
 .expo/
+
+# Planning documents stay local (the project plan lives in a Claude Doc).
+BAUPLAN.md
+docs/superpowers/

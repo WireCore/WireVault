@@ -3249,7 +3249,7 @@ edit` and `delete` refuse the vault `shared`). A service account never
   server over stdio for an AI assistant (the MCP client starts it, e.g.
   `{"command": "wirevault", "args": ["mcp"]}`; `--mode` and
   `--insecure-http` go before `mcp`). It follows 1Password's pattern: the
-  model gets `wv://` references, never values (BAUPLAN 9.3, D17).
+  model gets `wv://` references, never values.
     - **Protocol:** JSON-RPC 2.0, one message per line; protocol version
       `2025-06-18` (the version the spike validated; every `initialize` is
       answered with it). Methods `initialize`, `ping`, `tools/list`,

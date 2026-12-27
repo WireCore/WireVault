@@ -16,7 +16,7 @@
     <a href="#how-it-compares">How it compares</a> ·
     <a href="#development">Development</a> ·
     <a href="docs/self-hosting.md">Self-hosting</a> ·
-    <a href="BAUPLAN.md">Roadmap</a> ·
+    <a href="CHANGELOG.md">Changelog</a> ·
     <a href="SECURITY.md">Security</a>
 </p>
 
@@ -140,9 +140,9 @@ The server needs `DATABASE_URL`, `PUBLIC_URL` and `BETTER_AUTH_SECRET` (the dev 
 already sets `DATABASE_URL`); `npm run dev -w @wirevault/server` reads them from
 `apps/server/.env`.
 
-The design is in [BAUPLAN.md](BAUPLAN.md), the protocol for clients (formats, KDF bounds, flows,
-endpoints) in [docs/CLIENT.md](docs/CLIENT.md), and releasing in
-[docs/releasing.md](docs/releasing.md).
+The protocol for clients (formats, KDF bounds, flows, endpoints) is in
+[docs/CLIENT.md](docs/CLIENT.md), the history of changes in [CHANGELOG.md](CHANGELOG.md), and
+releasing in [docs/releasing.md](docs/releasing.md).
 
 **CI.** `.github/workflows/ci.yml` runs only the jobs a change can affect
 (`scripts/ci-changes.mjs`); a release tag runs all of them. The web E2E run in four shards next

@@ -77,7 +77,7 @@ async function watchDesktop(unlocked: boolean) {
 	stopWatching = await watchLock(current, () => void lock());
 }
 
-// Syncing in the background (fulfils key requests, BAUPLAN 6.4); failures
+// Syncing in the background (fulfils key requests); failures
 // (offline, a locked vault) wait for the next alarm.
 const syncNow = () =>
 	sync()

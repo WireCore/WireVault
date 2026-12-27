@@ -160,7 +160,7 @@ A field of type `totp` gives its current code (as many digits as the item sets, 
 public key only, a `passkey` is never handed out (`unsupported`). For an SSH
 login use the agent below, not the private key.
 
-The item type "Server/Host" (BAUPLAN 8.1) can name a WireTerm profile, and a
+The item type "Server/Host" can name a WireTerm profile, and a
 WireTerm profile can hold the `wv://` reference of its credentials. Importing
 hosts is a later step; start with the reference in the profile.
 
