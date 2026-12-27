@@ -1,6 +1,6 @@
 [package]
 name = "wirevault-reference"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 description = "Parses wv:// references and picks what a part names, by the rules the CLI and the desktop socket's clients share."
 license.workspace = true
 authors.workspace = true

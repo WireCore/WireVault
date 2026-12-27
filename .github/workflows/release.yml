@@ -86,12 +86,18 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   VERSION: ${{ needs.verify.outputs.version }}
                   PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+              # The id comes from the create answer: a new draft shows up in the
+              # release list only after a while. A re-run reuses the draft an
+              # earlier attempt left for this tag.
               run: |
                   node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
-                  flags=()
-                  if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
-                  gh release create "$VERSION" --verify-tag --draft --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
-                  id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == env.VERSION) | .id')
+                  gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --silent
+                  id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft and .tag_name == env.VERSION) | .id] | first // empty')
+                  if [ -n "$id" ]; then
+                    gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f name="$VERSION" -F prerelease="$PRERELEASE" -F body=@"$RUNNER_TEMP/notes.md" --silent
+                  else
+                    id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$VERSION" -f name="$VERSION" -F draft=true -F prerelease="$PRERELEASE" -F body=@"$RUNNER_TEMP/notes.md" --jq .id)
+                  fi
                   if [ -z "$id" ]; then echo "::error::no draft release for $VERSION"; exit 1; fi
                   echo "id=$id" >> "$GITHUB_OUTPUT"
 

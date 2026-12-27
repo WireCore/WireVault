@@ -6,7 +6,7 @@ All notable changes to WireVault are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0-rc.2] - 2026-12-27
+## [0.1.0-rc.3] - 2026-12-27
 
 First public release: the server with the web app, the browser extension, the
 desktop app, the CLI and the mobile app for Android (not yet in the stores).
