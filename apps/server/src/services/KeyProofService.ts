@@ -142,12 +142,13 @@ export async function verifyProof(
 		const [key] = await tx.$queryRaw<{ keyId: number }[]>`
 			SELECT keyId FROM UserKeys WHERE userId = ${userId} LOCK IN SHARE MODE`;
 		if (key?.keyId !== keyId) throw failed();
-		const verifiedAt = new Date();
-		await tx.sessionKeyProof.upsert({
-			where: { sessionId },
-			create: { sessionId, verifiedAt, keyId },
-			update: { verifiedAt, keyId },
-		});
+		// One statement: Prisma's upsert on MySQL reads, then inserts, so
+		// parallel proofs of one session (popup and background at unlock)
+		// failed with P2002.
+		await tx.$executeRaw`
+			INSERT INTO SessionKeyProof (sessionId, verifiedAt, keyId)
+			VALUES (${sessionId}, ${new Date()}, ${keyId})
+			ON DUPLICATE KEY UPDATE verifiedAt = VALUES(verifiedAt), keyId = VALUES(keyId)`;
 	});
 }
 
