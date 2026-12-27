@@ -127,9 +127,10 @@ Push both tags to Docker Hub (repository `wirevault-cli`, created once like
 `wirevault`) and `ghcr.io/wirecore/wirevault-cli`, with the same tag rules as
 the server image.
 
-The web E2E job in `ci.yml` builds the CLI itself
-(`cargo build --release --locked -p wirevault-cli`) before the Playwright
-run; `provisioner.spec.ts` and `cli.spec.ts` need the binary.
+The `e2e-build` job in `ci.yml` builds the CLI
+(`cargo build --release --locked -p wirevault-cli`) and passes the binary in
+its artifact to the four `e2e-web` shards; `provisioner.spec.ts` and
+`cli.spec.ts` need it.
 
 Architectures: the image compiles the binary inside its build stage, so a
 plain `docker build` makes an image for the host's architecture only. For
