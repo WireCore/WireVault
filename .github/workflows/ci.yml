@@ -185,9 +185,173 @@ jobs:
             - run: npm run typecheck -w @wirevault/mobile
             - run: npm test -w @wirevault/mobile
 
-    e2e:
+    # Builds what the E2E jobs run, once for all of them.
+    e2e-build:
         if: ${{ !github.event.repository.private }}
         needs: wasm
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: core-wasm-pkg
+                  path: packages/core-wasm/pkg
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+                  cache: npm
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+            - run: npm ci
+            - run: npm run build -w @wirevault/web
+            - run: npm run build -w @wirevault/server
+            # provisioner.spec.ts and cli.spec.ts run the CLI binary.
+            - run: cargo build --release --locked -p wirevault-cli
+            # The extension specs need the e2e build (connect.spec.ts).
+            - run: npm run build:e2e -w @wirevault/extension
+            # Everything the builds above write (checked after a real build):
+            # apps/web/dist (the app, and send.html with its assets from
+            # `vite build --mode send`), apps/server/dist (with the compiled
+            # Prisma client), target/release/wirevault and
+            # apps/extension/.output/chrome-mv3. Hidden files on for `.output`.
+            - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+              with:
+                  name: e2e-build
+                  path: |
+                      apps/web/dist
+                      apps/server/dist
+                      target/release/wirevault
+                      apps/extension/.output/chrome-mv3
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 1
+
+    # The web E2E in four shards, each on its own database. Shards split by
+    # file, and every run empties the database (e2e/suiteServer.ts).
+    e2e-web:
+        if: ${{ !github.event.repository.private }}
+        needs: [wasm, e2e-build]
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2, 3, 4]
+        services:
+            mariadb:
+                image: mariadb:11.4
+                env:
+                    MYSQL_ROOT_PASSWORD: root
+                    MYSQL_DATABASE: wirevault_e2e
+                    MYSQL_USER: wirevault_e2e
+                    MYSQL_PASSWORD: wirevault_e2e
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd="healthcheck.sh --connect --innodb_initialized"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
+            # The mail specs (recovery, emergency, securityMails) send and read
+            # mail through it, see startMailServer in e2e/helpers.ts.
+            maildev:
+                image: maildev/maildev
+                ports:
+                    - 1025:1025
+                    - 1080:1080
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: core-wasm-pkg
+                  path: packages/core-wasm/pkg
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: e2e-build
+            # Artifacts lose the execute bit.
+            - run: chmod +x target/release/wirevault
+            # The specs reach maildev by its Compose name.
+            - run: echo '127.0.0.1 wirevault_maildev' | sudo tee -a /etc/hosts
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+                  cache: npm
+            - run: npm ci
+            - name: Cache Playwright browsers
+              id: browsers
+              uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+              with:
+                  path: ~/.cache/ms-playwright
+                  key: playwright-chromium-firefox-${{ hashFiles('package-lock.json') }}
+            - if: steps.browsers.outputs.cache-hit != 'true'
+              run: npx playwright install chromium firefox
+            - run: npx playwright install-deps chromium firefox
+            - run: npx -w @wirevault/web playwright test --shard=${{ matrix.shard }}/4
+              env:
+                  DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@127.0.0.1:3306/wirevault_e2e
+            - if: failure()
+              uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+              with:
+                  name: playwright-web-${{ matrix.shard }}
+                  # The list reporter writes no report; test-results/ holds failure output.
+                  path: |
+                      apps/web/playwright-report/
+                      apps/web/test-results/
+                  if-no-files-found: ignore
+
+    # The extension E2E, in the normal and the WireCloud mode. Chromium only:
+    # Firefox and Edge are tested by hand, see docs/spikes/passkeys.md.
+    e2e-extension:
+        if: ${{ !github.event.repository.private }}
+        needs: [wasm, e2e-build]
+        runs-on: ubuntu-latest
+        services:
+            mariadb:
+                image: mariadb:11.4
+                env:
+                    MYSQL_ROOT_PASSWORD: root
+                    MYSQL_DATABASE: wirevault_e2e
+                    MYSQL_USER: wirevault_e2e
+                    MYSQL_PASSWORD: wirevault_e2e
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd="healthcheck.sh --connect --innodb_initialized"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
+        env:
+            DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@127.0.0.1:3306/wirevault_e2e
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: core-wasm-pkg
+                  path: packages/core-wasm/pkg
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: e2e-build
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+                  cache: npm
+            - run: npm ci
+            - name: Cache Playwright browsers
+              id: browsers
+              uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+              with:
+                  path: ~/.cache/ms-playwright
+                  key: playwright-chromium-${{ hashFiles('package-lock.json') }}
+            - if: steps.browsers.outputs.cache-hit != 'true'
+              run: npx playwright install chromium
+            - run: npx playwright install-deps chromium
+            - run: npx -w @wirevault/extension playwright test
+            - run: npx -w @wirevault/extension playwright test -c playwright.wirecloud.config.ts
+            - if: failure()
+              uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+              with:
+                  name: playwright-extension
+                  path: apps/extension/test-results/
+                  if-no-files-found: ignore
+
+    # The web app in the WireCloud mode; the config starts the fake WireCloud.
+    e2e-wirecloud:
+        if: ${{ !github.event.repository.private }}
+        needs: [wasm, e2e-build]
         runs-on: ubuntu-latest
         services:
             mariadb:
@@ -208,31 +372,31 @@ jobs:
               with:
                   name: core-wasm-pkg
                   path: packages/core-wasm/pkg
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: e2e-build
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 26
                   cache: npm
             - run: npm ci
-            - run: npx playwright install --with-deps chromium firefox
-            - run: npm run build -w @wirevault/web
-            - run: npm run build -w @wirevault/server
-            # provisioner.spec.ts runs the CLI binary.
-            - run: cargo build --release --locked -p wirevault-cli
-            - run: npx -w @wirevault/web playwright test
+            - name: Cache Playwright browsers
+              id: browsers
+              uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+              with:
+                  path: ~/.cache/ms-playwright
+                  key: playwright-chromium-${{ hashFiles('package-lock.json') }}
+            - if: steps.browsers.outputs.cache-hit != 'true'
+              run: npx playwright install chromium
+            - run: npx playwright install-deps chromium
+            - run: npx -w @wirevault/web playwright test -c playwright.wirecloud.config.ts
               env:
                   DATABASE_URL: mysql://wirevault_e2e:wirevault_e2e@127.0.0.1:3306/wirevault_e2e
-            # Chromium only. Firefox and Edge are tested by hand, see docs/spikes/passkeys.md.
-            - run: npm run build -w @wirevault/extension
-            - run: npx -w @wirevault/extension playwright test
             - if: failure()
               uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
               with:
-                  name: playwright-report
-                  # The list reporter writes no report; test-results/ holds failure output.
-                  path: |
-                      apps/web/playwright-report/
-                      apps/web/test-results/
-                      apps/extension/test-results/
+                  name: playwright-wirecloud
+                  path: apps/web/test-results/
                   if-no-files-found: ignore
 
     extension:
