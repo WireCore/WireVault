@@ -7,6 +7,8 @@ on:
     push:
         branches: [main]
     pull_request:
+    # By hand from the Actions tab; scripts/ci-changes.mjs then runs every job (no base to diff).
+    workflow_dispatch:
     # The release workflow runs these jobs before it publishes.
     workflow_call:
 
