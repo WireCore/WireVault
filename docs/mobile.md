@@ -150,70 +150,98 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   the file: the receiving app may then find it gone.
 - **Large vaults:** at 10 000 items the debug build on the emulator took
   about 800 MB (PSS) and about 168 seconds from the unlock to the list
-  (Task 7). A local release build (Hermes bytecode, debug-signed, x86_64
-  emulator, cleanup 2) took about 305 to 311 MB (PSS) and from the tap on
-  "Entsperren" to the list 148 seconds on the first unlock after connecting
-  (about 10 of them on M-Biometrie's offer) and 82 seconds on a later
-  start. Both are over the bar of 300 MB and 30 seconds. The causes, read
-  from the code (not profiled): the list appears only after the client's
-  `items.load()` has opened every item, each item key and item one call at a
-  time through the native bridge into the Rust core; all 10 000 opened items
-  stay in the client's reactive (Pinia/Vue) store, which the screens watch
-  three levels deep (`useStoreVersion`); the first unlock also writes the
-  whole sync answer as the offline copy into SQLite. See the Merkliste.
+  (Task 7). Cleanup 2 noted 305 to 311 MB and 148 seconds (first unlock after
+  connecting) or 82 seconds (later start) for a local release build; those
+  seconds were Maestro's flow durations (launch, connecting, signing in and
+  the unlock), not the time to the list. Measured with the app's own marks
+  (table below), the release build took 21 seconds (first) and 25 seconds
+  (later) from the tap on "Entsperren" to the list, at 341 and 327 MB; at
+  the end of this work it takes 14 and 20 seconds at 290 and 280 MB on the
+  same long-running emulator, and 7 and 9 seconds at 272 and 246 MB right
+  after a cold boot of it (medians).
+  The measured cause: the list waits for the client's `items.load()`, which
+  opens every item key and item, and each of those 20 000 requests crossed
+  the native bridge on its own (about 20 000 crossings, `load` 20 to 21 s).
+  Since "send the core requests of one turn as one batch over the native
+  bridge", `createNativeBackend` collects every core request started in one
+  turn and sends them as one `batch` request, which `crates/core-native`
+  answers in order: about 46 crossings per unlock. The batch closes once a
+  microtask hop adds no new request ("settled"), not on a timer, because on
+  React Native Android a timer waits for the next frame and would add a
+  frame to every lone awaited call. What remains, at the end of this work:
+  `load`, about 7 seconds after a cold boot and 13 to 15 on a long-running
+  emulator (the core opens 20 000 envelopes one after another on its
+  thread); the sync alongside it (2 to 6 seconds); on a later start the
+  write of the offline copy (1.4 to 3.8 seconds) on the same JS thread as
+  the load; and a PSS that spreads by up to about 90 MB between runs of the
+  same build. Writing the copy after the answer (T3) and keeping opened
+  items raw in the store (T4) were tried and taken back: neither saved
+  measurable time or memory. See the Merkliste.
 
     **Messung** (`apps/mobile/e2e/perf/large-vault.sh`, see the E2E README):
-    median of 3 runs each, release build with `EXPO_PUBLIC_WV_PERF=1`
-    (Hermes bytecode, debug-signed), emulator Pixel_9_Pro (Android 16,
-    x86_64, 4 GB), 2026-12-26, built from 9273282 with the commit "measure the
-    time and memory of a large vault in a release build"; the account
-    `mobile3@example.com`, 10 000 logins. Times in ms; marks count from the
-    tap on "Entsperren"; `to-list` leaves out the time on M-Biometrie's offer.
-    The `ms` of `calls` and `bridge` add up each request's whole wait: the
-    core answers the concurrent requests one after another on its own thread,
-    so they overlap and only the counts compare directly. Measured with the
-    app's own marks, the time to the list is far below the 82 and 148 seconds
-    above (those were read from Maestro's run times); the list appeared in
-    Maestro about as fast as the marks say.
+    release build with `EXPO_PUBLIC_WV_PERF=1` (Hermes bytecode,
+    debug-signed), emulator Pixel_9_Pro (Android 16, x86_64, 4 GB); the
+    account `mobile3@example.com`, 10 000 logins. The detailed rows are
+    the starting point ("Ausgang", median of 3 each, 2026-12-26, built from
+    9273282 with the commit "measure the time and memory of a large vault in
+    a release build"). Times in ms; marks count from the tap on "Entsperren";
+    `to-list` leaves out the time on M-Biometrie's offer. The `ms` of `calls`
+    and `bridge` add up each request's whole wait: the core answers the
+    concurrent requests one after another on its own thread, so they overlap
+    and only the counts compare directly.
 
-    | Value (first: `pm clear`, connect; later: restart)                          | first                                 | later                                     |
-    | --------------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------- |
-    | `to-list`                                                                   | 20 922                                | 24 799                                    |
-    | PSS (kB, 10 s after the list)                                               | 340 965                               | 326 810                                   |
-    | `marks.list`                                                                | 23 040                                | 24 799                                    |
-    | `marks.offer-open` / `offer-close`                                          | 656 / 2 764                           | –                                         |
-    | `spans.load` (`items.load()`)                                               | 20 158                                | 21 165                                    |
-    | `spans.sync` (`/api/v1/sync` through the copy)                              | 3 993                                 | 4 398                                     |
-    | `spans.copy-write` (the copy's `setValue`)                                  | 532                                   | 2 896                                     |
-    | `calls.openItemKey` (n / ms)                                                | 10 000 / 47.1 M                       | 10 000 / 48.0 M                           |
-    | `calls.openItem` (n / ms)                                                   | 10 000 / 38.1 M                       | 10 000 / 36.8 M                           |
-    | `calls.unlockAccount` (n / ms)                                              | 1 / 307                               | 1 / 316                                   |
-    | `calls.deriveUserDataKey` (n / ms)                                          | 1 / 10                                | 1 / 2                                     |
-    | `calls.proveKeyPossession` (n / ms)                                         | 1 / 3                                 | 1 / 1                                     |
-    | `calls.publicKeyOf` (n / ms)                                                | 1 / 4                                 | 1 / 8                                     |
-    | `calls.sha256` (n / ms)                                                     | 1 / 2                                 | –                                         |
-    | `calls.unwrapVaultKey` (n / ms)                                             | 2 / 2                                 | 2 / 2                                     |
-    | `calls.openVaultName` (n / ms)                                              | 2 / 2                                 | 2 / 1                                     |
-    | `bridge` (n / ms)                                                           | 20 009 / 82.1 M                       | 20 008 / 87.8 M                           |
-    | nach T2 (batch): `to-list` / PSS / load / bridge n                          | 12 728 / 269 843 / 11 859 / 47        | 16 128 / 288 077 / 11 785 / 46            |
-    | nach T3 (copy after the answer): `to-list` / PSS / load / sync / copy-write | 12 997 / 279 210 / 11 982 / 694 / 277 | 17 588 / 271 782 / 12 710 / 1 059 / 3 502 |
-    | nach T4 (raw items): `to-list` / PSS / load / bridge n                      | 12 055 / 289 903 / 10 572 / 47        | 16 138 / 296 383 / 10 799 / 46            |
+    | Value (first: `pm clear`, connect; later: restart)                                      | first                                        | later                                          |
+    | --------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------- |
+    | `to-list`                                                                               | 20 922                                       | 24 799                                         |
+    | PSS (kB, 10 s after the list)                                                           | 340 965                                      | 326 810                                        |
+    | `marks.list`                                                                            | 23 040                                       | 24 799                                         |
+    | `marks.offer-open` / `offer-close`                                                      | 656 / 2 764                                  | –                                              |
+    | `spans.load` (`items.load()`)                                                           | 20 158                                       | 21 165                                         |
+    | `spans.sync` (`/api/v1/sync` through the copy)                                          | 3 993                                        | 4 398                                          |
+    | `spans.copy-write` (the copy's `setValue`)                                              | 532                                          | 2 896                                          |
+    | `calls.openItemKey` (n / ms)                                                            | 10 000 / 47.1 M                              | 10 000 / 48.0 M                                |
+    | `calls.openItem` (n / ms)                                                               | 10 000 / 38.1 M                              | 10 000 / 36.8 M                                |
+    | `calls.unlockAccount` (n / ms)                                                          | 1 / 307                                      | 1 / 316                                        |
+    | `calls.deriveUserDataKey` (n / ms)                                                      | 1 / 10                                       | 1 / 2                                          |
+    | `calls.proveKeyPossession` (n / ms)                                                     | 1 / 3                                        | 1 / 1                                          |
+    | `calls.publicKeyOf` (n / ms)                                                            | 1 / 4                                        | 1 / 8                                          |
+    | `calls.sha256` (n / ms)                                                                 | 1 / 2                                        | –                                              |
+    | `calls.unwrapVaultKey` (n / ms)                                                         | 2 / 2                                        | 2 / 2                                          |
+    | `calls.openVaultName` (n / ms)                                                          | 2 / 2                                        | 2 / 1                                          |
+    | `bridge` (n / ms)                                                                       | 20 009 / 82.1 M                              | 20 008 / 87.8 M                                |
+    | nach T2 (batch): `to-list` / PSS / load / bridge n                                      | 12 728 / 269 843 / 11 859 / 47               | 16 128 / 288 077 / 11 785 / 46                 |
+    | nach T3, taken back (copy after the answer): `to-list` / PSS / load / sync / copy-write | 12 997 / 279 210 / 11 982 / 694 / 277        | 17 588 / 271 782 / 12 710 / 1 059 / 3 502      |
+    | nach T4, taken back (raw items): `to-list` / PSS / load / bridge n                      | 12 055 / 289 903 / 10 572 / 47               | 16 138 / 296 383 / 10 799 / 46                 |
+    | Ende, emulator up for hours: `to-list` / PSS / load / sync / copy-write / bridge n      | 14 341 / 290 065 / 13 159 / 4 357 / 778 / 47 | 20 325 / 280 063 / 15 201 / 5 644 / 3 810 / 46 |
+    | Ende, after a cold boot: `to-list` / PSS / load / sync / copy-write / bridge n          | 7 157 / 271 625 / 6 623 / 2 071 / 300 / 47   | 9 399 / 246 400 / 6 972 / 2 573 / 1 354 / 46   |
 
-    The row "nach T2": the same setup, built with the commit "flush batched
-    core requests on settled microtasks instead of a timer" (median of 3
-    each, 2026-12-26); the call counts stay at 10 000 each.
+    The row "nach T2": built with the commit "flush batched core requests on
+    settled microtasks instead of a timer" (median of 3 each, 2026-12-26);
+    the call counts stay at 10 000 each. The row "nach T3": built with the
+    commit "write the offline copy after the answer, in order" (median of 3
+    each, 2026-12-27); the sync no longer waited for the write, but the write
+    still ran on the JS thread during the load, so the later start was not
+    faster; taken back. The row "nach T4": built with the commit "keep opened
+    items raw in the store, they are replaced, never changed" on the state
+    after T2 (median of 5 each, 2026-12-27); `load` about one second
+    shorter, PSS not lower; taken back. The rows "Ende": the final state, the
+    code of T2 (median of 5 each, 2026-12-27), once on the emulator that had
+    run all the earlier measurements for hours and once right after a cold
+    boot of it. The emulator's state alone changes every time by about a
+    factor of two, so only rows measured in the same state compare; the
+    earlier rows were measured without noting it, on an emulator that kept
+    running between the measurements.
 
-    The row "nach T3": built with the commit "write the offline copy after
-    the answer, in order" (median of 3 each, 2026-12-27). `copy-write` still
-    measures the `setValue`, which no longer holds up the answer. PSS per
-    run, min–max: first 259 533–299 620 kB, later 254 707–341 166 kB; the
-    medians alone hide that spread.
+    PSS per run, min–max in kB (the medians alone hide the spread):
 
-    The row "nach T4": built with the commit "keep opened items raw in the
-    store, they are replaced, never changed" on the state after T2 (T3 was
-    taken back), median of 5 each, 2026-12-27. PSS per run, min–max: first
-    267 639–305 181 kB, later 252 914–329 133 kB; within that spread the
-    PSS shows no gain, `load` is about one second shorter.
+    | State              | first           | later           |
+    | ------------------ | --------------- | --------------- |
+    | Ausgang            | 313 285–373 170 | 323 359–331 273 |
+    | nach T2            | 257 849–296 003 | 278 022–365 006 |
+    | nach T3            | 259 533–299 620 | 254 707–341 166 |
+    | nach T4            | 267 639–305 181 | 252 914–329 133 |
+    | Ende, up for hours | 259 567–305 561 | 252 999–312 316 |
+    | Ende, cold boot    | 232 984–275 267 | 227 908–288 368 |
 
 ## Send, sharing, emergency access and organisations
 
@@ -561,8 +589,9 @@ build, x86_64 emulator). Everything below needs a person; all of iOS is in
 - **Large vault in a release build:** unlock a vault of 10 000 items
   (`items.mjs <email> bulk 10000`) on a real phone with the release build
   and note the time to the list and the memory (PSS); the debug build took
-  about 168 seconds and 800 MB, a release build on the emulator 82 to 148
-  seconds and about 305 MB (see "Large vaults").
+  about 168 seconds and 800 MB, the release build on the emulator 7 to 14
+  seconds (first unlock) and 9 to 20 seconds (later start) at medians of
+  246 to 290 MB (see "Large vaults").
 - **A save at the session's end:** edit an item, end the app's session in
   the web app's session list, save: the app goes to connecting; connect the
   same account and unlock: the editor opens with the edit, saving works.
@@ -599,10 +628,12 @@ build, x86_64 emulator). Everything below needs a person; all of iOS is in
 
 Open points and texts without a board, in German like the boards.
 
-- **Große Tresore:** 10 000 Einträge brauchen im Release-Build etwa 305 MB
-  und 82 bis 148 s bis zur Liste (Ziel: unter 300 MB und 30 s). Ursachen
-  siehe „Large vaults“: alle Einträge werden vor der Liste einzeln geöffnet
-  und bleiben vollständig im reaktiven Store.
+- **Große Tresore, Speicher:** Mit 10 000 Einträgen liegt der Median im
+  Release-Build unter 300 MB (erstes Entsperren 272 bis 290 MB, späteres
+  246 bis 280 MB), einzelne Läufe kommen aber bis 306 MB (erstes) und
+  312 MB (späteres); Läufe desselben Builds liegen bis etwa 90 MB
+  auseinander. Die Zeit ist erledigt (7 bis 20 s bis zur Liste). Zahlen und
+  Messung siehe „Large vaults“.
 - **Face ID auf iOS:** Die Texte von M-Biometrie, M-Entsperren,
   M-Einstellungen und M-Passkey sagen auf iOS „Face ID“ statt
   „Fingerabdruck“ (kein iOS-Board; `src/i18n/biometry.ios.ts`).

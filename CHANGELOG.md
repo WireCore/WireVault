@@ -220,6 +220,14 @@ All notable changes to WireVault are documented here. The format follows
 - Releases also attach the CLI binaries; CI checks the CLI on Windows and
   that its TLS stack has no OpenSSL. Ship the desktop app and the CLI
   together: the CLI's desktop mode needs the app of the same release.
+- The mobile app opens a large vault faster: it sends the core requests of
+  one turn as one `batch` request over the native bridge (about 46
+  crossings instead of 20 000 when unlocking 10 000 items), and
+  `crates/core-native` answers `batch`. In a release build on the emulator
+  the list of 10 000 items now shows after 14 seconds on the first unlock
+  and 20 seconds on a later start (before 21 and 25; 7 and 9 right after a
+  cold boot of the emulator), at a median memory under 300 MB. `apps/mobile/e2e/perf/large-vault.sh`
+  measures it (`docs/mobile.md`, "Large vaults").
 
 ### Fixed
 
