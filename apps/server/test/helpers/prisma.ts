@@ -46,6 +46,7 @@ const prismaMock = {
 	orgKeyGrant: model(),
 	membershipKey: model(),
 	$queryRaw: vi.fn(),
+	$executeRaw: vi.fn(),
 
 	// Both forms the code uses: with a callback (interactive) and with a list
 	// of promises.

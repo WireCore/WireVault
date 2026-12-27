@@ -296,9 +296,18 @@ function fakeProofStore() {
 			return proof ? [{ keyId: proof.keyId, activeKeyId: 1 }] : [];
 		}
 	);
-	prismaMock.sessionKeyProof.upsert.mockImplementation(
-		async ({ create }: { create: { sessionId: string } }) => {
-			proofs.set(create.sessionId, create);
+	// `verifyProof` writes the proof with one INSERT … ON DUPLICATE KEY
+	// UPDATE: sessionId, verifiedAt, keyId.
+	prismaMock.$executeRaw.mockImplementation(
+		async (sql: TemplateStringsArray, ...values: unknown[]) => {
+			if (!sql.join('').includes('SessionKeyProof')) return 0;
+			const [sessionId, verifiedAt, keyId] = values as [
+				string,
+				Date,
+				number,
+			];
+			proofs.set(sessionId, { sessionId, verifiedAt, keyId });
+			return 1;
 		}
 	);
 }
