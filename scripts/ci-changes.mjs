@@ -10,6 +10,8 @@ const EVERYTHING = [
 	/^package(-lock)?\.json$/,
 	/^Cargo\.(toml|lock)$/,
 	/^rust-toolchain\.toml$/,
+	// Read by every Cargo build, also the image's.
+	/^\.cargo\//,
 	/^scripts\/ci-changes\.mjs$/,
 ];
 
@@ -24,7 +26,11 @@ const prefixes = (list) =>
 	list.map((p) => new RegExp(`^${p.replace(/\./g, '\\.')}`));
 
 const PATTERNS = {
-	rust: prefixes(['crates/', 'scripts/cli-tls-check.sh']),
+	rust: prefixes([
+		'crates/',
+		'apps/desktop/src-tauri/',
+		'scripts/cli-tls-check.sh',
+	]),
 	server: prefixes(['apps/server/', 'packages/']),
 	web: prefixes([
 		'apps/web/',
