@@ -282,12 +282,9 @@ npm run postinstall -w @wirevault/extension
 npm run build:firefox -w @wirevault/extension
 ```
 
-The order matters. A plain `npm ci` fails: its `postinstall` runs
-`wxt prepare`, and `wxt.config.ts` resolves
-`@wirevault/core-wasm/core_bg.wasm`, which exists only after
-`scripts/build-wasm.sh`. `--ignore-scripts` also skips the server's Prisma
-`postinstall`, which downloads engines (network) and which the extension does
-not need. `build-wasm.sh` needs network once for the Cargo crates, and `npm
+`--ignore-scripts` skips the server's Prisma `postinstall`, which downloads
+engines (network) and which the extension does not need; the extension's
+`postinstall` (`wxt prepare`) then runs by hand. `build-wasm.sh` needs network once for the Cargo crates, and `npm
 ci` for the npm packages. Result: every file of `.output/firefox-mv3` is
 identical to the uploaded package except `core_bg.wasm`, which differs
 (build paths are embedded in it); the Rust build is not byte-reproducible

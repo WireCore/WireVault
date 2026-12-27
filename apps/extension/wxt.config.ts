@@ -23,9 +23,10 @@ const DEV_KEY =
 	'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr2a2xq7aao/ZNKQ/QuHIMdYsORFq6SsxttYhCUJ6sVWq8BKS65ep8DFxWq/qZLZwL88AJukAIpdQXF1sSrpttQhWNDATuoGT1FDTmd0YWtHP46BBESjDvDymzTOmyv9N7uhkkBLPkaZNKE78QFY0dkv0xIphdcFkeKO9O4waVm48xQnY7rI9kV+Pklt/OjbZynzDS78mZb6XANx9KUAnhab5KMdN3xvJBXhzLF0u+/Xtj8L20yJ7C3sGNDaVU3sziuTnXZbqgE2yL7u9C+YTtkM5d/df4J7O3eE084hFfYO6QoczwnJSq6/uBQHeWam7ZV1/FX/VG4ivuAHGqW6V4QIDAQAB';
 
 // One `core_bg.wasm` in the extension's root, loaded by URL (spike Q3).
-const WASM = fileURLToPath(
-	import.meta.resolve('@wirevault/core-wasm/core_bg.wasm')
-);
+// Resolved at build time only: `wxt prepare` (postinstall) loads this config
+// before the wasm package is built, and the resolve fails without the file.
+const wasmPath = () =>
+	fileURLToPath(import.meta.resolve('@wirevault/core-wasm/core_bg.wasm'));
 
 // The glue's fallback `new URL('core_bg.wasm', import.meta.url)` would put
 // a second copy into every bundle (inlined as a data: URL in the
@@ -200,7 +201,10 @@ export default defineConfig({
 	zip: { name: 'wirevault-extension', zipSources: false },
 	hooks: {
 		'build:publicAssets': (_, files) => {
-			files.push({ absoluteSrc: WASM, relativeDest: 'core_bg.wasm' });
+			files.push({
+				absoluteSrc: wasmPath(),
+				relativeDest: 'core_bg.wasm',
+			});
 		},
 		// Builds only (`wxt dev` is not minified).
 		'build:done': (wxt) => {
