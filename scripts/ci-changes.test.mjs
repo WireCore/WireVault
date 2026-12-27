@@ -1,5 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { areas } from './ci-changes.mjs';
 
 test('docs only touches no area', () => {
@@ -78,4 +82,42 @@ test('the cargo config turns on every area', () => {
 			Boolean
 		)
 	);
+});
+
+test('the cli reaches the web e2e through its path dependencies', () => {
+	assert.ok(areas(['crates/ssh-agent-proto/src/lib.rs'], { all: false }).web);
+});
+
+test('the wasm script reaches the image and the desktop jobs', () => {
+	const a = areas(['scripts/build-wasm.sh'], { all: false });
+	assert.ok(a.image && a.desktop);
+});
+
+test('the helper scripts reach their jobs', () => {
+	const c = (f) => areas([f], { all: false });
+	assert.ok(c('scripts/check-send-bundle.mjs').web);
+	assert.ok(c('scripts/check-send-bundle.mjs').image);
+	assert.ok(c('scripts/extension-zip.mjs').extension);
+});
+
+function run(env) {
+	const out = join(mkdtempSync(join(tmpdir(), 'ci-changes-')), 'out');
+	const r = spawnSync('node', ['scripts/ci-changes.mjs'], {
+		env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, ...env },
+		encoding: 'utf8',
+	});
+	assert.equal(r.status, 0, r.stderr);
+	return readFileSync(out, 'utf8').trim().split('\n');
+}
+
+test('a tag turns on every area', () => {
+	const l = run({ GITHUB_REF_TYPE: 'tag', BASE: 'HEAD' });
+	assert.equal(l.length, 7);
+	assert.ok(l.every((x) => x.endsWith('=true')));
+});
+
+test('an empty base turns on every area', () => {
+	const l = run({ BASE: '' });
+	assert.equal(l.length, 7);
+	assert.ok(l.every((x) => x.endsWith('=true')));
 });
